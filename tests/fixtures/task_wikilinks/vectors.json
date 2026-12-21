@@ -10,7 +10,7 @@
         "2026/20260930.md": "- [ ] #task Today task ^today-task\n- [ ] #task Today plain\n",
         "a/dup.md": "- [ ] #task Dup A ^dup-a\n",
         "b/dup.md": "- [ ] #task Dup B ^dup-b\n",
-        "cafe.md": "- [ ] #task Café ☕ review ^cafe\n",
+        "cafe.md": "- [ ] #task Caf\u00e9 \u2615 review ^cafe\n",
         "cash.md": "- [ ] #task Confirm grocery budget ^budget\n- [*] #task Plan meals ^meals\n- [?] #task Blocked bill ^bill\n",
         "done/old.md": "- [x] #task Old done\n- [x] #task Old kept ^kept\n",
         "home.md": "- [ ] #task Buy milk ^milk\n- [/] #task Cook dinner ^dinner\n- [ ] #task No id yet\n- [ ] #task Hidden chore #hide ^hidden-chore\n- [x] #task Done deed ^done-deed\n- [-] #task Cancelled chore ^cancelled-chore\n```\n- [ ] #task Fenced task ^fenced\n```\nPlain line ^plain-anchor\n",
@@ -203,7 +203,7 @@
           "note_path": "cafe.md",
           "replacement": "[[cafe#^cafe]]",
           "status_symbol": " ",
-          "text": "Café ☕ review"
+          "text": "Caf\u00e9 \u2615 review"
         },
         {
           "block_id": "budget",
@@ -950,12 +950,12 @@
       "now": "2026-09-30 09:02:00",
       "vault": {
         ".obsidian/plugins/obsidian-tasks-plugin/data.json": "{\n  \"globalFilter\": \"#task\",\n  \"statusSettings\": {\n    \"coreStatuses\": [\n      {\"symbol\":\" \",\"name\":\"Ready\",\"type\":\"TODO\"},\n      {\"symbol\":\"x\",\"name\":\"Done\",\"type\":\"DONE\"}\n    ],\n    \"customStatuses\": [\n      {\"symbol\":\"*\",\"name\":\"Next\",\"type\":\"ON_HOLD\"},\n      {\"symbol\":\"?\",\"name\":\"Blocked\",\"type\":\"TODO\"},\n      {\"symbol\":\"/\",\"name\":\"In Progress\",\"type\":\"IN_PROGRESS\"},\n      {\"symbol\":\"-\",\"name\":\"Canceled\",\"type\":\"CANCELLED\"}\n    ]\n  }\n}",
-        "cafe.md": "- [ ] #task Café ☕ review ^cafe\n",
+        "cafe.md": "- [ ] #task Caf\u00e9 \u2615 review ^cafe\n",
         "home.md": "- [ ] #task Buy milk ^milk\n",
         "mac_inbox.md": "- [ ] #task Inbox chore ^inbox-chore\n"
       },
       "owner": "mac_inbox.md",
-      "query": "café",
+      "query": "caf\u00e9",
       "rows": [
         {
           "block_id": "cafe",
@@ -968,7 +968,7 @@
           "note_path": "cafe.md",
           "replacement": "[[cafe#^cafe]]",
           "status_symbol": " ",
-          "text": "Café ☕ review"
+          "text": "Caf\u00e9 \u2615 review"
         }
       ]
     },
@@ -1073,6 +1073,248 @@
           "replacement": "[[home#^abide-b]]",
           "status_symbol": " ",
           "text": "Abiding"
+        }
+      ]
+    },
+    {
+      "name": "closed-scope-order",
+      "now": "2026-09-30 09:02:00",
+      "scope": "closed",
+      "vault": {
+        ".obsidian/plugins/obsidian-tasks-plugin/data.json": "{\n  \"globalFilter\": \"#task\",\n  \"statusSettings\": {\n    \"coreStatuses\": [\n      {\"symbol\":\" \",\"name\":\"Ready\",\"type\":\"TODO\"},\n      {\"symbol\":\"x\",\"name\":\"Done\",\"type\":\"DONE\"}\n    ],\n    \"customStatuses\": [\n      {\"symbol\":\"*\",\"name\":\"Next\",\"type\":\"ON_HOLD\"},\n      {\"symbol\":\"?\",\"name\":\"Blocked\",\"type\":\"TODO\"},\n      {\"symbol\":\"/\",\"name\":\"In Progress\",\"type\":\"IN_PROGRESS\"},\n      {\"symbol\":\"-\",\"name\":\"Canceled\",\"type\":\"CANCELLED\"}\n    ]\n  }\n}",
+        "mac_inbox.md": "- [ ] #task Inbox chore ^inbox-chore\n",
+        "home.md": "- [x] #task Done later [completion:: 2026-09-29] ^done-later\n- [x] #task Evening [closed_at:: 2026-09-28T19:42] [completion:: 2026-09-28] ^evening\n- [x] #task Morning [closed_at:: 2026-09-28T08:03] [completion:: 2026-09-28] ^morning\n- [x] #task Untimed [completion:: 2026-09-28] ^untimed\n- [-] #task Cancelled [cancelled:: 2026-09-20] ^cancelled\n- [x] #task Undated living ^undated-living\n- [x] #task Hidden newest #hide [completion:: 2026-09-30] ^hidden-newest\n",
+        "work.md": "- [x] #task Gadget review [completion:: 2026-08-20] ^gadget-new\n- [x] #task Gadget review [completion:: 2026-08-15] ^gadget-old\n- [x] #task Tune the gadget [completion:: 2026-09-27] ^tune\n",
+        "done/old.md": "- [ ] #task Archived open ^archived-open\n"
+      },
+      "owner": "mac_inbox.md",
+      "query": "",
+      "rows": [
+        {
+          "disabled_reason": null,
+          "hidden": false,
+          "group": "completed",
+          "closed_at": null,
+          "block_id": "done-later",
+          "line": 1,
+          "link_target": "home",
+          "locator": "home",
+          "note_path": "home.md",
+          "replacement": "[[home#^done-later]]",
+          "status_symbol": "x",
+          "text": "Done later",
+          "closed": "2026-09-29"
+        },
+        {
+          "disabled_reason": null,
+          "hidden": false,
+          "group": "completed",
+          "closed_at": "2026-09-28T19:42",
+          "block_id": "evening",
+          "line": 2,
+          "link_target": "home",
+          "locator": "home",
+          "note_path": "home.md",
+          "replacement": "[[home#^evening]]",
+          "status_symbol": "x",
+          "text": "Evening",
+          "closed": "2026-09-28"
+        },
+        {
+          "disabled_reason": null,
+          "hidden": false,
+          "group": "completed",
+          "closed_at": "2026-09-28T08:03",
+          "block_id": "morning",
+          "line": 3,
+          "link_target": "home",
+          "locator": "home",
+          "note_path": "home.md",
+          "replacement": "[[home#^morning]]",
+          "status_symbol": "x",
+          "text": "Morning",
+          "closed": "2026-09-28"
+        },
+        {
+          "disabled_reason": null,
+          "hidden": false,
+          "group": "completed",
+          "closed_at": null,
+          "block_id": "untimed",
+          "line": 4,
+          "link_target": "home",
+          "locator": "home",
+          "note_path": "home.md",
+          "replacement": "[[home#^untimed]]",
+          "status_symbol": "x",
+          "text": "Untimed",
+          "closed": "2026-09-28"
+        },
+        {
+          "disabled_reason": null,
+          "hidden": false,
+          "group": "completed",
+          "closed_at": null,
+          "block_id": "tune",
+          "line": 3,
+          "link_target": "work",
+          "locator": "work",
+          "note_path": "work.md",
+          "replacement": "[[work#^tune]]",
+          "status_symbol": "x",
+          "text": "Tune the gadget",
+          "closed": "2026-09-27"
+        },
+        {
+          "disabled_reason": null,
+          "hidden": false,
+          "group": "completed",
+          "closed_at": null,
+          "block_id": "cancelled",
+          "line": 5,
+          "link_target": "home",
+          "locator": "home",
+          "note_path": "home.md",
+          "replacement": "[[home#^cancelled]]",
+          "status_symbol": "-",
+          "text": "Cancelled",
+          "closed": "2026-09-20"
+        },
+        {
+          "disabled_reason": null,
+          "hidden": false,
+          "group": "completed",
+          "closed_at": null,
+          "block_id": "gadget-new",
+          "line": 1,
+          "link_target": "work",
+          "locator": "work",
+          "note_path": "work.md",
+          "replacement": "[[work#^gadget-new]]",
+          "status_symbol": "x",
+          "text": "Gadget review",
+          "closed": "2026-08-20"
+        },
+        {
+          "disabled_reason": null,
+          "hidden": false,
+          "group": "completed",
+          "closed_at": null,
+          "block_id": "gadget-old",
+          "line": 2,
+          "link_target": "work",
+          "locator": "work",
+          "note_path": "work.md",
+          "replacement": "[[work#^gadget-old]]",
+          "status_symbol": "x",
+          "text": "Gadget review",
+          "closed": "2026-08-15"
+        },
+        {
+          "disabled_reason": null,
+          "hidden": false,
+          "group": "open",
+          "closed_at": null,
+          "block_id": "archived-open",
+          "line": 1,
+          "link_target": "done/old",
+          "locator": "old",
+          "note_path": "done/old.md",
+          "replacement": "[[done/old#^archived-open]]",
+          "status_symbol": " ",
+          "text": "Archived open",
+          "closed": null
+        },
+        {
+          "disabled_reason": null,
+          "hidden": false,
+          "group": "completed",
+          "closed_at": null,
+          "block_id": "undated-living",
+          "line": 6,
+          "link_target": "home",
+          "locator": "home",
+          "note_path": "home.md",
+          "replacement": "[[home#^undated-living]]",
+          "status_symbol": "x",
+          "text": "Undated living",
+          "closed": null
+        },
+        {
+          "disabled_reason": null,
+          "hidden": true,
+          "group": "completed",
+          "closed_at": null,
+          "block_id": "hidden-newest",
+          "line": 7,
+          "link_target": "home",
+          "locator": "home",
+          "note_path": "home.md",
+          "replacement": "[[home#^hidden-newest]]",
+          "status_symbol": "x",
+          "text": "Hidden newest #hide",
+          "closed": "2026-09-30"
+        }
+      ]
+    },
+    {
+      "name": "closed-scope-score-first",
+      "now": "2026-09-30 09:02:00",
+      "scope": "closed",
+      "vault": {
+        ".obsidian/plugins/obsidian-tasks-plugin/data.json": "{\n  \"globalFilter\": \"#task\",\n  \"statusSettings\": {\n    \"coreStatuses\": [\n      {\"symbol\":\" \",\"name\":\"Ready\",\"type\":\"TODO\"},\n      {\"symbol\":\"x\",\"name\":\"Done\",\"type\":\"DONE\"}\n    ],\n    \"customStatuses\": [\n      {\"symbol\":\"*\",\"name\":\"Next\",\"type\":\"ON_HOLD\"},\n      {\"symbol\":\"?\",\"name\":\"Blocked\",\"type\":\"TODO\"},\n      {\"symbol\":\"/\",\"name\":\"In Progress\",\"type\":\"IN_PROGRESS\"},\n      {\"symbol\":\"-\",\"name\":\"Canceled\",\"type\":\"CANCELLED\"}\n    ]\n  }\n}",
+        "mac_inbox.md": "- [ ] #task Inbox chore ^inbox-chore\n",
+        "home.md": "- [x] #task Done later [completion:: 2026-09-29] ^done-later\n- [x] #task Evening [closed_at:: 2026-09-28T19:42] [completion:: 2026-09-28] ^evening\n- [x] #task Morning [closed_at:: 2026-09-28T08:03] [completion:: 2026-09-28] ^morning\n- [x] #task Untimed [completion:: 2026-09-28] ^untimed\n- [-] #task Cancelled [cancelled:: 2026-09-20] ^cancelled\n- [x] #task Undated living ^undated-living\n- [x] #task Hidden newest #hide [completion:: 2026-09-30] ^hidden-newest\n",
+        "work.md": "- [x] #task Gadget review [completion:: 2026-08-20] ^gadget-new\n- [x] #task Gadget review [completion:: 2026-08-15] ^gadget-old\n- [x] #task Tune the gadget [completion:: 2026-09-27] ^tune\n",
+        "done/old.md": "- [ ] #task Archived open ^archived-open\n"
+      },
+      "owner": "mac_inbox.md",
+      "query": "gadget",
+      "rows": [
+        {
+          "disabled_reason": null,
+          "hidden": false,
+          "group": "completed",
+          "closed_at": null,
+          "block_id": "gadget-new",
+          "line": 1,
+          "link_target": "work",
+          "locator": "work",
+          "note_path": "work.md",
+          "replacement": "[[work#^gadget-new]]",
+          "status_symbol": "x",
+          "text": "Gadget review",
+          "closed": "2026-08-20"
+        },
+        {
+          "disabled_reason": null,
+          "hidden": false,
+          "group": "completed",
+          "closed_at": null,
+          "block_id": "gadget-old",
+          "line": 2,
+          "link_target": "work",
+          "locator": "work",
+          "note_path": "work.md",
+          "replacement": "[[work#^gadget-old]]",
+          "status_symbol": "x",
+          "text": "Gadget review",
+          "closed": "2026-08-15"
+        },
+        {
+          "disabled_reason": null,
+          "hidden": false,
+          "group": "completed",
+          "closed_at": null,
+          "block_id": "tune",
+          "line": 3,
+          "link_target": "work",
+          "locator": "work",
+          "note_path": "work.md",
+          "replacement": "[[work#^tune]]",
+          "status_symbol": "x",
+          "text": "Tune the gadget",
+          "closed": "2026-09-27"
         }
       ]
     }

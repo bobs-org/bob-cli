@@ -1111,6 +1111,40 @@ fn dry_run_human_says_would() {
 }
 
 #[test]
+fn dry_run_accepts_closed_living_linked_from_source() {
+    let (_temp, vault, day) = setup("bob-cli-rel-dry-closed-from");
+    write_toggle_task_settings(&vault);
+    write_file(
+        &vault.join("work.md"),
+        "- [x] #task Closed living [completion:: 2026-09-29] ^closed-id\n",
+    );
+    let human = bob_command()
+        .env("BOB_NOW", NOW)
+        .env("BOB_DAY_FILE", &day)
+        .env("NO_COLOR", "1")
+        .arg("capture")
+        .arg("--dry-run")
+        .arg("-b")
+        .arg(&vault)
+        .arg("--")
+        .arg("Note it ~~work:closed-id")
+        .output()
+        .expect("dry-run closed from");
+    assert_success(&human);
+    let text = stdout(&human);
+    assert!(text.contains("would now link here"), "{text}");
+    assert!(!vault.join("mac_inbox.md").exists());
+    let json = capture_json(&vault, &day, "Note it ~~work:closed-id");
+    assert_eq!(json["relation_updates"][0]["direction"], "from");
+    assert_eq!(json["relation_updates"][0]["action"], "added");
+    let work = read(&vault, "work.md");
+    assert!(
+        work.contains("- 🪢 **LINKS:** [[mac_inbox#^"),
+        "closed living source accepts ~~:\n{work}"
+    );
+}
+
+#[test]
 fn successor_relation_commits_report_offer_effect_and_release_warning() {
     let (_temp, vault, day) = setup("bob-cli-rel-successor-authoring");
     write_file(

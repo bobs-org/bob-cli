@@ -816,8 +816,16 @@ mod vectors_tests {
                 replacement: (0, 0),
             };
             let owner = expect_text(&vector["owner"]);
-            let (rows, _, _) =
-                candidates(vault_dir.path(), &field, owner, false, false);
+            let scope = vector.get("scope").and_then(|value| value.as_str());
+            let open_first = scope == Some("open");
+            let closed_tasks = scope == Some("closed");
+            let (rows, _, _) = candidates(
+                vault_dir.path(),
+                &field,
+                owner,
+                open_first,
+                closed_tasks,
+            );
             let (note_paths, _) =
                 capture_dependency_tasks::vault_note_paths(vault_dir.path());
             let index = NoteIndex::from_paths(note_paths);
@@ -881,6 +889,16 @@ mod vectors_tests {
                 );
                 assert_eq!(symbol.chars().count(), 1, "{name}");
                 assert_eq!(row.text, expect_text(&want["text"]), "{name}");
+                assert_eq!(
+                    row.closed.as_deref(),
+                    expect_optional_text(&want["closed"]),
+                    "{name}"
+                );
+                assert_eq!(
+                    row.closed_at.as_deref(),
+                    expect_optional_text(&want["closed_at"]),
+                    "{name}"
+                );
             }
         }
     }

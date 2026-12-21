@@ -86,6 +86,7 @@ workflow guide.
 - [`bob capture-related`](#bob-capture-related)
 - [`bob capture-rewrite`](#bob-capture-rewrite)
 - [`bob capture-complete`](#bob-capture-complete)
+- [Task picker scope](#task-picker-scope)
 - [Discovery commands](#discovery-commands)
 - [`bob capture-templates`](#bob-capture-templates)
 - [`bob capture-task-id`](#bob-capture-task-id)
@@ -2906,16 +2907,19 @@ slash escalates to [Go To Notes](#going-to-a-note-with). Human rows read
 nothing is insertable.
 
 Pass `-C`/`--closed-tasks` to list done and canceled tasks from the whole
-vault instead of the open rows. For `task_dependency`, `relation_to`,
-`relation_from`, and `wikilink_task`, the same flag requests the closed/archive
-history pool; of those, only `wikilink_task` uses the date order below and sends
-`closed`. Closed task rows come from the vault-wide task catalog (the same
+vault instead of the open rows. `task_goto`, `relation_to`, `relation_from`,
+and `wikilink_task` use the date order below and send `closed` / `closed_at`.
+`relation_from` Closed keeps only editable living-note sources (`done/`,
+daily notes, and read-only files are omitted). `task_dependency` still
+accepts `-C` for a closed/archive pool, but clients never toggle it.
+Closed task rows come from the vault-wide task catalog (the same
 catalog the `&` and `((` pickers use), filtered by the query.
 For an empty query they order newest close date first, with undated rows last;
 same-day closes order by `closed_at`, newest minute first, then rows without a
-minute; remaining ties go by `note_path` then `line`. For a non-empty query
-score comes first. Each closed row carries `group: "completed"`, an optional
-close date, and an optional `closed_at` minute
+minute; remaining ties go by `note_path` then `line`. `#hide` rows sort last.
+For a non-empty query score comes first. Each closed row carries
+`group: "completed"` when the task is not open, an optional close date, and
+an optional `closed_at` minute
 ([Task minutes](task-instants.md#json)).
 The navigation itself runs through bob-navigation-hotkeys'
 `obsidian://bob-goto-task` URI; see the [Go to task URI reference](reference/plugins/goto-task-uri.md).
@@ -3328,10 +3332,11 @@ returns the unfiltered snapshot.
 Pass `-O`/`--open-first` for the `&`, `~`/`~~`, or `((` picker to return
 open tasks outside `done/`. The response adds the top-level
 `omitted_closed_tasks` count for all omitted closed or archived task rows;
-the count is independent of the current query. When the query has no open
-match, refetch with `-C`/`--closed-tasks` to load closed/archive history.
-The flags are mutually exclusive. Without either flag, the full candidate
-list and its JSON bytes are unchanged.
+the count is independent of the current query. Clients request `-O` for
+Open scope and `-C`/`--closed-tasks` only on an explicit user toggle.
+A zero-match Open list never auto-merges history. The flags are mutually
+exclusive. Without either flag, the full candidate list and its JSON bytes
+are unchanged. See [Task picker scope](#task-picker-scope).
 
 Contract status: parsing, spans, needs, completion ranges, the candidate
 wire shape, and the discovery scan are frozen above, and `bob capture`
@@ -11963,6 +11968,61 @@ empty item start. `.` types `@` at an empty item start and after body text,
 directive menu opens, and whole-draft `/` and `//` open Go To Tasks and Go To
 Notes.
 
+## Task picker scope
+
+Eligible Bob task pickers open on **Open** tasks and switch to **Closed**
+history only when the user toggles: `⌘X` / `Mod+X` in Mac Capture and
+Obsidian, or `-C` / `--closed-tasks` on `bob capture-complete`. Clients
+request `-O` / `--open-first` for Open scope. Typing, backspace, and a
+zero-match Open list never merge history. The two flags are mutually
+exclusive. Without either flag, `bob capture-complete` keeps today's mixed
+catalog and its JSON bytes.
+
+**Eligible (Open default ⇄ Closed on toggle):** Obsidian Task Card Links to
+(`l`) and Linked from (`⇧L`); Obsidian `((` Task Wikilink Modal; Obsidian
+`((` prose LINK bands; Mac `/` Go To · Tasks, `((` Draft Task Wikilink,
+`~` / `=` Links To, `~~` Linked From; Mac Pull-In reason `((` bands.
+
+**Open-only (no toggle, no silent merge):** Mac `&` and Obsidian Depends on
+(`b`); Mac `*`, `:`, `^`, `!`, `+`, `@route+`, Similar tasks; Obsidian
+`⇧B` Blocks, Pomodoro `((`, `[[note^^`, and the successor card; Mac `//`
+keeps its own Show Archive / Show Notes toggle.
+
+**Partition.** Closed is `!open || in done/`. Open is the rest. The scopes
+never overlap and together cover the catalog. An unchecked task inside
+`done/` is Closed.
+
+**Closed order** (`order_closed_for_picker`): fuzzy score descending (typed
+query only), then `#hide` last, dated before undated, close date newest
+first (`[completion::]` for Done, `[cancelled::]` for Cancelled), same-day
+`closed_at` newest first with timed rows before untimed, then `note_path`
+and `line`. `-C` rows carry additive `closed` (`YYYY-MM-DD`) and
+`closed_at` (`YYYY-MM-DDTHH:MM`); flagless and `-O` omit both.
+`relation_from` Closed lists only editable Done and Cancelled tasks in
+living notes and omits `done/`, daily notes, and read-only files.
+
+**Lifecycle.** Every fresh trigger starts Open. The toggle is the only
+transition. Scope, filter text, and caret survive `~` / `=` flips, Relation
+Label, Add Block ID, Esc clearing a non-empty filter, and a Mac reopen chip
+on the same token. A new token starts Open. `⌘X` with highlighted filter
+text is native Cut (`cut_on_selection`).
+
+**Acceptance vectors CS1–CS10.** CS1: eligible pickers start Open with no
+closed or `done/` candidate rows. CS2: a query whose best fuzzy match is
+closed stays Open (or the zero-match state) until the toggle. CS3: a
+CURRENT closed link stays in Open and a toggle never lands on CURRENT.
+CS4: highlighted filter text Cuts; a collapsed caret toggles. CS5: Obsidian
+Links to can mark one open row and one closed row in one batch. CS6: `~` /
+`=` in Closed keeps Closed. CS7: Linked From Closed lists editable closed
+living-note sources newest first, with no `done/` or daily sources; CLI
+dry-run uses an identified id. CS8: `&` / Depends on stay open-only. CS9:
+Pull-In and prose `((` bands start Open per token. CS10: empty Closed
+filter is newest close first.
+
+See [Going to a task with `/`](#going-to-a-task-with),
+[Linking tasks with '~' and '~~'](#linking-tasks), and
+[`bob capture-complete`](#bob-capture-complete).
+
 ## `bob capture-complete`
 
 ```bash
@@ -12350,7 +12410,12 @@ is the owner's note, In Progress, Next, other open tasks, closed tasks
 in active notes, then `done/`. For `relation_from`, today's linked tasks
 (the running entry first) precede In Progress, Next, the owner's note,
 and other editable tasks. A query ranks by match score first, then these
-tiers. Rows carry `already_linked`, `existing_label`, the tie badge
+tiers. Pass `-C`/`--closed-tasks` for Closed history, newest close first,
+with additive `closed` / `closed_at` on each row (omitted on flagless and
+`-O`). `relation_from` Closed lists only editable Done and Cancelled
+tasks in living notes; `done/`, daily notes, and read-only files are
+omitted. Flagless and `-O` keep the order above. See
+[Task picker scope](#task-picker-scope). Rows carry `already_linked`, `existing_label`, the tie badge
 `dependency_tie` (`prerequisite` when the owner waits on the row,
 `dependent` when the row waits on the owner, omitted when neither;
 the deprecated alias `also_prerequisite` stays true exactly for
@@ -12716,8 +12781,8 @@ query ranks by score before that order. Each of these rows carries the task's
 close date as an optional `closed` (`YYYY-MM-DD`, omitted when the task line
 has none) and its close minute as an optional `closed_at`
 (`YYYY-MM-DDTHH:MM`, omitted unless the line carries a valid one; see
-[Task minutes](task-instants.md#json)). No other `((` response carries
-`closed` or `closed_at`.
+[Task minutes](task-instants.md#json)). Flagless and `-O` `((` responses
+omit `closed` and `closed_at`. `~` / `~~` `-C` rows carry the same fields.
 The replacement covers the `((query` token, including a closed
 `((query))`. The vault-scoped `picker` descriptor uses `kind:
 wikilink_task`, `scope_token: "(("`, `marker_range` equal to the

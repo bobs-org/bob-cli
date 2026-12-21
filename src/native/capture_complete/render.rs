@@ -418,6 +418,9 @@ pub(super) fn relation_line(item: &RelationCandidate) -> (String, String) {
         "[{}] {}  · {}  · {}",
         item.status_symbol, item.text, item.locator, item.group
     );
+    if let Some(closed) = &item.closed {
+        detail.push_str(&format!("  · closed {closed}"));
+    }
     if item.requires_block_id {
         if let Some(suggestion) = item.block_id_suggestions.first() {
             detail.push_str(&format!(" · needs ID (^{suggestion})"));

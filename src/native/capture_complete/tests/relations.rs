@@ -133,6 +133,283 @@ fn open_first_and_closed_history_modes_cover_dependency_relation_and_task_link_p
     }
 }
 
+fn write_closed_relation_settings(root: &Path) {
+    write_file(
+        &root.join(".obsidian/plugins/obsidian-tasks-plugin/data.json"),
+        r##"{
+          "globalFilter": "#task",
+          "statusSettings": {
+            "coreStatuses": [
+              {"symbol":" ","name":"Ready","type":"TODO"},
+              {"symbol":"x","name":"Done","type":"DONE"}
+            ],
+            "customStatuses": [
+              {"symbol":"*","name":"Next","type":"ON_HOLD"},
+              {"symbol":"?","name":"Blocked","type":"TODO"},
+              {"symbol":"/","name":"In Progress","type":"IN_PROGRESS"},
+              {"symbol":"-","name":"Canceled","type":"CANCELLED"}
+            ]
+          }
+        }"##,
+    );
+}
+
+fn closed_relation_fixture() -> TempDir {
+    let temp = TempDir::new("bob-cli-capture-complete-closed-relations");
+    write_closed_relation_settings(temp.path());
+    write_file(
+        &temp.path().join("mac_inbox.md"),
+        "- [ ] #task Owner ^owner\n",
+    );
+    write_file(
+        &temp.path().join("work.md"),
+        concat!(
+            "- [ ] #task Open living ^open-living\n",
+            "- [x] #task Done later [completion:: 2026-09-29] ^done-later\n",
+            "- [x] #task Evening [closed_at:: 2026-09-28T19:42] [completion:: 2026-09-28] ^evening\n",
+            "- [x] #task Morning [closed_at:: 2026-09-28T08:03] [completion:: 2026-09-28] ^morning\n",
+            "- [x] #task Untimed [completion:: 2026-09-28] ^untimed\n",
+            "- [-] #task Cancelled [cancelled:: 2026-09-20] ^cancelled\n",
+            "- [x] #task Undated living ^undated-living\n",
+            "- [x] #task Hidden newest #hide [completion:: 2026-09-30] ^hidden-newest\n",
+            "- [x] #task Idless closed [completion:: 2026-09-10]\n",
+            "- [x] #task Gadget review [completion:: 2026-08-20] ^gadget-new\n",
+            "- [x] #task Gadget review [completion:: 2026-08-15] ^gadget-old\n",
+            "- [x] #task Tune the gadget [completion:: 2026-09-27] ^tune\n",
+        ),
+    );
+    write_file(
+        &temp.path().join("done/old.md"),
+        concat!(
+            "- [x] #task Archived done [completion:: 2026-09-05] ^archived-done\n",
+            "- [ ] #task Archived open ^archived-open\n",
+        ),
+    );
+    write_file(
+        &temp.path().join("2026/20260929.md"),
+        "- [x] #task Daily done [completion:: 2026-09-15] ^daily-done\n",
+    );
+    write_file(
+        &temp.path().join("locked.md"),
+        "- [x] #task Locked closed [completion:: 2026-09-12] ^locked-closed\n",
+    );
+    let locked = temp.path().join("locked.md");
+    let mut permissions = std::fs::metadata(&locked)
+        .expect("locked metadata")
+        .permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(&locked, permissions).expect("lock note");
+    temp
+}
+
+fn relation_mode_rows(
+    temp: &TempDir,
+    raw: &str,
+    open_first: bool,
+    closed_tasks: bool,
+) -> (CaptureCompleteResult, Vec<serde_json::Value>) {
+    let value = result_with_modes(
+        temp.path(),
+        raw,
+        raw.len(),
+        open_first,
+        closed_tasks,
+        false,
+        false,
+    );
+    let json = serde_json::to_value(&value).expect("json");
+    let rows = json["candidates"].as_array().expect("rows").clone();
+    (value, rows)
+}
+
+fn row_ids(rows: &[serde_json::Value]) -> Vec<String> {
+    rows.iter()
+        .map(|row| {
+            row["block_id"]
+                .as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| {
+                    format!("idless:{}", row["text"].as_str().unwrap_or(""))
+                })
+        })
+        .collect()
+}
+
+fn assert_no_closed_wire_fields(rows: &[serde_json::Value], raw: &str) {
+    assert!(
+        rows.iter().all(|row| {
+            row.get("closed").is_none() && row.get("closed_at").is_none()
+        }),
+        "flagless/-O rows must omit closed wire fields for {raw}: {rows:?}"
+    );
+}
+
+#[test]
+fn relation_closed_tasks_order_newest_close_first_and_carry_wire_fields() {
+    let cache_home = tempfile::tempdir().expect("cache home");
+    let _guard = isolate_catalog_env(cache_home.path());
+    let temp = closed_relation_fixture();
+    let raw = "Use this @mac_inbox+owner ~";
+    let (value, rows) = relation_mode_rows(&temp, raw, false, true);
+    assert_eq!(value.context, Some(CompletionContext::RelationTo));
+    assert_eq!(
+        row_ids(&rows),
+        vec![
+            "done-later",
+            "evening",
+            "morning",
+            "untimed",
+            "tune",
+            "cancelled",
+            "daily-done",
+            "locked-closed",
+            "idless:Idless closed",
+            "archived-done",
+            "gadget-new",
+            "gadget-old",
+            "archived-open",
+            "undated-living",
+            "hidden-newest",
+        ],
+        "{rows:?}"
+    );
+    let evening = find_row(&rows, "evening");
+    assert_eq!(evening["closed"], "2026-09-28");
+    assert_eq!(evening["closed_at"], "2026-09-28T19:42");
+    let done_later = find_row(&rows, "done-later");
+    assert_eq!(done_later["closed"], "2026-09-29");
+    assert!(done_later.get("closed_at").is_none(), "{done_later}");
+    let cancelled = find_row(&rows, "cancelled");
+    assert_eq!(cancelled["closed"], "2026-09-20");
+    assert_eq!(cancelled["status_symbol"], "-");
+    let undated = find_row(&rows, "undated-living");
+    assert!(undated.get("closed").is_none(), "{undated}");
+    assert!(undated.get("closed_at").is_none(), "{undated}");
+    let archived_open = find_row(&rows, "archived-open");
+    assert_eq!(archived_open["group"], "open");
+    let idless = rows
+        .iter()
+        .find(|row| row["text"] == "Idless closed")
+        .expect("idless closed");
+    assert!(idless["block_id"].is_null(), "{idless}");
+    assert_eq!(idless["requires_block_id"], true);
+    assert_eq!(idless["replacement"], "");
+    let lines = candidate_lines(&value.candidates, value.context);
+    assert!(
+        lines
+            .iter()
+            .any(|(_, detail)| detail.contains("closed 2026-09-29")),
+        "human closed date: {lines:?}"
+    );
+}
+
+#[test]
+fn relation_from_closed_admits_editable_living_and_omits_archives() {
+    let cache_home = tempfile::tempdir().expect("cache home");
+    let _guard = isolate_catalog_env(cache_home.path());
+    let temp = closed_relation_fixture();
+    let raw = "Use this @mac_inbox+owner ~~";
+    let (value, rows) = relation_mode_rows(&temp, raw, false, true);
+    assert_eq!(value.context, Some(CompletionContext::RelationFrom));
+    assert_eq!(
+        row_ids(&rows),
+        vec![
+            "done-later",
+            "evening",
+            "morning",
+            "untimed",
+            "tune",
+            "cancelled",
+            "idless:Idless closed",
+            "gadget-new",
+            "gadget-old",
+            "undated-living",
+            "hidden-newest",
+        ],
+        "{rows:?}"
+    );
+    assert!(
+        rows.iter().all(|row| {
+            let path = row["note_path"].as_str().unwrap_or("");
+            !path.starts_with("done/") && !path.starts_with("2026/")
+        }),
+        "~~ -C must omit done/ and daily sources: {rows:?}"
+    );
+    assert!(
+        rows.iter().all(|row| row["block_id"] != "locked-closed"),
+        "~~ -C must omit read-only files: {rows:?}"
+    );
+    let evening = find_row(&rows, "evening");
+    assert_eq!(evening["closed"], "2026-09-28");
+    assert_eq!(evening["closed_at"], "2026-09-28T19:42");
+    assert_eq!(evening["replacement"], "~~work:evening");
+    let idless = rows
+        .iter()
+        .find(|row| row["text"] == "Idless closed")
+        .expect("idless closed");
+    assert_eq!(idless["requires_block_id"], true);
+    assert_eq!(idless["replacement"], "");
+}
+
+#[test]
+fn relation_flagless_and_open_first_omit_closed_wire_fields() {
+    let cache_home = tempfile::tempdir().expect("cache home");
+    let _guard = isolate_catalog_env(cache_home.path());
+    let temp = closed_relation_fixture();
+    for raw in [
+        "Use this @mac_inbox+owner ~",
+        "Use this @mac_inbox+owner ~~",
+    ] {
+        let (flagless_value, flagless) =
+            relation_mode_rows(&temp, raw, false, false);
+        assert_no_closed_wire_fields(&flagless, raw);
+        let flagless_bytes =
+            serde_json::to_vec(&flagless_value).expect("flagless bytes");
+        let again = serde_json::to_vec(&result_with_modes(
+            temp.path(),
+            raw,
+            raw.len(),
+            false,
+            false,
+            false,
+            false,
+        ))
+        .expect("flagless bytes again");
+        assert_eq!(flagless_bytes, again, "flagless bytes stable: {raw}");
+        let (_, open) = relation_mode_rows(&temp, raw, true, false);
+        assert_no_closed_wire_fields(&open, raw);
+        assert!(
+            open.iter().all(|row| {
+                row["block_id"] != "done-later"
+                    && row["block_id"] != "cancelled"
+                    && row["block_id"] != "archived-done"
+                    && !row["note_path"]
+                        .as_str()
+                        .is_some_and(|path| path.starts_with("done/"))
+            }),
+            "open-first included history for {raw}: {open:?}"
+        );
+    }
+}
+
+#[test]
+fn relation_closed_query_ranks_by_score_then_date() {
+    let cache_home = tempfile::tempdir().expect("cache home");
+    let _guard = isolate_catalog_env(cache_home.path());
+    let temp = closed_relation_fixture();
+    for raw in [
+        "Use this @mac_inbox+owner ~gadget",
+        "Use this @mac_inbox+owner ~~gadget",
+    ] {
+        let (_, rows) = relation_mode_rows(&temp, raw, false, true);
+        assert_eq!(
+            row_ids(&rows),
+            vec!["gadget-new", "gadget-old", "tune"],
+            "{raw}: {rows:?}"
+        );
+    }
+}
+
 #[test]
 fn relation_target_contexts_use_directional_markers_and_owner_links() {
     let cache_home = tempfile::tempdir().expect("cache home");

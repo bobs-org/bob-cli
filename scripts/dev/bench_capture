@@ -100,6 +100,7 @@ class CaptureLane:
     draft_attr: Optional[str] = None
     sigil: Optional[str] = None
     strip_commit_caches: bool = False
+    extra_complete_flags: Tuple[str, ...] = ()
 
 
 # Fixed shapes for the capture-panel keystroke lanes. Vault-specific ids are
@@ -119,9 +120,27 @@ LANES = (
     CaptureLane("complete-caret", "complete", sigil="^"),
     CaptureLane("complete-amp", "complete", sigil="&"),
     CaptureLane("complete-tilde", "complete", sigil="~"),
+    CaptureLane(
+        "complete-tilde-closed",
+        "complete",
+        sigil="~",
+        extra_complete_flags=("-C",),
+    ),
+    CaptureLane(
+        "complete-tilde-from-closed",
+        "complete",
+        sigil="~~",
+        extra_complete_flags=("-C",),
+    ),
     CaptureLane("complete-bang", "complete", sigil="!"),
     CaptureLane("complete-star", "complete", "star"),
     CaptureLane("complete-wikilink-task", "complete", sigil="(("),
+    CaptureLane(
+        "complete-wikilink-task-open-first",
+        "complete",
+        sigil="((",
+        extra_complete_flags=("-O",),
+    ),
     CaptureLane("complete-wikilink-note", "complete", sigil="[["),
     CaptureLane("complete-wikilink-note-query", "complete", sigil="[[d"),
     CaptureLane("complete-work-log", "complete", sigil="x th"),
@@ -524,10 +543,13 @@ def complete(
     )
 
 
-def complete_argv(draft: str) -> Tuple[str, ...]:
+def complete_argv(
+    draft: str, extra_flags: Sequence[str] = ()
+) -> Tuple[str, ...]:
     return (
         "capture-complete",
         "--all-tasks",
+        *extra_flags,
         "--cursor",
         str(utf8_len(draft)),
         "--format",
@@ -576,7 +598,9 @@ def targets_argv() -> Tuple[str, ...]:
 def lane_argv(lane: CaptureLane, drafts: DiscoveredDrafts) -> Tuple[str, ...]:
     draft = getattr(drafts, lane.draft_attr) if lane.draft_attr else None
     if lane.kind == "complete":
-        return complete_argv(lane.sigil or draft or "")
+        return complete_argv(
+            lane.sigil or draft or "", lane.extra_complete_flags
+        )
     if lane.kind == "complete-field-key":
         return complete_argv(drafts.field_key)
     if lane.kind == "rewrite":
@@ -824,7 +848,9 @@ def build_parser() -> argparse.ArgumentParser:
             "Lanes: parse-plain, parse-typed, parse-link, complete-hash, "
             "complete-eq, complete-plus, complete-colon, complete-slash, "
             "complete-at, complete-field-key, complete-caret, complete-amp, complete-tilde, "
+            "complete-tilde-closed, complete-tilde-from-closed, "
             "complete-bang, complete-star, complete-wikilink-task, "
+            "complete-wikilink-task-open-first, "
             "complete-wikilink-note, complete-wikilink-note-query, "
             "complete-record-ref, complete-record-wikilink-note, rewrite-alias, "
             "rewrite-record-comma, dry-run-plain, "

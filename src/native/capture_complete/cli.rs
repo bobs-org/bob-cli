@@ -248,7 +248,9 @@ retained for one release train); read-only sources and malformed source LINKS li
 are disabled in `relation_from`. Pass -O/--open-first for `&`, `~`, `~~`, and \
 `((` to return open tasks outside `done/` with an additive \
 `omitted_closed_tasks` count. Pass -C/--closed-tasks instead to list closed \
-and archived history; the two flags are mutually exclusive. A `|label` field opens `relation_label`, whose \
+history newest close first with additive `closed` / `closed_at`; `~~` Closed \
+keeps editable living-note sources and omits `done/`, daily notes, and \
+read-only files. The two flags are mutually exclusive. A `|label` field opens `relation_label`, whose \
 suggestions count labels across all LINKS lines and return canonical `|label` \
 or `|\"multi word\"` replacements. A `||label` probe keeps the `||` spelling \
 in `replacement`, gains `one_off: true`, and every row also carries \
@@ -475,7 +477,7 @@ pub(super) fn closed_tasks_arg() -> Arg {
         .short('C')
         .action(ArgAction::SetTrue)
         .help(
-            "List closed task history instead of open rows (task_goto, &, ~, and (( contexts)",
+            "List closed task history instead of open rows (task_goto, &, ~, ~~, and ((; ~~ Closed is editable living-note sources)",
         )
 }
 
@@ -486,7 +488,7 @@ pub(super) fn open_first_arg() -> Arg {
         .action(ArgAction::SetTrue)
         .conflicts_with("closed-tasks")
         .help(
-            "Return open non-archive rows for &, ~, and (( plus an omitted-history count",
+            "Return open non-archive rows for &, ~, ~~, and (( plus an omitted-history count",
         )
 }
 

@@ -598,6 +598,15 @@ pub(super) struct RelationCandidate {
     pub(super) line: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) task_kind: Option<&'static str>,
+    /// The task's close date. Only `--closed-tasks` rows carry it, so the
+    /// flagless and open-first responses keep their bytes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) closed: Option<String>,
+    /// The close minute (`YYYY-MM-DDTHH:MM`) beside `closed`. Only
+    /// `--closed-tasks` rows whose line carries a valid `closed_at` have
+    /// it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) closed_at: Option<String>,
 }
 
 /// One canonical relation label suggestion. Corpus rows carry an occurrence

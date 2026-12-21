@@ -240,6 +240,56 @@ class BenchCaptureTests(unittest.TestCase):
             bench_capture.row_count('{"count": 4, "targets": [{}, {}]}'), 2
         )
 
+    def test_closed_complete_lanes_pass_scope_flags(self):
+        drafts = SimpleNamespace()
+        closed = bench_capture.LANE_BY_NAME["complete-tilde-closed"]
+        from_closed = bench_capture.LANE_BY_NAME["complete-tilde-from-closed"]
+        open_first = bench_capture.LANE_BY_NAME[
+            "complete-wikilink-task-open-first"
+        ]
+        self.assertEqual(
+            bench_capture.lane_argv(closed, drafts),
+            (
+                "capture-complete",
+                "--all-tasks",
+                "-C",
+                "--cursor",
+                "1",
+                "--format",
+                "json",
+                "--",
+                "~",
+            ),
+        )
+        self.assertEqual(
+            bench_capture.lane_argv(from_closed, drafts),
+            (
+                "capture-complete",
+                "--all-tasks",
+                "-C",
+                "--cursor",
+                "2",
+                "--format",
+                "json",
+                "--",
+                "~~",
+            ),
+        )
+        self.assertEqual(
+            bench_capture.lane_argv(open_first, drafts),
+            (
+                "capture-complete",
+                "--all-tasks",
+                "-O",
+                "--cursor",
+                "2",
+                "--format",
+                "json",
+                "--",
+                "((",
+            ),
+        )
+
     def test_only_selection_keeps_canonical_order(self):
         selected = bench_capture.selected_lanes(
             ["capture-targets,parse-plain", "complete-plus"]

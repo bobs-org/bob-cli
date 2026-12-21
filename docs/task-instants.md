@@ -258,15 +258,17 @@ reported only when its date equals the date beside it.
 | Surface | Date | Minute |
 | --- | --- | --- |
 | `bob capture-complete` `wikilink_task` rows with `-C` / `--closed-tasks` | `closed` | `closed_at` |
+| `bob capture-complete` `relation_to` / `relation_from` rows with `-C` / `--closed-tasks` | `closed` | `closed_at` |
 | `bob capture-complete` `task_goto` closed rows | `closed` | `closed_at` |
 | `bob capture-parse` Go To landing (`@route^block-id`) | `closed` | `closed_at` |
 | `bob capture-related` match rows (drafts and `--query`) | `closed.date` | `closed_at` |
 | `bob freshness list` queue rows | `created` | `created_at` |
 | `bob projects list` projects | `closed_on` | `closed_at` |
 
-The closed-only pickers (`-C` / `--closed-tasks` for `/` and `((`) still
-order newest close date first; same-day closes then order by `closed_at`,
-newest minute first, with rows that carry no minute after the timed ones.
+The closed-only pickers (`-C` / `--closed-tasks` for `/`, `((`, `~`, and
+`~~`) still order newest close date first; same-day closes then order by
+`closed_at`, newest minute first, with rows that carry no minute after the
+timed ones. `~~` Closed omits `done/` and daily-note sources.
 
 ## Witness rule
 

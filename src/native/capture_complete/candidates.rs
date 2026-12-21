@@ -3050,14 +3050,25 @@ pub(super) fn relation_candidates(
     let owner_links = owner_identity
         .as_ref()
         .and_then(|identity| links.get(identity));
-    let mut ordered = relation_picker_order(
-        bob_dir,
-        &discovered.tasks,
-        query,
-        Some(owner_note),
-        direction,
-        &ledger,
-    );
+    let mut ordered = if closed_tasks {
+        let mut ordered = capture_dependency_tasks::order_closed_for_picker(
+            &discovered.tasks,
+            query,
+        );
+        if direction == RelationDirection::From {
+            ordered.retain(|task| !is_relation_source_read_only(bob_dir, task));
+        }
+        ordered
+    } else {
+        relation_picker_order(
+            bob_dir,
+            &discovered.tasks,
+            query,
+            Some(owner_note),
+            direction,
+            &ledger,
+        )
+    };
     let omitted_closed_tasks = open_first.then(|| {
         discovered
             .tasks
@@ -3073,10 +3084,6 @@ pub(super) fn relation_candidates(
                 && !crate::native::done_archive::is_archive_path(Path::new(
                     &task.note_path,
                 ))
-        });
-    } else if closed_tasks {
-        ordered.retain(|task| {
-            capture_dependency_tasks::is_closed_or_archived(task)
         });
     }
     let candidates = ordered
@@ -3187,6 +3194,10 @@ pub(super) fn relation_candidates(
                 depth: task.depth,
                 line: task.line,
                 task_kind: task.task_kind,
+                closed: closed_tasks.then(|| task.closed_on.clone()).flatten(),
+                closed_at: closed_tasks
+                    .then(|| task.closed_at.clone())
+                    .flatten(),
             }
         })
         .collect::<Vec<_>>();
