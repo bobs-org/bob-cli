@@ -874,7 +874,17 @@ pub(super) fn parse_capture_item_with_sase<'a>(
     }
 
     let resolved =
-        super::directive::resolve_item_scoped(&directive_occurrences).ok();
+        match super::directive::resolve_item_scoped(&directive_occurrences) {
+            Ok(directives) => Some(directives),
+            Err(error) if masked_item.list.is_some() => {
+                return Err(item_scoped_error(
+                    &directive_occurrences,
+                    error,
+                    options.task_tag_catalog(),
+                ));
+            }
+            Err(_) => None,
+        };
     let clip = masked_item.lines.first().and_then(|parent| {
         super::clip_placement::clip_request_in_range(
             &directive_occurrences,

@@ -172,6 +172,45 @@ fn execution_list_refusals_carry_stable_codes() {
 }
 
 #[test]
+fn execution_list_bullet_directive_errors_match_blank_line() {
+    // bob-cli-11u: unknown, unfinished, and repeated item directives on
+    // `@route` list bullets must refuse with the same codes as blank-line
+    // items instead of silently dropping the directive.
+    for (list_raw, blank_raw, code) in [
+        (
+            "@dev\n- Draft copy %xyz",
+            "Draft copy @dev %xyz",
+            "unknown_directive",
+        ),
+        (
+            "@dev\n- Draft copy %",
+            "Draft copy @dev %",
+            "incomplete_directive",
+        ),
+        (
+            "@dev\n- Draft copy %n %n",
+            "Draft copy @dev %n %n",
+            "duplicate_capture_marker",
+        ),
+    ] {
+        let list_error = parse_draft(list_raw).unwrap_err();
+        assert_eq!(list_error.code, Some(code), "{list_raw}");
+        let blank_error = parse_draft(blank_raw).unwrap_err();
+        assert_eq!(blank_error.code, Some(code), "{blank_raw}");
+    }
+
+    // A bad later bullet refuses the whole draft.
+    let error =
+        parse_draft("@dev\n- Good bullet\n- Bad bullet %xyz").unwrap_err();
+    assert_eq!(error.code, Some("unknown_directive"));
+
+    // Escaped literals stay prose.
+    let draft = parse_draft("@dev\n- Draft copy \\%xyz")
+        .expect("escaped directive parses");
+    assert_eq!(draft.items[0].parsed.body, "Draft copy %xyz");
+}
+
+#[test]
 fn execution_lone_route_is_note_pull() {
     // NP24 pins the adjacent grammar: a header plus bullets stays a list.
     let list = parse_draft("@sase\n- Call the bank").expect("list parses");
