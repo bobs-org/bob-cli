@@ -528,7 +528,7 @@ Each record carries:
 | `eligible` | The lane allows dispatch |
 | `mode` | `agent` from `#agent`; `agent_plan` or `agent_research` when any retired tag is on the line, even second; otherwise null. Retired values are refusal signals, not launch modes |
 | `parent_chain[]` | The residence note, then each `parent` up to the root: `stem`, `path`, `kind` (`area`, `project`, `notebook`, `album`, `record`, or `note`), `project_name_aliases[]`, and frontmatter `sase_project` or null |
-| `sase_block` | Structured state for the task's direct SASE fence: `state` is `absent`, `present`, or `invalid`; `text` and full `sha256:` `revision` are set only when present; `line` is the one-based opener (or null); `diagnostics[]` contains `{code, line, message}` for invalid blocks |
+| `sase_block` | Structured state for the task's direct SASE fence: `state` is `absent`, `present`, or `invalid`; `text` and full `sha256:` `revision` are set only when present; `line` is the one-based opener (or null); `diagnostics[]` contains `{code, line, message}` for invalid blocks. Schema 2 reports a well-formed fence that names a machine as `invalid` with `named_sase_machine` so today's dispatch refuses it instead of running it on athena |
 | `snapshot` | [Ordered task content](reference/json-outputs.md#agent-request-snapshots) in `title_parts[]`, `rows[]`, `attachments[]`, `metadata`, and `relations[]`, alongside the original `title`, `reqs[]`, `notes[]`, and vault-relative `images[]` |
 | `flags` | `gmail` (a mail link on the line or a direct wire bullet), `recurring` (a `repeat` field), `prj_line` (`^prj`) |
 | `agent_links[]` | `[[<agents.folder>/…]]` links on the line as `{target, stem, alias}` |
@@ -566,14 +566,17 @@ Each `notes` entry has `{stamp, signer, depth, text}`.
 well-formed nonempty direct fence is `present`; its `text` preserves payload
 bytes after structural indentation and the single framing line break are
 removed. `revision` is `sha256:` plus the lowercase SHA-256 of that exact
-UTF-8 text. Duplicate, unclosed, or uncertainly indented direct fences are
-`invalid`; Bob reports every affected opener using `duplicate_sase_block`,
-`unclosed_sase_block`, or `ambiguous_sase_block_indent`. A conflict never
-selects a recipe. The entire fence stays out of snapshots, requirement and
-note rows, links, flags, and attachment discovery, including when the fence is
-invalid. The task and recipe bytes participate in both `digest` and
-`intent_digest`, so claim, anchor, refusal, and file reads become stale after
-any exact recipe edit.
+UTF-8 text (payload bytes only; the opener's machine is not hashed into
+`revision`). Duplicate, unclosed, extra-info, or uncertainly indented direct
+fences are `invalid`; Bob reports every affected opener using
+`duplicate_sase_block`, `unclosed_sase_block`, `ambiguous_sase_block_indent`,
+or `invalid_sase_opener`. A well-formed fence that names a machine is also
+`invalid` on schema 2 (`named_sase_machine`) until requests schema 3. A
+conflict never selects a recipe. The entire fence stays out of snapshots,
+requirement and note rows, links, flags, and attachment discovery, including
+when the fence is invalid. The task and recipe bytes participate in both
+`digest` and `intent_digest`, so claim, anchor, refusal, and file reads become
+stale after any exact recipe edit, including a machine-only opener change.
 
 ### Guarded task file reads {#guarded-task-image-reads}
 
@@ -623,6 +626,15 @@ config names that host:
 ```yaml
 agents:
   writer: athena
+  machines:
+    - name: athena
+      label: home server
+      color: blue
+      key: t
+    - name: apollo
+      label: rendezvous server
+      color: orange
+      key: p
 ```
 
 Dispatch-origin writes check the pin before they read the vault:
@@ -630,11 +642,11 @@ Dispatch-origin writes check the pin before they read the vault:
 `bob agents refuse`. The pin fails closed: when `agents.writer` is unset, or
 names another host, the write exits 2 with `not_writer`, and the message
 names this host, the configured host, and the `agents.writer` key. A value
-that is not a nonempty string refuses with `config_invalid`. Hosts compare
-as the `HOSTNAME` (else `hostname`) slug, lower-cased. Manual binds
-(`origin: bind`), `list`, and `show` never read the pin, so
-`bob agents bind` keeps working on every host even when the pin is unset or
-malformed.
+that is not a nonempty string, or a malformed `agents.machines` list, refuses
+with `config_invalid`. Hosts compare as the `HOSTNAME` (else `hostname`) slug,
+lower-cased. Manual binds (`origin: bind`), `list`, and `show` never read the
+pin or a malformed machines list, so `bob agents bind` keeps working on every
+host even when the pin is unset or malformed.
 
 ## Anchor {#anchor}
 

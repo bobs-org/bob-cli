@@ -710,3 +710,39 @@ fn empty_sase_preload_option_permits_only_inline_task_sase_block() {
         );
     }
 }
+
+#[test]
+fn a_child_fence_may_name_a_machine_or_refuse_an_invalid_opener() {
+    let named =
+        exec_sase_item("@work Fix preview\n```sase @Apollo\n#plan\n```")
+            .expect("named child fence");
+    let set = named.sase_block.set().expect("set");
+    assert_eq!(set.machine.as_deref(), Some("apollo"));
+    assert!(set.opener_valid);
+    assert_eq!(set.payload, "#plan");
+
+    let empty = exec_sase_item("@work Fix preview\n```sase @apollo\n```")
+        .expect("machine-only child fence");
+    let empty_set = empty.sase_block.set().expect("set");
+    assert_eq!(empty_set.machine.as_deref(), Some("apollo"));
+    assert!(empty_set.payload.trim().is_empty());
+    let ed_empty = edit_sase("@work Fix preview\n```sase @apollo\n```");
+    assert!(
+        !ed_empty.items[0].needs.contains(&Need::SasePayload),
+        "{:?}",
+        ed_empty.items[0].needs
+    );
+
+    let err = exec_sase_coded("@work Fix preview\n```sase extra\n#plan\n```")
+        .expect_err("invalid opener");
+    assert_eq!(err.code, Some("invalid_sase_opener"), "{err:?}");
+    let ed = edit_sase("@work Fix preview\n```sase extra\n#plan\n```");
+    assert!(
+        ed.items[0]
+            .diagnostics
+            .iter()
+            .any(|diag| diag.code == "invalid_sase_opener"),
+        "{:?}",
+        ed.items[0].diagnostics
+    );
+}

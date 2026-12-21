@@ -21,12 +21,15 @@ use super::model::{
 use crate::native::markdown::{
     closes_fence, fence_marker, opener_info_start, strip_indent,
 };
+use crate::native::sase_opener::{self, SaseOpener};
 use crate::native::task_tags;
 
 pub(crate) const DUPLICATE_SASE_BLOCK_CODE: &str = "duplicate_sase_block";
 pub(crate) const UNCLOSED_SASE_BLOCK_CODE: &str = "unclosed_sase_block";
 pub(crate) const INCOMPLETE_SASE_BLOCK_CODE: &str = "incomplete_sase_block";
 pub(crate) const INVALID_SASE_BLOCK_CODE: &str = "invalid_sase_block";
+pub(crate) const INVALID_SASE_OPENER_CODE: &str =
+    sase_opener::INVALID_SASE_OPENER;
 pub(crate) const MISPLACED_SASE_CLEAR_CODE: &str = "misplaced_sase_clear";
 pub(crate) const UNSUPPORTED_SASE_BLOCK_CODE: &str = "unsupported_sase_block";
 
@@ -121,6 +124,11 @@ pub(crate) fn payload_source_infos(
 pub(crate) struct SaseBlockSet {
     pub(crate) syntax: SaseBlockSyntax,
     pub(crate) payload: String,
+    /// Canonical machine slug parsed from a child fence opener.
+    pub(crate) machine: Option<String>,
+    /// `false` when the opener starts with `sase` but is not `sase` or
+    /// `sase @machine`.
+    pub(crate) opener_valid: bool,
     /// Delimiter (`%sase:`) or fence opener line byte range.
     pub(crate) marker_range: (usize, usize),
     /// Full byte range of the SASE gesture (`%sase: ...` or opener..=closer/EOF).
@@ -186,6 +194,8 @@ pub(crate) struct RawSaseFence {
     pub(crate) body_lines: Vec<SasePayloadLine>,
     pub(crate) payload: String,
     pub(crate) closed: bool,
+    pub(crate) machine: Option<String>,
+    pub(crate) opener_valid: bool,
 }
 
 impl RawSaseFence {
@@ -200,6 +210,8 @@ impl RawSaseFence {
         SaseBlockSet {
             syntax: SaseBlockSyntax::ChildFence,
             payload: self.payload,
+            machine: self.machine,
+            opener_valid: self.opener_valid,
             marker_range: self.opener_range,
             block_range: self.block_range,
             payload_ranges,
@@ -233,13 +245,20 @@ pub(crate) fn scan_child_fences(
             continue;
         };
         let info_start = opener_info_start(open_line.text, &marker);
-        if !open_line.text[info_start..]
-            .trim()
-            .eq_ignore_ascii_case("sase")
-        {
+        let opener =
+            sase_opener::parse_sase_opener(&open_line.text[info_start..]);
+        if !opener.is_sase() {
             index += 1;
             continue;
         }
+        let (machine, opener_valid) = match opener {
+            SaseOpener::Valid { machine } => (machine, true),
+            SaseOpener::Invalid => (None, false),
+            SaseOpener::NotSase => {
+                index += 1;
+                continue;
+            }
+        };
 
         let mut close_line_index = None;
         let mut look = index + 1;
@@ -301,6 +320,8 @@ pub(crate) fn scan_child_fences(
             body_lines,
             payload,
             closed,
+            machine,
+            opener_valid,
         });
         index = end_line_index + 1;
     }
@@ -393,6 +414,8 @@ impl RawSaseTailHit {
         SaseBlockSet {
             syntax: SaseBlockSyntax::InlineTail,
             payload: self.payload,
+            machine: None,
+            opener_valid: true,
             marker_range: self.delimiter_range,
             block_range: self.block_range,
             payload_ranges,
@@ -664,6 +687,26 @@ pub(crate) fn empty_sase_block_error(syntax: SaseBlockSyntax) -> String {
     }
 }
 
+pub(crate) fn invalid_sase_opener_error() -> String {
+    "write `sase` or `sase @machine` as the child fence info".to_string()
+}
+
+fn is_machine_only_set(set: &SaseBlockSet) -> bool {
+    set.opener_valid
+        && set.closed
+        && set.payload.trim().is_empty()
+        && set.machine.is_some()
+}
+
+fn empty_set_is_incomplete(
+    set: &SaseBlockSet,
+    allow_empty_sase_preload: bool,
+) -> bool {
+    set.payload.trim().is_empty()
+        && !is_machine_only_set(set)
+        && !is_allowed_empty_sase_preload(set, allow_empty_sase_preload)
+}
+
 pub(crate) fn incomplete_sase_token_error() -> String {
     "`%sase` is incomplete: write `%sase: <payload>` to set a SASE block, or `%sase!` to clear an existing one".to_string()
 }
@@ -774,15 +817,19 @@ pub(crate) fn pre_check_strict_sase_item(
             }
         }
         SaseGesture::Set(set) => {
+            if !set.opener_valid {
+                return Err((
+                    INVALID_SASE_OPENER_CODE,
+                    invalid_sase_opener_error(),
+                ));
+            }
             if !set.closed {
                 return Err((
                     UNCLOSED_SASE_BLOCK_CODE,
                     unclosed_sase_block_error(),
                 ));
             }
-            if set.payload.trim().is_empty()
-                && !is_allowed_empty_sase_preload(set, allow_empty_sase_preload)
-            {
+            if empty_set_is_incomplete(set, allow_empty_sase_preload) {
                 return Err((
                     INCOMPLETE_SASE_BLOCK_CODE,
                     empty_sase_block_error(set.syntax),
@@ -858,18 +905,27 @@ pub(crate) fn finalize_strict_sase_block(
             _ => Err((MISPLACED_SASE_CLEAR_CODE, misplaced_sase_clear_error())),
         },
         SaseGesture::Set(set) => {
+            if !set.opener_valid {
+                return Err((
+                    INVALID_SASE_OPENER_CODE,
+                    invalid_sase_opener_error(),
+                ));
+            }
             if !set.closed {
                 return Err((
                     UNCLOSED_SASE_BLOCK_CODE,
                     unclosed_sase_block_error(),
                 ));
             }
-            if set.payload.trim().is_empty()
-                && !(matches!(&parsed.kind, CaptureKind::TaskSaseBlock { .. })
+            let allow_empty =
+                matches!(&parsed.kind, CaptureKind::TaskSaseBlock { .. })
                     && is_allowed_empty_sase_preload(
                         set,
                         allow_empty_sase_preload,
-                    ))
+                    );
+            if set.payload.trim().is_empty()
+                && !is_machine_only_set(set)
+                && !allow_empty
             {
                 return Err((
                     INCOMPLETE_SASE_BLOCK_CODE,
@@ -1057,6 +1113,20 @@ pub(crate) fn finalize_editor_sase_block(
             push_sase_directive_marker_span(parsed, gesture);
         }
         SaseGesture::Set(set) => {
+            if !set.opener_valid {
+                push_unique_diag(
+                    &mut parsed.diagnostics,
+                    Diagnostic {
+                        severity: Severity::Error,
+                        code: INVALID_SASE_OPENER_CODE,
+                        message: invalid_sase_opener_error(),
+                        range: Some(set.marker_range),
+                        rewrite: None,
+                    },
+                );
+                push_sase_directive_marker_span(parsed, gesture);
+                return;
+            }
             if emit_payload_spans {
                 for line in &set.payload_lines {
                     parsed.spans.push(Span {
@@ -1127,7 +1197,7 @@ pub(crate) fn finalize_editor_sase_block(
                     parsed.needs.push(Need::SaseBlockClose);
                 }
                 parsed.mode = EditorMode::Incomplete;
-            } else if set.payload.trim().is_empty() {
+            } else if set.payload.trim().is_empty() && set.machine.is_none() {
                 if !parsed.needs.contains(&Need::SasePayload) {
                     parsed.needs.push(Need::SasePayload);
                 }

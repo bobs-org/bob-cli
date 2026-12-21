@@ -1,10 +1,11 @@
 //! Range-based Zone 3 writer: set, replace, or clear one owned SASE fence.
 //!
 //! Canonical form is a bare child-indented backtick fence (default one tab)
-//! with lowercase `sase` and a run of at least three backticks, longer than
-//! every payload line that could close it. Empty payloads omit the fence.
-//! Invalid ownership (duplicate, unclosed, ambiguous indent) refuses rather
-//! than guessing a rewrite.
+//! with lowercase `sase` or `sase @machine` and a run of at least three
+//! backticks, longer than every payload line that could close it. Empty
+//! payloads omit a hostless fence and keep a fence that names a machine.
+//! Invalid ownership (duplicate, unclosed, ambiguous indent, extra info)
+//! refuses rather than guessing a rewrite.
 
 use super::{
     super::{
@@ -13,6 +14,7 @@ use super::{
         note_tasks::{
             self, sase_blocks::SaseBlock, NoteTask, NoteTaskSettings,
         },
+        sase_opener,
     },
     child_indent,
     edit::{insert_lines, physical_lines, pull_ranges, restore_final_newline},
@@ -73,10 +75,15 @@ fn payload_pieces(payload: &str) -> Vec<&str> {
     pieces
 }
 
-fn render_fence(indent: &str, payload: &str) -> Vec<String> {
+fn render_fence(
+    indent: &str,
+    machine: Option<&str>,
+    payload: &str,
+) -> Vec<String> {
     let ticks = "`".repeat(backtick_len(payload));
+    let info = sase_opener::canonical_opener_info(machine);
     let mut lines = Vec::with_capacity(payload_pieces(payload).len() + 2);
-    lines.push(format!("{indent}{ticks}sase"));
+    lines.push(format!("{indent}{ticks}{info}"));
     for piece in payload_pieces(payload) {
         lines.push(format!("{indent}{piece}"));
     }
@@ -84,15 +91,33 @@ fn render_fence(indent: &str, payload: &str) -> Vec<String> {
     lines
 }
 
+fn canonical_machine(
+    machine: Option<&str>,
+) -> Result<Option<String>, WriteRefusal> {
+    match machine {
+        None => Ok(None),
+        Some(name) => sase_opener::machine_slug(name)
+            .or_else(|| sase_opener::parse_machine_token(name))
+            .map(Some)
+            .ok_or_else(invalid),
+    }
+}
+
 /// Canonical Zone 3 SASE fence lines without trailing line terminators.
+/// An empty hostless payload omits the fence; a named machine keeps an
+/// empty body.
 pub(crate) fn render_sase_fence_lines(
     indent: &str,
+    machine: Option<&str>,
     payload: &str,
 ) -> Vec<String> {
-    if payload.trim().is_empty() {
+    let Ok(machine) = canonical_machine(machine) else {
+        return Vec::new();
+    };
+    if payload.trim().is_empty() && machine.is_none() {
         return Vec::new();
     }
-    render_fence(indent, payload)
+    render_fence(indent, machine.as_deref(), payload)
         .into_iter()
         .map(|line| {
             let line = line.strip_suffix('\n').unwrap_or(&line);
@@ -121,6 +146,7 @@ fn splice(
 fn write_payload(
     contents: &str,
     task: &NoteTask,
+    machine: Option<&str>,
     payload: &str,
     settings: &NoteTaskSettings,
 ) -> Written<String> {
@@ -128,10 +154,11 @@ fn write_payload(
     let fences = owned_fences(&scan, task.line_index)?;
     let lines = line_spans(contents);
     let indent = child_indent(&lines, task);
-    let rendered = if payload.is_empty() {
+    let machine = canonical_machine(machine)?;
+    let rendered = if payload.is_empty() && machine.is_none() {
         Vec::new()
     } else {
-        render_fence(&indent, payload)
+        render_fence(&indent, machine.as_deref(), payload)
     };
     let updated = match fences.as_slice() {
         [] if rendered.is_empty() => contents.to_string(),
@@ -153,30 +180,35 @@ fn write_payload(
     Ok(restore_final_newline(contents, updated))
 }
 
-/// Set or replace the task's owned SASE fence with `payload`. An empty
-/// payload clears. A conflicting or malformed structure refuses.
+/// Set or replace the task's owned SASE fence. `machine` and `payload` are
+/// independent: an empty hostless payload clears; an empty payload that
+/// names a machine keeps a machine-only fence. A conflicting or malformed
+/// structure refuses.
 pub(crate) fn set_sase_block(
     contents: &str,
     task: &NoteTask,
+    machine: Option<&str>,
     payload: &str,
     settings: &NoteTaskSettings,
 ) -> Written<SaseWrite> {
     Ok(SaseWrite {
-        updated: write_payload(contents, task, payload, settings)?,
+        updated: write_payload(contents, task, machine, payload, settings)?,
     })
 }
 
-/// Remove the task's owned SASE fence. An absent block is a no-op.
+/// Remove the task's owned SASE fence, including any machine. An absent
+/// block is a no-op.
 pub(crate) fn clear_sase_block(
     contents: &str,
     task: &NoteTask,
     settings: &NoteTaskSettings,
 ) -> Written<SaseWrite> {
-    set_sase_block(contents, task, "", settings)
+    set_sase_block(contents, task, None, "", settings)
 }
 
 /// Rewrite a valid owned fence into canonical form, or omit a well-formed
-/// empty one. Invalid structure is left byte-for-byte.
+/// empty hostless one. A machine-only empty fence is kept. Invalid
+/// structure is left byte-for-byte.
 pub(super) fn normalize_sase_block(
     contents: &str,
     task: &NoteTask,
@@ -185,12 +217,13 @@ pub(super) fn normalize_sase_block(
     let scan = note_tasks::scan(contents, settings);
     let updated = match scan.sase_block(task.line_index) {
         SaseBlock::Invalid { .. } => return None,
-        SaseBlock::Present { text, .. } => {
-            write_payload(contents, task, text, settings).ok()?
+        SaseBlock::Present { text, machine, .. } => {
+            write_payload(contents, task, machine.as_deref(), text, settings)
+                .ok()?
         }
         SaseBlock::Absent => {
             scan.sase_fences(task.line_index).next()?;
-            write_payload(contents, task, "", settings).ok()?
+            write_payload(contents, task, None, "", settings).ok()?
         }
     };
     (updated != contents).then_some(updated)
@@ -222,8 +255,8 @@ mod tests {
         let payload = "+demo %m:@xlarge #plan\n\
             Check {{ bead_id }} against this example.\n\n\
             - [ ] #task Literal example #agent ^trap";
-        let write =
-            set_sase_block(note, &task(note), payload, &settings).expect("set");
+        let write = set_sase_block(note, &task(note), None, payload, &settings)
+            .expect("set");
         let scan = note_tasks::scan(&write.updated, &settings);
         let SaseBlock::Present { text, .. } = scan.sase_block(0) else {
             panic!("expected present: {:?}", scan.sase_block(0));
@@ -233,8 +266,8 @@ mod tests {
         assert!(!write.updated.contains("\t- ```"));
 
         let nested = "```inner\ncode\n```";
-        let write =
-            set_sase_block(note, &task(note), nested, &settings).expect("set");
+        let write = set_sase_block(note, &task(note), None, nested, &settings)
+            .expect("set");
         assert!(write.updated.contains("\t````sase\n"));
         assert!(write.updated.contains("\t```inner\n"));
         let scan = note_tasks::scan(&write.updated, &settings);
@@ -249,8 +282,8 @@ mod tests {
         let settings = settings();
         let note = "- [ ] #task A ^a";
         let payload = "hello \n\n\t42";
-        let write =
-            set_sase_block(note, &task(note), payload, &settings).expect("set");
+        let write = set_sase_block(note, &task(note), None, payload, &settings)
+            .expect("set");
         assert_eq!(
             write.updated,
             "- [ ] #task A ^a\n\t```sase\n\thello \n\t\n\t\t42\n\t```"
@@ -264,13 +297,14 @@ mod tests {
         let cleared = set_sase_block(
             &write.updated,
             &task(&write.updated),
+            None,
             "",
             &settings,
         )
         .expect("clear");
         assert_eq!(cleared.updated, "- [ ] #task A ^a");
         assert_eq!(
-            set_sase_block(note, &task(note), "", &settings)
+            set_sase_block(note, &task(note), None, "", &settings)
                 .expect("absent")
                 .updated,
             note
@@ -281,8 +315,9 @@ mod tests {
     fn set_keeps_a_missing_final_newline_and_refuses_invalid() {
         let settings = settings();
         let note = "- [ ] #task A ^a";
-        let write = set_sase_block(note, &task(note), "recipe", &settings)
-            .expect("set");
+        let write =
+            set_sase_block(note, &task(note), None, "recipe", &settings)
+                .expect("set");
         assert!(!write.updated.ends_with('\n'));
         assert_eq!(
             write.updated,
@@ -290,8 +325,9 @@ mod tests {
         );
 
         let unclosed = "- [ ] #task A ^a\n\t```sase\n\trecipe";
-        let err = set_sase_block(unclosed, &task(unclosed), "other", &settings)
-            .expect_err("unclosed");
+        let err =
+            set_sase_block(unclosed, &task(unclosed), None, "other", &settings)
+                .expect_err("unclosed");
         assert_eq!(err.code, "sase_invalid");
         assert!(err.message.contains("invalid"));
         assert_eq!(
@@ -300,5 +336,33 @@ mod tests {
                 .code,
             "sase_invalid"
         );
+    }
+
+    #[test]
+    fn set_keeps_an_empty_named_machine_and_canonicalizes() {
+        let settings = settings();
+        let note = "- [ ] #task A ^a";
+        let write =
+            set_sase_block(note, &task(note), Some("Apollo"), "", &settings)
+                .expect("machine-only");
+        assert_eq!(write.updated, "- [ ] #task A ^a\n\t```sase @apollo\n\t```");
+        let scan = note_tasks::scan(&write.updated, &settings);
+        let SaseBlock::Present { text, machine, .. } = scan.sase_block(0)
+        else {
+            panic!("expected present: {:?}", scan.sase_block(0));
+        };
+        assert_eq!(text, "");
+        assert_eq!(machine.as_deref(), Some("apollo"));
+
+        let with_payload = set_sase_block(
+            &write.updated,
+            &task(&write.updated),
+            Some("apollo"),
+            "#plan",
+            &settings,
+        )
+        .expect("payload");
+        assert!(with_payload.updated.contains("\t```sase @apollo\n"));
+        assert!(with_payload.updated.contains("\t#plan\n"));
     }
 }

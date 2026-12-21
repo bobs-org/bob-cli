@@ -645,6 +645,58 @@ fn merge_sase_recipe_conflicts_and_invalid_ownership_refuse() {
 }
 
 #[test]
+fn merge_sase_recipe_conflicts_when_machines_differ() {
+    let conflicting = snapshot(&[
+        (
+            "first.md",
+            "- [ ] #task First ^first\n\t```sase @apollo\n\t#plan\n\t```\n",
+        ),
+        (
+            "second.md",
+            "- [ ] #task Second ^second\n\t```sase @athena\n\t#plan\n\t```\n",
+        ),
+        ("dest.md", "- [ ] #task Target ^dest\n"),
+    ]);
+    let error = prepare(
+        &conflicting,
+        &request(
+            &["first:first", "second:second"],
+            MergeContainer::Task(locator("dest:dest")),
+        ),
+    )
+    .expect_err("equal payloads on different machines still conflict");
+    assert_eq!(error.code, "merge_sase_block_conflict");
+    assert!(
+        error.message.contains("machine and payload"),
+        "{}",
+        error.message
+    );
+
+    let matching = snapshot(&[
+        (
+            "first.md",
+            "- [ ] #task First ^first\n\t```sase @apollo\n\t#plan\n\t```\n",
+        ),
+        (
+            "second.md",
+            "- [ ] #task Second ^second\n\t```sase @apollo\n\t#plan\n\t```\n",
+        ),
+        ("dest.md", "- [ ] #task Target ^dest\n"),
+    ]);
+    let plan = prepare(
+        &matching,
+        &request(
+            &["first:first", "second:second"],
+            MergeContainer::Task(locator("dest:dest")),
+        ),
+    )
+    .expect("identical named recipes coalesce");
+    let destination = post(&plan, "dest.md");
+    assert!(destination.contains("\t```sase @apollo\n"), "{destination}");
+    assert_eq!(destination.matches("```sase").count(), 1, "{destination}");
+}
+
+#[test]
 fn merge_sase_recipe_stays_on_source_for_drawer_destination() {
     let original = concat!(
         "- [ ] #task Source ^src\n",

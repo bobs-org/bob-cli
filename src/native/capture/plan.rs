@@ -6153,7 +6153,7 @@ fn plan_capture_item_inner(
             }
     ) && let capture_language::SaseBlockIntent::Set(set) = &parsed.sase_block
     {
-        if set.payload.trim().is_empty() {
+        if set.payload.trim().is_empty() && set.machine.is_none() {
             return Err(CaptureError::usage_code(
                 capture_language::empty_sase_block_error(set.syntax),
                 capture_language::INCOMPLETE_SASE_BLOCK_CODE,
@@ -6161,6 +6161,7 @@ fn plan_capture_item_inner(
         }
         let fence_lines = task_block_layout::render_sase_fence_lines(
             &indent_unit,
+            set.machine.as_deref(),
             &set.payload,
         );
         capture_block_rows.extend(rows_with_role(

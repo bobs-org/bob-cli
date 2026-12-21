@@ -792,7 +792,7 @@ impl CaptureBatchPlanner {
                     Ok((write.updated, false))
                 }
                 capture_language::SaseBlockIntent::Set(set) => {
-                    if set.payload.trim().is_empty() {
+                    if set.payload.trim().is_empty() && set.machine.is_none() {
                         if dry_run
                             && set.syntax
                                 == capture_language::SaseBlockSyntax::InlineTail
@@ -805,9 +805,20 @@ impl CaptureBatchPlanner {
                             capture_language::INCOMPLETE_SASE_BLOCK_CODE,
                         ));
                     }
+                    let existing_machine =
+                        scan.sase_block(task.line_index).machine();
+                    let machine = match set.syntax {
+                        capture_language::SaseBlockSyntax::ChildFence => {
+                            set.machine.as_deref()
+                        }
+                        capture_language::SaseBlockSyntax::InlineTail => {
+                            set.machine.as_deref().or(existing_machine)
+                        }
+                    };
                     let write = crate::native::task_block_layout::set_sase_block(
                         &post_tag,
                         task,
+                        machine,
                         &set.payload,
                         task_settings,
                     )

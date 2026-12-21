@@ -78,6 +78,14 @@ record notes: its **value is written into the vault**
 - `agents.writer` names the [dispatch host](../agents.md#writer-pin). Missing or
   mismatched pins refuse claims, anchors, dispatch updates, and refusal writes
   with `not_writer`. Manual binds need no pin.
+- `agents.machines` is an ordered list of launch targets. Each row has `name`
+  (a lowercase slug), `label`, `color` (a palette hue: blue, orange, aqua,
+  yellow, magenta, green, violet, or red), optional `key` (one letter of the
+  name), and optional `gateway_url` (a string Bob does not parse as a URL).
+  Names and keys are unique. When the list is present, `agents.writer` must
+  name a member. A malformed list never breaks `list`, `show`, or manual
+  binds; dispatch-origin writes refuse with `config_invalid`. Absent or null
+  leaves machine addressing off.
 - `agents.evidence_link_hosts` is an exact host allowlist for renderer-owned
   evidence links. It defaults to `[github.com]`; list host names without a
   scheme or port. An empty list disables evidence links.

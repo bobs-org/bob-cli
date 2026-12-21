@@ -60,6 +60,9 @@ pub(crate) fn require_dispatch_writer() -> Result<(), AgentsError> {
     if let config::WriterPin::Invalid(message) = &settings.writer {
         return Err(AgentsError::refused("config_invalid", message.clone()));
     }
+    if let Some(message) = settings.machines.invalid_message() {
+        return Err(AgentsError::refused("config_invalid", message.to_owned()));
+    }
     writer_pin::check_writer(AGENTS_WRITER_KEY, settings.writer.host()).map_err(
         |refusal| AgentsError::refused("not_writer", refusal.message()),
     )

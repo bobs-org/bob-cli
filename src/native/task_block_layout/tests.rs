@@ -199,6 +199,7 @@ fn run_write(case: &Value, date: NaiveDate, stamp: &str) -> Value {
             match set_sase_block(
                 &contents,
                 &task,
+                case["machine"].as_str(),
                 case["payload"].as_str().unwrap_or(""),
                 &settings,
             ) {

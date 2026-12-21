@@ -875,6 +875,8 @@ fn stale_file_at_preflight_refuses_and_rolls_back_and_signed_agent_refuses_with_
             "@work+preview %sase: #plan",
             "@work+preview %o:agent %sase: #plan",
             "@work+preview\n```sase\n#plan\n```",
+            "@work+preview\n```sase @apollo\n#plan\n```",
+            "@work New inert\n```sase @apollo\n```",
             "@work+armed %sase: #plan",
             "@work+armed %sase!",
         ] {
@@ -919,4 +921,32 @@ fn new_pomodoro_and_crlf_existing_edits_preserve_zone3_and_endings() {
         after_crlf.contains("- [ ] #task Existing #agent ^ex\r\n\t```sase\r\n\t+demo\r\n\t```\r\n"),
         "{after_crlf:?}"
     );
+}
+
+#[test]
+fn a_child_fence_writes_a_canonical_named_machine() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (vault, cfg) = setup_vault(&dir, &[("work.md", "# Tasks\n")]);
+    let _env = base_env(&cfg, None);
+
+    let (_preview, _commit, named) = preview_matches_commit(
+        &vault,
+        "work.md",
+        "@work Named recipe\n```sase @Apollo\n#plan\n```",
+    );
+    assert!(
+        named.contains("\t```sase @apollo\n\t#plan\n\t```"),
+        "{named}"
+    );
+
+    run_sase(&vault, "@work Machine only\n```sase @apollo\n```", false);
+    let after = std::fs::read_to_string(vault.join("work.md")).unwrap();
+    assert!(after.contains("\t```sase @apollo\n\t```"), "{after:?}");
+
+    let err = run_sase_err(
+        &vault,
+        "@work Bad opener\n```sase extra\n#plan\n```",
+        true,
+    );
+    assert_eq!(err.code.as_deref(), Some("invalid_sase_opener"), "{err:?}");
 }

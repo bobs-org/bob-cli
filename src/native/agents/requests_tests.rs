@@ -399,6 +399,51 @@ fn both_request_digests_protect_exact_sase_source_bytes() {
 }
 
 #[test]
+fn a_named_machine_is_invalid_on_schema_two_and_changes_intent_digest() {
+    let vault = Fixture::new();
+    vault.write(
+        "work.md",
+        "- [ ] #task Exact #agent ^exact\n\
+         \t```sase\n\
+         \t#plan\n\
+         \t```\n",
+    );
+    let hostless = vault.one("work:exact");
+    assert_eq!(hostless.sase_block.state, "present");
+    assert_eq!(hostless.sase_block.text.as_deref(), Some("#plan"));
+
+    vault.write(
+        "work.md",
+        "- [ ] #task Exact #agent ^exact\n\
+         \t```sase @apollo\n\
+         \t#plan\n\
+         \t```\n",
+    );
+    let named = vault.one("work:exact");
+    assert_eq!(named.sase_block.state, "invalid");
+    assert_eq!(named.sase_block.text, None);
+    assert_eq!(named.sase_block.revision, None);
+    assert_eq!(named.sase_block.line, Some(2));
+    assert_eq!(named.sase_block.diagnostics.len(), 1);
+    assert_eq!(named.sase_block.diagnostics[0].code, "named_sase_machine");
+    assert_ne!(named.digest, hostless.digest);
+    assert_ne!(named.intent_digest, hostless.intent_digest);
+
+    vault.write(
+        "work.md",
+        "- [ ] #task Exact #agent ^exact\n\
+         \t```sase @apollo\n\
+         \t```\n",
+    );
+    let machine_only = vault.one("work:exact");
+    assert_eq!(machine_only.sase_block.state, "invalid");
+    assert_eq!(
+        machine_only.sase_block.diagnostics[0].code,
+        "named_sase_machine"
+    );
+}
+
+#[test]
 fn refusal_digest_exclusion_applies_only_to_real_direct_rows() {
     let vault = Fixture::new();
     let note = |reason: &str| {

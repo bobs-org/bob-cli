@@ -32,7 +32,11 @@ pub(crate) mod themes;
 
 #[allow(unused_imports)]
 pub(crate) use agent::{is_valid_env_name, load_agent_config, AgentConfig};
-pub(crate) use agents::{load_agents_config, WriterPin, DEFAULT_AGENTS_FOLDER};
+#[allow(unused_imports)]
+pub(crate) use agents::{
+    load_agents_config, AgentMachine, MachinesPin, WriterPin,
+    DEFAULT_AGENTS_FOLDER,
+};
 #[allow(unused_imports)]
 pub(crate) use archive::{
     load_archive_config, parse_archive_config, ArchiveConfig,

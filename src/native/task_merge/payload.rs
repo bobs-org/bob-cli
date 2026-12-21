@@ -170,17 +170,27 @@ pub(crate) fn open_subtasks_refusal(
     })
 }
 
-/// Read the usable recipe owned by one task. Empty, well-formed fences are
-/// semantically absent, while malformed ownership fails closed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SaseRecipe {
+    machine: Option<String>,
+    payload: String,
+}
+
+/// Read the usable recipe owned by one task. Empty hostless fences are
+/// semantically absent. A machine-only fence is present. Malformed
+/// ownership fails closed.
 fn task_sase_recipe(
     contents: &str,
     task: &note_tasks::NoteTask,
     context: &MergeContext<'_>,
-) -> Result<Option<String>, MergeError> {
+) -> Result<Option<SaseRecipe>, MergeError> {
     let scan = note_tasks::scan(contents, context.task_settings);
     match scan.sase_block(task.line_index) {
         SaseBlock::Absent => Ok(None),
-        SaseBlock::Present { text, .. } => Ok(Some(text.clone())),
+        SaseBlock::Present { text, machine, .. } => Ok(Some(SaseRecipe {
+            machine: machine.clone(),
+            payload: text.clone(),
+        })),
         SaseBlock::Invalid { diagnostics, .. } => {
             let detail = diagnostics
                 .first()
@@ -199,13 +209,13 @@ fn task_sase_recipe(
 
 /// Resolve the one recipe that a task destination should retain after this
 /// merge. The target's recipe wins when present; otherwise a source adopts
-/// its recipe. Every other nonempty recipe must match byte for byte.
+/// its recipe. Every other present recipe must match machine and payload.
 fn task_merge_sase_recipe(
     snapshot: &VaultSnapshot,
     target: &LocatedTask,
     sources: &[SourceWork],
     context: &MergeContext<'_>,
-) -> Result<(Option<String>, Option<String>), MergeError> {
+) -> Result<(Option<SaseRecipe>, Option<SaseRecipe>), MergeError> {
     let target_recipe = task_sase_recipe(
         note_contents(snapshot, &target.path)?,
         &target.task,
@@ -233,7 +243,7 @@ fn task_merge_sase_recipe(
                 return Err(MergeError::new(
                     "merge_sase_block_conflict",
                     format!(
-                        "^{existing_id} and ^{} have different SASE recipes; make the blocks byte-identical or clear one before merging",
+                        "^{existing_id} and ^{} have different SASE recipes; make the machine and payload identical or clear one before merging",
                         source.prepared.block_id
                     ),
                 ));
@@ -545,7 +555,8 @@ pub(crate) fn prepare_task_merge(
             destination.contents = task_block_layout::set_sase_block(
                 &destination.contents,
                 &target.task,
-                &recipe,
+                recipe.machine.as_deref(),
+                &recipe.payload,
                 context.task_settings,
             )
             .map_err(|refusal| MergeError::new(refusal.code, refusal.message))?

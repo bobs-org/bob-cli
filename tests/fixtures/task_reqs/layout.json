@@ -1543,6 +1543,41 @@
       ],
       "task": 1,
       "expect": null
+    },
+    {
+      "id": "RL87",
+      "title": "tidy keeps an empty named machine and canonicalizes the opener",
+      "source_lines": [
+        "- [ ] #task Ship it ^ship",
+        "\t```sase @Apollo",
+        "\t```",
+        "\t- [ ] First requirement"
+      ],
+      "task": 1,
+      "expect": {
+        "lines": [
+          "- [ ] #task Ship it ^ship",
+          "\t```sase @apollo",
+          "\t```",
+          "\t- [ ] First requirement"
+        ],
+        "moves": 0,
+        "notes_filed": 0,
+        "notes_created": false
+      }
+    },
+    {
+      "id": "RL88",
+      "title": "tidy leaves an invalid extra-info sase opener unchanged",
+      "source_lines": [
+        "- [ ] #task Ship it ^ship",
+        "\t```sase extra",
+        "\trecipe",
+        "\t```",
+        "\t- [ ] First requirement"
+      ],
+      "task": 1,
+      "expect": null
     }
   ],
   "note_homes": [

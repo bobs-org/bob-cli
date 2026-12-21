@@ -469,7 +469,7 @@ fn sase_fence_markers(contents: &str) -> Vec<&str> {
     let lines: Vec<&str> = contents.split_inclusive('\n').collect();
     let mut markers = Vec::new();
     for fence in &index.fences {
-        if !fence.info.trim().eq_ignore_ascii_case("sase") {
+        if !crate::native::sase_opener::is_sase_info(&fence.info) {
             continue;
         }
         let Some(close) = fence.close_line else {

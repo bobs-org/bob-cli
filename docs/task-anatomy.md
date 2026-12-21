@@ -30,7 +30,7 @@ role. The vector strings are `role` / `kind`:
 | `subtask` | `- [ ] … #task` | native checkbox (unchanged) | lane styling |
 | `req` | `- [ ] text` (task or req child) | diamond family (unchanged) | owner hue |
 | `drawer` | `- **Notes**` | tray, dashed when empty (unchanged) | owner hue, muted |
-| `sase-block` | ` ```sase … ``` ` (direct recipe fence) | paired angle brackets `< >` | sase-block |
+| `sase-block` | ` ```sase … ``` ` or ` ```sase @machine … ``` ` (direct recipe fence) | paired angle brackets `< >` | sase-block |
 | `note` | `- prose`, `- [[#^id\|stub]]`, `1. item` | **native dot (or number); the only dot** | native, untinted |
 | `checklist` | a checkbox under a note or inside a drawer | native checkbox | native |
 | `link`/`depends-on` | `⛓️ **DEPENDS ON:** …` | chain link | link-authored |
@@ -80,9 +80,11 @@ Classification rules:
   under a note.
 - A direct `sase` fence opener is a `sase-block` row at depth 1 with the
   owner's state; its body and closer lines get no row. Bullet and bare
-  openers are equivalent, including empty and invalid candidates. Deeper
-  examples (under a req, note, drawer, or log), quoted fences, other
-  languages, and extra info words stay inert with their original parent.
+  openers are equivalent, including empty fences, named machines
+  (`sase @apollo`), and invalid candidates. Extra info after `sase` is
+  still a SASE candidate. Deeper examples (under a req, note, drawer, or
+  log), quoted fences, and other languages stay inert with their original
+  parent.
 - `__Title__`, ALL-CAPS prose, bold bullets deeper than a direct child, and
   malformed managed rows (for example `- 🗓️ SCHEDULE LOG` with no bold) are
   `note`.
@@ -278,7 +280,7 @@ The edges of that guarantee:
 
 ## Vectors
 
-`tests/fixtures/task_anatomy/vectors.json` (`TA1`–`TA30`) is the
+`tests/fixtures/task_anatomy/vectors.json` (`TA1`–`TA33`) is the
 authoritative role-model contract. bob-cli owns the file; plugins copy it
 byte for byte. A Rust test runs every case. Cases cover the screenshot
 task, every role in the table above, nested `#task` boundaries, fences,

@@ -353,7 +353,7 @@ fn rejects_promotion_from_inert_demotion_swaps_and_same_count_substitutions() {
     let direct_rust =
         "- [ ] #task Parent ^p\n\t```rust\n\tSECRET_RECIPE\n\t```\n";
     let direct_extra =
-        "- [ ] #task Parent ^p\n\t```sase extra\n\tSECRET_RECIPE\n\t```\n";
+        "- [ ] #task Parent ^p\n\t```json extra\n\tSECRET_RECIPE\n\t```\n";
     let direct_quoted =
         "- [ ] #task Parent ^p\n\t> ```sase\n\t> SECRET_RECIPE\n\t> ```\n";
     let direct_sase =

@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 
 use sha2::{Digest, Sha256};
 
+use crate::native::sase_opener::{self, SaseOpener};
+
 use super::{
     markdown::{FenceRange, MarkdownIndex},
     NoteTaskScan,
@@ -12,6 +14,10 @@ use super::{
 
 /// Task keys and fence indexes are zero-based. Locations in results and
 /// diagnostics are one-based opener lines for the requests contract.
+///
+/// The machine is separate from the payload. A well-formed fence that
+/// names a machine and has an empty body is [`SaseBlock::Present`] with
+/// empty `text`. A bare empty fence stays [`SaseBlock::Absent`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) enum SaseBlock {
     #[default]
@@ -20,11 +26,23 @@ pub(crate) enum SaseBlock {
         line: usize,
         text: String,
         revision: String,
+        /// Canonical lowercase slug, without `@`.
+        machine: Option<String>,
     },
     Invalid {
         line: usize,
         diagnostics: Vec<Diagnostic>,
     },
+}
+
+impl SaseBlock {
+    /// Named machine when the owned fence is well-formed.
+    pub(crate) fn machine(&self) -> Option<&str> {
+        match self {
+            Self::Present { machine, .. } => machine.as_deref(),
+            Self::Absent | Self::Invalid { .. } => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,7 +86,7 @@ pub(super) fn by_owner(
     for (i, fence) in index.fences.iter().enumerate() {
         if let Some(line) = fence.owner_task_line
             && fence.is_direct_child
-            && fence.info.trim().eq_ignore_ascii_case("sase")
+            && sase_opener::is_sase_info(&fence.info)
         {
             owners.entry(line).or_default().candidates.push(i);
         }
@@ -114,15 +132,27 @@ fn resolve(
                 "Close the SASE block at its opening marker column.",
             );
         }
+        if matches!(
+            sase_opener::parse_sase_opener(&fence.info),
+            SaseOpener::Invalid
+        ) {
+            report(
+                sase_opener::INVALID_SASE_OPENER,
+                "Write `sase` or `sase @machine` as the fence info.",
+            );
+        }
     }
     if !diagnostics.is_empty() {
         return SaseBlock::Invalid { line, diagnostics };
     }
 
+    let machine = sase_opener::parse_sase_opener(&first.info)
+        .machine()
+        .map(str::to_owned);
     let text = first
         .payload(contents)
         .expect("checked for an unclosed fence");
-    if text.is_empty() {
+    if text.is_empty() && machine.is_none() {
         return SaseBlock::Absent;
     }
     let revision =
@@ -131,6 +161,7 @@ fn resolve(
         line,
         text,
         revision,
+        machine,
     }
 }
 

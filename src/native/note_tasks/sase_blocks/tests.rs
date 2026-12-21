@@ -9,6 +9,11 @@ fn scan(text: &str) -> NoteTaskScan {
     note_tasks::scan(text, &parse_tasks_settings(Path::new("test"), None))
 }
 
+const EMPTY_PAYLOAD_SHA: &str =
+    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+const HELLO_SHA: &str =
+    "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
+
 fn present(
     note: &NoteTaskScan,
     task: usize,
@@ -16,12 +21,24 @@ fn present(
     payload: &str,
     digest: &str,
 ) {
+    present_on(note, task, line, payload, digest, None);
+}
+
+fn present_on(
+    note: &NoteTaskScan,
+    task: usize,
+    line: usize,
+    payload: &str,
+    digest: &str,
+    machine: Option<&str>,
+) {
     assert_eq!(
         note.sase_block(task),
         &SaseBlock::Present {
             line,
             text: payload.into(),
             revision: format!("sha256:{digest}"),
+            machine: machine.map(str::to_owned),
         }
     );
 }
@@ -94,13 +111,7 @@ fn extra_blank_lines_tabs_and_trailing_spaces_are_significant() {
         "- [ ] #task Three\n \t```sase\n    \t42\n\n\t```\n",
         "- [ ] #task Four\n  ```sase\n  first\n\n  last\n  \n  ```\n",
     ));
-    present(
-        &note,
-        0,
-        2,
-        "hello",
-        "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
-    );
+    present(&note, 0, 2, "hello", HELLO_SHA);
     present(
         &note,
         4,
@@ -133,7 +144,7 @@ fn only_the_configured_task_can_own_a_direct_block() {
         "- [ ] #task Default ^ordinary\n\t```sase\n\tliteral\n\t```\n",
         "- [ ] #work Parent ^p\n",
         "\t> ```sase\n\t> quoted\n\t> ```\n",
-        "\t```sase extra\n\tliteral\n\t```\n",
+        "\t```json extra\n\tliteral\n\t```\n",
         "\t```rust\n\tliteral\n\t```\n",
         "\t- [ ] req\n\t\t```sase\n\t\t- [ ] #work Trap ^trap\n\t\t```\n",
         "\t- note\n\t  ```sase\n\t  literal\n\t  ```\n",
@@ -167,7 +178,7 @@ fn only_the_configured_task_can_own_a_direct_block() {
         nested.line_index,
         nested.line_index + 2,
         "hello",
-        "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+        HELLO_SHA,
     );
     assert_eq!(&text[nested.block_end..], "    - real sibling\n");
     assert_eq!(
@@ -210,8 +221,34 @@ fn unclosed_child_quarantines_decoys_and_reprocesses_the_sibling() {
         sibling.line_index,
         sibling.line_index + 2,
         "hello",
-        "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+        HELLO_SHA,
     );
+}
+
+#[test]
+fn a_named_empty_fence_is_present_and_an_invalid_opener_is_not_ordinary() {
+    let named = scan(concat!(
+        "- [ ] #task Named\n",
+        "\t```sase @Apollo\n",
+        "\t```\n",
+        "- [ ] #task Payload\n",
+        "\t```SASE @athena\n",
+        "\thello\n",
+        "\t```\n",
+        "- [ ] #task Extra\n",
+        "\t```sase extra\n",
+        "\trecipe\n",
+        "\t```\n",
+        "- [ ] #task Other\n",
+        "\t```json extra\n",
+        "\tliteral\n",
+        "\t```\n",
+    ));
+    present_on(&named, 0, 2, "", EMPTY_PAYLOAD_SHA, Some("apollo"));
+    present_on(&named, 3, 5, "hello", HELLO_SHA, Some("athena"));
+    invalid(&named, 7, 9, &[(9, "invalid_sase_opener")]);
+    assert_eq!(named.sase_block(11), &SaseBlock::Absent);
+    assert_eq!(named.sase_fences(11).count(), 0);
 }
 
 #[test]
@@ -284,13 +321,7 @@ fn a_closed_fence_can_contain_unindented_plain_text() {
         "- [ ] #task Next\n",
     );
     let note = scan(text);
-    present(
-        &note,
-        0,
-        2,
-        "hello",
-        "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
-    );
+    present(&note, 0, 2, "hello", HELLO_SHA);
     assert_eq!(note.tasks()[0].child_count, 2);
     assert_eq!(&text[note.tasks()[0].block_end..], "\n- [ ] #task Next\n");
 }

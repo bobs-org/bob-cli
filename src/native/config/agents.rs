@@ -15,6 +15,7 @@ use std::path::{Component, Path};
 use serde::Deserialize;
 
 use super::ConfigError;
+use crate::native::{pomodoro_homes::Hue, sase_opener};
 
 /// Vault folder for agent notes when `agents.folder` is unset.
 pub(crate) const DEFAULT_AGENTS_FOLDER: &str = "agents";
@@ -29,6 +30,9 @@ pub(crate) struct AgentsConfig {
     pub(crate) evidence_link_hosts: Vec<String>,
     /// `agents.writer`: the host allowed to make dispatch-origin writes.
     pub(crate) writer: WriterPin,
+    /// `agents.machines`: configured launch targets, or a malformed list
+    /// that listing and manual binds ignore.
+    pub(crate) machines: MachinesPin,
 }
 
 /// The `agents.writer` value. Only dispatch-origin writes read it, so a
@@ -55,6 +59,48 @@ impl WriterPin {
     }
 }
 
+/// One row of `agents.machines`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(dead_code)] // Ownership, plugins, and grammar read these rows next.
+pub(crate) struct AgentMachine {
+    pub(crate) name: String,
+    pub(crate) label: String,
+    pub(crate) color: Hue,
+    pub(crate) key: Option<char>,
+    pub(crate) gateway_url: Option<String>,
+}
+
+/// The `agents.machines` value. A malformed list never breaks `list`,
+/// `show`, or manual binds; dispatch writes and named-machine routing
+/// refuse with `config_invalid`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) enum MachinesPin {
+    /// Absent or null: machine addressing is off.
+    #[default]
+    Unset,
+    /// Ordered, unique, valid rows. `agents.writer` is a member when set.
+    Configured(Vec<AgentMachine>),
+    /// Not a valid list; the message names the key and the file.
+    Invalid(String),
+}
+
+impl MachinesPin {
+    #[allow(dead_code)] // Ownership looks up configured rows by name.
+    pub(crate) fn configured(&self) -> Option<&[AgentMachine]> {
+        match self {
+            Self::Configured(machines) => Some(machines),
+            Self::Unset | Self::Invalid(_) => None,
+        }
+    }
+
+    pub(crate) fn invalid_message(&self) -> Option<&str> {
+        match self {
+            Self::Invalid(message) => Some(message),
+            Self::Unset | Self::Configured(_) => None,
+        }
+    }
+}
+
 impl Default for AgentsConfig {
     fn default() -> Self {
         Self {
@@ -64,6 +110,7 @@ impl Default for AgentsConfig {
                 .map(|host| (*host).to_owned())
                 .collect(),
             writer: WriterPin::Unset,
+            machines: MachinesPin::Unset,
         }
     }
 }
@@ -116,12 +163,14 @@ pub(crate) fn parse_agents_config(
         )));
     };
     let writer = parse_writer(&mapping, path);
+    let machines = parse_machines(&mapping, path, &writer);
     let evidence_link_hosts = parse_evidence_link_hosts(&mapping, path)?;
     let key = serde_yaml::Value::String("folder".to_owned());
     let folder = match mapping.get(&key) {
         None | Some(serde_yaml::Value::Null) => {
             return Ok(AgentsConfig {
                 writer,
+                machines,
                 evidence_link_hosts,
                 ..AgentsConfig::default()
             });
@@ -151,6 +200,7 @@ pub(crate) fn parse_agents_config(
         folder: folder.trim_end_matches('/').to_owned(),
         evidence_link_hosts,
         writer,
+        machines,
     })
 }
 
@@ -214,6 +264,188 @@ fn parse_evidence_link_hosts(
     Ok(normalized)
 }
 
+/// `agents.machines`: an ordered list of launch targets. Any malformed
+/// value is [`MachinesPin::Invalid`], never a load error.
+fn parse_machines(
+    mapping: &serde_yaml::Mapping,
+    path: &Path,
+    writer: &WriterPin,
+) -> MachinesPin {
+    let key = serde_yaml::Value::String("machines".to_owned());
+    match mapping.get(&key) {
+        None | Some(serde_yaml::Value::Null) => MachinesPin::Unset,
+        Some(serde_yaml::Value::Sequence(items)) => {
+            match parse_machine_rows(items, path) {
+                Ok(machines) => require_writer_member(machines, writer, path),
+                Err(message) => MachinesPin::Invalid(message),
+            }
+        }
+        Some(_) => MachinesPin::Invalid(format!(
+            "agents.machines in {} must be a sequence of machine mappings",
+            path.display()
+        )),
+    }
+}
+
+fn parse_machine_rows(
+    items: &[serde_yaml::Value],
+    path: &Path,
+) -> Result<Vec<AgentMachine>, String> {
+    let path_display = path.display().to_string();
+    let mut machines = Vec::with_capacity(items.len());
+    let mut names = Vec::new();
+    let mut keys = Vec::new();
+    for item in items {
+        let serde_yaml::Value::Mapping(row) = item else {
+            return Err(format!(
+                "agents.machines in {path_display} must contain only mappings"
+            ));
+        };
+        let name = required_string(row, "name", &path_display)?;
+        let Some(slug) = sase_opener::machine_slug(&name) else {
+            return Err(format!(
+                "agents.machines[].name in {path_display} must be a lowercase slug; got {name:?}"
+            ));
+        };
+        if slug != name.trim() {
+            return Err(format!(
+                "agents.machines[].name in {path_display} must be a lowercase slug; got {name:?}"
+            ));
+        }
+        if names.iter().any(|seen: &String| seen == &slug) {
+            return Err(format!(
+                "agents.machines in {path_display} repeats the name {slug}"
+            ));
+        }
+        let label = required_string(row, "label", &path_display)?;
+        if label.is_empty() {
+            return Err(format!(
+                "agents.machines[].label in {path_display} must not be empty"
+            ));
+        }
+        let color = parse_machine_color(row, &path_display)?;
+        let key = parse_machine_key(row, &slug, &path_display)?;
+        if let Some(letter) = key {
+            if keys.contains(&letter) {
+                return Err(format!(
+                    "agents.machines in {path_display} repeats the key {letter}"
+                ));
+            }
+            keys.push(letter);
+        }
+        let gateway_url = optional_string(row, "gateway_url", &path_display)?;
+        names.push(slug.clone());
+        machines.push(AgentMachine {
+            name: slug,
+            label,
+            color,
+            key,
+            gateway_url,
+        });
+    }
+    Ok(machines)
+}
+
+fn require_writer_member(
+    machines: Vec<AgentMachine>,
+    writer: &WriterPin,
+    path: &Path,
+) -> MachinesPin {
+    match writer {
+        WriterPin::Host(host) => {
+            let slug = crate::native::writer_pin::host_slug(host);
+            if machines.iter().any(|machine| machine.name == slug) {
+                MachinesPin::Configured(machines)
+            } else {
+                MachinesPin::Invalid(format!(
+                    "agents.writer in {} must name a configured agents.machines entry; {host} is not a member",
+                    path.display()
+                ))
+            }
+        }
+        WriterPin::Unset | WriterPin::Invalid(_) => {
+            MachinesPin::Configured(machines)
+        }
+    }
+}
+
+fn required_string(
+    row: &serde_yaml::Mapping,
+    field: &str,
+    path_display: &str,
+) -> Result<String, String> {
+    let key = serde_yaml::Value::String(field.to_owned());
+    match row.get(&key) {
+        Some(serde_yaml::Value::String(value)) => Ok(value.trim().to_owned()),
+        Some(_) => Err(format!(
+            "agents.machines[].{field} in {path_display} must be a string"
+        )),
+        None => Err(format!(
+            "agents.machines[].{field} in {path_display} is required"
+        )),
+    }
+}
+
+fn optional_string(
+    row: &serde_yaml::Mapping,
+    field: &str,
+    path_display: &str,
+) -> Result<Option<String>, String> {
+    let key = serde_yaml::Value::String(field.to_owned());
+    match row.get(&key) {
+        None | Some(serde_yaml::Value::Null) => Ok(None),
+        Some(serde_yaml::Value::String(value)) => {
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(trimmed.to_owned()))
+            }
+        }
+        Some(_) => Err(format!(
+            "agents.machines[].{field} in {path_display} must be a string"
+        )),
+    }
+}
+
+fn parse_machine_color(
+    row: &serde_yaml::Mapping,
+    path_display: &str,
+) -> Result<Hue, String> {
+    let raw = required_string(row, "color", path_display)?;
+    Hue::parse(&raw).ok_or_else(|| {
+        format!(
+            "agents.machines[].color in {path_display} must be blue, orange, aqua, yellow, magenta, green, violet, or red; got {raw:?}"
+        )
+    })
+}
+
+fn parse_machine_key(
+    row: &serde_yaml::Mapping,
+    name: &str,
+    path_display: &str,
+) -> Result<Option<char>, String> {
+    let Some(raw) = optional_string(row, "key", path_display)? else {
+        return Ok(None);
+    };
+    let mut chars = raw.chars();
+    let Some(letter) = chars.next() else {
+        return Ok(None);
+    };
+    if chars.next().is_some() || !letter.is_ascii_alphabetic() {
+        return Err(format!(
+            "agents.machines[].key in {path_display} must be one letter of the name {name}; got {raw:?}"
+        ));
+    }
+    let letter = letter.to_ascii_lowercase();
+    if !name.contains(letter) {
+        return Err(format!(
+            "agents.machines[].key in {path_display} must be one letter of the name {name}; got {raw:?}"
+        ));
+    }
+    Ok(Some(letter))
+}
+
 /// `agents.writer`: a nonempty host label, or unset (null or absent).
 /// Any other value is [`WriterPin::Invalid`], never a load error.
 fn parse_writer(mapping: &serde_yaml::Mapping, path: &Path) -> WriterPin {
@@ -252,6 +484,7 @@ fn is_plain_relative_folder(folder: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::native::pomodoro_homes::Hue;
 
     fn parse(text: &str) -> Result<AgentsConfig, ConfigError> {
         parse_agents_config(text, Path::new("/config.yml"))
@@ -374,5 +607,83 @@ mod tests {
         let config = parse("agent:\n  name_env: [SASE_AGENT_NAME]\n")
             .expect("agent block is ignored here");
         assert_eq!(config, AgentsConfig::default());
+    }
+
+    fn two_machines() -> &'static str {
+        "\
+agents:
+  writer: athena
+  machines:
+    - name: athena
+      label: home server
+      color: blue
+      key: t
+      gateway_url: https://athena.example/gateway
+    - name: apollo
+      label: rendezvous server
+      color: orange
+      key: p
+"
+    }
+
+    #[test]
+    fn machines_are_ordered_and_keep_optional_fields() {
+        let config = parse(two_machines()).expect("valid machines");
+        let MachinesPin::Configured(machines) = config.machines else {
+            panic!("{:?}", config.machines);
+        };
+        assert_eq!(machines.len(), 2);
+        assert_eq!(machines[0].name, "athena");
+        assert_eq!(machines[0].label, "home server");
+        assert_eq!(machines[0].color, Hue::Blue);
+        assert_eq!(machines[0].key, Some('t'));
+        assert_eq!(
+            machines[0].gateway_url.as_deref(),
+            Some("https://athena.example/gateway")
+        );
+        assert_eq!(machines[1].name, "apollo");
+        assert_eq!(machines[1].color, Hue::Orange);
+        assert_eq!(machines[1].key, Some('p'));
+        assert_eq!(machines[1].gateway_url, None);
+        assert_eq!(config.writer.host(), Some("athena"));
+    }
+
+    #[test]
+    fn a_malformed_machines_list_never_breaks_the_folder() {
+        for text in [
+            "agents:\n  folder: bots\n  machines: athena\n",
+            "agents:\n  folder: bots\n  machines:\n    - athena\n",
+            "agents:\n  writer: athena\n  machines:\n    - name: athena\n      label: home\n      color: teal\n",
+            "agents:\n  writer: athena\n  machines:\n    - name: Athena\n      label: home\n      color: blue\n",
+            "agents:\n  writer: athena\n  machines:\n    - name: athena\n      label: home\n      color: blue\n    - name: athena\n      label: other\n      color: orange\n",
+            "agents:\n  writer: athena\n  machines:\n    - name: athena\n      label: home\n      color: blue\n      key: x\n",
+            "agents:\n  writer: athena\n  machines:\n    - name: athena\n      label: home\n      color: blue\n      key: t\n    - name: apollo\n      label: other\n      color: orange\n      key: t\n",
+            "agents:\n  writer: athena\n  machines: []\n",
+            "agents:\n  writer: athena\n  machines:\n    - name: apollo\n      label: other\n      color: orange\n",
+            "agents:\n  folder: bots\n  machines:\n    - name: athena\n      label: home\n      color: blue\n      gateway_url: 3\n",
+        ] {
+            let config = parse(text).expect(text);
+            let MachinesPin::Invalid(message) = &config.machines else {
+                panic!("{text}: {:?}", config.machines);
+            };
+            assert!(
+                message.contains("agents.machines")
+                    || message.contains("agents.writer"),
+                "{text}: {message}"
+            );
+            assert_eq!(config.machines.configured(), None);
+            if text.contains("folder: bots") {
+                assert_eq!(config.folder, "bots");
+            } else {
+                assert_eq!(config.folder, DEFAULT_AGENTS_FOLDER);
+            }
+        }
+    }
+
+    #[test]
+    fn absent_machines_leave_the_feature_off() {
+        let config = parse("agents:\n  writer: athena\n").expect("no machines");
+        assert_eq!(config.machines, MachinesPin::Unset);
+        assert_eq!(config.writer.host(), Some("athena"));
     }
 }

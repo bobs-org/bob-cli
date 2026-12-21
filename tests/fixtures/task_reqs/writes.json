@@ -2508,6 +2508,50 @@
           "\t````"
         ]
       }
+    },
+    {
+      "id": "RW109",
+      "title": "set keeps an empty named machine fence",
+      "op": "set-sase",
+      "task": 1,
+      "machine": "Apollo",
+      "payload": "",
+      "source_lines": [
+        "- [ ] #task Ship it ^ship",
+        "\t- [ ] First requirement"
+      ],
+      "expect": {
+        "lines": [
+          "- [ ] #task Ship it ^ship",
+          "\t```sase @apollo",
+          "\t```",
+          "\t- [ ] First requirement"
+        ]
+      }
+    },
+    {
+      "id": "RW110",
+      "title": "set writes a named machine over an existing hostless fence",
+      "op": "set-sase",
+      "task": 1,
+      "machine": "apollo",
+      "payload": "#plan",
+      "source_lines": [
+        "- [ ] #task Ship it ^ship",
+        "\t```sase",
+        "\told recipe",
+        "\t```",
+        "\t- [ ] First requirement"
+      ],
+      "expect": {
+        "lines": [
+          "- [ ] #task Ship it ^ship",
+          "\t```sase @apollo",
+          "\t#plan",
+          "\t```",
+          "\t- [ ] First requirement"
+        ]
+      }
     }
   ],
   "stamp": "2026-11-21 14:32"

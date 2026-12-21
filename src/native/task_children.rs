@@ -7,7 +7,7 @@ use super::{
     },
     markdown,
     note_tasks::{self, NoteTask, NoteTaskSettings},
-    task_dependencies, task_relations, task_reqs,
+    sase_opener, task_dependencies, task_relations, task_reqs,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -202,31 +202,31 @@ pub(crate) fn is_gmail_wire_bullet_in_folder(
 }
 
 /// True when `line` opens a `sase` fence: a bullet or bare opener whose
-/// info string is exactly `sase` (ASCII case-insensitive). Depth and
-/// ownership are decided by the caller through [`is_sase_block_line`]; this
-/// text check alone only keeps single-line classifiers (split candidates,
-/// req toggles) from mistaking a bullet opener for an authored note.
+/// first info word is `sase` (ASCII case-insensitive), including a
+/// following `@machine` or invalid trailing text. Depth and ownership are
+/// decided by the caller through [`is_sase_block_line`]; this text check
+/// alone only keeps single-line classifiers (split candidates, req toggles)
+/// from mistaking a bullet opener for an authored note.
 pub(crate) fn is_sase_block_opener_text(line: &str) -> bool {
     let Some(marker) = markdown::fence_marker(line) else {
         return false;
     };
     let info = &line[markdown::opener_info_start(line, &marker)..];
-    info.trim().eq_ignore_ascii_case("sase")
+    sase_opener::is_sase_info(info)
 }
 
 /// True when `line_index` opens a direct `sase` child fence of `owner_line`:
-/// the fence owner is the task, it is a direct child, and its info string is
-/// exactly `sase`. Covers bullet and bare openers, empty blocks, and invalid
-/// (duplicate, unclosed, ambiguous-indent) candidates alike; deeper examples
-/// and other languages stay inert.
+/// the fence owner is the task, it is a direct child, and its info string
+/// starts with `sase`. Covers bullet and bare openers, empty blocks, named
+/// machines, and invalid (duplicate, unclosed, ambiguous-indent, extra info)
+/// candidates alike; deeper examples and other languages stay inert.
 pub(crate) fn is_sase_block_line(
     index: &markdown::MarkdownIndex,
     line_index: usize,
     owner_line: usize,
 ) -> bool {
     if !index.fences.iter().any(|fence| {
-        fence.open_line == line_index
-            && fence.info.trim().eq_ignore_ascii_case("sase")
+        fence.open_line == line_index && sase_opener::is_sase_info(&fence.info)
     }) {
         return false;
     }

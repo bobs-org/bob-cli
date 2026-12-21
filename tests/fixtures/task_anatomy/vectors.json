@@ -1512,6 +1512,95 @@
           }
         ]
       }
+    },
+    {
+      "id": "TA31",
+      "title": "empty named machine fence is still a sase-block",
+      "source_lines": [
+        "- [ ] #task Ship it ^ship",
+        "\t```sase @Apollo",
+        "\t```",
+        "\t- [ ] First requirement"
+      ],
+      "expect": {
+        "rows": [
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "sase-block",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 4,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "req",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "TA32",
+      "title": "extra info after sase stays a sase-block candidate",
+      "source_lines": [
+        "- [ ] #task Ship it ^ship",
+        "\t```sase extra",
+        "\trecipe",
+        "\t```",
+        "\t- [ ] First requirement"
+      ],
+      "expect": {
+        "rows": [
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "sase-block",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 5,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "req",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "TA33",
+      "title": "other languages with extra info stay inert",
+      "source_lines": [
+        "- [ ] #task Ship it ^ship",
+        "\t```json extra",
+        "\tliteral",
+        "\t```",
+        "\t- [ ] First requirement"
+      ],
+      "expect": {
+        "rows": [
+          {
+            "line": 5,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "req",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          }
+        ]
+      }
     }
   ]
 }

@@ -169,7 +169,9 @@ The zones, in order:
   split refuses it as a managed line and leaves the recipe on the original
   task, and task merge never copies it onto an unrelated task. A `sase`
   fence under a req, note, drawer, or log stays inert with its original
-  parent, as do quoted fences, other languages, and extra info words.
+  parent, as do quoted fences and other languages. Extra info after `sase`
+  is still a SASE candidate (`invalid_sase_opener`). A well-formed fence
+  may name a machine as `sase @apollo`; an empty named fence is kept.
 - Under a req, children keep authored order. Reqs and notes interleave
   freely there, and a req never gets its own `NOTES` drawer.
 - Order is a writer rule plus `bob task tidy`, which runs on request and from
@@ -270,10 +272,12 @@ rewritten. It:
    SASE fence is pinned the same way, so moving it cannot swallow a later
    sibling;
 3. rewrites a valid owned SASE fence into canonical form even when zone order
-   was already correct: bare child-indented backticks, lowercase `sase`, a
-   run of at least three backticks longer than every payload line that could
-   close it. A well-formed empty fence is omitted. Duplicate, unclosed, or
-   ambiguously indented candidates are left byte for byte.
+   was already correct: bare child-indented backticks, lowercase `sase` or
+   `sase @machine`, a run of at least three backticks longer than every
+   payload line that could close it. A well-formed empty hostless fence is
+   omitted. A well-formed empty fence that names a machine is kept.
+   Duplicate, unclosed, extra-info, or ambiguously indented candidates are
+   left byte for byte.
 
 It returns `None` when the block is already canonical, so a second run
 reports nothing. The plan carries `moves` (the fewest subtrees that changed
@@ -281,13 +285,15 @@ place), `notes_filed`, and whether `NOTES` was created. A repair shifts the
 lines below it, so a caller applies one task at a time and rescans.
 `canonicalize_new_task_block` uses the same plan.
 
-`set_sase_block(contents, task, payload)` and `clear_sase_block` are the
-shared Zone 3 writers later capture and transfer paths call. They insert or
-replace exactly the owned fence at the `sase-block` slot, indent every line
-structurally, and preserve the payload's logical bytes (blank lines, tabs,
-trailing spaces, internal endings). An empty payload omits the fence. Clearing
-an absent fence is a no-op. A conflicting or malformed structure refuses as
-`sase_invalid` and writes nothing.
+`set_sase_block(contents, task, machine, payload)` and `clear_sase_block`
+are the shared Zone 3 writers later capture and transfer paths call. They
+insert or replace exactly the owned fence at the `sase-block` slot, indent
+every line structurally, and preserve the payload's logical bytes (blank
+lines, tabs, trailing spaces, internal endings). `machine` and `payload` are
+independent: an empty hostless payload omits the fence; an empty payload
+that names a machine keeps a machine-only fence. Clearing an absent fence
+is a no-op. A conflicting or malformed structure refuses as `sase_invalid`
+and writes nothing.
 
 ### 3.3 Requirement line writers
 
@@ -874,8 +880,9 @@ and `vault-migration` phases.)
   nested tasks, mixed indentation, drawers, fenced lookalikes, and a
   req-owning `^prj` task's `## Notes` home (`RL53`–`RL61`), including bold
   `**Notes**` drawer reuse (`RL61`), and SASE zone-3 tidy
-  (`RL76`–`RL86`): bullet and mixed-case canonicalization, empty omission,
-  unclosed pinning, first-req and `^prj` scoops that leave the recipe, and
+  (`RL76`–`RL88`): bullet and mixed-case canonicalization, empty hostless
+  omission, empty named-machine keep, invalid extra-info identity, unclosed
+  pinning, first-req and `^prj` scoops that leave the recipe, and
   duplicate-fence byte identity.
 - **RW** (`tests/fixtures/task_reqs/writes.json`): drop, restore, toggle,
   insert, the first-req scoop, the `with_first_note` NOTES birth (created
@@ -889,7 +896,7 @@ and `vault-migration` phases.)
   headings, column-0 prose/rules, same-indent non-list lines, internal blank
   lines in nested subtrees, and CRLF zero-req scoops. Zone 3 SASE set, replace,
   clear, empty omission, `sase_invalid`, first-req insert around a recipe, and
-  a bullet-opener toggle refusal are `RW100`–`RW108`.
+  a bullet-opener toggle refusal, and named-machine set are `RW100`–`RW110`.
 - **SP32–SP50, SP75–SP77** (`tests/fixtures/task_split/vectors.json`):
   carry — `[>]` stubs (keeping a valid req birth minute), whole-branch moves
   with rebased depth, the NOTES rule on the new task, move maps, daily-note

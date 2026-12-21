@@ -158,6 +158,32 @@ pub(crate) struct SaseBlockDiagnostic {
     pub(crate) message: &'static str,
 }
 
+impl SaseBlockRecord {
+    /// Schema 2 interim: a well-formed fence that names a machine is
+    /// `invalid` so today's sase-bob refuses it instead of running it on
+    /// athena. Schema 3 (ownership) replaces this overlay.
+    pub(crate) fn for_requests(block: &SaseBlock) -> Self {
+        match block {
+            SaseBlock::Present {
+                machine: Some(_),
+                line,
+                ..
+            } => Self {
+                state: "invalid",
+                text: None,
+                line: Some(*line),
+                revision: None,
+                diagnostics: vec![SaseBlockDiagnostic {
+                    code: "named_sase_machine",
+                    line: *line,
+                    message: "This SASE block names a machine; dispatch waits for requests schema 3.",
+                }],
+            },
+            other => Self::from(other),
+        }
+    }
+}
+
 impl From<&SaseBlock> for SaseBlockRecord {
     fn from(block: &SaseBlock) -> Self {
         match block {
@@ -172,6 +198,7 @@ impl From<&SaseBlock> for SaseBlockRecord {
                 line,
                 text,
                 revision,
+                machine: _,
             } => Self {
                 state: "present",
                 text: Some(text.clone()),
@@ -1711,7 +1738,7 @@ impl Vault<'_> {
             eligible: lane.is_eligible(),
             mode: agent_tags::request_mode(line),
             parent_chain: self.parent_chain(relative, Some(note.contents)),
-            sase_block: SaseBlockRecord::from(
+            sase_block: SaseBlockRecord::for_requests(
                 note.scan.sase_block(task.line_index),
             ),
             snapshot: self.snapshot(relative, note, task, &owned),

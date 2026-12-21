@@ -154,8 +154,8 @@ Every refusal refuses the whole operation, before any write. The codes are:
 | `merge_section_has_dependents` | a section merge's S has open dependents |
 | `merge_section_near_duplicate` | the section name nearly matches an existing heading |
 | `merge_section_reserved` | the section name is reserved or structural |
-| `merge_sase_block_invalid` | A task destination or an open source participating in a task-destination merge has duplicate, unclosed, or ambiguously indented direct SASE recipe ownership |
-| `merge_sase_block_conflict` | A task destination and its open sources contain different nonempty recipe payloads; resolve them to byte-identical text or clear one |
+| `merge_sase_block_invalid` | A task destination or an open source participating in a task-destination merge has duplicate, unclosed, extra-info, or ambiguously indented direct SASE recipe ownership |
+| `merge_sase_block_conflict` | A task destination and its open sources contain different SASE recipes (machine and payload); make both identical or clear one |
 | `ambiguous_drawer`, `reserved_drawer`, `drawer_near_duplicate` | the existing drawer-resolver codes |
 
 S **may** be nested (its tombstone stays in place) and may live in the same
@@ -409,7 +409,7 @@ The current test names for those vectors are:
 | MG25 | `mg25_source_req_chain_depth_is_enforced_after_wrapping` |
 | MG26 | `mg26_drawer_and_section_destinations_keep_plain_title_bullets` |
 | MG27 | `merge_sase_recipe_adopts_once_in_zone_three_and_stays_out_of_req_copy`, `merge_sase_recipe_keeps_target_and_coalesces_identical_sources` |
-| MG28 | `merge_sase_recipe_conflicts_and_invalid_ownership_refuse` |
+| MG28 | `merge_sase_recipe_conflicts_and_invalid_ownership_refuse`, `merge_sase_recipe_conflicts_when_machines_differ` |
 | MG29 | `merge_sase_recipe_stays_on_source_for_drawer_destination` |
 
 Merge-line origin coverage is pinned by
