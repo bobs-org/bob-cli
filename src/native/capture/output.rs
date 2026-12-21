@@ -2226,6 +2226,14 @@ pub(super) struct PrerequisiteJson {
     pub(super) previous_status: Option<char>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) previous_status_name: Option<String>,
+    /// True when this prerequisite is a task this capture created.
+    /// Omitted when false so older decoders stay valid.
+    #[serde(skip_serializing_if = "is_false")]
+    pub(super) in_draft: bool,
+    /// Zero-based draft item of the prerequisite, when `in_draft`.
+    /// Omitted otherwise so ordinary capture output stays byte-identical.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) draft_item: Option<usize>,
 }
 
 /// One BLOCKS-line projection write (`docs/task-dependencies.md` §14.11,
@@ -2294,6 +2302,14 @@ pub(super) struct RelationUpdateJson {
     /// label is not configured or the target state could not be resolved.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) offer_effect: Option<RelationOfferEffect>,
+    /// True when the related task is one this capture created.
+    /// Omitted when false so older decoders stay valid.
+    #[serde(skip_serializing_if = "is_false")]
+    pub(super) in_draft: bool,
+    /// Zero-based draft item of the related task, when `in_draft`.
+    /// Omitted otherwise so ordinary capture output stays byte-identical.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) draft_item: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -6772,10 +6788,14 @@ pub(super) fn human_relation_line(
     } else {
         ""
     };
-    let locator = format!(
-        "   {} ^{}{archived}",
-        update.target.path, update.target.block_id
-    );
+    let locator = if update.in_draft {
+        " · this capture".to_string()
+    } else {
+        format!(
+            "   {} ^{}{archived}",
+            update.target.path, update.target.block_id
+        )
+    };
     let quoted = format!("\"{}\"", update.target.text);
 
     match (update.direction, update.action, dry_run) {
@@ -6786,16 +6806,28 @@ pub(super) fn human_relation_line(
             format!("🪢 would link to {quoted}{label}{offer}{locator}")
         }
         (RelationDirection::From, RelationAction::Added, false) => {
-            format!(
-                "🪢 {quoted} now links here{label}{offer}   {} ^{}",
-                update.source.path, update.source.block_id
-            )
+            if update.in_draft {
+                format!(
+                    "🪢 {quoted} now links here{label}{offer} · this capture"
+                )
+            } else {
+                format!(
+                    "🪢 {quoted} now links here{label}{offer}   {} ^{}",
+                    update.source.path, update.source.block_id
+                )
+            }
         }
         (RelationDirection::From, RelationAction::Added, true) => {
-            format!(
-                "🪢 {quoted} would now link here{label}{offer}   {} ^{}",
-                update.source.path, update.source.block_id
-            )
+            if update.in_draft {
+                format!(
+                    "🪢 {quoted} would now link here{label}{offer} · this capture"
+                )
+            } else {
+                format!(
+                    "🪢 {quoted} would now link here{label}{offer}   {} ^{}",
+                    update.source.path, update.source.block_id
+                )
+            }
         }
         (_, RelationAction::Relabeled, false) => {
             format!("🪢 relabeled {quoted}{label}{offer}{locator}")
@@ -6929,10 +6961,14 @@ pub(super) fn print_human_dependency_line(
                 (false, false) => "depends on",
             }
         };
-        let mut line = format!(
-            "  ⛓ {verb} \"{}\"  {} ^{}",
-            prereq.text, prereq.note, prereq.block_id,
-        );
+        let mut line = if prereq.in_draft {
+            format!("  ⛓ {verb} \"{}\" · this capture", prereq.text,)
+        } else {
+            format!(
+                "  ⛓ {verb} \"{}\"  {} ^{}",
+                prereq.text, prereq.note, prereq.block_id,
+            )
+        };
         let next = style_task_status_marker(styler, prereq.status_symbol);
         if let (Some(previous), Some(_)) =
             (prereq.previous_status, prereq.previous_status_name.as_ref())
@@ -9983,6 +10019,8 @@ mod tests {
             complete_effect: None,
             merge_effect: None,
             offer_effect: None,
+            in_draft: false,
+            draft_item: None,
         };
         let value = to_value(&update).expect("serialize");
         assert!(value.get("complete_effect").is_none(), "{value}");

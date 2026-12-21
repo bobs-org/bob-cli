@@ -86,6 +86,11 @@ pub(super) struct DependencyContext {
     close_policy_consulted: AtomicBool,
     closing_intents: HashMap<(String, String), config::relations::CloseEffect>,
     block_reservations: BTreeMap<PathBuf, BTreeSet<String>>,
+    /// Whether any planned write this batch resolved a vault endpoint
+    /// (an existing task, not one this capture creates). Writers use it
+    /// to gate the newborn fast path: pure-newborn batches skip the
+    /// vault graph, mixed batches keep today's full check.
+    draft_vault_touched: AtomicBool,
     #[cfg(test)]
     graph_builds: AtomicUsize,
     #[cfg(test)]
@@ -134,6 +139,7 @@ impl DependencyContext {
             block_reservations: BTreeMap::new(),
             close_policy: OnceLock::new(),
             close_policy_consulted: AtomicBool::new(false),
+            draft_vault_touched: AtomicBool::new(false),
             closing_intents: HashMap::new(),
             #[cfg(test)]
             graph_builds: AtomicUsize::new(0),
@@ -1057,6 +1063,69 @@ pub(super) fn absolute_note(bob_dir: &Path, relative: &Path) -> PathBuf {
     bob_dir.join(relative)
 }
 
+/// True when one task identity names a task this capture creates:
+/// already staged (in the planner's birth set) or reserved to be born
+/// (a minted or explicit ID held back for a later item in this batch).
+pub(super) fn endpoint_batch_born(
+    ctx: &DependencyContext,
+    planner: &CaptureBatchPlanner,
+    bob_dir: &Path,
+    relative: &Path,
+    block_id: &str,
+) -> bool {
+    planner.task_was_created(&absolute_note(bob_dir, relative), block_id)
+        || ctx
+            .block_reservations_for(relative)
+            .iter()
+            .any(|reserved| reserved == block_id)
+}
+
+/// True when every identity names a task this capture creates.
+/// Backward draft edges join two newborn tasks; neither endpoint can
+/// carry vault edges, so writers may skip the vault graph build (the
+/// lexical draft-table DFS already covered draft-only cycles).
+pub(super) fn identities_newborn(
+    ctx: &DependencyContext,
+    planner: &CaptureBatchPlanner,
+    bob_dir: &Path,
+    identities: &[(String, String)],
+) -> bool {
+    identities.iter().all(|(note, block_id)| {
+        endpoint_batch_born(ctx, planner, bob_dir, Path::new(note), block_id)
+    })
+}
+
+/// Record that this batch resolved a vault endpoint. Pure-newborn
+/// batches keep the fast path; mixed batches keep today's full check.
+pub(super) fn mark_draft_vault_touched(ctx: &DependencyContext) {
+    ctx.draft_vault_touched.store(true, Ordering::Relaxed);
+}
+
+pub(super) fn draft_vault_touched(ctx: &DependencyContext) -> bool {
+    ctx.draft_vault_touched.load(Ordering::Relaxed)
+}
+
+/// Staged openness for one task, without touching the vault graph.
+/// Fast-path writers use this where they would otherwise read
+/// `graph.open`.
+pub(super) fn staged_task_open(
+    ctx: &DependencyContext,
+    planner: &mut CaptureBatchPlanner,
+    bob_dir: &Path,
+    relative: &Path,
+    block_id: &str,
+) -> bool {
+    let absolute = absolute_note(bob_dir, relative);
+    let Ok(contents) = current_note_text(planner, &absolute) else {
+        return false;
+    };
+    let scan = note_tasks::scan(&contents, ctx.settings());
+    let label = display_relative(relative);
+    lookup_staged_task(&scan, &label, block_id)
+        .map(|task| task.status_type.is_open())
+        .unwrap_or(false)
+}
+
 /// Current text of a note: staged contents when the batch already
 /// touched it, otherwise what is on disk.
 pub(super) fn current_note_text(
@@ -1494,6 +1563,11 @@ pub(super) struct ResolvedPrerequisite {
     status_name: String,
     text: String,
     open: bool,
+    /// Whether this prerequisite is a task this capture created, with
+    /// its zero-based draft item. Set by the batch planner after the
+    /// draft-local rewrite; writers leave the default.
+    in_draft: bool,
+    draft_item: Option<usize>,
 }
 
 impl ResolvedPrerequisite {
@@ -1512,6 +1586,8 @@ impl ResolvedPrerequisite {
             status_name: String::new(),
             text: String::new(),
             open: false,
+            in_draft: false,
+            draft_item: None,
         }
     }
 }
@@ -1729,6 +1805,10 @@ fn resolve_prerequisites(
         let scan = note_tasks::scan(&contents, ctx.settings());
         let route_label = display_relative(&relative);
         let task = lookup_staged_task(&scan, &route_label, &dep.block_id)?;
+        if !endpoint_batch_born(ctx, planner, bob_dir, &relative, &dep.block_id)
+        {
+            mark_draft_vault_touched(ctx);
+        }
         resolved.push(ResolvedPrerequisite {
             link_text: prerequisite_link_text(
                 index,
@@ -1743,6 +1823,8 @@ fn resolve_prerequisites(
             status_name: task.status_name.clone(),
             text: task.description.clone(),
             open: task.status_type.is_open(),
+            in_draft: false,
+            draft_item: None,
         });
     }
     Ok((resolved, repeats, touches))
@@ -1752,6 +1834,7 @@ fn resolve_prerequisites(
 /// staged contents: `(note, block)` pairs with the prerequisite pairs
 /// their lines name. Unresolvable links contribute no edges (R4 keeps
 /// them verbatim; they never block).
+#[derive(Default)]
 pub(super) struct DependencyGraph {
     pub(super) edges: BTreeMap<(String, String), BTreeSet<(String, String)>>,
     /// Live openness per identity, from the same staged scans.
@@ -2231,6 +2314,8 @@ fn prerequisite_json(
         already_present,
         previous_status: changed.then_some(prereq.status_symbol),
         previous_status_name: changed.then(|| prereq.status_name.clone()),
+        in_draft: prereq.in_draft,
+        draft_item: prereq.draft_item,
     }
 }
 
@@ -2836,6 +2921,10 @@ pub(super) fn plan_existing_task_dependencies(
     let dep_rel = dependent_ref.relative.clone();
     let dependent_block_id = dependent_ref.block_id.as_str();
     let dep_label = display_relative(&dep_rel);
+    if !endpoint_batch_born(ctx, planner, bob_dir, &dep_rel, dependent_block_id)
+    {
+        mark_draft_vault_touched(ctx);
+    }
     let dep_abs = absolute_note(bob_dir, &dep_rel);
     let dep_desc = format!("^{dependent_block_id} in {dep_label}");
     let dependent = (dep_label.clone(), dependent_block_id.to_string());
@@ -2985,12 +3074,35 @@ pub(super) fn plan_existing_task_dependencies(
     // New edges refuse self-dependencies and fresh cycles; no-op
     // repeats skip validation so unrelated graph problems never fail
     // them.
-    let graph = DependencyGraph::build(ctx, planner, bob_dir, &index)?;
     let merged_identities: Vec<(String, String)> = merged
         .iter()
         .map(|member| member.identity.clone())
         .collect();
-    reject_new_cycles(&graph, &dependent, &pre_existing, &merged_identities)?;
+    // Fast path: the dependent was born in this batch, every merged
+    // member was too, and no write this batch touched a vault endpoint.
+    // Then no vault edge can join the new edges — every staged edge is
+    // between newborn tasks with no forward refs, which admits no cycle
+    // — so no vault graph build runs. Promotion lanes still need the
+    // graph, so a `*` / `/` dependent keeps today's path.
+    let mut all_newborn_identities = vec![dependent.clone()];
+    all_newborn_identities.extend(merged_identities.iter().cloned());
+    let fast_newborn = lane_for_status(task.status_symbol).unwrap_or(0) == 0
+        && prj_project.is_none()
+        && !draft_vault_touched(ctx)
+        && identities_newborn(ctx, planner, bob_dir, &all_newborn_identities);
+    let graph = if fast_newborn {
+        DependencyGraph::default()
+    } else {
+        DependencyGraph::build(ctx, planner, bob_dir, &index)?
+    };
+    if !fast_newborn {
+        reject_new_cycles(
+            &graph,
+            &dependent,
+            &pre_existing,
+            &merged_identities,
+        )?;
+    }
     let mut extra: BTreeMap<(String, String), BTreeSet<(String, String)>> =
         BTreeMap::new();
     for target in &merged_identities {
@@ -3008,7 +3120,18 @@ pub(super) fn plan_existing_task_dependencies(
         if member.projected_id.is_none() {
             continue;
         }
-        if graph.open.get(&member.identity).copied().unwrap_or(false) {
+        let open = if fast_newborn {
+            staged_task_open(
+                ctx,
+                planner,
+                bob_dir,
+                Path::new(&member.identity.0),
+                &member.identity.1,
+            )
+        } else {
+            graph.open.get(&member.identity).copied().unwrap_or(false)
+        };
+        if open {
             open_count += 1;
         }
     }
@@ -3239,7 +3362,18 @@ pub(super) fn plan_existing_task_dependencies(
         if pre_existing.contains(target) {
             continue;
         }
-        if !graph.open.get(target).copied().unwrap_or(false) {
+        let target_open = if fast_newborn {
+            staged_task_open(
+                ctx,
+                planner,
+                bob_dir,
+                Path::new(&target.0),
+                &target.1,
+            )
+        } else {
+            graph.open.get(target).copied().unwrap_or(false)
+        };
+        if !target_open {
             continue;
         }
         let owner_relative = PathBuf::from(&target.0);
@@ -3383,10 +3517,6 @@ pub(super) fn plan_new_task_dependencies(
         deps,
         &dep_desc,
     )?;
-    let graph = DependencyGraph::build(ctx, planner, bob_dir, &index)?;
-    // The merged set is exactly the typed set for a new task; cycle
-    // validation still applies when the new task carries a block ID
-    // (an ID-less task cannot be referenced, so it cannot cycle).
     let merged_identities: Vec<(String, String)> = prereqs
         .iter()
         .map(|prereq| {
@@ -3397,7 +3527,24 @@ pub(super) fn plan_new_task_dependencies(
         display_relative(&dep_rel),
         new_block_id.unwrap_or_default().to_string(),
     );
-    if new_block_id.is_some() {
+    // Fast path: the dependent is born by construction (this writer
+    // only plans new tasks), and every prerequisite is born in this
+    // batch too. Neither endpoint can carry vault edges, and the
+    // lexical draft-table DFS already covered draft-only cycles — so
+    // no vault graph build runs for chains of newborn tasks.
+    // Promotion lanes still need the graph, so `*` / `/` births keep
+    // today's path.
+    let fast_newborn = lane_for_status(capture_status).unwrap_or(0) == 0
+        && identities_newborn(ctx, planner, bob_dir, &merged_identities);
+    let graph = if fast_newborn {
+        DependencyGraph::default()
+    } else {
+        DependencyGraph::build(ctx, planner, bob_dir, &index)?
+    };
+    // The merged set is exactly the typed set for a new task; cycle
+    // validation still applies when the new task carries a block ID
+    // (an ID-less task cannot be referenced, so it cannot cycle).
+    if new_block_id.is_some() && !fast_newborn {
         reject_new_cycles(
             &graph,
             &dependent,

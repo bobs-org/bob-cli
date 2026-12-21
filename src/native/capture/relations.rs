@@ -169,6 +169,17 @@ pub(super) fn plan_relation_writes(
             ..PlannedRelationReports::default()
         });
     }
+    if let Some(block_id) = owner.block_id.as_deref()
+        && !super::dependencies::endpoint_batch_born(
+            ctx,
+            planner,
+            bob_dir,
+            &owner.relative,
+            block_id,
+        )
+    {
+        super::dependencies::mark_draft_vault_touched(ctx);
+    }
     let _ = ctx.linked_from_lines_enabled();
     let mut resolved = Vec::with_capacity(relations.len());
     for typed in relations {
@@ -177,7 +188,32 @@ pub(super) fn plan_relation_writes(
         )?);
     }
     refuse_duplicate_labels(&resolved)?;
+    // Fast path: the owner was born in this batch and every related
+    // task was too. No vault edge can join the pair (a same-batch
+    // dependency on the same pair is refused up front by the overlap
+    // check), so the tie-break graph stays unbuilt.
+    let mut tie_identities = Vec::with_capacity(resolved.len() + 1);
+    if let Some(block_id) = owner.block_id.as_deref() {
+        tie_identities.push((
+            super::dependencies::display_relative(&owner.relative),
+            block_id.to_string(),
+        ));
+    }
+    for target in &resolved {
+        tie_identities.push((
+            super::dependencies::display_relative(&target.relative),
+            target.block_id.clone(),
+        ));
+    }
+    let fast_newborn = owner.block_id.is_some()
+        && super::dependencies::identities_newborn(
+            ctx,
+            planner,
+            bob_dir,
+            &tie_identities,
+        );
     let tie_graph = if owner.block_id.is_some()
+        && !fast_newborn
         && resolved.iter().any(|target| target.typed.label.is_none())
     {
         let index =
@@ -439,6 +475,15 @@ fn resolve_relation_target(
             "cannot relate {token}: that is the owner task itself; a task cannot relate to itself"
         )));
     }
+    if !super::dependencies::endpoint_batch_born(
+        ctx,
+        planner,
+        bob_dir,
+        &relative,
+        &typed.block_id,
+    ) {
+        super::dependencies::mark_draft_vault_touched(ctx);
+    }
     Ok(ResolvedRelation {
         typed: typed.clone(),
         direction: typed.direction,
@@ -635,6 +680,8 @@ fn subsumed_relation_update(
         complete_effect: None,
         merge_effect: None,
         offer_effect: None,
+        in_draft: false,
+        draft_item: None,
     })
 }
 
@@ -817,6 +864,8 @@ fn apply_linked_from(
         complete_effect: None,
         merge_effect: None,
         offer_effect: None,
+        in_draft: false,
+        draft_item: None,
     });
     if action == RelationAction::Unchanged {
         return Ok(());
@@ -1125,6 +1174,8 @@ fn relation_update_json(
         complete_effect: None,
         merge_effect: None,
         offer_effect: None,
+        in_draft: false,
+        draft_item: None,
     }
 }
 

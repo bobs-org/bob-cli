@@ -388,9 +388,14 @@ lone `^` stays prose and `\^id` stays literal; `^prj` is reserved.
 `capture-parse` resolves every reference to its target item and reports
 `draft_ref`, `resolved_item`, `resolved_text`, and `resolved_span`, plus
 a `draft_ref` span over the `-` / `^id` tail and one diagnostic per
-refusal. `bob capture` and `--dry-run` report the same refusals
-before any write; valid draft refs refuse with `local_ref_unsupported`
-until the planner phases land.
+refusal. `bob capture` and `--dry-run` wire backward draft refs (the
+target item comes first): referenced tasks mint their `^id` at birth,
+and the committed files are byte-identical to the matching explicit
+locators. Forward refs refuse before any write with
+`local_ref_forward_unsupported`. On a wired edge, the prerequisite or
+relation-update entry gains `in_draft: true` with the zero-based
+`draft_item`, and the human preview reads `· this capture` instead of
+the note locator.
 
 Contract: [Task with a requested block ID](../capture.md#task-with-a-requested-block-id).
 

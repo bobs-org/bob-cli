@@ -191,9 +191,9 @@ the previous task item in the same capture and `^id` names a draft task \
 carrying that `^id` (`:id` on a list bullet), reported as `draft_ref` with \
 the resolved item, text, and span. A trailing `^id` on a standalone task \
 item without an inline `@route` names the new task. `capture-parse` reports \
-every `local_ref_*` refusal inline; `bob capture` refuses draft refs before \
-any write, and valid ones fail closed with `local_ref_unsupported` until the \
-planner phases land.\n\n\
+every `local_ref_*` refusal inline; `bob capture` wires backward draft refs \
+like the matching explicit locators and refuses forward refs before any write \
+with `local_ref_forward_unsupported`.\n\n\
 Append a lowercase '#<type>' token at either edge of any line to type the \
 new task (#fix, #\"DEEP WORK\") or retype the existing task an item targets \
 (whole-item links, Ensure Next, explicit toggle, relationship owners). A \

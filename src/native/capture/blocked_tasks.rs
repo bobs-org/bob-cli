@@ -113,6 +113,11 @@ pub(super) fn resolve_blocked_task_target(
             return Err(error);
         }
     };
+    if !super::dependencies::endpoint_batch_born(
+        ctx, planner, bob_dir, &relative, block_id,
+    ) {
+        super::dependencies::mark_draft_vault_touched(ctx);
+    }
     let task_line_index = task.line_index;
     let task_status_type = task.status_type;
     let task_status_name = task.status_name.clone();
@@ -258,6 +263,15 @@ pub(super) fn plan_blocked_task_writes(
     options: ExistingDependencyOptions,
 ) -> Result<Vec<PlannedDependencyUpdate>, CaptureError> {
     refuse_closed_star_owner(ctx, planner, bob_dir, owner)?;
+    if !super::dependencies::endpoint_batch_born(
+        ctx,
+        planner,
+        bob_dir,
+        &owner.relative,
+        &owner.block_id,
+    ) {
+        super::dependencies::mark_draft_vault_touched(ctx);
+    }
     let mut out = Vec::with_capacity(blocked_tasks.len());
     let mut seen = BTreeSet::new();
     for typed in blocked_tasks {

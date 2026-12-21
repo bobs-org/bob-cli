@@ -533,6 +533,7 @@ mod tests {
             staged_jobs: Vec::new(),
             catalog_walks: 0,
             snapshot_read_counts: std::collections::BTreeMap::new(),
+            graph_builds: 0,
             record_folders: Vec::new(),
             record_files_opened: 0,
             album_files: Vec::new(),

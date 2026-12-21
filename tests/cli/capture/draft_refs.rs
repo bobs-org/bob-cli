@@ -12,7 +12,48 @@ fn setup() -> (TempDir, std::path::PathBuf) {
     let vault = temp.path().join("vault");
     fs::create_dir_all(&vault).expect("create vault");
     write_file(&vault.join("bob.md"), "# Bob\n");
+    write_blocked_tasks_settings(&vault);
     (temp, vault)
+}
+
+fn read_bob(vault: &std::path::Path) -> String {
+    fs::read_to_string(vault.join("bob.md")).expect("read bob")
+}
+
+/// Run a draft and an explicit-locator control in two fresh vaults,
+/// then prove the committed files are byte-identical.
+fn assert_oracle(draft: &str, control: &str) {
+    let (_temp_a, vault_a) = setup();
+    let output_a = capture_output(&vault_a, draft);
+    let json_a: serde_json::Value = serde_json::from_str(
+        stdout(&output_a).trim(),
+    )
+    .unwrap_or_else(|error| {
+        panic!(
+            "draft stdout should be JSON: {error}\n{}",
+            format_output(&output_a)
+        )
+    });
+    assert_eq!(json_a["ok"], true, "{json_a}");
+
+    let (_temp_b, vault_b) = setup();
+    let output_b = capture_output(&vault_b, control);
+    let json_b: serde_json::Value = serde_json::from_str(
+        stdout(&output_b).trim(),
+    )
+    .unwrap_or_else(|error| {
+        panic!(
+            "control stdout should be JSON: {error}\n{}",
+            format_output(&output_b)
+        )
+    });
+    assert_eq!(json_b["ok"], true, "{json_b}");
+
+    assert_eq!(
+        read_bob(&vault_a),
+        read_bob(&vault_b),
+        "draft spelling must commit byte-identical files to its explicit-locator control"
+    );
 }
 
 fn parse_json(draft: &str) -> serde_json::Value {
@@ -158,18 +199,18 @@ fn parse_colon_shorthand_rewrites_to_draft_id() {
 }
 
 #[test]
-fn capture_refuses_valid_draft_ref_fail_closed() {
+fn capture_refuses_forward_draft_ref_fail_closed() {
     let (_temp, vault) = setup();
-    let before = fs::read_to_string(vault.join("bob.md")).expect("read bob");
+    let before = read_bob(&vault);
     let json = capture_json(&vault, "@bob\n- A &^b\n- B ^b\n");
     assert_eq!(json["ok"], false, "{json}");
-    assert_eq!(json["code"], "local_ref_unsupported", "{json}");
+    assert_eq!(json["code"], "local_ref_forward_unsupported", "{json}");
     assert!(
         json["error"].as_str().unwrap_or_default().contains("&^b"),
         "{json}"
     );
     assert_eq!(
-        fs::read_to_string(vault.join("bob.md")).expect("read bob"),
+        read_bob(&vault),
         before,
         "fail-closed capture must not touch the vault"
     );
@@ -202,4 +243,138 @@ fn capture_standalone_caret_id_writes_block_id() {
     let json = capture_json(&vault, "@@bob\nSketch ^prj\n");
     assert_eq!(json["ok"], false, "{json}");
     assert_eq!(json["code"], "invalid_project_task_id", "{json}");
+}
+
+#[test]
+fn capture_backward_chain_matches_explicit_locators() {
+    assert_oracle(
+        "@bob\n- Design the parser\n- Implement the parser &-\n- Write conformance tests &-",
+        "@bob\n- Design the parser ^design-parser\n- Implement the parser &bob:design-parser\n- Write conformance tests &bob:implement-parser",
+    );
+}
+
+#[test]
+fn capture_backward_anchors_match_explicit_locators() {
+    assert_oracle(
+        "@bob\n- Later ^later\n- Sooner &^later",
+        "@bob\n- Later ^later\n- Sooner &bob:later",
+    );
+}
+
+#[test]
+fn capture_backward_star_matches_explicit_locators() {
+    assert_oracle(
+        "@bob\n- Ship\n- Announce *-",
+        "@bob\n- Ship ^ship\n- Announce *bob:ship",
+    );
+    assert_oracle(
+        "@bob\n- Early ^early\n- Late *^early",
+        "@bob\n- Early ^early\n- Late *bob:early",
+    );
+}
+
+#[test]
+fn capture_backward_relations_match_explicit_locators() {
+    assert_oracle(
+        "@bob\n- Alpha\n- Beta ~-",
+        "@bob\n- Alpha ^alpha\n- Beta ~bob:alpha",
+    );
+    assert_oracle(
+        "@bob\n- Alpha ^alpha\n- Beta ~^alpha",
+        "@bob\n- Alpha ^alpha\n- Beta ~bob:alpha",
+    );
+    assert_oracle(
+        "@bob\n- Alpha\n- Beta ~~-",
+        "@bob\n- Alpha ^alpha\n- Beta ~~bob:alpha",
+    );
+    assert_oracle(
+        "@bob\n- Alpha ^alpha\n- Beta ~~^alpha",
+        "@bob\n- Alpha ^alpha\n- Beta ~~bob:alpha",
+    );
+}
+
+#[test]
+fn capture_forward_refs_refuse_before_any_write() {
+    for draft in [
+        "@bob\n- A &^later\n- Later ^later\n",
+        "@bob\n- A *^later\n- Later ^later\n",
+        "@bob\n- A ~^later\n- Later ^later\n",
+        "@bob\n- A ~~^later\n- Later ^later\n",
+    ] {
+        let (_temp, vault) = setup();
+        let before = read_bob(&vault);
+        let json = capture_json(&vault, draft);
+        assert_eq!(json["ok"], false, "{draft}: {json}");
+        assert_eq!(
+            json["code"], "local_ref_forward_unsupported",
+            "{draft}: {json}"
+        );
+        assert_eq!(
+            read_bob(&vault),
+            before,
+            "{draft}: a refused capture must not touch the vault"
+        );
+    }
+}
+
+#[test]
+fn capture_backward_cycle_refuses_before_any_write() {
+    let (_temp, vault) = setup();
+    let before = read_bob(&vault);
+    let json = capture_json(&vault, "@bob\n- A ^a &^b\n- B ^b &^a\n");
+    assert_eq!(json["ok"], false, "{json}");
+    assert_eq!(json["code"], "local_dependency_cycle", "{json}");
+    assert_eq!(
+        read_bob(&vault),
+        before,
+        "a refused capture must not touch the vault"
+    );
+}
+
+#[test]
+fn capture_backward_edges_report_in_draft_json() {
+    let (_temp, vault) = setup();
+    let json =
+        capture_json(&vault, "@bob\n- Design\n- Implement &-\n- Document ~-");
+    assert_eq!(json["ok"], true, "{json}");
+    let captures = json["captures"].as_array().expect("captures");
+    // The previous-token target mints its `^id` at birth and reports
+    // it beside its destination.
+    let first_line = captures[0]["task_line"].as_str().unwrap_or_default();
+    assert!(first_line.contains("^design"), "{first_line}");
+    // The `&-` dependent reports its prerequisite as this capture.
+    let prereqs = captures[1]["dependency_update"]["prerequisites"]
+        .as_array()
+        .expect("prerequisites");
+    assert_eq!(prereqs.len(), 1, "{prereqs:?}");
+    assert_eq!(prereqs[0]["in_draft"], true, "{prereqs:?}");
+    assert_eq!(prereqs[0]["draft_item"], 0, "{prereqs:?}");
+    // The `~-` relation reports its related task as this capture.
+    let updates = captures[2]["relation_updates"]
+        .as_array()
+        .expect("relation_updates");
+    assert_eq!(updates.len(), 1, "{updates:?}");
+    assert_eq!(updates[0]["in_draft"], true, "{updates:?}");
+    assert_eq!(updates[0]["draft_item"], 1, "{updates:?}");
+}
+
+#[test]
+fn capture_backward_edges_preview_this_capture() {
+    let (_temp, vault) = setup();
+    let output = bob_command()
+        .env("BOB_NOW", NOW)
+        .arg("capture")
+        .arg("-b")
+        .arg(&vault)
+        .arg("--dry-run")
+        .arg("--")
+        .arg("@bob\n- Design\n- Implement &-")
+        .output()
+        .expect("run bob capture dry-run");
+    assert_success(&output);
+    let human = stdout(&output);
+    assert!(
+        human.contains("· this capture"),
+        "human preview names the draft row:\n{human}"
+    );
 }
