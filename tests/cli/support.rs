@@ -1404,6 +1404,20 @@ fn tempdir_drop_does_not_chmod_symlink_target() {
     set_mode(&outside_dir, 0o755);
 }
 
+/// `value` without one additive top-level key, so a golden that predates the
+/// key stays a compatibility input.
+pub(crate) fn without_key(
+    mut value: serde_json::Value,
+    key: &str,
+) -> serde_json::Value {
+    value
+        .as_object_mut()
+        .expect("JSON object")
+        .remove(key)
+        .unwrap_or_else(|| panic!("{key} is always reported"));
+    value
+}
+
 /// Every file under `root` with its exact bytes, for read-only assertions.
 pub(crate) fn vault_bytes(
     root: &Path,

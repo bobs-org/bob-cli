@@ -770,7 +770,7 @@ fn agenda_budget_output_is_repeatable_and_read_only() {
 }
 
 /// T8, and the pair of client fixtures: one small over-cap ledger as the
-/// saved agenda and as the walks report, with all four families lit.
+/// saved agenda and as the walks report, with `s`, `t`, `w`, and `b` lit.
 #[test]
 fn agenda_today_walk_goldens_match_the_walks_report() {
     let temp = TempDir::new("bob-cli-pomodoros-agenda-today-walk");
@@ -865,7 +865,11 @@ fn agenda_today_walk_goldens_match_the_walks_report() {
         &[],
         Some(&config),
     );
-    check_golden_value("walks/walks-today-over.json", &lit);
+    // This golden predates `agent_walk`; see `walks-agents.json`.
+    check_golden_value(
+        "walks/walks-today-over.json",
+        &without_key(lit.clone(), "agent_walk"),
+    );
     assert_eq!(vault_bytes(&vault), before, "vault changed");
 
     // Raising only the link cap clears `t` and leaves its siblings alone.

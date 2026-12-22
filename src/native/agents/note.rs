@@ -289,10 +289,10 @@ pub(crate) struct ParsedNote {
     stored: BTreeMap<String, FactValue>,
 }
 
-/// Parse one agent note. Refuses a missing or unparsable frontmatter, a
-/// missing `agent`/`run`/`state`, an unknown state, and damaged markers.
-pub(crate) fn parse_note(text: &str) -> Result<ParsedNote, NoteDamage> {
-    let lines = yaml_spans::split_lines(text);
+/// The closing fence's line index and the parsed frontmatter mapping.
+fn split_frontmatter(
+    lines: &[Line],
+) -> Result<(usize, serde_yaml::Mapping), NoteDamage> {
     let first = lines
         .first()
         .map(|line| line.text.trim_start_matches('\u{feff}'));
@@ -319,6 +319,23 @@ pub(crate) fn parse_note(text: &str) -> Result<ParsedNote, NoteDamage> {
             )));
         }
     };
+    Ok((frontmatter_close, mapping))
+}
+
+/// Only the frontmatter mapping, for readers that must see exactly what
+/// Obsidian's metadata cache sees and never the managed region.
+pub(crate) fn frontmatter_mapping(
+    text: &str,
+) -> Result<serde_yaml::Mapping, NoteDamage> {
+    split_frontmatter(&yaml_spans::split_lines(text))
+        .map(|(_, mapping)| mapping)
+}
+
+/// Parse one agent note. Refuses a missing or unparsable frontmatter, a
+/// missing `agent`/`run`/`state`, an unknown state, and damaged markers.
+pub(crate) fn parse_note(text: &str) -> Result<ParsedNote, NoteDamage> {
+    let lines = yaml_spans::split_lines(text);
+    let (frontmatter_close, mapping) = split_frontmatter(&lines)?;
     let mut stored = BTreeMap::new();
     for key in FRONTMATTER_KEYS {
         let Some(value) =

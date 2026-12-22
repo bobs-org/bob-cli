@@ -1,19 +1,23 @@
 //! Walk attention: one read-only fact per bracket-walk family.
 //!
-//! `s` review, `t` Today, `w` lanes, and `b` bank share the predicates in
-//! `docs/walks.md` with the walker footer. A failure in one family
-//! leaves the others free to report.
+//! `s` review, `t` Today, `w` lanes, `a` agents, and `b` bank share the
+//! predicates in `docs/walks.md` with the walker footer. A failure in one
+//! family leaves the others free to report.
 //! `t` and `w` report `counts.excess`, the Mac `t` and `w` counts.
 //!
 //! `t` is the TODAY badge gone red: today's saved link meter over its cap.
 //! The idle agenda emits the same object through [`lit_today_json`]. In JSON
 //! it is the top-level `today_walk`, because `walks` stays `s`, `w`, `b`.
 //!
+//! `a` counts the open tasks whose agent waits on Bryan (see [`agents`]). In
+//! JSON it is the top-level `agent_walk`, for the same reason.
+//!
 //! The `s` mark is on exactly when `]s` has a row to land on: attention
 //! iff `walk > 0`, with `tier` set to the first non-empty group in walk
 //! order (PRE → NEW → PROJECTS → PENDING → NEXT → RECURRING → TICKLER →
 //! ROTTEN → POST).
 
+mod agents;
 pub(crate) mod cli;
 
 use std::{fs, io, path::Path};
@@ -70,6 +74,7 @@ pub(crate) enum FamilyBody {
         waiting: u32,
         oldest_waiting: Option<NaiveDate>,
     },
+    Agents(agents::Counts),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,6 +96,8 @@ pub(crate) struct WalkReport {
     pub(crate) walks: [FamilyReport; 3],
     /// `t`, reported beside the array as `today_walk`.
     pub(crate) today_walk: FamilyReport,
+    /// `a`, reported beside the array as `agent_walk`.
+    pub(crate) agent_walk: FamilyReport,
 }
 
 pub(crate) enum VaultError {
@@ -116,6 +123,8 @@ pub(crate) fn build_report(bob_dir: &Path) -> Result<WalkReport, VaultError> {
     let snapshot = scan(bob_dir).map_err(scan_reason);
     let plan =
         config::load_plan_config(&config::config_path()).map_err(plan_reason);
+    let agents = config::load_agents_config(&config::config_path())
+        .map_err(|error| error.to_string());
     Ok(WalkReport {
         date: today,
         walks: [
@@ -124,6 +133,11 @@ pub(crate) fn build_report(bob_dir: &Path) -> Result<WalkReport, VaultError> {
             bank_family(bob_dir, today),
         ],
         today_walk: today_family(bob_dir, today, plan.as_ref()),
+        agent_walk: agents_family(
+            bob_dir,
+            snapshot.as_ref(),
+            agents.as_ref().map(|agents| agents.folder.as_str()),
+        ),
     })
 }
 
@@ -333,6 +347,37 @@ fn lane(
     }
 }
 
+/// Read-only: `snapshot.all` is every indexed task, before the user's global
+/// query can hide one whose agent is waiting.
+fn agents_family(
+    bob_dir: &Path,
+    snapshot: Result<&Snapshot, &String>,
+    folder: Result<&str, &String>,
+) -> FamilyReport {
+    let (snapshot, folder) = match (snapshot, folder) {
+        (Ok(snapshot), Ok(folder)) => (snapshot, folder),
+        (Err(reason), _) | (_, Err(reason)) => {
+            return unavailable("a", "agents", reason);
+        }
+    };
+    let counts = agents::count(
+        bob_dir,
+        folder,
+        snapshot.all.iter().map(|row| &row.task),
+    );
+    let tier = counts.tier();
+    FamilyReport {
+        family: "a",
+        name: "agents",
+        available: true,
+        attention: tier.is_some(),
+        tier,
+        label: tier.map(|_| counts.label()),
+        reason: None,
+        body: Some(FamilyBody::Agents(counts)),
+    }
+}
+
 fn bank_family(bob_dir: &Path, today: NaiveDate) -> FamilyReport {
     let scan = scan_bank(bob_dir);
     if !scan.io_errors.is_empty() {
@@ -515,6 +560,7 @@ impl WalkReport {
             "date": self.date.format("%Y-%m-%d").to_string(),
             "walks": self.walks.iter().map(family_json).collect::<Vec<_>>(),
             "today_walk": family_json(&self.today_walk),
+            "agent_walk": family_json(&self.agent_walk),
         })
     }
 }
@@ -570,6 +616,17 @@ fn family_json(family: &FamilyReport) -> Value {
                 "oldest_waiting".to_string(),
                 json!(oldest_waiting
                     .map(|date| date.format("%Y-%m-%d").to_string())),
+            );
+        }
+        Some(FamilyBody::Agents(counts)) => {
+            object.insert(
+                "counts".to_string(),
+                json!({
+                    "tasks": counts.tasks(),
+                    "needs_you": counts.needs_you,
+                    "failed": counts.failed,
+                    "review": counts.review,
+                }),
             );
         }
         None => {}

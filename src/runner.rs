@@ -1523,7 +1523,7 @@ const SUBCOMMANDS: &[Subcommand] = &[
     },
     Subcommand {
         name: "walks",
-        about: "Show which bracket walks need attention: s review, t Today, w lanes, b bank",
+        about: "Show which bracket walks need attention: s review, t Today, w lanes, a agents, b bank",
         section: Section::DailyWorkflow,
         target: Target::Leaf(Leaf {
             native_command: NativeCommand::Walks,

@@ -15,7 +15,7 @@ Daily workflow:
   stats        Show derived daily metrics as a glance, detail chart, or catalog
   types        Manage task types and explain task suggestions
   walks        Show which bracket walks need attention: s review, t Today, w
-               lanes, b bank
+               lanes, a agents, b bank
 
 Tasks and projects:
   agents       Bind agents; list requests; list, show, and update agent notes

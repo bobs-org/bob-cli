@@ -480,6 +480,16 @@ A missing, not-yet-indexed, or damaged note (no `agent`, `run`, `state`, or
 shows no chip; its link stays. The shape and word carry the state; color only
 tints.
 
+## Agent walk {#agent-walk}
+
+An open `#task` whose own line links an agent in `needs_you`, `failed`,
+`review`, or `review_thin` is waiting on Bryan. [`bob walks`](walks.md#a-agents)
+counts those tasks as `agent_walk`. The count reads the same frontmatter as the
+chip. A superseded note (`next`) never counts, and neither does a returned run
+with a pending `change_request`: [redo](#redo) writes that key without changing
+`state`. [Accept](#accept), drop, and redo each take the agent off the walk, and
+closing the task takes the task off.
+
 ## Requests {#requests}
 
 `bob agents requests` reports every live task whose own line carries a

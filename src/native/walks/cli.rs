@@ -1,4 +1,4 @@
-//! Read-only `bob walks`: s/t/w/b attention as human output or JSON.
+//! Read-only `bob walks`: s/t/w/a/b attention as human output or JSON.
 //!
 //! The contract lives in `docs/walks.md`. Exit 0 whenever the report
 //! prints, including unavailable families. Nonzero only for clap
@@ -71,18 +71,22 @@ fn print_vault_error(error: &VaultError, format: OutputFormat) -> i32 {
 
 pub(crate) fn build_cli() -> ClapCommand {
     ClapCommand::new(COMMAND_NAME)
-        .about("Show which bracket walks need attention: s review, t Today, w lanes, b bank")
+        .about("Show which bracket walks need attention: s review, t Today, w lanes, a agents, b bank")
         .long_about(
             "Show which bracket walks need attention. The report has one \
             row per family: s (any review row ]s can land on), t (today's \
             plan links over cap, exactly when the TODAY badge is red), \
-            w (lanes over cap), and b (waiting bank rows). Each family is \
-            computed on its own, so a failure in one still reports the \
-            others.\n\n\
+            w (lanes over cap), a (open tasks whose agent waits on you), and \
+            b (waiting bank rows). Each family is computed on its own, so a \
+            failure in one still reports the others.\n\n\
             t follows the saved link budget, not the length of the Today \
             walk. With no daily note or no Pomodoros section for today it is \
-            unavailable. In JSON, t is the top-level today_walk object and \
-            the walks array stays s, w, b.\n\n\
+            unavailable.\n\n\
+            a counts tasks, not agents: each open #task whose own line links \
+            an agent in needs_you, failed, review, or review_thin counts \
+            once. A run you sent back for changes no longer counts.\n\n\
+            In JSON, t and a are the top-level today_walk and agent_walk \
+            objects, and the walks array stays s, w, b.\n\n\
             The command is read-only: it never stamps a task, never \
             walks a queue, and never writes the vault. See docs/walks.md \
             for the predicates, labels, and JSON schema.",
@@ -153,7 +157,8 @@ fn bob_dir_from_matches(matches: &ArgMatches) -> PathBuf {
 pub(crate) fn human_report(report: &WalkReport, styler: &Styler) -> String {
     let [review, lanes, bank] = &report.walks;
     let mut output = String::new();
-    for family in [review, &report.today_walk, lanes, bank] {
+    for family in [review, &report.today_walk, lanes, &report.agent_walk, bank]
+    {
         output.push_str(&human_line(family, styler));
         output.push('\n');
     }
@@ -186,6 +191,7 @@ fn calm_text(family: &str) -> &'static str {
         "s" => "Review clear",
         "t" => "Today within limit",
         "w" => "Lanes within limits",
+        "a" => "Agents clear",
         "b" => "Bank clear",
         _ => "clear",
     }
@@ -194,10 +200,11 @@ fn calm_text(family: &str) -> &'static str {
 fn attention_bullet(styler: &Styler, tier: &str) -> String {
     let code = match tier {
         "pre" | "post" => "36;1",
-        "new" | "over" => "31;1",
-        "projects" | "recurring" => "35;1",
+        "new" | "over" | "failed" => "31;1",
+        // `needs_you` is the walk's accent hue, Obsidian's default purple.
+        "projects" | "recurring" | "needs_you" => "35;1",
         "pending" | "waiting" => "33;1",
-        "next" => "32;1",
+        "next" | "review" => "32;1",
         "tickler" => "34;1",
         "rotten" => "38;5;208;1",
         _ => "1",
@@ -231,5 +238,20 @@ mod tests {
             human_line(&today_from_meter(&meter(10)), &Styler::plain()),
             "t · Today within limit"
         );
+    }
+
+    #[test]
+    fn agent_tiers_paint_accent_red_and_green() {
+        for (tier, code) in [
+            ("needs_you", "35;1"),
+            ("failed", "31;1"),
+            ("review", "32;1"),
+        ] {
+            assert_eq!(
+                attention_bullet(&Styler::colored(), tier),
+                format!("\u{1b}[{code}m●\u{1b}[0m")
+            );
+        }
+        assert_eq!(calm_text("a"), "Agents clear");
     }
 }

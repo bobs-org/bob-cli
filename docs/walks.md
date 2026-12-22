@@ -5,10 +5,11 @@ footer and Bob Mac Capture's idle-agenda marks. `bob walks` is the
 headless report. It is read-only: it never stamps a task, never walks a
 queue, and never writes the vault.
 
-The families are `s` (review), `t` (Today), `w` (lanes), and `b` (bank), shown
-in that order. `n` (links) never carries attention and stays out of the report.
-In JSON, `t` is the top-level `today_walk` object, and the schema 1 `walks`
-array stays exactly `s`, `w`, `b`. A family's
+The families are `s` (review), `t` (Today), `w` (lanes), `a` (agents), and `b`
+(bank), shown in that order. `n` (links) never carries attention and stays out
+of the report. In JSON, `t` and `a` are the top-level `today_walk` and
+`agent_walk` objects, and the schema 1 `walks` array stays exactly `s`, `w`,
+`b`. A family's
 mark is on exactly when the family is `available` and has `attention`.
 bob-ledger-tools' selector pushes and Bob Mac Capture's idle-agenda marks
 both follow this page.
@@ -17,8 +18,9 @@ both follow this page.
 
 Each family is computed on its own. A failure in one makes only that family
 `available: false` with a `reason`; the others still report. A freshness
-scan failure makes both `s` and `w` unavailable, because `w` uses the same
-snapshot. An invalid plan config makes only `t` and `w` unavailable. A
+scan failure makes `s`, `w`, and `a` unavailable, because they share one
+snapshot. An invalid plan config makes only `t` and `w` unavailable. An invalid
+`agents:` config block makes only `a` unavailable. A
 missing or unusable daily ledger makes `t` unavailable, and a freshness scan
 failure alone leaves a valid `t` standing. An invalid
 bank config makes only `b` unavailable. A teaching-empty bank (no
@@ -109,6 +111,56 @@ rows add no membership; live ledger links win. `Today` remains ledger-only, and
 `bob plan`'s full NEXT/PENDING meters are independent of these walk exclusions.
 Both `s` attention/first tier and `w` excess are derived after filtering.
 
+### a — agents
+
+The `a` mark counts the open tasks whose agent is waiting on Bryan. It counts
+tasks, not agent notes: most Review and Failed notes are linked from no open
+task, and those have nowhere to land.
+
+A task is in the walk when both hold:
+
+1. It is an indexed, open task line (`[ ]`, `[*]`, `[/]`, or `[?]`) in a live
+   note, with `#task` as its own word. `#tasks`, `#task/sub`, and a tag inside
+   inline code do not count. Hidden directories, `_templates`, `_generated`,
+   `_conflicts`, root `done/`, [album tracks](records.md), and the vault-root
+   `dash.md` (case-insensitive) are skipped.
+2. Its **own line** links a waiting agent. Links on child bullets belong to no
+   task; a nested `#task` qualifies through its own line.
+
+Nothing else about the task matters. Snoozed, scheduled, blocked, and `#hide`
+tasks count, because the agent waits whatever day the task is planned for.
+
+A link counts when its target is exactly `<agents.folder>/<YYYY>/<stem>`, with
+an optional `.md`, fragment, and alias. Embeds and links in inline code are
+ignored, and a link to the wrong year never falls back to another note with the
+same stem. The linked [agent note](agents.md#frontmatter) must exist and carry a
+nonempty `agent` and `run`, a known `state`, and an `evidence` count, which is
+the [agent chip's](agents.md#agent-chip) own damage rule. Only frontmatter is
+read, so a damaged note body changes nothing.
+
+| Group | `state` | tier | Hue |
+| --- | --- | --- | --- |
+| `NEEDS YOU` | `needs_you` | `needs_you` | accent |
+| `FAILED` | `failed` | `failed` | red |
+| `REVIEW` | `review`, `review_thin` | `review` | green |
+
+Every other state is ignored, `held` and `declined` included. So are a
+superseded note (nonempty `next`) and a returned run with a nonempty
+`change_request`, which [redo](agents.md#redo) writes without changing the
+state. An unreadable link is skipped on its own and never hides a good one.
+
+- A task counts once, under its most urgent waiting agent. The later link on the
+  line wins a tie. One agent linked from two open tasks counts twice.
+- **attention** iff `counts.tasks > 0`, the sum of the three groups. It is the
+  count both clients show beside `a`.
+- **tier** is the first occupied group in table order.
+- **label** (attention only) joins the nonzero groups:
+  `Agents: 1 needs you · 1 failed · 3 to review`. Two or more read `2 need you`.
+- The walk itself is ordered by group, then newest `state_since` (unknown last),
+  then task path and line.
+
+A missing agents folder is available at 0.
+
 ### b — bank
 
 `bank::scan::scan_bank` plus `bank::list::build` with the waiting filter,
@@ -129,9 +181,12 @@ hints. Separators are the middle dot ` · ` and the em dash ` — `.
 
 New optional fields keep version 1; only a breaking change bumps it.
 `walks` is always `s`, `w`, `b`. `today_walk` is the `t` family object;
-older versions of `bob` omit it. `tier` and `label` are non-null exactly
+`agent_walk` is the `a` family object. Older versions of `bob` omit either.
+`tier` and `label` are non-null exactly
 when `attention` is true. An available `t` carries
-`"counts": {"links": N, "cap": N, "excess": N}`. An available `s` carries
+`"counts": {"links": N, "cap": N, "excess": N}`. An available `a` carries
+`"counts": {"tasks": N, "needs_you": N, "failed": N, "review": N}`, where
+`tasks` is the sum of the other three. An available `s` carries
 `"counts": {"walk": N, "commitments": N}`. An available `w` carries
 `"counts": {"excess": N}` and `lanes` (all three, each with `lane`,
 `label`, `count`, `cap`, `over`).
@@ -186,6 +241,15 @@ evaluation used. Unavailable families add `reason` and omit family extras.
     "tier": "over",
     "label": "Today: 12/10 links · 2 over limit",
     "counts": { "links": 12, "cap": 10, "excess": 2 }
+  },
+  "agent_walk": {
+    "family": "a",
+    "name": "agents",
+    "available": true,
+    "attention": true,
+    "tier": "needs_you",
+    "label": "Agents: 1 needs you · 1 failed · 3 to review",
+    "counts": { "tasks": 5, "needs_you": 1, "failed": 1, "review": 3 }
   }
 }
 ```
@@ -200,12 +264,14 @@ existing unversioned `{"ok": false, "error": …}` JSON envelope.
 s ● Review: 14 due · 4 commitments — NEXT first
 t ● Today: 12/10 links · 2 over limit
 w ● Lanes over limit: WIP 12/10
+a ● Agents: 1 needs you · 1 failed · 3 to review
 b · Bank clear
 ```
 
 The `●` takes the family's tier hue through the existing styler, honoring
 `NO_COLOR` and non-TTY output. Calm lines are dim: `Review clear`,
-`Today within limit`, `Lanes within limits`, `Bank clear`. An unavailable family prints
+`Today within limit`, `Lanes within limits`, `Agents clear`, `Bank clear`. An
+unavailable family prints
 `? unavailable — <reason>`, dim.
 
 ## Conformance vectors
@@ -214,7 +280,8 @@ Rust tests in `tests/cli/walks.rs` run these verbatim; bob-ledger-tools'
 JS tests do the same in a later phase. Goldens live in
 `tests/fixtures/walks/`: `walks-clear.json`, `walks-all.json`, and
 `walks-bank-unavailable.json` keep the older three-family shape as
-compatibility inputs, and `walks-today-over.json` has all four families lit.
+compatibility inputs, `walks-today-over.json` keeps the four-family shape
+without `agent_walk`, and `walks-agents.json` has all five families lit.
 
 | Id  | Setup                                                               | Expected                                                                                 |
 | --- | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
@@ -232,7 +299,7 @@ compatibility inputs, and `walks-today-over.json` has all four families lit.
 | T5  | closed, exempt, struck, fenced, snoozed, and off-clock links, including an inherited clock | not counted; a snoozed forecast over the cap stays off |
 | T6  | cap 2, three unresolved or prose links                              | on, excess 1, with no Today tasks           |
 | T7  | same task keys through a cap-only change, a clock-only change, then midnight | each change re-reads the meter; the next day uses its own note |
-| T8  | all four families lit, then only the link cap is raised             | only `t` clears; `s`, `w`, `b` are unchanged |
+| T8  | `s`, `t`, `w`, and `b` lit, then only the link cap is raised        | only `t` clears; `s`, `w`, `b` are unchanged |
 | W1  | PENDING 11, cap 10                                                  | on, `WIP 11/10`, excess 1                   |
 | W2  | PENDING 10, cap 10                                                  | off, excess 0                               |
 | W3  | a Today-linked `[/]` task                                           | not counted                                 |
@@ -242,6 +309,22 @@ compatibility inputs, and `walks-today-over.json` has all four families lit.
 | W7  | future-scheduled, `#hide`, dependency-blocked, or `_templates` rows | not counted                                 |
 | W8  | READY 101, cap 100                                                  | on, `READY 101/100`, excess 1               |
 | W9  | PENDING 11, NEXT 22, plan.max_next 20                               | on, WIP 11/10 · NEXT 22/20, excess 3        |
+| A1  | one open task, agent in `review`, then `review_thin`                | on, tier `review`, 1, `Agents: 1 to review` |
+| A2  | five tasks: 1 `needs_you`, 1 `failed`, 3 review                     | on, tier `needs_you`, 5, `Agents: 1 needs you · 1 failed · 3 to review` |
+| A3  | `claimed`, `queued`, `running`, `held`, `unknown`, `accepted`, `dropped` | off, 0                                 |
+| A4  | closed tasks linked to `review` and `failed` agents                 | off                                         |
+| A5  | tasks that each link several agents                                 | each counts once; most urgent wins, then the later link |
+| A6  | missing, damaged, and superseded notes; embeds, inline code, child bullets | ignored; a good link beside a damaged one counts |
+| A7  | one `review` agent linked from two open tasks, one of them nested   | 2                                           |
+| A8  | a `review` agent gains a `change_request`, then a `failed` agent is linked | off, then `failed`                   |
+| A9  | blocked, scheduled, future-start, snoozed, and `#hide` tasks        | all count                                   |
+| A10 | excluded paths; missing and near-miss `#task` tags                  | not counted; the same names elsewhere count |
+| A11 | no agents folder, a custom folder, an invalid `agents.folder`       | 0; counted; only `a` unavailable            |
+| A12 | 2 `needs_you`                                                       | `Agents: 2 need you`                        |
+| A13 | `declined`                                                          | ignored; a `failed` agent on the same line counts |
+| A14 | accept, drop, and close on three single-agent tasks                 | 3, then 2, 1, and off                       |
+| A15 | missing or bad evidence, wrong year, damaged body with valid facts  | only the damaged body counts                |
+| A16 | drop one of two waiting agents, then redo the other                 | 1 with a new winner, then off               |
 | B1  | one `[ ]` row under a day heading                                   | waiting 1                                   |
 | B2  | `[x]` and `[X]` rows                                                | waiting 0                                   |
 | B3  | waiting rows in two months                                          | oldest comes from the earlier month         |
@@ -254,6 +337,11 @@ ledger is published for clients as
 `tests/fixtures/capture_pomodoros/agenda-today-over.json` and the matching
 `tests/fixtures/walks/walks-today-over.json`.
 
+A1–A16 live in `tests/fixtures/walks/agent-attention.json` as step-by-step
+vaults with the exact expected `agent_walk` object. Each step also lists the
+`queue`: every waiting task in walk order, with the link that won it, so equal
+totals cannot hide a wrong landing. `walks-agents.json` uses the A2 example.
+
 W `excess` expectations are bob-only, because the walker footer renders no
 `w` count.
 
@@ -261,6 +349,7 @@ W `excess` expectations are bob-only, because the walker footer renders no
 
 - [Task freshness](freshness.md)
 - [Plan budget, Today, and lanes](plan.md)
+- [Agent notes](agents.md)
 - [Bank](bank.md)
 - [`bob walks`](reference/cli/walks.md)
 

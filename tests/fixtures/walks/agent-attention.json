@@ -1,0 +1,1103 @@
+{
+  "description": "Agent attention vectors A1-A16 (docs/walks.md). Each vector is one vault: its steps overlay notes (null deletes) and the bob config on the previous step. agent_walk is the exact `bob walks -f json` object, where <config> stands for the config path. queue is the walk itself, in ]a order: each waiting task with the group and the link that won it. link is the target without .md, and link_at is the UTF-16 column of its [[. queue is null when the family is unavailable.",
+  "defaults": {
+    "now": "2026-11-17T12:00:00",
+    "config": ""
+  },
+  "vectors": [
+    {
+      "id": "A1",
+      "title": "One agent to review",
+      "steps": [
+        {
+          "name": "review",
+          "notes": {
+            "work.md": "- [ ] #task Fix images [[agents/2026/k1|🤖 k1]] ^images\n",
+            "agents/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: review\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n"
+          },
+          "agent_walk": {
+            "family": "a",
+            "name": "agents",
+            "available": true,
+            "attention": true,
+            "tier": "review",
+            "label": "Agents: 1 to review",
+            "counts": {
+              "tasks": 1,
+              "needs_you": 0,
+              "failed": 0,
+              "review": 1
+            }
+          },
+          "queue": [
+            {
+              "path": "work.md",
+              "line": 1,
+              "group": "review",
+              "link": "agents/2026/k1",
+              "link_at": 23
+            }
+          ]
+        },
+        {
+          "name": "review_thin",
+          "notes": {
+            "agents/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: review_thin\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 0\n---\n"
+          },
+          "agent_walk": {
+            "family": "a",
+            "name": "agents",
+            "available": true,
+            "attention": true,
+            "tier": "review",
+            "label": "Agents: 1 to review",
+            "counts": {
+              "tasks": 1,
+              "needs_you": 0,
+              "failed": 0,
+              "review": 1
+            }
+          },
+          "queue": [
+            {
+              "path": "work.md",
+              "line": 1,
+              "group": "review",
+              "link": "agents/2026/k1",
+              "link_at": 23
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "A2",
+      "title": "Five tasks in three groups, newest first within a group",
+      "steps": [
+        {
+          "name": "shared example",
+          "notes": {
+            "home.md": "- [*] #task Pick a paint color [[agents/2026/ask|🤖 ask]]\n- [ ] #task Sort the photos [[agents/2026/old|🤖 old]]\n",
+            "work.md": "# Work\n\n- [/] #task Fix images [[agents/2026/fail|🤖 fail]]\n- [?] #task Write the outline [[agents/2026/new|🤖 new]]\n- [ ] #task Draft the talk [[agents/2026/undated|🤖 undated]]\n",
+            "agents/2026/ask.md": "---\nagent: ask\nrun: run-ask\nstate: needs_you\nstate_since: \"2026-11-15T08:00:00-05:00\"\nevidence: 0\n---\n",
+            "agents/2026/fail.md": "---\nagent: fail\nrun: run-fail\nstate: failed\nstate_since: \"2026-11-17T06:00:00-05:00\"\nevidence: 0\nreason: finalizer failed\n---\n",
+            "agents/2026/new.md": "---\nagent: new\nrun: run-new\nstate: review\nstate_since: \"2026-11-17T08:30:00-05:00\"\nevidence: 1\n---\n",
+            "agents/2026/old.md": "---\nagent: old\nrun: run-old\nstate: review_thin\nstate_since: \"2026-11-17T09:00:00+00:00\"\nevidence: 0\n---\n",
+            "agents/2026/undated.md": "---\nagent: undated\nrun: run-undated\nstate: review\nevidence: 1\n---\n"
+          },
+          "agent_walk": {
+            "family": "a",
+            "name": "agents",
+            "available": true,
+            "attention": true,
+            "tier": "needs_you",
+            "label": "Agents: 1 needs you · 1 failed · 3 to review",
+            "counts": {
+              "tasks": 5,
+              "needs_you": 1,
+              "failed": 1,
+              "review": 3
+            }
+          },
+          "queue": [
+            {
+              "path": "home.md",
+              "line": 1,
+              "group": "needs_you",
+              "link": "agents/2026/ask",
+              "link_at": 31
+            },
+            {
+              "path": "work.md",
+              "line": 3,
+              "group": "failed",
+              "link": "agents/2026/fail",
+              "link_at": 23
+            },
+            {
+              "path": "work.md",
+              "line": 4,
+              "group": "review",
+              "link": "agents/2026/new",
+              "link_at": 30
+            },
+            {
+              "path": "home.md",
+              "line": 2,
+              "group": "review",
+              "link": "agents/2026/old",
+              "link_at": 28
+            },
+            {
+              "path": "work.md",
+              "line": 5,
+              "group": "review",
+              "link": "agents/2026/undated",
+              "link_at": 27
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "A3",
+      "title": "Agents that are not waiting",
+      "steps": [
+        {
+          "name": "every quiet state",
+          "notes": {
+            "work.md": "- [ ] #task Task claimed [[agents/2026/claimed|🤖 claimed]]\n- [ ] #task Task queued [[agents/2026/queued|🤖 queued]]\n- [ ] #task Task running [[agents/2026/running|🤖 running]]\n- [ ] #task Task held [[agents/2026/held|🤖 held]]\n- [ ] #task Task unknown [[agents/2026/unknown|🤖 unknown]]\n- [ ] #task Task accepted [[agents/2026/accepted|🤖 accepted]]\n- [ ] #task Task dropped [[agents/2026/dropped|🤖 dropped]]\n",
+            "agents/2026/claimed.md": "---\nagent: claimed\nrun: run-claimed\nstate: claimed\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n",
+            "agents/2026/queued.md": "---\nagent: queued\nrun: run-queued\nstate: queued\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n",
+            "agents/2026/running.md": "---\nagent: running\nrun: run-running\nstate: running\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n",
+            "agents/2026/held.md": "---\nagent: held\nrun: run-held\nstate: held\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n",
+            "agents/2026/unknown.md": "---\nagent: unknown\nrun: run-unknown\nstate: unknown\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n",
+            "agents/2026/accepted.md": "---\nagent: accepted\nrun: run-accepted\nstate: accepted\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n",
+            "agents/2026/dropped.md": "---\nagent: dropped\nrun: run-dropped\nstate: dropped\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n"
+          },
+          "agent_walk": {
+            "family": "a",
+            "name": "agents",
+            "available": true,
+            "attention": false,
+            "tier": null,
+            "label": null,
+            "counts": {
+              "tasks": 0,
+              "needs_you": 0,
+              "failed": 0,
+              "review": 0
+            }
+          },
+          "queue": []
+        }
+      ]
+    },
+    {
+      "id": "A4",
+      "title": "Closed tasks",
+      "steps": [
+        {
+          "name": "done, cancelled and non-task boxes",
+          "notes": {
+            "work.md": "- [x] #task Done [[agents/2026/rev|🤖 rev]]\n- [X] #task Also done [[agents/2026/bad|🤖 bad]]\n- [-] #task Cancelled [[agents/2026/rev|🤖 rev]]\n- [~] #task Reference [[agents/2026/bad|🤖 bad]]\n",
+            "agents/2026/rev.md": "---\nagent: rev\nrun: run-rev\nstate: review\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n",
+            "agents/2026/bad.md": "---\nagent: bad\nrun: run-bad\nstate: failed\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n"
+          },
+          "agent_walk": {
+            "family": "a",
+            "name": "agents",
+            "available": true,
+            "attention": false,
+            "tier": null,
+            "label": null,
+            "counts": {
+              "tasks": 0,
+              "needs_you": 0,
+              "failed": 0,
+              "review": 0
+            }
+          },
+          "queue": []
+        }
+      ]
+    },
+    {
+      "id": "A5",
+      "title": "Several agents on one task count once",
+      "steps": [
+        {
+          "name": "most urgent, then later on a tie",
+          "notes": {
+            "work.md": "- [ ] #task Mixed [[agents/2026/bad|🤖 bad]] [[agents/2026/run|🤖 run]]\n- [ ] #task Tied [[agents/2026/one|🤖 one]] [[agents/2026/two|🤖 two]] [due:: 2026-11-20] ^tied\n",
+            "agents/2026/run.md": "---\nagent: run\nrun: run-run\nstate: running\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n",
+            "agents/2026/bad.md": "---\nagent: bad\nrun: run-bad\nstate: failed\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n",
+            "agents/2026/one.md": "---\nagent: one\nrun: run-one\nstate: review\nstate_since: \"2026-11-17T09:30:00-05:00\"\nevidence: 1\n---\n",
+            "agents/2026/two.md": "---\nagent: two\nrun: run-two\nstate: review_thin\nstate_since: \"2026-11-17T07:00:00-05:00\"\nevidence: 0\n---\n"
+          },
+          "agent_walk": {
+            "family": "a",
+            "name": "agents",
+            "available": true,
+            "attention": true,
+            "tier": "failed",
+            "label": "Agents: 1 failed · 1 to review",
+            "counts": {
+              "tasks": 2,
+              "needs_you": 0,
+              "failed": 1,
+              "review": 1
+            }
+          },
+          "queue": [
+            {
+              "path": "work.md",
+              "line": 1,
+              "group": "failed",
+              "link": "agents/2026/bad",
+              "link_at": 18
+            },
+            {
+              "path": "work.md",
+              "line": 2,
+              "group": "review",
+              "link": "agents/2026/two",
+              "link_at": 44
+            }
+          ]
+        },
+        {
+          "name": "an urgent first link beats a later review",
+          "notes": {
+            "work.md": "- [ ] #task Mixed [[agents/2026/bad|🤖 bad]] [[agents/2026/one|🤖 one]]\n- [ ] #task Asks [[agents/2026/ask|🤖 ask]] [[agents/2026/bad|🤖 bad]]\n",
+            "agents/2026/ask.md": "---\nagent: ask\nrun: run-ask\nstate: needs_you\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 0\n---\n"
+          },
+          "agent_walk": {
+            "family": "a",
+            "name": "agents",
+            "available": true,
+            "attention": true,
+            "tier": "needs_you",
+            "label": "Agents: 1 needs you · 1 failed",
+            "counts": {
+              "tasks": 2,
+              "needs_you": 1,
+              "failed": 1,
+              "review": 0
+            }
+          },
+          "queue": [
+            {
+              "path": "work.md",
+              "line": 2,
+              "group": "needs_you",
+              "link": "agents/2026/ask",
+              "link_at": 17
+            },
+            {
+              "path": "work.md",
+              "line": 1,
+              "group": "failed",
+              "link": "agents/2026/bad",
+              "link_at": 18
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "A6",
+      "title": "Links that name no readable agent on the task's own line",
+      "steps": [
+        {
+          "name": "bad notes and bad links",
+          "notes": {
+            "work.md": "- [ ] #task Missing [[agents/2026/gone|🤖 gone]]\n- [ ] #task No run [[agents/2026/norun|🤖 norun]]\n- [ ] #task Unknown word [[agents/2026/word|🤖 word]]\n- [ ] #task Broken frontmatter [[agents/2026/broken|🤖 broken]]\n- [ ] #task No frontmatter [[agents/2026/plain|🤖 plain]]\n- [ ] #task Superseded [[agents/2026/older|🤖 older]]\n- [ ] #task Embed ![[agents/2026/good]]\n- [ ] #task Code `[[agents/2026/good]]`\n- [ ] #task Parent\n  - Agent: [[agents/2026/good|🤖 good]]\n  - [ ] Requirement [[agents/2026/good|🤖 good]]\n- [ ] #task Other folder [[agentsx/2026/good]] [[good]]\n",
+            "agents/2026/good.md": "---\nagent: good\nrun: run-good\nstate: review\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n",
+            "agents/2026/norun.md": "---\nagent: norun\nstate: review\nevidence: 1\n---\n",
+            "agents/2026/word.md": "---\nagent: word\nrun: run-word\nstate: paused\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n",
+            "agents/2026/broken.md": "---\nagent: broken\nrun: [\nstate: review\nevidence: 1\n---\n",
+            "agents/2026/plain.md": "agent: plain\nrun: r\nstate: review\nevidence: 1\n",
+            "agents/2026/older.md": "---\nagent: older\nrun: run-older\nstate: review\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\nnext: good\n---\n"
+          },
+          "agent_walk": {
+            "family": "a",
+            "name": "agents",
+            "available": true,
+            "attention": false,
+            "tier": null,
+            "label": null,
+            "counts": {
+              "tasks": 0,
+              "needs_you": 0,
+              "failed": 0,
+              "review": 0
+            }
+          },
+          "queue": []
+        },
+        {
+          "name": "a damaged link does not hide a good one",
+          "notes": {
+            "work.md": "- [ ] #task Both [[agents/2026/good|🤖 good]] [[agents/2026/norun|🤖 norun]]\n"
+          },
+          "agent_walk": {
+            "family": "a",
+            "name": "agents",
+            "available": true,
+            "attention": true,
+            "tier": "review",
+            "label": "Agents: 1 to review",
+            "counts": {
+              "tasks": 1,
+              "needs_you": 0,
+              "failed": 0,
+              "review": 1
+            }
+          },
+          "queue": [
+            {
+              "path": "work.md",
+              "line": 1,
+              "group": "review",
+              "link": "agents/2026/good",
+              "link_at": 17
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "A7",
+      "title": "One agent linked from two tasks",
+      "steps": [
+        {
+          "name": "two places to land",
+          "notes": {
+            "home.md": "- [ ] #task First [[agents/2026/k1|🤖 k1]]\n",
+            "work.md": "- [ ] #task Parent\n  - [ ] #task Nested [[agents/2026/k1|🤖 k1]]\n",
+            "agents/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: review\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n"
+          },
+          "agent_walk": {
+            "family": "a",
+            "name": "agents",
+            "available": true,
+            "attention": true,
+            "tier": "review",
+            "label": "Agents: 2 to review",
+            "counts": {
+              "tasks": 2,
+              "needs_you": 0,
+              "failed": 0,
+              "review": 2
+            }
+          },
+          "queue": [
+            {
+              "path": "home.md",
+              "line": 1,
+              "group": "review",
+              "link": "agents/2026/k1",
+              "link_at": 18
+            },
+            {
+              "path": "work.md",
+              "line": 2,
+              "group": "review",
+              "link": "agents/2026/k1",
+              "link_at": 21
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "A8",
+      "title": "A redo settles a returned run",
+      "steps": [
+        {
+          "name": "waiting",
+          "notes": {
+            "work.md": "- [ ] #task Redo me [[agents/2026/k1|🤖 k1]]\n",
+            "agents/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: review\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n"
+          },
+          "agent_walk": {
+            "family": "a",
+            "name": "agents",
+            "available": true,
+            "attention": true,
+            "tier": "review",
+            "label": "Agents: 1 to review",
+            "counts": {
+              "tasks": 1,
+              "needs_you": 0,
+              "failed": 0,
+              "review": 1
+            }
+          },
+          "queue": [
+            {
+              "path": "work.md",
+              "line": 1,
+              "group": "review",
+              "link": "agents/2026/k1",
+              "link_at": 20
+            }
+          ]
+        },
+        {
+          "name": "sent back",
+          "notes": {
+            "agents/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: review\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\nchange_request: 0b0c6a1e-5a4e-4c39-8d41-2f1f7f0f9a10\n---\n"
+          },
+          "agent_walk": {
+            "family": "a",
+            "name": "agents",
+            "available": true,
+            "attention": false,
+            "tier": null,
+            "label": null,
+            "counts": {
+              "tasks": 0,
+              "needs_you": 0,
+              "failed": 0,
+              "review": 0
+            }
+          },
+          "queue": []
+        },
+        {
+          "name": "a second agent failed",
+          "notes": {
+            "work.md": "- [ ] #task Redo me [[agents/2026/k2|🤖 k2]] [[agents/2026/k1|🤖 k1]]\n",
+            "agents/2026/k2.md": "---\nagent: k2\nrun: run-k2\nstate: failed\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 0\n---\n"
+          },
+          "agent_walk": {
+            "family": "a",
+            "name": "agents",
+            "available": true,
+            "attention": true,
+            "tier": "failed",
+            "label": "Agents: 1 failed",
+            "counts": {
+              "tasks": 1,
+              "needs_you": 0,
+              "failed": 1,
+              "review": 0
+            }
+          },
+          "queue": [
+            {
+              "path": "work.md",
+              "line": 1,
+              "group": "failed",
+              "link": "agents/2026/k2",
+              "link_at": 20
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "A9",
+      "title": "Planning state never hides a waiting agent",
+      "steps": [
+        {
+          "name": "blocked, scheduled, snoozed, hidden",
+          "notes": {
+            "work.md": "- [ ] #task Blocked [[agents/2026/k1|🤖 k1]] [dependsOn:: root1]\n- [ ] #task Later [[agents/2026/k1|🤖 k1]] [scheduled:: 2026-12-24]\n- [*] #task Snoozed [[agents/2026/k1|🤖 k1]] ^nap\n- [ ] #task Hidden [[agents/2026/k1|🤖 k1]] #hide\n- [ ] #task Root [id:: root1]\n- [ ] #task Not started [[agents/2026/k1|🤖 k1]] [start:: 2027-01-01]\n",
+            "2026/20261117.md": "## Pomodoros\n\n## Snoozed\n- **1530** [[work#^nap]]\n",
+            "agents/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: review\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n"
+          },
+          "agent_walk": {
+            "family": "a",
+            "name": "agents",
+            "available": true,
+            "attention": true,
+            "tier": "review",
+            "label": "Agents: 5 to review",
+            "counts": {
+              "tasks": 5,
+              "needs_you": 0,
+              "failed": 0,
+              "review": 5
+            }
+          },
+          "queue": [
+            {
+              "path": "work.md",
+              "line": 1,
+              "group": "review",
+              "link": "agents/2026/k1",
+              "link_at": 20
+            },
+            {
+              "path": "work.md",
+              "line": 2,
+              "group": "review",
+              "link": "agents/2026/k1",
+              "link_at": 18
+            },
+            {
+              "path": "work.md",
+              "line": 3,
+              "group": "review",
+              "link": "agents/2026/k1",
+              "link_at": 20
+            },
+            {
+              "path": "work.md",
+              "line": 4,
+              "group": "review",
+              "link": "agents/2026/k1",
+              "link_at": 19
+            },
+            {
+              "path": "work.md",
+              "line": 6,
+              "group": "review",
+              "link": "agents/2026/k1",
+              "link_at": 24
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "A10",
+      "title": "Paths and lines outside the walk",
+      "steps": [
+        {
+          "name": "excluded paths",
+          "notes": {
+            "_templates/task.md": "- [ ] #task Task [[agents/2026/k1|🤖 k1]]\n",
+            "_generated/report.md": "- [ ] #task Task [[agents/2026/k1|🤖 k1]]\n",
+            "_conflicts/work.md": "- [ ] #task Task [[agents/2026/k1|🤖 k1]]\n",
+            "work/_templates/task.md": "- [ ] #task Task [[agents/2026/k1|🤖 k1]]\n",
+            ".trash/work.md": "- [ ] #task Task [[agents/2026/k1|🤖 k1]]\n",
+            "done/work.md": "- [ ] #task Task [[agents/2026/k1|🤖 k1]]\n",
+            "DASH.md": "- [ ] #task Task [[agents/2026/k1|🤖 k1]]\n",
+            "eat/tracks/liked.md": "- [ ] #task Task [[agents/2026/k1|🤖 k1]]\n",
+            "eat.md": "# Eat\n",
+            "agents/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: review\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n"
+          },
+          "agent_walk": {
+            "family": "a",
+            "name": "agents",
+            "available": true,
+            "attention": false,
+            "tier": null,
+            "label": null,
+            "counts": {
+              "tasks": 0,
+              "needs_you": 0,
+              "failed": 0,
+              "review": 0
+            }
+          },
+          "queue": []
+        },
+        {
+          "name": "missing and near-miss tags",
+          "notes": {
+            "work.md": "- [ ] No tag [[agents/2026/k1|🤖 k1]]\n- [ ] #tasks Plural [[agents/2026/k1|🤖 k1]]\n- [ ] #task/sub Nested tag [[agents/2026/k1|🤖 k1]]\n- [ ] #Task Case [[agents/2026/k1|🤖 k1]]\n- [ ] x#task Joined [[agents/2026/k1|🤖 k1]]\n- [ ] `#task` Code [[agents/2026/k1|🤖 k1]]\n- #task Bullet [[agents/2026/k1|🤖 k1]]\n```\n- [ ] #task Fenced [[agents/2026/k1|🤖 k1]]\n```\n"
+          },
+          "agent_walk": {
+            "family": "a",
+            "name": "agents",
+            "available": true,
+            "attention": false,
+            "tier": null,
+            "label": null,
+            "counts": {
+              "tasks": 0,
+              "needs_you": 0,
+              "failed": 0,
+              "review": 0
+            }
+          },
+          "queue": []
+        },
+        {
+          "name": "near misses that count",
+          "notes": {
+            "DASH.md": null,
+            "home/dash.md": "- [ ] #task Task [[agents/2026/k1|🤖 k1]]\n",
+            "home/done/work.md": "- [ ] #task Task [[agents/2026/k1|🤖 k1]]\n",
+            "home/tracks/liked.md": "- [ ] #task Task [[agents/2026/k1|🤖 k1]]\n",
+            "work.md": "- [ ] Tag last [[agents/2026/k1|🤖 k1]] #task\n"
+          },
+          "agent_walk": {
+            "family": "a",
+            "name": "agents",
+            "available": true,
+            "attention": true,
+            "tier": "review",
+            "label": "Agents: 4 to review",
+            "counts": {
+              "tasks": 4,
+              "needs_you": 0,
+              "failed": 0,
+              "review": 4
+            }
+          },
+          "queue": [
+            {
+              "path": "home/dash.md",
+              "line": 1,
+              "group": "review",
+              "link": "agents/2026/k1",
+              "link_at": 17
+            },
+            {
+              "path": "home/done/work.md",
+              "line": 1,
+              "group": "review",
+              "link": "agents/2026/k1",
+              "link_at": 17
+            },
+            {
+              "path": "home/tracks/liked.md",
+              "line": 1,
+              "group": "review",
+              "link": "agents/2026/k1",
+              "link_at": 17
+            },
+            {
+              "path": "work.md",
+              "line": 1,
+              "group": "review",
+              "link": "agents/2026/k1",
+              "link_at": 15
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "A11",
+      "title": "Configured, missing and invalid folders",
+      "steps": [
+        {
+          "name": "no agents folder",
+          "notes": {
+            "work.md": "- [ ] #task Default [[agents/2026/k1|🤖 k1]]\n- [ ] #task Custom [[runs/bots/2026/k1|🤖 k1]]\n"
+          },
+          "agent_walk": {
+            "family": "a",
+            "name": "agents",
+            "available": true,
+            "attention": false,
+            "tier": null,
+            "label": null,
+            "counts": {
+              "tasks": 0,
+              "needs_you": 0,
+              "failed": 0,
+              "review": 0
+            }
+          },
+          "queue": []
+        },
+        {
+          "name": "custom folder",
+          "config": "agents:\n  folder: runs/bots/\n",
+          "notes": {
+            "agents/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: failed\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n",
+            "runs/bots/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: review\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n"
+          },
+          "agent_walk": {
+            "family": "a",
+            "name": "agents",
+            "available": true,
+            "attention": true,
+            "tier": "review",
+            "label": "Agents: 1 to review",
+            "counts": {
+              "tasks": 1,
+              "needs_you": 0,
+              "failed": 0,
+              "review": 1
+            }
+          },
+          "queue": [
+            {
+              "path": "work.md",
+              "line": 2,
+              "group": "review",
+              "link": "runs/bots/2026/k1",
+              "link_at": 19
+            }
+          ]
+        },
+        {
+          "name": "invalid config",
+          "config": "agents:\n  folder: 3\n",
+          "notes": {},
+          "agent_walk": {
+            "family": "a",
+            "name": "agents",
+            "available": false,
+            "attention": false,
+            "tier": null,
+            "label": null,
+            "reason": "agents.folder in <config> must be a string"
+          },
+          "queue": null
+        },
+        {
+          "name": "default folder",
+          "config": "agents: {}\n",
+          "notes": {},
+          "agent_walk": {
+            "family": "a",
+            "name": "agents",
+            "available": true,
+            "attention": true,
+            "tier": "failed",
+            "label": "Agents: 1 failed",
+            "counts": {
+              "tasks": 1,
+              "needs_you": 0,
+              "failed": 1,
+              "review": 0
+            }
+          },
+          "queue": [
+            {
+              "path": "work.md",
+              "line": 1,
+              "group": "failed",
+              "link": "agents/2026/k1",
+              "link_at": 20
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "A12",
+      "title": "Plural wording",
+      "steps": [
+        {
+          "name": "two need you",
+          "notes": {
+            "work.md": "- [ ] #task First [[agents/2026/k1|🤖 k1]]\n- [ ] #task Second [[agents/2026/k2|🤖 k2]]\n",
+            "agents/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: needs_you\nstate_since: \"2026-11-17T08:00:00-05:00\"\nevidence: 0\n---\n",
+            "agents/2026/k2.md": "---\nagent: k2\nrun: run-k2\nstate: needs_you\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 0\n---\n"
+          },
+          "agent_walk": {
+            "family": "a",
+            "name": "agents",
+            "available": true,
+            "attention": true,
+            "tier": "needs_you",
+            "label": "Agents: 2 need you",
+            "counts": {
+              "tasks": 2,
+              "needs_you": 2,
+              "failed": 0,
+              "review": 0
+            }
+          },
+          "queue": [
+            {
+              "path": "work.md",
+              "line": 2,
+              "group": "needs_you",
+              "link": "agents/2026/k2",
+              "link_at": 19
+            },
+            {
+              "path": "work.md",
+              "line": 1,
+              "group": "needs_you",
+              "link": "agents/2026/k1",
+              "link_at": 18
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "A13",
+      "title": "A declined run is settled",
+      "steps": [
+        {
+          "name": "declined",
+          "notes": {
+            "work.md": "- [ ] #task Declined [[agents/2026/k1|🤖 k1]]\n- [ ] #task Declined and failed [[agents/2026/k2|🤖 k2]] [[agents/2026/k1|🤖 k1]]\n",
+            "agents/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: declined\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 0\nreason: out of scope\n---\n",
+            "agents/2026/k2.md": "---\nagent: k2\nrun: run-k2\nstate: failed\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 0\n---\n"
+          },
+          "agent_walk": {
+            "family": "a",
+            "name": "agents",
+            "available": true,
+            "attention": true,
+            "tier": "failed",
+            "label": "Agents: 1 failed",
+            "counts": {
+              "tasks": 1,
+              "needs_you": 0,
+              "failed": 1,
+              "review": 0
+            }
+          },
+          "queue": [
+            {
+              "path": "work.md",
+              "line": 2,
+              "group": "failed",
+              "link": "agents/2026/k2",
+              "link_at": 32
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "A14",
+      "title": "Each answer takes one task away",
+      "steps": [
+        {
+          "name": "three waiting",
+          "notes": {
+            "work.md": "- [ ] #task One [[agents/2026/k1|🤖 k1]]\n- [ ] #task Two [[agents/2026/k2|🤖 k2]]\n- [ ] #task Three [[agents/2026/k3|🤖 k3]]\n",
+            "agents/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: review\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n",
+            "agents/2026/k2.md": "---\nagent: k2\nrun: run-k2\nstate: review\nstate_since: \"2026-11-17T08:00:00-05:00\"\nevidence: 1\n---\n",
+            "agents/2026/k3.md": "---\nagent: k3\nrun: run-k3\nstate: review\nstate_since: \"2026-11-17T07:00:00-05:00\"\nevidence: 1\n---\n"
+          },
+          "agent_walk": {
+            "family": "a",
+            "name": "agents",
+            "available": true,
+            "attention": true,
+            "tier": "review",
+            "label": "Agents: 3 to review",
+            "counts": {
+              "tasks": 3,
+              "needs_you": 0,
+              "failed": 0,
+              "review": 3
+            }
+          },
+          "queue": [
+            {
+              "path": "work.md",
+              "line": 1,
+              "group": "review",
+              "link": "agents/2026/k1",
+              "link_at": 16
+            },
+            {
+              "path": "work.md",
+              "line": 2,
+              "group": "review",
+              "link": "agents/2026/k2",
+              "link_at": 16
+            },
+            {
+              "path": "work.md",
+              "line": 3,
+              "group": "review",
+              "link": "agents/2026/k3",
+              "link_at": 18
+            }
+          ]
+        },
+        {
+          "name": "accept",
+          "notes": {
+            "agents/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: accepted\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n"
+          },
+          "agent_walk": {
+            "family": "a",
+            "name": "agents",
+            "available": true,
+            "attention": true,
+            "tier": "review",
+            "label": "Agents: 2 to review",
+            "counts": {
+              "tasks": 2,
+              "needs_you": 0,
+              "failed": 0,
+              "review": 2
+            }
+          },
+          "queue": [
+            {
+              "path": "work.md",
+              "line": 2,
+              "group": "review",
+              "link": "agents/2026/k2",
+              "link_at": 16
+            },
+            {
+              "path": "work.md",
+              "line": 3,
+              "group": "review",
+              "link": "agents/2026/k3",
+              "link_at": 18
+            }
+          ]
+        },
+        {
+          "name": "drop",
+          "notes": {
+            "agents/2026/k2.md": "---\nagent: k2\nrun: run-k2\nstate: dropped\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n"
+          },
+          "agent_walk": {
+            "family": "a",
+            "name": "agents",
+            "available": true,
+            "attention": true,
+            "tier": "review",
+            "label": "Agents: 1 to review",
+            "counts": {
+              "tasks": 1,
+              "needs_you": 0,
+              "failed": 0,
+              "review": 1
+            }
+          },
+          "queue": [
+            {
+              "path": "work.md",
+              "line": 3,
+              "group": "review",
+              "link": "agents/2026/k3",
+              "link_at": 18
+            }
+          ]
+        },
+        {
+          "name": "close the task",
+          "notes": {
+            "work.md": "- [ ] #task One [[agents/2026/k1|🤖 k1]]\n- [ ] #task Two [[agents/2026/k2|🤖 k2]]\n- [x] #task Three [[agents/2026/k3|🤖 k3]]\n"
+          },
+          "agent_walk": {
+            "family": "a",
+            "name": "agents",
+            "available": true,
+            "attention": false,
+            "tier": null,
+            "label": null,
+            "counts": {
+              "tasks": 0,
+              "needs_you": 0,
+              "failed": 0,
+              "review": 0
+            }
+          },
+          "queue": []
+        }
+      ]
+    },
+    {
+      "id": "A15",
+      "title": "Only frontmatter facts and exact paths count",
+      "steps": [
+        {
+          "name": "evidence, year and body",
+          "notes": {
+            "work.md": "- [ ] #task No evidence key [[agents/2026/noev|🤖 noev]]\n- [ ] #task Bad evidence [[agents/2026/badev|🤖 badev]]\n- [ ] #task Wrong year [[agents/2025/body|🤖 body]]\n- [ ] #task Not a year [[agents/26/body]] [[agents/body]]\n- [ ] #task 🖼️ Damaged body [[agents/2026/body.md#Notes|🤖 body]]\n",
+            "agents/2026/noev.md": "---\nagent: noev\nrun: run-noev\nstate: review\nstate_since: \"2026-11-17T09:00:00-05:00\"\n---\n",
+            "agents/2026/badev.md": "---\nagent: badev\nrun: run-badev\nstate: review\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: some\n---\n",
+            "agents/2026/body.md": "---\nagent: body\nrun: run-body\nstate: review\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n<!-- bob:agent:begin v1 -->\n<!-- bob:agent:begin v1 -->\n**Requested changes** 0b0c6a1e-5a4e-4c39-8d41-2f1f7f0f9a10\n"
+          },
+          "agent_walk": {
+            "family": "a",
+            "name": "agents",
+            "available": true,
+            "attention": true,
+            "tier": "review",
+            "label": "Agents: 1 to review",
+            "counts": {
+              "tasks": 1,
+              "needs_you": 0,
+              "failed": 0,
+              "review": 1
+            }
+          },
+          "queue": [
+            {
+              "path": "work.md",
+              "line": 5,
+              "group": "review",
+              "link": "agents/2026/body",
+              "link_at": 29
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "A16",
+      "title": "A second waiting agent takes over",
+      "steps": [
+        {
+          "name": "two waiting",
+          "notes": {
+            "work.md": "- [ ] #task Pair [[agents/2026/k1|🤖 k1]] [[agents/2026/k2|🤖 k2]]\n",
+            "agents/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: review\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n",
+            "agents/2026/k2.md": "---\nagent: k2\nrun: run-k2\nstate: review\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n"
+          },
+          "agent_walk": {
+            "family": "a",
+            "name": "agents",
+            "available": true,
+            "attention": true,
+            "tier": "review",
+            "label": "Agents: 1 to review",
+            "counts": {
+              "tasks": 1,
+              "needs_you": 0,
+              "failed": 0,
+              "review": 1
+            }
+          },
+          "queue": [
+            {
+              "path": "work.md",
+              "line": 1,
+              "group": "review",
+              "link": "agents/2026/k2",
+              "link_at": 42
+            }
+          ]
+        },
+        {
+          "name": "drop the winner",
+          "notes": {
+            "agents/2026/k2.md": "---\nagent: k2\nrun: run-k2\nstate: dropped\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n"
+          },
+          "agent_walk": {
+            "family": "a",
+            "name": "agents",
+            "available": true,
+            "attention": true,
+            "tier": "review",
+            "label": "Agents: 1 to review",
+            "counts": {
+              "tasks": 1,
+              "needs_you": 0,
+              "failed": 0,
+              "review": 1
+            }
+          },
+          "queue": [
+            {
+              "path": "work.md",
+              "line": 1,
+              "group": "review",
+              "link": "agents/2026/k1",
+              "link_at": 17
+            }
+          ]
+        },
+        {
+          "name": "redo the other",
+          "notes": {
+            "agents/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: review\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\nchange_request: 7d6a3f52-1f0e-4a55-9a3e-6f0d2f8b7c11\n---\n"
+          },
+          "agent_walk": {
+            "family": "a",
+            "name": "agents",
+            "available": true,
+            "attention": false,
+            "tier": null,
+            "label": null,
+            "counts": {
+              "tasks": 0,
+              "needs_you": 0,
+              "failed": 0,
+              "review": 0
+            }
+          },
+          "queue": []
+        }
+      ]
+    }
+  ]
+}

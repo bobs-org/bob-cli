@@ -1,0 +1,92 @@
+{
+  "agent_walk": {
+    "attention": true,
+    "available": true,
+    "counts": {
+      "failed": 1,
+      "needs_you": 1,
+      "review": 3,
+      "tasks": 5
+    },
+    "family": "a",
+    "label": "Agents: 1 needs you · 1 failed · 3 to review",
+    "name": "agents",
+    "tier": "needs_you"
+  },
+  "date": "2026-11-17",
+  "ok": true,
+  "schema_version": 1,
+  "today_walk": {
+    "attention": true,
+    "available": true,
+    "counts": {
+      "cap": 1,
+      "excess": 1,
+      "links": 2
+    },
+    "family": "t",
+    "label": "Today: 2/1 links · 1 over limit",
+    "name": "today",
+    "tier": "over"
+  },
+  "walks": [
+    {
+      "attention": true,
+      "available": true,
+      "counts": {
+        "commitments": 4,
+        "walk": 4
+      },
+      "family": "s",
+      "label": "Review: 4 due · 4 commitments — NEW first",
+      "name": "review",
+      "tier": "new"
+    },
+    {
+      "attention": true,
+      "available": true,
+      "counts": {
+        "excess": 2
+      },
+      "family": "w",
+      "label": "Lanes over limit: NEXT 3/1",
+      "lanes": [
+        {
+          "cap": 10,
+          "count": 1,
+          "label": "WIP",
+          "lane": "pending",
+          "over": false
+        },
+        {
+          "cap": 1,
+          "count": 3,
+          "label": "NEXT",
+          "lane": "next",
+          "over": true
+        },
+        {
+          "cap": 100,
+          "count": 0,
+          "label": "READY",
+          "lane": "ready",
+          "over": false
+        }
+      ],
+      "name": "lanes",
+      "tier": "over"
+    },
+    {
+      "attention": true,
+      "available": true,
+      "counts": {
+        "waiting": 1
+      },
+      "family": "b",
+      "label": "Bank: 1 waiting · oldest Tue Nov 17",
+      "name": "bank",
+      "oldest_waiting": "2026-11-17",
+      "tier": "waiting"
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-//! `bob walks`: s/t/w/b attention, conformance vectors, and goldens.
+//! `bob walks`: s/t/w/a/b attention, conformance vectors, and goldens.
 
 use crate::support::*;
 use serde_json::Value;
@@ -113,6 +113,19 @@ fn json_reports_schema_and_family_order() {
     assert_eq!(value["today_walk"]["name"], "today");
     assert_eq!(value["today_walk"]["available"], false);
     assert!(value["today_walk"].get("counts").is_none());
+    // So does `a`. A vault without an agents folder is calm, not broken.
+    assert_eq!(
+        value["agent_walk"],
+        serde_json::json!({
+            "family": "a",
+            "name": "agents",
+            "available": true,
+            "attention": false,
+            "tier": null,
+            "label": null,
+            "counts": {"tasks": 0, "needs_you": 0, "failed": 0, "review": 0}
+        })
+    );
 }
 
 #[test]
@@ -624,25 +637,22 @@ fn help_names_the_contract() {
     assert!(help.contains("read-only"), "{help}");
     assert!(help.contains("s (any review row"), "{help}");
     assert!(help.contains("today_walk"), "{help}");
+    assert!(help.contains("agent_walk"), "{help}");
     assert!(help.contains("BOB_DAY_FILE"), "{help}");
 }
 
-/// The three-family goldens predate `today_walk` and stay as compatibility
-/// inputs: dropping the additive key must give back their exact bytes.
-fn without_today_walk(mut value: Value) -> Value {
-    value
-        .as_object_mut()
-        .expect("walks object")
-        .remove("today_walk")
-        .expect("today_walk is always reported");
-    value
+/// The three-family goldens predate `today_walk` and `agent_walk` and stay as
+/// compatibility inputs: dropping the additive keys must give back their exact
+/// bytes.
+fn without_newer_walks(value: Value) -> Value {
+    without_key(without_key(value, "today_walk"), "agent_walk")
 }
 
 #[test]
 fn goldens_clear_all_and_bank_unavailable() {
     let clear = empty_vault("bob-cli-walks-golden-clear");
     let (_, clear_json) = walks_json(&clear);
-    let clear_json = without_today_walk(clear_json);
+    let clear_json = without_newer_walks(clear_json);
     check_golden("walks-clear.json", &clear_json);
 
     let all = empty_vault("bob-cli-walks-golden-all");
@@ -665,7 +675,7 @@ fn goldens_clear_all_and_bank_unavailable() {
          - [ ] $8.00 Market [cat:: groceries]\n",
     );
     let (_, all_json) = walks_json(&all);
-    let all_json = without_today_walk(all_json);
+    let all_json = without_newer_walks(all_json);
     let s = family(&all_json, "s");
     let w = family(&all_json, "w");
     let b = family(&all_json, "b");
@@ -680,8 +690,20 @@ fn goldens_clear_all_and_bank_unavailable() {
         "---\nbank:\n  accounts: nope\n---\n\n# Bank\n",
     );
     let (_, unavailable_json) = walks_json(&unavailable);
-    let unavailable_json = without_today_walk(unavailable_json);
+    let unavailable_json = without_newer_walks(unavailable_json);
     check_golden("walks-bank-unavailable.json", &unavailable_json);
+}
+
+/// `available` in display order: s, t, w, a, b.
+fn availability(walks: &Value) -> [bool; 5] {
+    [
+        family(walks, "s"),
+        &walks["today_walk"],
+        family(walks, "w"),
+        &walks["agent_walk"],
+        family(walks, "b"),
+    ]
+    .map(|family| family["available"].as_bool().unwrap())
 }
 
 fn run_today_json(
@@ -800,7 +822,7 @@ fn today_vectors_agree_across_walks_agenda_and_plan() {
 }
 
 #[test]
-fn human_output_orders_s_t_w_b_and_names_each_today_state() {
+fn human_output_orders_every_family_and_names_each_today_state() {
     let temp = empty_vault("bob-cli-walks-human-today");
     let day = vault_dir(&temp).join("2026/20261117.md");
     let run = |max_links: u32| {
@@ -816,7 +838,7 @@ fn human_output_orders_s_t_w_b_and_names_each_today_state() {
             .lines()
             .map(|line| line.chars().next().unwrap())
             .collect();
-        assert_eq!(letters, ['s', 't', 'w', 'b'], "{text}");
+        assert_eq!(letters, ['s', 't', 'w', 'a', 'b'], "{text}");
         text.lines().nth(1).unwrap().to_string()
     };
     assert_eq!(
@@ -842,28 +864,34 @@ fn today_failures_and_freshness_failures_stay_apart() {
         &day,
         "## Pomodoros\n- [ ] () — FOCUS\n  - [[a#^one]]\n  - [[a#^two]]\n",
     );
-    let availability = |walks: &Value| {
-        [
-            family(walks, "s")["available"].as_bool().unwrap(),
-            walks["today_walk"]["available"].as_bool().unwrap(),
-            family(walks, "w")["available"].as_bool().unwrap(),
-            family(walks, "b")["available"].as_bool().unwrap(),
-        ]
-    };
 
-    // A broken freshness config takes s and w, not a valid Today meter.
+    // A broken freshness config takes s, w, and a, which share its scan, but
+    // not a valid Today meter.
     write_file(
         &config,
         "freshness:\n  interval: soon\nplan:\n  max_links: 1\n",
     );
     let (_, walks) = run_today_json(&temp, &["walks"], NOW, None);
-    assert_eq!(availability(&walks), [false, true, false, true], "{walks}");
+    assert_eq!(
+        availability(&walks),
+        [false, true, false, false, true],
+        "{walks}"
+    );
+    assert_eq!(
+        walks["agent_walk"]["reason"],
+        family(&walks, "s")["reason"],
+        "{walks}"
+    );
     assert_eq!(walks["today_walk"]["counts"]["excess"], 1);
 
     // A broken plan config takes t and w, and says why.
     write_file(&config, "plan:\n  max_links: many\n");
     let (_, walks) = run_today_json(&temp, &["walks"], NOW, None);
-    assert_eq!(availability(&walks), [true, false, false, true], "{walks}");
+    assert_eq!(
+        availability(&walks),
+        [true, false, false, true, true],
+        "{walks}"
+    );
     let reason = walks["today_walk"]["reason"].as_str().unwrap();
     assert!(reason.contains("max_links"), "{reason}");
 
@@ -876,6 +904,165 @@ fn today_failures_and_freshness_failures_stay_apart() {
     assert!(today.get("counts").is_none(), "{walks}");
     let reason = today["reason"].as_str().unwrap();
     assert!(reason.starts_with("read 2026/20261117.md: "), "{reason}");
+}
+
+/// A1-A16, shared with the Obsidian and Mac clients. The unit test beside the
+/// rule pins which task and link each count is.
+#[test]
+fn agent_vectors_report_the_exact_family_object() {
+    let fixture: Value = serde_json::from_str(
+        &fs::read_to_string(fixture("walks/agent-attention.json")).unwrap(),
+    )
+    .unwrap();
+    let defaults = &fixture["defaults"];
+    let now = defaults["now"].as_str().unwrap();
+    for vector in fixture["vectors"].as_array().unwrap() {
+        let id = vector["id"].as_str().unwrap();
+        let temp = empty_vault(&format!("bob-cli-walks-agents-{id}"));
+        let vault = vault_dir(&temp);
+        let config_path = temp.path().join("bob.yml");
+        let mut config = defaults["config"].as_str().unwrap();
+        for step in vector["steps"].as_array().unwrap() {
+            let at = format!("{id} {}", step["name"].as_str().unwrap());
+            config = step["config"].as_str().unwrap_or(config);
+            write_file(&config_path, config);
+            for (path, contents) in step["notes"].as_object().unwrap() {
+                match contents.as_str() {
+                    Some(contents) => write_file(&vault.join(path), contents),
+                    None => fs::remove_file(vault.join(path)).unwrap(),
+                }
+            }
+            let before = vault_bytes(&vault);
+            let (_, walks) = run_today_json(&temp, &["walks"], now, None);
+            assert_eq!(vault_bytes(&vault), before, "{at}: vault changed");
+
+            let mut agents = walks["agent_walk"].clone();
+            if let Some(reason) = agents["reason"].as_str() {
+                agents["reason"] = reason
+                    .replace(config_path.to_str().unwrap(), "<config>")
+                    .into();
+            }
+            assert_eq!(agents, step["agent_walk"], "{at}");
+            assert_eq!(walks["schema_version"], 1, "{at}");
+            assert_eq!(walks["walks"].as_array().unwrap().len(), 3, "{at}");
+            assert_eq!(
+                availability(&walks),
+                [
+                    true,
+                    vault.join("2026/20261117.md").exists(),
+                    true,
+                    step["agent_walk"]["available"] == true,
+                    true
+                ],
+                "{at}: {walks}"
+            );
+            // The queue explains every count.
+            let queued = |group: &str| {
+                step["queue"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|entry| entry["group"] == group)
+                    .count()
+            };
+            for group in ["needs_you", "failed", "review"] {
+                if agents["available"] == true {
+                    assert_eq!(
+                        agents["counts"][group],
+                        queued(group),
+                        "{at} {group}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The client fixture: a small vault with all five families lit. Its agents
+/// are the A2 example, so every client can show the same `a` mark.
+#[test]
+fn golden_agents_lights_all_five_families() {
+    let temp = empty_vault("bob-cli-walks-golden-agents");
+    let vault = vault_dir(&temp);
+    let vectors: Value = serde_json::from_str(
+        &fs::read_to_string(fixture("walks/agent-attention.json")).unwrap(),
+    )
+    .unwrap();
+    let example = vectors["vectors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|vector| vector["id"] == "A2")
+        .map(|vector| &vector["steps"][0])
+        .unwrap();
+    for (path, contents) in example["notes"].as_object().unwrap() {
+        write_file(&vault.join(path), contents.as_str().unwrap());
+    }
+    write_tasks(&vault, &n_lines("Next", "*", 2, " [fresh:: 2026-11-17]"));
+    write_file(
+        &vault.join("2026/20261117.md"),
+        "## Pomodoros\n- [ ] () — FOCUS\n  - [[a#^one]]\n  - [[a#^two]]\n",
+    );
+    write_file(&vault.join("bank.md"), BANK_HUB);
+    write_bank_month(
+        &vault,
+        "2026-11",
+        "---\nparent: \"[[bank]]\"\ntype: \"[[bank_month]]\"\nmonth: 2026-11\n---\n\n# 🏦 November 2026\n\n## Tue Nov 17\n\n- [ ] $10.00 Groceries [cat:: groceries]\n",
+    );
+    let config = temp.path().join("bob.yml");
+    write_file(&config, "plan:\n  max_links: 1\n  max_next: 1\n");
+
+    let (_, walks) = run_today_json(&temp, &["walks"], NOW, None);
+    assert_eq!(walks["agent_walk"], example["agent_walk"]);
+    assert_eq!(walks["today_walk"]["attention"], true, "{walks}");
+    for family in walks["walks"].as_array().unwrap() {
+        assert_eq!(family["attention"], true, "{family}");
+    }
+    check_golden("walks-agents.json", &walks);
+
+    let label = "Agents: 1 needs you · 1 failed · 3 to review";
+    for (color, bullet) in [(false, "●"), (true, "\u{1b}[35;1m●\u{1b}[0m")]
+    {
+        let mut command = walks_command(&temp, &[]);
+        command.env("BOB_CONFIG_FILE", &config);
+        if color {
+            command.env_remove("NO_COLOR").env("CLICOLOR_FORCE", "1");
+        }
+        let output = command.output().expect("run bob walks");
+        assert_success(&output);
+        let text = stdout(&output);
+        let line = format!("a {bullet} {label}");
+        assert_eq!(text.lines().nth(3), Some(line.as_str()), "{text}");
+    }
+}
+
+#[test]
+fn invalid_agents_config_takes_only_a() {
+    let temp = empty_vault("bob-cli-walks-agents-isolation");
+    write_file(
+        &vault_dir(&temp).join("2026/20261117.md"),
+        "## Pomodoros\n- [ ] ()\n",
+    );
+    let config = temp.path().join("bob.yml");
+    write_file(&config, "agents: everywhere\n");
+    let (_, walks) = run_today_json(&temp, &["walks"], NOW, None);
+    assert_eq!(
+        availability(&walks),
+        [true, true, true, false, true],
+        "{walks}"
+    );
+    let agents = &walks["agent_walk"];
+    assert!(agents.get("counts").is_none(), "{walks}");
+    assert!(agents["tier"].is_null() && agents["label"].is_null());
+    let reason = agents["reason"].as_str().unwrap();
+    assert!(reason.starts_with("agents in "), "{reason}");
+    let output = walks_command(&temp, &[])
+        .env("BOB_CONFIG_FILE", &config)
+        .output()
+        .expect("run bob walks");
+    assert_success(&output);
+    let text = stdout(&output);
+    assert!(text.contains("a ? unavailable — agents in "), "{text}");
 }
 
 fn planned_json(temp: &TempDir, day: &Path, args: &[&str]) -> Value {
