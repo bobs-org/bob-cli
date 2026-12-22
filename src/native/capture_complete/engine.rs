@@ -12,8 +12,9 @@ use super::{
     },
     model::{
         Candidates, CaptureCompleteResult, CompleteError, CompletionOwner,
-        CompletionRelation, DrawerTarget, OverrideCompletion, PickerDescriptor,
-        PickerKind, PickerScope, Replacement, WorkLogCandidate, SCHEMA_VERSION,
+        CompletionRelation, DrawerTarget, GotoScope, OverrideCompletion,
+        PickerDescriptor, PickerKind, PickerScope, Replacement,
+        WorkLogCandidate, SCHEMA_VERSION,
     },
     pomodoros::{apply_bare_start_name_replacements, running_pomodoro_session},
 };
@@ -46,6 +47,7 @@ pub(super) struct CompleteRequest<'a> {
     pub(super) all_tasks: bool,
     pub(super) archived_notes: bool,
     pub(super) closed_tasks: bool,
+    pub(super) goto: Option<GotoScope>,
     pub(super) open_first: bool,
     pub(super) links_only: bool,
     pub(super) next_missing_field: bool,
@@ -71,6 +73,7 @@ pub(super) fn build_result(
         all_tasks,
         archived_notes: false,
         closed_tasks,
+        goto: None,
         open_first: false,
         links_only: false,
         next_missing_field: false,
@@ -90,6 +93,11 @@ pub(super) fn build_result_for(
     // those loads, and drop clears so a later resolve on this thread
     // cannot reuse them.
     let _request_scope = capture::request_context::RequestScope::enter();
+    // `--goto` TEXT is a search query, never a draft: answer before any
+    // grammar, template, or record rule can read it.
+    if let Some(scope) = request.goto {
+        return Ok(goto_result(request, scope));
+    }
     if capture_language::sase_block::cursor_in_sase_block(
         request.raw_text,
         request.cursor,
@@ -139,6 +147,72 @@ pub(super) fn build_result_for(
     let mut result = build_result_inner(request)?;
     result.initial_selection = initial_selection(request.raw_text, &result);
     Ok(result)
+}
+
+/// The Go To rows for an explicit `--goto` search: `task_goto` or
+/// `note_goto` for the plain query `TEXT[..cursor]`, with the same rows,
+/// order, and warnings as the whole-draft `/query` and `//query` forms.
+/// Every range covers the whole TEXT, because TEXT is only the query.
+fn goto_result(
+    request: &CompleteRequest<'_>,
+    scope: GotoScope,
+) -> CaptureCompleteResult {
+    let query = request.raw_text.get(..request.cursor).unwrap_or_default();
+    let whole = Replacement {
+        start: 0,
+        end: request.raw_text.len(),
+    };
+    let (context, kind, candidates, warnings, note_goto) = match scope {
+        GotoScope::Tasks => {
+            let (candidates, warnings) = task_goto_candidates(
+                request.bob_dir,
+                query,
+                request.closed_tasks,
+            );
+            (
+                CompletionContext::TaskGoto,
+                PickerKind::TaskGoto,
+                candidates,
+                warnings,
+                None,
+            )
+        }
+        GotoScope::Notes => {
+            let (candidates, warnings, meta) = note_goto_candidates(
+                request.bob_dir,
+                query,
+                request.archived_notes,
+            );
+            (
+                CompletionContext::NoteGoto,
+                PickerKind::NoteGoto,
+                candidates,
+                warnings,
+                Some(meta),
+            )
+        }
+    };
+    CaptureCompleteResult {
+        replacement: whole,
+        context: Some(context),
+        candidates,
+        warnings,
+        picker: Some(PickerDescriptor {
+            kind,
+            scope: PickerScope::Vault,
+            scope_token: scope.token().to_string(),
+            note_target: None,
+            marker_range: whole,
+            trigger_removal_range: whole,
+            destination: None,
+            continuation: None,
+            action_continuation_keys: None,
+            action_continuation_aliases: None,
+            relationship: None,
+        }),
+        note_goto,
+        ..CaptureCompleteResult::empty(request.cursor)
+    }
 }
 
 /// Plain-prose completion for `--links-only`: only wikilink note,

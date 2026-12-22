@@ -12,7 +12,7 @@ use clap::{
 
 use super::COMMAND_NAME;
 use super::{
-    model::{CompleteError, OutputFormat},
+    model::{CompleteError, GotoScope, OutputFormat},
     render::{print_error, print_success},
 };
 use crate::native::capture_flag_guard;
@@ -48,6 +48,9 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
     let archived_notes = matches.get_flag("archived-notes");
     let closed_tasks = matches.get_flag("closed-tasks");
     let draft_candidates = matches.get_flag("draft-candidates");
+    let goto = matches
+        .get_one::<String>("goto")
+        .and_then(|value| GotoScope::from_value(value));
     let open_first = matches.get_flag("open-first");
     let links_only = matches.get_flag("links-only");
     let next_missing_field = matches.get_flag("next-missing-field");
@@ -75,6 +78,10 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
         );
     }
 
+    if let Err(error) = check_goto_history(goto, closed_tasks, archived_notes) {
+        return print_error(&error, output_format);
+    }
+
     match super::engine::build_result_for(&super::engine::CompleteRequest {
         bob_dir: &bob_dir,
         raw_text: &raw_text,
@@ -82,6 +89,7 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
         all_tasks,
         archived_notes,
         closed_tasks,
+        goto,
         open_first,
         links_only,
         next_missing_field,
@@ -96,6 +104,27 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
             0
         }
         Err(error) => print_error(&error, output_format),
+    }
+}
+
+/// Each `--goto` scope has its own history flag, and the other one could
+/// only be ignored. Refuse that pairing instead of listing living rows as
+/// if the caller had asked for them.
+fn check_goto_history(
+    goto: Option<GotoScope>,
+    closed_tasks: bool,
+    archived_notes: bool,
+) -> Result<(), CompleteError> {
+    match goto {
+        Some(GotoScope::Notes) if closed_tasks => Err(CompleteError::usage(
+            "--closed-tasks works only with --goto tasks; \
+             use --archived-notes with --goto notes",
+        )),
+        Some(GotoScope::Tasks) if archived_notes => Err(CompleteError::usage(
+            "--archived-notes works only with --goto notes; \
+             use --closed-tasks with --goto tasks",
+        )),
+        _ => Ok(()),
     }
 }
 
@@ -433,13 +462,22 @@ those fields return an empty success. `((` stays literal unless \
 after a space or tab, outside code and `[[…]]`, returns the same \
 `wikilink_task` response as a capture draft, with no capture-grammar \
 checks. `[[` fields win, and rows group against -S/--source-note (no \
-this-note group without it).",
+this-note group without it).\n\n\
+Pass -g/--goto tasks or -g/--goto notes to search the Go To rows without a \
+draft. TEXT is then a plain query, not capture text: slashes, spaces, `#`, \
+and `@` are ordinary query characters, the query is TEXT up to the cursor, \
+and TEXT may be empty. `tasks` returns context `task_goto` with the rows of \
+a whole-draft `/query`, and `notes` returns context `note_goto` with the \
+rows of `//query`. `replacement` and both picker ranges cover the whole \
+TEXT, and `picker.scope_token` is `tasks` or `notes`. Pair \
+-C/--closed-tasks only with `tasks` and -A/--archived-notes only with \
+`notes`; -a/--all-tasks has no effect.",
         )
         .after_help(
             "Examples:\n  bob capture-complete --cursor 1 --format json -- '@'\n  bob capture-complete -c 4 -- '@@fo'\n  bob capture-complete -c 20 -- 'Buy milk @@gro'\n  bob capture-complete -c 19 -f json -- 'jot idea @notes#Id'\n  bob capture-complete -c 20 -f json -- 'Fix flaky test @sase^'\n  bob capture-complete -c 12 -b ~/bob -- 'Do work @Dev^new-id'\n  bob capture-complete -c 16 -b ~/bob -- 'Do work @Dev:foc'\n  bob capture-complete -c 16 -b ~/bob -- 'note @foo+bar#'\n  bob capture-complete -a -c 6 -f json -- '@file+'\n  bob capture-complete -a -c 8 -f json -- '@@file'\n  bob capture-complete -c 5 -- '[[sas'
   bob capture-complete -L -c 9 -f json -- 'Read [[da because of the outage'
   bob capture-complete -L -S sase.md -c 10 -f json -- 'See [[#De'
-  bob capture-complete -L -T -S projects/api.md -c 22 -f json -- 'Superseded by ((api do'\n  bob capture-complete -c 1 -- '^'\n  bob capture-complete -c 1 -- ':'\n  bob capture-complete -c 1 -f json -- '\\'\n  bob capture-complete -C -c 1 -f json -- '\\'\n  bob capture-complete -c 2 -f json -- '\\\\'\n  bob capture-complete -A -c 2 -f json -- '\\\\'\n  bob capture-complete -c 13 -f json -- 'Follow up ((s'\n  bob capture-complete -c 7 -- '@inbox+ > @db'\n  bob capture-complete -c 21 -f json -- '@inbox+bench > @db+up'\n  bob capture-complete -c 16 -f json -- '@inbox+bench > +'\n  bob capture-complete -n -c 16 -f json -- 'Ramen Nagi @eat/'\n  bob capture-complete -F visited -c 16 -f json -- 'Ramen Nagi @eat/'\n\nContexts:\n  route, section, record_field, record_value, pomodoro_block_id, task_block_id, project_task_block_id, project_task_move, pomodoro_name, pomodoro_start_name, pomodoro_past_name, pomodoro_past_segment, work_log, task, drawer, active_task, task_type, directive, task_link, task_goto, note_goto, task_parent, task_dependency, blocked_task, relation_to, relation_from, relation_label, task_complete, wikilink_note, wikilink_heading, wikilink_block, wikilink_task",
+  bob capture-complete -L -T -S projects/api.md -c 22 -f json -- 'Superseded by ((api do'\n  bob capture-complete -c 1 -- '^'\n  bob capture-complete -c 1 -- ':'\n  bob capture-complete -c 1 -f json -- '/'\n  bob capture-complete -C -c 1 -f json -- '/'\n  bob capture-complete -c 2 -f json -- '//'\n  bob capture-complete -A -c 2 -f json -- '//'\n  bob capture-complete -g tasks -c 8 -f json -- 'fix deep'\n  bob capture-complete -g tasks -C -c 0 -f json -- ''\n  bob capture-complete -g notes -c 4 -f json -- 'cash'\n  bob capture-complete -c 13 -f json -- 'Follow up ((s'\n  bob capture-complete -c 7 -- '@inbox+ > @db'\n  bob capture-complete -c 21 -f json -- '@inbox+bench > @db+up'\n  bob capture-complete -c 16 -f json -- '@inbox+bench > +'\n  bob capture-complete -n -c 16 -f json -- 'Ramen Nagi @eat/'\n  bob capture-complete -F visited -c 16 -f json -- 'Ramen Nagi @eat/'\n\nContexts:\n  route, section, record_field, record_value, pomodoro_block_id, task_block_id, project_task_block_id, project_task_move, pomodoro_name, pomodoro_start_name, pomodoro_past_name, pomodoro_past_segment, work_log, task, drawer, active_task, task_type, directive, task_link, task_goto, note_goto, task_parent, task_dependency, blocked_task, relation_to, relation_from, relation_label, task_complete, wikilink_note, wikilink_heading, wikilink_block, wikilink_task",
         )
         .disable_help_flag(true)
         .arg(all_tasks_arg())
@@ -449,6 +487,7 @@ this-note group without it).",
         .arg(cursor_arg())
         .arg(draft_candidates_arg())
         .arg(format_arg())
+        .arg(goto_arg())
         .arg(help_arg())
         .arg(links_only_arg())
         .arg(next_missing_field_arg())
@@ -538,6 +577,26 @@ pub(super) fn format_arg() -> Arg {
         .value_parser(["human", "json"])
         .default_value("human")
         .help("Output format: human or json")
+}
+
+pub(super) fn goto_arg() -> Arg {
+    Arg::new("goto")
+        .long("goto")
+        .short('g')
+        .value_name("SCOPE")
+        .value_parser(GotoScope::VALUES)
+        .conflicts_with_all([
+            "draft-candidates",
+            "links-only",
+            "next-missing-field",
+            "open-first",
+            "record-field",
+            "source-note",
+            "task-links",
+        ])
+        .help(
+            "Search the Go To rows with TEXT as a plain query: tasks or notes, capture grammar never applies",
+        )
 }
 
 pub(super) fn links_only_arg() -> Arg {

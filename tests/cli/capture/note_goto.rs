@@ -671,3 +671,137 @@ fn capture_complete_bare_task_goto_advertises_notes_continuation() {
         "{typed}"
     );
 }
+
+/// The `--goto notes` envelope: every range is the whole TEXT.
+fn assert_goto_notes_envelope(json: &serde_json::Value, text: &str) {
+    let whole = serde_json::json!({"start": 0, "end": text.len()});
+    assert_eq!(json["ok"], true, "{json}");
+    assert_eq!(json["schema_version"], 1, "{json}");
+    assert_eq!(json["grammar"], 54, "{json}");
+    assert_eq!(json["context"], "note_goto", "{text:?}: {json}");
+    assert_eq!(json["replacement"], whole, "{text:?}: {json}");
+    assert!(json.get("query").is_none(), "{json}");
+    assert_eq!(
+        json["picker"],
+        serde_json::json!({
+            "kind": "note_goto",
+            "scope": "vault",
+            "scope_token": "notes",
+            "marker_range": whole,
+            "trigger_removal_range": whole,
+        }),
+        "{text:?}: {json}"
+    );
+}
+
+fn note_paths(json: &serde_json::Value) -> Vec<String> {
+    json["candidates"]
+        .as_array()
+        .expect("candidates array")
+        .iter()
+        .map(|row| row["note_path"].as_str().expect("note_path").to_string())
+        .collect()
+}
+
+#[test]
+fn goto_notes_rows_equal_the_sigil_rows() {
+    let temp = TempDir::new("bob-cli-goto-flag-notes-parity");
+    let vault = temp.path().join("vault");
+    fs::create_dir_all(&vault).expect("create vault");
+    write_catalog_vault(&vault);
+
+    for archived in [false, true] {
+        for query in ["", "money", "a", "2026/20261114", "nomatch"] {
+            let sigil_flags: &[&str] = if archived { &["-A"] } else { &[] };
+            let sigil = complete_json_with_flags(
+                &vault,
+                query.len() + 2,
+                &format!("//{query}"),
+                sigil_flags,
+            );
+            let mut flags = vec!["--goto", "notes"];
+            if archived {
+                flags.push("--archived-notes");
+            }
+            let flag =
+                complete_json_with_flags(&vault, query.len(), query, &flags);
+            assert_goto_notes_envelope(&flag, query);
+            assert_eq!(flag["note_goto"]["archived"], archived, "{flag}");
+            for key in
+                ["candidates", "warnings", "initial_selection", "note_goto"]
+            {
+                assert_eq!(
+                    flag.get(key),
+                    sigil.get(key),
+                    "{key} differs for {query:?} (archived: {archived})"
+                );
+            }
+        }
+    }
+
+    // The parity above compares real rows, not two empty lists.
+    let living = complete_json_with_flags(&vault, 0, "", &["-g", "notes"]);
+    assert_eq!(note_paths(&living).len(), 7, "{living}");
+    let archive =
+        complete_json_with_flags(&vault, 0, "", &["-g", "notes", "-A"]);
+    assert_eq!(note_paths(&archive).len(), 3, "{archive}");
+}
+
+#[test]
+fn goto_notes_reads_text_as_a_plain_query_up_to_the_cursor() {
+    let temp = TempDir::new("bob-cli-goto-flag-notes-plain");
+    let vault = temp.path().join("vault");
+    fs::create_dir_all(&vault).expect("create vault");
+    write_catalog_vault(&vault);
+    write_file(
+        &vault.join("trips/café crawl.md"),
+        "---\ntitle: Café crawl\n---\n",
+    );
+    let goto = |cursor: usize, text: &str| {
+        complete_json_with_flags(&vault, cursor, text, &["-g", "notes"])
+    };
+
+    for text in ["crawl café", "trips/café crawl"] {
+        let json = goto(text.len(), text);
+        assert_goto_notes_envelope(&json, text);
+        assert_eq!(note_paths(&json), ["trips/café crawl.md"], "{json}");
+    }
+
+    // The sigils and markers are ordinary query text here.
+    for text in ["/fix", "//cash", "@cash", "#", "%t", "[[cash"] {
+        assert_goto_notes_envelope(&goto(text.len(), text), text);
+    }
+
+    let text = "money café";
+    let middle = goto(5, text);
+    assert_goto_notes_envelope(&middle, text);
+    assert_eq!(middle["cursor"], 5, "{middle}");
+    assert_eq!(note_paths(&middle), note_paths(&goto(5, "money")));
+    assert_eq!(note_paths(&middle)[0], "cash.md", "{middle}");
+    assert_eq!(goto(0, text)["candidates"], goto(0, "")["candidates"]);
+}
+
+#[test]
+fn goto_notes_refuses_closed_tasks() {
+    let temp = TempDir::new("bob-cli-goto-flag-notes-closed");
+    let vault = temp.path().join("vault");
+    fs::create_dir_all(&vault).expect("create vault");
+    write_catalog_vault(&vault);
+
+    let output = bob_command()
+        .args(["capture-complete", "-g", "notes", "-C", "-c", "0", "-b"])
+        .arg(&vault)
+        .args(["-f", "json", "--", ""])
+        .env("BOB_NOW", BOB_NOW)
+        .output()
+        .expect("run --goto notes --closed-tasks");
+    assert_eq!(output.status.code(), Some(2), "{}", format_output(&output));
+    let json: serde_json::Value = serde_json::from_str(stdout(&output).trim())
+        .expect("JSON error envelope");
+    assert_eq!(json["ok"], false, "{json}");
+    assert!(
+        json.to_string()
+            .contains("--closed-tasks works only with --goto tasks"),
+        "{json}"
+    );
+}

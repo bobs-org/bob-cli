@@ -29,6 +29,8 @@ When the cursor is inside an Obsidian wikilink, wikilink completion takes preced
 
 Pass -L/--links-only to complete wikilinks in plain prose instead of a capture draft: only note, heading, and block fields complete (`[[note`, `[[#...]]`, `[[##...]]`, `[[^^...]]`), every other caret position returns an empty success, and capture grammar — routes, markers, records, and Work Log phrases — never applies, including the Work Log block-link suppression. Pair it with -S/--source-note PATH so same-note `[[#...]]` and `[[#^...]]` resolve against that vault-relative note; without it those fields return an empty success. `((` stays literal unless -T/--task-links also completes it: a `((query` token at line start or after a space or tab, outside code and `[[…]]`, returns the same `wikilink_task` response as a capture draft, with no capture-grammar checks. `[[` fields win, and rows group against -S/--source-note (no this-note group without it).
 
+Pass -g/--goto tasks or -g/--goto notes to search the Go To rows without a draft. TEXT is then a plain query, not capture text: slashes, spaces, `#`, and `@` are ordinary query characters, the query is TEXT up to the cursor, and TEXT may be empty. `tasks` returns context `task_goto` with the rows of a whole-draft `/query`, and `notes` returns context `note_goto` with the rows of `//query`. `replacement` and both picker ranges cover the whole TEXT, and `picker.scope_token` is `tasks` or `notes`. Pair -C/--closed-tasks only with `tasks` and -A/--archived-notes only with `notes`; -a/--all-tasks has no effect.
+
 Usage: bob capture-complete [OPTIONS] --cursor <BYTE> [TEXT]...
 
 Arguments:
@@ -59,6 +61,11 @@ Options:
 
           [default: human]
           [possible values: human, json]
+
+  -g, --goto <SCOPE>
+          Search the Go To rows with TEXT as a plain query: tasks or notes, capture grammar never applies
+
+          [possible values: tasks, notes]
 
   -h, --help
           Show help
@@ -98,10 +105,13 @@ Examples:
   bob capture-complete -L -T -S projects/api.md -c 22 -f json -- 'Superseded by ((api do'
   bob capture-complete -c 1 -- '^'
   bob capture-complete -c 1 -- ':'
-  bob capture-complete -c 1 -f json -- '\'
-  bob capture-complete -C -c 1 -f json -- '\'
-  bob capture-complete -c 2 -f json -- '\\'
-  bob capture-complete -A -c 2 -f json -- '\\'
+  bob capture-complete -c 1 -f json -- '/'
+  bob capture-complete -C -c 1 -f json -- '/'
+  bob capture-complete -c 2 -f json -- '//'
+  bob capture-complete -A -c 2 -f json -- '//'
+  bob capture-complete -g tasks -c 8 -f json -- 'fix deep'
+  bob capture-complete -g tasks -C -c 0 -f json -- ''
+  bob capture-complete -g notes -c 4 -f json -- 'cash'
   bob capture-complete -c 13 -f json -- 'Follow up ((s'
   bob capture-complete -c 7 -- '@inbox+ > @db'
   bob capture-complete -c 21 -f json -- '@inbox+bench > @db+up'

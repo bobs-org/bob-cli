@@ -49,9 +49,12 @@ python3 -B scripts/dev/test_bench_capture.py
 
 `just check-scripts` includes that test.
 
-Vault-specific ids (route, block id, type, pomodoro name, Go To sigil) come
+Vault-specific ids (route, block id, type, pomodoro name, Go To spelling) come
 from `capture-complete` before timing, so the same suite runs on any vault.
-`complete-slash` uses `/` or `\` depending on which still opens `task_goto`.
+`complete-slash` times Go To Tasks with an empty query. It sends
+`--goto tasks` when the binary has that flag. For an older binary it falls back
+to `/` or `\`, whichever opens `task_goto`. The lane keeps its name so old
+reports still compare, and an A/B of the two spellings times the same rows.
 `complete-star` uses `buy milk *` because a bare `*` is not completable.
 `complete-work-log` times a close summary (`x th`), the one lane that loads
 Log Recall.
@@ -547,6 +550,28 @@ unset, 5 runs, 1 warmup, warm private per-binary cache. The lane is
 
 p50 is unchanged within noise (−0.2%); p95 is −8.8%. JSON stdout is
 byte-identical. Both sit well under the 150 ms dry-run budget.
+
+### Go To flag (bob-cli-12c.1.1)
+
+Athena release A/B, 2026-12-21: installed `bob` (`0.10.0+138.g42dfd96`)
+versus this phase's release binary. `BOB_DIR=~/bob`, DATE and BOB_NOW
+unset, 20 runs, 2 warmups, warm private per-binary cache, on a host that
+was also running other work. The installed binary has no `--goto`, so its
+`complete-slash` run is the `/` sigil. `complete-colon` is an unchanged
+control. No Mac run was made, so these are floors, not acceptance.
+
+| Lane | Binary | p50 (ms) | p95 (ms) | stdout bytes | rows |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `complete-slash` (`/`) | installed `bob` | 187.9 | 197.1 | 293268 | 684 |
+| `complete-slash` (`--goto tasks`) | Go To flag release | 182.6 | 196.4 | 293239 | 684 |
+| `complete-colon` | installed `bob` | 181.6 | 193.9 | 312907 | 684 |
+| `complete-colon` | Go To flag release | 178.4 | 191.5 | 312907 | 684 |
+
+`complete-slash` p50 is −2.8% and p95 is −0.4%: **the 20% gate passes**.
+The rows are identical. The 29 fewer bytes are the envelope, which drops
+`action_continuation_keys`. A separate interleaved run of 30 on the new
+binary measured `//` at 120.1 / 128.1 ms p50 / p95 and `--goto notes` at
+116.7 / 122.0 ms, with identical rows.
 
 ## Related
 

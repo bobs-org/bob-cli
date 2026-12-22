@@ -115,6 +115,7 @@ pub(crate) fn capture_complete_spec() -> GuardSpec {
         long("cursor", true),
         long("draft-candidates", false),
         FORMAT,
+        long("goto", true),
         HELP,
         long("links-only", false),
         long("next-missing-field", false),
@@ -125,7 +126,7 @@ pub(crate) fn capture_complete_spec() -> GuardSpec {
     ];
     GuardSpec {
         longs: LONGS,
-        short_values: "bcfFS",
+        short_values: "bcfFgS",
         short_flags: "aACDhLnOT",
         equals_only_shorts: "",
     }

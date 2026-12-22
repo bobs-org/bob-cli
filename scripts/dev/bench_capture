@@ -172,6 +172,8 @@ PLAIN_DRAFT = "buy milk"
 REWRITE_DRAFT = "."
 RELATED_DRAFT = "buy milk"
 STAR_DRAFT = "buy milk *"
+GOTO_FLAG = "--goto tasks"
+# Older binaries open Go To Tasks from a whole-draft sigil instead.
 GOTO_SIGILS = ("/", "\\")
 COMMIT_CACHE_DIRS = ("drawers", "relations")
 
@@ -543,6 +545,32 @@ def complete(
     )
 
 
+def goto_argv(goto: str) -> Tuple[str, ...]:
+    """Go To Tasks: the explicit flag, or an older binary's sigil draft."""
+    if goto == GOTO_FLAG:
+        return complete_argv("", ("--goto", "tasks"))
+    return complete_argv(goto)
+
+
+def supports_goto_flag(
+    binary: str,
+    vault: Path,
+    env: Dict[str, str],
+    *,
+    expected_status: Optional[str] = None,
+) -> bool:
+    """Whether capture-complete has --goto; help works on every version."""
+    result, _ = invoke(
+        binary,
+        ("capture-complete", "--help"),
+        vault,
+        env,
+        measure=False,
+        expected_status=expected_status,
+    )
+    return "--goto" in result.stdout
+
+
 def complete_argv(
     draft: str, extra_flags: Sequence[str] = ()
 ) -> Tuple[str, ...]:
@@ -597,6 +625,8 @@ def targets_argv() -> Tuple[str, ...]:
 
 def lane_argv(lane: CaptureLane, drafts: DiscoveredDrafts) -> Tuple[str, ...]:
     draft = getattr(drafts, lane.draft_attr) if lane.draft_attr else None
+    if lane.draft_attr == "goto":
+        return goto_argv(drafts.goto)
     if lane.kind == "complete":
         return complete_argv(
             lane.sigil or draft or "", lane.extra_complete_flags
@@ -732,7 +762,11 @@ def discover_drafts(
             pomodoro_name = pomodoro_name.lstrip("=").strip()
         if pomodoro_name.startswith("#"):
             pomodoro_name = pomodoro_name.lstrip("#").strip()
-    if "goto" in needed:
+    if "goto" in needed and supports_goto_flag(
+        binary, vault, env, expected_status=expected_status
+    ):
+        goto = GOTO_FLAG
+    elif "goto" in needed:
         for sigil in GOTO_SIGILS:
             payload = load_payload(sigil)
             rows = payload.get("candidates")
@@ -860,8 +894,9 @@ def build_parser() -> argparse.ArgumentParser:
             "dry-run-video (requires YouTube support). "
             "Vault-specific ids are taken from capture-complete before timing. "
             "--link-draft supplies a controlled draft for parse-link and dry-run-link. "
-            "complete-slash uses `/` or `\\` depending on which still opens "
-            "task_goto. complete-star uses 'buy milk *' because a bare `*` is "
+            "complete-slash times Go To Tasks: `--goto tasks`, or on an older "
+            "binary `/` or `\\`, whichever opens task_goto, so an A/B may time "
+            "two spellings of the same rows. complete-star uses 'buy milk *' because a bare `*` is "
             "not completable. complete-record-ref times `+` on a record note "
             "in the first record album; complete-record-wikilink-note times "
             "`[[d` on that note for comparison with complete-wikilink-note-query. "
@@ -954,7 +989,7 @@ def result_object(
     cold: bool,
     date_env: Optional[str],
     samples: Dict[str, Dict[str, List[Sample]]],
-    command_argvs: Dict[str, Tuple[str, ...]],
+    command_argvs: Dict[str, Dict[str, Tuple[str, ...]]],
     drafts: DiscoveredDrafts,
 ) -> Dict[str, object]:
     lanes = {}
@@ -979,7 +1014,7 @@ def result_object(
                 "samples_peak_rss_bytes": rss,
                 "samples_stdout_bytes": sizes,
                 "samples_row_count": rows,
-                "argv": list(command_argvs[lane.name]),
+                "argv": list(command_argvs[lane.name][binary]),
             }
         lanes[lane.name] = lane_result
     return {
@@ -1067,7 +1102,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         samples: Dict[str, Dict[str, List[Sample]]] = {
             lane.name: {binary: [] for binary in binaries} for lane in selected
         }
-        command_argvs: Dict[str, Tuple[str, ...]] = {}
+        command_argvs: Dict[str, Dict[str, Tuple[str, ...]]] = {}
         drafts: Optional[DiscoveredDrafts] = None
         for binary in binaries:
             with tempfile.TemporaryDirectory(
@@ -1097,7 +1132,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     or binary_drafts.block_id != drafts.block_id
                     or binary_drafts.type_name != drafts.type_name
                     or binary_drafts.pomodoro_name != drafts.pomodoro_name
-                    or binary_drafts.goto != drafts.goto
                     or binary_drafts.record_comma != drafts.record_comma
                     or binary_drafts.record_plus != drafts.record_plus
                 ):
@@ -1106,9 +1140,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                         "stopped before comparing unlike commands"
                     )
                 for lane in selected:
-                    lane_command = lane_argv(lane, drafts)
-                    previous = command_argvs.setdefault(lane.name, lane_command)
-                    if previous != lane_command:
+                    # Binaries may spell Go To differently for the same rows,
+                    # so that lane keeps each binary's own command.
+                    is_goto = lane.draft_attr == "goto"
+                    lane_command = lane_argv(
+                        lane, binary_drafts if is_goto else drafts
+                    )
+                    lane_commands = command_argvs.setdefault(lane.name, {})
+                    previous = next(iter(lane_commands.values()), lane_command)
+                    lane_commands[binary] = lane_command
+                    if previous != lane_command and not is_goto:
                         raise BenchError(
                             "binaries selected different capture drafts; benchmark "
                             "stopped before comparing unlike commands"

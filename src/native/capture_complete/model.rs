@@ -1210,6 +1210,35 @@ pub(super) enum PickerKind {
     NoteGoto,
 }
 
+/// The catalog an explicit `--goto` search lists. The client names it, so
+/// TEXT is a plain query and no capture grammar decides the picker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum GotoScope {
+    Tasks,
+    Notes,
+}
+
+impl GotoScope {
+    /// Every `--goto` value, in help order.
+    pub(super) const VALUES: [&'static str; 2] = ["tasks", "notes"];
+
+    pub(super) fn from_value(value: &str) -> Option<Self> {
+        match value {
+            "tasks" => Some(Self::Tasks),
+            "notes" => Some(Self::Notes),
+            _ => None,
+        }
+    }
+
+    /// The `--goto` value, also reported as `picker.scope_token`.
+    pub(super) fn token(self) -> &'static str {
+        match self {
+            Self::Tasks => "tasks",
+            Self::Notes => "notes",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum PickerScope {

@@ -214,6 +214,7 @@ fn capture_complete_help_lists_options_alphabetically() {
             "-C, --closed-tasks",
             "-c, --cursor",
             "-f, --format",
+            "-g, --goto",
             "-h, --help",
             "-L, --links-only",
             "-n, --next-missing-field",

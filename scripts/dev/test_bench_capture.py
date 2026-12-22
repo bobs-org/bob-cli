@@ -35,11 +35,18 @@ class BenchCaptureTests(unittest.TestCase):
         )
         return vault
 
-    def make_fake_binary(self, path: Path) -> None:
+    def make_fake_binary(self, path: Path, goto_flag: bool = False) -> None:
         path.write_text(
             f"#!{sys.executable}\n"
             "import json, os, pathlib, sys\n"
             "argv = sys.argv[1:]\n"
+            f"goto_flag = {goto_flag!r}\n"
+            "if argv == ['capture-complete', '--help']:\n"
+            "    print('  -g, --goto <SCOPE>' if goto_flag else '  -h, --help')\n"
+            "    raise SystemExit(0)\n"
+            "if '--goto' in argv and not goto_flag:\n"
+            "    print(\"unexpected argument '--goto' found\", file=sys.stderr)\n"
+            "    raise SystemExit(2)\n"
             "cache = pathlib.Path(os.environ['XDG_CACHE_HOME']) / 'bob-cli'\n"
             "drawers = cache / 'drawers'\n"
             "with open(os.environ['CACHE_LOG'], 'a', encoding='utf-8') as log:\n"
@@ -562,6 +569,59 @@ class BenchCaptureTests(unittest.TestCase):
             self.assertGreaterEqual(len(after_commit), 4)
             stripped = [row for row in after_commit if not row["drawers_existed"]]
             self.assertTrue(stripped, "parse-after-commit should strip drawer caches")
+
+    def test_goto_lane_uses_the_flag_and_falls_back_to_the_sigil(self):
+        with tempfile.TemporaryDirectory(prefix="bob-cli-bench-capture-") as temp:
+            root = Path(temp)
+            vault = self.make_vault(root)
+            old = root / "bob-old"
+            new = root / "bob-new"
+            self.make_fake_binary(old)
+            self.make_fake_binary(new, goto_flag=True)
+            result, stdout, stderr = self.run_main(
+                {
+                    "BOB_DIR": str(vault),
+                    "HOME": str(root / "home"),
+                    "XDG_CACHE_HOME": str(root / "xdg"),
+                    "CACHE_LOG": str(root / "cache-log.jsonl"),
+                },
+                [
+                    "--only",
+                    "complete-slash",
+                    "--runs",
+                    "1",
+                    "--warmup",
+                    "0",
+                    "--bob",
+                    str(old),
+                    "--bob",
+                    str(new),
+                    "--json",
+                ],
+            )
+
+            self.assertEqual(result, 0, stderr)
+            payload = json.loads(stdout)
+            self.assertEqual(payload["drafts"]["goto"], "/")
+            lane = payload["lanes"]["complete-slash"]
+            self.assertEqual(
+                lane[str(old)]["argv"], list(bench_capture.complete_argv("/"))
+            )
+            self.assertEqual(
+                lane[str(new)]["argv"],
+                [
+                    "capture-complete",
+                    "--all-tasks",
+                    "--goto",
+                    "tasks",
+                    "--cursor",
+                    "0",
+                    "--format",
+                    "json",
+                    "--",
+                    "",
+                ],
+            )
 
     def test_private_cache_is_removed_after_benchmark_failure(self):
         with tempfile.TemporaryDirectory() as temp:

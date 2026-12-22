@@ -12228,7 +12228,7 @@ See [Going to a task with `/`](#going-to-a-task-with),
 ## `bob capture-complete`
 
 ```bash
-bob capture-complete --cursor BYTE [-a|--all-tasks] [-A|--archived-notes] [-b|--bob-dir DIR] [-C|--closed-tasks] [-D|--draft-candidates] [-f|--format human|json] [-L|--links-only] [-n|--next-missing-field] [-O|--open-first] [-F|--record-field KEY] [-S|--source-note PATH] [-T|--task-links] [--] [TEXT]...
+bob capture-complete --cursor BYTE [-a|--all-tasks] [-A|--archived-notes] [-b|--bob-dir DIR] [-C|--closed-tasks] [-D|--draft-candidates] [-f|--format human|json] [-g|--goto tasks|notes] [-L|--links-only] [-n|--next-missing-field] [-O|--open-first] [-F|--record-field KEY] [-S|--source-note PATH] [-T|--task-links] [--] [TEXT]...
 ```
 
 In a `<` source slot, `< +` / `< +query` opens the
@@ -12251,7 +12251,8 @@ the same extraction (see `docs/completion.md` Capture markers). `--cursor`/`-c` 
 character boundary within `TEXT`. It is not the same flag as `bob capture -c` /
 `--clip`. A missing `TEXT` defaults to an empty draft rather than an error,
 since cursor `0` against an empty draft is an ordinary interactive state, not a
-mistake.
+mistake. With `-g`/`--goto`, `TEXT` is a plain query instead of a draft; see
+[Search the Go To rows with `--goto`](#capture-complete-goto).
 
 The terminal `%z<when>` token opens context `snooze` when the cursor is on
 the value after `%z`. Its half-open UTF-8 `replacement` range covers the full
@@ -13013,6 +13014,41 @@ read-only, skips hidden directories plus `.git`, `.obsidian`, `_generated`, and
 `_templates`, never follows directory symlinks, and returns bounded warnings for
 individual unreadable notes or malformed alias frontmatter while keeping path
 completion available.
+
+### Search the Go To rows with `--goto` {#capture-complete-goto}
+
+`-g/--goto tasks` and `-g/--goto notes` list the Go To rows for an explicit
+search, so a client can open Go To over any draft without editing it. `TEXT` is
+a plain search query, not a draft. No capture grammar, template, or record rule
+reads it: slashes, spaces, `#`, and `@` are ordinary query characters. The query
+is `TEXT` up to `--cursor`, and `TEXT` may be empty. Whitespace separates terms,
+and every term must match.
+
+```bash
+bob capture-complete -g tasks -c 8 -f json -- 'fix deep'
+bob capture-complete -g notes -c 0 -f json -- ''
+```
+
+| | `--goto tasks` | `--goto notes` |
+| --- | --- | --- |
+| `context` | `task_goto` | `note_goto`, with the top-level `note_goto` object |
+| Rows, order, and warnings | Same as [`/query`](#going-to-a-task-with) | Same as [`//query`](#going-to-a-note-with) |
+| `picker.kind` | `task_goto` | `note_goto` |
+| `picker.scope_token` | `tasks` | `notes` |
+| History flag | `-C`/`--closed-tasks` | `-A`/`--archived-notes` |
+
+`replacement`, `picker.marker_range`, and `picker.trigger_removal_range` all
+cover the whole `TEXT`. `picker.action_continuation_keys` and `query` are
+omitted. Row `replacement` stays `""`, because clients open a row and never
+insert it.
+
+The other scope's history flag is a usage error. `-a`/`--all-tasks` is accepted
+and has no effect. `--goto` conflicts with `--draft-candidates`, `--links-only`,
+`--next-missing-field`, `--open-first`, `--record-field`, `--source-note`, and
+`--task-links`. A `bob` without the flag rejects it with exit code 2 and
+`unexpected argument '--goto' found`.
+
+### Completion JSON {#capture-complete-json}
 
 JSON output is a single versioned object:
 
