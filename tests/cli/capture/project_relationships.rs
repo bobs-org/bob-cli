@@ -68,6 +68,35 @@ fn parse(draft: &str) -> serde_json::Value {
     serde_json::from_str(stdout(&output).trim()).expect("capture-parse JSON")
 }
 
+/// What a capture prints in a terminal.
+fn printed(vault: &Path, draft: &str, dry_run: bool) -> String {
+    let mut command = bob_command();
+    command
+        .env("BOB_NOW", NOW)
+        .env("TZ", "UTC0")
+        .env("NO_COLOR", "1")
+        .args(["capture", "-b"])
+        .arg(vault);
+    if dry_run {
+        command.arg("--dry-run");
+    }
+    let output = command.arg("--").arg(draft).output().expect("run capture");
+    assert_success(&output);
+    stdout(&output)
+}
+
+/// The printed `⛓`, `🧱` and `🪢` lines, in order.
+fn relationship_lines(printed: &str) -> Vec<&str> {
+    printed
+        .lines()
+        .filter(|line| {
+            ["  ⛓ ", "  🧱 ", "  🪢 "]
+                .iter()
+                .any(|glyph| line.starts_with(glyph))
+        })
+        .collect()
+}
+
 /// The picker's response for a caret right after `needle`.
 fn complete(vault: &Path, draft: &str, needle: &str) -> serde_json::Value {
     let cursor = draft.find(needle).expect("needle") + needle.len();
@@ -198,26 +227,20 @@ fn a_project_built_from_picks_saves_what_its_preview_showed() {
     let preview = capture(&vault, &draft, true);
     assert_eq!(preview["ok"], true, "{preview}");
     assert_eq!(before, files(&vault), "a dry run writes nothing");
-    let mut command = bob_command();
-    let output = command
-        .env("BOB_NOW", NOW)
-        .env("TZ", "UTC0")
-        .args(["capture", "--dry-run", "-b"])
-        .arg(&vault)
-        .arg("--")
-        .arg(&draft)
-        .output()
-        .expect("run capture");
-    assert_success(&output);
-    let shown = stdout(&output);
-    for line in [
-        "⛔ ^ship not linked (waits on [[home_spring_clean.md#^approval]]) · promoted home_spring_clean.md#^approval",
-        "⛓ would depend on \"Buy milk\"",
-        "🪢 would link to \"Draft notes\" · related to · this capture",
-        "⛓ would depend on \"Publish\" · this capture",
-    ] {
-        assert!(shown.contains(line), "{line}\n{shown}");
-    }
+    let shown = printed(&vault, &draft, true);
+    let guard = "⛔ ^ship not linked (waits on [[home_spring_clean.md#^approval]]) · promoted home_spring_clean.md#^approval";
+    assert!(shown.contains(guard), "{shown}");
+    assert_eq!(
+        relationship_lines(&shown),
+        [
+            r#"  ⛓ "Draft notes" would depend on "Buy milk"  home.md ^milk  [ ] Todo"#,
+            r#"  ⛓ "Proofread" would depend on "Draft notes" · this capture  [?] Blocked"#,
+            r#"  ⛓ "Publish" would depend on "Get approval" · this capture  [*] Next"#,
+            r#"  🪢 "Get approval" would link to "Draft notes" · related to · this capture"#,
+            r#"  ⛓ would depend on "Publish" · this capture  [?] Blocked"#
+        ],
+        "{shown}"
+    );
 
     let saved = capture(&vault, &draft, false);
     assert_eq!(saved["ok"], true, "{saved}");
@@ -280,6 +303,112 @@ fn a_project_built_from_picks_saves_what_its_preview_showed() {
         files(&vault)[&vault.join("2026/20261221.md")]
     );
     assert_eq!(files(&vault).len(), before.len() + 1, "one new note");
+}
+
+#[test]
+fn each_relationship_line_names_the_project_task_that_owns_it() {
+    let (_temp, vault) = setup();
+    write_file(
+        &vault.join("work.md"),
+        concat!(
+            "---\ntype: \"[[area]]\"\n---\n\n## Tasks\n\n",
+            "- [ ] #task Old work [created::2026-12-01] ^old\n",
+            "- [ ] #task Older work [created::2026-12-01] ^older\n",
+        ),
+    );
+    let draft = concat!(
+        "Plan trip @home^trip@\n",
+        "- Book hotel &home:milk *work:old\n",
+        "- Pack bags ~home:bank|\"related to\"\n",
+        "- Tell boss ~~work:old|\"after\"\n",
+        // Two owners with one title, so their lines add the ID.
+        "- Same *work:older\n",
+        "- Same &- ~~work:older ~home:bank",
+    );
+    assert_eq!(
+        relationship_lines(&printed(&vault, draft, true)),
+        [
+            r#"  ⛓ "Book hotel" would depend on "Buy milk"  home.md ^milk  [ ] Todo"#,
+            r#"  🧱 "Book hotel" would block "Old work"  work.md ^old  [ ] → [?] Blocked"#,
+            r#"  🧱 "Same" ^same would block "Older work"  work.md ^older  [ ] → [?] Blocked"#,
+            r#"  ⛓ "Same" ^same-2 would depend on "Same" · this capture  [ ] Todo"#,
+            r#"  🪢 "Pack bags" would link to "Call bank" · related to   home.md ^bank"#,
+            r#"  🪢 "Old work" would now link to "Tell boss" · after   work.md ^old"#,
+            r#"  🪢 "Older work" would now link to "Same" ^same-2   work.md ^older"#,
+            r#"  🪢 "Same" ^same-2 would link to "Call bank"   home.md ^bank"#
+        ]
+    );
+    assert_eq!(
+        relationship_lines(&printed(&vault, draft, false)),
+        [
+            r#"  ⛓ "Book hotel" depends on "Buy milk"  home.md ^milk  [ ] Todo"#,
+            r#"  🧱 "Book hotel" blocks "Old work"  work.md ^old  [ ] → [?] Blocked"#,
+            r#"  🧱 "Same" ^same blocks "Older work"  work.md ^older  [ ] → [?] Blocked"#,
+            r#"  ⛓ "Same" ^same-2 depends on "Same" · this capture  [ ] Todo"#,
+            r#"  🪢 "Pack bags" links to "Call bank" · related to   home.md ^bank"#,
+            r#"  🪢 "Old work" now links to "Tell boss" · after   work.md ^old"#,
+            r#"  🪢 "Older work" now links to "Same" ^same-2   work.md ^older"#,
+            r#"  🪢 "Same" ^same-2 links to "Call bank"   home.md ^bank"#
+        ]
+    );
+}
+
+#[test]
+fn a_project_names_owners_of_links_it_replaces_repeats_or_relabels() {
+    let (_temp, vault) = setup();
+    for (rows, lines) in [
+        (
+            "- One ^one ~^two|\"see\"\n- Two ^two ~~^one|\"after\"",
+            vec![
+                r#"  🪢 "One" would link to "Two" · see · this capture"#,
+                r#"  🪢 "One" would relabel "Two" · after · this capture"#,
+            ],
+        ),
+        (
+            "- One ^one ~^two\n- Two ^two &^one",
+            vec![
+                r#"  ⛓ "Two" would depend on "One" · this capture  [ ] Todo"#,
+                r#"  🪢 "One" would replace the link to "Two"   home_trip.md ^two"#,
+                r#"  🪢 "One" would link to "Two" · this capture"#,
+            ],
+        ),
+        (
+            "- One ^one &^two\n- Two ^two ~^one",
+            vec![
+                r#"  ⛓ "One" would depend on "Two" · this capture  [ ] Todo"#,
+                r#"  🪢 "Two" already tied by a dependency "One"   home_trip.md ^one"#,
+            ],
+        ),
+        (
+            "- One ^one &^two\n- Two ^two ~~^one",
+            vec![
+                r#"  ⛓ "One" would depend on "Two" · this capture  [ ] Todo"#,
+                r#"  🪢 "One" already tied by a dependency "Two"   home_trip.md ^one"#,
+            ],
+        ),
+    ] {
+        let draft = format!("Plan trip @home^trip@\n{rows}");
+        let shown = printed(&vault, &draft, true);
+        assert_eq!(relationship_lines(&shown), lines, "{draft}\n{shown}");
+    }
+}
+
+#[test]
+fn a_capture_with_one_owner_leaves_the_owner_out() {
+    let (_temp, vault) = setup();
+    let draft = "Fix sink @home &home:milk *home:bank";
+    assert_eq!(
+        relationship_lines(&printed(&vault, draft, true)),
+        [
+            r#"  ⛓ would depend on "Buy milk"  home.md ^milk  [ ] Todo"#,
+            r#"  🧱 would block "Call bank"  home.md ^bank  [ ] → [?] Blocked"#
+        ]
+    );
+    let draft = "Fix sink @home ~home:bank|\"related to\"";
+    assert_eq!(
+        relationship_lines(&printed(&vault, draft, true)),
+        [r#"  🪢 would link to "Call bank" · related to   home.md ^bank"#]
+    );
 }
 
 #[test]

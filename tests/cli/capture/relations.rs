@@ -313,11 +313,9 @@ fn lx2_from_relation_mints_new_task_and_writes_both_sides() {
         .output()
         .expect("dry-run human");
     assert_success(&human);
-    assert!(
-        stdout(&human).contains("would now link here"),
-        "{}",
-        stdout(&human)
-    );
+    let text = stdout(&human);
+    let line = r#"  🪢 "Ship the sase blog" would now link here · next step   sase_blog.md ^prj"#;
+    assert!(text.lines().any(|printed| printed == line), "{text}");
 }
 
 // LX3: existing owner ~ T; rerun unchanged; new label relabeled.
@@ -383,6 +381,31 @@ fn lx3_existing_owner_relabel_and_unchanged_rerun() {
         "{}",
         stdout(&human)
     );
+}
+
+// Every printed `~~` line quotes the source and ends with its note and ID.
+#[test]
+fn human_from_lines_name_the_source() {
+    let (_temp, vault, day) = setup("bob-cli-rel-from-human");
+    write_file(&vault.join("bob.md"), "- [ ] #task Fix retries ^fix\n");
+    write_file(&vault.join("sase.md"), "- [ ] #task Retry design ^design\n");
+    for (label, line) in [
+        (
+            "see",
+            r#"  🪢 "Retry design" now links here · see   sase.md ^design"#,
+        ),
+        (
+            "next",
+            r#"  🪢 relabeled "Retry design" · next   sase.md ^design"#,
+        ),
+        ("next", r#"  🪢 unchanged "Retry design"   sase.md ^design"#),
+    ] {
+        let draft = format!("@bob+fix ~~sase:design|{label}");
+        let output = capture_human(&vault, &day, &draft);
+        assert_success(&output);
+        let text = stdout(&output);
+        assert!(text.lines().any(|printed| printed == line), "{text}");
+    }
 }
 
 // LX4 + LX13: `&` still blocks; `~` changes no status, freshness, or Pomodoro.
@@ -1132,7 +1155,9 @@ fn dry_run_accepts_closed_living_linked_from_source() {
         .expect("dry-run closed from");
     assert_success(&human);
     let text = stdout(&human);
-    assert!(text.contains("would now link here"), "{text}");
+    let line =
+        r#"  🪢 "Closed living" would now link here   work.md ^closed-id"#;
+    assert!(text.lines().any(|printed| printed == line), "{text}");
     assert!(!vault.join("mac_inbox.md").exists());
     let json = capture_json(&vault, &day, "Note it ~~work:closed-id");
     assert_eq!(json["relation_updates"][0]["direction"], "from");

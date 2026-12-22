@@ -663,7 +663,10 @@ fn extend_json_array(
 
 fn render_item_human(item: &CaptureItemResult, lines: &mut Vec<String>) {
     for update in &item.relation_updates {
-        lines.push(format!("  {}", human_relation_line(item.dry_run, update)));
+        lines.push(format!(
+            "  {}",
+            human_relation_line(item.dry_run, update, None)
+        ));
     }
     for cancel in &item.relation_cancels {
         lines.push(format!("  {}", cancel.message));

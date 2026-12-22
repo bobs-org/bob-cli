@@ -6764,8 +6764,12 @@ fn print_human_relation_updates(
     styler: &Styler,
     mut reqs: Option<ReqHuman<'_>>,
 ) {
+    let owners = ProjectLineOwners::of(result);
     for update in &result.relation_updates {
-        println!("  {}", human_relation_line(result.dry_run, update));
+        println!(
+            "  {}",
+            human_relation_line(result.dry_run, update, owners.as_ref())
+        );
     }
     // One bob-authored ⊘ row per cancel-label source (§17 CL6); the
     // matching `relation_cancelled_source` warning stays JSON-only so
@@ -6832,101 +6836,160 @@ fn print_human_relation_updates(
     }
 }
 
-pub(super) fn human_relation_line(
-    dry_run: bool,
-    update: &RelationUpdateJson,
-) -> String {
-    if update.subsumed_by == Some("dependency") {
-        let linked_task = match update.direction {
-            RelationDirection::To => &update.target,
-            RelationDirection::From => &update.source,
-        };
-        return format!(
-            "🪢 already tied by a dependency \"{}\"   {} ^{}",
-            linked_task.text, linked_task.path, linked_task.block_id,
-        );
-    }
-    let label = update
-        .label
-        .as_deref()
-        .map(|label| format!(" · {label}"))
-        .unwrap_or_default();
-    let offer = update
-        .offer_effect
-        .map(|_| " · 🪢 offers source")
-        .unwrap_or_default();
-    let archived = if update.target.archived == Some(true) {
-        " · archived"
-    } else {
-        ""
-    };
-    let locator = if update.in_draft {
-        " · this capture".to_string()
-    } else {
-        format!(
-            "   {} ^{}{archived}",
-            update.target.path, update.target.block_id
-        )
-    };
-    let quoted = format!("\"{}\"", update.target.text);
+/// Names the task that owns each relationship line of a new project, whose
+/// lines can belong to several tasks. Every other capture has one owner, so
+/// its lines leave the owner out.
+pub(super) struct ProjectLineOwners<'a> {
+    /// Block IDs of the owning tasks, by title.
+    ids: BTreeMap<&'a str, BTreeSet<&'a str>>,
+}
 
-    match (update.direction, update.action, dry_run) {
-        (RelationDirection::To, RelationAction::Added, false) => {
-            format!("🪢 links to {quoted}{label}{offer}{locator}")
+impl<'a> ProjectLineOwners<'a> {
+    fn of(result: &'a CaptureItemResult) -> Option<Self> {
+        result.project_note.as_ref()?;
+        let mut ids: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+        let dependencies = human_dependency_updates(result)
+            .iter()
+            .filter_map(dependency_line_owner);
+        let relations = result.relation_updates.iter().map(|update| {
+            let owner = match update.direction {
+                RelationDirection::To => &update.source,
+                RelationDirection::From => &update.target,
+            };
+            (owner.text.as_str(), owner.block_id.as_str())
+        });
+        for (title, block_id) in dependencies.chain(relations) {
+            ids.entry(title).or_default().insert(block_id);
         }
-        (RelationDirection::To, RelationAction::Added, true) => {
-            format!("🪢 would link to {quoted}{label}{offer}{locator}")
-        }
-        (RelationDirection::From, RelationAction::Added, false) => {
-            if update.in_draft {
-                format!(
-                    "🪢 {quoted} now links here{label}{offer} · this capture"
-                )
-            } else {
-                format!(
-                    "🪢 {quoted} now links here{label}{offer}   {} ^{}",
-                    update.source.path, update.source.block_id
-                )
-            }
-        }
-        (RelationDirection::From, RelationAction::Added, true) => {
-            if update.in_draft {
-                format!(
-                    "🪢 {quoted} would now link here{label}{offer} · this capture"
-                )
-            } else {
-                format!(
-                    "🪢 {quoted} would now link here{label}{offer}   {} ^{}",
-                    update.source.path, update.source.block_id
-                )
-            }
-        }
-        (_, RelationAction::Relabeled, false) => {
-            format!("🪢 relabeled {quoted}{label}{offer}{locator}")
-        }
-        (_, RelationAction::Relabeled, true) => {
-            format!("🪢 would relabel {quoted}{label}{offer}{locator}")
-        }
-        (_, RelationAction::Unchanged, _) => {
-            format!("🪢 unchanged {quoted}{locator}")
+        Some(Self { ids })
+    }
+
+    /// The quoted title, with the block ID when two owners share the title.
+    fn name(&self, title: &str, block_id: &str) -> String {
+        if self.ids.get(title).is_some_and(|ids| ids.len() > 1) {
+            format!("\"{title}\" ^{block_id}")
+        } else {
+            format!("\"{title}\"")
         }
     }
 }
 
+/// Title and block ID of the task whose `&` or `*` wrote this update.
+fn dependency_line_owner(
+    update: &DependencyUpdateJson,
+) -> Option<(&str, &str)> {
+    match update.role {
+        DependencyUpdateRole::Dependent => Some((
+            update.dependent_text.as_str(),
+            update.dependent_block_id.as_deref().unwrap_or_default(),
+        )),
+        DependencyUpdateRole::BlockedTask => update
+            .prerequisites
+            .first()
+            .map(|owner| (owner.text.as_str(), owner.block_id.as_str())),
+    }
+}
+
+/// `"Owner" ` in front of a `⛓` or `🧱` verb, or nothing outside a project.
+fn dependency_line_subject(
+    update: &DependencyUpdateJson,
+    owners: Option<&ProjectLineOwners<'_>>,
+) -> String {
+    owners
+        .zip(dependency_line_owner(update))
+        .map(|(owners, (title, id))| format!("{} ", owners.name(title, id)))
+        .unwrap_or_default()
+}
+
+/// One `🪢` row. It quotes the task at the other end of the edge and ends
+/// with that task's note and ID: the target of `~`, the source of `~~`.
+/// `owners` also names the capture's own task, for a project.
+pub(super) fn human_relation_line(
+    dry_run: bool,
+    update: &RelationUpdateJson,
+    owners: Option<&ProjectLineOwners<'_>>,
+) -> String {
+    let from = update.direction == RelationDirection::From;
+    let other = if from { &update.source } else { &update.target };
+    let quoted = format!("\"{}\"", other.text);
+    let locator = format!("   {} ^{}", other.path, other.block_id);
+    let subsumed = update.subsumed_by == Some("dependency");
+    let verb = if subsumed {
+        "already tied by a dependency"
+    } else {
+        match (update.action, from, dry_run) {
+            (RelationAction::Added, false, false) => "links to",
+            (RelationAction::Added, false, true) => "would link to",
+            (RelationAction::Added, true, false) => "now links to",
+            (RelationAction::Added, true, true) => "would now link to",
+            (RelationAction::Relabeled, _, false) => "relabeled",
+            (RelationAction::Relabeled, _, true) => "would relabel",
+            (RelationAction::Unchanged, _, _) => "unchanged",
+        }
+    };
+    let phrase = match owners {
+        // The source comes first: it is the task that holds the link.
+        Some(owners) if from => format!(
+            "{quoted} {verb} {}",
+            owners.name(&update.target.text, &update.target.block_id)
+        ),
+        Some(owners) => format!(
+            "{} {verb} {quoted}",
+            owners.name(&update.source.text, &update.source.block_id)
+        ),
+        None if from && !subsumed && update.action == RelationAction::Added => {
+            let verb = if dry_run {
+                "would now link"
+            } else {
+                "now links"
+            };
+            format!("{quoted} {verb} here")
+        }
+        None => format!("{verb} {quoted}"),
+    };
+    if subsumed {
+        return format!("🪢 {phrase}{locator}");
+    }
+    let mut line = format!("🪢 {phrase}");
+    if update.action != RelationAction::Unchanged {
+        if let Some(label) = update.label.as_deref() {
+            line.push_str(&format!(" · {label}"));
+        }
+        if update.offer_effect.is_some() {
+            line.push_str(" · 🪢 offers source");
+        }
+    }
+    if update.in_draft {
+        line.push_str(" · this capture");
+    } else {
+        line.push_str(&locator);
+        if other.archived == Some(true) {
+            line.push_str(" · archived");
+        }
+    }
+    line
+}
+
+fn human_dependency_updates(
+    result: &CaptureItemResult,
+) -> &[DependencyUpdateJson] {
+    if result.dependency_updates.is_empty() {
+        result.dependency_update.as_slice()
+    } else {
+        &result.dependency_updates
+    }
+}
+
 fn print_human_dependency_updates(result: &CaptureItemResult, styler: &Styler) {
-    let updates: Vec<&DependencyUpdateJson> =
-        if !result.dependency_updates.is_empty() {
-            result.dependency_updates.iter().collect()
-        } else {
-            result.dependency_update.iter().collect()
-        };
-    for update in updates {
+    let owners = ProjectLineOwners::of(result);
+    for update in human_dependency_updates(result) {
+        let subject = dependency_line_subject(update, owners.as_ref());
         match update.role {
             DependencyUpdateRole::Dependent => {
-                print_human_dependency_line(result, update, styler);
+                print_human_dependency_line(result, update, &subject, styler);
             }
             DependencyUpdateRole::BlockedTask => {
-                print_human_blocked_task_line(result, update, styler);
+                print_human_blocked_task_line(result, update, &subject, styler);
             }
         }
     }
@@ -6940,8 +7003,13 @@ fn print_human_dependency_updates(result: &CaptureItemResult, styler: &Styler) {
         .absorbed_plain_link_output
         .absorbed_plain_links
     {
+        let source = &absorbed.source;
+        let subject = owners
+            .as_ref()
+            .map(|owners| owners.name(&source.text, &source.block_id) + " ")
+            .unwrap_or_default();
         println!(
-            "  🪢 {verb} the link to \"{}\"   {} ^{}",
+            "  🪢 {subject}{verb} the link to \"{}\"   {} ^{}",
             absorbed.target.text,
             absorbed.target.path,
             absorbed.target.block_id,
@@ -6952,6 +7020,7 @@ fn print_human_dependency_updates(result: &CaptureItemResult, styler: &Styler) {
 fn print_human_blocked_task_line(
     result: &CaptureItemResult,
     update: &DependencyUpdateJson,
+    subject: &str,
     styler: &Styler,
 ) {
     let existing_owner =
@@ -6973,7 +7042,7 @@ fn print_human_blocked_task_line(
         .map(|id| format!(" ^{id}"))
         .unwrap_or_default();
     let mut line = format!(
-        "  🧱 {verb} \"{}\"  {}{block_id}",
+        "  🧱 {subject}{verb} \"{}\"  {}{block_id}",
         update.dependent_text, update.dependent_note,
     );
     if !already {
@@ -7013,9 +7082,10 @@ fn print_human_blocked_task_line(
 
 /// One row per prerequisite for every capture carrying a
 /// `dependency_update`.
-pub(super) fn print_human_dependency_line(
+fn print_human_dependency_line(
     result: &CaptureItemResult,
     update: &DependencyUpdateJson,
+    subject: &str,
     styler: &Styler,
 ) {
     let existing_owner =
@@ -7034,10 +7104,10 @@ pub(super) fn print_human_dependency_line(
             }
         };
         let mut line = if prereq.in_draft {
-            format!("  ⛓ {verb} \"{}\" · this capture", prereq.text,)
+            format!("  ⛓ {subject}{verb} \"{}\" · this capture", prereq.text,)
         } else {
             format!(
-                "  ⛓ {verb} \"{}\"  {} ^{}",
+                "  ⛓ {subject}{verb} \"{}\"  {} ^{}",
                 prereq.text, prereq.note, prereq.block_id,
             )
         };

@@ -4422,7 +4422,16 @@ dependency style, for example:
 An existing-owner rerun of the same edge reports `🪢 unchanged`; a
 new label reports `🪢 relabeled`. A one-off hide prints
 `🪢 hides "see" from suggestions (2 links)`. Dry runs say
-`would link to` / `would now link here` / `would relabel`. A staged
+`would link to` / `would now link here` / `would relabel`. A `~` line
+names the task this capture links to. A `~~` line names the task that now
+links here, and ends with that task's note and ID:
+
+```text
+  🪢 "Old work" would now link here · after   work.md ^old
+```
+
+A new project's lines also name the project task they belong to; see
+[Relationships on a new project's tasks](#project-task-relationships). A staged
 cancel adds one bob-authored `⊘` row per source, for example
 `⊘ cancelled “Sell stocks” · Ready → Cancelled · removed 1 Pomodoro link · unblocked “Needs stocks”`
 (`would cancel` / `would remove` / `would unblock` on dry runs);
@@ -7845,6 +7854,24 @@ The preview gives the reason under the project, and JSON reports it in
 ```text
 ⛔ ^hotel not linked (waits on [[home.md#^milk]]) · promoted home.md#^milk
 ```
+
+Below that, the preview prints one line per dependency or relation. One project
+can print lines for several tasks, so each line names the task bullet that owns
+the modifier:
+
+```text
+⛓ "Book hotel" would depend on "Buy milk"  home.md ^milk  [ ] Ready
+🧱 "Book hotel" would block "Old work"  work.md ^old  [ ] → [?] Blocked
+🪢 "Pack bags" would link to "Call bank" · related to   home.md ^bank
+🪢 "Old work" would now link to "Pack bags" · after   work.md ^old
+```
+
+The owner comes first, except on a `~~` line: there the other task holds the
+link, so it comes first and the owner follows. When two owners in one project
+have the same title, their lines add the block ID after it, as in
+`⛓ "Same" ^same-2 would depend on "Buy milk"`. An ordinary capture has only one
+owner, so its lines leave the owner out. JSON names both ends of every edge
+either way.
 
 A `~` or `~~` link does what it does for any other new task. Task bullets are
 written from top to bottom, each one's `&`, then `*`, then its links, and
