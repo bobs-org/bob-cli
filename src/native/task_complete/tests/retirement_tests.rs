@@ -856,3 +856,87 @@ fn took_fresh_row_ignores_same_name_placeholders() {
     // Same-name placeholder for a different task stays via ordinary path.
     assert!(retirement.text.contains("[[other#^done]]"));
 }
+
+const LEDGER_RETIRE_VECTORS: &str =
+    include_str!("../../../../tests/fixtures/ledger_retire/vectors.json");
+
+#[derive(serde::Deserialize)]
+struct LedgerRetireVectors {
+    day_path: String,
+    cases: Vec<LedgerRetireVector>,
+}
+
+#[derive(serde::Deserialize)]
+struct LedgerRetireVector {
+    name: String,
+    closed: Vec<LedgerRetireIdentity>,
+    links: Vec<LedgerRetireLink>,
+    day: String,
+    expected: String,
+    rust_only: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct LedgerRetireIdentity {
+    path: String,
+    block_id: String,
+}
+
+#[derive(serde::Deserialize)]
+struct LedgerRetireLink {
+    target: String,
+    block_id: String,
+    path: String,
+    status: char,
+}
+
+/// The shared contract with the plugin's Ctrl+Enter pass. See
+/// `tests/fixtures/ledger_retire/README.md`.
+#[test]
+fn shared_ledger_retire_vectors_hold() {
+    let vectors: LedgerRetireVectors =
+        serde_json::from_str(LEDGER_RETIRE_VECTORS).unwrap();
+    assert!(!vectors.cases.is_empty());
+    let mut failures = Vec::new();
+    for case in &vectors.cases {
+        let name = &case.name;
+        if let Some(reason) = &case.rust_only {
+            assert!(!reason.trim().is_empty(), "{name}: say why");
+        }
+        let closed = case
+            .closed
+            .iter()
+            .map(|task| (PathBuf::from(&task.path), task.block_id.clone()))
+            .collect();
+        let links = case
+            .links
+            .iter()
+            .map(|link| {
+                assert!(
+                    !link.target.is_empty() || link.path == vectors.day_path,
+                    "{name}: a same-note link resolves to the day"
+                );
+                let status = match link.status {
+                    'x' => done(&link.path),
+                    status => live(&link.path, status),
+                };
+                (reference(&link.target, &link.block_id), status)
+            })
+            .collect();
+        let retirement = retire_completed_links(
+            &case.day,
+            &closed,
+            &links,
+            &test_settings(),
+        );
+        if retirement.text != case.expected
+            || retirement.changed != (case.day != case.expected)
+        {
+            failures.push(format!(
+                "{name}: expected\n{}\ngot\n{}",
+                case.expected, retirement.text
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}

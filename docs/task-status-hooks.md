@@ -442,6 +442,15 @@ restores it. Cleanup of today's open Pomodoros is limited to open entries;
 selected-link deletion and deferred-only completion can also remove an emptied
 closed entry. Placeholders that were already childless are left alone.
 
+A `Ctrl+Enter` close also applies completed-link retirement to today's open
+entries at once: a dedicated link moves, struck, to the running session or else
+the last completed one. The plugin does this itself, so it also works on
+mobile, without a `bob` binary, and on unsaved buffers. Reconcile remains the
+authority and repairs whatever the gesture leaves: it also moves prose lines
+and strikes live links in completed entries, which the plugin does not. The
+cases both sides must agree on are in
+`tests/fixtures/ledger_retire/vectors.json`.
+
 The rewritten Pomodoro section is scanned again after duplicate removal,
 canceled/completed-reference structural rewrites, marker repair, and empty
 Pomodoro cleanup. Only references that will actually be written contribute to

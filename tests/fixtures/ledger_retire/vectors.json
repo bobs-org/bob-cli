@@ -1,0 +1,757 @@
+{
+  "day_path": "2026/20261221.md",
+  "cases": [
+    {
+      "name": "overdue-session-takes-the-placeholder-link",
+      "closed": [
+        {
+          "path": "sase.md",
+          "block_id": "fix-false-positive"
+        }
+      ],
+      "links": [
+        {
+          "target": "sase",
+          "block_id": "earlier",
+          "path": "sase.md",
+          "status": "x"
+        },
+        {
+          "target": "dev",
+          "block_id": "read",
+          "path": "dev.md",
+          "status": " "
+        },
+        {
+          "target": "sase",
+          "block_id": "fix-false-positive",
+          "path": "sase.md",
+          "status": "x"
+        },
+        {
+          "target": "sase",
+          "block_id": "fix-next",
+          "path": "sase.md",
+          "status": " "
+        },
+        {
+          "target": "job",
+          "block_id": "other",
+          "path": "job.md",
+          "status": " "
+        }
+      ],
+      "day": "# Monday\n\n## Pomodoros\n\n- [x] (**1345-1355** [t:: 10m]) — FIX\n  - 🍅 ~~[[sase#^earlier]]~~\n- [ ] (**1810-1835** [t:: 25m]) — READ\n  - [[dev#^read]]\n- [ ] () — FIX\n  - [[sase#^fix-false-positive]]\n  - [[sase#^fix-next]]\n- [ ] () — JOB\n  - [[job#^other]]\n\n## Notes\n\n- [[sase#^fix-false-positive]]\n",
+      "expected": "# Monday\n\n## Pomodoros\n\n- [x] (**1345-1355** [t:: 10m]) — FIX\n  - 🍅 ~~[[sase#^earlier]]~~\n- [ ] (**1810-1835** [t:: 25m]) — READ\n  - [[dev#^read]]\n  - ~~[[sase#^fix-false-positive]]~~\n- [ ] () — FIX\n  - [[sase#^fix-next]]\n- [ ] () — JOB\n  - [[job#^other]]\n\n## Notes\n\n- [[sase#^fix-false-positive]]\n"
+    },
+    {
+      "name": "link-already-in-the-open-session-strikes-in-place",
+      "closed": [
+        {
+          "path": "sase.md",
+          "block_id": "done"
+        }
+      ],
+      "links": [
+        {
+          "target": "dev",
+          "block_id": "read",
+          "path": "dev.md",
+          "status": " "
+        },
+        {
+          "target": "sase",
+          "block_id": "done",
+          "path": "sase.md",
+          "status": "x"
+        }
+      ],
+      "day": "## Pomodoros\n\n- [ ] (**1810-1835** [t:: 25m]) — READ\n  - [[sase#^done]]\n    - Keep this note\n  - [[dev#^read]]\n",
+      "expected": "## Pomodoros\n\n- [ ] (**1810-1835** [t:: 25m]) — READ\n  - ~~[[sase#^done]]~~\n    - Keep this note\n  - [[dev#^read]]\n"
+    },
+    {
+      "name": "last-completed-entry-is-the-fallback",
+      "closed": [
+        {
+          "path": "sase.md",
+          "block_id": "done"
+        }
+      ],
+      "links": [
+        {
+          "target": "sase",
+          "block_id": "earlier",
+          "path": "sase.md",
+          "status": "x"
+        },
+        {
+          "target": "sase",
+          "block_id": "done",
+          "path": "sase.md",
+          "status": "x"
+        },
+        {
+          "target": "sase",
+          "block_id": "next",
+          "path": "sase.md",
+          "status": " "
+        }
+      ],
+      "day": "## Pomodoros\n\n- [x] (**0900-0925** [t:: 25m]) — EARLY\n  - 🍅 ~~[[sase#^earlier]]~~\n- [x] (**1000-1025** [t:: 25m]) — LATE\n  - Only prose\n- [ ] () — FIX\n  - [[sase#^done]]\n  - [[sase#^next]]\n",
+      "expected": "## Pomodoros\n\n- [x] (**0900-0925** [t:: 25m]) — EARLY\n  - 🍅 ~~[[sase#^earlier]]~~\n- [x] (**1000-1025** [t:: 25m]) — LATE\n  - Only prose\n  - 🍅 ~~[[sase#^done]]~~\n- [ ] () — FIX\n  - [[sase#^next]]\n"
+    },
+    {
+      "name": "no-destination-strikes-in-place",
+      "closed": [
+        {
+          "path": "sase.md",
+          "block_id": "done"
+        }
+      ],
+      "links": [
+        {
+          "target": "sase",
+          "block_id": "done",
+          "path": "sase.md",
+          "status": "x"
+        },
+        {
+          "target": "sase",
+          "block_id": "next",
+          "path": "sase.md",
+          "status": " "
+        }
+      ],
+      "day": "## Pomodoros\n\n- [ ] () — FIX\n  - [[sase#^done]]\n  - [[sase#^next]]\n- [ ] () — LATER\n",
+      "expected": "## Pomodoros\n\n- [ ] () — FIX\n  - ~~[[sase#^done]]~~\n  - [[sase#^next]]\n- [ ] () — LATER\n"
+    },
+    {
+      "name": "open-timed-entry-without-children-is-no-destination",
+      "closed": [
+        {
+          "path": "sase.md",
+          "block_id": "done"
+        }
+      ],
+      "links": [
+        {
+          "target": "sase",
+          "block_id": "done",
+          "path": "sase.md",
+          "status": "x"
+        },
+        {
+          "target": "sase",
+          "block_id": "earlier",
+          "path": "sase.md",
+          "status": "x"
+        }
+      ],
+      "day": "## Pomodoros\n\n- [x] (**1345-1355** [t:: 10m]) — FIX\n  - 🍅 ~~[[sase#^earlier]]~~\n- [ ] (**1810-1835** [t:: 25m]) — READ\n- [ ] () — FIX\n  - [[sase#^done]]\n",
+      "expected": "## Pomodoros\n\n- [x] (**1345-1355** [t:: 10m]) — FIX\n  - 🍅 ~~[[sase#^earlier]]~~\n  - 🍅 ~~[[sase#^done]]~~\n- [ ] (**1810-1835** [t:: 25m]) — READ\n"
+    },
+    {
+      "name": "open-timed-entry-with-plain-prose-is-a-destination",
+      "closed": [
+        {
+          "path": "sase.md",
+          "block_id": "done"
+        }
+      ],
+      "links": [
+        {
+          "target": "sase",
+          "block_id": "done",
+          "path": "sase.md",
+          "status": "x"
+        },
+        {
+          "target": "sase",
+          "block_id": "next",
+          "path": "sase.md",
+          "status": " "
+        }
+      ],
+      "day": "## Pomodoros\n\n- [ ] (**1810-1835** [t:: 25m]) — READ\n  - Reading the plan\n- [ ] () — FIX\n  - [[sase#^done]]\n  - [[sase#^next]]\n",
+      "expected": "## Pomodoros\n\n- [ ] (**1810-1835** [t:: 25m]) — READ\n  - Reading the plan\n  - ~~[[sase#^done]]~~\n- [ ] () — FIX\n  - [[sase#^next]]\n"
+    },
+    {
+      "name": "two-placeholders-both-move-to-a-third-entry",
+      "closed": [
+        {
+          "path": "sase.md",
+          "block_id": "done"
+        }
+      ],
+      "links": [
+        {
+          "target": "dev",
+          "block_id": "read",
+          "path": "dev.md",
+          "status": " "
+        },
+        {
+          "target": "sase",
+          "block_id": "done",
+          "path": "sase.md",
+          "status": "x"
+        },
+        {
+          "target": "job",
+          "block_id": "other",
+          "path": "job.md",
+          "status": " "
+        }
+      ],
+      "day": "## Pomodoros\n\n- [ ] () — FIX\n  - [[sase#^done]]\n    - First note\n- [ ] (**1810-1835** [t:: 25m]) — READ\n  - [[dev#^read]]\n- [ ] () — JOB\n  - [[job#^other]]\n  - [[sase#^done]]\n",
+      "expected": "## Pomodoros\n\n- [ ] (**1810-1835** [t:: 25m]) — READ\n  - [[dev#^read]]\n  - ~~[[sase#^done]]~~\n    - First note\n  - ~~[[sase#^done]]~~\n- [ ] () — JOB\n  - [[job#^other]]\n"
+    },
+    {
+      "name": "open-destination-already-links-the-task",
+      "closed": [
+        {
+          "path": "sase.md",
+          "block_id": "done"
+        }
+      ],
+      "links": [
+        {
+          "target": "sase",
+          "block_id": "done",
+          "path": "sase.md",
+          "status": "x"
+        },
+        {
+          "target": "sase",
+          "block_id": "next",
+          "path": "sase.md",
+          "status": " "
+        }
+      ],
+      "day": "## Pomodoros\n\n- [ ] (**1810-1835** [t:: 25m]) — READ\n  - [[sase#^done]]\n- [ ] () — FIX\n  - [[sase#^done]]\n  - [[sase#^next]]\n",
+      "expected": "## Pomodoros\n\n- [ ] (**1810-1835** [t:: 25m]) — READ\n  - ~~[[sase#^done]]~~\n- [ ] () — FIX\n  - [[sase#^next]]\n"
+    },
+    {
+      "name": "open-destination-already-links-the-task-and-the-copy-has-notes",
+      "closed": [
+        {
+          "path": "sase.md",
+          "block_id": "done"
+        }
+      ],
+      "links": [
+        {
+          "target": "sase",
+          "block_id": "done",
+          "path": "sase.md",
+          "status": "x"
+        },
+        {
+          "target": "sase",
+          "block_id": "next",
+          "path": "sase.md",
+          "status": " "
+        }
+      ],
+      "day": "## Pomodoros\n\n- [ ] (**1810-1835** [t:: 25m]) — READ\n  - [[sase#^done]]\n- [ ] () — FIX\n  - [[sase#^done]]\n    - Keep this note\n  - [[sase#^next]]\n",
+      "expected": "## Pomodoros\n\n- [ ] (**1810-1835** [t:: 25m]) — READ\n  - ~~[[sase#^done]]~~\n  - ~~[[sase#^done]]~~\n    - Keep this note\n- [ ] () — FIX\n  - [[sase#^next]]\n"
+    },
+    {
+      "name": "completed-destination-already-holds-the-struck-link",
+      "closed": [
+        {
+          "path": "sase.md",
+          "block_id": "done"
+        }
+      ],
+      "links": [
+        {
+          "target": "sase",
+          "block_id": "done",
+          "path": "sase.md",
+          "status": "x"
+        },
+        {
+          "target": "sase",
+          "block_id": "next",
+          "path": "sase.md",
+          "status": " "
+        }
+      ],
+      "day": "## Pomodoros\n\n- [x] (**1345-1355** [t:: 10m]) — FIX\n  - 🍅 ~~[[sase#^done]]~~\n- [ ] () — FIX\n  - [[sase#^done]]\n  - [[sase#^next]]\n",
+      "expected": "## Pomodoros\n\n- [x] (**1345-1355** [t:: 10m]) — FIX\n  - 🍅 ~~[[sase#^done]]~~\n- [ ] () — FIX\n  - [[sase#^next]]\n"
+    },
+    {
+      "name": "completed-destination-holds-the-link-and-the-copy-has-notes",
+      "closed": [
+        {
+          "path": "sase.md",
+          "block_id": "done"
+        }
+      ],
+      "links": [
+        {
+          "target": "sase",
+          "block_id": "done",
+          "path": "sase.md",
+          "status": "x"
+        },
+        {
+          "target": "sase",
+          "block_id": "next",
+          "path": "sase.md",
+          "status": " "
+        }
+      ],
+      "day": "## Pomodoros\n\n- [x] (**1345-1355** [t:: 10m]) — FIX\n  - 🍅 ~~[[sase#^done]]~~\n- [ ] () — FIX\n  - [[sase#^done]]\n    - Keep this note\n  - [[sase#^next]]\n",
+      "expected": "## Pomodoros\n\n- [x] (**1345-1355** [t:: 10m]) — FIX\n  - 🍅 ~~[[sase#^done]]~~\n  - 🍅 ~~[[sase#^done]]~~\n    - Keep this note\n- [ ] () — FIX\n  - [[sase#^next]]\n"
+    },
+    {
+      "name": "block-with-notes-a-blank-line-and-a-closed-child-moves-whole",
+      "closed": [
+        {
+          "path": "sase.md",
+          "block_id": "done"
+        },
+        {
+          "path": "sase.md",
+          "block_id": "child"
+        }
+      ],
+      "links": [
+        {
+          "target": "dev",
+          "block_id": "read",
+          "path": "dev.md",
+          "status": " "
+        },
+        {
+          "target": "sase",
+          "block_id": "done",
+          "path": "sase.md",
+          "status": "x"
+        },
+        {
+          "target": "sase",
+          "block_id": "child",
+          "path": "sase.md",
+          "status": "x"
+        },
+        {
+          "target": "sase",
+          "block_id": "next",
+          "path": "sase.md",
+          "status": " "
+        }
+      ],
+      "day": "## Pomodoros\n\n- [ ] (**1810-1835** [t:: 25m]) — READ\n  - [[dev#^read]]\n- [ ] () — FIX\n  - [[sase#^done]]\n    - First note\n\n    - [[sase#^child]]\n      - Child note\n  - [[sase#^next]]\n",
+      "expected": "## Pomodoros\n\n- [ ] (**1810-1835** [t:: 25m]) — READ\n  - [[dev#^read]]\n  - ~~[[sase#^done]]~~\n    - First note\n\n    - ~~[[sase#^child]]~~\n      - Child note\n- [ ] () — FIX\n  - [[sase#^next]]\n"
+    },
+    {
+      "name": "tab-indented-block-takes-the-destination-indentation",
+      "closed": [
+        {
+          "path": "sase.md",
+          "block_id": "done"
+        },
+        {
+          "path": "sase.md",
+          "block_id": "child"
+        }
+      ],
+      "links": [
+        {
+          "target": "dev",
+          "block_id": "read",
+          "path": "dev.md",
+          "status": " "
+        },
+        {
+          "target": "sase",
+          "block_id": "done",
+          "path": "sase.md",
+          "status": "x"
+        },
+        {
+          "target": "sase",
+          "block_id": "child",
+          "path": "sase.md",
+          "status": "x"
+        },
+        {
+          "target": "sase",
+          "block_id": "next",
+          "path": "sase.md",
+          "status": " "
+        }
+      ],
+      "day": "## Pomodoros\n\n- [ ] (**1810-1835** [t:: 25m]) — READ\n  - [[dev#^read]]\n- [ ] () — FIX\n\t- [[sase#^done]]\n\t\t- First note\n\t\t- [[sase#^child]]\n\t- [[sase#^next]]\n",
+      "expected": "## Pomodoros\n\n- [ ] (**1810-1835** [t:: 25m]) — READ\n  - [[dev#^read]]\n  - ~~[[sase#^done]]~~\n  \t- First note\n  \t- ~~[[sase#^child]]~~\n- [ ] () — FIX\n\t- [[sase#^next]]\n"
+    },
+    {
+      "name": "marked-strike-loses-its-tomato-in-the-open-session",
+      "closed": [
+        {
+          "path": "sase.md",
+          "block_id": "done"
+        }
+      ],
+      "links": [
+        {
+          "target": "dev",
+          "block_id": "read",
+          "path": "dev.md",
+          "status": " "
+        },
+        {
+          "target": "sase",
+          "block_id": "done",
+          "path": "sase.md",
+          "status": "x"
+        },
+        {
+          "target": "sase",
+          "block_id": "next",
+          "path": "sase.md",
+          "status": " "
+        }
+      ],
+      "day": "## Pomodoros\n\n- [ ] (**1810-1835** [t:: 25m]) — READ\n  - [[dev#^read]]\n- [ ] () — FIX\n  - 🍅 ~~[[sase#^done]]~~\n  - [[sase#^next]]\n",
+      "expected": "## Pomodoros\n\n- [ ] (**1810-1835** [t:: 25m]) — READ\n  - [[dev#^read]]\n  - ~~[[sase#^done]]~~\n- [ ] () — FIX\n  - [[sase#^next]]\n"
+    },
+    {
+      "name": "embed-moves-to-a-completed-entry-as-a-plain-strike",
+      "closed": [
+        {
+          "path": "sase.md",
+          "block_id": "done"
+        }
+      ],
+      "links": [
+        {
+          "target": "sase",
+          "block_id": "earlier",
+          "path": "sase.md",
+          "status": "x"
+        },
+        {
+          "target": "sase",
+          "block_id": "done",
+          "path": "sase.md",
+          "status": "x"
+        },
+        {
+          "target": "sase",
+          "block_id": "next",
+          "path": "sase.md",
+          "status": " "
+        }
+      ],
+      "day": "## Pomodoros\n\n- [x] (**1345-1355** [t:: 10m]) — FIX\n  - 🍅 ~~[[sase#^earlier]]~~\n- [ ] () — FIX\n  - ![[sase#^done]]\n  - [[sase#^next]]\n",
+      "expected": "## Pomodoros\n\n- [x] (**1345-1355** [t:: 10m]) — FIX\n  - 🍅 ~~[[sase#^earlier]]~~\n  - ~~[[sase#^done]]~~\n- [ ] () — FIX\n  - [[sase#^next]]\n"
+    },
+    {
+      "name": "only-the-placeholder-this-pass-emptied-goes",
+      "closed": [
+        {
+          "path": "sase.md",
+          "block_id": "done"
+        }
+      ],
+      "links": [
+        {
+          "target": "dev",
+          "block_id": "read",
+          "path": "dev.md",
+          "status": " "
+        },
+        {
+          "target": "sase",
+          "block_id": "done",
+          "path": "sase.md",
+          "status": "x"
+        }
+      ],
+      "day": "## Pomodoros\n\n- [ ] (**1810-1835** [t:: 25m]) — READ\n  - [[dev#^read]]\n- [ ] () — FIX\n  - [[sase#^done]]\n- [ ] () — LATER\n\n- [ ] () — LAST\n",
+      "expected": "## Pomodoros\n\n- [ ] (**1810-1835** [t:: 25m]) — READ\n  - [[dev#^read]]\n  - ~~[[sase#^done]]~~\n- [ ] () — LATER\n\n- [ ] () — LAST\n"
+    },
+    {
+      "name": "alias-survives-the-move",
+      "closed": [
+        {
+          "path": "sase.md",
+          "block_id": "done"
+        }
+      ],
+      "links": [
+        {
+          "target": "dev",
+          "block_id": "read",
+          "path": "dev.md",
+          "status": " "
+        },
+        {
+          "target": "sase",
+          "block_id": "done",
+          "path": "sase.md",
+          "status": "x"
+        },
+        {
+          "target": "sase",
+          "block_id": "next",
+          "path": "sase.md",
+          "status": " "
+        }
+      ],
+      "day": "## Pomodoros\n\n- [ ] (**1810-1835** [t:: 25m]) — READ\n  - [[dev#^read]]\n- [ ] () — FIX\n  - [[sase#^done|Fix the keymap]]\n  - [[sase#^next]]\n",
+      "expected": "## Pomodoros\n\n- [ ] (**1810-1835** [t:: 25m]) — READ\n  - [[dev#^read]]\n  - ~~[[sase#^done|Fix the keymap]]~~\n- [ ] () — FIX\n  - [[sase#^next]]\n"
+    },
+    {
+      "name": "crlf-survives-the-move",
+      "closed": [
+        {
+          "path": "sase.md",
+          "block_id": "done"
+        }
+      ],
+      "links": [
+        {
+          "target": "dev",
+          "block_id": "read",
+          "path": "dev.md",
+          "status": " "
+        },
+        {
+          "target": "sase",
+          "block_id": "done",
+          "path": "sase.md",
+          "status": "x"
+        }
+      ],
+      "day": "## Pomodoros\r\n\r\n- [ ] (**1810-1835** [t:: 25m]) — READ\r\n  - [[dev#^read]]\r\n- [ ] () — FIX\r\n  - [[sase#^done]]\r\n    - Keep this note\r\n",
+      "expected": "## Pomodoros\r\n\r\n- [ ] (**1810-1835** [t:: 25m]) — READ\r\n  - [[dev#^read]]\r\n  - ~~[[sase#^done]]~~\r\n    - Keep this note\r\n"
+    },
+    {
+      "name": "no-final-newline-strike-in-place",
+      "closed": [
+        {
+          "path": "sase.md",
+          "block_id": "done"
+        }
+      ],
+      "links": [
+        {
+          "target": "sase",
+          "block_id": "done",
+          "path": "sase.md",
+          "status": "x"
+        }
+      ],
+      "day": "## Pomodoros\n\n- [ ] () — FIX\n  - [[sase#^done]]",
+      "expected": "## Pomodoros\n\n- [ ] () — FIX\n  - ~~[[sase#^done]]~~"
+    },
+    {
+      "name": "no-final-newline-moved-last-line",
+      "closed": [
+        {
+          "path": "sase.md",
+          "block_id": "done"
+        }
+      ],
+      "links": [
+        {
+          "target": "dev",
+          "block_id": "read",
+          "path": "dev.md",
+          "status": " "
+        },
+        {
+          "target": "sase",
+          "block_id": "done",
+          "path": "sase.md",
+          "status": "x"
+        },
+        {
+          "target": "sase",
+          "block_id": "next",
+          "path": "sase.md",
+          "status": " "
+        }
+      ],
+      "day": "## Pomodoros\n\n- [ ] (**1810-1835** [t:: 25m]) — READ\n  - [[dev#^read]]\n- [ ] () — FIX\n  - [[sase#^next]]\n  - [[sase#^done]]",
+      "expected": "## Pomodoros\n\n- [ ] (**1810-1835** [t:: 25m]) — READ\n  - [[dev#^read]]\n  - ~~[[sase#^done]]~~\n- [ ] () — FIX\n  - [[sase#^next]]\n",
+      "rust_only": "bob leaves a final newline once the last line has moved; the plugin keeps the file without one."
+    },
+    {
+      "name": "same-note-link-moves",
+      "closed": [
+        {
+          "path": "2026/20261221.md",
+          "block_id": "done"
+        }
+      ],
+      "links": [
+        {
+          "target": "dev",
+          "block_id": "read",
+          "path": "dev.md",
+          "status": " "
+        },
+        {
+          "target": "",
+          "block_id": "done",
+          "path": "2026/20261221.md",
+          "status": "x"
+        },
+        {
+          "target": "sase",
+          "block_id": "next",
+          "path": "sase.md",
+          "status": " "
+        }
+      ],
+      "day": "## Pomodoros\n\n- [ ] (**1810-1835** [t:: 25m]) — READ\n  - [[dev#^read]]\n- [ ] () — FIX\n  - [[#^done]]\n  - [[sase#^next]]\n\n## Tasks\n\n- [x] #task Finished here ^done\n",
+      "expected": "## Pomodoros\n\n- [ ] (**1810-1835** [t:: 25m]) — READ\n  - [[dev#^read]]\n  - ~~[[#^done]]~~\n- [ ] () — FIX\n  - [[sase#^next]]\n\n## Tasks\n\n- [x] #task Finished here ^done\n"
+    },
+    {
+      "name": "cancelled-entries-and-fences-stay",
+      "closed": [
+        {
+          "path": "sase.md",
+          "block_id": "done"
+        }
+      ],
+      "links": [
+        {
+          "target": "sase",
+          "block_id": "done",
+          "path": "sase.md",
+          "status": "x"
+        },
+        {
+          "target": "dev",
+          "block_id": "read",
+          "path": "dev.md",
+          "status": " "
+        }
+      ],
+      "day": "## Pomodoros\n\n- [-] () — DROPPED\n  - [[sase#^done]]\n- [ ] (**1810-1835** [t:: 25m]) — READ\n  - [[dev#^read]]\n  ```\n  - [[sase#^done]]\n  ```\n",
+      "expected": "## Pomodoros\n\n- [-] () — DROPPED\n  - [[sase#^done]]\n- [ ] (**1810-1835** [t:: 25m]) — READ\n  - [[dev#^read]]\n  ```\n  - [[sase#^done]]\n  ```\n"
+    },
+    {
+      "name": "completed-history-is-struck-by-bob",
+      "closed": [
+        {
+          "path": "sase.md",
+          "block_id": "done"
+        }
+      ],
+      "links": [
+        {
+          "target": "sase",
+          "block_id": "earlier",
+          "path": "sase.md",
+          "status": "x"
+        },
+        {
+          "target": "sase",
+          "block_id": "done",
+          "path": "sase.md",
+          "status": "x"
+        }
+      ],
+      "day": "## Pomodoros\n\n- [x] (**1345-1355** [t:: 10m]) — FIX\n  - 🍅 ~~[[sase#^earlier]]~~\n  - Talked about [[sase#^done]]\n",
+      "expected": "## Pomodoros\n\n- [x] (**1345-1355** [t:: 10m]) — FIX\n  - 🍅 ~~[[sase#^earlier]]~~\n  - Talked about ~~[[sase#^done]]~~\n",
+      "rust_only": "bob also strikes a live link under a completed entry; the plugin leaves completed history to reconcile."
+    },
+    {
+      "name": "prose-with-a-second-live-link-and-no-destination-strikes-in-place",
+      "closed": [
+        {
+          "path": "sase.md",
+          "block_id": "done"
+        }
+      ],
+      "links": [
+        {
+          "target": "sase",
+          "block_id": "done",
+          "path": "sase.md",
+          "status": "x"
+        },
+        {
+          "target": "sase",
+          "block_id": "next",
+          "path": "sase.md",
+          "status": " "
+        }
+      ],
+      "day": "## Pomodoros\n\n- [ ] () — FIX\n  - Pair [[sase#^done]] with [[sase#^next]]\n",
+      "expected": "## Pomodoros\n\n- [ ] () — FIX\n  - Pair ~~[[sase#^done]]~~ with [[sase#^next]]\n"
+    },
+    {
+      "name": "prose-with-a-second-live-link-moves-in-bob",
+      "closed": [
+        {
+          "path": "sase.md",
+          "block_id": "done"
+        }
+      ],
+      "links": [
+        {
+          "target": "dev",
+          "block_id": "read",
+          "path": "dev.md",
+          "status": " "
+        },
+        {
+          "target": "sase",
+          "block_id": "done",
+          "path": "sase.md",
+          "status": "x"
+        },
+        {
+          "target": "sase",
+          "block_id": "next",
+          "path": "sase.md",
+          "status": " "
+        }
+      ],
+      "day": "## Pomodoros\n\n- [ ] (**1810-1835** [t:: 25m]) — READ\n  - [[dev#^read]]\n- [ ] () — FIX\n  - Pair [[sase#^done]] with [[sase#^next]]\n",
+      "expected": "## Pomodoros\n\n- [ ] (**1810-1835** [t:: 25m]) — READ\n  - [[dev#^read]]\n  - Pair ~~[[sase#^done]]~~ with [[sase#^next]]\n",
+      "rust_only": "bob moves the whole line, live link included; the plugin strikes only the closed link where it stands."
+    },
+    {
+      "name": "prose-mention-moves-in-bob",
+      "closed": [
+        {
+          "path": "sase.md",
+          "block_id": "done"
+        }
+      ],
+      "links": [
+        {
+          "target": "dev",
+          "block_id": "read",
+          "path": "dev.md",
+          "status": " "
+        },
+        {
+          "target": "sase",
+          "block_id": "done",
+          "path": "sase.md",
+          "status": "x"
+        },
+        {
+          "target": "sase",
+          "block_id": "next",
+          "path": "sase.md",
+          "status": " "
+        }
+      ],
+      "day": "## Pomodoros\n\n- [ ] (**1810-1835** [t:: 25m]) — READ\n  - [[dev#^read]]\n- [ ] () — FIX\n  - Finish [[sase#^done]] first\n  - [[sase#^next]]\n",
+      "expected": "## Pomodoros\n\n- [ ] (**1810-1835** [t:: 25m]) — READ\n  - [[dev#^read]]\n  - Finish ~~[[sase#^done]]~~ first\n- [ ] () — FIX\n  - [[sase#^next]]\n",
+      "rust_only": "bob moves a line that mentions the closed task; the plugin strikes the mention where it stands."
+    }
+  ]
+}
