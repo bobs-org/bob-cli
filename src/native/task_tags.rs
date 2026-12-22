@@ -340,72 +340,101 @@ impl TaskTagCatalog {
     /// name prefixes never fall through to a segment match, and substrings
     /// prove nothing.
     pub(crate) fn target(&self, query_lower: &str) -> Option<&TaskTagEntry> {
-        if query_lower.is_empty() {
-            return None;
-        }
-        let matches = self
-            .entries()
-            .iter()
-            .filter_map(|entry| {
-                tag_match(entry, query_lower).map(|tier| (tier, entry))
-            })
-            .collect::<Vec<_>>();
-        if let Some((_, claimant)) = matches
-            .iter()
-            .find(|(tier, _)| *tier == TagMatch::Accelerator)
-        {
-            return Some(*claimant);
-        }
-        let unique = |tiers: &[TagMatch]| {
-            let mut found =
-                matches.iter().filter(|(tier, _)| tiers.contains(tier));
-            let first = found.next().map(|(_, entry)| *entry);
-            (first, found.next().is_none())
-        };
-        match unique(&[TagMatch::Exact, TagMatch::Prefix]) {
-            (Some(entry), true) => Some(entry),
-            (Some(_), false) => None,
-            (None, _) => match unique(&[TagMatch::Segment]) {
-                (Some(entry), true) => Some(entry),
-                _ => None,
-            },
-        }
+        proved_target(self.entries(), query_lower)
     }
 
     /// A listed tag's row accelerator: its claimed letter, else the
     /// shortest query that [`Self::target`] proves for it. Unlisted rows
     /// and tags only their whole name identifies carry none.
     pub(crate) fn accelerator(&self, entry: &TaskTagEntry) -> Option<String> {
-        if !entry.listed {
-            return None;
-        }
-        if let Some(letter) = entry.accelerator {
-            let query = letter.to_string();
-            return self
-                .target(&query.to_ascii_lowercase())
-                .is_some_and(|target| target.name == entry.name)
-                .then_some(query);
-        }
-        let name_lower = entry.name.to_ascii_lowercase();
-        let starts = std::iter::once(0)
-            .chain(segment_starts(&name_lower))
-            .collect::<Vec<_>>();
-        for length in 1..name_lower.len() {
-            for start in &starts {
-                let Some(query) = name_lower.get(*start..*start + length)
-                else {
-                    continue;
-                };
-                if self
-                    .target(query)
-                    .is_some_and(|target| target.name == entry.name)
-                {
-                    return Some(query.to_string());
-                }
-            }
-        }
-        None
+        entry
+            .listed
+            .then(|| proving_query(self.entries(), entry))
+            .flatten()
     }
+}
+
+/// A name the one-key capture menus can prove. TAGS and MACHINE rows share
+/// one match order, one uniqueness rule, and one accelerator search.
+pub(crate) trait KeyedName {
+    /// The canonical name; matching ignores ASCII case.
+    fn keyed_name(&self) -> &str;
+    /// The letter this name claims outright, if any.
+    fn claimed_letter(&self) -> Option<char>;
+}
+
+impl KeyedName for TaskTagEntry {
+    fn keyed_name(&self) -> &str {
+        &self.name
+    }
+
+    fn claimed_letter(&self) -> Option<char> {
+        self.accelerator
+    }
+}
+
+/// The one entry `query_lower` proves: a claimed letter outright, else the
+/// one name that starts with it, else (when none does) the one name with a
+/// segment that does. See [`TaskTagCatalog::target`].
+pub(crate) fn proved_target<'a, T: KeyedName>(
+    entries: &'a [T],
+    query_lower: &str,
+) -> Option<&'a T> {
+    if query_lower.is_empty() {
+        return None;
+    }
+    let matches = entries
+        .iter()
+        .filter_map(|entry| {
+            tag_match(entry, query_lower).map(|tier| (tier, entry))
+        })
+        .collect::<Vec<_>>();
+    if let Some((_, claimant)) = matches
+        .iter()
+        .find(|(tier, _)| *tier == TagMatch::Accelerator)
+    {
+        return Some(*claimant);
+    }
+    let unique = |tiers: &[TagMatch]| {
+        let mut found = matches.iter().filter(|(tier, _)| tiers.contains(tier));
+        let first = found.next().map(|(_, entry)| *entry);
+        (first, found.next().is_none())
+    };
+    match unique(&[TagMatch::Exact, TagMatch::Prefix]) {
+        (Some(entry), true) => Some(entry),
+        (Some(_), false) => None,
+        (None, _) => match unique(&[TagMatch::Segment]) {
+            (Some(entry), true) => Some(entry),
+            _ => None,
+        },
+    }
+}
+
+/// The query a menu underlines for `entry`: its claimed letter, else the
+/// shortest query [`proved_target`] resolves to it. `None` when only the
+/// whole name identifies it.
+pub(crate) fn proving_query<T: KeyedName>(
+    entries: &[T],
+    entry: &T,
+) -> Option<String> {
+    let proves = |query: &str| {
+        proved_target(entries, query)
+            .is_some_and(|target| target.keyed_name() == entry.keyed_name())
+    };
+    if let Some(letter) = entry.claimed_letter() {
+        let query = letter.to_string();
+        return proves(&query.to_ascii_lowercase()).then_some(query);
+    }
+    let name_lower = entry.keyed_name().to_ascii_lowercase();
+    let starts = std::iter::once(0)
+        .chain(segment_starts(&name_lower))
+        .collect::<Vec<_>>();
+    (1..name_lower.len()).find_map(|length| {
+        starts.iter().find_map(|start| {
+            let query = name_lower.get(*start..*start + length)?;
+            proves(query).then(|| query.to_string())
+        })
+    })
 }
 
 /// How a typed query matched one catalog entry, best first.
@@ -425,15 +454,15 @@ pub(crate) enum TagMatch {
 
 /// Match `query_lower` (already ASCII-lowercased, nonempty) against one
 /// entry's name, ignoring ASCII case like catalog lookup.
-pub(crate) fn tag_match(
-    entry: &TaskTagEntry,
+pub(crate) fn tag_match<T: KeyedName>(
+    entry: &T,
     query_lower: &str,
 ) -> Option<TagMatch> {
-    let name = entry.name.to_ascii_lowercase();
+    let name = entry.keyed_name().to_ascii_lowercase();
     let mut letters = query_lower.chars();
     if let (Some(letter), None) = (letters.next(), letters.next())
         && entry
-            .accelerator
+            .claimed_letter()
             .is_some_and(|claimed| claimed.eq_ignore_ascii_case(&letter))
     {
         return Some(TagMatch::Accelerator);

@@ -19,6 +19,7 @@ mod draft_candidates;
 mod drawers;
 mod home_expand;
 mod home_scopes;
+mod machines;
 mod merge_in;
 mod output;
 mod parent_tasks;

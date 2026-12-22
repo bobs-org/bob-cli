@@ -10,6 +10,7 @@ mod directives;
 mod draft_candidates;
 mod drawers;
 mod engine;
+mod machines;
 mod merge;
 mod model;
 mod pomodoros;

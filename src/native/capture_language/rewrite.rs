@@ -30,6 +30,9 @@ pub(crate) struct RewritePolicies<'a> {
     /// Task-tag catalog for the editor parses rewrite runs. `None` means
     /// the built-in default.
     pub(crate) task_tags: Option<&'a crate::native::task_tags::TaskTagCatalog>,
+    /// `agents.machines`, for the `%sase:` marker's machine menu. `None`
+    /// keeps the marker's single-machine behavior.
+    pub(crate) machines: Option<&'a crate::native::config::MachinesPin>,
 }
 
 /// The result of applying the capture grammar's automatic draft rewrites to
@@ -77,6 +80,7 @@ pub(crate) enum RewriteRule {
     CollapseGlobalDestination,
     InsertTaskTagColon,
     ExpandSaseDirective,
+    SpaceSaseRecipe,
 }
 
 impl RewriteRule {
@@ -93,6 +97,7 @@ impl RewriteRule {
             Self::CollapseGlobalDestination => "collapse_global_destination",
             Self::InsertTaskTagColon => "insert_task_tag_colon",
             Self::ExpandSaseDirective => "expand_sase_directive",
+            Self::SpaceSaseRecipe => "space_sase_recipe",
         }
     }
 }
@@ -144,6 +149,12 @@ pub(crate) fn rewrite_draft_with(
     cursor: Option<usize>,
     policies: RewritePolicies<'_>,
 ) -> DraftRewrite {
+    if let Some(position) = cursor
+        && let Some(rewrite) =
+            super::sase_expand::space_sase_recipe(raw_text, position, policies)
+    {
+        return rewrite;
+    }
     if cursor.is_some_and(|position| {
         super::sase_block::cursor_in_sase_block(raw_text, position)
     }) {

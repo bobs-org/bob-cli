@@ -4,6 +4,10 @@
 //! Completion and rewrite call [`prove_sase_directive_expansion`] so both
 //! paths accept the same locations. The helper never calls rewrite or
 //! completion, and it never scans the vault.
+//!
+//! With two or more configured machines the expansion stops at the colon,
+//! where the MACHINE menu opens. Space keeps the default machine, and so does
+//! a recipe sigil, which [`space_sase_recipe`] sets apart from the colon.
 
 use super::editor_model::{EditorMode, Need, Severity};
 use super::editor_parse::parse_for_editor_with;
@@ -11,8 +15,9 @@ use super::model::EditorParseOptions;
 use super::rewrite::{
     apply_text_edits, DraftRewrite, RewritePolicies, RewriteRule, TextEdit,
 };
-use super::sase_block::SaseBlockSyntax;
+use super::sase_block::{machine_slot_at, SaseBlockSyntax};
 use super::template;
+use crate::native::config::MachinesPin;
 use crate::native::url_routing::is_url_list_line;
 
 /// Whole-token replacement that inserts an empty `%sase:` recipe.
@@ -20,17 +25,42 @@ use crate::native::url_routing::is_url_list_line;
 pub(crate) struct SaseDirectiveExpansion {
     /// Byte range of the typed token in the original draft.
     pub range: (usize, usize),
-    /// `%sase: ` or `%sase:` when a trailing separator space is reused.
+    /// `%sase: `, or `%sase:` when a trailing separator space is reused or
+    /// the machine menu opens.
     pub replacement: String,
-    /// Caret after the separator space, ready for recipe text.
+    /// Caret after the separator space, ready for recipe text; right after
+    /// the colon when the machine menu opens.
     pub cursor_after: usize,
+    /// The caret is in the empty machine slot, so the MACHINE menu opens.
+    pub opens_machine_menu: bool,
 }
 
 const SASE_SET_MARKER: &str = "%sase:";
 const SASE_SHORTCUT: &str = "%sa";
 
+/// Characters that start a recipe right after the colon, never a machine.
+const RECIPE_SIGILS: [char; 4] = ['#', '%', '+', '{'];
+
+/// Whether config offers a choice of machines after `%sase:`.
+fn offers_machines(machines: Option<&MachinesPin>) -> bool {
+    machines.is_some_and(|pin| pin.choices().is_some())
+}
+
+/// Cheap lexical gate for the rewrites that read `agents.machines`: `%sa`,
+/// or `%sase:` plus one glued recipe sigil, ends at `cursor`.
+pub(crate) fn sase_marker_preflight(raw: &str, cursor: usize) -> bool {
+    sase_shortcut_preflight(raw, cursor)
+        || glued_sigil_at(raw, cursor).is_some()
+}
+
+/// The colon's end when `%sase:` and one recipe sigil end at `cursor`.
+fn glued_sigil_at(raw: &str, cursor: usize) -> Option<usize> {
+    let head = raw.get(..cursor)?.strip_suffix(RECIPE_SIGILS)?;
+    head.ends_with(SASE_SET_MARKER).then_some(head.len())
+}
+
 /// Cheap lexical gate: the three bytes ending at `cursor` are `%sa`.
-pub(crate) fn sase_shortcut_preflight(raw: &str, cursor: usize) -> bool {
+fn sase_shortcut_preflight(raw: &str, cursor: usize) -> bool {
     cursor >= SASE_SHORTCUT.len()
         && cursor <= raw.len()
         && raw.is_char_boundary(cursor)
@@ -151,7 +181,7 @@ fn editor_options_from_policies<'a>(
         priority_level_count: None,
         route_scopes: None,
         task_tags: policies.task_tags,
-        machines: None,
+        machines: policies.machines,
         sase_blocks: true,
     }
 }
@@ -245,14 +275,15 @@ pub(crate) fn prove_sase_directive_expansion(
         return None;
     }
 
-    let replacement = if reuse_space {
+    let opens_machine_menu = offers_machines(options.machines);
+    let replacement = if reuse_space || opens_machine_menu {
         SASE_SET_MARKER.to_string()
     } else {
         format!("{SASE_SET_MARKER} ")
     };
     let mut candidate = raw.to_string();
     candidate.replace_range(token_start..token_end, &replacement);
-    let cursor_after = if reuse_space {
+    let cursor_after = if reuse_space && !opens_machine_menu {
         token_start + SASE_SET_MARKER.len() + 1
     } else {
         token_start + replacement.len()
@@ -287,12 +318,14 @@ pub(crate) fn prove_sase_directive_expansion(
         range: token_range,
         replacement,
         cursor_after,
+        opens_machine_menu,
     })
 }
 
 /// Typing lowercase `a` immediately after `%s` inserts `se: ` (or `se:`
 /// when a trailing separator space is reused) so `%sa` becomes `%sase: `
-/// with the caret after the space.
+/// with the caret after the space. With a choice of machines it inserts
+/// `se:` and stops at the colon, in the machine menu.
 pub(crate) fn expand_sase_directive(
     raw: &str,
     cursor: usize,
@@ -309,12 +342,13 @@ pub(crate) fn expand_sase_directive(
         (token_start, cursor),
         &options,
     )?;
-    let reuse_space = trailing_separator_space(raw, cursor)?;
-    let insert = if reuse_space { "se:" } else { "se: " };
     let edits = vec![TextEdit {
         start: cursor,
         end: cursor,
-        replacement: insert.to_string(),
+        replacement: expansion
+            .replacement
+            .strip_prefix(SASE_SHORTCUT)?
+            .to_string(),
     }];
     let text = apply_text_edits(raw, &edits);
     debug_assert_eq!(text, {
@@ -331,4 +365,50 @@ pub(crate) fn expand_sase_directive(
         notices: Vec::new(),
         alias: None,
     })
+}
+
+/// Typing a recipe sigil (`#`, `%`, `+`, or `{`) in the empty machine slot
+/// keeps the default machine: `%sase:#` becomes `%sase: #`, the text the
+/// marker has always produced. Only the separator is inserted, so the recipe
+/// bytes stay exactly as typed. Without a choice of machines there is no
+/// menu to leave, and the glued form keeps its literal meaning.
+pub(crate) fn space_sase_recipe(
+    raw: &str,
+    cursor: usize,
+    policies: RewritePolicies<'_>,
+) -> Option<DraftRewrite> {
+    let colon = glued_sigil_at(raw, cursor)?;
+    if !offers_machines(policies.machines)
+        || trailing_separator_space(raw, cursor).is_none()
+        || template::analyze(raw).directive.is_some()
+    {
+        return None;
+    }
+    let edits = vec![TextEdit {
+        start: colon,
+        end: colon,
+        replacement: " ".to_string(),
+    }];
+    let text = apply_text_edits(raw, &edits);
+    // Prove the marker is a live machine slot, not protected or fenced text.
+    let slot = machine_slot_at(&text, colon)?;
+    let parsed =
+        parse_for_editor_with(&text, &editor_options_from_policies(policies));
+    parsed
+        .items
+        .iter()
+        .any(|item| {
+            item.sase_block
+                .set()
+                .is_some_and(|set| set.marker_range.0 == slot.marker_start)
+        })
+        .then_some(DraftRewrite {
+            rule: Some(RewriteRule::SpaceSaseRecipe),
+            edits,
+            text,
+            cursor: Some(cursor + 1),
+            summary: Some("Kept the default machine".to_string()),
+            notices: Vec::new(),
+            alias: None,
+        })
 }

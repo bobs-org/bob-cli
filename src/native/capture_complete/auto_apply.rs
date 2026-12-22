@@ -268,6 +268,7 @@ pub(super) fn decorate(
             cursor_after: peel_cursor,
         },
         overtype,
+        lead: None,
     })
 }
 
@@ -385,6 +386,7 @@ pub(super) fn decorate_route_scope(
             cursor_after: peel_cursor,
         },
         overtype,
+        lead: None,
     })
 }
 
@@ -405,7 +407,9 @@ pub(super) fn decorate_route_scope(
 /// have no lead and no trailing space; `overtype` carries the rest of the
 /// name after the matched prefix or segment, so letters typed on absorb.
 /// Uniqueness is catalog-only and the one reparse runs only for a
-/// proposal, so the menu stays `O(|catalog|)` with no vault reads.
+/// proposal, so the menu stays `O(|catalog|)` with no vault reads. With a
+/// choice of `machines`, a proposed `#agent` also carries the ` %sase:` lead
+/// that opens the MACHINE menu.
 pub(super) fn decorate_task_tag(
     candidates: &mut Candidates,
     catalog: &TaskTagCatalog,
@@ -414,6 +418,7 @@ pub(super) fn decorate_task_tag(
     field: &CompletionField,
     editor_item: Option<&EditorItemParse>,
     options: &EditorParseOptions<'_>,
+    machines: Option<&super::machines::MachineMenu<'_>>,
 ) -> Option<AutoApply> {
     if field.context != CompletionContext::TaskTag {
         return None;
@@ -463,6 +468,19 @@ pub(super) fn decorate_task_tag(
         return None;
     }
     let (peel_text, peel_cursor) = peel(raw_text, cursor, field.replacement)?;
+    // An agent request goes on to choose its machine.
+    let lead = machines
+        .filter(|_| target.name == crate::native::task_tags::AGENT)
+        .and_then(|menu| {
+            super::machines::agent_lead(
+                menu,
+                raw_text,
+                field,
+                &row.replacement,
+                editor_item,
+                options,
+            )
+        });
     Some(AutoApply {
         index,
         peel: AutoApplyPeel {
@@ -470,6 +488,7 @@ pub(super) fn decorate_task_tag(
             cursor_after: peel_cursor,
         },
         overtype: tag_letters_after(&target.name, &query_lower),
+        lead,
     })
 }
 
@@ -1241,7 +1260,7 @@ fn gained_diagnostic(
         .any(|diagnostic| !before_codes.contains(diagnostic.code))
 }
 
-fn splice(
+pub(super) fn splice(
     raw_text: &str,
     range: (usize, usize),
     replacement: &str,

@@ -93,6 +93,12 @@ impl MachinesPin {
         }
     }
 
+    /// The rows capture offers a choice between. One machine is no choice,
+    /// so a menu needs at least two.
+    pub(crate) fn choices(&self) -> Option<&[AgentMachine]> {
+        self.configured().filter(|machines| machines.len() >= 2)
+    }
+
     pub(crate) fn invalid_message(&self) -> Option<&str> {
         match self {
             Self::Invalid(message) => Some(message),

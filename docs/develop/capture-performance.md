@@ -58,6 +58,9 @@ reports still compare, and an A/B of the two spellings times the same rows.
 `complete-star` uses `buy milk *` because a bare `*` is not completable.
 `complete-work-log` times a close summary (`x th`), the one lane that loads
 Log Recall.
+`complete-tag-chain`, `complete-machine-menu`, and `rewrite-sase-shortcut`
+time the [MACHINE menu](../capture.md#machine-menu) keystrokes. They do the
+machine work only when the config lists at least two `agents.machines`.
 `complete-record-ref` times `+` on a note in the first record album from
 `capture-complete @`. `rewrite-record-comma` times the comma alias on that
 same note. `parse-after-commit` deletes only the private copy of the drawer and relation

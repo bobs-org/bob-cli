@@ -1187,6 +1187,31 @@ pub(super) struct TaskTagCandidate {
     pub(super) cursor_after: usize,
 }
 
+/// One row of the `sase_machine` completion context: the MACHINE menu. Rows
+/// come from `agents.machines` only, never the vault. `replacement` is the
+/// machine name plus its separator space, or the bare name when the draft
+/// already has that space; `cursor_after` lands after it either way.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct MachineCandidate {
+    /// The configured name Bob writes (`apollo`).
+    pub(super) name: String,
+    /// The configured one-line label (`rendezvous server`).
+    pub(super) label: String,
+    /// Row text after the name: the label, led by `default · ` on the
+    /// default machine.
+    pub(super) detail: String,
+    /// The machine that runs a task naming none; at most one row.
+    #[serde(skip_serializing_if = "is_false")]
+    pub(super) default: bool,
+    pub(super) hue: Hue,
+    /// The letter that picks this machine, else the shortest typed name
+    /// only it matches.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) accelerator: Option<String>,
+    pub(super) replacement: String,
+    pub(super) cursor_after: usize,
+}
+
 /// A valid same-day snooze time. `replacement` is the full `%zHHMM` token
 /// to insert; `label` explains its source.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1445,6 +1470,7 @@ pub(super) enum Candidates {
     Directive(Vec<DirectiveCandidate>),
     Snooze(Vec<SnoozeCandidate>),
     TaskTag(Vec<TaskTagCandidate>),
+    Machine(Vec<MachineCandidate>),
     WikilinkNote(Vec<WikilinkNoteCandidate>),
     WikilinkHeading(Vec<WikilinkHeadingCandidate>),
     WikilinkBlock(Vec<WikilinkBlockCandidate>),
@@ -1538,6 +1564,7 @@ impl Candidates {
             Self::Directive(items) => items.len(),
             Self::Snooze(items) => items.len(),
             Self::TaskTag(items) => items.len(),
+            Self::Machine(items) => items.len(),
             Self::WikilinkNote(items) => items.len(),
             Self::WikilinkHeading(items) => items.len(),
             Self::WikilinkBlock(items) => items.len(),
@@ -1721,6 +1748,37 @@ pub(super) struct AutoApply {
     pub(super) peel: AutoApplyPeel,
     /// Remaining selector slug after the typed prefix; task types omit it.
     pub(super) overtype: Option<String>,
+    /// Text to type after the applied row as its own undo step. Omitted
+    /// unless a proposal chains into another menu.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) lead: Option<AutoApplyLead>,
+}
+
+/// The chain a proposal opens: ` %sase:` after `%o:agent`. Offsets are UTF-8
+/// bytes into the draft with the row applied (`insert_at`) and with
+/// `insertion` inserted (`cursor_after`). Kept off the candidate row, so
+/// accepting the tag by hand never chains.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct AutoApplyLead {
+    pub(super) text: String,
+    pub(super) insert_at: usize,
+    pub(super) insertion: String,
+    pub(super) cursor_after: usize,
+    /// The completion request that opens the next menu.
+    pub(super) continuation: CandidateContinuation,
+    /// Footer for that menu while the lead is untouched.
+    pub(super) footer_hint: String,
+    /// Preview facts the client must hold before applying the lead. Omitted
+    /// when Bob proved everything from the draft.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) requires: Option<AutoApplyLeadRequirement>,
+}
+
+/// `bob capture --dry-run` facts a lead depends on, by their preview field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub(super) struct AutoApplyLeadRequirement {
+    /// Required `existing_sase_block.state` of the settled preview.
+    pub(super) existing_sase_block: &'static str,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

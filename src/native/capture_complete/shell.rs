@@ -60,6 +60,12 @@ pub(crate) fn shell_completion(
     if cursor > raw_text.len() || !raw_text.is_char_boundary(cursor) {
         return Ok(None);
     }
+    if !template
+        && let Some((marker_start, rows)) =
+            super::machines::shell_rows(raw_text, cursor)
+    {
+        return Ok(Some(ShellCompletion { marker_start, rows }));
+    }
     let draft_relation_field =
         capture_language::completion_field_at(raw_text, cursor);
     let has_draft_relation_field = draft_relation_field
@@ -1245,7 +1251,8 @@ pub(crate) fn shell_completion(
         | CompletionContext::RecordTag
         | CompletionContext::RecordSection
         | CompletionContext::RecordField
-        | CompletionContext::RecordValue => return Ok(None),
+        | CompletionContext::RecordValue
+        | CompletionContext::SaseMachine => return Ok(None),
     }
     Ok(Some(ShellCompletion { marker_start, rows }))
 }

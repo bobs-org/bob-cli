@@ -426,3 +426,154 @@ fn template_sase_payloads_do_not_emit_gmail_spans() {
         format!("#agent {SASE_GMAIL_URL}")
     );
 }
+
+const TWO_MACHINES: &str = concat!(
+    "agents:\n",
+    "  writer: athena\n",
+    "  machines:\n",
+    "    - {name: athena, label: home server, color: blue}\n",
+    "    - {name: apollo, label: rendezvous server, color: orange}\n",
+);
+
+/// Run a cursor command (`capture-complete`, `capture-rewrite`) at the end
+/// of `raw` with two configured machines.
+fn at_end_with_machines(command: &str, raw: &str) -> Value {
+    let temp = tempfile::tempdir().expect("config tempdir");
+    let config = temp.path().join("config.yaml");
+    fs::write(&config, TWO_MACHINES).expect("write config");
+    let output = bob_command()
+        .arg(command)
+        .arg("-c")
+        .arg(raw.len().to_string())
+        .args(["-f", "json", "--", raw])
+        .env("BOB_CONFIG_FILE", config)
+        .output()
+        .expect("run cursor command");
+    assert_success(&output);
+    serde_json::from_str(stdout(&output).trim()).expect("JSON")
+}
+
+#[test]
+fn percent_o_a_chains_into_the_machine_menu() {
+    let raw = "@work Fix sink %o:a";
+    let tags = at_end_with_machines("capture-complete", raw);
+    assert_eq!(tags["schema_version"], 1, "{tags}");
+    assert_eq!(tags["grammar"], 54, "{tags}");
+    assert_eq!(tags["context"], "task_tag", "{tags}");
+    let proposal = &tags["auto_apply"];
+    assert_eq!(proposal["overtype"], "gent", "{tags}");
+    assert_eq!(
+        proposal["lead"],
+        serde_json::json!({
+            "text": "%sase:",
+            "insert_at": 23,
+            "insertion": " %sase:",
+            "cursor_after": 30,
+            "continuation": {"cursor": 30, "next_missing_field": false},
+            "footer_hint": "⏎ default · ⌫ keep %o:agent",
+        }),
+        "{tags}"
+    );
+
+    let menu = at_end_with_machines(
+        "capture-complete",
+        "@work Fix sink %o:agent %sase:",
+    );
+    assert_eq!(menu["context"], "sase_machine", "{menu}");
+    assert_eq!(menu["replacement"]["start"], 30, "{menu}");
+    assert_eq!(menu["replacement"]["end"], 30, "{menu}");
+    assert!(menu["initial_selection"].is_null(), "{menu}");
+    assert_eq!(menu["place_menu"]["title"], "Machine", "{menu}");
+    assert_eq!(menu["place_menu"]["caption"], "Where should this run?");
+    assert_eq!(
+        menu["candidates"],
+        serde_json::json!([
+            {
+                "name": "athena",
+                "label": "home server",
+                "detail": "default · home server",
+                "default": true,
+                "hue": "blue",
+                "accelerator": "t",
+                "replacement": "athena ",
+                "cursor_after": 37,
+            },
+            {
+                "name": "apollo",
+                "label": "rendezvous server",
+                "detail": "rendezvous server",
+                "hue": "orange",
+                "accelerator": "p",
+                "replacement": "apollo ",
+                "cursor_after": 37,
+            },
+        ]),
+        "{menu}"
+    );
+
+    let picked = at_end_with_machines(
+        "capture-complete",
+        "@work Fix sink %o:agent %sase:p",
+    );
+    assert_eq!(picked["auto_apply"]["overtype"], " ", "{picked}");
+    assert_eq!(picked["auto_apply"]["peel"]["text"], "", "{picked}");
+    assert_eq!(picked["candidates"][0]["replacement"], "apollo ");
+
+    // Without `agents.machines` neither the lead nor the menu exists.
+    assert!(complete(raw, raw.len())["auto_apply"].get("lead").is_none());
+    let raw = "@work Fix sink %sase:";
+    assert!(complete(raw, raw.len())["context"].is_null());
+}
+
+#[test]
+fn an_existing_task_lead_names_the_preview_fact_it_needs() {
+    let value = at_end_with_machines("capture-complete", "@work+demo %o:a");
+    assert_eq!(
+        value["auto_apply"]["lead"]["requires"],
+        serde_json::json!({"existing_sase_block": "absent"}),
+        "{value}"
+    );
+}
+
+#[test]
+fn percent_sa_stops_in_the_machine_menu_and_a_sigil_leaves_it() {
+    let raw = "@work Fix sink %sa";
+    let value = at_end_with_machines("capture-rewrite", raw);
+    assert_eq!(value["rule"], "expand_sase_directive", "{value}");
+    assert_eq!(value["text"], "@work Fix sink %sase:", "{value}");
+    assert_eq!(value["cursor"], 21, "{value}");
+    let plain = rewrite(raw, raw.len());
+    assert_eq!(plain["text"], "@work Fix sink %sase: ", "{plain}");
+    assert_eq!(plain["cursor"], 22, "{plain}");
+
+    let raw = "@work Fix sink %sase:#";
+    let value = at_end_with_machines("capture-rewrite", raw);
+    assert_eq!(value["rule"], "space_sase_recipe", "{value}");
+    assert_eq!(value["text"], "@work Fix sink %sase: #", "{value}");
+    assert_eq!(value["cursor"], 23, "{value}");
+    assert_eq!(rewrite(raw, raw.len())["changed"], false);
+}
+
+#[test]
+fn a_machine_name_after_the_separator_space_is_recipe_text() {
+    let raw = "@work Fix sink %sase: apollo disk is full";
+    let value = parse_with_config(raw, TWO_MACHINES);
+    assert!(
+        value["diagnostics"].as_array().unwrap().is_empty(),
+        "{value}"
+    );
+    assert!(
+        value["spans"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|span| span["kind"] != "sase_machine"),
+        "{value}"
+    );
+    let span = payload_spans(&value)[0];
+    assert_eq!(
+        &raw[span["start"].as_u64().unwrap() as usize
+            ..span["end"].as_u64().unwrap() as usize],
+        "apollo disk is full"
+    );
+}

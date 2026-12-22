@@ -491,6 +491,8 @@ const SASE_ROW_NAME: &str = "SASE recipe";
 const SASE_ROW_SUMMARY: &str = "Save a recipe on this task";
 const SASE_ROW_DETAIL: &str =
     "Type %sa to start. The rest of this line is the recipe.";
+const SASE_ROW_MACHINE_DETAIL: &str =
+    "Type %sa to start. Choose a machine, then write the recipe.";
 
 /// Exact `%sa` / `%sas` / `%sase` offer the empty recipe instead of
 /// Schedule. A completed `%sase!` never converts to a set.
@@ -527,10 +529,24 @@ fn sase_directive_row(
         SASE_ROW_SUMMARY.to_string(),
         Some("task"),
         Some("directive"),
-        Some(SASE_ROW_DETAIL.to_string()),
+        Some(
+            if expansion.opens_machine_menu {
+                SASE_ROW_MACHINE_DETAIL
+            } else {
+                SASE_ROW_DETAIL
+            }
+            .to_string(),
+        ),
         None,
         expansion.replacement,
-        None,
+        // With a choice of machines the caret stops at the colon, and the
+        // next request opens the MACHINE menu.
+        expansion
+            .opens_machine_menu
+            .then_some(CandidateContinuation {
+                cursor: expansion.cursor_after,
+                next_missing_field: false,
+            }),
         expansion.cursor_after,
     ))
 }

@@ -136,7 +136,9 @@ pub(crate) fn payload_source_infos(
                 .find(char::is_whitespace)
                 .unwrap_or(tail_text.len());
             let token = &tail_text[..token_end];
-            if crate::native::sase_opener::machine_slug(token).is_some() {
+            if tail.payload_start == tail.delimiter_end
+                && sase_opener::machine_slug(token).is_some()
+            {
                 let payload_offset = token_end
                     + usize::from(
                         tail_text.as_bytes().get(token_end) == Some(&b' '),
@@ -401,6 +403,72 @@ pub(crate) fn cursor_in_sase_block(raw: &str, cursor: usize) -> bool {
             tail.delimiter_start <= cursor && cursor <= tail.line_end
         })
     })
+}
+
+/// The machine slot of an inline `%sase:` marker: the word glued to its
+/// colon, which is empty right after the marker is typed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SaseMachineSlot {
+    /// Start of the `%sase:` marker.
+    pub(crate) marker_start: usize,
+    /// Just past the colon.
+    pub(crate) start: usize,
+    /// End of the glued word.
+    pub(crate) end: usize,
+    /// End of the marker's physical line.
+    pub(crate) line_end: usize,
+}
+
+/// The machine slot holding `cursor`, if any. A caret in the marker itself,
+/// after the separator space, in a glued recipe (`%sase:#plan`), or in a
+/// child fence is not in a slot. This is lexical only: whether machines are
+/// configured and whether the item takes a recipe are the caller's checks.
+pub(crate) fn machine_slot_at(
+    raw: &str,
+    cursor: usize,
+) -> Option<SaseMachineSlot> {
+    if cursor > raw.len()
+        || !raw.is_char_boundary(cursor)
+        || !raw.contains("%sase:")
+    {
+        return None;
+    }
+    let lines = super::draft::split_physical_lines(raw);
+    let line = lines
+        .iter()
+        .find(|line| line.start <= cursor && cursor <= line.end)?;
+    let tail = scan_sase_tail_in_line(line.text, line.start)?;
+    let word = raw
+        .get(tail.delimiter_end..tail.line_end)?
+        .split(char::is_whitespace)
+        .next()?;
+    if !word.is_empty() && sase_opener::machine_slug(word).is_none() {
+        return None;
+    }
+    let slot = SaseMachineSlot {
+        marker_start: tail.delimiter_start,
+        start: tail.delimiter_end,
+        end: tail.delimiter_end + word.len(),
+        line_end: tail.line_end,
+    };
+    let in_fence = || {
+        scan_child_fences(raw, &lines).iter().any(|fence| {
+            fence.block_range.0 <= cursor && cursor <= fence.block_range.1
+        })
+    };
+    (slot.start <= cursor && cursor <= slot.end && !in_fence()).then_some(slot)
+}
+
+/// Whether any part of the draft already writes, clears, or starts a
+/// recipe.
+pub(crate) fn draft_has_recipe(raw: &str) -> bool {
+    raw.contains("%sase")
+        || (may_contain_sase(raw)
+            && !scan_child_fences(
+                raw,
+                &super::draft::split_physical_lines(raw),
+            )
+            .is_empty())
 }
 
 /// Mask all standalone `sase` child fences and `%sase:` raw tails on a draft
@@ -714,6 +782,17 @@ fn resolve_set_machine(
     let Some(machine_pin) = machines else {
         return;
     };
+    // Only a word glued to the colon names a machine. After the separator
+    // space every byte is recipe text, so `%sase: apollo disk is full`
+    // stays prose.
+    if set.syntax == SaseBlockSyntax::InlineTail
+        && set
+            .payload_lines
+            .first()
+            .is_none_or(|line| line.start != set.marker_range.1)
+    {
+        return;
+    }
     let machines = match machine_pin {
         crate::native::config::MachinesPin::Unset => return,
         crate::native::config::MachinesPin::Configured(machines) => {

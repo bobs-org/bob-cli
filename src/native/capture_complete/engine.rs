@@ -102,7 +102,12 @@ pub(super) fn build_result_for(
         request.raw_text,
         request.cursor,
     ) {
-        return Ok(CaptureCompleteResult::empty(request.cursor));
+        // Recipe bytes are opaque; only the machine slot completes.
+        let machines = (!request.links_only)
+            .then(|| super::machines::try_complete(request))
+            .flatten();
+        return Ok(machines
+            .unwrap_or_else(|| CaptureCompleteResult::empty(request.cursor)));
     }
     if request.links_only {
         let mut result = links_only_result(request)?;
@@ -375,6 +380,7 @@ fn wikilink_field_result(
         | CompletionContext::Directive
         | CompletionContext::Snooze
         | CompletionContext::TaskTag
+        | CompletionContext::SaseMachine
         | CompletionContext::PomodoroSplitBase
         | CompletionContext::PomodoroSplitType
         | CompletionContext::PomodoroMergeSrc
@@ -1410,6 +1416,7 @@ fn build_result_inner(
         | CompletionContext::WikilinkHeading
         | CompletionContext::WikilinkBlock
         | CompletionContext::WikilinkTask
+        | CompletionContext::SaseMachine
         | CompletionContext::RecordTarget
         | CompletionContext::RecordRef
         | CompletionContext::RecordTag
@@ -1671,6 +1678,10 @@ fn build_result_inner(
                 &field,
                 editor_item.as_ref(),
                 &editor_options,
+                agents_config
+                    .as_ref()
+                    .and_then(super::machines::MachineMenu::new)
+                    .as_ref(),
             )
         }
         _ => super::auto_apply::decorate(

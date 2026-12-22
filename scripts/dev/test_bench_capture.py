@@ -297,6 +297,34 @@ class BenchCaptureTests(unittest.TestCase):
             ),
         )
 
+    def test_machine_lanes_send_their_fixed_drafts(self):
+        selected = bench_capture.selected_lanes(
+            ["rewrite-sase-shortcut,complete-tag-chain,complete-machine-menu"]
+        )
+        drafts = SimpleNamespace()
+        self.assertEqual(
+            [
+                (lane.name, bench_capture.lane_argv(lane, drafts))
+                for lane in selected
+            ],
+            [
+                (
+                    "complete-tag-chain",
+                    bench_capture.complete_argv("Fix sink %o:a"),
+                ),
+                (
+                    "complete-machine-menu",
+                    bench_capture.complete_argv("Fix sink %o:agent %sase:"),
+                ),
+                (
+                    "rewrite-sase-shortcut",
+                    bench_capture.rewrite_argv("Fix sink %sa"),
+                ),
+            ],
+        )
+        for lane in selected:
+            self.assertEqual(bench_capture.lane_needs(lane), ())
+
     def test_only_selection_keeps_canonical_order(self):
         selected = bench_capture.selected_lanes(
             ["capture-targets,parse-plain", "complete-plus"]

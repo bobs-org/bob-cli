@@ -1937,6 +1937,7 @@ mod tests {
             notebook: None,
             record: Some(&policy),
             task_tags: None,
+            machines: None,
         };
         let comma_cursor = raw.find(',').expect("comma") + 1;
         let comma = rewrite_draft_with(raw, Some(comma_cursor), policies);

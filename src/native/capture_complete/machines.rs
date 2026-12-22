@@ -1,0 +1,352 @@
+//! Bob-authored rows for the `sase_machine` completion context: the MACHINE
+//! menu, open while the caret sits in the word glued to a `%sase:` colon.
+//!
+//! Rows are the `agents.machines` list from the config file, so the menu
+//! costs `O(|machines|)` plus one parse of the draft: no vault read, no
+//! subprocess, no network. It needs at least two machines, because one is no
+//! choice. The default machine (`agents.writer`) comes first and is the row
+//! Return writes on an untouched menu; the rest keep config order. Names
+//! match, prove, and underline by the TAGS menu's rules
+//! ([`crate::native::task_tags::proved_target`]).
+//!
+//! The same module proposes the `%o:a` chain: a ` %sase:` lead that opens
+//! this menu right after `%o:agent`.
+
+use super::{
+    auto_apply::splice,
+    engine::CompleteRequest,
+    model::{
+        AutoApply, AutoApplyLead, AutoApplyLeadRequirement, AutoApplyPeel,
+        CandidateContinuation, Candidates, CaptureCompleteResult,
+        MachineCandidate, PlaceMenu, Replacement,
+    },
+    shell::ShellRow,
+};
+use crate::native::{
+    capture_language::{
+        self,
+        sase_block::{
+            draft_has_recipe, machine_slot_at, SaseMachineSlot,
+            INVALID_SASE_BLOCK_CODE,
+        },
+        CompletionContext, CompletionField, EditorItemParse, EditorMode,
+        EditorParseOptions, SaseBlockSyntax, UNSUPPORTED_SASE_BLOCK_CODE,
+    },
+    config::{self, agents::AgentsConfig, AgentMachine},
+    task_tags::{proved_target, proving_query, tag_match, KeyedName, TagMatch},
+    writer_pin::host_slug,
+};
+
+/// One configured machine with the letter that picks it.
+struct MachineName<'a> {
+    machine: &'a AgentMachine,
+    letter: Option<char>,
+}
+
+impl KeyedName for MachineName<'_> {
+    fn keyed_name(&self) -> &str {
+        &self.machine.name
+    }
+
+    fn claimed_letter(&self) -> Option<char> {
+        self.letter
+    }
+}
+
+/// The machines a menu offers, default first.
+pub(super) struct MachineMenu<'a> {
+    names: Vec<MachineName<'a>>,
+    /// The first row is the default machine.
+    has_default: bool,
+}
+
+impl<'a> MachineMenu<'a> {
+    /// `None` unless config offers a choice of machines.
+    pub(super) fn new(agents: &'a AgentsConfig) -> Option<Self> {
+        let machines = agents.machines.choices()?;
+        let default = agents.writer.host().map(host_slug);
+        let mut names = machines
+            .iter()
+            .map(|machine| MachineName {
+                machine,
+                letter: machine.key.or_else(|| own_letter(machine, machines)),
+            })
+            .collect::<Vec<_>>();
+        let default_at = default.and_then(|default| {
+            names.iter().position(|name| name.machine.name == default)
+        });
+        if let Some(index) = default_at {
+            names[..=index].rotate_right(1);
+        }
+        Some(Self {
+            names,
+            has_default: default_at.is_some(),
+        })
+    }
+
+    /// Rows for the typed `query`: every machine in menu order when it is
+    /// empty, else the matching ones, best match first.
+    fn rows(
+        &self,
+        slot: SaseMachineSlot,
+        query_lower: &str,
+        separator: &str,
+    ) -> Vec<MachineCandidate> {
+        let mut ranked = self
+            .names
+            .iter()
+            .enumerate()
+            .filter_map(|(index, name)| {
+                if query_lower.is_empty() {
+                    return Some((TagMatch::Exact, index, name));
+                }
+                tag_match(name, query_lower).map(|rank| (rank, index, name))
+            })
+            .collect::<Vec<_>>();
+        ranked.sort_by_key(|(rank, index, _)| (*rank, *index));
+        ranked
+            .into_iter()
+            .map(|(_, index, name)| {
+                let machine = name.machine;
+                let default = self.has_default && index == 0;
+                MachineCandidate {
+                    name: machine.name.clone(),
+                    label: machine.label.clone(),
+                    detail: if default {
+                        format!("default · {}", machine.label)
+                    } else {
+                        machine.label.clone()
+                    },
+                    default,
+                    hue: machine.color,
+                    accelerator: proving_query(&self.names, name),
+                    replacement: format!("{}{separator}", machine.name),
+                    // A separator space already in the draft is reused, so
+                    // the caret always lands after exactly one.
+                    cursor_after: slot.start + machine.name.len() + 1,
+                }
+            })
+            .collect()
+    }
+}
+
+/// The first letter of `machine`'s name that no other configured name
+/// contains. `athena` and `apollo` get `t` and `p`.
+fn own_letter(
+    machine: &AgentMachine,
+    machines: &[AgentMachine],
+) -> Option<char> {
+    machine.name.chars().find(|letter| {
+        letter.is_ascii_alphabetic()
+            && machines
+                .iter()
+                .filter(|other| other.name != machine.name)
+                .all(|other| !other.name.contains(*letter))
+    })
+}
+
+/// The MACHINE menu at the cursor, or `None` when the caret is not in a
+/// machine slot, config offers no choice, or the item takes no recipe.
+pub(super) fn try_complete(
+    request: &CompleteRequest<'_>,
+) -> Option<CaptureCompleteResult> {
+    menu_at(request.raw_text, request.cursor)
+}
+
+fn menu_at(raw_text: &str, cursor: usize) -> Option<CaptureCompleteResult> {
+    let slot = machine_slot_at(raw_text, cursor)?;
+    if capture_language::template::analyze(raw_text)
+        .directive
+        .is_some()
+    {
+        return None;
+    }
+    let agents = config::load_agents_config(&config::config_path()).ok()?;
+    let menu = MachineMenu::new(&agents)?;
+
+    let query = raw_text.get(slot.start..cursor)?;
+    let query_lower = query.to_ascii_lowercase();
+    let after_slot = raw_text.get(slot.end..slot.line_end)?;
+    let separator = if after_slot.starts_with(' ') { "" } else { " " };
+    // An exact name is complete, so only a partial one at the word's end
+    // may expand.
+    let proved = (cursor == slot.end)
+        .then(|| proved_target(&menu.names, &query_lower))
+        .flatten()
+        .filter(|name| name.machine.name != query_lower);
+    // Every configured name parses the same way, so one reparse proves the
+    // item takes a machine for the whole menu, expansion included.
+    let probe = proved.or(menu.names.first())?;
+    if !machine_lands(raw_text, slot, &probe.machine.name, separator, &agents) {
+        return None;
+    }
+
+    let rows = menu.rows(slot, &query_lower, separator);
+    let untouched = slot.start == slot.end && after_slot.trim().is_empty();
+    let preselects = if query.is_empty() {
+        untouched && menu.has_default
+    } else {
+        let exact = cursor == slot.end
+            && rows.iter().any(|row| row.name == query_lower);
+        !exact && !rows.is_empty()
+    };
+    let auto_apply = proved.and_then(|target| {
+        let name = &target.machine.name;
+        let mut peeled = query.to_string();
+        peeled.pop()?;
+        Some(AutoApply {
+            index: rows.iter().position(|row| &row.name == name)?,
+            peel: AutoApplyPeel {
+                cursor_after: slot.start + peeled.len(),
+                text: peeled,
+            },
+            // The accepted name ends in a space, so finishing the word and
+            // pressing Space is absorbed whole. A letter from inside the
+            // name (`p` for `apollo`) leaves only the space.
+            overtype: Some(format!(
+                "{} ",
+                name.strip_prefix(&query_lower).unwrap_or_default()
+            )),
+            lead: None,
+        })
+    });
+
+    let mut result = CaptureCompleteResult::empty(cursor);
+    result.replacement = Replacement {
+        start: slot.start,
+        end: slot.end,
+    };
+    result.context = Some(CompletionContext::SaseMachine);
+    result.query = Some(query.to_string());
+    result.initial_selection = (!preselects).then_some("none");
+    result.auto_apply = auto_apply;
+    result.place_menu = Some(PlaceMenu {
+        kind: "sase_machine",
+        title: "Machine".to_string(),
+        caption: "Where should this run?".to_string(),
+        groups: Vec::new(),
+        new_row_prefix: String::new(),
+        empty_hint: None,
+        results_label: "machines".to_string(),
+        footer_hint: if untouched && menu.has_default {
+            "⏎ default · ⎋ close"
+        } else {
+            "⏎ choose · ⎋ close"
+        }
+        .to_string(),
+    });
+    result.candidates = Candidates::Machine(rows);
+    Some(result)
+}
+
+/// The reparse proof: with `name` in the slot, the item owns that inline
+/// recipe, names that machine, and is a shape that takes a recipe. Route
+/// policies would need a vault read, so a notebook or record route can open
+/// the menu; the preview refuses the recipe there.
+fn machine_lands(
+    raw_text: &str,
+    slot: SaseMachineSlot,
+    name: &str,
+    separator: &str,
+    agents: &AgentsConfig,
+) -> bool {
+    let options = EditorParseOptions {
+        machines: Some(&agents.machines),
+        ..EditorParseOptions::routing_off()
+    };
+    splice(
+        raw_text,
+        (slot.start, slot.end),
+        &format!("{name}{separator}"),
+    )
+    .is_some_and(|text| {
+        capture_language::parse_for_editor_with(&text, &options)
+            .items
+            .iter()
+            .any(|item| {
+                item.sase_block.set().is_some_and(|set| {
+                    set.syntax == SaseBlockSyntax::InlineTail
+                        && set.marker_range.0 == slot.marker_start
+                        && set.machine.as_deref() == Some(name)
+                }) && !item.diagnostics.iter().any(|diagnostic| {
+                    [UNSUPPORTED_SASE_BLOCK_CODE, INVALID_SASE_BLOCK_CODE]
+                        .contains(&diagnostic.code)
+                })
+            })
+    })
+}
+
+/// The chain after `%o:agent`: a ` %sase:` lead that opens the MACHINE menu.
+/// `replacement` is the expanded tag row. Proposed only when the caret ends
+/// the task's own line, nothing in the draft is a recipe yet, and the shared
+/// `%sase:` proof accepts the site. An existing task may already own a
+/// recipe, which completion does not read the vault to learn, so its lead
+/// carries the preview fact the client must hold before applying it.
+pub(super) fn agent_lead(
+    menu: &MachineMenu<'_>,
+    raw_text: &str,
+    field: &CompletionField,
+    replacement: &str,
+    editor_item: Option<&EditorItemParse>,
+    options: &EditorParseOptions<'_>,
+) -> Option<AutoApplyLead> {
+    const SHORTCUT: &str = "%sa";
+    let rest = raw_text.get(field.replacement.1..)?;
+    if !menu.has_default
+        || !(rest.is_empty() || rest.starts_with(['\n', '\r']))
+        || draft_has_recipe(raw_text)
+    {
+        return None;
+    }
+    let mode = editor_item?.mode;
+    let tagged = splice(raw_text, field.replacement, replacement)?;
+    let insert_at = field.replacement.0 + replacement.len();
+    let token = (insert_at + 1, insert_at + 1 + SHORTCUT.len());
+    let expansion = capture_language::prove_sase_directive_expansion(
+        &splice(&tagged, (insert_at, insert_at), &format!(" {SHORTCUT}"))?,
+        token.1,
+        token,
+        options,
+    )?;
+    let existing = matches!(mode, EditorMode::TaskToggle | EditorMode::TaskTag);
+    Some(AutoApplyLead {
+        insertion: format!(" {}", expansion.replacement),
+        text: expansion.replacement,
+        insert_at,
+        cursor_after: expansion.cursor_after,
+        continuation: CandidateContinuation {
+            cursor: expansion.cursor_after,
+            next_missing_field: false,
+        },
+        footer_hint: format!("⏎ default · ⌫ keep {replacement}"),
+        requires: existing.then_some(AutoApplyLeadRequirement {
+            existing_sase_block: "absent",
+        }),
+    })
+}
+
+/// Shell rows for a word ending in a machine slot: the whole
+/// `%sase:<machine>` token, plus the word's start.
+pub(super) fn shell_rows(
+    raw_text: &str,
+    cursor: usize,
+) -> Option<(usize, Vec<ShellRow>)> {
+    let slot =
+        machine_slot_at(raw_text, cursor).filter(|slot| slot.end == cursor)?;
+    let Candidates::Machine(rows) = menu_at(raw_text, cursor)?.candidates
+    else {
+        return None;
+    };
+    let marker = raw_text.get(slot.marker_start..slot.start)?;
+    Some((
+        slot.marker_start,
+        rows.into_iter()
+            .map(|row| ShellRow {
+                nospace: false,
+                full: format!("{marker}{}", row.name),
+                description: row.detail,
+                group: "machines".to_string(),
+            })
+            .collect(),
+    ))
+}

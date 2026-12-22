@@ -76,7 +76,10 @@ the opaque recipe payload after its one separating space. `%sase:#`, `%sase:%`,
 `%sase:+`, and `%sase:{` still begin payloads directly. `capture-parse` adds a
 colored `sase_machine` span; capture dry runs report `machine` and
 `existing_sase_block.machine`. A machine-only `%sase:<machine>` on an existing
-task changes its machine and keeps the recipe. Grammar 53 is a breaking change: a trailing `^id` on a standalone
+task changes its machine and keeps the recipe. Within grammar 54,
+`capture-complete` later gained the `sase_machine` context and
+`auto_apply.lead`, and `capture-rewrite` the `space_sase_recipe` rule; all
+three appear only with two or more configured machines. Grammar 53 is a breaking change: a trailing `^id` on a standalone
 task item without an inline `@route` names the new task (previously prose;
 `^prj` stays reserved). `&`, `*`, `~`, and `~~` accept draft-local targets
 (`-` for the previous task item, `^id` for a named draft task), reported as

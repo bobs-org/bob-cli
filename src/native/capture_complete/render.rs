@@ -760,6 +760,10 @@ pub(super) fn candidate_lines(
                 (item.tag.clone(), format!("{} · {detail}", item.summary))
             })
             .collect(),
+        Candidates::Machine(items) => items
+            .iter()
+            .map(|item| (item.name.clone(), item.detail.clone()))
+            .collect(),
         Candidates::PomodoroName(items) => items
             .iter()
             .map(|item| {
@@ -974,6 +978,7 @@ pub(super) fn context_label(context: CompletionContext) -> &'static str {
         CompletionContext::TaskType => "task_type",
         CompletionContext::Directive => "directive",
         CompletionContext::TaskTag => "task_tag",
+        CompletionContext::SaseMachine => "sase_machine",
         CompletionContext::WikilinkNote => "wikilink_note",
         CompletionContext::WikilinkHeading => "wikilink_heading",
         CompletionContext::WikilinkBlock => "wikilink_block",

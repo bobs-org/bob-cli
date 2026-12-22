@@ -146,7 +146,13 @@ LANES = (
     CaptureLane("complete-work-log", "complete", sigil="x th"),
     CaptureLane("complete-record-ref", "complete", "record_plus"),
     CaptureLane("complete-record-wikilink-note", "complete", "record_wikilink"),
+    # Two or more `agents.machines` in config add the machine work.
+    CaptureLane("complete-tag-chain", "complete", sigil="Fix sink %o:a"),
+    CaptureLane(
+        "complete-machine-menu", "complete", sigil="Fix sink %o:agent %sase:"
+    ),
     CaptureLane("rewrite-alias", "rewrite", "rewrite"),
+    CaptureLane("rewrite-sase-shortcut", "rewrite", sigil="Fix sink %sa"),
     CaptureLane("rewrite-record-comma", "rewrite", "record_comma"),
     CaptureLane("dry-run-plain", "dry-run", "plain"),
     CaptureLane("dry-run-routed", "dry-run", "routed"),
@@ -634,7 +640,7 @@ def lane_argv(lane: CaptureLane, drafts: DiscoveredDrafts) -> Tuple[str, ...]:
     if lane.kind == "complete-field-key":
         return complete_argv(drafts.field_key)
     if lane.kind == "rewrite":
-        return rewrite_argv(draft or REWRITE_DRAFT)
+        return rewrite_argv(lane.sigil or draft or REWRITE_DRAFT)
     if lane.kind == "parse":
         return parse_argv(draft or PLAIN_DRAFT)
     if lane.kind == "dry-run":
@@ -886,8 +892,9 @@ def build_parser() -> argparse.ArgumentParser:
             "complete-bang, complete-star, complete-wikilink-task, "
             "complete-wikilink-task-open-first, "
             "complete-wikilink-note, complete-wikilink-note-query, "
-            "complete-record-ref, complete-record-wikilink-note, rewrite-alias, "
-            "rewrite-record-comma, dry-run-plain, "
+            "complete-record-ref, complete-record-wikilink-note, "
+            "complete-tag-chain, complete-machine-menu, rewrite-alias, "
+            "rewrite-sase-shortcut, rewrite-record-comma, dry-run-plain, "
             "dry-run-routed, dry-run-typed, dry-run-start, dry-run-link, "
             "capture-related, capture-targets, parse-after-commit. "
             "Optional URL lanes: dry-run-article (base-compatible) and "

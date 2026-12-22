@@ -378,6 +378,13 @@ An eligible task line's empty `%` menu appends a Task row `%sase:` (SASE recipe)
 after Tag when present. Typing `%sa`, `%sas`, or `%sase` offers that same \
 empty-recipe row instead of Schedule; `%s` and `%s3` stay Schedule, and a \
 completed `%sase!` never converts to a set. \
+With two or more `agents.machines` in config, that row inserts `%sase:` alone, \
+and the word glued to the colon completes as `sase_machine`: the configured \
+machines, default first, each with the `accelerator` letter that picks it. A \
+unique prefix or that letter adds `auto_apply` with the name and one space. \
+Expanding `%o:a` to `%o:agent` then also carries `auto_apply.lead`, a \
+` %sase:` that opens the menu; `lead.requires` names the preview fact an \
+existing task must hold first. The rows come from config alone. \
 A marker-only `@route+id \
 %o:<tag>` is an existing-task tag edit; menu rows remain catalog-only, and \
 stored-line validation happens during preview and commit. At a first-level record \

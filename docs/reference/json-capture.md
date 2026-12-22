@@ -265,7 +265,8 @@ bob capture-parse -f json -- '@work Draft %sase: 🧪 #plan'
 ```
 
 `capture-complete` returns no candidates or auto-apply while the cursor is
-inside a payload. `capture-rewrite` keeps all recipe bytes unchanged. Typing
+inside a payload. `capture-rewrite` keeps all recipe bytes unchanged. Without a
+choice of machines, typing
 `%sa` on an eligible task line is `expand_sase_directive`:
 
 ```bash
@@ -283,6 +284,36 @@ in `inferred_route` and the pre-edit [request block](../agents.md#requests) in
 `existing_sase_block` (`absent`, `present`, or `invalid`). Use an empty
 `%sase:` tail to preload without changing the task. A [recipe edit](../capture.md#sase-recipes)
 reports exact row changes under `task_blocks`. Only `%sase!` clears a recipe.
+
+### Machine menu {#machine-menu}
+
+With two or more `agents.machines`, the word glued to a `%sase:` colon
+completes as `sase_machine`, and `%sa` stops at that colon with a
+`continuation`. Rows carry `name`, `label`, `detail`, `default` (only on the
+default machine), `hue`, `accelerator`, `replacement`, and `cursor_after`:
+
+```json
+{"context":"sase_machine","replacement":{"start":15,"end":15},"candidates":[
+  {"name":"athena","label":"home server","detail":"default · home server","default":true,"hue":"blue","accelerator":"t","replacement":"athena ","cursor_after":22},
+  {"name":"apollo","label":"rendezvous server","detail":"rendezvous server","hue":"orange","accelerator":"p","replacement":"apollo ","cursor_after":22}]}
+```
+
+`replacement` is the bare name when the draft already has the separating
+space, and `cursor_after` lands after that space either way.
+`initial_selection: "none"` means Return submits instead of accepting a row.
+
+An `%o:a` proposal can carry `auto_apply.lead`, a second edit that opens this
+menu. Offsets are UTF-8 bytes: `insert_at` into the draft with the tag row
+applied, `cursor_after` into the draft with `insertion` inserted too.
+
+```json
+{"text":"%sase:","insert_at":17,"insertion":" %sase:","cursor_after":24,"continuation":{"cursor":24,"next_missing_field":false},"footer_hint":"⏎ default · ⌫ keep %o:agent"}
+```
+
+On an existing task it adds `requires: {"existing_sase_block":"absent"}`:
+apply the lead only when the settled preview reports that
+`existing_sase_block.state`. The [capture guide](../capture.md#machine-menu)
+says when Bob proposes it.
 
 ### Relation labels
 

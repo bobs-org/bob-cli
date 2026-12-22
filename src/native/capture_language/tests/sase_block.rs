@@ -187,6 +187,38 @@ fn configured_machine_marker_is_separate_from_the_opaque_recipe() {
         assert_eq!(parsed.sase_block.set().unwrap().payload, payload, "{raw}");
     }
 
+    // Only a word glued to the colon names a machine; after the separator
+    // space the same word is prose.
+    for (raw, payload) in [
+        (
+            "@work Fix %sase: apollo disk is full",
+            "apollo disk is full",
+        ),
+        ("@work Fix %sase: disk is full", "disk is full"),
+        ("@work Fix %sase: athena", "athena"),
+    ] {
+        let parsed =
+            parse_capture_text_with_options(raw, None, None, &strict_options)
+                .unwrap_or_else(|error| panic!("{raw}: {error}"));
+        let set = parsed.sase_block.set().unwrap();
+        assert_eq!(set.machine, None, "{raw}");
+        assert_eq!(set.payload, payload, "{raw}");
+        let editor = parse_for_editor_with(raw, &editor_options);
+        assert!(
+            editor.diagnostics.is_empty()
+                && editor
+                    .spans
+                    .iter()
+                    .all(|span| span.kind != SpanKind::SaseMachine),
+            "{raw}: {editor:?}"
+        );
+        assert_eq!(
+            sase_payload_spans(&editor),
+            vec![(raw.len() - payload.len(), raw.len())],
+            "{raw}"
+        );
+    }
+
     let schedule = parse_capture_text_with_options(
         "@work Pay %s3 %sase:apollo #plan",
         None,
@@ -862,4 +894,41 @@ fn a_child_fence_may_name_a_machine_or_refuse_an_invalid_opener() {
         "{:?}",
         ed.items[0].diagnostics
     );
+}
+
+#[test]
+fn the_machine_slot_is_the_word_glued_to_an_inline_marker() {
+    use super::super::sase_block::{draft_has_recipe, machine_slot_at};
+
+    let slot = |marked: &str| {
+        let cursor = marked.find('|').expect("caret");
+        let raw = marked.replacen('|', "", 1);
+        machine_slot_at(&raw, cursor)
+            .map(|slot| (raw[slot.start..slot.end].to_string(), slot.start))
+    };
+    for (marked, word, start) in [
+        ("Fix %sase:|", "", 10),
+        ("Fix %sase:| #plan", "", 10),
+        ("Fix %sase:ap|", "ap", 10),
+        ("Fix %sase:|apollo #plan", "apollo", 10),
+        ("Fix %sase:|\r\n- note", "", 10),
+        ("One %sase:\n\nTwo %sase:a|", "a", 22),
+    ] {
+        assert_eq!(slot(marked), Some((word.to_string(), start)), "{marked:?}");
+    }
+    for marked in [
+        "Fix %sase|:",
+        "Fix %sase: |",
+        "Fix %sase:|#plan",
+        "Fix \\%sase:|",
+        "Fix\n```sase\n%sase:|\n```",
+        "Fix %sase\n|",
+    ] {
+        assert_eq!(slot(marked), None, "{marked:?}");
+    }
+
+    assert!(!draft_has_recipe("Fix sink\n- note"));
+    assert!(draft_has_recipe("Fix sink %sase"));
+    assert!(draft_has_recipe("One\n\nTwo\n```sase\n#plan\n```"));
+    assert!(!draft_has_recipe("One\n```rust\nlet x;\n```"));
 }

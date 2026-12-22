@@ -181,7 +181,13 @@ text, templates, protected code, and a second recipe or child fence stay \
 literal. The rule is 'expand_sase_directive', carries no alias object or tip, \
 and runs before the other typing assists. 'bob capture' and \
 'bob capture-parse' keep the literal text. Without --cursor this rule is \
-skipped rather than searching the draft.\n\n\
+skipped rather than searching the draft. With two or more 'agents.machines' \
+in config, '%sa' inserts 'se:' and stops at the colon, where \
+'capture-complete' lists the machines.\n\n\
+SASE recipe separator (requires --cursor, and two or more 'agents.machines'): \
+typing '#', '%', '+', or '{' right after '%sase:' inserts one space before \
+it, so '%sase:#' becomes '%sase: #' and the default machine is kept. The rule \
+is 'space_sase_recipe'; the recipe bytes stay as typed.\n\n\
 Sigil alias (requires --cursor): typing '.' immediately after '@route' \
 becomes '^', or ';' becomes ':', only where bob's completion grammar would \
 open the corresponding Block ID picker. A '.' glued to a complete \
@@ -509,15 +515,38 @@ struct SourceRange {
 
 impl CaptureRewriteResult {
     fn new(input: String, cursor: Option<usize>) -> Self {
+        // Only the `%sase:` marker consults the machine list, so every
+        // other draft skips this config read.
+        let agents = cursor
+            .is_some_and(|at| {
+                capture_language::sase_marker_preflight(&input, at)
+            })
+            .then(|| {
+                crate::native::config::load_agents_config(
+                    &crate::native::config::config_path(),
+                )
+                .ok()
+            })
+            .flatten();
+        let machines = agents.as_ref().map(|agents| &agents.machines);
         if cursor.is_some_and(|at| {
-            capture_language::sase_shortcut_preflight(&input, at)
+            capture_language::sase_marker_preflight(&input, at)
         }) {
             let rewrite = capture_language::rewrite_draft_with(
                 &input,
                 cursor,
-                RewritePolicies::default(),
+                RewritePolicies {
+                    machines,
+                    ..RewritePolicies::default()
+                },
             );
-            if rewrite.rule == Some(RewriteRule::ExpandSaseDirective) {
+            if matches!(
+                rewrite.rule,
+                Some(
+                    RewriteRule::ExpandSaseDirective
+                        | RewriteRule::SpaceSaseRecipe
+                )
+            ) {
                 return Self::from_rewrite(input, rewrite, None);
             }
         }
@@ -608,6 +637,7 @@ impl CaptureRewriteResult {
             notebook: notebook_store.as_ref(),
             record: record_store.as_ref(),
             task_tags: task_tags.as_ref().map(|config| &config.catalog),
+            machines,
         };
         let rewrite =
             capture_language::rewrite_draft_with(&input, cursor, policies);

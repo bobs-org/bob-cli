@@ -383,7 +383,7 @@ pub(crate) use self::sase_block::{
     UNSUPPORTED_SASE_BLOCK_CODE,
 };
 pub(crate) use self::sase_expand::prove_sase_directive_expansion;
-pub(crate) use self::sase_expand::sase_shortcut_preflight;
+pub(crate) use self::sase_expand::sase_marker_preflight;
 #[cfg(test)]
 pub(crate) use self::sase_expand::SaseDirectiveExpansion;
 pub(crate) use self::tokens::is_block_id;

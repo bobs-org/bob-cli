@@ -220,3 +220,127 @@ fn sas_and_sase_tokens_prove_but_do_not_rewrite() {
         assert_eq!(rewrite_draft(&raw, Some(range.1)).rule, None, "{raw}");
     }
 }
+
+/// Two machines, the least that opens the MACHINE menu.
+fn hosts() -> crate::native::config::MachinesPin {
+    use crate::native::{
+        config::{AgentMachine, MachinesPin},
+        pomodoro_homes::Hue,
+    };
+    let machine = |name: &str, color| AgentMachine {
+        name: name.into(),
+        label: format!("{name} server"),
+        color,
+        key: None,
+        gateway_url: None,
+    };
+    MachinesPin::Configured(vec![
+        machine("athena", Hue::Blue),
+        machine("apollo", Hue::Orange),
+    ])
+}
+
+fn rewrite_with_hosts(raw: &str, cursor: usize) -> DraftRewrite {
+    let hosts = hosts();
+    rewrite_draft_with(
+        raw,
+        Some(cursor),
+        RewritePolicies {
+            machines: Some(&hosts),
+            ..RewritePolicies::default()
+        },
+    )
+}
+
+#[test]
+fn a_choice_of_machines_stops_percent_sa_at_the_colon() {
+    for (raw, text) in [
+        ("Fix sink %sa", "Fix sink %sase:"),
+        ("@work+demo %o:agent %sa", "@work+demo %o:agent %sase:"),
+        ("Fix sink %sa\r\n- note", "Fix sink %sase:\r\n- note"),
+        // The separator already in the draft stays after the caret.
+        ("Fix sink %sa ", "Fix sink %sase: "),
+    ] {
+        let cursor = raw.find("%sa").unwrap() + 3;
+        let rewrite = rewrite_with_hosts(raw, cursor);
+        assert_eq!(rewrite.rule, Some(RewriteRule::ExpandSaseDirective));
+        assert_eq!(rewrite.text, text, "{raw:?}");
+        assert_eq!(rewrite.cursor, Some(cursor + 3), "{raw:?}");
+        assert_eq!(
+            rewrite.edits,
+            vec![TextEdit {
+                start: cursor,
+                end: cursor,
+                replacement: "se:".to_string(),
+            }],
+            "{raw:?}"
+        );
+    }
+
+    let hosts = hosts();
+    let raw = "Fix sink %sas";
+    let options = EditorParseOptions {
+        machines: Some(&hosts),
+        ..EditorParseOptions::routing_off()
+    };
+    let range = token_at(raw, "%sas");
+    let expansion =
+        prove_sase_directive_expansion(raw, range.1, range, &options)
+            .expect("proof");
+    assert!(expansion.opens_machine_menu);
+    assert_eq!(expansion.replacement, "%sase:");
+    assert!(
+        !prove(raw, range.1, range)
+            .expect("proof")
+            .opens_machine_menu
+    );
+}
+
+#[test]
+fn a_recipe_sigil_leaves_the_machine_slot_with_one_space() {
+    for (raw, text) in [
+        ("Fix sink %sase:#", "Fix sink %sase: #"),
+        ("Fix sink %sase:%", "Fix sink %sase: %"),
+        ("Fix sink %sase:+", "Fix sink %sase: +"),
+        ("Fix sink %sase:{", "Fix sink %sase: {"),
+        ("@work+demo %sase:#", "@work+demo %sase: #"),
+        ("Fix sink %sase:#\n- note", "Fix sink %sase: #\n- note"),
+    ] {
+        let cursor = raw.find("%sase:").unwrap() + 7;
+        let rewrite = rewrite_with_hosts(raw, cursor);
+        assert_eq!(rewrite.rule, Some(RewriteRule::SpaceSaseRecipe), "{raw}");
+        assert_eq!(RewriteRule::SpaceSaseRecipe.code(), "space_sase_recipe");
+        assert_eq!(rewrite.text, text, "{raw:?}");
+        assert_eq!(rewrite.cursor, Some(cursor + 1), "{raw:?}");
+        assert_eq!(
+            rewrite.edits,
+            vec![TextEdit {
+                start: cursor - 1,
+                end: cursor - 1,
+                replacement: " ".to_string(),
+            }],
+            "{raw:?}"
+        );
+        let again = rewrite_with_hosts(&rewrite.text, cursor + 1);
+        assert_eq!(again.rule, None, "{raw:?}");
+
+        // Without a choice of machines the glued recipe stays literal.
+        assert_eq!(rewrite_draft(raw, Some(cursor)).rule, None, "{raw:?}");
+    }
+    for (raw, cursor) in [
+        // Not at the caret, past the first recipe byte, or not a sigil.
+        ("Fix sink %sase:#plan", 16),
+        ("Fix sink %sase:#plan", 20),
+        ("Fix sink %sase:a", 16),
+        ("Fix sink %sase: #", 17),
+        // Protected, escaped, or fenced markers are text.
+        ("Fix `%sase:#", 12),
+        ("Fix \\%sase:#", 12),
+        ("Fix\n```sase\n%sase:#\n```", 19),
+        // A marker that is already recipe text.
+        ("Fix %sase: see %sase:#", 22),
+    ] {
+        let rewrite = rewrite_with_hosts(raw, cursor);
+        assert_ne!(rewrite.rule, Some(RewriteRule::SpaceSaseRecipe), "{raw:?}");
+    }
+}

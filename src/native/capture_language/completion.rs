@@ -47,6 +47,9 @@ pub(crate) enum CompletionContext {
     /// `%o;` colon typo): the TAGS menu. Candidates replace the whole
     /// token with a complete `%o:<tag>`.
     TaskTag,
+    /// The word glued to a `%sase:` colon: the MACHINE menu. Candidates
+    /// replace that word with a configured machine name.
+    SaseMachine,
     Drawer,
     /// A first-level `- #Section` bullet in a notebook body (a route-only
     /// `@nb` list or a `@parent^id@ %n` item). The replacement covers only

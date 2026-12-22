@@ -1187,7 +1187,8 @@ letters you keep typing are absorbed: `%o:a` expands to `%o:agent` with
 `overtype: "gent"`. `overtype` is `null`
 when nothing is left, or when a claimed letter sits inside a word.
 Expansion never submits. `bob capture` still checks the exact name, so a
-stale or pasted `%o:r` refuses with `tag_not_configured`.
+stale or pasted `%o:r` refuses with `tag_not_configured`. With a choice of
+machines, `%o:a` also opens the [MACHINE menu](#machine-menu).
 
 Each enabled row carries `accelerator`: its claimed letter, or else the
 shortest typed name that expands to it (shorter first, then the name's
@@ -1243,6 +1244,58 @@ open `@route+id` target. The edit preserves the lane and skips Ensure Next.
 A [dispatch claim](agents.md#claim) consumes the request tag and keeps the recipe.
 `bob capture '@work+preview %sase!'` removes the recipe and leaves any
 request tag in place.
+
+#### Choosing a machine {#machine-menu}
+
+With two or more machines in `agents.machines`, the word glued to the
+`%sase:` colon names where the task runs:
+
+```bash
+bob capture 'Fix the nightly sync @work %o:agent %sase:apollo #plan'
+```
+
+`bob capture-complete` answers there with the `sase_machine` context, the
+MACHINE menu. Its rows are the configured machines. The default one
+(`agents.writer`) comes first, and the rest keep config order:
+
+```text
+MACHINE
+▸ athena  default · home server  t
+  apollo  rendezvous server      p
+Where should this run? · ⏎ default · ⌫ keep %o:agent
+```
+
+- **Return** on the untouched menu writes the default machine and a space. A
+  second Return submits.
+- **One letter** picks a machine. A configured `key` wins. Otherwise each
+  machine claims the first letter of its name that no other configured name
+  contains, so `athena` and `apollo` get `t` and `p`.
+- **A longer prefix** works the way [tag expansion](#tag-expansion) does: `at`
+  is `athena`. Every accepted name ends in one space. `overtype` holds the
+  rest of the name and that space, so typing the whole word and Space needs no
+  Backspace.
+- **Space** closes the menu and keeps the default machine. So does `#`, `%`,
+  `+`, or `{`, which gets its separating space from
+  [`space_sase_recipe`](#bob-capture-rewrite). After that space every word is
+  recipe text, even a machine's name.
+
+Bob preselects no row when a recipe already follows the colon, when the word is
+already a machine's whole name, or when `agents.writer` is unset. Without at
+least two machines there is no menu, and `%sa` still inserts `%sase:` and a
+space.
+
+`%o:a` opens the menu too. When it expands to `%o:agent`, the proposal carries
+`auto_apply.lead`, a separate ` %sase:` edit for the client to apply after the
+tag. Bob proposes the lead only when all of these hold:
+
+- Config has at least two machines and a default.
+- The caret ends the task's own line.
+- Nothing in the draft writes a recipe yet.
+
+Completion never reads the vault, so it can't tell whether an existing task
+already owns a recipe. For a `@route+id` target the lead says so with
+`requires: {"existing_sase_block": "absent"}`, and the client applies it only
+when the settled `bob capture --dry-run` preview reports that `state`.
 
 ### Route scopes
 
@@ -11835,7 +11888,15 @@ bob capture-rewrite --cursor 27 --format json -- 'Fix @work:demo %o:agent %sa'
 returns `changed: true`, `rule: "expand_sase_directive"`, one zero-width edit
 `[27,27)` inserting `se: `, the caret at 31, and the text
 `Fix @work:demo %o:agent %sase: `. Without `--cursor` the rule is skipped
-rather than searching the draft.
+rather than searching the draft. With two or more `agents.machines`, the rule
+inserts `se:` instead and leaves the caret at the colon, in the
+[MACHINE menu](#machine-menu).
+
+**SASE recipe separator.** With `--cursor` and two or more `agents.machines`,
+typing `#`, `%`, `+`, or `{` right after `%sase:` inserts one space before it:
+`Fix sink %sase:#` becomes `Fix sink %sase: #`, which keeps the default
+machine. The recipe bytes stay as typed. The rule is `space_sase_recipe`.
+Without a choice of machines the glued form is left alone.
 
 **Sigil alias.** With `--cursor`, typing `.` immediately after `@route`
 becomes `^`, and typing `;` there becomes `:` when the candidate opens the
@@ -12655,7 +12716,9 @@ SASE recipe (`%sase:`) when the shared empty-recipe proof accepts the site.
 The SASE row appears after Tag when present, including after `%o:agent` on a
 plus target. Typing `%sa`, `%sas`, or `%sase` offers that same empty-recipe
 row instead of Schedule. `%s` and `%s3` stay Schedule. A completed `%sase!`
-never converts to a set.
+never converts to a set. With a choice of machines the row inserts `%sase:`
+alone and carries a `continuation` that opens the
+[MACHINE menu](#machine-menu).
 The other Task rows appear only when all three hold: the query is empty, the draft has no template
 directive, and the item creates a task or targets an existing one. Rows
 carry the additive `group` (`item` or `task`) and `kind`. A typed letter
@@ -12847,7 +12910,8 @@ uniqueness, visibility, clock-tag, Today-name, replacement, and parser checks.
 Both fields are omitted when no proposal applies; `schema_version` and capture
 grammar stay unchanged. When the selected `task_type` row also carries `lead`,
 Bob returns both on that row; Bob Mac Capture applies the marker and lead as
-separate undoable edits.
+separate undoable edits. An expanded `%o:agent` can also carry
+`auto_apply.lead`, which opens the [MACHINE menu](#machine-menu).
 
 For example, when `FIX` and `FIXUP` are configured, `@dev #fix` remains a
 menu because both types match, while `@dev #fixu` can return
