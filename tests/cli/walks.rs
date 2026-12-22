@@ -1,4 +1,4 @@
-//! `bob walks`: s/w/b attention, conformance vectors, and goldens.
+//! `bob walks`: s/t/w/b attention, conformance vectors, and goldens.
 
 use crate::support::*;
 use serde_json::Value;
@@ -108,6 +108,11 @@ fn json_reports_schema_and_family_order() {
     assert_eq!(walks[2]["available"], true);
     assert_eq!(walks[2]["counts"]["waiting"], 0);
     assert!(walks[2]["oldest_waiting"].is_null());
+    // `t` sits beside the positional array, never inside it.
+    assert_eq!(value["today_walk"]["family"], "t");
+    assert_eq!(value["today_walk"]["name"], "today");
+    assert_eq!(value["today_walk"]["available"], false);
+    assert!(value["today_walk"].get("counts").is_none());
 }
 
 #[test]
@@ -618,12 +623,26 @@ fn help_names_the_contract() {
     assert!(help.contains("docs/walks.md"), "{help}");
     assert!(help.contains("read-only"), "{help}");
     assert!(help.contains("s (any review row"), "{help}");
+    assert!(help.contains("today_walk"), "{help}");
+    assert!(help.contains("BOB_DAY_FILE"), "{help}");
+}
+
+/// The three-family goldens predate `today_walk` and stay as compatibility
+/// inputs: dropping the additive key must give back their exact bytes.
+fn without_today_walk(mut value: Value) -> Value {
+    value
+        .as_object_mut()
+        .expect("walks object")
+        .remove("today_walk")
+        .expect("today_walk is always reported");
+    value
 }
 
 #[test]
 fn goldens_clear_all_and_bank_unavailable() {
     let clear = empty_vault("bob-cli-walks-golden-clear");
     let (_, clear_json) = walks_json(&clear);
+    let clear_json = without_today_walk(clear_json);
     check_golden("walks-clear.json", &clear_json);
 
     let all = empty_vault("bob-cli-walks-golden-all");
@@ -646,6 +665,7 @@ fn goldens_clear_all_and_bank_unavailable() {
          - [ ] $8.00 Market [cat:: groceries]\n",
     );
     let (_, all_json) = walks_json(&all);
+    let all_json = without_today_walk(all_json);
     let s = family(&all_json, "s");
     let w = family(&all_json, "w");
     let b = family(&all_json, "b");
@@ -660,7 +680,202 @@ fn goldens_clear_all_and_bank_unavailable() {
         "---\nbank:\n  accounts: nope\n---\n\n# Bank\n",
     );
     let (_, unavailable_json) = walks_json(&unavailable);
+    let unavailable_json = without_today_walk(unavailable_json);
     check_golden("walks-bank-unavailable.json", &unavailable_json);
+}
+
+fn run_today_json(
+    temp: &TempDir,
+    args: &[&str],
+    now: &str,
+    day_file: Option<&str>,
+) -> (String, Value) {
+    let mut command = bob_command();
+    command
+        .args(args)
+        .args(["-f", "json"])
+        .env("BOB_DIR", vault_dir(temp))
+        .env("BOB_CONFIG_FILE", temp.path().join("bob.yml"))
+        .env("BOB_NOW", now)
+        .env("TZ", "UTC");
+    if let Some(day_file) = day_file {
+        command.env("BOB_DAY_FILE", vault_dir(temp).join(day_file));
+    }
+    let output = command.output().expect("run Today vector command");
+    assert_success(&output);
+    let text = stdout(&output).trim().to_string();
+    let value = serde_json::from_str(&text).expect("Today vector JSON");
+    (text, value)
+}
+
+/// T1-T7, shared with the Obsidian and Mac clients. The badge (`bob plan`),
+/// the walks report, and the saved agenda must tell one story at every step.
+#[test]
+fn today_vectors_agree_across_walks_agenda_and_plan() {
+    let fixture: Value = serde_json::from_str(
+        &fs::read_to_string(fixture("walks/today-attention.json")).unwrap(),
+    )
+    .unwrap();
+    let defaults = &fixture["defaults"];
+    for vector in fixture["vectors"].as_array().unwrap() {
+        let id = vector["id"].as_str().unwrap();
+        let temp = empty_vault(&format!("bob-cli-walks-today-{id}"));
+        let vault = vault_dir(&temp);
+        let mut now = defaults["now"].as_str().unwrap();
+        let mut max_links = defaults["max_links"].as_u64().unwrap();
+        let mut day_file = None;
+        for step in vector["steps"].as_array().unwrap() {
+            let at = format!("{id} {}", step["name"].as_str().unwrap());
+            now = step["now"].as_str().unwrap_or(now);
+            max_links = step["max_links"].as_u64().unwrap_or(max_links);
+            day_file = step["day_file"].as_str().or(day_file);
+            for (path, contents) in
+                step["notes"].as_object().into_iter().flatten()
+            {
+                match contents.as_str() {
+                    Some(contents) => write_file(&vault.join(path), contents),
+                    None => fs::remove_file(vault.join(path)).unwrap(),
+                }
+            }
+            write_file(
+                &temp.path().join("bob.yml"),
+                &format!("timezone: UTC\nplan:\n  max_links: {max_links}\n"),
+            );
+            let before = vault_bytes(&vault);
+            let (walks_text, walks) =
+                run_today_json(&temp, &["walks"], now, day_file);
+            let (agenda_text, agenda) = run_today_json(
+                &temp,
+                &["capture-pomodoros", "--tasks"],
+                now,
+                day_file,
+            );
+            let (_, plan) = run_today_json(&temp, &["plan"], now, day_file);
+            assert_eq!(vault_bytes(&vault), before, "{at}: vault changed");
+
+            let expected = &step["today_walk"];
+            let today = &walks["today_walk"];
+            assert_eq!(today, expected, "{at}");
+            assert_eq!(walks["schema_version"], 1, "{at}");
+            assert_eq!(
+                walks["walks"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|family| family["family"].as_str().unwrap())
+                    .collect::<Vec<_>>(),
+                ["s", "w", "b"],
+                "{at}"
+            );
+            if expected["attention"] == true {
+                assert_eq!(&agenda["today_walk"], expected, "{at}");
+                let bytes = format!(
+                    "\"today_walk\":{}",
+                    serde_json::to_string(today).unwrap()
+                );
+                assert!(walks_text.contains(&bytes), "{at}: {walks_text}");
+                assert!(agenda_text.contains(&bytes), "{at}: {agenda_text}");
+            } else {
+                assert!(agenda.get("today_walk").is_none(), "{at}: {agenda}");
+            }
+            if expected["available"] == true {
+                for source in [&plan["links"], &agenda["plan_budget"]["links"]]
+                {
+                    assert_eq!(
+                        source["count"], today["counts"]["links"],
+                        "{at}"
+                    );
+                    assert_eq!(source["cap"], today["counts"]["cap"], "{at}");
+                    assert_eq!(source["over"], today["attention"], "{at}");
+                }
+            }
+            if let Some(over) = step.get("snoozed_forecast_over") {
+                assert_eq!(&plan["snoozed"]["forecast"]["over"], over, "{at}");
+            }
+            if let Some(count) = step.get("today_tasks") {
+                assert_eq!(&plan["today"]["count"], count, "{at}");
+            }
+        }
+    }
+}
+
+#[test]
+fn human_output_orders_s_t_w_b_and_names_each_today_state() {
+    let temp = empty_vault("bob-cli-walks-human-today");
+    let day = vault_dir(&temp).join("2026/20261117.md");
+    let run = |max_links: u32| {
+        let config = temp.path().join("bob.yml");
+        write_file(&config, &format!("plan:\n  max_links: {max_links}\n"));
+        let output = walks_command(&temp, &[])
+            .env("BOB_CONFIG_FILE", &config)
+            .output()
+            .expect("run bob walks");
+        assert_success(&output);
+        let text = stdout(&output);
+        let letters: Vec<_> = text
+            .lines()
+            .map(|line| line.chars().next().unwrap())
+            .collect();
+        assert_eq!(letters, ['s', 't', 'w', 'b'], "{text}");
+        text.lines().nth(1).unwrap().to_string()
+    };
+    assert_eq!(
+        run(1),
+        "t ? unavailable — no daily note for today: 2026/20261117.md"
+    );
+    assert!(!day.exists(), "the report must not create the note");
+    write_file(
+        &day,
+        "## Pomodoros\n- [ ] () — FOCUS\n  - [[a#^one]]\n  - [[a#^two]]\n",
+    );
+    assert_eq!(run(1), "t ● Today: 2/1 links · 1 over limit");
+    assert_eq!(run(2), "t · Today within limit");
+}
+
+#[test]
+fn today_failures_and_freshness_failures_stay_apart() {
+    let temp = empty_vault("bob-cli-walks-today-isolation");
+    let vault = vault_dir(&temp);
+    let day = vault.join("2026/20261117.md");
+    let config = temp.path().join("bob.yml");
+    write_file(
+        &day,
+        "## Pomodoros\n- [ ] () — FOCUS\n  - [[a#^one]]\n  - [[a#^two]]\n",
+    );
+    let availability = |walks: &Value| {
+        [
+            family(walks, "s")["available"].as_bool().unwrap(),
+            walks["today_walk"]["available"].as_bool().unwrap(),
+            family(walks, "w")["available"].as_bool().unwrap(),
+            family(walks, "b")["available"].as_bool().unwrap(),
+        ]
+    };
+
+    // A broken freshness config takes s and w, not a valid Today meter.
+    write_file(
+        &config,
+        "freshness:\n  interval: soon\nplan:\n  max_links: 1\n",
+    );
+    let (_, walks) = run_today_json(&temp, &["walks"], NOW, None);
+    assert_eq!(availability(&walks), [false, true, false, true], "{walks}");
+    assert_eq!(walks["today_walk"]["counts"]["excess"], 1);
+
+    // A broken plan config takes t and w, and says why.
+    write_file(&config, "plan:\n  max_links: many\n");
+    let (_, walks) = run_today_json(&temp, &["walks"], NOW, None);
+    assert_eq!(availability(&walks), [true, false, false, true], "{walks}");
+    let reason = walks["today_walk"]["reason"].as_str().unwrap();
+    assert!(reason.contains("max_links"), "{reason}");
+
+    // An unreadable ledger is a reason, not a zero.
+    write_file(&config, "plan:\n  max_links: 1\n");
+    fs::write(&day, b"## Pomodoros\n\xff\n").unwrap();
+    let (_, walks) = run_today_json(&temp, &["walks"], NOW, None);
+    let today = &walks["today_walk"];
+    assert_eq!(today["available"], false, "{walks}");
+    assert!(today.get("counts").is_none(), "{walks}");
+    let reason = today["reason"].as_str().unwrap();
+    assert!(reason.starts_with("read 2026/20261117.md: "), "{reason}");
 }
 
 fn planned_json(temp: &TempDir, day: &Path, args: &[&str]) -> Value {

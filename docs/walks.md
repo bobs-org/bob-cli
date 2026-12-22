@@ -5,9 +5,10 @@ footer and Bob Mac Capture's idle-agenda marks. `bob walks` is the
 headless report. It is read-only: it never stamps a task, never walks a
 queue, and never writes the vault.
 
-The families are `s` (review), `w` (lanes), and `b` (bank), always in that
-order. `t` (Today walk) and `n` (links) never carry attention and stay out of
-the report (schema 1 stays `s`, `w`, `b`). A family's
+The families are `s` (review), `t` (Today), `w` (lanes), and `b` (bank), shown
+in that order. `n` (links) never carries attention and stays out of the report.
+In JSON, `t` is the top-level `today_walk` object, and the schema 1 `walks`
+array stays exactly `s`, `w`, `b`. A family's
 mark is on exactly when the family is `available` and has `attention`.
 bob-ledger-tools' selector pushes and Bob Mac Capture's idle-agenda marks
 both follow this page.
@@ -17,7 +18,9 @@ both follow this page.
 Each family is computed on its own. A failure in one makes only that family
 `available: false` with a `reason`; the others still report. A freshness
 scan failure makes both `s` and `w` unavailable, because `w` uses the same
-snapshot. An invalid plan config makes only `w` unavailable. An invalid
+snapshot. An invalid plan config makes only `t` and `w` unavailable. A
+missing or unusable daily ledger makes `t` unavailable, and a freshness scan
+failure alone leaves a valid `t` standing. An invalid
 bank config makes only `b` unavailable. A teaching-empty bank (no
 `bank.md` and no `bank/` folder) is available with waiting 0.
 
@@ -49,6 +52,36 @@ nothing to land on.
 
 PRE and POST share cyan; ROTTEN is orange. `counts.walk` is the Mac `s`
 count.
+
+### t — Today
+
+The `t` mark is on exactly when the TODAY badge is red. It reads the saved
+[plan budget](plan.md) `links` meter for the local day, the one `bob plan`
+reports, with the same cap, deduplication, and clock rules.
+
+- **excess** = `max(0, links − cap)`, with the cap from `plan.max_links` (10).
+  It is the number of counted links to take off today's plan to reach the
+  limit.
+- **attention** iff `excess > 0`. Exactly at the cap is calm, even though the
+  badge is magenta there.
+- **tier** is `over`, the same red as `w`.
+- **label** (attention only): `Today: 12/10 links · 2 over limit`.
+- `counts.excess` is the Mac `t` count.
+
+`t` counts planned links, not walk stops. Unresolved and prose links count
+toward the budget, so `t` can be red while `]t` has nowhere to land. Off-clock
+tasks are walkable but uncapped, so a long walk can be calm. The snoozed
+forecast, whole-lane pressure, and unsaved draft changes never light it.
+
+`t` is unavailable, with a `reason` and no counts, when there is no daily note
+for today, the note has no `## Pomodoros` section, the note cannot be read, the
+plan config is invalid, or `BOB_DAY_FILE` names a dated note for another day.
+An existing empty section is available at 0. The report never creates the note.
+
+The idle agenda gets the same object without running this report:
+`bob capture-pomodoros --tasks -f json` adds `today_walk` next to `plan_budget`
+when `t` is lit, and omits the key otherwise. Both come from one projection of
+one meter, so a mark can never disagree with the badge it was saved beside.
 
 ### w — lanes
 
@@ -95,8 +128,10 @@ hints. Separators are the middle dot ` · ` and the em dash ` — `.
 ## JSON (schema_version 1)
 
 New optional fields keep version 1; only a breaking change bumps it.
-`walks` is always `s`, `w`, `b`. `tier` and `label` are non-null exactly
-when `attention` is true. An available `s` carries
+`walks` is always `s`, `w`, `b`. `today_walk` is the `t` family object;
+older versions of `bob` omit it. `tier` and `label` are non-null exactly
+when `attention` is true. An available `t` carries
+`"counts": {"links": N, "cap": N, "excess": N}`. An available `s` carries
 `"counts": {"walk": N, "commitments": N}`. An available `w` carries
 `"counts": {"excess": N}` and `lanes` (all three, each with `lane`,
 `label`, `count`, `cap`, `over`).
@@ -142,7 +177,16 @@ evaluation used. Unavailable families add `reason` and omit family extras.
       "label": null,
       "reason": "invalid bank config: …"
     }
-  ]
+  ],
+  "today_walk": {
+    "family": "t",
+    "name": "today",
+    "available": true,
+    "attention": true,
+    "tier": "over",
+    "label": "Today: 12/10 links · 2 over limit",
+    "counts": { "links": 12, "cap": 10, "excess": 2 }
+  }
 }
 ```
 
@@ -154,21 +198,23 @@ existing unversioned `{"ok": false, "error": …}` JSON envelope.
 
 ```text
 s ● Review: 14 due · 4 commitments — NEXT first
+t ● Today: 12/10 links · 2 over limit
 w ● Lanes over limit: WIP 12/10
 b · Bank clear
 ```
 
 The `●` takes the family's tier hue through the existing styler, honoring
 `NO_COLOR` and non-TTY output. Calm lines are dim: `Review clear`,
-`Lanes within limits`, `Bank clear`. An unavailable family prints
+`Today within limit`, `Lanes within limits`, `Bank clear`. An unavailable family prints
 `? unavailable — <reason>`, dim.
 
 ## Conformance vectors
 
 Rust tests in `tests/cli/walks.rs` run these verbatim; bob-ledger-tools'
 JS tests do the same in a later phase. Goldens live in
-`tests/fixtures/walks/` (`walks-clear.json`, `walks-all.json`,
-`walks-bank-unavailable.json`).
+`tests/fixtures/walks/`: `walks-clear.json`, `walks-all.json`, and
+`walks-bank-unavailable.json` keep the older three-family shape as
+compatibility inputs, and `walks-today-over.json` has all four families lit.
 
 | Id  | Setup                                                               | Expected                                                                                 |
 | --- | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
@@ -179,6 +225,14 @@ JS tests do the same in a later phase. Goldens live in
 | S5  | TICKLER 2                                                           | on, tier `tickler`, label ends `TICKS first`                                               |
 | S6  | ROTTEN 2, POST 1                                                    | on, tier `rotten`, walk 3, commitments 0, `Review: 3 due · commitments done — ROTTEN first` |
 | S7  | nothing due                                                         | off, `tier`/`label` null, walk 0; human line `· Review clear`                              |
+| T1  | no daily note, no Pomodoros section, or a `BOB_DAY_FILE` dated for another day | unavailable with a reason and no counts; no note is created |
+| T2  | valid empty section, 9/10, 10/10                                    | off, excess 0                               |
+| T3  | 11/10 → 12/10 → 10/10                                               | excess 1, then 2 with a new label, then off |
+| T4  | cap 2, four links and a duplicate                                   | on, `Today: 4/2 links · 2 over limit`       |
+| T5  | closed, exempt, struck, fenced, snoozed, and off-clock links, including an inherited clock | not counted; a snoozed forecast over the cap stays off |
+| T6  | cap 2, three unresolved or prose links                              | on, excess 1, with no Today tasks           |
+| T7  | same task keys through a cap-only change, a clock-only change, then midnight | each change re-reads the meter; the next day uses its own note |
+| T8  | all four families lit, then only the link cap is raised             | only `t` clears; `s`, `w`, `b` are unchanged |
 | W1  | PENDING 11, cap 10                                                  | on, `WIP 11/10`, excess 1                   |
 | W2  | PENDING 10, cap 10                                                  | off, excess 0                               |
 | W3  | a Today-linked `[/]` task                                           | not counted                                 |
@@ -193,7 +247,14 @@ JS tests do the same in a later phase. Goldens live in
 | B3  | waiting rows in two months                                          | oldest comes from the earlier month         |
 | B4  | invalid bank config                                                 | `b` unavailable; `s` and `w` still reported |
 
-`excess` expectations are bob-only, because the walker footer renders no
+T1–T7 live in `tests/fixtures/walks/today-attention.json` as step-by-step vaults
+with the exact expected `today_walk` object. Each step runs `bob walks`,
+`bob capture-pomodoros --tasks`, and `bob plan` against one saved ledger. T8's
+ledger is published for clients as
+`tests/fixtures/capture_pomodoros/agenda-today-over.json` and the matching
+`tests/fixtures/walks/walks-today-over.json`.
+
+W `excess` expectations are bob-only, because the walker footer renders no
 `w` count.
 
 ## Related

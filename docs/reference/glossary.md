@@ -1768,10 +1768,13 @@ bullet fence reads the same way, and `bob task tidy` normalizes it.
 
 A task owns at most one direct SASE block. `bob-cli` treats its payload as opaque UTF-8.
 It imports no SASE code and excludes the fence from quoted note snapshots.
-`bob agents requests` (schema 2) reports the block as `sase_block` with an exact
-`sha256:` revision over the payload bytes. The revision is never whitespace-normalized
-and also feeds the request digests. A duplicate or unclosed direct block reports
-`invalid`. Bob carries the payload byte for byte through `bob task tidy`, `move`, and
+`bob agents requests` (schema 3) reports the block as `sase_block` with an exact
+`sha256:` revision over the payload bytes, and reports its owner separately in
+`machine` (`name`, `source`, `known`, `owner`, `owned`). A named configured machine
+owns that request; an unaddressed request belongs to `agents.writer`. An unknown
+explicit machine falls back to that default so only the default host writes its
+refusal row. The revision is never whitespace-normalized and also feeds the request
+digests. A duplicate or unclosed direct block reports `invalid`. Bob carries the payload byte for byte through `bob task tidy`, `move`, and
 `archive`. On `split`, the block stays on the original task. On `merge`, the target
 keeps or adopts one recipe, and distinct payloads refuse. Bob refuses any signed agent
 (`agent.name_env`) that tries to add, edit, or remove the block. A SASE block without

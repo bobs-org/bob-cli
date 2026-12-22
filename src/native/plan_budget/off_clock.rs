@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{compute_for_daily_with, LedgerBudget};
+use super::{compute_for_daily_with, daily_key_from_path, LedgerBudget};
 use crate::native::{
     capture_pomodoro_close::CloseVault,
     capture_pomodoro_start::LinkClockContext,
@@ -69,6 +69,27 @@ impl CloseVault for DiskCloseVault {
                 format!("cannot read {}: {error}", filesystem_path.display())
             })
     }
+}
+
+/// Budget of one saved daily note. `bob walks` and the idle agenda both read
+/// TODAY through this call, so their link meters cannot disagree.
+pub(crate) fn compute_for_saved_day(
+    bob_dir: &Path,
+    day_file: &Path,
+    contents: &str,
+    config: &PlanConfig,
+) -> LedgerBudget {
+    let day_relative = day_file.strip_prefix(bob_dir).ok();
+    let daily_key = day_relative
+        .map(|path| path.display().to_string())
+        .or_else(|| daily_key_from_path(day_file));
+    compute_for_daily_in_vault(
+        &DiskCloseVault::new(bob_dir.to_path_buf()),
+        day_relative.unwrap_or(day_file),
+        contents,
+        config,
+        daily_key.as_deref(),
+    )
 }
 
 /// Vault-aware budget: off-clock pairs leave `links.count`, `status`, and

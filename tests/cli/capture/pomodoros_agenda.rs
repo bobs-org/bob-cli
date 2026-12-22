@@ -91,11 +91,13 @@ fn check_golden_with_config(
         .to_string_lossy()
         .to_string();
     let value = normalize(raw, &temp_root);
-    let pretty = format!(
-        "{}\n",
-        serde_json::to_string_pretty(&value).expect("pretty")
-    );
-    let golden = fixture(&format!("capture_pomodoros/{name}.json"));
+    check_golden_value(&format!("capture_pomodoros/{name}.json"), &value);
+}
+
+fn check_golden_value(name: &str, value: &Value) {
+    let pretty =
+        format!("{}\n", serde_json::to_string_pretty(value).expect("pretty"));
+    let golden = fixture(name);
     if std::env::var("BOB_UPDATE_GOLDENS").is_ok() {
         fs::create_dir_all(golden.parent().expect("golden parent"))
             .expect("create golden dir");
@@ -765,6 +767,149 @@ fn agenda_budget_output_is_repeatable_and_read_only() {
     assert_eq!(first, second);
     assert_eq!(fs::read(&day_file).unwrap(), before);
     assert_eq!(fs::read_dir(&vault).unwrap().count(), 1);
+}
+
+/// T8, and the pair of client fixtures: one small over-cap ledger as the
+/// saved agenda and as the walks report, with all four families lit.
+#[test]
+fn agenda_today_walk_goldens_match_the_walks_report() {
+    let temp = TempDir::new("bob-cli-pomodoros-agenda-today-walk");
+    let vault = temp.path().join("vault");
+    let day_file = vault.join("2026/20260828.md");
+    let config = temp.path().join("config.yml");
+    write_blocked_tasks_settings(&vault);
+    write_file(
+        &vault.join("tasks.md"),
+        concat!(
+            "## Tasks\n",
+            "- [*] #task Draft the outline ^outline\n",
+            "- [*] #task Fix the parser ^parser\n",
+            "- [*] #task Call the bank ^call\n",
+            "- [*] #task Book the train ^train\n",
+            "- [*] #task Sort the photos ^photos\n",
+            "- [*] #task Clean the desk ^desk\n",
+        ),
+    );
+    write_file(
+        &day_file,
+        concat!(
+            "# Day\n",
+            "## Pomodoros\n",
+            "- [ ] () — WRITE\n",
+            "\t- [[tasks#^outline]]\n",
+            "\t- [[tasks#^parser]]\n",
+            "- [ ] () — CHORES\n",
+            "\t- [[tasks#^call]]\n",
+            "\t- [[tasks#^train]]\n",
+            "\t- [[tasks#^outline]]\n",
+        ),
+    );
+    write_file(
+        &vault.join("bank.md"),
+        "---\nparent: \"[[cash]]\"\nbank:\n  accounts:\n    checking:\n      label: WF Checking\n      kind: checking\n      start: 2026-08-01\n  categories:\n    groceries: Groceries\n---\n\n# 🏦 Bank\n",
+    );
+    write_file(
+        &vault.join("bank/2026-08.md"),
+        "---\nparent: \"[[bank]]\"\ntype: \"[[bank_month]]\"\nmonth: 2026-08\n---\n\n# 🏦 August 2026\n\n## Fri Aug 28\n\n- [ ] $10.00 Groceries [cat:: groceries]\n",
+    );
+    let set_cap = |max_links: u32| {
+        write_file(
+            &config,
+            &format!(
+                "timezone: UTC\nplan:\n  max_links: {max_links}\n  max_next: 1\n"
+            ),
+        );
+    };
+    let walks = || {
+        let output = bob_command()
+            .args(["walks", "-f", "json", "-b"])
+            .arg(&vault)
+            .env("BOB_CONFIG_FILE", &config)
+            .env("BOB_DAY_FILE", &day_file)
+            .env("BOB_NOW", PINNED_NOW)
+            .env("TZ", "UTC")
+            .output()
+            .expect("run bob walks");
+        assert_success(&output);
+        serde_json::from_slice::<Value>(&output.stdout).expect("walks json")
+    };
+    let agenda =
+        || agenda_json_with_config(&vault, &day_file, &[], Some(&config));
+
+    set_cap(2);
+    let before = vault_bytes(&vault);
+    let lit = walks();
+    assert_eq!(
+        lit["today_walk"],
+        serde_json::json!({
+            "family": "t",
+            "name": "today",
+            "available": true,
+            "attention": true,
+            "tier": "over",
+            "label": "Today: 4/2 links · 2 over limit",
+            "counts": {"links": 4, "cap": 2, "excess": 2}
+        })
+    );
+    for family in lit["walks"].as_array().unwrap() {
+        assert_eq!(family["attention"], true, "{family}");
+    }
+    let saved = agenda();
+    assert_eq!(saved["today_walk"], lit["today_walk"]);
+    assert_eq!(walks(), lit, "repeated walks read");
+    assert_eq!(agenda(), saved, "repeated agenda read");
+    check_golden_with_config(
+        "agenda-today-over",
+        &vault,
+        &day_file,
+        &[],
+        Some(&config),
+    );
+    check_golden_value("walks/walks-today-over.json", &lit);
+    assert_eq!(vault_bytes(&vault), before, "vault changed");
+
+    // Raising only the link cap clears `t` and leaves its siblings alone.
+    set_cap(4);
+    let calm = walks();
+    assert_eq!(calm["today_walk"]["attention"], false);
+    assert_eq!(calm["today_walk"]["counts"]["excess"], 0);
+    assert_eq!(calm["walks"], lit["walks"]);
+    assert!(agenda().get("today_walk").is_none());
+}
+
+#[test]
+fn agenda_today_walk_needs_tasks_and_todays_ledger() {
+    let temp = TempDir::new("bob-cli-pomodoros-agenda-today-walk-absent");
+    let vault = temp.path().join("vault");
+    let config = temp.path().join("config.yml");
+    write_file(&config, "plan:\n  max_links: 1\n");
+    let ledger =
+        "## Pomodoros\n- [ ] () — ALPHA\n\t- [[tasks#^a]]\n\t- [[tasks#^b]]\n";
+    let today = vault.join("2026/20260828.md");
+    let yesterday = vault.join("2026/20260827.md");
+    write_file(&today, ledger);
+    write_file(&yesterday, ledger);
+
+    let lit = agenda_json_with_config(&vault, &today, &[], Some(&config));
+    assert_eq!(lit["today_walk"]["counts"]["excess"], 1);
+
+    // Yesterday keeps its own red budget but cannot light today's mark.
+    let old = agenda_json_with_config(&vault, &yesterday, &[], Some(&config));
+    assert_eq!(old["plan_budget"]["status"], "over");
+    assert!(old.get("today_walk").is_none());
+
+    let output = bob_command()
+        .args(["capture-pomodoros", "-f", "json", "-b"])
+        .arg(&vault)
+        .env("BOB_CONFIG_FILE", &config)
+        .env("BOB_DAY_FILE", &today)
+        .env("BOB_NOW", PINNED_NOW)
+        .output()
+        .expect("run without --tasks");
+    assert_success(&output);
+    let plain: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(plain.get("today_walk").is_none());
+    assert!(plain.get("plan_budget").is_none());
 }
 
 #[test]

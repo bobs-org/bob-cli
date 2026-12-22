@@ -256,7 +256,7 @@ pub(crate) const ENTRIES: &[Row] = &[
         "walks",
         &["walks"],
         "Walk attention",
-        &["walks", "attention", "review", "lanes", "bank"],
+        &["walks", "attention", "review", "today", "lanes", "bank"],
         Presentation::Report,
         60,
     ),

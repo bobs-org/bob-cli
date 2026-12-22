@@ -185,6 +185,9 @@ PENDING, NEXT, and READY: it colors the on-clock `budget.links.count /
 budget.links.cap` with the same grey/blue/green/yellow/orange/magenta/red bands.
 The tooltip adds ` · N off-clock uncapped` when `links.off_clock > 0`.
 Types never affect it: there is no type count or cap.
+Red also lights the `t` walk mark in the Obsidian selector and Bob Mac Capture's
+idle agenda, which show or name the links over the cap; see
+[Walk attention](walks.md#t-today).
 Missing ledger data or a missing Pomodoros section is `TODAY –`, never a
 synthetic `0/limit`; an existing empty Pomodoros section is grey.
 Bob Mac Capture's TODAY badge (idle agenda, capture preview, and pull-in chooser)

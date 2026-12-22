@@ -3416,5 +3416,18 @@
     "next_wake_at": null,
     "rows": []
   },
+  "today_walk": {
+    "attention": true,
+    "available": true,
+    "counts": {
+      "cap": 10,
+      "excess": 49,
+      "links": 59
+    },
+    "family": "t",
+    "label": "Today: 59/10 links · 49 over limit",
+    "name": "today",
+    "tier": "over"
+  },
   "warnings": []
 }

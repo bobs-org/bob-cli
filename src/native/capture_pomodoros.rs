@@ -27,6 +27,7 @@ use super::{
     pomodoro_themes::{Catalog as ThemeCatalog, ThemeRef},
     snooze::{self, when::SnoozeClock},
     style::{display_width, pad_right, Styler},
+    walks,
 };
 
 const COMMAND_NAME: &str = "bob capture-pomodoros";
@@ -104,7 +105,9 @@ Each selectable entry with a non-empty slug also carries Bob's canonical \
 `start_token` so clients can render its start hint without composing the grammar. \
 Human output appends a dim home chip with its forecast or attributed dot \
 after each entry name. Its optional plan_budget is computed from the saved \
-daily note and the configured plan limits.",
+daily note and the configured plan limits. When today's links exceed that \
+limit, today_walk carries the same Today attention object bob walks reports; \
+otherwise the key is omitted.",
         )
         .after_help(
             "Examples:\n  bob capture-pomodoros --format json\n  bob capture-pomodoros\n  bob capture-pomodoros --all\n  bob capture-pomodoros -f json\n  bob capture-pomodoros -b ~/bob -a -f json\n  bob capture-pomodoros -t -f json\n\nEnvironment:\n  BOB_DAY_FILE              Daily note override; otherwise <bob-dir>/YYYY/YYYYMMDD.md\n  BOB_DIR                   Bob vault root when --bob-dir is omitted\n  BOB_NOW                   Local datetime override for default daily-note selection",
@@ -229,6 +232,10 @@ struct CapturePomodorosResult {
     completed_summary: Option<capture_pomodoros_agenda::CompletedSummary>,
     #[serde(skip_serializing_if = "Option::is_none")]
     plan_budget: Option<CapturePomodorosPlanBudget>,
+    /// The lit `t` family from `bob walks`, projected from the same meter as
+    /// `plan_budget`. Absent when calm, unavailable, or not today.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    today_walk: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     events: Option<capture_pomodoros_agenda::AgendaEvents>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -336,6 +343,7 @@ fn list_capture_pomodoros(
                 intentions: request.include_tasks.then_some(Vec::new()),
                 completed_summary: empty_summary(),
                 plan_budget: None,
+                today_walk: None,
                 events: None,
                 snoozed: request
                     .include_tasks
@@ -383,24 +391,11 @@ fn list_capture_pomodoros(
     };
     let plan_budget = if request.include_tasks && scan.has_section {
         plan_config.as_ref().map(|config| {
-            let daily_key = day_file
-                .strip_prefix(&request.bob_dir)
-                .map(|path| path.display().to_string())
-                .ok()
-                .or_else(|| plan_budget::daily_key_from_path(&day_file));
-            let vault = plan_budget::off_clock::DiskCloseVault::new(
-                request.bob_dir.clone(),
-            );
-            let day_relative = day_file
-                .strip_prefix(&request.bob_dir)
-                .map(std::path::Path::to_path_buf)
-                .unwrap_or_else(|_| day_file.clone());
-            let budget = plan_budget::off_clock::compute_for_daily_in_vault(
-                &vault,
-                &day_relative,
+            let budget = plan_budget::off_clock::compute_for_saved_day(
+                &request.bob_dir,
+                &day_file,
                 &contents,
                 config,
-                daily_key.as_deref(),
             );
             CapturePomodorosPlanBudget {
                 status: budget.status,
@@ -410,6 +405,9 @@ fn list_capture_pomodoros(
     } else {
         None
     };
+    let today_walk = plan_budget.as_ref().and_then(|budget| {
+        walks::lit_today_json(&budget.links, &day_file, now.date())
+    });
     let current_count = current_task_link_count(&contents, &scan.entries);
     let max_task_link_count = scan
         .entries
@@ -602,6 +600,7 @@ fn list_capture_pomodoros(
         intentions: request.include_tasks.then_some(intentions),
         completed_summary,
         plan_budget,
+        today_walk,
         events,
         snoozed,
     })
@@ -2478,6 +2477,7 @@ mod tests {
             intentions: None,
             completed_summary: None,
             plan_budget: None,
+            today_walk: None,
             events: None,
             snoozed: None,
         };
@@ -2524,6 +2524,7 @@ mod tests {
         assert!(value.get("headline").is_none());
         assert!(value.get("completed_summary").is_none());
         assert!(value.get("plan_budget").is_none());
+        assert!(value.get("today_walk").is_none());
         assert!(value.get("events").is_none());
         assert_eq!(value["warnings"].as_array().expect("warnings").len(), 0);
     }
@@ -2724,6 +2725,7 @@ mod tests {
             intentions: None,
             completed_summary: None,
             plan_budget: None,
+            today_walk: None,
             events: None,
             snoozed: None,
         };

@@ -1,0 +1,78 @@
+{
+  "date": "2026-08-28",
+  "ok": true,
+  "schema_version": 1,
+  "today_walk": {
+    "attention": true,
+    "available": true,
+    "counts": {
+      "cap": 2,
+      "excess": 2,
+      "links": 4
+    },
+    "family": "t",
+    "label": "Today: 4/2 links · 2 over limit",
+    "name": "today",
+    "tier": "over"
+  },
+  "walks": [
+    {
+      "attention": true,
+      "available": true,
+      "counts": {
+        "commitments": 2,
+        "walk": 2
+      },
+      "family": "s",
+      "label": "Review: 2 due · 2 commitments — NEXT first",
+      "name": "review",
+      "tier": "next"
+    },
+    {
+      "attention": true,
+      "available": true,
+      "counts": {
+        "excess": 1
+      },
+      "family": "w",
+      "label": "Lanes over limit: NEXT 2/1",
+      "lanes": [
+        {
+          "cap": 10,
+          "count": 0,
+          "label": "WIP",
+          "lane": "pending",
+          "over": false
+        },
+        {
+          "cap": 1,
+          "count": 2,
+          "label": "NEXT",
+          "lane": "next",
+          "over": true
+        },
+        {
+          "cap": 100,
+          "count": 0,
+          "label": "READY",
+          "lane": "ready",
+          "over": false
+        }
+      ],
+      "name": "lanes",
+      "tier": "over"
+    },
+    {
+      "attention": true,
+      "available": true,
+      "counts": {
+        "waiting": 1
+      },
+      "family": "b",
+      "label": "Bank: 1 waiting · oldest Fri Aug 28",
+      "name": "bank",
+      "oldest_waiting": "2026-08-28",
+      "tier": "waiting"
+    }
+  ]
+}

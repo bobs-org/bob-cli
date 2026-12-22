@@ -61,7 +61,7 @@ That page also lists [album](json-capture.md#album-reports),
 | `bob gaps note` | `-f json` | `date`, `note`; moves add `moved_from` | `schema_version: 1` | [Gap Notes](../gap-notes.md#cli) |
 | `bob gaps offer` | `-f json` | `threshold_minutes`, `offer` | `schema_version: 1` | [Gap Notes](../gap-notes.md#offer-rule) |
 | `bob gaps sync` | `-f json` | `dry_run`, `days[]` | `schema_version: 1` | [Gap Notes](../gap-notes.md#empty-gap-bullets) |
-| `bob walks` | `-f json` | `s`/`w`/`b` attention (`available`, `attention`, `tier`, `label`; family extras) | `schema_version: 1` | [Walk attention](../walks.md) |
+| `bob walks` | `-f json` | `walks[]` is `s`/`w`/`b` attention (`available`, `attention`, `tier`, `label`; family extras); top-level `today_walk` is `t`, with `counts.links`/`cap`/`excess` | `schema_version: 1` | [Walk attention](../walks.md) |
 | `bob stats overview` | `-f json` | Glance plus `gap_time`, including phrase totals in `by_note` | `schema_version: 1` | [Stats](../stats.md) |
 | `bob stats show` | `-f json` | Metric details plus `day_spans` | `schema_version: 1` | [Stats](../stats.md), [Gap Time](../gap-time.md) |
 | `bob stats metrics` | `-f json` | Catalog with `gaps`/`coverage` | `schema_version: 1` | [Stats](../stats.md) |

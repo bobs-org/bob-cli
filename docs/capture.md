@@ -13519,16 +13519,24 @@ cleared), empty link targets resolve to the daily note, and one bad link
 becomes that item's `resolution` and `warning` while a missing daily note or
 missing `## Pomodoros` section keeps the successful empty list with a warning.
 When the daily note has a `## Pomodoros` section, the top level also adds
-`plan_budget` with `status`, `themes`, and `links`. Each meter contains the saved
+`plan_budget` with `status` and `links`. The `links` meter contains the saved
 open-ledger on-clock `count`, `off_clock`, configured `cap`, and `over` flag (`count > cap`). It uses
-the same `plan:` limits loaded by capture (defaults are 3 themes and 10 links),
+the same `plan.max_links` limit loaded by capture (10 by default),
 and the counting rules in [Plan budgets](plan.md); it does not include capture
 growth, destination, or warning details. Empty and completed-only ledgers include
 real zero counts. A missing daily note or section omits the budget. If the plan
 configuration is invalid or unreadable, the agenda remains available, omits
 `plan_budget`, and adds one bounded `plan budget unavailable: ...` warning. A
 missing config file uses the loader's defaults. Calls without `--tasks` neither
-load plan configuration nor include the budget. The budget depends on both the
+load plan configuration nor include the budget. When that `links` meter is over
+its cap and the ledger is today's, the top level also adds `today_walk`: the
+exact `t` object `bob walks -f json` reports for the same saved note, for example
+`{"family": "t", "name": "today", "available": true, "attention": true, "tier":
+"over", "label": "Today: 12/10 links · 2 over limit", "counts": {"links": 12,
+"cap": 10, "excess": 2}}`. It is projected from the budget already computed here,
+with no walks scan. The key is omitted when the meter is calm or missing, when a
+`BOB_DAY_FILE` override is dated for another day, and without `--tasks`; see
+[Walk attention](walks.md#t-today). The budget depends on both the
 daily-note contents and plan configuration; the rest of the agenda is derived
 from its existing note inputs.
 

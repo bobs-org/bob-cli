@@ -1,4 +1,4 @@
-//! Read-only `bob walks`: s/w/b attention as human output or JSON.
+//! Read-only `bob walks`: s/t/w/b attention as human output or JSON.
 //!
 //! The contract lives in `docs/walks.md`. Exit 0 whenever the report
 //! prints, including unavailable families. Nonzero only for clap
@@ -13,7 +13,7 @@ use clap::{
 use serde_json::json;
 
 use super::super::{env as bob_env, style::Styler};
-use super::{build_report, FamilyReport, VaultError};
+use super::{build_report, FamilyReport, VaultError, WalkReport};
 
 const COMMAND_NAME: &str = "bob walks";
 
@@ -32,7 +32,7 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
             match format {
                 OutputFormat::Human => {
                     let styler = Styler::detect();
-                    print!("{}", human_report(&report.walks, &styler));
+                    print!("{}", human_report(&report, &styler));
                 }
                 OutputFormat::Json => {
                     println!("{}", report.to_json());
@@ -71,18 +71,24 @@ fn print_vault_error(error: &VaultError, format: OutputFormat) -> i32 {
 
 pub(crate) fn build_cli() -> ClapCommand {
     ClapCommand::new(COMMAND_NAME)
-        .about("Show which bracket walks need attention: s review, w lanes, b bank")
+        .about("Show which bracket walks need attention: s review, t Today, w lanes, b bank")
         .long_about(
             "Show which bracket walks need attention. The report has one \
-            row per family: s (any review row ]s can land on), w (lanes over cap), \
-            and b (waiting bank rows). Each family is computed on its \
-            own, so a failure in one still reports the others.\n\n\
+            row per family: s (any review row ]s can land on), t (today's \
+            plan links over cap, exactly when the TODAY badge is red), \
+            w (lanes over cap), and b (waiting bank rows). Each family is \
+            computed on its own, so a failure in one still reports the \
+            others.\n\n\
+            t follows the saved link budget, not the length of the Today \
+            walk. With no daily note or no Pomodoros section for today it is \
+            unavailable. In JSON, t is the top-level today_walk object and \
+            the walks array stays s, w, b.\n\n\
             The command is read-only: it never stamps a task, never \
             walks a queue, and never writes the vault. See docs/walks.md \
             for the predicates, labels, and JSON schema.",
         )
         .after_help(
-            "Examples:\n  bob walks\n  bob walks -f json\n  bob walks -b ~/bob -f json\n\nEnvironment:\n  BOB_CONFIG_FILE         Exact Bob config file; defaults to ~/.config/bob/config.yml\n  BOB_DIR                   Bob vault root when --bob-dir is omitted\n  BOB_NOW                   Local datetime override for review date selection\n  NO_COLOR                  Disable colored output",
+            "Examples:\n  bob walks\n  bob walks -f json\n  bob walks -b ~/bob -f json\n\nEnvironment:\n  BOB_CONFIG_FILE         Exact Bob config file; defaults to ~/.config/bob/config.yml\n  BOB_DAY_FILE              Daily note override; otherwise <bob-dir>/YYYY/YYYYMMDD.md\n  BOB_DIR                   Bob vault root when --bob-dir is omitted\n  BOB_NOW                   Local datetime override for today's date\n  NO_COLOR                  Disable colored output",
         )
         .disable_help_flag(true)
         .arg(bob_dir_arg())
@@ -144,12 +150,10 @@ fn bob_dir_from_matches(matches: &ArgMatches) -> PathBuf {
         .unwrap_or_else(bob_env::bob_dir)
 }
 
-pub(crate) fn human_report(
-    walks: &[FamilyReport; 3],
-    styler: &Styler,
-) -> String {
+pub(crate) fn human_report(report: &WalkReport, styler: &Styler) -> String {
+    let [review, lanes, bank] = &report.walks;
     let mut output = String::new();
-    for family in walks {
+    for family in [review, &report.today_walk, lanes, bank] {
         output.push_str(&human_line(family, styler));
         output.push('\n');
     }
@@ -180,6 +184,7 @@ fn human_line(family: &FamilyReport, styler: &Styler) -> String {
 fn calm_text(family: &str) -> &'static str {
     match family {
         "s" => "Review clear",
+        "t" => "Today within limit",
         "w" => "Lanes within limits",
         "b" => "Bank clear",
         _ => "clear",
@@ -198,4 +203,33 @@ fn attention_bullet(styler: &Styler, tier: &str) -> String {
         _ => "1",
     };
     styler.paint(code, "●")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::native::{plan_budget::PlanMeter, walks::today_from_meter};
+
+    #[test]
+    fn today_reuses_the_red_over_bullet_and_honors_plain_output() {
+        let meter = |count| PlanMeter {
+            count,
+            cap: 10,
+            over: count > 10,
+            off_clock: 0,
+        };
+        let over = today_from_meter(&meter(12));
+        assert_eq!(
+            human_line(&over, &Styler::colored()),
+            "t \u{1b}[31;1m●\u{1b}[0m Today: 12/10 links · 2 over limit"
+        );
+        assert_eq!(
+            human_line(&over, &Styler::plain()),
+            "t ● Today: 12/10 links · 2 over limit"
+        );
+        assert_eq!(
+            human_line(&today_from_meter(&meter(10)), &Styler::plain()),
+            "t · Today within limit"
+        );
+    }
 }

@@ -1,0 +1,425 @@
+{
+  "description": "Today attention vectors T1-T7 (docs/walks.md). Each vector is one vault: its steps overlay notes (null deletes), max_links, now, and day_file on the previous step. today_walk is the exact `bob walks -f json` object; `bob capture-pomodoros --tasks -f json` emits the same object when attention is true and omits the key otherwise.",
+  "defaults": {
+    "now": "2026-11-17T12:00:00",
+    "max_links": 10,
+    "day_file": null
+  },
+  "vectors": [
+    {
+      "id": "T1",
+      "title": "Missing note or section, or wrong day",
+      "steps": [
+        {
+          "name": "no daily note",
+          "notes": {},
+          "today_walk": {
+            "family": "t",
+            "name": "today",
+            "available": false,
+            "attention": false,
+            "tier": null,
+            "label": null,
+            "reason": "no daily note for today: 2026/20261117.md"
+          }
+        },
+        {
+          "name": "no Pomodoros section",
+          "notes": {
+            "2026/20261117.md": "# Tuesday\n\n## Notes\n  - [[tasks#^t01]]\n  - [[tasks#^t02]]\n  - [[tasks#^t03]]\n  - [[tasks#^t04]]\n  - [[tasks#^t05]]\n  - [[tasks#^t06]]\n  - [[tasks#^t07]]\n  - [[tasks#^t08]]\n  - [[tasks#^t09]]\n  - [[tasks#^t10]]\n  - [[tasks#^t11]]\n  - [[tasks#^t12]]\n"
+          },
+          "today_walk": {
+            "family": "t",
+            "name": "today",
+            "available": false,
+            "attention": false,
+            "tier": null,
+            "label": null,
+            "reason": "no Pomodoros section in 2026/20261117.md"
+          }
+        },
+        {
+          "name": "dated override for yesterday",
+          "day_file": "2026/20261116.md",
+          "notes": {
+            "2026/20261116.md": "## Pomodoros\n\n- [ ] () — FOCUS\n  - [[tasks#^t01]]\n  - [[tasks#^t02]]\n  - [[tasks#^t03]]\n  - [[tasks#^t04]]\n  - [[tasks#^t05]]\n  - [[tasks#^t06]]\n  - [[tasks#^t07]]\n  - [[tasks#^t08]]\n  - [[tasks#^t09]]\n  - [[tasks#^t10]]\n  - [[tasks#^t11]]\n  - [[tasks#^t12]]\n"
+          },
+          "today_walk": {
+            "family": "t",
+            "name": "today",
+            "available": false,
+            "attention": false,
+            "tier": null,
+            "label": null,
+            "reason": "2026/20261116.md is not today's daily note"
+          }
+        }
+      ]
+    },
+    {
+      "id": "T2",
+      "title": "Valid empty, under, and exactly full",
+      "steps": [
+        {
+          "name": "empty section",
+          "notes": {
+            "2026/20261117.md": "## Pomodoros\n"
+          },
+          "today_walk": {
+            "family": "t",
+            "name": "today",
+            "available": true,
+            "attention": false,
+            "tier": null,
+            "label": null,
+            "counts": {
+              "links": 0,
+              "cap": 10,
+              "excess": 0
+            }
+          }
+        },
+        {
+          "name": "under",
+          "notes": {
+            "2026/20261117.md": "## Pomodoros\n\n- [ ] () — FOCUS\n  - [[tasks#^t01]]\n  - [[tasks#^t02]]\n  - [[tasks#^t03]]\n  - [[tasks#^t04]]\n  - [[tasks#^t05]]\n  - [[tasks#^t06]]\n  - [[tasks#^t07]]\n  - [[tasks#^t08]]\n  - [[tasks#^t09]]\n"
+          },
+          "today_walk": {
+            "family": "t",
+            "name": "today",
+            "available": true,
+            "attention": false,
+            "tier": null,
+            "label": null,
+            "counts": {
+              "links": 9,
+              "cap": 10,
+              "excess": 0
+            }
+          }
+        },
+        {
+          "name": "exactly full",
+          "notes": {
+            "2026/20261117.md": "## Pomodoros\n\n- [ ] () — FOCUS\n  - [[tasks#^t01]]\n  - [[tasks#^t02]]\n  - [[tasks#^t03]]\n  - [[tasks#^t04]]\n  - [[tasks#^t05]]\n  - [[tasks#^t06]]\n  - [[tasks#^t07]]\n  - [[tasks#^t08]]\n  - [[tasks#^t09]]\n  - [[tasks#^t10]]\n"
+          },
+          "today_walk": {
+            "family": "t",
+            "name": "today",
+            "available": true,
+            "attention": false,
+            "tier": null,
+            "label": null,
+            "counts": {
+              "links": 10,
+              "cap": 10,
+              "excess": 0
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "T3",
+      "title": "Over by one, over by two, then back at the cap",
+      "steps": [
+        {
+          "name": "11/10",
+          "notes": {
+            "tasks.md": "- [*] #task Task 1 [fresh:: 2026-11-17] ^t01\n- [*] #task Task 2 [fresh:: 2026-11-17] ^t02\n- [*] #task Task 3 [fresh:: 2026-11-17] ^t03\n- [*] #task Task 4 [fresh:: 2026-11-17] ^t04\n- [*] #task Task 5 [fresh:: 2026-11-17] ^t05\n- [*] #task Task 6 [fresh:: 2026-11-17] ^t06\n- [*] #task Task 7 [fresh:: 2026-11-17] ^t07\n- [*] #task Task 8 [fresh:: 2026-11-17] ^t08\n- [*] #task Task 9 [fresh:: 2026-11-17] ^t09\n- [*] #task Task 10 [fresh:: 2026-11-17] ^t10\n- [*] #task Task 11 [fresh:: 2026-11-17] ^t11\n- [*] #task Task 12 [fresh:: 2026-11-17] ^t12\n",
+            "2026/20261117.md": "## Pomodoros\n\n- [ ] () — FOCUS\n  - [[tasks#^t01]]\n  - [[tasks#^t02]]\n  - [[tasks#^t03]]\n  - [[tasks#^t04]]\n  - [[tasks#^t05]]\n  - [[tasks#^t06]]\n  - [[tasks#^t07]]\n  - [[tasks#^t08]]\n  - [[tasks#^t09]]\n  - [[tasks#^t10]]\n  - [[tasks#^t11]]\n"
+          },
+          "today_walk": {
+            "family": "t",
+            "name": "today",
+            "available": true,
+            "attention": true,
+            "tier": "over",
+            "label": "Today: 11/10 links · 1 over limit",
+            "counts": {
+              "links": 11,
+              "cap": 10,
+              "excess": 1
+            }
+          }
+        },
+        {
+          "name": "12/10",
+          "notes": {
+            "2026/20261117.md": "## Pomodoros\n\n- [ ] () — FOCUS\n  - [[tasks#^t01]]\n  - [[tasks#^t02]]\n  - [[tasks#^t03]]\n  - [[tasks#^t04]]\n  - [[tasks#^t05]]\n  - [[tasks#^t06]]\n  - [[tasks#^t07]]\n  - [[tasks#^t08]]\n  - [[tasks#^t09]]\n  - [[tasks#^t10]]\n  - [[tasks#^t11]]\n  - [[tasks#^t12]]\n"
+          },
+          "today_walk": {
+            "family": "t",
+            "name": "today",
+            "available": true,
+            "attention": true,
+            "tier": "over",
+            "label": "Today: 12/10 links · 2 over limit",
+            "counts": {
+              "links": 12,
+              "cap": 10,
+              "excess": 2
+            }
+          }
+        },
+        {
+          "name": "10/10",
+          "notes": {
+            "2026/20261117.md": "## Pomodoros\n\n- [ ] () — FOCUS\n  - [[tasks#^t01]]\n  - [[tasks#^t02]]\n  - [[tasks#^t03]]\n  - [[tasks#^t04]]\n  - [[tasks#^t05]]\n  - [[tasks#^t06]]\n  - [[tasks#^t07]]\n  - [[tasks#^t08]]\n  - [[tasks#^t09]]\n  - [[tasks#^t10]]\n"
+          },
+          "today_walk": {
+            "family": "t",
+            "name": "today",
+            "available": true,
+            "attention": false,
+            "tier": null,
+            "label": null,
+            "counts": {
+              "links": 10,
+              "cap": 10,
+              "excess": 0
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "T4",
+      "title": "Custom cap, four counted links and a duplicate",
+      "steps": [
+        {
+          "name": "4/2",
+          "max_links": 2,
+          "notes": {
+            "2026/20261117.md": "## Pomodoros\n\n- [ ] () — FOCUS\n  - [[tasks#^t01]]\n  - [[tasks#^t02]]\n  - [[tasks#^t03]]\n  - [[tasks#^t04]]\n- [ ] () — OTHER\n  - [[tasks#^t01]]\n"
+          },
+          "today_walk": {
+            "family": "t",
+            "name": "today",
+            "available": true,
+            "attention": true,
+            "tier": "over",
+            "label": "Today: 4/2 links · 2 over limit",
+            "counts": {
+              "links": 4,
+              "cap": 2,
+              "excess": 2
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "T5",
+      "title": "Badge exclusions and inherited clocks; a forecast alone stays quiet",
+      "steps": [
+        {
+          "name": "only two on-clock links count",
+          "max_links": 2,
+          "snoozed_forecast_over": true,
+          "notes": {
+            "2026/20261117.md": "## Pomodoros\n\n- [ ] () — FOCUS\n  - [[tasks#^on-one]]\n  - [[tasks#^on-two]]\n  - ~~[[tasks#^struck]]~~\n  - [[tasks#^tagged-off]]\n  - [[rest#^nap]]\n  - ```markdown\n    [[tasks#^fenced]]\n    ```\n- [ ] () — PLAN\n  - [[tasks#^exempt]]\n- [x] (0700-0730 [t:: 30m]) — CLOSED\n  - [[tasks#^closed]]\n\n## Snoozed\n- **1530** [[tasks#^held]]\n",
+            "tasks.md": "- [*] #task On one ^on-one\n- [*] #task On two ^on-two\n- [*] #task Struck ^struck\n- [*] #task Tagged #off ^tagged-off\n- [*] #task Fenced ^fenced\n- [*] #task Exempt ^exempt\n- [*] #task Closed ^closed\n- [*] #task Held ^held\n",
+            "love.md": "---\ntype: [[area]]\noffclock: true\n---\n",
+            "rest.md": "---\ntype: [[project]]\nparent: [[love]]\n---\n- [*] #task Nap ^nap\n"
+          },
+          "today_walk": {
+            "family": "t",
+            "name": "today",
+            "available": true,
+            "attention": false,
+            "tier": null,
+            "label": null,
+            "counts": {
+              "links": 2,
+              "cap": 2,
+              "excess": 0
+            }
+          }
+        },
+        {
+          "name": "the inherited off-clock task goes on the clock",
+          "notes": {
+            "rest.md": "---\ntype: [[project]]\nparent: [[love]]\n---\n- [*] #task Nap #on ^nap\n"
+          },
+          "today_walk": {
+            "family": "t",
+            "name": "today",
+            "available": true,
+            "attention": true,
+            "tier": "over",
+            "label": "Today: 3/2 links · 1 over limit",
+            "counts": {
+              "links": 3,
+              "cap": 2,
+              "excess": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "T6",
+      "title": "Unresolved and prose links alone can go over",
+      "steps": [
+        {
+          "name": "no walkable task",
+          "max_links": 2,
+          "today_tasks": 0,
+          "notes": {
+            "2026/20261117.md": "## Pomodoros\n\n- [ ] () — FOCUS\n  - [[missing#^gone]]\n  - [[tasks#^nowhere]]\n  - note about [[tasks#^prose]]\n",
+            "tasks.md": "# No tasks here\n"
+          },
+          "today_walk": {
+            "family": "t",
+            "name": "today",
+            "available": true,
+            "attention": true,
+            "tier": "over",
+            "label": "Today: 3/2 links · 1 over limit",
+            "counts": {
+              "links": 3,
+              "cap": 2,
+              "excess": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "T7",
+      "title": "Same task keys: cap-only, clock-only, then midnight",
+      "steps": [
+        {
+          "name": "2/1",
+          "max_links": 1,
+          "today_tasks": 2,
+          "notes": {
+            "2026/20261117.md": "## Pomodoros\n\n- [ ] () — FOCUS\n  - [[tasks#^one]]\n  - [[tasks#^two]]\n",
+            "tasks.md": "- [*] #task One ^one\n- [*] #task Two ^two\n"
+          },
+          "today_walk": {
+            "family": "t",
+            "name": "today",
+            "available": true,
+            "attention": true,
+            "tier": "over",
+            "label": "Today: 2/1 links · 1 over limit",
+            "counts": {
+              "links": 2,
+              "cap": 1,
+              "excess": 1
+            }
+          }
+        },
+        {
+          "name": "cap-only change",
+          "max_links": 2,
+          "today_tasks": 2,
+          "today_walk": {
+            "family": "t",
+            "name": "today",
+            "available": true,
+            "attention": false,
+            "tier": null,
+            "label": null,
+            "counts": {
+              "links": 2,
+              "cap": 2,
+              "excess": 0
+            }
+          }
+        },
+        {
+          "name": "cap back down",
+          "max_links": 1,
+          "today_tasks": 2,
+          "today_walk": {
+            "family": "t",
+            "name": "today",
+            "available": true,
+            "attention": true,
+            "tier": "over",
+            "label": "Today: 2/1 links · 1 over limit",
+            "counts": {
+              "links": 2,
+              "cap": 1,
+              "excess": 1
+            }
+          }
+        },
+        {
+          "name": "clock-only change",
+          "today_tasks": 2,
+          "notes": {
+            "tasks.md": "- [*] #task One ^one\n- [*] #task Two #off ^two\n"
+          },
+          "today_walk": {
+            "family": "t",
+            "name": "today",
+            "available": true,
+            "attention": false,
+            "tier": null,
+            "label": null,
+            "counts": {
+              "links": 1,
+              "cap": 1,
+              "excess": 0
+            }
+          }
+        },
+        {
+          "name": "over again before midnight",
+          "notes": {
+            "tasks.md": "- [*] #task One ^one\n- [*] #task Two ^two\n"
+          },
+          "today_walk": {
+            "family": "t",
+            "name": "today",
+            "available": true,
+            "attention": true,
+            "tier": "over",
+            "label": "Today: 2/1 links · 1 over limit",
+            "counts": {
+              "links": 2,
+              "cap": 1,
+              "excess": 1
+            }
+          }
+        },
+        {
+          "name": "midnight, no new note",
+          "now": "2026-11-18T00:01:00",
+          "today_walk": {
+            "family": "t",
+            "name": "today",
+            "available": false,
+            "attention": false,
+            "tier": null,
+            "label": null,
+            "reason": "no daily note for today: 2026/20261118.md"
+          }
+        },
+        {
+          "name": "the new day's own budget",
+          "notes": {
+            "2026/20261118.md": "## Pomodoros\n\n- [ ] () — FOCUS\n  - [[tasks#^one]]\n  - [[tasks#^two]]\n  - [[tasks#^three]]\n"
+          },
+          "today_walk": {
+            "family": "t",
+            "name": "today",
+            "available": true,
+            "attention": true,
+            "tier": "over",
+            "label": "Today: 3/1 links · 2 over limit",
+            "counts": {
+              "links": 3,
+              "cap": 1,
+              "excess": 2
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

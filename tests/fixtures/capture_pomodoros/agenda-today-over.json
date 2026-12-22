@@ -1,0 +1,267 @@
+{
+  "completed_summary": {
+    "count": 0,
+    "minutes": 0
+  },
+  "count": 2,
+  "date": "2026-08-28",
+  "day_file": "/Users/test/bob/vault/2026/20260828.md",
+  "day_span": {
+    "as_of": "2026-08-28T09:10:00+00:00",
+    "coverage_bp": null,
+    "date": "2026-08-28",
+    "display": {
+      "coverage": "–",
+      "gaps": "–",
+      "open": "–",
+      "span": "–",
+      "summary": "No timed Pomodoros yet on 2026-08-28.",
+      "tracked": "–"
+    },
+    "gaps": {
+      "count": 0,
+      "minutes": 0,
+      "numbered": 0
+    },
+    "quality": "ok",
+    "segments": [],
+    "span": null,
+    "state": "not_started",
+    "tracked": {
+      "minutes": 0,
+      "off_clock": 0,
+      "overlap": 0,
+      "worked": 0
+    },
+    "version": 1,
+    "warnings": []
+  },
+  "headline": null,
+  "intentions": [],
+  "max_task_link_count": 3,
+  "ok": true,
+  "plan_budget": {
+    "links": {
+      "cap": 2,
+      "count": 4,
+      "off_clock": 0,
+      "over": true
+    },
+    "status": "over"
+  },
+  "pomodoros": [
+    {
+      "child_count": 2,
+      "ends_at": null,
+      "homes": {
+        "chip": "unfiled",
+        "hue": null,
+        "kind": "work",
+        "label": "unfiled",
+        "parts": [
+          {
+            "area": "@unfiled",
+            "area_label": "unfiled",
+            "hue": null,
+            "key": "@unfiled",
+            "kind": "bucket",
+            "label": "unfiled",
+            "share": 100,
+            "tasks": 2
+          }
+        ],
+        "state": "forecast"
+      },
+      "is_current": false,
+      "items": [
+        {
+          "block_id": "outline",
+          "block_link": "[[tasks#^outline]]",
+          "index": 1,
+          "ledger_depth": 1,
+          "ledger_line": 4,
+          "ledger_notes": [],
+          "line": 2,
+          "lines": [],
+          "lines_truncated": 0,
+          "marker": "plain",
+          "relative_target": "tasks.md",
+          "resolution": "resolved",
+          "status_name": "Next",
+          "status_symbol": "*",
+          "status_type": "ON_HOLD",
+          "text": "Draft the outline",
+          "warning": null
+        },
+        {
+          "block_id": "parser",
+          "block_link": "[[tasks#^parser]]",
+          "index": 2,
+          "ledger_depth": 1,
+          "ledger_line": 5,
+          "ledger_notes": [],
+          "line": 3,
+          "lines": [],
+          "lines_truncated": 0,
+          "marker": "plain",
+          "relative_target": "tasks.md",
+          "resolution": "resolved",
+          "status_name": "Next",
+          "status_symbol": "*",
+          "status_type": "ON_HOLD",
+          "text": "Fix the parser",
+          "warning": null
+        }
+      ],
+      "line": 3,
+      "name": "WRITE",
+      "notes": [],
+      "placeholder": true,
+      "ref": "3:1004721f",
+      "retired_link_count": 0,
+      "role": "next",
+      "selectable": true,
+      "slug": "write",
+      "start_token": "=write",
+      "starts_at": null,
+      "state": "open",
+      "status_symbol": " ",
+      "task_link_count": null,
+      "themes": [
+        {
+          "hue": "magenta",
+          "hue_source": "hash",
+          "key": "write",
+          "name": "WRITE"
+        }
+      ],
+      "time_range": null
+    },
+    {
+      "child_count": 3,
+      "ends_at": null,
+      "homes": {
+        "chip": "unfiled",
+        "hue": null,
+        "kind": "work",
+        "label": "unfiled",
+        "parts": [
+          {
+            "area": "@unfiled",
+            "area_label": "unfiled",
+            "hue": null,
+            "key": "@unfiled",
+            "kind": "bucket",
+            "label": "unfiled",
+            "share": 100,
+            "tasks": 3
+          }
+        ],
+        "state": "forecast"
+      },
+      "is_current": false,
+      "items": [
+        {
+          "block_id": "call",
+          "block_link": "[[tasks#^call]]",
+          "index": 1,
+          "ledger_depth": 1,
+          "ledger_line": 7,
+          "ledger_notes": [],
+          "line": 4,
+          "lines": [],
+          "lines_truncated": 0,
+          "marker": "plain",
+          "relative_target": "tasks.md",
+          "resolution": "resolved",
+          "status_name": "Next",
+          "status_symbol": "*",
+          "status_type": "ON_HOLD",
+          "text": "Call the bank",
+          "warning": null
+        },
+        {
+          "block_id": "train",
+          "block_link": "[[tasks#^train]]",
+          "index": 2,
+          "ledger_depth": 1,
+          "ledger_line": 8,
+          "ledger_notes": [],
+          "line": 5,
+          "lines": [],
+          "lines_truncated": 0,
+          "marker": "plain",
+          "relative_target": "tasks.md",
+          "resolution": "resolved",
+          "status_name": "Next",
+          "status_symbol": "*",
+          "status_type": "ON_HOLD",
+          "text": "Book the train",
+          "warning": null
+        },
+        {
+          "block_id": "outline",
+          "block_link": "[[tasks#^outline]]",
+          "index": 3,
+          "ledger_depth": 1,
+          "ledger_line": 9,
+          "ledger_notes": [],
+          "line": 2,
+          "lines": [],
+          "lines_truncated": 0,
+          "marker": "plain",
+          "relative_target": "tasks.md",
+          "resolution": "resolved",
+          "status_name": "Next",
+          "status_symbol": "*",
+          "status_type": "ON_HOLD",
+          "text": "Draft the outline",
+          "warning": null
+        }
+      ],
+      "line": 6,
+      "name": "CHORES",
+      "notes": [],
+      "placeholder": true,
+      "ref": "6:ce0c5e5d",
+      "retired_link_count": 0,
+      "role": "later",
+      "selectable": true,
+      "slug": "chores",
+      "start_token": "=chores",
+      "starts_at": null,
+      "state": "open",
+      "status_symbol": " ",
+      "task_link_count": null,
+      "themes": [
+        {
+          "hue": "yellow",
+          "hue_source": "hash",
+          "key": "chores",
+          "name": "CHORES"
+        }
+      ],
+      "time_range": null
+    }
+  ],
+  "relative_day_file": "2026/20260828.md",
+  "schema_version": 1,
+  "snoozed": {
+    "next_wake_at": null,
+    "rows": []
+  },
+  "today_walk": {
+    "attention": true,
+    "available": true,
+    "counts": {
+      "cap": 2,
+      "excess": 2,
+      "links": 4
+    },
+    "family": "t",
+    "label": "Today: 4/2 links · 2 over limit",
+    "name": "today",
+    "tier": "over"
+  },
+  "warnings": []
+}

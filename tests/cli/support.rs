@@ -1403,3 +1403,23 @@ fn tempdir_drop_does_not_chmod_symlink_target() {
     assert_unix_mode(&outside_dir, 0o555);
     set_mode(&outside_dir, 0o755);
 }
+
+/// Every file under `root` with its exact bytes, for read-only assertions.
+pub(crate) fn vault_bytes(
+    root: &Path,
+) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    let mut files = std::collections::BTreeMap::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        for entry in fs::read_dir(&directory).expect("read vault directory") {
+            let path = entry.expect("vault entry").path();
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                let bytes = fs::read(&path).expect("read vault file");
+                files.insert(path, bytes);
+            }
+        }
+    }
+    files
+}

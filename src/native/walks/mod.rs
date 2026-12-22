@@ -1,9 +1,13 @@
 //! Walk attention: one read-only fact per bracket-walk family.
 //!
-//! `s` review, `w` lanes, and `b` bank share the predicates in
+//! `s` review, `t` Today, `w` lanes, and `b` bank share the predicates in
 //! `docs/walks.md` with the walker footer. A failure in one family
 //! leaves the others free to report.
-//! `w` reports `counts.excess`, the Mac `w` count.
+//! `t` and `w` report `counts.excess`, the Mac `t` and `w` counts.
+//!
+//! `t` is the TODAY badge gone red: today's saved link meter over its cap.
+//! The idle agenda emits the same object through [`lit_today_json`]. In JSON
+//! it is the top-level `today_walk`, because `walks` stays `s`, `w`, `b`.
 //!
 //! The `s` mark is on exactly when `]s` has a row to land on: attention
 //! iff `walk > 0`, with `tier` set to the first non-empty group in walk
@@ -12,7 +16,7 @@
 
 pub(crate) mod cli;
 
-use std::path::Path;
+use std::{fs, io, path::Path};
 
 use chrono::{Datelike, NaiveDate};
 use serde_json::{json, Value};
@@ -26,11 +30,14 @@ use super::{
         model::collect_rows,
         scan::{is_teaching_empty, scan_bank},
     },
+    capture_pomodoros::relative_day_file,
     config::{self, ConfigError, PlanConfig},
     freshness::{
         scan::{review_counts, row_bucket, scan, RowCtx, ScanError, Snapshot},
         state::ByTier,
     },
+    plan_budget::{off_clock::compute_for_saved_day, PlanMeter},
+    pomodoro,
 };
 
 const SCHEMA_VERSION: u32 = 1;
@@ -49,6 +56,11 @@ pub(crate) enum FamilyBody {
     Review {
         walk: u32,
         commitments: u32,
+    },
+    Today {
+        links: usize,
+        cap: u32,
+        excess: usize,
     },
     Lanes {
         lanes: Vec<LaneCount>,
@@ -75,7 +87,10 @@ pub(crate) struct FamilyReport {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct WalkReport {
     pub(crate) date: NaiveDate,
+    /// `s`, `w`, `b`: the positional schema-1 array.
     pub(crate) walks: [FamilyReport; 3],
+    /// `t`, reported beside the array as `today_walk`.
+    pub(crate) today_walk: FamilyReport,
 }
 
 pub(crate) enum VaultError {
@@ -108,6 +123,7 @@ pub(crate) fn build_report(bob_dir: &Path) -> Result<WalkReport, VaultError> {
             lanes_family(snapshot.as_ref(), plan.as_ref()),
             bank_family(bob_dir, today),
         ],
+        today_walk: today_family(bob_dir, today, plan.as_ref()),
     })
 }
 
@@ -150,6 +166,88 @@ fn review_family(snapshot: Result<&Snapshot, &String>) -> FamilyReport {
             commitments,
         }),
     }
+}
+
+fn today_family(
+    bob_dir: &Path,
+    today: NaiveDate,
+    plan: Result<&PlanConfig, &String>,
+) -> FamilyReport {
+    let meter = plan
+        .map_err(Clone::clone)
+        .and_then(|plan| saved_today_meter(bob_dir, today, plan));
+    match meter {
+        Ok(meter) => today_from_meter(&meter),
+        Err(reason) => unavailable("t", "today", &reason),
+    }
+}
+
+/// The link meter behind the TODAY badge, or why there is no badge.
+fn saved_today_meter(
+    bob_dir: &Path,
+    today: NaiveDate,
+    plan: &PlanConfig,
+) -> Result<PlanMeter, String> {
+    let day_file = pomodoro::day_file_for(bob_dir);
+    let relative = relative_day_file(&day_file, bob_dir);
+    if !is_todays_ledger(&day_file, today) {
+        return Err(format!("{relative} is not today's daily note"));
+    }
+    let contents =
+        fs::read_to_string(&day_file).map_err(|error| match error.kind() {
+            io::ErrorKind::NotFound => {
+                format!("no daily note for today: {relative}")
+            }
+            _ => format!("read {relative}: {error}"),
+        })?;
+    let budget = compute_for_saved_day(bob_dir, &day_file, &contents, plan);
+    if !budget.has_section {
+        return Err(format!("no Pomodoros section in {relative}"));
+    }
+    Ok(budget.links)
+}
+
+/// A dated `BOB_DAY_FILE` for another day never speaks for today. An undated
+/// override is taken as today's note, as the agenda and plan already do.
+fn is_todays_ledger(day_file: &Path, today: NaiveDate) -> bool {
+    day_file
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(pomodoro::parse_day_file_date)
+        .is_none_or(|date| date == today)
+}
+
+/// The only `t` projection: on exactly when the TODAY badge is red.
+fn today_from_meter(meter: &PlanMeter) -> FamilyReport {
+    let cap = usize::try_from(meter.cap).unwrap_or(usize::MAX);
+    let excess = meter.count.saturating_sub(cap);
+    let attention = excess > 0;
+    FamilyReport {
+        family: "t",
+        name: "today",
+        available: true,
+        attention,
+        tier: attention.then_some("over"),
+        label: attention.then(|| today_label(meter.count, meter.cap, excess)),
+        reason: None,
+        body: Some(FamilyBody::Today {
+            links: meter.count,
+            cap: meter.cap,
+            excess,
+        }),
+    }
+}
+
+/// The `today_walk` object for the idle agenda: present only when `day_file`
+/// is today's ledger and its already computed meter is over the cap.
+pub(crate) fn lit_today_json(
+    meter: &PlanMeter,
+    day_file: &Path,
+    today: NaiveDate,
+) -> Option<Value> {
+    let family = today_from_meter(meter);
+    (family.attention && is_todays_ledger(day_file, today))
+        .then(|| family_json(&family))
 }
 
 fn lanes_family(
@@ -378,6 +476,10 @@ pub(crate) fn review_label(walk: u32, commitments: u32, first: &str) -> String {
     }
 }
 
+pub(crate) fn today_label(links: usize, cap: u32, excess: usize) -> String {
+    format!("Today: {links}/{cap} links · {excess} over limit")
+}
+
 pub(crate) fn lanes_over_label(over: &[&LaneCount]) -> String {
     let parts = over
         .iter()
@@ -412,6 +514,7 @@ impl WalkReport {
             "schema_version": SCHEMA_VERSION,
             "date": self.date.format("%Y-%m-%d").to_string(),
             "walks": self.walks.iter().map(family_json).collect::<Vec<_>>(),
+            "today_walk": family_json(&self.today_walk),
         })
     }
 }
@@ -434,6 +537,12 @@ fn family_json(family: &FamilyReport) -> Value {
             object.insert(
                 "counts".to_string(),
                 json!({ "walk": walk, "commitments": commitments }),
+            );
+        }
+        Some(FamilyBody::Today { links, cap, excess }) => {
+            object.insert(
+                "counts".to_string(),
+                json!({ "links": links, "cap": cap, "excess": excess }),
             );
         }
         Some(FamilyBody::Lanes { lanes, excess }) => {
@@ -482,6 +591,64 @@ mod tests {
         assert_eq!(footer_tier_label("tickler"), "TICKS");
         assert_eq!(footer_tier_label("pending"), "WIP");
         assert_eq!(footer_tier_label("recurring"), "RECUR");
+    }
+
+    fn today_meter(count: usize, cap: u32) -> PlanMeter {
+        PlanMeter {
+            count,
+            cap,
+            over: count > cap as usize,
+            off_clock: 0,
+        }
+    }
+
+    #[test]
+    fn today_is_on_exactly_when_the_link_meter_is_over() {
+        for (count, cap, excess) in [
+            (0, 10, 0),
+            (9, 10, 0),
+            (10, 10, 0),
+            (11, 10, 1),
+            (12, 10, 2),
+            (4, 2, 2),
+        ] {
+            let meter = today_meter(count, cap);
+            let family = today_from_meter(&meter);
+            assert!(family.available);
+            assert_eq!(family.attention, meter.over, "{count}/{cap}");
+            assert_eq!(family.attention, excess > 0, "{count}/{cap}");
+            assert_eq!(family.tier, (excess > 0).then_some("over"));
+            assert_eq!(family.label.is_some(), excess > 0);
+            assert_eq!(
+                family.body,
+                Some(FamilyBody::Today {
+                    links: count,
+                    cap,
+                    excess
+                })
+            );
+        }
+        assert_eq!(
+            today_from_meter(&today_meter(12, 10)).label.as_deref(),
+            Some("Today: 12/10 links · 2 over limit")
+        );
+    }
+
+    #[test]
+    fn agenda_today_is_the_lit_walks_object_or_nothing() {
+        let today = NaiveDate::from_ymd_opt(2026, 11, 17).expect("date");
+        let ledger = Path::new("/bob/2026/20261117.md");
+        let over = today_meter(12, 10);
+        assert_eq!(
+            lit_today_json(&over, ledger, today),
+            Some(family_json(&today_from_meter(&over)))
+        );
+        // An undated override is today's note; another day's never is.
+        assert!(lit_today_json(&over, Path::new("/x/day.md"), today).is_some());
+        for other in ["/bob/2026/20261116.md", "/bob/2026/20261118_day.md"] {
+            assert_eq!(lit_today_json(&over, Path::new(other), today), None);
+        }
+        assert_eq!(lit_today_json(&today_meter(10, 10), ledger, today), None);
     }
 
     #[test]
