@@ -8,7 +8,10 @@ use super::model::{
 };
 use crate::native::{
     capture, capture_block_ids, capture_language,
-    capture_language::{CompletionContext, EditorItemParse, EditorMode},
+    capture_language::{
+        draft_refs::DraftOccurrence, CompletionContext, EditorItemParse,
+        EditorMode,
+    },
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -104,6 +107,12 @@ fn rows_from_parse(
     if !is_targetable(owner) {
         return Vec::new();
     }
+    // Inside a new project `-` names the bullet above, never the item
+    // before the project, so no item is a project row's previous task.
+    let owner_task = caret_owner(owner, cursor);
+    let is_previous = |item: &EditorItemParse| {
+        !owner_task.is_row() && item.index + 1 == owner.index
+    };
 
     let caret_query = field.query.starts_with('^');
     let query = field.query.strip_prefix('^').unwrap_or(&field.query);
@@ -119,7 +128,7 @@ fn rows_from_parse(
         .filter(|item| item.index != owner.index && is_targetable(item))
         .collect();
     targets.sort_by_key(|item| {
-        if item.index + 1 == owner.index {
+        if is_previous(item) {
             (0, 0)
         } else if item.index < owner.index {
             (1, owner.index - item.index)
@@ -131,7 +140,7 @@ fn rows_from_parse(
     targets
         .into_iter()
         .filter_map(|target| {
-            let relation = if target.index + 1 == owner.index {
+            let relation = if is_previous(target) {
                 DraftTaskRelation::Previous
             } else if target.index < owner.index {
                 DraftTaskRelation::Above
@@ -182,8 +191,13 @@ fn rows_from_parse(
                     replacement: token.clone(),
                 }]
             };
-            let disabled_reason = already_added(owner, target.index, kind)
-                .map(str::to_string)
+            let disabled_reason = names_target(
+                owner,
+                owner_task,
+                target.index,
+                kind,
+            )
+            .then(|| already_added_reason(kind).to_string())
                 .or_else(|| {
                     let changed = apply_edits(raw_text, &edits)?;
                     let reparsed = capture_language::parse_for_editor_with(
@@ -191,8 +205,12 @@ fn rows_from_parse(
                     );
                     let parsed_owner = reparsed.items.get(owner.index)?;
                     let parsed_target = reparsed.items.get(target.index)?;
-                    let resolved =
-                        resolved_target(parsed_owner, target.index, kind);
+                    let resolved = names_target(
+                        parsed_owner,
+                        owner_task,
+                        target.index,
+                        kind,
+                    );
                     let expected_id = if has_splice {
                         Some(
                             token
@@ -345,6 +363,15 @@ fn suggested_id(
         if let Some(id) = draft_item.block_id.as_ref() {
             used.insert(id.clone());
         }
+        // A new project's named and moved tasks share the draft's IDs.
+        for row in &draft_item.sub_bullets {
+            used.extend(row.task_id.iter().map(|id| id.block_id.clone()));
+            used.extend(
+                row.move_task
+                    .iter()
+                    .filter_map(|moved| moved.block_id.clone()),
+            );
+        }
         if let Some(target) = draft_item.dependency_target.as_ref()
             && let Some(id) = target.block_id.as_ref()
         {
@@ -377,72 +404,49 @@ fn suggested_id(
         .next()
 }
 
-fn already_added(
-    owner: &EditorItemParse,
-    target_index: usize,
-    kind: PickerKind,
-) -> Option<&'static str> {
-    let already = match kind.context {
-        CompletionContext::TaskDependency => {
-            owner.dependencies.iter().any(|entry| {
-                entry
-                    .draft_resolution
-                    .as_ref()
-                    .is_some_and(|r| r.item == target_index)
-            })
-        }
-        CompletionContext::BlockedTask => {
-            owner.blocked_tasks.iter().any(|entry| {
-                entry
-                    .draft_resolution
-                    .as_ref()
-                    .is_some_and(|r| r.item == target_index)
-            })
-        }
-        CompletionContext::RelationTo | CompletionContext::RelationFrom => {
-            let direction = if kind.context == CompletionContext::RelationTo {
-                capture_language::RelationDirection::To
-            } else {
-                capture_language::RelationDirection::From
-            };
-            owner.relations.iter().any(|entry| {
-                entry.direction == direction
-                    && entry.draft_resolution.as_ref().is_some_and(
-                        |resolution| resolution.item == target_index,
-                    )
-            })
-        }
-        _ => false,
-    };
-    already.then_some(match kind.context {
-        CompletionContext::TaskDependency => "already added as a prerequisite",
-        CompletionContext::BlockedTask => "already added as a dependent",
-        _ => "already linked",
-    })
+/// The task that owns a modifier typed at `cursor`: the new project's task
+/// row on that line, else the item itself.
+fn caret_owner(item: &EditorItemParse, cursor: usize) -> DraftOccurrence {
+    capture_language::editor_draft_project(item)
+        .into_iter()
+        .flat_map(|project| project.rows)
+        .filter(|row| row.not_a_task.is_none())
+        .find(|row| {
+            item.sub_bullets[row.sub_bullet]
+                .source
+                .as_ref()
+                .is_some_and(|line| (line.start..=line.end).contains(&cursor))
+        })
+        .map_or(DraftOccurrence::item(item.index), |row| {
+            DraftOccurrence::row(item.index, row.sub_bullet)
+        })
 }
 
-fn resolved_target(
+/// Whether `owner_task` on `owner` already names item `target_index` with
+/// this picker's modifier. Sibling rows and the target's own rows are other
+/// tasks, so neither counts.
+fn names_target(
     owner: &EditorItemParse,
+    owner_task: DraftOccurrence,
     target_index: usize,
     kind: PickerKind,
 ) -> bool {
+    let target = DraftOccurrence::item(target_index);
+    let names =
+        |owned: capture_language::RelationshipOwner,
+         resolution: Option<&capture_language::DraftResolution>| {
+            owned.occurrence(owner.index) == Some(owner_task)
+                && resolution.is_some_and(|found| found.target() == target)
+        };
     match kind.context {
-        CompletionContext::TaskDependency => {
-            owner.dependencies.iter().any(|entry| {
-                entry
-                    .draft_resolution
-                    .as_ref()
-                    .is_some_and(|r| r.item == target_index)
-            })
-        }
-        CompletionContext::BlockedTask => {
-            owner.blocked_tasks.iter().any(|entry| {
-                entry
-                    .draft_resolution
-                    .as_ref()
-                    .is_some_and(|r| r.item == target_index)
-            })
-        }
+        CompletionContext::TaskDependency => owner
+            .dependencies
+            .iter()
+            .any(|entry| names(entry.owner, entry.draft_resolution.as_ref())),
+        CompletionContext::BlockedTask => owner
+            .blocked_tasks
+            .iter()
+            .any(|entry| names(entry.owner, entry.draft_resolution.as_ref())),
         CompletionContext::RelationTo | CompletionContext::RelationFrom => {
             let direction = if kind.context == CompletionContext::RelationTo {
                 capture_language::RelationDirection::To
@@ -451,13 +455,18 @@ fn resolved_target(
             };
             owner.relations.iter().any(|entry| {
                 entry.direction == direction
-                    && entry
-                        .draft_resolution
-                        .as_ref()
-                        .is_some_and(|r| r.item == target_index)
+                    && names(entry.owner, entry.draft_resolution.as_ref())
             })
         }
         _ => false,
+    }
+}
+
+fn already_added_reason(kind: PickerKind) -> &'static str {
+    match kind.context {
+        CompletionContext::TaskDependency => "already added as a prerequisite",
+        CompletionContext::BlockedTask => "already added as a dependent",
+        _ => "already linked",
     }
 }
 

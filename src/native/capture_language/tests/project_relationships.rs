@@ -66,7 +66,11 @@ fn owned_rows(raw: &str) -> Vec<Row> {
     assert!(item.dependency_target.is_none(), "{raw:?}");
     assert_eq!(item.sub_bullets, executed.sub_bullets, "{raw:?}");
     for (owner, range) in entry_owners(item) {
-        assert_eq!(owner, RelationshipOwner::ProjectRow, "{raw:?} {range:?}");
+        let row = owner.sub_bullet().unwrap_or_else(|| {
+            panic!("{raw:?} {range:?}: {owner:?}");
+        });
+        let line = item.sub_bullets[row].source.as_ref().expect("source");
+        assert!(line.start < range.0 && range.1 <= line.end, "{raw:?}");
     }
     let rows = rows(&executed.sub_bullets);
     // Every modifier the editor lists landed on exactly one row.
@@ -436,7 +440,7 @@ fn unfinished_and_malformed_modifiers_keep_their_own_reports() {
     assert_eq!(edited.items[0].needs, vec![Need::BlockId]);
     assert_eq!(
         entry_owners(&edited.items[0])[0].0,
-        RelationshipOwner::ProjectRow
+        RelationshipOwner::ProjectRow { sub_bullet: 0 }
     );
     for raw in [
         "Plan @home^trip@\n- A ~~~home:milk",
@@ -470,35 +474,6 @@ fn escaped_and_protected_text_stays_text() {
             row("Do *home:bank", None, &["&home:milk"]),
         ]
     );
-}
-
-#[test]
-fn draft_references_on_rows_never_resolve_as_the_items() {
-    let raw =
-        "Buy milk\n\nPlan @home^trip@\n- A ^a\n- B &- *^a ~- ^b\n\nCall &-";
-    let edited = editor(raw);
-    assert!(codes(&edited).is_empty(), "{:?}", edited.diagnostics);
-    let project = &edited.items[1];
-    assert!(project
-        .dependencies
-        .iter()
-        .chain(&project.blocked_tasks)
-        .all(|entry| entry.draft_ref.is_some()
-            && entry.draft_resolution.is_none()));
-    assert!(project.relations[0].draft_resolution.is_none());
-    // `&-` after the project keeps today's target, the item before it.
-    let after = edited.items[2].dependencies[0]
-        .draft_resolution
-        .as_ref()
-        .expect("resolved");
-    assert_eq!(after.item, 1);
-
-    let executed = execute_draft(raw).expect("parses");
-    assert_eq!(
-        rows(&executed.items[1].parsed.sub_bullets)[1].2,
-        vec!["&-", "*^a", "~-"]
-    );
-    assert!(executed.items[1].parsed.dependencies.is_empty());
 }
 
 #[test]

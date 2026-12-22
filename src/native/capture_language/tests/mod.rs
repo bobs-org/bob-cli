@@ -148,6 +148,7 @@ mod notebook;
 mod past;
 mod place;
 mod pomodoro_merge;
+mod project_draft_refs;
 mod project_relationships;
 mod record;
 mod ref_grammar;

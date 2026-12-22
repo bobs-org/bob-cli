@@ -2,6 +2,10 @@
 
 use super::dependencies::*;
 use super::draft::*;
+use super::draft_refs::{
+    short_title, DraftDiagnostic, DraftItemTarget, DraftProject, DraftRefKind,
+    DraftRefUse, DraftTargetTable,
+};
 use super::editor_classify::*;
 use super::editor_model::*;
 use super::editor_pomodoro::*;
@@ -1240,7 +1244,7 @@ pub(crate) fn parse_for_editor_with(
     // Draft-local refs resolve after global inheritance so routes are
     // final; item diagnostics flow into the top-level parse like every
     // other item diagnostic.
-    attach_draft_ref_diagnostics(raw_text, &draft.items, &mut items);
+    attach_draft_ref_diagnostics(raw_text, &draft.items, &mut items, &options);
 
     let Some(first) = items.first() else {
         let mut spans = global_spans;
@@ -1734,204 +1738,58 @@ fn attach_draft_ref_diagnostics(
     raw_text: &str,
     raw_items: &[CaptureItem<'_>],
     items: &mut [EditorItemParse],
+    options: &EditorParseOptions<'_>,
 ) {
     attach_standalone_caret_ids(raw_text, items);
-    let targets: Vec<super::draft_refs::DraftItemTarget> = items
+    let targets: Vec<DraftItemTarget> = items
         .iter()
         .enumerate()
-        .map(|(position, item)| editor_draft_target(position, item))
+        .map(|(position, item)| {
+            editor_draft_target(
+                position,
+                item,
+                raw_items.get(position),
+                options,
+            )
+        })
         .collect();
-    let table = super::draft_refs::DraftTargetTable::build(targets);
+    let table = DraftTargetTable::build(targets);
     for diagnostic in table.duplicate_diagnostics() {
         push_draft_diagnostic(items, diagnostic);
     }
-    // Resolve every draft ref the item itself owns; resolved `&` / `*`
-    // edges feed the cycle check as (dependent, prerequisite) pairs. A
-    // project row's references are not resolved here: reading them as the
-    // item's would point `&-` at the previous item, not the previous task.
-    let mut edges: Vec<(usize, usize)> = Vec::new();
-    for index in 0..items.len() {
-        let pending = {
-            let item = &items[index];
-            let mut pending = Vec::new();
-            for (position, entry) in item.dependencies.iter().enumerate() {
-                if entry.owner == RelationshipOwner::Item
-                    && let Some(draft_ref) = entry.draft_ref.as_ref()
-                {
-                    pending.push((
-                        DependencyKind::Dependency,
-                        position,
-                        table.resolve(
-                            index,
-                            draft_ref,
-                            "&",
-                            (entry.start, entry.end),
-                        ),
-                    ));
-                }
-            }
-            for (position, entry) in item.blocked_tasks.iter().enumerate() {
-                if entry.owner == RelationshipOwner::Item
-                    && let Some(draft_ref) = entry.draft_ref.as_ref()
-                {
-                    pending.push((
-                        DependencyKind::BlockedTask,
-                        position,
-                        table.resolve(
-                            index,
-                            draft_ref,
-                            "*",
-                            (entry.start, entry.end),
-                        ),
-                    ));
-                }
-            }
-            for (position, entry) in item.relations.iter().enumerate() {
-                if entry.owner == RelationshipOwner::Item
-                    && let Some(draft_ref) = entry.draft_ref.as_ref()
-                {
-                    let sigil = match entry.direction {
-                        RelationDirection::To => "~",
-                        RelationDirection::From => "~~",
-                    };
-                    pending.push((
-                        DependencyKind::Relation,
-                        position,
-                        table.resolve(
-                            index,
-                            draft_ref,
-                            sigil,
-                            (entry.start, entry.end),
-                        ),
-                    ));
-                }
-            }
-            pending
-        };
-        // `&- *-` on one item is a self-loop, not a two-cycle: both
-        // edges resolve, but the item cannot depend on itself.
-        let self_loop = pending.iter().any(|(kind, position, result)| {
-            matches!(kind, DependencyKind::Dependency)
-                && result.is_ok()
-                && is_previous_edge(
-                    items[index]
-                        .dependencies
-                        .get(*position)
-                        .and_then(|entry| entry.draft_ref.as_ref()),
-                )
-        }) && pending.iter().any(|(kind, position, result)| {
-            matches!(kind, DependencyKind::BlockedTask)
-                && result.is_ok()
-                && is_previous_edge(
-                    items[index]
-                        .blocked_tasks
-                        .get(*position)
-                        .and_then(|entry| entry.draft_ref.as_ref()),
-                )
-        });
-        if self_loop
-            && let Some(position) =
-                pending.iter().find_map(|(kind, position, _)| {
-                    matches!(kind, DependencyKind::BlockedTask)
-                        .then_some(*position)
-                })
-        {
-            let entry = &items[index].blocked_tasks[position];
-            let range = (entry.start, entry.end);
-            let title = short_draft_title(&items[index].body);
-            push_draft_diagnostic(
-                items,
-                &super::draft_refs::DraftDiagnostic {
-                    code: "local_ref_self",
-                    message: format!("\"{title}\" cannot depend on itself"),
-                    range,
-                    item: index,
-                    rewrite: None,
-                },
-            );
+    let cycle = {
+        let (slots, uses): (Vec<_>, Vec<_>) =
+            editor_draft_uses(items).into_iter().unzip();
+        let found = table.resolve_all(&uses);
+        for refusal in &found.refusals {
+            push_draft_diagnostic(items, refusal);
         }
-        for (kind, position, result) in pending {
-            match result {
-                Ok(resolved) => {
-                    // A self-loop pair resolves but contributes no
-                    // cycle edge: the self diagnostic above owns it.
-                    // Other edges on the same item still count.
-                    let self_edge = self_loop && {
-                        let entry_ref = match kind {
-                            DependencyKind::Dependency => items[index]
-                                .dependencies
-                                .get(position)
-                                .and_then(|entry| entry.draft_ref.as_ref()),
-                            DependencyKind::BlockedTask => items[index]
-                                .blocked_tasks
-                                .get(position)
-                                .and_then(|entry| entry.draft_ref.as_ref()),
-                            DependencyKind::Relation => None,
-                        };
-                        matches!(
-                            entry_ref,
-                            Some(super::draft_refs::DraftRef::Previous)
-                        )
-                    };
-                    let edge = if self_edge {
-                        None
-                    } else {
-                        match kind {
-                            DependencyKind::Dependency => {
-                                Some((index, resolved.item))
-                            }
-                            DependencyKind::BlockedTask => {
-                                match items[index]
-                                    .blocked_tasks
-                                    .get(position)
-                                    .and_then(|entry| entry.draft_ref.as_ref())
-                                {
-                                    Some(
-                                        super::draft_refs::DraftRef::Previous,
-                                    ) => Some((index - 1, index)),
-                                    _ => Some((resolved.item, index)),
-                                }
-                            }
-                            DependencyKind::Relation => None,
-                        }
-                    };
-                    if let Some(edge) = edge {
-                        edges.push(edge);
-                    }
-                    let resolution = DraftResolution {
-                        item: resolved.item,
-                        text: resolved.text.clone(),
-                        span: resolved.span,
-                    };
-                    let item = &mut items[index];
-                    match kind {
-                        DependencyKind::Dependency => {
-                            if let Some(entry) =
-                                item.dependencies.get_mut(position)
-                            {
-                                entry.draft_resolution = Some(resolution);
-                            }
-                        }
-                        DependencyKind::BlockedTask => {
-                            if let Some(entry) =
-                                item.blocked_tasks.get_mut(position)
-                            {
-                                entry.draft_resolution = Some(resolution);
-                            }
-                        }
-                        DependencyKind::Relation => {
-                            if let Some(entry) =
-                                item.relations.get_mut(position)
-                            {
-                                entry.draft_resolution = Some(resolution);
-                            }
-                        }
-                    }
+        for (slot, resolved) in slots.into_iter().zip(found.resolved) {
+            let Some(resolved) = resolved else {
+                continue;
+            };
+            let resolution = Some(DraftResolution {
+                item: resolved.target.item,
+                sub_bullet: resolved.target.sub_bullet,
+                text: resolved.text,
+                span: resolved.span,
+            });
+            let item = &mut items[slot.item];
+            match slot.kind {
+                DraftRefKind::WaitsOn => {
+                    item.dependencies[slot.entry].draft_resolution = resolution;
                 }
-                Err(diagnostic) => push_draft_diagnostic(items, &diagnostic),
+                DraftRefKind::Blocks => {
+                    item.blocked_tasks[slot.entry].draft_resolution =
+                        resolution;
+                }
+                DraftRefKind::Relation(_) => {
+                    item.relations[slot.entry].draft_resolution = resolution;
+                }
             }
         }
-    }
+        found.cycle
+    };
     // Colon/caret shorthand shapes, skipped per-item above, with a
     // rewrite when the `^id` names a draft task.
     for (raw_item, item) in raw_items.iter().zip(items.iter_mut()) {
@@ -1977,27 +1835,75 @@ fn attach_draft_ref_diagnostics(
             });
         }
     }
-    if let Some(diagnostic) = table.check_cycles(&edges) {
+    if let Some(diagnostic) = cycle {
         push_draft_diagnostic(items, &diagnostic);
     }
 }
 
-/// Which entry list a pending draft resolution belongs to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum DependencyKind {
-    Dependency,
-    BlockedTask,
-    Relation,
+/// Where one draft-local modifier sits: its item, its family, and its index
+/// in that family's entry list.
+#[derive(Debug, Clone, Copy)]
+struct DraftRefSlot {
+    item: usize,
+    kind: DraftRefKind,
+    entry: usize,
 }
 
-/// Whether a resolved draft edge is a previous-token edge.
-fn is_previous_edge(draft_ref: Option<&super::draft_refs::DraftRef>) -> bool {
-    matches!(draft_ref, Some(super::draft_refs::DraftRef::Previous))
+/// Every draft-local modifier that some task owns, grouped by owner: each
+/// item's own first, then its rows' in order.
+fn editor_draft_uses(
+    items: &[EditorItemParse],
+) -> Vec<(DraftRefSlot, DraftRefUse<'_>)> {
+    let mut uses = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        for (kind, entries) in [
+            (DraftRefKind::WaitsOn, &item.dependencies),
+            (DraftRefKind::Blocks, &item.blocked_tasks),
+        ] {
+            uses.extend(entries.iter().enumerate().filter_map(
+                |(entry, found)| {
+                    let slot = DraftRefSlot {
+                        item: index,
+                        kind,
+                        entry,
+                    };
+                    let used = DraftRefUse {
+                        owner: found.owner.occurrence(index)?,
+                        kind,
+                        draft_ref: found.draft_ref.as_ref()?,
+                        range: (found.start, found.end),
+                    };
+                    Some((slot, used))
+                },
+            ));
+        }
+        uses.extend(item.relations.iter().enumerate().filter_map(
+            |(entry, found)| {
+                let kind = DraftRefKind::Relation(found.direction);
+                let slot = DraftRefSlot {
+                    item: index,
+                    kind,
+                    entry,
+                };
+                let used = DraftRefUse {
+                    owner: found.owner.occurrence(index)?,
+                    kind,
+                    draft_ref: found.draft_ref.as_ref()?,
+                    range: (found.start, found.end),
+                };
+                Some((slot, used))
+            },
+        ));
+    }
+    uses.sort_by_key(|(_, found): &(DraftRefSlot, DraftRefUse<'_>)| {
+        found.owner
+    });
+    uses
 }
 
 fn push_draft_diagnostic(
     items: &mut [EditorItemParse],
-    diagnostic: &super::draft_refs::DraftDiagnostic,
+    diagnostic: &DraftDiagnostic,
 ) {
     if let Some(item) = items.get_mut(diagnostic.item) {
         item.diagnostics.push(Diagnostic {
@@ -2011,29 +1917,27 @@ fn push_draft_diagnostic(
 }
 
 /// One parsed editor item as the draft table sees it. Anchors only name
-/// tasks this capture creates (`Task`, `PomodoroTask`, project notes);
-/// existing-task selections never anchor.
+/// tasks this capture creates (`Task`, `PomodoroTask`, a new project's
+/// rows); existing-task selections never anchor.
 fn editor_draft_target(
     position: usize,
     item: &EditorItemParse,
-) -> super::draft_refs::DraftItemTarget {
-    let (can_be_target, project_note) = match item.mode {
+    raw_item: Option<&CaptureItem<'_>>,
+    options: &EditorParseOptions<'_>,
+) -> DraftItemTarget {
+    let can_be_target = matches!(
+        item.mode,
         EditorMode::Task
-        | EditorMode::TaskDependency
-        | EditorMode::TaskToggle
-        | EditorMode::SubBullet
-        | EditorMode::PomodoroLink
-        | EditorMode::PomodoroTask => (true, false),
-        EditorMode::ProjectNote | EditorMode::PomodoroProjectNote => {
-            (true, true)
-        }
-        _ => (false, false),
-    };
+            | EditorMode::TaskDependency
+            | EditorMode::TaskToggle
+            | EditorMode::SubBullet
+            | EditorMode::PomodoroLink
+            | EditorMode::PomodoroTask
+            | EditorMode::ProjectNote
+            | EditorMode::PomodoroProjectNote
+    );
     let explicit_id = match item.mode {
-        EditorMode::Task
-        | EditorMode::PomodoroTask
-        | EditorMode::ProjectNote
-        | EditorMode::PomodoroProjectNote => item.block_id.clone(),
+        EditorMode::Task | EditorMode::PomodoroTask => item.block_id.clone(),
         _ => None,
     };
     let kind_word = if item.mode == EditorMode::Incomplete {
@@ -2041,17 +1945,43 @@ fn editor_draft_target(
     } else {
         dependency_owner_mode_word(item.mode).to_string()
     };
-    super::draft_refs::DraftItemTarget {
+    let mut project = editor_draft_project(item);
+    let mut id_span = draft_id_span(item);
+    let mut title_span = Some((item.start, item.end));
+    // A project's rows and moves carry block-ID spans of their own, and its
+    // seal may sit on one of those lines: only the header describes `^prj`.
+    if let Some(project) = project.as_mut() {
+        locate_draft_rows(project, item, raw_item, options);
+    }
+    if project.is_some()
+        && let Some(header) = raw_item
+            .and_then(|raw_item| raw_item.lines.first().map(|line| line.raw))
+    {
+        id_span = item
+            .spans
+            .iter()
+            .rev()
+            .find(|span| {
+                matches!(
+                    span.kind,
+                    SpanKind::TaskBlockId | SpanKind::PomodoroBlockId
+                ) && span.end <= header.end
+            })
+            .map(|span| (span.start, span.end));
+        title_span = line_title_range(&header, true, &item.spans, options)
+            .or(title_span);
+    }
+    DraftItemTarget {
         index: position,
         route: item.route.clone(),
         explicit_id,
         can_be_target,
         multi_target: !item.targets.is_empty(),
-        project_note,
-        title: short_draft_title(&item.body),
+        project,
+        title: short_title(&item.body),
         kind_word,
-        id_span: draft_id_span(item),
-        title_span: Some((item.start, item.end)),
+        id_span,
+        title_span,
         list_key: item
             .list
             .as_ref()
@@ -2059,18 +1989,113 @@ fn editor_draft_target(
     }
 }
 
-/// First line of an item body, trimmed and shortened for messages.
-fn short_draft_title(body: &str) -> String {
-    const LIMIT: usize = 60;
-    let first = body.lines().next().unwrap_or_default().trim();
-    if first.len() <= LIMIT {
-        return first.to_string();
+/// The new project an editor item creates, with its rows. An unfinished ID
+/// or move turns the item `Incomplete`, but the seal still names a project
+/// and its other rows keep their references.
+pub(crate) fn editor_draft_project(
+    item: &EditorItemParse,
+) -> Option<DraftProject> {
+    let sealed = matches!(
+        item.mode,
+        EditorMode::ProjectNote | EditorMode::PomodoroProjectNote
+    ) || (item.mode == EditorMode::Incomplete
+        && super::completion::has_sealed_project_note_marker(item));
+    let slug = item.block_id.as_deref().filter(|_| sealed)?;
+    Some(DraftProject::new(
+        item.route.as_deref(),
+        slug,
+        &item.sub_bullets,
+    ))
+}
+
+/// Exact source ranges for one project's rows: each task ID token, and each
+/// title without its markers.
+fn locate_draft_rows(
+    project: &mut DraftProject,
+    item: &EditorItemParse,
+    raw_item: Option<&CaptureItem<'_>>,
+    options: &EditorParseOptions<'_>,
+) {
+    for row in &mut project.rows {
+        let Some(source) = item.sub_bullets[row.sub_bullet].source.as_ref()
+        else {
+            continue;
+        };
+        row.id_span = row.explicit_id.as_ref().and_then(|_| {
+            item.spans
+                .iter()
+                .find(|span| {
+                    span.kind == SpanKind::ProjectTaskBlockId
+                        && source.start <= span.start
+                        && span.end <= source.end
+                })
+                .map(|span| (span.start, span.end))
+        });
+        row.title_span = raw_item
+            .and_then(|raw_item| {
+                raw_item
+                    .lines
+                    .iter()
+                    .find(|line| line.raw.start == source.start)
+            })
+            .and_then(|line| match classify_authored_line(line.raw) {
+                AuthoredLineClass::Item(authored) => line_title_range(
+                    &RawLine {
+                        text: authored.body,
+                        start: authored.body_start,
+                        end: line.raw.end,
+                    },
+                    false,
+                    &item.spans,
+                    options,
+                ),
+                _ => None,
+            });
     }
-    let mut end = LIMIT;
-    while !first.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}…", &first[..end])
+}
+
+/// The range of a project line's own text: what is left once its markers,
+/// task ID, and leading checkbox are set aside, escapes included. `spans`
+/// are the item's, which hold the `%` and `#` markers a single line's own
+/// parse leaves in its body.
+fn line_title_range(
+    line: &RawLine<'_>,
+    header: bool,
+    spans: &[Span],
+    options: &EditorParseOptions<'_>,
+) -> Option<(usize, usize)> {
+    let parsed = parse_editor_line_with(
+        tokenize_line_with_spans(line),
+        line.text,
+        line.start,
+        header,
+        !header,
+        &[],
+        !header,
+        options.priority_level_count,
+        options.task_tag_catalog(),
+    );
+    let is_title = |token: &&Token<'_>| {
+        !spans.iter().any(|span| {
+            matches!(
+                span.kind,
+                SpanKind::TaskType
+                    | SpanKind::Schedule
+                    | SpanKind::Snooze
+                    | SpanKind::Priority
+                    | SpanKind::Fresh
+                    | SpanKind::TaskTagSigil
+                    | SpanKind::TaskTag
+                    | SpanKind::Directive
+            ) && span.start < token.end
+                && token.start < span.end
+        })
+    };
+    let start = parsed.body_tokens.iter().find(is_title)?.start;
+    let end = parsed.body_tokens.iter().rev().find(is_title)?.end;
+    let text = line.text.get(start - line.start..end - line.start)?;
+    let (_, title) = split_leading_checkbox(text);
+    (!title.is_empty()).then(|| (end - title.len(), end))
 }
 
 /// The explicit `^id` / `:id` token range for `resolved_span`: the last

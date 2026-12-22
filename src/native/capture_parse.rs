@@ -907,8 +907,16 @@ struct ParseRelation {
     label_range: Option<SourceRange>,
     #[serde(skip_serializing_if = "Option::is_none")]
     draft_ref: Option<capture_language::draft_refs::DraftRef>,
+    /// Zero-based index into the owning item's `sub_bullets`, when a new
+    /// project's task row owns the modifier.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    owner_sub_bullet: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     resolved_item: Option<usize>,
+    /// Zero-based index into the resolved item's `sub_bullets`, when the
+    /// target is a new project's task row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resolved_sub_bullet: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     resolved_text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -930,8 +938,16 @@ struct ParseDependency {
     quoted: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     draft_ref: Option<capture_language::draft_refs::DraftRef>,
+    /// Zero-based index into the owning item's `sub_bullets`, when a new
+    /// project's task row owns the modifier.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    owner_sub_bullet: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     resolved_item: Option<usize>,
+    /// Zero-based index into the resolved item's `sub_bullets`, when the
+    /// target is a new project's task row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resolved_sub_bullet: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     resolved_text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2436,7 +2452,10 @@ fn parse_dependencies(entries: &[DependencyEntry]) -> Vec<ParseDependency> {
                 block_id: entry.block_id.clone(),
                 quoted: entry.quoted,
                 draft_ref: entry.draft_ref.clone(),
+                owner_sub_bullet: entry.owner.sub_bullet(),
                 resolved_item: resolution.map(|resolved| resolved.item),
+                resolved_sub_bullet: resolution
+                    .and_then(|resolved| resolved.sub_bullet),
                 resolved_text: resolution.map(|resolved| resolved.text.clone()),
                 resolved_span: resolution.and_then(|resolved| {
                     resolved.span.map(|(start, end)| SourceRange { start, end })
@@ -2473,7 +2492,10 @@ fn parse_relations(entries: &[RelationEntry]) -> Vec<ParseRelation> {
                 label: entry.label.clone(),
                 label_range,
                 draft_ref: entry.draft_ref.clone(),
+                owner_sub_bullet: entry.owner.sub_bullet(),
                 resolved_item: resolution.map(|resolved| resolved.item),
+                resolved_sub_bullet: resolution
+                    .and_then(|resolved| resolved.sub_bullet),
                 resolved_text: resolution.map(|resolved| resolved.text.clone()),
                 resolved_span: resolution.and_then(|resolved| {
                     resolved.span.map(|(start, end)| SourceRange { start, end })

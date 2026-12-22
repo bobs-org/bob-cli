@@ -6,21 +6,67 @@
 //! classify the tokens, and this module resolves them against a
 //! [`DraftTargetTable`] built from the parsed items of one draft.
 //!
+//! A sealed project note contributes its own `^prj` task plus one node per
+//! first-level bullet, so `-` and `^id` reach a project's tasks exactly as
+//! they reach top-level ones.
+//!
 //! Both `capture-parse` (through `editor_parse.rs`) and `bob capture`
 //! share the table, so diagnostics and refusal messages are identical.
 
+use std::collections::HashMap;
+
 use serde::Serialize;
 
-use super::editor_model::DiagnosticRewrite;
+use crate::native::capture_project_note::project_note_basename;
+
+use super::drawer_bullet::first_level_groups;
+use super::editor_model::{DiagnosticRewrite, RelationDirection};
+use super::model::AuthoredSubBullet;
+use super::project_relationships::structural_row_word;
+use super::project_tasks::split_leading_checkbox;
 
 /// A draft-local reference carried by a complete `&` / `*` / `~` / `~~`
-/// modifier. `Previous` is the `-` form (the previous task item);
+/// modifier. `Previous` is the `-` form (the previous task item, or the
+/// previous first-level bullet inside a new project);
 /// `Anchor` is the `^<id>` form (the draft task with that explicit ID).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum DraftRef {
     Previous,
     Anchor { block_id: String },
+}
+
+/// One task occurrence in an expanded draft: a top-level item, or one
+/// first-level bullet of the project that item creates. Occurrences order
+/// like the draft, with an item before its bullets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct DraftOccurrence {
+    /// Zero-based item, in draft order.
+    pub(crate) item: usize,
+    /// Zero-based index into that item's `sub_bullets`. `None` is the item
+    /// itself.
+    pub(crate) sub_bullet: Option<usize>,
+}
+
+impl DraftOccurrence {
+    pub(crate) fn item(item: usize) -> Self {
+        Self {
+            item,
+            sub_bullet: None,
+        }
+    }
+
+    pub(crate) fn row(item: usize, sub_bullet: usize) -> Self {
+        Self {
+            item,
+            sub_bullet: Some(sub_bullet),
+        }
+    }
+
+    /// Whether this is a new project's task row, not an item.
+    pub(crate) fn is_row(self) -> bool {
+        self.sub_bullet.is_some()
+    }
 }
 
 /// One parsed draft item as the target table sees it. Both the editor
@@ -30,7 +76,8 @@ pub(crate) enum DraftRef {
 pub(crate) struct DraftItemTarget {
     /// Zero-based occurrence in draft order.
     pub(crate) index: usize,
-    /// Effective destination route, when the item names one.
+    /// Effective destination route, when the item names one. A project
+    /// keeps its parent note here; [`DraftProject::note`] is its own.
     pub(crate) route: Option<String>,
     /// Explicit block ID the item's task is created with, when one is
     /// named (`@route^id`, `@route:id` creates, list `- text ^id` /
@@ -41,9 +88,9 @@ pub(crate) struct DraftItemTarget {
     pub(crate) can_be_target: bool,
     /// Whether the item fans out to several tasks (`@a+x @b+y`).
     pub(crate) multi_target: bool,
-    /// Whether the item is a project-note creation (`@area^slug@`): a
-    /// previous-token target resolves to its `^prj` task.
-    pub(crate) project_note: bool,
+    /// The project this item creates (`@area^slug@`), with its rows. A
+    /// previous-token target resolves to the project's `^prj` task.
+    pub(crate) project: Option<DraftProject>,
     /// Short title for messages (the item body, trimmed).
     pub(crate) title: String,
     /// Human kind word for `local_ref_not_a_task` (`notebook note`,
@@ -61,6 +108,88 @@ pub(crate) struct DraftItemTarget {
     pub(crate) list_key: Option<(usize, usize)>,
 }
 
+/// The new project one item creates.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DraftProject {
+    /// The seal's slug. It names the note, so it never anchors a task.
+    pub(crate) slug: String,
+    /// Route of the note the project creates, when its parent is known.
+    pub(crate) note: Option<String>,
+    /// First-level bullets in source order, structural ones included.
+    pub(crate) rows: Vec<DraftRowTarget>,
+}
+
+impl DraftProject {
+    /// Map a sealed project's bullets to draft rows. The editor, execution,
+    /// and completion all come through here, so they agree on every row.
+    pub(crate) fn new(
+        parent_route: Option<&str>,
+        slug: &str,
+        sub_bullets: &[AuthoredSubBullet],
+    ) -> Self {
+        let rows = first_level_groups(sub_bullets)
+            .into_iter()
+            .map(|(sub_bullet, _)| {
+                let row = &sub_bullets[sub_bullet];
+                let not_a_task = structural_row_word(row);
+                let (_, text) = split_leading_checkbox(row.body.trim());
+                DraftRowTarget {
+                    sub_bullet,
+                    explicit_id: row
+                        .task_id
+                        .as_ref()
+                        .filter(|_| not_a_task.is_none())
+                        .map(|id| id.block_id.clone()),
+                    title: short_title(text),
+                    not_a_task,
+                    id_span: None,
+                    title_span: None,
+                }
+            })
+            .collect();
+        Self {
+            slug: slug.to_string(),
+            note: parent_route.map(|route| {
+                let file = project_note_basename(route, slug);
+                file.strip_suffix(".md").unwrap_or(&file).to_string()
+            }),
+            rows,
+        }
+    }
+}
+
+/// One first-level bullet of a new project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DraftRowTarget {
+    /// Index into the item's `sub_bullets`.
+    pub(crate) sub_bullet: usize,
+    /// Authored `^id` / `:id`. A moved ID never lands here: it names a task
+    /// that already exists.
+    pub(crate) explicit_id: Option<String>,
+    /// Short title without its checkbox.
+    pub(crate) title: String,
+    /// What the bullet is, when it is not a task of its own.
+    pub(crate) not_a_task: Option<&'static str>,
+    /// Absolute range of the row's ID, when the caller knows it.
+    pub(crate) id_span: Option<(usize, usize)>,
+    /// Absolute range of the row's title text, when the caller knows it.
+    pub(crate) title_span: Option<(usize, usize)>,
+}
+
+/// First line of a task's text, trimmed and shortened for messages.
+pub(crate) fn short_title(body: &str) -> String {
+    const LIMIT: usize = 60;
+    let first = body.lines().next().unwrap_or_default().trim();
+    if first.len() <= LIMIT {
+        return first.to_string();
+    }
+    let mut end = LIMIT;
+    while !first.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…", &first[..end])
+}
+
 /// One draft-local diagnostic: a stable code, the teaching message, the
 /// offending range, the owning item, and an optional one-click rewrite.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,286 +201,536 @@ pub(crate) struct DraftDiagnostic {
     pub(crate) rewrite: Option<DiagnosticRewrite>,
 }
 
-/// A resolved reference: the target item plus what `capture-parse`
+/// A resolved reference: the target task plus what `capture-parse`
 /// reports for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ResolvedDraftRef {
-    /// Target item occurrence.
-    pub(crate) item: usize,
-    /// Target item title.
+    pub(crate) target: DraftOccurrence,
+    /// Target task title.
     pub(crate) text: String,
     /// The target's `^id` / `:id` token, or its title text for an
     /// unnamed previous-token target.
     pub(crate) span: Option<(usize, usize)>,
 }
 
-/// The lexical pre-pass over one draft: the target table plus every
-/// draft-local refusal. Built with no disk I/O.
+/// What a modifier says about the draft task it names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DraftRefKind {
+    /// `&`: the owner waits on the target.
+    WaitsOn,
+    /// `*`: the target waits on the owner.
+    Blocks,
+    /// `~` / `~~`: a relation, which never schedules anything.
+    Relation(RelationDirection),
+}
+
+impl DraftRefKind {
+    pub(crate) fn sigil(self) -> &'static str {
+        match self {
+            Self::WaitsOn => "&",
+            Self::Blocks => "*",
+            Self::Relation(RelationDirection::To) => "~",
+            Self::Relation(RelationDirection::From) => "~~",
+        }
+    }
+}
+
+/// One draft-local modifier and the task that owns it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct DraftRefUse<'a> {
+    pub(crate) owner: DraftOccurrence,
+    pub(crate) kind: DraftRefKind,
+    pub(crate) draft_ref: &'a DraftRef,
+    /// Whole-modifier range.
+    pub(crate) range: (usize, usize),
+}
+
+/// Every draft-local reference of one draft, resolved together.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct DraftResolutions {
+    /// One entry per use, in the order given. `None` was refused.
+    pub(crate) resolved: Vec<Option<ResolvedDraftRef>>,
+    /// Refused references in owner order.
+    pub(crate) refusals: Vec<DraftDiagnostic>,
+    /// The first dependency cycle among the resolved references.
+    pub(crate) cycle: Option<DraftDiagnostic>,
+}
+
+/// Why a node cannot be a previous-token target.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum NodeRefusal {
+    MultiTarget,
+    NotATask(String),
+}
+
+/// One node of the draft graph.
+#[derive(Debug, Clone)]
+struct DraftNode {
+    occurrence: DraftOccurrence,
+    /// Route of the note the task is written to, when known.
+    home: Option<String>,
+    /// Explicit ID other tasks can name.
+    anchor: Option<String>,
+    /// The slug of a project's own node.
+    slug: Option<String>,
+    refusal: Option<NodeRefusal>,
+    title: String,
+    id_span: Option<(usize, usize)>,
+    title_span: Option<(usize, usize)>,
+    list_key: Option<(usize, usize)>,
+}
+
+impl DraftNode {
+    fn span(&self) -> Option<(usize, usize)> {
+        self.id_span.or(self.title_span)
+    }
+
+    /// The block ID this node takes in its own note. A new project always
+    /// takes `^prj`.
+    fn claimed_id(&self) -> Option<&str> {
+        if self.slug.is_some() {
+            return Some("prj");
+        }
+        self.anchor.as_deref()
+    }
+}
+
+/// Two draft tasks that claim one ID in one note.
+#[derive(Debug, Clone)]
+struct DuplicateId {
+    diagnostic: DraftDiagnostic,
+    /// Whether either task belongs to a new project.
+    in_project: bool,
+}
+
+/// The lexical pre-pass over one draft: a dense graph of its tasks plus
+/// every draft-local refusal. Built with no disk I/O.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct DraftTargetTable {
-    items: Vec<DraftItemTarget>,
-    duplicates: Vec<DraftDiagnostic>,
+    /// Items and project rows in document order.
+    nodes: Vec<DraftNode>,
+    /// The node `-` names from each node: the item before an item, the
+    /// bullet before a project's bullet. Never crosses between the two.
+    previous: Vec<Option<usize>>,
+    /// The project node each node lives under: the item of a row, and the
+    /// new project whose note an item is filed into.
+    container: Vec<Option<usize>>,
+    positions: HashMap<DraftOccurrence, usize>,
+    duplicates: Vec<DuplicateId>,
 }
 
 impl DraftTargetTable {
     /// Build the table, reporting `duplicate_capture_block_id` for two
     /// draft tasks that request the same ID in the same destination note.
     pub(crate) fn build(items: Vec<DraftItemTarget>) -> Self {
-        let mut table = Self {
-            items,
-            duplicates: Vec::new(),
-        };
+        let mut table = Self::default();
+        // The note each item is filed into; a project's is its parent.
+        let mut filed_into: Vec<(usize, Option<String>)> = Vec::new();
+        let mut previous_item = None;
+        for item in items {
+            let refusal = if item.multi_target {
+                Some(NodeRefusal::MultiTarget)
+            } else if !item.can_be_target {
+                Some(NodeRefusal::NotATask(item.kind_word))
+            } else {
+                None
+            };
+            let (slug, note, rows) = match item.project {
+                Some(project) => {
+                    (Some(project.slug), project.note, project.rows)
+                }
+                None => (None, item.route.clone(), Vec::new()),
+            };
+            let position = table.push(
+                DraftNode {
+                    occurrence: DraftOccurrence::item(item.index),
+                    home: note.clone(),
+                    anchor: item.explicit_id.filter(|_| slug.is_none()),
+                    slug,
+                    refusal,
+                    title: item.title,
+                    id_span: item.id_span,
+                    title_span: item.title_span,
+                    list_key: item.list_key,
+                },
+                previous_item,
+                None,
+            );
+            filed_into.push((position, item.route));
+            previous_item = Some(position);
+            let mut previous_row = None;
+            for row in rows {
+                previous_row = Some(table.push(
+                    DraftNode {
+                        occurrence: DraftOccurrence::row(
+                            item.index,
+                            row.sub_bullet,
+                        ),
+                        home: note.clone(),
+                        anchor: row.explicit_id,
+                        slug: None,
+                        refusal: row.not_a_task.map(|word| {
+                            NodeRefusal::NotATask(word.to_string())
+                        }),
+                        title: row.title,
+                        id_span: row.id_span,
+                        title_span: row.title_span,
+                        list_key: None,
+                    },
+                    previous_row,
+                    Some(position),
+                ));
+            }
+        }
+        table.contain_filed_items(&filed_into);
         table.check_duplicates();
         table
     }
 
-    /// Every duplicate-ID diagnostic, in item order.
-    pub(crate) fn duplicate_diagnostics(&self) -> &[DraftDiagnostic] {
-        &self.duplicates
+    fn push(
+        &mut self,
+        node: DraftNode,
+        previous: Option<usize>,
+        container: Option<usize>,
+    ) -> usize {
+        let position = self.nodes.len();
+        self.positions.insert(node.occurrence, position);
+        self.nodes.push(node);
+        self.previous.push(previous);
+        self.container.push(container);
+        position
     }
 
-    fn check_duplicates(&mut self) {
-        // (route key, id) -> first item index. Items without a route key
-        // cannot collide: an unrouted task lands in the inbox by a rule
-        // the table cannot see, so only routed duplicates refuse here.
-        let mut seen: Vec<(String, String, usize)> = Vec::new();
-        for item in &self.items {
-            let (Some(route), Some(id)) =
-                (item.route.as_ref(), item.explicit_id.as_ref())
-            else {
-                continue;
-            };
-            if let Some((_, _, first)) =
-                seen.iter().find(|(seen_route, seen_id, seen_index)| {
-                    seen_route == route
-                        && seen_id == id
-                        && !Self::same_list(&self.items[*seen_index], item)
-                })
+    /// An item filed into a note this draft creates belongs to that
+    /// project, and so does a sub-project.
+    fn contain_filed_items(&mut self, filed_into: &[(usize, Option<String>)]) {
+        let mut projects: HashMap<&str, usize> = HashMap::new();
+        for (position, node) in self.nodes.iter().enumerate() {
+            if node.slug.is_some()
+                && let Some(note) = node.home.as_deref()
             {
-                let first = *first;
-                let range = item
-                    .id_span
-                    .unwrap_or_else(|| item.title_span.unwrap_or((0, 0)));
-                self.duplicates.push(DraftDiagnostic {
-                    code: "duplicate_capture_block_id",
-                    item: item.index,
-                    message: format!(
-                        "two tasks in this capture both request `^{id}` in \
-                         `{route}.md` (items {} and {})",
-                        first + 1,
-                        item.index + 1,
-                    ),
-                    range,
-                    rewrite: None,
-                });
-            } else {
-                seen.push((route.clone(), id.clone(), item.index));
+                projects.entry(note).or_insert(position);
             }
+        }
+        for (position, route) in filed_into {
+            self.container[*position] = route
+                .as_deref()
+                .and_then(|route| projects.get(route).copied())
+                .filter(|project| project != position);
         }
     }
 
-    /// Whether two items share one capture list: pairs the list path
-    /// already diagnoses stay out of the table's duplicate check.
-    fn same_list(first: &DraftItemTarget, second: &DraftItemTarget) -> bool {
-        first.list_key.is_some() && first.list_key == second.list_key
+    /// Every duplicate-ID diagnostic, in document order.
+    pub(crate) fn duplicate_diagnostics(
+        &self,
+    ) -> impl Iterator<Item = &DraftDiagnostic> {
+        self.duplicates
+            .iter()
+            .map(|duplicate| &duplicate.diagnostic)
     }
 
-    /// Whether any draft task carries the explicit ID. Project-note
-    /// creations never anchor: their slug names the note, whose task is
-    /// `^prj`.
+    /// The first duplicate that involves a new project. Execution refuses
+    /// it here; every other duplicate stays with the writer that finds it.
+    pub(crate) fn project_duplicate(&self) -> Option<&DraftDiagnostic> {
+        self.duplicates
+            .iter()
+            .find(|duplicate| duplicate.in_project)
+            .map(|duplicate| &duplicate.diagnostic)
+    }
+
+    fn check_duplicates(&mut self) {
+        // (note, id) -> the nodes that claimed it. Nodes without a known
+        // note cannot collide: an unrouted task lands in the inbox by a rule
+        // the table cannot see, so only routed duplicates refuse here.
+        let mut seen: HashMap<(&str, &str), Vec<usize>> = HashMap::new();
+        let mut duplicates = Vec::new();
+        for (position, node) in self.nodes.iter().enumerate() {
+            let (Some(home), Some(id)) =
+                (node.home.as_deref(), node.claimed_id())
+            else {
+                continue;
+            };
+            let claimed = seen.entry((home, id)).or_default();
+            let Some(first) = claimed
+                .iter()
+                .map(|first| &self.nodes[*first])
+                .find(|first| !Self::diagnosed_together(first, node))
+            else {
+                claimed.push(position);
+                continue;
+            };
+            let numbers = format!(
+                "(items {} and {})",
+                first.occurrence.item + 1,
+                node.occurrence.item + 1,
+            );
+            let message = if first.slug.is_some() && node.slug.is_some() {
+                format!(
+                    "two projects in this capture both create `{home}.md` \
+                     {numbers}"
+                )
+            } else {
+                format!(
+                    "two tasks in this capture both request `^{id}` in \
+                     `{home}.md` {numbers}"
+                )
+            };
+            let new_project = |node: &DraftNode| {
+                node.slug.is_some() || node.occurrence.is_row()
+            };
+            duplicates.push(DuplicateId {
+                in_project: new_project(first) || new_project(node),
+                diagnostic: DraftDiagnostic {
+                    code: "duplicate_capture_block_id",
+                    item: node.occurrence.item,
+                    message,
+                    range: node.span().unwrap_or((0, 0)),
+                    rewrite: None,
+                },
+            });
+        }
+        self.duplicates = duplicates;
+    }
+
+    /// Whether another pass already diagnoses this pair: bullets of one
+    /// capture list, or rows of one project.
+    fn diagnosed_together(first: &DraftNode, second: &DraftNode) -> bool {
+        first.occurrence.item == second.occurrence.item
+            || (first.list_key.is_some() && first.list_key == second.list_key)
+    }
+
+    /// Whether any draft task carries the explicit ID. A project's slug
+    /// never counts: it names the note, whose task is `^prj`.
     pub(crate) fn has_anchor(&self, block_id: &str) -> bool {
-        self.items.iter().any(|item| {
-            !item.project_note && item.explicit_id.as_deref() == Some(block_id)
-        })
+        self.nodes
+            .iter()
+            .any(|node| node.anchor.as_deref() == Some(block_id))
     }
 
-    /// Resolve one reference owned by `owner` (zero-based), with the
-    /// sigil text (`&`, `*`, `~`, `~~`) for messages.
+    /// Resolve every reference of the draft. `uses` must be grouped by
+    /// owner. Both parsers call this, so they report the same refusals.
+    pub(crate) fn resolve_all(
+        &self,
+        uses: &[DraftRefUse<'_>],
+    ) -> DraftResolutions {
+        let mut found = DraftResolutions::default();
+        let mut edges = Vec::new();
+        for owned in uses.chunk_by(|left, right| left.owner == right.owner) {
+            let results: Vec<_> = owned
+                .iter()
+                .map(|used| {
+                    self.resolve(
+                        used.owner,
+                        used.draft_ref,
+                        used.kind.sigil(),
+                        used.range,
+                    )
+                })
+                .collect();
+            // `&- *-` on one task is a self-loop, not a two-cycle: both
+            // references resolve, but the task cannot depend on itself.
+            let previous_of = |kind: DraftRefKind| {
+                owned.iter().zip(&results).position(|(used, result)| {
+                    used.kind == kind
+                        && *used.draft_ref == DraftRef::Previous
+                        && result.is_ok()
+                })
+            };
+            let self_loop = previous_of(DraftRefKind::WaitsOn)
+                .and(previous_of(DraftRefKind::Blocks));
+            if let Some(blocks) = self_loop {
+                found.refusals.push(
+                    self.self_diagnostic(
+                        owned[blocks].owner,
+                        owned[blocks].range,
+                    ),
+                );
+            }
+            for (used, result) in owned.iter().zip(results) {
+                match result {
+                    Ok(resolved) => {
+                        // The self-loop diagnostic owns that pair; other
+                        // references on the same task still count.
+                        let owned_by_self_loop = self_loop.is_some()
+                            && *used.draft_ref == DraftRef::Previous;
+                        match used.kind {
+                            _ if owned_by_self_loop => {}
+                            DraftRefKind::WaitsOn => {
+                                edges.push((used.owner, resolved.target));
+                            }
+                            DraftRefKind::Blocks => {
+                                edges.push((resolved.target, used.owner));
+                            }
+                            DraftRefKind::Relation(_) => {}
+                        }
+                        found.resolved.push(Some(resolved));
+                    }
+                    Err(refusal) => {
+                        found.refusals.push(refusal);
+                        found.resolved.push(None);
+                    }
+                }
+            }
+        }
+        found.cycle = self.check_cycles(&edges);
+        found
+    }
+
+    /// Resolve one reference owned by `owner`, with the sigil text (`&`,
+    /// `*`, `~`, `~~`) for messages.
     pub(crate) fn resolve(
         &self,
-        owner: usize,
+        owner: DraftOccurrence,
         draft_ref: &DraftRef,
         sigil: &str,
         range: (usize, usize),
     ) -> Result<ResolvedDraftRef, DraftDiagnostic> {
-        match draft_ref {
-            DraftRef::Previous => self.resolve_previous(owner, sigil, range),
-            DraftRef::Anchor { block_id } => {
-                self.resolve_anchor(owner, block_id, sigil, range)
+        let refuse = |code: &'static str, message: String| DraftDiagnostic {
+            code,
+            message,
+            range,
+            item: owner.item,
+            rewrite: None,
+        };
+        let target = match draft_ref {
+            DraftRef::Previous => self.previous_target(owner, sigil),
+            DraftRef::Anchor { block_id } => self.anchor_target(block_id),
+        }
+        .map_err(|(code, message)| refuse(code, message))?;
+        if target.occurrence == owner {
+            return Err(self.self_diagnostic(owner, range));
+        }
+        Ok(ResolvedDraftRef {
+            target: target.occurrence,
+            text: target.title.clone(),
+            span: target.span(),
+        })
+    }
+
+    fn previous_target(
+        &self,
+        owner: DraftOccurrence,
+        sigil: &str,
+    ) -> Result<&DraftNode, (&'static str, String)> {
+        let token = format!("{sigil}-");
+        let previous = self
+            .positions
+            .get(&owner)
+            .and_then(|position| self.previous[*position])
+            .map(|position| &self.nodes[position]);
+        let Some(target) = previous else {
+            let message = if owner.is_row() {
+                format!(
+                    "`{token}` depends on the previous task in this \
+                     project, and this is its first bullet"
+                )
+            } else {
+                format!(
+                    "`{token}` depends on the previous task in this \
+                     capture, and this is the first item"
+                )
+            };
+            return Err(("local_ref_no_previous", message));
+        };
+        let number = target.occurrence.item + 1;
+        match &target.refusal {
+            None => Ok(target),
+            Some(NodeRefusal::MultiTarget) => Err((
+                "local_ref_ambiguous_previous",
+                format!(
+                    "`{token}` is ambiguous because item {number} targets \
+                     multiple tasks; name one explicitly"
+                ),
+            )),
+            Some(NodeRefusal::NotATask(word)) => {
+                let place = if !target.occurrence.is_row() {
+                    format!("item {number} ({word})")
+                } else if target.title.is_empty() {
+                    word.clone()
+                } else {
+                    format!("{word} (\"{}\")", target.title)
+                };
+                Err((
+                    "local_ref_not_a_task",
+                    format!(
+                        "`{token}` points to {place}, not a task — name \
+                         an earlier task with `^id` and use `{sigil}^id`"
+                    ),
+                ))
             }
         }
     }
 
-    fn resolve_previous(
+    fn anchor_target(
         &self,
-        owner: usize,
-        sigil: &str,
-        range: (usize, usize),
-    ) -> Result<ResolvedDraftRef, DraftDiagnostic> {
-        let token = format!("{sigil}-");
-        let Some(previous) = owner.checked_sub(1) else {
-            return Err(DraftDiagnostic {
-                code: "local_ref_no_previous",
-                message: format!(
-                    "`{token}` depends on the previous task in this \
-                     capture, and this is the first item"
-                ),
-                range,
-                item: owner,
-                rewrite: None,
-            });
-        };
-        let Some(target) = self.items.get(previous) else {
-            return Err(DraftDiagnostic {
-                code: "local_ref_no_previous",
-                message: format!(
-                    "`{token}` depends on the previous task in this \
-                     capture, and this is the first item"
-                ),
-                range,
-                item: owner,
-                rewrite: None,
-            });
-        };
-        if target.multi_target {
-            return Err(DraftDiagnostic {
-                code: "local_ref_ambiguous_previous",
-                message: format!(
-                    "`{token}` is ambiguous because item {} targets \
-                     multiple tasks; name one explicitly",
-                    previous + 1,
-                ),
-                range,
-                item: owner,
-                rewrite: None,
-            });
-        }
-        if !target.can_be_target {
-            return Err(DraftDiagnostic {
-                code: "local_ref_not_a_task",
-                message: format!(
-                    "`{token}` points to item {} ({}), not a task — name \
-                     an earlier task with `^id` and use `&^id`",
-                    previous + 1,
-                    target.kind_word,
-                ),
-                range,
-                item: owner,
-                rewrite: None,
-            });
-        }
-        if previous == owner {
-            return Err(self.self_diagnostic(owner, &target.title, range));
-        }
-        Ok(ResolvedDraftRef {
-            item: previous,
-            text: target.title.clone(),
-            span: target.id_span.or(target.title_span),
-        })
-    }
-
-    fn resolve_anchor(
-        &self,
-        owner: usize,
         block_id: &str,
-        sigil: &str,
-        range: (usize, usize),
-    ) -> Result<ResolvedDraftRef, DraftDiagnostic> {
-        let _ = sigil;
-        let matches: Vec<&DraftItemTarget> = self
-            .items
+    ) -> Result<&DraftNode, (&'static str, String)> {
+        let matches: Vec<&DraftNode> = self
+            .nodes
             .iter()
-            .filter(|item| {
-                !item.project_note
-                    && item.explicit_id.as_deref() == Some(block_id)
-            })
+            .filter(|node| node.anchor.as_deref() == Some(block_id))
             .collect();
-        if matches.is_empty() {
+        let Some(target) = matches.first() else {
             // A project note names its note, not a task: `&^slug` after
             // `@area^slug@` teaches `^prj` instead of the generic
             // unknown message.
-            if self.items.iter().any(|item| {
-                item.project_note
-                    && item.explicit_id.as_deref() == Some(block_id)
-            }) {
-                return Err(DraftDiagnostic {
-                    code: "local_ref_unknown",
-                    message: format!(
-                        "no task in this capture has `^{block_id}`: \
-                         `@area^{block_id}@` names the project note, whose \
-                         task is `^prj`"
-                    ),
-                    range,
-                    item: owner,
-                    rewrite: None,
-                });
-            }
-            return Err(DraftDiagnostic {
-                code: "local_ref_unknown",
-                message: self.unknown_message(block_id),
-                range,
-                item: owner,
-                rewrite: None,
-            });
-        }
-        // Anchors on different routes stay legal until referenced: an
-        // unqualified `&^id` over two routes refuses as ambiguous.
-        let routes: Vec<&str> = {
-            let mut routes: Vec<&str> = matches
+            let names_note = self
+                .nodes
                 .iter()
-                .map(|item| item.route.as_deref().unwrap_or_default())
-                .collect();
-            routes.sort();
-            routes.dedup();
-            routes
+                .any(|node| node.slug.as_deref() == Some(block_id));
+            let message = if names_note {
+                format!(
+                    "no task in this capture has `^{block_id}`: \
+                     `@area^{block_id}@` names the project note, whose \
+                     task is `^prj`"
+                )
+            } else {
+                self.unknown_message(block_id)
+            };
+            return Err(("local_ref_unknown", message));
         };
-        if matches.len() > 1 && routes.len() > 1 {
-            let mut listing: Vec<String> = matches
-                .iter()
-                .map(|item| {
-                    format!(
-                        "`{}.md` item {}",
-                        item.route.as_deref().unwrap_or_default(),
-                        item.index + 1,
-                    )
-                })
-                .collect();
-            listing.sort();
-            return Err(DraftDiagnostic {
-                code: "local_ref_ambiguous",
-                message: format!(
-                    "`^{block_id}` names {} tasks in this capture ({}); \
-                     give one a distinct `^id`",
-                    matches.len(),
-                    listing.join(", "),
-                ),
-                range,
-                item: owner,
-                rewrite: None,
-            });
+        // Anchors in different notes stay legal until referenced: an
+        // unqualified `&^id` over two notes refuses as ambiguous.
+        if matches.iter().all(|node| node.home == target.home) {
+            return Ok(target);
         }
-        let target = matches[0];
-        if target.index == owner {
-            return Err(self.self_diagnostic(owner, &target.title, range));
-        }
-        Ok(ResolvedDraftRef {
-            item: target.index,
-            text: target.title.clone(),
-            span: target.id_span,
-        })
+        let mut listing: Vec<String> = matches
+            .iter()
+            .map(|node| {
+                let number = node.occurrence.item + 1;
+                match node.home.as_deref() {
+                    Some(home) => format!("`{home}.md` item {number}"),
+                    None => format!("item {number}"),
+                }
+            })
+            .collect();
+        listing.sort();
+        Err((
+            "local_ref_ambiguous",
+            format!(
+                "`^{block_id}` names {} tasks in this capture ({}); \
+                 give one a distinct `^id`",
+                matches.len(),
+                listing.join(", "),
+            ),
+        ))
     }
 
     fn self_diagnostic(
         &self,
-        owner: usize,
-        title: &str,
+        owner: DraftOccurrence,
         range: (usize, usize),
     ) -> DraftDiagnostic {
+        let title = self
+            .positions
+            .get(&owner)
+            .map(|position| self.nodes[*position].title.as_str())
+            .unwrap_or_default();
         DraftDiagnostic {
             code: "local_ref_self",
             message: format!("\"{title}\" cannot depend on itself"),
             range,
-            item: owner,
+            item: owner.item,
             rewrite: None,
         }
     }
@@ -365,26 +744,45 @@ impl DraftTargetTable {
     }
 
     /// DFS cycle check over resolved draft edges (`dependent`,
-    /// `prerequisite`) pairs in item order. Reports the first cycle as
+    /// `prerequisite`) in document order. Reports the first cycle as
     /// `local_dependency_cycle`.
-    pub(crate) fn check_cycles(
+    ///
+    /// A task inside a new project also waits on whatever the project waits
+    /// on, so each contained node gets an edge to its project. That is the
+    /// vault graph's rule too: a project never waits on its own tasks.
+    fn check_cycles(
         &self,
-        edges: &[(usize, usize)],
+        edges: &[(DraftOccurrence, DraftOccurrence)],
     ) -> Option<DraftDiagnostic> {
-        // Adjacency in first-seen order for deterministic paths.
-        let mut adjacency: Vec<Vec<usize>> = vec![Vec::new(); self.items.len()];
+        if edges.is_empty() {
+            return None;
+        }
+        // Adjacency in first-seen order for deterministic paths. The typed
+        // edges of a node come first; `typed` counts them.
+        let mut adjacency: Vec<Vec<usize>> = vec![Vec::new(); self.nodes.len()];
         for (dependent, prerequisite) in edges {
-            if *dependent < self.items.len()
-                && *prerequisite < self.items.len()
-                && !adjacency[*dependent].contains(prerequisite)
+            let (Some(&dependent), Some(&prerequisite)) = (
+                self.positions.get(dependent),
+                self.positions.get(prerequisite),
+            ) else {
+                continue;
+            };
+            if !adjacency[dependent].contains(&prerequisite) {
+                adjacency[dependent].push(prerequisite);
+            }
+        }
+        let typed: Vec<usize> = adjacency.iter().map(Vec::len).collect();
+        for (node, project) in self.container.iter().enumerate() {
+            if let Some(project) = project
+                && !adjacency[node].contains(project)
             {
-                adjacency[*dependent].push(*prerequisite);
+                adjacency[node].push(*project);
             }
         }
         // Iterative DFS with an explicit stack; `state`: 0 = unvisited,
         // 1 = on path, 2 = done.
-        let mut state = vec![0u8; self.items.len()];
-        for root in 0..self.items.len() {
+        let mut state = vec![0u8; self.nodes.len()];
+        for root in 0..self.nodes.len() {
             if state[root] != 0 {
                 continue;
             }
@@ -397,29 +795,40 @@ impl DraftTargetTable {
                     let neighbor = adjacency[node][next];
                     if state[neighbor] == 1 {
                         // Cycle: path from `neighbor` through the
-                        // stack back to `neighbor`.
-                        let mut path: Vec<usize> = stack
+                        // stack back to `neighbor`. Each entry's counter is
+                        // one past the edge the path took.
+                        let path: Vec<(usize, usize)> = stack
                             .iter()
-                            .map(|(item, _)| *item)
-                            .skip_while(|item| *item != neighbor)
+                            .copied()
+                            .skip_while(|(item, _)| *item != neighbor)
                             .collect();
-                        path.push(neighbor);
                         let titles: Vec<String> = path
                             .iter()
+                            .map(|(item, _)| *item)
+                            .chain([neighbor])
                             .map(|item| {
-                                format!("\"{}\"", self.items[*item].title)
+                                format!("\"{}\"", self.nodes[item].title)
                             })
                             .collect();
-                        let range =
-                            self.items[node].title_span.unwrap_or((0, 0));
+                        let through_project = path
+                            .iter()
+                            .any(|(item, taken)| *taken > typed[*item]);
                         return Some(DraftDiagnostic {
                             code: "local_dependency_cycle",
                             message: format!(
-                                "task dependency cycle in this capture: {}",
+                                "task dependency cycle in this capture: {}{}",
                                 titles.join(" -> "),
+                                if through_project {
+                                    " (a project's tasks wait while the \
+                                     project waits)"
+                                } else {
+                                    ""
+                                },
                             ),
-                            range,
-                            item: node,
+                            range: self.nodes[node]
+                                .title_span
+                                .unwrap_or((0, 0)),
+                            item: self.nodes[node].occurrence.item,
                             rewrite: None,
                         });
                     }
@@ -444,8 +853,8 @@ fn suggest_close_id(
     block_id: &str,
 ) -> Option<String> {
     let mut best: Option<(usize, &str)> = None;
-    for item in &table.items {
-        let Some(candidate) = item.explicit_id.as_deref() else {
+    for node in &table.nodes {
+        let Some(candidate) = node.anchor.as_deref() else {
             continue;
         };
         let distance = edit_distance(block_id, candidate);

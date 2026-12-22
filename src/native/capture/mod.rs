@@ -457,9 +457,9 @@ fn capture(
     capture_finish(request, expected_clip_sha256, batch, pull_in)
 }
 
-/// Refuse a draft whose new project rows own relationship modifiers, live
-/// and in a dry run alike, before anything is written. The parsers already
-/// give each modifier its row, but the planner does not wire them yet, so a
+/// Refuse a draft with a relationship to or from a new project's task row,
+/// live and in a dry run alike, before anything is written. The parsers
+/// already resolve both ends, but the planner does not wire them yet, so a
 /// capture would create the project and silently drop the links. This is
 /// the only gate: remove it once the planner writes them end to end.
 fn refuse_unwired_row_relationships(
@@ -470,7 +470,7 @@ fn refuse_unwired_row_relationships(
     };
     Err(CaptureError::usage_code(
         format!(
-            "`{raw}` is on a new project's task, which `bob capture` cannot link yet (`project_relationships_unsupported`); create the project first, then add the link"
+            "`{raw}` links a new project's task, which `bob capture` cannot do yet (`project_relationships_unsupported`); create the project first, then add the link"
         ),
         "project_relationships_unsupported",
     ))

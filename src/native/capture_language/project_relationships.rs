@@ -152,6 +152,25 @@ fn row_refusal(row: &AuthoredSubBullet) -> Option<MisplacedReason> {
     }
 }
 
+/// What a first-level project bullet is when it is not a task of its own,
+/// for messages; `None` for a task row. Rows that own no modifiers are no
+/// draft targets either.
+pub(crate) fn structural_row_word(
+    row: &AuthoredSubBullet,
+) -> Option<&'static str> {
+    Some(match row_refusal(row)? {
+        MisplacedReason::Section => "a section",
+        MisplacedReason::Move => "a move of an existing task",
+        MisplacedReason::Nested | MisplacedReason::NoTaskText => {
+            if row.slot {
+                "a clipboard slot"
+            } else {
+                "a bullet with no task text"
+            }
+        }
+    })
+}
+
 /// Who owns the modifier starting at `start`, once
 /// [`assign_row_relationships`] has run. `parent_end` is where the
 /// project's own line ends.
@@ -163,17 +182,16 @@ pub(crate) fn relationship_owner(
     if start < parent_end {
         return RelationshipOwner::Item;
     }
-    let owned = sub_bullets.iter().any(|row| {
+    let owner = sub_bullets.iter().position(|row| {
         row.relationships.is_some()
             && row
                 .source
                 .as_ref()
                 .is_some_and(|line| (line.start..line.end).contains(&start))
     });
-    if owned {
-        RelationshipOwner::ProjectRow
-    } else {
-        RelationshipOwner::Misplaced
+    match owner {
+        Some(sub_bullet) => RelationshipOwner::ProjectRow { sub_bullet },
+        None => RelationshipOwner::Misplaced,
     }
 }
 

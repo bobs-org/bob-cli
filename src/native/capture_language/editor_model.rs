@@ -1,5 +1,6 @@
 //! Editor model, span, and diagnostic types.
 
+use super::draft_refs::DraftOccurrence;
 use super::model::*;
 use serde::Serialize;
 
@@ -536,16 +537,29 @@ impl Need {
     }
 }
 
-/// A resolved draft-local reference: the target item, its title, and
+/// A resolved draft-local reference: the target task, its title, and
 /// the target's `^id` / `:id` token (or title text for an unnamed
 /// previous-token target). Set by the draft pre-pass; `None` for vault
 /// locators and unresolved draft refs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct DraftResolution {
     pub(crate) item: usize,
+    /// Index into the target item's `sub_bullets`, when the target is a
+    /// task row of a new project.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) sub_bullet: Option<usize>,
     pub(crate) text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) span: Option<(usize, usize)>,
+}
+
+impl DraftResolution {
+    pub(crate) fn target(&self) -> DraftOccurrence {
+        DraftOccurrence {
+            item: self.item,
+            sub_bullet: self.sub_bullet,
+        }
+    }
 }
 
 /// Whose relationship one modifier is.
@@ -554,11 +568,33 @@ pub(crate) enum RelationshipOwner {
     /// The item itself: its new task or its selected existing task.
     #[default]
     Item,
-    /// The task row of a new project that shares the modifier's line.
-    ProjectRow,
+    /// The task row of a new project that shares the modifier's line, as an
+    /// index into the item's `sub_bullets`.
+    ProjectRow { sub_bullet: usize },
     /// A line of a new project that is not a task row, so nothing owns the
     /// modifier. The line is already diagnosed.
     Misplaced,
+}
+
+impl RelationshipOwner {
+    /// The owning row's index into the item's `sub_bullets`.
+    pub(crate) fn sub_bullet(self) -> Option<usize> {
+        match self {
+            Self::ProjectRow { sub_bullet } => Some(sub_bullet),
+            Self::Item | Self::Misplaced => None,
+        }
+    }
+
+    /// The task that owns the modifier on item `item`, unless none does.
+    pub(crate) fn occurrence(self, item: usize) -> Option<DraftOccurrence> {
+        match self {
+            Self::Item => Some(DraftOccurrence::item(item)),
+            Self::ProjectRow { sub_bullet } => {
+                Some(DraftOccurrence::row(item, sub_bullet))
+            }
+            Self::Misplaced => None,
+        }
+    }
 }
 
 /// One complete `&note:block-id` modifier on an item, in source order.

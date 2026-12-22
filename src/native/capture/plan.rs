@@ -142,9 +142,9 @@ pub(super) struct PlannedCaptureBatch {
     /// The agent that signed at least one record-note bullet in this
     /// batch. `None` when no signer resolved or nothing was signed.
     pub(super) agent: Option<crate::native::agent_signature::AgentSignature>,
-    /// The first relationship modifier a new project's task row owns, as
-    /// typed. The planner does not wire these yet, so `capture` refuses the
-    /// batch while this is set.
+    /// The first relationship modifier with a new project's task row at
+    /// either end, as typed. The planner does not wire these yet, so
+    /// `capture` refuses the batch while this is set.
     pub(super) unwired_row_relationship: Option<String>,
 }
 
@@ -433,17 +433,13 @@ fn plan_capture_batch_inner(
         .map(|item| item.template_row.clone())
         .collect();
     let mut parsed_items = parsed_draft.items;
-    let unwired_row_relationship = parsed_items
-        .iter()
-        .flat_map(|item| &item.parsed.sub_bullets)
-        .find_map(|row| row.relationships.as_deref()?.first_raw())
-        .map(str::to_string);
     // Draft-local pre-pass (grammar 53): standalone trailing `^id`
     // naming and the `DraftTargetTable` with every refusal. Backward
     // references resolve to staged identities in Pass 1; forward
     // references wait for Pass 2 once both endpoints exist. The
     // parse-time diagnostics are final and shared with `capture-parse`.
-    let draft_plan = draft_local_pre_pass(&request.bob_dir, &parsed_items)?;
+    let mut draft_plan = draft_local_pre_pass(&request.bob_dir, &parsed_items)?;
+    let unwired_row_relationship = draft_plan.unwired_row_relationship.take();
     // Albums never host tasks: an explicit `--route`, a draft-wide
     // `@@route`, or an inline `@route` naming an album refuses before
     // anything stages, leaving files unchanged.
@@ -1740,8 +1736,8 @@ fn plan_capture_batch_inner(
     })
 }
 
-/// One resolved draft edge: the owning item, its raw text, the sigil
-/// kind, and the target item.
+/// One resolved draft edge between two items: the owning item, its raw
+/// text, the sigil kind, and the target item.
 #[derive(Clone)]
 struct DraftEdge {
     raw: String,
@@ -1776,13 +1772,17 @@ impl DraftEdgeKind {
 /// the target table for rewriting backward edges, the item positions
 /// that must mint an ID at birth, the explicit IDs to reserve before
 /// any mint runs, forward-blocked dependents, and the forward edges
-/// Pass 2 writes once both endpoints exist.
+/// Pass 2 writes once both endpoints exist. Edges that touch a new
+/// project's row are not in these sets: no writer takes them yet, and a
+/// row must never stand in for its project's `^prj`.
 struct DraftExecutionPlan {
     table: capture_language::draft_refs::DraftTargetTable,
     locally_referenced: BTreeSet<usize>,
     explicit_reserves: Vec<(PathBuf, String)>,
     forward_blocked: BTreeSet<usize>,
     forward_edges: Vec<DraftEdge>,
+    /// See [`PlannedCaptureBatch::unwired_row_relationship`].
+    unwired_row_relationship: Option<String>,
 }
 
 /// Draft-local pre-pass (grammar 53): resolve every `&-` / `&^id`
@@ -1796,7 +1796,9 @@ fn draft_local_pre_pass(
     bob_dir: &Path,
     items: &[capture_language::ParsedCaptureItem],
 ) -> Result<DraftExecutionPlan, CaptureError> {
-    use capture_language::draft_refs::{DraftItemTarget, DraftTargetTable};
+    use capture_language::draft_refs::{
+        DraftItemTarget, DraftRefKind, DraftRefUse, DraftTargetTable,
+    };
     // Standalone trailing `^id` naming already ran at parse time
     // (`draft.rs`, before `@@` inheritance), so their anchors resolve
     // like every other explicit ID here.
@@ -1806,160 +1808,89 @@ fn draft_local_pre_pass(
         .map(|(position, item)| execution_draft_target(position, item))
         .collect();
     let table = DraftTargetTable::build(targets);
-    let mut locally_referenced: BTreeSet<usize> = BTreeSet::new();
-    let mut draft_edges: Vec<DraftEdge> = Vec::new();
-    // Duplicate IDs stay on the established execution path (item/line
-    // `block ID ... already exists` refusals); the table's duplicate
-    // diagnostics surface inline through `capture-parse` only.
-    for (index, item) in items.iter().enumerate() {
-        let mut at: Vec<(&str, &capture_language::ParsedDependency)> =
-            Vec::new();
-        for dependency in &item.parsed.dependencies {
-            if dependency.draft_ref.is_some() {
-                at.push(("&", dependency));
-            }
-        }
-        for blocked in &item.parsed.blocked_tasks {
-            if blocked.draft_ref.is_some() {
-                at.push(("*", blocked));
-            }
-        }
-        // Resolve first so `&- *-` on one item reports the self-loop
-        // (both edges resolve) rather than a two-cycle.
-        let mut resolved_at: Vec<(
-            &str,
-            &capture_language::ParsedDependency,
-            Result<
-                capture_language::draft_refs::ResolvedDraftRef,
-                capture_language::draft_refs::DraftDiagnostic,
-            >,
-        )> = Vec::new();
-        for (sigil, dependency) in at {
-            let draft_ref = dependency
-                .draft_ref
-                .as_ref()
-                .expect("gated on draft_ref above");
-            let range = dependency.span.unwrap_or((item.start, item.end));
-            resolved_at.push((
-                sigil,
-                dependency,
-                table.resolve(index, draft_ref, sigil, range),
-            ));
-        }
-        let self_loop =
-            resolved_at.iter().any(|(sigil, dependency, result)| {
-                *sigil == "&"
-                    && result.is_ok()
-                    && matches!(
-                        dependency.draft_ref.as_ref(),
-                        Some(capture_language::draft_refs::DraftRef::Previous)
-                    )
-            }) && resolved_at.iter().any(|(sigil, dependency, result)| {
-                *sigil == "*"
-                    && result.is_ok()
-                    && matches!(
-                        dependency.draft_ref.as_ref(),
-                        Some(capture_language::draft_refs::DraftRef::Previous)
-                    )
-            });
-        if self_loop {
-            return Err(CaptureError::usage_code(
-                format!(
-                    "\"{}\" cannot depend on itself",
-                    short_target_title(&item.parsed.body),
-                ),
-                "local_ref_self",
-            ));
-        }
-        // Collect every valid edge first: the cycle check below runs
-        // over all of them (forward and backward alike) before Pass 2
-        // classifies forward-blocked dependents.
-        for (sigil, dependency, result) in &resolved_at {
-            let draft_ref = dependency
-                .draft_ref
-                .as_ref()
-                .expect("gated on draft_ref above");
-            match result {
-                Ok(resolved) => draft_edges.push(DraftEdge {
-                    raw: dependency.raw.clone(),
-                    owner: index,
-                    kind: if *sigil == "*" {
-                        DraftEdgeKind::Star
-                    } else {
-                        DraftEdgeKind::Ampersand
-                    },
-                    target: resolved.item,
-                }),
-                Err(diagnostic) => {
-                    let mut message = diagnostic.message.clone();
-                    if diagnostic.code == "local_ref_unknown"
-                        && let Some(hint) =
-                            unknown_vault_hint(bob_dir, items, draft_ref)
-                    {
-                        message.push_str(&hint);
-                    }
-                    return Err(CaptureError::usage_code(
-                        message,
-                        diagnostic.code,
-                    ));
-                }
-            }
-        }
-        for relation in &item.parsed.relations {
-            let Some(draft_ref) = relation.draft_ref.as_ref() else {
-                continue;
-            };
-            let sigil = match relation.direction {
-                capture_language::RelationDirection::To => "~",
-                capture_language::RelationDirection::From => "~~",
-            };
-            let range = relation.span.unwrap_or((item.start, item.end));
-            match table.resolve(index, draft_ref, sigil, range) {
-                Ok(resolved) => draft_edges.push(DraftEdge {
-                    raw: relation.raw.clone(),
-                    owner: index,
-                    kind: DraftEdgeKind::Relation {
-                        direction: relation.direction,
-                        hidden: relation.hidden,
-                        label: relation.label.clone(),
-                        quoted: relation.quoted,
-                    },
-                    target: resolved.item,
-                }),
-                Err(diagnostic) => {
-                    return Err(CaptureError::usage_code(
-                        diagnostic.message.clone(),
-                        diagnostic.code,
-                    ));
-                }
-            }
-        }
-    }
-    // The cycle check runs over resolved `&` / `*` edges only; relation
-    // edges are not dependencies.
-    let mut edges: Vec<(usize, usize)> = Vec::new();
-    for edge in &draft_edges {
-        if edge.kind.is_relation() {
-            continue;
-        }
-        let dependent = if edge.kind.is_star() {
-            edge.target
-        } else {
-            edge.owner
-        };
-        let prerequisite = if edge.kind.is_star() {
-            edge.owner
-        } else {
-            edge.target
-        };
-        edges.push((dependent, prerequisite));
-    }
-    if let Some(diagnostic) = table.check_cycles(&edges) {
-        return Err(CaptureError::usage_code(
-            diagnostic.message.clone(),
-            diagnostic.code,
+    // A duplicate ID between ordinary tasks stays on the established
+    // execution path (item/line `block ID ... already exists` refusals). One
+    // that involves a new project refuses here, with the code and sentence
+    // `capture-parse` reports and the exit status that path always had.
+    if let Some(duplicate) = table.project_duplicate() {
+        return Err(CaptureError::io_code(
+            duplicate.message.clone(),
+            duplicate.code,
         ));
     }
+    let modifiers = execution_draft_modifiers(items);
+    let uses: Vec<DraftRefUse<'_>> =
+        modifiers.iter().map(|modifier| modifier.used).collect();
+    let found = table.resolve_all(&uses);
+    if let Some(refusal) = found.refusals.first() {
+        let mut message = refusal.message.clone();
+        if refusal.code == "local_ref_unknown"
+            && let Some(hint) = modifiers
+                .iter()
+                .zip(&found.resolved)
+                .find(|(_, resolved)| resolved.is_none())
+                .and_then(|(modifier, _)| {
+                    unknown_vault_hint(bob_dir, items, modifier.used)
+                })
+        {
+            message.push_str(&hint);
+        }
+        return Err(CaptureError::usage_code(message, refusal.code));
+    }
+    if let Some(cycle) = found.cycle {
+        return Err(CaptureError::usage_code(cycle.message, cycle.code));
+    }
+    let mut locally_referenced: BTreeSet<usize> = BTreeSet::new();
+    let mut draft_edges: Vec<DraftEdge> = Vec::new();
+    let mut row_edge: Option<(usize, &str)> = None;
+    for (modifier, resolved) in modifiers.iter().zip(found.resolved) {
+        let Some(resolved) = resolved else {
+            continue;
+        };
+        let owner = modifier.used.owner;
+        if owner.is_row() || resolved.target.is_row() {
+            row_edge.get_or_insert((owner.item, modifier.raw));
+            continue;
+        }
+        draft_edges.push(DraftEdge {
+            raw: modifier.raw.to_string(),
+            owner: owner.item,
+            kind: match modifier.used.kind {
+                DraftRefKind::WaitsOn => DraftEdgeKind::Ampersand,
+                DraftRefKind::Blocks => DraftEdgeKind::Star,
+                DraftRefKind::Relation(direction) => DraftEdgeKind::Relation {
+                    direction,
+                    hidden: modifier
+                        .relation
+                        .is_some_and(|relation| relation.hidden),
+                    label: modifier
+                        .relation
+                        .and_then(|relation| relation.label.clone()),
+                    quoted: modifier
+                        .relation
+                        .is_some_and(|relation| relation.quoted),
+                },
+            },
+            target: resolved.target.item,
+        });
+    }
+    // A row can own a plain vault locator too, so the first typed modifier
+    // comes from the rows as well as from the edges above.
+    let unwired_row_relationship = items
+        .iter()
+        .enumerate()
+        .flat_map(|(index, item)| {
+            item.parsed
+                .sub_bullets
+                .iter()
+                .filter_map(|row| row.relationships.as_deref()?.first_raw())
+                .map(move |raw| (index, raw))
+        })
+        .next()
+        .into_iter()
+        .chain(row_edge)
+        .min_by_key(|(index, _)| *index)
+        .map(|(_, raw)| raw.to_string());
     // An item is forward-blocked when it is the dependent of an edge
     // written after the item itself was staged: a forward `&`, a later
     // `*` targeting it, or an earlier forward `*` targeting it.
@@ -1994,9 +1925,6 @@ fn draft_local_pre_pass(
     let mut explicit_reserves: Vec<(PathBuf, String)> = Vec::new();
     for (position, item) in items.iter().enumerate() {
         let target = execution_draft_target(position, item);
-        if target.project_note {
-            continue;
-        }
         match (target.route, target.explicit_id) {
             (Some(route), Some(id)) => {
                 explicit_reserves.push((relative_target(Some(&route)), id));
@@ -2013,7 +1941,82 @@ fn draft_local_pre_pass(
         explicit_reserves,
         forward_blocked,
         forward_edges,
+        unwired_row_relationship,
     })
+}
+
+/// One draft-local modifier of the parsed draft.
+struct DraftModifier<'a> {
+    used: capture_language::draft_refs::DraftRefUse<'a>,
+    raw: &'a str,
+    /// The parsed relation behind a `~` / `~~` modifier.
+    relation: Option<&'a ParsedRelation>,
+}
+
+/// Every draft-local modifier, grouped by the task that owns it: each
+/// item's own first, then its project rows' in order. A task's `&`, `*`,
+/// and relation modifiers keep that family order.
+fn execution_draft_modifiers(
+    items: &[capture_language::ParsedCaptureItem],
+) -> Vec<DraftModifier<'_>> {
+    use capture_language::draft_refs::{
+        DraftOccurrence, DraftRefKind, DraftRefUse,
+    };
+    let mut modifiers = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        let parsed = &item.parsed;
+        let rows = parsed.sub_bullets.iter().enumerate().filter_map(
+            |(sub_bullet, row)| {
+                let owned = row.relationships.as_deref()?;
+                Some((
+                    DraftOccurrence::row(index, sub_bullet),
+                    &owned.dependencies,
+                    &owned.blocked_tasks,
+                    &owned.relations,
+                ))
+            },
+        );
+        let own = (
+            DraftOccurrence::item(index),
+            &parsed.dependencies,
+            &parsed.blocked_tasks,
+            &parsed.relations,
+        );
+        for (owner, waits_on, blocks, relations) in
+            std::iter::once(own).chain(rows)
+        {
+            for (kind, entries) in [
+                (DraftRefKind::WaitsOn, waits_on),
+                (DraftRefKind::Blocks, blocks),
+            ] {
+                modifiers.extend(entries.iter().filter_map(|entry| {
+                    Some(DraftModifier {
+                        used: DraftRefUse {
+                            owner,
+                            kind,
+                            draft_ref: entry.draft_ref.as_ref()?,
+                            range: entry.span.unwrap_or((item.start, item.end)),
+                        },
+                        raw: &entry.raw,
+                        relation: None,
+                    })
+                }));
+            }
+            modifiers.extend(relations.iter().filter_map(|relation| {
+                Some(DraftModifier {
+                    used: DraftRefUse {
+                        owner,
+                        kind: DraftRefKind::Relation(relation.direction),
+                        draft_ref: relation.draft_ref.as_ref()?,
+                        range: relation.span.unwrap_or((item.start, item.end)),
+                    },
+                    raw: &relation.raw,
+                    relation: Some(relation),
+                })
+            }));
+        }
+    }
+    modifiers
 }
 
 /// Mark every prerequisite or related task this capture created in
@@ -2078,14 +2081,15 @@ fn mark_draft_identities_in_summaries(
 /// Rewrite one item's backward draft edges to pre-resolved vault
 /// locators, so the unchanged writers plan them like typed
 /// `&note:id` modifiers. Strip forward edges: Pass 2 writes them
-/// after the target has staged.
+/// after the target has staged. Strip edges to a project's rows too: the
+/// draft is refused, and a row must never be written as its project.
 fn rewrite_pass1_draft_refs(
     table: &capture_language::draft_refs::DraftTargetTable,
     identities: &HashMap<usize, (PathBuf, String)>,
     position: usize,
     parsed: &mut capture_language::ParsedCaptureText,
 ) -> Result<(), CaptureError> {
-    use capture_language::draft_refs::DraftRef;
+    use capture_language::draft_refs::{DraftOccurrence, DraftRef};
     fn rewrite_or_strip(
         table: &capture_language::draft_refs::DraftTargetTable,
         identities: &HashMap<usize, (PathBuf, String)>,
@@ -2099,17 +2103,18 @@ fn rewrite_pass1_draft_refs(
     ) -> Result<bool, CaptureError> {
         let range = span.unwrap_or((0, 0));
         let resolved = table
-            .resolve(position, draft_ref, sigil, range)
+            .resolve(DraftOccurrence::item(position), draft_ref, sigil, range)
             .map_err(|diagnostic| {
                 CaptureError::usage_code(
                     diagnostic.message.clone(),
                     diagnostic.code,
                 )
             })?;
-        if resolved.item > position {
+        if resolved.target.is_row() || resolved.target.item > position {
             return Ok(false);
         }
-        let Some((relative, staged_block_id)) = identities.get(&resolved.item)
+        let Some((relative, staged_block_id)) =
+            identities.get(&resolved.target.item)
         else {
             return Err(CaptureError::io(format!(
                 "`{raw}` names a task in this capture whose staged \
@@ -2631,20 +2636,27 @@ fn refresh_settled_created_task_previews(
 
 /// One parsed execution item as the draft table sees it. Anchors only
 /// name tasks this capture creates; existing-task selections never
-/// anchor, and project-note creations anchor nothing (their slug names
-/// the note, whose task is `^prj`).
+/// anchor. A project-note creation brings its rows instead: its slug names
+/// the note, whose own task is `^prj`.
 fn execution_draft_target(
     position: usize,
     item: &capture_language::ParsedCaptureItem,
 ) -> capture_language::draft_refs::DraftItemTarget {
+    use capture_language::draft_refs::{short_title, DraftProject};
     use capture_language::CaptureKind;
     let parsed = &item.parsed;
-    let (can_be_target, project_note, explicit_id, kind_word) = match &parsed
-        .kind
-    {
-        CaptureKind::Task => (true, false, None, "task"),
+    let project = match &parsed.kind {
+        CaptureKind::ProjectNote { block_id, .. } => Some(DraftProject::new(
+            parsed.route.as_deref(),
+            block_id,
+            &parsed.sub_bullets,
+        )),
+        _ => None,
+    };
+    let (can_be_target, explicit_id, kind_word) = match &parsed.kind {
+        CaptureKind::Task => (true, None, "task"),
         CaptureKind::TaskWithBlockId { block_id } => {
-            (true, false, Some(block_id.clone()), "task")
+            (true, Some(block_id.clone()), "task")
         }
         CaptureKind::Pomodoro {
             block_id,
@@ -2653,64 +2665,44 @@ fn execution_draft_target(
             ..
         } => {
             if start.is_some() {
-                (false, false, None, "Pomodoro start")
+                (false, None, "Pomodoro start")
             } else if close.is_some() {
-                (false, false, None, "Pomodoro close")
+                (false, None, "Pomodoro close")
             } else if parsed.body.trim().is_empty() {
-                (true, false, None, "task")
+                (true, None, "task")
             } else {
-                (true, false, Some(block_id.clone()), "task")
+                (true, Some(block_id.clone()), "task")
             }
         }
-        CaptureKind::ProjectNote { block_id, .. } => {
-            (true, true, Some(block_id.clone()), "project note")
-        }
+        CaptureKind::ProjectNote { .. } => (true, None, "project note"),
         CaptureKind::TaskToggle { .. }
         | CaptureKind::PomodoroLink { .. }
-        | CaptureKind::SubBullet { .. } => (true, false, None, "task"),
-        CaptureKind::TaskTag { .. } => (false, false, None, "task-tag edit"),
-        CaptureKind::TaskSaseBlock { .. } => {
-            (false, false, None, "SASE block edit")
-        }
-        CaptureKind::Bullet { .. } => (false, false, None, "section bullet"),
-        CaptureKind::Transfer { .. } => (false, false, None, "transfer"),
-        CaptureKind::Ref { .. } => (false, false, None, "reference"),
-        CaptureKind::PomodoroNote => (false, false, None, "Pomodoro note"),
+        | CaptureKind::SubBullet { .. } => (true, None, "task"),
+        CaptureKind::TaskTag { .. } => (false, None, "task-tag edit"),
+        CaptureKind::TaskSaseBlock { .. } => (false, None, "SASE block edit"),
+        CaptureKind::Bullet { .. } => (false, None, "section bullet"),
+        CaptureKind::Transfer { .. } => (false, None, "transfer"),
+        CaptureKind::Ref { .. } => (false, None, "reference"),
+        CaptureKind::PomodoroNote => (false, None, "Pomodoro note"),
         CaptureKind::PomodoroAdjust { .. } => {
-            (false, false, None, "Pomodoro session adjustment")
+            (false, None, "Pomodoro session adjustment")
         }
         CaptureKind::PomodoroShift { .. } => {
-            (false, false, None, "Pomodoro session shift")
+            (false, None, "Pomodoro session shift")
         }
-        CaptureKind::PomodoroSplit { .. } => {
-            (false, false, None, "Pomodoro split")
-        }
-        CaptureKind::PomodoroMerge { .. } => {
-            (false, false, None, "Pomodoro merge")
-        }
-        CaptureKind::PomodoroClose { .. } => {
-            (false, false, None, "Pomodoro close")
-        }
-        CaptureKind::PomodoroPast { .. } => {
-            (false, false, None, "Pomodoro past")
-        }
-        CaptureKind::PomodoroStart { .. } => {
-            (false, false, None, "Pomodoro start")
-        }
-        CaptureKind::TaskComplete { .. } => {
-            (false, false, None, "task completion")
-        }
-        CaptureKind::NotePull { .. } => (false, false, None, "note pull"),
-        CaptureKind::RecordNote { .. } => (false, false, None, "record note"),
-        CaptureKind::RecordUpdate { .. } => {
-            (false, false, None, "record update")
-        }
+        CaptureKind::PomodoroSplit { .. } => (false, None, "Pomodoro split"),
+        CaptureKind::PomodoroMerge { .. } => (false, None, "Pomodoro merge"),
+        CaptureKind::PomodoroClose { .. } => (false, None, "Pomodoro close"),
+        CaptureKind::PomodoroPast { .. } => (false, None, "Pomodoro past"),
+        CaptureKind::PomodoroStart { .. } => (false, None, "Pomodoro start"),
+        CaptureKind::TaskComplete { .. } => (false, None, "task completion"),
+        CaptureKind::NotePull { .. } => (false, None, "note pull"),
+        CaptureKind::RecordNote { .. } => (false, None, "record note"),
+        CaptureKind::RecordUpdate { .. } => (false, None, "record update"),
         CaptureKind::NotebookNote { .. }
-        | CaptureKind::NotebookSubNote { .. } => {
-            (false, false, None, "notebook note")
-        }
+        | CaptureKind::NotebookSubNote { .. } => (false, None, "notebook note"),
         CaptureKind::NotebookCreate { .. } => {
-            (false, false, None, "notebook creation")
+            (false, None, "notebook creation")
         }
     };
     capture_language::draft_refs::DraftItemTarget {
@@ -2722,8 +2714,8 @@ fn execution_draft_target(
             .fanout
             .as_ref()
             .is_some_and(|fanout| fanout.count > 1),
-        project_note,
-        title: short_target_title(&parsed.body),
+        project,
+        title: short_title(&parsed.body),
         kind_word: kind_word.to_string(),
         id_span: None,
         title_span: None,
@@ -2734,29 +2726,15 @@ fn execution_draft_target(
     }
 }
 
-/// First line of an execution body, trimmed and shortened for messages.
-fn short_target_title(body: &str) -> String {
-    const LIMIT: usize = 60;
-    let first = body.lines().next().unwrap_or_default().trim();
-    if first.len() <= LIMIT {
-        return first.to_string();
-    }
-    let mut end = LIMIT;
-    while !first.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}…", &first[..end])
-}
-
 /// The vault hint for an unknown anchor: when a draft-routed note on
 /// disk already carries the `^id`, teach the vault locator. Bounded to
 /// the draft's own routes, so the refusal itself stays I/O-light.
 fn unknown_vault_hint(
     bob_dir: &Path,
     items: &[capture_language::ParsedCaptureItem],
-    draft_ref: &capture_language::draft_refs::DraftRef,
+    used: capture_language::draft_refs::DraftRefUse<'_>,
 ) -> Option<String> {
-    let block_id = match draft_ref {
+    let block_id = match used.draft_ref {
         capture_language::draft_refs::DraftRef::Anchor { block_id } => block_id,
         capture_language::draft_refs::DraftRef::Previous => return None,
     };
@@ -2779,7 +2757,8 @@ fn unknown_vault_hint(
         let note = route.rsplit('/').next().unwrap_or(route);
         return Some(format!(
             " (`{note}.md` already has `^{block_id}`; write \
-             `&{route}:{block_id}`)"
+             `{sigil}{route}:{block_id}`)",
+            sigil = used.kind.sigil(),
         ));
     }
     None

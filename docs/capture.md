@@ -4395,6 +4395,12 @@ and human previews read `· this capture` instead of the note locator.
 | `&-` / `*-` / `~-` / `~~-` | The previous task item in this capture |
 | `&^id` / `*^id` / `~^id` / `~~^id` | The draft task that carries that `^id` or `:id`, earlier or later |
 
+A new project's task bullets are draft tasks too. On one of them `-` means the
+task bullet above it, and `^id` reaches a named bullet from anywhere in the
+draft. After the whole project, `-` still means the project's own `^prj` task.
+`capture-parse` resolves these, but `bob capture` refuses them for now. See
+[Relationships on a new project's tasks](#project-task-relationships).
+
 ```text
 @bob
 - Design the parser
@@ -4422,13 +4428,13 @@ rises to Next.
 
 | Code | When |
 | --- | --- |
-| `local_ref_no_previous` | `&-` (or `*-` / `~-` / `~~-`) on the first task item |
+| `local_ref_no_previous` | `&-` (or `*-` / `~-` / `~~-`) on the first task item, or on a new project's first bullet |
 | `local_ref_unknown` | `&^id` names no draft task |
 | `local_ref_self` | A task depends on itself |
-| `local_dependency_cycle` | Draft edges form a cycle (`"A" -> "B" -> "A"`) |
-| `local_ref_not_a_task` | The previous item is not a task |
+| `local_dependency_cycle` | Draft edges form a cycle (`"A" -> "B" -> "A"`), or a new project would wait on its own work |
+| `local_ref_not_a_task` | The previous item, or the project bullet above, is not a task |
 | `local_ref_ambiguous` / `local_ref_ambiguous_previous` | More than one target matches |
-| `duplicate_capture_block_id` | Two items in the draft claim the same `^id` |
+| `duplicate_capture_block_id` | Two tasks in the draft claim the same `^id` in one note, or two items create the same project note |
 
 A bare `&^` stays incomplete and narrows completion to draft rows.
 `&:id` and `&^note:id` rewrite to `&^id` when that id is in the draft.
@@ -7698,13 +7704,33 @@ offer forms alike. `capture-parse` accepts them on these rows. Task rows are
 the bullets that become `## Tasks` entries, so a bold bullet with a task ID or
 a checkbox counts and a bold section does not.
 
+The draft-local forms work the same way:
+
+- `-` is the first-level task bullet directly above. Notes and requirements
+  nested under that bullet do not count. The first bullet has nothing above it
+  (`local_ref_no_previous`). `-` does not skip over a bold section, a move, or
+  a choice (`local_ref_not_a_task`); name the task and use `^id` instead.
+- `^id` finds a task bullet's own ` ^<id>` or ` :<id>`, earlier or later, in
+  this project, in another new project, or on another item. A moved task's ID,
+  `prj`, and the project's slug are not targets.
+- An ID must be unique in the note it lands in. The same ID in two notes is
+  fine until a reference names it (`local_ref_ambiguous`).
+- A new project's tasks wait while the project waits. So the project cannot
+  wait on its own tasks, on a task filed into its note, or on a sub-project's
+  tasks, directly or through other tasks (`local_dependency_cycle`).
+
 `bob capture` cannot write these links yet. It refuses the whole draft with
 `project_relationships_unsupported`, in a dry run too, and writes nothing.
-Create the project first, then add the links.
+That covers a modifier on a task bullet and a modifier elsewhere that names
+one, such as `Call hotel &^book`. A reference that cannot resolve fails with
+its own code instead, listed under
+[Dependencies within one capture](#dependencies-within-one-capture). Create the
+project first, then add the links.
 
 | Where the modifier is | Result |
 | --- | --- |
 | End of a first-level task bullet (`- Book hotel &home:milk ^book`) | Belongs to that task; `bob capture` refuses for now |
+| Another item, naming a task bullet (`Call hotel &^book`) | Belongs to that item; `bob capture` refuses for now |
 | A nested note or requirement, a bold section, or a bullet with no other text | `misplaced_project_relationship` |
 | A `- ^<id>` / `- :<id>` move or a `- ^^` choice | `move_bullet_text` / `move_choice_text`, as for any other text |
 | The project's own line | `dependency_unsupported_target` |

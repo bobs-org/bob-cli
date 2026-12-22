@@ -209,3 +209,98 @@ fn cli_exposes_the_draft_candidates_flag_and_rejects_links_only() {
         .expect_err("draft and prose completion modes conflict");
     assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
 }
+
+/// Every row the picker offers for a caret at the end of `needle`.
+fn picked(
+    raw: &str,
+    needle: &str,
+) -> Vec<super::super::model::DraftTaskCandidate> {
+    let temp = draft_vault();
+    let cursor = raw.find(needle).expect("needle") + needle.len();
+    let result = result_with_draft_candidates(temp.path(), raw, cursor, true);
+    let Candidates::DraftAware(rows) = result.candidates else {
+        panic!("{raw:?}: draft-aware candidates expected")
+    };
+    rows.into_iter()
+        .filter_map(|row| match row {
+            DraftAwareCandidate::Draft(row) => Some(row),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn project_rows_pick_other_items_by_name_never_as_previous() {
+    use super::super::model::DraftTaskRelation;
+    // `&-` on a row is the bullet above it, so the item above the project
+    // needs its ID even though it is the item before.
+    let raw = "First task\n\nPlan @home^trip@\n- Book\n- Pack &";
+    let rows = picked(raw, "Pack &");
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let row = &rows[0];
+    assert_eq!(row.in_draft.item, 1);
+    assert_eq!(row.in_draft.relation, DraftTaskRelation::Above);
+    assert!(row.replacement.starts_with("&^"), "{row:?}");
+    assert!(row.disabled_reason.is_none(), "{row:?}");
+    let mut edited = raw.to_string();
+    for edit in row.draft_edits.iter().rev() {
+        edited.replace_range(edit.start..edit.end, &edit.replacement);
+    }
+    let parsed = crate::native::capture_language::parse_for_editor(&edited);
+    let entry = &parsed.items[1].dependencies[0];
+    assert_eq!(entry.owner.sub_bullet(), Some(1), "{edited:?}");
+    let found = entry.draft_resolution.as_ref().expect("resolved");
+    assert_eq!((found.item, found.sub_bullet), (0, None), "{edited:?}");
+
+    // The header still owns no picker for its rows' neighbours, and an item
+    // after the project still reaches `^prj` with `-`.
+    let rows = picked("Plan @home^trip@\n- Book\n\nCall &", "Call &");
+    assert_eq!(rows[0].replacement, "&-");
+    assert_eq!(rows[0].in_draft.relation, DraftTaskRelation::Previous);
+}
+
+#[test]
+fn each_project_row_tracks_its_own_picks() {
+    // A sibling's link leaves the task pickable; the row's own does not.
+    let raw = "First @home^first\n\nPlan @home^trip@\n- Book &^first\n- Pack &";
+    let rows = picked(raw, "Pack &");
+    assert!(rows[0].disabled_reason.is_none(), "{rows:?}");
+    let raw = "First @home^first\n\nPlan @home^trip@\n- Book\n- Pack &^first &";
+    let rows = picked(raw, "&^first &");
+    assert_eq!(
+        rows[0].disabled_reason.as_deref(),
+        Some("already added as a prerequisite")
+    );
+    // Naming a row is not naming its project.
+    let raw = "Plan @home^trip@\n- Book ^book\n\nCall &^book &";
+    let rows = picked(raw, "&^book &");
+    assert_eq!(rows[0].replacement, "&-");
+    assert!(rows[0].disabled_reason.is_none(), "{rows:?}");
+}
+
+#[test]
+fn picks_that_would_close_a_loop_through_a_row_are_disabled() {
+    let raw = "First @home^first &^book\n\nPlan @home^trip@\n- Book ^book &";
+    let rows = picked(raw, "^book &");
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].in_draft.item, 1);
+    assert_eq!(rows[0].replacement, "");
+    assert_eq!(
+        rows[0].disabled_reason.as_deref(),
+        Some("would create a dependency cycle")
+    );
+}
+
+#[test]
+fn suggested_ids_avoid_the_drafts_project_rows() {
+    let raw = "Book\n\nMiddle\n\nPlan @home^trip@\n- Reserve ^book\n- ^book-2\n\nOwner &";
+    let rows = picked(raw, "Owner &");
+    let book = rows
+        .iter()
+        .find(|row| row.in_draft.item == 1)
+        .expect("first item");
+    let taken = ["&^book", "&^book-2"];
+    assert!(book.replacement.starts_with("&^"), "{book:?}");
+    assert!(!taken.contains(&book.replacement.as_str()), "{book:?}");
+    assert!(book.disabled_reason.is_none(), "{book:?}");
+}

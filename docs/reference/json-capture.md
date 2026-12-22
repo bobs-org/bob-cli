@@ -380,12 +380,22 @@ Refusals surface as inline diagnostics (`local_ref_no_previous`,
 In a sealed project-note item, a modifier on a first-level task bullet
 belongs to that task. It stays in the same flat arrays in source order,
 with no `dependency_target` and no `dependency_target` need, because the
-item itself owns nothing. A draft-local one reports `draft_ref` without
-`resolved_item`, `resolved_text`, or `resolved_span`. A modifier on any
-other child line reports `misplaced_project_relationship` over its own
-range. `bob capture` does not write row-owned modifiers yet: it fails with
-code `project_relationships_unsupported`, in a dry run too, and writes
-nothing. Contract:
+item itself owns nothing. Two optional zero-based fields index the item's
+`sub_bullets`:
+
+| Field | Meaning |
+| --- | --- |
+| `owner_sub_bullet` | The task bullet that owns this modifier. Omitted when the item owns it |
+| `resolved_sub_bullet` | The task bullet, inside `resolved_item`, that a draft-local reference names. Omitted when it names the item itself, such as a project's `^prj` |
+
+`resolved_text` and `resolved_span` then describe that bullet: its ID, or its
+title without markers. A `duplicate_capture_block_id` diagnostic also covers
+two items that create the same project note. A modifier on any other child
+line reports `misplaced_project_relationship` over its own range.
+
+`bob capture` does not write a modifier that a task bullet owns or that names
+one. It fails with code `project_relationships_unsupported`, in a dry run too,
+and writes nothing. Contract:
 [Relationships on a new project's tasks](../capture.md#project-task-relationships).
 
 ### Draft-local references {#draft-local-refs}
@@ -395,7 +405,7 @@ matching vault locators already are (leading and trailing modifier runs
 of parent task lines and eligible child tails), with the same
 `[[wikilink]]`, `` `code` ``, and backslash-escape rules.
 `&-` (plus `*-`, `~-[|label]`, `~~-[|label]`) targets the previous task
-item. `&^id` (plus `*^id`, `~^id[|label]`, `~~^id[|label]`) targets the
+item, or on a new project's task bullet the task bullet above it. `&^id` (plus `*^id`, `~^id[|label]`, `~~^id[|label]`) targets the
 one draft task carrying that explicit `^id` or `:id`, earlier or later in
 the draft. A bare `&^` (`*^`, `~^`, `~~^`) stays an incomplete modifier
 that narrows completion to draft rows and refuses submit. `&-foo` stays
@@ -408,7 +418,8 @@ A standalone task with no inline `@route` may take a trailing `^id`
 lone `^` stays prose and `\^id` stays literal; `^prj` is reserved.
 
 `capture-parse` resolves every reference to its target item and reports
-`draft_ref`, `resolved_item`, `resolved_text`, and `resolved_span`, plus
+`draft_ref`, `resolved_item`, `resolved_text`, and `resolved_span` (plus
+`resolved_sub_bullet` for a new project's task), with
 a `draft_ref` span over the `-` / `^id` tail and one diagnostic per
 refusal. `bob capture` and `--dry-run` wire draft refs in both
 directions: referenced tasks mint their `^id` at birth, and the
