@@ -286,7 +286,7 @@ are zero-based, `expect` must equal the stored inert text byte for byte, and
 out of range or whose expected text no longer matches appear in `skipped[]`.
 Invalid link objects are omitted with a warning. The command never changes
 state, the timeline, generation, or evidence count, and an identical replay is
-a byte-identical no-op. Link URLs follow `agents.evidence_link_hosts`.
+a byte-identical no-op. Link URLs follow `agents.evidence_link_hosts`. For design background, see the [host-resolved evidence link study](https://github.com/bbugyi200/dev--research/blob/main/202612/agent_evidence_link_resolution/agent_evidence_link_resolution.md).
 
 The link object uses the same `status`, `url`, `target`, and `project` fields
 as [`-E`](#commands). `linked` produces `open ↗`; `linked_other` produces

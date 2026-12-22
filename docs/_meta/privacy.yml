@@ -19,6 +19,8 @@ patterns:
       - "^(?:git@|https://)github\\.com[:/]example/"
       # Public gog CLI used by bob gcal; not a vault repository.
       - "^(?:git@|https://)github\\.com[:/]openclaw/gogcli$"
+      # Public research reports explaining bob-cli's design; not a vault repository.
+      - "^(?:git@|https://)github\\.com[:/]bbugyi200/dev--research$"
     placeholder: git@github.com:example/vault.git
   - id: launch-agent
     description: personal LaunchAgent labels

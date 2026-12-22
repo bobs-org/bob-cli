@@ -462,7 +462,7 @@ See docs/agents.md.
 Rewrite only the evidence links in one agent note
 
 ```text title="bob agents relink --help"
-Rewrite renderer-owned evidence suffixes without changing the +             note's state, timeline, generation, or evidence count. Each +             entry carries an item index and exact expected inert text; +             stale or out-of-range entries are skipped. A replay is a +             byte-identical no-op. Link URLs follow +             agents.evidence_link_hosts. See docs/agents.md.
+Rewrite renderer-owned evidence suffixes without changing the note's state, timeline, generation, or evidence count. Each entry carries an item index and exact expected inert text; stale or out-of-range entries are skipped. A replay is a byte-identical no-op. Link URLs follow agents.evidence_link_hosts. See docs/agents.md.
 
 Usage: bob agents relink [OPTIONS] --agent <STEM> --links-json <FILE|->
 

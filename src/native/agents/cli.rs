@@ -390,7 +390,12 @@ pub(crate) fn relink_command() -> ClapCommand {
     ClapCommand::new(COMMAND_RELINK)
         .about("Rewrite only the evidence links in one agent note")
         .long_about(
-            "Rewrite renderer-owned evidence suffixes without changing the +             note's state, timeline, generation, or evidence count. Each +             entry carries an item index and exact expected inert text; +             stale or out-of-range entries are skipped. A replay is a +             byte-identical no-op. Link URLs follow +             agents.evidence_link_hosts. See docs/agents.md.",
+            "Rewrite renderer-owned evidence suffixes without changing the \
+             note's state, timeline, generation, or evidence count. Each \
+             entry carries an item index and exact expected inert text; \
+             stale or out-of-range entries are skipped. A replay is a \
+             byte-identical no-op. Link URLs follow \
+             agents.evidence_link_hosts. See docs/agents.md.",
         )
         .after_help(format!(
             "Examples:\n  \

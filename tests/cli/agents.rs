@@ -421,6 +421,17 @@ fn relink_help_lists_sorted_options_with_short_aliases() {
 }
 
 #[test]
+fn relink_long_help_has_no_diff_residue() {
+    let output = bob_command()
+        .args(["agents", "relink", "--help"])
+        .output()
+        .expect("help");
+    assert_success(&output);
+    let help = stdout(&output);
+    assert!(!help.contains("+ "), "diff residue in relink help: {help}");
+}
+
+#[test]
 fn update_records_the_return_and_replays_byte_identically() {
     let vault = vault("update");
     let evidence = vault.path().join("evidence.json");
