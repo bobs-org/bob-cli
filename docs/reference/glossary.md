@@ -8,6 +8,25 @@ description: Bob's shared vocabulary, generated from the glossary memory web.
 
 Bob's shared vocabulary, generated from the glossary memory web.
 
+### Agent Machine {#machine}
+
+*Aliases: owning machine, request machine.*
+
+The one host that claims and runs a task's `#agent` request. Hosts are listed in
+`agents.machines` (`name`, `label`, `color`, optional `key`, and `gateway_url`), and
+`agents.writer` names the default. A task names its machine on the opener of its
+[SASE Block](#sase-block) (`sase @apollo`), never with a tag; a task that names none belongs to the
+default, and so does one with an unknown name, so that only the default writes its
+refusal row. No other machine takes over: a task for a machine that is down waits.
+
+In [Capture](#capture), the machine is the word glued to the recipe marker (`%sase:apollo`),
+picked from the MACHINE menu. Surfaces show it as `● apollo` in its configured color.
+The claim stamps `dispatch_host` on the agent note, so a run stays with the machine that
+claimed it even if the task is moved later; `host` is only where the agent was last seen.
+
+Not SASE's `%dispatch` directive, which Bob recipes refuse, and not the computer Bryan
+captures from.
+
 ### Album Card {#album-card}
 
 A [Property Card](#property-card) for one album: its row in the owner's generated `[!albums]`
@@ -1759,8 +1778,8 @@ scopes".
 A task-owned fenced code block with info string `sase`, sitting as a direct child of a
 `#task` in Zone 3 (after managed links, before any [Task Requirement](#task-requirement)). It
 holds the reusable SASE launch recipe for that task: an optional leading project
-override (`+project`), directives (`%m:`, `%e:`, `%q:`, `%dispatch:`), macros and macro
-swarms (`#plan`, `#research_swarm`, `#commit`, `#pr:`), `{{ bead_id }}` Jinja
+override (`+project`), directives (`%m:`, `%e:`, `%q:`), macros and macro swarms
+(`#plan`, `#research_swarm`, `#commit`, `#pr:`), `{{ bead_id }}` Jinja
 expressions, and framing instructions. The task's title, requirements, and notes stay
 quoted literal data. Bob writes the block as a bare tab-indented fence with lowercase
 `sase` and a fence run longer than any inside the payload. A hand-typed `- ```sase`
@@ -1769,14 +1788,15 @@ bullet fence reads the same way, and `bob task tidy` normalizes it.
 A task owns at most one direct SASE block. `bob-cli` treats its payload as opaque UTF-8.
 It imports no SASE code and excludes the fence from quoted note snapshots.
 `bob agents requests` (schema 3) reports the block as `sase_block` with an exact
-`sha256:` revision over the payload bytes, and reports its owner separately in
-`machine` (`name`, `source`, `known`, `owner`, `owned`). A named configured machine
+`sha256:` revision over the payload bytes, and reports its owning [Agent Machine](#machine) separately
+in `machine` (`name`, `source`, `known`, `owner`, `owned`). A named configured machine
 owns that request; an unaddressed request belongs to `agents.writer`. An unknown
 explicit machine falls back to that default so only the default host writes its
 refusal row. The revision is never whitespace-normalized and also feeds the request
-digests. A duplicate or unclosed direct block reports `invalid`. Bob carries the payload byte for byte through `bob task tidy`, `move`, and
-`archive`. On `split`, the block stays on the original task. On `merge`, the target
-keeps or adopts one recipe, and distinct payloads refuse. Bob refuses any signed agent
+digests. A duplicate or unclosed direct block reports `invalid`. Bob carries the payload
+byte for byte through `bob task tidy`, `move`, and `archive`. On `split`, the block
+stays on the original task. On `merge`, the target keeps or adopts one recipe, and
+distinct payloads refuse. Bob refuses any signed agent
 (`agent.name_env`) that tries to add, edit, or remove the block. A SASE block without
 `#agent` is an inert draft that creates no bead and launches nothing. `bob agents bind`
 consumes `#agent` on claim and keeps the SASE block intact for inspection and redos.

@@ -8,8 +8,9 @@ summary: >-
   A marker-only `@route+id` item may set, replace, or clear the task's SASE
   block, optionally arming `#agent` with `%o:agent`; grammar 52.
 metadata:
-  status: accepted
+  status: superseded-in-part
   decided: 2026-12-20
+  superseded_by: decisions:machine-owns-agent-request
 ---
 
 **Applies to.** bob-cli Capture parsing, completion, preview, and commit; Bob Mac Capture remains a thin client.
@@ -38,3 +39,5 @@ Rejected alternatives:
 **Evidence.** `plan:202612/bob_cli_sase_blocks.md`; `research:202612/sase_macro_code_blocks/sase_macro_code_blocks__final.md`; `docs/capture.md`; `docs/reference/{capture-syntax,json-capture,json-outputs,compatibility}.md`; `tests/fixtures/capture_sase/parse.json`; `tests/cli/capture/sase_blocks.rs`; `tests/cli/agents_claim.rs`; `tests/cli/agents_refuse.rs`; bob-cli `b977061d` (isolate raw tails and child fences), `ca799e10` (Zone 3 edits and dry-run metadata), `2ad24260` (grammar 52), `59eb46b5`, `e6a05c9a`, `b034b4af`, `ad825fff` (payload isolation, dispatch-contract, claim, and clear).
 
 Supersedes in part [[decisions:capture-tags-existing-tasks]]: a marker-only `@route+id` item may also set, replace, or clear the task's SASE block, optionally arming `#agent` with `%o:agent`; every other operation still cannot share the item.
+
+Superseded in part by [[decisions:machine-owns-agent-request]]: with `agents.machines` configured, a name glued to the marker (`%sase:apollo`) sets the block's owning machine, so an edit may change the recipe, the machine, or both and keeps the part it does not name. `%sase!` clears both, and refuses while an armed task names a machine other than the default. The capture grammar is 54. The target rules, raw payload handling, and every other clause stay.

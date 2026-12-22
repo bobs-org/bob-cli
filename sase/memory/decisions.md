@@ -183,8 +183,10 @@ place.
       `%c` is a slot the clip lines replace, and lines that write nothing refuse alike
       on every surface.
 34. **Capture Edits A Task's SASE Block Through An Explicit Plus Target**
-    (`capture-edits-sase-blocks`) - A marker-only `@route+id` item may set, replace, or
-    clear the task's SASE block, optionally arming `#agent` with `%o:agent`; grammar 52.
+    (`capture-edits-sase-blocks`) - _[partly superseded by
+    `decisions:machine-owns-agent-request`]_ A marker-only `@route+id` item may set,
+    replace, or clear the task's SASE block, optionally arming `#agent` with `%o:agent`;
+    grammar 52.
 35. **Capture Expands Unique Type Prefixes** (`capture-expands-unique-type-prefixes`)
     - _[partly superseded by `decisions:capture-type-expansion-types-the-lead`,
       `decisions:type-accelerators-claim-one-letter`,
