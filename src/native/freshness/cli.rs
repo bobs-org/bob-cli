@@ -16,14 +16,16 @@ use serde_json::json;
 use super::super::{
     agents::links::strip_agent_links,
     config::freshness::DecayLimit,
+    daily_headline::display_text,
     env as bob_env,
     style::{pad_right, Styler},
     task_instants::task_instants,
 };
 use super::{
+    mail::{phrase, MailReason, RowMail},
     scan::{
-        collect_warnings, lint_message, review_counts, scan, RowCtx, ScanError,
-        Snapshot, Warning,
+        collect_warnings, lint_message, review_counts, review_rows, scan,
+        RowCtx, ScanError, Snapshot, Warning,
     },
     seed::{run_seed, SeedError, SeedReport},
     state::{bucket_for_state, evaluate, queue, Counts, Evaluated, FreshState},
@@ -34,7 +36,10 @@ const COMMAND_NAME: &str = "bob freshness";
 /// Bump only for a breaking change to the JSON objects below; new
 /// optional fields keep the current version.
 ///
-/// Schema 16 adds checklist stages (`config.pre_stages` /
+/// Schema 17 adds the GMAIL review group: `by_tier.gmail`, `gmail_due`,
+/// and per-row `base_tier` and `mail`. A due email task's `tier` is now
+/// `gmail`, and its old group is its `base_tier`. Schema 16 adds
+/// checklist stages (`config.pre_stages` /
 /// `post_stages` plus per-row `stage`, `stage_rank`, `stage_total`;
 /// PRE/POST sort by stage, then path and line). Schema 15 adds
 /// per-rung decay limits (`config.decay.limits`) and
@@ -52,7 +57,7 @@ const COMMAND_NAME: &str = "bob freshness";
 /// calendar gate. Earlier versions introduced project tracking and decoupled
 /// state totals from tier totals. The seed envelope shares this constant;
 /// seed contents are otherwise unchanged.
-const SCHEMA_VERSION: u32 = 16;
+const SCHEMA_VERSION: u32 = 17;
 
 pub(crate) fn run(args: Vec<OsString>) -> i32 {
     let argv: Vec<OsString> = iter::once(OsString::from(COMMAND_NAME))
@@ -125,8 +130,8 @@ pub(crate) fn build_cli() -> ClapCommand {
         .about("Walk the tiered freshness review queue")
         .long_about(
             "Walk the tiered freshness review queue: list the tasks due \
-            for review in tier order PRE → NEW → PROJECTS → PENDING → \
-            NEXT → RECURRING → TICKLER → ROTTEN → POST.\n\n\
+            for review in tier order PRE → GMAIL → NEW → PROJECTS → \
+            PENDING → NEXT → RECURRING → TICKLER → ROTTEN → POST.\n\n\
             The list subcommand is read-only: it evaluates every visible, \
             non-recurring Ready, Pending, and Next task at read time — \
             never stored — and shows the tiered walk queue with counts. \
@@ -157,9 +162,11 @@ fn list_command_inner() -> ClapCommand {
         .about("List the tiered freshness review queue (default)")
         .long_about(
             "List the tiered freshness review queue: every task with a \
-            walk tier, ordered PRE → NEW → PROJECTS → PENDING → NEXT → \
-            RECURRING → TICKLER → ROTTEN → POST with each tier's comparator, with \
-            whole-vault counts. TICKLER covers scheduled returns and \
+            walk tier, ordered PRE → GMAIL → NEW → PROJECTS → PENDING → \
+            NEXT → RECURRING → TICKLER → ROTTEN → POST with each tier's \
+            comparator, with whole-vault counts. GMAIL gathers the due \
+            tasks wired to a mail note; a Pending or Next one joins only \
+            when a newer reply is waiting. TICKLER covers scheduled returns and \
             automatic Blocked → Ready recoveries (unblocked date). The \
             command is read-only. Counts always \
             cover the whole vault; --limit truncates the queue rows \
@@ -298,6 +305,12 @@ fn bob_dir_from_matches(matches: &ArgMatches) -> PathBuf {
 struct ListedRow {
     rank: u32,
     tier: String,
+    /// The group whose answers apply; differs from `tier` only in GMAIL.
+    base_tier: String,
+    /// Why the row walks in GMAIL (`None` elsewhere).
+    mail: Option<RowMail>,
+    /// The words for that reason (`↩ Ada`, `9d`); empty elsewhere.
+    mail_phrase: Vec<String>,
     lane: Option<String>,
     state: Option<FreshState>,
     /// Resolved checklist stage (`None` when unstaged or outside
@@ -368,23 +381,8 @@ fn collect_list(snapshot: &Snapshot) -> ListReport {
     // The review input is ready ∪ pending ∪ next plus checklist
     // candidates (`[?]` and other tagged rows the lane queries
     // miss). Hidden tasks never enter here.
-    let combined: Vec<(&RowCtx, super::state::FreshnessRow)> = snapshot
-        .ready
-        .iter()
-        .chain(snapshot.pending.iter())
-        .chain(snapshot.next.iter())
-        .chain(snapshot.checklist.iter())
-        .map(|row| (row, row.freshness_row(true)))
-        .collect();
-
-    let queue_entries = queue(
-        &combined
-            .iter()
-            .map(|(_, row)| row.clone())
-            .collect::<Vec<_>>(),
-        today,
-        config,
-    );
+    let review = review_rows(snapshot);
+    let queue_entries = queue(&review.rows, today, config);
     // Look rows up by (path, line): the same task cannot appear in
     // two lane queries (status symbols are disjoint), so the first
     // write wins.
@@ -392,7 +390,7 @@ fn collect_list(snapshot: &Snapshot) -> ListReport {
         (String, u32),
         (RowCtx, Evaluated),
     > = std::collections::HashMap::new();
-    for (ctx, row) in &combined {
+    for (ctx, row) in review.contexts.iter().zip(&review.rows) {
         let key = (ctx.task.path.clone(), ctx.task.line);
         if evaluated.contains_key(&key) {
             continue;
@@ -401,6 +399,8 @@ fn collect_list(snapshot: &Snapshot) -> ListReport {
         evaluated.insert(key, ((*ctx).clone(), result));
     }
 
+    let now = bob_env::local_datetime_to_utc(snapshot.now)
+        .unwrap_or_else(chrono::Utc::now);
     let mut rows = Vec::with_capacity(queue_entries.len());
     for entry in &queue_entries {
         if let Some((ctx, evaluated)) =
@@ -409,6 +409,9 @@ fn collect_list(snapshot: &Snapshot) -> ListReport {
             rows.push(ListedRow {
                 rank: entry.rank,
                 tier: entry.tier.as_str().to_string(),
+                base_tier: entry.base_tier.as_str().to_string(),
+                mail: entry.mail.clone(),
+                mail_phrase: phrase(evaluated, &ctx.task.tags, today, now),
                 lane: entry.lane.map(|lane| lane.as_str().to_string()),
                 state: entry.state,
                 stage: entry.stage.clone(),
@@ -451,7 +454,7 @@ fn collect_list(snapshot: &Snapshot) -> ListReport {
         }
     }
 
-    let counts = review_counts(snapshot);
+    let counts = review_counts(snapshot, &review);
 
     let mut warnings =
         collect_warnings(&snapshot.all, today, config, &snapshot.file_contents);
@@ -615,10 +618,11 @@ fn human_list(report: &ListReport, styler: &Styler) -> String {
     output.push('\n');
     let _ = writeln!(
         output,
-        "  REVIEW {walk} due {sep} {pre} pre {sep} {new} new {sep} {projects} projects {sep} {pending} pending {sep} {next} next {sep} {recurring} recurring {sep} {tickler} tickler {sep} {rotten} rotten {sep} {post} post {sep} {today}",
+        "  REVIEW {walk} due {sep} {pre} pre {sep} {gmail} gmail {sep} {new} new {sep} {projects} projects {sep} {pending} pending {sep} {next} next {sep} {recurring} recurring {sep} {tickler} tickler {sep} {rotten} rotten {sep} {post} post {sep} {today}",
         walk = report.counts.walk,
         sep = styler.separator(),
         pre = report.counts.by_tier.pre,
+        gmail = report.counts.by_tier.gmail,
         new = report.counts.by_tier.new,
         projects = report.counts.by_tier.projects,
         pending = report.counts.by_tier.pending,
@@ -630,8 +634,9 @@ fn human_list(report: &ListReport, styler: &Styler) -> String {
         today = today_meter(report),
     );
 
-    let tiers: [(&str, &str); 9] = [
+    let tiers: [(&str, &str); 10] = [
         ("pre", "PRE"),
+        ("gmail", "GMAIL"),
         ("new", "NEW"),
         ("projects", "PROJECTS"),
         ("pending", "PENDING"),
@@ -707,6 +712,11 @@ fn human_list(report: &ListReport, styler: &Styler) -> String {
 
 fn human_row(row: &ListedRow, styler: &Styler) -> String {
     let reference = format!("{}:{}", row.path, row.line);
+    // An email task is often nothing but its mail link, so print the label.
+    let text = match &row.mail {
+        Some(_) => display_text(&row.text),
+        None => row.text.clone(),
+    };
     let sep = styler.separator();
     let every = format!(
         "{sep} every {interval}d ({source})",
@@ -732,6 +742,25 @@ fn human_row(row: &ListedRow, styler: &Styler) -> String {
             } else {
                 "Closeout · complete last".to_string()
             }
+        }
+        "gmail" => {
+            let mut parts = row.mail_phrase.clone();
+            let is_new = row
+                .mail
+                .as_ref()
+                .is_some_and(|mail| mail.reason == MailReason::New);
+            match (&row.fresh, &row.created) {
+                (Some(fresh), _) => parts.push(format!("fresh {fresh}")),
+                (None, created) => {
+                    if !is_new || created.is_none() {
+                        parts.push("never confirmed".to_string());
+                    }
+                    if let Some(created) = created {
+                        parts.push(format!("created {created}"));
+                    }
+                }
+            }
+            parts.join(&format!(" {sep} "))
         }
         "new" => match &row.created {
             Some(created) => format!("created {created}"),
@@ -834,7 +863,7 @@ fn human_row(row: &ListedRow, styler: &Styler) -> String {
     format!(
         "    {}  {}  {}\n",
         styler.cyan(&pad_right(&reference, 30)),
-        pad_right(&row.text, 40),
+        pad_right(&text, 40),
         rendered,
     )
 }
@@ -896,8 +925,10 @@ fn json_list(report: &ListReport) -> serde_json::Value {
             "pre_due": report.counts.pre_due,
             "post_due": report.counts.post_due,
             "recurring_due": report.counts.recurring_due,
+            "gmail_due": report.counts.gmail_due,
             "by_tier": {
                 "pre": report.counts.by_tier.pre,
+                "gmail": report.counts.by_tier.gmail,
                 "new": report.counts.by_tier.new,
                 "projects": report.counts.by_tier.projects,
                 "pending": report.counts.by_tier.pending,
@@ -918,6 +949,7 @@ fn json_list(report: &ListReport) -> serde_json::Value {
             let mut queued = json!({
             "rank": row.rank,
             "tier": row.tier,
+            "base_tier": row.base_tier,
             "lane": row.lane,
             "state": row.state.map(|state| state.as_str()),
             "bucket": row.bucket,
@@ -940,9 +972,15 @@ fn json_list(report: &ListReport) -> serde_json::Value {
             "stage": row.stage,
             "stage_rank": row.stage_rank,
             "stage_total": row.stage_total,
+            "mail": row.mail.as_ref().map(|mail| json!({
+                "note": mail.wire.note,
+                "who": mail.wire.who,
+                "turn_since": mail.wire.turn_since,
+                "reply": mail.reason == MailReason::Replied,
+            })),
             });
             // Additive and optional: rows without a valid companion keep
-            // their schema-16 bytes.
+            // the key out.
             if let Some(created_at) = &row.created_at {
                 queued["created_at"] = json!(created_at);
             }

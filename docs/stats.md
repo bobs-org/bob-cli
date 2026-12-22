@@ -88,10 +88,13 @@ Navigation and skips, Ctrl+Shift+M moves, off-landing stamps, refusals, no-op
 writes, unlink/reopen, automation, sync, and reloads do not create events.
 Moving a row is not an answer; a later answer on that row is recorded.
 
-`reviewed(D)` is the number of distinct row `key`s answered on day D in decision
-tiers (all tiers except `pre` and `post`). `keep_rate` uses the last answer for
-each row key per day among PENDING and NEXT. These definitions make duplicate
-lines from a double press or two hosts harmless.
+`reviewed(D)` is the number of distinct row `key`s answered on day D in
+decision tiers (all tiers except `pre` and `post`). `keep_rate` uses the last
+answer for each row key per day among PENDING and NEXT. A replied lane row that
+is answered in GMAIL counts in `reviewed` but not in `keep_rate`, which
+measures the daily lane check: there the question is the reply, not the lane.
+These definitions make duplicate lines from a double press or two hosts
+harmless.
 
 If the POST review checklist was closed on D but no host wrote a journal event
 for D, `reviewed(D)` is unavailable (`null`) with a journal-gap warning. It is

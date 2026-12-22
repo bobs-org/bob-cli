@@ -623,7 +623,8 @@ fn sync_polls_send_reply_and_due_nudge_through_one_watch_lifecycle() {
         .iter()
         .find(|row| row["path"] == "gmail_inbox.md")
         .expect("resurfaced task in freshness queue");
-    assert_eq!(unblocked["tier"], "tickler");
+    assert_eq!(unblocked["tier"], "gmail");
+    assert_eq!(unblocked["base_tier"], "tickler");
     assert_eq!(unblocked["returned_by"], "unblocked");
 
     let reviewed_line = lifted_line
@@ -693,7 +694,8 @@ fn sync_polls_send_reply_and_due_nudge_through_one_watch_lifecycle() {
         .iter()
         .find(|row| row["path"] == "gmail_inbox.md")
         .expect("scheduled task in freshness queue");
-    assert_eq!(scheduled["tier"], "tickler");
+    assert_eq!(scheduled["tier"], "gmail");
+    assert_eq!(scheduled["base_tier"], "tickler");
     assert_eq!(scheduled["scheduled"], "2026-11-06");
 
     // A human edit to a held task survives a poll with no new Gmail message.

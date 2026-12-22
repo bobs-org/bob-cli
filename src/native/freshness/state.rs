@@ -6,7 +6,10 @@
 
 use chrono::NaiveDate;
 
-use super::placement::read_freshness;
+use super::{
+    mail::{self, MailReason, MailWire, RowMail},
+    placement::read_freshness,
+};
 use crate::native::config::freshness::{DecayLimit, FreshnessConfig};
 
 /// A task's freshness state.
@@ -75,11 +78,12 @@ pub(crate) enum ChecklistKind {
 }
 
 /// Walk tier, in walk order (`docs/freshness.md` §4):
-/// PRE → NEW → PROJECTS → PENDING → NEXT → RECURRING → TICKLER →
-/// ROTTEN → POST.
+/// PRE → GMAIL → NEW → PROJECTS → PENDING → NEXT → RECURRING →
+/// TICKLER → ROTTEN → POST.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Tier {
     Pre,
+    Gmail,
     New,
     Projects,
     Pending,
@@ -94,6 +98,7 @@ impl Tier {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Pre => "pre",
+            Self::Gmail => "gmail",
             Self::New => "new",
             Self::Projects => "projects",
             Self::Pending => "pending",
@@ -107,6 +112,19 @@ impl Tier {
 
     fn is_checklist(self) -> bool {
         matches!(self, Self::Pre | Self::Post)
+    }
+
+    /// Whether an email task in this group walks in GMAIL instead. The
+    /// other groups resolve in their own ways, so their rows stay put.
+    pub(crate) fn yields_to_gmail(self) -> bool {
+        matches!(
+            self,
+            Self::New
+                | Self::Pending
+                | Self::Next
+                | Self::Tickler
+                | Self::Rotten
+        )
     }
 }
 
@@ -206,6 +224,9 @@ pub(crate) struct FreshnessRow {
     /// Raw `#`-prefixed tag tokens from the line, for stage
     /// resolution (`docs/freshness.md` §4).
     pub(crate) tags: Vec<String>,
+    /// Mail notes the row is wired to, in order. Empty turns the GMAIL
+    /// overlay off for the row.
+    pub(crate) mail: Vec<MailWire>,
 }
 
 /// Per-note Ready-lane counting predicate shared with `note_ready`:
@@ -253,6 +274,11 @@ pub(crate) struct Evaluated {
     /// Walk tier (`None` when in no tier). Lane `pending`/`next`
     /// rows carry a tier with a null state.
     pub(crate) tier: Option<Tier>,
+    /// The tier without the GMAIL overlay: equal to `tier` except on a
+    /// GMAIL row, whose answers still follow this group.
+    pub(crate) base_tier: Option<Tier>,
+    /// Why the row walks in GMAIL; `None` on every other row.
+    pub(crate) mail: Option<RowMail>,
     pub(crate) lane: Option<Lane>,
     pub(crate) fresh: Option<NaiveDate>,
     pub(crate) interval_days: u16,
@@ -488,6 +514,25 @@ fn overlay_recurring(
     evaluated
 }
 
+/// GMAIL overlay (`docs/freshness.md` §4): a due email task moves to GMAIL
+/// from the group it would otherwise walk in. It runs last and only
+/// regroups: state, dates, and `decide` are already settled, and
+/// `base_tier` keeps the group that its answers follow.
+fn overlay_gmail(
+    row: &FreshnessRow,
+    mut evaluated: Evaluated,
+    today: NaiveDate,
+) -> Evaluated {
+    evaluated.base_tier = evaluated.tier;
+    if evaluated.tier.is_some_and(Tier::yields_to_gmail)
+        && let Some(mail) = mail::classify(&evaluated, &row.mail, today)
+    {
+        evaluated.tier = Some(Tier::Gmail);
+        evaluated.mail = Some(mail);
+    }
+    evaluated
+}
+
 /// Evaluate one row for `today` under `config`.
 pub(crate) fn evaluate(
     row: &FreshnessRow,
@@ -496,7 +541,8 @@ pub(crate) fn evaluate(
 ) -> Evaluated {
     let base = evaluate_without_checklist(row, today, config);
     let checked = overlay_checklist(row, base);
-    overlay_recurring(row, checked, today)
+    let recurring = overlay_recurring(row, checked, today);
+    overlay_gmail(row, recurring, today)
 }
 
 fn evaluate_without_checklist(
@@ -770,6 +816,8 @@ fn evaluate_without_checklist(
                 returned_by: None,
                 unblocked_on: read.unblocked,
                 lints,
+                base_tier: None,
+                mail: None,
             };
         }
         let due_on = match read.fresh {
@@ -800,6 +848,8 @@ fn evaluate_without_checklist(
             returned_by: None,
             unblocked_on: read.unblocked,
             lints,
+            base_tier: None,
+            mail: None,
         };
     }
 
@@ -818,6 +868,8 @@ fn evaluate_without_checklist(
             returned_by: None,
             unblocked_on: read.unblocked,
             lints,
+            base_tier: None,
+            mail: None,
         },
         Some(FreshState::New) => Evaluated {
             state,
@@ -833,6 +885,8 @@ fn evaluate_without_checklist(
             returned_by: None,
             unblocked_on: read.unblocked,
             lints,
+            base_tier: None,
+            mail: None,
         },
         Some(FreshState::Resurfaced) => {
             let fresh = read.fresh.expect("resurfaced has fresh");
@@ -852,6 +906,8 @@ fn evaluate_without_checklist(
                 returned_by,
                 unblocked_on: read.unblocked,
                 lints,
+                base_tier: None,
+                mail: None,
             }
         }
         Some(FreshState::Rotten) => {
@@ -874,6 +930,8 @@ fn evaluate_without_checklist(
                 returned_by: None,
                 unblocked_on: read.unblocked,
                 lints,
+                base_tier: None,
+                mail: None,
             }
         }
         Some(FreshState::Fresh) => {
@@ -895,6 +953,8 @@ fn evaluate_without_checklist(
                 returned_by: None,
                 unblocked_on: read.unblocked,
                 lints,
+                base_tier: None,
+                mail: None,
             }
         }
     }
@@ -949,6 +1009,10 @@ pub(crate) fn parse_note_refresh(
 pub(crate) struct QueueEntry {
     pub(crate) rank: u32,
     pub(crate) tier: Tier,
+    /// The group the row walks in without the GMAIL overlay.
+    pub(crate) base_tier: Tier,
+    /// Why the row walks in GMAIL; `None` on every other row.
+    pub(crate) mail: Option<RowMail>,
     /// `None` for `[?]` checklist rows (and any other null-lane
     /// checklist member). Ordinary walk rows always carry a lane.
     pub(crate) lane: Option<Lane>,
@@ -991,6 +1055,35 @@ fn compare_created(
     }
 }
 
+/// Order inside GMAIL: new and replied rows first, oldest turn first, then
+/// rows due again, TICKLER before ROTTEN. It matches the order of the Gmail
+/// task indicator's two lists (`docs/mail-link-marks.md`).
+fn compare_gmail(a: &QueueEntry, b: &QueueEntry) -> std::cmp::Ordering {
+    let due_again = |entry: &QueueEntry| {
+        entry
+            .mail
+            .as_ref()
+            .is_some_and(|mail| mail.reason == MailReason::DueAgain)
+    };
+    // An unknown turn sorts last, so `None` cannot lead the key.
+    let turn = |entry: &QueueEntry| {
+        let at = entry.mail.as_ref().and_then(|mail| mail.wire.turn_at());
+        (at.is_none(), at)
+    };
+    let by_reason = due_again(a).cmp(&due_again(b));
+    let inside = if due_again(a) {
+        a.base_tier.cmp(&b.base_tier).then(a.due_on.cmp(&b.due_on))
+    } else {
+        turn(a)
+            .cmp(&turn(b))
+            .then(compare_created(a.created, b.created, false))
+    };
+    by_reason
+        .then(inside)
+        .then(a.path.cmp(&b.path))
+        .then(a.line.cmp(&b.line))
+}
+
 /// Keep each note's rows together inside its tier (NR1–NR5).
 ///
 /// `entries` arrive in comparator order. A note takes the place of its
@@ -1020,8 +1113,8 @@ fn group_by_note(entries: Vec<QueueEntry>) -> Vec<QueueEntry> {
     placed.into_iter().map(|(_, entry)| entry).collect()
 }
 
-/// The review queue in tier order PRE → NEW → PROJECTS → PENDING →
-/// NEXT → RECURRING → TICKLER → ROTTEN → POST, with
+/// The review queue in tier order PRE → GMAIL → NEW → PROJECTS →
+/// PENDING → NEXT → RECURRING → TICKLER → ROTTEN → POST, with
 /// each tier's comparator from `docs/freshness.md` §4. Inside a tier
 /// other than PRE and POST, a note's rows walk together from the place
 /// of its most urgent row.
@@ -1057,6 +1150,8 @@ pub(crate) fn queue(
         entries.push(QueueEntry {
             rank: 0,
             tier,
+            base_tier: evaluated.base_tier.unwrap_or(tier),
+            mail: evaluated.mail,
             lane: evaluated.lane,
             state: evaluated.state,
             stage,
@@ -1099,6 +1194,7 @@ pub(crate) fn queue(
                     .cmp(&position(b))
                     .then(a.path.cmp(&b.path).then(a.line.cmp(&b.line)))
             }
+            Tier::Gmail => compare_gmail(a, b),
             Tier::New => a.path.cmp(&b.path).then(a.line.cmp(&b.line)),
             Tier::Recurring => a
                 .due_on
@@ -1164,6 +1260,7 @@ pub(crate) fn queue(
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct ByTier {
     pub(crate) pre: u32,
+    pub(crate) gmail: u32,
     pub(crate) new: u32,
     pub(crate) projects: u32,
     pub(crate) pending: u32,
@@ -1177,6 +1274,7 @@ pub(crate) struct ByTier {
 impl ByTier {
     pub(crate) fn sum(self) -> u32 {
         self.pre
+            + self.gmail
             + self.new
             + self.projects
             + self.pending
@@ -1212,6 +1310,8 @@ pub(crate) struct Counts {
     pub(crate) post_due: u32,
     /// Due `RECURRING` rows (equals its tier count).
     pub(crate) recurring_due: u32,
+    /// Due `GMAIL` rows (equals its tier count).
+    pub(crate) gmail_due: u32,
     /// Tier histogram for the actual full queue.
     pub(crate) by_tier: ByTier,
     /// Full queue length, before any `--limit` (`walk = sum(by_tier)`).
@@ -1284,6 +1384,7 @@ pub(crate) fn counts(
         }
         match evaluated.tier {
             Some(Tier::Pre) => by_tier.pre += 1,
+            Some(Tier::Gmail) => by_tier.gmail += 1,
             Some(Tier::New) => by_tier.new += 1,
             Some(Tier::Projects) => by_tier.projects += 1,
             Some(Tier::Pending) => by_tier.pending += 1,
@@ -1312,6 +1413,7 @@ pub(crate) fn counts(
         pre_due: by_tier.pre,
         post_due: by_tier.post,
         recurring_due: by_tier.recurring,
+        gmail_due: by_tier.gmail,
         by_tier,
         walk: by_tier.sum(),
         decide,

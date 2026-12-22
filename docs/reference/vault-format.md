@@ -207,8 +207,8 @@ DST minutes.
 | Freshness | Whether a human has confirmed the task as written, and whether that confirmation is still due | `[fresh::]`, `[refresh::]`, `[keeps::]`, `[unblocked::]`. Never a lane change. |
 | Today | Open tasks with a dedicated Task Link under today's **open** Pomodoros | Computed at read time. The 🍅 mark is display-only. |
 
-The morning walk visits PRE → NEW → PROJECTS → PENDING → NEXT → RECURRING →
-TICKLER → ROTTEN → POST. Tiers are a review queue, not extra checkboxes.
+The morning walk visits PRE → GMAIL → NEW → PROJECTS → PENDING → NEXT →
+RECURRING → TICKLER → ROTTEN → POST. Tiers are a review queue, not extra checkboxes.
 
 A dedicated Task Link is a direct child bullet of an open Pomodoro whose
 body, after stripping 🍅 markers, is exactly one `[[target#^id]]` or

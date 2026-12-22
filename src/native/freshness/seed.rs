@@ -701,6 +701,9 @@ mod tests {
         let scanned = "- [ ] #task Buy milk [created:: 2026-09-29]\n";
         fs::write(dir.join("a.md"), "CHANGED\n").expect("write changed");
         let snapshot = Snapshot {
+            bob_dir: dir.clone(),
+            resolver: crate::native::vault_links::VaultLinkResolver::new(&dir),
+            now: test_date().and_time(chrono::NaiveTime::MIN),
             today: test_date(),
             weekday: "Thu".to_string(),
             config: FreshnessConfig::default(),

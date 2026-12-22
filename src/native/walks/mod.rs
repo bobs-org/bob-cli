@@ -14,8 +14,8 @@
 //!
 //! The `s` mark is on exactly when `]s` has a row to land on: attention
 //! iff `walk > 0`, with `tier` set to the first non-empty group in walk
-//! order (PRE → NEW → PROJECTS → PENDING → NEXT → RECURRING → TICKLER →
-//! ROTTEN → POST).
+//! order (PRE → GMAIL → NEW → PROJECTS → PENDING → NEXT → RECURRING →
+//! TICKLER → ROTTEN → POST).
 
 mod agents;
 pub(crate) mod cli;
@@ -37,7 +37,10 @@ use super::{
     capture_pomodoros::relative_day_file,
     config::{self, ConfigError, PlanConfig},
     freshness::{
-        scan::{review_counts, row_bucket, scan, RowCtx, ScanError, Snapshot},
+        scan::{
+            review_counts, review_rows, row_bucket, scan, RowCtx, ScanError,
+            Snapshot,
+        },
         state::ByTier,
     },
     plan_budget::{off_clock::compute_for_saved_day, PlanMeter},
@@ -154,7 +157,7 @@ fn review_family(snapshot: Result<&Snapshot, &String>) -> FamilyReport {
         Ok(snapshot) => snapshot,
         Err(reason) => return unavailable("s", "review", reason),
     };
-    let counts = review_counts(snapshot);
+    let counts = review_counts(snapshot, &review_rows(snapshot));
     let commitments = commitment_total(&counts.by_tier);
     let tier = if counts.walk > 0 {
         first_walk_tier(&counts.by_tier)
@@ -471,6 +474,7 @@ fn unavailable(
 
 fn commitment_total(by_tier: &ByTier) -> u32 {
     by_tier.pre
+        + by_tier.gmail
         + by_tier.new
         + by_tier.projects
         + by_tier.pending
@@ -482,6 +486,7 @@ fn commitment_total(by_tier: &ByTier) -> u32 {
 fn first_walk_tier(by_tier: &ByTier) -> Option<&'static str> {
     [
         ("pre", by_tier.pre),
+        ("gmail", by_tier.gmail),
         ("new", by_tier.new),
         ("projects", by_tier.projects),
         ("pending", by_tier.pending),
@@ -504,6 +509,7 @@ pub(crate) fn footer_tier_label(tier: &str) -> &'static str {
         "rotten" => "ROTTEN",
         "post" => "POST",
         "pre" => "PRE",
+        "gmail" => "GMAIL",
         "new" => "NEW",
         "projects" => "PROJECTS",
         "next" => "NEXT",
@@ -747,7 +753,18 @@ mod tests {
     }
 
     #[test]
-    fn first_walk_tier_covers_all_nine_in_walk_order() {
+    fn first_walk_tier_covers_all_ten_in_walk_order() {
+        // S8 and S9: GMAIL leads NEW, is a commitment, and follows PRE.
+        let gmail = ByTier {
+            gmail: 2,
+            new: 1,
+            post: 1,
+            ..ByTier::default()
+        };
+        assert_eq!(first_walk_tier(&gmail), Some("gmail"));
+        assert_eq!(commitment_total(&gmail), 3);
+        assert_eq!(first_walk_tier(&ByTier { pre: 1, ..gmail }), Some("pre"));
+        assert_eq!(footer_tier_label("gmail"), "GMAIL");
         let by_tier = ByTier {
             new: 1,
             rotten: 4,

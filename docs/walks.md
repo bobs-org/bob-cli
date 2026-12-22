@@ -35,12 +35,12 @@ The `s` mark is on exactly when `]s` has a row to land on: attention
 iff `walk > 0`, with the panel reading `Review clear` when there is
 nothing to land on.
 
-- **commitments** = pre + new + projects + pending + next + recurring +
-  tickler.
+- **commitments** = pre + gmail + new + projects + pending + next +
+  recurring + tickler.
 - **attention** iff `walk > 0`.
-- **tier** = the first non-zero of all nine groups in walk order: PRE →
-  NEW → PROJECTS → PENDING → NEXT → RECURRING → TICKLER → ROTTEN →
-  POST. That is where a fresh `]s` enters the walk.
+- **tier** = the first non-zero of all ten groups in walk order: PRE →
+  GMAIL → NEW → PROJECTS → PENDING → NEXT → RECURRING → TICKLER →
+  ROTTEN → POST. That is where a fresh `]s` enters the walk.
 - **label** (attention only), in three forms:
 
   | commitments | label |
@@ -49,11 +49,14 @@ nothing to land on.
   | 1 | `Review: {walk} due · 1 commitment — {TIER} first` |
   | 0 | `Review: {walk} due · commitments done — {TIER} first` (echoes the walk's own "Commitments done" notice) |
 
-  Footer labels: PRE, NEW, PROJECTS, WIP (pending), NEXT, RECUR
+  Footer labels: PRE, GMAIL, NEW, PROJECTS, WIP (pending), NEXT, RECUR
   (recurring), TICKS (tickler), ROTTEN, POST.
 
-PRE and POST share cyan; ROTTEN is orange. `counts.walk` is the Mac `s`
-count.
+PRE and POST share cyan, GMAIL and NEW share red, and ROTTEN is orange.
+[GMAIL](freshness.md#4-evaluation) gathers due email tasks from the other
+groups, so it can raise `commitments` but never `walk`: a stale email task
+counts as a commitment there, and as upkeep in ROTTEN. `counts.walk` is the Mac
+`s` count.
 
 ### t — Today
 
@@ -294,6 +297,8 @@ without `agent_walk`, and `walks-agents.json` has all five families lit.
 | S5  | TICKLER 2                                                           | on, tier `tickler`, label ends `TICKS first`                                               |
 | S6  | ROTTEN 2, POST 1                                                    | on, tier `rotten`, walk 3, commitments 0, `Review: 3 due · commitments done — ROTTEN first` |
 | S7  | nothing due                                                         | off, `tier`/`label` null, walk 0; human line `· Review clear`                              |
+| S8  | GMAIL 1 (a new email task), NEW 1, ROTTEN 1                         | on, tier `gmail`, walk 3, commitments 2, `Review: 3 due · 2 commitments — GMAIL first`      |
+| S9  | GMAIL 1 (a stale email task), POST 1                                | on, tier `gmail`, walk 2, commitments 1, `Review: 2 due · 1 commitment — GMAIL first`       |
 | T1  | no daily note, no Pomodoros section, or a `BOB_DAY_FILE` dated for another day | unavailable with a reason and no counts; no note is created |
 | T2  | valid empty section, 9/10, 10/10                                    | off, excess 0                               |
 | T3  | 11/10 → 12/10 → 10/10                                               | excess 1, then 2 with a new label, then off |

@@ -9,7 +9,7 @@ description: "Walk the tiered freshness review queue"
 Walk the tiered freshness review queue
 
 ```text title="bob freshness --help"
-Walk the tiered freshness review queue: list the tasks due for review in tier order PRE → NEW → PROJECTS → PENDING → NEXT → RECURRING → TICKLER → ROTTEN → POST.
+Walk the tiered freshness review queue: list the tasks due for review in tier order PRE → GMAIL → NEW → PROJECTS → PENDING → NEXT → RECURRING → TICKLER → ROTTEN → POST.
 
 The list subcommand is read-only: it evaluates every visible, non-recurring Ready, Pending, and Next task at read time — never stored — and shows the tiered walk queue with counts. Pending and Next tasks come due for a daily review set by freshness.pending_interval / next_interval. The hidden `seed` subcommand stamped the one-time cutover. Do not re-run it. See docs/freshness.md for the full definition.
 

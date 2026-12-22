@@ -206,16 +206,17 @@ bob ready
 ```
 
 `bob plan` reports today's types and Task Links plus Next/Pending pressure.
-`bob freshness` shows the due review queue in PRE → NEW → PROJECTS → PENDING →
-NEXT → RECURRING → TICKLER → ROTTEN → POST order. These are review groups,
-separate from task statuses. A visible recurring occurrence joins RECURRING
-when the earliest of its `scheduled`, `due`, and `start` dates arrives;
-close it with `!` so Bob writes the next occurrence. Recurring tasks
-never receive a freshness confirmation date (`[fresh:: YYYY-MM-DD]`, a
-"stamp"). An ordinary Ready task with a stamp is a TICKLER when a later
-scheduled date arrives, or its recorded `[unblocked::]` date is on or after
-the stamp and no later than today. Without a stamp, it stays NEW. Due
-project completion trackers (`^prj`) use PROJECTS instead.
+`bob freshness` shows the due review queue in PRE → GMAIL → NEW → PROJECTS →
+PENDING → NEXT → RECURRING → TICKLER → ROTTEN → POST order. These are review
+groups, separate from task statuses. GMAIL gathers due tasks linked to an
+email. A visible recurring occurrence joins RECURRING when the earliest of its
+`scheduled`, `due`, and `start` dates arrives; close it with `!` so Bob writes
+the next occurrence. Recurring tasks never receive a freshness confirmation
+date (`[fresh:: YYYY-MM-DD]`, a "stamp"). An ordinary Ready task with a stamp
+is a TICKLER when a later scheduled date arrives, or its recorded
+`[unblocked::]` date is on or after the stamp and no later than today. Without
+a stamp, it stays NEW. Due project completion trackers (`^prj`) use PROJECTS
+instead.
 
 `bob ready` counts each area's or project's visible, non-recurring Ready
 tasks, including NEW and ROTTEN, and excludes its `^prj` tracker. The

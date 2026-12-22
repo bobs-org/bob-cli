@@ -524,10 +524,17 @@ pub(crate) fn parse_task_row(line: &str) -> Option<TaskRow> {
 /// code spans. Shared with the mail close guard so both scans agree on
 /// what a task links.
 pub(crate) fn line_wikilinks(line: &str) -> impl Iterator<Item = &str> {
+    placed_wikilinks(line).map(|(_, inner)| inner)
+}
+
+/// [`line_wikilinks`] with the byte offset of each link's `[[`.
+pub(crate) fn placed_wikilinks(
+    line: &str,
+) -> impl Iterator<Item = (usize, &str)> {
     raw_wikilink_spans(line)
         .into_iter()
         .filter(|span| !line[..span.open].ends_with('!'))
-        .map(|span| &line[span.open + 2..span.end - 2])
+        .map(|span| (span.open, &line[span.open + 2..span.end - 2]))
 }
 
 /// Line indexes of the task's direct child list items: items inside the
@@ -602,7 +609,7 @@ fn is_list_item(line: &str) -> bool {
 }
 
 /// Leading indentation in columns, with tabs stopping every 4 columns.
-fn indent_width(line: &str) -> usize {
+pub(crate) fn indent_width(line: &str) -> usize {
     let mut width = 0;
     for character in line.chars() {
         match character {

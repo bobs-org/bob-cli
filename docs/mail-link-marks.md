@@ -300,6 +300,16 @@ does not, nothing moves and a Notice says "Gmail tasks changed — try again".
 A missing note shows a Notice and creates nothing. No action stamps freshness,
 changes a lane, advances the `]s` walk, or opens Gmail.
 
+**The GMAIL review group.** The morning walk's
+[GMAIL group](freshness.md#4-evaluation) uses the same wires, reply rule, order, and
+words as the envelopes. It holds the email tasks that the walk visits, so every GMAIL
+row is in one of the two counts. The counts can be larger, because they also include
+two kinds of email task that GMAIL does not hold:
+
+- A row the walk skips: one that is Blocked, planned for today, snoozed, recurring
+  before its date, or in a daily note, and has a reply.
+- A row that walks in PRE, POST, PROJECTS, or RECURRING, which keeps its own group.
+
 **Known limit.** `[fresh::]` holds only a date. A reply that arrives later on
 the day a Next or In Progress task was confirmed therefore stays dark, on the
 badge and the pill alike, until that lane's next review. Ready and held rows do

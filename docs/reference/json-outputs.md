@@ -54,8 +54,8 @@ That page also lists [album](json-capture.md#album-reports),
 | --- | --- | --- | --- | --- |
 | `bob plan` | `-f json` | Date, status, caps, Today tasks and root counts, lane counts, additive `snoozed` meter/forecast, and `warnings` | `schema_version: 3` | [Plan](../plan.md#snoozed-forecast) |
 | `bob ready` | `-f json` | Per-note Ready lane against `max_ready_per_note` | `schema_version: 1` | [Plan](../plan.md) |
-| `bob freshness` and `bob freshness list` | `-f json` | Review queue (`config` stages/limits; per-row `keeps`/`decide`/`stage`/`stage_rank`/`stage_total`) | `schema_version: 16` | [Freshness](../freshness.md) |
-| `bob freshness seed` | `-f json` | Seed dry-run: stamped counts, buckets, skipped | `schema_version: 16` | [Freshness](../freshness.md) |
+| `bob freshness` and `bob freshness list` | `-f json` | Review queue (`config` stages/limits; per-row `base_tier`/`mail`/`keeps`/`decide`/`stage`/`stage_rank`/`stage_total`) | `schema_version: 17` | [Freshness](../freshness.md) |
+| `bob freshness seed` | `-f json` | Seed dry-run: stamped counts, buckets, skipped | `schema_version: 17` | [Freshness](../freshness.md) |
 | `bob gaps list` | `-f json` | `day_span`, `gaps[]`, `stale_empty` | `schema_version: 1` | [Gap Notes](../gap-notes.md#cli) |
 | `bob gaps check` | `-f json` | `days[]` findings, `empty` counts | `schema_version: 1` | [Gap Notes](../gap-notes.md#cli) |
 | `bob gaps note` | `-f json` | `date`, `note`; moves add `moved_from` | `schema_version: 1` | [Gap Notes](../gap-notes.md#cli) |

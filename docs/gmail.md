@@ -1042,6 +1042,13 @@ are due again. Click either one to go to its first task. Neither shows at zero.
 Both read what the last sync saved, so they are as current as `bob gmail sync`.
 See [Gmail task indicator](mail-link-marks.md#gmail-task-indicator).
 
+`bob freshness` gathers the email tasks that are due for review in one GMAIL group,
+right after PRE. A Ready task joins when it is due, and a due Next or Pending task
+joins only when a newer reply is waiting. The envelopes can count more than the
+group holds: they also include a reply on a task that is Blocked or already planned
+for today. [Mail link marks](mail-link-marks.md#gmail-task-indicator) lists every
+difference.
+
 The stored hold is an exact `#awaiting_reply` tag plus one `[scheduled::]`
 nudge date. Display draws a future-dated `[?]` as a hollow paper plane
 ([Blocked-reason marks](blocked-marks.md)). Reconcile treats that date as an
@@ -1083,9 +1090,10 @@ or Pending landing. An unheld Next or Pending task is unchanged. Neither
 hold nor lift stamps, renames, closes, creates children, changes
 priority or keeps, or restores a pre-hold lane.
 
-When nobody replies, the nudge date arrives and the still-tagged Ready row
-walks as an ordinary scheduled tickler. The no-reply pill is display-only
-([Mail link marks](mail-link-marks.md)).
+When nobody replies, the nudge date arrives and the still-tagged Ready row is
+an ordinary scheduled tickler, which walks in
+[GMAIL](freshness.md#4-evaluation) as `Follow-up due`. The no-reply pill is
+display-only ([Mail link marks](mail-link-marks.md)).
 
 ### Running sessions
 

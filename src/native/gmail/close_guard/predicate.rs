@@ -6,16 +6,32 @@
 //! link-only child bullets. Nested note bullets, prose children, embeds
 //! (`![[…]]`), inline code, frontmatter, and fenced code never qualify.
 //! Struck child bullets fail the link-only check, exactly like the scan.
+//! [`OwnLinks`] says whether a struck link on the task's own line counts.
 
-use std::path::Path;
+use std::{
+    cell::RefCell,
+    collections::{BTreeSet, HashMap},
+    ops::Range,
+    path::Path,
+};
 
 use serde_yaml::Value;
 
-use std::collections::BTreeSet;
-
 use crate::native::gmail::note::parse as note_parse;
 use crate::native::gmail::sync::scan::{self as watch_scan, WatchScan};
-use crate::native::vault_links::VaultLinkResolver;
+use crate::native::markdown;
+use crate::native::task_dependencies::inline_code_spans;
+use crate::native::vault_links::{LinkResolution, VaultLinkResolver};
+
+/// Which wikilinks on a task's own line name its mail notes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OwnLinks {
+    /// Every link, struck or not: the close guard and the Gmail watch.
+    Every,
+    /// Struck links are left out: the wire rule of
+    /// `docs/mail-link-marks.md`, which the GMAIL review group follows.
+    Unstruck,
+}
 
 /// Loose mail-note facts read from frontmatter.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,40 +85,70 @@ pub(crate) fn read_mail_facts(
     })
 }
 
-/// Mail notes a task block links, in source order, each once: every
-/// non-embedded wikilink on the task's own line, then every direct
-/// link-only child bullet. `lines` is the note split into lines without
-/// endings, `task_index` is the task row, and `hidden` reports fenced or
-/// frontmatter lines to skip. Resolution and the mail check are injected
-/// so the conformance vectors can run without a vault.
+/// Mail notes a task block links, in source order, each once: the
+/// non-embedded wikilinks on the task's own line that `own` admits, then
+/// every direct link-only child bullet in `child_inners`. Resolution and
+/// the mail check are injected so the conformance vectors can run without a
+/// vault.
 pub(crate) fn linked_mail_notes_in_block(
     line: &str,
     child_inners: &[&str],
+    own: OwnLinks,
     resolve: &dyn Fn(&str) -> Option<String>,
     is_mail: &dyn Fn(&str) -> bool,
 ) -> Vec<String> {
-    let mut notes = Vec::new();
-    let mut push_inner = |inner: &str| {
-        let Some(target) = watch_scan::link_target(inner) else {
-            return;
+    let struck = match own {
+        OwnLinks::Every => Vec::new(),
+        OwnLinks::Unstruck => struck_spans(line),
+    };
+    let row_inners = watch_scan::placed_wikilinks(line)
+        .filter(|(open, _)| !struck.iter().any(|span| span.contains(open)))
+        .map(|(_, inner)| inner);
+    let mut notes: Vec<String> = Vec::new();
+    for inner in row_inners.chain(child_inners.iter().copied()) {
+        let Some(note) = watch_scan::link_target(inner).and_then(resolve)
+        else {
+            continue;
         };
-        let Some(note) = resolve(target) else {
-            return;
-        };
-        if !is_mail(&note) {
-            return;
-        }
-        if !notes.iter().any(|existing: &String| existing == &note) {
+        if is_mail(&note) && !notes.contains(&note) {
             notes.push(note);
         }
-    };
-    for inner in watch_scan::line_wikilinks(line) {
-        push_inner(inner);
-    }
-    for inner in child_inners {
-        push_inner(inner);
     }
     notes
+}
+
+/// Byte ranges of `~~struck~~` text outside inline code. An opening `~~`
+/// must touch the text it strikes, as Obsidian and the plugin read it.
+fn struck_spans(line: &str) -> Vec<Range<usize>> {
+    if !line.contains("~~") {
+        return Vec::new();
+    }
+    let mut visible = line.as_bytes().to_vec();
+    for span in inline_code_spans(line) {
+        visible[span].fill(b' ');
+    }
+    let next = |from: usize| {
+        visible[from..]
+            .windows(2)
+            .position(|pair| pair == b"~~")
+            .map(|offset| from + offset)
+    };
+    let mut spans = Vec::new();
+    let mut at = 0;
+    while let Some(open) = next(at) {
+        let body = open + 2;
+        let touches = visible
+            .get(body)
+            .is_some_and(|byte| !byte.is_ascii_whitespace());
+        match next(body).filter(|_| touches) {
+            Some(close) => {
+                spans.push(open..close + 2);
+                at = close + 2;
+            }
+            None => at = open + 1,
+        }
+    }
+    spans
 }
 
 /// The direct link-only child inners of the task at `task_index`.
@@ -120,8 +166,114 @@ pub(crate) fn direct_link_only_children(
         .collect()
 }
 
-/// Mail notes a task block in a real vault links, in source order, each
-/// once. Returns an empty vector when the row is not a `#task` row.
+/// Whether the row at `task_index` or a line of its block holds a wikilink:
+/// a cheap first look, before [`NoteLines`] reads the whole note.
+pub(crate) fn block_has_wikilink(lines: &[&str], task_index: usize) -> bool {
+    let Some(row) = lines.get(task_index) else {
+        return false;
+    };
+    let width = watch_scan::indent_width(row);
+    row.contains("[[")
+        || lines[task_index + 1..]
+            .iter()
+            .take_while(|line| {
+                line.trim().is_empty() || watch_scan::indent_width(line) > width
+            })
+            .any(|line| line.contains("[["))
+}
+
+/// One note's lines, with its frontmatter and fenced lines found once.
+pub(crate) struct NoteLines<'a> {
+    lines: Vec<&'a str>,
+    body_start: usize,
+    fenced: BTreeSet<usize>,
+}
+
+impl<'a> NoteLines<'a> {
+    pub(crate) fn new(lines: Vec<&'a str>) -> Self {
+        let body_start = markdown::strictly_closed_frontmatter_end(&lines)
+            .map_or(0, |end| end + 1);
+        let fenced = watch_scan::fenced_lines(&lines, body_start);
+        Self {
+            lines,
+            body_start,
+            fenced,
+        }
+    }
+
+    fn is_hidden(&self, index: usize) -> bool {
+        index < self.body_start || self.fenced.contains(&index)
+    }
+}
+
+/// Finds the mail notes task rows link. It reads each mail note at most
+/// once, however many rows link it, so one reader can serve a vault scan.
+pub(crate) struct MailNoteReader<'a> {
+    vault: &'a Path,
+    resolver: &'a VaultLinkResolver,
+    facts: RefCell<HashMap<String, Option<MailNoteFacts>>>,
+}
+
+impl<'a> MailNoteReader<'a> {
+    pub(crate) fn new(
+        vault: &'a Path,
+        resolver: &'a VaultLinkResolver,
+    ) -> Self {
+        Self {
+            vault,
+            resolver,
+            facts: RefCell::default(),
+        }
+    }
+
+    /// Mail notes the task block at `task_index` links, in source order,
+    /// each once. Empty when the row is not a `#task` row.
+    pub(crate) fn linked(
+        &self,
+        note_relative: &Path,
+        note: &NoteLines<'_>,
+        task_index: usize,
+        own: OwnLinks,
+    ) -> Vec<MailNoteFacts> {
+        let line = note.lines.get(task_index).copied().unwrap_or("");
+        let Some(task) = watch_scan::parse_task_row(line) else {
+            return Vec::new();
+        };
+        let children = direct_link_only_children(
+            &note.lines,
+            task_index,
+            task.width,
+            &|index| note.is_hidden(index),
+        );
+        linked_mail_notes_in_block(
+            line,
+            &children.iter().map(String::as_str).collect::<Vec<_>>(),
+            own,
+            &|target| match self.resolver.resolve(note_relative, target) {
+                LinkResolution::Found(path) => Some(slashes(&path)),
+                _ => None,
+            },
+            &|note| self.facts(note).is_some(),
+        )
+        .iter()
+        .filter_map(|note| self.facts(note))
+        .collect()
+    }
+
+    fn facts(&self, note: &str) -> Option<MailNoteFacts> {
+        if let Some(known) = self.facts.borrow().get(note) {
+            return known.clone();
+        }
+        let read = read_mail_facts(self.vault, Path::new(note));
+        self.facts
+            .borrow_mut()
+            .insert(note.to_string(), read.clone());
+        read
+    }
+}
+
+/// Mail notes one task block in a real vault links, in source order, each
+/// once: [`MailNoteReader::linked`] for a single row, struck links included.
 pub(crate) fn linked_mail_notes(
     vault: &Path,
     note_relative: &Path,
@@ -129,44 +281,12 @@ pub(crate) fn linked_mail_notes(
     task_index: usize,
     resolver: &VaultLinkResolver,
 ) -> Vec<MailNoteFacts> {
-    let line = lines.get(task_index).copied().unwrap_or("");
-    let Some(task) = watch_scan::parse_task_row(line) else {
-        return Vec::new();
-    };
-    let hidden = |index: usize| {
-        crate::native::markdown::strictly_closed_frontmatter_end(lines)
-            .is_some_and(|end| index <= end)
-            || watch_scan::fenced_lines(
-                lines,
-                crate::native::markdown::strictly_closed_frontmatter_end(lines)
-                    .map_or(0, |end| end + 1),
-            )
-            .contains(&index)
-    };
-    let children =
-        direct_link_only_children(lines, task_index, task.width, &hidden);
-    let resolve = |target: &str| match resolver.resolve(note_relative, target) {
-        crate::native::vault_links::LinkResolution::Found(path) => {
-            Some(slashes(&path))
-        }
-        _ => None,
-    };
-    let mut notes = Vec::new();
-    for note in linked_mail_notes_in_block(
-        line,
-        &children.iter().map(String::as_str).collect::<Vec<_>>(),
-        &|target| resolve(target),
-        &|note| {
-            read_mail_facts(vault, Path::new(note)).is_some_and(|facts| {
-                facts.note == note || slashes(Path::new(&facts.note)) == note
-            })
-        },
-    ) {
-        if let Some(facts) = read_mail_facts(vault, Path::new(&note)) {
-            notes.push(facts);
-        }
-    }
-    notes
+    MailNoteReader::new(vault, resolver).linked(
+        note_relative,
+        &NoteLines::new(lines.to_vec()),
+        task_index,
+        OwnLinks::Every,
+    )
 }
 
 /// Other open tasks linking `note`, excluding the tasks being closed.
@@ -341,6 +461,66 @@ mod tests {
             ],
             "own line first, then the link-only child; the nested bullet never counts"
         );
+    }
+
+    #[test]
+    fn struck_own_links_wire_only_the_guard_and_the_watch() {
+        let vault = tempfile::tempdir().unwrap();
+        let root = vault.path();
+        write(root, "mail/lease.md", &loose_mail("Lease", "Ada"));
+        write(root, "mail/oak.md", &loose_mail("Oak", "Bo"));
+        let resolver = VaultLinkResolver::new(root);
+        let reader = MailNoteReader::new(root, &resolver);
+        let who = |line: &str, own: OwnLinks| -> Vec<String> {
+            reader
+                .linked(
+                    Path::new("job.md"),
+                    &NoteLines::new(vec![line, "  - ~~[[mail/oak]]~~"]),
+                    0,
+                    own,
+                )
+                .into_iter()
+                .map(|facts| facts.who)
+                .collect()
+        };
+        for (line, unstruck) in [
+            ("- [ ] #task ~~[[mail/lease]]~~", vec![]),
+            ("- [ ] #task ~~Old [[mail/lease|x]] news~~ now", vec![]),
+            ("- [ ] #task ~~[[mail/lease]]~~ [[mail/oak]]", vec!["Bo"]),
+            ("- [ ] #task ~~Old~~ [[mail/lease]] ~~news~~", vec!["Ada"]),
+            // An opener must touch its text, and code is never a marker.
+            ("- [ ] #task ~~ [[mail/lease]] ~~", vec!["Ada"]),
+            ("- [ ] #task `~~` [[mail/lease]] `~~`", vec!["Ada"]),
+            ("- [ ] #task ~~[[mail/lease]] open", vec!["Ada"]),
+        ] {
+            assert_eq!(who(line, OwnLinks::Unstruck), unstruck, "{line}");
+            assert_eq!(
+                who(line, OwnLinks::Every).len(),
+                line.matches("[[").count(),
+                "{line}: the guard keeps every own-line link"
+            );
+        }
+    }
+
+    #[test]
+    fn a_reader_reads_each_mail_note_once() {
+        let vault = tempfile::tempdir().unwrap();
+        let root = vault.path();
+        write(root, "mail/lease.md", &loose_mail("Lease", "Ada"));
+        let resolver = VaultLinkResolver::new(root);
+        let reader = MailNoteReader::new(root, &resolver);
+        let note = NoteLines::new(vec![
+            "- [ ] #task One [[mail/lease]]",
+            "- [ ] #task Two",
+            "  - [[mail/lease]]",
+        ]);
+        let linked = |index| {
+            reader.linked(Path::new("job.md"), &note, index, OwnLinks::Every)
+        };
+        let first = linked(0);
+        assert_eq!(first.len(), 1);
+        write(root, "mail/lease.md", &loose_mail("Lease", "Changed"));
+        assert_eq!(linked(1), first, "cached facts, not a second read");
     }
 
     #[test]

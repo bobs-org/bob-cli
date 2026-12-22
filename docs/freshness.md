@@ -16,8 +16,8 @@ RECURRING tier until it is completed, rescheduled, linked to Today, or cancelled
 The daily lane review reuses the same `[fresh::]` stamp for Pending
 (`[/]`) and Next (`[*]`) tasks: each lane has a review cadence
 (`freshness.pending_interval` / `freshness.next_interval`, default 1
-day), and the morning walk visits PRE → NEW → PROJECTS → PENDING → NEXT →
-RECURRING → TICKLER → ROTTEN → POST in explicit tiers.
+day), and the morning walk visits PRE → GMAIL → NEW → PROJECTS → PENDING →
+NEXT → RECURRING → TICKLER → ROTTEN → POST in explicit tiers.
 
 This file is the contract both implementations cite. The Rust side is
 `src/native/freshness/` (`placement.rs`, `state.rs`) with the
@@ -532,7 +532,39 @@ overlay is a no-op whenever the row is a checklist member. It sets `tier`, `due_
 `days_overdue`, and `decide = false`, and leaves `state`, `lane`, `fresh`, interval,
 keeps, and lints alone.
 
-The queue holds every row with a tier, in order PRE → NEW → PROJECTS → PENDING → NEXT → RECURRING → TICKLER → ROTTEN → POST. Within RECURRING the order is due_on ↑, path ↑, line ↑ (oldest occurrence first). PRE/POST sort by stage first (unstaged last), then file order; other tiers keep their existing comparator:
+**GMAIL regroups due email tasks.** The rules above give each row its *base tier*.
+The GMAIL overlay then moves some of those rows, and runs last:
+
+```text
+base_tier(t)  = tier(t) by every rule above
+mail(t)       = the mail notes t is wired to, in order
+reply(t)      = the first of mail(t) with a newer reply; none otherwise
+tier(t)       = gmail         if base_tier(t) ∈ {new, pending, next, tickler, rotten}
+                                 ∧ mail(t) is not empty
+                                 ∧ (state(t) ∈ {NEW, RESURFACED, ROTTEN} ∨ reply(t) exists)
+              | base_tier(t)  otherwise
+mail_note(t)  = reply(t), else the first of mail(t)       (GMAIL rows only)
+```
+
+Both definitions live in [Mail link marks](mail-link-marks.md): a *wire* is its
+[wire rule](mail-link-marks.md#which-mail-notes-a-row-is-wired-to), and a *newer
+reply* is rules 2 and 3 of its [reply badge](mail-link-marks.md#reply-badge). In
+practice:
+
+- Every due Ready email task walks in GMAIL.
+- A due Pending or Next email task walks there only when a newer reply is waiting.
+  Otherwise it keeps its daily lane check.
+- PRE, POST, PROJECTS, and RECURRING rows never move, because they are answered in
+  their own ways.
+
+GMAIL never adds a row. The queue holds the same rows with and without it, so `walk`
+does not change, and neither do `state`, `bucket`, due dates, `decide`, the dash
+sections and chips, or the upkeep budget. **Answers follow the base tier:** keep
+counting, decay, lane release, and key hints treat the row as if it had stayed in its
+old group. Only its place, label, and color come from GMAIL. A mail note that cannot
+be read wires nothing, so its row stays in its base tier.
+
+The queue holds every row with a tier, in order PRE → GMAIL → NEW → PROJECTS → PENDING → NEXT → RECURRING → TICKLER → ROTTEN → POST. Within RECURRING the order is due_on ↑, path ↑, line ↑ (oldest occurrence first). PRE/POST sort by stage first (unstaged last), then file order; other tiers keep their existing comparator:
 
 ```text
 Order (pre)    = stage_index ↑, path ↑, line ↑
@@ -557,6 +589,7 @@ each run, so after an answer its note order can differ from Obsidian's.
 | Tier | Order within the tier |
 | --- | --- |
 | pre | stage_index ↑ (unstaged last), path ↑, line ↑ |
+| gmail | new and replied rows first: `turn_since` ↑ (oldest first, unknown last), created ↑, path ↑, line ↑; then rows due again: TICKLER before ROTTEN, due_on ↑, path ↑, line ↑ |
 | new | path ↑, line ↑ |
 | projects | never-confirmed first, due_on ↑, created ↑, path ↑, line ↑ |
 | pending | never-stamped first, due_on ↑, created ↑, path ↑, line ↑ |
@@ -566,7 +599,9 @@ each run, so after an answer its note order can differ from Obsidian's.
 | rotten | interval ↑, due_on ↑, created ↓, path ↑, line ↑ |
 | post | stage_index ↑ (unstaged last), path ↑, line ↑ |
 
-A missing created always sorts after dated peers. The commitment tiers are PRE, NEW, PROJECTS, PENDING, NEXT, RECURRING, and TICKLER. They sit before the Commitments done boundary. ROTTEN is upkeep, and POST is the closing tier after ROTTEN. A PROJECTS row never acquires a decay decision for being rotten underneath; ordinary rotten behavior applies to references. Checklist rows resolve only by completion through Tasks and are never stamped by the walk.
+GMAIL's order matches the two lists of the [Gmail task indicator](mail-link-marks.md#gmail-task-indicator). `turn_since` sorts by its instant, so times written in different zones still compare correctly.
+
+A missing created always sorts after dated peers. The commitment tiers are PRE, GMAIL, NEW, PROJECTS, PENDING, NEXT, RECURRING, and TICKLER. They sit before the Commitments done boundary. ROTTEN is upkeep, and POST is the closing tier after ROTTEN. A PROJECTS row never acquires a decay decision for being rotten underneath; ordinary rotten behavior applies to references. Checklist rows resolve only by completion through Tasks and are never stamped by the walk.
 
 Counts keep state and tier distinct:
 
@@ -574,10 +609,10 @@ Counts keep state and tier distinct:
   Ready states over the full review universe (`due = new +
   resurfaced + rotten`), including eligible Ready trackers once each.
   Pending/Next rows retain null state and never contribute.
-- `by_tier` counts the actual full queue with all nine machine tier
+- `by_tier` counts the actual full queue with all ten machine tier
   keys (zeroes for empty tiers); `walk = sum(by_tier.values())`,
   before any `--limit`.
-- `pending_due`, `next_due`, `projects_due`, `pre_due`, `post_due`, and `recurring_due` each equal their tier count, for symmetry.
+- `pending_due`, `next_due`, `projects_due`, `pre_due`, `post_due`, `recurring_due`, and `gmail_due` each equal their tier count, for symmetry. A replied lane row therefore counts in `gmail_due`, not in `pending_due` or `next_due`.
 - `refreshed_today` keeps its meaning.
 - New count `upkeep_today`: tasks of any status outside `_templates`
   / `_conflicts` whose `fresh` equals today and whose status symbol is
@@ -635,11 +670,11 @@ null.
 
 Reference conformance compares tag-only #ref and legacy ^ref tasks against an otherwise-identical ordinary task: interval/source, state, bucket, tier, due date, overdue days, keeps, and decision eligibility match. An unstamped Ready ref is NEW; a resurfaced ref is TICKLER; an expired Ready ref is ROTTEN and can decide at the keep limit. Lane refs use PENDING/NEXT cadence with null state/bucket; disabled lanes suppress them like ordinary lane tasks. Hidden, blocked, Today-linked, daily-note, template/conflict, and future-scheduled refs remain excluded. ^prj remains the only freshness tracker exception and keeps its project cadence and PROJECTS tier.
 
-**Machine vocabulary (schema 16).** Human and machine output use the nine current groups PRE → NEW → PROJECTS → PENDING → NEXT → RECURRING → TICKLER → ROTTEN → POST. The current JSON contract is schema 16. `config` echoes the effective normalized `pre_stages` and `post_stages` lists; every queue row gains `stage` (string or null), `stage_rank`, and `stage_total` (integers or null). `config.decay` reports `enabled`, `keeps`, `enter`, and `limits: {pending, next, ready}` (each an integer or `false`). `decide` can be true on due PENDING and NEXT rows as well as due Ready ROTTEN/TICKLER. Queue rows gain `returned_by` (`scheduled` | `unblocked`) and, when present, `unblocked_on`. It contains no reference cadence, interval source, tier, or convenience counter. The histogram has exactly these nine keys, including zero values; walk equals the sum of by_tier before --limit. References remain ordinary tasks in the existing state and tier counts.
+**Machine vocabulary (schema 17).** Human and machine output use the ten current groups PRE → GMAIL → NEW → PROJECTS → PENDING → NEXT → RECURRING → TICKLER → ROTTEN → POST. The current JSON contract is schema 17. Every queue row has `base_tier`, which differs from `tier` only when `tier` is `gmail`. A GMAIL row's `mail` object holds `note` (the mail note's vault path), `who` (string or null), `turn_since` (as written, or null), and `reply`; `mail` is null on every other row. `reply` is true when the row was confirmed before and has a newer reply. It is false on a never-confirmed Ready row, which reads as new in either turn. `config` echoes the effective normalized `pre_stages` and `post_stages` lists; every queue row gains `stage` (string or null), `stage_rank`, and `stage_total` (integers or null). `config.decay` reports `enabled`, `keeps`, `enter`, and `limits: {pending, next, ready}` (each an integer or `false`). `decide` can be true on due PENDING and NEXT rows as well as due Ready ROTTEN/TICKLER. Queue rows gain `returned_by` (`scheduled` | `unblocked`) and, when present, `unblocked_on`. It contains no reference cadence, interval source, tier, or convenience counter. The histogram has exactly these ten keys, including zero values; walk equals the sum of by_tier before --limit. References remain ordinary tasks in the existing state and tier counts.
 
-Schema history is historical: schemas 6–12 accepted a project and/or reference cadence, and schemas 7–12 included a REFERENCES tier. Schema 16 adds checklist stages (`config.pre_stages` / `post_stages`; per-row `stage`, `stage_rank`, `stage_total`; PRE/POST sort by stage). Schema 15 adds per-rung decay limits and lane `decide`. Schema 14 adds `returned_by` / `unblocked_on` for the unblock tickler. Schema 13 removes the reference-specific fields and redistributes those tasks through the ordinary evaluator. Schema 12 re-keyed ref review identity from exact ^ref to the #ref tag; schema 11 added recurring, schema 10 renamed returned to tickler, schema 9 added PRE/POST, schema 8 removed the decay calendar gate, and earlier schemas introduced tracker and project fields. Those historical shapes do not describe current output. The shared seed envelope advances with the schema constant; seed behavior is unchanged.
+Schema history is historical: schemas 6–12 accepted a project and/or reference cadence, and schemas 7–12 included a REFERENCES tier. Schema 17 adds the GMAIL group (`by_tier.gmail`, `gmail_due`, and per-row `base_tier` and `mail`); it breaks readers that expect a due email task's `tier` to be its base group. Schema 16 adds checklist stages (`config.pre_stages` / `post_stages`; per-row `stage`, `stage_rank`, `stage_total`; PRE/POST sort by stage). Schema 15 adds per-rung decay limits and lane `decide`. Schema 14 adds `returned_by` / `unblocked_on` for the unblock tickler. Schema 13 removes the reference-specific fields and redistributes those tasks through the ordinary evaluator. Schema 12 re-keyed ref review identity from exact ^ref to the #ref tag; schema 11 added recurring, schema 10 renamed returned to tickler, schema 9 added PRE/POST, schema 8 removed the decay calendar gate, and earlier schemas introduced tracker and project fields. Those historical shapes do not describe current output. The shared seed envelope advances with the schema constant; seed behavior is unchanged.
 
-Bob-ledger-tools keeps top-level api v3 and advances api.freshness.version to 14. The current namespace advertises trackerReview, recurringTier, checklistTiers, `checklistStages`, and `markUnblockedLine`; it no longer advertises referenceReview or refTagIdentity. Namespace v14 queue entries carry `stage`, `stageIndex`, `stageRank`, and `stageTotal`, while `config()` exposes normalized `preStages` and `postStages`. `reviewEntryView()` supplies the same uppercase stage detail to the footer and navigation landing toasts, with a stage-local count only for stages with multiple due rows; a narrow footer drops that count before shortening the stage name. JS writers call `api.freshness.markUnblockedLine` (namespace ≥ v12). When it is missing, they recover without the field and `console.warn`. Its queue and footer use the nine current groups, and public config/count fallbacks match warm snapshots. Navigation may present a REFERENCES entry only when explicitly marked as legacy from a freshness namespace <=10; the new producer never creates one, and the compatibility path preserves old loaded-provider rows until plugin reload.
+Bob-ledger-tools keeps top-level api v3 and advances api.freshness.version to 14. The current namespace advertises trackerReview, recurringTier, checklistTiers, `checklistStages`, and `markUnblockedLine`; it no longer advertises referenceReview or refTagIdentity. Namespace v14 queue entries carry `stage`, `stageIndex`, `stageRank`, and `stageTotal`, while `config()` exposes normalized `preStages` and `postStages`. `reviewEntryView()` supplies the same uppercase stage detail to the footer and navigation landing toasts, with a stage-local count only for stages with multiple due rows; a narrow footer drops that count before shortening the stage name. JS writers call `api.freshness.markUnblockedLine` (namespace ≥ v12). When it is missing, they recover without the field and `console.warn`. Namespace v14 has no GMAIL group: its queue and footer use the other nine, with each email task in its base tier. Public config/count fallbacks match warm snapshots. Navigation may present a REFERENCES entry only when explicitly marked as legacy from a freshness namespace <=10; the new producer never creates one, and the compatibility path preserves old loaded-provider rows until plugin reload.
 
 Dashboard freshness.reviewModel NEW/ROTTEN chips still project memoized evaluated states onto the existing visible Ready pool. Hidden review-only rows never feed a badge for a section that excludes them. The status bar footer, ]s, and CLI use the full review counts. The desktop walker footer shows its `s` review panel only while `s` is the active bracket walk (a quiet dot on the selector's `s` marks due commitments off-`s`); it shows nonempty groups in walk order with short labels WIP for PENDING, RECUR for RECURRING, and TICKS for TICKLER; it splits TICKLER from ROTTEN so the commitment/upkeep boundary is visible. With nothing due the `s` panel reads `⟳ Review clear` instead of hiding. The desktop footer paints each group and the current tier in that tier's own color, marks the commitments/upkeep boundary with a hairline divider, and drops groups from the end of the walk (marked `…`) when space runs out. Dashboard ROTTEN chips still fold TICKLER plus ROTTEN. Review r/N and TIER i/M are queue positions, not completed-task counts. Jump notices and CLI output use full tier names. `bob walks` reports the same `s` attention fact (commitments > 0); see [Walk attention](walks.md).
 
@@ -808,7 +843,7 @@ same default as any other generic stamp.
    never steps onto a checklist row: on the last lane row before POST it
    stays with a `]s → POST` hint (Ctrl+Alt+F crosses).
    Keep import is the PRE chore "Import inbox tasks from Google Keep".
-3. Walk commitments through NEW → PROJECTS → PENDING → NEXT → RECURRING → TICKLER with ]s / Ctrl+Alt+F until the notice says Commitments done. N]s / N[s move N entries along that queue and wrap with the existing notice. N]S / N[S move N occupied groups and wrap at the occupied ends. NEW is never capped or skipped. In PROJECTS, replenish the empty project with Ctrl+Alt+F; stamping a project advances to the correct next entry with its block ID and #hide preserved. References follow the ordinary NEW, lane, TICKLER, and ROTTEN rules as other tasks. In RECURRING the occurrence date has arrived: complete it (Ctrl+Enter), do it today
+3. Walk commitments through GMAIL → NEW → PROJECTS → PENDING → NEXT → RECURRING → TICKLER with ]s / Ctrl+Alt+F until the notice says Commitments done. GMAIL comes first because the PRE chores read and import mail, so its tasks are up to date when you get there. Answer a GMAIL row as you would in its base tier: Alt+N still releases a row marked `in NEXT` or `in WIP`. N]s / N[s move N entries along that queue and wrap with the existing notice. N]S / N[S move N occupied groups and wrap at the occupied ends. NEW is never capped or skipped. In PROJECTS, replenish the empty project with Ctrl+Alt+F; stamping a project advances to the correct next entry with its block ID and #hide preserved. References follow the ordinary NEW, lane, TICKLER, and ROTTEN rules as other tasks. In RECURRING the occurrence date has arrived: complete it (Ctrl+Enter), do it today
    (Ctrl+Shift+Enter), move its scheduled date past today (Space), or skip/stop
    it from the Task Card (Space x); recurring rows are never stamped.
    Ctrl+Alt+F on a landed RECURRING row behaves like Alt+F: it writes nothing,
@@ -942,10 +977,14 @@ vault). Human output is colored only on a TTY:
 ```text
 bob freshness · Thu 2026-10-08 · every 7d · pending 1d · next 1d · keeps 3
 
-  REVIEW 83 due · 7 pre · 1 new · 2 projects · 10 pending · 15 next · 4 recurring · 14 tickler · 29 rotten · 1 post · ✓ 12 today
+  REVIEW 86 due · 7 pre · 3 gmail · 4 new · 2 projects · 10 pending · 15 next · 4 recurring · 14 tickler · 26 rotten · 1 post · ✓ 12 today
 
   PRE 7
     gtd_daily.md:1      Check weather           Checklist · complete to resolve
+  GMAIL 3
+    job.md:12           Lease renewal           ↩ Ada · 9d · fresh 2026-09-28
+    house.md:8          Paint quote             New · Bo · created 2026-10-07
+    house.md:20         Roof follow-up          Follow-up due · Cy · fresh 2026-10-05
   NEW 4
     gkeep_inbox.md:14   Pick up our daughter    created 2026-09-30
     lib/books/paper.md:8 Read the paper         created 2026-09-30
@@ -977,6 +1016,13 @@ bob freshness · Thu 2026-10-08 · every 7d · pending 1d · next 1d · keeps 3
   `resurfaced`. A TICKLER row reads `unblocked YYYY-MM-DD` when
   `returned_by` is `unblocked`, else `scheduled YYYY-MM-DD`. There is
   no reason suffix: the reason is not stored.
+- A GMAIL row says why it is there, then its last confirmation:
+  `↩ Ada · 9d` (a newer reply and its age), `New · Ada` (never
+  confirmed), `Follow-up due · Ada` (the nudge date of an
+  `#awaiting_reply` task has come), `Returned today · Ada`,
+  `Returned 2d ago · Ada`, or `Stale 2d · Ada`. A lane row adds `in NEXT`
+  or `in WIP`. An unknown sender is left out. Sender names come from email,
+  so only their first line prints, without control characters.
 - A disabled lane shows `pending off` in the header.
 - The header always shows the keep threshold: `keeps 3` when every
   rung uses the same allowance, `keeps WIP 2 · Next 3 · Ready 2`
@@ -1010,7 +1056,7 @@ render empty, and NEW/ROTTEN badges show `–` (never zero). Native
 and READY is ungated there; `bob freshness list` is the headless
 review interface.
 
-The current JSON contract is schema_version 16. It includes config interval, pending_interval/next_interval, project_interval, rotten_daily_budget, `pre_stages`, `post_stages`, and normalized decay (`enabled`, `keeps`, `enter`, and `limits: {pending, next, ready}` as integer or `false`); counts due/new/resurfaced/rotten/fresh, pending_due/next_due/projects_due/pre_due/post_due/recurring_due, a nine-key by_tier histogram, walk, decide, refreshed_today, upkeep_today, budget, and budget_met; queue rows with the nine current tiers, lane/state/bucket, interval_source task/note/config/default/pending/next/project, due metadata, keeps, decide (true on due PENDING, NEXT, and Ready ROTTEN/TICKLER at the rung limit), `returned_by`, `unblocked_on` when present, `created_at` (the task's valid birth minute beside `created`, omitted when absent; additive within schema 16), `stage`, `stage_rank`, and `stage_total`; and warnings. It has no reference interval, references_due, references tier, or reference interval source. Counts cover the whole vault regardless of --limit. The Obsidian walker footer's `s` panel abbreviates PENDING as WIP, RECURRING as RECUR, and TICKLER as TICKS; it omits empty groups and the current group. A NEW project counts once in PROJECTS. References follow their ordinary state and lane groups.
+The current JSON contract is schema_version 17. It includes config interval, pending_interval/next_interval, project_interval, rotten_daily_budget, `pre_stages`, `post_stages`, and normalized decay (`enabled`, `keeps`, `enter`, and `limits: {pending, next, ready}` as integer or `false`); counts due/new/resurfaced/rotten/fresh, pending_due/next_due/projects_due/pre_due/post_due/recurring_due/gmail_due, a ten-key by_tier histogram, walk, decide, refreshed_today, upkeep_today, budget, and budget_met; queue rows with the ten current tiers, `base_tier`, `mail` (`note`, `who`, `turn_since`, `reply` on GMAIL rows, else null), lane/state/bucket, interval_source task/note/config/default/pending/next/project, due metadata, keeps, decide (true on due PENDING, NEXT, and Ready ROTTEN/TICKLER at the rung limit), `returned_by`, `unblocked_on` when present, `created_at` (the task's valid birth minute beside `created`, omitted when absent), `stage`, `stage_rank`, and `stage_total`; and warnings. It has no reference interval, references_due, references tier, or reference interval source. Counts cover the whole vault regardless of --limit. The Obsidian walker footer's `s` panel abbreviates PENDING as WIP, RECURRING as RECUR, and TICKLER as TICKS; it omits empty groups and the current group. A NEW project counts once in PROJECTS. References follow their ordinary state and lane groups.
 
 Seed options: -d/--dry-run, -F/--force, -f/--format human|json. Ready tasks without a valid `fresh` are grouped by note
 and bin-packed largest-note-first into 7 buckets; a note bigger than
@@ -1038,11 +1084,11 @@ differently under either Rust parser. A writing run then re-reads all touched
 files before the first write and refuses if one changed; `--dry-run` stops
 after planning and parse validation, without that file recheck. Each file is
 written through a temp file plus rename. The JSON contract is
-`schema_version: 16` with `ok`, `date`, `dry_run`,
+`schema_version: 17` with `ok`, `date`, `dry_run`,
 `stamped` (`ready`, `other`), `buckets` (`fresh`, `due_on`, `count`,
 `notes`), `skipped` (`already_stamped`, `recurring`,
 `out_of_scope`), `files`, and `warnings`. The shared schema constant
-also moves the `seed` envelope to 16, with seed content unchanged. Seed
+also moves the `seed` envelope to 17, with seed content unchanged. Seed
 candidate selection is unchanged, and list stays read-only. The `buckets`
 dates describe the initial distribution: `fresh` is the unadjusted bucket
 date, and `due_on` adds the global interval. Per-task adjustments described
@@ -1063,7 +1109,7 @@ an invalid `freshness:` block or a non-Dataview task format.
 
 | Surface | Phase |
 | ------- | ----- |
-| bob freshness | fresh-cli: schema 16 tiered walk with checklist stages PRE → NEW → PROJECTS → PENDING → NEXT → RECURRING → TICKLER → ROTTEN → POST; ordinary reference freshness, project cadence for ^prj, recurring occurrences, PRE/POST checklists, per-rung decay limits, lane `decide`, and `[unblocked::]` ticklers. |
+| bob freshness | fresh-cli: schema 17 tiered walk with checklist stages PRE → GMAIL → NEW → PROJECTS → PENDING → NEXT → RECURRING → TICKLER → ROTTEN → POST; due email tasks in GMAIL; ordinary reference freshness, project cadence for ^prj, recurring occurrences, PRE/POST checklists, per-rung decay limits, lane `decide`, and `[unblocked::]` ticklers. |
 | `bob capture` | capture-stamps (landed: plan_task_link + `x` close stamp via `stamp_fresh`; existing-dependent `&` dependency stamp via the same helper; a `*` edit to T stamps T the same way; human `%f` / `%f0` birth stamps plus new-task `%z` stamps; capture otherwise never stamps trackers, an ordinary new N, or an existing owner's target-ID and lane edits) |
 | bob-ledger-tools | ledger-freshness (landed: api v3 `api.freshness` + status bar in 1.8.0; tracking review under namespace v6 with the `trackerReview` capability; walker footer (review `s` panel with additive `reviewEntryView` and the compact `api.quickRoll` preview in its hint slot, plus lane `w` and links `n` panels)) |
 | bob-navigation-hotkeys | nav-review, nav-stamps (landed: Alt+N + Ctrl+Shift+P/Ctrl+Shift+M/! stamping + refresh row in 1.44.0; PROJECTS tier walk with `trackerReview` capability and legacy v3/v4 fallback; `]s` landing notices append the Alt+P recommended-roll preview; additive `api.quickRoll` v1) |
@@ -1362,6 +1408,34 @@ Rust-only; only the config-level lint is mirrored in JS.
   → sorted by stage like each other; lanes unchanged.
 - **CS16.** `#task #gtd #pre Weather #browser` (tag at the end)
   → stage `browser` in the walk.
+
+**GMAIL review group (GM1–GM18).** Now is 2026-12-22 12:00 in New York, default
+config unless noted. The vectors are the raw Markdown and mail-note fields in
+`tests/fixtures/freshness_gmail/vectors.json`. `src/native/freshness/mail_tests.rs`
+runs every one through a real scan, and bob-ledger-tools runs its byte-for-byte copy.
+A second Rust test drops the wires from every vector and checks that only `tier`,
+`mail`, the tier histogram, and the counts that mirror it change.
+
+| ID | What it pins |
+| --- | --- |
+| GM1 | An unconfirmed Ready email task is `New`, even with a reply waiting. |
+| GM2 | A stale Ready task moves with or without a reply; one not due yet stays out. |
+| GM3 | A returned task moves: `Follow-up due`, `Returned today`, `Returned 2d ago`. |
+| GM4 | A reply on the day of the stamp is newer only with `[unblocked:: today]`. |
+| GM5 | A due lane row moves only for a newer reply, and says `in NEXT` or `in WIP`. |
+| GM6 | On a never-confirmed lane row, any reply is newer. |
+| GM7 | `turn_since` counts by the calendar date written in it, whatever its offset. |
+| GM8 | A confirmed row whose `turn_since` is missing has no newer reply. |
+| GM9 | `decide` follows the base tier. |
+| GM10 | PRE, PROJECTS, RECURRING, and POST rows never move. |
+| GM11 | Held, planned-today, and freshly confirmed rows stay out of the walk. |
+| GM12 | A lane that is not walked gives GMAIL nothing. |
+| GM13 | The wire rule: only the row and direct link-only children wire. |
+| GM14 | The first wire with a newer reply names the row, else the first wire. |
+| GM15 | A sender is one line with `::` folded, and is left out when unknown. |
+| GM16 | The whole order inside GMAIL, comparing `turn_since` as instants. |
+| GM17 | A note's email tasks walk together from its most urgent row. |
+| GM18 | All ten groups in order, and the counts beside them. |
 
 **Recurring tier (RC1–RC12).** Today `2026-10-08`, default config (interval 7, lanes 1), path `a.md` and Ready `[ ]`
 unless noted. "→ none" means no tier and `state` null.
@@ -1932,6 +2006,10 @@ There is no freshness trial: no ritual change, release, or tuning waits on a tri
 - 2026-12-14: the walk finishes a note before it moves on. A note's rows walk
   together inside each group except PRE and POST, and Obsidian keeps each note's
   place for the day (bob-ledger-tools 1.187.31; the JSON shape stays schema 16).
+- 2026-12-22: `bob freshness` and `bob walks` gather due email tasks in GMAIL,
+  between PRE and NEW (schema 17). The rows, dates, and answers stay the same.
+  The Obsidian walk still shows them in their base tiers until a later
+  bob-ledger-tools release adds the group.
 
 ## 14. Keep-streak rollout, rollback, and calibration
 

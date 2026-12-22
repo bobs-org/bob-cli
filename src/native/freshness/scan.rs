@@ -8,15 +8,19 @@
 use std::{
     collections::{BTreeSet, HashMap},
     fs, io,
-    path::Path,
+    path::{Path, PathBuf},
 };
 
-use chrono::NaiveDate;
+use chrono::{NaiveDate, NaiveDateTime};
 
 use super::super::{
     config::{self, ConfigError, FreshnessConfig},
     dataview::{self, parse_details, DataviewError, RichTask, TaskFormat},
-    env as bob_env, note_tasks,
+    env as bob_env,
+    gmail::close_guard::predicate::{
+        block_has_wikilink, MailNoteReader, NoteLines, OwnLinks,
+    },
+    note_tasks,
     plan_budget::today::today_tasks,
     pomodoro,
     projects::{frontmatter_value, parse_frontmatter},
@@ -32,10 +36,11 @@ use super::super::{
     vault_links::VaultLinkResolver,
 };
 use super::{
+    mail::MailWire,
     placement::read_freshness,
     state::{
         checklist_from_tags, conflict_winner, counts, evaluate, unused_stages,
-        ChecklistKind, Counts, FreshnessRow, StageMember,
+        ChecklistKind, Counts, FreshnessRow, StageMember, Tier,
     },
 };
 
@@ -64,6 +69,9 @@ impl RowCtx {
     /// it like any task, including exact `^ref` rows (the
     /// transitional hide bypass was removed at closeout) and exact
     /// `^prj` rows.
+    ///
+    /// The row carries no mail wires, so it evaluates without the GMAIL
+    /// overlay. [`review_rows`] adds them for the review queue.
     pub(crate) fn freshness_row(&self, lane_visible: bool) -> FreshnessRow {
         FreshnessRow {
             path: self.task.path.clone(),
@@ -86,6 +94,7 @@ impl RowCtx {
             ),
             checklist: checklist_from_tags(&self.task.tags),
             tags: self.task.tags.clone(),
+            mail: Vec::new(),
         }
     }
 }
@@ -101,6 +110,10 @@ pub(crate) struct Warning {
 
 /// Everything `list` and `seed` need from the vault.
 pub(crate) struct Snapshot {
+    pub(crate) bob_dir: PathBuf,
+    pub(crate) resolver: VaultLinkResolver,
+    /// The scan's clock; `today` is its date.
+    pub(crate) now: NaiveDateTime,
     pub(crate) today: NaiveDate,
     pub(crate) weekday: String,
     pub(crate) config: FreshnessConfig,
@@ -152,20 +165,72 @@ impl ScanError {
     }
 }
 
-/// Whole-vault review counts from one snapshot, shared by
-/// `bob freshness list` and `bob walks` so the two commands cannot
-/// disagree on `walk` or `by_tier`.
-pub(crate) fn review_counts(snapshot: &Snapshot) -> Counts {
-    let combined_eval_rows: Vec<_> = snapshot
+/// The review input: the Ready, Pending, and Next rows plus the checklist
+/// candidates, with `rows[i]` evaluating `contexts[i]`. `bob freshness
+/// list` and `bob walks` both start here, so they cannot disagree on
+/// `walk` or `by_tier`.
+pub(crate) struct ReviewRows<'a> {
+    pub(crate) contexts: Vec<&'a RowCtx>,
+    pub(crate) rows: Vec<FreshnessRow>,
+}
+
+pub(crate) fn review_rows(snapshot: &Snapshot) -> ReviewRows<'_> {
+    let contexts: Vec<&RowCtx> = snapshot
         .ready
         .iter()
         .chain(snapshot.pending.iter())
         .chain(snapshot.next.iter())
         .chain(snapshot.checklist.iter())
-        .map(|row| row.freshness_row(true))
         .collect();
-    let mut counts =
-        counts(&combined_eval_rows, snapshot.today, &snapshot.config);
+    let mut rows: Vec<FreshnessRow> =
+        contexts.iter().map(|row| row.freshness_row(true)).collect();
+    wire_mail(snapshot, &mut rows);
+    ReviewRows { contexts, rows }
+}
+
+/// Give each row that could walk in GMAIL the mail notes it is wired to.
+/// Only due rows with a link on the row or in its block are looked at, each
+/// note's fences are found once, and each mail note is read once. A mail
+/// note that cannot be read wires nothing, so its row keeps its group.
+fn wire_mail(snapshot: &Snapshot, rows: &mut [FreshnessRow]) {
+    let reader = MailNoteReader::new(&snapshot.bob_dir, &snapshot.resolver);
+    let mut notes: HashMap<&str, NoteLines<'_>> = HashMap::new();
+    for row in rows {
+        let movable = evaluate(row, snapshot.today, &snapshot.config)
+            .tier
+            .is_some_and(Tier::yields_to_gmail);
+        let Some((path, contents)) = snapshot
+            .file_contents
+            .get_key_value(&row.path)
+            .filter(|_| movable)
+        else {
+            continue;
+        };
+        let index = row.line.saturating_sub(1) as usize;
+        let note = match notes.get(path.as_str()) {
+            Some(note) => note,
+            None => {
+                let lines: Vec<&str> = contents.lines().collect();
+                if !block_has_wikilink(&lines, index) {
+                    continue;
+                }
+                notes.entry(path).or_insert_with(|| NoteLines::new(lines))
+            }
+        };
+        row.mail = reader
+            .linked(Path::new(path), note, index, OwnLinks::Unstruck)
+            .into_iter()
+            .map(MailWire::new)
+            .collect();
+    }
+}
+
+/// Whole-vault review counts over [`review_rows`].
+pub(crate) fn review_counts(
+    snapshot: &Snapshot,
+    review: &ReviewRows<'_>,
+) -> Counts {
+    let mut counts = counts(&review.rows, snapshot.today, &snapshot.config);
     counts.refreshed_today = refreshed_today(&snapshot.all, snapshot.today);
     counts.upkeep_today = upkeep_today(&snapshot.all, snapshot.today);
     counts.budget_met = snapshot
@@ -330,6 +395,9 @@ pub(crate) fn scan(bob_dir: &Path) -> Result<Snapshot, ScanError> {
     }
 
     Ok(Snapshot {
+        bob_dir: bob_dir.to_path_buf(),
+        resolver,
+        now,
         today,
         weekday,
         config,

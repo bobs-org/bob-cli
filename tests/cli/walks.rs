@@ -251,6 +251,55 @@ fn s5_tickler_label_ends_ticks_first() {
     assert!(label.ends_with("TICKS first"), "tickler label: {label}");
 }
 
+/// A mail note with no reply waiting, so a task that links it joins GMAIL
+/// only by being due itself.
+fn write_mail(vault: &Path) {
+    write_file(
+        &vault.join("mail/lease.md"),
+        "---\ntype: \"[[mail]]\"\nwho: Ada\nturn: theirs\n\
+         turn_since: 2026-11-10T09:00:00-05:00\n---\n",
+    );
+}
+
+#[test]
+fn s8_gmail_walks_before_new() {
+    let temp = empty_vault("bob-cli-walks-s8");
+    let vault = vault_dir(&temp);
+    write_mail(&vault);
+    write_tasks(
+        &vault,
+        "- [ ] #task New one\n\
+         - [ ] #task Lease [[mail/lease]]\n\
+         - [ ] #task Rotten one [fresh:: 2026-10-01]\n",
+    );
+    let (_, value) = walks_json(&temp);
+    let s = family(&value, "s");
+    assert_eq!(s["attention"], true);
+    assert_eq!(s["tier"], "gmail");
+    assert_eq!(s["counts"]["walk"], 3);
+    assert_eq!(s["counts"]["commitments"], 2);
+    assert_eq!(s["label"], "Review: 3 due · 2 commitments — GMAIL first");
+}
+
+#[test]
+fn s9_stale_email_task_is_a_commitment_before_post() {
+    let temp = empty_vault("bob-cli-walks-s9");
+    let vault = vault_dir(&temp);
+    write_mail(&vault);
+    write_tasks(
+        &vault,
+        "- [ ] #task Lease [[mail/lease]] [fresh:: 2026-10-01]\n\
+         - [?] #task #gtd #post Closeout [scheduled:: 2026-11-17]\n",
+    );
+    let (_, value) = walks_json(&temp);
+    let s = family(&value, "s");
+    assert_eq!(s["attention"], true);
+    assert_eq!(s["tier"], "gmail");
+    assert_eq!(s["counts"]["walk"], 2);
+    assert_eq!(s["counts"]["commitments"], 1);
+    assert_eq!(s["label"], "Review: 2 due · 1 commitment — GMAIL first");
+}
+
 #[test]
 fn human_post_only_shows_post_bullet() {
     let temp = empty_vault("bob-cli-walks-human-post");
@@ -549,9 +598,11 @@ fn invalid_plan_config_makes_w_unavailable() {
 #[test]
 fn walk_counts_match_freshness_list() {
     let temp = empty_vault("bob-cli-walks-parity");
+    write_mail(&vault_dir(&temp));
     write_tasks(
         &vault_dir(&temp),
         "- [?] #task #gtd #pre Morning [scheduled:: 2026-11-17]\n\
+         - [ ] #task Lease [[mail/lease]]\n\
          - [ ] #task New capture\n\
          - [*] #task Next one\n\
          - [ ] #task Deferred [fresh:: 2026-11-10] [scheduled:: 2026-11-16]\n\
@@ -575,7 +626,9 @@ fn walk_counts_match_freshness_list() {
     let s = family(&walks, "s");
     assert_eq!(s["counts"]["walk"], freshness["counts"]["walk"]);
     let by_tier = &freshness["counts"]["by_tier"];
+    assert_eq!(by_tier["gmail"], 1);
     let commitments = by_tier["pre"].as_u64().unwrap()
+        + by_tier["gmail"].as_u64().unwrap()
         + by_tier["new"].as_u64().unwrap()
         + by_tier["projects"].as_u64().unwrap()
         + by_tier["pending"].as_u64().unwrap()
@@ -1117,7 +1170,7 @@ fn snoozed_planned_today_vectors_agree_across_freshness_walks_and_plan() {
         let s = family(&walks, "s");
         let w = family(&walks, "w");
         let count = if vector["tier"].is_null() { 0 } else { 1 };
-        assert_eq!(review["schema_version"], 16, "{id}");
+        assert_eq!(review["schema_version"], 17, "{id}");
         assert_eq!(walks["schema_version"], 1, "{id}");
         assert_eq!(review["counts"]["walk"], count, "{id}: {review}");
         assert_eq!(s["counts"]["walk"], count, "{id}: {walks}");

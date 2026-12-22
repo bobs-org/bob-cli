@@ -100,6 +100,7 @@ fn row(line: &str) -> FreshnessRow {
         tracker: None,
         checklist: None,
         tags: Vec::new(),
+        mail: Vec::new(),
     }
 }
 
@@ -379,6 +380,7 @@ fn stamped_row(
         tracker: None,
         checklist: None,
         tags: Vec::new(),
+        mail: Vec::new(),
     }
 }
 
@@ -504,6 +506,7 @@ fn lane_row(
         tracker: None,
         checklist: None,
         tags: Vec::new(),
+        mail: Vec::new(),
     }
 }
 
@@ -1498,8 +1501,8 @@ fn cl7_one_off_post_keeps_new_state() {
     assert_eq!(report.by_tier.post, 1);
 }
 
-/// CL8. The queue uses exactly nine tiers; ordinary references share
-/// TICKLER/ROTTEN with other Ready tasks.
+/// CL8. The nine tiers a row without mail can walk in (GM18 has all ten);
+/// ordinary references share TICKLER/ROTTEN with other Ready tasks.
 #[test]
 fn cl8_nine_tier_order() {
     let config = default_config();
@@ -1655,6 +1658,7 @@ fn recurring_row(
         tracker: None,
         checklist: None,
         tags: Vec::new(),
+        mail: Vec::new(),
     }
 }
 

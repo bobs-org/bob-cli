@@ -39,7 +39,7 @@ queued intake; full scans also synchronize annotations. The
 | [dashboard.md](dashboard.md) | Dashboard Review / Work / Browse navigation and collection pages |
 | [date-marks.md](date-marks.md) | Task date marks and note/log stamp shorthands: calendar-label display contract for canonical task dates, recurrence rules, and stamps |
 | [blocked-marks.md](blocked-marks.md) | Blocked-reason marks: display contract for the reason a Blocked checkbox shows, plus conformance vectors |
-| [freshness.md](freshness.md) | Task review queue, confirmation dates, recurring occurrences, returning tasks (ticklers), and JSON schema 16 |
+| [freshness.md](freshness.md) | Task review queue, confirmation dates, recurring occurrences, returning tasks (ticklers), due email tasks, and JSON schema 17 |
 | [walks.md](walks.md) | `bob walks` s/t/w/a/b attention report, labels, JSON schema 1, and conformance vectors |
 | [getting-started.md](getting-started.md) | Vault requirements, first capture/session, command effects, and troubleshooting |
 | [gcal.md](gcal.md) | `bob gcal` Google Calendar events as daily-note Event Tasks |

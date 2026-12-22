@@ -200,7 +200,7 @@ fn calm_text(family: &str) -> &'static str {
 fn attention_bullet(styler: &Styler, tier: &str) -> String {
     let code = match tier {
         "pre" | "post" => "36;1",
-        "new" | "over" | "failed" => "31;1",
+        "gmail" | "new" | "over" | "failed" => "31;1",
         // `needs_you` is the walk's accent hue, Obsidian's default purple.
         "projects" | "recurring" | "needs_you" => "35;1",
         "pending" | "waiting" => "33;1",

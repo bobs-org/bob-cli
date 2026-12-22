@@ -27,7 +27,7 @@ bob freshness -b /path/to/vault
 ```text { .no-copy title="Output" }
 bob freshness - Tue 2026-10-20 - every 7d - pending 1d - next 1d - keeps 3
 
-  REVIEW 6 due - 1 pre - 2 new - 0 projects - 1 pending - 0 next - 0 recurring - 1 tickler - 0 rotten - 1 post - ✓ 0 today
+  REVIEW 6 due - 1 pre - 0 gmail - 2 new - 0 projects - 1 pending - 0 next - 0 recurring - 1 tickler - 0 rotten - 1 post - ✓ 0 today
 
   PRE 1
     gtd_daily.md:1                  #gtd #pre Import inbox tasks from Google Keep  Checklist · complete to resolve
@@ -49,7 +49,7 @@ bob freshness - Tue 2026-10-20 - every 7d - pending 1d - next 1d - keeps 3
 ```
 
 Confirm the `REVIEW N due` total and the tier groups. The walk order is PRE
-→ NEW → PROJECTS → PENDING → NEXT → RECURRING → TICKLER → ROTTEN → POST.
+→ GMAIL → NEW → PROJECTS → PENDING → NEXT → RECURRING → TICKLER → ROTTEN → POST.
 Empty tiers keep a `0` on the REVIEW line but get no group.
 `bob freshness list --limit 10` shortens the printed rows; counts still
 cover the whole vault.
@@ -104,8 +104,10 @@ Enter. See
 An inbox task asks where it goes before a non-closing answer writes. After
 each keep, `bob freshness` drops that row from today's queue.
 
-Walk NEW through TICKLER until the notice says commitments are done. ROTTEN
-is optional upkeep. Finish POST last.
+Walk GMAIL through TICKLER until the notice says commitments are done. GMAIL
+holds the due tasks linked to an email, and each row says why it is there:
+`↩ Ada · 9d` is a reply that came nine days ago. Answer it as you would any other
+due row. ROTTEN is optional upkeep. Finish POST last.
 
 ## If it goes wrong
 

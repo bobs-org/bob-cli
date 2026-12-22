@@ -99,7 +99,7 @@ fn list_json_reports_queue_counts_and_contract() {
     let (_, value) = list_json(&temp, &[]);
 
     assert_eq!(value["ok"], true);
-    assert_eq!(value["schema_version"], 16);
+    assert_eq!(value["schema_version"], 17);
     assert_eq!(value["date"], NOW);
     assert_eq!(value["config"]["interval"], 7);
     assert_eq!(value["config"]["pending_interval"], 1);
@@ -320,6 +320,149 @@ fn list_human_has_sections_and_no_ansi() {
         .expect("run bare bob freshness");
     assert_success(&bare);
     assert_eq!(stdout(&bare), human);
+}
+
+/// The GMAIL group end to end: mail notes on disk, the JSON contract, and
+/// the printed section. `docs/freshness.md` GM1–GM18 pin the rules.
+#[test]
+fn list_gathers_due_email_tasks_in_gmail() {
+    let temp = TempDir::new("bob-cli-freshness-gmail");
+    let vault = vault_dir(&temp);
+    write_blocked_tasks_settings(&vault);
+    for (name, who, turn, since) in [
+        ("lease", "Ada", "yours", "2026-12-13T12:00:00-05:00"),
+        (
+            "quote",
+            r#""Bo\e[31m""#,
+            "theirs",
+            "2026-12-21T09:00:00-05:00",
+        ),
+        ("roof", "Cy", "theirs", "2026-12-14T09:00:00-05:00"),
+    ] {
+        write_file(
+            &vault.join(format!("mail/{name}.md")),
+            &format!(
+                "---\ntype: \"[[mail]]\"\nwho: {who}\nturn: {turn}\n\
+                 turn_since: {since}\n---\n"
+            ),
+        );
+    }
+    write_file(
+        &vault.join("house.md"),
+        "- [ ] #task [[mail/quote|✉️ Paint quote · Bo]] \
+         [created:: 2026-12-21]\n\
+         - [ ] #task #awaiting_reply Roof follow-up [[mail/roof]] \
+         [fresh:: 2026-12-14] [scheduled:: 2026-12-20]\n\
+         - [ ] #task Sweep the porch [created:: 2026-12-21]\n",
+    );
+    write_file(
+        &vault.join("job.md"),
+        "- [*] #task Lease renewal [fresh:: 2026-12-10] ^lease\n\
+         \x20 - [[mail/lease]]\n\
+         - [*] #task Paint order [[mail/quote]] [fresh:: 2026-12-10]\n",
+    );
+    let run = |args: &[&str]| {
+        let output = bob_command()
+            .args(["freshness", "list"])
+            .args(args)
+            .env("BOB_DIR", &vault)
+            .env("BOB_NOW", "2026-12-22T12:00:00-05:00")
+            .env("TZ", "UTC")
+            .output()
+            .expect("run bob freshness list");
+        assert_success(&output);
+        stdout(&output)
+    };
+
+    let value: Value =
+        serde_json::from_str(run(&["-f", "json"]).trim()).expect("list JSON");
+    assert_eq!(value["schema_version"], 17);
+    let rows: Vec<Value> = value["queue"]
+        .as_array()
+        .expect("queue array")
+        .iter()
+        .map(|row| {
+            serde_json::json!([
+                row["path"],
+                row["line"],
+                row["tier"],
+                row["base_tier"],
+                row["mail"]
+            ])
+        })
+        .collect();
+    let mail = |name: &str, who: &str, since: &str, reply: bool| {
+        serde_json::json!({
+            "note": format!("mail/{name}.md"),
+            "who": who,
+            "turn_since": since,
+            "reply": reply,
+        })
+    };
+    assert_eq!(
+        Value::Array(rows),
+        serde_json::json!([
+            [
+                "job.md",
+                1,
+                "gmail",
+                "next",
+                mail("lease", "Ada", "2026-12-13T12:00:00-05:00", true)
+            ],
+            [
+                "house.md",
+                1,
+                "gmail",
+                "new",
+                mail("quote", "Bo[31m", "2026-12-21T09:00:00-05:00", false)
+            ],
+            [
+                "house.md",
+                2,
+                "gmail",
+                "tickler",
+                mail("roof", "Cy", "2026-12-14T09:00:00-05:00", false)
+            ],
+            ["house.md", 3, "new", "new", null],
+            ["job.md", 3, "next", "next", null],
+        ])
+    );
+    let counts = &value["counts"];
+    assert_eq!(counts["walk"], 5);
+    assert_eq!(counts["gmail_due"], 3);
+    assert_eq!(counts["by_tier"]["gmail"], 3);
+    assert_eq!(counts["by_tier"]["new"], 1);
+    assert_eq!(counts["next_due"], 1);
+    // State counts ignore the group: both NEW rows, and the tickler.
+    assert_eq!(counts["new"], 2);
+    assert_eq!(counts["resurfaced"], 1);
+    assert_eq!(counts["due"], 3);
+
+    let human = run(&[]);
+    assert!(!human.contains('\u{1b}'), "escape from a sender:\n{human}");
+    assert!(
+        human.contains("REVIEW 5 due") && human.contains("3 gmail"),
+        "header:\n{human}"
+    );
+    let section: Vec<String> = human
+        .lines()
+        .skip_while(|line| line.trim() != "GMAIL 3")
+        .take_while(|line| !line.trim().is_empty())
+        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect();
+    assert_eq!(
+        section,
+        [
+            "GMAIL 3",
+            "job.md:1 Lease renewal ^lease ↩ Ada - 9d - in NEXT - fresh 2026-12-10",
+            "house.md:1 ✉️ Paint quote · Bo \
+             New - Bo[31m - created 2026-12-21",
+            "house.md:2 #awaiting_reply Roof follow-up roof \
+             Follow-up due - Cy - fresh 2026-12-14",
+        ],
+        "GMAIL section:\n{human}"
+    );
+    assert_text_order(&human, &["GMAIL 3", "NEW 1", "NEXT 1"]);
 }
 
 #[test]
@@ -572,7 +715,7 @@ fn seed_dry_run_writes_nothing_and_reports_buckets() {
     let (output, value) = seed_json(&temp, &["--dry-run"]);
     assert_success(&output);
     assert_eq!(value["ok"], true);
-    assert_eq!(value["schema_version"], 16);
+    assert_eq!(value["schema_version"], 17);
     assert_eq!(value["dry_run"], true);
     assert_eq!(value["stamped"]["ready"], 3);
     assert_eq!(value["stamped"]["other"], 1);
@@ -676,7 +819,7 @@ fn list_lane_rows_cover_pending_and_next() {
         - [*] #task Fresh next [fresh:: 2026-10-08]\n",
     );
     let (_, value) = list_json(&temp, &[]);
-    assert_eq!(value["schema_version"], 16);
+    assert_eq!(value["schema_version"], 17);
     let counts = &value["counts"];
     assert_eq!(counts["pending_due"], 1);
     assert_eq!(counts["next_due"], 1);
@@ -883,7 +1026,7 @@ fn list_reports_keeps_and_decide_per_schema_9() {
     let temp = keeps_vault("bob-cli-freshness-keeps");
     let value = keeps_list_json(&temp, "2026-10-20", &[]);
     assert_eq!(value["ok"], true);
-    assert_eq!(value["schema_version"], 16);
+    assert_eq!(value["schema_version"], 17);
     assert_eq!(value["config"]["decay"]["enabled"], true);
     assert_eq!(value["config"]["decay"]["keeps"], 3);
     assert!(value["config"]["decay"]["enter"].is_null());
@@ -940,7 +1083,7 @@ fn list_decides_on_early_dates() {
     let temp = keeps_vault("bob-cli-freshness-keeps-early");
     for now in ["2026-10-04", NOW, "2026-10-18", "2026-10-19", "2026-10-20"] {
         let value = keeps_list_json(&temp, now, &[]);
-        assert_eq!(value["schema_version"], 16, "{now}");
+        assert_eq!(value["schema_version"], 17, "{now}");
         assert_eq!(value["counts"]["decide"], 1, "{now}");
         let queue = value["queue"].as_array().expect("queue array");
         let at_limit = queue
@@ -1083,7 +1226,7 @@ fn list_reports_per_rung_limits_mixed_header_and_lane_decide() {
     assert_success(&output);
     let value: Value =
         serde_json::from_str(stdout(&output).trim()).expect("mixed JSON");
-    assert_eq!(value["schema_version"], 16);
+    assert_eq!(value["schema_version"], 17);
     assert_eq!(value["config"]["decay"]["keeps"], 3);
     assert_eq!(value["config"]["decay"]["limits"]["pending"], 2);
     assert_eq!(value["config"]["decay"]["limits"]["next"], 3);
@@ -1171,7 +1314,7 @@ fn seed_preserves_existing_keeps() {
     write_file(&vault.join("a.md"), "- [ ] #task Kept before [keeps:: 2]\n");
     let (output, value) = seed_json(&temp, &[]);
     assert_success(&output);
-    assert_eq!(value["schema_version"], 16);
+    assert_eq!(value["schema_version"], 17);
     assert_eq!(value["stamped"]["ready"], 1);
     let contents =
         fs::read_to_string(vault.join("a.md")).expect("read seeded line");
@@ -1248,7 +1391,7 @@ fn list_tracker_intervals_and_hide_gate() {
     assert_success(&output);
     let value: Value =
         serde_json::from_str(stdout(&output).trim()).expect("list JSON");
-    assert_eq!(value["schema_version"], 16);
+    assert_eq!(value["schema_version"], 17);
     assert_eq!(value["config"]["project_interval"], 1);
     assert!(value["config"].get("reference_interval").is_none());
     // Both visible projects walk, whatever their notes hold; the
@@ -1345,7 +1488,7 @@ fn list_walks_projects_after_new_with_decoupled_counts() {
         "---\nscheduled: someday\n---\n- [ ] #task Broken project ^prj\n",
     );
     let (_, value) = list_json(&temp, &[]);
-    assert_eq!(value["schema_version"], 16);
+    assert_eq!(value["schema_version"], 17);
     let tiers: Vec<&str> = value["queue"]
         .as_array()
         .expect("queue array")
@@ -1483,7 +1626,7 @@ fn list_json_and_human_cover_checklist_tiers() {
     let temp = checklist_vault("bob-cli-freshness-checklist");
     let (_, value) = list_json(&temp, &[]);
     assert_eq!(value["ok"], true);
-    assert_eq!(value["schema_version"], 16);
+    assert_eq!(value["schema_version"], 17);
 
     let queue = value["queue"].as_array().expect("queue array");
     let texts: Vec<&str> = queue
@@ -1634,7 +1777,7 @@ fn list_stages_order_rows_and_render() {
     assert_success(&output);
     let value: Value =
         serde_json::from_str(stdout(&output).trim()).expect("list JSON");
-    assert_eq!(value["schema_version"], 16);
+    assert_eq!(value["schema_version"], 17);
     assert_eq!(
         value["config"]["pre_stages"],
         serde_json::json!(["terminal", "browser"])
@@ -1741,7 +1884,7 @@ fn list_json_and_human_cover_recurring_tier() {
     let temp = recurring_vault("bob-cli-freshness-recurring");
     let (_, value) = list_json(&temp, &[]);
     assert_eq!(value["ok"], true);
-    assert_eq!(value["schema_version"], 16);
+    assert_eq!(value["schema_version"], 17);
 
     let queue = value["queue"].as_array().expect("queue array");
     let tier_of = |text: &str| {
@@ -1909,7 +2052,7 @@ fn list_unblocked_tickler_reports_return_source() {
     );
     let (_, value) = list_json(&temp, &[]);
     assert_eq!(value["ok"], true);
-    assert_eq!(value["schema_version"], 16);
+    assert_eq!(value["schema_version"], 17);
     let queue = value["queue"].as_array().expect("queue array");
     let row_of = |text: &str| {
         queue

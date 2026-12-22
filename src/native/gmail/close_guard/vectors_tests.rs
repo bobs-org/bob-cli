@@ -14,7 +14,7 @@ use super::copy::{build_copy, task_text, CloseTarget};
 use super::digest::{close_digest, DigestRow};
 use super::predicate::{
     direct_link_only_children, is_mail_note_frontmatter,
-    linked_mail_notes_in_block, test_resolver,
+    linked_mail_notes_in_block, test_resolver, OwnLinks,
 };
 use crate::native::gmail::sync::scan as watch_scan;
 
@@ -105,27 +105,25 @@ fn run_predicate(vector: &serde_json::Value) {
     let block: Vec<&str> = std::iter::once(line)
         .chain(children.iter().map(String::as_str))
         .collect();
-    let found = if task_hidden {
-        Vec::new()
-    } else {
-        match watch_scan::parse_task_row(line) {
-            None => Vec::new(),
-            Some(task) => {
-                let fenced = watch_scan::fenced_lines(&block, 0);
-                let hidden = |index: usize| fenced.contains(&index);
-                let inners =
-                    direct_link_only_children(&block, 0, task.width, &hidden);
-                let inner_refs: Vec<&str> =
-                    inners.iter().map(String::as_str).collect();
-                linked_mail_notes_in_block(
-                    line,
-                    &inner_refs,
-                    &resolve,
-                    &is_mail,
-                )
-            }
+    let find = |own: OwnLinks| -> Vec<String> {
+        if task_hidden {
+            return Vec::new();
         }
+        let Some(task) = watch_scan::parse_task_row(line) else {
+            return Vec::new();
+        };
+        let fenced = watch_scan::fenced_lines(&block, 0);
+        let hidden = |index: usize| fenced.contains(&index);
+        let inners = direct_link_only_children(&block, 0, task.width, &hidden);
+        let inner_refs: Vec<&str> = inners.iter().map(String::as_str).collect();
+        linked_mail_notes_in_block(line, &inner_refs, own, &resolve, &is_mail)
     };
+    let found = find(OwnLinks::Every);
+    assert_eq!(
+        find(OwnLinks::Unstruck),
+        found,
+        "{id}: no predicate vector strikes the row's own link"
+    );
     let expected: Vec<String> = vector["expect_notes"]
         .as_array()
         .expect("expect_notes array")

@@ -1,0 +1,1363 @@
+{
+ "defaults": {
+  "today": "2026-12-22",
+  "now": "2026-12-22T12:00:00-05:00",
+  "timezone": "America/New_York",
+  "notes": {
+   "mail/ada.md": {
+    "type": "[[mail]]",
+    "who": "Ada",
+    "turn": "yours",
+    "turn_since": "2026-12-13T12:00:00-05:00"
+   },
+   "mail/bo.md": {
+    "type": "[[mail]]",
+    "who": "Bo",
+    "turn": "theirs",
+    "turn_since": "2026-12-20T09:00:00-05:00"
+   },
+   "mail/cy.md": {
+    "type": "[[mail]]",
+    "who": "Cy",
+    "turn": "theirs",
+    "turn_since": "2026-12-14T09:00:00-05:00"
+   }
+  }
+ },
+ "cases": [
+  {
+   "id": "GM1",
+   "summary": "An unconfirmed Ready email task is New in either turn, even with a reply waiting.",
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [ ] #task Quote [[mail/bo]] [created:: 2026-12-21]"
+    },
+    {
+     "path": "b.md",
+     "line": 1,
+     "text": "- [ ] #task Lease [[mail/ada|✉️ Lease renewal · Ada]]"
+    }
+   ],
+   "order": [
+    "b.md:1",
+    "a.md:1"
+   ],
+   "expect": {
+    "a.md:1": {
+     "tier": "gmail",
+     "base_tier": "new",
+     "mail": {
+      "note": "mail/bo.md",
+      "who": "Bo",
+      "turn_since": "2026-12-20T09:00:00-05:00",
+      "reply": false
+     },
+     "words": "New · Bo",
+     "decide": false
+    },
+    "b.md:1": {
+     "tier": "gmail",
+     "base_tier": "new",
+     "mail": {
+      "note": "mail/ada.md",
+      "who": "Ada",
+      "turn_since": "2026-12-13T12:00:00-05:00",
+      "reply": false
+     },
+     "words": "New · Ada",
+     "decide": false
+    }
+   }
+  },
+  {
+   "id": "GM2",
+   "summary": "A stale Ready email task moves, with or without a newer reply.",
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [ ] #task Lease [[mail/ada|✉️ Lease renewal · Ada]] [fresh:: 2026-12-10]"
+    },
+    {
+     "path": "b.md",
+     "line": 1,
+     "text": "- [ ] #task Roof [[mail/cy]] [fresh:: 2026-12-13]"
+    },
+    {
+     "path": "c.md",
+     "line": 1,
+     "text": "- [ ] #task Gutter [[mail/cy]] [fresh:: 2026-12-15]"
+    },
+    {
+     "path": "d.md",
+     "line": 1,
+     "text": "- [ ] #task Fence [[mail/cy]] [fresh:: 2026-12-16]"
+    }
+   ],
+   "order": [
+    "a.md:1",
+    "b.md:1",
+    "c.md:1"
+   ],
+   "expect": {
+    "a.md:1": {
+     "tier": "gmail",
+     "base_tier": "rotten",
+     "mail": {
+      "note": "mail/ada.md",
+      "who": "Ada",
+      "turn_since": "2026-12-13T12:00:00-05:00",
+      "reply": true
+     },
+     "words": "↩ Ada · 9d",
+     "decide": false
+    },
+    "b.md:1": {
+     "tier": "gmail",
+     "base_tier": "rotten",
+     "mail": {
+      "note": "mail/cy.md",
+      "who": "Cy",
+      "turn_since": "2026-12-14T09:00:00-05:00",
+      "reply": false
+     },
+     "words": "Stale 2d · Cy",
+     "decide": false
+    },
+    "c.md:1": {
+     "tier": "gmail",
+     "base_tier": "rotten",
+     "mail": {
+      "note": "mail/cy.md",
+      "who": "Cy",
+      "turn_since": "2026-12-14T09:00:00-05:00",
+      "reply": false
+     },
+     "words": "Stale · Cy",
+     "decide": false
+    }
+   }
+  },
+  {
+   "id": "GM3",
+   "summary": "A returned email task moves: a due nudge, a return today, and an earlier return.",
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [ ] #task #awaiting_reply Roof [[mail/cy]] [fresh:: 2026-12-14] [scheduled:: 2026-12-20]"
+    },
+    {
+     "path": "b.md",
+     "line": 1,
+     "text": "- [ ] #task Paint [[mail/cy]] [fresh:: 2026-12-18] [scheduled:: 2026-12-22]"
+    },
+    {
+     "path": "c.md",
+     "line": 1,
+     "text": "- [ ] #task Tiles [[mail/cy]] [fresh:: 2026-12-18] [unblocked:: 2026-12-20]"
+    }
+   ],
+   "order": [
+    "a.md:1",
+    "c.md:1",
+    "b.md:1"
+   ],
+   "expect": {
+    "a.md:1": {
+     "tier": "gmail",
+     "base_tier": "tickler",
+     "mail": {
+      "note": "mail/cy.md",
+      "who": "Cy",
+      "turn_since": "2026-12-14T09:00:00-05:00",
+      "reply": false
+     },
+     "words": "Follow-up due · Cy",
+     "decide": false
+    },
+    "b.md:1": {
+     "tier": "gmail",
+     "base_tier": "tickler",
+     "mail": {
+      "note": "mail/cy.md",
+      "who": "Cy",
+      "turn_since": "2026-12-14T09:00:00-05:00",
+      "reply": false
+     },
+     "words": "Returned today · Cy",
+     "decide": false
+    },
+    "c.md:1": {
+     "tier": "gmail",
+     "base_tier": "tickler",
+     "mail": {
+      "note": "mail/cy.md",
+      "who": "Cy",
+      "turn_since": "2026-12-14T09:00:00-05:00",
+      "reply": false
+     },
+     "words": "Returned 2d ago · Cy",
+     "decide": false
+    }
+   }
+  },
+  {
+   "id": "GM4",
+   "summary": "A reply on the day of the stamp is news only while the row was unblocked today.",
+   "notes": {
+    "mail/di.md": {
+     "type": "[[mail]]",
+     "who": "Di",
+     "turn": "yours",
+     "turn_since": "2026-12-22T09:00:00-05:00"
+    },
+    "mail/ed.md": {
+     "type": "[[mail]]",
+     "who": "Ed",
+     "turn": "yours",
+     "turn_since": "2026-12-21T18:00:00-05:00"
+    }
+   },
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [ ] #task Lease [[mail/di]] [fresh:: 2026-12-22] [unblocked:: 2026-12-22]"
+    },
+    {
+     "path": "b.md",
+     "line": 1,
+     "text": "- [ ] #task Roof [[mail/ed]] [fresh:: 2026-12-21] [unblocked:: 2026-12-21]"
+    }
+   ],
+   "order": [
+    "a.md:1",
+    "b.md:1"
+   ],
+   "expect": {
+    "a.md:1": {
+     "tier": "gmail",
+     "base_tier": "tickler",
+     "mail": {
+      "note": "mail/di.md",
+      "who": "Di",
+      "turn_since": "2026-12-22T09:00:00-05:00",
+      "reply": true
+     },
+     "words": "↩ Di · 3h",
+     "decide": false
+    },
+    "b.md:1": {
+     "tier": "gmail",
+     "base_tier": "tickler",
+     "mail": {
+      "note": "mail/ed.md",
+      "who": "Ed",
+      "turn_since": "2026-12-21T18:00:00-05:00",
+      "reply": false
+     },
+     "words": "Returned 1d ago · Ed",
+     "decide": false
+    }
+   }
+  },
+  {
+   "id": "GM5",
+   "summary": "A due Next or In Progress email task moves only for a newer reply, and names its lane.",
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [*] #task Lease [[mail/ada|✉️ Lease renewal · Ada]] [fresh:: 2026-12-10]"
+    },
+    {
+     "path": "a.md",
+     "line": 3,
+     "text": "- [/] #task Terms [[mail/ada|✉️ Lease renewal · Ada]] [fresh:: 2026-12-11]"
+    },
+    {
+     "path": "b.md",
+     "line": 1,
+     "text": "- [*] #task Quote [[mail/bo]] [fresh:: 2026-12-10]"
+    },
+    {
+     "path": "b.md",
+     "line": 3,
+     "text": "- [/] #task Paint [[mail/bo]] [fresh:: 2026-12-10]"
+    }
+   ],
+   "order": [
+    "a.md:1",
+    "a.md:3",
+    "b.md:3",
+    "b.md:1"
+   ],
+   "expect": {
+    "a.md:1": {
+     "tier": "gmail",
+     "base_tier": "next",
+     "mail": {
+      "note": "mail/ada.md",
+      "who": "Ada",
+      "turn_since": "2026-12-13T12:00:00-05:00",
+      "reply": true
+     },
+     "words": "↩ Ada · 9d · in NEXT",
+     "decide": false
+    },
+    "a.md:3": {
+     "tier": "gmail",
+     "base_tier": "pending",
+     "mail": {
+      "note": "mail/ada.md",
+      "who": "Ada",
+      "turn_since": "2026-12-13T12:00:00-05:00",
+      "reply": true
+     },
+     "words": "↩ Ada · 9d · in WIP",
+     "decide": false
+    },
+    "b.md:1": {
+     "tier": "next",
+     "decide": false
+    },
+    "b.md:3": {
+     "tier": "pending",
+     "decide": false
+    }
+   }
+  },
+  {
+   "id": "GM6",
+   "summary": "A never-confirmed lane row counts any reply as newer.",
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [*] #task Lease [[mail/ada|✉️ Lease renewal · Ada]]"
+    },
+    {
+     "path": "b.md",
+     "line": 1,
+     "text": "- [*] #task Quote [[mail/bo]]"
+    }
+   ],
+   "order": [
+    "a.md:1",
+    "b.md:1"
+   ],
+   "expect": {
+    "a.md:1": {
+     "tier": "gmail",
+     "base_tier": "next",
+     "mail": {
+      "note": "mail/ada.md",
+      "who": "Ada",
+      "turn_since": "2026-12-13T12:00:00-05:00",
+      "reply": true
+     },
+     "words": "↩ Ada · 9d · in NEXT",
+     "decide": false
+    },
+    "b.md:1": {
+     "tier": "next",
+     "decide": false
+    }
+   }
+  },
+  {
+   "id": "GM7",
+   "summary": "turn_since counts by the calendar date written in it, not by its UTC or local date.",
+   "notes": {
+    "mail/di.md": {
+     "type": "[[mail]]",
+     "who": "Di",
+     "turn": "yours",
+     "turn_since": "2026-12-21T23:30:00-05:00"
+    },
+    "mail/ed.md": {
+     "type": "[[mail]]",
+     "who": "Ed",
+     "turn": "yours",
+     "turn_since": "2026-12-22T00:30:00+00:00"
+    }
+   },
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [*] #task Late [[mail/di]] [fresh:: 2026-12-21]"
+    },
+    {
+     "path": "b.md",
+     "line": 1,
+     "text": "- [*] #task Early [[mail/ed]] [fresh:: 2026-12-21]"
+    }
+   ],
+   "order": [
+    "b.md:1",
+    "a.md:1"
+   ],
+   "expect": {
+    "a.md:1": {
+     "tier": "next",
+     "decide": false
+    },
+    "b.md:1": {
+     "tier": "gmail",
+     "base_tier": "next",
+     "mail": {
+      "note": "mail/ed.md",
+      "who": "Ed",
+      "turn_since": "2026-12-22T00:30:00+00:00",
+      "reply": true
+     },
+     "words": "↩ Ed · 17h · in NEXT",
+     "decide": false
+    }
+   }
+  },
+  {
+   "id": "GM8",
+   "summary": "A confirmed row with no readable turn_since has no newer reply; an unconfirmed one still does.",
+   "notes": {
+    "mail/di.md": {
+     "type": "[[mail]]",
+     "who": "Di",
+     "turn": "yours"
+    }
+   },
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [ ] #task Stale [[mail/di]] [fresh:: 2026-12-10]"
+    },
+    {
+     "path": "b.md",
+     "line": 1,
+     "text": "- [*] #task Lane [[mail/di]] [fresh:: 2026-12-10]"
+    },
+    {
+     "path": "c.md",
+     "line": 1,
+     "text": "- [*] #task First [[mail/di]]"
+    }
+   ],
+   "order": [
+    "c.md:1",
+    "a.md:1",
+    "b.md:1"
+   ],
+   "expect": {
+    "a.md:1": {
+     "tier": "gmail",
+     "base_tier": "rotten",
+     "mail": {
+      "note": "mail/di.md",
+      "who": "Di",
+      "turn_since": null,
+      "reply": false
+     },
+     "words": "Stale 5d · Di",
+     "decide": false
+    },
+    "b.md:1": {
+     "tier": "next",
+     "decide": false
+    },
+    "c.md:1": {
+     "tier": "gmail",
+     "base_tier": "next",
+     "mail": {
+      "note": "mail/di.md",
+      "who": "Di",
+      "turn_since": null,
+      "reply": true
+     },
+     "words": "↩ Di · in NEXT",
+     "decide": false
+    }
+   }
+  },
+  {
+   "id": "GM9",
+   "summary": "decide follows the base group.",
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [*] #task Lease [[mail/ada|✉️ Lease renewal · Ada]] [fresh:: 2026-12-10] [keeps:: 3]"
+    },
+    {
+     "path": "b.md",
+     "line": 1,
+     "text": "- [ ] #task Roof [[mail/cy]] [fresh:: 2026-12-13] [keeps:: 3]"
+    },
+    {
+     "path": "c.md",
+     "line": 1,
+     "text": "- [ ] #task Tiles [[mail/cy]] [fresh:: 2026-12-18] [keeps:: 3] [unblocked:: 2026-12-20]"
+    }
+   ],
+   "order": [
+    "a.md:1",
+    "c.md:1",
+    "b.md:1"
+   ],
+   "expect": {
+    "a.md:1": {
+     "tier": "gmail",
+     "base_tier": "next",
+     "mail": {
+      "note": "mail/ada.md",
+      "who": "Ada",
+      "turn_since": "2026-12-13T12:00:00-05:00",
+      "reply": true
+     },
+     "words": "↩ Ada · 9d · in NEXT",
+     "decide": true
+    },
+    "b.md:1": {
+     "tier": "gmail",
+     "base_tier": "rotten",
+     "mail": {
+      "note": "mail/cy.md",
+      "who": "Cy",
+      "turn_since": "2026-12-14T09:00:00-05:00",
+      "reply": false
+     },
+     "words": "Stale 2d · Cy",
+     "decide": true
+    },
+    "c.md:1": {
+     "tier": "gmail",
+     "base_tier": "tickler",
+     "mail": {
+      "note": "mail/cy.md",
+      "who": "Cy",
+      "turn_since": "2026-12-14T09:00:00-05:00",
+      "reply": false
+     },
+     "words": "Returned 2d ago · Cy",
+     "decide": false
+    }
+   }
+  },
+  {
+   "id": "GM10",
+   "summary": "PRE, PROJECTS, RECURRING, and POST rows never move.",
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [ ] #task #gtd #pre Import [[mail/ada|✉️ Lease renewal · Ada]] [repeat:: every day when done] [scheduled:: 2026-12-22]"
+    },
+    {
+     "path": "a.md",
+     "line": 2,
+     "text": "- [ ] #task #gtd #post Close [[mail/ada|✉️ Lease renewal · Ada]]"
+    },
+    {
+     "path": "a.md",
+     "line": 3,
+     "text": "- [ ] #task Pay [[mail/ada|✉️ Lease renewal · Ada]] [repeat:: every month] [scheduled:: 2026-12-20]"
+    },
+    {
+     "path": "a.md",
+     "line": 4,
+     "text": "- [ ] #task Replenish [[mail/ada|✉️ Lease renewal · Ada]] ^prj"
+    }
+   ],
+   "order": [
+    "a.md:1",
+    "a.md:4",
+    "a.md:3",
+    "a.md:2"
+   ],
+   "expect": {
+    "a.md:1": {
+     "tier": "pre",
+     "decide": false
+    },
+    "a.md:2": {
+     "tier": "post",
+     "decide": false
+    },
+    "a.md:3": {
+     "tier": "recurring",
+     "decide": false
+    },
+    "a.md:4": {
+     "tier": "projects",
+     "decide": false
+    }
+   }
+  },
+  {
+   "id": "GM11",
+   "summary": "The overlay never adds a row: held, planned for today, and freshly confirmed rows stay out.",
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [?] #task Held [[mail/ada|✉️ Lease renewal · Ada]] [fresh:: 2026-12-10] [scheduled:: 2026-12-30]"
+    },
+    {
+     "path": "a.md",
+     "line": 2,
+     "text": "- [*] #task Today [[mail/ada|✉️ Lease renewal · Ada]] [fresh:: 2026-12-10] ^today",
+     "today": true
+    },
+    {
+     "path": "a.md",
+     "line": 3,
+     "text": "- [*] #task Confirmed [[mail/ada|✉️ Lease renewal · Ada]] [fresh:: 2026-12-22]"
+    },
+    {
+     "path": "a.md",
+     "line": 4,
+     "text": "- [ ] #task Fresh [[mail/ada|✉️ Lease renewal · Ada]] [fresh:: 2026-12-20]"
+    }
+   ],
+   "order": [],
+   "expect": {}
+  },
+  {
+   "id": "GM12",
+   "summary": "A lane that is not walked gives GMAIL nothing.",
+   "config": "freshness:\n  next_interval: false\n",
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [*] #task Lease [[mail/ada|✉️ Lease renewal · Ada]] [fresh:: 2026-12-10]"
+    },
+    {
+     "path": "a.md",
+     "line": 2,
+     "text": "- [/] #task Terms [[mail/ada|✉️ Lease renewal · Ada]] [fresh:: 2026-12-10]"
+    }
+   ],
+   "order": [
+    "a.md:2"
+   ],
+   "expect": {
+    "a.md:2": {
+     "tier": "gmail",
+     "base_tier": "pending",
+     "mail": {
+      "note": "mail/ada.md",
+      "who": "Ada",
+      "turn_since": "2026-12-13T12:00:00-05:00",
+      "reply": true
+     },
+     "words": "↩ Ada · 9d · in WIP",
+     "decide": false
+    }
+   }
+  },
+  {
+   "id": "GM13",
+   "summary": "A direct link-only child bullet wires; every other placement does not.",
+   "notes": {
+    "plain.md": {
+     "title": "Plain"
+    },
+    "mail/x/twin.md": {
+     "type": "[[mail]]",
+     "who": "Tw",
+     "turn": "yours",
+     "turn_since": "2026-12-13T12:00:00-05:00"
+    },
+    "mail/y/twin.md": {
+     "type": "[[mail]]",
+     "who": "Tw",
+     "turn": "yours",
+     "turn_since": "2026-12-13T12:00:00-05:00"
+    }
+   },
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [ ] #task Child",
+     "children": [
+      "  - [[mail/ada|✉️ Lease renewal · Ada]]"
+     ]
+    },
+    {
+     "path": "b.md",
+     "line": 1,
+     "text": "- [ ] #task Nested",
+     "children": [
+      "  - notes",
+      "    - [[mail/ada|✉️ Lease renewal · Ada]]"
+     ]
+    },
+    {
+     "path": "b.md",
+     "line": 5,
+     "text": "- [ ] #task Prose",
+     "children": [
+      "  - see [[mail/ada|✉️ Lease renewal · Ada]]"
+     ]
+    },
+    {
+     "path": "b.md",
+     "line": 8,
+     "text": "- [ ] #task Checkbox",
+     "children": [
+      "  - [ ] [[mail/ada|✉️ Lease renewal · Ada]]"
+     ]
+    },
+    {
+     "path": "b.md",
+     "line": 11,
+     "text": "- [ ] #task Struck child",
+     "children": [
+      "  - ~~[[mail/ada|✉️ Lease renewal · Ada]]~~"
+     ]
+    },
+    {
+     "path": "b.md",
+     "line": 14,
+     "text": "- [ ] #task Fenced",
+     "children": [
+      "  ```",
+      "  - [[mail/ada|✉️ Lease renewal · Ada]]",
+      "  ```"
+     ]
+    },
+    {
+     "path": "b.md",
+     "line": 19,
+     "text": "- [ ] #task Struck row ~~[[mail/ada|✉️ Lease renewal · Ada]]~~"
+    },
+    {
+     "path": "b.md",
+     "line": 20,
+     "text": "- [ ] #task Embed ![[mail/ada|✉️ Lease renewal · Ada]]"
+    },
+    {
+     "path": "b.md",
+     "line": 21,
+     "text": "- [ ] #task Code `[[mail/ada|✉️ Lease renewal · Ada]]`"
+    },
+    {
+     "path": "b.md",
+     "line": 22,
+     "text": "- [ ] #task Plain note [[plain]]"
+    },
+    {
+     "path": "b.md",
+     "line": 23,
+     "text": "- [ ] #task Missing [[mail/gone]]"
+    },
+    {
+     "path": "b.md",
+     "line": 24,
+     "text": "- [ ] #task Ambiguous [[twin]]"
+    }
+   ],
+   "order": [
+    "a.md:1",
+    "b.md:1",
+    "b.md:5",
+    "b.md:8",
+    "b.md:11",
+    "b.md:14",
+    "b.md:19",
+    "b.md:20",
+    "b.md:21",
+    "b.md:22",
+    "b.md:23",
+    "b.md:24"
+   ],
+   "expect": {
+    "a.md:1": {
+     "tier": "gmail",
+     "base_tier": "new",
+     "mail": {
+      "note": "mail/ada.md",
+      "who": "Ada",
+      "turn_since": "2026-12-13T12:00:00-05:00",
+      "reply": false
+     },
+     "words": "New · Ada",
+     "decide": false
+    },
+    "b.md:1": {
+     "tier": "new",
+     "decide": false
+    },
+    "b.md:5": {
+     "tier": "new",
+     "decide": false
+    },
+    "b.md:8": {
+     "tier": "new",
+     "decide": false
+    },
+    "b.md:11": {
+     "tier": "new",
+     "decide": false
+    },
+    "b.md:14": {
+     "tier": "new",
+     "decide": false
+    },
+    "b.md:19": {
+     "tier": "new",
+     "decide": false
+    },
+    "b.md:20": {
+     "tier": "new",
+     "decide": false
+    },
+    "b.md:21": {
+     "tier": "new",
+     "decide": false
+    },
+    "b.md:22": {
+     "tier": "new",
+     "decide": false
+    },
+    "b.md:23": {
+     "tier": "new",
+     "decide": false
+    },
+    "b.md:24": {
+     "tier": "new",
+     "decide": false
+    }
+   }
+  },
+  {
+   "id": "GM14",
+   "summary": "The first wire with a newer reply names the row, else the first wire of all.",
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [ ] #task Both [[mail/bo]] [[mail/ada|✉️ Lease renewal · Ada]] [fresh:: 2026-12-10]"
+    },
+    {
+     "path": "b.md",
+     "line": 1,
+     "text": "- [ ] #task Child [[mail/bo]] [fresh:: 2026-12-10]",
+     "children": [
+      "  - [[mail/ada|✉️ Lease renewal · Ada]]"
+     ]
+    },
+    {
+     "path": "c.md",
+     "line": 1,
+     "text": "- [ ] #task Quiet [[mail/cy]] [[mail/bo]] [fresh:: 2026-12-10]"
+    }
+   ],
+   "order": [
+    "a.md:1",
+    "b.md:1",
+    "c.md:1"
+   ],
+   "expect": {
+    "a.md:1": {
+     "tier": "gmail",
+     "base_tier": "rotten",
+     "mail": {
+      "note": "mail/ada.md",
+      "who": "Ada",
+      "turn_since": "2026-12-13T12:00:00-05:00",
+      "reply": true
+     },
+     "words": "↩ Ada · 9d",
+     "decide": false
+    },
+    "b.md:1": {
+     "tier": "gmail",
+     "base_tier": "rotten",
+     "mail": {
+      "note": "mail/ada.md",
+      "who": "Ada",
+      "turn_since": "2026-12-13T12:00:00-05:00",
+      "reply": true
+     },
+     "words": "↩ Ada · 9d",
+     "decide": false
+    },
+    "c.md:1": {
+     "tier": "gmail",
+     "base_tier": "rotten",
+     "mail": {
+      "note": "mail/cy.md",
+      "who": "Cy",
+      "turn_since": "2026-12-14T09:00:00-05:00",
+      "reply": false
+     },
+     "words": "Stale 5d · Cy",
+     "decide": false
+    }
+   }
+  },
+  {
+   "id": "GM15",
+   "summary": "A sender is its first line with :: folded, and is left out when unknown.",
+   "notes": {
+    "mail/di.md": {
+     "type": "[[mail]]",
+     "who": "Di::Co\nsecond line",
+     "turn": "yours",
+     "turn_since": "2026-12-13T12:00:00-05:00"
+    },
+    "mail/ed.md": {
+     "type": "[[mail]]",
+     "who": "  ",
+     "turn": "yours",
+     "turn_since": "2026-12-14T12:00:00-05:00"
+    },
+    "mail/fi.md": {
+     "type": "[[mail]]"
+    }
+   },
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [ ] #task Fold [[mail/di]] [fresh:: 2026-12-10]"
+    },
+    {
+     "path": "b.md",
+     "line": 1,
+     "text": "- [ ] #task Nobody [[mail/ed]] [fresh:: 2026-12-10]"
+    },
+    {
+     "path": "c.md",
+     "line": 1,
+     "text": "- [ ] #task Quiet [[mail/fi]]"
+    }
+   ],
+   "order": [
+    "a.md:1",
+    "b.md:1",
+    "c.md:1"
+   ],
+   "expect": {
+    "a.md:1": {
+     "tier": "gmail",
+     "base_tier": "rotten",
+     "mail": {
+      "note": "mail/di.md",
+      "who": "Di:Co",
+      "turn_since": "2026-12-13T12:00:00-05:00",
+      "reply": true
+     },
+     "words": "↩ Di:Co · 9d",
+     "decide": false
+    },
+    "b.md:1": {
+     "tier": "gmail",
+     "base_tier": "rotten",
+     "mail": {
+      "note": "mail/ed.md",
+      "who": null,
+      "turn_since": "2026-12-14T12:00:00-05:00",
+      "reply": true
+     },
+     "words": "↩ 8d",
+     "decide": false
+    },
+    "c.md:1": {
+     "tier": "gmail",
+     "base_tier": "new",
+     "mail": {
+      "note": "mail/fi.md",
+      "who": null,
+      "turn_since": null,
+      "reply": false
+     },
+     "words": "New",
+     "decide": false
+    }
+   }
+  },
+  {
+   "id": "GM16",
+   "summary": "New and replied rows lead by the instant of turn_since, then created; rows due again follow, TICKLER before ROTTEN, then by due date and path.",
+   "notes": {
+    "mail/di.md": {
+     "type": "[[mail]]",
+     "who": "Di",
+     "turn": "yours",
+     "turn_since": "2026-12-20T12:00:00+09:00"
+    },
+    "mail/fi.md": {
+     "type": "[[mail]]",
+     "who": "Fi"
+    }
+   },
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [ ] #task Due rotten [[mail/cy]] [fresh:: 2026-12-01]"
+    },
+    {
+     "path": "b.md",
+     "line": 1,
+     "text": "- [ ] #task Due tickler [[mail/cy]] [fresh:: 2026-12-14] [scheduled:: 2026-12-22]"
+    },
+    {
+     "path": "c.md",
+     "line": 1,
+     "text": "- [ ] #task Due tickler [[mail/cy]] [fresh:: 2026-12-14] [scheduled:: 2026-12-20]"
+    },
+    {
+     "path": "d.md",
+     "line": 1,
+     "text": "- [ ] #task Unknown turn [[mail/fi]]"
+    },
+    {
+     "path": "e.md",
+     "line": 1,
+     "text": "- [ ] #task Later [[mail/bo]] [created:: 2026-12-21]"
+    },
+    {
+     "path": "f.md",
+     "line": 1,
+     "text": "- [ ] #task Same turn [[mail/bo]] [created:: 2026-12-19]"
+    },
+    {
+     "path": "g.md",
+     "line": 1,
+     "text": "- [ ] #task Earlier instant [[mail/di]] [fresh:: 2026-12-10]"
+    },
+    {
+     "path": "h.md",
+     "line": 1,
+     "text": "- [ ] #task Undated [[mail/bo]]"
+    }
+   ],
+   "order": [
+    "g.md:1",
+    "f.md:1",
+    "e.md:1",
+    "h.md:1",
+    "d.md:1",
+    "c.md:1",
+    "b.md:1",
+    "a.md:1"
+   ],
+   "expect": {
+    "a.md:1": {
+     "tier": "gmail",
+     "base_tier": "rotten",
+     "mail": {
+      "note": "mail/cy.md",
+      "who": "Cy",
+      "turn_since": "2026-12-14T09:00:00-05:00",
+      "reply": false
+     },
+     "words": "Stale 14d · Cy",
+     "decide": false
+    },
+    "b.md:1": {
+     "tier": "gmail",
+     "base_tier": "tickler",
+     "mail": {
+      "note": "mail/cy.md",
+      "who": "Cy",
+      "turn_since": "2026-12-14T09:00:00-05:00",
+      "reply": false
+     },
+     "words": "Returned today · Cy",
+     "decide": false
+    },
+    "c.md:1": {
+     "tier": "gmail",
+     "base_tier": "tickler",
+     "mail": {
+      "note": "mail/cy.md",
+      "who": "Cy",
+      "turn_since": "2026-12-14T09:00:00-05:00",
+      "reply": false
+     },
+     "words": "Returned 2d ago · Cy",
+     "decide": false
+    },
+    "d.md:1": {
+     "tier": "gmail",
+     "base_tier": "new",
+     "mail": {
+      "note": "mail/fi.md",
+      "who": "Fi",
+      "turn_since": null,
+      "reply": false
+     },
+     "words": "New · Fi",
+     "decide": false
+    },
+    "e.md:1": {
+     "tier": "gmail",
+     "base_tier": "new",
+     "mail": {
+      "note": "mail/bo.md",
+      "who": "Bo",
+      "turn_since": "2026-12-20T09:00:00-05:00",
+      "reply": false
+     },
+     "words": "New · Bo",
+     "decide": false
+    },
+    "f.md:1": {
+     "tier": "gmail",
+     "base_tier": "new",
+     "mail": {
+      "note": "mail/bo.md",
+      "who": "Bo",
+      "turn_since": "2026-12-20T09:00:00-05:00",
+      "reply": false
+     },
+     "words": "New · Bo",
+     "decide": false
+    },
+    "g.md:1": {
+     "tier": "gmail",
+     "base_tier": "rotten",
+     "mail": {
+      "note": "mail/di.md",
+      "who": "Di",
+      "turn_since": "2026-12-20T12:00:00+09:00",
+      "reply": true
+     },
+     "words": "↩ Di · 3d",
+     "decide": false
+    },
+    "h.md:1": {
+     "tier": "gmail",
+     "base_tier": "new",
+     "mail": {
+      "note": "mail/bo.md",
+      "who": "Bo",
+      "turn_since": "2026-12-20T09:00:00-05:00",
+      "reply": false
+     },
+     "words": "New · Bo",
+     "decide": false
+    }
+   }
+  },
+  {
+   "id": "GM17",
+   "summary": "A note's email tasks walk together from its most urgent row.",
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [ ] #task Replied [[mail/ada|✉️ Lease renewal · Ada]] [fresh:: 2026-12-10]"
+    },
+    {
+     "path": "a.md",
+     "line": 3,
+     "text": "- [ ] #task Stale [[mail/cy]] [fresh:: 2026-12-10]"
+    },
+    {
+     "path": "b.md",
+     "line": 1,
+     "text": "- [ ] #task New [[mail/bo]]"
+    }
+   ],
+   "order": [
+    "a.md:1",
+    "a.md:3",
+    "b.md:1"
+   ],
+   "expect": {
+    "a.md:1": {
+     "tier": "gmail",
+     "base_tier": "rotten",
+     "mail": {
+      "note": "mail/ada.md",
+      "who": "Ada",
+      "turn_since": "2026-12-13T12:00:00-05:00",
+      "reply": true
+     },
+     "words": "↩ Ada · 9d",
+     "decide": false
+    },
+    "a.md:3": {
+     "tier": "gmail",
+     "base_tier": "rotten",
+     "mail": {
+      "note": "mail/cy.md",
+      "who": "Cy",
+      "turn_since": "2026-12-14T09:00:00-05:00",
+      "reply": false
+     },
+     "words": "Stale 5d · Cy",
+     "decide": false
+    },
+    "b.md:1": {
+     "tier": "gmail",
+     "base_tier": "new",
+     "mail": {
+      "note": "mail/bo.md",
+      "who": "Bo",
+      "turn_since": "2026-12-20T09:00:00-05:00",
+      "reply": false
+     },
+     "words": "New · Bo",
+     "decide": false
+    }
+   }
+  },
+  {
+   "id": "GM18",
+   "summary": "GMAIL walks after PRE and before NEW, and two tasks on one thread count twice.",
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [ ] #task #gtd #post Close"
+    },
+    {
+     "path": "a.md",
+     "line": 2,
+     "text": "- [ ] #task Rotten [fresh:: 2026-12-01]"
+    },
+    {
+     "path": "a.md",
+     "line": 3,
+     "text": "- [ ] #task Tickler [fresh:: 2026-12-14] [scheduled:: 2026-12-20]"
+    },
+    {
+     "path": "a.md",
+     "line": 4,
+     "text": "- [ ] #task Pay [repeat:: every month] [scheduled:: 2026-12-20]"
+    },
+    {
+     "path": "a.md",
+     "line": 5,
+     "text": "- [*] #task Next"
+    },
+    {
+     "path": "a.md",
+     "line": 6,
+     "text": "- [/] #task Pending"
+    },
+    {
+     "path": "a.md",
+     "line": 7,
+     "text": "- [ ] #task Project ^prj"
+    },
+    {
+     "path": "a.md",
+     "line": 8,
+     "text": "- [ ] #task New"
+    },
+    {
+     "path": "z.md",
+     "line": 9,
+     "text": "- [ ] #task Lease [[mail/ada|✉️ Lease renewal · Ada]] [fresh:: 2026-12-10]"
+    },
+    {
+     "path": "z.md",
+     "line": 10,
+     "text": "- [*] #task Terms [[mail/ada|✉️ Lease renewal · Ada]] [fresh:: 2026-12-10]"
+    },
+    {
+     "path": "z.md",
+     "line": 11,
+     "text": "- [ ] #task #gtd #pre Import"
+    }
+   ],
+   "order": [
+    "z.md:11",
+    "z.md:9",
+    "z.md:10",
+    "a.md:8",
+    "a.md:7",
+    "a.md:6",
+    "a.md:5",
+    "a.md:4",
+    "a.md:3",
+    "a.md:2",
+    "a.md:1"
+   ],
+   "expect": {
+    "z.md:11": {
+     "tier": "pre",
+     "decide": false
+    },
+    "z.md:9": {
+     "tier": "gmail",
+     "base_tier": "rotten",
+     "mail": {
+      "note": "mail/ada.md",
+      "who": "Ada",
+      "turn_since": "2026-12-13T12:00:00-05:00",
+      "reply": true
+     },
+     "words": "↩ Ada · 9d",
+     "decide": false
+    },
+    "z.md:10": {
+     "tier": "gmail",
+     "base_tier": "next",
+     "mail": {
+      "note": "mail/ada.md",
+      "who": "Ada",
+      "turn_since": "2026-12-13T12:00:00-05:00",
+      "reply": true
+     },
+     "words": "↩ Ada · 9d · in NEXT",
+     "decide": false
+    },
+    "a.md:8": {
+     "tier": "new",
+     "decide": false
+    },
+    "a.md:7": {
+     "tier": "projects",
+     "decide": false
+    },
+    "a.md:6": {
+     "tier": "pending",
+     "decide": false
+    },
+    "a.md:5": {
+     "tier": "next",
+     "decide": false
+    },
+    "a.md:4": {
+     "tier": "recurring",
+     "decide": false
+    },
+    "a.md:3": {
+     "tier": "tickler",
+     "decide": false
+    },
+    "a.md:2": {
+     "tier": "rotten",
+     "decide": false
+    },
+    "a.md:1": {
+     "tier": "post",
+     "decide": false
+    }
+   },
+   "counts": {
+    "due": 7,
+    "new": 4,
+    "resurfaced": 1,
+    "rotten": 2,
+    "next_due": 1,
+    "gmail_due": 2,
+    "walk": 11
+   }
+  }
+ ]
+}
