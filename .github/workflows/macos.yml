@@ -1,0 +1,99 @@
+# macOS CI for bob-cli; ci.yml is the Linux half. The release train calls both
+# on the exact SHA it will ship (`workflow_call` input `sha`).
+#
+# Concurrency: only direct pushes to master share a group. The current run
+# always finishes, and GitHub keeps just the newest waiting one, so a busy
+# master may skip a commit but always tests its latest. Everything else gets a
+# group of its own from `github.run_id`. A reusable call inherits the caller's
+# event and ref, but the train never runs on a push to master. The `macos-`
+# prefix keeps the group apart from the train's `release` group; equal groups
+# deadlock (see docs-publish.yml).
+#
+# Two jobs, not three as on Linux: the account shares five macOS runners.
+# tools/ci/lanes.py splits the tests and tools/ci/resources.py records memory;
+# ci.yml explains why. The runner has 7 GB, so big compiles swap.
+#
+# .github/ci-gate.json names these jobs and steps. Change both together.
+#
+# Action pins match ci.yml.
+name: macOS
+
+on:
+  push:
+    branches: [master, "ci/**"]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      sha:
+        description: Commit SHA to check out; empty uses github.sha
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && 'master' || github.run_id }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  # Kept equal to ci.yml's; its comment gives the reason.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+
+jobs:
+  test:
+    name: ${{ matrix.lane }}
+    runs-on: macos-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [unit, integration]
+    steps:
+      - name: Check out
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+
+      - name: Install pinned toolchain
+        run: rustup show
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.lane }}
+          save-if: ${{ !startsWith(github.ref, 'refs/heads/ci/') }}
+
+      - name: Install just
+        uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
+        with:
+          tool: just
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+
+      - name: Install macOS bash 5
+        run: |
+          brew install bash
+          # Only bash 5, not the rest of Homebrew: putting prefix/bin first
+          # shadows BSD getopt/sed and breaks scripts that expect them.
+          echo "$(brew --prefix)/opt/bash/bin" >> "$GITHUB_PATH"
+
+      - name: Lint macOS-only targets
+        if: matrix.lane == 'unit'
+        timeout-minutes: 30
+        env:
+          CARGO_BUILD_JOBS: "1"
+        run: python3 tools/ci/resources.py --label clippy --limit 28 -- just lint
+
+      - name: Run tests
+        timeout-minutes: 50
+        run: python3 tools/ci/lanes.py run macos ${{ matrix.lane }} --limit 47
+
+      - name: Run archive-move presenter cases
+        if: matrix.lane == 'unit'
+        timeout-minutes: 5
+        run: cargo test --locked --package bob-obsidian --lib archive_move_presenter -- --nocapture --test-threads=1

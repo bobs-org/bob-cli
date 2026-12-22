@@ -5,9 +5,10 @@ description: Exact schedule, triggers, guard rules, release metadata, and packag
 
 # Release train reference
 
-This page records the current release.yml, ci.yml, release-plz.toml, and tools/release
-configuration. The release train is in rehearsal mode until git_only is changed. It
-manages bob-obsidian and bob-obsidian-assets together; they version independently.
+This page records the current release.yml, ci.yml, macos.yml, release-plz.toml, and
+tools/release configuration. The release train is in rehearsal mode until git_only is
+changed. It manages bob-obsidian and bob-obsidian-assets together; they version
+independently.
 
 ## Schedule
 
@@ -51,13 +52,15 @@ paused. Neither state proceeds to release.
 | Job | Depends on | Work | Permissions |
 | --- | --- | --- | --- |
 | plan | — | Resolve SHA and run the guard | contents: read |
-| ci | plan | Reusable ci.yml with the planned SHA and full=true | contents: read |
-| release | plan, ci | Run release-plz update, merge-back integration, and release-plz release | contents: write; id-token: write; environment release |
-| preview | plan, ci | Update in the checked-out SHA and print the dry-run diff | contents: read |
+| ci | plan | Reusable ci.yml (Linux) with the planned SHA and full=true | contents: read |
+| macos | plan | Reusable macos.yml with the planned SHA | contents: read |
+| release | plan, ci, macos | Run release-plz update, merge-back integration, and release-plz release | contents: write; id-token: write; environment release |
+| preview | plan, ci, macos | Update in the checked-out SHA and print the dry-run diff | contents: read |
 | binaries | release | Call release-binaries.yml for the tag release-plz reported | contents: write |
 | binaries-retry | — | Call release-binaries.yml for workflow_dispatch binaries_tag | contents: write |
 
-The release job needs CI and a GO verdict. The preview job needs a dry-run verdict.
+The release job needs a GO verdict and the preview job a dry-run verdict. Both also need
+every Linux and macOS CI job to pass.
 `binaries` and `binaries-retry` call `.github/workflows/release-binaries.yml`. They run
 only when release-plz's JSON reports a `bob-obsidian` release or a `binaries_tag` was
 given. An assets-only result does not trigger a binary build. They build from the root
@@ -161,7 +164,8 @@ previews report both package versions and each changelog that changed.
 | taiki-e/upload-rust-binary-action | v1.30.2 |
 
 Workflow actions are pinned to commit SHAs in .github/workflows/ci.yml,
-.github/workflows/release.yml, and .github/workflows/release-binaries.yml.
+.github/workflows/macos.yml, .github/workflows/release.yml, and
+.github/workflows/release-binaries.yml.
 
 ## Package contents and size
 
@@ -194,10 +198,11 @@ same GitHub Release URL pattern:
 
 ## Scratch-branch hooks
 
-Push ci/** to run the CI workflow. A branch starting ci/full also installs the extra
-Linux test tools. Push ci/release/** to run the release workflow in forced dry-run
-mode. Remove scratch branches when the experiment is complete; see
-[Test release workflow changes](test-release-workflow-changes.md).
+Push ci/** to run the Linux and macOS CI workflows. A branch starting ci/full also
+installs the extra Linux test tools. Push ci/release/** to run the release workflow in
+forced dry-run mode; the same push starts both CI workflows on their own as well. Remove
+scratch branches when the experiment is complete; see [Test release workflow
+changes](test-release-workflow-changes.md).
 
 ## Related
 

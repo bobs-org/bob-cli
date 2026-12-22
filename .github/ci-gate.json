@@ -4,13 +4,28 @@
       "path": ".github/workflows/ci.yml",
       "jobs": [
         {
-          "name": "test (macos-latest)",
+          "name": "lint",
+          "steps": ["Check formatting", "Run Clippy"]
+        },
+        { "name": "scripts", "steps": ["Check scripts and release tools"] },
+        { "name": "unit", "steps": ["Run tests"] },
+        { "name": "cli", "steps": ["Run tests"] },
+        { "name": "integration", "steps": ["Run tests"] },
+        { "name": "package", "steps": ["Check package contents and size"] }
+      ]
+    },
+    {
+      "path": ".github/workflows/macos.yml",
+      "jobs": [
+        {
+          "name": "unit",
           "steps": [
             "Lint macOS-only targets",
             "Run tests",
             "Run archive-move presenter cases"
           ]
-        }
+        },
+        { "name": "integration", "steps": ["Run tests"] }
       ]
     }
   ]

@@ -50,8 +50,8 @@ The guard compares the most recent release date with today's New York date. A pr
 release permits a run; a same-day release skips it unless a non-empty hotfix reason is
 provided.
 
-Green means the reusable CI workflow passed in full for the exact SHA selected by the
-guard. The release workflow passes that SHA to CI and checks Linux and macOS. It does
+Green means the reusable Linux and macOS CI workflows passed in full for the exact SHA
+selected by the guard. The release workflow passes that SHA to both. It does
 not accept an earlier green master run as evidence for a newer revision.
 
 The rehearsal guard uses the newest `bob-obsidian` GitHub Release creation time. Live
@@ -106,7 +106,8 @@ Yanking a version does not undo its publication timestamp or reopen that day's g
 Publishing is separate from deployment: Bryan's hosts and companion repositories track
 bob-cli master, so a release may lag their source by up to a day. The train merges a
 raced bump back instead of dropping the release, and it waits for the full Linux and
-macOS gate, which takes about 20 minutes including workflow overhead.
+macOS gate. That takes 20 to 35 minutes once the macOS jobs have runners; see the
+[measured job times](../ci.md#measured-github-job-times).
 
 The Cargo workspace packages `bob-obsidian` and `bob-obsidian-assets` separately, and
 checks each archive against its own 8 MiB warning and 9 MiB failure thresholds. The

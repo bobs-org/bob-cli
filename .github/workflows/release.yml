@@ -1,9 +1,10 @@
 # Release train for bob-cli (packages `bob-obsidian` and `bob-obsidian-assets`).
 #
 # One serialized workflow makes every release decision in order:
-# guard, CI on the exact SHA, `release-plz update`, merge-back integration
-# (tools/release/integrate_bump.py), `release-plz release`, optional
-# binaries. It needs no PAT and no `CARGO_REGISTRY_TOKEN`.
+# guard, Linux and macOS CI on the exact SHA, `release-plz update`,
+# merge-back integration (tools/release/integrate_bump.py),
+# `release-plz release`, optional binaries. It needs no PAT and no
+# `CARGO_REGISTRY_TOKEN`.
 #
 # Triggers:
 # - schedule at 17 8 * * * and 47 10 * * * UTC (04:17 and 06:47 New York in
@@ -21,8 +22,10 @@
 # matches the GitHub Release.
 #
 # Concurrency: serialized on `release`, never cancelled. The group must never
-# equal the CI `ci-*` groups: reusable workflows evaluate `github.workflow`
-# as the caller's name and colliding groups deadlock (see docs-publish.yml).
+# equal the `macos-*` groups of the called macos.yml: colliding groups deadlock
+# (see docs-publish.yml). A push to ci/release/** also starts ci.yml and
+# macos.yml directly; neither those runs nor the train's calls displace the
+# other.
 #
 # Action pins below were resolved with
 # `gh api repos/<owner>/<repo>/commits/<tag> --jq .sha` on 2026-10-21:
@@ -111,9 +114,19 @@ jobs:
       sha: ${{ needs.plan.outputs.sha }}
       full: true
 
+  macos:
+    name: macos
+    needs: [plan]
+    if: needs.plan.outputs.go == 'true' || needs.plan.outputs.dry_run == 'true'
+    uses: ./.github/workflows/macos.yml
+    with:
+      sha: ${{ needs.plan.outputs.sha }}
+
+  # `release` and `preview` have no status function in their `if`, so both run
+  # only after every job they need has succeeded.
   release:
     name: release
-    needs: [plan, ci]
+    needs: [plan, ci, macos]
     if: needs.plan.outputs.go == 'true' && needs.plan.outputs.dry_run != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -190,7 +203,7 @@ jobs:
 
   preview:
     name: preview
-    needs: [plan, ci]
+    needs: [plan, ci, macos]
     if: needs.plan.outputs.dry_run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30

@@ -93,7 +93,7 @@ _banner color icon label:
     fi
 
 check-scripts:
-    bash -n scripts/build-version scripts/bob_notify scripts/bob_pomodoro scripts/tmux_bob_pomodoro scripts/lib/bob_shell.sh scripts/lib/ci_build.sh scripts/lib/install_ui.sh scripts/install_all scripts/test_install_migration scripts/dev/note_snapshot_corpus_gate scripts/dev/note_snapshot_corpus_gate_test scripts/dev/capture_related_calibrate scripts/dev/capture_related_calibrate_test scripts/dev/highlights_coordination_acceptance scripts/dev/ref_agent_acceptance scripts/dev/bob-host-currency
+    bash -n scripts/build-version scripts/bob_notify scripts/bob_pomodoro scripts/tmux_bob_pomodoro scripts/lib/bob_shell.sh scripts/lib/ci_build.sh scripts/lib/install_ui.sh scripts/install_all scripts/test_install_migration scripts/dev/note_snapshot_corpus_gate scripts/dev/note_snapshot_corpus_gate_test scripts/dev/capture_related_calibrate scripts/dev/capture_related_calibrate_test scripts/dev/highlights_coordination_acceptance scripts/dev/ref_agent_acceptance scripts/dev/bob-host-currency tools/ci/install_full_tools
     bash scripts/test_install_migration
     bash scripts/dev/note_snapshot_corpus_gate_test
     bash scripts/dev/capture_related_calibrate_test
@@ -107,6 +107,7 @@ check-scripts:
     python3 -B scripts/dev/test_bench_capture.py
     python3 -B -m unittest discover -s scripts/lib/install_ui/tests -t scripts/lib
     python3 -B -m unittest discover -s scripts/lib/ci_build/tests -t scripts/lib
+    python3 -B -m unittest discover -s tools/ci -p 'test_*.py'
 
 # Type-check the pinned Keep adapter and run its offline self-test.
 # Not part of `all`: the first run fetches the pinned Python deps.

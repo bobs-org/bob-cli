@@ -26,9 +26,9 @@ drift from Cargo metadata.
 
 ## 3. Verify on a scratch branch
 
-Push the change on a ci/** branch and wait for both Linux and macOS test jobs, lint, and
-package checks. Read [Test release workflow changes](test-release-workflow-changes.md)
-for scratch-branch cleanup.
+Push the change on a ci/** branch and wait for every job in the CI and macOS workflows.
+Read [Test release workflow changes](test-release-workflow-changes.md) for
+scratch-branch cleanup.
 
 ## If it goes wrong
 

@@ -1,14 +1,22 @@
-# Per-push CI for bob-cli. The release train calls this workflow on the exact
-# SHA it will ship (`workflow_call` inputs `sha` and `full`).
+# Per-push Linux CI for bob-cli; macos.yml is the macOS half. The release train
+# calls both on the exact SHA it will ship (`workflow_call` input `sha`, plus
+# `full` here).
 #
-# Concurrency: cancel superseded `push` runs only. The group is prefixed `ci-`
-# so it never equals the train's `release` group. Reusable workflows evaluate
-# `github.workflow` as the caller's name; colliding groups deadlock (see
-# docs-publish.yml).
+# No concurrency group: every push gets its own Linux verdict, and a later push
+# never cancels an earlier one. Pushes to master are often closer together than
+# one run takes.
+#
+# Memory: compiling `bob_cli` takes about 8 GB as the library and 11 GB as its
+# own test build, and the runner has 16 GB. tools/ci/lanes.py splits the tests
+# so that no cargo call builds both. Clippy checks both forms, so it runs with
+# one cargo job. tools/ci/resources.py prints memory use while each heavy
+# step runs, and stops a step that hangs before GitHub does.
 #
 # `full` also turns on for pushes to `ci/full*` branches, so a scratch branch
 # can exercise the extra Linux tools before this workflow exists on master
 # (GitHub only dispatches workflows that already live on the default branch).
+#
+# .github/ci-gate.json names these jobs and steps. Change both together.
 #
 # Action pins below were resolved with
 # `gh api repos/<owner>/<repo>/commits/<tag> --jq .sha` on 2026-10-20:
@@ -42,16 +50,53 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: ci-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'push' }}
-
 env:
   CARGO_TERM_COLOR: always
+  # Symbols cost memory and link time. They do not change optimization,
+  # assertions or overflow checks. Both profiles match so that builds started
+  # from inside a test reuse what is already compiled.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
 
 jobs:
   lint:
     name: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+
+      - name: Install pinned toolchain
+        run: rustup show
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Scratch branches are deleted; their caches would only crowd out
+          # master's.
+          save-if: ${{ !startsWith(github.ref, 'refs/heads/ci/') }}
+
+      - name: Install just
+        uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
+        with:
+          tool: just
+
+      - name: Check formatting
+        run: just fmt
+
+      - name: Run Clippy
+        timeout-minutes: 22
+        env:
+          CARGO_BUILD_JOBS: "1"
+        run: python3 tools/ci/resources.py --label clippy --limit 20 -- just lint
+
+  # Not part of `lint`: one of these checks builds and runs `bob`. Clippy's
+  # output cannot be reused for that, and both at once would not fit in memory.
+  scripts:
+    name: scripts
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -65,39 +110,30 @@ jobs:
 
       - name: Cache Rust
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Scratch branches are deleted; their caches would only crowd out
+          # master's.
+          save-if: ${{ !startsWith(github.ref, 'refs/heads/ci/') }}
 
       - name: Install just
         uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
         with:
           tool: just
 
-      - name: Format, clippy, scripts, and release-tool tests
+      - name: Check scripts and release tools
+        timeout-minutes: 18
         run: |
-          just fmt
-          just lint
-          just check-scripts
+          python3 tools/ci/resources.py --label scripts --limit 14 -- just check-scripts
           just check-release-tools
 
   test:
-    name: test (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    # macOS lint plus a cold test build can exceed 45 minutes before tests start.
-    timeout-minutes: ${{ matrix.os == 'macos-latest' && 90 || 45 }}
-    env:
-      # MacOS tests build the real bob binary from inside ref-jobs tests. Keep
-      # that nested dev build on the same debug-info setting as the test build,
-      # so it reuses the restored dependency artifacts instead of recompiling
-      # them with full symbols. Debug info does not affect optimization,
-      # assertions, or overflow checks.
-      CARGO_PROFILE_DEV_DEBUG: ${{ matrix.os == 'macos-latest' && '0' || '2' }}
-      # The macOS job exhausted its 45-minute deadline compiling tests with full
-      # debug information. Reduce symbols on macOS while preserving the test
-      # profile's optimization, assertions, and overflow checks.
-      CARGO_PROFILE_TEST_DEBUG: ${{ matrix.os == 'macos-latest' && '0' || '2' }}
+    name: ${{ matrix.lane }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        lane: [unit, cli, integration]
     steps:
       - name: Check out
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -109,6 +145,9 @@ jobs:
 
       - name: Cache Rust
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.lane }}
+          save-if: ${{ !startsWith(github.ref, 'refs/heads/ci/') }}
 
       - name: Install just
         uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
@@ -118,39 +157,14 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
 
-      - name: Install macOS bash 5
-        if: runner.os == 'macOS'
-        run: |
-          brew install bash
-          # Only bash 5, not the rest of Homebrew: putting prefix/bin first
-          # shadows BSD getopt/sed and breaks scripts that expect them.
-          echo "$(brew --prefix)/opt/bash/bin" >> "$GITHUB_PATH"
-
       - name: Install full-test tools
-        if: runner.os == 'Linux' && (inputs.full == true || startsWith(github.ref_name, 'ci/full'))
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            zsh \
-            pandoc \
-            poppler-utils \
-            texlive-xetex \
-            texlive-latex-extra \
-            texlive-fonts-recommended \
-            texlive-pictures \
-            fonts-dejavu \
-            lmodern
-
-      - name: Lint macOS-only targets
-        if: runner.os == 'macOS'
-        run: just lint
+        if: inputs.full == true || startsWith(github.ref_name, 'ci/full')
+        timeout-minutes: 15
+        run: tools/ci/install_full_tools
 
       - name: Run tests
-        run: cargo test --locked --workspace --no-fail-fast
-
-      - name: Run archive-move presenter cases
-        if: runner.os == 'macOS'
-        run: cargo test --locked --workspace --lib archive_move_presenter -- --nocapture --test-threads=1
+        timeout-minutes: 30
+        run: python3 tools/ci/lanes.py run linux ${{ matrix.lane }} --limit 27
 
   package:
     name: package
@@ -167,6 +181,8 @@ jobs:
 
       - name: Cache Rust
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ !startsWith(github.ref, 'refs/heads/ci/') }}
 
       - name: Install just
         uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
@@ -174,4 +190,5 @@ jobs:
           tool: just
 
       - name: Check package contents and size
-        run: just package-check
+        timeout-minutes: 25
+        run: python3 tools/ci/resources.py --label package --limit 22 -- just package-check

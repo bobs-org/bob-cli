@@ -11,10 +11,10 @@ smoke checks that still need a human, before or after a train run.
 
 ## Automated gate
 
-A real release requires the reusable CI workflow with `full: true` on
-the exact SHA, then `release-plz` on that same revision. CI covers
-`just fmt`, `just lint`, `just check-scripts`, `just check-release-tools`,
-`cargo test --locked --no-fail-fast` on Linux and macOS, and
+A real release requires the reusable Linux and macOS CI workflows on
+the exact SHA, with `full: true` on Linux, then `release-plz` on that
+same revision. CI covers `just fmt`, `just lint`, `just check-scripts`,
+`just check-release-tools`, every Rust test on Linux and macOS, and
 `just package-check` (fail above 9 MiB, warn above 8 MiB). Preview the
 next version locally with `just release-preview`. See
 [bob-cli CI](ci.md) and

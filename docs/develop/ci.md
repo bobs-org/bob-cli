@@ -1,28 +1,43 @@
 ---
 title: bob-cli CI
-description: Triggers, jobs, platform coverage, and local checks for the bob-cli CI workflow.
+description: Triggers, jobs, platform coverage, and local checks for the bob-cli CI workflows.
 ---
 
 # bob-cli CI
 
-The reusable CI workflow checks Rust code, scripts, and package contents on Linux and
-macOS. The release train calls it with full=true for the exact SHA it plans to release.
+Two reusable workflows check bob-cli. `ci.yml` checks Rust code, scripts, and package
+contents on Linux. `macos.yml` lints and tests on macOS. The release train calls both for
+the exact SHA it plans to release, with full=true on Linux.
 
 ## Triggers
 
-CI runs on pushes to master and ci/** branches, pull requests, manual workflow
-dispatches, and workflow_call. Manual dispatch accepts full, a boolean that defaults to
-false. The release workflow passes the SHA and full=true through workflow_call.
+Both workflows run on pushes to master and ci/** branches, pull requests, manual
+workflow dispatches, and workflow_call. The release workflow passes the SHA to both
+through workflow_call. Only `ci.yml` accepts full, a boolean that defaults to false.
+
+| Workflow | When a newer push arrives |
+| --- | --- |
+| `ci.yml` | Every push keeps its own run. Nothing is cancelled. |
+| `macos.yml` | On master, the current run finishes and only the newest waiting push runs next. Other branches, pull requests, and the train never wait for each other. |
+
+A busy master can therefore skip macOS for a commit, but always tests its latest one.
 
 ## Jobs
 
-| Job | Runner | Checks | Local equivalent |
+| Workflow | Job | Checks | Local equivalent |
 | --- | --- | --- | --- |
-| lint | ubuntu-latest | Format, clippy, scripts, and release-tool tests | just fmt; just lint; just check-scripts; just check-release-tools |
-| test | ubuntu-latest and macos-latest | Locked Rust test suite; macOS also lints macOS-only targets | cargo test --locked --no-fail-fast; on macOS also just lint |
-| package | ubuntu-latest | Package contents and archive size | just package-check |
+| `ci.yml` | lint | Format and clippy | just fmt; just lint |
+| `ci.yml` | scripts | Script checks and release-tool tests | just check-scripts; just check-release-tools |
+| `ci.yml` | unit | Library unit tests | python3 tools/ci/lanes.py run linux unit |
+| `ci.yml` | cli | The `cli` integration test | python3 tools/ci/lanes.py run linux cli |
+| `ci.yml` | integration | Every other integration test, the binaries' own tests, doctests, and the assets package | python3 tools/ci/lanes.py run linux integration |
+| `ci.yml` | package | Package contents and archive size | just package-check |
+| `macos.yml` | unit | macOS lint, library unit tests, and the archive-move presenter cases | just lint; python3 tools/ci/lanes.py run macos unit |
+| `macos.yml` | integration | Everything the Linux cli and integration jobs run | python3 tools/ci/lanes.py run macos integration |
 
-The lint job runs release-tool unit tests through check-release-tools. The package job
+`ci.yml` runs on ubuntu-latest and `macos.yml` on macos-latest.
+
+The scripts job runs release-tool unit tests through check-release-tools. The package job
 uses Cargo package verification, checks that required notices are included, and keeps
 the archive below its size thresholds: a warning above 8 MiB and a failure above 9 MiB.
 CI does not run docs-check; the docs publishing pipeline owns that gate.
@@ -36,9 +51,34 @@ The package leaves out files under `src/` that only `#[cfg(test)]` code uses.
 - **A module that ships is missing.** This covers modules for every platform. Cargo's
   own verification compiles on Linux and cannot notice a missing macOS module.
 
+## Test lanes and memory
+
+`src/` is one crate of more than a million lines. Compiling it takes about 8 GB as a
+library and 11 GB as the library's own test build. `cargo test --workspace` can run both
+at once, which is more than a 16 GB Linux runner has. So the tests are split into lanes,
+and no cargo call in a lane builds both forms.
+
+`tools/ci/lanes.py` owns the split:
+
+- `lanes.py check` compares the lanes with `cargo metadata` and fails unless every test
+  target runs exactly once per platform. `just check-scripts` runs the same check.
+- A new file in `tests/` joins the integration group by itself. A new workspace package
+  needs a group.
+- `lanes.py run PLATFORM LANE` runs each group even when an earlier one fails. It builds
+  before it tests, so the log shows both times.
+
+Two more rules keep the big compiles apart. Clippy checks both forms, so CI runs it with
+one cargo job. The unit lane builds `bob` before its tests start, because a test in
+`src/native/ref_jobs/kick.rs` runs that build itself.
+
+`tools/ci/resources.py` wraps each heavy step. It prints memory, swap, disk, and compiler
+use every 30 seconds and adds the peaks to the run summary. Its limit is shorter than the
+step's: a step that hangs lists its running processes and then stops, while the log can
+still be saved.
+
 ## Mac builds
 
-`mac-build.yml` is separate from the CI workflow, so a cancelled test run does not
+`mac-build.yml` is separate from both CI workflows, so a cancelled test run does not
 cancel a build. It builds `bob` for Apple silicon and publishes it to the rolling
 [`mac-builds` prerelease](../reference/releases.md#mac-builds), where `just install`
 finds it.
@@ -121,33 +161,44 @@ just lint
 just check
 ```
 
-`just lint` is Clippy only (the CI lint job also runs format, script, and
-release-tool checks). `just check` runs format, the shared Clippy gate, and
-`cargo test --no-fail-fast`.
+`just lint` is Clippy only (the CI lint job also checks formatting). `just check` runs
+format, the shared Clippy gate, and `cargo test --no-fail-fast`.
 
 `just test` and `just check` run each test binary with at most 16 test threads
 (fewer on hosts with fewer logical CPUs); export `RUST_TEST_THREADS` to override.
 The shared test spawn helpers also set `BOB_MAX_THREADS=2` on the `bob` children
 they start, so concurrent tests do not each start one worker per CPU. A test that needs a
 different pool size sets its own `BOB_MAX_THREADS` on the command; the later value
-wins. CI runs `cargo test` directly and keeps libtest's default thread count.
+wins. CI calls `cargo test` through the lanes and keeps libtest's default thread count.
 
-When full=true, Linux installs zsh, pandoc, poppler utilities, TeX packages, fonts, and
-other tools needed by tests that otherwise self-skip. A ci/full* push also enables this
-set of tools. macOS installs Bash 5 for tests that need it while preserving its native
-BSD utilities.
+When full=true, every Linux test job runs `tools/ci/install_full_tools`, which installs
+zsh, pandoc, poppler utilities, TeX packages, fonts, and other tools needed by tests
+that otherwise self-skip. A ci/full* push also enables this set of tools. A download
+that is too slow is retried from another Ubuntu mirror. macOS installs Bash 5 for tests
+that need it while preserving its native BSD utilities.
 
 ## Measured GitHub job times
 
-The CI phase measured these wall times on GitHub Actions:
+Wall times measured on 2026-12-22 without a build cache, as the range over two or three
+runs. They leave out the wait for a runner. The macOS runners differ a lot in speed.
 
-| Run | Lint | Package | Linux tests | macOS tests |
+| Workflow | Job | Normal | With the full Linux tools | Peak memory |
 | --- | --- | --- | --- | --- |
-| Normal, full=false | 1m13s | 1m15s | 3m49s | 7m10s |
-| Full, full=true | 1m43s | 1m48s | 7m10s | 11m35s |
+| `ci.yml` | lint | 5m56s to 7m22s | same steps | 8.8 GiB |
+| `ci.yml` | scripts | 5m02s to 7m05s | same steps | 8.5 GiB |
+| `ci.yml` | unit | 8m05s to 8m15s | 8m06s to 10m26s | 12.1 GiB |
+| `ci.yml` | cli | 8m16s to 8m37s | 10m35s to 13m21s | 8.8 GiB |
+| `ci.yml` | integration | 5m53s to 6m02s | 6m47s to 10m04s | 8.8 GiB |
+| `ci.yml` | package | 2m45s to 3m23s | same steps | 9.1 GiB |
+| `macos.yml` | unit | 20m09s to 34m36s | not used | 5.8 GiB, plus 1.0 GiB of swap |
+| `macos.yml` | integration | 22m09s to 28m19s | not used | 5.7 GiB |
 
-Runner queues and cache state change these times; use them as a reference, not a
-service-level target.
+The runners have 16 GB on Linux and 7 GB on macOS. The single test jobs that these lanes
+replaced took 18m48s on Linux and 63m24s on macOS. The longest macOS compiles are Clippy,
+at up to 14m31s, and the library's unit tests, at up to 11m39s.
+
+Use these times as a reference, not a service-level target. A macOS job can also wait a
+long time to start: the account runs five at once, shared with bob-mac-capture.
 
 ## Keep tests portable
 
@@ -158,7 +209,7 @@ locale-independent. Set TZ explicitly when a test depends on a date.
 
 ## Run CI on a scratch branch
 
-Push a ci/** branch to run the normal workflow without changing master. Use a branch
+Push a ci/** branch to run both workflows without changing master. Use a branch
 starting with ci/full to run the extra Linux tools. Remove the scratch branch after
 review. For release workflow changes, use ci/release/**; those runs are always dry
 runs.
@@ -197,9 +248,9 @@ Default deadlines, overridable with positive finite `BOB_MACOS_CI_*_SECONDS` val
 
 `.github/ci-gate.json` names the workflows, their required jobs, and each job's required
 steps. The gate reads it from the revision being tested, so change it in the same commit
-as the workflow. Today that is `ci.yml` with job
-`test (macos-latest)` and steps `Lint macOS-only targets`, `Run tests`, and
-`Run archive-move presenter cases`.
+as the workflow. Today that is every job in `ci.yml` and `macos.yml`, so a precommit check
+gives the Linux verdict too. `just check-release-tools` fails if the file and the
+workflows disagree.
 
 Each named workflow must succeed as a whole, including jobs the file does not name.
 Every named job and step must succeed; other steps may be skipped. A missing or

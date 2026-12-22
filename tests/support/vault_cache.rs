@@ -10,6 +10,9 @@ use std::{
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+#[path = "../exec_stub/mod.rs"]
+mod exec_stub;
+
 pub struct Harness {
     temp: tempfile::TempDir,
     vault: PathBuf,
@@ -99,12 +102,9 @@ impl Harness {
 
     pub fn copy_binary(&self, source: &Path, name: &str) -> PathBuf {
         let copied = self.temp.path().join(name);
-        fs::copy(source, &copied).expect("copy test executable");
-        fs::set_permissions(
-            &copied,
-            fs::metadata(source).unwrap().permissions(),
-        )
-        .expect("preserve executable permissions");
+        // `fs::copy` would hold the copy open for writing, and a child forked by
+        // another test meanwhile would make running it fail as "Text file busy".
+        exec_stub::copy_executable_stub(source, &copied);
         copied.canonicalize().unwrap()
     }
 
