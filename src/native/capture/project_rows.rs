@@ -42,6 +42,8 @@ pub(super) struct ProjectRowPlan {
     pub(super) addressed: BTreeSet<usize>,
     /// Edges to write with the project, in row order.
     pub(super) edges: Vec<RowEdges>,
+    /// Tasks these edges, or a later item's, leave blocked.
+    pub(super) held: HeldLinks,
     /// Block ID of every task row that has one, in the staged note. The
     /// project writer fills this in; the batch planner reads it back.
     pub(super) staged_ids: BTreeMap<usize, String>,

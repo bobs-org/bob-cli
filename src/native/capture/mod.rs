@@ -126,6 +126,7 @@ mod req_choice;
 mod req_close;
 mod req_placement;
 pub(crate) mod request_context;
+mod row_links;
 pub(crate) mod sections;
 pub(crate) mod shell_guard;
 mod snooze;
@@ -180,6 +181,7 @@ use relations_close::*;
 use relations_complete::*;
 use relations_mentions::*;
 use relations_mirror::*;
+use row_links::*;
 use sections::*;
 use start_output::*;
 use sub_bullet::*;
@@ -461,9 +463,9 @@ fn capture(
 
 /// Refuse a draft with a relationship to or from a new project's task row,
 /// live and in a dry run alike, before anything is written. The planner
-/// writes a row's `&` and `*` edges, but it still drops `~` relations and
-/// does not settle the row's Task Link or offer around an edge. This is
-/// the only gate: remove it once every one of those works end to end.
+/// writes a row's `&` and `*` edges and settles its Task Link and offer
+/// around them, but it still drops `~` relations, and no picker names a
+/// row yet. This is the only gate: remove it once both work end to end.
 fn refuse_unwired_row_relationships(
     batch: &PlannedCaptureBatch,
 ) -> Result<(), CaptureError> {

@@ -312,6 +312,225 @@ fn push_inherited_reasons(
     }
 }
 
+/// The task a link gesture names, read from its staged note.
+struct LinkTarget {
+    contents: String,
+    context: ProjectContext,
+    file_tasks: Vec<task_status_hooks::TaskLine>,
+    is_prj: bool,
+    is_resident: bool,
+    /// PDG15: a tagged `^prj` or a resident of a tagged project inherits
+    /// an ancestor reason. Untagged targets stay on the graph-free path.
+    inherit_blocks: bool,
+}
+
+impl LinkTarget {
+    fn read(
+        ctx: &DependencyContext,
+        planner: &mut CaptureBatchPlanner,
+        bob_dir: &Path,
+        target_rel: &Path,
+        block_id: &str,
+    ) -> Result<Self, CaptureError> {
+        let contents = current_note_text(planner, &bob_dir.join(target_rel))?;
+        let file_tasks =
+            task_status_hooks::parse_tasks(&contents, ctx.settings());
+        let context = ProjectContext::for_note(&task_status_hooks::FileScan {
+            path: bob_dir.join(target_rel),
+            relative_path: target_rel.to_path_buf(),
+            contents: contents.clone(),
+            tasks: file_tasks.clone(),
+        });
+        let is_prj = block_id == "prj" && context.recognised;
+        let is_resident = file_tasks
+            .iter()
+            .find(|task| task.block_id.as_deref() == Some(block_id))
+            .is_some_and(|task| context.is_resident(task));
+        let inherit_blocks = (is_prj || is_resident)
+            && project_task_is_tagged(&contents, &context, &file_tasks);
+        Ok(Self {
+            contents,
+            context,
+            file_tasks,
+            is_prj,
+            is_resident,
+            inherit_blocks,
+        })
+    }
+}
+
+/// What blocks one task, read from a built graph.
+struct TargetBlock {
+    own_open: Vec<(String, String)>,
+    inherited_open: Vec<(String, String)>,
+    ancestor_open: Vec<(String, String)>,
+    own_scheduled: Option<NaiveDate>,
+    prj_scheduled: Option<NaiveDate>,
+    reasons: Vec<BlockedReason>,
+}
+
+impl TargetBlock {
+    #[allow(clippy::too_many_arguments)]
+    fn read(
+        ctx: &DependencyContext,
+        planner: &mut CaptureBatchPlanner,
+        bob_dir: &Path,
+        target_rel: &Path,
+        block_id: &str,
+        target: &LinkTarget,
+        index: &NoteIndex,
+        graph: &DependencyGraph,
+        today: NaiveDate,
+    ) -> Self {
+        let note_display = display_relative(target_rel);
+        let identity = (note_display.clone(), block_id.to_string());
+        let is_resident = target.is_resident;
+        let inherit_blocks = target.inherit_blocks;
+        // Own open prerequisites: the target's staged line links. A
+        // resident inherits `^prj`'s projected links as implicit edges in
+        // the graph, so subtract those to keep own reasons own.
+        let edges: Vec<(String, String)> = graph
+            .edges
+            .get(&identity)
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        let prj_identity = (note_display.clone(), "prj".to_string());
+        let prj_targets: Vec<(String, String)> = graph
+            .edges
+            .get(&prj_identity)
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        let is_open = |id: &(String, String)| {
+            graph.open.get(id).copied().unwrap_or(false)
+        };
+        let mut own_open: Vec<(String, String)> = edges
+            .iter()
+            .filter(|id| {
+                is_open(id) && !(is_resident && prj_targets.contains(id))
+            })
+            .cloned()
+            .collect();
+        own_open.sort();
+        own_open.dedup();
+        let mut inherited_open: Vec<(String, String)> = if is_resident {
+            prj_targets
+                .iter()
+                .filter(|id| is_open(id))
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        inherited_open.sort();
+        inherited_open.dedup();
+
+        let own_scheduled: Option<NaiveDate> = graph
+            .scheduled
+            .get(&identity)
+            .copied()
+            .flatten()
+            .filter(|date| *date > today);
+        let prj_scheduled: Option<NaiveDate> = if is_resident {
+            graph
+                .scheduled
+                .get(&prj_identity)
+                .copied()
+                .flatten()
+                .filter(|date| *date > today)
+        } else {
+            None
+        };
+
+        let mut reasons = Vec::new();
+        if !own_open.is_empty() {
+            reasons.push(BlockedReason {
+                kind: BlockReason::LocalDependency {
+                    open_ids: Vec::new(),
+                }
+                .kind(),
+                label: format!(
+                    "waits on {}",
+                    own_open
+                        .iter()
+                        .map(|id| format!("[[{}#^{}]]", id.0, id.1))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            });
+        }
+        if let Some(date) = own_scheduled {
+            reasons.push(BlockedReason {
+                kind: BlockReason::LocalSchedule { date }.kind(),
+                label: format!("scheduled {date}"),
+            });
+        }
+        if !inherited_open.is_empty() {
+            reasons.push(BlockedReason {
+                kind: BlockReason::ProjectDependency {
+                    project: target_rel.to_path_buf(),
+                    open_ids: Vec::new(),
+                }
+                .kind(),
+                label: format!(
+                    "project waits on {}",
+                    inherited_open
+                        .iter()
+                        .map(|id| format!("[[{}#^{}]]", id.0, id.1))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            });
+        }
+        if let Some(date) = prj_scheduled {
+            reasons.push(BlockedReason {
+                kind: BlockReason::ProjectSchedule {
+                    project: target_rel.to_path_buf(),
+                    date,
+                }
+                .kind(),
+                label: format!("project scheduled {date}"),
+            });
+        }
+
+        let mut ancestor_open: Vec<(String, String)> = Vec::new();
+        if inherit_blocks {
+            let inherited = collect_inherited_project_block(
+                ctx,
+                planner,
+                bob_dir,
+                index,
+                target_rel,
+                &target.contents,
+                graph,
+            );
+            ancestor_open = inherited.open.clone();
+            push_inherited_reasons(&mut reasons, &inherited);
+        }
+        Self {
+            own_open,
+            inherited_open,
+            ancestor_open,
+            own_scheduled,
+            prj_scheduled,
+            reasons,
+        }
+    }
+
+    /// Every open prerequisite behind the block, own and inherited.
+    fn seeds(&self) -> Vec<(String, String)> {
+        let mut seeds = self.own_open.clone();
+        seeds.extend(self.inherited_open.iter().cloned());
+        seeds.extend(self.ancestor_open.iter().cloned());
+        seeds.sort();
+        seeds.dedup();
+        seeds
+    }
+}
+
 /// Assess one link target's effective reasons against the staged
 /// capture graph. Returns `Link` when nothing blocks the target,
 /// `PullForward` when only its own future schedule does (and the
@@ -325,34 +544,27 @@ pub(super) fn assess_link_target(
     block_id: &str,
     today: NaiveDate,
 ) -> Result<LinkGuardVerdict, CaptureError> {
-    let note_display = display_relative(target_rel);
-    let identity = (note_display.clone(), block_id.to_string());
-
-    let contents = current_note_text(planner, &bob_dir.join(target_rel))?;
-    let file_tasks = task_status_hooks::parse_tasks(&contents, ctx.settings());
-    let context = ProjectContext::for_note(&task_status_hooks::FileScan {
-        path: bob_dir.join(target_rel),
-        relative_path: target_rel.to_path_buf(),
-        contents: contents.clone(),
-        tasks: file_tasks.clone(),
-    });
+    let target = LinkTarget::read(ctx, planner, bob_dir, target_rel, block_id)?;
+    let LinkTarget {
+        contents,
+        context,
+        file_tasks,
+        is_prj,
+        is_resident,
+        inherit_blocks,
+    } = &target;
+    let (is_prj, is_resident, inherit_blocks) =
+        (*is_prj, *is_resident, *inherit_blocks);
     let target_task = file_tasks
         .iter()
         .find(|task| task.block_id.as_deref() == Some(block_id));
-
-    let is_prj = block_id == "prj" && context.recognised;
-    let is_resident = target_task.is_some_and(|task| context.is_resident(task));
-    let prj_tagged = project_task_is_tagged(&contents, &context, &file_tasks);
-    // PDG15: a tagged `^prj` or a resident of a tagged project inherits
-    // an ancestor reason. Untagged targets stay on the graph-free path.
-    let inherit_blocks = prj_tagged && (is_prj || is_resident);
 
     // Most link gestures target an ordinary, unblocked task. Check its
     // own note first so those previews do not build a vault-wide graph.
     // A resident also inherits the local inputs on its note's ^prj line.
     let task_has_local_inputs = target_task.is_none_or(|task| {
         task.status == '?'
-            || has_dependency_inputs(&contents, task)
+            || has_dependency_inputs(contents, task)
             || task.scheduled.is_some_and(|date| date > today)
     });
     let prj_task = context
@@ -361,7 +573,7 @@ pub(super) fn assess_link_target(
     let project_has_local_inputs = is_resident
         && prj_task.is_none_or(|task| {
             task.status == '?'
-                || has_dependency_inputs(&contents, task)
+                || has_dependency_inputs(contents, task)
                 || task.scheduled.is_some_and(|date| date > today)
         });
     if !task_has_local_inputs && !project_has_local_inputs && !inherit_blocks {
@@ -371,121 +583,19 @@ pub(super) fn assess_link_target(
     let index = super::dependencies::staged_note_index(ctx, planner, bob_dir);
     let graph = DependencyGraph::build(ctx, planner, bob_dir, &index)?;
 
-    // Own open prerequisites: the target's staged line links. A
-    // resident inherits `^prj`'s projected links as implicit edges in
-    // the graph, so subtract those to keep own reasons own.
-    let edges: Vec<(String, String)> = graph
-        .edges
-        .get(&identity)
-        .cloned()
-        .unwrap_or_default()
-        .into_iter()
-        .collect();
-    let prj_identity = (note_display.clone(), "prj".to_string());
-    let prj_targets: Vec<(String, String)> = graph
-        .edges
-        .get(&prj_identity)
-        .cloned()
-        .unwrap_or_default()
-        .into_iter()
-        .collect();
-    let is_open =
-        |id: &(String, String)| graph.open.get(id).copied().unwrap_or(false);
-    let mut own_open: Vec<(String, String)> = edges
-        .iter()
-        .filter(|id| is_open(id) && !(is_resident && prj_targets.contains(id)))
-        .cloned()
-        .collect();
-    own_open.sort();
-    own_open.dedup();
-    let mut inherited_open: Vec<(String, String)> = if is_resident {
-        prj_targets
-            .iter()
-            .filter(|id| is_open(id))
-            .cloned()
-            .collect()
-    } else {
-        Vec::new()
-    };
-    inherited_open.sort();
-    inherited_open.dedup();
-
-    let own_scheduled: Option<NaiveDate> = graph
-        .scheduled
-        .get(&identity)
-        .copied()
-        .flatten()
-        .filter(|date| *date > today);
-    let prj_scheduled: Option<NaiveDate> = if is_resident {
-        graph
-            .scheduled
-            .get(&prj_identity)
-            .copied()
-            .flatten()
-            .filter(|date| *date > today)
-    } else {
-        None
-    };
-
-    let mut reasons = Vec::new();
-    if !own_open.is_empty() {
-        reasons.push(BlockedReason {
-            kind: BlockReason::LocalDependency {
-                open_ids: Vec::new(),
-            }
-            .kind(),
-            label: format!(
-                "waits on {}",
-                own_open
-                    .iter()
-                    .map(|id| format!("[[{}#^{}]]", id.0, id.1))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
-        });
-    }
-    if let Some(date) = own_scheduled {
-        reasons.push(BlockedReason {
-            kind: BlockReason::LocalSchedule { date }.kind(),
-            label: format!("scheduled {date}"),
-        });
-    }
-    if !inherited_open.is_empty() {
-        reasons.push(BlockedReason {
-            kind: BlockReason::ProjectDependency {
-                project: target_rel.to_path_buf(),
-                open_ids: Vec::new(),
-            }
-            .kind(),
-            label: format!(
-                "project waits on {}",
-                inherited_open
-                    .iter()
-                    .map(|id| format!("[[{}#^{}]]", id.0, id.1))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
-        });
-    }
-    if let Some(date) = prj_scheduled {
-        reasons.push(BlockedReason {
-            kind: BlockReason::ProjectSchedule {
-                project: target_rel.to_path_buf(),
-                date,
-            }
-            .kind(),
-            label: format!("project scheduled {date}"),
-        });
-    }
-
-    let mut ancestor_open: Vec<(String, String)> = Vec::new();
-    if inherit_blocks {
-        let inherited = collect_inherited_project_block(
-            ctx, planner, bob_dir, &index, target_rel, &contents, &graph,
-        );
-        ancestor_open = inherited.open.clone();
-        push_inherited_reasons(&mut reasons, &inherited);
-    }
+    let block = TargetBlock::read(
+        ctx, planner, bob_dir, target_rel, block_id, &target, &index, &graph,
+        today,
+    );
+    let seeds = block.seeds();
+    let TargetBlock {
+        own_open,
+        inherited_open,
+        own_scheduled,
+        prj_scheduled,
+        reasons,
+        ..
+    } = block;
 
     if reasons.is_empty() {
         return Ok(LinkGuardVerdict::Link);
@@ -507,7 +617,8 @@ pub(super) fn assess_link_target(
             // pull-forward, which would silently unblock the project
             // and strand residents' copies.
             return Err(CaptureError::usage(format!(
-                "cannot link ^{block_id} in {note_display}: its own [scheduled:: {}] blocks the project; move the project date from the `^prj` Schedule action",
+                "cannot link ^{block_id} in {}: its own [scheduled:: {}] blocks the project; move the project date from the `^prj` Schedule action",
+                display_relative(target_rel),
                 own_scheduled.expect("gated above"),
             )));
         }
@@ -524,11 +635,7 @@ pub(super) fn assess_link_target(
         }
     }
 
-    let mut seeds = own_open.clone();
-    seeds.extend(inherited_open.iter().cloned());
-    seeds.extend(ancestor_open.iter().cloned());
-    seeds.sort();
-    seeds.dedup();
+    let identity = (display_relative(target_rel), block_id.to_string());
     let status = graph.status.get(&identity).copied().unwrap_or(' ');
     let lane = lane_for_status(status).unwrap_or(0).max(1);
     let mut fallback = ConsumePlan {
@@ -704,28 +811,162 @@ pub(super) fn promote_consume_plan(
     ctx: &DependencyContext,
     planner: &mut CaptureBatchPlanner,
     bob_dir: &Path,
-    plan: ConsumePlan,
+    mut plan: ConsumePlan,
     dependent_desc: &str,
 ) -> Result<Vec<String>, CaptureError> {
-    if plan.seeds.is_empty() {
+    promote_seeds(
+        ctx,
+        planner,
+        bob_dir,
+        &mut plan.graph,
+        plan.lane,
+        &plan.seeds,
+        dependent_desc,
+    )
+}
+
+/// Raise `seeds` and what they wait on to `lane`, report the touched
+/// identities as `route#^block` labels, and keep `graph` in step so the
+/// next task can promote along it.
+fn promote_seeds(
+    ctx: &DependencyContext,
+    planner: &mut CaptureBatchPlanner,
+    bob_dir: &Path,
+    graph: &mut DependencyGraph,
+    lane: u8,
+    seeds: &[(String, String)],
+    dependent_desc: &str,
+) -> Result<Vec<String>, CaptureError> {
+    if seeds.is_empty() {
         return Ok(Vec::new());
     }
     let touches = plan_promotions(
         ctx,
         planner,
         bob_dir,
-        &plan.graph,
+        graph,
         &BTreeMap::new(),
-        plan.lane,
-        &plan.seeds,
+        lane,
+        seeds,
         dependent_desc,
     )?;
+    for touch in &touches {
+        graph.status.insert(
+            (display_relative(&touch.relative), touch.block_id.clone()),
+            lane_checkbox(lane),
+        );
+    }
     Ok(touches
         .iter()
         .map(|touch| {
             format!("{}#^{}", touch.relative.display(), touch.block_id)
         })
         .collect())
+}
+
+/// Whether this note's `^prj` is tagged, so its tasks inherit an
+/// ancestor's reasons.
+pub(super) fn project_is_tagged(
+    ctx: &DependencyContext,
+    planner: &mut CaptureBatchPlanner,
+    bob_dir: &Path,
+    note: &Path,
+) -> Result<bool, CaptureError> {
+    LinkTarget::read(ctx, planner, bob_dir, note, "prj")
+        .map(|target| target.inherit_blocks)
+}
+
+/// One staged graph for every link a batch held back: each task's reasons
+/// are read from it, and each promotion is recorded in it.
+pub(super) struct HeldLinkGuard {
+    index: NoteIndex,
+    graph: DependencyGraph,
+}
+
+/// Why a held task stays unlinked.
+pub(super) struct HeldReasons {
+    pub(super) reasons: Vec<BlockedReason>,
+    /// Whether the task has a reason besides its project's.
+    pub(super) own: bool,
+    seeds: Vec<(String, String)>,
+}
+
+impl HeldLinkGuard {
+    /// `whole_vault` is needed as soon as one reason can come from a task
+    /// this batch did not create.
+    pub(super) fn build(
+        ctx: &DependencyContext,
+        planner: &mut CaptureBatchPlanner,
+        bob_dir: &Path,
+        whole_vault: bool,
+    ) -> Result<Self, CaptureError> {
+        let index =
+            super::dependencies::staged_note_index(ctx, planner, bob_dir);
+        let graph = if whole_vault {
+            DependencyGraph::build(ctx, planner, bob_dir, &index)?
+        } else {
+            DependencyGraph::build_staged(ctx, planner, bob_dir, &index)
+        };
+        Ok(Self { index, graph })
+    }
+
+    /// What blocks task `block_id` of `note`, or with `None`, what the
+    /// project alone imposes on every task in its note.
+    pub(super) fn reasons(
+        &self,
+        ctx: &DependencyContext,
+        planner: &mut CaptureBatchPlanner,
+        bob_dir: &Path,
+        note: &Path,
+        block_id: Option<&str>,
+    ) -> Result<HeldReasons, CaptureError> {
+        let mut target = LinkTarget::read(
+            ctx,
+            planner,
+            bob_dir,
+            note,
+            block_id.unwrap_or("prj"),
+        )?;
+        if block_id.is_none() {
+            target.is_resident = true;
+        }
+        let block = TargetBlock::read(
+            ctx,
+            planner,
+            bob_dir,
+            note,
+            block_id.unwrap_or_default(),
+            &target,
+            &self.index,
+            &self.graph,
+            ctx.today,
+        );
+        Ok(HeldReasons {
+            own: !block.own_open.is_empty() || block.own_scheduled.is_some(),
+            seeds: block.seeds(),
+            reasons: block.reasons,
+        })
+    }
+
+    /// Raise what a held task waits on to Next, as a link would have.
+    pub(super) fn promote(
+        &mut self,
+        ctx: &DependencyContext,
+        planner: &mut CaptureBatchPlanner,
+        bob_dir: &Path,
+        held: &HeldReasons,
+        dependent_desc: &str,
+    ) -> Result<Vec<String>, CaptureError> {
+        promote_seeds(
+            ctx,
+            planner,
+            bob_dir,
+            &mut self.graph,
+            1,
+            &held.seeds,
+            dependent_desc,
+        )
+    }
 }
 
 /// Flip a new task's first line to Blocked plus the machine-owned tag

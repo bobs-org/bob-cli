@@ -1287,7 +1287,7 @@ pub(super) fn lane_for_status(status: char) -> Option<u8> {
     }
 }
 
-fn lane_checkbox(lane: u8) -> char {
+pub(super) fn lane_checkbox(lane: u8) -> char {
     match lane {
         0 => ' ',
         1 => '*',
@@ -1889,14 +1889,6 @@ impl DependencyGraph {
     ) -> Result<Self, CaptureError> {
         #[cfg(test)]
         ctx.graph_builds.fetch_add(1, Ordering::Relaxed);
-        let mut graph = Self {
-            edges: BTreeMap::new(),
-            open: HashMap::new(),
-            scheduled: HashMap::new(),
-            status: HashMap::new(),
-            never_raise: BTreeSet::new(),
-            project_residents: BTreeMap::new(),
-        };
         // Cache each vault note's original bytes once, then overlay the
         // current batch staging on every graph build. Rebuilding graph
         // state still sees earlier dependency writes in this draft without
@@ -1919,8 +1911,31 @@ impl DependencyGraph {
             }
             ctx.set_graph_note_snapshot(snapshot);
         }
-        let mut note_contents =
-            ctx.graph_note_snapshot().cloned().unwrap_or_default();
+        let vault = ctx.graph_note_snapshot().cloned().unwrap_or_default();
+        Ok(Self::over_notes(ctx, planner, bob_dir, index, vault))
+    }
+
+    /// The same graph over only the notes this batch has loaded, without a
+    /// vault pass. It is complete for the batch's own tasks while
+    /// [`draft_vault_touched`] is false: none of their edges leaves it.
+    pub(super) fn build_staged(
+        ctx: &DependencyContext,
+        planner: &CaptureBatchPlanner,
+        bob_dir: &Path,
+        index: &NoteIndex,
+    ) -> Self {
+        Self::over_notes(ctx, planner, bob_dir, index, BTreeMap::new())
+    }
+
+    /// Read the graph from `note_contents` with the batch's staging on top.
+    fn over_notes(
+        ctx: &DependencyContext,
+        planner: &CaptureBatchPlanner,
+        bob_dir: &Path,
+        index: &NoteIndex,
+        mut note_contents: BTreeMap<PathBuf, String>,
+    ) -> Self {
+        let mut graph = Self::default();
         for (path, contents) in planner.staged_snapshot() {
             if let Ok(relative) = path.strip_prefix(bob_dir)
                 && relative.extension().is_some_and(|extension| {
@@ -2137,7 +2152,7 @@ impl DependencyGraph {
                 graph.never_raise.insert(identity.clone());
             }
         }
-        Ok(graph)
+        graph
     }
 
     /// Whether `from` reaches `to` following `edges` (plus `extra`).

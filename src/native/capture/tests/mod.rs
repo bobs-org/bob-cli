@@ -66,6 +66,7 @@ mod grammar;
 mod note_stamp_gate;
 mod placement;
 mod preview_context;
+mod project_links;
 mod project_rows;
 mod req_birth_gate;
 mod sase_blocks;

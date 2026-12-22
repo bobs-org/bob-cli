@@ -932,9 +932,21 @@ pub(super) struct ProjectNoteSummary {
     /// Successor-offer rows for the Offer form, including `[]`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) successors: Option<Vec<TaskCompleteUnblockedJson>>,
+    /// Why single tasks that asked for a link have none. The item's own
+    /// `link_guard` covers a reason the whole project shares.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) task_link_guards: Vec<ProjectTaskLinkGuardJson>,
     /// Project-group folded counts for Offer aggregation. Never serialized.
     #[serde(skip)]
     pub(super) project_folds: Vec<crate::native::task_complete::ProjectFold>,
+}
+
+/// The link guard of one task in a new project's note.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct ProjectTaskLinkGuardJson {
+    pub(super) block_id: String,
+    #[serde(flatten)]
+    pub(super) guard: LinkGuardJson,
 }
 
 /// One entry of the additive per-item `clips[]` array.
@@ -5127,6 +5139,7 @@ pub(super) fn print_human_item_success(
         }
     }
     print_human_link_guard(result, &styler);
+    print_human_task_link_guards(result, &styler);
     if result.kind == "pomodoro_task"
         && let Some(destination) = result.pomodoro_link_destination.as_ref()
     {
@@ -6428,6 +6441,28 @@ pub(super) fn print_human_link_guard(
     };
     if let Some(detail) = guard.detail.as_deref() {
         println!("  {}", styler.dim(&format!("⛔ {detail}")));
+    }
+}
+
+/// The same line for each task of a new project that has its own reason.
+/// A moved task already says it on its move row.
+fn print_human_task_link_guards(result: &CaptureItemResult, styler: &Styler) {
+    let Some(note) = result.project_note.as_ref() else {
+        return;
+    };
+    for held in &note.task_link_guards {
+        let moved = note
+            .moved_tasks
+            .iter()
+            .any(|task| task.block_id == held.block_id);
+        if let Some(detail) = held.guard.detail.as_deref()
+            && !moved
+        {
+            println!(
+                "  {}",
+                styler.dim(&format!("⛔ ^{} {detail}", held.block_id))
+            );
+        }
     }
 }
 
@@ -9967,6 +10002,7 @@ mod tests {
                 "cash_goog_exit.md@abcd1234",
                 1,
             )]),
+            task_link_guards: Vec::new(),
             project_folds: vec![crate::native::task_complete::ProjectFold {
                 project: std::path::PathBuf::from("cash_goog_exit.md"),
                 hidden: 1,
@@ -10004,6 +10040,7 @@ mod tests {
             parent_catalog: None,
             form: None,
             successors: None,
+            task_link_guards: Vec::new(),
             project_folds: Vec::new(),
         };
         let value = to_value(&summary).expect("serialize");

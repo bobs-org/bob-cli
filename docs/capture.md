@@ -7778,7 +7778,27 @@ The draft-local forms work the same way:
   wait on its own tasks, on a task filed into its note, or on a sub-project's
   tasks, directly or through other tasks (`local_dependency_cycle`).
 
-`bob capture` cannot write these links yet. It refuses the whole draft with
+A task that ends up blocked gets no Task Link and no offer. This holds for
+` :<id>` tasks, for moved tasks, and for the offer form, wherever in the draft
+the blocking `&` or `*` is written:
+
+- The blocked task keeps its ID and its new prerequisite, and it is
+  `[?] Blocked`. Ready prerequisites rise to Next, but a project's `^prj` does
+  not. The project's other tasks are linked and offered as usual.
+- A project that waits on another task links and offers none of its tasks.
+- A link that is held back creates no Pomodoro entry.
+- A later item that closes the last prerequisite unblocks the task but does
+  not link it.
+
+The preview gives the reason under the project, and JSON reports it in
+`task_link_guards[]`:
+
+```text
+⛔ ^hotel not linked (waits on [[home.md#^milk]]) · promoted home.md#^milk
+```
+
+`bob capture` cannot write these relationships yet: `~` links on task bullets
+are still missing. It refuses the whole draft with
 `project_relationships_unsupported`, in a dry run too, and writes nothing.
 That covers a modifier on a task bullet and a modifier elsewhere that names
 one, such as `Call hotel &^book`. A reference that cannot resolve fails with
@@ -8406,7 +8426,11 @@ open task to offer or ` :` task to link; add a task bullet or remove
 A **blocked project** offers nothing. When `%s<N>` puts the project's
 schedule in the future, the existing `project_schedule` link guard applies:
 `successors` is `[]`, the `link_guard` reports `project_schedule`, and
-explicit ` :` tasks stay unlinked, even under `-p all`.
+explicit ` :` tasks stay unlinked, even under `-p all`. When the project waits
+on another task, the reason is `project_dependency` instead.
+
+A task that waits on another task is not offered either. See
+[Relationships on a new project's tasks](#project-task-relationships).
 
 Offers take part in the batch like any other successor. A later item that
 closes, blocks, or links a task this item created drops that task's offer
@@ -10142,10 +10166,15 @@ of `## Tasks` lines written, including the placeholder when it is kept),
 `## Tasks`), optional additive `parent_catalog` (`{path, action}` for the
 parent `## Projects` edit), and `task_links` — always present, possibly empty — with one
 `{"block_id", "block_link", "text", "task_line"}` entry per `:` task in
-source order. `block_link` is `[[<stem>#^<id>]]` and `task_line` is the
-rendered `[*]`/`[?]` task line. The offer form (`@<route>:<id>@`) adds two
-optional fields, both omitted for the `^` form: `form: "offer"` and
-`successors`, an array (possibly empty) of rows in the
+source order. `block_link` is `[[<stem>#^<id>]]` and `task_line` is the task's
+line as the whole draft leaves it. `task_links` lists only links that were
+written. A task that stays unlinked because it waits on another task is in the
+optional `task_link_guards` instead, with one
+`{"block_id", "reasons", "promoted", "detail"}` entry per task, whose last
+three fields mean what they mean in `link_guard`. When the whole project is
+blocked, the item's `link_guard` gives the reason. The offer form
+(`@<route>:<id>@`) adds two optional fields, both omitted for the `^` form:
+`form: "offer"` and `successors`, an array (possibly empty) of rows in the
 `task_complete.unblocked` shape, one per eligible task in note order, each
 with `trigger: "project_created"`, `inbox: false`, `hide_removed: false`,
 `unblocked_by` naming the new `^prj`, and an `offer` object whose `group` is

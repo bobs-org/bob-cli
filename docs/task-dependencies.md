@@ -4751,6 +4751,12 @@ prerequisites: it stays unlinked, Ready prerequisites rise to Next, and
 JSON reports `link_guard` with reason `local_dependency`. See
 [Dependencies within one capture](capture.md#dependencies-within-one-capture).
 
+A new project's tasks and the tasks moved into it follow the same rule one by
+one. A blocked task stays unlinked and is not offered, its prerequisites are
+kept and rise to Next (never a `^prj`), and its siblings are linked as usual.
+JSON reports each such task in `project_note.task_link_guards[]`; a project
+that is blocked as a whole reports the item's `link_guard`.
+
 ### 13.5.1 Capture drops its own prerequisites before linking
 
 Capture link gestures may link an existing task that is Blocked only by

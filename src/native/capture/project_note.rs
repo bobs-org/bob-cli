@@ -457,6 +457,24 @@ pub(super) fn plan_project_note_item(
         planner,
         dependency_ctx,
     )?;
+    // Tasks the draft leaves blocked give up their link here, before the
+    // first render, so no later render or placement can bring it back.
+    rows.held.withhold_rows(&mut parsed.sub_bullets);
+    let mut held_sources: BTreeSet<usize> = BTreeSet::new();
+    for (index, bullet) in parsed.sub_bullets.iter().enumerate() {
+        if rows.held.holds(bullet) {
+            held_sources.insert(index);
+        }
+    }
+    let links_move = |resolved: &ResolvedProjectMove| {
+        resolved.sigil == ':' && !held_sources.contains(&resolved.source_index)
+    };
+    for resolved in &resolved_moves {
+        if resolved.sigil == ':' && !links_move(resolved) {
+            rows.held
+                .withhold_move(&resolved.block_id, resolved.id_added.clone());
+        }
+    }
 
     let schedule_log_lines: Vec<String> = schedule_log
         .as_ref()
@@ -505,7 +523,8 @@ pub(super) fn plan_project_note_item(
     // Offers and bulk new-task links see the effective blocked state;
     // moved colon tasks still run the nested gesture so guard/consumption
     // and dependency-drop details stay truthful.
-    let offer_blocked = project_blocked || inherited_blocked;
+    let offer_blocked =
+        project_blocked || inherited_blocked || rows.held.whole_project();
 
     let mut frozen_offers: Vec<FrozenOffer> = Vec::new();
     let mut project_folds: Vec<crate::native::task_complete::ProjectFold> =
@@ -526,11 +545,13 @@ pub(super) fn plan_project_note_item(
                     .task_rows
                     .iter()
                     .filter(|row| {
-                        is_offerable_row(
-                            row,
-                            &settings.status_types,
-                            &request.bob_dir,
-                        )
+                        !row.source_index
+                            .is_some_and(|index| held_sources.contains(&index))
+                            && is_offerable_row(
+                                row,
+                                &settings.status_types,
+                                &request.bob_dir,
+                            )
                     })
                     .collect()
             };
@@ -559,6 +580,10 @@ pub(super) fn plan_project_note_item(
                         resolved.via,
                         crate::native::capture_language::MoveVia::Choice
                     );
+                    // A held move is as Blocked as an excluded row.
+                    if held_sources.contains(&resolved.source_index) {
+                        continue;
+                    }
                     if resolved.sigil == ':' {
                         moved_already_extra += 1;
                         continue;
@@ -635,13 +660,14 @@ pub(super) fn plan_project_note_item(
         }
         already_planned += moved_already_extra;
         hidden += moved_hidden_extra;
-        let has_colon = parsed.sub_bullets.iter().any(|sub_bullet| {
-            sub_bullet.task_id.as_ref().is_some_and(|task| task.link)
-                || sub_bullet
-                    .move_task
-                    .as_ref()
-                    .is_some_and(|movement| movement.sigil == ':')
-        });
+        let has_colon = rows.held.withheld_any()
+            || parsed.sub_bullets.iter().any(|sub_bullet| {
+                sub_bullet.task_id.as_ref().is_some_and(|task| task.link)
+                    || sub_bullet
+                        .move_task
+                        .as_ref()
+                        .is_some_and(|movement| movement.sigil == ':')
+            });
         if let Some(name) = pomodoro_name.as_deref()
             && offer_rows.is_empty()
             && moved_eligible_indices.is_empty()
@@ -892,10 +918,11 @@ pub(super) fn plan_project_note_item(
         }
     }
 
-    let has_colon_move = resolved_moves.iter().any(|m| m.sigil == ':');
+    let has_colon_move = resolved_moves.iter().any(links_move);
     let project_link_guard: Option<LinkGuardJson> = if project_blocked
         && (form == ProjectNoteForm::Offer
             || rendered.named_tasks.iter().any(|task| task.link)
+            || rows.held.withheld_any()
             || has_colon_move)
     {
         Some(LinkGuardJson {
@@ -986,7 +1013,12 @@ pub(super) fn plan_project_note_item(
                 // Colon moves link; selected moved offers (Offer, caret
                 // selected) link via the same operation (tracked through
                 // frozen offers, but need_day already covers offers).
-                task.sigil == ':' && task.planned.is_none()
+                task.sigil == ':'
+                    && task.planned.is_none()
+                    && resolved_moves.iter().any(|resolved| {
+                        resolved.block_id == task.block_id
+                            && links_move(resolved)
+                    })
             })
         });
     let need_day =
@@ -1334,7 +1366,7 @@ pub(super) fn plan_project_note_item(
             &ResolvedProjectMove,
         > = resolved_moves
             .iter()
-            .filter(|m| m.sigil == ':')
+            .filter(|resolved| links_move(resolved))
             .map(|m| (m.source_index, m))
             .collect();
         if form == ProjectNoteForm::Offer {
@@ -2367,6 +2399,7 @@ pub(super) fn plan_project_note_item(
                         })
                         .collect()
                 }),
+                task_link_guards: Vec::new(),
                 project_folds,
             }),
             pomodoro_start: None,

@@ -23,7 +23,7 @@ const HOME: &str = concat!(
 /// The shared draft fixture plus an area with three tasks. A new note's
 /// `created:` line carries the process's UTC offset, which other tests pin
 /// while this one runs, so pin it before comparing two plans.
-fn project_fixture() -> Fixture {
+pub(super) fn project_fixture() -> Fixture {
     crate::native::env::pin_tz_utc0_for_test();
     let fixture = fixture();
     std::fs::write(fixture.vault.join("home.md"), HOME).expect("home note");
@@ -37,7 +37,7 @@ fn stage(fixture: &Fixture, draft: &str) -> BTreeMap<String, String> {
 }
 
 /// Every file under the vault.
-fn files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+pub(super) fn files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     let mut found = BTreeMap::new();
     for entry in std::fs::read_dir(root).expect("read vault") {
         let path = entry.expect("entry").path();
@@ -51,7 +51,7 @@ fn files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
 }
 
 /// The tasks each task of a note waits on, read back from its fields.
-fn waits_on(note: &str) -> BTreeMap<String, BTreeSet<String>> {
+pub(super) fn waits_on(note: &str) -> BTreeMap<String, BTreeSet<String>> {
     fn field(line: &str, key: &str) -> Option<String> {
         let start = line.find(&format!("[{key}:: "))? + key.len() + 5;
         let end = start + line[start..].find(']')?;
@@ -79,14 +79,14 @@ fn waits_on(note: &str) -> BTreeMap<String, BTreeSet<String>> {
 }
 
 /// The staged line of the task whose block ID is `id`.
-fn task<'a>(note: &'a str, id: &str) -> &'a str {
+pub(super) fn task<'a>(note: &'a str, id: &str) -> &'a str {
     note.lines()
         .find(|line| line.ends_with(&format!(" ^{id}")))
         .unwrap_or_else(|| panic!("no ^{id} in\n{note}"))
 }
 
 /// A task's line and the child lines Bob keeps under it.
-fn task_block(note: &str, id: &str) -> Vec<String> {
+pub(super) fn task_block(note: &str, id: &str) -> Vec<String> {
     let start = note
         .lines()
         .position(|line| line.ends_with(&format!(" ^{id}")))
@@ -577,28 +577,6 @@ fn a_typed_cycle_between_new_tasks_is_refused() {
         );
         assert_eq!(before, files(&fixture.vault));
     }
-}
-
-#[test]
-fn a_forward_edge_unlinks_the_row_it_blocks() {
-    let fixture = project_fixture();
-    let batch = plan(
-        &fixture,
-        "Plan trip @home^trip@\n- Flight :flight &^call\n- Visa :visa\n\nCall bank @bob^call",
-    )
-    .expect("plan linked row");
-    let staged = staged_map(&batch, &fixture);
-    let day = &staged["day.md"];
-    assert!(day.contains("[[home_trip#^visa]]"), "{day}");
-    assert!(!day.contains("[[home_trip#^flight]]"), "{day}");
-    let consumed: Vec<&str> = batch.items[0]
-        .result
-        .consumed_links
-        .iter()
-        .map(|link| link.block_id.as_str())
-        .collect();
-    assert_eq!(consumed, ["flight"], "reported on the item that typed it");
-    assert!(batch.items[1].result.consumed_links.is_empty());
 }
 
 /// `task_blocks` names both ends of an edge, whichever end is typed first

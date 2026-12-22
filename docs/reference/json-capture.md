@@ -424,6 +424,11 @@ title without markers. A `duplicate_capture_block_id` diagnostic also covers
 two items that create the same project note. A modifier on any other child
 line reports `misplaced_project_relationship` over its own range.
 
+A task bullet that ends up blocked is never linked or offered. The project's
+`project_note.task_link_guards[]` reports it as
+`{"block_id", "reasons", "promoted", "detail"}`, and `task_links[]` lists only
+links that were written.
+
 `bob capture` does not write a modifier that a task bullet owns or that names
 one. It fails with code `project_relationships_unsupported`, in a dry run too,
 and writes nothing. Contract:

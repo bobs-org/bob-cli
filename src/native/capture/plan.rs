@@ -619,6 +619,8 @@ fn plan_capture_batch_inner(
     // draft order when a group or ref item skips the ordinary writer.
     let mut draft_identities = DraftIdentities::new();
     let mut draft_item_at: HashMap<usize, usize> = HashMap::new();
+    // Links that wait for Pass 2, by the project that asked for them.
+    let mut held_projects: Vec<HeldProject> = Vec::new();
     let mut task_theme_context =
         CaptureTaskThemeContext::new(&request.bob_dir, today, now, config_path);
     let mut all_project_moves: Vec<ProjectMoveLanding> = Vec::new();
@@ -1136,6 +1138,10 @@ fn plan_capture_batch_inner(
                 &draft_identities,
                 draft_position,
                 &parsed_item.parsed,
+                &parsed_items[draft_position + 1..],
+                &dependency_ctx,
+                &mut planner,
+                &request.bob_dir,
             )?;
             let fanout_context = parsed_item.fanout.clone();
             let warning_start = warnings.len();
@@ -1276,6 +1282,11 @@ fn plan_capture_batch_inner(
                     );
                 }
             }
+            held_projects.extend(
+                project_rows
+                    .held
+                    .into_project(items.len(), &planned.result.relative_target),
+            );
             for (row, block_id) in project_rows.staged_ids {
                 draft_identities.insert(
                     DraftOccurrence::row(draft_position, row),
@@ -1450,6 +1461,13 @@ fn plan_capture_batch_inner(
         &mut items,
         &mut planner,
         &mut dependency_ctx,
+        &request.bob_dir,
+    )?;
+    settle_held_links(
+        &held_projects,
+        &mut items,
+        &dependency_ctx,
+        &mut planner,
         &request.bob_dir,
     )?;
     let mut pass2_task_refs = Vec::new();
@@ -1743,6 +1761,12 @@ fn plan_capture_batch_inner(
         &draft_item_at,
         &mut items,
     );
+    refresh_project_links(
+        &mut items,
+        &dependency_ctx,
+        &planner,
+        &request.bob_dir,
+    );
     super::dependencies::finalize_dependency_previews(
         &mut planner,
         &request.bob_dir,
@@ -1847,6 +1871,9 @@ struct DraftExecutionPlan {
     addressed: BTreeSet<DraftOccurrence>,
     explicit_reserves: Vec<(PathBuf, String)>,
     forward_blocked: BTreeSet<DraftOccurrence>,
+    /// Every `*` of the draft: the item that typed it, and the task that
+    /// waits because of it.
+    stars: Vec<(usize, DraftOccurrence)>,
     forward_edges: Vec<DraftEdge>,
     /// See [`PlannedCaptureBatch::unwired_row_relationship`].
     unwired_row_relationship: Option<String>,
@@ -1974,8 +2001,17 @@ fn draft_local_pre_pass(
     }
     // A task is forward-blocked when it is the dependent of an edge
     // written after the task itself was staged: a forward `&`, a later
-    // `*` targeting it, or an earlier forward `*` targeting it.
+    // `*` targeting it, or an earlier forward `*` targeting it. Waiting on
+    // a project row typed as done blocks nothing.
     let mut forward_blocked: BTreeSet<DraftOccurrence> = BTreeSet::new();
+    let mut stars: Vec<(usize, DraftOccurrence)> = Vec::new();
+    let settings =
+        std::cell::LazyCell::new(|| note_tasks::read_settings(bob_dir));
+    let born_open = |task: DraftOccurrence| {
+        task.sub_bullet.is_none_or(|row| {
+            row_born_open(&items[task.item].parsed.sub_bullets[row], &settings)
+        })
+    };
     let mut forward_edges: Vec<DraftEdge> = Vec::new();
     for edge in &draft_edges {
         addressed.insert(edge.target);
@@ -1988,13 +2024,11 @@ fn draft_local_pre_pass(
         if edge.kind.is_relation() {
             continue;
         }
-        let dependent = if edge.kind.is_star() {
-            edge.target
-        } else {
-            edge.owner
-        };
-        if edge.kind.is_star() || edge.is_forward() {
-            forward_blocked.insert(dependent);
+        if edge.kind.is_star() {
+            stars.push((edge.owner.item, edge.target));
+            forward_blocked.insert(edge.target);
+        } else if edge.is_forward() && born_open(edge.target) {
+            forward_blocked.insert(edge.owner);
         }
     }
     // Reserve every explicit draft ID on its destination note before
@@ -2030,6 +2064,7 @@ fn draft_local_pre_pass(
         addressed,
         explicit_reserves,
         forward_blocked,
+        stars,
         forward_edges,
         unwired_row_relationship,
     })
@@ -2260,13 +2295,18 @@ fn resolve_draft_entry(
 }
 
 /// What the draft asks of one new project's rows: which of them an edge
-/// has to name, and the edges to write with the project. Edges to later
-/// items are Pass 2's.
+/// has to name, the edges to write with the project, and the tasks that
+/// end up waiting. Edges to later items are Pass 2's.
+#[allow(clippy::too_many_arguments)]
 fn plan_project_rows(
     draft_plan: &DraftExecutionPlan,
     identities: &DraftIdentities,
     position: usize,
     parsed: &capture_language::ParsedCaptureText,
+    later: &[capture_language::ParsedCaptureItem],
+    ctx: &DependencyContext,
+    planner: &mut CaptureBatchPlanner,
+    bob_dir: &Path,
 ) -> Result<ProjectRowPlan, CaptureError> {
     let mut plan = ProjectRowPlan::default();
     if !matches!(parsed.kind, CaptureKind::ProjectNote { .. }) {
@@ -2330,6 +2370,32 @@ fn plan_project_rows(
             plan.edges.push(edges);
         }
     }
+    let waiting = &draft_plan.forward_blocked;
+    let draft = DraftHolds {
+        rows: waiting
+            .iter()
+            .filter(|task| task.item == position)
+            .filter_map(|task| task.sub_bullet)
+            .collect(),
+        project: waiting.contains(&DraftOccurrence::item(position)),
+        // An earlier item's `*` is already written. The move's own link
+        // may drop it, as a later `@route:id` may.
+        starred: draft_plan
+            .stars
+            .iter()
+            .filter(|(owner, _)| *owner >= position)
+            .filter_map(|(_, task)| identities.get(task).cloned())
+            .collect(),
+    };
+    plan.held = HeldLinks::find(
+        ctx,
+        planner,
+        bob_dir,
+        parsed,
+        &plan.edges,
+        draft,
+        later,
+    );
     Ok(plan)
 }
 
@@ -2596,7 +2662,8 @@ fn settle_deferred_pomodoro_links(
     if forward_blocked.is_empty() {
         return Ok(());
     }
-    // Only an item can be an `@route:id` link; a row's link is its own.
+    // Only an item can be an `@route:id` link; `settle_held_links` takes
+    // care of a new project's rows.
     for task in forward_blocked.iter().filter(|task| !task.is_row()) {
         let Some(parsed) = parsed_items.get(task.item) else {
             continue;
@@ -2659,6 +2726,10 @@ fn settle_deferred_pomodoro_links(
             else {
                 continue;
             };
+            // §13.4: a project's own task is never raised.
+            if prereq_id == "prj" {
+                continue;
+            }
             let prereq_abs = absolute_note(bob_dir, prereq_rel);
             let prereq_contents = current_note_text(planner, &prereq_abs)?;
             let prereq_scan =
