@@ -1020,8 +1020,9 @@ pub(crate) fn placeholder_bullet_depth(
     body.trim().is_empty().then_some(depth)
 }
 
-/// True when `token` is a clip directive, `%c[N][!]`, or a malformed
-/// spelling of one (`%c03`), whose own diagnostic teaches the fix.
+/// True when `token` is a clip directive, `%c[N][!]` or `%c:<name>[!]`, or
+/// a malformed spelling of one (`%c03`), whose own diagnostic teaches the
+/// fix.
 pub(crate) fn is_clip_token(token: &str) -> bool {
     super::directive::parse_clip_token(token).is_some()
 }

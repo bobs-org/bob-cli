@@ -15,7 +15,6 @@ mod files;
 mod history;
 mod model;
 mod persist;
-#[cfg_attr(not(test), allow(dead_code))] // Used by the pinned-clips phase.
 mod pins;
 mod plan;
 mod render;
@@ -36,9 +35,13 @@ pub(crate) use model::ClipHistoryEntryOutput;
 pub(crate) use model::{
     AttachmentKind, AttachmentOutput, ClipHistoryOutput, ClipMode, ClipOutput,
     ClipPlan, ClipPlanError, ClipReservations, ClipRowStyle, ClipStatus,
-    SnippetPreview,
+    PinnedClipOutput, SnippetPreview,
 };
 pub(crate) use persist::{append_cleanup_message, cleanup_created};
+pub(crate) use pins::{
+    plan_pin_with_reservations, ClipPin, ClipPinError, ClipPinName,
+    ClipPinStore,
+};
 #[cfg(test)]
 pub(crate) use plan::plan_with_limits;
 #[cfg(test)]

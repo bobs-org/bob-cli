@@ -195,9 +195,10 @@ pub(super) enum FanoutClipboardRead {
     History(capture_clip::AgreedClipboardHistory),
 }
 
-/// One live read and one largest-count history read shared by every item
-/// in the capture invocation. A draft with only `%c` items never reads
-/// history; dry runs share the same snapshot as real runs.
+/// One live read, one largest-count history read, and one load per saved
+/// clip, shared by every item in the capture invocation. A draft with only
+/// `%c` items never reads history, and one with only saved clips never reads
+/// the clipboard; dry runs share the same snapshot as real runs.
 pub(super) struct ClipSnapshot {
     max_history_count: Option<usize>,
     live: Option<Result<String, String>>,
@@ -206,6 +207,10 @@ pub(super) struct ClipSnapshot {
             capture_clip::AgreedClipboardHistory,
             capture_clip::ClipboardHistoryError,
         >,
+    >,
+    pins: HashMap<
+        capture_clip::ClipPinName,
+        Result<capture_clip::ClipPin, capture_clip::ClipPinError>,
     >,
     selected_values: Vec<String>,
 }
@@ -217,6 +222,7 @@ impl ClipSnapshot {
             max_history_count: None,
             live: None,
             history: None,
+            pins: HashMap::new(),
             selected_values: Vec::new(),
         }
     }
@@ -225,8 +231,9 @@ impl ClipSnapshot {
         request: &CaptureRequest,
         parsed_items: &[ParsedCaptureItem],
     ) -> Self {
-        // The largest effective count after `--clip` injection; none under
-        // `--no-clip`, where nothing is read at all.
+        // The largest live count after `--clip` injection; none under
+        // `--no-clip`, where no provider runs. A saved clip has its own
+        // values, so it never widens the history read.
         let max_history_count = if request.no_clip {
             None
         } else {
@@ -235,7 +242,7 @@ impl ClipSnapshot {
                 .flat_map(|item| effective_clip_requests(&item.parsed, request))
                 .filter_map(|clip| match clip.source {
                     ClipSource::History { count } => Some(count.get()),
-                    ClipSource::Current => None,
+                    ClipSource::Current | ClipSource::Pinned(_) => None,
                 })
                 .max()
         };
@@ -243,6 +250,7 @@ impl ClipSnapshot {
             max_history_count,
             live: None,
             history: None,
+            pins: HashMap::new(),
             selected_values: Vec::new(),
         }
     }
@@ -255,6 +263,30 @@ impl ClipSnapshot {
             .as_ref()
             .expect("live clipboard read just cached")
             .clone()
+    }
+
+    /// Load `name` once per batch and plan one site from it. Its values join
+    /// the digest in site order, exactly as a live site's do.
+    pub(super) fn plan_pin(
+        &mut self,
+        name: &capture_clip::ClipPinName,
+        plan: impl FnOnce(
+            &capture_clip::ClipPin,
+        ) -> Result<
+            capture_clip::ClipPlan,
+            capture_clip::ClipPinError,
+        >,
+    ) -> Result<capture_clip::ClipPlan, capture_clip::ClipPinError> {
+        let pin = self
+            .pins
+            .entry(name.clone())
+            .or_insert_with(|| capture_clip::ClipPinStore::open().load(name))
+            .as_ref()
+            .map_err(Clone::clone)?;
+        let planned = plan(pin)?;
+        self.selected_values
+            .extend(pin.contents.texts().map(str::to_string));
+        Ok(planned)
     }
 
     fn digest(&self) -> Option<String> {
@@ -4600,7 +4632,10 @@ pub(super) fn read_capture_clipboard(
     snapshot: &mut ClipSnapshot,
     request: &ClipRequest,
 ) -> Result<FanoutClipboardRead, CaptureError> {
-    match request.source {
+    match &request.source {
+        ClipSource::Pinned(_) => Err(CaptureError::io(
+            "clipboard capture invariant failed: a saved clip never reads the clipboard",
+        )),
         ClipSource::Current => {
             let value = snapshot.live_value().map_err(CaptureError::io)?;
             snapshot.selected_values.push(value.clone());
@@ -7286,9 +7321,12 @@ fn plan_capture_item_inner(
         Vec::new()
     };
     if is_clip_note {
-        // A dry run with `--no-clip` never stages: validate the parent and
-        // drawer read-only below and return before any write.
-        if request.no_clip {
+        // An unread clip has nothing to stage (a dry run with `--no-clip`):
+        // validate the parent and drawer read-only below and return before
+        // any write. A saved clip was read, so it files as usual.
+        if clip_sites.iter().any(|site| {
+            site.plan.output.status == capture_clip::ClipStatus::NotRead
+        }) {
             let CaptureKind::SubBullet {
                 target: clip_target,
                 section: clip_section,

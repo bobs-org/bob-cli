@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use chrono::{DateTime, NaiveDateTime, TimeDelta, Utc};
+use chrono::{DateTime, NaiveDateTime, SecondsFormat, TimeDelta, Utc};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 
@@ -32,7 +32,7 @@ use super::{
         with_new_reservations, ClassifiedClip, ClipShape,
     },
     sha256_hex, AgreedClipboardHistory, AttachmentKind, ClipHistoryOutput,
-    ClipPlan, ClipPlanError, ClipReservations, ClipRowStyle,
+    ClipPlan, ClipPlanError, ClipReservations, ClipRowStyle, PinnedClipOutput,
 };
 use crate::native::{attachments::journal::display_for_source, env as bob_env};
 
@@ -262,7 +262,13 @@ pub(crate) struct PinContents {
 }
 
 impl PinContents {
+    /// The saved clipboard texts, newest first.
+    pub(crate) fn texts(&self) -> impl Iterator<Item = &str> {
+        self.values.iter().map(|value| value.text.as_str())
+    }
+
     /// Take the live clipboard value. `as_file` is the site's `!`.
+    #[cfg_attr(not(test), allow(dead_code))] // `%c*` will save clips.
     pub(crate) fn of_current(
         text: &str,
         as_file: bool,
@@ -271,6 +277,7 @@ impl PinContents {
     }
 
     /// Take a counted site's agreed values.
+    #[cfg_attr(not(test), allow(dead_code))] // `%c*` will save clips.
     pub(crate) fn of_history(
         history: &AgreedClipboardHistory,
         as_file: bool,
@@ -403,6 +410,15 @@ pub(crate) struct ClipPin {
     sha256: String,
 }
 
+impl ClipPin {
+    fn output(&self) -> PinnedClipOutput {
+        PinnedClipOutput {
+            name: self.name.to_string(),
+            at: self.pinned_at.to_rfc3339_opts(SecondsFormat::Secs, true),
+        }
+    }
+}
+
 /// A pin file. `clip` stays untyped until its digest has been checked.
 #[derive(Serialize, Deserialize)]
 struct PinFile {
@@ -501,6 +517,7 @@ impl ClipPinStore {
     /// Save `contents`, or renew the pin that already holds them, then remove
     /// expired pins. `draft` is the text being edited: a pin it names stays,
     /// however old. A failed save changes no pin.
+    #[cfg_attr(not(test), allow(dead_code))] // `%c*` will save clips.
     pub(crate) fn save(
         &self,
         contents: PinContents,
@@ -694,7 +711,7 @@ pub(crate) fn plan_pin_with_reservations(
         .map(PinnedValue::classify_as_saved)
         .collect::<Result<Vec<_>, _>>()?;
     let counted = classified.len() > 1;
-    let plan = with_new_reservations(reservations, |files| {
+    let mut plan = with_new_reservations(reservations, |files| {
         let mut entries = classified
             .iter()
             .enumerate()
@@ -730,5 +747,6 @@ pub(crate) fn plan_pin_with_reservations(
             return Err(saved.changed("changed"));
         }
     }
+    plan.output.pinned = Some(pin.output());
     Ok(plan)
 }

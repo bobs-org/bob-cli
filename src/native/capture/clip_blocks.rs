@@ -422,6 +422,7 @@ mod tests {
                 snippet_preview: None,
                 entries: Vec::new(),
                 history: None,
+                pinned: None,
             },
         }
     }

@@ -151,9 +151,10 @@ pub(super) fn multi_note_effective_clip_sites(
         .collect()
 }
 
-/// Plan one clipboard request against the invocation's shared snapshot
-/// and reservations. `--no-clip` reports `not_read` on a dry run and
-/// refuses a real capture before any provider runs.
+/// Plan one clip site against the invocation's shared snapshot and
+/// reservations. A saved clip never reads the clipboard, so `--no-clip`
+/// leaves it alone. A live site under `--no-clip` reports `not_read` on a
+/// dry run and refuses a real capture before any provider runs.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn plan_one_clip(
     clip: &ClipRequest,
@@ -167,9 +168,28 @@ pub(super) fn plan_one_clip(
     dry_run: bool,
     warnings: &mut Vec<CaptureWarning>,
 ) -> Result<capture_clip::ClipPlan, CaptureError> {
+    if let ClipSource::Pinned(name) = &clip.source {
+        let plan = clip_snapshot
+            .plan_pin(name, |pin| {
+                capture_clip::plan_pin_with_reservations(
+                    bob_dir,
+                    pin,
+                    clip.as_file,
+                    now,
+                    indent,
+                    style,
+                    clip_reservations,
+                )
+            })
+            .map_err(|error| clip_pin_error(clip, error))?;
+        append_clip_plan_warnings(&plan, warnings);
+        return Ok(plan);
+    }
     if no_clip {
         if dry_run {
-            return Ok(capture_clip::ClipPlan::not_read(clip.count()));
+            return Ok(capture_clip::ClipPlan::not_read(
+                clip.count().unwrap_or(1),
+            ));
         }
         return Err(CaptureError::usage_code(
             capture_language::clip_not_read_error(),
@@ -213,6 +233,32 @@ pub(super) fn plan_one_clip(
     .map_err(clip_plan_error)?;
     append_clip_plan_warnings(&plan, warnings);
     Ok(plan)
+}
+
+/// Refuse the whole capture over one saved clip. The live clipboard may hold
+/// anything by now, so it is never read instead.
+fn clip_pin_error(
+    clip: &ClipRequest,
+    error: capture_clip::ClipPinError,
+) -> CaptureError {
+    let remedy = match error {
+        // The clip is sound, so its refusal is the live clip's own.
+        capture_clip::ClipPinError::Plan(error) => {
+            return clip_plan_error(error);
+        }
+        capture_clip::ClipPinError::FileMark { saved_as_file } => format!(
+            "Write `{}`",
+            clip.clone().with_as_file(saved_as_file).token()
+        ),
+        _ => format!(
+            "Copy again and replace the pin with `%c{}*`",
+            if clip.as_file { "!" } else { "" }
+        ),
+    };
+    CaptureError::io_code(
+        format!("`{}` can't be used: {error}. {remedy}", clip.token()),
+        "clip_pin_unavailable",
+    )
 }
 
 /// Plan every effective site of one item in draft order. The parent site
@@ -362,8 +408,10 @@ fn planner_parent_target(parsed: &ParsedCaptureText) -> String {
 /// Legacy `clip` plus per-site `clips[]` from one planned item. A single
 /// site stays byte-identical; several sites concatenate lines in draft
 /// order, dedupe attachments by saved path (first wins), keep
-/// snippet/history only when every site shares that value, and leave
+/// snippet/history/pinned only when every site shares that value, and leave
 /// `entries` empty so the aggregate never impersonates a history clip.
+/// Under `--no-clip` it covers the saved clips alone, or reports `not_read`
+/// when every site is live.
 pub(super) fn clip_site_outputs(
     sites: &[PlannedClipSite],
 ) -> (Option<capture_clip::ClipOutput>, Vec<output::ClipSiteJson>) {
@@ -394,12 +442,10 @@ fn aggregate_clip_output(
 fn aggregate_many_clip_outputs<'a>(
     outputs: impl Iterator<Item = &'a capture_clip::ClipOutput>,
 ) -> capture_clip::ClipOutput {
-    let outputs: Vec<&capture_clip::ClipOutput> = outputs.collect();
-    let all_not_read = outputs
-        .iter()
-        .all(|output| output.status == capture_clip::ClipStatus::NotRead);
-    if all_not_read {
-        let count = outputs
+    let (outputs, not_read): (Vec<_>, Vec<_>) = outputs
+        .partition(|output| output.status == capture_clip::ClipStatus::Read);
+    if outputs.is_empty() {
+        let count = not_read
             .iter()
             .filter_map(|output| output.count)
             .max()
@@ -440,6 +486,13 @@ fn aggregate_many_clip_outputs<'a>(
         entries: Vec::new(),
         history: shared_option(
             outputs.iter().map(|output| output.history.as_ref()),
+        ),
+        // A live site has no saved clip, whether or not it was read.
+        pinned: shared_option(
+            outputs
+                .iter()
+                .chain(&not_read)
+                .map(|output| output.pinned.as_ref()),
         ),
     }
 }

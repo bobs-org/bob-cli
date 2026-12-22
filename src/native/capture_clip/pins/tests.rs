@@ -7,7 +7,7 @@ use super::*;
 use crate::native::{
     capture_clip::{
         history::HistoryEntry, plan_history_with_reservations,
-        plan_with_reservations,
+        plan_with_reservations, ClipOutput,
     },
     env::TestEnvGuard,
 };
@@ -541,6 +541,18 @@ fn written(plan: &ClipPlan) -> Vec<(PathBuf, u64, String, bool)> {
         .collect()
 }
 
+/// A pinned plan's output without the one field its live clip lacks.
+fn unpinned(plan: &ClipPlan, pin: &ClipPin) -> ClipOutput {
+    let mut output = plan.output.clone();
+    let source = output.pinned.take().expect("pinned output");
+    assert_eq!(source.name, pin.name.as_str());
+    assert_eq!(
+        source.at,
+        pin.pinned_at.format("%Y-%m-%dT%H:%M:%SZ").to_string()
+    );
+    output
+}
+
 #[test]
 fn a_pin_plans_exactly_what_its_live_clip_would() {
     let fixture = Fixture::new();
@@ -587,7 +599,11 @@ fn a_pin_plans_exactly_what_its_live_clip_would() {
                     &mut ClipReservations::default(),
                 )
                 .expect("pinned plan");
-                assert_eq!(pinned.output, live.output, "{text} {as_file}");
+                assert_eq!(
+                    unpinned(&pinned, &pin),
+                    live.output,
+                    "{text} {as_file}"
+                );
                 assert_eq!(written(&pinned), written(&live));
             }
 
@@ -620,7 +636,7 @@ fn a_pin_plans_exactly_what_its_live_clip_would() {
                 &mut ClipReservations::default(),
             )
             .expect("pinned history");
-            assert_eq!(pinned.output, live.output);
+            assert_eq!(unpinned(&pinned, &pin), live.output);
             assert_eq!(written(&pinned), written(&live));
         }
     }

@@ -105,6 +105,7 @@ fn run_capture(
     let output = command
         .arg("--")
         .arg(draft)
+        .env("XDG_STATE_HOME", super::state_beside(vault))
         .env("BOB_CLIPBOARD_CMD", clipboard)
         .env_remove("BOB_CLIPBOARD_HISTORY_CMD")
         .env("BOB_NOW", CLOSE_NOW)
@@ -158,23 +159,39 @@ fn clip_site_anchors(json: &serde_json::Value) -> Vec<ClipAnchor> {
         .collect()
 }
 
-/// Check one close on every surface, then its `%c!` twin against it.
+/// Check one close on every surface, then its `%c!` twin against it, then
+/// the saved-clip twin of each against its live spelling.
 fn assert_worklog_surfaces(
     name: &str,
     draft: &str,
     expect_ok: bool,
 ) -> Surfaces {
-    let plain = worklog_surfaces(name, draft, expect_ok);
-    let name = format!("{name}-file");
-    let files =
-        worklog_surfaces(&name, &super::spelled_as_files(draft), expect_ok);
-    super::assert_file_twin(&name, &plain, &files, "20260928-093700");
+    let live = |_: &Path, draft: &str| draft.to_string();
+    let plain = worklog_surfaces(name, draft, expect_ok, live);
+    let file_name = format!("{name}-file");
+    let file_draft = super::spelled_as_files(draft);
+    let files = worklog_surfaces(&file_name, &file_draft, expect_ok, live);
+    super::assert_file_twin(&file_name, &plain, &files, "20260928-093700");
+    for (name, draft, live) in
+        [(name, draft, &plain), (&file_name, &file_draft, &files)]
+    {
+        let name = format!("{name}-pinned");
+        let pinned =
+            worklog_surfaces(&name, draft, expect_ok, super::spelled_as_pins);
+        super::assert_pinned_twin(&name, live, &pinned);
+    }
     plain
 }
 
-fn worklog_surfaces(name: &str, draft: &str, expect_ok: bool) -> Surfaces {
+fn worklog_surfaces(
+    name: &str,
+    draft: &str,
+    expect_ok: bool,
+    spell: impl Fn(&Path, &str) -> String,
+) -> Surfaces {
     let (_temp, vault, day_file) =
         close_worked_vault(&format!("bob-cli-clip-worklog-{name}"));
+    let draft = &spell(&vault, draft);
     let sentinel = vault.parent().unwrap().join("sentinel");
     let _ = fs::remove_file(&sentinel);
     let clipboard =
@@ -193,10 +210,12 @@ fn worklog_surfaces(name: &str, draft: &str, expect_ok: bool) -> Surfaces {
     let (parse_ok, parse_code, parse_anchors) = parse_clip(&vault, draft);
     let (dry_run_ok, dry_run_code, dry_run_json) =
         run_capture(&vault, &day_file, draft, &clipboard, true);
+    let dry_run_read = sentinel.exists();
     let _ = fs::remove_file(&sentinel);
     let (commit_ok, commit_code, commit_json) =
         run_capture(&vault, &day_file, draft, &clipboard, false);
     let sentinel_touched = sentinel.exists();
+    assert_eq!(dry_run_read, sentinel_touched, "{name}: clipboard reads");
 
     if expect_ok {
         assert!(
@@ -304,7 +323,7 @@ fn worklog_surfaces(name: &str, draft: &str, expect_ok: bool) -> Surfaces {
         } else {
             std::collections::BTreeMap::new()
         },
-        dry_run_json: None,
+        dry_run_json,
     }
 }
 

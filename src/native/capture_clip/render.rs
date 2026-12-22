@@ -45,6 +45,7 @@ pub(super) fn inline_output(
         snippet_preview: None,
         entries: Vec::new(),
         history: None,
+        pinned: None,
     }
 }
 
@@ -64,5 +65,6 @@ pub(super) fn lines_output(
         snippet_preview: None,
         entries: Vec::new(),
         history: None,
+        pinned: None,
     }
 }

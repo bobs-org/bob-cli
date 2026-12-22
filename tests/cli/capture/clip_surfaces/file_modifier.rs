@@ -6,25 +6,25 @@
 //! changes: the bytes of the saved note, the preview, reuse, counted and
 //! mixed reads, the menu, malformed spellings, and rollback.
 
-use super::{capture_items, fixture_vault, markdown_files};
+use super::{capture_items, fixture_vault, markdown_files, state_beside};
 use crate::support::*;
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
-const NOW: &str = "2026-12-22 14:18:45";
-const STAMP: &str = "20261222-141845";
+pub(super) const NOW: &str = "2026-12-22 14:18:45";
+pub(super) const STAMP: &str = "20261222-141845";
 
 /// A fixture vault plus a scripted live clipboard and history provider that
 /// log one line per run.
-struct Fixture {
-    temp: TempDir,
-    vault: PathBuf,
+pub(super) struct Fixture {
+    pub(super) temp: TempDir,
+    pub(super) vault: PathBuf,
 }
 
 impl Fixture {
-    fn new(name: &str, live: &str) -> Self {
+    pub(super) fn new(name: &str, live: &str) -> Self {
         let temp = TempDir::new(&format!("bob-cli-clip-file-{name}"));
         let vault = temp.path().join("vault");
         fixture_vault(&vault);
@@ -34,7 +34,7 @@ impl Fixture {
     }
 
     /// Script the live value and the history behind it, newest first.
-    fn set_history(&self, values: &[&str]) {
+    pub(super) fn set_history(&self, values: &[&str]) {
         let root = self.temp.path();
         write_file(&root.join("live.txt"), values[0]);
         write_file(&root.join("history.json"), &json!(values).to_string());
@@ -52,12 +52,12 @@ impl Fixture {
         }
     }
 
-    fn runs(&self, script: &str) -> usize {
+    pub(super) fn runs(&self, script: &str) -> usize {
         fs::read_to_string(self.temp.path().join(format!("{script}.log")))
             .map_or(0, |log| log.lines().count())
     }
 
-    fn capture_output(&self, args: &[&str], draft: &str) -> Output {
+    pub(super) fn capture_output(&self, args: &[&str], draft: &str) -> Output {
         bob_command()
             .arg("capture")
             .arg("-b")
@@ -66,6 +66,7 @@ impl Fixture {
             .args(args)
             .arg("--")
             .arg(draft)
+            .env("XDG_STATE_HOME", state_beside(&self.vault))
             .env("BOB_CLIPBOARD_CMD", self.temp.path().join("clipboard"))
             .env(
                 "BOB_CLIPBOARD_HISTORY_CMD",
@@ -76,18 +77,18 @@ impl Fixture {
             .expect("run capture")
     }
 
-    fn capture_with(&self, args: &[&str], draft: &str) -> Value {
+    pub(super) fn capture_with(&self, args: &[&str], draft: &str) -> Value {
         let output = self.capture_output(args, draft);
         assert_success(&output);
         serde_json::from_str(stdout(&output).trim()).expect("capture JSON")
     }
 
-    fn capture(&self, draft: &str) -> Value {
+    pub(super) fn capture(&self, draft: &str) -> Value {
         self.capture_with(&[], draft)
     }
 
     /// Run a capture that must refuse without writing; returns its JSON.
-    fn refusal(&self, args: &[&str], draft: &str) -> Value {
+    pub(super) fn refusal(&self, args: &[&str], draft: &str) -> Value {
         let before = vault_bytes(&self.vault);
         let output = self.capture_output(args, draft);
         assert!(!output.status.success(), "{draft:?} must refuse");
@@ -95,18 +96,24 @@ impl Fixture {
         serde_json::from_str(stdout(&output).trim()).expect("error JSON")
     }
 
-    fn read(&self, relative: &str) -> String {
+    pub(super) fn read(&self, relative: &str) -> String {
         fs::read_to_string(self.vault.join(relative))
             .unwrap_or_else(|error| panic!("read {relative}: {error}"))
     }
 
-    fn bob_json(&self, command: &str, args: &[&str], draft: &str) -> Value {
+    pub(super) fn bob_json(
+        &self,
+        command: &str,
+        args: &[&str],
+        draft: &str,
+    ) -> Value {
         let output = bob_command()
             .arg(command)
             .args(["-f", "json"])
             .args(args)
             .arg("--")
             .arg(draft)
+            .env("XDG_STATE_HOME", state_beside(&self.vault))
             .env("BOB_DIR", &self.vault)
             .env("BOB_NOW", NOW)
             .output()
@@ -115,7 +122,7 @@ impl Fixture {
         serde_json::from_str(stdout(&output).trim()).expect("bob JSON")
     }
 
-    fn errors(&self, draft: &str) -> Vec<Value> {
+    pub(super) fn errors(&self, draft: &str) -> Vec<Value> {
         self.bob_json("capture-parse", &[], draft)["diagnostics"]
             .as_array()
             .expect("diagnostics")
@@ -125,7 +132,7 @@ impl Fixture {
             .collect()
     }
 
-    fn menu(&self, draft: &str) -> Vec<Value> {
+    pub(super) fn menu(&self, draft: &str) -> Vec<Value> {
         let cursor = draft.len().to_string();
         self.bob_json("capture-complete", &["-c", &cursor], draft)["candidates"]
             .as_array()
@@ -135,7 +142,7 @@ impl Fixture {
 }
 
 /// Every file under the vault, attachments included.
-fn vault_bytes(vault: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+pub(super) fn vault_bytes(vault: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     let mut files = Vec::new();
     let mut open = vec![vault.to_path_buf()];
     while let Some(dir) = open.pop() {

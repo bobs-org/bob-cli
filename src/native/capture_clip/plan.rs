@@ -334,6 +334,7 @@ pub(super) fn history_output(
         snippet_preview: None,
         entries,
         history,
+        pinned: None,
     }
 }
 

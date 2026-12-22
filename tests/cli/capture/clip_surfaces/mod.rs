@@ -16,18 +16,24 @@
 //! what a site files, never whether or where it lands, so the twin must
 //! agree on every surface and write the same notes with each clip row
 //! replaced by one link to the saved file.
+//!
+//! Both spellings then run once more with each clip token swapped for a saved
+//! clip of the same text. The saved twin must never read the clipboard, and
+//! must match its live one exactly, bytes and JSON included.
 
 mod existing_tasks;
 mod file_modifier;
 mod line_owned;
 mod notebooks;
 mod permanent;
+mod pinned;
 mod projects;
 mod refused;
 mod worklogs;
 mod works;
 
 use crate::support::*;
+use sha2::{Digest, Sha256};
 use std::fs;
 
 pub(crate) struct Surfaces {
@@ -248,7 +254,127 @@ pub(crate) fn assert_file_twin(
     assert_eq!(expected, files.committed, "{name}: committed notes");
 }
 
-/// Byte ranges of every `%c[N][!]` token in the draft.
+/// Lowercase hex SHA-256 of `bytes`.
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// Write one saved clip into the state folder `state` exactly as Bob stores
+/// it, and return its name.
+pub(crate) fn save_clip(
+    state: &std::path::Path,
+    kind: &str,
+    clip: &serde_json::Value,
+) -> String {
+    let identity = serde_json::json!({"schema_version": 1, "clip": clip});
+    let sha256 = sha256_hex(identity.to_string().as_bytes());
+    let name = format!("{kind}-{}", &sha256[..16]);
+    let file = serde_json::json!({
+        "schema_version": 1,
+        "sha256": sha256,
+        "created_at": "2026-07-01T09:00:00Z",
+        "clip": clip,
+    });
+    let store = state.join("bob-cli/capture/clips");
+    fs::create_dir_all(&store).expect("create saved-clip store");
+    write_file(&store.join(format!("{name}.json")), &file.to_string());
+    name
+}
+
+/// The state folder every surface run beside `vault` shares.
+pub(crate) fn state_beside(vault: &std::path::Path) -> std::path::PathBuf {
+    vault.with_file_name("state")
+}
+
+/// Save [`CLIP_TEXT`] beside `vault` once per spelling and return `draft`
+/// with every clip token swapped for the saved clip it would take. A `!`
+/// stays, and picks the clip that was saved as a file.
+pub(crate) fn spelled_as_pins(vault: &std::path::Path, draft: &str) -> String {
+    let [plain, file] = [false, true].map(|as_file| {
+        let shape = if as_file { "file" } else { "inline" };
+        save_clip(
+            &state_beside(vault),
+            "text",
+            &serde_json::json!({
+                "as_file": as_file,
+                "values": [{"text": CLIP_TEXT, "shape": shape}],
+            }),
+        )
+    });
+    let mut spelled = String::new();
+    let mut copied = 0;
+    for (start, end) in clip_token_sites(draft) {
+        spelled.push_str(&draft[copied..start]);
+        if draft[..end].ends_with('!') {
+            spelled.push_str(&format!("%c:{file}!"));
+        } else {
+            spelled.push_str(&format!("%c:{plain}"));
+        }
+        copied = end;
+    }
+    spelled.push_str(&draft[copied..]);
+    spelled
+}
+
+/// The saved twin of a live draft must match it on every surface without
+/// reading the clipboard. Only `pinned`, on each site it filled, may differ.
+pub(crate) fn assert_pinned_twin(
+    name: &str,
+    live: &Surfaces,
+    pinned: &Surfaces,
+) {
+    assert!(!pinned.sentinel_touched, "{name}: read the clipboard");
+    assert_eq!(live.menu_per_site, pinned.menu_per_site, "{name}: menu");
+    assert_eq!(live.menu_details, pinned.menu_details, "{name}: menu");
+    assert_eq!(live.parse_code, pinned.parse_code, "{name}: parse code");
+    assert_eq!(live.dry_run_code, pinned.dry_run_code, "{name}: dry run");
+    assert_eq!(live.commit_code, pinned.commit_code, "{name}: commit");
+    assert_eq!(live.parse_anchors, pinned.parse_anchors, "{name}: anchors");
+    assert_eq!(live.committed, pinned.committed, "{name}: committed notes");
+    let (Some(live), Some(pinned)) =
+        (live.dry_run_json.as_ref(), pinned.dry_run_json.as_ref())
+    else {
+        return;
+    };
+    for item in capture_items(pinned) {
+        for site in item["clips"].as_array().into_iter().flatten() {
+            assert!(site["clip"]["pinned"]["name"].is_string(), "{name}");
+        }
+    }
+    assert_eq!(
+        without_run_facts(live.clone()),
+        without_run_facts(pinned.clone()),
+        "{name}: dry-run JSON"
+    );
+}
+
+/// `json` without the facts two runs of one draft may disagree on: the saved
+/// clip itself and the temporary vault's absolute paths.
+fn without_run_facts(mut json: serde_json::Value) -> serde_json::Value {
+    match &mut json {
+        serde_json::Value::Object(fields) => {
+            fields.remove("pinned");
+            fields.retain(|_, value| {
+                !value.as_str().is_some_and(|text| text.starts_with('/'))
+            });
+            for value in fields.values_mut() {
+                *value = without_run_facts(value.take());
+            }
+        }
+        serde_json::Value::Array(values) => {
+            for value in values {
+                *value = without_run_facts(value.take());
+            }
+        }
+        _ => {}
+    }
+    json
+}
+
+/// Byte ranges of every `%c[N][!]` or `%c:<name>[!]` token in the draft.
 fn clip_token_sites(draft: &str) -> Vec<(usize, usize)> {
     let bytes = draft.as_bytes();
     let mut sites = Vec::new();
@@ -258,6 +384,15 @@ fn clip_token_sites(draft: &str) -> Vec<(usize, usize)> {
         let mut end = start + 2;
         while bytes.get(end).is_some_and(|b| b.is_ascii_digit()) {
             end += 1;
+        }
+        if bytes.get(end) == Some(&b':') {
+            end += 1;
+            while bytes
+                .get(end)
+                .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'-')
+            {
+                end += 1;
+            }
         }
         if bytes.get(end) == Some(&b'!') {
             end += 1;
@@ -514,6 +649,7 @@ fn dry_run_clip(
         .arg("json")
         .arg("--")
         .arg(draft)
+        .env("XDG_STATE_HOME", state_beside(vault))
         .env("BOB_CLIPBOARD_CMD", clipboard)
         .env_remove("BOB_CLIPBOARD_HISTORY_CMD")
         .env("BOB_NOW", "2026-07-15 12:00:00")
@@ -555,6 +691,7 @@ fn commit_clip(
         .arg("json")
         .arg("--")
         .arg(draft)
+        .env("XDG_STATE_HOME", state_beside(vault))
         .env("BOB_CLIPBOARD_CMD", clipboard)
         .env_remove("BOB_CLIPBOARD_HISTORY_CMD")
         .env("BOB_NOW", "2026-07-15 12:00:00")
@@ -664,7 +801,8 @@ fn assert_preview_rows_match_commit_and_bytes(
     first_rows
 }
 
-/// Check one draft on all four surfaces, then its `%c!` twin against it.
+/// Check one draft on all four surfaces, then its `%c!` twin against it,
+/// then the saved-clip twin of each against its live spelling.
 ///
 /// Every `%c` site is probed independently on the `%` menu. Accepted
 /// drafts compare parse-span anchors with per-site `clips[]` anchors and
@@ -687,25 +825,37 @@ pub(crate) fn assert_four_surfaces_with(
     expect_ok: bool,
     setup: impl Fn(&std::path::Path),
 ) -> Surfaces {
-    let plain = four_surfaces(name, draft, expect_ok, &setup);
-    let name = format!("{name}-file");
-    let files =
-        four_surfaces(&name, &spelled_as_files(draft), expect_ok, &setup);
-    assert_file_twin(&name, &plain, &files, "20260715-120000");
+    let live = |_: &std::path::Path, draft: &str| draft.to_string();
+    let plain = four_surfaces(name, draft, expect_ok, &setup, live);
+    let file_name = format!("{name}-file");
+    let file_draft = spelled_as_files(draft);
+    let files = four_surfaces(&file_name, &file_draft, expect_ok, &setup, live);
+    assert_file_twin(&file_name, &plain, &files, "20260715-120000");
+    for (name, draft, live) in
+        [(name, draft, &plain), (&file_name, &file_draft, &files)]
+    {
+        let name = format!("{name}-pinned");
+        let pinned =
+            four_surfaces(&name, draft, expect_ok, &setup, spelled_as_pins);
+        assert_pinned_twin(&name, live, &pinned);
+    }
     plain
 }
 
 /// Run one spelling of a draft on all four surfaces and assert invariant 3.
+/// `spell` rewrites the draft once its vault exists.
 fn four_surfaces(
     name: &str,
     draft: &str,
     expect_ok: bool,
     setup: &impl Fn(&std::path::Path),
+    spell: impl Fn(&std::path::Path, &str) -> String,
 ) -> Surfaces {
     let temp = TempDir::new(&format!("bob-cli-clip-surfaces-{name}"));
     let vault = temp.path().join("vault");
     fixture_vault(&vault);
     setup(&vault);
+    let draft = &spell(&vault, draft);
     let sentinel = temp.path().join("sentinel");
     let _ = fs::remove_file(&sentinel);
     let clipboard = clipboard_with_sentinel(
@@ -728,12 +878,14 @@ fn four_surfaces(
         parse_clip(&vault, draft);
     let (dry_run_ok, dry_run_code, dry_run_message, dry_run_json) =
         dry_run_clip(&vault, draft, &clipboard);
-    // The dry run already ran the scripted clipboard on accepted drafts;
-    // reset the sentinel so the commit's own read is what we observe.
+    // The dry run already ran the scripted clipboard on accepted live
+    // drafts; reset the sentinel so the commit's own read is what we observe.
+    let dry_run_read = sentinel.exists();
     let _ = fs::remove_file(&sentinel);
     let (commit_ok, commit_code, commit_message, commit_json) =
         commit_clip(&vault, draft, &clipboard);
     let sentinel_touched = sentinel.exists();
+    assert_eq!(dry_run_read, sentinel_touched, "{name}: clipboard reads");
 
     if expect_ok {
         assert!(

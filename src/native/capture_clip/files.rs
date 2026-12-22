@@ -284,6 +284,7 @@ pub(super) fn plan_attachments<'a>(
         snippet_preview: None,
         entries: Vec::new(),
         history: None,
+        pinned: None,
     })
 }
 
@@ -674,6 +675,7 @@ fn snippet_output(saved: String, clipboard: &str, indent: &str) -> ClipOutput {
         snippet_preview: Some(SnippetPreview::of(clipboard)),
         entries: Vec::new(),
         history: None,
+        pinned: None,
     }
 }
 

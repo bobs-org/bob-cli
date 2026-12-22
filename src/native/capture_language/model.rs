@@ -4,6 +4,7 @@ use serde::Serialize;
 use std::num::NonZeroUsize;
 
 use super::record::RecordNoteIntent;
+use crate::native::capture_clip::ClipPinName;
 use crate::native::url_routing::{RefIntent, UrlRoutingPolicy};
 
 /// The note kind selected by one configured capture route scope digit.
@@ -1579,16 +1580,18 @@ pub(crate) enum RetiredFamily {
     Snooze,
 }
 
-/// Which clipboard values one `%c` site reads.
+/// Which clipboard values one clip site takes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ClipSource {
     /// The live clipboard value alone.
     Current,
     /// The live value plus history, newest first, `count` values in all.
     History { count: NonZeroUsize },
+    /// The values saved under this name. The clipboard is never read.
+    Pinned(ClipPinName),
 }
 
-/// One `%c` site: what it reads, and whether `!` files each value's text
+/// One clip site: what it takes, and whether `!` files each value's text
 /// as a linked note instead of deciding by its shape.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ClipRequest {
@@ -1617,27 +1620,38 @@ impl ClipRequest {
         }
     }
 
+    /// `%c:<name>`: a saved clip, filed by its shape.
+    pub(crate) fn pinned(name: ClipPinName) -> Self {
+        Self {
+            source: ClipSource::Pinned(name),
+            as_file: false,
+        }
+    }
+
     /// The same request with the `!` modifier set to `as_file`.
     pub(crate) fn with_as_file(self, as_file: bool) -> Self {
         Self { as_file, ..self }
     }
 
-    /// How many clipboard values this site reads.
-    pub(crate) fn count(&self) -> usize {
-        match self.source {
-            ClipSource::Current => 1,
-            ClipSource::History { count } => count.get(),
+    /// How many clipboard values a live site reads. `None` for a saved clip:
+    /// only its file knows.
+    pub(crate) fn count(&self) -> Option<usize> {
+        match &self.source {
+            ClipSource::Current => Some(1),
+            ClipSource::History { count } => Some(count.get()),
+            ClipSource::Pinned(_) => None,
         }
     }
 
-    /// The canonical `%c[N][!]` spelling.
+    /// The canonical `%c[N][!]` or `%c:<name>[!]` spelling.
     pub(crate) fn token(&self) -> String {
-        let count = match self.source {
+        let values = match &self.source {
             ClipSource::Current => String::new(),
             ClipSource::History { count } => count.to_string(),
+            ClipSource::Pinned(name) => format!(":{name}"),
         };
         let file = if self.as_file { "!" } else { "" };
-        format!("%c{count}{file}")
+        format!("%c{values}{file}")
     }
 }
 

@@ -89,6 +89,7 @@ pub(crate) fn parse_template_protocol(text: &str) -> TemplateProtocolParse {
                 section_action: span.section_action,
                 directive: span.directive,
                 count: span.count,
+                clip: span.clip,
                 gmail: None,
                 depth: span.depth,
                 anchor: span.anchor,
@@ -263,8 +264,11 @@ The grammar parse is lexical and read-only. For Pomodoro-name spans, the \
 command also best-effort reads the configured vault's theme catalog and adds \
 theme refs; if the catalog is unavailable, parsing still succeeds without \
 those refs. It never writes to the vault or reads the clipboard, and takes no \
---bob-dir. A '%c' directive still succeeds without reading the clipboard.\n\n\
-Success JSON reports `grammar: 55` for the capture-language revision while \
+--bob-dir. A '%c' directive still succeeds without reading the clipboard, and \
+'%c:<name>' without opening the saved clip. Each complete '%c' span carries \
+`clip: {source, file, count?}`: `source` is `live` or `pinned` (a saved \
+clip), `file` is true with a final `!`, and `count` is given for live clips only.\n\n\
+Success JSON reports `grammar: 56` for the capture-language revision while \
 `schema_version` stays 1. A marker-only `@route+id %o:<tag>` reports \
 `mode: \"task_tag\"` for a tag-only edit of one open existing task; bare \
 `@route+id` remains Ensure Next. A `%o:<tag>` directive reports a `task_tag_sigil` \
@@ -1265,6 +1269,33 @@ fn is_no_parse_project_note(
     form.is_none()
 }
 
+/// What one clip token takes, read from the token alone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct ClipSpanJson {
+    /// `"live"` reads the clipboard at capture; `"pinned"` never does.
+    source: &'static str,
+    /// Whether `!` files the text as a linked note.
+    file: bool,
+    /// Clipboard values read. Omitted for a saved clip, whose file knows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    count: Option<usize>,
+}
+
+impl ClipSpanJson {
+    fn of(request: &capture_language::ClipRequest) -> Self {
+        use capture_language::ClipSource;
+
+        Self {
+            source: match request.source {
+                ClipSource::Current | ClipSource::History { .. } => "live",
+                ClipSource::Pinned(_) => "pinned",
+            },
+            file: request.as_file,
+            count: request.count(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct CaptureParseSpan {
     pub(crate) start: usize,
@@ -1310,22 +1341,26 @@ pub(crate) struct CaptureParseSpan {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) section_action: Option<&'static str>,
     /// Named directive (`"clip"`, `"note"`, `"listen"`). Present on a
-    /// complete `%c` / `%c<N>` (with or without `!`), `%n`, or `%l` token;
-    /// omitted for a bare `%` and for unknown tokens.
+    /// complete `%c` / `%c<N>` / `%c:<name>` (with or without `!`), `%n`, or
+    /// `%l` token; omitted for a bare `%` and for unknown tokens.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) directive: Option<&'static str>,
     /// History count for `%c<N>` / `%c<N>!` when N ≥ 2. Omitted for one
-    /// live value (`%c`, `%c1`, `%c!`).
+    /// live value (`%c`, `%c1`, `%c!`) and for a saved clip.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) count: Option<usize>,
+    /// What a well-formed clip token takes. Omitted on a malformed one
+    /// (`%c03`) and on every other span.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) clip: Option<ClipSpanJson>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) gmail: Option<super::gmail::capture::SpanMetadata>,
     /// Requirement depth on a `req_marker` span (1 is a direct child of
     /// the owning task). Omitted on every other span.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) depth: Option<u8>,
-    /// Owning-line wire anchor on a complete `%c` / `%c<N>` span, with or
-    /// without `!`.
+    /// Owning-line wire anchor on a complete `%c` / `%c<N>` / `%c:<name>`
+    /// span, with or without `!`.
     /// The parent line's anchor for a parent `%c`, and the child bullet's
     /// own anchor for a child-line `%c`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2690,10 +2725,9 @@ fn stamp_directive_spans(spans: &mut [CaptureParseSpan], input: &str) {
             continue;
         };
         span.directive = Some("clip");
-        if let capture_language::ClipToken::Complete(request) = clip
-            && request.count() > 1
-        {
-            span.count = Some(request.count());
+        if let capture_language::ClipToken::Complete(request) = clip {
+            span.count = request.count().filter(|count| *count > 1);
+            span.clip = Some(ClipSpanJson::of(&request));
         }
     }
 }
@@ -2811,6 +2845,7 @@ fn wire_span(span: Span) -> CaptureParseSpan {
         section_action: span.section_action,
         directive: None,
         count: None,
+        clip: None,
         gmail: None,
         depth: None,
         anchor: None,
@@ -2872,6 +2907,7 @@ fn fill_span_gaps(spans: &mut Vec<CaptureParseSpan>, candidates: Vec<Span>) {
                     section_action: candidate.section_action,
                     directive: None,
                     count: None,
+                    clip: None,
                     gmail: None,
                     depth: None,
                     anchor: None,
@@ -2905,6 +2941,7 @@ fn fill_span_gaps(spans: &mut Vec<CaptureParseSpan>, candidates: Vec<Span>) {
                 key: candidate.key.clone(),
                 directive: None,
                 count: None,
+                clip: None,
                 gmail: None,
                 section_action: None,
                 depth: None,
@@ -3024,6 +3061,7 @@ fn template_spans(
                     section_action: span.section_action,
                     directive: None,
                     count: None,
+                    clip: None,
                     gmail: None,
                     depth: None,
                     anchor: None,
@@ -3054,6 +3092,7 @@ fn template_spans(
                 key: span.key.clone(),
                 directive: None,
                 count: None,
+                clip: None,
                 gmail: None,
                 section_action: None,
                 depth: None,
@@ -3085,6 +3124,7 @@ fn template_spans(
             key: None,
             directive: None,
             count: None,
+            clip: None,
             gmail: None,
             section_action: None,
             depth: None,
@@ -3114,6 +3154,7 @@ fn template_spans(
             key: None,
             directive: None,
             count: None,
+            clip: None,
             gmail: None,
             section_action: None,
             depth: None,
@@ -3143,6 +3184,7 @@ fn template_spans(
             key: None,
             directive: None,
             count: None,
+            clip: None,
             gmail: None,
             section_action: None,
             depth: None,
@@ -5423,6 +5465,45 @@ record:
     }
 
     #[test]
+    fn clip_spans_say_what_each_token_takes() {
+        const PIN: &str = "%c:clips-7f3a9c124028b51e";
+        for (token, clip) in [
+            ("%c", json!({"source": "live", "file": false, "count": 1})),
+            ("%c!", json!({"source": "live", "file": true, "count": 1})),
+            ("%c3", json!({"source": "live", "file": false, "count": 3})),
+            (PIN, json!({"source": "pinned", "file": false})),
+            (
+                &format!("{PIN}!"),
+                json!({"source": "pinned", "file": true}),
+            ),
+        ] {
+            let value = json(&format!("Fix thing {token}"));
+            assert_eq!(value["diagnostics"], json!([]), "{token}");
+            let span = value["spans"]
+                .as_array()
+                .expect("spans")
+                .iter()
+                .find(|span| span["directive"] == "clip")
+                .expect("clip span");
+            assert_eq!(span["clip"], clip, "{token}");
+            assert_eq!(span["count"].is_null(), token != "%c3", "{token}");
+            assert_eq!(span["anchor"]["text"], "Fix thing", "{token}");
+        }
+        // A malformed token is a clip site that takes nothing yet.
+        for token in ["%c03", "%c:image-7f3a"] {
+            let value = json(&format!("Fix thing {token}"));
+            let span = value["spans"]
+                .as_array()
+                .expect("spans")
+                .iter()
+                .find(|span| span["directive"] == "clip")
+                .expect("clip span");
+            assert_eq!(span["clip"], serde_json::Value::Null, "{token}");
+            assert_eq!(value["diagnostics"][0]["code"], "unknown_directive");
+        }
+    }
+
+    #[test]
     fn clip_spans_carry_each_owning_lines_anchor() {
         let value = json("Fix thing %c\n- child %c3");
         let spans = value["spans"].as_array().expect("spans");
@@ -6103,7 +6184,7 @@ record:
         let value = json("Call bank @Cash+");
         assert_eq!(value["ok"], true);
         assert_eq!(value["schema_version"], 1);
-        assert_eq!(value["grammar"], 55);
+        assert_eq!(value["grammar"], 56);
         assert_eq!(value["input"], "Call bank @Cash+");
         assert_eq!(value["body"], "Call bank");
         assert_eq!(value["mode"], "incomplete");
@@ -6176,7 +6257,7 @@ record:
         // "start a list" from it.
         let value = json("@sase");
         assert_eq!(value["ok"], true);
-        assert_eq!(value["grammar"], 55);
+        assert_eq!(value["grammar"], 56);
         assert_eq!(value["mode"], "note_pull");
         assert_eq!(value["route"], "sase");
         assert!(value["section"].is_null());
@@ -7035,7 +7116,7 @@ record:
     fn json_reports_merge_in_wire_shape_and_grammar_34() {
         let value = json("New task < @a+x @b+y");
         assert_eq!(value["ok"], true);
-        assert_eq!(value["grammar"], 55);
+        assert_eq!(value["grammar"], 56);
         assert_eq!(value["schema_version"], 1);
         assert_eq!(value["mode"], "task");
         let merge_in = value.get("merge_in").expect("merge_in");

@@ -2443,13 +2443,7 @@ pub(super) fn plan_and_expand_close_log_clips(
         )?;
         planned_sites.push((site, plan));
     }
-    let read = !request.no_clip
-        && planned_sites.iter().all(|(_, plan)| {
-            plan.output.status == capture_clip::ClipStatus::Read
-        });
-    if read {
-        apply_close_log_clip_bodies(log, &planned_sites);
-    }
+    apply_close_log_clip_bodies(log, &planned_sites);
     let planned_for_json: Vec<PlannedClipSite> = planned_sites
         .into_iter()
         .map(|(site, plan)| {
@@ -2494,6 +2488,9 @@ pub(super) fn plan_and_expand_close_log_clips(
     })
 }
 
+/// File each read site's lines into `log`: a slot becomes its lines, and any
+/// other bullet keeps them nested below it. A site that was not read
+/// (`--no-clip`) leaves its bullet as typed.
 fn apply_close_log_clip_bodies(
     log: &mut Vec<capture_language::CloseLogEntry>,
     planned: &[(
@@ -2512,7 +2509,8 @@ fn apply_close_log_clip_bodies(
         planned.iter().find_map(|(site, plan)| {
             (site.source.line == source.line
                 && site.source.start == source.start
-                && site.source.end == source.end)
+                && site.source.end == source.end
+                && plan.output.status == capture_clip::ClipStatus::Read)
                 .then_some(plan)
         })
     }
@@ -2529,10 +2527,10 @@ fn apply_close_log_clip_bodies(
                 continue;
             };
             let plan = plan_for_source(planned, info.source.as_ref());
-            if info.slot {
-                if let Some(plan) = plan {
-                    details.extend(clip_body_lines(&plan.output));
-                }
+            if info.slot
+                && let Some(plan) = plan
+            {
+                details.extend(clip_body_lines(&plan.output));
                 continue;
             }
             let mut info = info.clone();
@@ -2545,10 +2543,9 @@ fn apply_close_log_clip_bodies(
         }
         entry.details = details;
         entry.detail_clips = detail_clips;
-        if entry.slot {
-            if let Some(plan) = plan_for_source(planned, entry.source.as_ref())
-            {
-                let bodies = clip_body_lines(&plan.output);
+        if let Some(plan) = plan_for_source(planned, entry.source.as_ref()) {
+            let bodies = clip_body_lines(&plan.output);
+            if entry.slot {
                 for body in bodies {
                     let mut clone = entry.clone();
                     clone.text = body;
@@ -2557,11 +2554,9 @@ fn apply_close_log_clip_bodies(
                     clone.clip_lines = Vec::new();
                     expanded.push(clone);
                 }
+                continue;
             }
-            continue;
-        }
-        if let Some(plan) = plan_for_source(planned, entry.source.as_ref()) {
-            entry.clip_lines = clip_body_lines(&plan.output);
+            entry.clip_lines = bodies;
         }
         expanded.push(entry);
     }

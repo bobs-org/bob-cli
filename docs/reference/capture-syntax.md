@@ -1600,11 +1600,12 @@ Contract: [Directives (`%`)](../capture.md#directives).
 
 ### `%c` / `%c<N>` {#percent-clipboard}
 
-`%c` places clipboard content beneath its own line. A bullet containing only
-`%c` is replaced; each line permits one (`duplicate_capture_marker`). `%c` reads
-the live clipboard; `%c3` adds two history values.
-[`%c!` and `%c3!`](../capture.md#clipboard-as-a-file) save linked files.
-`-c, --clip` adds a missing parent marker. With `-n, --no-clip`, previews
+`%c` places the live clipboard beneath its line, replacing a bullet holding only
+`%c`; `%c3` adds two history values. Each line permits one
+(`duplicate_capture_marker`).
+[`%c!` and `%c3!`](../capture.md#clipboard-as-a-file) save linked files;
+`%c:<name>` uses a [saved clip](../capture.md#saved-clips).
+`--clip` adds a missing parent marker. With `--no-clip`, live `%c` previews
 report `not_read`; captures fail.
 Paths import to `img/`, `vid/`, or `file/`. `50%` stays prose:
 

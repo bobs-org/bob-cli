@@ -220,7 +220,10 @@ and a bullet holding only `%c` is a slot whose place the clipboard lines take; \
 with the live clipboard and then recent history newest first. '%c1' is \
 equivalent to '%c'; N is a count, not a history index. A final `!` saves each \
 value as a file: `%c!` and `%c<N>!` (count first, then one `!`) keep the text, \
-paths and lists included, in a code fence in file/clip-*.md and leave a link. Counted history is \
+paths and lists included, in a code fence in file/clip-*.md and leave a link. \
+`%c:<name>` files a saved clip instead of the live clipboard, and `%c:<name>!` \
+files one saved as a file; a saved clip that is missing or changed refuses and \
+is never replaced by the live clipboard. Counted history is \
 used only when its newest entry matches the live clipboard within a 1.5-second \
 wait, and otherwise the capture refuses. `%n` files the item as a Pomodoro note (see below) and \
 composes with `%c`. `%l` on a parent-named URL item queues the reference with companion audio \
@@ -238,9 +241,9 @@ History captures fail without writing \
 unless the exact requested count succeeds. A bare '%' is incomplete. \
 Mid-line tokens such as '50%' stay prose. Use --clip to force a \
 clipboard read as if a parent-line '%c' were written, adding nothing when any line \
-of the item already has '%c'. Use --no-clip to never read the \
+of the item already has '%c', a saved clip included. Use --no-clip to never read the \
 clipboard, even when '%c' is written: a dry run reports clip.status \
-not_read, and a real capture refuses. Clipboard failures abort before the note \
+not_read, and a real capture refuses. Saved clips still file under --no-clip. Clipboard failures abort before the note \
 or attachment files are changed.\n\n\
 Use '@<route>:<block-id>' in the same leading or trailing position to create \
 a next-status task and link it from today's Pomodoro ledger. The routed task \
@@ -885,7 +888,7 @@ pub(super) fn no_clip_arg() -> Arg {
         .short('n')
         .action(ArgAction::SetTrue)
         .conflicts_with("clip")
-        .help("Never read the clipboard, even when %c is written")
+        .help("Never read the clipboard, even when %c is written; saved clips still file")
 }
 
 pub(super) fn no_ref_arg() -> Arg {

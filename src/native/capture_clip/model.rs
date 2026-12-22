@@ -123,6 +123,17 @@ pub(crate) struct ClipOutput {
     /// Provenance belongs to the aggregate history result only. Ordinary
     /// `%c` output intentionally keeps its existing JSON shape.
     pub(crate) history: Option<ClipHistoryOutput>,
+    /// The saved clip these values came from. Never set for a live clip, nor
+    /// on one entry of a counted clip.
+    pub(crate) pinned: Option<PinnedClipOutput>,
+}
+
+/// Which saved clip a site used.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct PinnedClipOutput {
+    pub(crate) name: String,
+    /// When the clip was last saved, as RFC 3339 UTC to the second.
+    pub(crate) at: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -182,6 +193,7 @@ impl ClipOutput {
             snippet_preview: None,
             entries: Vec::new(),
             history: None,
+            pinned: None,
         }
     }
 }
@@ -220,6 +232,9 @@ impl Serialize for ClipOutput {
                 if self.history.is_some() {
                     field_count += 1;
                 }
+                if self.pinned.is_some() {
+                    field_count += 1;
+                }
                 let mut state =
                     serializer.serialize_struct("ClipOutput", field_count)?;
                 state.serialize_field("status", &self.status)?;
@@ -235,6 +250,9 @@ impl Serialize for ClipOutput {
                 state.serialize_field("entries", &self.entries)?;
                 if let Some(history) = &self.history {
                     state.serialize_field("history", history)?;
+                }
+                if let Some(pinned) = &self.pinned {
+                    state.serialize_field("pinned", pinned)?;
                 }
                 state.end()
             }

@@ -185,6 +185,37 @@ fn definition_validation_ignores_rows_but_checks_placeholders_without_rows() {
 }
 
 #[test]
+fn a_definition_with_a_saved_clip_is_not_saved() {
+    const PIN: &str = "%c:image-7f3a9c124028b51e";
+    for (raw, line) in [
+        (format!("Log {{0}} {PIN} %t\n"), 1),
+        (format!("Log {{0}} %t\n- {PIN}!\n\nrow\n"), 2),
+        (format!("\nLog {{0}} %t\n- note\n  - deep {PIN}\n"), 4),
+    ] {
+        let issue = template::definition_issue(&raw).expect("refused");
+        assert_eq!(issue.code(), "template_clipboard", "{raw}");
+        let token = &raw[issue.range()];
+        assert!(token.starts_with(PIN), "{token}");
+        assert_eq!(
+            issue.message(),
+            format!(
+                "template line {line}: a template can't use a saved clip: `{token}` would repeat once per row"
+            )
+        );
+    }
+    // Rows are not saved, and `\\`, prose, and recipe text stay text.
+    for raw in [
+        format!("Log {{0}} %t\n\n{PIN}\n"),
+        format!("Log {{0}} \\{PIN} %t\n"),
+        format!("Log {PIN} as {{0}} here %t\n"),
+        format!("Log {{0}} %t\n- %sase: file {PIN}\n"),
+        "Log {0} %c %t\n".to_string(),
+    ] {
+        assert_eq!(template::definition_issue(&raw), None, "{raw}");
+    }
+}
+
+#[test]
 fn row_lexer_handles_quotes_escapes_and_plain_quotes() {
     let raw = "{0} {1} {2} {3} %t\n\n\"Two Sigma\" “Acme Works” \"say \\\"hi\\\"\" \"a\\\\b\"\n";
     let analysis = template::analyze(raw);

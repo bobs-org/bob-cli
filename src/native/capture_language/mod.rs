@@ -153,7 +153,11 @@ mod type_marker;
 /// Grammar 55 adds the `!` file modifier to `%c` and `%c<N>`: each clipboard
 /// value's text is saved as a linked note, even when it names a file. The
 /// order is count, then `!`; `%c!` was an unknown directive before.
-pub(crate) const GRAMMAR_REVISION: u32 = 55;
+/// Grammar 56 adds saved clips: `%c:<name>`, with an optional `!`, files the
+/// clipboard values kept under that name and never reads the clipboard. Clip
+/// spans gain `clip: {source, file, count?}`; `%c:<name>` was an unknown
+/// directive before.
+pub(crate) const GRAMMAR_REVISION: u32 = 56;
 
 #[cfg(test)]
 mod tests;

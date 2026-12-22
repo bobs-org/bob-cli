@@ -2,11 +2,11 @@
 //!
 //! Directives sit at either edge of any physical line of an item, with only
 //! other markers between the token and that edge. The lexer is the sole
-//! recognizer of `%` spellings: item directives (`%c[N][!]`, `%n`, `%t`,
-//! `%l`) and task directives (`%s` / `%s<N>`, `%p` / `%p<N>`,
-//! `%z<when>`, `%f` / `%f0`, `%o:<tag>`). Every other `%…` token at an edge
-//! is unknown, and a bare `%` is incomplete. Task occurrences never enter
-//! item-wide [`resolve`].
+//! recognizer of `%` spellings: item directives (`%c[N][!]`,
+//! `%c:<name>[!]`, `%n`, `%t`, `%l`) and task directives (`%s` / `%s<N>`,
+//! `%p` / `%p<N>`, `%z<when>`, `%f` / `%f0`, `%o:<tag>`). Every other `%…`
+//! token at an edge is unknown, and a bare `%` is incomplete. Task
+//! occurrences never enter item-wide [`resolve`].
 //!
 //! The lexer stays config-free: `%o:<tag>` yields the raw typed name, and
 //! the line layer resolves it against the task-tag catalog.
@@ -18,13 +18,13 @@ use super::dependencies::{
 use super::editor_model::{DiagnosticRewrite, SpanKind};
 use super::editor_parse::tokenize_line_with_spans;
 use super::model::{
-    CaptureItem, ClipRequest, RawLine, TaskTagIntent, TaskTagName,
+    CaptureItem, ClipRequest, ClipSource, RawLine, TaskTagIntent, TaskTagName,
     TerminalMarkers, Token,
 };
 use super::relations::scan_line_relations;
 use super::relations::ScannedRelation;
 use super::snooze::SnoozeIntent;
-use crate::native::{task_tag_policy, task_tags};
+use crate::native::{capture_clip::ClipPinName, task_tag_policy, task_tags};
 use std::num::NonZeroUsize;
 use std::ops::Range;
 
@@ -313,9 +313,10 @@ pub(crate) fn template_directive_misplaced_error() -> String {
 /// and rewrites.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ClipToken {
-    /// `%c[N][!]`.
+    /// `%c[N][!]`, or a saved clip's `%c:<name>[!]`.
     Complete(ClipRequest),
-    /// Only counts and `!` follow `%c`, but not as one count then one `!`.
+    /// Only counts and `!` follow `%c`, but not as one count then one `!`;
+    /// or a `:` does, but not as one saved clip's name then one `!`.
     Invalid {
         message: String,
         rewrite: Option<String>,
@@ -323,9 +324,13 @@ pub(crate) enum ClipToken {
 }
 
 /// Read a whole token as a clip directive. `None` for any other word,
-/// including `%clip`.
+/// including `%clip`. A saved clip is recognized by the shape of its name;
+/// nothing here looks for its file.
 pub(crate) fn parse_clip_token(token: &str) -> Option<ClipToken> {
     let rest = token.strip_prefix("%c")?;
+    if let Some(rest) = rest.strip_prefix(':') {
+        return Some(parse_pin_token(token, rest));
+    }
     if !rest
         .bytes()
         .all(|byte| byte.is_ascii_digit() || byte == b'!')
@@ -372,6 +377,42 @@ pub(crate) fn parse_clip_token(token: &str) -> Option<ClipToken> {
         });
     }
     Some(ClipToken::Complete(request))
+}
+
+/// Read `token`, whose text after `%c:` is `rest`, as a saved clip.
+fn parse_pin_token(token: &str, rest: &str) -> ClipToken {
+    let name = rest.trim_end_matches(['!', '*']);
+    let marks = &rest[name.len()..];
+    let Some(pin) = ClipPinName::parse(name) else {
+        let message = if name.is_empty() {
+            format!(
+                "`{token}` names no saved clip: type `%c*` to save this clip and use it here"
+            )
+        } else {
+            format!(
+                "`{token}` is not a saved clip's name: type `%c*` to save this clip and use it here"
+            )
+        };
+        return ClipToken::Invalid {
+            message,
+            rewrite: None,
+        };
+    };
+    let request = ClipRequest::pinned(pin).with_as_file(marks.contains('!'));
+    let replacement = request.token();
+    let message = match marks {
+        "" | "!" => return ClipToken::Complete(request),
+        _ if marks.contains('*') => format!(
+            "`{token}` is invalid: a saved clip takes no `*` (`{replacement}`)"
+        ),
+        _ => format!(
+            "`{token}` is invalid: write one `!` after the name (`{replacement}`)"
+        ),
+    };
+    ClipToken::Invalid {
+        message,
+        rewrite: Some(replacement),
+    }
 }
 
 fn clip_order_error(token: &str, replacement: &str) -> String {
@@ -1890,20 +1931,43 @@ pub(crate) fn template_tokens_in_line(
     line: &RawLine<'_>,
     child_line: bool,
 ) -> Vec<Range<usize>> {
+    scan_template_line(line, child_line)
+        .into_iter()
+        .filter_map(|occurrence| match occurrence {
+            DirectiveOccurrence::Complete {
+                kind: DirectiveKind::Template,
+                span,
+            } => Some(span),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Every saved clip at an edge of one template definition line, as its byte
+/// range and request.
+pub(crate) fn saved_clips_in_template_line(
+    line: &RawLine<'_>,
+    child_line: bool,
+) -> Vec<(Range<usize>, ClipRequest)> {
+    scan_template_line(line, child_line)
+        .into_iter()
+        .filter_map(|occurrence| {
+            let request = occurrence.clip_request()?;
+            matches!(request.source, ClipSource::Pinned(_))
+                .then(|| (occurrence.span().clone(), request))
+        })
+        .collect()
+}
+
+fn scan_template_line(
+    line: &RawLine<'_>,
+    child_line: bool,
+) -> Vec<DirectiveOccurrence> {
     scan_line_inner(
         line.text,
         line.start,
         child_line.then_some(super::draft::TWO_LEVEL_CAP),
     )
-    .into_iter()
-    .filter_map(|occurrence| match occurrence {
-        DirectiveOccurrence::Complete {
-            kind: DirectiveKind::Template,
-            span,
-        } => Some(span),
-        _ => None,
-    })
-    .collect()
 }
 
 pub(crate) fn collect_item(item: &CaptureItem<'_>) -> Vec<DirectiveOccurrence> {
@@ -2566,7 +2630,7 @@ mod registry_tests {
             let span = 0..token.len();
             let occurrence = classify_token(token, span.clone());
             let request = occurrence.clip_request().expect(token);
-            assert_eq!(request.count(), count, "{token}");
+            assert_eq!(request.count(), Some(count), "{token}");
             assert_eq!(request.as_file, as_file, "{token}");
             assert_eq!(
                 display_token(&occurrence),
@@ -2589,7 +2653,16 @@ mod registry_tests {
             assert_eq!(found.as_deref(), rewrite, "{token}");
             assert_eq!(code, "unknown_directive", "{token}");
         }
-        for token in ["%clip", "%clip!", "%c3x", "%c*", "%c!*", "%c:x", "%C!"] {
+        for token in [
+            "%clip",
+            "%clip!",
+            "%c3x",
+            "%c*",
+            "%c!*",
+            "%c3:text-0123456789abcdef",
+            "%C!",
+            "%C:text-0123456789abcdef",
+        ] {
             assert_eq!(parse_clip_token(token), None, "{token}");
             assert!(
                 matches!(
@@ -2599,6 +2672,62 @@ mod registry_tests {
                 "{token}"
             );
         }
+    }
+
+    #[test]
+    fn a_saved_clip_token_is_one_whole_name_then_one_file_mark() {
+        const NAME: &str = "image-7f3a9c124028b51e";
+        for (token, as_file) in
+            [(format!("%c:{NAME}"), false), (format!("%c:{NAME}!"), true)]
+        {
+            let occurrence = classify_token(&token, 0..token.len());
+            let request = occurrence.clip_request().expect(&token);
+            assert_eq!(
+                request.source,
+                ClipSource::Pinned(ClipPinName::parse(NAME).expect("name")),
+            );
+            assert_eq!(request.count(), None, "{token}");
+            assert_eq!(request.as_file, as_file, "{token}");
+            assert_eq!(display_token(&occurrence), token);
+        }
+        for (marks, fixed) in
+            [("*", ""), ("!!", "!"), ("!*", "!"), ("*!", "!"), ("**", "")]
+        {
+            let token = format!("%c:{NAME}{marks}");
+            let (message, rewrite, code) = invalid(&token);
+            assert_eq!(rewrite, Some(format!("%c:{NAME}{fixed}")), "{token}");
+            assert_eq!(code, "unknown_directive", "{token}");
+            assert_eq!(
+                message.contains("takes no `*`"),
+                marks.contains('*'),
+                "{message}"
+            );
+        }
+        for token in [
+            "%c:",
+            "%c:!",
+            "%c:*",
+            "%c:x",
+            "%c:audio-7f3a9c124028b51e",
+            "%c:image-7f3a9c124028b51",
+            "%c:image-7f3a9c124028b51e0",
+            "%c:image-7F3A9C124028B51E",
+            "%c:image-7f3a9c124028b51e,",
+            "%c:../image-7f3a9c124028b51e",
+        ] {
+            let (message, rewrite, code) = invalid(token);
+            assert!(message.contains("type `%c*`"), "{message}");
+            assert_eq!(rewrite, None, "{token}");
+            assert_eq!(code, "unknown_directive", "{token}");
+        }
+        // Only an edge token is a directive, and `\` keeps the text.
+        let line = format!("%c:{NAME}");
+        assert_eq!(scan_line(&format!("Use {line} here"), 0), []);
+        let escaped = scan_line(&format!("Use \\{line}"), 0);
+        assert!(
+            matches!(escaped[..], [DirectiveOccurrence::Escaped { .. }]),
+            "{escaped:?}"
+        );
     }
 
     #[test]

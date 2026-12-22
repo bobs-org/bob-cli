@@ -68,9 +68,12 @@ Old top-level spellings remain as hidden aliases. See
 ## Capture-language revision
 
 `capture-parse` and `capture-complete` keep `schema_version: 1` and report the
-additive top-level `grammar: 55` revision. Clients can use it to distinguish
+additive top-level `grammar: 56` revision. Clients can use it to distinguish
 capture-language updates while continuing to read the same versioned JSON
-envelope. Grammar 55 adds the `!` file modifier: `%c!` and `%c<N>!`, refused as
+envelope. Grammar 56 adds `%c:<name>` and `%c:<name>!`, refused as
+`unknown_directive` before, which file a clip Bob saved earlier. Complete `%c` spans gain
+`clip: {source, file, count?}`; `directive` and the outer `count` are unchanged.
+Grammar 55 adds the `!` file modifier: `%c!` and `%c<N>!`, refused as
 `unknown_directive` before, save clipboard text as a linked file. Grammar 54 is a
 breaking change: when `agents.machines` is
 configured, `%sase:<machine>` selects an exact configured machine and leaves
