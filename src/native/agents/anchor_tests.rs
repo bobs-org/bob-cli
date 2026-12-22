@@ -243,11 +243,13 @@ fn anchoring_one_twin_never_renumbers_the_other() {
 #[test]
 fn a_machine_edit_after_anchor_planning_refuses_the_write() {
     let vault = Fixture::new();
-    let initial =
-        "- [ ] #task Route #agent ^route\n  ```sase @apollo\n  \n  ```\n";
+    let initial = "- [ ] #task Route #agent\n  ```sase @apollo\n  \n  ```\n";
     vault.write("work.md", initial);
-    let request = vault.one("work:route");
+    let request = vault.scan().remove(0);
     let plan = vault.plan(&from_record(&request)).expect("plan anchor");
+    // Without a planned write, `install` has nothing to refuse.
+    assert!(plan.report.changed);
+    assert_ne!(plan.residence.1, plan.residence.2);
 
     let edited = initial.replace("@apollo", "@athena");
     vault.write("work.md", &edited);

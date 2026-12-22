@@ -946,11 +946,32 @@ pub(super) struct ClipSiteJson {
     pub(super) clip: capture_clip::ClipOutput,
 }
 
+/// A dry run's view of the target's recipe: the `bob agents requests` block
+/// plus the machine its opener names. Requests report ownership in their own
+/// `machine` record, so the name is added here and not to the shared block.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct ExistingSaseBlock {
+    #[serde(flatten)]
+    block: crate::native::agents::requests::SaseBlockRecord,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    machine: Option<String>,
+}
+
+impl From<&crate::native::note_tasks::sase_blocks::SaseBlock>
+    for ExistingSaseBlock
+{
+    fn from(block: &crate::native::note_tasks::sase_blocks::SaseBlock) -> Self {
+        Self {
+            block: block.into(),
+            machine: block.machine().map(str::to_owned),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Default)]
 pub(crate) struct CaptureItemResult {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) existing_sase_block:
-        Option<crate::native::agents::requests::SaseBlockRecord>,
+    pub(super) existing_sase_block: Option<ExistingSaseBlock>,
     /// Machine explicitly selected by this draft's SASE marker.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) machine: Option<String>,

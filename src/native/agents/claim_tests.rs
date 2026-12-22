@@ -64,7 +64,6 @@ state: claimed
 state_since: \"{SINCE}\"
 model:
 host:
-dispatch_host: {HOST}
 launched_at:
 ended_at:
 outcome:
@@ -73,6 +72,7 @@ verify:
 evidence: 0
 content: agent-authored
 request: \"6f1c2d3e-4b5a-4c6d-8e9f-0a1b2c3d4e5f\"
+dispatch_host: {HOST}
 bead: sase-k3
 ---
 <!-- bob:agent:begin v1 -->

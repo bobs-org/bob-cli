@@ -1091,10 +1091,8 @@ fn requests_attachment_export_requires_one_index_digest_writer_and_json() {
     write_note(root, "vid/demo.mp4", "frame");
     let writer = "agents:\n  writer: bob-image-test\n";
     let read = |args: &[&str], config| agents_with_config(root, args, config);
-    let listed = read(
-        &["requests", "-t", "work:demo", "-f", "json"],
-        "agents: {}\n",
-    );
+    // `machine` depends on the config, so list with the one the export uses.
+    let listed = read(&["requests", "-t", "work:demo", "-f", "json"], writer);
     assert_success(&listed);
     let listing = json(&listed);
     let request = &listing["request"];

@@ -18,16 +18,30 @@ struct Fixture {
 }
 
 impl Fixture {
+    /// A vault with no config file: `agents.writer` is unset.
     fn new() -> Self {
+        Self::with_config(None)
+    }
+
+    /// A vault whose `agents.writer` names this host, as an export requires.
+    fn writer() -> Self {
+        Self::with_config(Some("agents:\n  writer: bob-requests-test\n"))
+    }
+
+    fn with_config(contents: Option<&str>) -> Self {
         let dir = tempfile::tempdir().expect("temp vault");
         fs::create_dir_all(dir.path().join("vault")).expect("vault dir");
         let cache = dir.path().join("cache");
         let config = dir.path().join("config.yml");
+        if let Some(contents) = contents {
+            fs::write(&config, contents).expect("write config");
+        }
         let env = TestEnvGuard::set(&[
             ("XDG_CACHE_HOME", Some(cache.as_os_str())),
             ("BOB_CONFIG_FILE", Some(config.as_os_str())),
             ("BOB_NO_CACHE", None),
             ("BOB_NOW", Some(OsStr::new("2026-12-15 09:00"))),
+            ("HOSTNAME", Some(OsStr::new("bob-requests-test"))),
             ("TZ", Some(OsStr::new("UTC"))),
         ]);
         Self { dir, _env: env }
@@ -822,7 +836,7 @@ fn snapshot_holds_title_reqs_stamped_notes_and_images() {
 
 #[test]
 fn image_export_keeps_owned_note_and_embed_positions_and_is_bounded() {
-    let vault = Fixture::new();
+    let vault = Fixture::writer();
     vault.write(
         "work.md",
         concat!(
@@ -921,7 +935,7 @@ fn image_export_keeps_owned_note_and_embed_positions_and_is_bounded() {
 
 #[test]
 fn image_export_rejects_stale_digests_bad_indexes_and_unsafe_targets() {
-    let vault = Fixture::new();
+    let vault = Fixture::writer();
     vault.write(
         "work.md",
         "- [ ] #task Unsafe ![[../outside.png]] ![[/absolute.png]] ![[.hidden.png]] #agent ^unsafe\n",
@@ -986,7 +1000,7 @@ fn image_export_rejects_stale_digests_bad_indexes_and_unsafe_targets() {
 fn image_export_rejects_symlink_escape_ambiguous_basename_and_missing_file() {
     use std::os::unix::fs::symlink;
 
-    let vault = Fixture::new();
+    let vault = Fixture::writer();
     let outside = vault.dir.path().join("outside.png");
     fs::write(&outside, b"outside bytes").expect("outside image");
     symlink(&outside, vault.dir.path().join("vault/escape.png"))
@@ -1208,6 +1222,13 @@ fn json_schema_snapshot() {
             },
             "flags": {"gmail": false, "recurring": false, "prj_line": false},
             "agent_links": [],
+            "machine": {
+                "name": null,
+                "source": "default",
+                "known": false,
+                "owner": null,
+                "owned": false,
+            },
         })
     );
 }
@@ -1632,7 +1653,7 @@ fn attachment_export_uses_part_order_and_preserves_the_image_index() {
     use base64::{engine::general_purpose::STANDARD, Engine as _};
     use sha2::{Digest, Sha256};
 
-    let vault = Fixture::new();
+    let vault = Fixture::writer();
     vault.write(
         "work.md",
         concat!(
@@ -1709,7 +1730,7 @@ fn attachment_export_uses_part_order_and_preserves_the_image_index() {
 
 #[test]
 fn attachment_export_refuses_invalid_indexes_unsafe_paths_and_nonlocal_media() {
-    let vault = Fixture::new();
+    let vault = Fixture::writer();
     let root = vault.dir.path().join("vault");
     vault.write(
         "work.md",
@@ -1770,7 +1791,7 @@ fn attachment_export_refuses_invalid_indexes_unsafe_paths_and_nonlocal_media() {
 #[test]
 fn attachment_export_rejects_symlinks_outside_the_vault_or_clip_folder() {
     use std::os::unix::fs::symlink;
-    let vault = Fixture::new();
+    let vault = Fixture::writer();
     let root = vault.dir.path().join("vault");
     vault.write(
         "work.md",

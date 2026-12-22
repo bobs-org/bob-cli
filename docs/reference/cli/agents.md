@@ -104,7 +104,7 @@ See docs/agents.md.
 Anchor a requested task with a block ID for dispatch
 
 ```text title="bob agents anchor --help"
-Give one requested task a block ID in one guarded write under the vault lock, so later dispatch writes name it as path#^block-id. Pass the --expect, --revision, and --occurrence values from the task's bob agents requests record. When the note changed since that read, an id-less locator is re-resolved by intent digest plus occurrence, so identical twin lines are never confused; a task whose intent changed writes nothing and exits 3. A task that already has a block ID is reported unchanged, so a replay is a byte-identical no-op. Only the task line's trailing block ID is written. Dispatch writes are pinned to one host: agents.writer must name this host, and an unset agents.writer refuses. See docs/agents.md.
+Give one requested task a block ID in one guarded write under the vault lock, so later dispatch writes name it as path#^block-id. Pass the --expect, --revision, and --occurrence values from the task's bob agents requests record. When the note changed since that read, an id-less locator is re-resolved by intent digest plus occurrence, so identical twin lines are never confused; a task whose intent changed writes nothing and exits 3. A task that already has a block ID is reported unchanged, so a replay is a byte-identical no-op. Only the task line's trailing block ID is written. Dispatch writes require the request owner and an agents.writer default. See docs/agents.md.
 
 Usage: bob agents anchor [OPTIONS] --expect <DIGEST> --occurrence <N> --origin <ORIGIN> --revision <REVISION> --task <LOCATOR>
 
@@ -128,7 +128,7 @@ Options:
           The record's occurrence among identical task lines
 
   -o, --origin <ORIGIN>
-          Who writes: dispatch (pinned to agents.writer)
+          Who writes: dispatch (checked against the task owner)
 
           [possible values: dispatch]
 
@@ -144,15 +144,15 @@ Examples:
 
 Environment:
   BOB_DIR          Bob vault root when --bob-dir is omitted
-  BOB_CONFIG_FILE  Config file; agents.writer names the one dispatch writer host
+  BOB_CONFIG_FILE  Config file; agents.writer is the default owner
   BOB_VAULT_SYNC_LOCK_FILE  Maintenance lock; defaults to ${XDG_RUNTIME_DIR:-/tmp}/bob_sync.lock
-  HOSTNAME         This host's name, compared with agents.writer
+  HOSTNAME         This host's name, compared with agents.machines
   NO_COLOR         Disable colored output
 
 Exit codes:
   0  anchored, or already anchored
   1  vault I/O failure, lock busy, or the note changed mid-write
-  2  usage or configuration error, not the agents.writer host, bad locator, or a missing or closed task
+  2  usage or configuration error, not a configured machine or owner, bad locator, or a missing or closed task
   3  the task's intent digest or occurrence no longer matches
 
 See docs/agents.md.
@@ -163,7 +163,7 @@ See docs/agents.md.
 Bind an agent run to its task: one guarded task-line write
 
 ```text title="bob agents bind --help"
-Bind one agent run to a Bob task in one guarded write under the vault lock. bind creates the agent note (<agents.folder>/<YYYY>/<stem>.md, state running), then rewrites the task line once: it consumes #agent, puts [[<folder>/<YYYY>/<stem>|🤖 <name>]] before the trailing fields and block ID (replacing a link to a different agent note), mints a block ID when the task has none, raises Ready [ ] or Next [*] to In Progress [/] (Blocked [?] keeps its checkbox), and stamps one Work Log entry. A retired #agent_plan or #agent_research tag, even beside #agent, refuses (retired_agent_tag) and writes nothing. A stale --expect digest or a closed task also writes nothing. Rebinding the same agent and run is a no-op. Later state changes go to the agent note through bob agents update. Claim mode (--state claimed --origin dispatch --request ID --bead ID, only valid together) is the dispatch bridge's bind: pinned to agents.writer, it writes a claimed note with the request and bead, run set to the request, and no host; the same request replays byte-identically, a later manual bind of that agent to the same task adopts the claimed note, and another request for the same task and agent refuses unless --supersedes names the prior stem, which swaps the one agent link, stamps one Work Log line, and sets next: on the prior note. See docs/agents.md.
+Bind one agent run to a Bob task in one guarded write under the vault lock. bind creates the agent note (<agents.folder>/<YYYY>/<stem>.md, state running), then rewrites the task line once: it consumes #agent, puts [[<folder>/<YYYY>/<stem>|🤖 <name>]] before the trailing fields and block ID (replacing a link to a different agent note), mints a block ID when the task has none, raises Ready [ ] or Next [*] to In Progress [/] (Blocked [?] keeps its checkbox), and stamps one Work Log entry. A retired #agent_plan or #agent_research tag, even beside #agent, refuses (retired_agent_tag) and writes nothing. A stale --expect digest or a closed task also writes nothing. Rebinding the same agent and run is a no-op. Later state changes go to the agent note through bob agents update. Claim mode (--state claimed --origin dispatch --request ID --bead ID, only valid together) is the dispatch bridge's bind: it checks the task owner, stamps dispatch_host, and writes a claimed note with the request and bead, run set to the request, and no worker host; the same request replays byte-identically, a later manual bind of that agent to the same task adopts the claimed note, and another request for the same task and agent refuses unless --supersedes names the prior stem, which swaps the one agent link, stamps one Work Log line, and sets next: on the prior note. See docs/agents.md.
 
 Usage: bob agents bind [OPTIONS] --agent <NAME> --task <LOCATOR>
 
@@ -201,7 +201,7 @@ Options:
           Model the agent runs on
 
   -o, --origin <ORIGIN>
-          Claim mode: dispatch (pinned to agents.writer)
+          Claim mode: dispatch (checked against the task owner)
 
           [possible values: dispatch]
 
@@ -247,12 +247,12 @@ Environment:
   BOB_CONFIG_FILE  Config file; agents.folder moves the notes (default agents)
   NO_COLOR         Disable colored output
   BOB_VAULT_SYNC_LOCK_FILE  Maintenance lock; defaults to ${XDG_RUNTIME_DIR:-/tmp}/bob_sync.lock
-  HOSTNAME         Default --host; compared with agents.writer in claim mode
+  HOSTNAME         Claiming machine, compared with agents.machines
 
 Exit codes:
   0  bound, already bound, or claimed
   1  vault I/O failure, lock busy, or the note changed mid-write
-  2  usage or configuration error, not the agents.writer host, bad locator, missing or closed task, a retired request tag, invalid agent, damaged note, a run already bound to another task, or a conflicting request
+  2  usage or configuration error, not a configured machine or owner, bad locator, missing or closed task, a retired request tag, invalid agent, damaged note, a run already bound to another task, or a conflicting request
   3  --expect does not match the task block's digest
 
 See docs/agents.md.
@@ -404,7 +404,7 @@ See docs/agents.md.
 Show or clear why dispatch refused a requested task
 
 ```text title="bob agents refuse --help"
-Write one managed refusal row, '- ⚠️ AGENT: <reason> · <fix>', as a direct child of a requested task, in one guarded write under the vault lock. A new row goes directly under the task line; an existing row is replaced in place and any duplicate is deleted, so exactly one remains. --clear deletes it. A replay is a byte-identical no-op. The task line, its tags, its lane, and every other row never change, so the task's intent_digest stays the same; a row under a nested subtask belongs to that subtask. Reason and fix text is rendered inert: tags, links, fields, and Templater openers stay plain text. A Done or Cancelled task refuses. Dispatch writes are pinned to one host: agents.writer must name this host, and an unset agents.writer refuses. See docs/agents.md.
+Write one managed refusal row, '- ⚠️ AGENT: <reason> · <fix>', as a direct child of a requested task, in one guarded write under the vault lock. A new row goes directly under the task line; an existing row is replaced in place and any duplicate is deleted, so exactly one remains. --clear deletes it. A replay is a byte-identical no-op. The task line, its tags, its lane, and every other row never change, so the task's intent_digest stays the same; a row under a nested subtask belongs to that subtask. Reason and fix text is rendered inert: tags, links, fields, and Templater openers stay plain text. A Done or Cancelled task refuses. Dispatch writes are checked against the request owner, and an unset agents.writer default refuses. See docs/agents.md.
 
 Usage: bob agents refuse [OPTIONS] --origin <ORIGIN> --task <LOCATOR>
 
@@ -428,7 +428,7 @@ Options:
           Show help
 
   -o, --origin <ORIGIN>
-          Who writes: dispatch (pinned to agents.writer)
+          Who writes: dispatch (checked against the task owner)
 
           [possible values: dispatch]
 
@@ -444,15 +444,15 @@ Examples:
 
 Environment:
   BOB_DIR          Bob vault root when --bob-dir is omitted
-  BOB_CONFIG_FILE  Config file; agents.writer names the one dispatch writer host
+  BOB_CONFIG_FILE  Config file; agents.writer is the default owner
   BOB_VAULT_SYNC_LOCK_FILE  Maintenance lock; defaults to ${XDG_RUNTIME_DIR:-/tmp}/bob_sync.lock
-  HOSTNAME         This host's name, compared with agents.writer
+  HOSTNAME         This host's name, compared with agents.machines
   NO_COLOR         Disable colored output
 
 Exit codes:
   0  the row was written, cleared, or already right
   1  vault I/O failure, lock busy, or the note changed mid-write
-  2  usage or configuration error, not the agents.writer host, bad locator, empty text, or a missing or closed task
+  2  usage or configuration error, not a configured machine or owner, bad locator, empty text, or a missing or closed task
 
 See docs/agents.md.
 ```
@@ -512,7 +512,7 @@ List live agent requests or read one task attachment
 ```text title="bob agents requests --help"
 List live tasks tagged #agent, or a retired #agent_plan or #agent_research tag. Retired tags stay listed so the dispatch bridge can refuse them; mode reports the retired spelling even when #agent comes first. Each record includes a locator, task block digest, lane, mode, residence and parent chain, ordered task content, attachments, relations, metadata, opaque SASE recipe state, flags, and agent links. Ready, Next, and In Progress tasks are eligible. Blocked tasks include a reason. The list excludes Done and Cancelled tasks.
 
-Use --task or --note with --line to report one task, even if untagged or closed. On the configured dispatch writer, combine --task, --format json, and --expect with either --attachment-index or --image-index to read one file up to 16 MiB. This command never writes to the vault or executes a SASE recipe.
+Use --task or --note with --line to report one task, even if untagged or closed. On the request owner machine, combine --task, --format json, and --expect with either --attachment-index or --image-index to read one file up to 16 MiB. This command never writes to the vault or executes a SASE recipe.
 
 Usage: bob agents requests [OPTIONS]
 
@@ -626,7 +626,7 @@ See docs/agents.md.
 Record an agent run's state, return, and events
 
 ```text title="bob agents update --help"
-Record one agent run's progress in its agent note. Only the Bob-owned frontmatter and the managed region change; the user-owned ## Notes section and the task line are never touched. Agent-authored text (summary, verify, evidence, events) is rendered inert. The update is idempotent: replaying it changes nothing. A --run that differs from the note's run is an older generation: its event is appended to the timeline and the state is never regressed; a note with a request orders generations by --request instead of the run key. Within one run, a terminal state never returns to running. --host, --model, --project, --launched-at, and --ended-at correct the run facts toward what the host saw. --origin dispatch (pinned to agents.writer) also writes the dispatch states claimed, queued, held, needs_you, and dropped, a --reason, --observed-at, the host-attested --host-outcome, --host-commits, and --host-artifacts, and the sparse --size, --visibility, --next, --progress, --report-artifact, and --gate-id keys. See docs/agents.md.
+Record one agent run's progress in its agent note. Only the Bob-owned frontmatter and the managed region change; the user-owned ## Notes section and the task line are never touched. Agent-authored text (summary, verify, evidence, events) is rendered inert. The update is idempotent: replaying it changes nothing. A --run that differs from the note's run is an older generation: its event is appended to the timeline and the state is never regressed; a note with a request orders generations by --request instead of the run key. Within one run, a terminal state never returns to running. --host, --model, --project, --launched-at, and --ended-at correct the run facts toward what the host saw. --origin dispatch (checked against the claim note owner) also writes the dispatch states claimed, queued, held, needs_you, and dropped, a --reason, --observed-at, the host-attested --host-outcome, --host-commits, and --host-artifacts, and the sparse --size, --visibility, --next, --progress, --report-artifact, and --gate-id keys. See docs/agents.md.
 
 Usage: bob agents update [OPTIONS] --agent <STEM> --run <KEY>
 
@@ -685,7 +685,7 @@ Options:
           When the host last saw the run alive
 
   -O, --origin <ORIGIN>
-          Who writes: dispatch (pinned to agents.writer)
+          Who writes: dispatch (checked against the claim note owner)
 
           [possible values: dispatch]
 
@@ -750,12 +750,12 @@ Environment:
   BOB_CONFIG_FILE  Config file; agents.folder moves the notes (default agents)
   NO_COLOR         Disable colored output
   BOB_VAULT_SYNC_LOCK_FILE  Maintenance lock; defaults to ${XDG_RUNTIME_DIR:-/tmp}/bob_sync.lock
-  HOSTNAME         This host's name, compared with agents.writer for --origin dispatch
+  HOSTNAME         This host's name, compared with the claim note owner
 
 Exit codes:
   0  updated, or already up to date
   1  vault I/O failure or lock busy
-  2  usage or configuration error, not the agents.writer host, missing or damaged note, reserved state, or a terminal state regressing to running
+  2  usage or configuration error, not a configured machine or note owner, missing or damaged note, reserved state, or a terminal state regressing to running
 
 See docs/agents.md.
 ```

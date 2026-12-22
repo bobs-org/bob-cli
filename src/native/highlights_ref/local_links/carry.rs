@@ -724,6 +724,35 @@ mod tests {
             .success());
     }
 
+    /// Plan a carry for a source at the root of `repo`, with the directory
+    /// and boundary production resolves. macOS temp directories sit behind a
+    /// `/var` symlink, so passing raw paths here would put every canonical
+    /// candidate outside the boundary.
+    fn plan_from(
+        repo: &Path,
+        vault: &Path,
+        ref_type: &str,
+        source_bytes: &[u8],
+        targets: &[&str],
+        scratch: &Path,
+        dry_run: bool,
+    ) -> CarryPlan {
+        let ctx = ResolveContext::new(&repo.join("source.md"), vault);
+        let targets: Vec<String> =
+            targets.iter().map(|target| target.to_string()).collect();
+        prepare(
+            &ctx.source_dir,
+            &ctx.boundary,
+            vault,
+            ref_type,
+            "reading",
+            source_bytes,
+            &targets,
+            scratch,
+            dry_run,
+        )
+    }
+
     #[test]
     fn carries_sibling_markdown_and_one_hop_image_write_once() {
         let temp = tempfile::tempdir().expect("tempdir");
@@ -739,14 +768,12 @@ mod tests {
             .expect("figure");
         let source_bytes = b"# Source\n\n[report](reports/sibling.md#report)\n";
         let scratch = temp.path().join("scratch");
-        let plan = prepare(
-            &repo,
+        let plan = plan_from(
             &repo,
             &vault,
             "chat",
-            "reading",
             source_bytes,
-            &["reports/sibling.md#report".to_string()],
+            &["reports/sibling.md#report"],
             &scratch,
             false,
         );
@@ -777,14 +804,12 @@ mod tests {
         assert_eq!(fs::read(vault.join(&md_rel)).unwrap(), markdown);
         assert_eq!(fs::read(vault.join(&image_rel)).unwrap(), b"image bytes");
 
-        let rerender = prepare(
-            &repo,
+        let rerender = plan_from(
             &repo,
             &vault,
             "chat",
-            "reading",
             source_bytes,
-            &["reports/sibling.md#report".to_string()],
+            &["reports/sibling.md#report"],
             &scratch,
             false,
         );
@@ -792,14 +817,12 @@ mod tests {
         assert!(rerender.install(&vault).unwrap().is_empty());
 
         fs::write(vault.join(&md_rel), b"a human edit\n").expect("edit carry");
-        let changed = prepare(
-            &repo,
+        let changed = plan_from(
             &repo,
             &vault,
             "chat",
-            "reading",
             source_bytes,
-            &["reports/sibling.md#report".to_string()],
+            &["reports/sibling.md#report"],
             &scratch,
             false,
         );
@@ -819,14 +842,12 @@ mod tests {
         fs::write(vault.join(".gitignore"), "_generated/ref-files/\n")
             .expect("gitignore");
         fs::write(repo.join("report.pdf"), b"pdf bytes").expect("report");
-        let plan = prepare(
-            &repo,
+        let plan = plan_from(
             &repo,
             &vault,
             "papers",
-            "reading",
             b"source bytes",
-            &["report.pdf".to_string()],
+            &["report.pdf"],
             &temp.path().join("scratch"),
             false,
         );
@@ -863,17 +884,12 @@ mod tests {
         let dest = vault.join(&image_rel);
         fs::create_dir_all(dest.parent().expect("parent")).expect("parent");
         fs::write(&dest, b"a human edit\n").expect("differing copy");
-        let plan = prepare(
-            &repo,
+        let plan = plan_from(
             &repo,
             &vault,
             "chat",
-            "reading",
             source_bytes,
-            &[
-                "reports/note.md".to_string(),
-                "reports/Shot.png".to_string(),
-            ],
+            &["reports/note.md", "reports/Shot.png"],
             &scratch,
             false,
         );
@@ -896,8 +912,12 @@ mod tests {
             }
         }
         assert!(
-            matches!(plan.linked.get("reports/Shot.png"), Some(Err(_))),
-            "direct image link is Err: {:?}",
+            matches!(
+                plan.linked.get("reports/Shot.png"),
+                Some(Err(UnlinkReason::CarriedCopyDiffers(path)))
+                    if path == &image_rel
+            ),
+            "the direct link reports the refused copy: {:?}",
             plan.linked
         );
     }
@@ -911,14 +931,12 @@ mod tests {
         git_init(&vault);
         fs::create_dir_all(repo.join(".hidden")).expect("hidden");
         fs::write(repo.join(".hidden/note.md"), b"# H\n").expect("note");
-        let plan = prepare(
-            &repo,
+        let plan = plan_from(
             &repo,
             &vault,
             "chat",
-            "reading",
             b"source",
-            &[".hidden/note.md".to_string()],
+            &[".hidden/note.md"],
             &temp.path().join("scratch"),
             false,
         );
@@ -944,14 +962,12 @@ mod tests {
         let file = fs::File::create(&big).expect("create sparse");
         file.set_len(100 * 1024 * 1024).expect("sparse length");
         drop(file);
-        let plan = prepare(
-            &repo,
+        let plan = plan_from(
             &repo,
             &vault,
             "papers",
-            "reading",
             b"source bytes",
-            &["big.pdf".to_string()],
+            &["big.pdf"],
             &temp.path().join("scratch"),
             false,
         );
@@ -974,14 +990,12 @@ mod tests {
         git_init(&vault);
         fs::write(repo.join("a.md"), b"# A\n").expect("a");
         let scratch = temp.path().join("scratch");
-        let plan = prepare(
-            &repo,
+        let plan = plan_from(
             &repo,
             &vault,
             "chat",
-            "reading",
             b"source",
-            &["a.md".to_string()],
+            &["a.md"],
             &scratch,
             true,
         );
@@ -1026,14 +1040,12 @@ mod tests {
         fs::write(vault.join(".gitignore"), "_generated/ref-files/\n")
             .expect("gitignore");
         fs::write(repo.join("café.pdf"), b"pdf bytes").expect("pdf");
-        let plan = prepare(
-            &repo,
+        let plan = plan_from(
             &repo,
             &vault,
             "papers",
-            "reading",
             b"source bytes",
-            &["café.pdf".to_string()],
+            &["café.pdf"],
             &temp.path().join("scratch"),
             false,
         );

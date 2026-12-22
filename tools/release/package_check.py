@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import os
 import re
@@ -11,6 +12,8 @@ from pathlib import Path, PurePosixPath
 import subprocess
 import sys
 import tarfile
+
+from rust_modules import ModuleFiles, module_files
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -98,9 +101,9 @@ _INCLUDE_BYTES_RE = re.compile(r'include_bytes!\s*\(\s*"([^"]+)"\s*\)')
 
 
 def root_include_bytes_inputs() -> list[str]:
-    """Collect root `include_bytes!` file inputs as package-relative paths."""
+    """Collect shipped `include_bytes!` file inputs as package-relative paths."""
     inputs: list[str] = []
-    for source in sorted((ROOT / "src").rglob("*.rs")):
+    for source in sorted(ROOT / path for path in root_module_files().shipped):
         try:
             text = source.read_text(encoding="utf-8")
         except OSError:
@@ -122,6 +125,43 @@ def root_include_bytes_errors(paths: list[str]) -> list[str]:
     for rel in root_include_bytes_inputs():
         if (ROOT / rel).is_file() and rel not in normalized:
             errors.append(f"root include_bytes input missing from package: {rel}")
+    return errors
+
+
+@functools.cache
+def root_module_files() -> ModuleFiles:
+    """Sort the root crate's modules into shipped and test-only files."""
+    source = ROOT / "src"
+    return module_files(
+        ROOT,
+        [source / "lib.rs", source / "main.rs", *sorted((source / "bin").glob("*.rs"))],
+    )
+
+
+def root_module_errors(paths: list[str], modules: ModuleFiles) -> list[str]:
+    """Reject packaged test-only files and shipped modules left out.
+
+    The second half matters for other platforms: Cargo's verification build on
+    Linux still passes when a macOS-only module is missing from the archive.
+    """
+    normalized = {normalize_package_path(path) for path in paths if path.strip()}
+    fixtures = {
+        path
+        for path in normalized
+        if path.startswith("src/") and "/tests/" in path and not path.endswith(".rs")
+    }
+    errors = [
+        f"test-only file included; exclude it in Cargo.toml: {path}"
+        for path in sorted((modules.test_only & normalized) | fixtures)
+    ]
+    errors.extend(
+        f"module missing from package: {path}"
+        for path in sorted(modules.shipped - normalized)
+    )
+    errors.extend(
+        f"could not find the file for a module declared in {declaration}"
+        for declaration in modules.unresolved
+    )
     return errors
 
 
@@ -247,6 +287,7 @@ def main(argv: list[str] | None = None) -> int:
         errors.extend(workspace_payload_errors(name, paths))
         if name == "bob-obsidian":
             errors.extend(root_include_bytes_errors(paths))
+            errors.extend(root_module_errors(paths, root_module_files()))
         if errors:
             for error in errors:
                 print(f"ERROR [{name}]: {error}", file=sys.stderr)

@@ -24,8 +24,17 @@ false. The release workflow passes the SHA and full=true through workflow_call.
 
 The lint job runs release-tool unit tests through check-release-tools. The package job
 uses Cargo package verification, checks that required notices are included, and keeps
-the archive below its size thresholds. CI does not run docs-check; the docs publishing
-pipeline owns that gate.
+the archive below its size thresholds: a warning above 8 MiB and a failure above 9 MiB.
+CI does not run docs-check; the docs publishing pipeline owns that gate.
+
+The package leaves out files under `src/` that only `#[cfg(test)]` code uses.
+`just package-check` walks the module tree and fails in two cases:
+
+- **A test-only file is packaged.** Name it `tests.rs` or `*_tests.rs`, or put it in a
+  `tests/` directory, and the existing `include` patterns in `Cargo.toml` leave it out.
+  Any other name needs its own `!` pattern there.
+- **A module that ships is missing.** This covers modules for every platform. Cargo's
+  own verification compiles on Linux and cannot notice a missing macOS module.
 
 ## Clippy policy
 

@@ -1520,6 +1520,56 @@ mod tests {
         );
     }
 
+    #[test]
+    fn carry_resolves_a_symlinked_parent_and_still_refuses_escapes() {
+        // macOS temp directories sit behind a `/var` symlink. Reach the same
+        // layout through an explicit one so every Unix host covers it.
+        let temp = TempDir::new("symlinked-parent");
+        let real = temp.path.join("real");
+        fs::create_dir_all(real.join("checkout")).expect("checkout");
+        fs::create_dir_all(real.join("vault")).expect("vault");
+        let alias = temp.path.join("alias");
+        symlink(&real, &alias).expect("symlinked parent");
+        let repo = alias.join("checkout");
+        let vault = alias.join("vault");
+        git_init(&repo);
+        git_init(&vault);
+        let markdown = "# Source\n";
+        let source = repo.join("doc.md");
+        fs::write(&source, markdown).expect("source");
+        fs::write(repo.join("inside.md"), "# Inside\n").expect("inside");
+        fs::write(real.join("outside.md"), "# Outside\n").expect("outside");
+        symlink(real.join("outside.md"), repo.join("escape.md"))
+            .expect("escaping symlink");
+
+        let classify = |target: &str| {
+            let pandoc = fake_pandoc(&temp, "pandoc", target);
+            let pass = prepare_with_carry(
+                Some(pandoc.as_os_str()),
+                &source,
+                &source,
+                &format!("{markdown}\n[read]({target})\n"),
+                &vault,
+                &temp.path.join("scratch"),
+                Some(("chat", "reading", markdown.as_bytes())),
+                false,
+            );
+            let [file] = pass.files.as_slice() else {
+                panic!("one manifest entry for {target}: {:?}", pass.files);
+            };
+            (file.kind, file.reason.clone())
+        };
+        assert_eq!(classify("inside.md"), (FileKind::Carried, None));
+        let outside = UnlinkReason::OutsideSourceRepository.as_label();
+        for target in ["escape.md", "../outside.md"] {
+            assert_eq!(
+                classify(target),
+                (FileKind::Unlinked, Some(outside.clone())),
+                "{target}"
+            );
+        }
+    }
+
     fn fake_pandoc(temp: &TempDir, name: &str, target: &str) -> PathBuf {
         let path = temp.path.join(name);
         fs::write(
@@ -2028,9 +2078,10 @@ mod tests {
         let source = repo.join("doc.md");
         fs::write(&source, "# Doc\n").expect("source");
         let scratch = temp.path.join("scratch");
+        let ctx = ResolveContext::new(&source, &vault);
         let plan = super::carry::prepare(
-            &repo,
-            &repo,
+            &ctx.source_dir,
+            &ctx.boundary,
             &vault,
             "chat",
             "reading",

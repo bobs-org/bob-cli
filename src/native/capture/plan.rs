@@ -4793,26 +4793,19 @@ fn attach_dry_run_sase_context(
     task_settings: &note_tasks::NoteTaskSettings,
     result: &mut CaptureItemResult,
 ) {
+    let absent = crate::native::note_tasks::sase_blocks::SaseBlock::Absent;
     let record = planner
         .loaded_texts(target)
         .map(|(original, _)| {
             let scan = note_tasks::scan(&original, task_settings);
             match scan.by_block_id(block_id) {
                 note_tasks::BlockIdLookup::Found(task) => {
-                    crate::native::agents::requests::SaseBlockRecord::from(
-                        scan.sase_block(task.line_index),
-                    )
+                    scan.sase_block(task.line_index).into()
                 }
-                _ => crate::native::agents::requests::SaseBlockRecord::from(
-                    &crate::native::note_tasks::sase_blocks::SaseBlock::Absent,
-                ),
+                _ => (&absent).into(),
             }
         })
-        .unwrap_or_else(|| {
-            crate::native::agents::requests::SaseBlockRecord::from(
-                &crate::native::note_tasks::sase_blocks::SaseBlock::Absent,
-            )
-        });
+        .unwrap_or_else(|| (&absent).into());
     result.existing_sase_block = Some(record);
     result.inferred_route = Some(route.to_string());
 }

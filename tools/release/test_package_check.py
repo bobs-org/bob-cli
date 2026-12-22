@@ -22,9 +22,12 @@ from package_check import (
     package_listing_errors,
     root_include_bytes_errors,
     root_include_bytes_inputs,
+    root_module_errors,
+    root_module_files,
     size_level,
     workspace_payload_errors,
 )
+from rust_modules import ModuleFiles
 
 
 class PackageCheckTests(unittest.TestCase):
@@ -37,6 +40,7 @@ class PackageCheckTests(unittest.TestCase):
         failure_threshold: int | None = None,
         argv: list[str] | None = None,
         github_actions: bool = False,
+        modules: ModuleFiles | None = None,
     ) -> tuple[int, str, str, list[list[str]], dict[str, int]]:
         """Run main with fake Cargo and small, real temporary package archives."""
         archive_contents = archive_contents or {}
@@ -93,6 +97,12 @@ class PackageCheckTests(unittest.TestCase):
                 )
                 stack.enter_context(
                     mock.patch("package_check.root_include_bytes_inputs", return_value=[])
+                )
+                stack.enter_context(
+                    mock.patch(
+                        "package_check.root_module_files",
+                        return_value=modules or ModuleFiles(),
+                    )
                 )
                 if warning_threshold is not None:
                     stack.enter_context(
@@ -200,6 +210,50 @@ class PackageCheckTests(unittest.TestCase):
         self.assertTrue(
             all(e.startswith("root include_bytes input missing") for e in errors)
         )
+
+    def test_root_archive_rejects_test_only_files_and_missing_modules(self) -> None:
+        modules = ModuleFiles(
+            shipped={"src/lib.rs", "src/mac.rs"},
+            test_only={"src/native/vectors.rs", "src/native/tests/unit.rs"},
+        )
+        self.assertEqual(root_module_errors(["/src/lib.rs", "src/mac.rs"], modules), [])
+        self.assertEqual(
+            root_module_errors(
+                [
+                    "src/lib.rs",
+                    "src/native/vectors.rs",
+                    "src/native/tests/fixtures/plan.json",
+                ],
+                modules,
+            ),
+            [
+                "test-only file included; exclude it in Cargo.toml: "
+                "src/native/tests/fixtures/plan.json",
+                "test-only file included; exclude it in Cargo.toml: "
+                "src/native/vectors.rs",
+                "module missing from package: src/mac.rs",
+            ],
+        )
+        unresolved = ModuleFiles(unresolved=["src/lib.rs: gone.rs"])
+        self.assertEqual(
+            root_module_errors([], unresolved),
+            ["could not find the file for a module declared in src/lib.rs: gone.rs"],
+        )
+
+    def test_main_fails_when_the_root_archive_holds_a_test_only_file(self) -> None:
+        code, _, stderr, _, _ = self._run_main_with_archives(
+            modules=ModuleFiles(test_only={"src/lib.rs"})
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("ERROR [bob-obsidian]: test-only file included", stderr)
+        self.assertNotIn("ERROR [bob-obsidian-assets]", stderr)
+
+    def test_root_module_tree_resolves_every_declaration(self) -> None:
+        modules = root_module_files()
+        self.assertEqual(modules.unresolved, [])
+        self.assertIn("src/lib.rs", modules.shipped)
+        self.assertIn("src/native/test_stub.rs", modules.test_only)
+        self.assertEqual(modules.shipped & modules.test_only, set())
 
     def test_size_thresholds_are_strictly_above_the_budget(self) -> None:
         self.assertEqual(size_level(WARN_BYTES), "ok")
