@@ -1034,6 +1034,14 @@ marker. Automated and ignored messages may refresh the mail note and do not
 hold or lift. Events and recovery evidence contain no body, snippet,
 subject, or task title.
 
+### See the count in Obsidian
+
+On desktop, the status bar shows a sealed envelope with the number of Gmail
+Tasks that are new or have a reply, and an opened envelope with the number that
+are due again. Click either one to go to its first task. Neither shows at zero.
+Both read what the last sync saved, so they are as current as `bob gmail sync`.
+See [Gmail task indicator](mail-link-marks.md#gmail-task-indicator).
+
 The stored hold is an exact `#awaiting_reply` tag plus one `[scheduled::]`
 nudge date. Display draws a future-dated `[?]` as a hollow paper plane
 ([Blocked-reason marks](blocked-marks.md)). Reconcile treats that date as an

@@ -1,15 +1,19 @@
 # Mail link marks
 
 This guide is the authoritative display contract for Gmail receipt chips and
-reply signals on task lines. The JavaScript mirror lives in bob-ledger-tools:
+reply signals on task lines, and for the Gmail task count in the status bar.
+The JavaScript mirror lives in bob-ledger-tools:
 `src/142i-mail-link-marks.js` (pure core),
+`src/142q-gmail-task-wires.js` (which mail notes a row is wired to),
 `src/142l-mail-archive-receipts.js` (archive-chip models and cached-list fold),
 `src/271e-plugin-mail-link-marks.js` (Live Preview, refresh, and toggle),
 `src/271f-plugin-mail-link-marks-reading.js` (rendered views),
 `src/142k-gmail-open-hint.js` (open-hint core) plus
-`src/271i-plugin-gmail-open-hint.js` (open-hint Live Preview chip), and
+`src/271i-plugin-gmail-open-hint.js` (open-hint Live Preview chip),
 `src/142j-no-reply-pills.js` plus `src/264b-plugin-no-reply-pills.js` (the
-no-reply pill, through the task-tag-marks machinery). The "Also: \<who\>
+no-reply pill, through the task-tag-marks machinery), and
+`src/295a-gmail-tasks-model.js` through `src/295e-gmail-tasks-actions.js` (the
+Gmail task indicator). The "Also: \<who\>
 replied" tooltip pip is part of the blocked-reason tooltip in
 `src/142c-block-marks-model.js`. Tests run the conformance vectors below
 verbatim. Ledger Tools adds no API namespace; it uses Bob Mail's optional
@@ -22,13 +26,14 @@ Without the plugin the vault looks exactly as it does today.
 ## What you see
 
 A task whose mail note says the ball is in Bryan's court wears a quiet reply
-badge after the mail link. A Ready row whose `#awaiting_reply` hold is due
+badge after the mail link, or at the end of the row when the link is in a child
+bullet. A Ready row whose `#awaiting_reply` hold is due
 or overdue replaces that tag with a muted no-reply pill. A row still held
 `[?]` for another reason after they reply adds one tooltip line on the
 blocked-reason mark. With the cursor on a line where Meta+Enter will open
 an email (a Gmail Task row, a line-borne mail link, a child hop, or a link-only
 Task Link hop to a Gmail Task), a muted `⌘↵ Gmail` chip sits at the end of that
-line.
+line. On desktop, the status bar counts the email tasks that need a look.
 
 ```text
 they replied
@@ -53,9 +58,12 @@ still blocked, they replied
   note is a mail note (`type: [[mail]]` or a string `gmail_thread_id`) and
   the turn facts prove the case. Unresolved links, missing cache, unknown
   turn, and thrown errors show no signal and no warning.
-- **One lookup, three surfaces.** The first mail wikilink on the line
-  supplies `who`, `turn`, and `turn_since` for the badge, the pill, and
-  the tooltip pip.
+- **One wire rule for replies.** The reply badge and the status-bar count
+  ask the same question of the same [wires](#which-mail-notes-a-row-is-wired-to),
+  so the count never includes a reply the row does not show.
+- **One lookup for the row's own link.** The no-reply pill and the tooltip pip
+  read `who`, `turn`, and `turn_since` from the first mail wikilink on the
+  row itself. They do not follow child bullets.
 - **The chip shows exactly where the keymap is live.** The `⌘↵ Gmail`
   chip appears iff the cursor line's Cmd+Enter press will open an email,
   driven by one shared availability predicate.
@@ -63,17 +71,33 @@ still blocked, they replied
   today's look for the badge. The no-reply pill follows Toggle task tag
   marks. The pip follows Toggle blocked-reason marks.
 
+## Which mail notes a row is wired to
+
+A `#task` row is wired to a mail note by either of these, in this order:
+
+1. a wikilink on the row itself, left to right;
+2. a direct child bullet that holds nothing but one wikilink, top to bottom.
+
+A note linked twice is one wire. Embeds, inline code, struck links, prose
+mentions, nested bullets, checkbox children, and fenced lines never wire. A bare
+`[[name]]` that could mean more than one note wires none of them.
+
+This is the [Mail Close Card](mail-close-card.md) predicate, and both run the
+`P-*` vectors in `tests/fixtures/mail_close/vectors.json`. One case is stricter
+here: a struck link on the row itself does not wire, although
+`bob gmail sync` still watches its thread.
+
 ## Reply badge
 
-The badge sits after the task's mail link: `↩ <who> · <age>`, for example
-`↩ Ada · 2h`. `<who>` is the mail note's `who`, first line, trimmed, with
+The badge sits after the mail link that has the reply: `↩ <who> · <age>`, for
+example `↩ Ada · 2h`. `<who>` is the mail note's `who`, first line, trimmed, with
 `::` folded to `:`. It is omitted when unknown (`↩ 2h`). `<age>` is the
 elapsed time from `turn_since` to now: `now`, `Nm`, `Nh`, or `Nd`.
 
 It shows when **all** of these hold:
 
-1. The line is a `#task` line (quote-aware `freshnessTaskStatus`).
-2. A non-embedded wikilink on the line resolves to a mail note whose
+1. The line is a checkbox row with an exact `#task` tag.
+2. One of its [wires](#which-mail-notes-a-row-is-wired-to) is a mail note whose
    `turn` is `yours` (their move or a bounce, so the ball is in Bryan's
    court).
 3. `turn_since` is later than the task's `[fresh::]` date. A same-day tie
@@ -81,6 +105,9 @@ It shows when **all** of these hold:
    `fresh ≤ unblocked ≤ today` tie rule. A task with no `[fresh::]` shows
    the badge whenever `turn: yours`.
 4. The session toggle is on.
+
+A row shows at most one badge, for the first wire that meets rules 2 and 3. A
+quiet first link no longer hides a reply on the second.
 
 The badge disappears after the next freshness stamp (a `[fresh::]` on or
 after `turn_since`'s calendar date, with no same-day `[unblocked:: today]`
@@ -91,10 +118,13 @@ Host:
 text content exactly the badge label. No `title` attribute. Listener-free
 DOM builder. Gate: `body.bob-mail-link-marks`.
 
-Live Preview: a zero-width `Decoration.widget` at the closing `]]`,
-`side: 1`. The cursor on the link reveals the raw `[[…]]`; the badge
-stays put. Reading view inserts the host after the link's
-`a.internal-link`.
+Live Preview: a zero-width `Decoration.widget`, `side: 1`. A link on the row
+puts it at that link's closing `]]`; a child bullet puts it at the end of the
+task row, before any archive chip. The cursor on the link reveals the raw
+`[[…]]`; the badge stays put. Reading view inserts the host after the link's
+`a.internal-link`, or at the end of the row's own text above its nested list.
+It finds each row's source line from the item's `data-line`, because the
+section text Obsidian supplies is the whole note.
 
 ## Archive receipt chip
 
@@ -202,6 +232,79 @@ no-reply pill (`color-mix` of `--text-muted` at 12%,
 never changes line height. Hidden by
 `body:not(.bob-mail-link-marks)`. Live Preview only.
 
+## Gmail task indicator
+
+On desktop, a small `bob-gmail-tasks` item sits in the status bar between the
+review footer and the Keep item. It has up to two pills:
+
+```text
+(✉ 2)›(◇ 1)      ✉ sealed envelope: new or replied
+                 ◇ stands in for an opened envelope: due again
+```
+
+An **email task** is an open `#task` row (`[ ]`, `[*]`, `[/]`, `[?]`) with at
+least one [wire](#which-mail-notes-a-row-is-wired-to).
+
+| Count | An email task is in it when |
+| --- | --- |
+| **New or replied** | its [freshness state](freshness.md) is `new`, or the reply badge rule fires for any of its wires |
+| **Due again** | it is not in the first count, and its freshness state is `resurfaced` or `rotten` |
+
+- A task counts once, however many threads it is wired to. Two tasks on one
+  thread count twice. The two counts are never added together.
+- Closed rows, `#hide` rows, fenced and frontmatter lines, and notes whose path
+  contains `_conflicts` or `_templates` never count.
+- Next and In Progress rows count only for a reply. Being due for their daily
+  lane review does not light the pill.
+- Blocked rows count only for a reply too. A follow-up whose date has come is
+  due again once `bob task reconcile` returns it to Ready.
+- The words are "new", "replied", and "due again". Bob records decisions, not
+  reads, so opening an email clears nothing and Gmail's own unread label plays
+  no part. Confirming, holding, or closing the task clears it.
+
+**Where the facts come from.** The published freshness memo, the mail notes'
+cached frontmatter, and a small index of child bullets read through the vault's
+cache. Counting makes no Gmail call, starts no process, polls nothing, and
+writes nothing.
+
+**Order and copy.** New or replied lists the oldest `turn_since` first, then
+created date, then path and line. Due again follows the `]s` walk. Each pill's
+tooltip has a summary line, up to three tasks, and `+N more`:
+
+```text
+4 new or replied email tasks        3 email tasks due again
+↩ Ada · 9d — job                    Follow-up due · Ada — house
+New · Bo — job                      Returned today · Bo — house
+↩ Cy · 2d — job                     Stale 2d · Bo — house
++1 more
+```
+
+Screen readers hear only the summary line. Sender names are drawn as text.
+
+| Situation | What shows |
+| --- | --- |
+| Tasks or Today is not ready, or the first child-bullet reads are still out | nothing |
+| Both counts are zero | nothing, and the gap closes |
+| Facts are being rebuilt | the last complete counts, never a partial total |
+| A recount fails after an earlier success | a muted `✉ –` named "Email task count unavailable" |
+
+**Actions.** Clicking a pill goes to its first task, and clicking again goes to
+the next one and wraps. Right-click offers **Go to oldest new or replied task**,
+**Go to first task due again**, and **Hide until restart**.
+`go-to-next-gmail-task` steps through both lists and works while the item is
+hidden; `toggle-gmail-task-indicator` lasts for the session.
+
+Before moving, the click finds the row again in the live note by its block ID,
+or else by its exact text, and checks that it still belongs to that list. If it
+does not, nothing moves and a Notice says "Gmail tasks changed — try again".
+A missing note shows a Notice and creates nothing. No action stamps freshness,
+changes a lane, advances the `]s` walk, or opens Gmail.
+
+**Known limit.** `[fresh::]` holds only a date. A reply that arrives later on
+the day a Next or In Progress task was confirmed therefore stays dark, on the
+badge and the pill alike, until that lane's next review. Ready and held rows do
+not have this gap, because the sync marks them `[unblocked:: today]`.
+
 ## Anatomy and look
 
 - Reply badge: interface font, `0.8em`, muted ink
@@ -216,6 +319,11 @@ never changes line height. Hidden by
   `border-radius: 999px`, `padding: 0.05em 0.45em`,
   `margin-inline-start: 0.35em`, `user-select: none`. Never changes line
   height.
+- Gmail task indicator: Keep's pill geometry at `12px`, never flexing. New or
+  replied is Lucide `mail` on a 15% `--color-red` wash with a 30% border. Due
+  again is Lucide `mail-open` in `--color-orange` with a dashed 45% border and
+  no wash. A faint chevron joins the two only when both show. A changed count
+  fades in over 240ms, unless reduced motion is on.
 - Toggles: `body:not(.bob-mail-link-marks) .bob-mail-reply-badge { display: none; }`.
   The no-reply pill is gone when task tag marks are off. The open hint is
   gone when mail link marks are off.
@@ -240,6 +348,13 @@ The linked note has `type: [[mail]]`, `who: Ada`, unless a row says otherwise.
 | ML8 | ML1, toggle off                                                                                           | none                              |
 | ML9 | ML1 with empty `who`                                                                                      | `↩ 2h`                            |
 | ML10 | ``- [ ] #task `[[mail/x]]` ``, `turn: yours`                                                              | none (inline code)                |
+| ML11 | `- [ ] #task Reply` with a direct link-only child `- A`, facts as ML1                                     | `↩ Ada · 2h` at the end of the task row |
+| ML12 | `- [ ] #task C then A today`; `C` is a mail note with `turn: theirs`                                      | `↩ Ada · 2h` after `A`            |
+| ML13 | `- [ ] #task B A` plus child `- A`; `B` is `who: Bo`, `turn: yours`, `turn_since: 2026-11-05T16:00:00`     | one badge, `↩ Bo · 2d`, after `B` |
+| ML14 | `- [ ] #task C` plus child `- A`                                                                          | `↩ Ada · 2h` at the end of the task row |
+| ML15 | `A` only in a checkbox child, a nested bullet, a prose child, a struck child, or an embedded child        | none                              |
+| ML16 | `A` struck on the row, only in a fenced child, or on a row tagged `#tasks`                                | none                              |
+| ML17 | `[[lease]]` where two mail notes are named `lease`                                                       | none (ambiguous)                  |
 
 **AR — Gmail archive receipt chip.** `R` is a ready cache row for the exact
 linked note/account/thread with one owned receipt at
@@ -321,10 +436,36 @@ bob-mail capability on.
 | GO16 | Task Link to a task row with a link-only child mail bullet   | chip (hop-then-child-hop) |
 | GO18 | Highlights target claims the line (`api.highlightsCue`)      | none |
 
+**GI — Gmail task indicator.**
+
+Today is Sat 2026-11-07 and `A` links Ada's thread. "Their turn" is
+`turn: theirs`; "replied" is `turn: yours` at the stated time. The stamp is
+`[fresh::]`.
+
+| #   | Task                                                                        | Expected                       |
+| --- | --------------------------------------------------------------------------- | ------------------------------ |
+| GI1 | Unconfirmed Ready task, either turn                                         | new or replied                 |
+| GI2 | Replied Nov 5, stamped Oct 20, so also past its interval                    | new or replied, not also due   |
+| GI3 | Replied and stamped today, with `[unblocked:: 2026-11-07]`                   | new or replied                 |
+| GI4 | GI3 without the marker                                                      | dark (the known limit)         |
+| GI5 | Replied, stamped and marked `[unblocked::]` on Nov 6, seen on Nov 7         | due again                      |
+| GI6 | Ready again: `#awaiting_reply` scheduled Nov 6 and stamped Nov 4; or a deferral due today | due again           |
+| GI7 | Their turn, stamped Oct 29                                                  | due again                      |
+| GI8 | `[?]` held to Nov 20 and stamped Nov 4, replied Nov 5                       | new or replied                 |
+| GI9 | `[?]` with a future hold, or with no newer reply                            | dark                           |
+| GI10 | `[*]` or `[/]` due only for its daily review                               | dark                           |
+| GI11 | `A` in a direct link-only child                                            | counted                        |
+| GI12 | `A` in a checkbox child, a nested bullet, or a prose child                 | dark                           |
+| GI13 | One task wired to two threads                                              | 1                              |
+| GI14 | Two tasks wired to one thread                                              | 2                              |
+| GI15 | Closed row, `_conflicts` or `_templates` path, `#hide`, fenced, or frontmatter | dark                        |
+
 Verification: ML, NR, and AP are covered by
 `scripts/test-ledger-tools-mail-link-marks.cjs` and
 `scripts/test-ledger-tools-no-reply-pills.cjs` in bob-plugins, GO by
 `scripts/test-ledger-tools-gmail-open-hint.cjs`, plus the block-marks
-tooltip tests. The daily-note Gmail sync trigger is covered by
+tooltip tests. GI and the shared `P-*` wire vectors are covered by
+`scripts/test-ledger-tools-gmail-tasks.cjs`, and the pill's look by
+`scripts/preview-walker-footer.cjs`. The daily-note Gmail sync trigger is covered by
 `scripts/test-ledger-tools-gcal-events.cjs`; AR and the morning notice are
 covered by the corresponding archive-chip and Gmail-sync Node suites.
