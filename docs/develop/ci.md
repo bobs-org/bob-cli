@@ -52,10 +52,15 @@ The Release trigger covers the version bump, because the release train pushes wi
 | needed | ubuntu-latest | Take master's tip; skip the rest when a published build has the same build inputs |
 | build | macos-latest | Stamp and compile the release binaries, check `bob --version`, and pack them |
 | publish | ubuntu-latest | Create the prerelease if it is missing, upload the archive, and prune to 30 builds |
+| retry | ubuntu-latest | Start a new run when the build never got a macOS runner |
 
 A running build always finishes. At most one run waits, and it builds the newest commit.
 Re-running a failed job removes a half-finished upload first and never replaces a
 finished one.
+
+GitHub drops a job that waits 15 minutes for a macOS runner, and the build then shows as
+cancelled with no steps. The retry job starts up to four more runs in a row. A build that
+fails on a runner is not retried, because it needs a fix.
 
 `scripts/lib/ci_build/` is the contract between the workflow and the installer: asset
 names, the four binaries, and `BUILD_INPUTS`, the paths that can change `bob`. A new

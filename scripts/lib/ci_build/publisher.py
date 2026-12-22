@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-"""The CI side: decide whether to build, then publish to the rolling prerelease."""
+"""The CI side: decide whether to build, publish to the prerelease, and retry."""
 
 import json
 import subprocess
@@ -12,12 +12,15 @@ from ci_build.contract import (
     KEEP_BUILDS,
     RELEASE_TAG,
     REPO_SLUG,
+    WORKFLOW_FILE,
     asset_name,
     choose,
     parse_builds,
 )
 from ci_build.gitrepo import Repo
 
+_BUILD_JOB = "build"
+_MAX_RETRIES = 4
 _TITLE = "Mac builds of master"
 _NOTES = f"""\
 Apple silicon builds of `master`, downloaded by `just install`. These are not Bob \
@@ -113,3 +116,23 @@ def publish(archive: Path, sha: str) -> list[str]:
         _delete_asset(build.asset_id)
         log.append(f"pruned {build.name}")
     return log
+
+
+def retry(run_id: int, retries: int) -> str:
+    """Start another run if GitHub never gave *run_id*'s build a runner."""
+    path = f"repos/{REPO_SLUG}/actions/runs/{run_id}/jobs"
+    jobs = json.loads(_gh_ok("api", path))["jobs"]
+    build = next((job for job in jobs if job["name"] == _BUILD_JOB), None)
+    if build is None:
+        raise PublishError(f"run {run_id} has no {_BUILD_JOB} job")
+    if build["runner_id"]:
+        return "the build ran and failed, so it needs a fix, not a retry"
+    if retries >= _MAX_RETRIES:
+        raise PublishError(f"no macOS runner after {retries} retries; giving up")
+    _gh_ok(
+        "workflow", "run", WORKFLOW_FILE,
+        "--repo", REPO_SLUG,
+        "--ref", "master",
+        "--field", f"retry={retries + 1}",
+    )  # fmt: skip
+    return f"no macOS runner was free; started retry {retries + 1} of {_MAX_RETRIES}"

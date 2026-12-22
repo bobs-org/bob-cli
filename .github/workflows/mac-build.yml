@@ -12,6 +12,10 @@
 # replaces older ones. Every job works on master's tip when `needed` ran, not
 # on the commit that triggered the run.
 #
+# GitHub drops a job that gets no macOS runner within 15 minutes. `retry` then
+# starts a new run, a few times at most. A build that fails on a runner does not
+# retry.
+#
 # scripts/lib/ci_build holds the logic shared with the installer.
 #
 # Action pins below were resolved with
@@ -24,6 +28,11 @@ on:
   push:
     branches: [master]
   workflow_dispatch:
+    inputs:
+      retry:
+        description: Retries so far; the workflow sets this itself
+        type: number
+        default: 0
   workflow_run:
     workflows: [Release]
     types: [completed]
@@ -134,3 +143,26 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ needs.needed.outputs.sha }}
         run: python3 -B scripts/lib/ci_build publish --dir dist --sha "$SHA"
+
+  retry:
+    name: retry
+    needs: [build]
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/master'
+      && (needs.build.result == 'cancelled' || needs.build.result == 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Check out master
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: master
+
+      - name: Start another run if the build never got a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RETRY: ${{ inputs.retry || 0 }}
+        run: python3 -B scripts/lib/ci_build retry --run-id "$GITHUB_RUN_ID" --retry "$RETRY"

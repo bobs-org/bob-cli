@@ -63,6 +63,11 @@ def cmd_publish(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_retry(args: argparse.Namespace) -> int:
+    sys.stdout.write(publisher.retry(args.run_id, args.retry) + "\n")
+    return 0
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ci_build", description="Build, publish, and install Mac builds of master."
@@ -103,6 +108,13 @@ def _build_parser() -> argparse.ArgumentParser:
     publish.add_argument("-d", "--dir", required=True, metavar="DIR")
     publish.add_argument("-s", "--sha", required=True, metavar="SHA")
     publish.set_defaults(func=cmd_publish)
+
+    retry = sub.add_parser(
+        "retry", help="Start another CI run if the build never got a runner."
+    )
+    retry.add_argument("-i", "--run-id", required=True, type=int, metavar="ID")
+    retry.add_argument("-n", "--retry", default=0, type=int, metavar="COUNT")
+    retry.set_defaults(func=cmd_retry)
     return parser
 
 

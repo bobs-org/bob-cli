@@ -139,5 +139,41 @@ class NeededTests(PublisherCase):
                 self.needed()
 
 
+class RetryTests(unittest.TestCase):
+    def retry(self, runner_id: int, retries: int = 0) -> tuple[str, list[tuple]]:
+        calls = []
+        jobs = {"jobs": [
+            {"name": "needed", "runner_id": 7},
+            {"name": "build", "runner_id": runner_id},
+        ]}  # fmt: skip
+
+        def gh(*args: str) -> subprocess.CompletedProcess:
+            calls.append(args)
+            return subprocess.CompletedProcess(args, 0, json.dumps(jobs), "")
+
+        with mock.patch.object(publisher, "_gh", gh):
+            try:
+                return publisher.retry(42, retries), calls
+            except publisher.PublishError as exc:
+                return f"error: {exc}", calls
+
+    def test_a_dropped_build_starts_a_counted_run(self) -> None:
+        message, calls = self.retry(0, 1)
+        self.assertIn("retry 2 of 4", message)
+        self.assertIn("/actions/runs/42/jobs", calls[0][1])
+        self.assertEqual(calls[1][:3], ("workflow", "run", "mac-build.yml"))
+        self.assertIn("retry=2", calls[1])
+
+    def test_a_build_that_ran_is_not_retried(self) -> None:
+        message, calls = self.retry(9)
+        self.assertIn("needs a fix", message)
+        self.assertEqual(len(calls), 1)
+
+    def test_retries_stop(self) -> None:
+        message, calls = self.retry(0, 4)
+        self.assertIn("error: no macOS runner after 4 retries", message)
+        self.assertEqual(len(calls), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

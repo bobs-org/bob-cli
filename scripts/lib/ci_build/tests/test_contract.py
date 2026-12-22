@@ -67,9 +67,17 @@ class RepositoryContractTests(unittest.TestCase):
         self.assertIn("group: mac-build", self.workflow)
         self.assertIn("cancel-in-progress: false", self.workflow)
         jobs = self.workflow.split("\njobs:\n", 1)[1]
-        self.assertEqual(jobs.count("runs-on:"), 3)
-        self.assertEqual(jobs.count("github.ref == 'refs/heads/master'"), 3)
+        self.assertEqual(jobs.count("runs-on:"), 4)
+        self.assertEqual(jobs.count("github.ref == 'refs/heads/master'"), 4)
         self.assertEqual(self.workflow.count("contents: write"), 1)
+
+    def test_workflow_retries_only_after_the_build(self) -> None:
+        self.assertIn("\n    name: build\n", self.workflow)
+        retry = self.workflow.split("\n  retry:\n", 1)[1]
+        self.assertIn("needs: [build]", retry)
+        self.assertIn("!cancelled()", retry)
+        self.assertEqual(self.workflow.count("actions: write"), 1)
+        self.assertIn("actions: write", retry)
 
     def test_workflow_pins_every_action(self) -> None:
         uses = re.findall(r"uses: (\S+)", self.workflow)
