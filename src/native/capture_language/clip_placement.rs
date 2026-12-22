@@ -867,33 +867,44 @@ fn clip_on_all_link_tail(parent_raw: &str) -> ClipRefusal {
     ClipRefusal::with_rewrite(
         "clip_on_all_link_tail",
         clip_on_all_link_tail_error(),
-        all_link_tail_clip_rewrite(parent_raw),
+        all_link_tail_clip_rewrite(parent_raw, 0),
     )
 }
 
+/// Move the tail line's clip onto a new Work Log bullet. `base` is the
+/// line's offset in the draft.
 pub(crate) fn all_link_tail_clip_rewrite(
     parent_raw: &str,
+    base: usize,
 ) -> DiagnosticRewrite {
-    let trimmed = parent_raw.trim();
-    let without_clip = strip_trailing_clip_token(trimmed);
+    let (without_clip, clip) = split_clip_token(parent_raw);
     DiagnosticRewrite {
-        start: 0,
-        end: parent_raw.len(),
-        replacement: format!("{without_clip}\n- %c"),
-        label: "Put %c on a Work Log bullet".to_string(),
+        start: base,
+        end: base + parent_raw.len(),
+        replacement: format!("{without_clip}\n- {clip}"),
+        label: format!("Put {clip} on a Work Log bullet"),
     }
 }
 
-fn strip_trailing_clip_token(text: &str) -> String {
-    let trimmed = text.trim_end();
-    let Some(start) = trimmed.rfind("%c") else {
-        return trimmed.to_string();
+/// Lift the line's clip directive out of `text`: the rest of the line, and
+/// the whole token as typed. A line without one keeps the plain `%c` its
+/// rewrite moves.
+fn split_clip_token(text: &str) -> (String, &str) {
+    let span = super::directive::scan_line(text, 0)
+        .into_iter()
+        .find(|occurrence| occurrence.clip_request().is_some())
+        .map(|occurrence| occurrence.span().clone());
+    let Some(span) = span else {
+        return (text.trim().to_string(), "%c");
     };
-    let rest = &trimmed[start + 2..];
-    if rest.bytes().all(|byte| byte.is_ascii_digit()) {
-        return trimmed[..start].trim_end().to_string();
-    }
-    trimmed.to_string()
+    let before = text[..span.start].trim();
+    let after = text[span.end..].trim();
+    let rest = [before, after]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    (rest, &text[span])
 }
 
 /// Clip request whose token span sits inside `[start, end)`.
@@ -1009,12 +1020,10 @@ pub(crate) fn placeholder_bullet_depth(
     body.trim().is_empty().then_some(depth)
 }
 
-/// True when `token` is a complete `%c` / `%c<N>` clip directive.
+/// True when `token` is a clip directive, `%c[N][!]`, or a malformed
+/// spelling of one (`%c03`), whose own diagnostic teaches the fix.
 pub(crate) fn is_clip_token(token: &str) -> bool {
-    token == "%c"
-        || token.strip_prefix("%c").is_some_and(|rest| {
-            !rest.is_empty() && rest.bytes().all(|byte| byte.is_ascii_digit())
-        })
+    super::directive::parse_clip_token(token).is_some()
 }
 
 /// Collect per-physical-line clip facts for the shared descriptor.
@@ -1607,15 +1616,14 @@ pub(crate) fn finish_line_owned_clips(
 /// Deterministic split rewrite for `!route:block-id %c`: the clip becomes
 /// its own item above the completion.
 fn split_completion_rewrite(parent_raw: &str) -> Option<DiagnosticRewrite> {
-    let trimmed = parent_raw.trim();
-    if !trimmed.starts_with('!') {
+    let (completion, clip) = split_clip_token(parent_raw);
+    if !completion.starts_with('!') {
         return None;
     }
-    let completion = trimmed.to_string();
     Some(DiagnosticRewrite {
         start: 0,
         end: parent_raw.len(),
-        replacement: format!("%c\n\n{completion}"),
+        replacement: format!("{clip}\n\n{completion}"),
         label: "Split into two items".to_string(),
     })
 }
@@ -1733,6 +1741,23 @@ mod tests {
             assert_eq!(refusal.code, code);
             assert_eq!(code_for_clip_message(&refusal.message), Some(code));
         }
+    }
+
+    #[test]
+    fn rewrites_move_the_whole_clip_token() {
+        for (raw, base, start, replacement) in [
+            ("x= @a:b %c3!", 7, 7, "x= @a:b\n- %c3!"),
+            ("%c! x= @a:b", 0, 0, "x= @a:b\n- %c!"),
+            ("x= @a:b %c", 0, 0, "x= @a:b\n- %c"),
+        ] {
+            let rewrite = all_link_tail_clip_rewrite(raw, base);
+            assert_eq!(rewrite.start, start, "{raw}");
+            assert_eq!(rewrite.end, base + raw.len(), "{raw}");
+            assert_eq!(rewrite.replacement, replacement, "{raw}");
+        }
+        let split = split_completion_rewrite("!a:b %c2!").expect("rewrite");
+        assert_eq!(split.replacement, "%c2!\n\n!a:b");
+        assert_eq!(split_completion_rewrite("a:b %c"), None);
     }
 
     #[test]

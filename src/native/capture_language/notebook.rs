@@ -1280,8 +1280,14 @@ fn notebook_sub_bullets(
             super::draft::AuthoredLineClass::Item(authored) => {
                 let raw = authored.body.trim().to_string();
                 // A consumed `%c` must not leak into the note body.
-                let body = if raw.contains("%c") {
-                    strip_clip_tokens(&raw).trim().to_string()
+                let clipped = super::clip_placement::clip_request_in_range(
+                    &occurrences,
+                    line.raw.start,
+                    line.raw.end,
+                )
+                .is_some();
+                let body = if clipped {
+                    strip_clip_tokens(&raw)
                 } else {
                     raw
                 };
@@ -1571,15 +1577,18 @@ fn notebook_kind(claim: &NotebookClaim) -> CaptureKind {
     }
 }
 
+/// Drop the clip directives from a body whose other markers are already
+/// gone. The lexer decides which tokens those are, so a `%c` in the middle
+/// of the prose stays.
 fn strip_clip_tokens(body: &str) -> String {
+    let clips = super::directive::scan_line(body, 0)
+        .into_iter()
+        .filter(|occurrence| occurrence.clip_request().is_some())
+        .map(|occurrence| occurrence.span().clone())
+        .collect::<Vec<_>>();
     super::model::tokenize_with_spans(body)
         .into_iter()
-        .filter(|token| {
-            !token
-                .text
-                .strip_prefix("%c")
-                .is_some_and(|rest| rest.chars().all(|ch| ch.is_ascii_digit()))
-        })
+        .filter(|token| !clips.contains(&(token.start..token.end)))
         .map(|token| token.text)
         .collect::<Vec<_>>()
         .join(" ")

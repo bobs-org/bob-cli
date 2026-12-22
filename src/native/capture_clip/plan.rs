@@ -5,7 +5,7 @@ use chrono::NaiveDateTime;
 use super::{
     files::{
         classify_path_candidate, is_path_token, plan_attachments, plan_snippet,
-        AttachmentLimits, PathState,
+        AttachmentLimits, PathState, SnippetBody,
     },
     model::{ClipPlanError, FileReservations},
     render::{inline_output, lines_output},
@@ -151,6 +151,7 @@ pub(crate) fn plan(
         now,
         indent,
         ClipRowStyle::ParentLine,
+        false,
         &mut reservations,
     )
     .map_err(|error| error.to_string())
@@ -158,13 +159,15 @@ pub(crate) fn plan(
 
 /// Plan one site's live clipboard value. `style` decides whether a
 /// leading checkbox stays (the grammar-40 parent line) or is escaped (a
-/// new line-owned anchor).
+/// new line-owned anchor). `as_file` (`%c!`) saves the text as a linked
+/// note instead of filing it by shape.
 pub(crate) fn plan_with_reservations(
     bob_dir: &Path,
     clipboard: &str,
     now: NaiveDateTime,
     indent: &str,
     style: ClipRowStyle,
+    as_file: bool,
     reservations: &mut ClipReservations,
 ) -> Result<ClipPlan, ClipPlanError> {
     plan_with_reservations_and_limits(
@@ -173,6 +176,7 @@ pub(crate) fn plan_with_reservations(
         now,
         indent,
         style,
+        as_file,
         reservations,
         AttachmentLimits::default(),
     )
@@ -193,6 +197,7 @@ pub(crate) fn plan_with_limits(
         now,
         indent,
         ClipRowStyle::ParentLine,
+        false,
         &mut reservations,
         limits,
     )
@@ -204,11 +209,15 @@ fn plan_with_reservations_and_limits(
     now: NaiveDateTime,
     indent: &str,
     style: ClipRowStyle,
+    as_file: bool,
     reservations: &mut ClipReservations,
     limits: AttachmentLimits,
 ) -> Result<ClipPlan, ClipPlanError> {
     with_new_reservations(reservations, |files| {
-        plan_entry(bob_dir, clipboard, now, indent, style, files, limits)
+        plan_entry(
+            bob_dir, clipboard, now, indent, style, as_file, "%c!", files,
+            limits,
+        )
     })
 }
 
@@ -226,6 +235,7 @@ pub(crate) fn plan_history(
         now,
         indent,
         ClipRowStyle::ParentLine,
+        false,
         &mut reservations,
         None,
     )
@@ -233,12 +243,14 @@ pub(crate) fn plan_history(
 }
 
 /// Plan one site's newest-first history values with the site's `style`.
+/// `as_file` (`%c<N>!`) saves each value as its own linked note.
 pub(crate) fn plan_history_with_reservations(
     bob_dir: &Path,
     history: &AgreedClipboardHistory,
     now: NaiveDateTime,
     indent: &str,
     style: ClipRowStyle,
+    as_file: bool,
     reservations: &mut ClipReservations,
 ) -> Result<ClipPlan, ClipPlanError> {
     plan_history_values_with_reservations(
@@ -247,6 +259,7 @@ pub(crate) fn plan_history_with_reservations(
         now,
         indent,
         style,
+        as_file,
         reservations,
         Some(ClipHistoryOutput::from_rows(
             history.provider,
@@ -262,12 +275,14 @@ fn plan_history_values_with_reservations(
     now: NaiveDateTime,
     indent: &str,
     style: ClipRowStyle,
+    as_file: bool,
     reservations: &mut ClipReservations,
     history: Option<ClipHistoryOutput>,
 ) -> Result<ClipPlan, ClipPlanError> {
     let start = reservations.files.files.len();
     let source_check_start = reservations.files.attachment_source_checks.len();
     let warning_start = reservations.files.warnings.len();
+    let file_token = format!("%c{}!", clipboards.len());
     let entries = clipboards
         .iter()
         .enumerate()
@@ -278,6 +293,8 @@ fn plan_history_values_with_reservations(
                 now,
                 indent,
                 style,
+                as_file,
+                &file_token,
                 &mut reservations.files,
                 AttachmentLimits::default(),
             )
@@ -305,6 +322,7 @@ fn plan_history_values_with_reservations(
             lines,
             attachments,
             snippet: None,
+            snippet_preview: None,
             entries,
             history,
         },
@@ -316,15 +334,31 @@ fn plan_history_values_with_reservations(
     })
 }
 
+/// Plan one clipboard value. `file_token` is the site's own spelling with
+/// `!`, offered when a copied path cannot be attached.
 fn plan_entry(
     bob_dir: &Path,
     clipboard: &str,
     now: NaiveDateTime,
     indent: &str,
     style: ClipRowStyle,
+    as_file: bool,
+    file_token: &str,
     reservations: &mut FileReservations,
     limits: AttachmentLimits,
 ) -> Result<ClipOutput, ClipPlanError> {
+    // `!` means text, always: a path is never read and a list never splits.
+    if as_file {
+        return plan_snippet(
+            bob_dir,
+            clipboard,
+            now,
+            indent,
+            SnippetBody::Fenced,
+            reservations,
+        )
+        .map_err(ClipPlanError::Other);
+    }
     let lines = clipboard.split('\n').collect::<Vec<_>>();
     let path_states = lines
         .iter()
@@ -347,7 +381,7 @@ fn plan_entry(
             .find(|state| matches!(state, PathState::Missing(_)))
         {
             return Err(ClipPlanError::Other(format!(
-                "clipboard attachment does not exist: {}",
+                "clipboard attachment does not exist: {}; write `{file_token}` to save the path as text",
                 path.display()
             )));
         }
@@ -375,8 +409,15 @@ fn plan_entry(
 
     if lines.len() == 1 {
         return if lines[0].chars().count() > MAX_INLINE_CHARACTERS {
-            plan_snippet(bob_dir, clipboard, now, indent, reservations)
-                .map_err(ClipPlanError::Other)
+            plan_snippet(
+                bob_dir,
+                clipboard,
+                now,
+                indent,
+                SnippetBody::Verbatim,
+                reservations,
+            )
+            .map_err(ClipPlanError::Other)
         } else {
             Ok(inline_output(lines[0], indent, style))
         };
@@ -386,8 +427,15 @@ fn plan_entry(
         || lines.iter().any(|line| line.trim().is_empty())
         || lines.iter().any(|line| is_structural_line(line))
     {
-        return plan_snippet(bob_dir, clipboard, now, indent, reservations)
-            .map_err(ClipPlanError::Other);
+        return plan_snippet(
+            bob_dir,
+            clipboard,
+            now,
+            indent,
+            SnippetBody::Verbatim,
+            reservations,
+        )
+        .map_err(ClipPlanError::Other);
     }
 
     Ok(lines_output(&lines, indent, style))

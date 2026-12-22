@@ -233,15 +233,13 @@ fn extracts_retired_schedule_from_terminal_region() {
 #[test]
 fn extracts_clip_and_schedule_markers_from_terminal_region() {
     let cases = [
-        ("body %c", "body", None, None, ClipRequest::Current, None),
+        ("body %c", "body", None, None, ClipRequest::current(), None),
         (
             "body %c20",
             "body",
             None,
             None,
-            ClipRequest::History {
-                count: NonZeroUsize::new(20).expect("nonzero"),
-            },
+            ClipRequest::from_count(NonZeroUsize::new(20).expect("nonzero")),
             None,
         ),
         (
@@ -249,7 +247,7 @@ fn extracts_clip_and_schedule_markers_from_terminal_region() {
             "body",
             Some("notes"),
             None,
-            ClipRequest::Current,
+            ClipRequest::current(),
             None,
         ),
         (
@@ -257,7 +255,7 @@ fn extracts_clip_and_schedule_markers_from_terminal_region() {
             "body",
             Some("groceries"),
             Some(1),
-            ClipRequest::Current,
+            ClipRequest::current(),
             None,
         ),
         (
@@ -265,7 +263,7 @@ fn extracts_clip_and_schedule_markers_from_terminal_region() {
             "body",
             Some("groceries"),
             Some(1),
-            ClipRequest::Current,
+            ClipRequest::current(),
             None,
         ),
         (
@@ -273,7 +271,7 @@ fn extracts_clip_and_schedule_markers_from_terminal_region() {
             "body",
             Some("groceries"),
             Some(1),
-            ClipRequest::Current,
+            ClipRequest::current(),
             None,
         ),
         (
@@ -281,7 +279,7 @@ fn extracts_clip_and_schedule_markers_from_terminal_region() {
             "body",
             Some("groceries"),
             Some(1),
-            ClipRequest::Current,
+            ClipRequest::current(),
             None,
         ),
         (
@@ -289,7 +287,7 @@ fn extracts_clip_and_schedule_markers_from_terminal_region() {
             "body",
             Some("groceries"),
             Some(1),
-            ClipRequest::Current,
+            ClipRequest::current(),
             None,
         ),
         (
@@ -297,7 +295,7 @@ fn extracts_clip_and_schedule_markers_from_terminal_region() {
             "body",
             Some("groceries"),
             None,
-            ClipRequest::Current,
+            ClipRequest::current(),
             None,
         ),
         (
@@ -305,7 +303,7 @@ fn extracts_clip_and_schedule_markers_from_terminal_region() {
             "body",
             Some("dev"),
             None,
-            ClipRequest::Current,
+            ClipRequest::current(),
             None,
         ),
         (
@@ -313,7 +311,7 @@ fn extracts_clip_and_schedule_markers_from_terminal_region() {
             "body",
             Some("notes"),
             None,
-            ClipRequest::Current,
+            ClipRequest::current(),
             None,
         ),
         (
@@ -321,9 +319,7 @@ fn extracts_clip_and_schedule_markers_from_terminal_region() {
             "body",
             Some("groceries"),
             Some(2),
-            ClipRequest::History {
-                count: NonZeroUsize::new(3).expect("nonzero"),
-            },
+            ClipRequest::from_count(NonZeroUsize::new(3).expect("nonzero")),
             None,
         ),
         (
@@ -331,9 +327,7 @@ fn extracts_clip_and_schedule_markers_from_terminal_region() {
             "body",
             Some("groceries"),
             Some(2),
-            ClipRequest::History {
-                count: NonZeroUsize::new(3).expect("nonzero"),
-            },
+            ClipRequest::from_count(NonZeroUsize::new(3).expect("nonzero")),
             None,
         ),
         (
@@ -341,9 +335,7 @@ fn extracts_clip_and_schedule_markers_from_terminal_region() {
             "body",
             Some("notes"),
             None,
-            ClipRequest::History {
-                count: NonZeroUsize::new(2).expect("nonzero"),
-            },
+            ClipRequest::from_count(NonZeroUsize::new(2).expect("nonzero")),
             None,
         ),
         (
@@ -351,9 +343,7 @@ fn extracts_clip_and_schedule_markers_from_terminal_region() {
             "body",
             Some("dev"),
             None,
-            ClipRequest::History {
-                count: NonZeroUsize::new(2).expect("nonzero"),
-            },
+            ClipRequest::from_count(NonZeroUsize::new(2).expect("nonzero")),
             None,
         ),
         (
@@ -361,7 +351,7 @@ fn extracts_clip_and_schedule_markers_from_terminal_region() {
             "body",
             Some("groceries"),
             Some(1),
-            ClipRequest::Current,
+            ClipRequest::current(),
             Some(2),
         ),
         (
@@ -369,10 +359,10 @@ fn extracts_clip_and_schedule_markers_from_terminal_region() {
             "body",
             Some("groceries"),
             Some(4),
-            ClipRequest::Current,
+            ClipRequest::current(),
             Some(3),
         ),
-        ("body %c1", "body", None, None, ClipRequest::Current, None),
+        ("body %c1", "body", None, None, ClipRequest::current(), None),
     ];
 
     for (raw, body, route, scheduled, clip, priority) in cases {
@@ -403,7 +393,7 @@ fn clip_directives_claim_edges_and_leave_prose_alone() {
             .expect("forced route still extracts marker");
     assert_eq!(parsed.body, "body");
     assert_eq!(parsed.route.as_deref(), Some("work"));
-    assert_eq!(parsed.clip, Some(ClipRequest::Current));
+    assert_eq!(parsed.clip, Some(ClipRequest::current()));
 
     let parsed = super::super::parse_capture_text(
         "body %c",
@@ -412,7 +402,7 @@ fn clip_directives_claim_edges_and_leave_prose_alone() {
     )
     .expect("forced section still extracts marker");
     assert_eq!(parsed.body, "body");
-    assert_eq!(parsed.clip, Some(ClipRequest::Current));
+    assert_eq!(parsed.clip, Some(ClipRequest::current()));
     assert!(matches!(
         parsed.kind,
         CaptureKind::Bullet { exact: true, .. }
@@ -728,7 +718,7 @@ fn parses_sub_bullet_routes_with_precedence_and_terminal_markers() {
         );
         assert_eq!(
             parsed.clip,
-            has_clip.then_some(ClipRequest::Current),
+            has_clip.then_some(ClipRequest::current()),
             "{raw}"
         );
     }
@@ -903,13 +893,13 @@ fn clipboard_notes_parse_as_sub_bullet_without_text() {
         if raw.contains("%c3") {
             assert_eq!(
                 parsed.clip,
-                Some(ClipRequest::History {
-                    count: NonZeroUsize::new(3).expect("nonzero"),
-                }),
+                Some(ClipRequest::from_count(
+                    NonZeroUsize::new(3).expect("nonzero")
+                )),
                 "{raw}"
             );
         } else {
-            assert_eq!(parsed.clip, Some(ClipRequest::Current), "{raw}");
+            assert_eq!(parsed.clip, Some(ClipRequest::current()), "{raw}");
         }
     }
 
@@ -927,7 +917,7 @@ fn clipboard_notes_parse_as_sub_bullet_without_text() {
         },
         "drawer clipboard notes kind"
     );
-    assert_eq!(drawer.clip, Some(ClipRequest::Current));
+    assert_eq!(drawer.clip, Some(ClipRequest::current()));
 
     for raw in ["@cash+id %c %s2", "@cash+id %c %p2"] {
         let error = parse_capture_text(raw, None)
@@ -965,7 +955,7 @@ fn clipboard_notes_parse_as_sub_bullet_without_text() {
     // files clip notes on the task after the authored notes.
     let parsed = parse_capture_text("@cash+id %c\n- a", None)
         .expect("bullets plus %c files a header clip");
-    assert_eq!(parsed.clip, Some(ClipRequest::Current));
+    assert_eq!(parsed.clip, Some(ClipRequest::current()));
     assert_eq!(parsed.sub_bullets.len(), 1);
 }
 

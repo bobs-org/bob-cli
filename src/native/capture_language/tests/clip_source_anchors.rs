@@ -29,9 +29,9 @@ fn public_same_line_duplicate_uses_per_line_copy() {
 #[test]
 fn public_cross_line_clips_are_independent_sites() {
     let parsed = public("@work parent %c\n- child %c").expect("parse");
-    assert_eq!(parsed.clip, Some(ClipRequest::Current));
+    assert_eq!(parsed.clip, Some(ClipRequest::current()));
     assert_eq!(parsed.sub_bullets.len(), 1);
-    assert_eq!(parsed.sub_bullets[0].clip, Some(ClipRequest::Current));
+    assert_eq!(parsed.sub_bullets[0].clip, Some(ClipRequest::current()));
 }
 
 #[test]
@@ -40,7 +40,7 @@ fn public_child_clip_stays_on_its_own_anchor() {
     assert_eq!(parsed.clip, None);
     assert_eq!(parsed.sub_bullets.len(), 1);
     assert_eq!(parsed.sub_bullets[0].body, "child note");
-    assert_eq!(parsed.sub_bullets[0].clip, Some(ClipRequest::Current));
+    assert_eq!(parsed.sub_bullets[0].clip, Some(ClipRequest::current()));
     assert!(parsed.sub_bullets[0].source.is_some());
     assert!(!parsed.sub_bullets[0].slot);
 }
@@ -51,7 +51,7 @@ fn public_marker_only_bullet_is_a_slot() {
     assert_eq!(parsed.clip, None);
     assert_eq!(parsed.sub_bullets.len(), 1);
     assert!(parsed.sub_bullets[0].slot);
-    assert_eq!(parsed.sub_bullets[0].clip, Some(ClipRequest::Current));
+    assert_eq!(parsed.sub_bullets[0].clip, Some(ClipRequest::current()));
 }
 
 #[test]
@@ -68,7 +68,7 @@ fn public_percent_n_parent_and_clip_child_compose() {
     let parsed = public("Do work %n\n- context %c").expect("parse");
     assert_eq!(parsed.clip, None);
     assert_eq!(parsed.sub_bullets.len(), 1);
-    assert_eq!(parsed.sub_bullets[0].clip, Some(ClipRequest::Current));
+    assert_eq!(parsed.sub_bullets[0].clip, Some(ClipRequest::current()));
 }
 
 #[test]
@@ -85,7 +85,7 @@ fn public_escaped_and_mid_line_percent_stay_literal() {
 #[test]
 fn line_owned_parent_clip_stays_on_the_parent() {
     let parsed = line_owned("Fix thing %c\n- child note").expect("parse");
-    assert_eq!(parsed.clip, Some(ClipRequest::Current));
+    assert_eq!(parsed.clip, Some(ClipRequest::current()));
     assert_eq!(parsed.sub_bullets.len(), 1);
     assert_eq!(parsed.sub_bullets[0].clip, None);
     assert!(!parsed.sub_bullets[0].slot);
@@ -97,7 +97,7 @@ fn line_owned_child_clip_does_not_fold_onto_parent() {
     assert_eq!(parsed.clip, None);
     assert_eq!(parsed.sub_bullets.len(), 1);
     assert_eq!(parsed.sub_bullets[0].body, "child note");
-    assert_eq!(parsed.sub_bullets[0].clip, Some(ClipRequest::Current));
+    assert_eq!(parsed.sub_bullets[0].clip, Some(ClipRequest::current()));
     let source = parsed.sub_bullets[0].source.as_ref().expect("source");
     assert_eq!(source.line, 2);
     assert_eq!(source.ordinal, 1);
@@ -135,7 +135,7 @@ fn line_owned_child_clip_does_not_fold_onto_parent() {
         super::super::clip_placement::resolve_line_owned_clips(&descriptor)
             .expect("placements");
     assert_eq!(placements.len(), 1);
-    assert_eq!(placements[0].request, Some(ClipRequest::Current));
+    assert_eq!(placements[0].request, Some(ClipRequest::current()));
     let source = placements[0].source.as_ref().expect("placement source");
     assert_eq!(source.ordinal, 1);
     let anchor = placements[0].anchor.as_ref().expect("anchor");
@@ -148,12 +148,12 @@ fn line_owned_child_clip_does_not_fold_onto_parent() {
 #[test]
 fn line_owned_allows_percent_c_and_percent_c3_on_different_lines() {
     let parsed = line_owned("Fix thing %c\n- child %c3").expect("parse");
-    assert_eq!(parsed.clip, Some(ClipRequest::Current));
+    assert_eq!(parsed.clip, Some(ClipRequest::current()));
     assert_eq!(
         parsed.sub_bullets[0].clip,
-        Some(ClipRequest::History {
-            count: std::num::NonZeroUsize::new(3).expect("3"),
-        })
+        Some(ClipRequest::from_count(
+            std::num::NonZeroUsize::new(3).expect("3")
+        ))
     );
 }
 
@@ -172,7 +172,7 @@ fn line_owned_preserves_slots() {
     assert_eq!(parsed.clip, None);
     assert_eq!(parsed.sub_bullets.len(), 1);
     assert!(parsed.sub_bullets[0].slot);
-    assert_eq!(parsed.sub_bullets[0].clip, Some(ClipRequest::Current));
+    assert_eq!(parsed.sub_bullets[0].clip, Some(ClipRequest::current()));
     assert_eq!(parsed.sub_bullets[0].body, "");
 }
 
@@ -245,12 +245,12 @@ fn line_owned_blank_lines_keep_per_item_clips() {
     assert_eq!(items[0].line_start, 1);
     assert_eq!(items[1].line_start, 3);
     assert!(items[0].end > items[0].start);
-    assert_eq!(items[0].parsed.clip, Some(ClipRequest::Current));
+    assert_eq!(items[0].parsed.clip, Some(ClipRequest::current()));
     assert_eq!(
         items[1].parsed.clip,
-        Some(ClipRequest::History {
-            count: std::num::NonZeroUsize::new(3).expect("3"),
-        })
+        Some(ClipRequest::from_count(
+            std::num::NonZeroUsize::new(3).expect("3")
+        ))
     );
 }
 
@@ -259,12 +259,12 @@ fn line_owned_list_expansion_keeps_per_bullet_clips() {
     let items =
         parse_capture_draft_line_owned("@dev\n- a %c\n- b %c3").expect("draft");
     assert_eq!(items.len(), 2);
-    assert_eq!(items[0].parsed.clip, Some(ClipRequest::Current));
+    assert_eq!(items[0].parsed.clip, Some(ClipRequest::current()));
     assert_eq!(
         items[1].parsed.clip,
-        Some(ClipRequest::History {
-            count: std::num::NonZeroUsize::new(3).expect("3"),
-        })
+        Some(ClipRequest::from_count(
+            std::num::NonZeroUsize::new(3).expect("3")
+        ))
     );
     assert!(items[0]
         .parsed
@@ -282,7 +282,7 @@ fn line_owned_list_expansion_keeps_per_bullet_clips() {
 fn editor_line_owned_keeps_child_clip_and_source() {
     let parsed = editor_line_owned("Fix thing\n- child note %c");
     assert_eq!(parsed.sub_bullets.len(), 1);
-    assert_eq!(parsed.sub_bullets[0].clip, Some(ClipRequest::Current));
+    assert_eq!(parsed.sub_bullets[0].clip, Some(ClipRequest::current()));
     assert!(parsed.sub_bullets[0].source.is_some());
     assert!(!codes(&parsed).contains(&"duplicate_capture_marker"));
 }
@@ -311,7 +311,7 @@ fn editor_public_same_line_duplicate_uses_per_line_copy() {
 fn editor_public_keeps_slots_and_child_clips() {
     let parsed = editor("Fix thing\n- child note %c");
     assert_eq!(parsed.sub_bullets.len(), 1);
-    assert_eq!(parsed.sub_bullets[0].clip, Some(ClipRequest::Current));
+    assert_eq!(parsed.sub_bullets[0].clip, Some(ClipRequest::current()));
     assert!(parsed.sub_bullets[0].source.is_some());
     let slot = editor("Fix thing\n- %c");
     assert!(

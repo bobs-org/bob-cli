@@ -158,8 +158,8 @@ fn assert_code(raw: &str, code: &str) {
 }
 
 #[test]
-fn grammar_revision_is_fifty_four() {
-    assert_eq!(GRAMMAR_REVISION, 54);
+fn grammar_revision_is_fifty_five() {
+    assert_eq!(GRAMMAR_REVISION, 55);
 }
 
 #[test]
@@ -770,7 +770,7 @@ fn clip_directive_is_recorded_on_the_note() {
     let parsed =
         strict("Keep @dev %c").unwrap_or_else(|error| panic!("{error}"));
     assert!(matches!(parsed.kind, CaptureKind::NotebookNote { .. }));
-    assert_eq!(parsed.clip, Some(ClipRequest::Current));
+    assert_eq!(parsed.clip, Some(ClipRequest::current()));
     assert_eq!(parsed.body, "Keep");
     let editor = editor_parse("Keep @dev %c");
     assert!(editor.diagnostics.is_empty(), "{:?}", editor.diagnostics);
@@ -788,7 +788,7 @@ fn child_only_clip_stays_on_the_child() {
     assert_eq!(parsed.sub_bullets[0].body, "child note");
     assert_eq!(
         parsed.sub_bullets[0].clip,
-        Some(ClipRequest::Current),
+        Some(ClipRequest::current()),
         "child owns the site"
     );
     assert!(
@@ -973,7 +973,7 @@ fn create_clip_is_line_owned_on_the_summary() {
         } if notebook_id == "nvim"
     ));
     assert_eq!(parsed.body, "Keep");
-    assert_eq!(parsed.clip, Some(ClipRequest::Current));
+    assert_eq!(parsed.clip, Some(ClipRequest::current()));
     let editor = editor_parse("Keep @dev^nvim@ %n %c");
     assert_eq!(editor.mode, EditorMode::NotebookCreate);
     assert!(editor.diagnostics.is_empty(), "{:?}", editor.diagnostics);
@@ -999,7 +999,7 @@ fn create_seed_child_clip_stays_on_the_child() {
     assert_eq!(parsed.sub_bullets[0].body, "Tip");
     assert_eq!(
         parsed.sub_bullets[0].clip,
-        Some(ClipRequest::Current),
+        Some(ClipRequest::current()),
         "child owns the site"
     );
 }

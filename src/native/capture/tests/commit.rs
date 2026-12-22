@@ -1394,6 +1394,7 @@ fn plural_clip_plans_share_one_path_and_staged_failure_rolls_back() {
         now,
         "  ",
         crate::native::capture_clip::ClipRowStyle::ParentLine,
+        false,
         &mut reservations,
     )
     .expect("first plan");
@@ -1403,6 +1404,7 @@ fn plural_clip_plans_share_one_path_and_staged_failure_rolls_back() {
         now,
         "  ",
         crate::native::capture_clip::ClipRowStyle::ParentLine,
+        false,
         &mut reservations,
     )
     .expect("second plan");

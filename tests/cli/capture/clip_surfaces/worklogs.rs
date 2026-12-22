@@ -158,11 +158,21 @@ fn clip_site_anchors(json: &serde_json::Value) -> Vec<ClipAnchor> {
         .collect()
 }
 
+/// Check one close on every surface, then its `%c!` twin against it.
 fn assert_worklog_surfaces(
     name: &str,
     draft: &str,
     expect_ok: bool,
 ) -> Surfaces {
+    let plain = worklog_surfaces(name, draft, expect_ok);
+    let name = format!("{name}-file");
+    let files =
+        worklog_surfaces(&name, &super::spelled_as_files(draft), expect_ok);
+    super::assert_file_twin(&name, &plain, &files, "20260928-093700");
+    plain
+}
+
+fn worklog_surfaces(name: &str, draft: &str, expect_ok: bool) -> Surfaces {
     let (_temp, vault, day_file) =
         close_worked_vault(&format!("bob-cli-clip-worklog-{name}"));
     let sentinel = vault.parent().unwrap().join("sentinel");
@@ -251,7 +261,9 @@ fn assert_worklog_surfaces(
         }
         let day_after = fs::read_to_string(&day_file).expect("read day");
         assert!(
-            day_after.contains("hello from clipboard"),
+            day_after.contains("hello from clipboard")
+                || day_after
+                    .contains(&super::clip_file_stem("20260928-093700")),
             "{name}: day note must contain clipboard text:\n{day_after}"
         );
         clip_anchors
@@ -287,7 +299,11 @@ fn assert_worklog_surfaces(
         sentinel_touched,
         preview_rows: Vec::new(),
         clip_anchors,
-        committed: std::collections::BTreeMap::new(),
+        committed: if commit_ok {
+            super::markdown_files(&vault)
+        } else {
+            std::collections::BTreeMap::new()
+        },
         dry_run_json: None,
     }
 }

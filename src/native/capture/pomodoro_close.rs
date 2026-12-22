@@ -2476,7 +2476,7 @@ pub(super) fn plan_and_expand_close_log_clips(
                     request: site
                         .request
                         .clone()
-                        .unwrap_or(ClipRequest::Current),
+                        .unwrap_or(ClipRequest::current()),
                     row_units: site.depth as usize,
                 },
                 plan,

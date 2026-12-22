@@ -1579,26 +1579,65 @@ pub(crate) enum RetiredFamily {
     Snooze,
 }
 
+/// Which clipboard values one `%c` site reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ClipRequest {
+pub(crate) enum ClipSource {
+    /// The live clipboard value alone.
     Current,
+    /// The live value plus history, newest first, `count` values in all.
     History { count: NonZeroUsize },
 }
 
+/// One `%c` site: what it reads, and whether `!` files each value's text
+/// as a linked note instead of deciding by its shape.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ClipRequest {
+    pub(crate) source: ClipSource,
+    pub(crate) as_file: bool,
+}
+
 impl ClipRequest {
-    pub(crate) fn from_count(count: NonZeroUsize) -> Self {
-        if count.get() == 1 {
-            Self::Current
-        } else {
-            Self::History { count }
+    /// `%c`: the live clipboard, filed by its shape.
+    pub(crate) fn current() -> Self {
+        Self {
+            source: ClipSource::Current,
+            as_file: false,
         }
     }
 
-    pub(crate) fn count(&self) -> usize {
-        match self {
-            Self::Current => 1,
-            Self::History { count } => count.get(),
+    /// `%c<N>`; a count of one is `%c`.
+    pub(crate) fn from_count(count: NonZeroUsize) -> Self {
+        Self {
+            source: if count.get() == 1 {
+                ClipSource::Current
+            } else {
+                ClipSource::History { count }
+            },
+            as_file: false,
         }
+    }
+
+    /// The same request with the `!` modifier set to `as_file`.
+    pub(crate) fn with_as_file(self, as_file: bool) -> Self {
+        Self { as_file, ..self }
+    }
+
+    /// How many clipboard values this site reads.
+    pub(crate) fn count(&self) -> usize {
+        match self.source {
+            ClipSource::Current => 1,
+            ClipSource::History { count } => count.get(),
+        }
+    }
+
+    /// The canonical `%c[N][!]` spelling.
+    pub(crate) fn token(&self) -> String {
+        let count = match self.source {
+            ClipSource::Current => String::new(),
+            ClipSource::History { count } => count.to_string(),
+        };
+        let file = if self.as_file { "!" } else { "" };
+        format!("%c{count}{file}")
     }
 }
 

@@ -151,6 +151,8 @@ LANES = (
     CaptureLane(
         "complete-machine-menu", "complete", sigil="Fix sink %o:agent %sase:"
     ),
+    CaptureLane("complete-percent", "complete", sigil="Fix sink %"),
+    CaptureLane("complete-clip", "complete", sigil="Fix sink %c"),
     CaptureLane("rewrite-alias", "rewrite", "rewrite"),
     CaptureLane("rewrite-sase-shortcut", "rewrite", sigil="Fix sink %sa"),
     CaptureLane("rewrite-record-comma", "rewrite", "record_comma"),
@@ -893,7 +895,8 @@ def build_parser() -> argparse.ArgumentParser:
             "complete-wikilink-task-open-first, "
             "complete-wikilink-note, complete-wikilink-note-query, "
             "complete-record-ref, complete-record-wikilink-note, "
-            "complete-tag-chain, complete-machine-menu, rewrite-alias, "
+            "complete-tag-chain, complete-machine-menu, "
+            "complete-percent, complete-clip, rewrite-alias, "
             "rewrite-sase-shortcut, rewrite-record-comma, dry-run-plain, "
             "dry-run-routed, dry-run-typed, dry-run-start, dry-run-link, "
             "capture-related, capture-targets, parse-after-commit. "

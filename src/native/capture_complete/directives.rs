@@ -297,16 +297,19 @@ fn stage_one_candidates(
         )
     });
     let note_target = pomodoro_note_target(request.bob_dir);
-    // The `%c` row reads one probe parse for both its destination and its
-    // refusal.
-    let clip_probe = "c"
+    // Both clip rows read one probe parse of a plain `%c` for their
+    // destination and their refusal: `!` never moves a clip.
+    let clip = CLIP_FILE_TOKEN[1..]
         .starts_with(query.as_str())
-        .then(|| candidate_item(request, "%c"))
-        .flatten();
+        .then(|| clip_row_facts(request));
     let mut rows = Vec::with_capacity(8);
 
-    for token in ["%c", "%n", "%t", "%l"] {
+    for token in ["%c", CLIP_FILE_TOKEN, "%n", "%t", "%l"] {
         if token == "%l" && !is_reference {
+            continue;
+        }
+        // Bare `%` keeps one Clip row; its modifiers wait for `%c`.
+        if token == CLIP_FILE_TOKEN && query.is_empty() {
             continue;
         }
         if !query.is_empty() && !token[1..].starts_with(query.as_str()) {
@@ -314,7 +317,7 @@ fn stage_one_candidates(
         }
         let spec = capture_language::directive_registry()
             .iter()
-            .find(|spec| spec.token == token)
+            .find(|spec| token.starts_with(spec.token))
             .expect("registered item directive");
         let (name, summary, detail) = match token {
             "%n" if notebook_create.is_some() => (
@@ -330,7 +333,16 @@ fn stage_one_candidates(
             "%c" => (
                 spec.name.to_string(),
                 spec.summary.to_string(),
-                clip_destination_detail(request, clip_probe.as_ref()),
+                clip.as_ref()
+                    .map(|clip| clip.detail(CLIP_COUNT_HINTS))
+                    .unwrap_or_default(),
+            ),
+            CLIP_FILE_TOKEN => (
+                "As a file".to_string(),
+                "Save clipboard text as a linked file".to_string(),
+                clip.as_ref()
+                    .map(|clip| clip.detail(CLIP_FILE_COUNT_HINTS))
+                    .unwrap_or_default(),
             ),
             "%t" => (
                 spec.name.to_string(),
@@ -351,11 +363,9 @@ fn stage_one_candidates(
             _ => unreachable!(),
         };
         let mut disabled = match token {
-            "%c" if request.template.directive.is_some() => Some(
-                "A template can't capture the clipboard: `%c` would repeat once per row."
-                    .to_string(),
-            ),
-            "%c" => probe_refusal_with(request, token, clip_probe.as_ref()),
+            "%c" | CLIP_FILE_TOKEN => {
+                clip.as_ref().and_then(|clip| clip.disabled.clone())
+            }
             // The notebook-create parser intentionally carries its own
             // missing-summary diagnostic while the author is still filling
             // the new note. Keep this `%n` action selectable so the record
@@ -378,12 +388,6 @@ fn stage_one_candidates(
             disabled = Some(
                 "A Pomodoro note can use only one `%n` directive on this line."
                     .to_string(),
-            );
-        }
-        if token == "%c" && has_other_clip_on_line(request) {
-            disabled = Some(
-                capture_language::clip_placement::same_line_clip_duplicate_error(
-                ),
             );
         }
         let mut replacement = if disabled.is_some() {
@@ -1407,36 +1411,76 @@ fn has_other_item_directive_on_line(
     })
 }
 
-/// The `%c` row's detail: where the clip lands, in the `%n` style, then
-/// the short count hint. Refused or unparsed probes keep only the hint;
-/// their disabled reason carries the commit's own sentence. Pure: it reads
-/// the probe parse completion already ran, never the vault or clipboard.
-fn clip_destination_detail(
-    request: &DirectiveRequest<'_>,
-    probe: Option<&EditorItemParse>,
-) -> String {
-    const COUNT_HINT: &str =
-        "Add a count, such as `%c3`, to paste the last three clips.";
-    let Some(item) = probe else {
-        return COUNT_HINT.to_string();
-    };
-    let start = request.field.replacement.0;
-    let end = start + "%c".len();
-    if probe_refusal_with(request, "%c", Some(item)).is_some()
-        || start < item.start
-        || end > item.end
-    {
-        return COUNT_HINT.to_string();
+/// The clip directive that saves text as a linked file.
+const CLIP_FILE_TOKEN: &str = "%c!";
+
+/// A clip row's count hint: alone, and after its destination.
+type ClipCountHints = (&'static str, &'static str);
+
+const CLIP_COUNT_HINTS: ClipCountHints = (
+    "Add a count, such as `%c3`, to paste the last three clips.",
+    "`%c3` for the last three clips",
+);
+const CLIP_FILE_COUNT_HINTS: ClipCountHints = (
+    "Add a count before the `!`, such as `%c3!`, to save the last three clips.",
+    "`%c3!` for the last three clips",
+);
+
+/// What every clip row on the caret's line shares.
+struct ClipRowFacts {
+    /// Where the clip lands, in the `%n` style, when the line accepts one.
+    destination: Option<String>,
+    /// The commit's own refusal sentence, when it does not.
+    disabled: Option<String>,
+}
+
+impl ClipRowFacts {
+    /// The row's detail: the destination, then the short count hint. A
+    /// refused or unparsed probe keeps only the hint.
+    fn detail(&self, (alone, short): ClipCountHints) -> String {
+        match &self.destination {
+            Some(destination) => format!("→ {destination} · {short}"),
+            None => alone.to_string(),
+        }
     }
-    let destination = capture_language::clip_placement::editor_clip_destination(
-        item, start, end,
-    );
-    format!("→ {destination} · `%c3` for the last three clips")
+}
+
+/// Probe a plain `%c` at the caret once. Pure: it reads only that parse,
+/// never the vault or clipboard.
+fn clip_row_facts(request: &DirectiveRequest<'_>) -> ClipRowFacts {
+    const TOKEN: &str = "%c";
+    let probe = candidate_item(request, TOKEN);
+    let refusal = probe_refusal_with(request, TOKEN, probe.as_ref());
+    let start = request.field.replacement.0;
+    let end = start + TOKEN.len();
+    let destination = probe
+        .as_ref()
+        .filter(|item| {
+            refusal.is_none() && start >= item.start && end <= item.end
+        })
+        .map(|item| {
+            capture_language::clip_placement::editor_clip_destination(
+                item, start, end,
+            )
+        });
+    let disabled = if has_other_clip_on_line(request) {
+        Some(capture_language::clip_placement::same_line_clip_duplicate_error())
+    } else if request.template.directive.is_some() {
+        Some(
+            "A template can't capture the clipboard: `%c` would repeat once per row."
+                .to_string(),
+        )
+    } else {
+        refusal
+    };
+    ClipRowFacts {
+        destination,
+        disabled,
+    }
 }
 
 /// Whether the caret's physical line already carries a `%c` site outside
-/// the completion range. Grammar 41 will allow many lines per item but
-/// still at most one `%c` per physical line.
+/// the completion range: an item may hold many, a line at most one.
 fn has_other_clip_on_line(request: &DirectiveRequest<'_>) -> bool {
     let Some(item) = request.item else {
         return false;
@@ -1449,15 +1493,10 @@ fn has_other_clip_on_line(request: &DirectiveRequest<'_>) -> bool {
             && span.start >= line.start
             && span.end <= line.end
             && (span.start, span.end) != request.field.replacement
-            && request.raw_text.get(span.start..span.end).is_some_and(
-                |existing| {
-                    existing == "%c"
-                        || (existing.starts_with("%c")
-                            && existing[2..]
-                                .chars()
-                                .all(|c| c.is_ascii_digit()))
-                },
-            )
+            && request
+                .raw_text
+                .get(span.start..span.end)
+                .is_some_and(capture_language::clip_placement::is_clip_token)
     })
 }
 

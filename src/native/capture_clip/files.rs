@@ -17,6 +17,7 @@ use super::{
     },
     render::rendered_lines,
     AttachmentKind, AttachmentOutput, ClipMode, ClipOutput, ClipStatus,
+    SnippetPreview,
 };
 
 pub(crate) const CLIP_FOLDER: &str = "file";
@@ -264,6 +265,7 @@ pub(super) fn plan_attachments<'a>(
         lines,
         attachments,
         snippet: None,
+        snippet_preview: None,
         entries: Vec::new(),
         history: None,
     })
@@ -540,17 +542,51 @@ pub(crate) fn sanitize_file_name(name: &str) -> String {
     }
 }
 
+/// How a snippet note holds its clipboard text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SnippetBody {
+    /// The text itself: `%c` text too long or structured for bullets.
+    Verbatim,
+    /// The text inside a code fence, so columns line up and Markdown stays
+    /// literal: every `%c!` file.
+    Fenced,
+}
+
+impl SnippetBody {
+    /// The note's exact bytes.
+    fn contents(self, clipboard: &str) -> Vec<u8> {
+        let newline = if clipboard.ends_with('\n') { "" } else { "\n" };
+        match self {
+            Self::Verbatim => format!("{clipboard}{newline}"),
+            Self::Fenced => {
+                let fence = fence_for(clipboard);
+                format!("{fence}\n{clipboard}{newline}{fence}\n")
+            }
+        }
+        .into_bytes()
+    }
+}
+
+/// A plain fence of at least three backticks, longer than any run in
+/// `text`, so no line of the text can close it.
+fn fence_for(text: &str) -> String {
+    let longest = text
+        .split(|character| character != '`')
+        .map(str::len)
+        .max()
+        .unwrap_or(0);
+    "`".repeat((longest + 1).max(3))
+}
+
 pub(super) fn plan_snippet(
     bob_dir: &Path,
     clipboard: &str,
     now: NaiveDateTime,
     indent: &str,
+    body: SnippetBody,
     reservations: &mut FileReservations,
 ) -> Result<ClipOutput, String> {
-    let mut contents = clipboard.as_bytes().to_vec();
-    if !contents.ends_with(b"\n") {
-        contents.push(b'\n');
-    }
+    let contents = body.contents(clipboard);
     if let Some(reserved) = reservations.files.iter().find(|file| {
         file.kind == PlannedFileKind::Snippet
             && matches!(
@@ -564,17 +600,7 @@ pub(super) fn plan_snippet(
             .unwrap_or(&reserved.destination)
             .to_string_lossy()
             .replace('\\', "/");
-        let reference = saved.strip_suffix(".md").unwrap_or(&saved);
-        return Ok(ClipOutput {
-            status: ClipStatus::Read,
-            count: None,
-            mode: ClipMode::Snippet,
-            lines: rendered_lines(&[format!("[[{reference}]]")], indent),
-            attachments: Vec::new(),
-            snippet: Some(saved),
-            entries: Vec::new(),
-            history: None,
-        });
+        return Ok(snippet_output(saved, clipboard, indent));
     }
     let slug = snippet_slug(clipboard);
     let timestamp = format!(
@@ -606,7 +632,6 @@ pub(super) fn plan_snippet(
         counter += 1;
     };
     let saved = format!("{CLIP_FOLDER}/{name}");
-    let reference = saved.strip_suffix(".md").unwrap_or(&saved);
     let size = contents.len() as u64;
     let hash = sha256_hex(&contents);
     reservations.reserve(
@@ -617,16 +642,23 @@ pub(super) fn plan_snippet(
         false,
         PlannedFileKind::Snippet,
     );
-    Ok(ClipOutput {
+    Ok(snippet_output(saved, clipboard, indent))
+}
+
+/// A snippet's one link row plus a short preview of its original text.
+fn snippet_output(saved: String, clipboard: &str, indent: &str) -> ClipOutput {
+    let reference = saved.strip_suffix(".md").unwrap_or(&saved);
+    ClipOutput {
         status: ClipStatus::Read,
         count: None,
         mode: ClipMode::Snippet,
         lines: rendered_lines(&[format!("[[{reference}]]")], indent),
         attachments: Vec::new(),
         snippet: Some(saved),
+        snippet_preview: Some(SnippetPreview::of(clipboard)),
         entries: Vec::new(),
         history: None,
-    })
+    }
 }
 
 pub(super) fn snippet_slug(clipboard: &str) -> Option<String> {

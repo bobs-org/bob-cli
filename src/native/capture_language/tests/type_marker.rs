@@ -261,7 +261,7 @@ fn marker_edge_transparency_includes_clip_directives() {
     .expect("clip directives stay transparent next to type markers");
     assert_eq!(parsed.body, "Fix the parser");
     assert!(parsed.type_marker.is_some());
-    assert_eq!(parsed.clip, Some(ClipRequest::Current));
+    assert_eq!(parsed.clip, Some(ClipRequest::current()));
 }
 
 #[test]

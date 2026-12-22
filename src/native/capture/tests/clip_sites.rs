@@ -592,7 +592,7 @@ fn no_clip_reports_every_site_not_read_and_refuses_a_real_capture() {
 fn forced_clip_adds_no_parent_site_when_a_child_has_one() {
     let fixture = ClipFixture::new("pasted", &[]);
     let mut request = fixture.request();
-    request.forced_clip = Some(ClipRequest::Current);
+    request.forced_clip = Some(ClipRequest::current());
     let batch = fixture
         .plan(&request, "Plan trip\n- note %c")
         .expect("plan");

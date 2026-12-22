@@ -61,6 +61,8 @@ Log Recall.
 `complete-tag-chain`, `complete-machine-menu`, and `rewrite-sase-shortcut`
 time the [MACHINE menu](../capture.md#machine-menu) keystrokes. They do the
 machine work only when the config lists at least two `agents.machines`.
+`complete-percent` opens the directive menu (`Fix sink %`), and `complete-clip`
+adds the letter that shows both clipboard rows (`Fix sink %c`).
 `complete-record-ref` times `+` on a note in the first record album from
 `capture-complete @`. `rewrite-record-comma` times the comma alias on that
 same note. `parse-after-commit` deletes only the private copy of the drawer and relation

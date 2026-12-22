@@ -2,8 +2,8 @@
 //!
 //! Directives sit at either edge of any physical line of an item, with only
 //! other markers between the token and that edge. The lexer is the sole
-//! recognizer of `%` spellings: item directives (`%c` / `%c<N>`, `%n`,
-//! `%t`, `%l`) and task directives (`%s` / `%s<N>`, `%p` / `%p<N>`,
+//! recognizer of `%` spellings: item directives (`%c[N][!]`, `%n`, `%t`,
+//! `%l`) and task directives (`%s` / `%s<N>`, `%p` / `%p<N>`,
 //! `%z<when>`, `%f` / `%f0`, `%o:<tag>`). Every other `%…` token at an edge
 //! is unknown, and a bare `%` is incomplete. Task occurrences never enter
 //! item-wide [`resolve`].
@@ -116,13 +116,7 @@ pub(crate) fn registry() -> &'static [DirectiveSpec] {
 
 fn token_matches(spec: &DirectiveSpec, token: &str) -> bool {
     match spec.token {
-        "%c" => {
-            token == spec.token
-                || token.strip_prefix(spec.token).is_some_and(|suffix| {
-                    !suffix.is_empty()
-                        && suffix.bytes().all(|byte| byte.is_ascii_digit())
-                })
-        }
+        "%c" => parse_clip_token(token).is_some(),
         "%s" | "%p" | "%z" | "%f" | "%o" => {
             token == spec.token || token.starts_with(spec.token)
         }
@@ -173,7 +167,7 @@ pub(crate) enum DirectiveOccurrence {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DirectiveKind {
     Clip {
-        count: NonZeroUsize,
+        request: ClipRequest,
     },
     Note,
     Template,
@@ -270,9 +264,9 @@ impl DirectiveOccurrence {
     pub(crate) fn clip_request(&self) -> Option<ClipRequest> {
         match self {
             Self::Complete {
-                kind: DirectiveKind::Clip { count },
+                kind: DirectiveKind::Clip { request },
                 ..
-            } => Some(ClipRequest::from_count(*count)),
+            } => Some(request.clone()),
             _ => None,
         }
     }
@@ -314,15 +308,91 @@ pub(crate) fn template_directive_misplaced_error() -> String {
     "`%t` marks the first item as the template".to_string()
 }
 
-pub(crate) fn invalid_clip_count_error(token: &str) -> String {
-    if token
-        .strip_prefix("%c")
-        .is_some_and(|digits| digits.starts_with('0') && digits.len() > 1)
+/// A whole `%c…` token as the grammar reads it: the one recognizer behind
+/// the lexer, duplicate checks, stripping, spans, templates, completion,
+/// and rewrites.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ClipToken {
+    /// `%c[N][!]`.
+    Complete(ClipRequest),
+    /// Only counts and `!` follow `%c`, but not as one count then one `!`.
+    Invalid {
+        message: String,
+        rewrite: Option<String>,
+    },
+}
+
+/// Read a whole token as a clip directive. `None` for any other word,
+/// including `%clip`.
+pub(crate) fn parse_clip_token(token: &str) -> Option<ClipToken> {
+    let rest = token.strip_prefix("%c")?;
+    if !rest
+        .bytes()
+        .all(|byte| byte.is_ascii_digit() || byte == b'!')
     {
-        let rest = token.trim_start_matches("%c0");
+        return None;
+    }
+    let as_file = rest.contains('!');
+    let mut counts = rest.split('!').filter(|part| !part.is_empty());
+    let digits = counts.next();
+    if counts.next().is_some() {
+        // `%c3!4` names two counts; neither is the obvious one to keep.
+        return Some(ClipToken::Invalid {
+            message: clip_order_error(token, "%c3!"),
+            rewrite: None,
+        });
+    }
+    let request = match digits {
+        None => ClipRequest::current(),
+        Some(digits) => {
+            let count = digits
+                .parse::<usize>()
+                .ok()
+                .and_then(NonZeroUsize::new)
+                .filter(|_| !digits.starts_with('0'));
+            let Some(count) = count else {
+                return Some(ClipToken::Invalid {
+                    message: invalid_clip_count_error(token, digits, as_file),
+                    rewrite: None,
+                });
+            };
+            ClipRequest::from_count(count)
+        }
+    }
+    .with_as_file(as_file);
+    let ordered = match rest.find('!') {
+        None => true,
+        Some(first) => first + 1 == rest.len(),
+    };
+    if !ordered {
+        let replacement = request.token();
+        return Some(ClipToken::Invalid {
+            message: clip_order_error(token, &replacement),
+            rewrite: Some(replacement),
+        });
+    }
+    Some(ClipToken::Complete(request))
+}
+
+fn clip_order_error(token: &str, replacement: &str) -> String {
+    format!(
+        "`{token}` is invalid: write the count, then one `!` (`{replacement}`)"
+    )
+}
+
+/// Count copy for `token`, whose digit run is `digits`; `as_file` keeps
+/// the typed `!` in the examples.
+fn invalid_clip_count_error(
+    token: &str,
+    digits: &str,
+    as_file: bool,
+) -> String {
+    let file = if as_file { "!" } else { "" };
+    if digits.starts_with('0') && digits.len() > 1 {
+        let rest = digits.trim_start_matches('0');
         let example = if rest.is_empty() { "3" } else { rest };
         return format!(
-            "`{token}` is invalid: don't pad the count with zeros (`%c{example}`)"
+            "`{token}` is invalid: don't pad the count with zeros (`%c{example}{file}`)"
         );
     }
     format!(
@@ -567,11 +637,7 @@ fn classify_token_with_sase(
         registry().iter().find(|spec| token_matches(spec, token))
     {
         return match spec.token {
-            "%c" => classify_clip(
-                token,
-                token.strip_prefix("%c").unwrap_or(""),
-                span,
-            ),
+            "%c" => classify_clip(token, span),
             "%n" => DirectiveOccurrence::Complete {
                 kind: DirectiveKind::Note,
                 span,
@@ -863,6 +929,22 @@ pub(crate) fn edge_tag_teaching(
     ))
 }
 
+/// The spelling a malformed directive at `span` was meant to be
+/// (`%c!3` → `%c3!`), when the lexer knows one.
+pub(crate) fn invalid_directive_rewrite(
+    occurrences: &[DirectiveOccurrence],
+    span: &Range<usize>,
+) -> Option<String> {
+    occurrences.iter().find_map(|occurrence| match occurrence {
+        DirectiveOccurrence::Invalid {
+            span: found,
+            rewrite,
+            ..
+        } if found == span => rewrite.clone(),
+        _ => None,
+    })
+}
+
 /// The teaching for an item-scoped unknown-directive refusal at `span`,
 /// when its token names a catalog tag: `(message, rewrite)`.
 pub(crate) fn taught_unknown_directive(
@@ -878,45 +960,18 @@ pub(crate) fn taught_unknown_directive(
     })
 }
 
-fn classify_clip(
-    token: &str,
-    rest: &str,
-    span: Range<usize>,
-) -> DirectiveOccurrence {
-    if rest.is_empty() {
-        return DirectiveOccurrence::Complete {
-            kind: DirectiveKind::Clip {
-                count: NonZeroUsize::MIN,
-            },
-            span,
-        };
-    }
-    if !rest.bytes().all(|byte| byte.is_ascii_digit()) {
-        return DirectiveOccurrence::Unknown {
-            span,
-            raw: token.to_string(),
-        };
-    }
-    if rest.starts_with('0') {
-        return DirectiveOccurrence::Invalid {
-            span,
-            raw: token.to_string(),
-            message: invalid_clip_count_error(token),
-            rewrite: None,
-            code: "unknown_directive",
-        };
-    }
-    match rest.parse::<usize>().ok().and_then(NonZeroUsize::new) {
-        Some(count) => DirectiveOccurrence::Complete {
-            kind: DirectiveKind::Clip { count },
+fn classify_clip(token: &str, span: Range<usize>) -> DirectiveOccurrence {
+    match parse_clip_token(token) {
+        Some(ClipToken::Complete(request)) => DirectiveOccurrence::Complete {
+            kind: DirectiveKind::Clip { request },
             span,
         },
-        None => DirectiveOccurrence::Invalid {
+        Some(ClipToken::Invalid { message, rewrite }) => {
+            invalid_directive(token, span, message, rewrite)
+        }
+        None => DirectiveOccurrence::Unknown {
             span,
             raw: token.to_string(),
-            message: invalid_clip_count_error(token),
-            rewrite: None,
-            code: "unknown_directive",
         },
     }
 }
@@ -1471,10 +1526,7 @@ pub(crate) fn display_token(occurrence: &DirectiveOccurrence) -> String {
                 name: None,
                 bare: false,
             } => TASK_TAG_PREFIX.to_string(),
-            DirectiveKind::Clip { count } if count.get() == 1 => {
-                "%c".to_string()
-            }
-            DirectiveKind::Clip { count } => format!("%c{}", count.get()),
+            DirectiveKind::Clip { request } => request.token(),
             DirectiveKind::Note => "%n".to_string(),
             DirectiveKind::Template => "%t".to_string(),
             DirectiveKind::Listen => "%l".to_string(),
@@ -2498,6 +2550,54 @@ mod registry_tests {
                 ..
             } => (message, rewrite, code),
             other => panic!("{token}: expected invalid, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn clip_tokens_read_one_count_then_one_file_mark() {
+        for (token, count, as_file) in [
+            ("%c", 1, false),
+            ("%c1", 1, false),
+            ("%c20", 20, false),
+            ("%c!", 1, true),
+            ("%c1!", 1, true),
+            ("%c3!", 3, true),
+        ] {
+            let span = 0..token.len();
+            let occurrence = classify_token(token, span.clone());
+            let request = occurrence.clip_request().expect(token);
+            assert_eq!(request.count(), count, "{token}");
+            assert_eq!(request.as_file, as_file, "{token}");
+            assert_eq!(
+                display_token(&occurrence),
+                token.replacen("%c1", "%c", 1),
+                "{token}"
+            );
+        }
+        for (token, rewrite) in [
+            ("%c!3", Some("%c3!")),
+            ("%c!1", Some("%c!")),
+            ("%c!!", Some("%c!")),
+            ("%c!3!", Some("%c3!")),
+            ("%c3!4", None),
+            ("%c0", None),
+            ("%c0!", None),
+            ("%c!03", None),
+            ("%c18446744073709551616!", None),
+        ] {
+            let (_, found, code) = invalid(token);
+            assert_eq!(found.as_deref(), rewrite, "{token}");
+            assert_eq!(code, "unknown_directive", "{token}");
+        }
+        for token in ["%clip", "%clip!", "%c3x", "%c*", "%c!*", "%c:x", "%C!"] {
+            assert_eq!(parse_clip_token(token), None, "{token}");
+            assert!(
+                matches!(
+                    classify_token(token, 0..token.len()),
+                    DirectiveOccurrence::Unknown { .. }
+                ),
+                "{token}"
+            );
         }
     }
 

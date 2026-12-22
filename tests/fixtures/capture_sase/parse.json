@@ -1,7 +1,7 @@
 [
   {
     "schema_version": 1,
-    "grammar": 54,
+    "grammar": 55,
     "input": "@work Draft %sase: 🧪 #plan",
     "mode": "task",
     "needs": [],
@@ -22,7 +22,7 @@
   },
   {
     "schema_version": 1,
-    "grammar": 54,
+    "grammar": 55,
     "input": "@work 🚀 Fix\r\n\t```sase\r\n\t+demo #plan\r\n\t\r\n\tCheck {{ bead_id }}\r\n\t```\r\n",
     "mode": "task",
     "needs": [],
@@ -67,7 +67,7 @@
   },
   {
     "schema_version": 1,
-    "grammar": 54,
+    "grammar": 55,
     "input": "@work Fix\n```sase\n#plan\n+demo",
     "mode": "incomplete",
     "needs": [
@@ -102,7 +102,7 @@
   },
   {
     "schema_version": 1,
-    "grammar": 54,
+    "grammar": 55,
     "input": "@work 🚀 Fix %sase: 🧪 #plan\r\n",
     "mode": "task",
     "needs": [],
@@ -123,7 +123,7 @@
   },
   {
     "schema_version": 1,
-    "grammar": 54,
+    "grammar": 55,
     "input": "@work Pay %s3 %sase: 🧪 #plan",
     "mode": "task",
     "needs": [],
@@ -144,7 +144,7 @@
   },
   {
     "schema_version": 1,
-    "grammar": 54,
+    "grammar": 55,
     "input": "@work First ^first\n\n@work Second &^first %sase: 🚀 #plan",
     "mode": "task",
     "needs": [],

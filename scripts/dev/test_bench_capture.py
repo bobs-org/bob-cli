@@ -7,6 +7,7 @@ from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -297,6 +298,27 @@ class BenchCaptureTests(unittest.TestCase):
             ),
         )
 
+    def test_directive_lanes_send_their_fixed_drafts(self):
+        drafts = SimpleNamespace()
+        self.assertEqual(
+            [
+                (lane.name, bench_capture.lane_argv(lane, drafts))
+                for lane in bench_capture.selected_lanes(
+                    ["complete-clip,complete-percent"]
+                )
+            ],
+            [
+                (
+                    "complete-percent",
+                    bench_capture.complete_argv("Fix sink %"),
+                ),
+                (
+                    "complete-clip",
+                    bench_capture.complete_argv("Fix sink %c"),
+                ),
+            ],
+        )
+
     def test_machine_lanes_send_their_fixed_drafts(self):
         selected = bench_capture.selected_lanes(
             ["rewrite-sase-shortcut,complete-tag-chain,complete-machine-menu"]
@@ -404,17 +426,19 @@ class BenchCaptureTests(unittest.TestCase):
             check=False,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        help_text = " ".join(result.stdout.split())
+        # argparse wraps long lane names at a hyphen; join them again.
+        help_text = " ".join(re.sub(r"-\n\s*", "-", result.stdout).split())
         self.assertIn("--date-env", help_text)
         self.assertIn("--cold", help_text)
         self.assertIn("your own cache is never touched", help_text)
         self.assertIn("nearest-rank percentiles", help_text)
         self.assertIn("parse-after-commit", help_text)
-        self.assertRegex(result.stdout, r"complete-field-\s*key")
+        self.assertIn("complete-field-key", help_text)
+        self.assertIn("complete-percent, complete-clip", help_text)
         self.assertIn("rewrite-record-comma", help_text)
-        self.assertRegex(result.stdout, r"complete-record-\s*ref")
+        self.assertIn("complete-record-ref", help_text)
         self.assertIn("complete-record-wikilink-note", help_text)
-        self.assertRegex(result.stdout, r"complete-wikilink-note-\s*query")
+        self.assertIn("complete-wikilink-note-query", help_text)
         self.assertIn("DATE and BOB_NOW are unset", help_text)
 
     def test_status_change_reports_the_command_that_caused_it(self):

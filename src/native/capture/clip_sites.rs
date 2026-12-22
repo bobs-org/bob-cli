@@ -178,7 +178,7 @@ pub(super) fn plan_one_clip(
     }
     let plan = match read_capture_clipboard(clip_snapshot, clip)? {
         FanoutClipboardRead::Current(clipboard) => {
-            if !matches!(clip, ClipRequest::Current) {
+            if clip.source != ClipSource::Current {
                 return Err(CaptureError::io(
                     "clipboard capture invariant failed: history clipboard read expected",
                 ));
@@ -189,11 +189,12 @@ pub(super) fn plan_one_clip(
                 now,
                 indent,
                 style,
+                clip.as_file,
                 clip_reservations,
             )
         }
         FanoutClipboardRead::History(clipboards) => {
-            if !matches!(clip, ClipRequest::History { .. }) {
+            if clip.source == ClipSource::Current {
                 return Err(CaptureError::io(
                     "clipboard capture invariant failed: current clipboard read expected",
                 ));
@@ -204,6 +205,7 @@ pub(super) fn plan_one_clip(
                 now,
                 indent,
                 style,
+                clip.as_file,
                 clip_reservations,
             )
         }
@@ -420,15 +422,21 @@ fn aggregate_many_clip_outputs<'a>(
     } else {
         capture_clip::ClipMode::Lines
     };
+    let snippet: Option<String> =
+        shared_option(outputs.iter().map(|output| output.snippet.as_ref()));
+    // One shared file has one text; two files can still share a preview.
+    let snippet_preview = snippet
+        .is_some()
+        .then(|| outputs[0].snippet_preview.clone())
+        .flatten();
     capture_clip::ClipOutput {
         status: capture_clip::ClipStatus::Read,
         count: None,
         mode,
         lines,
         attachments,
-        snippet: shared_option(
-            outputs.iter().map(|output| output.snippet.as_ref()),
-        ),
+        snippet,
+        snippet_preview,
         entries: Vec::new(),
         history: shared_option(
             outputs.iter().map(|output| output.history.as_ref()),

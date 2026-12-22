@@ -150,7 +150,10 @@ mod type_marker;
 /// refs until the planner phases land.
 /// Grammar 54 lets configured machines own a SASE recipe through `%sase:name`;
 /// machine spans and dry-run facts are emitted while payload bytes stay opaque.
-pub(crate) const GRAMMAR_REVISION: u32 = 54;
+/// Grammar 55 adds the `!` file modifier to `%c` and `%c<N>`: each clipboard
+/// value's text is saved as a linked note, even when it names a file. The
+/// order is count, then `!`; `%c!` was an unknown directive before.
+pub(crate) const GRAMMAR_REVISION: u32 = 55;
 
 #[cfg(test)]
 mod tests;
@@ -195,6 +198,7 @@ pub(crate) use self::directive::fresh_existing_task_error;
 pub(crate) use self::directive::has_other_task_family_on_line;
 #[cfg(test)]
 pub(crate) use self::directive::incomplete_directive_error;
+pub(crate) use self::directive::parse_clip_token;
 pub(crate) use self::directive::registry as directive_registry;
 pub(crate) use self::directive::task_directive_family;
 pub(crate) use self::directive::{
@@ -202,7 +206,9 @@ pub(crate) use self::directive::{
     other_task_tag_names_on_line, task_tag_token, DirectiveSpec,
     TAG_CONFLICT_CODE, TASK_TAG_PREFIX,
 };
-pub(crate) use self::directive::{DirectiveKind, DirectiveOccurrence};
+pub(crate) use self::directive::{
+    ClipToken, DirectiveKind, DirectiveOccurrence,
+};
 pub(crate) use self::draft::detect_list_header;
 #[cfg(test)]
 pub(crate) use self::draft::parse_capture_draft_line_owned;
@@ -289,6 +295,7 @@ pub(crate) use self::model::CaptureParseOptions;
 pub(crate) use self::model::ClipAnchor;
 pub(crate) use self::model::ClipAnchorKind;
 pub(crate) use self::model::ClipRequest;
+pub(crate) use self::model::ClipSource;
 pub(crate) use self::model::ClipSourceIdentity;
 pub(crate) use self::model::CloseLogEntry;
 pub(crate) use self::model::CloseLogOrigin;

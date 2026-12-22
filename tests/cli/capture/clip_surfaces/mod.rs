@@ -11,8 +11,14 @@
 //! refusals (short history, attachments, `notebook_holds_no_tasks`) are
 //! asserted at dry-run and commit only, so the corpus uses plain inline
 //! clipboard bytes everywhere.
+//!
+//! Every draft also runs with `!` on each of its clip tokens. `!` changes
+//! what a site files, never whether or where it lands, so the twin must
+//! agree on every surface and write the same notes with each clip row
+//! replaced by one link to the saved file.
 
 mod existing_tasks;
+mod file_modifier;
 mod line_owned;
 mod notebooks;
 mod permanent;
@@ -161,7 +167,88 @@ pub(crate) fn clipboard_with_sentinel(
     script
 }
 
-/// Byte ranges of every `%c` / `%c<N>` token in the draft.
+/// The standard corpus clipboard text, as one bullet.
+pub(crate) const CLIP_TEXT: &str = "hello from clipboard";
+
+/// The note a corpus `%c!` saves at `stamp` (`YYYYMMDD-HHMMSS`), without
+/// its `.md`.
+pub(crate) fn clip_file_stem(stamp: &str) -> String {
+    format!("file/clip-{stamp}-hello-from-clipboard")
+}
+
+/// `draft` with `!` on every clip token that lacks one.
+pub(crate) fn spelled_as_files(draft: &str) -> String {
+    let mut spelled = String::new();
+    let mut copied = 0;
+    for (_, end) in clip_token_sites(draft) {
+        spelled.push_str(&draft[copied..end]);
+        if !draft[..end].ends_with('!') {
+            spelled.push('!');
+        }
+        copied = end;
+    }
+    spelled.push_str(&draft[copied..]);
+    spelled
+}
+
+/// The `%c!` twin of `plain` must match it on every surface: same verdicts,
+/// sentences, anchors, destinations, and provenance, and the same notes
+/// once each clip row reads as a link to the one fenced file.
+pub(crate) fn assert_file_twin(
+    name: &str,
+    plain: &Surfaces,
+    files: &Surfaces,
+    stamp: &str,
+) {
+    let stem = clip_file_stem(stamp);
+    let linked = |text: &str| text.replace(CLIP_TEXT, &format!("[[{stem}]]"));
+    assert_eq!(plain.menu_per_site, files.menu_per_site, "{name}: menu");
+    let destinations = |surfaces: &Surfaces| {
+        surfaces
+            .menu_details
+            .iter()
+            .map(|detail| strip_menu_destination(detail).to_string())
+            .collect::<Vec<_>>()
+    };
+    if plain.menu_per_site.iter().all(Option::is_none) {
+        assert_eq!(destinations(plain), destinations(files), "{name}: menu");
+    }
+    assert_eq!(plain.parse_code, files.parse_code, "{name}: parse code");
+    assert_eq!(plain.dry_run_code, files.dry_run_code, "{name}: dry run");
+    assert_eq!(plain.commit_code, files.commit_code, "{name}: commit");
+    assert_eq!(plain.sentinel_touched, files.sentinel_touched, "{name}");
+    assert_eq!(plain.parse_anchors, files.parse_anchors, "{name}: anchors");
+    assert_eq!(plain.clip_anchors, files.clip_anchors, "{name}: clips[]");
+    let block_rows = plain
+        .block_clip_rows
+        .iter()
+        .map(|row| BlockClipRow {
+            text: linked(&row.text),
+            ..row.clone()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(block_rows, files.block_clip_rows, "{name}: block rows");
+    let preview = |surfaces: &Surfaces| {
+        surfaces
+            .preview_rows
+            .iter()
+            .map(|row| (linked(&row.text), row.depth, row.role.clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(preview(plain), preview(files), "{name}: preview rows");
+    let mut expected = plain
+        .committed
+        .iter()
+        .map(|(path, text)| (path.clone(), linked(text)))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    if !expected.is_empty() {
+        expected
+            .insert(format!("{stem}.md"), format!("```\n{CLIP_TEXT}\n```\n"));
+    }
+    assert_eq!(expected, files.committed, "{name}: committed notes");
+}
+
+/// Byte ranges of every `%c[N][!]` token in the draft.
 fn clip_token_sites(draft: &str) -> Vec<(usize, usize)> {
     let bytes = draft.as_bytes();
     let mut sites = Vec::new();
@@ -170,6 +257,9 @@ fn clip_token_sites(draft: &str) -> Vec<(usize, usize)> {
         let start = pos + found;
         let mut end = start + 2;
         while bytes.get(end).is_some_and(|b| b.is_ascii_digit()) {
+            end += 1;
+        }
+        if bytes.get(end) == Some(&b'!') {
             end += 1;
         }
         sites.push((start, end));
@@ -215,7 +305,9 @@ pub(crate) fn menu_clip_details_per_site(
         .collect()
 }
 
-/// Each `%c` site's menu row as `(disabled_reason, detail)`.
+/// Each clip site's menu row as `(disabled_reason, detail)`. A plain site
+/// reads the Clip row of a bare `%`; a `!` site reads the As a file row that
+/// `%c` adds, which must share the Clip row's verdict and destination.
 pub(crate) fn menu_clip_rows_per_site(
     vault: &std::path::Path,
     draft: &str,
@@ -223,8 +315,22 @@ pub(crate) fn menu_clip_rows_per_site(
     clip_token_sites(draft)
         .into_iter()
         .map(|(pos, end)| {
-            let probe = format!("{}%{}", &draft[..pos], &draft[end..]);
-            menu_clip_row_at(vault, &probe, pos + 1)
+            if !draft[pos..end].ends_with('!') {
+                let probe = format!("{}%{}", &draft[..pos], &draft[end..]);
+                return menu_clip_row_at(vault, &probe, pos + 1, "%c");
+            }
+            let probe = format!("{}%c{}", &draft[..pos], &draft[end..]);
+            let clip = menu_clip_row_at(vault, &probe, pos + 2, "%c");
+            let file = menu_clip_row_at(vault, &probe, pos + 2, "%c!");
+            assert_eq!(clip.0, file.0, "both clip rows share one verdict");
+            if clip.0.is_none() {
+                assert_eq!(
+                    strip_menu_destination(&clip.1),
+                    strip_menu_destination(&file.1),
+                    "both clip rows share one destination"
+                );
+            }
+            file
         })
         .collect()
 }
@@ -233,6 +339,7 @@ fn menu_clip_row_at(
     vault: &std::path::Path,
     probe: &str,
     cursor: usize,
+    token: &str,
 ) -> (Option<String>, String) {
     let cursor = cursor.to_string();
     let output = bob_command()
@@ -254,8 +361,8 @@ fn menu_clip_row_at(
     let rows = json["candidates"].as_array().expect("candidate rows");
     let row = rows
         .iter()
-        .find(|row| row["token"] == "%c")
-        .expect("%c menu row");
+        .find(|row| row["token"] == token)
+        .unwrap_or_else(|| panic!("{token} menu row: {json}"));
     (
         row["disabled_reason"].as_str().map(str::to_string),
         row["detail"].as_str().unwrap_or("").to_string(),
@@ -557,7 +664,7 @@ fn assert_preview_rows_match_commit_and_bytes(
     first_rows
 }
 
-/// Check one draft on all four surfaces and assert invariant 3.
+/// Check one draft on all four surfaces, then its `%c!` twin against it.
 ///
 /// Every `%c` site is probed independently on the `%` menu. Accepted
 /// drafts compare parse-span anchors with per-site `clips[]` anchors and
@@ -579,6 +686,21 @@ pub(crate) fn assert_four_surfaces_with(
     draft: &str,
     expect_ok: bool,
     setup: impl Fn(&std::path::Path),
+) -> Surfaces {
+    let plain = four_surfaces(name, draft, expect_ok, &setup);
+    let name = format!("{name}-file");
+    let files =
+        four_surfaces(&name, &spelled_as_files(draft), expect_ok, &setup);
+    assert_file_twin(&name, &plain, &files, "20260715-120000");
+    plain
+}
+
+/// Run one spelling of a draft on all four surfaces and assert invariant 3.
+fn four_surfaces(
+    name: &str,
+    draft: &str,
+    expect_ok: bool,
+    setup: &impl Fn(&std::path::Path),
 ) -> Surfaces {
     let temp = TempDir::new(&format!("bob-cli-clip-surfaces-{name}"));
     let vault = temp.path().join("vault");

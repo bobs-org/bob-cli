@@ -419,6 +419,7 @@ mod tests {
                 lines: lines.iter().map(|line| line.to_string()).collect(),
                 attachments: Vec::new(),
                 snippet: None,
+                snippet_preview: None,
                 entries: Vec::new(),
                 history: None,
             },

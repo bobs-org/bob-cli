@@ -233,9 +233,9 @@ impl ClipSnapshot {
             parsed_items
                 .iter()
                 .flat_map(|item| effective_clip_requests(&item.parsed, request))
-                .filter_map(|clip| match clip {
-                    ClipRequest::History { count } => Some(count.get()),
-                    ClipRequest::Current => None,
+                .filter_map(|clip| match clip.source {
+                    ClipSource::History { count } => Some(count.get()),
+                    ClipSource::Current => None,
                 })
                 .max()
         };
@@ -4600,13 +4600,13 @@ pub(super) fn read_capture_clipboard(
     snapshot: &mut ClipSnapshot,
     request: &ClipRequest,
 ) -> Result<FanoutClipboardRead, CaptureError> {
-    match request {
-        ClipRequest::Current => {
+    match request.source {
+        ClipSource::Current => {
             let value = snapshot.live_value().map_err(CaptureError::io)?;
             snapshot.selected_values.push(value.clone());
             Ok(FanoutClipboardRead::Current(value))
         }
-        ClipRequest::History { count } => {
+        ClipSource::History { count } => {
             let count = count.get();
             let live = snapshot.live_value().map_err(CaptureError::io)?;
             if snapshot.history.is_none() {

@@ -516,7 +516,8 @@ another thin client of that service (see `docs/capture.md`
   completes task types.
 - **`%` completes capture directives.** A bare `%` opens the Clip (`%c`),
   Pomodoro note (`%n`), and Template (`%t`) rows; a bare-URL reference also
-  offers Listen (`%l`). On an eligible task line it also appends a Task row
+  offers Listen (`%l`). Typing `%c` adds the As a file row (`%c!`) below Clip.
+  On an eligible task line it also appends a Task row
   `%sase:` (SASE recipe) after Tag when present. Typing `%sa`, `%sas`, or
   `%sase` offers that same empty-recipe row instead of Schedule. With two or
   more `agents.machines`, the word after `%sase:` completes a machine name, and

@@ -264,7 +264,7 @@ command also best-effort reads the configured vault's theme catalog and adds \
 theme refs; if the catalog is unavailable, parsing still succeeds without \
 those refs. It never writes to the vault or reads the clipboard, and takes no \
 --bob-dir. A '%c' directive still succeeds without reading the clipboard.\n\n\
-Success JSON reports `grammar: 54` for the capture-language revision while \
+Success JSON reports `grammar: 55` for the capture-language revision while \
 `schema_version` stays 1. A marker-only `@route+id %o:<tag>` reports \
 `mode: \"task_tag\"` for a tag-only edit of one open existing task; bare \
 `@route+id` remains Ensure Next. A `%o:<tag>` directive reports a `task_tag_sigil` \
@@ -1310,11 +1310,12 @@ pub(crate) struct CaptureParseSpan {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) section_action: Option<&'static str>,
     /// Named directive (`"clip"`, `"note"`, `"listen"`). Present on a
-    /// complete `%c` / `%c<N>`, `%n`, or `%l` token; omitted for a bare `%`
-    /// and for unknown tokens.
+    /// complete `%c` / `%c<N>` (with or without `!`), `%n`, or `%l` token;
+    /// omitted for a bare `%` and for unknown tokens.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) directive: Option<&'static str>,
-    /// History count for `%c<N>` when N ≥ 2. Omitted for `%c` / `%c1`.
+    /// History count for `%c<N>` / `%c<N>!` when N ≥ 2. Omitted for one
+    /// live value (`%c`, `%c1`, `%c!`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) count: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1323,7 +1324,8 @@ pub(crate) struct CaptureParseSpan {
     /// the owning task). Omitted on every other span.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) depth: Option<u8>,
-    /// Owning-line wire anchor on a complete `%c` / `%c<N>` span.
+    /// Owning-line wire anchor on a complete `%c` / `%c<N>` span, with or
+    /// without `!`.
     /// The parent line's anchor for a parent `%c`, and the child bullet's
     /// own anchor for a child-line `%c`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2682,17 +2684,16 @@ fn stamp_directive_spans(spans: &mut [CaptureParseSpan], input: &str) {
             span.directive = Some("template");
             continue;
         }
-        let Some(rest) = token.strip_prefix("%c") else {
+        // A malformed count (`%c03`) still reads as a clip site, so the
+        // editor colors the token while its diagnostic teaches the fix.
+        let Some(clip) = capture_language::parse_clip_token(token) else {
             continue;
         };
         span.directive = Some("clip");
-        if rest.is_empty() {
-            continue;
-        }
-        if let Ok(count) = rest.parse::<usize>()
-            && count > 1
+        if let capture_language::ClipToken::Complete(request) = clip
+            && request.count() > 1
         {
-            span.count = Some(count);
+            span.count = Some(request.count());
         }
     }
 }
@@ -3521,12 +3522,9 @@ fn refusal_diagnostic(
 
     if let Some(span) = spans.iter().find(|span| {
         span.kind == SpanKind::Directive
-            && source.get(span.start..span.end).is_some_and(|token| {
-                token.strip_prefix("%c").is_some_and(|rest| {
-                    rest.is_empty()
-                        || rest.bytes().all(|byte| byte.is_ascii_digit())
-                })
-            })
+            && source
+                .get(span.start..span.end)
+                .is_some_and(capture_language::clip_placement::is_clip_token)
     }) {
         return Some(Diagnostic {
             severity: Severity::Error,
@@ -6105,7 +6103,7 @@ record:
         let value = json("Call bank @Cash+");
         assert_eq!(value["ok"], true);
         assert_eq!(value["schema_version"], 1);
-        assert_eq!(value["grammar"], 54);
+        assert_eq!(value["grammar"], 55);
         assert_eq!(value["input"], "Call bank @Cash+");
         assert_eq!(value["body"], "Call bank");
         assert_eq!(value["mode"], "incomplete");
@@ -6178,7 +6176,7 @@ record:
         // "start a list" from it.
         let value = json("@sase");
         assert_eq!(value["ok"], true);
-        assert_eq!(value["grammar"], 54);
+        assert_eq!(value["grammar"], 55);
         assert_eq!(value["mode"], "note_pull");
         assert_eq!(value["route"], "sase");
         assert!(value["section"].is_null());
@@ -7037,7 +7035,7 @@ record:
     fn json_reports_merge_in_wire_shape_and_grammar_34() {
         let value = json("New task < @a+x @b+y");
         assert_eq!(value["ok"], true);
-        assert_eq!(value["grammar"], 54);
+        assert_eq!(value["grammar"], 55);
         assert_eq!(value["schema_version"], 1);
         assert_eq!(value["mode"], "task");
         let merge_in = value.get("merge_in").expect("merge_in");

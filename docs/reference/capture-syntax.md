@@ -91,7 +91,7 @@ unknown alphabetic options fail. `--` makes `-o` and `--flag` text.
 | [`%z<when>`](#percent-snooze) | Snooze until later today |
 | [`%p` / `%p<N>`](#percent-priority) | Set priority and roll scheduled date |
 | [`%o:<tag>`](#percent-tag) | Add a catalog tag |
-| [`%c` / `%c<N>`](#percent-clipboard) | Capture clipboard as child bullets |
+| [`%c` / `%c<N>`](#percent-clipboard) | Clipboard as child bullets, or files with `!` |
 | [`#<type>`](#hash-type) | Type a task or retype its target |
 
 Draft-local targets (`&-` / `&^id`, `*-` / `*^id`, `~-` / `~^id`, `~~-` / `~~^id`) name same-capture tasks; see [draft-local references](json-capture.md#draft-local-refs).
@@ -1601,10 +1601,11 @@ Contract: [Directives (`%`)](../capture.md#directives).
 ### `%c` / `%c<N>` {#percent-clipboard}
 
 `%c` places clipboard content beneath its own line. A bullet containing only
-`%c` is replaced in place; each line permits one marker
-(`duplicate_capture_marker`). `%c` reads the live clipboard; `%c3` reads it
-plus the two newest history values. `-c, --clip` adds a parent marker unless
-one exists. With `-n, --no-clip`, previews report `not_read`; captures fail.
+`%c` is replaced; each line permits one (`duplicate_capture_marker`). `%c` reads
+the live clipboard; `%c3` adds two history values.
+[`%c!` and `%c3!`](../capture.md#clipboard-as-a-file) save linked files.
+`-c, --clip` adds a missing parent marker. With `-n, --no-clip`, previews
+report `not_read`; captures fail.
 Paths import to `img/`, `vid/`, or `file/`. `50%` stays prose:
 
 ```bash

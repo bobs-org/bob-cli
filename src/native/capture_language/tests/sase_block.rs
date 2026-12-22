@@ -65,8 +65,8 @@ fn sase_directive_spans(parse: &EditorParse) -> Vec<(usize, usize)> {
 }
 
 #[test]
-fn public_grammar_54_keeps_sase_blocks_compatible() {
-    assert_eq!(GRAMMAR_REVISION, 54);
+fn public_grammar_keeps_sase_blocks_compatible() {
+    assert_eq!(GRAMMAR_REVISION, 55);
     let strict = parse_capture_text_with_options(
         "@work Fix %sase: #plan",
         None,

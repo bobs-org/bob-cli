@@ -641,6 +641,7 @@ fn attach_line_owned_clip_site_diagnostics(
             range,
             rewrite: Some(super::clip_placement::all_link_tail_clip_rewrite(
                 parent.raw.text,
+                parent.raw.start,
             )),
         });
         return;
@@ -5506,7 +5507,21 @@ fn attach_directive_metadata(
                             replacement,
                         }),
                     ),
-                    None => (message, None),
+                    None => (
+                        message,
+                        super::directive::invalid_directive_rewrite(
+                            occurrences,
+                            &span,
+                        )
+                        .map(|replacement| {
+                            DiagnosticRewrite {
+                                start: span.start,
+                                end: span.end,
+                                label: format!("use {replacement}"),
+                                replacement,
+                            }
+                        }),
+                    ),
                 };
                 parsed.diagnostics.push(Diagnostic {
                     severity: Severity::Error,

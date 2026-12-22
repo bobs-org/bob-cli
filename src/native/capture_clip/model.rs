@@ -69,6 +69,43 @@ pub(crate) enum ClipStatus {
     NotRead,
 }
 
+/// The first lines of a snippet's original clipboard text, before any code
+/// fence.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct SnippetPreview {
+    /// Up to [`Self::MAX_LINES`] lines; a longer line ends in `…`.
+    pub(crate) lines: Vec<String>,
+    /// Lines in the whole text.
+    pub(crate) total_lines: usize,
+}
+
+impl SnippetPreview {
+    pub(super) const MAX_LINES: usize = 4;
+    /// Characters per line, including the `…` of a truncated one.
+    pub(super) const MAX_LINE_CHARACTERS: usize = 120;
+
+    pub(super) fn of(clipboard: &str) -> Self {
+        Self {
+            lines: clipboard
+                .lines()
+                .take(Self::MAX_LINES)
+                .map(Self::clamp_line)
+                .collect(),
+            total_lines: clipboard.lines().count(),
+        }
+    }
+
+    fn clamp_line(line: &str) -> String {
+        if line.chars().nth(Self::MAX_LINE_CHARACTERS).is_none() {
+            return line.to_string();
+        }
+        line.chars()
+            .take(Self::MAX_LINE_CHARACTERS - 1)
+            .chain(['…'])
+            .collect()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ClipOutput {
     pub(crate) status: ClipStatus,
@@ -77,6 +114,9 @@ pub(crate) struct ClipOutput {
     pub(crate) lines: Vec<String>,
     pub(crate) attachments: Vec<AttachmentOutput>,
     pub(crate) snippet: Option<String>,
+    /// What the snippet note holds, for clients that only show `lines`.
+    /// Present exactly when `snippet` is.
+    pub(crate) snippet_preview: Option<SnippetPreview>,
     // bob-mac-capture decodes clip collections as required fields; omitting
     // empty entries broke every `%c` capture in the app.
     pub(crate) entries: Vec<ClipOutput>,
@@ -129,6 +169,7 @@ impl ClipOutput {
             lines: Vec::new(),
             attachments: Vec::new(),
             snippet: None,
+            snippet_preview: None,
             entries: Vec::new(),
             history: None,
         }
@@ -163,6 +204,9 @@ impl Serialize for ClipOutput {
                 if self.snippet.is_some() {
                     field_count += 1;
                 }
+                if self.snippet_preview.is_some() {
+                    field_count += 1;
+                }
                 if self.history.is_some() {
                     field_count += 1;
                 }
@@ -174,6 +218,9 @@ impl Serialize for ClipOutput {
                 state.serialize_field("attachments", &self.attachments)?;
                 if let Some(snippet) = &self.snippet {
                     state.serialize_field("snippet", snippet)?;
+                }
+                if let Some(preview) = &self.snippet_preview {
+                    state.serialize_field("snippet_preview", preview)?;
                 }
                 state.serialize_field("entries", &self.entries)?;
                 if let Some(history) = &self.history {

@@ -42,6 +42,7 @@ pub(super) fn inline_output(
         lines: rendered_lines(&styled_items([text], style), indent),
         attachments: Vec::new(),
         snippet: None,
+        snippet_preview: None,
         entries: Vec::new(),
         history: None,
     }
@@ -60,6 +61,7 @@ pub(super) fn lines_output(
         lines: rendered_lines(&items, indent),
         attachments: Vec::new(),
         snippet: None,
+        snippet_preview: None,
         entries: Vec::new(),
         history: None,
     }

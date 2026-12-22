@@ -1456,6 +1456,7 @@ fn plural_plans_with_shared_reservations_reuse_destinations() {
         now,
         "  ",
         super::ClipRowStyle::ParentLine,
+        false,
         &mut reservations,
     )
     .expect("first attachment");
@@ -1465,6 +1466,7 @@ fn plural_plans_with_shared_reservations_reuse_destinations() {
         now,
         "  ",
         super::ClipRowStyle::ParentLine,
+        false,
         &mut reservations,
     )
     .expect("second attachment");
@@ -1490,6 +1492,7 @@ fn plural_plans_with_shared_reservations_reuse_destinations() {
         now,
         "  ",
         super::ClipRowStyle::ParentLine,
+        false,
         &mut reservations,
     )
     .expect("first snippet");
@@ -1499,6 +1502,7 @@ fn plural_plans_with_shared_reservations_reuse_destinations() {
         now,
         "  ",
         super::ClipRowStyle::ParentLine,
+        false,
         &mut reservations,
     )
     .expect("second snippet");
@@ -1557,6 +1561,7 @@ fn plural_save_rolls_back_earlier_files_and_keeps_reused() {
         now,
         "  ",
         super::ClipRowStyle::ParentLine,
+        false,
         &mut reservations,
     )
     .expect("reused plan");
@@ -1570,6 +1575,7 @@ fn plural_save_rolls_back_earlier_files_and_keeps_reused() {
         now,
         "  ",
         super::ClipRowStyle::ParentLine,
+        false,
         &mut reservations,
     )
     .expect("new plan");
@@ -1579,6 +1585,7 @@ fn plural_save_rolls_back_earlier_files_and_keeps_reused() {
         now,
         "  ",
         super::ClipRowStyle::ParentLine,
+        false,
         &mut reservations,
     )
     .expect("shared plan");
@@ -1593,6 +1600,7 @@ fn plural_save_rolls_back_earlier_files_and_keeps_reused() {
         now,
         "  ",
         super::ClipRowStyle::ParentLine,
+        false,
         &mut reservations,
     )
     .expect("failing snippet plans before save");
@@ -2104,6 +2112,7 @@ fn fanout_plan_validates_a_deduped_source_from_a_later_item() {
         test_now(),
         "",
         super::ClipRowStyle::ParentLine,
+        false,
         &mut reservations,
     )
     .expect("first fanout plan");
@@ -2113,6 +2122,7 @@ fn fanout_plan_validates_a_deduped_source_from_a_later_item() {
         test_now(),
         "",
         super::ClipRowStyle::ParentLine,
+        false,
         &mut reservations,
     )
     .expect("second fanout plan");
@@ -2240,4 +2250,53 @@ fn ignored_guard_skips_non_git_vaults_and_missing_git() {
     super::plan_explicit_paths(&vault, &[source.display().to_string()])
         .expect("missing git fails open");
     fs::remove_dir_all(root).expect("cleanup");
+}
+
+#[test]
+fn a_file_clip_fences_text_and_shares_only_identical_bytes() {
+    let root = test_root("as-file");
+    let vault = root.join("vault");
+    fs::create_dir_all(&vault).expect("create vault");
+    let mut reservations = ClipReservations::default();
+    let mut plan = |text: &str, as_file: bool| {
+        super::plan_with_reservations(
+            &vault,
+            text,
+            test_now(),
+            "",
+            super::ClipRowStyle::NewAnchor,
+            as_file,
+            &mut reservations,
+        )
+        .expect("plan clip")
+        .output
+    };
+    // The text a plain `%c` would save verbatim, and its fenced twin.
+    let text = "# Title\n\n``` inline `````";
+    let verbatim = plan(text, false);
+    let fenced = plan(text, true);
+    let repeated = plan(text, true);
+    // Bytes decide: a plain note already holding the fence is that file.
+    let same_bytes = plan(&format!("``````\n{text}\n``````"), false);
+    assert_eq!(verbatim.mode, ClipMode::Snippet);
+    assert_eq!(fenced.mode, ClipMode::Snippet);
+    assert_ne!(verbatim.snippet, fenced.snippet);
+    assert_eq!(repeated, fenced);
+    assert_eq!(same_bytes.snippet, fenced.snippet);
+    assert_ne!(same_bytes.snippet_preview, fenced.snippet_preview);
+    assert_eq!(verbatim.snippet_preview, fenced.snippet_preview);
+    assert_eq!(
+        reservations
+            .files
+            .files
+            .iter()
+            .map(|file| match &file.source {
+                PlannedFileSource::Inline(bytes) =>
+                    String::from_utf8(bytes.clone()).expect("UTF-8 snippet"),
+                PlannedFileSource::Path(path) => panic!("{}", path.display()),
+            })
+            .collect::<Vec<_>>(),
+        [format!("{text}\n"), format!("``````\n{text}\n``````\n")]
+    );
+    let _ = fs::remove_dir_all(root);
 }
