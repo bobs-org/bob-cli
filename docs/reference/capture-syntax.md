@@ -25,7 +25,7 @@ unknown alphabetic options fail. `--` makes `-o` and `--flag` text.
 | [`@route`](#at-route) | Task to `<route>.md` |
 | [`@<digit><query>`](../capture.md#route-scopes) | **Picker:** configured route scope; select a destination before capture |
 | [`@dir/` / `@dir/^stem` / `@dir/stem`](#record-notes) | Record create, explicit stem, or update |
-| [`@route#Section` / `@route#section^id`](#at-route-section) | Bullet under a matching heading |
+| [`@route#Section` / `@route#section^id`](#at-route-section) | Bullet under a matching/new heading |
 | [Notebook `@route`, `@route#section`, `@route^id`, `@route+id`](../notebooks.md#capture) | Notebook note, section, ID, or child |
 | [`@route#`](#at-route-any-section) | Bullet under any non-`Tasks` heading |
 | [`@route^block-id`](#at-route-caret) | New task with explicit block ID |
@@ -262,7 +262,7 @@ Contract: [Global destination declaration](../capture.md#global-destination-decl
 
 ### `@route#Section` / `@route#section^id` {#at-route-section}
 
-Ordinary bullet under a matching non-`Tasks` heading; append `^id`
+Bullet under a matching non-`Tasks` heading, or a new final one. Append `^id`
 (`#"Title^lit"` keeps the caret).
 
 ```bash
@@ -274,8 +274,7 @@ Contract: [Section bullets](../capture.md#section-bullets).
 
 ### `@route#` {#at-route-any-section}
 
-Same, targeting any non-`Tasks` heading. Generated status-group headings
-under `Tasks` are never bullet targets.
+Same, under any heading except `Tasks` and status groups.
 
 ```bash
 bob capture 'Remember the timeout @notes#'

@@ -802,7 +802,7 @@ fn capture_list_quoted_section_headers_match_exactly() {
     // and agree between parse and execution. Unquoted stays prefix.
     // Two adjacent quoted headers split, forced stays literal, template
     // refuses, UTF-8/CRLF offsets hold, and list writes equal ordinary
-    // batch writes including missing-section fallback.
+    // batch writes including a section the note lacks.
     let temp = TempDir::new("bob-cli-capture-list-quoted");
     let vault = temp.path().join("vault");
     fs::create_dir_all(&vault).expect("create vault");
@@ -909,14 +909,24 @@ fn capture_list_quoted_section_headers_match_exactly() {
         "exact must not take prefix match:\n{exact_contents}"
     );
 
-    // List writes equal the ordinary batch writes, including fallback.
-    for (list_draft, batch_draft) in [
+    // List writes equal the ordinary batch writes, and the bullet sits
+    // under the quoted heading even when capture has to create it.
+    for (list_draft, batch_draft, heading) in [
         (
             "@dev#\"Release Ideas\"\n- Big idea",
             "Big idea @dev#\"Release Ideas\"",
+            "## Release Ideas",
         ),
-        ("@dev#\"Ideas\"\n- Big idea", "Big idea @dev#\"Ideas\""),
-        ("@dev#\"Missing\"\n- Big idea", "Big idea @dev#\"Missing\""),
+        (
+            "@dev#\"Ideas\"\n- Big idea",
+            "Big idea @dev#\"Ideas\"",
+            "## Ideas",
+        ),
+        (
+            "@dev#\"Missing\"\n- Big idea",
+            "Big idea @dev#\"Missing\"",
+            "## Missing",
+        ),
     ] {
         let list_temp = TempDir::new("bob-cli-capture-list-quoted-equiv-list");
         let list_v = list_temp.path().join("vault");
@@ -939,10 +949,16 @@ fn capture_list_quoted_section_headers_match_exactly() {
         let batch_d = day_file(&batch_v);
         capture_real(&batch_v, &batch_d, batch_draft);
 
+        let list_note =
+            fs::read_to_string(list_v.join("dev.md")).expect("read list");
         assert_eq!(
-            fs::read_to_string(list_v.join("dev.md")).expect("read list"),
+            list_note,
             fs::read_to_string(batch_v.join("dev.md")).expect("read batch"),
             "list vs batch mismatch for {list_draft:?}"
+        );
+        assert!(
+            list_note.contains(&format!("{heading}\n\n- Big idea")),
+            "{list_draft:?} missed {heading}:\n{list_note}"
         );
     }
     let _ = (list_extra, list_exact);

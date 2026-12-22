@@ -1116,6 +1116,44 @@ fn mg15_section_slug_title_cases_and_exact_literal_preserves_text() {
 }
 
 #[test]
+fn a_created_section_keeps_exact_bytes_around_the_heading() {
+    let area = "---\ntype: [[area]]\n---";
+    for (tail, expected_tail) in [
+        ("", "\n\n## Notes\n\n- Source\n"),
+        ("\n", "\n\n## Notes\n\n- Source\n"),
+        ("\n\n", "\n\n## Notes\n\n- Source\n"),
+        ("\n\n\n", "\n\n\n## Notes\n\n- Source\n"),
+        ("\r\n", "\r\n\r\n## Notes\r\n\r\n- Source\r\n"),
+        ("\r\n\r\n", "\r\n\r\n## Notes\r\n\r\n- Source\r\n"),
+    ] {
+        let note = format!("{area}{tail}");
+        let snapshot = snapshot(&[
+            ("src.md", "- [ ] #task Source ^src\n"),
+            ("areas/work.md", &note),
+        ]);
+        let merged = prepare(
+            &snapshot,
+            &request(
+                &["src:src"],
+                MergeContainer::Section {
+                    note: "areas/work".to_string(),
+                    selector: DrawerSelector {
+                        text: "notes".to_string(),
+                        exact: false,
+                    },
+                },
+            ),
+        )
+        .expect("creates the section");
+        assert_eq!(
+            post(&merged, "areas/work.md"),
+            format!("{area}{expected_tail}"),
+            "{tail:?}"
+        );
+    }
+}
+
+#[test]
 fn section_resolver_uses_existing_headings_and_refuses_structural_titles() {
     let base_snapshot = snapshot(&[
         ("src.md", "- [ ] #task Source ^src\n"),

@@ -22,8 +22,8 @@ use serde_json::json;
 
 use super::{
     capture::{
-        self, document_line_ending, dominant_indent_unit,
-        first_child_indentation, first_direct_managed_log_start, insert_at,
+        self, append_h2_at_end, dominant_indent_unit, first_child_indentation,
+        first_direct_managed_log_start, insert_at,
         insertion_text_preserving_line_endings, leading_spaces_or_tabs_len,
         leading_whitespace, line_spans, list_item_body,
         parse_managed_task_log_marker, LineSpan,
@@ -1585,17 +1585,7 @@ pub(crate) fn ensure_drawer(
         }
         DrawerResolveOutcome::Create { title, key, .. } => {
             let updated = if is_prj_parent(contents, task) {
-                let ending = document_line_ending(contents);
-                let double = format!("{ending}{ending}");
-                let separator =
-                    if contents.is_empty() || contents.ends_with(&double) {
-                        String::new()
-                    } else if contents.ends_with(ending) {
-                        ending.to_string()
-                    } else {
-                        double
-                    };
-                format!("{contents}{separator}## {title}{ending}")
+                append_h2_at_end(contents, title)
             } else {
                 let lines = line_spans(contents);
                 let drawer_indent = first_child_indentation(
@@ -2709,6 +2699,37 @@ mod tests {
         assert!(project_h2_drawers(&updated)
             .iter()
             .any(|candidate| candidate.title == "Research"));
+    }
+
+    #[test]
+    fn ensure_drawer_appends_exact_project_h2_bytes() {
+        let settings = note_tasks::read_settings(Path::new("/nonexistent"));
+        for (contents, appended) in [
+            ("- [ ] #task Project ^prj", "\n\n## Research\n"),
+            ("- [ ] #task Project ^prj\n", "\n## Research\n"),
+            ("- [ ] #task Project ^prj\n\n", "## Research\n"),
+            ("- [ ] #task Project ^prj\n\n\n", "## Research\n"),
+            ("- [ ] #task Project ^prj\r\n", "\r\n## Research\r\n"),
+            ("- [ ] #task Project ^prj\r\n\r\n", "## Research\r\n"),
+        ] {
+            let task = note_tasks::scan(contents, &settings)
+                .task_named("Project")
+                .cloned()
+                .expect("project task");
+            let resolved = resolve_drawer_for_write(
+                &[],
+                "research",
+                false,
+                &BTreeMap::new(),
+                "project",
+                Some("prj"),
+                DrawerScope::ProjectSection,
+            )
+            .expect("valid project section");
+            let (updated, _, _) = ensure_drawer(contents, &task, &resolved)
+                .expect("create section");
+            assert_eq!(updated, format!("{contents}{appended}"));
+        }
     }
 
     #[test]

@@ -21,12 +21,38 @@ fn parse_capture_text(
     super::parse_capture_text(raw_text, forced_route, None)
 }
 
+/// The section-bullet planner against a note called `note.md`.
+fn plan_bullet(
+    contents: &str,
+    selector: Option<&str>,
+    exact: bool,
+) -> Result<BulletInsertion, CaptureError> {
+    super::plan_bullet_insertion(contents, BULLET, selector, exact, "note.md")
+}
+
+fn insert_bullet_line_with(
+    contents: &str,
+    bullet_line: &str,
+    selector: Option<&str>,
+    exact: bool,
+) -> (String, Placement) {
+    let insertion = super::plan_bullet_insertion(
+        contents,
+        bullet_line,
+        selector,
+        exact,
+        "note.md",
+    )
+    .expect("section bullet plans");
+    (insertion.updated, insertion.placement)
+}
+
 fn insert_bullet_line(
     contents: &str,
     bullet_line: &str,
     section_prefix: Option<&str>,
 ) -> (String, Placement) {
-    super::insert_bullet_line(contents, bullet_line, section_prefix, false)
+    insert_bullet_line_with(contents, bullet_line, section_prefix, false)
 }
 
 mod agent_signature;
@@ -42,6 +68,7 @@ mod placement;
 mod preview_context;
 mod req_birth_gate;
 mod sase_blocks;
+mod section_create;
 mod started;
 mod template;
 mod type_marker;

@@ -257,7 +257,7 @@ fn capture_non_article_numbered_heading_keeps_raw_title_matching() {
     assert_success(&missed);
     assert_eq!(
         fs::read_to_string(vault.join("note.md")).expect("read note"),
-        "- jot [created::2026-06-15]\n# Title\n## 1.3 Agent CLIs\nagents\n"
+        "# Title\n## 1.3 Agent CLIs\nagents\n\n## Agent\n\n- jot [created::2026-06-15]\n"
     );
 
     write_file(&vault.join("note.md"), original);
@@ -277,7 +277,7 @@ fn capture_non_article_numbered_heading_keeps_raw_title_matching() {
     assert_success(&exact);
     assert_eq!(
         fs::read_to_string(vault.join("note.md")).expect("read note"),
-        "- jot [created::2026-06-15]\n# Title\n## 1.3 Agent CLIs\nagents\n"
+        "# Title\n## 1.3 Agent CLIs\nagents\n\n## Agent CLIs\n\n- jot [created::2026-06-15]\n"
     );
 
     write_file(&vault.join("note.md"), original);

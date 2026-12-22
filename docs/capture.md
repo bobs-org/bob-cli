@@ -79,6 +79,7 @@ workflow guide.
   - [Task Link toggle](#task-link-toggle)
   - [Pomodoro notes](#pomodoro-notes)
   - [Section bullets](#section-bullets)
+    - [Creating a missing section](#creating-a-missing-section)
   - [Command-line options](#command-line-options)
   - [Input, stdin, and JSON output](#input-stdin-and-json-output)
   - [Copying new tasks' text with `--copy-text`](#copying-new-tasks-text-with-copy-text)
@@ -131,13 +132,13 @@ anything is written, and any failure rolls the whole batch back.
 | `- ^` / `- :` in a sealed project-note item | Incomplete move picker (`capture-parse` needs `project_task_move`); `bob capture` refuses until an ID is selected |
 | `Title ^id` with no inline `@route` | Name the new task `^id`, keeping `@@route` or inbox routing; `prj` is reserved, a lone `^` stays prose |
 | `&-` / `&^id` (also `*`, `~`, `~~` forms) | Depend on, block, or link a task in the same capture; `capture-parse` resolves them, `bob capture` wires both directions exactly like the matching explicit locators ([Dependencies within one capture](#dependencies-within-one-capture)) |
-| `@route#Section` | Write an ordinary bullet into a matching non-`Tasks` heading |
+| `@route#Section` | Write an ordinary bullet under a matching non-`Tasks` heading, or under a new `## Section` at the end of the note |
 | `@route#` | Write an ordinary bullet into any non-`Tasks` heading |
 | Notebook `@route`, `@route#section`, `@route^id`, `@route+id` | Parse a notebook note or sub-note; commit writes it through the guarded transaction (see [Notebook notes](#notebook-notes)) |
 | `@route#section^id` | Ordinary bullet or notebook note with an authored block ID; a caret inside a quoted title stays title text |
 | `@route` on its line, bullets below | Task list: each first-level bullet below becomes its own task in `<route>.md` (see [Lists](#lists-several-tasks-or-notes-at-once)) |
 | Notebook `@route` on its line, bullets below | Note list: each first-level bullet is a note; `- #Section` with nested one-line notes files those notes under `## Section` |
-| `@route#Section` alone on its line, bullets below | Section list: each first-level bullet below becomes its own bullet under that heading |
+| `@route#Section` alone on its line, bullets below | Section list: each first-level bullet below becomes its own bullet under that heading; the first bullet creates a missing one |
 | `- <task> :<task-id>` (list bullet) | Same as the project-note bullet: name the task, make it Next, and link it into the Pomodoro the task's type places |
 | `- <task> ^<task-id>` (list bullet) | Same as the project-note bullet: name the task only |
 | `@route^block-id` | Ordinary open task with a user-authored block ID |
@@ -310,7 +311,7 @@ Bob refuses two cases before planning writes:
 | --- | --- |
 | `remembered the timeout #` | Incomplete type marker: add `#fix` or write `\#` |
 | `remembered the timeout %n` | Pomodoro note |
-| `@notes#Ideas` | Bullet under a heading in `notes.md` |
+| `@notes#Ideas` | Bullet under a heading in `notes.md`, created if missing |
 | `@notes#` | Bullet under any non-`Tasks` heading in `notes.md` |
 | `- #future-work` | First-level drawer shortcut: names the `Future Work` drawer (catalog explicit spelling, else the notebook create-title) |
 | `@cash+id#notes <text>` | Child under that task's `NOTES` section |
@@ -9628,16 +9629,16 @@ section. They are never bullet targets, so `@note#` and `@note#Bl` skip them. Th
 bob-written `## Notebooks` catalog heading is skipped the same way (see
 [the catalog](notebooks.md#the-catalog)): section completion omits it, and a
 selector that can only mean it (`@note#notebooks`) refuses with
-`notebooks_section_generated` instead of falling through to the pre-heading
-section. The bob-written `## Albums` catalog heading is protected the same
+`notebooks_section_generated`. The bob-written `## Albums` catalog heading is protected the same
 way (see [owner catalogs](records.md#albums)): `@body#albums` refuses with
 `albums_section_generated`. The bob-written `## Projects` catalog is protected
 too: `@body#projects` refuses with `projects_section_generated`. So is the
 bob-written `## Areas` catalog (see [the catalog](areas.md#the-catalog)):
 `@love#areas` refuses with `areas_section_generated`. A matching
 non-H1 section is preferred; a matching H1 heading is used only when no
-non-H1 heading matches. If no heading matches, the bullet goes into the
-pre-heading (zeroth) section. When the destination note is a prose note
+non-H1 heading matches. If no heading matches, capture creates the section
+(see [Creating a missing section](#creating-a-missing-section)); a bare `#`
+never creates one. When the destination note is a prose note
 (`type: "[[prose]]"` or legacy `type: "[[article]]"`), selectors also match on heading identity: the title
 with bob's section-number token removed, compared case-insensitively with
 whitespace collapsed, and with emphasis, inline code, and wikilink markup
@@ -9660,7 +9661,8 @@ authored block ID on every route, ordinary and notebook alike: a caret inside
 a quoted title stays literal title text, while a caret outside the closing
 quote names the note. Within the chosen section
 the bullet is inserted after the last existing top-level bullet, otherwise just
-below the heading (or after any YAML frontmatter for the zeroth section). The
+below the heading. A bare `@route#` in a note with no eligible heading uses the
+text above the first heading instead, after any YAML frontmatter. The
 suffixed route token may lead or trail the body, so `@notes#Ideas jot idea` and
 `jot idea @notes#Ideas` both capture into `notes.md`. A standalone terminal
 `#<section-prefix>` marker not appended to an `@route` token, such as
@@ -9672,8 +9674,8 @@ A `--route` target keeps `@tokens` literal. Add `--section TITLE` with
 `--route` to force bullet mode and place the bullet in a non-`Tasks` heading
 whose title matches `TITLE` exactly, compared case insensitively. Generated
 status-group headings under a `Tasks` heading are skipped here too. If no heading
-matches, the bullet goes into the pre-heading (zeroth) section — the same
-fallback typed `@route#prefix` uses when nothing matches. This exact
+matches, capture creates `## TITLE` as spelled, under the rules in
+[Creating a missing section](#creating-a-missing-section). This exact
 section path is intended for picker integrations; typed `@route#prefix` tokens
 keep the prefix-matching behavior described above. Without `--section`,
 `--route` captures a task.
@@ -9691,6 +9693,37 @@ a missing section with the supplied title spelling. Picker
 integrations may instead use the hidden `--task-ref <line>:<digest>` option,
 which also reaches parents without block IDs and recovers when unrelated edits
 shift the selected task's line.
+
+#### Creating a missing section
+
+When a named section matches no eligible heading, capture appends
+`## Title` at the end of the note, then a blank line and the bullet. One blank
+line separates the heading from the text above it, existing trailing blank lines
+stay, and the note keeps its line endings. A new or empty note starts with the
+heading. Later items in the same draft find the new section and join it.
+
+- An unquoted selector becomes a title: hyphens turn into spaces and each word
+  gets a leading capital, except that a word with typed capitals keeps them
+  (`#future-work` → `Future Work`, `#API-keys` → `API Keys`).
+- `#"Title"` and `--section Title` keep your spelling.
+- The item reports `placement: "appended"` (`created` for a new note), and its
+  [`preview_rows`](#input-stdin-and-json-output) start with the heading.
+
+An existing match always comes first, in this order: raw title, prose identity,
+whole slug, slug prefix. So `#Bl` still reaches `## Blog Ideas` when the note
+also holds a generated `### Blocked`.
+
+A refusal stops the whole draft before anything is written:
+
+| Code | When |
+| --- | --- |
+| `areas_section_generated`, `notebooks_section_generated`, `albums_section_generated`, `projects_section_generated` | The title is a bob-written catalog heading, whether or not the note has one, or an unquoted prefix of a catalog in this note |
+| `section_reserved` | Bob manages the title (`Tasks`, a status group, `Pomodoros`, `Work Log`, and similar), however it is spelled; or an unquoted selector is a prefix of, or one edit from, this note's `Tasks` or status-group heading |
+| `section_near_miss` | An unquoted selector is one edit from an eligible heading: `#Notess` beside `## Notes` |
+| `section_unwritable` | The title is blank or spans lines, or the new heading would not read back as that section: an unclosed code fence or frontmatter, a title such as `Title ##` whose closing hashes Markdown drops, or `#future--work`, which formats to a title it cannot select |
+
+Quoted and `--section` titles skip the near-miss checks, so `@p#"Notess"`
+creates `## Notess`. The message shows that spelling when it would work.
 
 ### Command-line options
 
@@ -9752,7 +9785,7 @@ Useful options:
   {"code":"pomodoro_override_refused","error":"capture item 1 starting on line 1: refusing capture: `=` would restart the running CAPTURE (0920-0945) and --refuse-override is set; capture `x =` to close it first","ok":false}
   ```
 - `-r, --route NAME`: force `NAME.md` and keep any `@tokens` in the text literal; a notebook route forces a notebook note
-- `-s, --section TITLE`: with `--route`, force a bullet into the exact section; a notebook route forces a notebook section note, creating it when missing
+- `-s, --section TITLE`: with `--route`, force a bullet into the exact section, creating it when missing; a notebook route forces a notebook section note the same way
 - `-t, --task BLOCK-ID`: with `--route`, append beneath the identified task; a notebook route appends an unstamped child under that note
 - `--task-ref LINE:DIGEST`: hidden picker option; with `--route`, append beneath
   the task identified by that stale-safe ref from `capture-tasks` or
@@ -9797,8 +9830,13 @@ omit it. See [Gap Notes](gap-notes.md#capture). The
 item also has additive `preview_rows[]` when it writes one new contiguous
 block. Each row is `{text, depth, role}`: `text` is the exact line including
 indentation, `depth` is relative to the block's first line, and `role` is
-`parent`, `authored`, `clip`, `log`, or `managed`. Joining row text with `\n`
-reconstructs the exact inserted block. Clients should prefer these rows as
+`section`, `parent`, `authored`, `clip`, `log`, or `managed`. The `section`
+rows are the `##` heading a section bullet
+[creates](#creating-a-missing-section) and the blank line below it; only the
+item that creates the heading has them, before its other rows, and
+`task_line` stays the bullet. Joining row text with `\n`
+reconstructs the exact inserted block, without the blank line that separates a
+new heading from earlier text. Clients should prefer these rows as
 the preview authority; they already include Bob's canonical requirement and
 Notes-drawer ordering. Items that only edit existing blocks omit
 `preview_rows` and use `task_blocks`, `pomodoro_blocks`, or `section_blocks`.

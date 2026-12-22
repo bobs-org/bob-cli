@@ -6791,7 +6791,7 @@ fn plan_capture_item_inner(
         }
         capture_block = canonical.updated;
     }
-    let preview_rows = if matches!(
+    let mut preview_rows = if matches!(
         &parsed.kind,
         CaptureKind::Task
             | CaptureKind::TaskWithBlockId { .. }
@@ -7395,6 +7395,7 @@ fn plan_capture_item_inner(
             },
         );
     }
+    let mut created_section: Option<String> = None;
     let mut note_plan = match &parsed.kind {
         CaptureKind::SubBullet {
             target: sub_bullet_target,
@@ -7599,6 +7600,7 @@ fn plan_capture_item_inner(
                     &capture_block,
                     &parsed.kind,
                 )?
+                .0
             }
         }
         CaptureKind::PomodoroNote => {
@@ -7609,13 +7611,21 @@ fn plan_capture_item_inner(
                 "project-note capture invariant failed: wrong write planner",
             ));
         }
-        _ => plan_capture_to_target(
-            planner,
-            &target,
-            &capture_block,
-            &parsed.kind,
-        )?,
+        _ => {
+            let (plan, section) = plan_capture_to_target(
+                planner,
+                &target,
+                &capture_block,
+                &parsed.kind,
+            )?;
+            created_section = section;
+            plan
+        }
     };
+    if let Some(title) = created_section {
+        preview_rows
+            .splice(0..0, output::PreviewRowJson::section_heading(&title));
+    }
     if let (
         Some(marker),
         CaptureKind::Pomodoro {

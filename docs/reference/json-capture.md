@@ -38,7 +38,9 @@ Template save/delete/clear mutate the shelf. Moving labels expose `moves_depende
 | `bob capture-templates clear` | `-f json` | Cleared count | `schema_version: 1` | [Capture](../capture.md#saved-templates) |
 
 New blocks expose `preview_rows[]` (`text`, `depth`, `role`): joining `text`
-rebuilds bytes. Existing-block edits use `task_blocks`,
+with newlines rebuilds the inserted lines. When a section bullet creates its
+`##` heading, the heading and the blank line below it come first, with role
+`section`; the blank line above the heading is left out. Existing-block edits use `task_blocks`,
 `pomodoro_blocks`, or `section_blocks`.
 Requirement lines in block previews and `capture-pomodoros --tasks` can
 carry [`req.created_at`](../task-instants.md#requirement-readers) as

@@ -670,15 +670,20 @@ non-Tasks section for a bare '#'. The Next & In Progress, Blocked, and \
 Done & Canceled status-group headings bob task reconcile generates under a \
 Tasks heading belong to that Tasks section and are never bullet targets. A \
 matching non-H1 section is preferred; a \
-matching H1 heading is used only when no non-H1 heading matches. The marker may \
+matching H1 heading is used only when no non-H1 heading matches. When no \
+heading matches the prefix, capture adds '## Title' at the end of the note and \
+puts the bullet there ('#future-work' adds '## Future Work'; '#\"Title\"' keeps \
+your spelling). It refuses, writing nothing, if Bob manages that heading, if the \
+prefix is one edit from an existing heading, or if the new heading would not \
+read back. A bare '#' never adds a heading. The marker may \
 lead ('@notes#Ideas jot idea') or trail ('jot idea @notes#Ideas') the body. \
 A standalone terminal '#<section-prefix>' marker (not appended to an @route \
 token) is still not accepted and fails with a usage error.\n\n\
 Use --route with --section to force bullet mode while keeping @tokens literal. \
 The section title is matched exactly, case insensitively, against non-Tasks \
-headings (generated status-group headings under Tasks are skipped); if no \
-heading matches, the bullet falls back to the pre-heading \
-section.\n\n\
+headings (generated status-group headings under Tasks are skipped). If no \
+heading matches, capture adds '## TITLE' at the end of the note, spelled as \
+given, and refuses titles Bob manages.\n\n\
 Use --route with --task and --drawer TITLE to nest a sub-bullet under \
 an existing child drawer of that task, including a whole-bold drawer. A \
 missing drawer is created as `- **TITLE**`, preserving the authored capitalization. The title is matched exactly, \
@@ -957,7 +962,9 @@ pub(super) fn section_arg() -> Arg {
         .short('s')
         .value_name("TITLE")
         .conflicts_with_all(["task", "task-ref", "drawer"])
-        .help("Force a bullet into the exact section TITLE; requires --route")
+        .help(
+            "Force a bullet into the exact section TITLE, created if missing; requires --route",
+        )
 }
 
 pub(super) fn task_arg() -> Arg {

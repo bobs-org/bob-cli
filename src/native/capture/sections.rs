@@ -3,6 +3,10 @@ use super::*;
 
 use std::collections::BTreeSet;
 
+use crate::native::capture_language::place::{
+    find_key_near_duplicate, format_notebook_section_create_title, place_key,
+    PlaceCandidate,
+};
 use crate::native::projects::{frontmatter_is_prose, parse_frontmatter};
 use crate::native::prose::{heading_identity, heading_plain_identity};
 
@@ -137,6 +141,24 @@ pub(crate) fn empty_section_insertion_text(
     }
 }
 
+/// `contents` with `## {title}` appended as its last line, one blank line
+/// below any existing text. Extra trailing blank lines stay, and the
+/// heading uses the document's line ending. The result always ends in
+/// exactly `## {title}{ending}`; callers validate the title and place their
+/// own payload below it.
+pub(crate) fn append_h2_at_end(contents: &str, title: &str) -> String {
+    let ending = document_line_ending(contents);
+    let double = format!("{ending}{ending}");
+    let separator = if contents.is_empty() || contents.ends_with(&double) {
+        ""
+    } else if contents.ends_with(ending) {
+        ending
+    } else {
+        double.as_str()
+    };
+    format!("{contents}{separator}## {title}{ending}")
+}
+
 pub(crate) fn document_line_ending(contents: &str) -> &'static str {
     if contents.contains("\r\n") {
         "\r\n"
@@ -159,57 +181,291 @@ pub(super) fn last_task_block_insert_index_in_range(
     last_index
 }
 
-pub(super) fn insert_bullet_line(
+/// A planned section-bullet write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct BulletInsertion {
+    pub(super) updated: String,
+    pub(super) placement: Placement,
+    /// Title of the `##` heading this write appends, when the selector
+    /// matched no eligible heading.
+    pub(super) created_section: Option<String>,
+}
+
+/// Plan one bullet block under the section `selector` names.
+///
+/// An eligible heading always wins, in the match order of
+/// [`target_bullet_section`]. A selector that matches none appends
+/// `## Title` at the end of the note, or refuses with a stable code when
+/// that heading belongs to Bob, looks like a typo, or would not read back as
+/// the section the selector names. A bare marker (no selector) never creates:
+/// with no eligible heading it writes above the first one, after any
+/// frontmatter. `note_label` names the note in messages.
+pub(super) fn plan_bullet_insertion(
     contents: &str,
     bullet_line: &str,
-    section_prefix: Option<&str>,
+    selector: Option<&str>,
     exact: bool,
-) -> (String, Placement) {
-    let lines = line_spans(contents);
-    let headings = markdown_headings(&lines);
-    let prose = destination_is_prose(contents);
-    let reserved = task_status_groups::reserved_group_heading_lines(contents);
-    let section = target_bullet_section(
-        &lines,
-        &headings,
-        section_prefix,
-        exact,
-        prose,
-        &reserved,
-    );
+    note_label: &str,
+) -> Result<BulletInsertion, CaptureError> {
+    let note = BulletNote::scan(contents);
+    let section = note.target(selector, exact);
 
-    if let Some(index) = last_bullet_block_insert_index_in_range(
-        &lines,
-        section.start_line,
-        section.end_line,
-    ) {
+    if let (None, Some(selector)) = (section.heading_end, selector) {
+        let created = plan_new_section(&note, selector, exact, note_label)?;
+        let end = created.contents.len();
+        let addition =
+            empty_section_insertion_text(&created.contents, end, bullet_line);
+        return Ok(BulletInsertion {
+            updated: insert_at(&created.contents, end, &addition),
+            placement: Placement::Appended,
+            created_section: Some(created.title),
+        });
+    }
+
+    let (index, addition) = if let Some(index) =
+        last_bullet_block_insert_index_in_range(
+            &note.lines,
+            section.start_line,
+            section.end_line,
+        ) {
+        (index, insertion_text(contents, index, bullet_line))
+    } else if let Some(heading_end) = section.heading_end {
+        (
+            heading_end,
+            empty_section_insertion_text(contents, heading_end, bullet_line),
+        )
+    } else {
+        let index = section.insertion_start;
         let addition = insertion_text(contents, index, bullet_line);
-        return (insert_at(contents, index, &addition), Placement::Inserted);
+        let placement = if index >= contents.len() {
+            Placement::Appended
+        } else {
+            Placement::Inserted
+        };
+        return Ok(BulletInsertion {
+            updated: insert_at(contents, index, &addition),
+            placement,
+            created_section: None,
+        });
+    };
+    Ok(BulletInsertion {
+        updated: insert_at(contents, index, &addition),
+        placement: Placement::Inserted,
+        created_section: None,
+    })
+}
+
+/// One note's headings, scanned once for matching and refusals.
+struct BulletNote<'a> {
+    contents: &'a str,
+    lines: Vec<LineSpan<'a>>,
+    headings: Vec<MarkdownHeading<'a>>,
+    prose: bool,
+    reserved: BTreeSet<usize>,
+}
+
+impl<'a> BulletNote<'a> {
+    fn scan(contents: &'a str) -> Self {
+        let lines = line_spans(contents);
+        let headings = markdown_headings(&lines);
+        Self {
+            contents,
+            prose: destination_is_prose(contents),
+            reserved: task_status_groups::reserved_group_heading_lines(
+                contents,
+            ),
+            lines,
+            headings,
+        }
     }
 
-    match section.heading_end {
-        Some(heading_end) => {
-            let addition = empty_section_insertion_text(
-                contents,
-                heading_end,
-                bullet_line,
-            );
-            (
-                insert_at(contents, heading_end, &addition),
-                Placement::Inserted,
-            )
+    fn target(&self, selector: Option<&str>, exact: bool) -> MarkdownSection {
+        target_bullet_section(
+            &self.lines,
+            &self.headings,
+            selector,
+            exact,
+            self.prose,
+            &self.reserved,
+        )
+    }
+
+    /// Heading line of the section `selector` resolves to, or `None` when
+    /// no eligible heading matches.
+    fn resolved_heading_line(
+        &self,
+        selector: &str,
+        exact: bool,
+    ) -> Option<usize> {
+        let section = self.target(Some(selector), exact);
+        section.heading_end?;
+        Some(section.start_line.saturating_sub(1))
+    }
+
+    /// The first heading in document order that `selector` misses by one
+    /// edit, among headings a section bullet may target.
+    fn one_edit_heading(&self, selector: &str) -> Option<&'a str> {
+        let keys = selector_keys(selector);
+        self.headings
+            .iter()
+            .filter(|heading| is_bullet_section(heading, &self.reserved))
+            .find(|heading| {
+                let title = place_key(heading.title);
+                keys.iter().any(|key| {
+                    note_tasks::bounded_levenshtein(key, &title, 1).is_some()
+                })
+            })
+            .map(|heading| heading.title)
+    }
+
+    /// The `Tasks` or generated status-group heading `selector` shortens or
+    /// misses by one edit. These are the headings the matcher skips.
+    fn near_task_heading(&self, selector: &str) -> Option<String> {
+        let skipped = self
+            .headings
+            .iter()
+            .filter(|heading| is_task_heading(heading, &self.reserved))
+            .map(|heading| {
+                PlaceCandidate::new(
+                    heading.title,
+                    heading.title,
+                    capture_language::selector_slug(heading.title),
+                    heading.line_index,
+                )
+            })
+            .collect::<Vec<_>>();
+        find_key_near_duplicate(&skipped, selector)
+            .map(|heading| heading.title.clone())
+    }
+}
+
+/// Case-folded keys of an unquoted selector: as typed, and with each hyphen
+/// read as a space.
+fn selector_keys(selector: &str) -> [String; 2] {
+    [place_key(selector), place_key(&selector.replace('-', " "))]
+}
+
+/// A note with its new, still empty `## {title}` section at the end.
+struct NewSection {
+    contents: String,
+    title: String,
+}
+
+/// Create the section a missed `selector` names, or refuse. The caller has
+/// already established that no eligible heading matches.
+fn plan_new_section(
+    note: &BulletNote<'_>,
+    selector: &str,
+    exact: bool,
+    note_label: &str,
+) -> Result<NewSection, CaptureError> {
+    let title = if exact {
+        selector.to_string()
+    } else {
+        format_notebook_section_create_title(selector)
+    };
+    // A blank key is a prefix of every heading, so this comes before any
+    // near-miss check.
+    if title.trim().is_empty() || title.contains(['\r', '\n']) {
+        return Err(section_unwritable(format!(
+            "cannot create a section in {note_label} from `{}`: a section \
+             title must be one nonblank line",
+            selector.escape_debug()
+        )));
+    }
+
+    let title_key = place_key(&title);
+    if let Some(error) =
+        generated_catalog_refusal(note, selector, exact, &title_key)
+    {
+        return Err(error);
+    }
+    if capture_drawers::is_structural_h2_key(&title_key)
+        || capture_drawers::is_reserved_drawer_key(&title_key)
+    {
+        return Err(section_reserved(format!(
+            "`## {title}` is managed by Bob, so capture never creates it in \
+             {note_label}; pick another section name"
+        )));
+    }
+    if !exact {
+        let quoted = || quoted_section_hint(note, &title, note_label);
+        if let Some(managed) = note.near_task_heading(selector) {
+            return Err(section_reserved(format!(
+                "no section `{selector}` in {note_label}, and Bob manages the \
+                 nearby `{managed}` heading. Pick another section name{}",
+                quoted()
+                    .map(|hint| format!(", or {hint}"))
+                    .unwrap_or_default()
+            )));
         }
-        None => {
-            let index = section.insertion_start;
-            let addition = insertion_text(contents, index, bullet_line);
-            let placement = if index >= contents.len() {
-                Placement::Appended
-            } else {
-                Placement::Inserted
-            };
-            (insert_at(contents, index, &addition), placement)
+        if let Some(near) = note.one_edit_heading(selector) {
+            return Err(CaptureError::usage_code(
+                format!(
+                    "no section `{selector}` in {note_label}. Did you mean \
+                     `{near}`?{}",
+                    quoted()
+                        .map(|hint| format!(" To add a section, {hint}"))
+                        .unwrap_or_default()
+                ),
+                "section_near_miss",
+            ));
         }
     }
+
+    let contents = append_h2_at_end(note.contents, &title);
+    if !reads_back_as_section(&contents, &title, selector, exact) {
+        return Err(section_unwritable(format!(
+            "cannot create `## {title}` in {note_label}: the new heading \
+             would not read back as section `{selector}`; close any open \
+             code fence or frontmatter, or pick another title"
+        )));
+    }
+    Ok(NewSection { contents, title })
+}
+
+/// Whether the last line of `contents` is an H2 titled `title` that
+/// `selector` resolves to.
+fn reads_back_as_section(
+    contents: &str,
+    title: &str,
+    selector: &str,
+    exact: bool,
+) -> bool {
+    let note = BulletNote::scan(contents);
+    let Some(last_line) = note.lines.len().checked_sub(1) else {
+        return false;
+    };
+    note.headings.last().is_some_and(|heading| {
+        heading.line_index == last_line
+            && heading.level == 2
+            && heading.title == title
+    }) && note.resolved_heading_line(selector, exact) == Some(last_line)
+}
+
+/// How to create `title` on purpose, or `None` when even the quoted
+/// spelling would reach another heading or be refused.
+fn quoted_section_hint(
+    note: &BulletNote<'_>,
+    title: &str,
+    note_label: &str,
+) -> Option<String> {
+    let creates = note.resolved_heading_line(title, true).is_none()
+        && plan_new_section(note, title, true, note_label).is_ok();
+    creates.then(|| {
+        format!(
+            "write `#\"{}\"` to create `## {title}`",
+            quote_escape(title)
+        )
+    })
+}
+
+fn section_reserved(message: String) -> CaptureError {
+    CaptureError::usage_code(message, "section_reserved")
+}
+
+fn section_unwritable(message: String) -> CaptureError {
+    CaptureError::usage_code(message, "section_unwritable")
 }
 
 /// A Markdown section the bullet capture can target.
@@ -226,7 +482,12 @@ pub(super) struct MarkdownSection {
     pub(super) insertion_start: usize,
 }
 
-pub(super) fn target_bullet_section(
+/// The section a bullet selector matches: the only matcher behind capture
+/// writes and section completion. `heading_end: None` means no eligible
+/// heading matched; the span is then the text above the first heading, which
+/// only a bare marker writes to. A named miss goes through
+/// [`plan_new_section`] instead.
+fn target_bullet_section(
     lines: &[LineSpan<'_>],
     headings: &[MarkdownHeading<'_>],
     section_prefix: Option<&str>,
@@ -390,27 +651,14 @@ fn slug_heading_matches(title: &str, selector: &str, exact: bool) -> bool {
     }
 }
 
-/// Heading line of the section `selector` resolves to, or `None` when the
-/// resolver falls through to the zeroth (pre-heading) section.
+/// Heading line of the section `selector` resolves to, or `None` when no
+/// eligible heading matches.
 fn resolved_bullet_heading_line(
     contents: &str,
     selector: &str,
     exact: bool,
 ) -> Option<usize> {
-    let lines = line_spans(contents);
-    let headings = markdown_headings(&lines);
-    let prose = destination_is_prose(contents);
-    let reserved = task_status_groups::reserved_group_heading_lines(contents);
-    let section = target_bullet_section(
-        &lines,
-        &headings,
-        Some(selector),
-        exact,
-        prose,
-        &reserved,
-    );
-    section.heading_end?;
-    Some(section.start_line.saturating_sub(1))
+    BulletNote::scan(contents).resolved_heading_line(selector, exact)
 }
 
 fn quote_escape(title: &str) -> String {
@@ -548,9 +796,16 @@ fn is_bullet_section(
     heading: &MarkdownHeading<'_>,
     reserved: &BTreeSet<usize>,
 ) -> bool {
-    heading.title != "Tasks"
+    !is_task_heading(heading, reserved)
         && !is_generated_catalog_heading(heading)
-        && !reserved.contains(&heading.line_index)
+}
+
+/// `Tasks`, or a generated status group below it.
+fn is_task_heading(
+    heading: &MarkdownHeading<'_>,
+    reserved: &BTreeSet<usize>,
+) -> bool {
+    heading.title == "Tasks" || reserved.contains(&heading.line_index)
 }
 
 /// Bob-written catalog headings belong to their catalog sync command, so they
@@ -562,19 +817,16 @@ fn is_generated_catalog_heading(heading: &MarkdownHeading<'_>) -> bool {
             .any(|spec| heading.title == spec.heading)
 }
 
-/// Refuse a selector that can only mean a generated catalog heading.
-/// Excluding it from targeting alone would let the selector fall through to
-/// the pre-heading section and write there silently.
-pub(super) fn reject_generated_catalog_selector(
-    contents: &str,
-    selector: Option<&str>,
+/// The refusal for a missed `selector` that can only mean a generated
+/// catalog: it names a catalog heading in this note, or it would create one
+/// (`title_key` is the new title's key), which only the catalog's own sync
+/// command may do.
+fn generated_catalog_refusal(
+    note: &BulletNote<'_>,
+    selector: &str,
     exact: bool,
-) -> Result<(), CaptureError> {
-    let Some(selector) = selector else {
-        return Ok(());
-    };
-    let lines = line_spans(contents);
-    let headings = markdown_headings(&lines);
+    title_key: &str,
+) -> Option<CaptureError> {
     let specifications = [
         (
             &crate::native::host_catalog::AREAS,
@@ -605,22 +857,25 @@ pub(super) fn reject_generated_catalog_selector(
             "projects_section_generated",
         ),
     ];
-    for (spec, message, code) in specifications {
-        let Some(generated) = headings.iter().find(|heading| {
-            heading.level == 2 && heading.title == spec.heading
-        }) else {
-            continue;
-        };
-        if resolved_bullet_heading_line(contents, selector, exact).is_some() {
-            return Ok(());
-        }
-        if raw_heading_matches(generated.title, Some(selector), exact)
-            || slug_heading_matches(generated.title, selector, exact)
-        {
-            return Err(CaptureError::usage_code(message, code));
-        }
-    }
-    Ok(())
+    specifications
+        .into_iter()
+        .find(|(spec, _, _)| {
+            let named_here = note.headings.iter().any(|heading| {
+                heading.level == 2
+                    && heading.title == spec.heading
+                    && (raw_heading_matches(
+                        heading.title,
+                        Some(selector),
+                        exact,
+                    ) || slug_heading_matches(
+                        heading.title,
+                        selector,
+                        exact,
+                    ))
+            });
+            named_here || place_key(spec.heading) == title_key
+        })
+        .map(|(_, message, code)| CaptureError::usage_code(message, code))
 }
 
 pub(super) fn last_bullet_block_insert_index_in_range(

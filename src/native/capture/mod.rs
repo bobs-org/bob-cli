@@ -218,8 +218,8 @@ pub(crate) use relation_gesture::{
     RelationGestureError, RelationGestureRequest,
 };
 pub(crate) use sections::{
-    document_line_ending, empty_section_insertion_text, insert_at,
-    insert_task_line, line_spans, non_tasks_section_headings,
+    append_h2_at_end, document_line_ending, empty_section_insertion_text,
+    insert_at, insert_task_line, line_spans, non_tasks_section_headings,
     section_completion_rows, LineSpan, SectionHeading,
 };
 pub(crate) use sub_bullet::{

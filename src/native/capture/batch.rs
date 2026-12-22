@@ -975,17 +975,41 @@ fn stable_move_write_order(
     Ok(order)
 }
 
+/// Plan `capture_block` into `target`. The second value is the title of the
+/// `##` section a bullet capture creates there, if any.
 pub(super) fn plan_capture_to_target(
     planner: &mut CaptureBatchPlanner,
     target: &Path,
     capture_block: &str,
     kind: &CaptureKind,
-) -> Result<CaptureWritePlan, CaptureError> {
+) -> Result<(CaptureWritePlan, Option<String>), CaptureError> {
+    let note_label = target
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| target.display().to_string());
     if !planner.currently_exists(target)? {
         validate_target_parent(target)?;
-        let updated_target = format!("{capture_block}\n");
+        let (updated_target, created_section) = match kind {
+            // A new note has no heading to match, so a named section is
+            // always created (or refused) here too.
+            CaptureKind::Bullet {
+                section_prefix: Some(selector),
+                exact,
+                ..
+            } => {
+                let insertion = plan_bullet_insertion(
+                    "",
+                    capture_block,
+                    Some(selector),
+                    *exact,
+                    &note_label,
+                )?;
+                (insertion.updated, insertion.created_section)
+            }
+            _ => (format!("{capture_block}\n"), None),
+        };
         planner.stage(target, updated_target)?;
-        return Ok(CaptureWritePlan {
+        let plan = CaptureWritePlan {
             placement: Placement::Created,
             pomodoro: None,
             sub_bullet: None,
@@ -993,7 +1017,8 @@ pub(super) fn plan_capture_to_target(
             toggle: None,
             pomodoro_link: None,
             pomodoro_refs: Vec::new(),
-        });
+        };
+        return Ok((plan, created_section));
     }
 
     let contents = planner.read_existing(target)?;
@@ -1007,6 +1032,7 @@ pub(super) fn plan_capture_to_target(
     {
         reject_duplicate_block_id(&contents, block_id, target)?;
     }
+    let mut created_section = None;
     let (updated, placement) = match kind {
         CaptureKind::Task
         | CaptureKind::TaskWithBlockId { .. }
@@ -1018,17 +1044,15 @@ pub(super) fn plan_capture_to_target(
             exact,
             ..
         } => {
-            reject_generated_catalog_selector(
-                &contents,
-                section_prefix.as_deref(),
-                *exact,
-            )?;
-            insert_bullet_line(
+            let insertion = plan_bullet_insertion(
                 &contents,
                 capture_block,
                 section_prefix.as_deref(),
                 *exact,
-            )
+                &note_label,
+            )?;
+            created_section = insertion.created_section;
+            (insertion.updated, insertion.placement)
         }
         CaptureKind::ProjectNote { .. } => {
             return Err(CaptureError::io(
@@ -1143,7 +1167,7 @@ pub(super) fn plan_capture_to_target(
         }
     };
     planner.stage(target, updated)?;
-    Ok(CaptureWritePlan {
+    let plan = CaptureWritePlan {
         placement,
         pomodoro: None,
         sub_bullet: None,
@@ -1151,7 +1175,8 @@ pub(super) fn plan_capture_to_target(
         toggle: None,
         pomodoro_link: None,
         pomodoro_refs: Vec::new(),
-    })
+    };
+    Ok((plan, created_section))
 }
 
 #[derive(Debug)]

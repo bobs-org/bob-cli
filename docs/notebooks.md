@@ -283,8 +283,8 @@ naming, the picker icon and parent rules, and Create notebook here.
   path in `check`, and count once in the totals.
 - **Section protection.** `## Notebooks` is never a section-bullet target or
   completion row: `@dev#notebooks` refuses with
-  `notebooks_section_generated` instead of writing before the first
-  heading or into the callout. Owner `## Albums` catalogs use the same
+  `notebooks_section_generated` instead of writing into the callout or adding
+  a second heading. Owner `## Albums` catalogs use the same
   shared region engine (`[!albums]` after `## Notebooks`) and the same
   protection: `@body#albums` refuses with `albums_section_generated`.
 - The generated `## Projects` catalog uses the same protection:

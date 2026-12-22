@@ -1250,6 +1250,9 @@ pub(crate) struct CaptureItemResult {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum PreviewRowRole {
+    /// The `##` heading this capture creates for its bullet, and the blank
+    /// line below that heading.
+    Section,
     Parent,
     Authored,
     Clip,
@@ -1266,6 +1269,16 @@ pub(super) struct PreviewRowJson {
 }
 
 impl PreviewRowJson {
+    /// The rows above a bullet whose capture creates its `## {title}`
+    /// section: the heading and the blank line below it.
+    pub(super) fn section_heading(title: &str) -> [Self; 2] {
+        [format!("## {title}"), String::new()].map(|text| Self {
+            text,
+            depth: 0,
+            role: PreviewRowRole::Section,
+        })
+    }
+
     pub(super) fn from_block(
         block: &str,
         roles: &[PreviewRowRole],

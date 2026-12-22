@@ -114,7 +114,9 @@ A different named drawer moves to the next occurrence.
   - The CLI's `-s TITLE` matches exactly (case-insensitive) and creates the
     section as typed, like `--drawer`.
   - This is deliberately stricter than `@c#Prefix` section bullets, which
-    fall back to the zeroth section and never create a heading.
+    accept a prefix, match eligible headings at any level in any note, and
+    [create a missing section](capture.md#creating-a-missing-section).
+    Merges need an eligible H2 on an area or project note.
 - **Section provenance:**
   - Sections have no task endpoint, so S gets a Cancel Log entry
     `*YYYY-MM-DD HH:MM* — 📥 merged into [[c#Section]]` instead of a relation.

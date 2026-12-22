@@ -5,7 +5,7 @@ use super::{
         capture, capture_drawers, capture_language, capture_project_note,
         projects,
         task_locator::{self, LocatedTask, TaskLocator},
-        task_move::{transplant, VaultSnapshot},
+        task_move::VaultSnapshot,
         vault_links::LinkResolution,
     },
     types::{
@@ -256,7 +256,7 @@ fn section_container(
         drawer
     } else {
         created = true;
-        contents = append_section(original, &title.title);
+        contents = capture::append_h2_at_end(original, &title.title);
         capture_drawers::project_h2_drawers(&contents)
             .into_iter()
             .find(|drawer| drawer.title == title.title)
@@ -404,19 +404,6 @@ pub(crate) fn section_selector_title(
         selector,
     )
     .map(|title| title.title)
-}
-
-fn append_section(contents: &str, title: &str) -> String {
-    let ending = transplant::document_line_ending(contents);
-    let double = format!("{ending}{ending}");
-    let separator = if contents.is_empty() || contents.ends_with(&double) {
-        String::new()
-    } else if contents.ends_with(ending) {
-        ending.to_string()
-    } else {
-        double
-    };
-    format!("{contents}{separator}## {title}{ending}")
 }
 
 fn note_contents<'a>(

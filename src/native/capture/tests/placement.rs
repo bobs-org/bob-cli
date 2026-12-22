@@ -766,13 +766,13 @@ fn bare_bullet_marker_selects_first_non_tasks_section() {
 }
 
 #[test]
-fn unmatched_prefix_falls_back_to_zeroth_section() {
+fn unmatched_prefix_creates_the_section_at_the_end() {
     let contents = "Intro line\n## Tasks\n- [ ] #task t\n";
     assert_eq!(
         insert_bullet_line(contents, BULLET, Some("Ideas")),
         (
-            format!("{BULLET}\nIntro line\n## Tasks\n- [ ] #task t\n"),
-            Placement::Inserted,
+            format!("{contents}\n## Ideas\n\n{BULLET}\n"),
+            Placement::Appended,
         )
     );
 }
@@ -820,17 +820,22 @@ fn prefix_skips_generated_blocked_group_for_authored_match() {
 }
 
 #[test]
-fn generated_group_prefix_without_authored_match_falls_back() {
+fn generated_group_prefix_without_authored_match_refuses() {
     let contents = concat!(
         "# Title\n",
         "## Tasks\n",
         "### Done & Canceled\n",
         "- [x] #task old\n",
     );
-    assert_eq!(
-        insert_bullet_line(contents, BULLET, Some("Done")),
-        (format!("{BULLET}\n{contents}"), Placement::Inserted,)
+    let error =
+        plan_bullet(contents, Some("Done"), false).expect_err("reserved");
+    assert_eq!(error.code(), Some("section_reserved"));
+    assert!(
+        error.message.contains("`Done & Canceled`"),
+        "{}",
+        error.message
     );
+    assert!(error.message.contains("`#\"Done\"`"), "{}", error.message);
 }
 
 #[test]
@@ -843,25 +848,45 @@ fn forced_section_does_not_target_generated_blocked_group() {
         "## Requirements\n",
         "notes\n",
     );
+    let error =
+        plan_bullet(contents, Some("Blocked"), true).expect_err("reserved");
+    assert_eq!(error.code(), Some("section_reserved"));
+
+    // The same title authored outside Tasks stays an ordinary section.
+    let authored = "## Tasks\n### Blocked\n- [?] #task wait\n## Blocked\n";
     assert_eq!(
-        super::super::insert_bullet_line(
-            contents,
-            BULLET,
-            Some("Blocked"),
-            true
-        ),
-        (format!("{BULLET}\n{contents}"), Placement::Inserted,)
+        insert_bullet_line_with(authored, BULLET, Some("Blocked"), true),
+        (format!("{authored}\n{BULLET}\n"), Placement::Inserted)
     );
 }
 
 #[test]
-fn zeroth_section_insertion_after_frontmatter() {
+fn bare_marker_without_a_section_inserts_after_frontmatter() {
+    let contents = "---\ntype: area\n---\nIntro\n## Tasks\n- [ ] #task t\n";
+    assert_eq!(
+        plan_bullet(contents, None, false).expect("bare marker plans"),
+        BulletInsertion {
+            updated: format!(
+                "---\ntype: area\n---\n{BULLET}\nIntro\n## Tasks\n- [ ] #task t\n"
+            ),
+            placement: Placement::Inserted,
+            created_section: None,
+        }
+    );
+    assert_eq!(
+        insert_bullet_line("", BULLET, None),
+        (format!("{BULLET}\n"), Placement::Appended)
+    );
+}
+
+#[test]
+fn unmatched_prefix_below_frontmatter_creates_at_the_end() {
     let contents = "---\ntype: area\n---\nIntro\n## Tasks\n- [ ] #task t\n";
     assert_eq!(
         insert_bullet_line(contents, BULLET, Some("Ideas")),
         (
-            format!("---\ntype: area\n---\n{BULLET}\nIntro\n## Tasks\n- [ ] #task t\n"),
-            Placement::Inserted,
+            format!("{contents}\n## Ideas\n\n{BULLET}\n"),
+            Placement::Appended,
         )
     );
 }
@@ -939,7 +964,7 @@ fn bullet_ignores_headings_in_frontmatter_and_fences() {
 fn exact_bullet_section_wins_over_prefix_sibling() {
     let contents = "## Ideas\nnotes\n## Idea\nnotes\n";
     assert_eq!(
-        super::super::insert_bullet_line(contents, BULLET, Some("Idea"), true),
+        insert_bullet_line_with(contents, BULLET, Some("Idea"), true),
         (
             format!("## Ideas\nnotes\n## Idea\n\n{BULLET}\nnotes\n"),
             Placement::Inserted,
@@ -951,7 +976,7 @@ fn exact_bullet_section_wins_over_prefix_sibling() {
 fn exact_bullet_section_keeps_non_h1_preference() {
     let contents = "# Idea\nintro\n## Idea\nnotes\n";
     assert_eq!(
-        super::super::insert_bullet_line(contents, BULLET, Some("Idea"), true),
+        insert_bullet_line_with(contents, BULLET, Some("Idea"), true),
         (
             format!("# Idea\nintro\n## Idea\n\n{BULLET}\nnotes\n"),
             Placement::Inserted,
@@ -963,12 +988,7 @@ fn exact_bullet_section_keeps_non_h1_preference() {
 fn exact_bullet_section_matches_case_insensitively() {
     let contents = "## Research\nnotes\n";
     assert_eq!(
-        super::super::insert_bullet_line(
-            contents,
-            BULLET,
-            Some("research"),
-            true
-        ),
+        insert_bullet_line_with(contents, BULLET, Some("research"), true),
         (
             format!("## Research\n\n{BULLET}\nnotes\n"),
             Placement::Inserted,
@@ -977,13 +997,14 @@ fn exact_bullet_section_matches_case_insensitively() {
 }
 
 #[test]
-fn exact_bullet_section_no_match_falls_back_to_zeroth_section() {
+fn exact_bullet_section_no_match_creates_the_typed_title() {
+    // One edit from `Ideas`: exact titles skip the typo check.
     let contents = "Intro\n## Ideas\nnotes\n";
     assert_eq!(
-        super::super::insert_bullet_line(contents, BULLET, Some("Idea"), true),
+        insert_bullet_line_with(contents, BULLET, Some("Idea"), true),
         (
-            format!("{BULLET}\nIntro\n## Ideas\nnotes\n"),
-            Placement::Inserted,
+            format!("{contents}\n## Idea\n\n{BULLET}\n"),
+            Placement::Appended,
         )
     );
 }
@@ -992,7 +1013,7 @@ fn exact_bullet_section_no_match_falls_back_to_zeroth_section() {
 fn bare_bullet_marker_ignores_exact_flag() {
     let contents = "# Title\nintro\n\n## Notes\nbody\n";
     assert_eq!(
-        super::super::insert_bullet_line(contents, BULLET, None, true),
+        insert_bullet_line_with(contents, BULLET, None, true),
         insert_bullet_line(contents, BULLET, None)
     );
 }
@@ -1041,15 +1062,10 @@ fn whole_slug_beats_an_earlier_slug_prefix() {
 fn exact_selector_never_slug_matches() {
     let contents = "Intro\n## Future Work\nnotes\n";
     assert_eq!(
-        super::super::insert_bullet_line(
-            contents,
-            BULLET,
-            Some("future-work"),
-            true,
-        ),
+        insert_bullet_line_with(contents, BULLET, Some("future-work"), true),
         (
-            format!("{BULLET}\nIntro\n## Future Work\nnotes\n"),
-            Placement::Inserted,
+            format!("{contents}\n## future-work\n\n{BULLET}\n"),
+            Placement::Appended,
         )
     );
 }
@@ -1115,6 +1131,24 @@ fn section_completion_prefers_raw_then_slug_then_quoted() {
     assert_eq!(by_title["a-\"q\""], "a-\"q\"");
 }
 
+/// Every catalog heading, but only as a fenced example.
+const FENCED_CATALOGS: &str = concat!(
+    "# Body\n",
+    "\n",
+    "```md\n",
+    "## Areas\n",
+    "> [!areas]\n",
+    "## Notebooks\n",
+    "> [!notebooks]\n",
+    "## Albums\n",
+    "> [!albums]\n",
+    "## Projects\n",
+    "> [!projects]\n",
+    "```\n",
+    "\n",
+    "## Ideas\n",
+);
+
 const GENERATED_NOTEBOOKS: &str = concat!(
     "# Dev\n",
     "\n",
@@ -1156,7 +1190,7 @@ fn generated_notebooks_section_is_never_completed() {
 fn generated_notebooks_section_is_never_a_bullet_target() {
     // A neighbor selector still lands in its own section and leaves the
     // generated block untouched.
-    let (updated, _) = super::super::insert_bullet_line(
+    let (updated, _) = insert_bullet_line_with(
         GENERATED_NOTEBOOKS,
         BULLET,
         Some("Ideas"),
@@ -1173,46 +1207,54 @@ fn generated_notebooks_section_is_never_a_bullet_target() {
 }
 
 #[test]
-fn explicit_notebooks_selector_refuses_instead_of_falling_through() {
-    for (selector, exact) in [
-        ("notebooks", false),
-        ("Notebooks", true),
-        ("note", false),
-        ("n", false),
+fn explicit_notebooks_selector_refuses_instead_of_creating() {
+    // The catalog in this note, by any prefix; its full name even in a note
+    // without one, since only its sync command writes that heading.
+    for (contents, selector, exact) in [
+        (GENERATED_NOTEBOOKS, "notebooks", false),
+        (GENERATED_NOTEBOOKS, "Notebooks", true),
+        (GENERATED_NOTEBOOKS, "note", false),
+        (GENERATED_NOTEBOOKS, "n", false),
+        ("## Ideas\n", "notebooks", false),
+        ("## Ideas\n", "Notebooks", true),
+        ("", "notebooks", false),
+        (FENCED_CATALOGS, "notebooks", false),
     ] {
-        let error = super::super::reject_generated_catalog_selector(
-            GENERATED_NOTEBOOKS,
-            Some(selector),
-            exact,
-        )
-        .expect_err(selector);
+        let error =
+            plan_bullet(contents, Some(selector), exact).expect_err(selector);
+        assert_eq!(
+            error.code(),
+            Some("notebooks_section_generated"),
+            "{selector}"
+        );
         assert!(
             error.message.contains("generated notebook catalog"),
             "{selector}: {}",
             error.message
         );
+        assert!(
+            error.message.contains("bob notebooks sync"),
+            "{selector}: {}",
+            error.message
+        );
     }
-    // Other selectors, an eligible match, bare `#`, and notes without the
-    // generated heading are unaffected.
-    for (contents, selector) in [
-        (GENERATED_NOTEBOOKS, Some("Ideas")),
-        (GENERATED_NOTEBOOKS, Some("zzz")),
-        (GENERATED_NOTEBOOKS, None),
-        ("## Ideas\n", Some("notebooks")),
+    // Another section, a new name, a bare `#`, and an eligible neighbor.
+    for (contents, selector, created) in [
+        (GENERATED_NOTEBOOKS, Some("Ideas"), None),
+        (GENERATED_NOTEBOOKS, Some("zzz"), Some("Zzz")),
+        (GENERATED_NOTEBOOKS, None, None),
+        (
+            "## Notebooks\n\n## Notebooks Extra\n",
+            Some("notebooks"),
+            None,
+        ),
+        // A fenced example is not this note's catalog, so its prefix is free.
+        (FENCED_CATALOGS, Some("note"), Some("Note")),
     ] {
-        super::super::reject_generated_catalog_selector(
-            contents, selector, false,
-        )
-        .expect("not refused");
+        let insertion = plan_bullet(contents, selector, false)
+            .unwrap_or_else(|error| panic!("{selector:?}: {}", error.message));
+        assert_eq!(insertion.created_section.as_deref(), created);
     }
-    // A user's own non-generated `Notebooks` heading elsewhere still wins
-    // when it is an eligible match.
-    super::super::reject_generated_catalog_selector(
-        "## Notebooks\n\n## Notebooks Extra\n",
-        Some("notebooks"),
-        false,
-    )
-    .expect("eligible heading exists");
 }
 
 const GENERATED_ALBUMS: &str = concat!(
@@ -1263,12 +1305,8 @@ fn generated_albums_section_is_never_completed() {
 
 #[test]
 fn generated_albums_section_is_never_a_bullet_target() {
-    let (updated, _) = super::super::insert_bullet_line(
-        GENERATED_ALBUMS,
-        BULLET,
-        Some("Ideas"),
-        false,
-    );
+    let (updated, _) =
+        insert_bullet_line_with(GENERATED_ALBUMS, BULLET, Some("Ideas"), false);
     assert!(updated.contains(&format!("- one\n{BULLET}")), "{updated}");
     let callout = "> [!albums]\n>\n> - 🍽️ **[[eat|Restaurants]]** — Places.\n";
     assert!(updated.contains(callout), "{updated}");
@@ -1279,59 +1317,50 @@ fn generated_albums_section_is_never_a_bullet_target() {
 }
 
 #[test]
-fn explicit_albums_selector_refuses_instead_of_falling_through() {
-    for (selector, exact) in [
-        ("albums", false),
-        ("Albums", true),
-        ("album", false),
-        ("al", false),
+fn explicit_albums_selector_refuses_instead_of_creating() {
+    // The catalog in this note, by any prefix; its full name even in a note
+    // without one, since only its sync command writes that heading.
+    for (contents, selector, exact) in [
+        (GENERATED_ALBUMS, "albums", false),
+        (GENERATED_ALBUMS, "Albums", true),
+        (GENERATED_ALBUMS, "album", false),
+        (GENERATED_ALBUMS, "al", false),
+        ("## Ideas\n", "albums", false),
+        ("## Ideas\n", "Albums", true),
+        ("", "albums", false),
+        (FENCED_CATALOGS, "albums", false),
     ] {
-        let error = super::super::reject_generated_catalog_selector(
-            GENERATED_ALBUMS,
-            Some(selector),
-            exact,
-        )
-        .expect_err(selector);
+        let error =
+            plan_bullet(contents, Some(selector), exact).expect_err(selector);
+        assert_eq!(
+            error.code(),
+            Some("albums_section_generated"),
+            "{selector}"
+        );
         assert!(
             error.message.contains("generated album catalog"),
             "{selector}: {}",
             error.message
         );
-        assert_eq!(error.code.as_deref(), Some("albums_section_generated"));
+        assert!(
+            error.message.contains("bob albums sync"),
+            "{selector}: {}",
+            error.message
+        );
     }
-    for (contents, selector) in [
-        (GENERATED_ALBUMS, Some("Ideas")),
-        (GENERATED_ALBUMS, Some("zzz")),
-        (GENERATED_ALBUMS, None),
-        ("## Ideas\n", Some("albums")),
+    // Another section, a new name, a bare `#`, and an eligible neighbor.
+    for (contents, selector, created) in [
+        (GENERATED_ALBUMS, Some("Ideas"), None),
+        (GENERATED_ALBUMS, Some("zzz"), Some("Zzz")),
+        (GENERATED_ALBUMS, None, None),
+        ("## Albums\n\n## Albums Extra\n", Some("albums"), None),
+        // A fenced example is not this note's catalog, so its prefix is free.
+        (FENCED_CATALOGS, Some("al"), Some("Al")),
     ] {
-        super::super::reject_generated_catalog_selector(
-            contents, selector, false,
-        )
-        .expect("not refused");
+        let insertion = plan_bullet(contents, selector, false)
+            .unwrap_or_else(|error| panic!("{selector:?}: {}", error.message));
+        assert_eq!(insertion.created_section.as_deref(), created);
     }
-    super::super::reject_generated_catalog_selector(
-        "## Albums\n\n## Albums Extra\n",
-        Some("albums"),
-        false,
-    )
-    .expect("eligible heading exists");
-    let fenced = concat!(
-        "# Body\n",
-        "\n",
-        "```md\n",
-        "## Albums\n",
-        "> [!albums]\n",
-        "```\n",
-        "\n",
-        "## Ideas\n",
-    );
-    super::super::reject_generated_catalog_selector(
-        fenced,
-        Some("albums"),
-        false,
-    )
-    .expect("fenced example is not a generated heading");
 }
 
 const GENERATED_PROJECTS: &str = concat!(
@@ -1363,7 +1392,7 @@ fn generated_projects_section_is_never_completed_or_a_bullet_target() {
             .collect();
     assert_eq!(headings, vec!["Body".to_string(), "Ideas".to_string()]);
 
-    let (updated, _) = super::super::insert_bullet_line(
+    let (updated, _) = insert_bullet_line_with(
         GENERATED_PROJECTS,
         BULLET,
         Some("Ideas"),
@@ -1380,40 +1409,50 @@ fn generated_projects_section_is_never_completed_or_a_bullet_target() {
 }
 
 #[test]
-fn explicit_projects_selector_refuses_instead_of_falling_through() {
-    for (selector, exact) in [
-        ("projects", false),
-        ("Projects", true),
-        ("project", false),
-        ("pro", false),
+fn explicit_projects_selector_refuses_instead_of_creating() {
+    // The catalog in this note, by any prefix; its full name even in a note
+    // without one, since only its sync command writes that heading.
+    for (contents, selector, exact) in [
+        (GENERATED_PROJECTS, "projects", false),
+        (GENERATED_PROJECTS, "Projects", true),
+        (GENERATED_PROJECTS, "project", false),
+        (GENERATED_PROJECTS, "pro", false),
+        ("## Ideas\n", "projects", false),
+        ("## Ideas\n", "Projects", true),
+        ("", "projects", false),
+        (FENCED_CATALOGS, "projects", false),
     ] {
-        let error = super::super::reject_generated_catalog_selector(
-            GENERATED_PROJECTS,
-            Some(selector),
-            exact,
-        )
-        .expect_err(selector);
-        assert!(error.message.contains("generated sub-project catalog"));
-        assert_eq!(error.code.as_deref(), Some("projects_section_generated"));
+        let error =
+            plan_bullet(contents, Some(selector), exact).expect_err(selector);
+        assert_eq!(
+            error.code(),
+            Some("projects_section_generated"),
+            "{selector}"
+        );
+        assert!(
+            error.message.contains("generated sub-project catalog"),
+            "{selector}: {}",
+            error.message
+        );
+        assert!(
+            error.message.contains("bob projects sync"),
+            "{selector}: {}",
+            error.message
+        );
     }
-    for (contents, selector) in [
-        (GENERATED_PROJECTS, Some("Ideas")),
-        (GENERATED_PROJECTS, Some("zzz")),
-        (GENERATED_PROJECTS, None),
-        ("## Ideas\n", Some("projects")),
+    // Another section, a new name, a bare `#`, and an eligible neighbor.
+    for (contents, selector, created) in [
+        (GENERATED_PROJECTS, Some("Ideas"), None),
+        (GENERATED_PROJECTS, Some("zzz"), Some("Zzz")),
+        (GENERATED_PROJECTS, None, None),
+        ("## Projects\n\n## Projects Extra\n", Some("projects"), None),
+        // A fenced example is not this note's catalog, so its prefix is free.
+        (FENCED_CATALOGS, Some("pro"), Some("Pro")),
     ] {
-        super::super::reject_generated_catalog_selector(
-            contents, selector, false,
-        )
-        .expect("not refused");
+        let insertion = plan_bullet(contents, selector, false)
+            .unwrap_or_else(|error| panic!("{selector:?}: {}", error.message));
+        assert_eq!(insertion.created_section.as_deref(), created);
     }
-    let fenced = "```md\n## Projects\n> [!projects]\n```\n## Ideas\n";
-    super::super::reject_generated_catalog_selector(
-        fenced,
-        Some("projects"),
-        false,
-    )
-    .expect("fenced example is not a generated heading");
 }
 
 const GENERATED_AREAS: &str = concat!(
@@ -1445,12 +1484,8 @@ fn generated_areas_section_is_never_completed_or_a_bullet_target() {
             .collect();
     assert_eq!(headings, vec!["Body".to_string(), "Ideas".to_string()]);
 
-    let (updated, _) = super::super::insert_bullet_line(
-        GENERATED_AREAS,
-        BULLET,
-        Some("Ideas"),
-        false,
-    );
+    let (updated, _) =
+        insert_bullet_line_with(GENERATED_AREAS, BULLET, Some("Ideas"), false);
     assert!(updated.contains(&format!("- one\n{BULLET}")), "{updated}");
     let callout = "> [!areas]\n>\n> - **[[child]]**\n";
     assert!(updated.contains(callout), "{updated}");
@@ -1462,41 +1497,46 @@ fn generated_areas_section_is_never_completed_or_a_bullet_target() {
 }
 
 #[test]
-fn explicit_areas_selector_refuses_instead_of_falling_through() {
-    for (selector, exact) in [
-        ("areas", false),
-        ("Areas", true),
-        ("area", false),
-        ("ar", false),
+fn explicit_areas_selector_refuses_instead_of_creating() {
+    // The catalog in this note, by any prefix; its full name even in a note
+    // without one, since only its sync command writes that heading.
+    for (contents, selector, exact) in [
+        (GENERATED_AREAS, "areas", false),
+        (GENERATED_AREAS, "Areas", true),
+        (GENERATED_AREAS, "area", false),
+        (GENERATED_AREAS, "ar", false),
+        ("## Ideas\n", "areas", false),
+        ("## Ideas\n", "Areas", true),
+        ("", "areas", false),
+        (FENCED_CATALOGS, "areas", false),
     ] {
-        let error = super::super::reject_generated_catalog_selector(
-            GENERATED_AREAS,
-            Some(selector),
-            exact,
-        )
-        .expect_err(selector);
-        assert!(error.message.contains("generated sub-area catalog"));
-        assert!(error.message.contains("bob areas sync"), "{selector}");
-        assert_eq!(error.code.as_deref(), Some("areas_section_generated"));
+        let error =
+            plan_bullet(contents, Some(selector), exact).expect_err(selector);
+        assert_eq!(error.code(), Some("areas_section_generated"), "{selector}");
+        assert!(
+            error.message.contains("generated sub-area catalog"),
+            "{selector}: {}",
+            error.message
+        );
+        assert!(
+            error.message.contains("bob areas sync"),
+            "{selector}: {}",
+            error.message
+        );
     }
-    for (contents, selector) in [
-        (GENERATED_AREAS, Some("Ideas")),
-        (GENERATED_AREAS, Some("zzz")),
-        (GENERATED_AREAS, None),
-        ("## Ideas\n", Some("areas")),
+    // Another section, a new name, a bare `#`, and an eligible neighbor.
+    for (contents, selector, created) in [
+        (GENERATED_AREAS, Some("Ideas"), None),
+        (GENERATED_AREAS, Some("zzz"), Some("Zzz")),
+        (GENERATED_AREAS, None, None),
+        ("## Areas\n\n## Areas Extra\n", Some("areas"), None),
+        // A fenced example is not this note's catalog, so its prefix is free.
+        (FENCED_CATALOGS, Some("ar"), Some("Ar")),
     ] {
-        super::super::reject_generated_catalog_selector(
-            contents, selector, false,
-        )
-        .expect("not refused");
+        let insertion = plan_bullet(contents, selector, false)
+            .unwrap_or_else(|error| panic!("{selector:?}: {}", error.message));
+        assert_eq!(insertion.created_section.as_deref(), created);
     }
-    let fenced = "```md\n## Areas\n> [!areas]\n```\n## Ideas\n";
-    super::super::reject_generated_catalog_selector(
-        fenced,
-        Some("areas"),
-        false,
-    )
-    .expect("fenced example is not a generated heading");
 }
 
 #[test]
@@ -1699,7 +1739,7 @@ fn article_prefix_prefers_raw_number_in_document_order() {
 #[test]
 fn article_exact_section_matches_de_numbered_identity() {
     assert_eq!(
-        super::super::insert_bullet_line(
+        insert_bullet_line_with(
             ARTICLE_SECTIONS,
             BULLET,
             Some("Agent CLIs"),
@@ -1712,7 +1752,7 @@ fn article_exact_section_matches_de_numbered_identity() {
 #[test]
 fn article_exact_section_matches_stale_number() {
     assert_eq!(
-        super::super::insert_bullet_line(
+        insert_bullet_line_with(
             ARTICLE_SECTIONS,
             BULLET,
             Some("1.4 Agent CLIs"),
@@ -1737,12 +1777,7 @@ fn article_exact_raw_title_match_precedes_earlier_identity_match() {
         "---\ntype: \"[[article]]\"\n---\n### 1.1.1 Examples\nfirst\n### 1.2.1 Examples\n\n{BULLET}\nsecond\n"
     );
     assert_eq!(
-        super::super::insert_bullet_line(
-            contents,
-            BULLET,
-            Some("1.2.1 Examples"),
-            true,
-        ),
+        insert_bullet_line_with(contents, BULLET, Some("1.2.1 Examples"), true,),
         (expected, Placement::Inserted)
     );
 }
@@ -1757,7 +1792,7 @@ fn article_exact_section_matches_plain_identity() {
         "agents\n",
     );
     assert_eq!(
-        super::super::insert_bullet_line(
+        insert_bullet_line_with(
             contents,
             BULLET,
             Some("Agent CLIs"),
@@ -1778,20 +1813,15 @@ fn non_article_numbered_heading_keeps_raw_title_matching() {
     assert_eq!(
         insert_bullet_line(contents, BULLET, Some("agent")),
         (
-            format!("{BULLET}\n# Title\n## 1.3 Agent CLIs\nagents\n"),
-            Placement::Inserted,
+            format!("{contents}\n## Agent\n\n{BULLET}\n"),
+            Placement::Appended,
         )
     );
     assert_eq!(
-        super::super::insert_bullet_line(
-            contents,
-            BULLET,
-            Some("Agent CLIs"),
-            true,
-        ),
+        insert_bullet_line_with(contents, BULLET, Some("Agent CLIs"), true,),
         (
-            format!("{BULLET}\n# Title\n## 1.3 Agent CLIs\nagents\n"),
-            Placement::Inserted,
+            format!("{contents}\n## Agent CLIs\n\n{BULLET}\n"),
+            Placement::Appended,
         )
     );
     assert_eq!(

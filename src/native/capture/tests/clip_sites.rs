@@ -204,6 +204,7 @@ fn preview_roles(item: &PlannedCaptureItem) -> Vec<&'static str> {
         .preview_rows
         .iter()
         .map(|row| match row.role {
+            output::PreviewRowRole::Section => "section",
             output::PreviewRowRole::Parent => "parent",
             output::PreviewRowRole::Authored => "authored",
             output::PreviewRowRole::Clip => "clip",

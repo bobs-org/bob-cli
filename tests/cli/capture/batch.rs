@@ -64,7 +64,7 @@ fn capture_batch_json_is_ordered_and_keeps_legacy_top_level() {
     );
     assert_eq!(
         fs::read_to_string(vault.join("notes.md")).expect("read notes route"),
-        "- second note [created::2026-06-15]\n"
+        "## Ideas\n\n- second note [created::2026-06-15]\n"
     );
 }
 
