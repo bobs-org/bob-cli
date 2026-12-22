@@ -41,6 +41,14 @@ const DEPENDENCY_TASK_INPUT: &[u8] = b"dependency-task-facts-v2";
 thread_local! {
     static DEPENDENCY_FACT_PARSE_PATHS: std::cell::RefCell<Vec<String>> =
         const { std::cell::RefCell::new(Vec::new()) };
+    static DISCOVERIES: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
+/// How many vault discoveries this test thread has run.
+#[cfg(test)]
+pub(crate) fn discovery_count() -> usize {
+    DISCOVERIES.get()
 }
 
 /// One prerequisite candidate: any task in the vault that the `&`
@@ -214,6 +222,8 @@ fn discover_with_archive_policy(
     bob_dir: &Path,
     include_archives: bool,
 ) -> DependencyTaskResult {
+    #[cfg(test)]
+    DISCOVERIES.set(DISCOVERIES.get() + 1);
     let (relative_paths, mut warnings) =
         vault_note_paths_with_archive_policy(bob_dir, include_archives);
     let index = NoteIndex::from_paths(relative_paths.iter().cloned());

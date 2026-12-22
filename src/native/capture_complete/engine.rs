@@ -10,6 +10,7 @@ use super::{
         task_candidates, task_complete_candidates, task_goto_candidates,
         task_link_candidates, task_parent_candidates, TaskSearch,
     },
+    draft_candidates::LinkScope,
     model::{
         Candidates, CaptureCompleteResult, CompleteError, CompletionOwner,
         CompletionRelation, DrawerTarget, GotoScope, OverrideCompletion,
@@ -25,7 +26,7 @@ use crate::native::{
         self, CompletionContext, DependencyTarget, DependencyTargetKind,
         RelationDirection,
     },
-    capture_links, capture_task_wikilinks,
+    capture_links, capture_record, capture_task_wikilinks,
     log_history::{self, LogKind},
     pomodoro,
 };
@@ -282,6 +283,98 @@ fn wikilink_task_result(
             open_first,
             closed_tasks,
         );
+    wikilink_task_response(
+        cursor,
+        field,
+        Candidates::WikilinkTask(rows),
+        warnings,
+        omitted_closed_tasks,
+    )
+}
+
+/// The `wikilink_task` response with this draft's own new tasks ahead of the
+/// vault's. One discovery answers for both. A leading `^` asks for the
+/// draft's tasks alone.
+fn draft_wikilink_task_result(
+    request: &CompleteRequest<'_>,
+    field: capture_task_wikilinks::WikilinkTaskField,
+    owner_note: &str,
+    options: &capture_language::EditorParseOptions<'_>,
+) -> CaptureCompleteResult {
+    let bob_dir = request.bob_dir;
+    // Record completion has had its turn, so `options` carries no record
+    // policy. Without one a record would read as an ordinary task here.
+    let record_policy =
+        capture_record::record_policy_for_draft(bob_dir, request.raw_text);
+    let options = capture_language::EditorParseOptions {
+        record_policy: Some(&record_policy),
+        ..*options
+    };
+    let discovered = capture_dependency_tasks::discover(bob_dir);
+    let draft = PickerDraft::parse(request.raw_text, request.cursor, &options);
+    let scope =
+        LinkScope::new(bob_dir, request.raw_text, &discovered, draft.as_ref());
+    let picked = capture_language::CompletionField {
+        context: CompletionContext::WikilinkTask,
+        route: None,
+        block_id: None,
+        query: field.query.clone(),
+        replacement: field.replacement,
+        bare_name: false,
+    };
+    let draft_rows = draft.as_ref().map_or_else(Vec::new, |draft| {
+        super::draft_candidates::link_rows(
+            draft,
+            &super::draft_candidates::DraftRequest {
+                bob_dir,
+                raw_text: request.raw_text,
+                cursor: request.cursor,
+                field: &picked,
+                options: &options,
+                used_block_ids: Some(&discovered.used_block_ids),
+                allow_splices: request.draft_splices_allowed,
+            },
+            &scope,
+            request.open_first,
+        )
+    });
+    let candidates = if field.query.starts_with('^') {
+        super::draft_candidates::only_draft(draft_rows)
+    } else {
+        let vault_rows = capture_task_wikilinks::candidates_with_discovered(
+            bob_dir,
+            &discovered,
+            scope.notes(),
+            &field,
+            owner_note,
+            request.open_first,
+            false,
+        );
+        super::draft_candidates::prepend(
+            Candidates::WikilinkTask(vault_rows),
+            draft_rows,
+        )
+    };
+    let omitted = request
+        .open_first
+        .then(|| capture_task_wikilinks::omitted_closed_tasks(&discovered));
+    drop(scope);
+    wikilink_task_response(
+        request.cursor,
+        field,
+        candidates,
+        discovered.warnings,
+        omitted,
+    )
+}
+
+fn wikilink_task_response(
+    cursor: usize,
+    field: capture_task_wikilinks::WikilinkTaskField,
+    candidates: Candidates,
+    warnings: Vec<String>,
+    omitted_closed_tasks: Option<usize>,
+) -> CaptureCompleteResult {
     let marker_range = Replacement {
         start: field.replacement.0,
         end: field.replacement.1,
@@ -296,7 +389,7 @@ fn wikilink_task_result(
         context: Some(CompletionContext::WikilinkTask),
         initial_selection: None,
         subject: None,
-        candidates: Candidates::WikilinkTask(rows),
+        candidates,
         target: None,
         theme_suggestion: None,
         r#override: None,
@@ -438,9 +531,10 @@ fn wikilink_field_result(
     })
 }
 
-/// Whether a scoped picker (`&`, `~`, `~~`) lists this capture's own tasks.
-/// `-C` asks for closed history and a draft task is always open, so it drops
-/// the rows `-D` adds. A typed `^` query names the draft and keeps them.
+/// Whether a scoped picker (`&`, `~`, `~~`, `((`) lists this capture's own
+/// tasks. `-C` asks for closed history and a draft task is always open, so it
+/// drops the rows `-D` adds. In the relationship pickers a typed `^` query
+/// names the draft and keeps them; `((^` narrows only what `-D` lists.
 fn lists_draft_rows(
     request: &CompleteRequest<'_>,
     explicit_draft_query: bool,
@@ -532,6 +626,14 @@ fn build_result_inner(
             &current_note_path,
         )
     {
+        if lists_draft_rows(request, false) {
+            return Ok(draft_wikilink_task_result(
+                request,
+                field,
+                &current_note_path,
+                &editor_options,
+            ));
+        }
         return Ok(wikilink_task_result(
             bob_dir,
             cursor,

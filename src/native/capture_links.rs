@@ -251,6 +251,17 @@ pub(crate) fn is_protected_markup_range(
             .any(|link| link.start < end && start < link.end)
 }
 
+/// Whether `start..end` is exactly one complete `[[note#^id]]` link that
+/// Obsidian would follow: outside code, not embedded, and without an alias.
+pub(crate) fn is_block_link_at(raw: &str, start: usize, end: usize) -> bool {
+    scan_links(raw, &code_ranges(raw)).iter().any(|link| {
+        (link.start, link.end) == (start, end)
+            && link.close.is_some()
+            && link.alias.is_none()
+            && link.scope == Some(SyntaxScope::TargetBlock)
+    })
+}
+
 pub(crate) fn completion_field_at(
     raw: &str,
     cursor: usize,

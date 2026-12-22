@@ -3,11 +3,20 @@
 //! Rows name the same occurrences the draft graph resolves: top-level items
 //! and the first-level task bullets of a new project. Every enabled row has
 //! been proven by applying its edits and parsing the draft again.
+//!
+//! Two kinds of pick share the rows, their order, and the edits that name an
+//! unnamed task: a relationship modifier (`&^id`), and a plain block link for
+//! `((`, whose address [`links`] works out.
 
 use std::{
     collections::{HashMap, HashSet},
     path::Path,
 };
+
+mod links;
+
+use links::Address;
+pub(super) use links::LinkScope;
 
 use super::{
     model::{
@@ -24,16 +33,22 @@ use crate::native::{
         draft_refs::{
             DraftItemTarget, DraftOccurrence, DraftRef, DraftTargetTable,
         },
+        sase_block::mask_sase_blocks_in_raw,
         split_leading_checkbox, CompletionContext, CompletionField, Diagnostic,
         EditorItemParse, EditorMode, EditorParse, EditorParseOptions,
-        RelationDirection, Severity,
+        RelationDirection, Severity, SpanKind,
     },
+    capture_links,
 };
 
 const CYCLE: &str = "would create a dependency cycle";
 const CLOSED_TARGET: &str = "a completed task cannot be blocked";
 const UNNAMEABLE: &str =
     "that task has no ID and Bob cannot add one here; give it an ID first";
+const NO_ID_IN_TITLE: &str =
+    "Bob found no ID in that title; give the task an ID first";
+const TEMPLATE_TASK: &str =
+    "a template makes this task once per row, so no one link can name it";
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct PickerKind {
@@ -54,6 +69,16 @@ pub(super) fn context(context: CompletionContext) -> Option<PickerKind> {
 
 pub(super) fn is_explicit_draft_query(field: &CompletionField) -> bool {
     context(field.context).is_some() && field.query.starts_with('^')
+}
+
+/// Which draft tasks a picker can reach.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    /// What `-` and `^id` resolve to, existing tasks that items select
+    /// included.
+    Modifiers,
+    /// Tasks this capture creates. The vault rows list the existing ones.
+    Links,
 }
 
 /// What one draft picker request reads.
@@ -88,20 +113,41 @@ struct DraftTask<'a> {
     title_end: Option<usize>,
 }
 
-/// The tasks references can reach, in draft order.
+impl DraftTask<'_> {
+    /// The vault-relative note the task is written to.
+    fn note(&self) -> String {
+        capture::route_label(self.route.unwrap_or_else(|| {
+            // An unrouted task goes to the inbox.
+            capture::inbox_route()
+        }))
+    }
+}
+
+/// The tasks a picker can reach, in draft order.
 fn draft_tasks<'a>(
     parsed: &'a EditorParse,
     targets: &'a [DraftItemTarget],
+    reach: Reach,
 ) -> Vec<DraftTask<'a>> {
     let mut tasks = Vec::new();
     for (item, target) in parsed.items.iter().zip(targets) {
-        if let Some(text) = item_text(item, target) {
+        let text = item_text(item, target)
+            .filter(|_| reach == Reach::Modifiers || is_created(item, target));
+        if let Some(text) = text {
+            // A project's own task is `^prj` in the note it creates. A
+            // modifier reaches it by position and files it by its parent.
+            let (route, id) = match &target.project {
+                Some(project) if reach == Reach::Links => {
+                    (project.note.as_deref(), Some("prj"))
+                }
+                _ => (item.route.as_deref(), target.explicit_id.as_deref()),
+            };
             tasks.push(DraftTask {
                 at: DraftOccurrence::item(item.index),
                 mode: Some(item.mode),
                 text,
-                route: item.route.as_deref(),
-                id: target.explicit_id.as_deref(),
+                route,
+                id,
                 start: item.start,
                 title_end: target.title_span.map(|(_, end)| end),
             });
@@ -128,6 +174,18 @@ fn draft_tasks<'a>(
         }
     }
     tasks
+}
+
+/// Whether an item's own task is one this capture creates.
+fn is_created(item: &EditorItemParse, target: &DraftItemTarget) -> bool {
+    matches!(
+        item.mode,
+        EditorMode::Task
+            | EditorMode::PomodoroTask
+            | EditorMode::ProjectNote
+            | EditorMode::PomodoroProjectNote
+    ) && !target.multi_target
+        && item.pomodoro_close.is_none()
 }
 
 /// The text a picker shows for an item's task, or `None` when the item has
@@ -164,67 +222,49 @@ pub(super) fn rows(
         return Vec::new();
     }
     let owner = draft.owner.unwrap_or(DraftOccurrence::item(draft.index));
-    let tasks = draft_tasks(&draft.parsed, &draft.targets);
+    let tasks = draft_tasks(&draft.parsed, &draft.targets, Reach::Modifiers);
     let Some(position) = tasks.iter().position(|task| task.at == owner) else {
         return Vec::new();
     };
     let picker = Picker {
         draft,
         request,
-        kind,
-        owner: &tasks[position],
-        refusal: draft
-            .refusal(request.field.context, request.bob_dir)
-            .map(str::to_string),
+        aim: Aim::Modifier {
+            kind,
+            owner: &tasks[position],
+            refusal: draft
+                .refusal(request.field.context, request.bob_dir)
+                .map(str::to_string),
+        },
     };
-    let previous =
-        DraftTargetTable::build(draft.targets.clone()).previous_of(owner);
     let caret_query = request.field.query.starts_with('^');
-    let query = request
-        .field
-        .query
-        .strip_prefix('^')
-        .unwrap_or(&request.field.query)
-        .to_lowercase();
-    let splices = request.allow_splices
-        && !caret_query
-        && capture_language::template::analyze_for_capture(
-            request.raw_text,
-            None,
-        )
-        .directive
-        .is_none();
+    let splices = !caret_query && request.can_splice();
+    picker.rows(&tasks, position, Some(owner), splices)
+}
 
-    let mut others: Vec<(usize, &DraftTask<'_>, DraftTaskRelation)> = tasks
+/// Build the draft rows of a `((` picker. A link needs no owner, so these
+/// open anywhere the token does.
+pub(super) fn link_rows(
+    draft: &PickerDraft,
+    request: &DraftRequest<'_>,
+    scope: &LinkScope<'_>,
+    open_only: bool,
+) -> Vec<DraftTaskCandidate> {
+    let mut tasks = draft_tasks(&draft.parsed, &draft.targets, Reach::Links);
+    tasks.retain(|task| !open_only || scope.is_open(task, &draft.parsed));
+    let current = draft.task_at(request.raw_text, request.cursor);
+    let position = tasks
         .iter()
-        .enumerate()
-        .filter(|(index, _)| *index != position)
-        .map(|(index, task)| {
-            let relation = if previous == Some(task.at) {
-                DraftTaskRelation::Previous
-            } else if index < position {
-                DraftTaskRelation::Above
-            } else {
-                DraftTaskRelation::Below
-            };
-            (index.abs_diff(position), task, relation)
-        })
-        .collect();
-    others.sort_by_key(|(distance, _, relation)| {
-        (
-            match relation {
-                DraftTaskRelation::Previous => 0,
-                DraftTaskRelation::Above => 1,
-                DraftTaskRelation::Below => 2,
-            },
-            *distance,
-        )
-    });
-    others
-        .into_iter()
-        .filter(|(_, task, _)| matches_query(&query, task))
-        .filter_map(|(_, task, relation)| picker.row(task, relation, splices))
-        .collect()
+        .position(|task| Some(task.at) == current)
+        .unwrap_or_else(|| {
+            tasks.partition_point(|task| task.start <= request.cursor)
+        });
+    let picker = Picker {
+        draft,
+        request,
+        aim: Aim::Link(scope),
+    };
+    picker.rows(&tasks, position, current, request.can_splice())
 }
 
 pub(super) fn shell_rows(
@@ -251,7 +291,22 @@ pub(super) fn shell_rows(
     .collect()
 }
 
-/// Why one set of edits does not link the owner to the intended task.
+impl DraftRequest<'_> {
+    /// Whether rows may name a task as well. An unexpanded `%t` template
+    /// repeats its lines, so an ID added there would not stay unique. The
+    /// caller says so when it has already masked the directive.
+    fn can_splice(&self) -> bool {
+        self.allow_splices
+            && capture_language::template::analyze_for_capture(
+                self.raw_text,
+                None,
+            )
+            .directive
+            .is_none()
+    }
+}
+
+/// Why one set of edits does not reach the intended task.
 enum Refusal {
     /// The target did not take the suggested ID at this place.
     NotNamed,
@@ -262,23 +317,99 @@ fn because(reason: &str) -> Refusal {
     Refusal::Because(reason.to_string())
 }
 
+/// What a pick inserts at the cursor.
+enum Aim<'a> {
+    /// A relationship modifier of one task.
+    Modifier {
+        kind: PickerKind,
+        owner: &'a DraftTask<'a>,
+        /// Set when the owner can take no link of this kind at all.
+        refusal: Option<String>,
+    },
+    /// A plain block link in the text around the cursor.
+    Link(&'a LinkScope<'a>),
+}
+
+/// The text that would reach one target.
+struct Reference {
+    token: String,
+    /// The ID the pick also gives an unnamed target.
+    suggested: Option<String>,
+    /// Where a link points. `None` for a modifier.
+    address: Option<Address>,
+}
+
+/// The draft with one row's edits applied.
+struct Edited {
+    text: String,
+    parsed: EditorParse,
+    targets: Vec<DraftItemTarget>,
+}
+
 struct Picker<'a> {
     draft: &'a PickerDraft,
     request: &'a DraftRequest<'a>,
-    kind: PickerKind,
-    owner: &'a DraftTask<'a>,
-    /// Set when the owner can take no link of this kind at all.
-    refusal: Option<String>,
+    aim: Aim<'a>,
 }
 
 impl Picker<'_> {
-    fn row(
+    /// A row for each task but `current`: the previous one, then earlier ones
+    /// from the nearest up, then later ones. `position` is where `current`
+    /// stands in `tasks`, or would.
+    fn rows(
         &self,
+        tasks: &[DraftTask<'_>],
+        position: usize,
+        current: Option<DraftOccurrence>,
+        splices: bool,
+    ) -> Vec<DraftTaskCandidate> {
+        let previous = current.and_then(|current| {
+            DraftTargetTable::build(self.draft.targets.clone())
+                .previous_of(current)
+        });
+        let query = &self.request.field.query;
+        let query = query.strip_prefix('^').unwrap_or(query).to_lowercase();
+        let mut others: Vec<(usize, &DraftTask<'_>, DraftTaskRelation)> = tasks
+            .iter()
+            .enumerate()
+            .filter(|(_, task)| Some(task.at) != current)
+            .map(|(index, task)| {
+                let relation = if previous == Some(task.at) {
+                    DraftTaskRelation::Previous
+                } else if index < position {
+                    DraftTaskRelation::Above
+                } else {
+                    DraftTaskRelation::Below
+                };
+                (index.abs_diff(position), task, relation)
+            })
+            .collect();
+        others.sort_by_key(|(distance, _, relation)| {
+            (
+                match relation {
+                    DraftTaskRelation::Previous => 0,
+                    DraftTaskRelation::Above => 1,
+                    DraftTaskRelation::Below => 2,
+                },
+                *distance,
+            )
+        });
+        others
+            .into_iter()
+            .filter(|(_, task, _)| matches_query(&query, task))
+            .filter_map(|(_, task, relation)| self.row(task, relation, splices))
+            .collect()
+    }
+
+    /// The modifier that names `target`, or `None` when no spelling can.
+    fn modifier(
+        &self,
+        kind: PickerKind,
         target: &DraftTask<'_>,
         relation: DraftTaskRelation,
         splices: bool,
-    ) -> Option<DraftTaskCandidate> {
-        let sigil = self.kind.sigil;
+    ) -> Option<Reference> {
+        let sigil = kind.sigil;
         let mut suggested = None;
         let token = match target.id {
             Some(id) => format!("{sigil}^{id}"),
@@ -293,26 +424,92 @@ impl Picker<'_> {
             }
             None => return None,
         };
-        let reference = DraftEdit {
+        Some(Reference {
+            token,
+            suggested,
+            address: None,
+        })
+    }
+
+    /// The block link that opens `target`, or why there is none.
+    fn link(
+        &self,
+        scope: &LinkScope<'_>,
+        target: &DraftTask<'_>,
+        splices: bool,
+    ) -> Result<Reference, String> {
+        if !splices {
+            return Err(TEMPLATE_TASK.to_string());
+        }
+        let suggested = match target.id {
+            Some(_) => None,
+            None if !self.can_name(target) => {
+                return Err(UNNAMEABLE.to_string());
+            }
+            None => Some(
+                self.suggested_id(target)
+                    .ok_or_else(|| NO_ID_IN_TITLE.to_string())?,
+            ),
+        };
+        let id = suggested.as_deref().or(target.id).unwrap_or_default();
+        let address = scope.address(target, id)?;
+        Ok(Reference {
+            token: address.link(),
+            suggested,
+            address: Some(address),
+        })
+    }
+
+    fn row(
+        &self,
+        target: &DraftTask<'_>,
+        relation: DraftTaskRelation,
+        splices: bool,
+    ) -> Option<DraftTaskCandidate> {
+        let mut refused = None;
+        let reference = match &self.aim {
+            Aim::Modifier { kind, refusal, .. } => {
+                let reference =
+                    self.modifier(*kind, target, relation, splices)?;
+                refused =
+                    refusal.clone().or_else(|| self.known_refusal(target));
+                reference
+            }
+            Aim::Link(scope) => match self.link(scope, target, splices) {
+                Ok(reference) => reference,
+                Err(reason) => {
+                    refused = Some(reason);
+                    Reference {
+                        token: String::new(),
+                        suggested: None,
+                        address: None,
+                    }
+                }
+            },
+        };
+        let Reference {
+            token,
+            suggested,
+            address,
+        } = reference;
+        let insertion = DraftEdit {
             start: self.request.field.replacement.0,
             end: self.request.field.replacement.1,
             replacement: token.clone(),
         };
         let choices: Vec<Vec<DraftEdit>> = match &suggested {
-            None => vec![vec![reference]],
+            None => vec![vec![insertion]],
             Some(id) => self
                 .naming_edits(target, id)
                 .into_iter()
-                .map(|naming| vec![naming, reference.clone()])
+                .map(|naming| vec![naming, insertion.clone()])
                 .collect(),
         };
         let id = suggested.as_deref().or(target.id);
-        let mut refused =
-            self.refusal.clone().or_else(|| self.known_refusal(target));
         let mut accepted = None;
         if refused.is_none() {
             for edits in choices {
-                match self.prove(target, &edits, &token, id) {
+                match self.prove(target, &edits, &token, id, address.as_ref()) {
                     Ok(()) => {
                         accepted = Some(edits);
                         break;
@@ -330,6 +527,10 @@ impl Picker<'_> {
         }
         // Two edits make a splice; a single one is just the replacement.
         let splice = accepted.filter(|edits| edits.len() > 1);
+        let link = match &self.aim {
+            Aim::Modifier { .. } => None,
+            Aim::Link(scope) => Some(scope),
+        };
         Some(DraftTaskCandidate {
             replacement: if refused.is_some() {
                 String::new()
@@ -350,6 +551,22 @@ impl Picker<'_> {
             },
             text: target.text.to_string(),
             route: target.route.map(str::to_string),
+            link_target: link.and_then(|scope| match address {
+                Some(address) => Some(address.target),
+                // A template's note is masked, so it has no real name yet.
+                None if splices => scope.shown_target(target),
+                None => None,
+            }),
+            block_id: link.and(target.id).map(str::to_string),
+            block_id_suggestions: link
+                .and(splice.as_ref())
+                .and(suggested.clone())
+                .into_iter()
+                .collect(),
+            cursor_after: (link.is_some()
+                && splice.is_none()
+                && refused.is_none())
+            .then(|| self.request.field.replacement.0 + token.len()),
             disabled_reason: refused,
             final_cursor: splice.as_deref().map(|edits| {
                 shifted(edits, self.request.field.replacement.0) + token.len()
@@ -377,15 +594,18 @@ impl Picker<'_> {
         format!("Inserts {token} and names {named} ^{id}")
     }
 
-    /// What rules the target out before any edit is tried.
+    /// What rules a modifier's target out before any edit is tried.
     fn known_refusal(&self, target: &DraftTask<'_>) -> Option<String> {
-        let owner = self.owner.at;
+        let Aim::Modifier { kind, owner, .. } = &self.aim else {
+            return None;
+        };
+        let owner = owner.at;
         let item = &self.draft.parsed.items[owner.item];
-        if links(item, owner, self.kind.context)
+        if modifiers(item, owner, kind.context)
             .any(|link| link.target == Some(target.at))
         {
             return Some(
-                match self.kind.context {
+                match kind.context {
                     CompletionContext::TaskDependency => {
                         "already added as a prerequisite"
                     }
@@ -399,7 +619,7 @@ impl Picker<'_> {
         }
         let row = target.at.sub_bullet?;
         let bullet = &self.draft.parsed.items[target.at.item].sub_bullets[row];
-        (self.kind.context == CompletionContext::BlockedTask
+        (kind.context == CompletionContext::BlockedTask
             && starts_closed(bullet, self.request.bob_dir))
         .then(|| CLOSED_TARGET.to_string())
     }
@@ -450,31 +670,41 @@ impl Picker<'_> {
         edits
     }
 
-    /// Apply `edits`, parse the result, and check that the owner's new
-    /// modifier names exactly `target` and that nothing else changed.
+    /// Apply `edits`, parse the result, and check that the inserted token
+    /// reaches exactly `target` and that nothing else changed.
     fn prove(
         &self,
         target: &DraftTask<'_>,
         edits: &[DraftEdit],
         token: &str,
         id: Option<&str>,
+        address: Option<&Address>,
     ) -> Result<(), Refusal> {
         let before = &self.draft.parsed;
-        let changed = apply_edits(self.request.raw_text, edits)
+        let text = apply_edits(self.request.raw_text, edits)
             .ok_or_else(|| because("the draft edit does not fit the draft"))?;
-        let after = capture_language::parse_for_editor_with(
-            &changed,
+        let parsed = capture_language::parse_for_editor_with(
+            &text,
             self.request.options,
         );
-        if after.items.len() != before.items.len() {
+        if parsed.items.len() != before.items.len() {
             return Err(because("the draft edit changed task item boundaries"));
         }
         let targets = capture_language::editor_draft_targets(
-            &changed,
-            &after.items,
+            &text,
+            &parsed.items,
             self.request.options,
         );
-        let tasks = draft_tasks(&after, &targets);
+        let after = Edited {
+            text,
+            parsed,
+            targets,
+        };
+        let reach = match self.aim {
+            Aim::Modifier { .. } => Reach::Modifiers,
+            Aim::Link(_) => Reach::Links,
+        };
+        let tasks = draft_tasks(&after.parsed, &after.targets, reach);
         let kept = |task: &DraftTask<'_>| {
             tasks.iter().find(|found| {
                 found.at == task.at
@@ -489,32 +719,81 @@ impl Picker<'_> {
         if !named && edits.len() > 1 {
             return Err(Refusal::NotNamed);
         }
-        if !named || kept(self.owner).is_none() {
+        let caret_kept = match &self.aim {
+            Aim::Modifier { owner, .. } => kept(owner).is_some(),
+            Aim::Link(_) => self.only_link_changed(&after, target, edits),
+        };
+        if !named || !caret_kept {
             return Err(because(
                 "the draft edit did not preserve the task identities",
             ));
         }
-        if let Some(reason) = new_error(before, &after, edits) {
+        if let Some(reason) = new_error(before, &after.parsed, edits, reach) {
             return Err(Refusal::Because(reason));
         }
         let start = shifted(edits, self.request.field.replacement.0);
-        let linked = links(
-            &after.items[self.owner.at.item],
-            self.owner.at,
-            self.kind.context,
-        )
-        .any(|link| {
-            link.start == start
-                && link.raw.starts_with(token)
-                && link.target == Some(target.at)
-        });
-        if linked {
-            Ok(())
-        } else {
-            Err(because(
-                "the inserted reference did not resolve to the target task",
-            ))
+        match (&self.aim, address) {
+            (Aim::Modifier { kind, owner, .. }, _) => {
+                resolves_to(&after, owner.at, *kind, start, token, target.at)
+            }
+            (Aim::Link(scope), Some(address)) => {
+                let visible = mask_sase_blocks_in_raw(&after.text);
+                let end = start + token.len();
+                if !capture_links::is_block_link_at(&visible, start, end) {
+                    return Err(because("a link cannot go here"));
+                }
+                scope
+                    .unclaimed(
+                        target,
+                        address,
+                        &after.parsed,
+                        &after.targets,
+                        &tasks,
+                    )
+                    .map_err(Refusal::Because)
+            }
+            (Aim::Link(_), None) => Err(because(UNNAMEABLE)),
         }
+    }
+
+    /// Whether every item kept its kind, its destination, and its markers,
+    /// apart from the line that names `target`.
+    fn only_link_changed(
+        &self,
+        after: &Edited,
+        target: &DraftTask<'_>,
+        edits: &[DraftEdit],
+    ) -> bool {
+        let naming = edits.len() > 1;
+        let (from, to) = self.request.field.replacement;
+        let start = shifted(edits, from);
+        let target_start = shifted(edits, target.start);
+        // The token, its replacement, and a renamed line may differ.
+        let mut free = vec![(from, to)];
+        let mut free_after = vec![(start, shifted(edits, to))];
+        if naming {
+            let line = |text, start| (start, line_end(text, start));
+            free.push(line(self.request.raw_text, target.start));
+            free_after.push(line(&after.text, target_start));
+        }
+        self.draft.parsed.items.iter().zip(&after.parsed.items).all(
+            |(old, new)| {
+                let renamed = naming
+                    && !target.at.is_row()
+                    && old.index == target.at.item;
+                old.mode == new.mode
+                    && old.route == new.route
+                    && old.section == new.section
+                    && old.needs == new.needs
+                    && (renamed || old.block_id == new.block_id)
+                    && old.sub_bullets.len() == new.sub_bullets.len()
+                    && markers(old, &free)
+                        .map(|(kind, start, end)| {
+                            (kind, shifted(edits, start), shifted(edits, end))
+                        })
+                        .eq(markers(new, &free_after))
+            },
+        )
     }
 
     /// An ID for an unnamed task that no other task has and no reference
@@ -522,6 +801,9 @@ impl Picker<'_> {
     fn suggested_id(&self, target: &DraftTask<'_>) -> Option<String> {
         let note = target.route.unwrap_or_else(|| capture::inbox_route());
         let mut used = HashSet::from(["prj".to_string()]);
+        if let Aim::Link(scope) = &self.aim {
+            used.extend(scope.avoided(&target.note(), &self.draft.parsed));
+        }
         let mut take_note = |route: &str| {
             let ids = self
                 .request
@@ -579,8 +861,45 @@ impl Picker<'_> {
     }
 }
 
+/// Check that the modifier `owner` holds at `start` names `target`.
+fn resolves_to(
+    after: &Edited,
+    owner: DraftOccurrence,
+    kind: PickerKind,
+    start: usize,
+    token: &str,
+    target: DraftOccurrence,
+) -> Result<(), Refusal> {
+    let item = &after.parsed.items[owner.item];
+    modifiers(item, owner, kind.context)
+        .any(|found| {
+            found.start == start
+                && found.raw.starts_with(token)
+                && found.target == Some(target)
+        })
+        .then_some(())
+        .ok_or_else(|| {
+            because("the inserted reference did not resolve to the target task")
+        })
+}
+
+/// The marker spans of an item that lie outside every `free` range.
+fn markers<'a>(
+    item: &'a EditorItemParse,
+    free: &'a [(usize, usize)],
+) -> impl Iterator<Item = (SpanKind, usize, usize)> + 'a {
+    item.spans
+        .iter()
+        .filter(|span| {
+            !free
+                .iter()
+                .any(|(start, end)| span.start < *end && *start < span.end)
+        })
+        .map(|span| (span.kind, span.start, span.end))
+}
+
 /// One modifier of a picker's family, as its owner typed it.
-struct Link<'a> {
+struct Modifier<'a> {
     start: usize,
     raw: &'a str,
     target: Option<DraftOccurrence>,
@@ -588,11 +907,11 @@ struct Link<'a> {
 
 /// The modifiers `owner` holds in the family `context` completes. A sibling
 /// row's modifiers belong to another task and are left out.
-fn links(
+fn modifiers(
     item: &EditorItemParse,
     owner: DraftOccurrence,
     context: CompletionContext,
-) -> impl Iterator<Item = Link<'_>> {
+) -> impl Iterator<Item = Modifier<'_>> {
     let dependencies = match context {
         CompletionContext::TaskDependency => item.dependencies.as_slice(),
         CompletionContext::BlockedTask => item.blocked_tasks.as_slice(),
@@ -627,7 +946,7 @@ fn links(
                 }),
         )
         .filter(move |(owned, ..)| owned.occurrence(owner.item) == Some(owner))
-        .map(|(_, start, raw, resolution)| Link {
+        .map(|(_, start, raw, resolution)| Modifier {
             start,
             raw,
             target: resolution.as_ref().map(|found| found.target()),
@@ -636,20 +955,27 @@ fn links(
 
 /// The first error `edits` introduced, as a reason for the row. An error the
 /// draft already had keeps its code and place, though its wording may change
-/// with the IDs around it.
+/// with the IDs around it. A link is part of the text, so it also answers for
+/// the errors of the draft as a whole.
 fn new_error(
     before: &EditorParse,
     after: &EditorParse,
     edits: &[DraftEdit],
+    reach: Reach,
 ) -> Option<String> {
-    fn errors(parsed: &EditorParse) -> impl Iterator<Item = &Diagnostic> {
+    let errors = |parsed: &'_ EditorParse| -> Vec<Diagnostic> {
+        let whole = parsed.diagnostics.iter().filter(|_| reach == Reach::Links);
         parsed
             .items
             .iter()
             .flat_map(|item| &item.diagnostics)
+            .chain(whole)
             .filter(|found| found.severity == Severity::Error)
-    }
+            .cloned()
+            .collect()
+    };
     let known: HashSet<_> = errors(before)
+        .into_iter()
         .map(|found| {
             (
                 found.code,
@@ -658,13 +984,14 @@ fn new_error(
         })
         .collect();
     errors(after)
+        .into_iter()
         .find(|found| {
             let start = found.range.map(|(start, _)| start);
             !known.contains(&(found.code, start))
         })
         .map(|found| match found.code {
             "local_dependency_cycle" | "local_ref_self" => CYCLE.to_string(),
-            _ => found.message.clone(),
+            _ => found.message,
         })
 }
 
@@ -735,6 +1062,8 @@ pub(super) fn disable_all(candidates: &mut Candidates, reason: &str) {
                 match row {
                     // Draft rows already carry their own reason.
                     DraftAwareCandidate::Draft(_) => {}
+                    // A link needs no owner, so nothing here turns it off.
+                    DraftAwareCandidate::WikilinkTask(_) => {}
                     DraftAwareCandidate::Dependency(row) => dependency(row),
                     DraftAwareCandidate::BlockedTask(row) => blocked(row),
                     DraftAwareCandidate::Relation(row) => related(row),
@@ -764,6 +1093,11 @@ pub(super) fn prepend(
         }
         Candidates::Relation(items) => {
             rows.extend(items.into_iter().map(DraftAwareCandidate::Relation));
+        }
+        Candidates::WikilinkTask(items) => {
+            rows.extend(
+                items.into_iter().map(DraftAwareCandidate::WikilinkTask),
+            );
         }
         _ => return candidates,
     }

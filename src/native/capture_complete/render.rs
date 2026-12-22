@@ -717,6 +717,9 @@ pub(super) fn candidate_lines(
                     blocked_task_line(item)
                 }
                 DraftAwareCandidate::Relation(item) => relation_line(item),
+                DraftAwareCandidate::WikilinkTask(item) => {
+                    wikilink_task_line(item)
+                }
             })
             .collect(),
         Candidates::RelationLabel(items) => {

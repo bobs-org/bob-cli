@@ -610,8 +610,9 @@ pub(super) struct RelationCandidate {
 }
 
 /// One row from another task in the unsaved capture draft. A single-edit
-/// row inserts `replacement`; an unnamed non-adjacent row carries both
-/// edits and the caret position for one native undo operation.
+/// row inserts `replacement`; a row that also names its task carries both
+/// edits and the caret position for one native undo operation. The link
+/// fields belong to `wikilink_task`; relationship rows leave them out.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct DraftTaskCandidate {
     pub(super) replacement: String,
@@ -622,6 +623,18 @@ pub(super) struct DraftTaskCandidate {
     pub(super) text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) route: Option<String>,
+    /// How the inserted link spells its note.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) link_target: Option<String>,
+    /// The ID the draft already gives the task.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) block_id: Option<String>,
+    /// The one ID a two-edit row adds.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) block_id_suggestions: Vec<String>,
+    /// Caret after a single-edit link.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) cursor_after: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) disabled_reason: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -663,6 +676,7 @@ pub(super) enum DraftAwareCandidate {
     Dependency(DependencyCandidate),
     BlockedTask(BlockedTaskCandidate),
     Relation(RelationCandidate),
+    WikilinkTask(WikilinkTaskCandidate),
 }
 
 /// One canonical relation label suggestion. Corpus rows carry an occurrence

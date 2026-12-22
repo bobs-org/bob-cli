@@ -456,7 +456,10 @@ with backend-formatted `[[target#^id]]` replacements, `link_target`, \
 nothing for this field. The replacement covers the `((query` token \
 (including a closed `((query))`), and `query` is the bytes after `((` \
 up to the cursor. With -C/--closed-tasks, its rows list the newest close \
-date first and carry an optional `closed` date.\n\n\
+date first and carry an optional `closed` date. With \
+-D/--draft-candidates, the tasks this draft will create come first, and \
+`((^query` lists only those. Each one inserts the plain link the captured \
+task will have; a task with no ID gets one in the same pick.\n\n\
 Pass -L/--links-only to complete wikilinks in plain prose instead of a \
 capture draft: only note, heading, and block fields complete (`[[note`, \
 `[[#...]]`, `[[##...]]`, `[[^^...]]`), every other caret position returns \
@@ -512,7 +515,7 @@ pub(super) fn draft_candidates_arg() -> Arg {
         .action(ArgAction::SetTrue)
         .conflicts_with("links-only")
         .help(
-            "Include tasks from this capture in dependency and relation pickers",
+            "Include tasks from this capture in dependency, relation, and (( pickers",
         )
 }
 

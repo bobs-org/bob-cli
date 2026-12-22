@@ -21,7 +21,7 @@ Template save/delete/clear mutate the shelf. Moving labels expose `moves_depende
 | `bob clipboard` | `-f json` | Read-only selection and provider diagnostics; `would_succeed`, ages, or refusal `code` and message. Clipboard text is omitted | `schema_version: 1` | [Capture](../capture.md#clipboard) |
 | `bob capture` | `-f json` | Item previews, block changes, `copy_text`, optional `clip_sha256` and `gap_note` | Unversioned (`ok`, no `schema_version`) | [Capture JSON](../capture.md#input-stdin-and-json-output), [Gap Notes](../gap-notes.md#capture), [capture snooze](#capture-snooze), [task requirements](../task-requirements.md#5-authoring), [Mail-close results](#mail-close-results) |
 | `bob capture-parse` | `-f json` | Modes, spans, needs, diagnostics; `grammar: 54`, including byte ranges and source mapping for SASE payload spans and configured SASE machine spans. | `schema_version: 1` | [Capture parse](../capture.md#bob-capture-parse) |
-| `bob capture-complete` | `-f json` | `grammar: 54`, contexts, candidates, ranges, effects; `-D` prepends `in_draft` rows to dependency and relation pickers, with optional `draft_edits`, `final_cursor`, and `action_summary`; completion is empty inside opaque SASE payloads; optional `route_scope` (`description`, `broader`, `legend`), `auto_apply`, and row `role`/`accelerator`/[`closed_at`](../task-instants.md#json); `-g tasks` and `-g notes` search the [Go To rows](../capture.md#capture-complete-goto) with a plain query; `-O` adds `omitted_closed_tasks`; `-C` adds row `closed` / `closed_at` on `task_goto`, `relation_to`, `relation_from`, and `wikilink_task` | `schema_version: 1` | [Capture completion](../capture.md#bob-capture-complete) |
+| `bob capture-complete` | `-f json` | `grammar: 54`, contexts, candidates, ranges, effects; `-D` prepends `in_draft` rows to the dependency, relation, and `((` pickers, with optional `draft_edits`, `final_cursor`, and `action_summary`; completion is empty inside opaque SASE payloads; optional `route_scope` (`description`, `broader`, `legend`), `auto_apply`, and row `role`/`accelerator`/[`closed_at`](../task-instants.md#json); `-g tasks` and `-g notes` search the [Go To rows](../capture.md#capture-complete-goto) with a plain query; `-O` adds `omitted_closed_tasks`; `-C` adds row `closed` / `closed_at` on `task_goto`, `relation_to`, `relation_from`, and `wikilink_task` | `schema_version: 1` | [Capture completion](../capture.md#bob-capture-complete) |
 | `bob capture-pomodoro-name` | `-f json` | Name write (or `-d` plan) for one open Pomodoro, plus optional `warnings` | `schema_version: 1` | [Capture](../capture.md) |
 | `bob capture-pomodoros` | `-f json` | Ledger, warnings, `max_task_link_count`, optional `start_token`; `--tasks` adds agendas, `plan_budget`, `day_span` (including `start_now` during today's open gap), and `today_walk` when today's links exceed the cap | `schema_version: 1` | [Discovery](../capture.md#discovery-commands), [Walk attention](../walks.md#t-today), [Gap Time](../gap-time.md), [Snoozed tasks](../snooze.md), [Pomodoro homes](../pomodoro-homes.md) |
 | `bob capture-related` | `-f json` | Similar tasks or same-folder records, UTF-8 draft anchors, actions, already-linked tasks; `--query` ranks titles | `schema_version: 1` | [Capture](../capture.md#bob-capture-related) |
@@ -541,6 +541,46 @@ vault discovery; this also serves clients that have not started sending
 `-D`. Shell completion offers single-edit draft rows and omits splices.
 With `-C`, `-D` adds no rows to `&`, `~`, or `~~`.
 Unexpanded `%t` templates never receive two-edit rows.
+
+`-D` also prepends rows to `wikilink_task` (`((`). They share the keys above
+and add the ones a link needs:
+
+| Key | On | Meaning |
+| --- | --- | --- |
+| `replacement` | Every row | The plain link, such as `[[home#^call]]`. Empty when disabled |
+| `link_target` | Rows whose note has a name | The text before `#^` |
+| `block_id` | Named tasks | The ID the task already has; `prj` for a new project |
+| `cursor_after` | Named tasks | Caret after the link, in UTF-8 bytes |
+| `block_id_suggestions` | Unnamed tasks | The one ID the pick gives the task |
+| `draft_edits`, `final_cursor`, `action_summary` | Unnamed tasks | Both edits. The previous task needs them too, because a link has no `-` form |
+
+```json
+{
+  "replacement": "[[home#^call-bank]]",
+  "task_ref": "draft:1",
+  "group": "in_draft",
+  "requires_block_id": false,
+  "in_draft": { "item": 1, "relation": "previous" },
+  "text": "Call bank",
+  "route": "home",
+  "link_target": "home",
+  "block_id_suggestions": ["call-bank"],
+  "draft_edits": [
+    { "start": 15, "end": 15, "replacement": "^call-bank" },
+    { "start": 21, "end": 23, "replacement": "[[home#^call-bank]]" }
+  ],
+  "final_cursor": 50,
+  "action_summary": "Inserts [[home#^call-bank]] and names item 1 ^call-bank"
+}
+```
+
+A disabled row has `disabled_reason` and leaves out `cursor_after`,
+`block_id_suggestions`, `draft_edits`, `final_cursor`, and `action_summary`.
+`owner` stays null: a link needs no owner. With `-D`, `((^query` returns draft
+rows only, still checked against the vault. Without `-D`, or with `-C`, the
+response is unchanged. `omitted_closed_tasks` counts vault tasks only.
+
+Contract: [Link to a task in the same capture](../capture.md#draft-task-links).
 
 ### Bank reports {#bank-reports}
 

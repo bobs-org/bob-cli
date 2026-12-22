@@ -3400,7 +3400,8 @@ returns the unfiltered snapshot.
 
 Pass `-D`/`--draft-candidates` to prepend an `in_draft` group to the
 `task_dependency`, `blocked_task`, `relation_to`, and `relation_from`
-pickers. The immediately previous task appears first; earlier tasks follow
+pickers. The `((` picker takes the flag too, with
+[rules of its own](#draft-task-links). The immediately previous task appears first; earlier tasks follow
 nearest-first, then later tasks in draft order. A new project's task bullets
 are rows of their own, and each one also gets these pickers; see
 [Picking a new project's tasks](#picking-project-tasks). A named task inserts
@@ -4484,6 +4485,9 @@ Complete-label fields (`relation_completes[]`, `complete_effect`,
 [JSON outputs](reference/json-outputs.md).
 
 ### Dependencies within one capture {#dependencies-within-one-capture}
+
+These tokens add a relationship. To only mention another new task in your
+text, [link to it with `((`](#draft-task-links).
 
 `&-` / `&^id` (and the `*` / `~` / `~~` forms) name another task in the
 same capture. `capture-parse` resolves every reference to its target
@@ -13278,6 +13282,44 @@ draft-only trigger: captured bytes are always a plain Obsidian block link.
 That link sits in the captured task's own text, so under the
 [text mention](task-relations.md#19-text-mentions) rules capture also
 stages an inert `(💬 mentions)` entry on the target's LINKED FROM line.
+
+#### Link to a task in the same capture {#draft-task-links}
+
+With `-D`/`--draft-candidates`, the `((` picker lists the tasks this draft will
+create ahead of the vault's. A pick inserts an ordinary block link such as
+`[[home#^call-bank]]`, spelled for the note the task will be saved in. Nothing
+about the link is special to the draft, so a later edit to that task's route or
+ID does not update it.
+
+```bash
+bob capture-complete -D -c 23 -f json -- $'Call bank @home\n\nAsk (( about fees'
+```
+
+- **What is listed.** New tasks, Pomodoro tasks, a new project's own `^prj`
+  task, and that project's task bullets. The task you are typing in is left
+  out. So are lines that edit an existing task, close items, records, notebook
+  notes, and `%n` notes. The previous task comes first, then earlier ones from
+  the nearest up, then later ones.
+- **Tasks without an ID.** The row carries two `draft_edits`: one names the
+  task and one inserts the link. This includes the previous task, because a
+  link has no `-` form. The suggested ID avoids the destination note's IDs and
+  every ID the draft already names, so it never completes a link that was
+  pointing at nothing.
+- **Notes the draft creates.** A new root note takes over the bare name of a
+  nested one. While the draft creates `home_trip.md`, a vault task in
+  `old/home_trip.md` is linked as `[[old/home_trip#^prj]]`. A vault task there
+  that has no ID is disabled until you give it one.
+- **Moves in the draft.** If a later item moves the task
+  (`@home+call > @work`), the link points at the note it ends up in.
+- **Disabled rows.** Bob checks each pick against the edited draft. A row stays
+  visible with a reason when its link could not hold, for example
+  `^ship is already used in bob`. Tasks in an unexpanded `%t` template are
+  disabled, because a template makes one copy per row.
+
+`((^query` narrows the list to this draft's tasks. `-O` leaves out project
+bullets typed as finished (`- [x]`). With `-C`, or without `-D`, the picker
+lists the vault alone and `((^` is an ordinary query. `--links-only
+--task-links` never lists draft tasks.
 
 `capture-parse` marks each recognized token with `wikilink_task_delimiter`
 spans for `((` and, when closed, `))`, plus a `wikilink_task_query` span for

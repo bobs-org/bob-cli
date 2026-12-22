@@ -8,7 +8,10 @@
 //! (`capture-complete --links-only --task-links`) use
 //! [`prose_completion_field_at`], which drops every capture-grammar check.
 
-use std::path::Path;
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
 
 use chrono::NaiveDate;
 use serde::Serialize;
@@ -18,6 +21,7 @@ use super::{
     capture_language::{EditorMode, Need, Span, SpanKind},
     capture_links, capture_tasks, env as bob_env, pomodoro, task_dependencies,
     task_status_hooks,
+    vault_links::NoteIndex,
 };
 
 /// The `((query` field under the cursor.
@@ -307,6 +311,82 @@ fn non_whitespace_run_end(raw: &str, cursor: usize, run_end: usize) -> usize {
     end
 }
 
+/// The notes a link can name: the vault's own, plus the ones an unsaved
+/// draft creates. A new root note takes over the bare name of a nested one,
+/// so links picked beside that draft must be spelled for both.
+pub(crate) struct LinkNotes<'a> {
+    vault: &'a NoteIndex,
+    /// `None` when the draft creates no note.
+    with_draft: Option<NoteIndex>,
+    /// Lowercased stems of the created notes.
+    created: HashSet<String>,
+}
+
+impl<'a> LinkNotes<'a> {
+    pub(crate) fn vault(vault: &'a NoteIndex) -> Self {
+        Self::with_created(vault, Vec::new())
+    }
+
+    /// Add the vault-relative `created` paths the vault does not have yet.
+    pub(crate) fn with_created(
+        vault: &'a NoteIndex,
+        mut created: Vec<PathBuf>,
+    ) -> Self {
+        created.retain(|path| !vault.contains(path));
+        Self {
+            vault,
+            created: created.iter().filter_map(|path| stem_key(path)).collect(),
+            with_draft: (!created.is_empty())
+                .then(|| vault.with_additional(created)),
+        }
+    }
+
+    fn index(&self) -> &NoteIndex {
+        self.with_draft.as_ref().unwrap_or(self.vault)
+    }
+
+    /// How a link spells `note`, when that spelling opens `note` itself.
+    pub(crate) fn link_target(&self, note: &Path) -> Option<String> {
+        let target = self.spelling(note);
+        (self.index().resolve_detailed(None, &target).path() == Some(note))
+            .then_some(target)
+    }
+
+    fn spelling(&self, note: &Path) -> String {
+        task_dependencies::format::cross_note_link_target(note, self.index())
+    }
+
+    /// Why `task` cannot be linked because of a note the draft creates. A
+    /// task without an ID gets its link from `capture-task-id`, which reads
+    /// the vault alone and would spell the name the new note takes over.
+    fn takeover(
+        &self,
+        task: &capture_dependency_tasks::DependencyTask,
+    ) -> Option<String> {
+        let note = Path::new(&task.note_path);
+        if !stem_key(note).is_some_and(|stem| self.created.contains(&stem)) {
+            return None;
+        }
+        let vault_target =
+            task_dependencies::format::cross_note_link_target(note, self.vault);
+        let kept = self.link_target(note).is_some_and(|target| {
+            task.block_id.is_some() || target == vault_target
+        });
+        (!kept).then(|| {
+            let fix = if task.block_id.is_some() {
+                "so no link can open this task"
+            } else {
+                "so give this task an ID first"
+            };
+            format!("this capture creates another {vault_target}, {fix}")
+        })
+    }
+}
+
+fn stem_key(path: &Path) -> Option<String> {
+    Some(path.file_stem()?.to_str()?.to_lowercase())
+}
+
 /// Vault-wide `wikilink_task` snapshot for `field`, grouped against
 /// `owner_note` (vault-relative path with `.md`). `open_first` keeps only
 /// open rows outside `done/`; `closed_tasks` keeps the rest, newest close
@@ -319,7 +399,42 @@ pub(crate) fn candidates(
     closed_tasks: bool,
 ) -> (Vec<WikilinkTaskCandidate>, Vec<String>, Option<usize>) {
     let discovered = capture_dependency_tasks::discover(bob_dir);
-    let previous_daily = previous_daily_note(bob_dir, &discovered);
+    let rows = candidates_with_discovered(
+        bob_dir,
+        &discovered,
+        &LinkNotes::vault(&discovered.index),
+        field,
+        owner_note,
+        open_first,
+        closed_tasks,
+    );
+    let omitted = open_first.then(|| omitted_closed_tasks(&discovered));
+    (rows, discovered.warnings, omitted)
+}
+
+/// How many tasks `open_first` leaves out, whatever the query.
+pub(crate) fn omitted_closed_tasks(
+    discovered: &capture_dependency_tasks::DependencyTaskResult,
+) -> usize {
+    discovered
+        .tasks
+        .iter()
+        .filter(|task| capture_dependency_tasks::is_closed_or_archived(task))
+        .count()
+}
+
+/// [`candidates`] over a discovery the caller already made, with links
+/// spelled for `notes`.
+pub(crate) fn candidates_with_discovered(
+    bob_dir: &Path,
+    discovered: &capture_dependency_tasks::DependencyTaskResult,
+    notes: &LinkNotes<'_>,
+    field: &WikilinkTaskField,
+    owner_note: &str,
+    open_first: bool,
+    closed_tasks: bool,
+) -> Vec<WikilinkTaskCandidate> {
+    let previous_daily = previous_daily_note(bob_dir, discovered);
     let mut ordered = if closed_tasks {
         capture_dependency_tasks::order_closed_for_picker(
             &discovered.tasks,
@@ -332,15 +447,6 @@ pub(crate) fn candidates(
             Some(owner_note),
         )
     };
-    let omitted_closed_tasks = open_first.then(|| {
-        discovered
-            .tasks
-            .iter()
-            .filter(|task| {
-                capture_dependency_tasks::is_closed_or_archived(task)
-            })
-            .count()
-    });
     if open_first {
         ordered.retain(|task| {
             task.open
@@ -349,25 +455,21 @@ pub(crate) fn candidates(
                 ))
         });
     }
-    let rows = ordered
+    ordered
         .into_iter()
         .map(|task| {
-            let link_target = task_dependencies::format::cross_note_link_target(
-                Path::new(&task.note_path),
-                &discovered.index,
-            );
+            let link_target = notes.spelling(Path::new(&task.note_path));
             let requires_block_id = task.block_id.is_none();
             let disabled_reason =
-                disabled_reason(bob_dir, task, previous_daily.as_deref());
+                disabled_reason(bob_dir, task, previous_daily.as_deref())
+                    .or_else(|| notes.takeover(task));
             let replacement = if requires_block_id || disabled_reason.is_some()
             {
                 String::new()
             } else {
-                task_dependencies::format::cross_note_link(
-                    Path::new(&task.note_path),
-                    task.block_id.as_deref().expect("identified wikilink task"),
-                    &discovered.index,
-                )
+                let block_id =
+                    task.block_id.as_deref().expect("identified wikilink task");
+                format!("[[{link_target}#^{block_id}]]")
             };
             let cursor_after = (!replacement.is_empty())
                 .then_some(field.replacement.0 + replacement.len());
@@ -402,8 +504,7 @@ pub(crate) fn candidates(
                     .flatten(),
             }
         })
-        .collect();
-    (rows, discovered.warnings, omitted_closed_tasks)
+        .collect()
 }
 
 fn disabled_reason(
@@ -446,7 +547,7 @@ fn previous_daily_note(
         bob_env::current_datetime().date(),
     );
     let mut previous: Option<(NaiveDate, String)> = None;
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     for paths in discovered.basenames.values() {
         for path in paths {
             if !seen.insert(path) {
@@ -466,7 +567,7 @@ fn previous_daily_note(
 
 /// Backend-formatted `[[target#^id]]` for a just-assigned block ID.
 pub(crate) fn wikilink_replacement(
-    index: &super::vault_links::NoteIndex,
+    index: &NoteIndex,
     target: &Path,
     block_id: &str,
 ) -> String {

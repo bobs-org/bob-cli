@@ -239,6 +239,7 @@ pub(crate) use self::editor_model::EditorMode;
 pub(crate) use self::editor_model::EditorParse;
 pub(crate) use self::editor_model::EditorTarget;
 pub(crate) use self::editor_model::EditorTransfer;
+pub(crate) use self::editor_model::EditorTransferDestinationKind;
 pub(crate) use self::editor_model::EditorTransferItem;
 pub(crate) use self::editor_model::Need;
 pub(crate) use self::editor_model::RelationDirection;

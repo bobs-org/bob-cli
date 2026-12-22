@@ -858,3 +858,89 @@ fn an_item_that_selects_a_task_opens_the_group_and_appears_in_it() {
         .all(|row| row.in_draft.item != 1));
     assert!(picked("@home+milk @home+oat\n\nOwner &", "Owner &").is_empty());
 }
+
+/// Links are plain text, so their rows read the vault, but only once.
+#[test]
+fn link_rows_share_one_discovery_with_the_vault_rows() {
+    use crate::native::capture_dependency_tasks::discovery_count;
+    let vault = project_vault();
+    let raw = "Ship it @home\n\nTrip @home^trip@\n- Book\n- Pay\n\nSee ((";
+    for raw in [raw.to_string(), format!("{raw}^")] {
+        let before = discovery_count();
+        let result =
+            result_with_draft_candidates(vault.path(), &raw, raw.len(), true);
+        assert_eq!(result.context, Some(CompletionContext::WikilinkTask));
+        assert_eq!(discovery_count() - before, 1, "{raw:?}");
+        assert_eq!(draft_only(result).len(), 4, "{raw:?}");
+    }
+}
+
+#[test]
+fn link_rows_need_no_owner_and_leave_vault_rows_on() {
+    // This line can own no relationship.
+    let raw = "Trip @home^trip@\n- Book\n- **Notes**\n  - see ((";
+    let result = pick_at(&project_vault(), raw, "((");
+    assert!(result.owner.is_none());
+    let Candidates::DraftAware(rows) = result.candidates else {
+        panic!("draft-aware candidates expected")
+    };
+    let vault_rows: Vec<_> = rows
+        .iter()
+        .filter_map(|row| match row {
+            DraftAwareCandidate::WikilinkTask(row) => Some(row),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(vault_rows.len(), 3);
+    assert!(vault_rows.iter().all(|row| row.disabled_reason.is_none()));
+}
+
+#[test]
+fn a_template_lists_its_tasks_without_linking_them() {
+    let raw = "Trip {0} @home^trip-{0}@ %t\n- Book ^book\n- Pay\n- see ((\n\none\ntwo";
+    let rows = picked(raw, "((");
+    use DraftTaskRelation::{Above, Previous};
+    assert_eq!(
+        listed(&rows),
+        [
+            ("draft:1.2", Previous, false),
+            ("draft:1.1", Above, false),
+            ("draft:1", Above, false),
+        ]
+    );
+    for row in &rows {
+        assert!(
+            row.disabled_reason
+                .as_deref()
+                .is_some_and(|reason| reason.contains("template")),
+            "{row:?}"
+        );
+        // The placeholder is masked, so the note has no name to show.
+        assert_eq!(row.link_target, None);
+        assert!(row.draft_edits.is_empty());
+    }
+}
+
+#[test]
+fn shell_completion_offers_no_link_rows() {
+    let raw = "First task\n\nSee ((";
+    let shell = shell_completion(project_vault().path(), raw, raw.len())
+        .expect("shell completion");
+    assert!(shell.is_none_or(|shell| shell.rows.is_empty()));
+}
+
+#[test]
+fn relationship_rows_carry_no_link_fields() {
+    let raw = "First @home^first\n\nMiddle\n\nOwner &";
+    let result = pick_at(&project_vault(), raw, "Owner &");
+    for row in draft_rows(&result) {
+        for key in [
+            "link_target",
+            "block_id",
+            "block_id_suggestions",
+            "cursor_after",
+        ] {
+            assert!(row.get(key).is_none(), "{key}: {row}");
+        }
+    }
+}

@@ -13,9 +13,10 @@ use crate::native::{
     capture_language::{
         self,
         draft_refs::{DraftItemTarget, DraftOccurrence},
-        split_leading_checkbox, AuthoredSubBullet, CompletionContext,
-        DependencyTarget, DependencyTargetKind, EditorItemParse, EditorMode,
-        EditorParse, EditorParseOptions, RelationshipOwner,
+        drawer_bullet_groups, split_leading_checkbox, AuthoredSubBullet,
+        CompletionContext, DependencyTarget, DependencyTargetKind,
+        EditorItemParse, EditorMode, EditorParse, EditorParseOptions,
+        RelationshipOwner,
     },
     note_tasks,
 };
@@ -92,6 +93,39 @@ impl PickerDraft {
             index,
             owner,
         })
+    }
+
+    /// The draft task whose text holds `cursor`, which need not be able to
+    /// own a relationship: a project's own line, or a note below one of its
+    /// task bullets. `None` in a project line that belongs to no task, such
+    /// as a section note.
+    pub(super) fn task_at(
+        &self,
+        raw_text: &str,
+        cursor: usize,
+    ) -> Option<DraftOccurrence> {
+        let item = &self.parsed.items[self.index];
+        let Some(project) = &self.targets[self.index].project else {
+            return Some(DraftOccurrence::item(self.index));
+        };
+        let title = raw_text.get(item.start..)?.lines().next()?;
+        if cursor <= item.start + title.len() {
+            return Some(DraftOccurrence::item(self.index));
+        }
+        let line = item.sub_bullets.iter().position(|bullet| {
+            bullet
+                .source
+                .as_ref()
+                .is_some_and(|line| (line.start..=line.end).contains(&cursor))
+        })?;
+        let (row, _) = drawer_bullet_groups(&item.sub_bullets)
+            .into_iter()
+            .find(|(start, end)| (*start..*end).contains(&line))?;
+        project
+            .rows
+            .iter()
+            .any(|found| found.sub_bullet == row && found.not_a_task.is_none())
+            .then(|| DraftOccurrence::row(self.index, row))
     }
 
     /// The owner in the shape every vault picker reads. A project's task
