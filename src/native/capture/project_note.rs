@@ -1926,14 +1926,16 @@ pub(super) fn plan_project_note_item(
         let _ = current_destination;
     }
 
-    // Row dependencies go last, as `*` does on an ordinary item: a linked
-    // blocker holds its place before its target's own links are consumed.
-    // The edges insert child lines, so line numbers are read back below.
+    // Row edges go last, as `*` does on an ordinary item: a linked blocker
+    // holds its place before its target's own links are consumed. They
+    // insert child lines, and a relation's label can close a task, so line
+    // numbers and statuses are read back below.
     let row_writes = rows.write_edges(
         &note_relative,
+        &parsed.kind,
+        request,
         dependency_ctx,
         planner,
-        &request.bob_dir,
         now,
         warnings,
     )?;
@@ -2031,25 +2033,13 @@ pub(super) fn plan_project_note_item(
         &route,
         today,
     )?;
-    // The row edges and the parent's catalog both shift lines under refs
-    // recorded earlier in this item.
     let (dependency_update, dependency_updates) =
         fold_dependency_updates(row_writes.summaries);
-    extra_task_block_refs.extend(row_writes.task_block_refs);
-    if !dependency_updates.is_empty() {
-        extra_task_block_refs = relocate_task_block_refs(
-            dependency_ctx,
-            planner,
-            &request.bob_dir,
-            extra_task_block_refs,
-        )?;
-    }
-    extra_pomodoro_refs.extend(row_writes.pomodoro_refs);
     extra_blocks_updates.extend(row_writes.blocks_line_updates);
     let (clip_output, clips) = clip_site_outputs(&clip_sites);
 
     let prj_text = parsed.body.trim().to_string();
-    Ok(PlannedCaptureItem {
+    let mut planned = PlannedCaptureItem {
         result: CaptureItemResult {
             existing_sase_block: None,
             machine: None,
@@ -2486,7 +2476,24 @@ pub(super) fn plan_project_note_item(
         ),
         req_owners: Vec::new(),
         req_closing: None,
-    })
+    };
+    for reports in row_writes.relations {
+        reports.fold_into(&mut planned);
+    }
+    // The row edges and the parent's catalog both shift lines under what
+    // this item recorded earlier.
+    if !rows.edges.is_empty() {
+        let (row_refs, merge_origins) = row_writes.lines.settle(planner);
+        planned.task_block_refs.extend(row_refs);
+        planned.task_block_refs = relocate_task_block_refs(
+            dependency_ctx,
+            planner,
+            &request.bob_dir,
+            planned.task_block_refs,
+        )?;
+        planned.result.relation_merge_output.merge_line_origins = merge_origins;
+    }
+    Ok(planned)
 }
 
 struct ResolvedProjectMove {

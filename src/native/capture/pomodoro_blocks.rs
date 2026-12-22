@@ -314,6 +314,54 @@ impl PomodoroBlockTracker {
         self.merge_or_start(resolved, &pre_lines, pre_section_end);
     }
 
+    /// [`track_item`](Self::track_item) for an item that may have written
+    /// the day in steps. `refs` cover what it did before the first one.
+    pub(super) fn track_item_steps(
+        &mut self,
+        pre: &str,
+        steps: &[DayStep],
+        post: &str,
+        refs: Vec<PomodoroBlockRef>,
+    ) {
+        let mut before = pre;
+        let mut refs = refs;
+        for step in steps {
+            if before != step.before || !refs.is_empty() {
+                self.track_item(
+                    Some(before),
+                    Some(&step.before),
+                    std::mem::take(&mut refs),
+                );
+            }
+            let first_removed = self.removed.len();
+            self.track_item(
+                Some(&step.before),
+                Some(&step.after),
+                step.refs.clone(),
+            );
+            self.restate_removed(first_removed, pre, &step.before);
+            before = &step.after;
+        }
+        self.track_item(Some(before), Some(post), refs);
+    }
+
+    /// A removed entry is reported at its line before the whole item, so an
+    /// earlier step does not shift it.
+    fn restate_removed(&mut self, first: usize, pre: &str, step_pre: &str) {
+        let removed = &mut self.removed[first..];
+        if removed.is_empty() || pre == step_pre {
+            return;
+        }
+        let pre_lines: Vec<&str> = pre.lines().collect();
+        let step_lines: Vec<&str> = step_pre.lines().collect();
+        let (_, step_to_pre) = line_maps(&pre_lines, &step_lines);
+        for block in removed {
+            if let Some(line) = step_to_pre.get(&(block.line - 1)) {
+                block.line = line + 1;
+            }
+        }
+    }
+
     /// Move every tracked headline into the latest post-state coordinates:
     /// refs that name the tracked headline win, otherwise the line map
     /// carries it forward. Myers reports a moved block as delete+insert,

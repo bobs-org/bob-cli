@@ -2010,6 +2010,7 @@ pub(crate) fn execution_relations(
             hidden: entry.hidden,
             label: entry.label.clone(),
             draft_ref: entry.draft_ref.clone(),
+            home: None,
             span: Some((entry.start, entry.end)),
         })
         .collect()

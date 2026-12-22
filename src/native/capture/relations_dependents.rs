@@ -201,17 +201,19 @@ pub(super) fn refresh_dependents_lines(
     }
 }
 
-/// Finalize every dependents line to the post-settle staged position.
+/// Finalize every relation line to the post-settle staged position: the
+/// link's two ends, a minted ID, and each closed source and its dependents.
 /// Block-ID rows relocate by ID; id-less stays relocate by their frozen
 /// occurrence ordinal among identical titles, never by first-match title.
 /// Historical target attribution, MOVED strings, order, counts, and roles
 /// are untouched; only 1-based lines move.
-pub(super) fn finalize_dependents_lines(
+pub(super) fn finalize_relation_lines(
     planner: &CaptureBatchPlanner,
     bob_dir: &Path,
     ctx: &DependencyContext,
     items: &mut [super::plan::PlannedCaptureItem],
 ) {
+    finalize_endpoint_lines(planner, bob_dir, ctx, items);
     for item in items.iter_mut() {
         for cancel in item.result.relation_cancels.iter_mut() {
             finalize_source_line(planner, bob_dir, ctx, &mut cancel.source);
@@ -229,6 +231,42 @@ pub(super) fn finalize_dependents_lines(
             if let Some(dependents) = complete.dependents.as_mut() {
                 finalize_dependents_payload(planner, bob_dir, ctx, dependents);
             }
+        }
+    }
+}
+
+/// Point each link report at the line its task has in the final text. A
+/// task reported without a block ID keeps the line it was written at.
+fn finalize_endpoint_lines(
+    planner: &CaptureBatchPlanner,
+    bob_dir: &Path,
+    ctx: &DependencyContext,
+    items: &mut [super::plan::PlannedCaptureItem],
+) {
+    let mut scans = BTreeMap::new();
+    let mut finalize = |path: &str, block_id: &str, line: &mut usize| {
+        if block_id.is_empty() {
+            return;
+        }
+        let scan = scans.entry(path.to_string()).or_insert_with(|| {
+            planner
+                .peek_text(&bob_dir.join(path))
+                .map(|text| note_tasks::scan(&text, ctx.settings()))
+        });
+        if let Some(scan) = scan
+            && let Ok(task) = lookup_staged_task(scan, path, block_id)
+        {
+            *line = task.line_index + 1;
+        }
+    };
+    for item in items {
+        for update in &mut item.result.relation_updates {
+            for end in [&mut update.source, &mut update.target] {
+                finalize(&end.path, &end.block_id, &mut end.line);
+            }
+        }
+        for minted in &mut item.result.minted_relation_block_ids {
+            finalize(&minted.path, &minted.block_id, &mut minted.line);
         }
     }
 }

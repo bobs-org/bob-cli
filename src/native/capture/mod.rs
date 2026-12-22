@@ -463,9 +463,9 @@ fn capture(
 
 /// Refuse a draft with a relationship to or from a new project's task row,
 /// live and in a dry run alike, before anything is written. The planner
-/// writes a row's `&` and `*` edges and settles its Task Link and offer
-/// around them, but it still drops `~` relations, and no picker names a
-/// row yet. This is the only gate: remove it once both work end to end.
+/// writes all four sigils of a row, with their label effects, and settles
+/// its Task Link and offer around them, but no picker names a row yet. This
+/// is the only gate: remove it once the pickers do.
 fn refuse_unwired_row_relationships(
     batch: &PlannedCaptureBatch,
 ) -> Result<(), CaptureError> {

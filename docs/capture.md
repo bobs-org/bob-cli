@@ -7787,8 +7787,8 @@ the blocking `&` or `*` is written:
   not. The project's other tasks are linked and offered as usual.
 - A project that waits on another task links and offers none of its tasks.
 - A link that is held back creates no Pomodoro entry.
-- A later item that closes the last prerequisite unblocks the task but does
-  not link it.
+- A later task bullet or item that closes the last prerequisite unblocks the
+  task but does not link it.
 
 The preview gives the reason under the project, and JSON reports it in
 `task_link_guards[]`:
@@ -7797,8 +7797,23 @@ The preview gives the reason under the project, and JSON reports it in
 ⛔ ^hotel not linked (waits on [[home.md#^milk]]) · promoted home.md#^milk
 ```
 
-`bob capture` cannot write these relationships yet: `~` links on task bullets
-are still missing. It refuses the whole draft with
+A `~` or `~~` link does what it does for any other new task. Task bullets are
+written from top to bottom, each one's `&`, then `*`, then its links, and
+references to later items last:
+
+- Both ends get their `LINKS` and `LINKED FROM` lines, and `||` hides the
+  label once the capture is saved.
+- A label that [cancels](task-relations.md#17-cancel-labels),
+  [completes](task-relations.md#18-complete-labels), or
+  [merges](task-relations.md#21-merge-labels) its source works through `~~`,
+  whether that source is a vault task, another task bullet, a moved task, or a
+  later item. Through `~` the new task would be the source, so it is refused.
+- A task that one of its own project's bullets closes gets no Task Link and no
+  offer. A bullet below that one can wait on the closed task and still be
+  linked.
+
+`bob capture` refuses all of these relationships for now, because the pickers
+cannot name a task bullet yet. The whole draft fails with
 `project_relationships_unsupported`, in a dry run too, and writes nothing.
 That covers a modifier on a task bullet and a modifier elsewhere that names
 one, such as `Call hotel &^book`. A reference that cannot resolve fails with

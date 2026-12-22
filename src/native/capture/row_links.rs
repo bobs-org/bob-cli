@@ -9,10 +9,18 @@
 //! reads the finished graph, raises what each one waits on, and reports
 //! why it has no link. A new prerequisite is never dropped to make room
 //! for a link.
+//!
+//! A row's `~~` can also close a task, through its label. Rows are written
+//! in order, so a row below it that waits on that task is free. A task the
+//! project closes itself takes no link and no offer either, and its close
+//! report already says why.
 
 use super::*;
-use crate::native::capture_language::{
-    split_leading_checkbox, ParsedCaptureItem, ParsedDependency,
+use crate::native::{
+    capture_language::{
+        split_leading_checkbox, ParsedCaptureItem, ParsedDependency,
+    },
+    relation_labels::relation_label_key,
 };
 
 /// What the draft's own references hold in one new project.
@@ -31,18 +39,29 @@ pub(super) struct DraftHolds {
 #[derive(Default)]
 pub(super) struct HeldLinks {
     project: bool,
-    /// Held rows, each with the vault tasks it waits on.
-    rows: BTreeMap<usize, Vec<String>>,
+    rows: BTreeSet<usize>,
     /// Block IDs of held tasks the project moves in.
     moves: BTreeSet<String>,
+    closed: ClosedTasks,
     /// The links that were asked for and not made.
     withheld: Vec<WithheldLink>,
+}
+
+/// Tasks that the labels of a new project's own rows close.
+#[derive(Default)]
+struct ClosedTasks {
+    rows: BTreeSet<usize>,
+    /// Block IDs of tasks the project moves in.
+    moves: BTreeSet<String>,
+    /// Tasks of any other note.
+    vault: BTreeSet<(PathBuf, String)>,
 }
 
 /// One `:id` a new project asked for and did not get.
 struct WithheldLink {
     block_id: String,
-    waits_on: Vec<String>,
+    /// The project closes this task itself, so there is nothing to add.
+    closed: bool,
     moved: bool,
     /// The ID a move minted, which its report repeats.
     id_added: Option<String>,
@@ -77,20 +96,19 @@ impl HeldLinks {
         };
         let basename =
             capture_project_note::project_note_basename(route, block_id);
+        let parent = PathBuf::from(format!("{route}.md"));
         let project = ProjectNames {
             stem: basename.strip_suffix(".md").unwrap_or(&basename),
+            route,
+            parent: &parent,
             bullets: &parsed.sub_bullets,
         };
         let mut held = Self {
             project: draft.project,
-            rows: draft
-                .rows
-                .into_iter()
-                .map(|row| (row, Vec::new()))
-                .collect(),
+            rows: draft.rows,
             ..Self::default()
         };
-        let parent = PathBuf::from(format!("{route}.md"));
+        let closing = closing_labels(ctx, edges);
         held.moves.extend(
             draft
                 .starred
@@ -100,20 +118,14 @@ impl HeldLinks {
         );
         for owner in edges {
             for target in &owner.waits_on {
-                let waits_on = match target {
-                    RowTarget::Row { row, .. } => {
-                        project.born_open(*row, ctx.settings()).then(Vec::new)
-                    }
-                    RowTarget::Task(task) => match project.row_of(task) {
-                        Some(row) => project
-                            .born_open(row, ctx.settings())
-                            .then(Vec::new),
-                        None => open_task(ctx, planner, bob_dir, task)
-                            .map(|label| vec![label]),
-                    },
-                };
-                if let Some(waits_on) = waits_on {
-                    held.rows.entry(owner.row).or_default().extend(waits_on);
+                let waits = project
+                    .find(ctx, planner, bob_dir, target)
+                    .is_some_and(|task| {
+                        !held.closed.contains(&task)
+                            && project.is_open(ctx, planner, bob_dir, &task)
+                    });
+                if waits {
+                    held.rows.insert(owner.row);
                 }
             }
             for target in &owner.blocks {
@@ -126,6 +138,14 @@ impl HeldLinks {
                     {
                         held.moves.insert(task.block_id.clone());
                     }
+                }
+            }
+            for relation in &owner.relations {
+                if closes_source(&relation.typed, &closing)
+                    && let Some(task) =
+                        project.find(ctx, planner, bob_dir, &relation.target)
+                {
+                    held.closed.insert(task);
                 }
             }
         }
@@ -153,7 +173,7 @@ impl HeldLinks {
         if task.block_id == "prj" {
             self.project = true;
         } else if let Some(row) = project.row_of(task) {
-            self.rows.entry(row).or_default();
+            self.rows.insert(row);
         } else if project.moves(&task.block_id) {
             self.moves.insert(task.block_id.clone());
         }
@@ -168,15 +188,14 @@ impl HeldLinks {
     pub(super) fn holds(&self, bullet: &AuthoredSubBullet) -> bool {
         if let Some(movement) = &bullet.move_task {
             return self.project
-                || movement
-                    .block_id
-                    .as_deref()
-                    .is_some_and(|id| self.moves.contains(id));
+                || movement.block_id.as_deref().is_some_and(|id| {
+                    self.moves.contains(id) || self.closed.moves.contains(id)
+                });
         }
         self.project
-            || bullet
-                .draft_row
-                .is_some_and(|row| self.rows.contains_key(&row))
+            || bullet.draft_row.is_some_and(|row| {
+                self.rows.contains(&row) || self.closed.rows.contains(&row)
+            })
     }
 
     /// Whether any `:id` was held back.
@@ -204,11 +223,9 @@ impl HeldLinks {
                 split_leading_checkbox(bullet.body.trim()).1.to_string();
             self.withheld.push(WithheldLink {
                 block_id,
-                waits_on: bullet
+                closed: bullet
                     .draft_row
-                    .and_then(|row| self.rows.get(&row))
-                    .cloned()
-                    .unwrap_or_default(),
+                    .is_some_and(|row| self.closed.rows.contains(&row)),
                 moved: false,
                 id_added: None,
             });
@@ -223,7 +240,7 @@ impl HeldLinks {
     ) {
         self.withheld.push(WithheldLink {
             block_id: block_id.to_string(),
-            waits_on: Vec::new(),
+            closed: self.closed.moves.contains(block_id),
             moved: true,
             id_added,
         });
@@ -231,10 +248,11 @@ impl HeldLinks {
 
     /// What is left to report once the draft is written, if anything.
     pub(super) fn into_project(
-        self,
+        mut self,
         item: usize,
         note: &str,
     ) -> Option<HeldProject> {
+        self.withheld.retain(|link| !link.closed);
         (self.project || !self.withheld.is_empty()).then(|| HeldProject {
             item,
             note: PathBuf::from(note),
@@ -244,13 +262,132 @@ impl HeldLinks {
     }
 }
 
+impl ClosedTasks {
+    fn insert(&mut self, task: NamedTask) {
+        match task {
+            NamedTask::Row(row) => {
+                self.rows.insert(row);
+            }
+            NamedTask::Moved(id) => {
+                self.moves.insert(id);
+            }
+            NamedTask::Vault(home, id) => {
+                self.vault.insert((home, id));
+            }
+        }
+    }
+
+    fn contains(&self, task: &NamedTask) -> bool {
+        match task {
+            NamedTask::Row(row) => self.rows.contains(row),
+            NamedTask::Moved(id) => self.moves.contains(id),
+            NamedTask::Vault(home, id) => {
+                self.vault.contains(&(home.clone(), id.clone()))
+            }
+        }
+    }
+}
+
+/// Every configured label that closes the source it sits on. Empty, and
+/// the policy unread, unless a row types a label that could be one.
+fn closing_labels(
+    ctx: &DependencyContext,
+    edges: &[RowEdges],
+) -> BTreeSet<String> {
+    let could_close =
+        edges
+            .iter()
+            .flat_map(|owner| &owner.relations)
+            .any(|relation| {
+                relation.typed.direction == RelationDirection::From
+                    && relation.typed.label.is_some()
+            });
+    if !could_close {
+        return BTreeSet::new();
+    }
+    let cancels = ctx.cancel_labels().iter().map(|label| &label.key);
+    let completes = ctx.complete_labels().iter().map(|label| &label.key);
+    let merges = ctx.merge_labels().iter().map(|label| &label.key);
+    cancels.chain(completes).chain(merges).cloned().collect()
+}
+
+/// Whether writing this relation of a new row closes its related task. A
+/// `~` with such a label acts on the row itself, which is refused.
+fn closes_source(
+    relation: &ParsedRelation,
+    closing: &BTreeSet<String>,
+) -> bool {
+    relation.direction == RelationDirection::From
+        && relation
+            .label
+            .as_deref()
+            .is_some_and(|label| closing.contains(&relation_label_key(label)))
+}
+
 /// How the rest of the draft can name a new project's tasks.
 struct ProjectNames<'a> {
     stem: &'a str,
+    /// The parent's route, whose note the project moves its tasks out of.
+    route: &'a str,
+    parent: &'a Path,
     bullets: &'a [AuthoredSubBullet],
 }
 
+/// The task a row's edge names, as the project sees it.
+enum NamedTask {
+    /// Another row.
+    Row(usize),
+    /// The block ID of a task the project moves in.
+    Moved(String),
+    Vault(PathBuf, String),
+}
+
 impl ProjectNames<'_> {
+    /// The task at the other end of an edge. The edge writer refuses a task
+    /// it cannot find, so a failed lookup needs no answer here.
+    fn find(
+        &self,
+        ctx: &DependencyContext,
+        planner: &mut CaptureBatchPlanner,
+        bob_dir: &Path,
+        target: &RowTarget,
+    ) -> Option<NamedTask> {
+        let task = match target {
+            RowTarget::Row { row, .. } => return Some(NamedTask::Row(*row)),
+            RowTarget::Task(task) => task,
+        };
+        if let Some(row) = self.row_of(task) {
+            return Some(NamedTask::Row(row));
+        }
+        let id = task.block_id.clone();
+        let here = task.note.eq_ignore_ascii_case(self.route)
+            || task.note.eq_ignore_ascii_case(self.stem);
+        if here && self.moves(&id) {
+            return Some(NamedTask::Moved(id));
+        }
+        let home = resolve_dependency_home(ctx, planner, bob_dir, task).ok()?;
+        Some(NamedTask::Vault(home, id))
+    }
+
+    /// Whether a task is open before any row edge is written.
+    fn is_open(
+        &self,
+        ctx: &DependencyContext,
+        planner: &mut CaptureBatchPlanner,
+        bob_dir: &Path,
+        task: &NamedTask,
+    ) -> bool {
+        let (home, id) = match task {
+            NamedTask::Row(row) => {
+                return self.born_open(*row, ctx.settings());
+            }
+            NamedTask::Moved(id) => (self.parent, id),
+            NamedTask::Vault(home, id) => (home.as_path(), id),
+        };
+        !crate::native::task_dependencies::is_archive_path(home)
+            && staged_task_open(ctx, planner, bob_dir, home, id)
+    }
+
     /// The row a typed `note:id` names in the new note.
     fn row_of(&self, task: &ParsedDependency) -> Option<usize> {
         if !task.note.eq_ignore_ascii_case(self.stem) {
@@ -301,21 +438,6 @@ pub(super) fn row_born_open(
         .is_none_or(|status| status.is_open())
 }
 
-/// The label of an existing task that is open right now. The edge writer
-/// refuses a task it cannot find, so a failed lookup needs no answer here.
-fn open_task(
-    ctx: &DependencyContext,
-    planner: &mut CaptureBatchPlanner,
-    bob_dir: &Path,
-    task: &ParsedDependency,
-) -> Option<String> {
-    let home = resolve_dependency_home(ctx, planner, bob_dir, task).ok()?;
-    let blocks = !crate::native::task_dependencies::is_archive_path(&home)
-        && staged_task_open(ctx, planner, bob_dir, &home, &task.block_id);
-    blocks
-        .then(|| format!("[[{}#^{}]]", display_relative(&home), task.block_id))
-}
-
 /// Every edge is written, so say why each held link was not made and raise
 /// what it waits on. `^prj` tasks are walked through, never raised (§13.4).
 pub(super) fn settle_held_links(
@@ -361,17 +483,19 @@ pub(super) fn settle_held_links(
                 &project.note,
                 Some(id),
             )?;
-            if held.reasons.is_empty() && !link.waits_on.is_empty() {
-                // A later item closed what this waited on. Its successor
-                // offer covers the task now, as for any other item.
+            if held.reasons.is_empty() {
+                // A later row or item closed what this waited on. Its
+                // successor offer covers the task now, as for any other
+                // item.
+                let waited_on = guard.prerequisites(&project.note, id);
+                if waited_on.is_empty() {
+                    continue;
+                }
                 held.own = true;
                 held.reasons.push(BlockedReason {
                     kind: "local_dependency",
-                    label: format!("waits on {}", link.waits_on.join(", ")),
+                    label: format!("waits on {}", waited_on.join(", ")),
                 });
-            }
-            if held.reasons.is_empty() {
-                continue;
             }
             let promoted = guard.promote(
                 ctx,

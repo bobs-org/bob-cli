@@ -21,9 +21,9 @@ use crate::native::{
 /// plus the `hides_existing_relation_label` warnings for visible existing
 /// labels. Counts come from the pre-capture catalog. A catalog that will
 /// not load hides nothing: the capture's own verdict stands on its own.
-pub(super) fn plan_relation_label_hides(
+pub(super) fn plan_relation_label_hides<'a>(
     vault: &std::path::Path,
-    relations: &[ParsedRelation],
+    relations: impl IntoIterator<Item = &'a ParsedRelation>,
 ) -> (Vec<RelationLabelHideJson>, Vec<CaptureWarning>) {
     use crate::native::relation_labels::{relation_label_key, Catalog};
 
@@ -189,9 +189,8 @@ pub(super) fn plan_relation_writes(
     }
     refuse_duplicate_labels(&resolved)?;
     // Fast path: the owner was born in this batch and every related
-    // task was too. No vault edge can join the pair (a same-batch
-    // dependency on the same pair is refused up front by the overlap
-    // check), so the tie-break graph stays unbuilt.
+    // task was too. No vault edge can join the pair, but another task of
+    // this draft may have tied it, so their own notes are enough.
     let mut tie_identities = Vec::with_capacity(resolved.len() + 1);
     if let Some(block_id) = owner.block_id.as_deref() {
         tie_identities.push((
@@ -213,12 +212,19 @@ pub(super) fn plan_relation_writes(
             &tie_identities,
         );
     let tie_graph = if owner.block_id.is_some()
-        && !fast_newborn
         && resolved.iter().any(|target| target.typed.label.is_none())
     {
         let index =
             super::dependencies::staged_note_index(ctx, planner, bob_dir);
-        Some(DependencyGraph::build(ctx, planner, bob_dir, &index)?)
+        Some(if fast_newborn {
+            let notes = resolved
+                .iter()
+                .map(|target| target.relative.clone())
+                .chain([owner.relative.clone()]);
+            DependencyGraph::build_among(ctx, planner, bob_dir, &index, notes)
+        } else {
+            DependencyGraph::build(ctx, planner, bob_dir, &index)?
+        })
     } else {
         None
     };
@@ -272,11 +278,8 @@ pub(super) fn refuse_dependency_plain_link_overlap(
     }
     let mut dependency_targets = Vec::new();
     for dependency in dependencies.iter().chain(blocked_tasks) {
-        let relative = super::dependencies::resolve_prerequisite_note(
-            ctx,
-            planner,
-            bob_dir,
-            &dependency.note,
+        let relative = super::dependencies::resolve_dependency_home(
+            ctx, planner, bob_dir, dependency,
         )?;
         dependency_targets.push((
             dependency.raw.as_str(),
@@ -416,15 +419,16 @@ fn resolve_relation_target(
     if typed.direction == RelationDirection::From {
         refuse_from_target_path(token, &typed_note_as_relative(&typed.note))?;
     }
-    let relative = resolve_prerequisite_note(
-        ctx,
-        planner,
-        bob_dir,
-        &typed.note,
-    )
-    .map_err(|error| {
-        CaptureError::usage(format!("cannot relate {token}: {}", error.message))
-    })?;
+    let relative = match &typed.home {
+        Some(home) => home.clone(),
+        None => resolve_prerequisite_note(ctx, planner, bob_dir, &typed.note)
+            .map_err(|error| {
+            CaptureError::usage(format!(
+                "cannot relate {token}: {}",
+                error.message
+            ))
+        })?,
+    };
     if typed.direction == RelationDirection::From {
         refuse_from_target_path(token, &relative)?;
     }

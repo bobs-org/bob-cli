@@ -427,7 +427,10 @@ line reports `misplaced_project_relationship` over its own range.
 A task bullet that ends up blocked is never linked or offered. The project's
 `project_note.task_link_guards[]` reports it as
 `{"block_id", "reasons", "promoted", "detail"}`, and `task_links[]` lists only
-links that were written.
+links that were written. What its task bullets' relationships did is reported
+on the project's one item, in the same arrays an ordinary task uses:
+`dependency_updates[]`, `relation_updates[]`, `relation_cancels[]`,
+`relation_completes[]`, `merges[]`, `relation_label_hides[]`, and the rest.
 
 `bob capture` does not write a modifier that a task bullet owns or that names
 one. It fails with code `project_relationships_unsupported`, in a dry run too,

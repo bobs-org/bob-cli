@@ -1858,6 +1858,31 @@ fn resolve_prerequisites(
     Ok((resolved, repeats, touches))
 }
 
+/// `notes` with everything this batch has staged on top.
+fn with_staged_notes(
+    planner: &CaptureBatchPlanner,
+    bob_dir: &Path,
+    mut notes: BTreeMap<PathBuf, String>,
+) -> BTreeMap<PathBuf, String> {
+    for (path, contents) in planner.staged_snapshot() {
+        if let Ok(relative) = path.strip_prefix(bob_dir)
+            && relative
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
+        {
+            match contents {
+                Some(contents) => {
+                    notes.insert(relative.to_path_buf(), contents);
+                }
+                None => {
+                    notes.remove(relative);
+                }
+            }
+        }
+    }
+    notes
+}
+
 /// Vault-wide dependency edges from managed lines, resolved against
 /// staged contents: `(note, block)` pairs with the prerequisite pairs
 /// their lines name. Unresolvable links contribute no edges (R4 keeps
@@ -1912,7 +1937,8 @@ impl DependencyGraph {
             ctx.set_graph_note_snapshot(snapshot);
         }
         let vault = ctx.graph_note_snapshot().cloned().unwrap_or_default();
-        Ok(Self::over_notes(ctx, planner, bob_dir, index, vault))
+        let notes = with_staged_notes(planner, bob_dir, vault);
+        Ok(Self::over_notes(ctx, bob_dir, index, notes))
     }
 
     /// The same graph over only the notes this batch has loaded, without a
@@ -1924,34 +1950,37 @@ impl DependencyGraph {
         bob_dir: &Path,
         index: &NoteIndex,
     ) -> Self {
-        Self::over_notes(ctx, planner, bob_dir, index, BTreeMap::new())
+        let notes = with_staged_notes(planner, bob_dir, BTreeMap::new());
+        Self::over_notes(ctx, bob_dir, index, notes)
     }
 
-    /// Read the graph from `note_contents` with the batch's staging on top.
-    fn over_notes(
+    /// The edges among the tasks of `notes`, all of which this batch has
+    /// staged. An earlier item may have loaded the whole vault, so this
+    /// reads no other note.
+    pub(super) fn build_among(
         ctx: &DependencyContext,
         planner: &CaptureBatchPlanner,
         bob_dir: &Path,
         index: &NoteIndex,
-        mut note_contents: BTreeMap<PathBuf, String>,
+        notes: impl IntoIterator<Item = PathBuf>,
+    ) -> Self {
+        let notes = notes
+            .into_iter()
+            .filter_map(|note| {
+                let text = planner.peek_text(&absolute_note(bob_dir, &note))?;
+                Some((note, text))
+            })
+            .collect();
+        Self::over_notes(ctx, bob_dir, index, notes)
+    }
+
+    fn over_notes(
+        ctx: &DependencyContext,
+        bob_dir: &Path,
+        index: &NoteIndex,
+        note_contents: BTreeMap<PathBuf, String>,
     ) -> Self {
         let mut graph = Self::default();
-        for (path, contents) in planner.staged_snapshot() {
-            if let Ok(relative) = path.strip_prefix(bob_dir)
-                && relative.extension().is_some_and(|extension| {
-                    extension.eq_ignore_ascii_case("md")
-                })
-            {
-                match contents {
-                    Some(contents) => {
-                        note_contents.insert(relative.to_path_buf(), contents);
-                    }
-                    None => {
-                        note_contents.remove(relative);
-                    }
-                }
-            }
-        }
         // One staged scan per note; unreadable notes are skipped like
         // discovery skips them (a requested write target still fails
         // decisively in its own resolution path).
@@ -4058,39 +4087,23 @@ pub(super) fn plan_dependency_only_item(
             &request.bob_dir,
             &owner,
         )?;
-        super::relations::refuse_dependency_plain_link_overlap(
-            ctx,
-            planner,
-            &request.bob_dir,
-            &relation_owner,
-            &parsed.dependencies,
-            &parsed.blocked_tasks,
-            &parsed.relations,
-        )?;
-        let reports = plan_relation_writes(
-            ctx,
-            planner,
-            &request.bob_dir,
-            &relation_owner,
-            &parsed.relations,
-            warnings,
-            true,
-        )?;
-        relation_updates = reports.updates;
-        linked_from_line_updates = reports.linked_from;
-        minted_relation_block_ids = reports.minted;
-        mirror_skipped = reports.skipped;
-        task_block_refs.extend(reports.source_refs);
-        let close = plan_relation_close_effects(
+        let staged = plan_item_relations(
             ctx,
             planner,
             request,
-            parsed,
-            &mut relation_updates,
-            true,
+            parsed.into(),
+            &relation_owner,
+            RelationOwnerKind::Existing,
             now,
             warnings,
         )?;
+        let reports = staged.writes;
+        let close = staged.close;
+        relation_updates = reports.updates;
+        linked_from_line_updates.extend(reports.linked_from);
+        minted_relation_block_ids = reports.minted;
+        mirror_skipped = reports.skipped;
+        task_block_refs.extend(reports.source_refs);
         relation_cancels = close.cancels;
         relation_completes = close.completes;
         relation_merge_output = RelationMergeOutput {

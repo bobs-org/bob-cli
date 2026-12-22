@@ -332,6 +332,7 @@ fn typed_relation_item(
                 hidden: false,
                 label,
                 draft_ref: None,
+                home: None,
                 span: None,
             }],
             dependency_target: Some(ParsedDependencyTarget {

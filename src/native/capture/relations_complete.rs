@@ -32,7 +32,7 @@ pub(super) fn plan_relation_completes(
     ctx: &mut DependencyContext,
     planner: &mut CaptureBatchPlanner,
     request: &CaptureRequest,
-    parsed: &ParsedCaptureText,
+    modifiers: TypedModifiers<'_>,
     updates: &mut [RelationUpdateJson],
     existing_owner: bool,
     now: chrono::NaiveDateTime,
@@ -55,7 +55,7 @@ pub(super) fn plan_relation_completes(
         ctx,
         planner,
         &request.bob_dir,
-        parsed,
+        modifiers,
         updates,
         &edges,
     )?;
@@ -66,7 +66,7 @@ pub(super) fn plan_relation_completes(
             ctx,
             planner,
             request,
-            parsed,
+            modifiers,
             updates,
             group,
             existing_owner,
@@ -144,15 +144,15 @@ fn refuse_complete_conflicts(
     ctx: &DependencyContext,
     planner: &mut CaptureBatchPlanner,
     bob_dir: &Path,
-    parsed: &ParsedCaptureText,
+    modifiers: TypedModifiers<'_>,
     updates: &[RelationUpdateJson],
     edges: &[ClosingEdge],
 ) -> Result<(), CaptureError> {
     for edge in edges {
         let update = &updates[edge.update_index];
-        let typed = &parsed.relations[edge.typed_index];
+        let typed = &modifiers.relations[edge.typed_index];
         let markers =
-            item_action_markers(ctx, planner, bob_dir, parsed, update);
+            item_action_markers(ctx, planner, bob_dir, modifiers, update);
         if markers.is_empty() {
             continue;
         }
@@ -177,7 +177,7 @@ fn plan_source_complete(
     ctx: &mut DependencyContext,
     planner: &mut CaptureBatchPlanner,
     request: &CaptureRequest,
-    parsed: &ParsedCaptureText,
+    modifiers: TypedModifiers<'_>,
     updates: &mut [RelationUpdateJson],
     group: &[ClosingEdge],
     existing_owner: bool,
@@ -258,7 +258,7 @@ fn plan_source_complete(
                 registry.1,
                 CloseEffect::Complete,
             );
-            let raw = parsed.relations[group[0].typed_index].raw.clone();
+            let raw = modifiers.relations[group[0].typed_index].raw.clone();
             let note = note_token(&first_source.path);
             let outcome = complete_existing_task(
                 request,
@@ -393,7 +393,7 @@ fn plan_source_complete(
                 registry.1,
                 CloseEffect::Complete,
             );
-            let raw = parsed.relations[group[0].typed_index].raw.clone();
+            let raw = modifiers.relations[group[0].typed_index].raw.clone();
             let note = note_token(&first_source.path);
             let outcome = complete_existing_task(
                 request,

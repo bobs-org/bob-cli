@@ -389,6 +389,13 @@ fn consume_live_links_from_day(
     let item_pre_lines = task_status_hooks::logical_lines(&item_pre);
     let current_lines = task_status_hooks::logical_lines(&before);
     let (_, current_to_item) = line_maps(&item_pre_lines, &current_lines);
+    // Inside a project row or a forward reference, refs count from there.
+    let refs_pre = planner
+        .refs_pre_day(day_absolute)
+        .filter(|refs_pre| *refs_pre != item_pre);
+    let current_to_refs = refs_pre.as_deref().map(|refs_pre| {
+        line_maps(&task_status_hooks::logical_lines(refs_pre), &current_lines).1
+    });
     let consumption = task_status_hooks::apply_blocked_consumption_with_options(
         &before,
         &resolved,
@@ -411,11 +418,13 @@ fn consume_live_links_from_day(
     let mut pomodoro_refs = Vec::new();
     for entry in &consumption.removed_empty {
         let current_index = entry.line_number.saturating_sub(1);
-        let item_index = current_to_item
+        let pre_index = current_to_refs
+            .as_ref()
+            .unwrap_or(&current_to_item)
             .get(&current_index)
             .copied()
             .unwrap_or(current_index);
-        pomodoro_refs.push(PomodoroBlockRef::removed(item_index));
+        pomodoro_refs.push(PomodoroBlockRef::removed(pre_index));
     }
 
     let day_relative = day_absolute

@@ -1174,6 +1174,8 @@ pub(crate) struct ParsedRelation {
     pub(crate) label: Option<String>,
     /// Draft-local reference (`~-` / `~^id`), when the modifier is one.
     pub(crate) draft_ref: Option<super::draft_refs::DraftRef>,
+    /// The related task's proven note, as on [`ParsedDependency::home`].
+    pub(crate) home: Option<std::path::PathBuf>,
     /// Absolute UTF-8 byte range in the original capture draft. Absent for
     /// relations synthesized by internal planning helpers.
     pub(crate) span: Option<(usize, usize)>,

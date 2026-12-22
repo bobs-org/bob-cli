@@ -37,7 +37,7 @@ pub(super) fn plan_relation_merges(
     ctx: &mut DependencyContext,
     planner: &mut CaptureBatchPlanner,
     request: &CaptureRequest,
-    parsed: &ParsedCaptureText,
+    modifiers: TypedModifiers<'_>,
     updates: &mut [RelationUpdateJson],
     existing_owner: bool,
     edges: Vec<super::relations_close::ClosingEdge>,
@@ -83,7 +83,7 @@ pub(super) fn plan_relation_merges(
             ctx,
             planner,
             &request.bob_dir,
-            parsed,
+            modifiers,
             first,
         );
         if !markers.is_empty() {
@@ -341,14 +341,14 @@ fn merge_conflict_markers(
     ctx: &DependencyContext,
     planner: &mut CaptureBatchPlanner,
     bob_dir: &Path,
-    parsed: &ParsedCaptureText,
+    modifiers: TypedModifiers<'_>,
     update: &RelationUpdateJson,
 ) -> Vec<&'static str> {
     let mut markers = super::relations_close::item_action_markers(
-        ctx, planner, bob_dir, parsed, update,
+        ctx, planner, bob_dir, modifiers, update,
     );
     let starts = matches!(
-        &parsed.kind,
+        modifiers.kind,
         CaptureKind::PomodoroStart { .. }
             | CaptureKind::Pomodoro { start: Some(_), .. }
             | CaptureKind::PomodoroLink { start: Some(_), .. }
@@ -357,7 +357,7 @@ fn merge_conflict_markers(
         markers.push("a Pomodoro start");
     }
     if matches!(
-        &parsed.kind,
+        modifiers.kind,
         CaptureKind::PomodoroLink { .. } | CaptureKind::TaskComplete { .. }
     ) {
         markers.push("a task completion or Pomodoro link");

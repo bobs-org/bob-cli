@@ -146,8 +146,8 @@ pub(super) struct PlannedCaptureBatch {
     /// batch. `None` when no signer resolved or nothing was signed.
     pub(super) agent: Option<crate::native::agent_signature::AgentSignature>,
     /// The first relationship modifier with a new project's task row at
-    /// either end, as typed. The planner writes `&` and `*` but not yet a
-    /// row's relations, so `capture` refuses the batch while this is set.
+    /// either end, as typed. The planner writes them all, but no picker
+    /// names a row yet, so `capture` refuses the batch while this is set.
     pub(super) unwired_row_relationship: Option<String>,
 }
 
@@ -1120,6 +1120,15 @@ fn plan_capture_batch_inner(
             let defer_pomodoro_link =
                 draft_plan.forward_blocked.contains(&draft_item)
                     && is_new_pomodoro_link_item(&parsed_item.parsed);
+            // One-off `||` labels hide after the notes commit succeeds. The
+            // hides ride the plan so dry runs preview them; the commit
+            // appends one `relation_label.hide` per distinct key that is
+            // not already hidden. Counts come from the pre-capture catalog.
+            // Read the modifiers as typed: Pass 2 writes some of them later.
+            let (label_hides, hide_warnings) = plan_relation_label_hides(
+                &request.bob_dir,
+                typed_relations(&parsed_item.parsed),
+            );
             rewrite_pass1_draft_refs(
                 &draft_plan.table,
                 &draft_identities,
@@ -1252,6 +1261,8 @@ fn plan_capture_batch_inner(
                 error
             })?;
             planned.result.machine = requested_machine;
+            planned.result.relation_label_hides = label_hides;
+            warnings.extend(hide_warnings);
             rebind_moved_draft_identities(
                 &mut draft_identities,
                 &request.bob_dir,
@@ -1296,11 +1307,7 @@ fn plan_capture_batch_inner(
             // Mark rewritten draft edges in the JSON summaries: every
             // prerequisite or related task this capture created reports
             // `in_draft` with its draft item.
-            mark_draft_identities_in_summaries(
-                &mut planned,
-                &draft_identities,
-                draft_item,
-            );
+            mark_draft_identities_in_summaries(&mut planned, &draft_identities);
             honor_took_expect_windows(
                 request,
                 &planned,
@@ -1351,10 +1358,12 @@ fn plan_capture_batch_inner(
                 warnings.push(warning);
             }
             let refs = std::mem::take(&mut planned.pomodoro_refs);
+            let day_steps = planner.take_day_steps();
             match planner.loaded_texts(&day_file) {
                 Some((original, current)) => {
                     let pre = pre_day.unwrap_or(original);
-                    block_tracker.track_item(Some(&pre), Some(&current), refs);
+                    block_tracker
+                        .track_item_steps(&pre, &day_steps, &current, refs);
                 }
                 None => {
                     debug_assert!(
@@ -1442,17 +1451,20 @@ fn plan_capture_batch_inner(
     let pre_pass2 = task_tracker.snapshot_pre(&planner);
     let day_before_pass2 = planner.peek_text(&day_file);
     planner.begin_item(day_before_pass2.clone());
-    apply_forward_draft_edges(
+    let pass2_lines = apply_forward_draft_edges(
         &draft_plan.forward_edges,
+        &parsed_items,
         &draft_identities,
         &draft_item_at,
         &mut items,
         &mut planner,
         &mut dependency_ctx,
-        &request.bob_dir,
+        request,
         now,
+        &day_file,
         &mut warnings,
     )?;
+    let pass2_day_steps = planner.take_day_steps();
     settle_deferred_pomodoro_links(
         &draft_plan.forward_blocked,
         &parsed_items,
@@ -1470,11 +1482,14 @@ fn plan_capture_batch_inner(
         &mut planner,
         &request.bob_dir,
     )?;
-    let mut pass2_task_refs = Vec::new();
-    let mut pass2_pomodoro_refs = Vec::new();
+    let (mut pass2_task_refs, pass2_merge_origins) =
+        pass2_lines.settle(&planner);
     for item in &mut items {
         pass2_task_refs.append(&mut item.task_block_refs);
-        pass2_pomodoro_refs.append(&mut item.pomodoro_refs);
+        debug_assert!(
+            item.pomodoro_refs.is_empty(),
+            "a forward reference must end its day step"
+        );
     }
     let pass2_task_refs = relocate_task_block_refs(
         &dependency_ctx,
@@ -1483,13 +1498,15 @@ fn plan_capture_batch_inner(
         pass2_task_refs,
     )?;
     task_tracker.track_item(&planner, &pre_pass2, pass2_task_refs);
+    task_tracker.track_merge_origins(&request.bob_dir, &pass2_merge_origins);
     if let Some((original, current)) = planner.loaded_texts(&day_file) {
         let before = day_before_pass2.unwrap_or(original);
         if before != current {
-            block_tracker.track_item(
-                Some(&before),
-                Some(&current),
-                pass2_pomodoro_refs,
+            block_tracker.track_item_steps(
+                &before,
+                &pass2_day_steps,
+                &current,
+                Vec::new(),
             );
         }
     }
@@ -1620,7 +1637,7 @@ fn plan_capture_batch_inner(
         &request.bob_dir,
         &dependency_ctx,
     )?;
-    super::relations_dependents::finalize_dependents_lines(
+    super::relations_dependents::finalize_relation_lines(
         &planner,
         &request.bob_dir,
         &dependency_ctx,
@@ -1841,31 +1858,15 @@ impl DraftEdge {
 enum DraftEdgeKind {
     Ampersand,
     Star,
-    Relation {
-        direction: RelationDirection,
-        hidden: bool,
-        label: Option<String>,
-        quoted: bool,
-    },
-}
-
-impl DraftEdgeKind {
-    fn is_star(&self) -> bool {
-        matches!(self, Self::Star)
-    }
-
-    fn is_relation(&self) -> bool {
-        matches!(self, Self::Relation { .. })
-    }
+    /// The relation as typed; its target is the edge's.
+    Relation(Box<ParsedRelation>),
 }
 
 /// What Pass 1 and Pass 2 need from the lexical draft-local pre-pass:
 /// the target table for rewriting backward edges, the tasks an edge must
 /// name and so must have an ID at birth, the explicit IDs to reserve
 /// before any mint runs, forward-blocked dependents, and the forward
-/// edges Pass 2 writes once both endpoints exist. A relation that touches
-/// a new project's row is not in these sets: no writer takes it yet, and
-/// a row must never stand in for its project's `^prj`.
+/// edges Pass 2 writes once both endpoints exist.
 struct DraftExecutionPlan {
     table: capture_language::draft_refs::DraftTargetTable,
     addressed: BTreeSet<DraftOccurrence>,
@@ -1943,28 +1944,16 @@ fn draft_local_pre_pass(
         let owner = modifier.used.owner;
         if owner.is_row() || resolved.target.is_row() {
             row_edge.get_or_insert((owner.item, modifier.raw));
-            if matches!(modifier.used.kind, DraftRefKind::Relation(_)) {
-                continue;
-            }
         }
         draft_edges.push(DraftEdge {
             raw: modifier.raw.to_string(),
             owner,
-            kind: match modifier.used.kind {
-                DraftRefKind::WaitsOn => DraftEdgeKind::Ampersand,
-                DraftRefKind::Blocks => DraftEdgeKind::Star,
-                DraftRefKind::Relation(direction) => DraftEdgeKind::Relation {
-                    direction,
-                    hidden: modifier
-                        .relation
-                        .is_some_and(|relation| relation.hidden),
-                    label: modifier
-                        .relation
-                        .and_then(|relation| relation.label.clone()),
-                    quoted: modifier
-                        .relation
-                        .is_some_and(|relation| relation.quoted),
-                },
+            kind: match modifier.typed {
+                TypedModifier::WaitsOn => DraftEdgeKind::Ampersand,
+                TypedModifier::Blocks => DraftEdgeKind::Star,
+                TypedModifier::Relation(relation) => {
+                    DraftEdgeKind::Relation(Box::new(relation.clone()))
+                }
             },
             target: resolved.target,
         });
@@ -1991,10 +1980,11 @@ fn draft_local_pre_pass(
     let mut addressed: BTreeSet<DraftOccurrence> = BTreeSet::new();
     for (index, item) in items.iter().enumerate() {
         for (row, bullet) in item.parsed.sub_bullets.iter().enumerate() {
-            if bullet.relationships.as_deref().is_some_and(|owned| {
-                !owned.dependencies.is_empty()
-                    || !owned.blocked_tasks.is_empty()
-            }) {
+            if bullet
+                .relationships
+                .as_deref()
+                .is_some_and(|owned| owned.first_raw().is_some())
+            {
                 addressed.insert(DraftOccurrence::row(index, row));
             }
         }
@@ -2021,14 +2011,17 @@ fn draft_local_pre_pass(
             addressed.insert(edge.owner);
             forward_edges.push(edge.clone());
         }
-        if edge.kind.is_relation() {
-            continue;
-        }
-        if edge.kind.is_star() {
-            stars.push((edge.owner.item, edge.target));
-            forward_blocked.insert(edge.target);
-        } else if edge.is_forward() && born_open(edge.target) {
-            forward_blocked.insert(edge.owner);
+        match edge.kind {
+            DraftEdgeKind::Star => {
+                stars.push((edge.owner.item, edge.target));
+                forward_blocked.insert(edge.target);
+            }
+            DraftEdgeKind::Ampersand
+                if edge.is_forward() && born_open(edge.target) =>
+            {
+                forward_blocked.insert(edge.owner);
+            }
+            DraftEdgeKind::Ampersand | DraftEdgeKind::Relation(_) => {}
         }
     }
     // Reserve every explicit draft ID on its destination note before
@@ -2074,8 +2067,28 @@ fn draft_local_pre_pass(
 struct DraftModifier<'a> {
     used: capture_language::draft_refs::DraftRefUse<'a>,
     raw: &'a str,
-    /// The parsed relation behind a `~` / `~~` modifier.
-    relation: Option<&'a ParsedRelation>,
+    typed: TypedModifier<'a>,
+}
+
+/// The family a draft-local modifier belongs to, with the parsed relation
+/// behind a `~` / `~~`.
+#[derive(Clone, Copy)]
+enum TypedModifier<'a> {
+    WaitsOn,
+    Blocks,
+    Relation(&'a ParsedRelation),
+}
+
+/// Every relation one item types: its own, then its project rows'.
+fn typed_relations(
+    parsed: &capture_language::ParsedCaptureText,
+) -> impl Iterator<Item = &ParsedRelation> {
+    let rows = parsed
+        .sub_bullets
+        .iter()
+        .filter_map(|row| row.relationships.as_deref())
+        .flat_map(|owned| &owned.relations);
+    parsed.relations.iter().chain(rows)
 }
 
 /// Every draft-local modifier, grouped by the task that owns it: each
@@ -2108,9 +2121,9 @@ fn execution_draft_modifiers(
         for (owner, waits_on, blocks, relations) in
             std::iter::once(own).chain(rows)
         {
-            for (kind, entries) in [
-                (DraftRefKind::WaitsOn, waits_on),
-                (DraftRefKind::Blocks, blocks),
+            for (kind, typed, entries) in [
+                (DraftRefKind::WaitsOn, TypedModifier::WaitsOn, waits_on),
+                (DraftRefKind::Blocks, TypedModifier::Blocks, blocks),
             ] {
                 modifiers.extend(entries.iter().filter_map(|entry| {
                     Some(DraftModifier {
@@ -2121,7 +2134,7 @@ fn execution_draft_modifiers(
                             range: entry.span.unwrap_or((item.start, item.end)),
                         },
                         raw: &entry.raw,
-                        relation: None,
+                        typed,
                     })
                 }));
             }
@@ -2134,7 +2147,7 @@ fn execution_draft_modifiers(
                         range: relation.span.unwrap_or((item.start, item.end)),
                     },
                     raw: &relation.raw,
-                    relation: Some(relation),
+                    typed: TypedModifier::Relation(relation),
                 })
             }));
         }
@@ -2145,12 +2158,11 @@ fn execution_draft_modifiers(
 /// Mark every prerequisite or related task this capture created in
 /// one planned item's JSON summaries: rewritten draft edges report
 /// `in_draft` with their draft item, so pickers and previews can name
-/// the draft row. A project's rows report the project's item. Endpoints
-/// naming `owner` itself (the relation owner) stay unmarked.
+/// the draft row. A project's rows report the project's item. A relation
+/// reports its related task only, never the task that typed it.
 fn mark_draft_identities_in_summaries(
     planned: &mut PlannedCaptureItem,
     identities: &DraftIdentities,
-    owner: DraftOccurrence,
 ) {
     let mut creators: HashMap<(String, String), DraftOccurrence> =
         HashMap::new();
@@ -2180,24 +2192,15 @@ fn mark_draft_identities_in_summaries(
         }
     }
     for update in &mut planned.result.relation_updates {
-        // Endpoints naming the item itself (the relation owner) stay
-        // unmarked; only the related draft task reports `in_draft`.
-        let mark = |path: &str, block_id: &str| -> Option<usize> {
-            creators
-                .get(&(path.to_string(), block_id.to_string()))
-                .filter(|creator| **creator != owner)
-                .map(|creator| creator.item)
+        let related = match update.direction {
+            RelationDirection::To => &update.target,
+            RelationDirection::From => &update.source,
         };
-        if let Some(position) =
-            mark(&update.target.path, &update.target.block_id)
+        if let Some(creator) =
+            creators.get(&(related.path.clone(), related.block_id.clone()))
         {
             update.in_draft = true;
-            update.draft_item = Some(position);
-        } else if let Some(position) =
-            mark(&update.source.path, &update.source.block_id)
-        {
-            update.in_draft = true;
-            update.draft_item = Some(position);
+            update.draft_item = Some(creator.item);
         }
     }
 }
@@ -2205,8 +2208,7 @@ fn mark_draft_identities_in_summaries(
 /// Rewrite one item's backward draft edges to pre-resolved vault
 /// locators, so the unchanged writers plan them like typed
 /// `&note:id` modifiers. Strip forward edges: Pass 2 writes them
-/// after the target has staged. Strip relations to a project's rows too:
-/// the draft is refused, and a row must never be written as its project.
+/// after the target has staged.
 fn rewrite_pass1_draft_refs(
     table: &capture_language::draft_refs::DraftTargetTable,
     identities: &DraftIdentities,
@@ -2236,25 +2238,26 @@ fn rewrite_pass1_draft_refs(
         *entries = kept;
     }
     let mut kept_relations = Vec::new();
-    for mut relation in parsed.relations.drain(..) {
-        if let Some(draft_ref) = relation.draft_ref.take() {
-            let target = resolve_draft_target(
-                table,
-                owner,
-                &draft_ref,
-                DraftRefKind::Relation(relation.direction),
-                relation.span,
-            )?;
-            if target.is_row() || target.item > position {
-                continue;
-            }
-            let (home, block_id) = identities
-                .get(&target)
-                .ok_or_else(|| draft_identity_missing(&relation.raw))?;
-            relation.note = super::dependencies::route_without_extension(home);
-            relation.block_id = block_id.clone();
+    for relation in parsed.relations.drain(..) {
+        let Some(draft_ref) = &relation.draft_ref else {
+            kept_relations.push(relation);
+            continue;
+        };
+        let target = resolve_draft_target(
+            table,
+            owner,
+            draft_ref,
+            DraftRefKind::Relation(relation.direction),
+            relation.span,
+        )?;
+        if target.item > position {
+            continue;
         }
-        kept_relations.push(relation);
+        let (home, block_id) = identities
+            .get(&target)
+            .ok_or_else(|| draft_identity_missing(&relation.raw))?;
+        let task = proven_dependency(&relation.raw, home, block_id);
+        kept_relations.push(relation_to(&relation, task));
     }
     parsed.relations = kept_relations;
     Ok(())
@@ -2326,47 +2329,58 @@ fn plan_project_rows(
             continue;
         };
         let owner = DraftOccurrence::row(position, row);
+        // `None` for a task of a later item: that edge is Pass 2's.
+        let endpoint = |entry: &capture_language::ParsedDependency,
+                        kind: DraftRefKind|
+         -> Result<Option<RowTarget>, CaptureError> {
+            let raw = &entry.raw;
+            let target =
+                resolve_draft_entry(&draft_plan.table, owner, entry, kind)?;
+            Ok(match target {
+                None => Some(RowTarget::Task(entry.clone())),
+                Some(target) if target.item > position => None,
+                Some(DraftOccurrence {
+                    item,
+                    sub_bullet: Some(row),
+                }) if item == position => Some(RowTarget::Row {
+                    row,
+                    raw: raw.clone(),
+                }),
+                Some(target) => {
+                    let (home, block_id) = identities
+                        .get(&target)
+                        .ok_or_else(|| draft_identity_missing(raw))?;
+                    Some(RowTarget::Task(proven_dependency(
+                        raw, home, block_id,
+                    )))
+                }
+            })
+        };
         let endpoints = |entries: &[capture_language::ParsedDependency],
                          kind: DraftRefKind|
          -> Result<Vec<RowTarget>, CaptureError> {
-            let mut endpoints = Vec::with_capacity(entries.len());
-            for entry in entries {
-                let raw = &entry.raw;
-                match resolve_draft_entry(
-                    &draft_plan.table,
-                    owner,
-                    entry,
-                    kind,
-                )? {
-                    None => endpoints.push(RowTarget::Task(entry.clone())),
-                    Some(target) if target.item > position => {}
-                    Some(DraftOccurrence {
-                        item,
-                        sub_bullet: Some(row),
-                    }) if item == position => {
-                        endpoints.push(RowTarget::Row {
-                            row,
-                            raw: raw.clone(),
-                        });
-                    }
-                    Some(target) => {
-                        let (home, block_id) = identities
-                            .get(&target)
-                            .ok_or_else(|| draft_identity_missing(raw))?;
-                        endpoints.push(RowTarget::Task(proven_dependency(
-                            raw, home, block_id,
-                        )));
-                    }
-                }
-            }
-            Ok(endpoints)
+            entries
+                .iter()
+                .filter_map(|entry| endpoint(entry, kind).transpose())
+                .collect()
         };
+        let mut relations = Vec::with_capacity(owned.relations.len());
+        for relation in &owned.relations {
+            let kind = DraftRefKind::Relation(relation.direction);
+            if let Some(target) = endpoint(&related_task(relation), kind)? {
+                relations.push(RowRelation {
+                    typed: relation.clone(),
+                    target,
+                });
+            }
+        }
         let edges = RowEdges {
             row,
             waits_on: endpoints(&owned.dependencies, DraftRefKind::WaitsOn)?,
             blocks: endpoints(&owned.blocked_tasks, DraftRefKind::Blocks)?,
+            relations,
         };
-        if !edges.waits_on.is_empty() || !edges.blocks.is_empty() {
+        if !edges.is_empty() {
             plan.edges.push(edges);
         }
     }
@@ -2496,39 +2510,92 @@ fn absorb_pass2_dependency_write(
 }
 
 /// Pass 2: write each forward draft edge against the staged endpoints
-/// through the existing-task writers.
+/// through the existing-task writers. The edges of one task are contiguous
+/// and go down in the order its item would have written them: `&`, `*`,
+/// then all of its relations with their label effects.
 #[allow(clippy::too_many_arguments)]
 fn apply_forward_draft_edges(
     edges: &[DraftEdge],
+    parsed_items: &[capture_language::ParsedCaptureItem],
     identities: &DraftIdentities,
     draft_item_at: &HashMap<usize, usize>,
     items: &mut [PlannedCaptureItem],
     planner: &mut CaptureBatchPlanner,
     dependency_ctx: &mut DependencyContext,
-    bob_dir: &Path,
+    request: &CaptureRequest,
+    now: chrono::NaiveDateTime,
+    day_file: &Path,
+    warnings: &mut Vec<CaptureWarning>,
+) -> Result<StagedLines, CaptureError> {
+    let mut lines = StagedLines::default();
+    for owned in edges.chunk_by(|left, right| left.owner == right.owner) {
+        let owner = owned[0].owner;
+        let item_idx = draft_item_at
+            .get(&owner.item)
+            .copied()
+            .ok_or_else(|| draft_identity_missing(&owned[0].raw))?;
+        let parsed = &parsed_items[owner.item];
+        let planned = &mut items[item_idx];
+        planner.begin_day_step(day_file);
+        write_forward_edges(
+            owned,
+            &parsed.parsed.kind,
+            identities,
+            planned,
+            planner,
+            dependency_ctx,
+            request,
+            now,
+            warnings,
+            &mut lines,
+        )
+        .map_err(|mut error| {
+            let context = capture_error_context(parsed.index + 1, parsed);
+            error.message = format!("{context}: {}", error.message);
+            error
+        })?;
+        planner
+            .end_day_step(day_file, std::mem::take(&mut planned.pomodoro_refs));
+        mark_draft_identities_in_summaries(planned, identities);
+        planned.result.normalize_dependency_updates();
+        // What the edges unlinked belongs to the item that owns them.
+        let consumed = planner.take_consumed_links();
+        planned.result.consumed_links.extend(consumed);
+    }
+    Ok(lines)
+}
+
+/// Write one task's forward edges.
+#[allow(clippy::too_many_arguments)]
+fn write_forward_edges(
+    owned: &[DraftEdge],
+    kind: &CaptureKind,
+    identities: &DraftIdentities,
+    planned: &mut PlannedCaptureItem,
+    planner: &mut CaptureBatchPlanner,
+    dependency_ctx: &mut DependencyContext,
+    request: &CaptureRequest,
     now: chrono::NaiveDateTime,
     warnings: &mut Vec<CaptureWarning>,
+    lines: &mut StagedLines,
 ) -> Result<(), CaptureError> {
-    if edges.is_empty() {
-        return Ok(());
-    }
-    for edge in edges {
-        let endpoint = |occurrence: &DraftOccurrence| {
-            identities
-                .get(occurrence)
-                .ok_or_else(|| draft_identity_missing(&edge.raw))
-        };
-        let (owner_home, owner_id) = endpoint(&edge.owner)?;
-        let (target_home, target_id) = endpoint(&edge.target)?;
-        let owner_ref = DependentRef {
-            relative: owner_home.clone(),
-            block_id: owner_id.clone(),
-        };
-        let target = proven_dependency(&edge.raw, target_home, target_id);
-        let item_idx = draft_item_at
-            .get(&edge.owner.item)
-            .copied()
-            .ok_or_else(|| draft_identity_missing(&edge.raw))?;
+    let bob_dir = request.bob_dir.as_path();
+    let endpoint = |occurrence: &DraftOccurrence, raw: &str| {
+        identities
+            .get(occurrence)
+            .ok_or_else(|| draft_identity_missing(raw))
+    };
+    let (home, block_id) = endpoint(&owned[0].owner, &owned[0].raw)?;
+    let owner = DependentRef {
+        relative: home.clone(),
+        block_id: block_id.clone(),
+    };
+    let mut waits_on = Vec::new();
+    let mut blocks = Vec::new();
+    let mut relations = Vec::new();
+    for edge in owned {
+        let (home, block_id) = endpoint(&edge.target, &edge.raw)?;
+        let target = proven_dependency(&edge.raw, home, block_id);
         match &edge.kind {
             DraftEdgeKind::Ampersand => {
                 let update = plan_existing_task_dependencies(
@@ -2536,12 +2603,13 @@ fn apply_forward_draft_edges(
                     planner,
                     bob_dir,
                     now,
-                    &owner_ref,
-                    &[target],
+                    &owner,
+                    std::slice::from_ref(&target),
                     warnings,
                     ExistingDependencyOptions::ampersand(),
                 )?;
-                absorb_pass2_dependency_write(&mut items[item_idx], update);
+                absorb_pass2_dependency_write(planned, update);
+                waits_on.push(target);
             }
             DraftEdgeKind::Star => {
                 let writes = plan_blocked_task_writes(
@@ -2549,71 +2617,48 @@ fn apply_forward_draft_edges(
                     planner,
                     bob_dir,
                     now,
-                    &owner_ref,
-                    &[target],
+                    &owner,
+                    std::slice::from_ref(&target),
                     warnings,
                     ExistingDependencyOptions::star_new_blocker(),
                 )?;
                 for write in writes {
-                    absorb_pass2_dependency_write(&mut items[item_idx], write);
+                    absorb_pass2_dependency_write(planned, write);
                 }
+                blocks.push(target);
             }
-            DraftEdgeKind::Relation {
-                direction,
-                hidden,
-                label,
-                quoted,
-            } => {
-                let owner = RelationOwner::from_dependent(
-                    dependency_ctx,
-                    planner,
-                    bob_dir,
-                    &owner_ref,
-                )?;
-                let relation = ParsedRelation {
-                    raw: edge.raw.clone(),
-                    direction: *direction,
-                    note: target.note,
-                    block_id: target.block_id,
-                    quoted: *quoted,
-                    hidden: *hidden,
-                    label: label.clone(),
-                    draft_ref: None,
-                    span: None,
-                };
-                let reports = plan_relation_writes(
-                    dependency_ctx,
-                    planner,
-                    bob_dir,
-                    &owner,
-                    &[relation],
-                    warnings,
-                    true,
-                )?;
-                let planned = &mut items[item_idx];
-                planned.result.relation_updates.extend(reports.updates);
-                planned
-                    .result
-                    .linked_from_line_updates
-                    .extend(reports.linked_from);
-                planned
-                    .result
-                    .minted_relation_block_ids
-                    .extend(reports.minted);
-                planned.result.mirror_skipped.extend(reports.skipped);
-                planned.task_block_refs.extend(reports.source_refs);
+            DraftEdgeKind::Relation(typed) => {
+                relations.push(relation_to(typed, target));
             }
         }
-        mark_draft_identities_in_summaries(
-            &mut items[item_idx],
-            identities,
-            edge.owner,
-        );
-        items[item_idx].result.normalize_dependency_updates();
-        // What the edge unlinked belongs to the item that owns the edge.
-        let consumed = planner.take_consumed_links();
-        items[item_idx].result.consumed_links.extend(consumed);
     }
+    if relations.is_empty() {
+        return Ok(());
+    }
+    let owner = RelationOwner::from_dependent(
+        dependency_ctx,
+        planner,
+        bob_dir,
+        &owner,
+    )?;
+    let mut reports = plan_item_relations(
+        dependency_ctx,
+        planner,
+        request,
+        TypedModifiers {
+            kind,
+            dependencies: &waits_on,
+            blocked_tasks: &blocks,
+            relations: &relations,
+        },
+        &owner,
+        RelationOwnerKind::Staged,
+        now,
+        warnings,
+    )?;
+    reports.settle_offers(planner, bob_dir);
+    reports.hand_over_lines(planner, bob_dir, lines);
+    reports.fold_into(planned);
     Ok(())
 }
 
@@ -8050,12 +8095,16 @@ fn plan_capture_item_inner(
             minted_blocker_block_id.as_ref(),
             &block_first_line,
         )?;
-        let existing_owner = matches!(
-            parsed.dependency_target.as_ref().map(|target| target.kind),
-            Some(ParsedDependencyTargetKind::ExistingTask)
-        );
+        let owner_kind = match &parsed.dependency_target {
+            Some(target)
+                if target.kind == ParsedDependencyTargetKind::ExistingTask =>
+            {
+                RelationOwnerKind::Existing
+            }
+            _ => RelationOwnerKind::New,
+        };
         if is_new_task_capture
-            && !existing_owner
+            && owner_kind == RelationOwnerKind::New
             && let Some(block_id) = owner.block_id.as_deref()
         {
             planner.record_created_task(
@@ -8067,9 +8116,9 @@ fn plan_capture_item_inner(
             dependency_ctx,
             planner,
             request,
-            &parsed,
+            (&parsed).into(),
             &owner,
-            existing_owner,
+            owner_kind,
             now,
             warnings,
         )?;
@@ -8291,13 +8340,6 @@ fn plan_capture_item_inner(
         &request.bob_dir,
         dependency_block_refs,
     )?;
-    // One-off `||` labels hide after the notes commit succeeds. The
-    // hides ride the plan so dry runs preview them; the commit appends
-    // one `relation_label.hide` per distinct key that is not already
-    // hidden. Counts come from the pre-capture catalog.
-    let (relation_label_hides, relation_hide_warnings) =
-        plan_relation_label_hides(&request.bob_dir, &parsed.relations);
-    warnings.extend(relation_hide_warnings);
     let special = note_plan.pomodoro.as_ref();
     let sub_bullet = note_plan.sub_bullet.as_ref();
     let pomodoro_note = note_plan.pomodoro_note.as_ref();
@@ -8495,7 +8537,7 @@ fn plan_capture_item_inner(
             minted_relation_block_ids,
             mirror_skipped,
             list: None,
-            relation_label_hides,
+            relation_label_hides: Vec::new(),
             relation_successors: Vec::new(),
             relation_held: Vec::new(),
             relation_check: None,
@@ -10118,10 +10160,14 @@ pub(super) fn plan_multi_note_sub_bullet_item(
             None,
             &String::new(),
         )?;
-        let existing_owner = matches!(
-            parsed.dependency_target.as_ref().map(|target| target.kind),
-            Some(ParsedDependencyTargetKind::ExistingTask)
-        );
+        let owner_kind = match &parsed.dependency_target {
+            Some(target)
+                if target.kind == ParsedDependencyTargetKind::ExistingTask =>
+            {
+                RelationOwnerKind::Existing
+            }
+            _ => RelationOwnerKind::New,
+        };
         // The same write-then-close sequence the single-note path runs, so
         // a configured complete or cancel label acts on the owner (`~`) or
         // the picked source (`~~`) exactly as it does beside one note.
@@ -10129,9 +10175,9 @@ pub(super) fn plan_multi_note_sub_bullet_item(
             dependency_ctx,
             planner,
             request,
-            &parsed,
+            (&parsed).into(),
             &owner,
-            existing_owner,
+            owner_kind,
             now,
             warnings,
         )?;
@@ -10162,9 +10208,6 @@ pub(super) fn plan_multi_note_sub_bullet_item(
         &request.bob_dir,
         dependency_block_refs,
     )?;
-    let (relation_label_hides, relation_hide_warnings) =
-        plan_relation_label_hides(&request.bob_dir, &parsed.relations);
-    warnings.extend(relation_hide_warnings);
     // Every staged effect (`&`, `*`, relation mirrors, cancel and complete
     // commits) can move or re-status the parent after its notes landed, so
     // the reported parent is re-read from the final staged text by its
@@ -10314,7 +10357,7 @@ pub(super) fn plan_multi_note_sub_bullet_item(
             minted_relation_block_ids,
             mirror_skipped,
             list: None,
-            relation_label_hides,
+            relation_label_hides: Vec::new(),
             relation_successors: Vec::new(),
             relation_held: Vec::new(),
             relation_check: None,

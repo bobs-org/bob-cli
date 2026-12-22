@@ -948,6 +948,21 @@ impl HeldLinkGuard {
         })
     }
 
+    /// Links to everything a task depends on, whether still open or not.
+    pub(super) fn prerequisites(
+        &self,
+        note: &Path,
+        block_id: &str,
+    ) -> Vec<String> {
+        self.graph
+            .edges
+            .get(&(display_relative(note), block_id.to_string()))
+            .into_iter()
+            .flatten()
+            .map(|(note, block_id)| format!("[[{note}#^{block_id}]]"))
+            .collect()
+    }
+
     /// Raise what a held task waits on to Next, as a link would have.
     pub(super) fn promote(
         &mut self,

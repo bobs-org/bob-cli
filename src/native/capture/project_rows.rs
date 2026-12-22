@@ -1,10 +1,11 @@
-//! Dependency edges of a new project's task rows.
+//! Dependencies and relations of a new project's task rows.
 //!
-//! The batch planner resolves the `&` and `*` modifiers of a project's rows
-//! and hands them over as a [`ProjectRowPlan`]. The project writer gives an
-//! ID to every row an edge needs to name, stages the note with its moves,
-//! and only then writes the edges, through the writers an existing task
-//! uses. An edge to a later item is not in the plan: Pass 2 writes it.
+//! The batch planner resolves the `&`, `*`, `~`, and `~~` modifiers of a
+//! project's rows and hands them over as a [`ProjectRowPlan`]. The project
+//! writer gives an ID to every row an edge needs to name, stages the note
+//! with its moves, and only then writes the edges, through the writers every
+//! other task uses. An edge to a later item is not in the plan: Pass 2
+//! writes it.
 //!
 //! Rows are keyed by [`AuthoredSubBullet::draft_row`], never by title or
 //! line number.
@@ -12,7 +13,7 @@
 use super::*;
 use crate::native::capture_block_ids::{mint_block_id, mint_for_task_line};
 use crate::native::capture_language::{
-    split_leading_checkbox, ParsedDependency,
+    split_leading_checkbox, ParsedDependency, ParsedRelation,
 };
 use std::collections::HashSet;
 
@@ -24,6 +25,12 @@ pub(super) enum RowTarget {
     Task(ParsedDependency),
 }
 
+/// One `~` / `~~` of a row.
+pub(super) struct RowRelation {
+    pub(super) typed: ParsedRelation,
+    pub(super) target: RowTarget,
+}
+
 /// The edges one row owns, in typed order.
 pub(super) struct RowEdges {
     pub(super) row: usize,
@@ -31,6 +38,24 @@ pub(super) struct RowEdges {
     pub(super) waits_on: Vec<RowTarget>,
     /// `*`: these wait on the row.
     pub(super) blocks: Vec<RowTarget>,
+    /// `~` / `~~`: the row is related to these.
+    pub(super) relations: Vec<RowRelation>,
+}
+
+impl RowEdges {
+    pub(super) fn is_empty(&self) -> bool {
+        self.waits_on.is_empty()
+            && self.blocks.is_empty()
+            && self.relations.is_empty()
+    }
+
+    fn targets_mut(&mut self) -> impl Iterator<Item = &mut RowTarget> {
+        self.waits_on.iter_mut().chain(&mut self.blocks).chain(
+            self.relations
+                .iter_mut()
+                .map(|relation| &mut relation.target),
+        )
+    }
 }
 
 /// What the draft says about one new project's rows. Empty for every other
@@ -53,11 +78,15 @@ pub(super) struct ProjectRowPlan {
 #[derive(Default)]
 pub(super) struct ProjectRowWrites {
     pub(super) summaries: Vec<DependencyUpdateJson>,
-    pub(super) task_block_refs: Vec<TaskBlockRef>,
-    pub(super) pomodoro_refs: Vec<PomodoroBlockRef>,
+    /// Pomodoros the row being written touched.
+    pomodoro_refs: Vec<PomodoroBlockRef>,
     pub(super) blocks_line_updates: Vec<BlocksLineUpdateJson>,
     pub(super) absorbed_plain_links: Vec<AbsorbedPlainLinkJson>,
     pub(super) linked_from_line_updates: Vec<BlocksLineUpdateJson>,
+    /// What each row's relations did, in row order.
+    pub(super) relations: Vec<ItemRelationReports>,
+    /// The tasks and merged lines all of these writes touched.
+    pub(super) lines: StagedLines,
 }
 
 impl ProjectRowPlan {
@@ -102,9 +131,7 @@ impl ProjectRowPlan {
         moved: &BTreeSet<&str>,
     ) {
         let source_route = route_without_extension(source);
-        for target in self.edges.iter_mut().flat_map(|edges| {
-            edges.waits_on.iter_mut().chain(&mut edges.blocks)
-        }) {
+        for target in self.edges.iter_mut().flat_map(RowEdges::targets_mut) {
             let RowTarget::Task(task) = target else {
                 continue;
             };
@@ -143,21 +170,40 @@ impl ProjectRowPlan {
     }
 
     /// Write every planned edge against the staged note: each row's `&`,
-    /// then its `*`, in row order, as for ordinary items.
+    /// then its `*`, then its relations with their label effects, in row
+    /// order, as for ordinary items.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn write_edges(
         &self,
         note: &Path,
+        kind: &CaptureKind,
+        request: &CaptureRequest,
         ctx: &mut DependencyContext,
         planner: &mut CaptureBatchPlanner,
-        bob_dir: &Path,
         now: chrono::NaiveDateTime,
         warnings: &mut Vec<CaptureWarning>,
     ) -> Result<ProjectRowWrites, CaptureError> {
+        let bob_dir = request.bob_dir.as_path();
+        let day_file = pomodoro::day_file_for(bob_dir);
         let mut writes = ProjectRowWrites::default();
         for edges in &self.edges {
-            let waits_on = self.locate(&edges.waits_on, note)?;
-            let blocks = self.locate(&edges.blocks, note)?;
-            let Some(first) = waits_on.first().or(blocks.first()) else {
+            let waits_on = self.locate_all(&edges.waits_on, note)?;
+            let blocks = self.locate_all(&edges.blocks, note)?;
+            let relations = edges
+                .relations
+                .iter()
+                .map(|relation| {
+                    self.locate(&relation.target, note)
+                        .map(|task| relation_to(&relation.typed, task))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let first = waits_on
+                .iter()
+                .chain(&blocks)
+                .map(|task| &task.raw)
+                .chain(relations.iter().map(|relation| &relation.raw))
+                .next();
+            let Some(first) = first else {
                 continue;
             };
             let owner = DependentRef {
@@ -166,8 +212,9 @@ impl ProjectRowPlan {
                     .staged_ids
                     .get(&edges.row)
                     .cloned()
-                    .ok_or_else(|| draft_identity_missing(&first.raw))?,
+                    .ok_or_else(|| draft_identity_missing(first))?,
             };
+            planner.begin_day_step(&day_file);
             if !waits_on.is_empty() {
                 let mut update = plan_existing_task_dependencies(
                     ctx,
@@ -181,7 +228,7 @@ impl ProjectRowPlan {
                 )?;
                 // The row reports like any other task its item creates.
                 update.summary.new_task = true;
-                writes.absorb(update);
+                writes.absorb(update, planner, bob_dir);
             }
             if !blocks.is_empty() {
                 for update in plan_blocked_task_writes(
@@ -194,43 +241,88 @@ impl ProjectRowPlan {
                     warnings,
                     ExistingDependencyOptions::star_new_blocker(),
                 )? {
-                    writes.absorb(update);
+                    writes.absorb(update, planner, bob_dir);
                 }
             }
+            if !relations.is_empty() {
+                let owner = RelationOwner::from_dependent(
+                    ctx, planner, bob_dir, &owner,
+                )?;
+                let mut reports = plan_item_relations(
+                    ctx,
+                    planner,
+                    request,
+                    TypedModifiers {
+                        kind,
+                        dependencies: &waits_on,
+                        blocked_tasks: &blocks,
+                        relations: &relations,
+                    },
+                    &owner,
+                    RelationOwnerKind::Staged,
+                    now,
+                    warnings,
+                )?;
+                reports.settle_offers(planner, bob_dir);
+                reports.hand_over_lines(planner, bob_dir, &mut writes.lines);
+                writes
+                    .pomodoro_refs
+                    .append(&mut reports.close.pomodoro_refs);
+                writes.relations.push(reports);
+            }
+            planner.end_day_step(
+                &day_file,
+                std::mem::take(&mut writes.pomodoro_refs),
+            );
         }
         Ok(writes)
     }
 
-    fn locate(
+    fn locate_all(
         &self,
         targets: &[RowTarget],
         note: &Path,
     ) -> Result<Vec<ParsedDependency>, CaptureError> {
         targets
             .iter()
-            .map(|target| match target {
-                RowTarget::Task(task) => Ok(task.clone()),
-                RowTarget::Row { row, raw } => self
-                    .staged_ids
-                    .get(row)
-                    .map(|block_id| proven_dependency(raw, note, block_id))
-                    .ok_or_else(|| draft_identity_missing(raw)),
-            })
+            .map(|target| self.locate(target, note))
             .collect()
+    }
+
+    fn locate(
+        &self,
+        target: &RowTarget,
+        note: &Path,
+    ) -> Result<ParsedDependency, CaptureError> {
+        match target {
+            RowTarget::Task(task) => Ok(task.clone()),
+            RowTarget::Row { row, raw } => self
+                .staged_ids
+                .get(row)
+                .map(|block_id| proven_dependency(raw, note, block_id))
+                .ok_or_else(|| draft_identity_missing(raw)),
+        }
     }
 }
 
 impl ProjectRowWrites {
-    fn absorb(&mut self, update: PlannedDependencyUpdate) {
+    fn absorb(
+        &mut self,
+        update: PlannedDependencyUpdate,
+        planner: &CaptureBatchPlanner,
+        bob_dir: &Path,
+    ) {
+        let mut refs = Vec::new();
         absorb_dependency_write(
             update,
             &mut self.summaries,
-            &mut self.task_block_refs,
+            &mut refs,
             &mut self.pomodoro_refs,
             &mut self.blocks_line_updates,
             &mut self.absorbed_plain_links,
             &mut self.linked_from_line_updates,
         );
+        self.lines.record(planner, bob_dir, refs, Vec::new());
     }
 }
 
@@ -248,6 +340,33 @@ pub(super) fn proven_dependency(
         draft_ref: None,
         home: Some(home.to_path_buf()),
         span: None,
+    }
+}
+
+/// The task a relation names, in the shape `&` and `*` name theirs.
+pub(super) fn related_task(relation: &ParsedRelation) -> ParsedDependency {
+    ParsedDependency {
+        raw: relation.raw.clone(),
+        note: relation.note.clone(),
+        block_id: relation.block_id.clone(),
+        quoted: relation.quoted,
+        draft_ref: relation.draft_ref.clone(),
+        home: relation.home.clone(),
+        span: relation.span,
+    }
+}
+
+/// The same relation, with `task` as its related task.
+pub(super) fn relation_to(
+    typed: &ParsedRelation,
+    task: ParsedDependency,
+) -> ParsedRelation {
+    ParsedRelation {
+        note: task.note,
+        block_id: task.block_id,
+        home: task.home,
+        draft_ref: None,
+        ..typed.clone()
     }
 }
 

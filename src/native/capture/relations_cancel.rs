@@ -28,7 +28,7 @@ pub(super) fn plan_relation_cancels(
     ctx: &mut DependencyContext,
     planner: &mut CaptureBatchPlanner,
     bob_dir: &Path,
-    parsed: &ParsedCaptureText,
+    modifiers: TypedModifiers<'_>,
     updates: &mut [RelationUpdateJson],
     existing_owner: bool,
     dry_run: bool,
@@ -47,7 +47,7 @@ pub(super) fn plan_relation_cancels(
     if edges.is_empty() {
         return Ok(Vec::new());
     }
-    refuse_cancel_conflicts(ctx, planner, bob_dir, parsed, updates, &edges)?;
+    refuse_cancel_conflicts(ctx, planner, bob_dir, modifiers, updates, &edges)?;
     let groups = group_closing_edges(updates, edges);
     let mut cancels = Vec::new();
     for group in &groups {
@@ -106,15 +106,15 @@ fn refuse_cancel_conflicts(
     ctx: &DependencyContext,
     planner: &mut CaptureBatchPlanner,
     bob_dir: &Path,
-    parsed: &ParsedCaptureText,
+    modifiers: TypedModifiers<'_>,
     updates: &[RelationUpdateJson],
     edges: &[ClosingEdge],
 ) -> Result<(), CaptureError> {
     for edge in edges {
         let update = &updates[edge.update_index];
-        let typed = &parsed.relations[edge.typed_index];
+        let typed = &modifiers.relations[edge.typed_index];
         let markers =
-            item_action_markers(ctx, planner, bob_dir, parsed, update);
+            item_action_markers(ctx, planner, bob_dir, modifiers, update);
         if markers.is_empty() {
             continue;
         }

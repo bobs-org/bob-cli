@@ -740,8 +740,10 @@ pub(super) fn complete_existing_task(
             || !retirement.deduplicated.is_empty()
             || !retirement.removed_placeholders.is_empty()
         {
+            // This item may already have linked its own task or closed
+            // another one, so `pre_day` can be later than its start.
             pomodoro_refs.extend(removal_refs(
-                pre_day.as_deref(),
+                planner.refs_pre_day(&day_file).or(pre_day).as_deref(),
                 &day_text,
                 &retirement,
             ));
@@ -2327,37 +2329,70 @@ pub(super) fn settle_idless_offer_ordinals(
     let settings = note_tasks::read_settings(bob_dir);
     for item in items {
         super::output::for_each_offer_row_mut(&mut item.result, |row| {
-            let Some(offer) = row.offer.as_mut() else {
-                return;
-            };
-            if offer.settled_ordinal.is_some()
-                || offer.selected
-                || !row.block_id.is_empty()
-            {
-                return;
-            }
-            let absolute = bob_dir.join(&row.note_path);
-            let Ok(Some(contents)) = planner.current_contents(&absolute) else {
-                return;
-            };
-            let tasks = crate::native::task_status_hooks::parse_tasks(
-                &contents,
+            settle_idless_offer_ordinal(
+                row,
+                planner,
+                bob_dir,
+                &settings,
                 tasks_settings,
             );
-            let expected = note_tasks::clean_description(
-                &row.text,
-                &settings.global_filter,
-                None,
-            );
-            if let Some(ordinal) = idless_same_description_ordinal(
-                &tasks,
-                row.line,
-                &expected,
-                &settings.global_filter,
-            ) {
-                offer.settled_ordinal = Some(ordinal);
-            }
         });
+    }
+}
+
+/// [`settle_idless_offer_ordinals`] for the offers of one write, when the
+/// same item goes on to write more. Reads settings only if an offered task
+/// has no ID.
+pub(super) fn settle_idless_offer_rows<'a>(
+    rows: impl Iterator<Item = &'a mut TaskCompleteUnblockedJson>,
+    planner: &mut CaptureBatchPlanner,
+    bob_dir: &Path,
+) {
+    let mut settings = None;
+    for row in rows.filter(|row| row.block_id.is_empty()) {
+        let (note, plugin) = settings.get_or_insert_with(|| {
+            (
+                note_tasks::read_settings(bob_dir),
+                crate::native::task_status_hooks::read_tasks_settings(bob_dir),
+            )
+        });
+        settle_idless_offer_ordinal(row, planner, bob_dir, note, plugin);
+    }
+}
+
+fn settle_idless_offer_ordinal(
+    row: &mut TaskCompleteUnblockedJson,
+    planner: &mut CaptureBatchPlanner,
+    bob_dir: &Path,
+    settings: &note_tasks::NoteTaskSettings,
+    tasks_settings: &crate::native::task_status_hooks::TasksSettings,
+) {
+    let Some(offer) = row.offer.as_mut() else {
+        return;
+    };
+    if offer.settled_ordinal.is_some()
+        || offer.selected
+        || !row.block_id.is_empty()
+    {
+        return;
+    }
+    let absolute = bob_dir.join(&row.note_path);
+    let Ok(Some(contents)) = planner.current_contents(&absolute) else {
+        return;
+    };
+    let tasks = crate::native::task_status_hooks::parse_tasks(
+        &contents,
+        tasks_settings,
+    );
+    let expected =
+        note_tasks::clean_description(&row.text, &settings.global_filter, None);
+    if let Some(ordinal) = idless_same_description_ordinal(
+        &tasks,
+        row.line,
+        &expected,
+        &settings.global_filter,
+    ) {
+        offer.settled_ordinal = Some(ordinal);
     }
 }
 

@@ -3,16 +3,20 @@
 //! ordered grouping by resolved source identity, and source-action
 //! conflict analysis. Cancel and complete still run their own writers.
 
+use std::collections::btree_map::Entry;
 use std::path::Path;
 
+use super::block_diff::forward_line_marks;
 use super::relations_merge::plan_relation_merges;
 use super::*;
 use crate::native::{
     capture_active_tasks,
+    capture_language::ParsedDependency,
     config::relations::CloseEffect,
     relation_labels::relation_label_key,
     task_complete::relation_successors::copy::{self, ReleaseState},
     task_dependencies,
+    task_merge::MergeLineOrigin,
 };
 
 /// One closing-label edge that names a configured cancel or complete
@@ -25,6 +29,40 @@ pub(super) struct ClosingEdge {
     pub(super) effect: CloseEffect,
 }
 
+/// Every relationship modifier one task types, with the kind of the item
+/// it is typed in. Label effects read the `&` and `*` beside a relation to
+/// find conflicts.
+#[derive(Clone, Copy)]
+pub(super) struct TypedModifiers<'a> {
+    pub(super) kind: &'a CaptureKind,
+    pub(super) dependencies: &'a [ParsedDependency],
+    pub(super) blocked_tasks: &'a [ParsedDependency],
+    pub(super) relations: &'a [ParsedRelation],
+}
+
+impl<'a> From<&'a ParsedCaptureText> for TypedModifiers<'a> {
+    fn from(parsed: &'a ParsedCaptureText) -> Self {
+        Self {
+            kind: &parsed.kind,
+            dependencies: &parsed.dependencies,
+            blocked_tasks: &parsed.blocked_tasks,
+            relations: &parsed.relations,
+        }
+    }
+}
+
+/// How the task that types a relation takes part in the capture.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum RelationOwnerKind {
+    /// The task this item is about to report as its own.
+    New,
+    /// A new task that is already staged, and reported beside its item: a
+    /// new project's row, or the owner of a forward reference.
+    Staged,
+    /// A task that was there before the capture.
+    Existing,
+}
+
 /// Nested completions, tracking refs, and day-file effects produced by
 /// one item's closing-label commits.
 #[derive(Debug, Default)]
@@ -33,8 +71,7 @@ pub(super) struct RelationCloseReports {
     pub(super) completes: Vec<RelationCompleteJson>,
     pub(super) merges: Vec<crate::native::task_merge::MergeRecord>,
     pub(super) merge_offer_rows: Vec<TaskCompleteUnblockedJson>,
-    pub(super) merge_line_origins:
-        Vec<crate::native::task_merge::MergeLineOrigin>,
+    pub(super) merge_line_origins: Vec<MergeLineOrigin>,
     pub(super) pomodoro_refs: Vec<PomodoroBlockRef>,
     pub(super) task_block_refs: Vec<TaskBlockRef>,
     pub(super) day_file: Option<String>,
@@ -141,30 +178,28 @@ pub(super) fn item_action_markers(
     ctx: &DependencyContext,
     planner: &mut CaptureBatchPlanner,
     bob_dir: &Path,
-    parsed: &ParsedCaptureText,
+    typed: TypedModifiers<'_>,
     update: &RelationUpdateJson,
 ) -> Vec<&'static str> {
     match update.direction {
         RelationDirection::To => {
             let mut markers = Vec::new();
-            if !parsed.dependencies.is_empty() {
+            if !typed.dependencies.is_empty() {
                 markers.push("&");
             }
-            if !parsed.blocked_tasks.is_empty() {
+            if !typed.blocked_tasks.is_empty() {
                 markers.push("*");
             }
             markers
         }
         RelationDirection::From => {
-            let names_source = parsed.blocked_tasks.iter().any(|star| {
+            let names_source = typed.blocked_tasks.iter().any(|star| {
                 star.block_id == update.source.block_id
                     && !update.source.block_id.is_empty()
-                    && resolve_prerequisite_note(
-                        ctx, planner, bob_dir, &star.note,
-                    )
-                    .is_ok_and(|relative| {
-                        display_relative(&relative) == update.source.path
-                    })
+                    && resolve_dependency_home(ctx, planner, bob_dir, star)
+                        .is_ok_and(|relative| {
+                            display_relative(&relative) == update.source.path
+                        })
             });
             if names_source {
                 vec!["*"]
@@ -211,26 +246,193 @@ pub(super) fn count_open_tasks(
         .count()
 }
 
-/// One item's staged `~` / `~~` relation writes together with the
-/// closing-label effects they trigger. The ordinary item path and the
-/// multi-note path both stage relations through this one sequence, so a
-/// configured complete or cancel label never works for one and silently
-/// stays open for the other.
+/// One task's staged `~` / `~~` relation writes together with the
+/// closing-label effects they trigger. Every capture path stages relations
+/// through this one sequence: ordinary and multi-note items, a new
+/// project's rows, and forward draft references. So a configured complete
+/// or cancel label never works for one and silently stays open for another.
 pub(super) struct ItemRelationReports {
     pub(super) writes: PlannedRelationReports,
     pub(super) close: RelationCloseReports,
 }
 
-/// Stage the item's relation writes, then its cancel-, complete-, and merge-label
-/// commits against the same overlays. `writes.updates` carries the
-/// per-edge effect marks on return.
+impl ItemRelationReports {
+    /// Count each offered task without a block ID among its same-named
+    /// tasks. Call it before the next write: that write can shift the line
+    /// the offer names.
+    pub(super) fn settle_offers(
+        &mut self,
+        planner: &mut CaptureBatchPlanner,
+        bob_dir: &Path,
+    ) {
+        let close = &mut self.close;
+        super::task_complete::settle_idless_offer_rows(
+            close
+                .completes
+                .iter_mut()
+                .flat_map(|complete| {
+                    let summary = &mut complete.task_complete;
+                    summary
+                        .unblocked
+                        .iter_mut()
+                        .chain(&mut summary.relation_successors)
+                        .chain(&mut summary.keep_moving)
+                })
+                .chain(&mut close.merge_offer_rows),
+            planner,
+            bob_dir,
+        );
+    }
+
+    /// Move everything that names lines of the text staged now into
+    /// `lines`, which carries it through the writes still to come.
+    pub(super) fn hand_over_lines(
+        &mut self,
+        planner: &CaptureBatchPlanner,
+        bob_dir: &Path,
+        lines: &mut StagedLines,
+    ) {
+        let Self { writes, close } = self;
+        let mut refs = std::mem::take(&mut writes.source_refs);
+        refs.append(&mut close.task_block_refs);
+        lines.record(
+            planner,
+            bob_dir,
+            refs,
+            std::mem::take(&mut close.merge_line_origins),
+        );
+    }
+
+    /// Add one staged task's relation reports to the item that types them,
+    /// after [`hand_over_lines`](Self::hand_over_lines).
+    pub(super) fn fold_into(self, planned: &mut PlannedCaptureItem) {
+        let Self { writes, close } = self;
+        debug_assert!(
+            writes.source_refs.is_empty()
+                && close.task_block_refs.is_empty()
+                && close.merge_line_origins.is_empty(),
+            "line facts must be handed over before the next write"
+        );
+        let result = &mut planned.result;
+        result.relation_updates.extend(writes.updates);
+        result.linked_from_line_updates.extend(writes.linked_from);
+        result.minted_relation_block_ids.extend(writes.minted);
+        result.mirror_skipped.extend(writes.skipped);
+        result.relation_cancels.extend(close.cancels);
+        result.relation_completes.extend(close.completes);
+        result.relation_merge_output.merges.extend(close.merges);
+        result
+            .relation_merge_output
+            .offer_rows
+            .extend(close.merge_offer_rows);
+        result.day_file = result.day_file.take().or(close.day_file);
+        planned.pomodoro_refs.extend(close.pomodoro_refs);
+        planned.req_owners.extend(close.req_owners);
+    }
+}
+
+/// Touched tasks and merge provenance of an item that writes the same
+/// notes several times. Both name lines, so each note is kept with the
+/// text its lines count in, and a later write carries them along. A task
+/// with a block ID needs none of this: it is found again by that ID.
+#[derive(Default)]
+pub(super) struct StagedLines {
+    refs: Vec<TaskBlockRef>,
+    notes: BTreeMap<PathBuf, StagedNoteLines>,
+}
+
+#[derive(Default)]
+struct StagedNoteLines {
+    text: String,
+    origins: BTreeMap<usize, MergeLineOrigin>,
+}
+
+impl StagedLines {
+    /// Add what one write touched, in lines of the text staged now.
+    pub(super) fn record(
+        &mut self,
+        planner: &CaptureBatchPlanner,
+        bob_dir: &Path,
+        refs: Vec<TaskBlockRef>,
+        origins: Vec<MergeLineOrigin>,
+    ) {
+        self.catch_up(planner);
+        for r#ref in &refs {
+            if r#ref.block_id.is_none() {
+                self.note(planner, r#ref.target.clone());
+            }
+        }
+        self.refs.extend(refs);
+        for origin in origins {
+            if let Some(note) = self.note(planner, bob_dir.join(&origin.path)) {
+                note.origins.entry(origin.line).or_insert(origin);
+            }
+        }
+    }
+
+    fn note(
+        &mut self,
+        planner: &CaptureBatchPlanner,
+        path: PathBuf,
+    ) -> Option<&mut StagedNoteLines> {
+        match self.notes.entry(path) {
+            Entry::Occupied(entry) => Some(entry.into_mut()),
+            Entry::Vacant(entry) => {
+                let text = planner.peek_text(entry.key())?;
+                Some(entry.insert(StagedNoteLines {
+                    text,
+                    origins: BTreeMap::new(),
+                }))
+            }
+        }
+    }
+
+    /// Bring every kept line up to the text staged now.
+    fn catch_up(&mut self, planner: &CaptureBatchPlanner) {
+        for (path, note) in &mut self.notes {
+            let Some(current) = planner.peek_text(path) else {
+                continue;
+            };
+            if current == note.text {
+                continue;
+            }
+            note.origins = forward_line_marks(
+                &note.text,
+                &current,
+                std::mem::take(&mut note.origins),
+            );
+            forward_idless_refs(&mut self.refs, path, &note.text, &current);
+            note.text = current;
+        }
+    }
+
+    /// Everything in lines of the text staged now, in the order recorded.
+    pub(super) fn settle(
+        mut self,
+        planner: &CaptureBatchPlanner,
+    ) -> (Vec<TaskBlockRef>, Vec<MergeLineOrigin>) {
+        self.catch_up(planner);
+        let origins = self
+            .notes
+            .into_values()
+            .flat_map(|note| note.origins)
+            .map(|(line, origin)| MergeLineOrigin { line, ..origin })
+            .collect();
+        (self.refs, origins)
+    }
+}
+
+/// Stage the relation writes one task types, then their cancel-, complete-,
+/// and merge-label commits against the same overlays. `writes.updates`
+/// carries the per-edge effect marks on return.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn plan_item_relations(
     ctx: &mut DependencyContext,
     planner: &mut CaptureBatchPlanner,
     request: &CaptureRequest,
-    parsed: &ParsedCaptureText,
+    typed: TypedModifiers<'_>,
     owner: &RelationOwner,
-    existing_owner: bool,
+    owner_kind: RelationOwnerKind,
     now: chrono::NaiveDateTime,
     warnings: &mut Vec<CaptureWarning>,
 ) -> Result<ItemRelationReports, CaptureError> {
@@ -239,26 +441,26 @@ pub(super) fn plan_item_relations(
         planner,
         &request.bob_dir,
         owner,
-        &parsed.dependencies,
-        &parsed.blocked_tasks,
-        &parsed.relations,
+        typed.dependencies,
+        typed.blocked_tasks,
+        typed.relations,
     )?;
     let mut writes = plan_relation_writes(
         ctx,
         planner,
         &request.bob_dir,
         owner,
-        &parsed.relations,
+        typed.relations,
         warnings,
-        existing_owner,
+        owner_kind != RelationOwnerKind::New,
     )?;
     let close = plan_relation_close_effects(
         ctx,
         planner,
         request,
-        parsed,
+        typed,
         &mut writes.updates,
-        existing_owner,
+        owner_kind == RelationOwnerKind::Existing,
         now,
         warnings,
     )?;
@@ -271,11 +473,11 @@ pub(super) fn plan_item_relations(
 /// writer runs, so a later staged closed status cannot mask a
 /// cancel/complete contradiction as `already_closed`.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn plan_relation_close_effects(
+fn plan_relation_close_effects(
     ctx: &mut DependencyContext,
     planner: &mut CaptureBatchPlanner,
     request: &CaptureRequest,
-    parsed: &ParsedCaptureText,
+    typed: TypedModifiers<'_>,
     updates: &mut [RelationUpdateJson],
     existing_owner: bool,
     now: chrono::NaiveDateTime,
@@ -326,7 +528,7 @@ pub(super) fn plan_relation_close_effects(
         ctx,
         planner,
         &request.bob_dir,
-        parsed,
+        typed,
         updates,
         existing_owner,
         request.dry_run,
@@ -336,7 +538,7 @@ pub(super) fn plan_relation_close_effects(
         ctx,
         planner,
         request,
-        parsed,
+        typed,
         updates,
         existing_owner,
         now,
@@ -370,7 +572,7 @@ pub(super) fn plan_relation_close_effects(
         ctx,
         planner,
         request,
-        parsed,
+        typed,
         updates,
         existing_owner,
         merge_edges,

@@ -628,7 +628,8 @@ subsumed `relation_updates[]` rows, and capture-complete `dependency_tie`
   `relation_from_replacement` (`~~note:id`).
 - `capture` / `--dry-run`, per item: `relation_updates[]`
   (`{direction, source, target, label, previous_label, action:
-  added|relabeled|unchanged}`), with optional
+  added|relabeled|unchanged}`, where each end's `line` is its line in the
+  saved note), with optional
   `subsumed_by: "dependency"` on a plain-link no-op,
   `linked_from_line_updates[]`,
   `minted_relation_block_ids[]`, `mirror_skipped[]`

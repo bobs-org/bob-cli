@@ -14,6 +14,9 @@ pub(crate) struct CaptureBatchPlanner {
     moved_origins: HashMap<(PathBuf, String), MovedOrigin>,
     created_tasks: HashSet<(PathBuf, String)>,
     item_pre_day: Option<Option<String>>,
+    /// Like `item_pre_day`, while one [`DayStep`] is planned.
+    step_pre_day: Option<Option<String>>,
+    item_day_steps: Vec<DayStep>,
     item_consumed_links: Vec<ConsumedLinkJson>,
     pub(super) read_guards: BatchReadGuards,
     notebook_snapshot: Option<VaultSnapshot>,
@@ -23,6 +26,15 @@ pub(crate) struct CaptureBatchPlanner {
     /// skipping close overwrites it; a same-capture unnamed start may
     /// take it. Never written on its own.
     skipped_continuations: HashMap<PathBuf, String>,
+}
+
+/// What one task of an item that creates several did to the day note. Its
+/// refs name lines of its own `before` and `after`, exactly as if the task
+/// were an item by itself.
+pub(super) struct DayStep {
+    pub(super) before: String,
+    pub(super) after: String,
+    pub(super) refs: Vec<PomodoroBlockRef>,
 }
 
 /// Inputs consulted during planning even when the batch does not write them.
@@ -170,18 +182,66 @@ impl CaptureBatchPlanner {
 
     pub(super) fn begin_item(&mut self, pre_day: Option<String>) {
         self.item_pre_day = Some(pre_day);
+        self.step_pre_day = None;
+        self.item_day_steps.clear();
         self.item_consumed_links.clear();
     }
 
     pub(super) fn item_pre_day(&self, path: &Path) -> Option<String> {
-        match &self.item_pre_day {
-            Some(Some(contents)) => Some(contents.clone()),
-            Some(None) => self
-                .by_path
+        self.pre_day_or_original(self.item_pre_day.as_ref()?, path)
+    }
+
+    fn pre_day_or_original(
+        &self,
+        pre_day: &Option<String>,
+        path: &Path,
+    ) -> Option<String> {
+        pre_day.clone().or_else(|| {
+            self.by_path
                 .get(path)
-                .map(|index| self.files[*index].original.clone()),
-            None => None,
+                .map(|index| self.files[*index].original.clone())
+        })
+    }
+
+    /// Start a [`DayStep`] of the current item.
+    pub(super) fn begin_day_step(&mut self, day: &Path) {
+        self.step_pre_day = Some(self.peek_text(day));
+    }
+
+    /// The day text Pomodoro refs name lines of right now: the current
+    /// step's, or the item's outside of one.
+    pub(super) fn refs_pre_day(&self, day: &Path) -> Option<String> {
+        let pre_day =
+            self.step_pre_day.as_ref().or(self.item_pre_day.as_ref())?;
+        self.pre_day_or_original(pre_day, day)
+    }
+
+    /// Finish the step with the Pomodoros it touched.
+    pub(super) fn end_day_step(
+        &mut self,
+        day: &Path,
+        refs: Vec<PomodoroBlockRef>,
+    ) {
+        let before = self.refs_pre_day(day);
+        self.step_pre_day = None;
+        let (Some(before), Some(after)) = (before, self.peek_text(day)) else {
+            debug_assert!(
+                refs.is_empty(),
+                "pomodoro block refs without a loaded day file"
+            );
+            return;
+        };
+        if before != after || !refs.is_empty() {
+            self.item_day_steps.push(DayStep {
+                before,
+                after,
+                refs,
+            });
         }
+    }
+
+    pub(super) fn take_day_steps(&mut self) -> Vec<DayStep> {
+        std::mem::take(&mut self.item_day_steps)
     }
 
     pub(super) fn record_consumed_links(

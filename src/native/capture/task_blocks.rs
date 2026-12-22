@@ -968,6 +968,36 @@ fn resolve_unmapped_before(
     Some((before, start, false))
 }
 
+/// Carry the refs to `target`'s tasks without a block ID through one more
+/// write of the same item, as [`TaskBlockTracker::track_item`] does between
+/// items. A task line the write replaced is dropped: that write reports the
+/// task itself.
+pub(super) fn forward_idless_refs(
+    refs: &mut Vec<TaskBlockRef>,
+    target: &Path,
+    pre_text: &str,
+    post_text: &str,
+) {
+    let idless =
+        |item: &TaskBlockRef| item.block_id.is_none() && item.target == target;
+    if !refs.iter().any(idless) {
+        return;
+    }
+    let pre_lines: Vec<&str> = pre_text.lines().collect();
+    let post_lines: Vec<&str> = post_text.lines().collect();
+    let (old_to_new, _) = line_maps(&pre_lines, &post_lines);
+    refs.retain_mut(|item| {
+        if !idless(item) {
+            return true;
+        }
+        let Some(line) = old_to_new.get(&item.line) else {
+            return false;
+        };
+        item.line = *line;
+        true
+    });
+}
+
 /// Exact-text fallback for a task line Myers left unmapped: search the
 /// other snapshot's task lines for the same bytes. Nearest to the hint
 /// wins; `None` when no task carries that text.

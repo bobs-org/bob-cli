@@ -15,7 +15,10 @@ fn ids(list: &[&str]) -> BTreeSet<String> {
     list.iter().map(ToString::to_string).collect()
 }
 
-fn summary(batch: &PlannedCaptureBatch, item: usize) -> &ProjectNoteSummary {
+pub(super) fn summary(
+    batch: &PlannedCaptureBatch,
+    item: usize,
+) -> &ProjectNoteSummary {
     batch.items[item]
         .result
         .project_note
@@ -23,14 +26,14 @@ fn summary(batch: &PlannedCaptureBatch, item: usize) -> &ProjectNoteSummary {
         .expect("project note")
 }
 
-fn linked(note: &ProjectNoteSummary) -> Vec<&str> {
+pub(super) fn linked(note: &ProjectNoteSummary) -> Vec<&str> {
     note.task_links
         .iter()
         .map(|link| link.block_id.as_str())
         .collect()
 }
 
-fn guards(note: &ProjectNoteSummary) -> Vec<(&str, &LinkGuardJson)> {
+pub(super) fn guards(note: &ProjectNoteSummary) -> Vec<(&str, &LinkGuardJson)> {
     note.task_link_guards
         .iter()
         .map(|held| (held.block_id.as_str(), &held.guard))
@@ -38,14 +41,14 @@ fn guards(note: &ProjectNoteSummary) -> Vec<(&str, &LinkGuardJson)> {
 }
 
 /// The day note, staged or untouched.
-fn day(batch: &PlannedCaptureBatch, fixture: &Fixture) -> String {
+pub(super) fn day(batch: &PlannedCaptureBatch, fixture: &Fixture) -> String {
     staged_map(batch, fixture)
         .remove("day.md")
         .unwrap_or_else(|| std::fs::read_to_string(&fixture.day).expect("day"))
 }
 
 /// Block IDs the day links in one note, in day order.
-fn day_links(day: &str, stem: &str) -> Vec<String> {
+pub(super) fn day_links(day: &str, stem: &str) -> Vec<String> {
     day.lines()
         .filter_map(|line| line.split_once(&format!("[[{stem}#^")))
         .filter_map(|(_, rest)| rest.split_once("]]"))
@@ -53,7 +56,7 @@ fn day_links(day: &str, stem: &str) -> Vec<String> {
         .collect()
 }
 
-fn status(note: &str, id: &str) -> char {
+pub(super) fn status(note: &str, id: &str) -> char {
     let line = task(note, id);
     line[line.find('[').expect("checkbox") + 1..]
         .chars()
@@ -457,7 +460,7 @@ fn a_prerequisite_closed_later_hands_the_task_to_its_offer() {
 }
 
 /// Plan a draft with `-p`, through the same passes `bob capture` runs.
-fn pick(
+pub(super) fn pick(
     fixture: &Fixture,
     draft: &str,
     pull_in: Option<PullInPicks>,
@@ -469,14 +472,16 @@ fn pick(
     plan_with_pull_in(&mut request, None)
 }
 
-fn numbers(numbers: &[usize]) -> Option<PullInPicks> {
+pub(super) fn numbers(numbers: &[usize]) -> Option<PullInPicks> {
     Some(PullInPicks::Tokens {
         numbers: numbers.to_vec(),
         keys: Vec::new(),
     })
 }
 
-fn offers(batch: &PlannedCaptureBatch) -> Vec<(usize, String, String)> {
+pub(super) fn offers(
+    batch: &PlannedCaptureBatch,
+) -> Vec<(usize, String, String)> {
     summary(batch, 0)
         .successors
         .iter()

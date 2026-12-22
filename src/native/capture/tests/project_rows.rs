@@ -621,7 +621,7 @@ fn an_edge_reports_both_tasks_it_touches() {
 /// parent, another note, and the day.
 const WIDE_DRAFT: &str = "Plan trip @home^trip@\n- Book :book *home:bank\n- Pack &- &^call\n\nCall @bob^call";
 
-fn no_litter(vault: &Path) {
+pub(super) fn no_litter(vault: &Path) {
     let litter: Vec<PathBuf> = files(vault)
         .into_keys()
         .filter(|path| path.to_string_lossy().contains("bob-capture"))
