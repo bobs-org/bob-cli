@@ -57,9 +57,10 @@ Configured linked and sidecar repositories associated with this project:
 - `bob-mac-capture`: Native macOS menu-bar frontend for Bob capture. It delegates
   capture grammar, completion, live preview, and vault mutation to bob-cli's versioned
   `bob` subprocess/JSON interfaces, so coordinate capture-contract changes across both
-  repositories. GitHub Actions is the only gate for the macOS-only targets, so agents
-  watch the exact-SHA macOS run to green with `/sase_monitor` after every push, or gate
-  first with `scripts/dev/macos-ci-check`.
+  repositories. GitHub Actions is the only gate for the macOS-only targets. For Mac
+  changes, agents run that repository's `Scripts/macos-ci-check` before landing Swift
+  and `Scripts/macos-ci-check --landed` after every push, both through `/sase_monitor`.
+  Only a verified match of the same files ends the wait early.
 - `bob-cli--research`: Durable SASE research reports and generated media.
 
 When you need to read or modify files in any repository other than your own workspace
