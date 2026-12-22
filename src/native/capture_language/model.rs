@@ -1341,18 +1341,10 @@ pub(crate) struct RowRelationships {
 }
 
 impl RowRelationships {
-    /// The first typed modifier, for refusals that name one.
-    pub(crate) fn first_raw(&self) -> Option<&str> {
-        let tasks = self.dependencies.iter().chain(&self.blocked_tasks);
-        tasks
-            .map(|entry| (entry.span, entry.raw.as_str()))
-            .chain(
-                self.relations
-                    .iter()
-                    .map(|entry| (entry.span, entry.raw.as_str())),
-            )
-            .min_by_key(|(span, _)| *span)
-            .map(|(_, raw)| raw)
+    pub(crate) fn is_empty(&self) -> bool {
+        self.dependencies.is_empty()
+            && self.blocked_tasks.is_empty()
+            && self.relations.is_empty()
     }
 }
 

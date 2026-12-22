@@ -3400,24 +3400,30 @@ returns the unfiltered snapshot.
 Pass `-D`/`--draft-candidates` to prepend an `in_draft` group to the
 `task_dependency`, `blocked_task`, `relation_to`, and `relation_from`
 pickers. The immediately previous task appears first; earlier tasks follow
-nearest-first, then later tasks in draft order. A named task inserts the
-matching `&^id`, `*^id`, `~^id`, or `~~^id` token. An unnamed previous task
+nearest-first, then later tasks in draft order. A new project's task bullets
+are rows of their own, and each one also gets these pickers; see
+[Picking a new project's tasks](#picking-project-tasks). A named task inserts
+the matching `&^id`, `*^id`, `~^id`, or `~~^id` token. An unnamed previous task
 inserts the `-` form. An unnamed non-adjacent task gets one row with
 `draft_edits` that names that task and inserts the reference together; the
 row also carries `final_cursor` and an `action_summary`. Bob reparses this
-two-edit draft before offering the row. The suggested ID avoids IDs already
+two-edit draft before offering the row. The ID goes where the target line can
+take it: after a bullet's title, at the end of an item's line, or on a route
+that ends that line (`@home^call-bank`). The suggested ID avoids IDs already
 used in the destination note, IDs named elsewhere in the draft, and dangling
-`^id` references. Self references, duplicate relationships, and dependency
-cycles stay visible as disabled rows with a reason. Multi-edit rows are
-omitted while a `%t` template is still unexpanded.
+`^id` references. The task that owns the modifier is not listed. Duplicate
+relationships, dependency cycles, and tasks that cannot take an ID stay
+visible as disabled rows with a reason. Multi-edit rows are omitted while a
+`%t` template is still unexpanded.
 
 Without `-D`, a bare `&`, `*`, `~`, or `~~` keeps the existing vault-only
 candidate list. Typing `&^`, `*^`, `~^`, or `~~^` opens only draft rows and
 does not scan the vault; these rows use one edit, such as `&-` or `&^id`.
 Shell completion also offers single-edit draft rows and omits the two-edit
-splice rows. `--draft-candidates` conflicts with `--links-only`. A draft task
-is always open, so with `-C`/`--closed-tasks` the flag adds no rows to `&`,
-`~`, or `~~`; see [Task picker scope](#task-picker-scope).
+splice rows. `--draft-candidates` conflicts with `--links-only`. With
+`-C`/`--closed-tasks` the flag adds no rows to `&`, `~`, or `~~`, because that
+scope lists the vault's closed tasks; see
+[Task picker scope](#task-picker-scope).
 
 ```bash
 bob capture-complete -D -c 14 -f json -- $'First\n\nOwner &'
@@ -3448,10 +3454,11 @@ Multi-note batches plan every note before writing anything; a failed
 preimage check or write aborts the batch and rolls back notes already
 staged, and dry runs plan through the same planner without touching the
 vault. A draft with prerequisites never
-captures without them. Section bullets, project/note constructions,
-Pomodoro ledger links, and session operators reject the modifiers with
-a targeted diagnostic, as do suffixed (`#name`, `=…`) or `!`-toggled
-dependency-only owners; missing notes, missing block IDs,
+captures without them. Section bullets, a new project's own line, note
+constructions, Pomodoro ledger links, and session operators reject the
+modifiers with a targeted diagnostic, as do suffixed (`#name`, `=…`) or
+`!`-toggled dependency-only owners. A new project's
+[task bullets](#project-task-relationships) accept them. Missing notes, missing block IDs,
 self-dependencies, and batch cycles fail with an actionable error and
 leave the vault intact.
 
@@ -3483,6 +3490,33 @@ A successful `&` item always carries `dependency_update` and
 `dependency_updates[]` (the array's first entry equals the singular
 field, with `role: "dependent"`). See
 [Dependency updates and consumed links](#dependency-updates-and-consumed-links).
+
+#### Picking a new project's tasks {#picking-project-tasks}
+
+On a first-level task bullet of a new project, all four pickers work for that
+bullet alone:
+
+- `owner` is the bullet's task in the project's note, and only its own
+  modifiers count as already added.
+- The previous row is the task bullet directly above, the one `-` names. When
+  `-` would name nothing there, no row is marked previous.
+- Every task bullet of the draft is a row, except bold sections, `- ^id`
+  moves, and `- ^^` choices, which `^id` cannot name either.
+- A task finished in the draft (`- [x] …`) can be waited on and linked, but
+  not blocked. A finished bullet can own `~` and `~~`, but not `&` or `*`.
+- `*` disables a project that the new project sits under, since a project
+  cannot wait on its own work. `&` still offers it.
+
+Elsewhere in the project (its own line, a nested note, a bold section) nothing
+can own a relationship, so `owner` is null and every row is disabled.
+
+```bash
+bob capture-complete -D -c 54 -f json -- \
+  $'Plan trip @home^trip@\n- Book hotel\n- Pay\n- Pack bags &'
+```
+
+The first two rows are `Pay`, inserted as `&-`, and `Book hotel`, which names
+that bullet `^book-hotel` and inserts `&^book-hotel`.
 
 ### Blocking existing tasks with '*'
 
@@ -3536,9 +3570,9 @@ Rejections:
 
 - Whole-item `x*…` / `x*` are close park operators. `==*` is not a
   close and teaches `x*`. Link suffixes keep `=x*…`.
-- Session operators, `+N`/`-N`, section bullets, project-note
-  construction, `!` completions, `--task-ref` pickers, and suffixed
-  owners reject `*` exactly as they reject `&`. Error text names the
+- Session operators, `+N`/`-N`, section bullets, a new project's own line,
+  `!` completions, `--task-ref` pickers, and suffixed owners reject `*`
+  exactly as they reject `&`. Error text names the
   sigil the user typed. A claimed `!` keeps precedence
   (`!sase:x *foo` stays the bang teaching error).
 - `@route:id=x… *T` and `<text> @route:id=x… *T` are also rejected:
@@ -4457,8 +4491,7 @@ and human previews read `· this capture` instead of the note locator.
 A new project's task bullets are draft tasks too. On one of them `-` means the
 task bullet above it, and `^id` reaches a named bullet from anywhere in the
 draft. After the whole project, `-` still means the project's own `^prj` task.
-`capture-parse` resolves these, but `bob capture` refuses them for now. See
-[Relationships on a new project's tasks](#project-task-relationships).
+See [Relationships on a new project's tasks](#project-task-relationships).
 
 ```text
 @bob
@@ -7759,9 +7792,25 @@ message naming the ` :<block-id>` / ` ^<block-id>` spelling.
 `&`, `*`, `~`, and `~~` modifiers at the end of a first-level task bullet
 belong to that task, not to the project. They sit on either side of its task
 ID, its `%` directives, and a seal typed on the same bullet, in the create and
-offer forms alike. `capture-parse` accepts them on these rows. Task rows are
-the bullets that become `## Tasks` entries, so a bold bullet with a task ID or
-a checkbox counts and a bold section does not.
+offer forms alike. Task bullets are the ones that become `## Tasks` entries,
+so a bold bullet with a task ID or a checkbox counts and a bold section does
+not.
+
+```text
+Release @work^spring-clean@
+- Draft notes ^notes &review:brief
+- Proofread &-
+- Publish :ship &^approval
+- Get approval ^approval ~^notes|"related to"
+
+Notify team @ops &^ship
+```
+
+This creates one project and one ordinary task. Draft notes waits on a vault
+task, and Proofread waits on Draft notes. Publish waits on Get approval, so it
+is saved Blocked with no Task Link, and Get approval rises to Next. Notify
+team waits on Publish. The [pickers](#picking-project-tasks) write the `-` and
+`^id` forms for you.
 
 The draft-local forms work the same way:
 
@@ -7812,19 +7861,15 @@ references to later items last:
   offer. A bullet below that one can wait on the closed task and still be
   linked.
 
-`bob capture` refuses all of these relationships for now, because the pickers
-cannot name a task bullet yet. The whole draft fails with
-`project_relationships_unsupported`, in a dry run too, and writes nothing.
-That covers a modifier on a task bullet and a modifier elsewhere that names
-one, such as `Call hotel &^book`. A reference that cannot resolve fails with
-its own code instead, listed under
-[Dependencies within one capture](#dependencies-within-one-capture). Create the
-project first, then add the links.
+A modifier that cannot apply refuses the whole draft before anything is
+written, in a dry run too. The `local_ref_*` codes are listed under
+[Dependencies within one capture](#dependencies-within-one-capture). A finished
+task bullet (`- [x] …`) cannot own `&` or `*`, and `*` cannot name one.
 
 | Where the modifier is | Result |
 | --- | --- |
-| End of a first-level task bullet (`- Book hotel &home:milk ^book`) | Belongs to that task; `bob capture` refuses for now |
-| Another item, naming a task bullet (`Call hotel &^book`) | Belongs to that item; `bob capture` refuses for now |
+| End of a first-level task bullet (`- Book hotel &home:milk ^book`) | Belongs to that task |
+| Another item, naming a task bullet (`Call hotel &^book`) | Belongs to that item |
 | A nested note or requirement, a bold section, or a bullet with no other text | `misplaced_project_relationship` |
 | A `- ^<id>` / `- :<id>` move or a `- ^^` choice | `move_bullet_text` / `move_choice_text`, as for any other text |
 | The project's own line | `dependency_unsupported_target` |

@@ -221,6 +221,7 @@ pub(crate) use relation_gesture::{
     encode_relation_draft, prepare_relation_gesture, PreparedRelationGesture,
     RelationGestureError, RelationGestureRequest,
 };
+pub(crate) use row_links::row_born_open;
 pub(crate) use sections::{
     append_h2_at_end, document_line_ending, empty_section_insertion_text,
     insert_at, insert_task_line, line_spans, non_tasks_section_headings,
@@ -457,27 +458,7 @@ fn capture(
     let _request_scope = request_context::RequestScope::enter();
     let routing = load_capture_routing(request.no_ref);
     let (batch, pull_in) = plan_with_pull_in(&mut request, routing.as_ref())?;
-    refuse_unwired_row_relationships(&batch)?;
     capture_finish(request, expected_clip_sha256, batch, pull_in)
-}
-
-/// Refuse a draft with a relationship to or from a new project's task row,
-/// live and in a dry run alike, before anything is written. The planner
-/// writes all four sigils of a row, with their label effects, and settles
-/// its Task Link and offer around them, but no picker names a row yet. This
-/// is the only gate: remove it once the pickers do.
-fn refuse_unwired_row_relationships(
-    batch: &PlannedCaptureBatch,
-) -> Result<(), CaptureError> {
-    let Some(raw) = batch.unwired_row_relationship.as_deref() else {
-        return Ok(());
-    };
-    Err(CaptureError::usage_code(
-        format!(
-            "`{raw}` links a new project's task, which `bob capture` cannot do yet (`project_relationships_unsupported`); create the project first, then add the link"
-        ),
-        "project_relationships_unsupported",
-    ))
 }
 
 #[cfg(test)]

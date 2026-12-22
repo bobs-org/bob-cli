@@ -1,8 +1,6 @@
 //! `~` and `~~` between a new project's task rows and any other task, and
 //! the effects of their labels. A row must do what an ordinary new task
-//! does, whichever end of the draft holds the related task. These tests
-//! drive the planner directly, because `bob capture` still refuses such
-//! drafts at its public gate.
+//! does, whichever end of the draft holds the related task.
 
 use super::draft_forward::{plan, staged_map, test_env, Fixture};
 use super::note_stamp_gate::request;

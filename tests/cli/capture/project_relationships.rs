@@ -1,7 +1,7 @@
-//! Relationship modifiers on a new project's task rows: `capture-parse`
-//! keeps them with their rows and resolves both ends of each draft
-//! reference, and `bob capture` refuses the whole draft until it can write
-//! them.
+//! Relationship modifiers on a new project's task bullets, end to end:
+//! `capture-parse` keeps them with their bullets and resolves both ends of
+//! each draft reference, `capture-complete` offers the tasks and the edits
+//! that name them, and `bob capture` saves the picked draft.
 
 use crate::support::*;
 use std::collections::BTreeMap;
@@ -68,65 +68,381 @@ fn parse(draft: &str) -> serde_json::Value {
     serde_json::from_str(stdout(&output).trim()).expect("capture-parse JSON")
 }
 
+/// The picker's response for a caret right after `needle`.
+fn complete(vault: &Path, draft: &str, needle: &str) -> serde_json::Value {
+    let cursor = draft.find(needle).expect("needle") + needle.len();
+    let output = bob_command()
+        .env("BOB_NOW", NOW)
+        .env("TZ", "UTC0")
+        .args(["capture-complete", "-D", "-f", "json", "-c"])
+        .arg(cursor.to_string())
+        .arg("-b")
+        .arg(vault)
+        .arg("--")
+        .arg(draft)
+        .output()
+        .expect("run capture-complete");
+    assert_success(&output);
+    serde_json::from_str(stdout(&output).trim()).expect("completion JSON")
+}
+
+/// Apply one row the way a client does: `draft_edits` when it has them,
+/// else its replacement over the completed token.
+fn apply(
+    draft: &str,
+    completion: &serde_json::Value,
+    row: &serde_json::Value,
+) -> String {
+    let edge = |edit: &serde_json::Value, name: &str| {
+        edit[name].as_u64().expect("byte offset") as usize
+    };
+    let text = row["replacement"].as_str().expect("replacement");
+    let Some(edits) = row["draft_edits"].as_array() else {
+        let span = &completion["replacement"];
+        let mut edited = draft.to_string();
+        edited.replace_range(edge(span, "start")..edge(span, "end"), text);
+        return edited;
+    };
+    let mut edits: Vec<_> = edits.iter().collect();
+    edits.sort_by_key(|edit| std::cmp::Reverse(edge(edit, "start")));
+    let mut edited = draft.to_string();
+    for edit in edits {
+        edited.replace_range(
+            edge(edit, "start")..edge(edit, "end"),
+            edit["replacement"].as_str().expect("edit text"),
+        );
+    }
+    let cursor = edge(row, "final_cursor");
+    assert!(edited[..cursor].ends_with(text), "{edited:?}: {row}");
+    edited
+}
+
+/// Type `sigil` at the end of the line that starts with `line`, and pick the
+/// draft task `task_ref`.
+fn pick(
+    vault: &Path,
+    draft: &str,
+    line: &str,
+    sigil: &str,
+    task_ref: &str,
+) -> String {
+    let start = draft.find(line).expect("line");
+    let end = draft[start..]
+        .find('\n')
+        .map_or(draft.len(), |length| start + length);
+    let end = end - usize::from(draft[..end].ends_with('\r'));
+    let mut typed = draft.to_string();
+    typed.insert_str(end, &format!(" {sigil}"));
+    let needle = typed[start..end + 1 + sigil.len()].to_string();
+    let completion = complete(vault, &typed, &needle);
+    let row = completion["candidates"]
+        .as_array()
+        .expect("candidates")
+        .iter()
+        .find(|row| row["task_ref"] == task_ref)
+        .unwrap_or_else(|| panic!("{task_ref} in {typed:?}: {completion}"));
+    assert!(row.get("disabled_reason").is_none(), "{typed:?}: {row}");
+    apply(&typed, &completion, row)
+}
+
+fn read(vault: &Path, note: &str) -> String {
+    fs::read_to_string(vault.join(note)).expect("note")
+}
+
+fn task_line<'a>(note: &'a str, title: &str) -> &'a str {
+    note.lines()
+        .find(|line| line.contains(&format!("#task {title}")))
+        .unwrap_or_else(|| panic!("{title} in {note}"))
+}
+
 #[test]
-fn capture_refuses_project_task_relationships_before_any_write() {
+fn a_project_built_from_picks_saves_what_its_preview_showed() {
     let (_temp, vault) = setup();
-    let before = files(&vault);
-    for (draft, named) in [
-        (
-            "Plan trip @home^trip@\n- Book hotel &home:milk",
-            "&home:milk",
-        ),
-        (
-            "Plan trip @home^trip@\n- Book hotel\n- Pack *home:bank ^pack",
-            "*home:bank",
-        ),
-        (
-            "Plan trip @home:trip@\n- Book hotel ~home:milk|why",
-            "~home:milk|why",
-        ),
-        ("Plan trip\n- Book ~~home:bank @home^trip@", "~~home:bank"),
-        ("Plan trip @home^trip@\n- Book ^book\n- Pack &-", "&-"),
-        // A task outside the project may not name its row either.
-        (
-            "Plan trip @home^trip@\n- Book ^book\n\nCall &- &^book",
-            "&^book",
-        ),
-        (
-            "Call ~^book|about @home\n\nPlan trip @home^trip@\n- Book ^book",
-            "~^book|about",
-        ),
-        // One refused item refuses the draft it shares.
-        (
-            "Water plants @home\n\nPlan trip @home^trip@\n- Book &home:milk",
-            "&home:milk",
-        ),
+    let mut draft = concat!(
+        "Release @home^spring-clean@\n",
+        "- Draft notes\n",
+        "- Proofread\n",
+        "- Publish :ship\n",
+        "- Get approval\n",
+        "\n",
+        "Notify team @home",
+    )
+    .to_string();
+    for (line, sigil, task_ref) in [
+        ("- Proofread", "&", "draft:1.1"),
+        // A later task, an earlier one, and one inside another item.
+        ("- Publish", "&", "draft:1.4"),
+        ("- Get approval", "~", "draft:1.1"),
+        ("Notify team", "&", "draft:1.3"),
     ] {
-        for dry_run in [true, false] {
-            let json = capture(&vault, draft, dry_run);
-            assert_eq!(json["ok"], false, "{draft:?}: {json}");
-            assert_eq!(
-                json["code"], "project_relationships_unsupported",
-                "{draft:?}: {json}"
-            );
-            let error = json["error"].as_str().expect("error");
-            assert!(
-                error.starts_with(&format!("`{named}` ")),
-                "{draft:?}: {error}"
-            );
-            assert_eq!(before, files(&vault), "{draft:?} dry_run={dry_run}");
+        draft = pick(&vault, &draft, line, sigil, task_ref);
+    }
+    assert_eq!(
+        draft,
+        concat!(
+            "Release @home^spring-clean@\n",
+            "- Draft notes ^draft\n",
+            "- Proofread &-\n",
+            "- Publish :ship &^approval\n",
+            "- Get approval ^approval ~^draft\n",
+            "\n",
+            "Notify team @home &^ship",
+        )
+    );
+    // The label comes last, as a person would type it.
+    let draft = draft
+        .replace("~^draft", "~^draft|\"related to\"")
+        .replace("- Draft notes", "- Draft notes &home:milk");
+
+    let before = files(&vault);
+    let preview = capture(&vault, &draft, true);
+    assert_eq!(preview["ok"], true, "{preview}");
+    assert_eq!(before, files(&vault), "a dry run writes nothing");
+    let mut command = bob_command();
+    let output = command
+        .env("BOB_NOW", NOW)
+        .env("TZ", "UTC0")
+        .args(["capture", "--dry-run", "-b"])
+        .arg(&vault)
+        .arg("--")
+        .arg(&draft)
+        .output()
+        .expect("run capture");
+    assert_success(&output);
+    let shown = stdout(&output);
+    for line in [
+        "⛔ ^ship not linked (waits on [[home_spring_clean.md#^approval]]) · promoted home_spring_clean.md#^approval",
+        "⛓ would depend on \"Buy milk\"",
+        "🪢 would link to \"Draft notes\" · related to · this capture",
+        "⛓ would depend on \"Publish\" · this capture",
+    ] {
+        assert!(shown.contains(line), "{line}\n{shown}");
+    }
+
+    let saved = capture(&vault, &draft, false);
+    assert_eq!(saved["ok"], true, "{saved}");
+    for field in [
+        "project_note",
+        "dependency_updates",
+        "relation_updates",
+        "blocks_line_updates",
+    ] {
+        assert_eq!(
+            saved["captures"][0][field], preview["captures"][0][field],
+            "{field}"
+        );
+    }
+    let project = &saved["captures"][0];
+    let guards = project["project_note"]["task_link_guards"]
+        .as_array()
+        .expect("guards");
+    assert_eq!(guards.len(), 1, "{project}");
+    assert_eq!(guards[0]["block_id"], "ship");
+    assert_eq!(
+        guards[0]["promoted"],
+        serde_json::json!(["home_spring_clean.md#^approval"])
+    );
+    assert_eq!(project["project_note"]["task_links"], serde_json::json!([]));
+    assert_eq!(
+        project["dependency_updates"].as_array().map(Vec::len),
+        Some(3)
+    );
+    let relation = &project["relation_updates"][0];
+    assert_eq!(relation["source"]["block_id"], "approval");
+    assert_eq!(relation["target"]["block_id"], "draft");
+    assert_eq!(relation["label"], "related to");
+
+    let note = read(&vault, "home_spring_clean.md");
+    for (title, status, waits) in [
+        ("Draft notes", "- [?]", Some("home__milk")),
+        ("Proofread", "- [?]", Some("home_spring_clean__draft")),
+        ("Publish", "- [?]", Some("home_spring_clean__approval")),
+        // The one task that is free to start.
+        ("Get approval", "- [*]", None),
+    ] {
+        let line = task_line(&note, title);
+        assert!(line.starts_with(status), "{line}");
+        match waits {
+            Some(id) => {
+                let field = format!("[dependsOn:: {id}]");
+                assert!(line.contains(&field), "{line}");
+            }
+            None => assert!(!line.contains("dependsOn"), "{line}"),
         }
     }
-    // The same project without modifiers still captures.
-    let json = capture(
-        &vault,
-        "Plan trip @home^trip@\n- Book hotel ^book\n- Pack \\&home:milk",
+    assert!(note.contains("LINKS:** related to [[#^draft]]"), "{note}");
+    let home = read(&vault, "home.md");
+    let notify = task_line(&home, "Notify team");
+    assert!(notify.contains("[dependsOn:: home_spring_clean__ship]"));
+    // A blocked `:ship` puts no link in today's Pomodoros.
+    assert_eq!(
+        before[&vault.join("2026/20261221.md")],
+        files(&vault)[&vault.join("2026/20261221.md")]
+    );
+    assert_eq!(files(&vault).len(), before.len() + 1, "one new note");
+}
+
+#[test]
+fn every_task_the_picker_offers_can_be_captured() {
+    let (_temp, vault) = setup();
+    let before = files(&vault);
+    let draft = concat!(
+        "Call hotel @home\r\n",
+        "\r\n",
+        "Plan trip\r\n",
+        "- Füße heben\r\n",
+        "- **Ideas**\r\n",
+        "  - a boat\r\n",
+        "- Book @home^trip@\r\n",
+        "  - note\r\n",
+        "- Same SIGIL\r\n",
+        "- Same\r\n",
+        "- [x] Old ^old\r\n",
+        "\r\n",
+        "Same @home",
+    );
+    for (sigil, usable) in [("&", 6), ("*", 5), ("~", 6), ("~~", 6)] {
+        let typed = draft.replace("SIGIL", sigil);
+        let completion = complete(&vault, &typed, &format!("- Same {sigil}"));
+        assert_eq!(completion["owner"]["route"], "home_trip");
+        let rows: Vec<_> = completion["candidates"]
+            .as_array()
+            .expect("candidates")
+            .iter()
+            .filter(|row| row["group"] == "in_draft")
+            .collect();
+        let keys: Vec<_> = rows
+            .iter()
+            .map(|row| row["task_ref"].as_str().expect("key"))
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "draft:2.4",
+                "draft:2.1",
+                "draft:1",
+                "draft:2.7",
+                "draft:2.8",
+                "draft:3"
+            ],
+            "{sigil}"
+        );
+        let offered: Vec<_> = rows
+            .iter()
+            .filter(|row| row.get("disabled_reason").is_none())
+            .collect();
+        assert_eq!(offered.len(), usable, "{sigil}: {rows:?}");
+        for row in offered {
+            let edited = apply(&typed, &completion, row);
+            assert_eq!(edited.matches('\r').count(), 12, "{edited:?}");
+            let json = capture(&vault, &edited, true);
+            assert_eq!(json["ok"], true, "{edited:?}: {json}");
+        }
+    }
+    assert_eq!(before, files(&vault));
+}
+
+#[test]
+fn either_end_of_an_edge_saves_the_same_notes() {
+    for (forward, backward) in [
+        (
+            "Plan @home^trip@\n- Prepare ^prepare *^send\n- Send ^send",
+            "Plan @home^trip@\n- Prepare ^prepare\n- Send ^send &-",
+        ),
+        (
+            "Plan @home^trip@\n- Prepare ^prepare ~~^send|after\n- Send ^send",
+            "Plan @home^trip@\n- Prepare ^prepare\n- Send ^send ~-|after",
+        ),
+        (
+            "Call @home^call *^send\n\nPlan @home^trip@\n- Send ^send",
+            "Call @home^call\n\nPlan @home^trip@\n- Send ^send &home:call",
+        ),
+    ] {
+        let saved: Vec<_> = [forward, backward]
+            .iter()
+            .map(|draft| {
+                let (_temp, vault) = setup();
+                let json = capture(&vault, draft, false);
+                assert_eq!(json["ok"], true, "{draft:?}: {json}");
+                (read(&vault, "home_trip.md"), read(&vault, "home.md"))
+            })
+            .collect();
+        assert_eq!(saved[0], saved[1], "{forward:?}");
+        assert!(saved[0].0.contains("^send"), "{forward:?}");
+    }
+}
+
+#[test]
+fn label_effects_of_every_bullet_are_reported_on_the_project() {
+    let (temp, vault) = setup();
+    let config = temp.path().join("relations.yml");
+    write_file(
+        &config,
+        concat!(
+            "relations:\n",
+            "  cancel_labels: [superseded by]\n",
+            "  complete_labels: [implemented by]\n",
+            "  merge_labels: [merged into]\n",
+        ),
+    );
+    let home = read(&vault, "home.md");
+    write_file(
+        &vault.join("home.md"),
+        &format!("{home}- [ ] #task Rent car [created::2026-12-01] ^car\n"),
+    );
+    let run = |draft: &str, dry_run: bool| -> serde_json::Value {
+        let mut command = bob_command();
+        command
+            .env("BOB_NOW", NOW)
+            .env("TZ", "UTC0")
+            .env("BOB_CONFIG_FILE", &config)
+            .args(["capture", "-f", "json", "-b"])
+            .arg(&vault);
+        if dry_run {
+            command.arg("--dry-run");
+        }
+        let output =
+            command.arg("--").arg(draft).output().expect("run capture");
+        serde_json::from_str(stdout(&output).trim()).expect("capture JSON")
+    };
+    // A new task cannot be the one its own label closes.
+    let before = files(&vault);
+    let refused = run(
+        "Plan @home^trip@\n- Shop ~home:milk|\"implemented by\"",
         false,
     );
-    assert_eq!(json["ok"], true, "{json}");
-    let note = fs::read_to_string(vault.join("home_trip.md")).expect("note");
-    assert!(note.contains("#task Book hotel"), "{note}");
-    assert!(note.contains("#task Pack &home:milk"), "{note}");
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert_eq!(before, files(&vault));
+
+    let draft = concat!(
+        "Plan @home^trip@\n",
+        "- Shop ~~home:milk|\"implemented by\"\n",
+        "- Ask ~~home:bank|\"superseded by\"\n",
+        "- Drive ~~home:car|\"merged into\"\n",
+        "- Pack ^pack ~~-||once",
+    );
+    for dry_run in [true, false] {
+        let json = run(draft, dry_run);
+        assert_eq!(json["ok"], true, "{json}");
+        for (field, count) in [
+            ("relation_updates", 4),
+            ("relation_completes", 1),
+            ("relation_cancels", 1),
+            ("merges", 1),
+            ("relation_label_hides", 1),
+        ] {
+            assert_eq!(
+                json[field].as_array().map(Vec::len),
+                Some(count),
+                "{field}: {json}"
+            );
+        }
+    }
+    let home = read(&vault, "home.md");
+    assert!(task_line(&home, "Buy milk").starts_with("- [x]"), "{home}");
+    assert!(task_line(&home, "Call bank").starts_with("- [-]"), "{home}");
+    assert!(task_line(&home, "Rent car").starts_with("- [-]"), "{home}");
+    assert!(home.contains("merged into [[home_trip#^drive]]"), "{home}");
 }
 
 #[test]

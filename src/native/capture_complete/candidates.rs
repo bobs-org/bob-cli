@@ -2789,11 +2789,14 @@ pub(super) fn dependency_candidates_with_discovered(
 /// are offered. Today links and the task lanes establish the stable order;
 /// the dependency graph adds early self, cycle, project-resident, duplicate,
 /// and already-blocked metadata while the capture writer remains final.
+/// `residence` is the note whose projects the owner belongs to. It differs
+/// from `owner_note` only when this draft creates that note.
 pub(super) fn blocked_task_candidates(
     bob_dir: &Path,
     query: &str,
     owner: Option<&DependencyTarget>,
     owner_note: &str,
+    residence: &str,
     typed_dependencies: &[(String, String)],
     typed_blocked: &[(String, String)],
 ) -> (Candidates, Vec<String>) {
@@ -2804,6 +2807,7 @@ pub(super) fn blocked_task_candidates(
         query,
         owner,
         owner_note,
+        residence,
         typed_dependencies,
         typed_blocked,
     )
@@ -2815,6 +2819,7 @@ pub(super) fn blocked_task_candidates_with_discovered(
     query: &str,
     owner: Option<&DependencyTarget>,
     owner_note: &str,
+    residence: &str,
     typed_dependencies: &[(String, String)],
     typed_blocked: &[(String, String)],
 ) -> (Candidates, Vec<String>) {
@@ -2925,7 +2930,7 @@ pub(super) fn blocked_task_candidates_with_discovered(
                     settings,
                     &mut note_cache,
                     identity,
-                    &owner_path_display,
+                    residence,
                 )
             });
             let disabled_reason = if is_self {

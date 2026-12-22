@@ -1,7 +1,6 @@
 //! Dependency edges to and from a new project's task rows: the planner
 //! writes them through the ordinary writers, with the same guards and
-//! effects. These tests drive the planner directly, because `bob capture`
-//! still refuses such drafts at its public gate.
+//! effects.
 
 use super::draft_forward::{
     edges_for_mask, fixture, graph_is_cyclic, plan, plan_request, staged_map,

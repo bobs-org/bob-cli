@@ -1,7 +1,10 @@
 use super::{
     super::{
         cli::build_cli,
-        model::{Candidates, DraftAwareCandidate},
+        model::{
+            Candidates, DraftAwareCandidate, DraftTaskCandidate,
+            DraftTaskRelation,
+        },
         shell::shell_completion,
     },
     result, result_with_draft_candidates, result_with_draft_scope, write_file,
@@ -62,10 +65,7 @@ fn flag_adds_in_capture_rows_before_vault_rows_and_omission_stays_legacy() {
     assert_eq!(previous.group, "in_draft");
     assert_eq!(previous.task_ref, "draft:1");
     assert_eq!(previous.in_draft.item, 1);
-    assert_eq!(
-        previous.in_draft.relation,
-        super::super::model::DraftTaskRelation::Previous
-    );
+    assert_eq!(previous.in_draft.relation, DraftTaskRelation::Previous);
 }
 
 #[test]
@@ -259,16 +259,35 @@ fn cli_exposes_the_draft_candidates_flag_and_rejects_links_only() {
     assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
 }
 
-/// Every row the picker offers for a caret at the end of `needle`.
-fn picked(
+/// A vault with a project under an area, for the guards on project edges.
+fn project_vault() -> TempDir {
+    let temp = draft_vault();
+    write_file(
+        &temp.path().join("home.md"),
+        "---\ntype: \"[[area]]\"\n---\n\n## Tasks\n\n- [ ] #task Buy milk ^milk\n  - Oat ^oat\n",
+    );
+    write_file(
+        &temp.path().join("work.md"),
+        "---\ntype: \"[[project]]\"\nstatus: wip\nparent: \"[[home]]\"\n---\n\n## Tasks\n\n- [ ] #task Work project ^prj\n",
+    );
+    temp
+}
+
+/// The picker for a caret at the end of `needle`.
+fn pick_at(
+    vault: &TempDir,
     raw: &str,
     needle: &str,
-) -> Vec<super::super::model::DraftTaskCandidate> {
-    let temp = draft_vault();
+) -> super::super::model::CaptureCompleteResult {
     let cursor = raw.find(needle).expect("needle") + needle.len();
-    let result = result_with_draft_candidates(temp.path(), raw, cursor, true);
+    result_with_draft_candidates(vault.path(), raw, cursor, true)
+}
+
+fn draft_only(
+    result: super::super::model::CaptureCompleteResult,
+) -> Vec<DraftTaskCandidate> {
     let Candidates::DraftAware(rows) = result.candidates else {
-        panic!("{raw:?}: draft-aware candidates expected")
+        panic!("draft-aware candidates expected")
     };
     rows.into_iter()
         .filter_map(|row| match row {
@@ -278,46 +297,388 @@ fn picked(
         .collect()
 }
 
-#[test]
-fn project_rows_pick_other_items_by_name_never_as_previous() {
-    use super::super::model::DraftTaskRelation;
-    // `&-` on a row is the bullet above it, so the item above the project
-    // needs its ID even though it is the item before.
-    let raw = "First task\n\nPlan @home^trip@\n- Book\n- Pack &";
-    let rows = picked(raw, "Pack &");
-    assert_eq!(rows.len(), 1, "{rows:?}");
-    let row = &rows[0];
-    assert_eq!(row.in_draft.item, 1);
-    assert_eq!(row.in_draft.relation, DraftTaskRelation::Above);
-    assert!(row.replacement.starts_with("&^"), "{row:?}");
+/// Every draft row the picker offers for a caret at the end of `needle`.
+fn picked(raw: &str, needle: &str) -> Vec<DraftTaskCandidate> {
+    draft_only(pick_at(&project_vault(), raw, needle))
+}
+
+/// `(task_ref, relation, whether it can be picked)` of each row.
+fn listed(rows: &[DraftTaskCandidate]) -> Vec<(&str, DraftTaskRelation, bool)> {
+    rows.iter()
+        .map(|row| {
+            assert_eq!(
+                row.disabled_reason.is_some(),
+                row.replacement.is_empty()
+            );
+            (
+                row.task_ref.as_str(),
+                row.in_draft.relation,
+                row.disabled_reason.is_none(),
+            )
+        })
+        .collect()
+}
+
+/// Apply a row as a client does: its edits, or its replacement at the token.
+fn applied(raw: &str, token: &str, row: &DraftTaskCandidate) -> String {
     assert!(row.disabled_reason.is_none(), "{row:?}");
     let mut edited = raw.to_string();
-    for edit in row.draft_edits.iter().rev() {
+    if row.draft_edits.is_empty() {
+        let start = raw.find(token).expect("token");
+        edited.replace_range(start..start + token.len(), &row.replacement);
+        return edited;
+    }
+    assert_eq!(row.draft_edits.len(), 2);
+    let mut edits: Vec<_> = row.draft_edits.iter().collect();
+    edits.sort_by_key(|edit| std::cmp::Reverse(edit.start));
+    for edit in edits {
         edited.replace_range(edit.start..edit.end, &edit.replacement);
     }
-    let parsed = crate::native::capture_language::parse_for_editor(&edited);
-    let entry = &parsed.items[1].dependencies[0];
-    assert_eq!(entry.owner.sub_bullet(), Some(1), "{edited:?}");
-    let found = entry.draft_resolution.as_ref().expect("resolved");
-    assert_eq!((found.item, found.sub_bullet), (0, None), "{edited:?}");
+    let cursor = row.final_cursor.expect("splice cursor");
+    assert!(edited[..cursor].ends_with(&row.replacement), "{edited:?}");
+    edited
+}
 
-    // The header still owns no picker for its rows' neighbours, and an item
-    // after the project still reaches `^prj` with `-`.
+/// Where the last typed modifier with `raw` text resolves.
+fn resolved(draft: &str, raw: &str) -> (usize, Option<usize>) {
+    let parsed = crate::native::capture_language::parse_for_editor(draft);
+    let dependencies = parsed
+        .items
+        .iter()
+        .flat_map(|item| item.dependencies.iter().chain(&item.blocked_tasks))
+        .map(|entry| (&entry.raw, &entry.draft_resolution));
+    let relations = parsed
+        .items
+        .iter()
+        .flat_map(|item| &item.relations)
+        .map(|entry| (&entry.raw, &entry.draft_resolution));
+    let found = dependencies
+        .chain(relations)
+        .filter(|(typed, _)| *typed == raw)
+        .last()
+        .unwrap_or_else(|| panic!("{raw} in {draft:?}"));
+    let found = found
+        .1
+        .as_ref()
+        .unwrap_or_else(|| panic!("{raw} resolves in {draft:?}"));
+    (found.item, found.sub_bullet)
+}
+
+#[test]
+fn a_project_bullet_picks_its_neighbours_first_with_every_sigil() {
+    use DraftTaskRelation::{Above, Below, Previous};
+    for (sigil, context) in [
+        ("&", CompletionContext::TaskDependency),
+        ("*", CompletionContext::BlockedTask),
+        ("~", CompletionContext::RelationTo),
+        ("~~", CompletionContext::RelationFrom),
+    ] {
+        let raw = format!(
+            "First\n\nPlan @home^trip@\n- Book\n  - by phone\n- Pay\n- Pack {sigil}\n- Go ^go\n\nCall"
+        );
+        let result = pick_at(&project_vault(), &raw, &format!("Pack {sigil}"));
+        assert_eq!(result.context, Some(context));
+        let owner = result.owner.as_ref().expect("owner");
+        assert_eq!(owner.text.as_deref(), Some("Pack"), "{sigil}");
+        assert_eq!(owner.target.route.as_deref(), Some("home_trip"), "{sigil}");
+        let rows = draft_only(result);
+        // Keys count every authored bullet, nested ones too.
+        assert_eq!(
+            listed(&rows),
+            [
+                ("draft:2.3", Previous, true),
+                ("draft:2.1", Above, true),
+                ("draft:1", Above, true),
+                ("draft:2.5", Below, true),
+                ("draft:3", Below, true),
+            ],
+            "{sigil}"
+        );
+        let tokens: Vec<_> =
+            rows.iter().map(|row| row.replacement.as_str()).collect();
+        assert_eq!(tokens[0], format!("{sigil}-"));
+        assert_eq!(tokens[3], format!("{sigil}^go"));
+        assert_eq!(rows[1].in_draft.item, 2);
+        assert_eq!(rows[1].route.as_deref(), Some("home_trip"));
+        assert_eq!(
+            rows[1].action_summary.as_deref(),
+            Some(
+                format!("Inserts {sigil}^book and names “Book” ^book").as_str()
+            )
+        );
+        for (row, at) in rows.iter().zip([
+            (1, Some(2)),
+            (1, Some(0)),
+            (0, None),
+            (1, Some(4)),
+            (2, None),
+        ]) {
+            let token = format!(" {sigil}\n- Go");
+            let start = raw.find(&token).expect("token") + 1;
+            let edited = if row.draft_edits.is_empty() {
+                let mut edited = raw.clone();
+                edited.replace_range(
+                    start..start + sigil.len(),
+                    &row.replacement,
+                );
+                edited
+            } else {
+                applied(&raw, sigil, row)
+            };
+            assert_eq!(resolved(&edited, &row.replacement), at, "{edited:?}");
+        }
+    }
+}
+
+#[test]
+fn dash_is_offered_only_for_the_task_it_would_name() {
+    use DraftTaskRelation::{Above, Previous};
+    for (raw, expected) in [
+        // The first bullet has no previous task, even below another item.
+        (
+            "First\n\nPlan @home^trip@\n- Pack &",
+            vec![("draft:1", Above, true)],
+        ),
+        // `-` does not skip a section, a move, or a choice.
+        (
+            "Plan @home^trip@\n- Book\n- **Ideas**\n  - x\n- Pack &",
+            vec![("draft:1.1", Above, true)],
+        ),
+        (
+            "Plan @home^trip@\n- Book\n- ^milk\n- Pack &",
+            vec![("draft:1.1", Above, true)],
+        ),
+        (
+            "Plan @home^trip@\n- Book\n- ^^\n- Pack &",
+            vec![("draft:1.1", Above, true)],
+        ),
+        // After a whole project it is the project, not the last bullet.
+        (
+            "Plan @home^trip@\n- Book\n\nPack &",
+            vec![("draft:1", Previous, true), ("draft:1.1", Above, true)],
+        ),
+    ] {
+        let rows = picked(raw, "Pack &");
+        assert_eq!(listed(&rows), expected, "{raw:?}");
+    }
+}
+
+#[test]
+fn splices_name_a_task_on_either_side_of_the_reference() {
+    // (draft, needle, row key, text after the pick, resolved target)
+    for (raw, needle, key, expected, at) in [
+        // An ID goes right after the title, ahead of other markers.
+        (
+            "Plan @home^trip@\r\n- Füße heben &home:milk\r\n- Pay\r\n- Pack &",
+            "Pack &",
+            "draft:1.1",
+            "Plan @home^trip@\r\n- Füße heben ^f-e-heben &home:milk\r\n- Pay\r\n- Pack &^f-e-heben",
+            (0, Some(0)),
+        ),
+        (
+            "Plan @home^trip@\r\n- Pack *\r\n- Bücher\r\n- Same\r\n- Same",
+            "Pack *",
+            "draft:1.4",
+            "Plan @home^trip@\r\n- Pack *^same\r\n- Bücher\r\n- Same\r\n- Same ^same",
+            (0, Some(3)),
+        ),
+        (
+            "Plan @home^trip@\n- Pack *\n- Same\n- Same",
+            "Pack *",
+            "draft:1.2",
+            "Plan @home^trip@\n- Pack *^same\n- Same ^same\n- Same",
+            (0, Some(1)),
+        ),
+        // A seal typed on the bullet stays last.
+        (
+            "Plan\n- Book @home^trip@\n- Pay\n- Pack ~~",
+            "Pack ~~",
+            "draft:1.1",
+            "Plan\n- Book ^book @home^trip@\n- Pay\n- Pack ~~^book",
+            (0, Some(0)),
+        ),
+        // A label already typed after the token stays.
+        (
+            "Plan @home^trip@\n- Book\n- Pay\n- Pack ~boo|about",
+            "~boo",
+            "draft:1.1",
+            "Plan @home^trip@\n- Book ^book\n- Pay\n- Pack ~^book|about",
+            (0, Some(0)),
+        ),
+        // An item that ends with its route takes the ID there.
+        (
+            "First @home\n\nPlan @home^trip@\n- Pack &",
+            "Pack &",
+            "draft:1",
+            "First @home^first\n\nPlan @home^trip@\n- Pack &^first",
+            (0, None),
+        ),
+        (
+            "Plan @home^trip@\n- Book\n\nMiddle\n\nCall ~",
+            "Call ~",
+            "draft:1.1",
+            "Plan @home^trip@\n- Book ^book\n\nMiddle\n\nCall ~^book",
+            (0, Some(0)),
+        ),
+    ] {
+        let rows = picked(raw, needle);
+        let row = rows
+            .iter()
+            .find(|row| row.task_ref == key)
+            .unwrap_or_else(|| panic!("{key} in {raw:?}: {rows:?}"));
+        let edited = applied(raw, needle, row);
+        assert_eq!(edited, expected);
+        let token = if raw.contains('|') {
+            format!("{}|about", row.replacement)
+        } else {
+            row.replacement.clone()
+        };
+        assert_eq!(resolved(&edited, &token), at, "{edited:?}");
+    }
+}
+
+#[test]
+fn a_project_line_that_is_no_task_offers_nothing_to_pick() {
+    for (raw, needle) in [
+        ("Plan @home^trip@ &\n- Book", "trip@ &"),
+        ("Plan @home^trip@\n- Book\n  - note &", "note &"),
+        ("Plan @home^trip@\n- **Ideas** *\n  - x\n- Book", "** *"),
+        ("Plan @home^trip@\n- Book\n  - note ~", "note ~"),
+    ] {
+        let vault = project_vault();
+        let result = pick_at(&vault, raw, needle);
+        assert!(result.owner.is_none(), "{raw:?}");
+        let json = serde_json::to_value(&result).expect("JSON");
+        let rows = json["candidates"].as_array().expect("rows");
+        assert!(rows.len() > 2, "vault rows stay listed: {json}");
+        for row in rows {
+            assert_eq!(row["replacement"], "", "{raw:?}: {row}");
+            assert_eq!(
+                row["disabled_reason"],
+                "only a new project's first-level task bullets can have relationships",
+                "{raw:?}"
+            );
+        }
+        let cursor = raw.find(needle).expect("needle") + needle.len();
+        let shell = shell_completion(vault.path(), raw, cursor)
+            .expect("shell completion");
+        assert!(shell.is_none_or(|found| found.rows.is_empty()), "{raw:?}");
+    }
+}
+
+#[test]
+fn finished_bullets_take_links_but_no_blocking_edges() {
+    let raw = |sigil: &str| {
+        format!("Plan @home^trip@\n- Book\n- [x] Pay ^pay\n- Pack {sigil}")
+    };
+    // Waiting on a finished task is allowed, as in the vault.
+    for (sigil, reason) in [
+        ("&", None),
+        ("*", Some("a completed task cannot be blocked")),
+        ("~", None),
+        ("~~", None),
+    ] {
+        let rows = picked(&raw(sigil), &format!("Pack {sigil}"));
+        assert_eq!(rows[0].task_ref, "draft:1.2");
+        assert_eq!(rows[0].disabled_reason.as_deref(), reason, "{sigil}");
+        assert!(rows[1].disabled_reason.is_none(), "{sigil}");
+    }
+    for (sigil, blocked) in
+        [("&", true), ("*", true), ("~", false), ("~~", false)]
+    {
+        let raw = format!("Plan @home^trip@\n- Book\n- [x] Pack {sigil}");
+        let result = pick_at(&project_vault(), &raw, &format!("Pack {sigil}"));
+        let json = serde_json::to_value(&result).expect("JSON");
+        let milk = json["candidates"]
+            .as_array()
+            .expect("rows")
+            .iter()
+            .find(|row| row["block_id"] == "milk")
+            .expect("vault row");
+        assert_eq!(milk["replacement"] == "", blocked, "{sigil}: {milk}");
+        let rows = draft_only(result);
+        assert_eq!(rows[0].disabled_reason.is_some(), blocked, "{sigil}");
+    }
+}
+
+#[test]
+fn vault_rows_read_the_bullets_own_links_and_project() {
+    let vault = project_vault();
+    let row = |raw: &str, needle: &str, id: &str| {
+        let json =
+            serde_json::to_value(pick_at(&vault, raw, needle)).expect("JSON");
+        json["candidates"]
+            .as_array()
+            .expect("rows")
+            .iter()
+            .find(|row| row["block_id"] == id)
+            .unwrap_or_else(|| panic!("{id}: {json}"))
+            .clone()
+    };
+    // A sibling's prerequisite is not this bullet's.
+    let raw = "Plan @home^trip@\n- Book &home:milk\n- Pack &";
+    assert_eq!(row(raw, "Pack &", "milk")["replacement"], "&home:milk");
+    let raw = "Plan @home^trip@\n- Book\n- Pack &home:milk &";
+    let own = row(raw, "milk &", "milk");
+    assert_eq!(own["already_dependency"], true, "{own}");
+    // A project cannot wait on work inside it, however deep, but its new
+    // tasks can wait on the project.
+    let nested =
+        "Plan @work^trip@\n- Book\n\nSub @work_trip^sub@\n- Pack SIGIL";
+    for raw in [
+        "Plan @work^trip@\n- Pack SIGIL",
+        "Plan @work^trip@ \n- Book\n- Pack SIGIL",
+        nested,
+    ] {
+        let star = raw.replace("SIGIL", "*");
+        let blocked = row(&star, "Pack *", "prj");
+        assert_eq!(blocked["replacement"], "", "{star:?}: {blocked}");
+        assert!(
+            blocked["disabled_reason"]
+                .as_str()
+                .is_some_and(|reason| reason.contains("project")),
+            "{blocked}"
+        );
+        let amp = raw.replace("SIGIL", "&");
+        assert_eq!(row(&amp, "Pack &", "prj")["replacement"], "&work:prj");
+    }
+    let raw = "Plan @home^trip@\n- Pack *";
+    assert_eq!(row(raw, "Pack *", "prj")["replacement"], "*work:prj");
+}
+
+#[test]
+fn project_rows_pick_other_items_by_name_never_as_previous() {
+    // `&-` on a row is the bullet above it, so the item above the project
+    // needs its ID even though it is the item before.
+    let raw = "First task\n\nPlan @home^trip@\n- Pack &";
+    let rows = picked(raw, "Pack &");
+    assert_eq!(listed(&rows), [("draft:1", DraftTaskRelation::Above, true)]);
+    assert!(rows[0].replacement.starts_with("&^"), "{rows:?}");
+    let edited = applied(raw, "&", &rows[0]);
+    assert_eq!(resolved(&edited, &rows[0].replacement), (0, None));
+
+    // An item after the project still reaches `^prj` with `-`.
     let rows = picked("Plan @home^trip@\n- Book\n\nCall &", "Call &");
     assert_eq!(rows[0].replacement, "&-");
+    assert_eq!(rows[0].task_ref, "draft:1");
     assert_eq!(rows[0].in_draft.relation, DraftTaskRelation::Previous);
 }
 
 #[test]
 fn each_project_row_tracks_its_own_picks() {
+    let first = |rows: Vec<DraftTaskCandidate>| {
+        rows.into_iter()
+            .find(|row| row.task_ref == "draft:1")
+            .expect("first item")
+    };
     // A sibling's link leaves the task pickable; the row's own does not.
     let raw = "First @home^first\n\nPlan @home^trip@\n- Book &^first\n- Pack &";
-    let rows = picked(raw, "Pack &");
-    assert!(rows[0].disabled_reason.is_none(), "{rows:?}");
+    let row = first(picked(raw, "Pack &"));
+    assert!(row.disabled_reason.is_none(), "{row:?}");
     let raw = "First @home^first\n\nPlan @home^trip@\n- Book\n- Pack &^first &";
-    let rows = picked(raw, "&^first &");
+    let row = first(picked(raw, "&^first &"));
     assert_eq!(
-        rows[0].disabled_reason.as_deref(),
+        row.disabled_reason.as_deref(),
         Some("already added as a prerequisite")
     );
     // Naming a row is not naming its project.
@@ -325,19 +686,45 @@ fn each_project_row_tracks_its_own_picks() {
     let rows = picked(raw, "&^book &");
     assert_eq!(rows[0].replacement, "&-");
     assert!(rows[0].disabled_reason.is_none(), "{rows:?}");
+    assert_eq!(rows[1].task_ref, "draft:1.1");
+    assert!(rows[1].disabled_reason.is_some(), "{rows:?}");
 }
 
 #[test]
 fn picks_that_would_close_a_loop_through_a_row_are_disabled() {
-    let raw = "First @home^first &^book\n\nPlan @home^trip@\n- Book ^book &";
-    let rows = picked(raw, "^book &");
-    assert_eq!(rows.len(), 1, "{rows:?}");
-    assert_eq!(rows[0].in_draft.item, 1);
-    assert_eq!(rows[0].replacement, "");
-    assert_eq!(
-        rows[0].disabled_reason.as_deref(),
-        Some("would create a dependency cycle")
-    );
+    for (raw, needle, key) in [
+        (
+            "First @home^first &^book\n\nPlan @home^trip@\n- Book ^book &",
+            "^book &",
+            "draft:1",
+        ),
+        // The project waits on its tasks, so none may wait on it back.
+        (
+            "Plan @home^trip@\n- Book ^book\n\nCall *- &",
+            "*- &",
+            "draft:1.1",
+        ),
+        // Both directions of one pair, with and without names.
+        ("Plan @home^trip@\n- Book\n- Pack &- *", "&- *", "draft:1.1"),
+        (
+            "Plan @home^trip@\n- Book &^pack\n- Pack ^pack &",
+            "^pack &",
+            "draft:1.1",
+        ),
+    ] {
+        let rows = picked(raw, needle);
+        let row = rows
+            .iter()
+            .find(|row| row.task_ref == key)
+            .unwrap_or_else(|| panic!("{raw:?}: {rows:?}"));
+        assert_eq!(row.replacement, "", "{raw:?}");
+        assert_eq!(
+            row.disabled_reason.as_deref(),
+            Some("would create a dependency cycle"),
+            "{raw:?}"
+        );
+        assert!(row.draft_edits.is_empty() && row.final_cursor.is_none());
+    }
 }
 
 #[test]
@@ -352,4 +739,53 @@ fn suggested_ids_avoid_the_drafts_project_rows() {
     assert!(book.replacement.starts_with("&^"), "{book:?}");
     assert!(!taken.contains(&book.replacement.as_str()), "{book:?}");
     assert!(book.disabled_reason.is_none(), "{book:?}");
+
+    // On a bullet they also avoid IDs the moved task brings along, `prj`,
+    // and a reference that nothing carries yet.
+    for (raw, taken) in [
+        ("Plan @home^trip@\n- Oat\n- ^milk\n- Pack &", "&^oat"),
+        ("Plan @home^trip@\n- Prj\n- Pay\n- Pack &", "&^prj"),
+        ("Plan @home^trip@\n- Oat\n- Pay ~^oat\n- Pack &", "&^oat"),
+    ] {
+        let rows = picked(raw, "Pack &");
+        let row = rows
+            .iter()
+            .find(|row| row.task_ref == "draft:1.1")
+            .expect("first bullet");
+        assert!(row.disabled_reason.is_none(), "{raw:?}: {row:?}");
+        assert_ne!(row.replacement, taken, "{raw:?}");
+    }
+}
+
+#[test]
+fn single_edit_pickers_reach_only_named_or_previous_bullets() {
+    let vault = project_vault();
+    let raw = "Plan @home^trip@\n- Book ^book\n- Pay\n- Go\n- Pack ";
+    // `&^` never reads the vault and never edits a second line.
+    let named = format!("{raw}&^");
+    let rows = draft_only(result(vault.path(), &named, named.len()));
+    let tokens: Vec<_> =
+        rows.iter().map(|row| row.replacement.as_str()).collect();
+    assert_eq!(tokens, ["&-", "&^book"]);
+    assert!(rows.iter().all(|row| row.draft_edits.is_empty()));
+
+    let typed = format!("{raw}*");
+    let shell = shell_completion(vault.path(), &typed, typed.len())
+        .expect("shell completion")
+        .expect("rows");
+    let offered: Vec<_> = shell
+        .rows
+        .iter()
+        .filter(|row| row.group == "In this capture")
+        .map(|row| row.full.as_str())
+        .collect();
+    assert_eq!(offered, ["*-", "*^book"]);
+    assert!(shell.rows.iter().any(|row| row.full == "*home:milk"));
+
+    // A template is not expanded yet, so its rows cannot be named here.
+    let template =
+        "Plan {0} @home^{0}@ %t\n- Book\n- Pay\n- Pack &\n\none\ntwo";
+    for row in picked(template, "Pack &") {
+        assert!(row.draft_edits.is_empty(), "{row:?}");
+    }
 }

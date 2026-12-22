@@ -425,7 +425,7 @@ impl ProjectNames<'_> {
 
 /// Whether a new project's task starts open, so that waiting on it blocks.
 /// Only a typed checkbox can say otherwise, and `:id` overrides one.
-pub(super) fn row_born_open(
+pub(crate) fn row_born_open(
     bullet: &AuthoredSubBullet,
     settings: &note_tasks::NoteTaskSettings,
 ) -> bool {

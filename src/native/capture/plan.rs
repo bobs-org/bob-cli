@@ -145,10 +145,6 @@ pub(super) struct PlannedCaptureBatch {
     /// The agent that signed at least one record-note bullet in this
     /// batch. `None` when no signer resolved or nothing was signed.
     pub(super) agent: Option<crate::native::agent_signature::AgentSignature>,
-    /// The first relationship modifier with a new project's task row at
-    /// either end, as typed. The planner writes them all, but no picker
-    /// names a row yet, so `capture` refuses the batch while this is set.
-    pub(super) unwired_row_relationship: Option<String>,
 }
 
 /// One reference item's staged ref job plus its position in the
@@ -451,8 +447,7 @@ fn plan_capture_batch_inner(
     // references resolve to staged identities in Pass 1; forward
     // references wait for Pass 2 once both endpoints exist. The
     // parse-time diagnostics are final and shared with `capture-parse`.
-    let mut draft_plan = draft_local_pre_pass(&request.bob_dir, &parsed_items)?;
-    let unwired_row_relationship = draft_plan.unwired_row_relationship.take();
+    let draft_plan = draft_local_pre_pass(&request.bob_dir, &parsed_items)?;
     // Albums never host tasks: an explicit `--route`, a draft-wide
     // `@@route`, or an inline `@route` naming an album refuses before
     // anything stages, leaving files unchanged.
@@ -1791,7 +1786,6 @@ fn plan_capture_batch_inner(
         &mut items,
     );
     Ok(PlannedCaptureBatch {
-        unwired_row_relationship,
         clip_sha256: clip_snapshot.digest(),
         items,
         read_guards: std::mem::take(&mut planner.read_guards),
@@ -1876,8 +1870,6 @@ struct DraftExecutionPlan {
     /// waits because of it.
     stars: Vec<(usize, DraftOccurrence)>,
     forward_edges: Vec<DraftEdge>,
-    /// See [`PlannedCaptureBatch::unwired_row_relationship`].
-    unwired_row_relationship: Option<String>,
 }
 
 /// Draft-local pre-pass (grammar 53): resolve every `&-` / `&^id`
@@ -1936,15 +1928,11 @@ fn draft_local_pre_pass(
         return Err(CaptureError::usage_code(cycle.message, cycle.code));
     }
     let mut draft_edges: Vec<DraftEdge> = Vec::new();
-    let mut row_edge: Option<(usize, &str)> = None;
     for (modifier, resolved) in modifiers.iter().zip(found.resolved) {
         let Some(resolved) = resolved else {
             continue;
         };
         let owner = modifier.used.owner;
-        if owner.is_row() || resolved.target.is_row() {
-            row_edge.get_or_insert((owner.item, modifier.raw));
-        }
         draft_edges.push(DraftEdge {
             raw: modifier.raw.to_string(),
             owner,
@@ -1958,23 +1946,6 @@ fn draft_local_pre_pass(
             target: resolved.target,
         });
     }
-    // A row can own a plain vault locator too, so the first typed modifier
-    // comes from the rows as well as from the edges above.
-    let unwired_row_relationship = items
-        .iter()
-        .enumerate()
-        .flat_map(|(index, item)| {
-            item.parsed
-                .sub_bullets
-                .iter()
-                .filter_map(|row| row.relationships.as_deref()?.first_raw())
-                .map(move |raw| (index, raw))
-        })
-        .next()
-        .into_iter()
-        .chain(row_edge)
-        .min_by_key(|(index, _)| *index)
-        .map(|(_, raw)| raw.to_string());
     // The project's note is staged before its rows' edges are written, so
     // a row that owns one, a vault locator included, is named by its ID.
     let mut addressed: BTreeSet<DraftOccurrence> = BTreeSet::new();
@@ -1983,7 +1954,7 @@ fn draft_local_pre_pass(
             if bullet
                 .relationships
                 .as_deref()
-                .is_some_and(|owned| owned.first_raw().is_some())
+                .is_some_and(|owned| !owned.is_empty())
             {
                 addressed.insert(DraftOccurrence::row(index, row));
             }
@@ -2059,7 +2030,6 @@ fn draft_local_pre_pass(
         forward_blocked,
         stars,
         forward_edges,
-        unwired_row_relationship,
     })
 }
 

@@ -420,6 +420,15 @@ impl DraftTargetTable {
         }
     }
 
+    /// The occurrence `-` names from `owner`, task or not.
+    pub(crate) fn previous_of(
+        &self,
+        owner: DraftOccurrence,
+    ) -> Option<DraftOccurrence> {
+        let previous = self.previous[*self.positions.get(&owner)?]?;
+        Some(self.nodes[previous].occurrence)
+    }
+
     /// Every duplicate-ID diagnostic, in document order.
     pub(crate) fn duplicate_diagnostics(
         &self,

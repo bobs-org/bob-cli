@@ -1316,7 +1316,8 @@ On a project-note capture, `- <task> ^<task-id>` names the task only:
 - [ ] #task Named child [created:: 2026-10-20] ^named-child
 ```
 
-Contract: [Project notes](../capture.md#project-notes).
+Contract: [Project notes](../capture.md#project-notes),
+[relationships](../capture.md#project-task-relationships).
 
 ## Task children and link toggles
 

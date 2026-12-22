@@ -11,6 +11,7 @@ use super::{
     engine::CompleteRequest,
     model::{Candidates, RouteCandidateKind, SectionMenuRow},
     pomodoros::{apply_bare_start_name_replacements, pomodoro_candidates},
+    relationship_owner::{is_relationship, residence, PickerDraft},
 };
 use crate::native::{
     capture, capture_block_ids, capture_completable_tasks,
@@ -170,9 +171,22 @@ pub(crate) fn shell_completion(
     // Pomodoro names use PT7 query-aware caps and lossless replacements.
     let route_for_group = field.route.clone().unwrap_or_default();
     let mut rows = Vec::new();
-    if super::draft_candidates::context(field.context).is_some() {
-        let local_rows =
-            super::draft_candidates::shell_rows(raw_text, cursor, &field);
+    // Whose modifier this is: an item, or one bullet of a new project.
+    let picker_draft = is_relationship(field.context)
+        .then(|| {
+            PickerDraft::parse(
+                raw_text,
+                cursor,
+                &capture_language::EditorParseOptions::routing_off(),
+            )
+        })
+        .flatten();
+    if let Some(draft) = &picker_draft
+        && super::draft_candidates::context(field.context).is_some()
+    {
+        let local_rows = super::draft_candidates::shell_rows(
+            bob_dir, draft, raw_text, cursor, &field,
+        );
         for item in local_rows {
             let full = format!("{marker_prefix}{}", item.replacement);
             rows.push(ShellRow {
@@ -186,6 +200,15 @@ pub(crate) fn shell_completion(
             return Ok(Some(ShellCompletion { marker_start, rows }));
         }
     }
+    // The shell inserts whatever it lists, so a line that can take no such
+    // modifier offers nothing.
+    if picker_draft
+        .as_ref()
+        .is_some_and(|draft| draft.refusal(field.context, bob_dir).is_some())
+    {
+        return Ok(None);
+    }
+    let owner_item = picker_draft.as_ref().map(PickerDraft::owner_item);
     match field.context {
         CompletionContext::Route => {
             let candidates = route_candidates(bob_dir, "", false)
@@ -503,7 +526,7 @@ pub(crate) fn shell_completion(
             // shell can insert verbatim. ID-less and guarded rows stay
             // in the interactive picker, which owns the Add block ID
             // flow.
-            let item = capture_language::editor_item_at(raw_text, cursor);
+            let item = owner_item.as_ref();
             let typed: Vec<(String, String)> = item
                 .as_ref()
                 .map(|found| {
@@ -545,7 +568,7 @@ pub(crate) fn shell_completion(
             }
         }
         CompletionContext::BlockedTask => {
-            let item = capture_language::editor_item_at(raw_text, cursor);
+            let item = owner_item.as_ref();
             let typed_dependencies: Vec<(String, String)> = item
                 .as_ref()
                 .map(|found| {
@@ -585,6 +608,10 @@ pub(crate) fn shell_completion(
                 item.as_ref()
                     .and_then(|found| found.dependency_target.as_ref()),
                 owner_note,
+                &picker_draft.as_ref().map_or_else(
+                    || capture::route_label(owner_note),
+                    |draft| residence(&draft.targets, owner_note),
+                ),
                 &typed_dependencies,
                 &typed_blocked,
             );
@@ -608,7 +635,7 @@ pub(crate) fn shell_completion(
             }
         }
         CompletionContext::RelationTo | CompletionContext::RelationFrom => {
-            let item = capture_language::editor_item_at(raw_text, cursor);
+            let item = owner_item.as_ref();
             let owner_note = item
                 .as_ref()
                 .and_then(|found| found.route.as_deref())
@@ -695,13 +722,14 @@ pub(crate) fn shell_completion(
             let cancel_refused = if policy.cancel_labels.is_empty() {
                 false
             } else {
-                capture_language::editor_item_at(raw_text, cursor)
+                owner_item
+                    .as_ref()
                     .and_then(|editor_item| {
                         super::cancel::plan_relation_cancel(
                             bob_dir,
                             raw_text,
                             field.replacement.0,
-                            Some(&editor_item),
+                            Some(editor_item),
                             &field.query,
                             &policy,
                         )
@@ -711,13 +739,14 @@ pub(crate) fn shell_completion(
             let complete_refused = if policy.complete_labels.is_empty() {
                 false
             } else {
-                capture_language::editor_item_at(raw_text, cursor)
+                owner_item
+                    .as_ref()
                     .and_then(|editor_item| {
                         super::complete::plan_relation_complete(
                             bob_dir,
                             raw_text,
                             field.replacement.0,
-                            Some(&editor_item),
+                            Some(editor_item),
                             &field.query,
                             &policy,
                         )
@@ -727,13 +756,14 @@ pub(crate) fn shell_completion(
             let merge_refused = if policy.merge_labels.is_empty() {
                 false
             } else {
-                capture_language::editor_item_at(raw_text, cursor)
+                owner_item
+                    .as_ref()
                     .and_then(|editor_item| {
                         super::merge::plan_relation_merge(
                             bob_dir,
                             raw_text,
                             field.replacement.0,
-                            Some(&editor_item),
+                            Some(editor_item),
                             &field.query,
                             &policy,
                         )

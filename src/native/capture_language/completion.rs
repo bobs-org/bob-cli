@@ -394,7 +394,9 @@ fn relation_target_completion_field_at(
                     };
                 (
                     *start,
-                    *end,
+                    typed_label_start(line, *start, *end)
+                        .filter(|pipe| cursor <= *pipe)
+                        .unwrap_or(*end),
                     if sigil_len == 2 {
                         RelationDirection::From
                     } else {
@@ -414,7 +416,7 @@ fn relation_target_completion_field_at(
             }) || found.relation_target_partials.iter().any(
                 |(partial_start, partial_end)| {
                     *partial_start == start
-                        && *partial_end == end
+                        && *partial_end == directive_end
                         && start <= cursor
                         && cursor <= end
                 },
@@ -444,6 +446,24 @@ fn relation_target_completion_field_at(
         });
     }
     None
+}
+
+/// Where the label of an unfinished relation token begins, if one is typed.
+/// A quoted note name may hold a pipe of its own.
+fn typed_label_start(
+    line: &RawLine<'_>,
+    start: usize,
+    end: usize,
+) -> Option<usize> {
+    let token = line.text.get(start - line.start..end - line.start)?;
+    let mut quoted = false;
+    token
+        .bytes()
+        .position(|byte| {
+            quoted ^= byte == b'"';
+            byte == b'|' && !quoted
+        })
+        .map(|pipe| start + pipe)
 }
 
 /// Complete the label part of a relation. The replacement owns the pipe and

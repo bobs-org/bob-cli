@@ -545,7 +545,6 @@ mod tests {
             req_outcomes: Vec::new(),
             mail_close: None,
             agent: None,
-            unwired_row_relationship: None,
         }
     }
 

@@ -432,9 +432,7 @@ on the project's one item, in the same arrays an ordinary task uses:
 `dependency_updates[]`, `relation_updates[]`, `relation_cancels[]`,
 `relation_completes[]`, `merges[]`, `relation_label_hides[]`, and the rest.
 
-`bob capture` does not write a modifier that a task bullet owns or that names
-one. It fails with code `project_relationships_unsupported`, in a dry run too,
-and writes nothing. Contract:
+Contract:
 [Relationships on a new project's tasks](../capture.md#project-task-relationships).
 
 ### Draft-local references {#draft-local-refs}
@@ -480,24 +478,33 @@ and `relation_from` results. These rows have `group: "in_draft"`, a
 `task_ref` such as `draft:2`, `requires_block_id: false`, and
 `in_draft: {item, relation}`. `item` is one-based; `relation` is
 `previous`, `above`, or `below`. Rows are ordered previous, nearest earlier,
-then later draft items. Named targets insert `&^id`, `*^id`, `~^id`, or
+then later tasks. Named targets insert `&^id`, `*^id`, `~^id`, or
 `~~^id`; an unnamed previous target inserts the `-` spelling.
+
+A new project's task bullet is a row too. Its `task_ref` adds the one-based
+bullet, as in `draft:2.3`; treat the whole key as opaque. `in_draft.item` is
+then the project's item, and `route` is the project's new note. With the cursor
+on such a bullet, `owner` is that bullet: `kind: "new_task"`, the new note as
+`route`, and the bullet's `text`. Where a project line can own no relationship,
+`owner` is null and every row is disabled.
 
 An unnamed non-adjacent task carries two `draft_edits` with byte offsets into
 the original draft: one adds a suggested `^id` to the target line, and the
 other inserts the reference. The row also has `final_cursor` and
 `action_summary`. Bob reparses the edited draft and verifies that the
 reference still resolves to the intended target before returning the row.
-IDs are chosen around used IDs in the destination note, explicit IDs in the
-draft, and dangling `^id` references. Rows that would add a duplicate
-relationship or create a dependency cycle have an empty `replacement` and a
-`disabled_reason`.
+The edits are not in document order, and the target may follow the reference,
+so apply them from the last offset to the first. IDs are chosen around used IDs in the destination note, explicit IDs in the
+draft, and dangling `^id` references. A row that would add a duplicate
+relationship, create a dependency cycle, block a finished task, or name a line
+that cannot take an ID has an empty `replacement`, a `disabled_reason`, and no
+`draft_edits`, `final_cursor`, or `action_summary`.
 
 Without `-D`, bare sigils keep the existing vault candidate list. A typed
 `&^`, `*^`, `~^`, or `~~^` query returns single-edit draft rows only and skips
 vault discovery; this also serves clients that have not started sending
 `-D`. Shell completion offers single-edit draft rows and omits splices.
-With `-C`, `-D` adds no rows to `&`, `~`, or `~~`: draft tasks are open.
+With `-C`, `-D` adds no rows to `&`, `~`, or `~~`.
 Unexpanded `%t` templates never receive two-edit rows.
 
 ### Bank reports {#bank-reports}

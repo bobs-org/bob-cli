@@ -17,6 +17,7 @@ use super::{
         WorkLogCandidate, SCHEMA_VERSION,
     },
     pomodoros::{apply_bare_start_name_replacements, running_pomodoro_session},
+    relationship_owner::{is_relationship, residence, PickerDraft},
 };
 use crate::native::{
     capture, capture_active_tasks, capture_block_ids, capture_dependency_tasks,
@@ -770,11 +771,19 @@ fn build_result_inner(
         });
     }
 
-    let editor_item = capture_language::editor_item_at_with(
-        raw_text,
-        cursor,
-        &editor_options,
-    );
+    // A relationship belongs to the task on the cursor's own line, which in
+    // a new project is one bullet and not the whole item.
+    let picker_draft = is_relationship(field.context)
+        .then(|| PickerDraft::parse(raw_text, cursor, &editor_options))
+        .flatten();
+    let editor_item = match &picker_draft {
+        Some(draft) => Some(draft.owner_item()),
+        None => capture_language::editor_item_at_with(
+            raw_text,
+            cursor,
+            &editor_options,
+        ),
+    };
     let route_scope = (field.context == CompletionContext::Route)
         .then(|| {
             editor_item.as_ref().and_then(|item| {
@@ -814,6 +823,23 @@ fn build_result_inner(
     let mut auto_configured_types = None;
     let mut auto_today_names = Vec::new();
     let mut scope_domain = None;
+    let draft_rows = |used_block_ids| {
+        picker_draft.as_ref().map_or_else(Vec::new, |draft| {
+            super::draft_candidates::rows(
+                draft,
+                &super::draft_candidates::DraftRequest {
+                    bob_dir,
+                    raw_text,
+                    cursor,
+                    field: &field,
+                    options: &editor_options,
+                    used_block_ids,
+                    allow_splices: request.draft_candidates
+                        && request.draft_splices_allowed,
+                },
+            )
+        })
+    };
     let (mut candidates, mut warnings) = match field.context {
         CompletionContext::Route => {
             let reference_item = editor_item.as_ref().is_some_and(|item| {
@@ -1080,13 +1106,8 @@ fn build_result_inner(
             if lists_draft_rows(request, explicit_draft_query) {
                 let discovered = (!explicit_draft_query)
                     .then(|| capture_dependency_tasks::discover(bob_dir));
-                let draft_rows = super::draft_candidates::rows(
-                    raw_text,
-                    cursor,
-                    &field,
-                    &editor_options,
+                let draft_rows = draft_rows(
                     discovered.as_ref().map(|found| &found.used_block_ids),
-                    request.draft_candidates && request.draft_splices_allowed,
                 );
                 if let Some(discovered) = discovered.as_ref() {
                     let (vault_candidates, warnings, omitted) =
@@ -1165,19 +1186,18 @@ fn build_result_inner(
                         .and_then(|target| target.route.as_deref())
                 })
                 .unwrap_or_else(|| capture::inbox_route());
+            let residence = picker_draft.as_ref().map_or_else(
+                || capture::route_label(owner_note),
+                |draft| residence(&draft.targets, owner_note),
+            );
             let explicit_draft_query =
                 super::draft_candidates::is_explicit_draft_query(&field);
             if request.draft_candidates || explicit_draft_query {
                 let discovered = (!explicit_draft_query).then(|| {
                     capture_dependency_tasks::discover_open_only(bob_dir)
                 });
-                let draft_rows = super::draft_candidates::rows(
-                    raw_text,
-                    cursor,
-                    &field,
-                    &editor_options,
+                let draft_rows = draft_rows(
                     discovered.as_ref().map(|found| &found.used_block_ids),
-                    request.draft_candidates && request.draft_splices_allowed,
                 );
                 if let Some(discovered) = discovered.as_ref() {
                     let (vault_candidates, warnings) =
@@ -1189,6 +1209,7 @@ fn build_result_inner(
                                 .as_ref()
                                 .and_then(|found| found.dependency_target.as_ref()),
                             owner_note,
+                            &residence,
                             &typed_dependencies,
                             &typed_blocked,
                         );
@@ -1213,6 +1234,7 @@ fn build_result_inner(
                         .as_ref()
                         .and_then(|found| found.dependency_target.as_ref()),
                     owner_note,
+                    &residence,
                     &typed_dependencies,
                     &typed_blocked,
                 )
@@ -1237,13 +1259,8 @@ fn build_result_inner(
             if lists_draft_rows(request, explicit_draft_query) {
                 let discovered = (!explicit_draft_query)
                     .then(|| capture_dependency_tasks::discover(bob_dir));
-                let draft_rows = super::draft_candidates::rows(
-                    raw_text,
-                    cursor,
-                    &field,
-                    &editor_options,
+                let draft_rows = draft_rows(
                     discovered.as_ref().map(|found| &found.used_block_ids),
-                    request.draft_candidates && request.draft_splices_allowed,
                 );
                 if let Some(discovered) = discovered.as_ref() {
                     let (vault_candidates, warnings, omitted) =
@@ -1437,6 +1454,13 @@ fn build_result_inner(
             unreachable!("marker field context")
         }
     };
+
+    if let Some(reason) = picker_draft
+        .as_ref()
+        .and_then(|draft| draft.refusal(field.context, bob_dir))
+    {
+        super::draft_candidates::disable_all(&mut candidates, reason);
+    }
 
     // Transfer-assist scoping: a `>` line reuses the ordinary contexts,
     // so narrow them here — movable-or-mergeable sources, minus-source

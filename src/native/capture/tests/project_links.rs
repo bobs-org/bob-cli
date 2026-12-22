@@ -1,8 +1,6 @@
 //! Task Links and offers of a new project's tasks when the same draft says
 //! what they wait on. A task ends the draft linked, or blocked with a
-//! reported reason, and never both or neither. These tests drive the
-//! planner directly, because `bob capture` still refuses such drafts at its
-//! public gate.
+//! reported reason, and never both or neither.
 
 use super::draft_forward::{plan, staged_map, test_env, Fixture};
 use super::note_stamp_gate::request;

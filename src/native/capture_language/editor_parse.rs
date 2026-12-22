@@ -935,10 +935,11 @@ pub(crate) fn parse_for_editor(raw_text: &str) -> EditorParse {
     parse_for_editor_with(raw_text, &EditorParseOptions::routing_off())
 }
 
-pub(crate) fn parse_for_editor_with(
-    raw_text: &str,
+/// Split a draft into its items, and say whether it is a template.
+fn split_editor_draft<'a>(
+    raw_text: &'a str,
     options: &EditorParseOptions<'_>,
-) -> EditorParse {
+) -> (CaptureDraft<'a>, bool) {
     // Template rows are never split by headers, and a header in the
     // template body is refused outright.
     let template_draft = super::template::analyze_for_capture_with_sase(
@@ -958,6 +959,14 @@ pub(crate) fn parse_for_editor_with(
     } else {
         split_capture_draft(raw_text)
     };
+    (draft, template_draft)
+}
+
+pub(crate) fn parse_for_editor_with(
+    raw_text: &str,
+    options: &EditorParseOptions<'_>,
+) -> EditorParse {
+    let (draft, template_draft) = split_editor_draft(raw_text, options);
     let mut global_spans = Vec::new();
     let mut global_diagnostics = Vec::new();
     let peeked_global = super::draft::peek_editor_global_route_with_sase(
@@ -1741,19 +1750,8 @@ fn attach_draft_ref_diagnostics(
     options: &EditorParseOptions<'_>,
 ) {
     attach_standalone_caret_ids(raw_text, items);
-    let targets: Vec<DraftItemTarget> = items
-        .iter()
-        .enumerate()
-        .map(|(position, item)| {
-            editor_draft_target(
-                position,
-                item,
-                raw_items.get(position),
-                options,
-            )
-        })
-        .collect();
-    let table = DraftTargetTable::build(targets);
+    let table =
+        DraftTargetTable::build(map_draft_targets(raw_items, items, options));
     for diagnostic in table.duplicate_diagnostics() {
         push_draft_diagnostic(items, diagnostic);
     }
@@ -1838,6 +1836,37 @@ fn attach_draft_ref_diagnostics(
     if let Some(diagnostic) = cycle {
         push_draft_diagnostic(items, &diagnostic);
     }
+}
+
+/// Every task of a parsed draft, items and new projects' rows alike, as the
+/// draft graph sees them. The pickers read their targets from here, so they
+/// offer exactly the tasks a reference can name.
+pub(crate) fn editor_draft_targets(
+    raw_text: &str,
+    items: &[EditorItemParse],
+    options: &EditorParseOptions<'_>,
+) -> Vec<DraftItemTarget> {
+    let (draft, _) = split_editor_draft(raw_text, options);
+    map_draft_targets(&draft.items, items, options)
+}
+
+fn map_draft_targets(
+    raw_items: &[CaptureItem<'_>],
+    items: &[EditorItemParse],
+    options: &EditorParseOptions<'_>,
+) -> Vec<DraftItemTarget> {
+    items
+        .iter()
+        .enumerate()
+        .map(|(position, item)| {
+            editor_draft_target(
+                position,
+                item,
+                raw_items.get(position),
+                options,
+            )
+        })
+        .collect()
 }
 
 /// Where one draft-local modifier sits: its item, its family, and its index
@@ -1992,9 +2021,7 @@ fn editor_draft_target(
 /// The new project an editor item creates, with its rows. An unfinished ID
 /// or move turns the item `Incomplete`, but the seal still names a project
 /// and its other rows keep their references.
-pub(crate) fn editor_draft_project(
-    item: &EditorItemParse,
-) -> Option<DraftProject> {
+fn editor_draft_project(item: &EditorItemParse) -> Option<DraftProject> {
     let sealed = matches!(
         item.mode,
         EditorMode::ProjectNote | EditorMode::PomodoroProjectNote
@@ -9250,6 +9277,18 @@ pub(crate) fn editor_item_at_with(
     cursor: usize,
     options: &EditorParseOptions<'_>,
 ) -> Option<EditorItemParse> {
+    let index = editor_item_index_at(raw_text, cursor)?;
+    parse_for_editor_with(raw_text, options)
+        .items
+        .into_iter()
+        .find(|item| item.index == index)
+}
+
+/// Index of the item that owns `cursor`.
+pub(crate) fn editor_item_index_at(
+    raw_text: &str,
+    cursor: usize,
+) -> Option<usize> {
     let draft = split_capture_draft(raw_text);
     let found = draft.items.iter().find(|item| {
         item.lines
@@ -9259,8 +9298,8 @@ pub(crate) fn editor_item_at_with(
     // A cursor or diagnostic on a header line belongs to the list's first
     // item: per-bullet items hold zero-copy bullet slices, so the header
     // line itself sits in no item's range.
-    let index = match found {
-        Some(item) => item.index,
+    match found {
+        Some(item) => Some(item.index),
         None => {
             let header =
                 split_physical_lines(raw_text).into_iter().find(|line| {
@@ -9277,12 +9316,8 @@ pub(crate) fn editor_item_at_with(
                             && list.header_start == header.start
                             && list.header_end == header.end
                     })
-                })?
-                .index
+                })
+                .map(|item| item.index)
         }
-    };
-    parse_for_editor_with(raw_text, options)
-        .items
-        .into_iter()
-        .find(|item| item.index == index)
+    }
 }

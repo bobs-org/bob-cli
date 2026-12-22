@@ -197,7 +197,9 @@ task would fall back from a non-default machine. Unknown names refuse with \
 the previous task item in the same capture and `^id` names a draft task \
 carrying that `^id` (`:id` on a list bullet), reported as `draft_ref` with \
 the resolved item, text, and span. A trailing `^id` on a standalone task \
-item without an inline `@route` names the new task. `capture-parse` reports \
+item without an inline `@route` names the new task. A new project's \
+first-level task bullets take and answer these references too; there `-` \
+names the task bullet above. `capture-parse` reports \
 every `local_ref_*` refusal inline; `bob capture` wires draft refs in both \
 directions like the matching explicit locators.\n\n\
 Append a lowercase '#<type>' token at either edge of any line to type the \

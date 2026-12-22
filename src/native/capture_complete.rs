@@ -15,6 +15,7 @@ mod merge;
 mod model;
 mod pomodoros;
 mod records;
+mod relationship_owner;
 mod render;
 mod shell;
 mod snooze;
