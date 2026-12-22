@@ -110,6 +110,9 @@ pub(super) struct PlannedCaptureBatch {
     /// draft-edge batches build none.
     #[cfg(test)]
     pub(super) graph_builds: usize,
+    /// How often those builds scanned each note.
+    #[cfg(test)]
+    pub(super) graph_scan_counts: BTreeMap<PathBuf, usize>,
     /// Record-catalog folders loaded while planning this batch, plus the
     /// files opened for them. Library tests use these to prove that
     /// ordinary drafts never touch the record-index path, album drafts
@@ -1137,6 +1140,17 @@ fn plan_capture_batch_inner(
                 error
             })?;
             let draft_mint = draft_plan.addressed.contains(&draft_item);
+            let existing_task = selected_existing_task(&parsed_item.parsed);
+            // The draft graph holds a task and an item that selects it as
+            // two nodes, so only the vault check sees a loop through both.
+            if existing_task.is_some_and(|id| planner.created_task_named(id)) {
+                super::dependencies::mark_draft_vault_touched(&dependency_ctx);
+            }
+            let selects_one_task = existing_task.is_some()
+                && !parsed_item
+                    .fanout
+                    .as_ref()
+                    .is_some_and(|fanout| fanout.count > 1);
             let mut project_rows = plan_project_rows(
                 &draft_plan,
                 &draft_identities,
@@ -1264,9 +1278,9 @@ fn plan_capture_batch_inner(
                 &planned.project_move_landings,
                 &planned.result.transfer_move_output.moves,
             );
-            // Record this item's staged identity for later backward
-            // edges. Only tasks this batch created qualify; the
-            // planner's birth set is the proof.
+            // Record this item's staged identity for the draft's edges: a
+            // task this batch created, which the planner's birth set
+            // proves, or the one existing task the item selects.
             if let Some(block_id) = planned.result.block_id.clone() {
                 let absolute =
                     request.bob_dir.join(&planned.result.relative_target);
@@ -1278,13 +1292,16 @@ fn plan_capture_batch_inner(
                     && planned.result.kind == "project_note"
                     && block_id == "prj"
                     && !absolute.exists();
-                if newborn || project_prj {
+                if selects_one_task || newborn || project_prj {
                     draft_identities.insert(
                         draft_item,
-                        (
-                            PathBuf::from(&planned.result.relative_target),
+                        DraftIdentity {
+                            home: PathBuf::from(
+                                &planned.result.relative_target,
+                            ),
                             block_id,
-                        ),
+                            existing: selects_one_task,
+                        },
                     );
                 }
             }
@@ -1296,7 +1313,11 @@ fn plan_capture_batch_inner(
             for (row, block_id) in project_rows.staged_ids {
                 draft_identities.insert(
                     DraftOccurrence::row(draft_position, row),
-                    (PathBuf::from(&planned.result.relative_target), block_id),
+                    DraftIdentity {
+                        home: PathBuf::from(&planned.result.relative_target),
+                        block_id,
+                        existing: false,
+                    },
                 );
             }
             // Mark rewritten draft edges in the JSON summaries: every
@@ -1773,6 +1794,15 @@ fn plan_capture_batch_inner(
         &draft_item_at,
         &mut items,
     );
+    refresh_existing_owner_cards(
+        &mut planner,
+        &request.bob_dir,
+        &dependency_ctx,
+        &draft_plan.forward_edges,
+        &draft_identities,
+        &draft_item_at,
+        &mut items,
+    );
     refresh_project_links(
         &mut items,
         &dependency_ctx,
@@ -1816,6 +1846,8 @@ fn plan_capture_batch_inner(
         snapshot_read_counts: dependency_ctx.snapshot_read_counts(),
         #[cfg(test)]
         graph_builds: dependency_ctx.graph_build_count(),
+        #[cfg(test)]
+        graph_scan_counts: dependency_ctx.graph_scan_counts(),
         req_owners,
         req_write_plan,
         req_jump,
@@ -1826,9 +1858,42 @@ fn plan_capture_batch_inner(
     })
 }
 
-/// Vault-relative note and block ID of every task this draft has staged.
-/// Ordered, so a task two occurrences name always reports its creator.
-type DraftIdentities = BTreeMap<DraftOccurrence, (PathBuf, String)>;
+/// Where one draft task is staged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DraftIdentity {
+    /// Vault-relative note.
+    home: PathBuf,
+    block_id: String,
+    /// The item selects a task instead of creating one. Edges may start or
+    /// end there, but nothing reports it as part of this capture.
+    existing: bool,
+}
+
+/// Every task a draft reference can name, once staged. Ordered, so a task
+/// two occurrences name always reports its creator.
+type DraftIdentities = BTreeMap<DraftOccurrence, DraftIdentity>;
+
+/// The block ID of the existing task an item selects (`@route+id`,
+/// `@route:id`, `^route:id`), or `None` when it creates its own task.
+fn selected_existing_task(
+    parsed: &capture_language::ParsedCaptureText,
+) -> Option<&str> {
+    match &parsed.kind {
+        CaptureKind::TaskToggle { block_id, .. }
+        | CaptureKind::PomodoroLink { block_id, .. }
+        | CaptureKind::SubBullet {
+            target: SubBulletTarget::BlockId(block_id),
+            ..
+        } => Some(block_id),
+        CaptureKind::Pomodoro {
+            block_id,
+            start: None,
+            close: None,
+            ..
+        } if parsed.body.trim().is_empty() => Some(block_id),
+        _ => None,
+    }
+}
 
 /// One resolved draft edge: the owning task, its raw text, the sigil
 /// kind, and the target task.
@@ -2128,20 +2193,24 @@ fn execution_draft_modifiers(
 /// Mark every prerequisite or related task this capture created in
 /// one planned item's JSON summaries: rewritten draft edges report
 /// `in_draft` with their draft item, so pickers and previews can name
-/// the draft row. A project's rows report the project's item. A relation
-/// reports its related task only, never the task that typed it.
+/// the draft row. A project's rows report the project's item. A `*` also
+/// reports whether the task it blocks is new, and a relation reports its
+/// related task only, never the task that typed it.
 fn mark_draft_identities_in_summaries(
     planned: &mut PlannedCaptureItem,
     identities: &DraftIdentities,
 ) {
     let mut creators: HashMap<(String, String), DraftOccurrence> =
         HashMap::new();
-    for (occurrence, (relative, block_id)) in identities {
+    for (occurrence, task) in identities {
+        if task.existing {
+            continue;
+        }
         // In draft order, so the first claim is the task's creator.
         creators
             .entry((
-                super::dependencies::display_relative(relative),
-                block_id.clone(),
+                super::dependencies::display_relative(&task.home),
+                task.block_id.clone(),
             ))
             .or_insert(*occurrence);
     }
@@ -2152,6 +2221,14 @@ fn mark_draft_identities_in_summaries(
     }
     summaries.extend(planned.result.dependency_updates.iter_mut());
     for summary in summaries {
+        if summary.role == output::DependencyUpdateRole::BlockedTask
+            && let Some(block_id) = &summary.dependent_block_id
+            && let Some(creator) = creators
+                .get(&(summary.dependent_note.clone(), block_id.clone()))
+        {
+            summary.dependent_in_draft = true;
+            summary.dependent_draft_item = Some(creator.item);
+        }
         for prereq in &mut summary.prerequisites {
             if let Some(creator) =
                 creators.get(&(prereq.note.clone(), prereq.block_id.clone()))
@@ -2200,10 +2277,14 @@ fn rewrite_pass1_draft_refs(
             if target.item > position {
                 continue;
             }
-            let (home, block_id) = identities
+            let task = identities
                 .get(&target)
                 .ok_or_else(|| draft_identity_missing(&entry.raw))?;
-            kept.push(proven_dependency(&entry.raw, home, block_id));
+            kept.push(proven_dependency(
+                &entry.raw,
+                &task.home,
+                &task.block_id,
+            ));
         }
         *entries = kept;
     }
@@ -2223,10 +2304,10 @@ fn rewrite_pass1_draft_refs(
         if target.item > position {
             continue;
         }
-        let (home, block_id) = identities
+        let task = identities
             .get(&target)
             .ok_or_else(|| draft_identity_missing(&relation.raw))?;
-        let task = proven_dependency(&relation.raw, home, block_id);
+        let task = proven_dependency(&relation.raw, &task.home, &task.block_id);
         kept_relations.push(relation_to(&relation, task));
     }
     parsed.relations = kept_relations;
@@ -2317,11 +2398,13 @@ fn plan_project_rows(
                     raw: raw.clone(),
                 }),
                 Some(target) => {
-                    let (home, block_id) = identities
+                    let task = identities
                         .get(&target)
                         .ok_or_else(|| draft_identity_missing(raw))?;
                     Some(RowTarget::Task(proven_dependency(
-                        raw, home, block_id,
+                        raw,
+                        &task.home,
+                        &task.block_id,
                     )))
                 }
             })
@@ -2368,7 +2451,8 @@ fn plan_project_rows(
             .stars
             .iter()
             .filter(|(owner, _)| *owner >= position)
-            .filter_map(|(_, task)| identities.get(task).cloned())
+            .filter_map(|(_, task)| identities.get(task))
+            .map(|task| (task.home.clone(), task.block_id.clone()))
             .collect(),
     };
     plan.held = HeldLinks::find(
@@ -2384,8 +2468,8 @@ fn plan_project_rows(
 }
 
 /// This item may have moved a task that an earlier item of the draft
-/// created. The task's identity follows it, so its reports and every edge
-/// written from here on still reach it.
+/// created or selected. The task's identity follows it, so its reports and
+/// every edge written from here on still reach it.
 fn rebind_moved_draft_identities(
     identities: &mut DraftIdentities,
     bob_dir: &Path,
@@ -2418,12 +2502,12 @@ fn rebind_moved_draft_identities(
     if landed.is_empty() {
         return;
     }
-    for (home, block_id) in identities.values_mut() {
-        let key = (bob_dir.join(&*home), block_id.as_str());
+    for task in identities.values_mut() {
+        let key = (bob_dir.join(&task.home), task.block_id.as_str());
         if let Some((dest, new_id)) = landed.get(&key) {
             let new_id = new_id.to_string();
-            *home = dest.clone();
-            *block_id = new_id;
+            task.home = dest.clone();
+            task.block_id = new_id;
         }
     }
 }
@@ -2555,17 +2639,29 @@ fn write_forward_edges(
             .get(occurrence)
             .ok_or_else(|| draft_identity_missing(raw))
     };
-    let (home, block_id) = endpoint(&owned[0].owner, &owned[0].raw)?;
+    let typed_by = endpoint(&owned[0].owner, &owned[0].raw)?;
     let owner = DependentRef {
-        relative: home.clone(),
-        block_id: block_id.clone(),
+        relative: typed_by.home.clone(),
+        block_id: typed_by.block_id.clone(),
+    };
+    // The same choices a backward edge of this owner makes.
+    let (star, owner_kind) = if typed_by.existing {
+        (
+            ExistingDependencyOptions::star_existing_owner(),
+            RelationOwnerKind::Existing,
+        )
+    } else {
+        (
+            ExistingDependencyOptions::star_new_blocker(),
+            RelationOwnerKind::Staged,
+        )
     };
     let mut waits_on = Vec::new();
     let mut blocks = Vec::new();
     let mut relations = Vec::new();
     for edge in owned {
-        let (home, block_id) = endpoint(&edge.target, &edge.raw)?;
-        let target = proven_dependency(&edge.raw, home, block_id);
+        let named = endpoint(&edge.target, &edge.raw)?;
+        let target = proven_dependency(&edge.raw, &named.home, &named.block_id);
         match &edge.kind {
             DraftEdgeKind::Ampersand => {
                 let update = plan_existing_task_dependencies(
@@ -2590,7 +2686,7 @@ fn write_forward_edges(
                     &owner,
                     std::slice::from_ref(&target),
                     warnings,
-                    ExistingDependencyOptions::star_new_blocker(),
+                    star,
                 )?;
                 for write in writes {
                     absorb_pass2_dependency_write(planned, write);
@@ -2622,7 +2718,7 @@ fn write_forward_edges(
             relations: &relations,
         },
         &owner,
-        RelationOwnerKind::Staged,
+        owner_kind,
         now,
         warnings,
     )?;
@@ -2686,7 +2782,12 @@ fn settle_deferred_pomodoro_links(
         if !is_new_pomodoro_link_item(&parsed.parsed) {
             continue;
         }
-        let Some((relative, block_id)) = identities.get(task) else {
+        let Some(DraftIdentity {
+            home: relative,
+            block_id,
+            ..
+        }) = identities.get(task)
+        else {
             continue;
         };
         let Some(&item_idx) = draft_item_at.get(&task.item) else {
@@ -2728,16 +2829,21 @@ fn settle_deferred_pomodoro_links(
                 link.target.clone()
             };
             open_labels.push(format!("[[{note}#^{}]]", link.block_id));
-            let Some((prereq_rel, prereq_id)) =
-                identities.iter().find_map(|(_, identity)| {
-                    draft_link_matches_identity(
-                        &identity.0,
-                        &identity.1,
+            // Only the draft's own tasks rise here. An existing one keeps
+            // its lane, as it does for a typed locator.
+            let Some(DraftIdentity {
+                home: prereq_rel,
+                block_id: prereq_id,
+                ..
+            }) = identities.values().find(|task| {
+                !task.existing
+                    && draft_link_matches_identity(
+                        &task.home,
+                        &task.block_id,
                         relative,
                         link,
                     )
-                    .then_some(identity)
-                })
+            })
             else {
                 continue;
             };
@@ -2801,8 +2907,8 @@ fn settle_deferred_pomodoro_links(
     Ok(())
 }
 
-/// Re-derive `task_line` and human preview rows from each created
-/// task's final staged line after Pass 2 and later post-passes.
+/// Re-derive `task_line` and the managed preview rows of each created task
+/// from its final staged lines, after Pass 2 and the later post-passes.
 fn refresh_settled_created_task_previews(
     planner: &mut CaptureBatchPlanner,
     bob_dir: &Path,
@@ -2811,69 +2917,191 @@ fn refresh_settled_created_task_previews(
     draft_item_at: &HashMap<usize, usize>,
     items: &mut [PlannedCaptureItem],
 ) {
-    for (task, (relative, block_id)) in identities {
-        // `task_line` is the item's own task, never one of its rows.
-        if task.is_row() {
+    use crate::native::task_dependencies::{
+        blocks::{blocks_children_of, is_blocks_line, BlocksLine, BlocksLink},
+        parse::{dependency_child_of, is_dependency_line},
+    };
+    for (occurrence, task) in identities {
+        // `task_line` is the item's own new task, never one of its rows.
+        if occurrence.is_row() || task.existing {
             continue;
         }
-        let Some(&item_idx) = draft_item_at.get(&task.item) else {
+        let Some(&item_idx) = draft_item_at.get(&occurrence.item) else {
             continue;
         };
-        let Ok(located) =
-            locate_task_by_block_id(ctx, planner, bob_dir, relative, block_id)
-        else {
+        let Ok(located) = locate_task_by_block_id(
+            ctx,
+            planner,
+            bob_dir,
+            &task.home,
+            &task.block_id,
+        ) else {
             continue;
         };
         let Ok(contents) = current_note_text(planner, &located.target) else {
             continue;
         };
-        let Some(line) = contents.lines().nth(located.line) else {
+        let lines: Vec<&str> = contents.lines().collect();
+        let Some(line) = lines.get(located.line) else {
             continue;
         };
-        let item = &mut items[item_idx];
-        item.result.task_line = line.to_string();
-        if item.result.preview_rows.is_empty() {
+        let result = &mut items[item_idx].result;
+        result.task_line = line.to_string();
+        let Some(parent_at) = result
+            .preview_rows
+            .iter()
+            .position(|row| row.role == output::PreviewRowRole::Parent)
+        else {
             continue;
-        }
-        let lines: Vec<&str> = contents.lines().collect();
+        };
+        result.preview_rows[parent_at].text = line.to_string();
         let fenced = crate::native::task_status_hooks::fenced_lines(
             &lines,
             0..lines.len(),
         );
-        let parent_idx = item
-            .result
-            .preview_rows
-            .iter()
-            .position(|row| row.role == output::PreviewRowRole::Parent);
-        let Some(parent_idx) = parent_idx else {
+        let depends_on = dependency_child_of(&lines, &fenced, located.line)
+            .map(|child| lines[child.line_index].to_string());
+        // The item's own `*` already has a line on the card. The managed
+        // line says more only when another task's `&` added to it.
+        let own_blocks = blocked_by_own_star(result, task);
+        let is_own = |link: &BlocksLink| {
+            own_blocks.iter().any(|(note, block_id)| {
+                link.block_id == *block_id
+                    && if link.target.is_empty() {
+                        *note == task.home
+                    } else {
+                        // A link may name a nested note by its last parts.
+                        note.with_extension("").ends_with(&link.target)
+                    }
+            })
+        };
+        let blocks = blocks_children_of(&lines, &fenced, located.line)
+            .into_iter()
+            .find(|child| {
+                matches!(
+                    &child.parsed,
+                    BlocksLine::Accepted { links, .. }
+                        if !links.iter().all(is_own)
+                )
+            })
+            .map(|child| lines[child.line_index].to_string());
+        let rows = &mut result.preview_rows;
+        let after = settle_managed_row(
+            rows,
+            parent_at + 1,
+            is_dependency_line,
+            depends_on,
+        );
+        settle_managed_row(rows, after, is_blocks_line, blocks);
+    }
+}
+
+/// Note and block ID of every task that this item's own `*` makes wait for
+/// `task`.
+fn blocked_by_own_star(
+    result: &CaptureItemResult,
+    task: &DraftIdentity,
+) -> Vec<(PathBuf, String)> {
+    let home = super::dependencies::display_relative(&task.home);
+    result
+        .dependency_update
+        .iter()
+        .chain(&result.dependency_updates)
+        .filter(|update| {
+            update.role == output::DependencyUpdateRole::BlockedTask
+                && update.prerequisites.iter().any(|blocker| {
+                    blocker.note == home && blocker.block_id == task.block_id
+                })
+        })
+        .filter_map(|update| {
+            Some((
+                PathBuf::from(&update.dependent_note),
+                update.dependent_block_id.clone()?,
+            ))
+        })
+        .collect()
+}
+
+/// Make the managed rows that `is_kind` accepts show exactly `line`: in
+/// their own place when there is one, else at `insert_at`. Every other row
+/// keeps its place. Returns where the next managed row goes.
+fn settle_managed_row(
+    rows: &mut Vec<output::PreviewRowJson>,
+    insert_at: usize,
+    is_kind: fn(&str) -> bool,
+    line: Option<String>,
+) -> usize {
+    let is_stale = |row: &output::PreviewRowJson| {
+        row.role == output::PreviewRowRole::Managed && is_kind(&row.text)
+    };
+    let at = rows.iter().position(is_stale).unwrap_or(insert_at);
+    rows.retain(|row| !is_stale(row));
+    let Some(text) = line else {
+        return insert_at;
+    };
+    rows.insert(
+        at,
+        output::PreviewRowJson {
+            text,
+            depth: 1,
+            role: output::PreviewRowRole::Managed,
+        },
+    );
+    at + 1
+}
+
+/// Show each existing task that owns a forward edge as Pass 2 left it. Its
+/// card was built with its item, before that edge was written.
+fn refresh_existing_owner_cards(
+    planner: &mut CaptureBatchPlanner,
+    bob_dir: &Path,
+    ctx: &DependencyContext,
+    forward_edges: &[DraftEdge],
+    identities: &DraftIdentities,
+    draft_item_at: &HashMap<usize, usize>,
+    items: &mut [PlannedCaptureItem],
+) {
+    let owners: BTreeSet<DraftOccurrence> =
+        forward_edges.iter().map(|edge| edge.owner).collect();
+    for owner in owners {
+        let Some(task) = identities.get(&owner).filter(|task| task.existing)
+        else {
             continue;
         };
-        item.result.preview_rows[parent_idx].text = line.to_string();
-        let mut managed = Vec::new();
-        if let Some(child) =
-            crate::native::task_dependencies::parse::dependency_child_of(
-                &lines,
-                &fenced,
-                located.line,
-            )
-            && let Some(text) = lines.get(child.line_index)
-        {
-            managed.push((*text).to_string());
-        }
-        let mut insert_at = parent_idx + 1;
-        for child in managed {
-            if item.result.preview_rows.iter().any(|row| row.text == child) {
-                continue;
+        let Some(&item_idx) = draft_item_at.get(&owner.item) else {
+            continue;
+        };
+        let absolute = absolute_note(bob_dir, &task.home);
+        let Ok(contents) = current_note_text(planner, &absolute) else {
+            continue;
+        };
+        let scan = note_tasks::scan(&contents, ctx.settings());
+        let label = display_relative(&task.home);
+        let Ok(settled) = lookup_staged_task(&scan, &label, &task.block_id)
+        else {
+            continue;
+        };
+        let result = &mut items[item_idx].result;
+        match result.kind {
+            "task_dependency" => {
+                result.task_line = contents
+                    .lines()
+                    .nth(settled.line_index)
+                    .unwrap_or_default()
+                    .to_string();
+                result.status_symbol = Some(settled.status_symbol);
+                result.status_name = Some(settled.status_name.clone());
+                result.status_changed = Some(
+                    result.previous_status_symbol
+                        != Some(settled.status_symbol),
+                );
             }
-            item.result.preview_rows.insert(
-                insert_at,
-                output::PreviewRowJson {
-                    text: child,
-                    depth: 1,
-                    role: output::PreviewRowRole::Managed,
-                },
-            );
-            insert_at += 1;
+            "sub_bullet" => {
+                result.parent_line = Some(settled.line_index + 1);
+                result.parent_status_symbol = Some(settled.status_symbol);
+                result.parent_status_name = Some(settled.status_name.clone());
+            }
+            _ => {}
         }
     }
 }
@@ -2886,7 +3114,9 @@ fn execution_draft_target(
     position: usize,
     item: &capture_language::ParsedCaptureItem,
 ) -> capture_language::draft_refs::DraftItemTarget {
-    use capture_language::draft_refs::{short_title, DraftProject};
+    use capture_language::draft_refs::{
+        existing_task_title, short_title, DraftProject,
+    };
     use capture_language::CaptureKind;
     let parsed = &item.parsed;
     let project = match &parsed.kind {
@@ -2949,6 +3179,10 @@ fn execution_draft_target(
             (false, None, "notebook creation")
         }
     };
+    let title = match (&parsed.route, selected_existing_task(parsed)) {
+        (Some(route), Some(block_id)) => existing_task_title(route, block_id),
+        _ => short_title(&parsed.body),
+    };
     capture_language::draft_refs::DraftItemTarget {
         index: position,
         route: parsed.route.clone(),
@@ -2959,7 +3193,7 @@ fn execution_draft_target(
             .as_ref()
             .is_some_and(|fanout| fanout.count > 1),
         project,
-        title: short_title(&parsed.body),
+        title,
         kind_word: kind_word.to_string(),
         id_span: None,
         title_span: None,

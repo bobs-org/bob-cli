@@ -86,6 +86,7 @@ mod merge_in;
 mod merge_in_pending;
 pub(crate) mod move_choice;
 pub(crate) mod move_consequence;
+mod note_graph_facts;
 mod note_pull;
 pub(crate) mod notebook_bullets;
 mod notebook_create;

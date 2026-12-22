@@ -370,12 +370,17 @@ pub(super) fn relation_to(
     }
 }
 
+/// A draft reference whose task Bob staged but cannot name for certain.
+/// Every valid draft proves its tasks, so this only stops a wrong write.
 pub(super) fn draft_identity_missing(raw: &str) -> CaptureError {
-    CaptureError::io(format!(
-        "`{raw}` names a task in this capture whose staged \
-         identity cannot be proven; capture the tasks first, \
-         then add the link"
-    ))
+    CaptureError::io_code(
+        format!(
+            "`{raw}` names a task in this capture whose staged \
+             identity cannot be proven; capture the tasks first, \
+             then add the link"
+        ),
+        "local_ref_unproven",
+    )
 }
 
 /// The block IDs one new project note may not mint. Rows that a reference

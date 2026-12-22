@@ -20,16 +20,14 @@ use std::{
     },
 };
 
+use super::note_graph_facts::{NoteGraphCache, NoteGraphFacts};
 use super::*;
 use crate::native::{
-    capture_dependency_tasks::{
-        self, has_prj_is_blocked_tag, DependencyTaskResult, LocatorError,
-    },
+    capture_dependency_tasks::{self, DependencyTaskResult, LocatorError},
     capture_language::{
         ParsedCaptureText, ParsedDependency, ParsedDependencyTarget,
     },
     freshness::placement::stamp_fresh,
-    project_dependencies::ProjectContext,
     task_dependencies::{
         self, format as dependency_format, parse as dependency_parse,
     },
@@ -63,10 +61,10 @@ pub(super) struct DependencyContext {
     catalog: OnceLock<NoteCatalog>,
     previous_daily: OnceLock<Option<PathBuf>>,
     note_bytes: OnceLock<SharedNoteBytes>,
-    /// Original note bytes consumed by dependency graph builds in this
-    /// capture. Later builds overlay the current batch staging, so each
-    /// vault note is loaded once even when several items write edges.
-    graph_note_snapshot: OnceLock<BTreeMap<PathBuf, String>>,
+    /// What each note adds to a dependency graph. A build scans only the
+    /// notes whose text changed since an earlier one, so several edges in
+    /// one capture still scan the vault once.
+    graph_facts: NoteGraphCache,
     /// Event `^id` tokens for the current close, set before the shared
     /// byte pass so relation workers retain only notes that can match.
     /// Unset keeps the broad LINKS prefilter (tests and non-event paths).
@@ -130,7 +128,7 @@ impl DependencyContext {
             catalog: OnceLock::new(),
             previous_daily: OnceLock::new(),
             note_bytes: OnceLock::new(),
-            graph_note_snapshot: OnceLock::new(),
+            graph_facts: NoteGraphCache::default(),
             relation_event_tokens: OnceLock::new(),
             link_unblocked: OnceLock::new(),
             keep_moving: OnceLock::new(),
@@ -452,12 +450,10 @@ impl DependencyContext {
             .clone()
     }
 
-    fn graph_note_snapshot(&self) -> Option<&BTreeMap<PathBuf, String>> {
-        self.graph_note_snapshot.get()
-    }
-
-    fn set_graph_note_snapshot(&self, snapshot: BTreeMap<PathBuf, String>) {
-        let _ = self.graph_note_snapshot.set(snapshot);
+    /// How often this capture scanned each note for a dependency graph.
+    #[cfg(test)]
+    pub(super) fn graph_scan_counts(&self) -> BTreeMap<PathBuf, usize> {
+        self.graph_facts.scan_counts()
     }
 
     #[cfg(test)]
@@ -1309,7 +1305,7 @@ pub(super) fn staged_note_index(
         .relative_paths()
         .map(Path::to_path_buf)
         .collect();
-    for (path, _) in planner.staged_snapshot() {
+    for path in planner.loaded_paths() {
         if let Ok(relative) = path.strip_prefix(bob_dir)
             && relative
                 .extension()
@@ -1546,7 +1542,7 @@ pub(super) fn resolve_staged_note(
         format!("{typed}.md")
     };
     let mut staged: Vec<PathBuf> = Vec::new();
-    for (path, _) in planner.staged_snapshot() {
+    for path in planner.loaded_paths() {
         let Ok(relative) = path.strip_prefix(bob_dir) else {
             continue;
         };
@@ -1858,36 +1854,11 @@ fn resolve_prerequisites(
     Ok((resolved, repeats, touches))
 }
 
-/// `notes` with everything this batch has staged on top.
-fn with_staged_notes(
-    planner: &CaptureBatchPlanner,
-    bob_dir: &Path,
-    mut notes: BTreeMap<PathBuf, String>,
-) -> BTreeMap<PathBuf, String> {
-    for (path, contents) in planner.staged_snapshot() {
-        if let Ok(relative) = path.strip_prefix(bob_dir)
-            && relative
-                .extension()
-                .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
-        {
-            match contents {
-                Some(contents) => {
-                    notes.insert(relative.to_path_buf(), contents);
-                }
-                None => {
-                    notes.remove(relative);
-                }
-            }
-        }
-    }
-    notes
-}
-
 /// Vault-wide dependency edges from managed lines, resolved against
 /// staged contents: `(note, block)` pairs with the prerequisite pairs
 /// their lines name. Unresolvable links contribute no edges (R4 keeps
 /// them verbatim; they never block).
-#[derive(Default)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct DependencyGraph {
     pub(super) edges: BTreeMap<(String, String), BTreeSet<(String, String)>>,
     /// Live openness per identity, from the same staged scans.
@@ -1914,31 +1885,12 @@ impl DependencyGraph {
     ) -> Result<Self, CaptureError> {
         #[cfg(test)]
         ctx.graph_builds.fetch_add(1, Ordering::Relaxed);
-        // Cache each vault note's original bytes once, then overlay the
-        // current batch staging on every graph build. Rebuilding graph
-        // state still sees earlier dependency writes in this draft without
-        // rereading every unchanged vault note for each dependency item.
-        if ctx.graph_note_snapshot().is_none() {
-            let mut snapshot = BTreeMap::new();
-            let relatives: Vec<PathBuf> = ctx
-                .catalog()
-                .index
-                .relative_paths()
-                .map(Path::to_path_buf)
-                .collect();
-            for relative in relatives {
-                let absolute = absolute_note(bob_dir, &relative);
-                if planner.current_contents(&absolute)?.is_some()
-                    && let Some((original, _)) = planner.loaded_texts(&absolute)
-                {
-                    snapshot.insert(relative, original);
-                }
-            }
-            ctx.set_graph_note_snapshot(snapshot);
+        // Every note comes from the batch, so the graph sees the earlier
+        // dependency writes of this draft; a note loads once.
+        for relative in ctx.catalog().index.relative_paths() {
+            planner.ensure_loaded(&absolute_note(bob_dir, relative))?;
         }
-        let vault = ctx.graph_note_snapshot().cloned().unwrap_or_default();
-        let notes = with_staged_notes(planner, bob_dir, vault);
-        Ok(Self::over_notes(ctx, bob_dir, index, notes))
+        Ok(Self::build_staged(ctx, planner, bob_dir, index))
     }
 
     /// The same graph over only the notes this batch has loaded, without a
@@ -1950,8 +1902,22 @@ impl DependencyGraph {
         bob_dir: &Path,
         index: &NoteIndex,
     ) -> Self {
-        let notes = with_staged_notes(planner, bob_dir, BTreeMap::new());
-        Self::over_notes(ctx, bob_dir, index, notes)
+        Self::over_notes(
+            ctx,
+            index,
+            planner
+                .loaded_notes(bob_dir)
+                .map(|(relative, text)| {
+                    let facts = ctx.graph_facts.facts(
+                        bob_dir,
+                        relative,
+                        text,
+                        ctx.settings(),
+                    );
+                    (relative.to_path_buf(), facts)
+                })
+                .collect(),
+        )
     }
 
     /// The edges among the tasks of `notes`, all of which this batch has
@@ -1968,106 +1934,50 @@ impl DependencyGraph {
             .into_iter()
             .filter_map(|note| {
                 let text = planner.peek_text(&absolute_note(bob_dir, &note))?;
-                Some((note, text))
+                let facts = ctx.graph_facts.facts(
+                    bob_dir,
+                    &note,
+                    &text,
+                    ctx.settings(),
+                );
+                Some((note, facts))
             })
             .collect();
-        Self::over_notes(ctx, bob_dir, index, notes)
+        Self::over_notes(ctx, index, notes)
     }
 
     fn over_notes(
         ctx: &DependencyContext,
-        bob_dir: &Path,
         index: &NoteIndex,
-        note_contents: BTreeMap<PathBuf, String>,
+        notes: BTreeMap<PathBuf, Arc<NoteGraphFacts>>,
     ) -> Self {
         let mut graph = Self::default();
-        // One staged scan per note; unreadable notes are skipped like
-        // discovery skips them (a requested write target still fails
-        // decisively in its own resolution path).
-        let mut scans: BTreeMap<
-            PathBuf,
-            (String, Vec<String>, note_tasks::NoteTaskScan),
-        > = BTreeMap::new();
-        for (relative, contents) in note_contents {
-            let scan = note_tasks::scan(&contents, ctx.settings());
-            scans.insert(
-                relative,
-                (
-                    contents.clone(),
-                    contents.lines().map(str::to_string).collect(),
-                    scan,
-                ),
-            );
-        }
-        for (relative, (_, lines, scan)) in &scans {
-            // Split and fence once per note; previously both ran once per task.
-            let line_refs: Vec<&str> =
-                lines.iter().map(String::as_str).collect();
-            let fenced = if line_refs.is_empty() {
-                BTreeSet::new()
-            } else {
-                task_status_hooks::fenced_lines(&line_refs, 0..line_refs.len())
-            };
-            for task in scan.tasks() {
-                let Some(block_id) = task.block_id.as_deref() else {
-                    continue;
-                };
-                let identity =
-                    (display_relative(relative), block_id.to_string());
-                graph
-                    .open
-                    .insert(identity.clone(), task.status_type.is_open());
-                graph.status.insert(identity.clone(), task.status_symbol);
-                let task_line = lines
-                    .get(task.line_index)
-                    .map(String::as_str)
-                    .unwrap_or_default();
-                graph.scheduled.insert(
-                    identity.clone(),
-                    task_status_hooks::task_metadata(task_line, Some(block_id))
-                        .scheduled,
-                );
-                if line_refs.is_empty() {
-                    continue;
-                }
-                let Some(child) = dependency_parse::dependency_child_of(
-                    &line_refs,
-                    &fenced,
-                    task.line_index,
-                ) else {
-                    continue;
-                };
-                let dependency_parse::DependencyLine::Accepted {
-                    links, ..
-                } = &child.parsed
-                else {
-                    continue;
-                };
-                for link in links {
-                    let Some(target_rel) =
+        for (relative, facts) in &notes {
+            let note = display_relative(relative);
+            for task in &facts.tasks {
+                let identity = (note.clone(), task.block_id.clone());
+                graph.open.insert(identity.clone(), task.open);
+                graph.status.insert(identity.clone(), task.status);
+                graph.scheduled.insert(identity.clone(), task.scheduled);
+                for link in &task.links {
+                    let Some(target) =
                         index.resolve(Some(relative), link.target.trim())
                     else {
                         continue;
                     };
-                    if task_dependencies::is_archive_path(&target_rel) {
-                        continue;
-                    }
-                    let target_key =
-                        (display_relative(&target_rel), link.block_id.clone());
-                    let target_known = scans.get(&target_rel).is_some_and(
-                        |(_, _, target_scan)| {
-                            matches!(
-                                target_scan.by_block_id(&link.block_id),
-                                note_tasks::BlockIdLookup::Found(_)
-                            )
-                        },
-                    );
-                    if target_known {
+                    let known = !task_dependencies::is_archive_path(&target)
+                        && notes.get(&target).is_some_and(|facts| {
+                            facts.unique_ids.contains(&link.block_id)
+                        });
+                    if known {
                         graph
                             .edges
                             .entry(identity.clone())
                             .or_default()
-                            .insert(target_key);
+                            .insert((
+                                display_relative(&target),
+                                link.block_id.clone(),
+                            ));
                     }
                 }
             }
@@ -2077,84 +1987,43 @@ impl DependencyGraph {
         // promotion walks through — but never raises — `^prj` tasks and
         // the residents of blocked projects (PDB9). A `^prj` same-note
         // link is internal and never projected (§13.6).
-        for (relative, (contents, _, _)) in &scans {
-            let file_tasks =
-                task_status_hooks::parse_tasks(contents, ctx.settings());
-            let context =
-                ProjectContext::for_note(&task_status_hooks::FileScan {
-                    path: absolute_note(bob_dir, relative),
-                    relative_path: relative.clone(),
-                    contents: contents.clone(),
-                    tasks: file_tasks.clone(),
-                });
-            if !context.recognised {
-                continue;
-            }
-            let note_display = display_relative(relative);
-            let Some(prj_block) =
-                context.project_task_index().and_then(|index| {
-                    file_tasks.get(index).and_then(|task| task.block_id.clone())
-                })
-            else {
+        for (relative, facts) in &notes {
+            let Some(project) = &facts.project else {
                 continue;
             };
-            let prj_identity = (note_display.clone(), prj_block);
+            let note = display_relative(relative);
+            let prj_identity = (note.clone(), project.block_id.clone());
             if let Some(edges) = graph.edges.get_mut(&prj_identity) {
-                edges.retain(|target| target.0 != note_display);
+                edges.retain(|target| target.0 != note);
             }
             graph.never_raise.insert(prj_identity.clone());
-            let prj_targets: Vec<(String, String)> = graph
-                .edges
-                .get(&prj_identity)
-                .cloned()
-                .unwrap_or_default()
-                .into_iter()
-                .collect();
-            let mut blocked = prj_targets
-                .iter()
-                .any(|target| graph.open.get(target).copied().unwrap_or(false));
-            if !blocked
-                && let Some(date) =
-                    graph.scheduled.get(&prj_identity).copied().flatten()
-                && date > ctx.anchor
-            {
-                blocked = true;
-            }
+            let prj_targets =
+                graph.edges.get(&prj_identity).cloned().unwrap_or_default();
             // Tag proxy: a tagged `^prj` inherits a parent reason even
             // when this note has no own open target or future date.
-            if !blocked {
-                let tagged =
-                    context.project_task_index().is_some_and(|index| {
-                        file_tasks.get(index).is_some_and(|task| {
-                            contents
-                                .lines()
-                                .nth(task.line_index)
-                                .is_some_and(has_prj_is_blocked_tag)
-                        })
-                    });
-                if tagged {
-                    blocked = true;
-                }
-            }
-            for task in &file_tasks {
-                if !context.is_resident(task) {
-                    continue;
-                }
-                let Some(block_id) = task.block_id.clone() else {
-                    continue;
-                };
-                let resident = (note_display.clone(), block_id);
+            let blocked = project.tagged_blocked
+                || prj_targets.iter().any(|target| {
+                    graph.open.get(target).copied().unwrap_or(false)
+                })
+                || graph
+                    .scheduled
+                    .get(&prj_identity)
+                    .copied()
+                    .flatten()
+                    .is_some_and(|date| date > ctx.anchor);
+            for block_id in &project.residents {
+                let resident = (note.clone(), block_id.clone());
                 graph
                     .project_residents
                     .entry(prj_identity.clone())
                     .or_default()
                     .insert(resident.clone());
-                for target in &prj_targets {
+                if !prj_targets.is_empty() {
                     graph
                         .edges
                         .entry(resident.clone())
                         .or_default()
-                        .insert(target.clone());
+                        .extend(prj_targets.iter().cloned());
                 }
                 if blocked {
                     graph.never_raise.insert(resident);
@@ -2607,7 +2476,7 @@ fn find_task_by_field_id(
         .relative_paths()
         .map(Path::to_path_buf)
         .collect();
-    for (path, _) in planner.staged_snapshot() {
+    for path in planner.loaded_paths() {
         if let Ok(relative) = path.strip_prefix(bob_dir)
             && relative
                 .extension()
@@ -3485,6 +3354,8 @@ pub(super) fn plan_existing_task_dependencies(
         dependent_note: display_relative(&dep_rel),
         dependent_block_id: Some(dependent_block_id.to_string()),
         dependent_text,
+        dependent_in_draft: false,
+        dependent_draft_item: None,
         new_task: false,
         added,
         already_present,
@@ -3752,6 +3623,8 @@ pub(super) fn plan_new_task_dependencies(
         dependent_note: display_relative(&dep_rel),
         dependent_block_id: dependent_block.clone(),
         dependent_text: task_description_of(capture_line),
+        dependent_in_draft: false,
+        dependent_draft_item: None,
         new_task: true,
         added: prereqs.len(),
         already_present: repeats,

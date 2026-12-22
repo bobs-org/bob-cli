@@ -1,7 +1,8 @@
 //! Forward draft edges (`&^id` / `*^id` and the `~` / `~~` forms):
 //! Pass 2 writes them against staged identities, deferred `:id`
 //! Pomodoro links settle through §13.5, and every 3-node directed-edge
-//! subset matches its all-backward explicit-locator control.
+//! subset matches its all-backward explicit-locator control. Existing
+//! tasks own forward edges too, and cards show the settled managed lines.
 
 use super::note_stamp_gate::request;
 use super::*;
@@ -500,4 +501,183 @@ fn three_node_directed_edge_oracle() {
         "3 labeled nodes have 25 acyclic directed graphs"
     );
     assert_eq!(cyclic, 39, "3 labeled nodes have 39 cyclic directed graphs");
+}
+
+#[test]
+fn an_existing_task_owns_forward_edges() {
+    for (head, notes) in [
+        ("@home+tap", ""),
+        ("@home:tap", ""),
+        ("^home:tap", ""),
+        ("@home+tap a note", ""),
+        ("@home+tap", "\n- One\n- Two"),
+    ] {
+        for sigil in ["&", "*", "~", "~~"] {
+            let label = if sigil.starts_with('~') {
+                "|\"see\""
+            } else {
+                ""
+            };
+            let batch = draft_backward::assert_same_notes(
+                &format!("{head} {sigil}^new{label}{notes}\n\nNew @bob^new"),
+                &format!("New @bob^new\n\n{head} {sigil}bob:new{label}{notes}"),
+            );
+            assert_eq!(
+                draft_backward::named_in_draft(&batch.items[0]),
+                [(true, Some(1))],
+                "{head:?} {sigil}"
+            );
+
+            // The card shows the status that only this edge gave the task.
+            let waits = sigil == "&";
+            let result = &batch.items[0].result;
+            let status = if waits { '?' } else { ' ' };
+            if result.kind == "task_dependency" {
+                assert_eq!(result.previous_status_symbol, Some(' '));
+                assert_eq!(result.status_symbol, Some(status), "{head:?}");
+                assert_eq!(result.status_changed, Some(waits), "{head:?}");
+                assert!(result.task_line.starts_with(&format!("- [{status}]")));
+            } else {
+                assert_eq!(result.kind, "sub_bullet", "{head:?}");
+                assert_eq!(result.parent_status_symbol, Some(status));
+                assert_eq!(
+                    result.parent_status_name.as_deref(),
+                    Some(if waits { "Blocked" } else { "Todo" })
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_forward_edge_of_an_existing_task_cannot_close_a_vault_loop() {
+    let fixture = draft_backward::home_fixture();
+    for draft in [
+        // `^oat` waits on `^milk` in the vault.
+        "@home+milk &^new\n\nNew @bob^new &home:oat",
+        "@home+milk a note &^new\n\nNew @bob^new &home:oat",
+        "@home+oat *^new\n\nNew @bob^new *home:milk",
+    ] {
+        let error = plan(&fixture, draft)
+            .err()
+            .unwrap_or_else(|| panic!("{draft:?} refuses"));
+        assert!(
+            error.message.contains("task dependency cycle"),
+            "{draft:?}: {error:?}"
+        );
+    }
+}
+
+#[test]
+fn an_edge_follows_an_existing_task_the_draft_moves() {
+    let fixture = draft_backward::home_fixture();
+    let batch = plan(
+        &fixture,
+        "@home+tap &^later\n\nPlan trip @home^trip@\n- ^tap\n\nLater @bob^later",
+    )
+    .expect("plans");
+    let staged = staged_map(&batch, &fixture);
+    assert!(!staged["home.md"].contains("Fix tap"), "{staged:?}");
+    let moved = project_rows::task_block(&staged["home_trip.md"], "tap");
+    assert!(moved[0].starts_with("- [?]"), "{moved:?}");
+    assert!(
+        moved.contains(&"\t- ⛓️ **DEPENDS ON:** [[bob#^later]]".to_string()),
+        "{moved:?}"
+    );
+}
+
+#[test]
+fn several_selected_tasks_cannot_own_a_forward_edge() {
+    let fixture = draft_backward::home_fixture();
+    let error = plan(&fixture, "@home+tap @home+milk &^new\n\nNew @bob^new")
+        .err()
+        .expect("refuses");
+    assert_eq!(
+        error.code.as_deref(),
+        Some("local_ref_unproven"),
+        "{error:?}"
+    );
+}
+
+/// The managed rows of an item's card that hold `label`.
+fn card_lines<'a>(item: &'a PlannedCaptureItem, label: &str) -> Vec<&'a str> {
+    item.result
+        .preview_rows
+        .iter()
+        .filter(|row| row.role == output::PreviewRowRole::Managed)
+        .map(|row| row.text.as_str())
+        .filter(|text| text.contains(label))
+        .collect()
+}
+
+#[test]
+fn a_card_shows_the_managed_lines_its_task_ends_with() {
+    // Each draft, then the tasks whose card shows a BLOCKS line.
+    for (draft, blocks) in [
+        // `*` adds to a line, or starts one.
+        ("@bob\n- A ^a &home:milk\n- B ^b *^a", &[][..]),
+        ("@bob\n- A ^a\n- B ^b *^a", &[]),
+        ("@bob\n- A ^a &^c &home:milk\n- B ^b *^a\n- C ^c", &["c"]),
+        ("@bob\n- A ^a &home:milk\n  - Child\n- B ^b *^a", &[]),
+        // A later item drops the dependency, or one of two.
+        ("@bob\n- A ^a &home:milk\n\n@bob:a", &[]),
+        (
+            "@bob\n- A ^a &home:milk &home:tap\n  - Child\n\n@bob+a!",
+            &[],
+        ),
+        // Another task's `&` adds a BLOCKS line; the item's own `*` has a
+        // line of its own already.
+        ("@bob\n- A ^a\n- B ^b &^a", &["a"]),
+        ("@bob\n- A ^a\n  - Child\n- B ^b &^a", &["a"]),
+        ("@bob\n- A ^a &home:milk\n- B ^b &^a\n- C ^c *^b", &["a"]),
+        ("@bob\n- A ^a *home:tap\n- B ^b &^a", &["a"]),
+        ("@bob\n- A ^a *home:tap", &[]),
+        ("@bob\n- A ^a *^b\n- B ^b", &[]),
+        ("@bob\n- A ^a &home:milk", &[]),
+        ("@bob\n- A ^a &^b\n- B ^b", &["b"]),
+        ("@home+tap &^a\n\nA @bob^a", &["a"]),
+    ] {
+        let fixture = draft_backward::home_fixture();
+        let batch = plan(&fixture, draft).expect("plans");
+        let bob = staged_bob(&batch, &fixture);
+        let mut cards = 0;
+        for item in batch.items.iter().filter(|item| item.result.kind == "task")
+        {
+            cards += 1;
+            let id = item.result.block_id.as_deref().expect("named");
+            let block = project_rows::task_block(&bob, id);
+            let rows = &item.result.preview_rows;
+            assert_eq!(rows[0].text, block[0], "{draft:?} ^{id}");
+            assert_eq!(item.result.task_line, block[0], "{draft:?} ^{id}");
+            let saved = |label: &str| -> Vec<&str> {
+                block
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|line| line.contains(label))
+                    .collect()
+            };
+            assert_eq!(
+                card_lines(item, "DEPENDS ON"),
+                saved("DEPENDS ON"),
+                "{draft:?} ^{id}"
+            );
+            let shown = card_lines(item, "BLOCKS");
+            if blocks.contains(&id) {
+                assert_eq!(shown, saved("BLOCKS"), "{draft:?} ^{id}");
+                assert_eq!(shown.len(), 1, "{draft:?} ^{id}");
+            } else {
+                assert!(shown.is_empty(), "{draft:?} ^{id}: {shown:?}");
+            }
+            // Managed lines first, then the item's own, as in the note.
+            let mut kept = block.iter();
+            for row in rows {
+                assert!(
+                    kept.any(|line| *line == row.text),
+                    "{draft:?} ^{id}: {:?} is out of order in {block:?}",
+                    row.text
+                );
+            }
+        }
+        assert!(cards > 0, "{draft:?}");
+    }
 }

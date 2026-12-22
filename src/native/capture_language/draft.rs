@@ -1830,14 +1830,9 @@ fn parse_ordinary_draft(
         {
             continue;
         }
-        match super::draft_refs::standalone_caret_id(
-            raw_text,
-            outcome.start,
-            outcome.end,
-            &outcome.parsed.body,
-        ) {
+        match super::draft_refs::standalone_caret_id(&outcome.parsed.body) {
             None => {}
-            Some(super::draft_refs::StandaloneCaretId::Reserved { .. }) => {
+            Some(super::draft_refs::StandaloneCaretId::Reserved) => {
                 return Err(CaptureItemParseError::coded(
                     "invalid_project_task_id",
                     format!(
@@ -1853,7 +1848,6 @@ fn parse_ordinary_draft(
             Some(super::draft_refs::StandaloneCaretId::Named {
                 body,
                 block_id,
-                ..
             }) => {
                 outcome.parsed.body = body;
                 standalone_ids.push((outcome.index, block_id));
@@ -1987,10 +1981,14 @@ fn parse_ordinary_draft(
         });
     }
     // Standalone trailing `^id` naming, phase two: flip the claimed
-    // items to `TaskWithBlockId` now that routing settled.
+    // items to `TaskWithBlockId` now that routing settled. The task's own
+    // relationships name the same ID, as they do for `@route^id`.
     for (claimed, block_id) in standalone_ids {
         if let Some(item) = items.iter_mut().find(|item| item.index == claimed)
         {
+            if let Some(target) = item.parsed.dependency_target.as_mut() {
+                target.block_id = Some(block_id.clone());
+            }
             item.parsed.kind = CaptureKind::TaskWithBlockId { block_id };
         }
     }

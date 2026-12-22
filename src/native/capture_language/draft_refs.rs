@@ -91,7 +91,8 @@ pub(crate) struct DraftItemTarget {
     /// The project this item creates (`@area^slug@`), with its rows. A
     /// previous-token target resolves to the project's `^prj` task.
     pub(crate) project: Option<DraftProject>,
-    /// Short title for messages (the item body, trimmed).
+    /// Short title for messages: the item body, trimmed, or the locator of
+    /// the existing task it selects.
     pub(crate) title: String,
     /// Human kind word for `local_ref_not_a_task` (`notebook note`,
     /// `Pomodoro close`, ...).
@@ -188,6 +189,12 @@ pub(crate) fn short_title(body: &str) -> String {
         end -= 1;
     }
     format!("{}…", &first[..end])
+}
+
+/// What messages and pickers call an existing task that an item selects:
+/// its locator, because only the vault knows its text.
+pub(crate) fn existing_task_title(route: &str, block_id: &str) -> String {
+    format!("{route}:{block_id}")
 }
 
 /// One draft-local diagnostic: a stable code, the teaching message, the
@@ -910,50 +917,36 @@ pub(crate) fn colon_caret_rewrite(
     })
 }
 
-/// A trailing `^id` on a standalone blank-line task item: the claimed
-/// block ID plus its absolute range, or the reserved-`prj` refusal.
-/// `None` when the item keeps the token as prose (a lone `^`, an
-/// invalid charset, an escaped `\\^id`, or a body that does not end with
-/// the token).
+/// The `^id` naming a standalone blank-line task, or the reserved-`prj`
+/// refusal.
 pub(crate) enum StandaloneCaretId {
-    Named {
-        body: String,
-        block_id: String,
-        id_range: (usize, usize),
-    },
-    Reserved {
-        id_range: (usize, usize),
-    },
+    Named { body: String, block_id: String },
+    Reserved,
 }
 
-pub(crate) fn standalone_caret_id(
-    raw_text: &str,
-    start: usize,
-    end: usize,
-    body: &str,
-) -> Option<StandaloneCaretId> {
-    let raw = raw_text.get(start..end.min(raw_text.len()))?;
-    let trimmed = raw.trim_end();
+/// Read a trailing `^id` off a standalone task's `body`, whose markers the
+/// parsers have already set aside: the ID may stand before or after them,
+/// like a project row's. `None` keeps the token as prose (a lone `^`, an
+/// invalid charset, an escaped `\\^id`, or a body that is only the token).
+pub(crate) fn standalone_caret_id(body: &str) -> Option<StandaloneCaretId> {
+    let trimmed = body.trim_end();
     let token = trimmed.split_whitespace().next_back()?;
-    let rest = match super::project_tasks::lex_project_task_id(token) {
-        Some(super::project_tasks::TaskIdLex::Valid { sigil: '^', id }) => id,
-        _ => return None,
+    let Some(super::project_tasks::TaskIdLex::Valid {
+        sigil: '^',
+        id: block_id,
+    }) = super::project_tasks::lex_project_task_id(token)
+    else {
+        return None;
     };
-    // The token comes from raw text, so a leading backslash never
-    // reaches here: `\\^id` does not lex.
-    let id_range = (start + trimmed.len() - token.len(), start + trimmed.len());
-    if rest.eq_ignore_ascii_case("prj") {
-        return Some(StandaloneCaretId::Reserved { id_range });
+    if block_id.eq_ignore_ascii_case("prj") {
+        return Some(StandaloneCaretId::Reserved);
     }
-    let trimmed_body = body.trim_end();
-    let stripped = trimmed_body.strip_suffix(token)?;
-    if stripped.trim().is_empty() {
-        // The whole body was the token: a query, not a named task.
+    let body = trimmed.strip_suffix(token)?.trim_end();
+    if body.trim_start().is_empty() {
         return None;
     }
     Some(StandaloneCaretId::Named {
-        body: stripped.trim_end().to_string(),
-        block_id: rest,
-        id_range,
+        body: body.to_string(),
+        block_id,
     })
 }

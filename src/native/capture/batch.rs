@@ -368,6 +368,29 @@ impl CaptureBatchPlanner {
             .with_overlay(overlay))
     }
 
+    /// Every path this batch has loaded, whether or not a file is there.
+    pub(super) fn loaded_paths(&self) -> impl Iterator<Item = &Path> {
+        self.files.iter().map(|file| file.path.as_path())
+    }
+
+    /// Every Markdown note of the vault this batch has loaded and not
+    /// removed, by vault-relative path, with its current text.
+    pub(super) fn loaded_notes<'a>(
+        &'a self,
+        bob_dir: &'a Path,
+    ) -> impl Iterator<Item = (&'a Path, &'a str)> {
+        self.files
+            .iter()
+            .filter(|file| file.present)
+            .filter_map(move |file| {
+                let relative = file.path.strip_prefix(bob_dir).ok()?;
+                relative
+                    .extension()?
+                    .eq_ignore_ascii_case("md")
+                    .then_some((relative, file.current.as_str()))
+            })
+    }
+
     pub(super) fn staged_snapshot(&self) -> BTreeMap<PathBuf, Option<String>> {
         self.files
             .iter()
@@ -536,6 +559,11 @@ impl CaptureBatchPlanner {
     pub(super) fn task_was_created(&self, path: &Path, block_id: &str) -> bool {
         self.created_tasks
             .contains(&(path.to_path_buf(), block_id.to_string()))
+    }
+
+    /// Whether this capture created a task with this block ID in any note.
+    pub(super) fn created_task_named(&self, block_id: &str) -> bool {
+        self.created_tasks.iter().any(|(_, id)| id == block_id)
     }
 
     /// Carry capture birth identity through a task move. Existing tasks do

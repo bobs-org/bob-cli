@@ -372,6 +372,52 @@ mod tests {
     }
 
     #[test]
+    fn a_drop_confirms_only_a_task_that_was_there_before() {
+        for born_here in [false, true] {
+            let dir = tempdir().expect("temp vault");
+            let vault = dir.path();
+            let dependent = concat!(
+                "- [?] #task Work [dependsOn:: job__prep] ^work\n",
+                "  - ⛓️ **DEPENDS ON:** [[job#^prep]]\n",
+            );
+            fs::write(vault.join("cash.md"), dependent)
+                .expect("write dependent");
+            fs::write(vault.join("job.md"), "- [ ] #task Prep ^prep\n")
+                .expect("write prerequisite");
+            let context = DependencyContext::new(
+                vault,
+                NaiveDate::from_ymd_opt(2026, 10, 12).unwrap(),
+            );
+            let mut planner = CaptureBatchPlanner::default();
+            if born_here {
+                planner.record_created_task(&vault.join("cash.md"), "work");
+            }
+            let line = dependent.lines().next().unwrap();
+            let attempt = plan_dependency_drop(
+                &context,
+                &mut planner,
+                vault,
+                Path::new("cash.md"),
+                "work",
+                candidate(line, &[("job.md", "prep")]),
+                &mut Vec::new(),
+            )
+            .expect("plan dependency drop");
+            assert!(matches!(attempt, DropAttempt::Applied { .. }));
+            let fresh = if born_here {
+                ""
+            } else {
+                "[fresh:: 2026-10-12] "
+            };
+            assert_eq!(
+                planner.peek_text(&vault.join("cash.md")),
+                Some(format!("- [?] #task Work {fresh}^work\n")),
+                "born_here: {born_here}"
+            );
+        }
+    }
+
+    #[test]
     fn last_dependency_line_and_field_are_removed_with_crlf_and_final_newline_preserved(
     ) {
         for (suffix, final_newline) in [("\r\n", true), ("", false)] {

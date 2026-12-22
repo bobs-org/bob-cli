@@ -789,3 +789,72 @@ fn single_edit_pickers_reach_only_named_or_previous_bullets() {
         assert!(row.draft_edits.is_empty(), "{row:?}");
     }
 }
+
+#[test]
+fn a_standalone_target_takes_its_id_on_its_own_line() {
+    for (raw, expected) in [
+        (
+            "First task\n- Child\n  - Deeper\n\nMiddle\n\nOwner &",
+            "First task ^first\n- Child\n  - Deeper\n\nMiddle\n\n\
+             Owner &^first",
+        ),
+        (
+            "First task ~home:milk %f\n- Child\n\nMiddle\n\nOwner &",
+            "First task ~home:milk %f ^first\n- Child\n\nMiddle\n\n\
+             Owner &^first",
+        ),
+        (
+            "First task %sase: fix it\n\nMiddle\n\nOwner &",
+            "First task ^first %sase: fix it\n\nMiddle\n\n\
+             Owner &^first",
+        ),
+    ] {
+        let rows = picked(raw, "Owner &");
+        let row = rows
+            .iter()
+            .find(|row| row.in_draft.item == 1)
+            .unwrap_or_else(|| panic!("item 1 in {raw:?}: {rows:?}"));
+        let edited = applied(raw, "&", row);
+        assert_eq!(edited, expected);
+        assert_eq!(resolved(&edited, "&^first"), (0, None));
+    }
+}
+
+#[test]
+fn an_item_that_selects_a_task_opens_the_group_and_appears_in_it() {
+    // As the owner of the reference.
+    for owner in ["@home+milk", "@home:milk", "^home:milk", "@home+milk note"] {
+        for sigil in ["&", "*", "~", "~~"] {
+            let raw = format!("Before\n\n{owner} {sigil}\n\nAfter ^after");
+            let needle = format!("{owner} {sigil}");
+            let rows = picked(&raw, &needle);
+            assert_eq!(
+                listed(&rows),
+                [
+                    ("draft:1", DraftTaskRelation::Previous, true),
+                    ("draft:3", DraftTaskRelation::Below, true),
+                ],
+                "{raw:?}"
+            );
+            assert_eq!(rows[1].replacement, format!("{sigil}^after"));
+        }
+    }
+    // As its target, under its locator.
+    for target in ["@home+milk", "@home:milk", "^home:milk", "@home+milk note"]
+    {
+        let raw = format!("{target}\n\nOwner &");
+        let rows = picked(&raw, "Owner &");
+        assert_eq!(
+            listed(&rows),
+            [("draft:1", DraftTaskRelation::Previous, true)],
+            "{raw:?}"
+        );
+        assert_eq!(rows[0].text, "home:milk");
+        assert_eq!(rows[0].replacement, "&-");
+    }
+    // It has no ID a later reference could use, and two tasks are no target.
+    assert!(picked("@home+milk\n\nMiddle ^m\n\nOwner &", "Owner &")
+        .iter()
+        .all(|row| row.in_draft.item != 1));
+    assert!(picked("@home+milk @home+oat\n\nOwner &", "Owner &").is_empty());
+}

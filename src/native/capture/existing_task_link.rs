@@ -158,6 +158,8 @@ pub(crate) fn link_existing_task(
             #[cfg(test)]
             graph_builds: 0,
             #[cfg(test)]
+            graph_scan_counts: BTreeMap::new(),
+            #[cfg(test)]
             record_folders: Vec::new(),
             #[cfg(test)]
             record_files_opened: 0,

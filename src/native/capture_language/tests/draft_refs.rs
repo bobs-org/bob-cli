@@ -438,3 +438,190 @@ fn execution_template_expansion_matches_literal() {
         })]
     );
 }
+
+/// `(block ID, body, dependency target's block ID)` of the first item, as
+/// the editor and `bob capture` each read it.
+fn standalone_name(raw: &str) -> (Option<String>, String, Option<String>) {
+    let parse = editor(raw);
+    let item = &parse.items[0];
+    let edited = (
+        item.block_id.clone(),
+        item.body.clone(),
+        item.dependency_target
+            .as_ref()
+            .and_then(|target| target.block_id.clone()),
+    );
+    let draft = execute_draft(raw).unwrap_or_else(|error| {
+        panic!("{raw:?} parses: {error}");
+    });
+    let parsed = &draft.items[0].parsed;
+    let executed = (
+        match &parsed.kind {
+            CaptureKind::TaskWithBlockId { block_id } => Some(block_id.clone()),
+            CaptureKind::Task => None,
+            other => panic!("{raw:?} is a task: {other:?}"),
+        },
+        parsed.body.clone(),
+        parsed
+            .dependency_target
+            .as_ref()
+            .and_then(|target| target.block_id.clone()),
+    );
+    assert_eq!(edited, executed, "editor and planner disagree on {raw:?}");
+    executed
+}
+
+/// The text under the first `task_block_id` span.
+fn block_id_span(raw: &str) -> Option<String> {
+    editor(raw)
+        .spans
+        .iter()
+        .find(|span| span.kind == SpanKind::TaskBlockId)
+        .map(|span| raw[span.start..span.end].to_string())
+}
+
+#[test]
+fn standalone_caret_id_stands_before_or_after_the_markers() {
+    for (raw, id, body, owns_edges) in [
+        ("Go ^go", "go", "Go", false),
+        (
+            "Ship Mac Capture draft picker ^mac ~-|\"starts after\"",
+            "mac",
+            "Ship Mac Capture draft picker",
+            true,
+        ),
+        ("Go ^go ~home:milk", "go", "Go", true),
+        ("Go &home:milk ^go", "go", "Go", true),
+        ("Go &home:milk ^go *home:oat", "go", "Go", true),
+        ("Go ^go ~home:milk|\"see ^other\"", "go", "Go", true),
+        ("Go ^go\n- Child\n  - Deeper", "go", "Go", false),
+        ("Go ^go\n- Child ^child", "go", "Go", false),
+        ("Go ^go %p1", "go", "Go", false),
+        ("Go %p1 ^go", "go", "Go", false),
+        ("Go ^go %f", "go", "Go", false),
+        ("Go ^go #bug", "go", "Go", false),
+        ("Go ^go %sase: fix ^this", "go", "Go", false),
+        ("Go ^go ^two", "two", "Go ^go", false),
+    ] {
+        assert_eq!(
+            standalone_name(raw),
+            (
+                Some(id.to_string()),
+                body.to_string(),
+                owns_edges.then(|| id.to_string())
+            ),
+            "{raw:?}"
+        );
+        assert_eq!(block_id_span(raw), Some(format!("^{id}")), "{raw:?}");
+    }
+}
+
+#[test]
+fn standalone_caret_id_keeps_prose_and_refuses_prj() {
+    for (raw, body) in [
+        ("Go \\^go %p1", "Go \\^go"),
+        ("Go ^ %p1", "Go ^"),
+        ("Go ^a! ~home:milk", "Go ^a!"),
+        ("Go ^go now %p1", "Go ^go now"),
+        ("Go %sase: fix ^this", "Go"),
+        ("Go\n- Child ^child", "Go"),
+    ] {
+        assert_eq!(
+            standalone_name(raw),
+            (None, body.to_string(), None),
+            "{raw:?}"
+        );
+        assert_eq!(block_id_span(raw), None, "{raw:?}");
+    }
+
+    for raw in ["Go ^prj", "Go ^prj %p1", "Go ^PRJ ~home:milk"] {
+        let parse = editor(raw);
+        let refused = parse
+            .diagnostics
+            .iter()
+            .find(|found| found.code == "invalid_project_task_id")
+            .unwrap_or_else(|| panic!("{raw:?} refuses: {parse:?}"));
+        assert_eq!(refused.range, Some((3, 7)), "{raw:?}");
+        assert!(execute_draft(raw).is_err(), "{raw:?}");
+    }
+
+    // An inline route takes its ID on the route, as before.
+    let parse = editor("Go ^go @home");
+    assert_eq!(parse.items[0].block_id, None);
+    assert_eq!(parse.items[0].body, "Go ^go");
+}
+
+/// What the last item's first reference resolves to: its text, and the
+/// source under its span.
+fn resolution(raw: &str) -> (String, String) {
+    let parse = editor(raw);
+    let found = parse
+        .items
+        .last()
+        .expect("item")
+        .dependencies
+        .first()
+        .and_then(|entry| entry.draft_resolution.clone())
+        .unwrap_or_else(|| panic!("{raw:?} resolves: {parse:?}"));
+    let (start, end) = found.span.expect("span");
+    (found.text, raw[start..end].to_string())
+}
+
+#[test]
+fn an_unnamed_target_resolves_to_its_title() {
+    for (raw, title) in [
+        ("Buy milk\n\nB &-", "Buy milk"),
+        ("  Buy milk  \n- Child\n\nB &-", "Buy milk"),
+        ("Buy milk %p1 #bug\n\nB &-", "Buy milk"),
+        ("@home Buy milk %f\n\nB &-", "Buy milk"),
+        ("Buy milk &home:oat ~home:x|\"for ^x\"\n\nB &-", "Buy milk"),
+        ("Buy milk %sase: do ^it\n\nB &-", "Buy milk"),
+        ("@home\n- Buy milk\n- B &-", "Buy milk"),
+        ("@home\n- Buy milk #bug %p1\n  - Child\n- B &-", "Buy milk"),
+        ("@home\n- Buy milk *home:oat\n- B &-", "Buy milk"),
+    ] {
+        assert_eq!(
+            resolution(raw),
+            (title.to_string(), title.to_string()),
+            "{raw:?}"
+        );
+    }
+    // A named one still resolves to its ID.
+    assert_eq!(
+        resolution("Buy milk ^milk %p1\n\nB &-"),
+        ("Buy milk".to_string(), "^milk".to_string())
+    );
+}
+
+#[test]
+fn an_existing_task_goes_by_its_locator() {
+    for raw in [
+        "@home+milk\n\nB &-",
+        "@home+milk! \n\nB &-",
+        "@home+milk &home:oat\n\nB &-",
+        "@home+milk a note\n\nB &-",
+        "@home:milk\n\nB &-",
+        "^home:milk\n\nB &-",
+    ] {
+        assert_eq!(
+            resolution(raw),
+            ("home:milk".to_string(), "milk".to_string()),
+            "{raw:?}"
+        );
+    }
+
+    // Two tasks at once are no single target.
+    let parse = editor("@home+milk @home+oat\n\nB &-");
+    assert!(item_codes(&parse).contains(&"local_ref_ambiguous_previous"));
+
+    let parse = editor("@home+milk &^b\n\nB ^b &-");
+    let cycle = parse
+        .diagnostics
+        .iter()
+        .find(|found| found.code == "local_dependency_cycle")
+        .expect("cycle");
+    assert!(
+        cycle.message.contains("\"home:milk\" -> \"B\""),
+        "{cycle:?}"
+    );
+}

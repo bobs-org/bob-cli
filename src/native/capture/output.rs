@@ -2202,6 +2202,13 @@ pub(super) struct DependencyUpdateJson {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) dependent_block_id: Option<String>,
     pub(super) dependent_text: String,
+    /// True when a `*` blocks a task this capture created. Omitted when
+    /// false so older decoders stay valid.
+    #[serde(skip_serializing_if = "is_false")]
+    pub(super) dependent_in_draft: bool,
+    /// Zero-based draft item of the blocked task, when `dependent_in_draft`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) dependent_draft_item: Option<usize>,
     pub(super) new_task: bool,
     pub(super) added: usize,
     pub(super) already_present: usize,
@@ -7036,15 +7043,18 @@ fn print_human_blocked_task_line(
             (false, false) => "blocks",
         }
     };
-    let block_id = update
-        .dependent_block_id
-        .as_deref()
-        .map(|id| format!(" ^{id}"))
-        .unwrap_or_default();
-    let mut line = format!(
-        "  🧱 {subject}{verb} \"{}\"  {}{block_id}",
-        update.dependent_text, update.dependent_note,
-    );
+    let place = if update.dependent_in_draft {
+        " · this capture".to_string()
+    } else {
+        let block_id = update
+            .dependent_block_id
+            .as_deref()
+            .map(|id| format!(" ^{id}"))
+            .unwrap_or_default();
+        format!("  {}{block_id}", update.dependent_note)
+    };
+    let mut line =
+        format!("  🧱 {subject}{verb} \"{}\"{place}", update.dependent_text);
     if !already {
         let next = style_task_status_marker(styler, update.dependent_status);
         if update.previous_status != update.dependent_status {

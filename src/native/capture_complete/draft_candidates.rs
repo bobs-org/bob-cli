@@ -83,8 +83,8 @@ struct DraftTask<'a> {
     id: Option<&'a str>,
     /// Where its line begins.
     start: usize,
-    /// End of a project bullet's own title. A new ID goes there, ahead of
-    /// its other markers and a seal typed on the same bullet.
+    /// End of the task's own title, ahead of its markers and of a seal typed
+    /// on the same project bullet.
     title_end: Option<usize>,
 }
 
@@ -95,15 +95,15 @@ fn draft_tasks<'a>(
 ) -> Vec<DraftTask<'a>> {
     let mut tasks = Vec::new();
     for (item, target) in parsed.items.iter().zip(targets) {
-        if is_targetable(item) {
+        if let Some(text) = item_text(item, target) {
             tasks.push(DraftTask {
                 at: DraftOccurrence::item(item.index),
                 mode: Some(item.mode),
-                text: item.body.trim(),
+                text,
                 route: item.route.as_deref(),
                 id: target.explicit_id.as_deref(),
                 start: item.start,
-                title_end: None,
+                title_end: target.title_span.map(|(_, end)| end),
             });
         }
         let Some(project) = &target.project else {
@@ -130,18 +130,24 @@ fn draft_tasks<'a>(
     tasks
 }
 
-fn is_targetable(item: &EditorItemParse) -> bool {
-    matches!(
-        item.mode,
+/// The text a picker shows for an item's task, or `None` when the item has
+/// none to pick. An existing task shows its locator, so no note is read.
+fn item_text<'a>(
+    item: &'a EditorItemParse,
+    target: &'a DraftItemTarget,
+) -> Option<&'a str> {
+    let text = match item.mode {
         EditorMode::Task
-            | EditorMode::TaskDependency
-            | EditorMode::TaskToggle
-            | EditorMode::SubBullet
-            | EditorMode::PomodoroLink
-            | EditorMode::PomodoroTask
-            | EditorMode::ProjectNote
-            | EditorMode::PomodoroProjectNote
-    ) && !item.body.trim().is_empty()
+        | EditorMode::PomodoroTask
+        | EditorMode::ProjectNote
+        | EditorMode::PomodoroProjectNote => item.body.trim(),
+        EditorMode::TaskDependency
+        | EditorMode::TaskToggle
+        | EditorMode::SubBullet
+        | EditorMode::PomodoroLink => target.title.as_str(),
+        _ => return None,
+    };
+    (!text.is_empty()).then_some(text)
 }
 
 /// Build the draft rows of one relationship picker.
@@ -420,11 +426,17 @@ impl Picker<'_> {
             replacement,
         };
         let line_end = line_end(self.request.raw_text, target.start);
-        let mut edits = Vec::new();
-        if let Some(title_end) = target.title_end {
-            edits.push(insert(title_end, format!(" ^{id}")));
+        let mut places = vec![line_end];
+        if let Some(title_end) = target.title_end.filter(|at| *at < line_end) {
+            // A project bullet's markers may include its seal, so its ID
+            // stays ahead of them. Elsewhere only a `%sase:` payload, which
+            // runs to the end of the line, needs that.
+            places.insert(usize::from(!target.at.is_row()), title_end);
         }
-        edits.push(insert(line_end, format!(" ^{id}")));
+        let mut edits: Vec<DraftEdit> = places
+            .into_iter()
+            .map(|at| insert(at, format!(" ^{id}")))
+            .collect();
         if !target.at.is_row() {
             // `Call bank @home` takes its ID on the route: `@home^call-bank`.
             edits.extend(

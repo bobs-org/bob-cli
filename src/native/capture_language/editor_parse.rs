@@ -3,8 +3,8 @@
 use super::dependencies::*;
 use super::draft::*;
 use super::draft_refs::{
-    short_title, DraftDiagnostic, DraftItemTarget, DraftProject, DraftRefKind,
-    DraftRefUse, DraftTargetTable,
+    existing_task_title, short_title, DraftDiagnostic, DraftItemTarget,
+    DraftProject, DraftRefKind, DraftRefUse, DraftTargetTable,
 };
 use super::editor_classify::*;
 use super::editor_model::*;
@@ -1253,7 +1253,7 @@ pub(crate) fn parse_for_editor_with(
     // Draft-local refs resolve after global inheritance so routes are
     // final; item diagnostics flow into the top-level parse like every
     // other item diagnostic.
-    attach_draft_ref_diagnostics(raw_text, &draft.items, &mut items, &options);
+    attach_draft_ref_diagnostics(&draft.items, &mut items, &options);
 
     let Some(first) = items.first() else {
         let mut spans = global_spans;
@@ -1744,12 +1744,11 @@ fn invalid_relationship_diagnostics(
 /// diagnostics flow into the top-level parse like every other item
 /// diagnostic.
 fn attach_draft_ref_diagnostics(
-    raw_text: &str,
     raw_items: &[CaptureItem<'_>],
     items: &mut [EditorItemParse],
     options: &EditorParseOptions<'_>,
 ) {
-    attach_standalone_caret_ids(raw_text, items);
+    attach_standalone_caret_ids(raw_items, items);
     let table =
         DraftTargetTable::build(map_draft_targets(raw_items, items, options));
     for diagnostic in table.duplicate_diagnostics() {
@@ -1974,17 +1973,38 @@ fn editor_draft_target(
     } else {
         dependency_owner_mode_word(item.mode).to_string()
     };
+    let title = match (&item.mode, &item.route, &item.block_id) {
+        (
+            EditorMode::TaskDependency
+            | EditorMode::TaskToggle
+            | EditorMode::SubBullet
+            | EditorMode::PomodoroLink,
+            Some(route),
+            Some(block_id),
+        ) if item.targets.is_empty() => existing_task_title(route, block_id),
+        _ => short_title(&item.body),
+    };
     let mut project = editor_draft_project(item);
     let mut id_span = draft_id_span(item);
-    let mut title_span = Some((item.start, item.end));
+    let first_line = raw_item.and_then(|raw_item| raw_item.lines.first());
+    // A list bullet reaches here past its marker and reads no route.
+    let title_span = first_line
+        .and_then(|line| {
+            line_title_range(
+                &line.raw,
+                item.list.is_none(),
+                &item.spans,
+                options,
+            )
+        })
+        .or(Some((item.start, item.end)));
     // A project's rows and moves carry block-ID spans of their own, and its
     // seal may sit on one of those lines: only the header describes `^prj`.
     if let Some(project) = project.as_mut() {
         locate_draft_rows(project, item, raw_item, options);
     }
     if project.is_some()
-        && let Some(header) = raw_item
-            .and_then(|raw_item| raw_item.lines.first().map(|line| line.raw))
+        && let Some(header) = first_line.map(|line| line.raw)
     {
         id_span = item
             .spans
@@ -1997,8 +2017,6 @@ fn editor_draft_target(
                 ) && span.end <= header.end
             })
             .map(|span| (span.start, span.end));
-        title_span = line_title_range(&header, true, &item.spans, options)
-            .or(title_span);
     }
     DraftItemTarget {
         index: position,
@@ -2007,7 +2025,7 @@ fn editor_draft_target(
         can_be_target,
         multi_target: !item.targets.is_empty(),
         project,
-        title: short_title(&item.body),
+        title,
         kind_word,
         id_span,
         title_span,
@@ -2081,7 +2099,7 @@ fn locate_draft_rows(
     }
 }
 
-/// The range of a project line's own text: what is left once its markers,
+/// The range of a task line's own text: what is left once its markers,
 /// task ID, and leading checkbox are set aside, escapes included. `spans`
 /// are the item's, which hold the `%` and `#` markers a single line's own
 /// parse leaves in its body.
@@ -2114,6 +2132,9 @@ fn line_title_range(
                     | SpanKind::TaskTagSigil
                     | SpanKind::TaskTag
                     | SpanKind::Directive
+                    | SpanKind::SaseBlockPayload
+                    | SpanKind::SaseMachine
+                    | SpanKind::TaskBlockId
             ) && span.start < token.end
                 && token.start < span.end
         })
@@ -2150,51 +2171,87 @@ fn draft_id_span(item: &EditorItemParse) -> Option<(usize, usize)> {
 /// Name a standalone blank-line task with a valid trailing `^id`,
 /// keeping its route. A lone `^`, an invalid charset, and an escaped
 /// `\^id` stay prose; a reserved `^prj` is diagnosed.
-fn attach_standalone_caret_ids(raw_text: &str, items: &mut [EditorItemParse]) {
-    for item in items.iter_mut() {
+fn attach_standalone_caret_ids(
+    raw_items: &[CaptureItem<'_>],
+    items: &mut [EditorItemParse],
+) {
+    for (raw_item, item) in raw_items.iter().zip(items.iter_mut()) {
         if item.mode != EditorMode::Task
             || item.list.is_some()
             || !item.targets.is_empty()
+            || item.has_local_destination
             || !item.local_destination_markers.is_empty()
-            || item.body.trim().is_empty()
         {
             continue;
         }
-        match super::draft_refs::standalone_caret_id(
-            raw_text, item.start, item.end, &item.body,
-        ) {
-            None => {}
-            Some(super::draft_refs::StandaloneCaretId::Reserved {
-                id_range,
-                ..
-            }) => {
+        let Some(named) = super::draft_refs::standalone_caret_id(&item.body)
+        else {
+            continue;
+        };
+        let block_id = match &named {
+            super::draft_refs::StandaloneCaretId::Named {
+                block_id, ..
+            } => block_id.as_str(),
+            super::draft_refs::StandaloneCaretId::Reserved => "prj",
+        };
+        let id_range = raw_item.lines.first().and_then(|line| {
+            standalone_caret_range(&line.raw, block_id, &item.spans)
+        });
+        match named {
+            super::draft_refs::StandaloneCaretId::Reserved => {
                 item.diagnostics.push(Diagnostic {
                     severity: Severity::Error,
                     code: "invalid_project_task_id",
                     message: reserved_project_task_id_error("prj"),
-                    range: Some(id_range),
+                    range: id_range,
                     rewrite: None,
                 });
             }
-            Some(super::draft_refs::StandaloneCaretId::Named {
-                body,
-                block_id,
-                id_range,
-            }) => {
+            super::draft_refs::StandaloneCaretId::Named { body, block_id } => {
                 item.body = body;
+                if let Some(target) = item.dependency_target.as_mut() {
+                    target.block_id = Some(block_id.clone());
+                }
                 item.block_id = Some(block_id);
-                item.spans.push(Span {
-                    start: id_range.0,
-                    end: id_range.1,
-                    kind: SpanKind::TaskBlockId,
-                    project_note: None,
-                    title: None,
-                    key: None,
-                    section_action: None,
-                });
+                if let Some((start, end)) = id_range {
+                    item.spans.push(Span {
+                        start,
+                        end,
+                        kind: SpanKind::TaskBlockId,
+                        project_note: None,
+                        title: None,
+                        key: None,
+                        section_action: None,
+                    });
+                }
             }
         }
     }
+}
+
+/// Where a standalone task's `^id` stands on its line: the last such token
+/// outside every marker, so a `^id` inside a label or a `%sase:` payload is
+/// never taken for it.
+fn standalone_caret_range(
+    line: &RawLine<'_>,
+    block_id: &str,
+    spans: &[Span],
+) -> Option<(usize, usize)> {
+    tokenize_line_with_spans(line)
+        .iter()
+        .rev()
+        .filter(|token| {
+            token
+                .text
+                .strip_prefix('^')
+                .is_some_and(|id| id.eq_ignore_ascii_case(block_id))
+        })
+        .find(|token| {
+            !spans
+                .iter()
+                .any(|span| span.start < token.end && token.start < span.end)
+        })
+        .map(|token| (token.start, token.end))
 }
 
 /// Attach a dependency rejection to an operator item (Pomodoro close,

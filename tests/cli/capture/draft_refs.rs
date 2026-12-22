@@ -481,3 +481,132 @@ fn capture_backward_edges_preview_this_capture() {
         "human preview names the draft row:\n{human}"
     );
 }
+
+/// `bob capture` on a vault whose config knows types and priorities.
+fn configured_capture(
+    vault: &std::path::Path,
+    draft: &str,
+    format: &str,
+) -> std::process::Output {
+    let config = vault.join("../config.yml");
+    super::priority::write_priority_config(&config);
+    let text = fs::read_to_string(&config).expect("read config");
+    write_file(&config, &format!("{text}types:\n  BUG: red\n"));
+    bob_command()
+        .env("BOB_NOW", NOW)
+        .env("TZ", "UTC0")
+        .env("BOB_CONFIG_FILE", &config)
+        .arg("capture")
+        .arg("-b")
+        .arg(vault)
+        .arg("-f")
+        .arg(format)
+        .arg("--")
+        .arg(draft)
+        .output()
+        .expect("run bob capture")
+}
+
+#[test]
+fn a_standalone_id_names_the_task_beside_its_markers() {
+    for (task, id) in [
+        (
+            "Ship Mac Capture draft picker ^mac ~-|\"starts after\"",
+            "mac",
+        ),
+        ("Go ^go ~bob:milk", "go"),
+        ("Go &bob:milk ^go", "go"),
+        ("Go ^go\n- Child\n- Other", "go"),
+        ("Go ^go %p1", "go"),
+        ("Go ^go #bug", "go"),
+        ("Go %p1 ^go #bug", "go"),
+    ] {
+        let draft = format!("Earlier\n\n{task}");
+        let parsed = parse_json(&draft);
+        assert_eq!(parsed["items"][1]["block_id"], id, "{task:?}");
+
+        let (_temp, vault) = setup();
+        write_file(&vault.join("bob.md"), "# Bob\n\n- [ ] #task Milk ^milk\n");
+        let output = configured_capture(&vault, &draft, "json");
+        let json: serde_json::Value =
+            serde_json::from_str(stdout(&output).trim()).expect("JSON");
+        assert_eq!(json["ok"], true, "{task:?}: {json}");
+        let inbox = fs::read_to_string(vault.join("mac_inbox.md"))
+            .expect("read the inbox");
+        let title = task.split(" ^").next().unwrap_or(task);
+        let title = title.split([' ', '&']).next().expect("title");
+        let line = inbox
+            .lines()
+            .find(|line| line.contains(&format!("#task {title}")))
+            .unwrap_or_else(|| panic!("{task:?} in\n{inbox}"));
+        assert!(line.ends_with(&format!(" ^{id}")), "{task:?}: {line}");
+        assert_eq!(line.matches('^').count(), 1, "{task:?}: {line}");
+        let reported = json.to_string();
+        assert!(!reported.contains(&format!("{id}-2")), "{reported}");
+    }
+}
+
+#[test]
+fn a_refused_edge_of_an_existing_task_changes_no_file() {
+    // `^wait` waits on `^milk` in the vault.
+    let bob = "# Bob\n\n- [ ] #task Milk ^milk\n- [?] #task Wait ^wait\n\
+               \t- ⛓️ **DEPENDS ON:** [[#^milk]]\n";
+    for (draft, code) in [
+        ("@bob+wait a note\n\n@bob+milk &-", None),
+        ("@bob+milk &^new\n\nNew @bob^new &bob:wait", None),
+        (
+            "@bob+milk @bob+wait &^new\n\nNew @bob^new",
+            Some("local_ref_unproven"),
+        ),
+        (
+            "@bob+milk @bob+wait\n\nNew @bob &-",
+            Some("local_ref_ambiguous_previous"),
+        ),
+        ("Go ^prj ~bob:milk", Some("invalid_project_task_id")),
+    ] {
+        let (_temp, vault) = setup();
+        write_file(&vault.join("bob.md"), bob);
+        let json = capture_json(&vault, draft);
+        assert_eq!(json["ok"], false, "{draft:?}: {json}");
+        assert_eq!(json["code"].as_str(), code, "{draft:?}: {json}");
+        assert_eq!(read_bob(&vault), bob, "{draft:?}");
+        assert!(!vault.join("mac_inbox.md").exists(), "{draft:?}");
+    }
+}
+
+#[test]
+fn the_terminal_says_when_a_blocked_task_is_in_this_capture() {
+    for (draft, line) in [
+        (
+            "@bob\n- A\n- B *-",
+            "🧱 blocks \"A\" · this capture  [ ] → [?] Blocked",
+        ),
+        (
+            "@bob\n- B *bob:milk",
+            "🧱 blocks \"Milk\"  bob.md ^milk  [ ] → [?] Blocked",
+        ),
+    ] {
+        let (_temp, vault) = setup();
+        write_file(&vault.join("bob.md"), "# Bob\n\n- [ ] #task Milk ^milk\n");
+        let output = configured_capture(&vault, draft, "human");
+        assert_success(&output);
+        assert!(stdout(&output).contains(line), "{}", stdout(&output));
+    }
+}
+
+#[test]
+fn an_existing_owners_card_shows_the_status_it_ends_with() {
+    for (draft, line) in [
+        ("@bob+milk &^new\n\nNew @bob^new", "[ ] → [?]  Milk  ^milk"),
+        (
+            "@bob+milk a note &^new\n\nNew @bob^new",
+            "under [ ] → [?] Milk  ^milk",
+        ),
+    ] {
+        let (_temp, vault) = setup();
+        write_file(&vault.join("bob.md"), "# Bob\n\n- [ ] #task Milk ^milk\n");
+        let output = configured_capture(&vault, draft, "human");
+        assert_success(&output);
+        assert!(stdout(&output).contains(line), "{}", stdout(&output));
+    }
+}

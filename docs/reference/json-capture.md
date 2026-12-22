@@ -398,7 +398,10 @@ report `draft_ref` (`{"kind":"previous"}` or
 `{"kind":"anchor","block_id":…}`) on `dependencies[]`,
 `blocked_tasks[]`, and `relations[]`, plus `resolved_item` (zero-based
 item), `resolved_text`, and `resolved_span` (the target's `^id` / `:id`
-token, or its title text for an unnamed `&-` target). The vault
+token, or its title text for an unnamed `&-` target). A title span covers the
+title only, without a list bullet, checkbox, `@route`, or `%` directive. When
+the target is an item that links or edits one existing task, `resolved_text`
+is that task's locator, `route:id`, because the draft holds no title. The vault
 locator fields are omitted on draft entries, and the sigil's existing
 span kind is joined by a `draft_ref` span over the `-` / `^id` tail.
 Refusals surface as inline diagnostics (`local_ref_no_previous`,
@@ -463,8 +466,20 @@ directions: referenced tasks mint their `^id` at birth, and the
 committed files are byte-identical to the matching explicit locators.
 On a wired edge, the prerequisite or relation-update entry gains
 `in_draft: true` with the zero-based `draft_item`, and the human
-preview reads `· this capture` instead of the note locator. A
-forward-blocked `:id` item reports `link_guard` with reason
+preview reads `· this capture` instead of the note locator. A `*` that blocks
+a task in the same capture reports it on the `dependency_updates[]` row with
+`role: "blocked_task"`:
+
+| Field | Meaning |
+| --- | --- |
+| `dependent_in_draft` | `true` when the blocked task belongs to this capture. Omitted when false |
+| `dependent_draft_item` | The blocked task's zero-based draft item. Omitted unless `dependent_in_draft` is `true` |
+
+An item's `task_line` and `preview_rows[]` are the settled block: a task that
+another item waits on already shows its `🧱 **BLOCKS:**` row and its final
+status.
+
+A forward-blocked `:id` item reports `link_guard` with reason
 `local_dependency`, no `pomodoro_link_destination`, and any Ready
 prerequisite that rose in `link_guard.promoted`.
 
