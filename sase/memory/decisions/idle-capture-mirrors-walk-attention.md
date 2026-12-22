@@ -7,6 +7,7 @@ metadata:
     - decisions:review-attention-follows-the-walk
     - decisions:w-count-reads-lane-excess
     - decisions:hidden-walk-marks-refresh-on-show
+    - decisions:today-walk-follows-the-badge
 ---
 *Accepted · project*
 
@@ -82,3 +83,9 @@ bare-`w` half of claim 3; `w` now shows Bob's `counts.excess`.
 Superseded in part: [[decisions:hidden-walk-marks-refresh-on-show]] retires the
 10-second hidden-debounce half of claim 4; hidden vault events only mark the
 marks dirty and the next show refreshes.
+
+Superseded in part: [[decisions:today-walk-follows-the-badge]] retires the
+three-family restriction in claim 2; the title row also shows a `t` mark, in
+`s`, `t`, `w`, `b` order. `t` arrives as `today_walk` inside the saved
+`bob capture-pomodoros --tasks` agenda, never from the `bob walks` report. The
+other marks keep the refresh lane here.

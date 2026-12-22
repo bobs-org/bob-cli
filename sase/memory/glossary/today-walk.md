@@ -25,8 +25,13 @@ active, else the first walked task; `[t` / `[T` enter from the end). Each landin
 shows a toast tinted by the Pomodoro's [[task-type]] hue and updates the `t` panel of
 the [[walker-footer]].
 
-Like [[link-walk]] (`n`), `t` is strictly read-only, navigation-only, and
-attention-free: it never stamps [[task-freshness]], creates daily notes,
-auto-advances, mutates `]s` or `]w` walk state, or marks selector attention
-(`bob walks` keeps `s`, `w`, `b`). See
+Like [[link-walk]] (`n`), `t` is strictly read-only and navigation-only: it never
+stamps [[task-freshness]], creates daily notes, auto-advances, or mutates `]s` or
+`]w` walk state.
+
+Unlike `n`, `t` carries selector attention: the letter is red exactly while the TODAY
+badge is red. The excess is the counted links over the cap (2 at `12/10`), which Mac
+Capture shows beside `t`. That meter counts planned links, not walk stops. Unresolved
+and prose links count though `]t` cannot land on them, and off-clock tasks are walked
+but not counted. See [[decisions:today-walk-follows-the-badge]] and
 `docs/reference/plugins/bob-navigation-hotkeys.md#today-walk`.

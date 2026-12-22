@@ -72,8 +72,10 @@ reports, with the same cap, deduplication, and clock rules.
 
 `t` counts planned links, not walk stops. Unresolved and prose links count
 toward the budget, so `t` can be red while `]t` has nowhere to land. Off-clock
-tasks are walkable but uncapped, so a long walk can be calm. The snoozed
-forecast, whole-lane pressure, and unsaved draft changes never light it.
+tasks are walkable but uncapped, so a long walk can be calm.
+[Red badge, nowhere to walk](today-marks.md#red-badge-nowhere-to-walk) shows an
+example. The snoozed forecast, whole-lane pressure, and unsaved draft changes
+never light it.
 
 `t` is unavailable, with a `reason` and no counts, when there is no daily note
 for today, the note has no `## Pomodoros` section, the note cannot be read, the
@@ -276,8 +278,8 @@ unavailable family prints
 
 ## Conformance vectors
 
-Rust tests in `tests/cli/walks.rs` run these verbatim; bob-ledger-tools'
-JS tests do the same in a later phase. Goldens live in
+Rust tests in `tests/cli/walks.rs` run these verbatim, and bob-ledger-tools' JS
+tests check the walker footer against them. Goldens live in
 `tests/fixtures/walks/`: `walks-clear.json`, `walks-all.json`, and
 `walks-bank-unavailable.json` keep the older three-family shape as
 compatibility inputs, `walks-today-over.json` keeps the four-family shape
@@ -337,6 +339,12 @@ ledger is published for clients as
 `tests/fixtures/capture_pomodoros/agenda-today-over.json` and the matching
 `tests/fixtures/walks/walks-today-over.json`.
 
+Both clients test against byte-identical copies of the T fixtures. bob-plugins
+replays each T1–T7 step through its live Today cache and selector, and
+bob-mac-capture checks that each step's `t` mark matches the badge. One input
+differs: the Obsidian badge does not see a code fence opened on a list item, as
+Bob does, so bob-plugins runs T5 with that fence at the margin.
+
 A1–A16 live in `tests/fixtures/walks/agent-attention.json` as step-by-step
 vaults with the exact expected `agent_walk` object. Each step also lists the
 `queue`: every waiting task in walk order, with the link that won it, so equal
@@ -349,6 +357,7 @@ W `excess` expectations are bob-only, because the walker footer renders no
 
 - [Task freshness](freshness.md)
 - [Plan budget, Today, and lanes](plan.md)
+- [Today marks](today-marks.md)
 - [Agent notes](agents.md)
 - [Bank](bank.md)
 - [`bob walks`](reference/cli/walks.md)

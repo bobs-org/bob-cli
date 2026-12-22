@@ -334,9 +334,10 @@ place.
 71. **Idle Capture Mirrors Walk Attention** (`idle-capture-mirrors-walk-attention`)
     - _[partly superseded by `decisions:review-attention-follows-the-walk`,
       `decisions:w-count-reads-lane-excess`,
-      `decisions:hidden-walk-marks-refresh-on-show`]_ Today's Bob walk attention appears
-      as s/w/b marks in the idle agenda title row, from an independent `bob walks`
-      refresh lane.
+      `decisions:hidden-walk-marks-refresh-on-show`,
+      `decisions:today-walk-follows-the-badge`]_ Today's Bob walk attention appears as
+      s/w/b marks in the idle agenda title row, from an independent `bob walks` refresh
+      lane.
 72. **Idle Capture Shows The Day Ribbon** (`idle-capture-shows-day-ribbon`)
     - _[partly superseded by `decisions:start-now-shows-the-gap-it-brackets`]_ The empty
       capture panel paints Bob's live day ribbon from the agenda result.
@@ -634,28 +635,31 @@ place.
      under today's open Pomodoros, computed at read time by bob plan and
      bob-ledger-tools; never a tag, task-line field, or file-path filter; #now is
      retired.
-142. **Tree Notes Walk Sibling Rings And Tour Their Parents**
+142. **Today Walk Follows The Badge** (`today-walk-follows-the-badge`)
+     - The `t` mark is lit exactly while the TODAY badge is red; its count is the
+       counted links over the cap, and Mac Capture reads it from the saved agenda.
+143. **Tree Notes Walk Sibling Rings And Tour Their Parents**
      (`tree-notes-walk-sibling-rings`) - Area, project, notebook, and prose notes walk
      derived same-type sibling rings that wrap, with project lanes and occupied parents
      toured in outline order; nothing is written, authored nav lines win, and the rail
      is the card's floor.
-143. **Type Accelerators Claim One Letter** (`type-accelerators-claim-one-letter`)
+144. **Type Accelerators Claim One Letter** (`type-accelerators-claim-one-letter`)
      - A configured type accelerator claims its one-letter capture query for that type
        and reports the letter to clients for display.
-144. **Unblocked Tasks Are Offered, Never Auto-Linked** (`unblocked-tasks-are-offered`)
+145. **Unblocked Tasks Are Offered, Never Auto-Linked** (`unblocked-tasks-are-offered`)
      - Every would-be successor link from a managed Done gesture is offered for explicit
        selection; recovery remains automatic.
-145. **Unblocked Tasks Resurface As Ticklers** (`unblocked-tasks-resurface-as-ticklers`)
+146. **Unblocked Tasks Resurface As Ticklers** (`unblocked-tasks-resurface-as-ticklers`)
      - _[partly superseded by `decisions:unblocked-tasks-are-offered`,
        `decisions:gmail-reply-wait-is-a-tagged-hold`]_ Every automatic Blocked-to-Ready
        recovery records [unblocked:: today] unless a WRITE skip applies, so the task is
        TICKLER in the next morning review; a keep on that row leaves the streak
        unchanged.
-146. **Untracked Sessions Omit T Field** (`untracked-sessions-omit-t-field`)
+147. **Untracked Sessions Omit T Field** (`untracked-sessions-omit-t-field`)
      - _[superseded by `decisions:off-clock-pomodoros-count-apart`]_ A timed ledger row
        without [t::] is an untracked session; writers decide trackedness when they write
        a span and readers only look at the row.
-147. **Vault Root Is Path Canonical** (`vault-root-is-path-canonical`)
+148. **Vault Root Is Path Canonical** (`vault-root-is-path-canonical`)
      - The untyped, parentless, taskless root.md hub is identified by its exact path,
        with one Root Card owner, and @root refuses tasks.
 

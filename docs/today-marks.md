@@ -64,6 +64,47 @@ A line gets a mark only when all of these hold:
 - **Rare and warm:** only a small number of task lines carry 🍅, so it is a quiet
   accent rather than another status pill.
 
+## When TODAY is over its limit
+
+🍅 says which tasks are planned. A separate signal says the plan is too full:
+the `t` walk mark lights exactly when the TODAY badge is red, and its count is
+how many counted links to take off today's plan to reach the limit.
+
+| Saved meter | TODAY badge | `t` in the Obsidian selector | Idle Capture |
+| --- | --- | --- | --- |
+| no ledger, or 9/10 | not red | plain | no `t` |
+| 10/10 | magenta | plain | no `t` |
+| 11/10 | red | red dot; red letter while `t` is selected | `t 1` |
+| 12/10 | red | red dot; red letter while `t` is selected | `t 2` |
+
+Hover help and the spoken label are the same everywhere:
+`Today: 12/10 links · 2 over limit`. Obsidian adds ` — click to show` while
+another walk is selected. The full rule, JSON, and vectors are in
+[Walk attention](walks.md#t-today).
+
+### Red badge, nowhere to walk
+
+The badge counts planned links. `]t` walks open tasks. So `t` can be red while
+`]t` has nowhere to land. With a cap of 2, this ledger reads TODAY 3/2:
+
+```markdown
+## Pomodoros
+
+- [ ] () — FOCUS
+  - [[missing#^gone]]
+  - [[tasks#^nowhere]]
+  - note about [[tasks#^prose]]
+```
+
+The first two links reach no task, and the third sits in prose, so it is not a
+Task Link. All three still count. No task wears 🍅, idle Capture shows `t 1`, and
+the selected `t` footer keeps its red `3/2 links` meter and says
+`No walkable tasks`. Links to finished or cancelled tasks also count until they
+are struck. Take one link off the plan and the signal clears.
+
+It works the other way too. Off-clock tasks and tasks under an exempt entry such
+as PLAN wear 🍅 and are walked, but do not count, so a long walk can be calm.
+
 ## Placement
 
 The mark goes at the first non-space character after the identity slot, before
@@ -151,6 +192,8 @@ live-region announcement.
   walks from today's ledger out into open `#task` definitions in
   first-occurrence ledger order; see
   [Today walk in Bob Navigation Hotkeys](reference/plugins/bob-navigation-hotkeys.md#today-walk).
+  Its `t` letter turns red with the badge; see
+  [When TODAY is over its limit](#when-today-is-over-its-limit).
 
 ## Toggle
 
