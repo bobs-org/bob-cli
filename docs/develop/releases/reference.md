@@ -86,11 +86,13 @@ the master-ref rule, an already-tagged SHA, lookup errors, or full CI.
 
 | Mode | Source | Guard timestamp |
 | --- | --- | --- |
-| Rehearsal | Up to 100 GitHub Releases, including drafts and prereleases | Newest createdAt |
+| Rehearsal | Up to 100 GitHub Releases, including drafts and prereleases but not `mac-builds` | Newest createdAt |
 | Live | bob-obsidian's crates.io sparse-index entry | Newest pubtime, including yanked versions |
 
 The rehearsal guard counts GitHub Releases rather than tags. A tag without a GitHub
-Release does not advance the rehearsal date. In live mode, a successful crates.io
+Release does not advance the rehearsal date. It skips the rolling
+[`mac-builds` prerelease](../../reference/releases.md#mac-builds), which holds
+per-commit builds rather than a version. In live mode, a successful crates.io
 publication advances the guard even if its later GitHub tag or Release step fails.
 
 ## release-plz configuration

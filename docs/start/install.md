@@ -8,7 +8,7 @@ search:
 # Install Bob
 
 You need Git, Rust managed by `rustup`, and `just` installed.
-The steps below install from source and confirm the binary answers.
+The steps below install from a checkout and confirm the binary answers.
 
 ## 1. Check out the source
 
@@ -43,24 +43,66 @@ matrix rather than a version pinned here.
 just install
 ```
 
-`just install` builds with Cargo and installs `bob` plus shell completion
-into `${CARGO_INSTALL_ROOT:-${CARGO_HOME:-~/.cargo}}`, overriding cargo's
-`install.root` so the recipe refreshes the binary it installed.
-It builds with the `local-install` Cargo profile: release optimizations plus
+`just install` puts `bob` and its companion binaries into
+`${CARGO_INSTALL_ROOT:-${CARGO_HOME:-~/.cargo}}`, overriding cargo's
+`install.root` so the recipe refreshes the binary it installed. It then installs
+shell completion.
+
+### On an Apple silicon Mac
+
+The recipe downloads a build that GitHub Actions already made from `master`,
+because compiling Bob needs about 9 GB of memory. It takes the newest
+[Mac build](../reference/releases.md#mac-builds) that contains no commit your
+checkout lacks, and checks its SHA-256 before it replaces anything:
+
+```text { .no-copy title="Output" }
+  ✓ CI build 0.10.0+141.gd68ca21 · 32 MB · 9s
+  – 2 newer commits are missing · Mac build running (started 9m ago)
+```
+
+The second line appears when your checkout has changes that no build contains yet.
+Run `just install` again once the build finishes. A `⚠` there means no build is
+on its way.
+
+The recipe still compiles, and says why, when files that go into `bob` have
+changes or commits that are not on `origin/master`, or when no Mac build covers
+the checkout. It also compiles without Python 3.9 or newer.
+
+| Variable | Effect |
+| --- | --- |
+| `BOB_INSTALL_FROM=source` | Compile here. |
+| `BOB_INSTALL_FROM=ci` | Ask for a Mac build by name. Any other computer exits 2. |
+
+If the download fails or does not pass its checks, `just install` exits 1 and
+leaves the installed `bob` alone. Run it again when the network is back, or
+compile instead:
+
+<!-- tutorial-test: skip install writes outside the tutorial sandbox -->
+```bash
+BOB_INSTALL_FROM=source just install
+```
+
+### Everywhere else
+
+`just install` builds with Cargo, using the `local-install` Cargo profile: release optimizations plus
 incremental compilation, so later reinstalls from the same checkout recompile only
 what changed. The first install after this change, or after the build directory is
 cleaned, is still a full build.
 For that build it ignores any configured `rustc-wrapper` (for example sccache).
-`BOB_INSTALL_PROFILE=release` installs with the plain release profile instead.
+`BOB_INSTALL_PROFILE=release` installs with the plain release profile instead,
+and always compiles.
 When run in a terminal, the build shows a live status line with its activity
 and elapsed time. It shows an ETA only after this host has enough comparable
 build history. Build output goes to a log, whose path is printed if the build
 fails. Set `BOB_INSTALL_VERBOSE=1` to stream raw Cargo output and turn off the
 live status line; this is useful when diagnosing a build.
+
+### Existing installs and PATH
+
 Before it installs, `just install` removes a path or Git install registered as
 `bob-cli`. If `bob-cli` came from a registry, the recipe stops because that is
-another project. The recipe does not use `--force`. Ensure that `bin` directory
-is on `PATH`:
+another project. It never replaces a `bob` that it did not install. Ensure that
+`bin` directory is on `PATH`:
 
 <!-- tutorial-test: skip PATH export edits the reader shell profile -->
 ```bash

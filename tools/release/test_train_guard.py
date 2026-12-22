@@ -4,12 +4,15 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import re
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 from zoneinfo import ZoneInfo
 
+import train_guard
 from train_guard import (
     decide,
     is_armed,
@@ -286,6 +289,33 @@ class RehearsalParsingTests(unittest.TestCase):
         stamp = parse_gh_releases_json(payload)
         assert stamp is not None
         self.assertEqual(stamp, dt.datetime(2026, 10, 21, 8, 0, tzinfo=UTC))
+
+    def test_newer_mac_builds_prerelease_is_ignored(self) -> None:
+        for tag, created in (("tagName", "createdAt"), ("tag_name", "created_at")):
+            payload = json.dumps([
+                {tag: "mac-builds", created: "2026-12-21T20:00:00Z"},
+                {tag: "v0.10.0", created: "2026-12-16T21:54:26Z"},
+            ])
+            with self.subTest(tag=tag):
+                self.assertEqual(
+                    parse_gh_releases_json(payload),
+                    dt.datetime(2026, 12, 16, 21, 54, 26, tzinfo=UTC),
+                )
+
+    def test_other_prereleases_still_count(self) -> None:
+        payload = (
+            '[{"tagName":"v0.11.0-rc.1","createdAt":"2026-12-21T20:00:00Z",'
+            '"isPrerelease":true}]'
+        )
+        self.assertIsNotNone(parse_gh_releases_json(payload))
+
+    def test_gh_fallback_asks_for_the_tag(self) -> None:
+        with mock.patch.object(train_guard, "_run_gh") as run, mock.patch.object(
+            train_guard.urllib.request, "urlopen", side_effect=OSError("offline")
+        ):
+            run.return_value = mock.Mock(returncode=0, stdout="[]", stderr="")
+            train_guard.fetch_rehearsal_last_release("bobs-org/bob-cli")
+        self.assertIn("tagName", run.call_args.args[0][-3].split(","))
 
     def test_empty_releases_is_no_release(self) -> None:
         self.assertIsNone(parse_gh_releases_json("[]"))

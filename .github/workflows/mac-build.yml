@@ -1,0 +1,136 @@
+# Build bob for Apple silicon Macs on every master commit that changes it.
+#
+# `just install` downloads these builds instead of compiling, because compiling
+# bob_cli needs more memory than an 8 GB Mac has. They live as assets of one
+# rolling prerelease, `mac-builds`. They are not versions: release.yml alone
+# ships versions, `v*` tags and changelogs.
+#
+# The train pushes its bump with GITHUB_TOKEN, which starts no push workflows,
+# so a finished Release run triggers this one too.
+#
+# Concurrency: a running build always finishes, and the newest waiting run
+# replaces older ones. Every job works on master's tip when `needed` ran, not
+# on the commit that triggered the run.
+#
+# scripts/lib/ci_build holds the logic shared with the installer.
+#
+# Action pins below were resolved with
+# `gh api repos/<owner>/<repo>/commits/<tag> --jq .sha` on 2026-12-21:
+# checkout v6.1.0, rust-cache v2.9.3, upload-artifact v7.0.2,
+# download-artifact v8.0.2.
+name: Mac build
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+    branches: [master]
+
+concurrency:
+  group: mac-build
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  needed:
+    name: needed
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      sha: ${{ steps.check.outputs.sha }}
+      needed: ${{ steps.check.outputs.needed }}
+    steps:
+      - name: Check out master
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: master
+          fetch-depth: 0
+
+      - name: Compare build inputs with the published builds
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B scripts/lib/ci_build needed >> "$GITHUB_OUTPUT"
+
+  build:
+    name: build
+    needs: [needed]
+    if: github.ref == 'refs/heads/master' && needs.needed.outputs.needed == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      SHA: ${{ needs.needed.outputs.sha }}
+    steps:
+      - name: Check out the commit
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.needed.outputs.sha }}
+          # scripts/build-version counts commits since the last tag.
+          fetch-depth: 0
+
+      - name: Install pinned toolchain
+        run: rustup show
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Build
+        run: |
+          stamp="$(bash scripts/build-version)"
+          BOB_BUILD_VERSION="$stamp" cargo build --locked --release --bins
+          actual="$(target/release/bob --version)"
+          if [[ "$actual" != "bob $stamp" ]]; then
+            echo "Built bob --version was '$actual'; expected 'bob $stamp'." >&2
+            exit 1
+          fi
+
+      - name: Pack
+        run: python3 -B scripts/lib/ci_build pack --bin-dir target/release --output-dir dist --sha "$SHA"
+
+      - name: Hand the archive to publish
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac-build
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  publish:
+    name: publish
+    needs: [needed, build]
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the commit
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.needed.outputs.sha }}
+
+      - name: Fetch the archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mac-build
+          path: dist
+
+      - name: Publish to the rolling prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.needed.outputs.sha }}
+        run: python3 -B scripts/lib/ci_build publish --dir dist --sha "$SHA"

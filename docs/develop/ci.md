@@ -36,6 +36,32 @@ The package leaves out files under `src/` that only `#[cfg(test)]` code uses.
 - **A module that ships is missing.** This covers modules for every platform. Cargo's
   own verification compiles on Linux and cannot notice a missing macOS module.
 
+## Mac builds
+
+`mac-build.yml` is separate from the CI workflow, so a cancelled test run does not
+cancel a build. It builds `bob` for Apple silicon and publishes it to the rolling
+[`mac-builds` prerelease](../reference/releases.md#mac-builds), where `just install`
+finds it.
+
+It runs on pushes to master, on manual dispatch, and after every Release run on master.
+The Release trigger covers the version bump, because the release train pushes with
+`GITHUB_TOKEN` and that starts no push workflow.
+
+| Job | Runner | Work |
+| --- | --- | --- |
+| needed | ubuntu-latest | Take master's tip; skip the rest when a published build has the same build inputs |
+| build | macos-latest | Stamp and compile the release binaries, check `bob --version`, and pack them |
+| publish | ubuntu-latest | Create the prerelease if it is missing, upload the archive, and prune to 30 builds |
+
+A running build always finishes. At most one run waits, and it builds the newest commit.
+Re-running a failed job removes a half-finished upload first and never replaces a
+finished one.
+
+`scripts/lib/ci_build/` is the contract between the workflow and the installer: asset
+names, the four binaries, and `BUILD_INPUTS`, the paths that can change `bob`. A new
+entry in `Cargo.toml`'s `include` list also belongs in `BUILD_INPUTS`;
+`just check-scripts` fails if it is missing.
+
 ## Clippy policy
 
 Linux and macOS share one Clippy gate. `just lint` and `just check` both pass

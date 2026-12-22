@@ -91,6 +91,10 @@ if [[ -f "$root/scripts/lib/install_ui.sh" ]]; then
   # shellcheck disable=SC1091
   source "$root/scripts/lib/install_ui.sh"
 fi
+if [[ -f "$root/scripts/lib/ci_build.sh" ]]; then
+  # shellcheck disable=SC1091
+  source "$root/scripts/lib/ci_build.sh"
+fi
 # A missing loader degrades to today's behavior: every helper call below
 # fails silently and the install continues.
 if ! command -v install_ui >/dev/null 2>&1; then
@@ -101,6 +105,10 @@ if ! command -v install_ui_mark_installed >/dev/null 2>&1; then
 fi
 if ! command -v install_ui_live_eligible >/dev/null 2>&1; then
   install_ui_live_eligible() { return 1; }
+fi
+if ! command -v ci_build_mode >/dev/null 2>&1; then
+  ci_build_mode() { printf 'source\n'; }
+  ci_build_result() { :; }
 fi
 if ! command -v install_ui_run >/dev/null 2>&1; then
   install_ui_run() {
@@ -130,6 +138,7 @@ clone_base='git@github.com:bobs-org'
 obsidian_dir="${BOB_DIR:-$HOME/bob}/.obsidian"
 total_start=0
 pull_tmp_file=""
+cli_result_file=""
 active_step=""
 active_phase=""
 active_step_start=0
@@ -158,6 +167,9 @@ counting_rows=0
 cleanup() {
   if [[ -n "$pull_tmp_file" ]]; then
     rm -f "$pull_tmp_file"
+  fi
+  if [[ -n "$cli_result_file" ]]; then
+    rm -f "$cli_result_file"
   fi
 }
 trap cleanup EXIT
@@ -1233,15 +1245,22 @@ print_digest() {
 }
 
 print_plan() {
-  local plan_out profile
+  local plan_out profile cli_from
   local -a pargs
   if [[ "${BOB_INSTALL_UI:-}" == "0" ]]; then
     return 0
   fi
   [[ -t 1 && "${TERM:-}" != dumb ]] || return 0
   mkdir -p "$ui_run_dir" 2>/dev/null || true
-  profile="${BOB_INSTALL_PROFILE:-local-install}"
-  pargs=(--step "bob-cli=$root" --profile "bob-cli=$profile" --parser bob-cli=cargo)
+  cli_from="$(ci_build_mode "$root" 2>/dev/null)" || return 0
+  if [[ "$cli_from" == ci ]]; then
+    # Only a build needs an estimate, and a download is not one.
+    mac_capture_eligible || return 0
+    pargs=(--aux bob-cli-ci)
+  else
+    profile="${BOB_INSTALL_PROFILE:-local-install}"
+    pargs=(--step "bob-cli=$root" --profile "bob-cli=$profile" --parser bob-cli=cargo)
+  fi
   pargs[${#pargs[@]}]='--aux'
   pargs[${#pargs[@]}]='bob-plugins'
   pargs[${#pargs[@]}]='--aux'
@@ -1398,10 +1417,16 @@ print_plan
 cli_start="$SECONDS"
 banner 35 '🦀' 'BOB-CLI  1/3'
 command_line "just --justfile $(display_path "$root/justfile") install"
-if (cd "$root" && just --justfile "$root/justfile" install); then
+# The recipe fills this in only when it used a CI build, which can trail HEAD.
+cli_result_file="$(mktemp "${TMPDIR:-/tmp}/bob-install-result.XXXXXX")" || cli_result_file=""
+if (cd "$root" && BOB_INSTALL_RESULT="$cli_result_file" just --justfile "$root/justfile" install); then
   add_runner_rows bob-cli
-  cli_sha="$(git -C "$root" rev-parse --short HEAD 2>/dev/null || printf 'unknown')"
-  cli_detail="$cli_pull_detail · installed @ $cli_sha"
+  cli_sha="$(ci_build_result sha "$cli_result_file")"
+  cli_gap="$(ci_build_result gap "$cli_result_file")"
+  cli_build_warnings="$(ci_build_result warnings "$cli_result_file")"
+  cli_warning=$((cli_warning + ${cli_build_warnings:-0}))
+  cli_sha="$(git -C "$root" rev-parse --short "${cli_sha:-HEAD}" 2>/dev/null || printf 'unknown')"
+  cli_detail="$cli_pull_detail · installed @ $cli_sha${cli_gap:+ · $cli_gap}"
   if (( cli_warning )); then
     glyph_line 33 '  ' '⚠' "$cli_detail"
     add_summary bob-cli warn "$cli_detail" "$(format_duration "$((SECONDS - cli_start))")"

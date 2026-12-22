@@ -93,7 +93,7 @@ _banner color icon label:
     fi
 
 check-scripts:
-    bash -n scripts/build-version scripts/bob_notify scripts/bob_pomodoro scripts/tmux_bob_pomodoro scripts/lib/bob_shell.sh scripts/lib/install_ui.sh scripts/install_all scripts/test_install_migration scripts/dev/note_snapshot_corpus_gate scripts/dev/note_snapshot_corpus_gate_test scripts/dev/capture_related_calibrate scripts/dev/capture_related_calibrate_test scripts/dev/highlights_coordination_acceptance scripts/dev/ref_agent_acceptance scripts/dev/bob-host-currency
+    bash -n scripts/build-version scripts/bob_notify scripts/bob_pomodoro scripts/tmux_bob_pomodoro scripts/lib/bob_shell.sh scripts/lib/ci_build.sh scripts/lib/install_ui.sh scripts/install_all scripts/test_install_migration scripts/dev/note_snapshot_corpus_gate scripts/dev/note_snapshot_corpus_gate_test scripts/dev/capture_related_calibrate scripts/dev/capture_related_calibrate_test scripts/dev/highlights_coordination_acceptance scripts/dev/ref_agent_acceptance scripts/dev/bob-host-currency
     bash scripts/test_install_migration
     bash scripts/dev/note_snapshot_corpus_gate_test
     bash scripts/dev/capture_related_calibrate_test
@@ -106,6 +106,7 @@ check-scripts:
     python3 -B scripts/dev/test_bench_scans.py
     python3 -B scripts/dev/test_bench_capture.py
     python3 -B -m unittest discover -s scripts/lib/install_ui/tests -t scripts/lib
+    python3 -B -m unittest discover -s scripts/lib/ci_build/tests -t scripts/lib
 
 # Type-check the pinned Keep adapter and run its offline self-test.
 # Not part of `all`: the first run fetches the pinned Python deps.
@@ -136,9 +137,11 @@ check-release-tools:
 release-preview *args:
     python3 tools/release/release_preview.py {{args}}
 
-# Install bob and its shims from this checkout with the incremental
-# local-install profile, then install or refresh shell completion.
+# Install bob and its shims, then install or refresh shell completion.
+# Apple silicon Macs download the newest CI build that this checkout contains;
+# everything else compiles with the incremental local-install profile.
 # Pass shells to choose explicitly: `just install zsh bash`.
+# BOB_INSTALL_FROM=source compiles here even on a Mac.
 # BOB_INSTALL_PROFILE=release installs the exact published-build profile
 # (useful for performance comparisons or when an incremental build looks suspect).
 [positional-arguments]
@@ -155,20 +158,45 @@ install *shells:
     fi
     source scripts/lib/bob_shell.sh
     source scripts/lib/install_ui.sh
+    source scripts/lib/ci_build.sh
     root="${CARGO_INSTALL_ROOT:-${CARGO_HOME:-$HOME/.cargo}}"
-    bob_prepare_install_root "$root"
-    profile="${BOB_INSTALL_PROFILE:-local-install}"
-    stamp="$(scripts/build-version)"
-    # An empty RUSTC_WRAPPER disables any configured rustc wrapper (sccache or
-    # sase-rustc-wrapper), which would strip or refuse -C incremental. sccache
-    # cannot cache the changed bob_cli crate on a reinstall anyway.
-    install_ui_run bob-cli cargo "$PWD" built \
-        --crate bob-obsidian --profile "$profile" -- \
-        env RUSTC_WRAPPER= BOB_BUILD_VERSION="$stamp" cargo install --path . --locked --profile "$profile" --root "$root"
-    stamp_after="$(scripts/build-version)"
-    if [[ "$stamp" != "$stamp_after" ]]; then
-        printf 'warning: checkout moved during the build (%s -> %s); bob --version records the earlier stamp\n' \
-            "$stamp" "$stamp_after" >&2
+    from="$(ci_build_mode "$PWD")"
+    installed_sha=""
+    if [[ "$from" == ci ]]; then
+        # install-all passes its own file so it can report what was installed.
+        result="${BOB_INSTALL_RESULT:-}"
+        if [[ -z "$result" ]]; then
+            result="$(mktemp "${TMPDIR:-/tmp}/bob-install-result.XXXXXX")"
+            trap 'rm -f "$result"' EXIT
+        fi
+        status=0
+        ci_build install --repo "$PWD" --root "$root" --result "$result" || status=$?
+        case "$status" in
+            0) installed_sha="$(ci_build_result sha "$result")" ;;
+            10) from=source ;; # no CI build covers this checkout
+            *) exit "$status" ;;
+        esac
+    fi
+    if [[ "$from" == source ]]; then
+        bob_prepare_install_root "$root"
+        profile="${BOB_INSTALL_PROFILE:-local-install}"
+        stamp="$(scripts/build-version)"
+        force=()
+        if ci_build_needs_force "$root"; then
+            force=(--force)
+        fi
+        # An empty RUSTC_WRAPPER disables any configured rustc wrapper (sccache or
+        # sase-rustc-wrapper), which would strip or refuse -C incremental. sccache
+        # cannot cache the changed bob_cli crate on a reinstall anyway.
+        install_ui_run bob-cli cargo "$PWD" built \
+            --crate bob-obsidian --profile "$profile" -- \
+            env RUSTC_WRAPPER= BOB_BUILD_VERSION="$stamp" cargo install --path . --locked --profile "$profile" --root "$root" ${force[@]+"${force[@]}"}
+        ci_build_forget "$root"
+        stamp_after="$(scripts/build-version)"
+        if [[ "$stamp" != "$stamp_after" ]]; then
+            printf 'warning: checkout moved during the build (%s -> %s); bob --version records the earlier stamp\n' \
+                "$stamp" "$stamp_after" >&2
+        fi
     fi
     if ! "$root/bin/bob" completion install ${completion_quiet[@]+"${completion_quiet[@]}"} "$@"; then
         printf '\nbob is installed at %s; shell completion needs attention (see above).\n' \
@@ -176,7 +204,7 @@ install *shells:
         exit 1
     fi
     # Best-effort watermark for install-all's What's new digest; never fails the install.
-    install_ui_mark_installed bob-cli "$PWD"
+    install_ui_mark_installed bob-cli "$PWD" "$installed_sha"
 
 # Offers to clone missing sibling checkouts over SSH; otherwise they are skipped.
 # Pull + install bob-cli, bob-plugins, and bob-mac-capture; restart Obsidian if plugins changed.

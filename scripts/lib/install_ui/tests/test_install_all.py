@@ -83,6 +83,12 @@ FAKE_BOBCLI_JUSTFILE = """recipe_install() {
   printf '%s' "${BOB_INSTALL_ALL:-unset}" > "$SANDBOX_OUT/bob_install_all_env"
   # shellcheck disable=SC1091
   source "$SANDBOX_BOBCLI/scripts/lib/install_ui.sh"
+  if [[ -n "${FAKE_CI_SHA:-}" ]]; then
+    printf 'sha=%s\ngap=%s\nwarnings=%s\n' "$FAKE_CI_SHA" "${FAKE_CI_GAP:-}" \
+      "${FAKE_CI_WARNINGS:-0}" > "$BOB_INSTALL_RESULT"
+    install_ui_mark_installed bob-cli "$SANDBOX_BOBCLI" "$FAKE_CI_SHA"
+    return 0
+  fi
   install_ui_run bob-cli cargo "$SANDBOX_BOBCLI" built --crate bob-obsidian \
     --profile local-install -- env RUSTC_WRAPPER= cargo install --path .
   status=$?
@@ -168,7 +174,7 @@ exit 1
 """
 
 FAKE_UNAME = """#!/bin/sh
-echo "${FAKE_UNAME:-Linux}"
+if [ "${1:-}" = -m ]; then echo "${FAKE_ARCH:-x86_64}"; else echo "${FAKE_UNAME:-Linux}"; fi
 """
 
 FAKE_OSASCRIPT = """#!/usr/bin/env bash
@@ -264,13 +270,16 @@ class Sandbox:
         )
         if copy_scripts:
             scripts = seed / "scripts"
-            (scripts / "lib" / "install_ui").mkdir(parents=True, exist_ok=True)
+            scripts.mkdir()
             shutil.copyfile(INSTALL_ALL_SRC, scripts / "install_all")
             os.chmod(scripts / "install_all", 0o755)
-            shutil.copyfile(LIB_SRC / "install_ui.sh", scripts / "lib" / "install_ui.sh")
-            for child in (LIB_SRC / "install_ui").iterdir():
-                if child.is_file():
-                    shutil.copyfile(child, scripts / "lib" / "install_ui" / child.name)
+            for package in ("ci_build", "install_ui"):
+                loader = f"{package}.sh"
+                (scripts / "lib" / package).mkdir(parents=True)
+                shutil.copyfile(LIB_SRC / loader, scripts / "lib" / loader)
+                for child in (LIB_SRC / package).iterdir():
+                    if child.is_file():
+                        shutil.copyfile(child, scripts / "lib" / package / child.name)
         for rel, body in files.items():
             target = seed / rel
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -881,6 +890,104 @@ def _seed_bobcli_history(sbox: Sandbox, *, n: int = 6, kind: str = "cold") -> No
                 )
             )
     (path / "runs.jsonl").write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+
+class CiBuildTests(_InstallAllCase):
+    """install-all on an Apple silicon Mac, where the recipe downloads bob."""
+
+    GAP = "1 newer commit is missing · Mac build queued"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.old = _git(self.sbox.bobcli, "rev-parse", "HEAD").stdout.strip()
+        _git(self.sbox.bobcli, "update-ref", "refs/remotes/origin/master", self.old)
+        self.sbox.commit_and_push("bob-cli", "feat(cli): not in a Mac build yet")
+        self.tmpdir = self.sbox.root / "tmpdir"
+        self.tmpdir.mkdir()
+        self.mac = {
+            "FAKE_UNAME": "Darwin",
+            "FAKE_ARCH": "arm64",
+            "FAKE_CI_SHA": self.old,
+            "FAKE_CI_GAP": self.GAP,
+            "TMPDIR": str(self.tmpdir),
+        }
+
+    def test_reports_the_installed_commit_not_head(self) -> None:
+        proc = self.sbox.run(**self.mac)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        detail = f"installed @ {self.old[:7]} · {self.GAP}"
+        self.assertEqual(proc.stdout.count(detail), 2, proc.stdout)
+        self.assertIn("ALL INSTALLED", proc.stdout)
+        self.assertEqual(self.sbox.watermark_sha("bob-cli"), self.old)
+        self.assertEqual(list(self.tmpdir.glob("bob-install-result.*")), [])
+
+    def test_missing_commits_stay_in_the_next_digest(self) -> None:
+        self.sbox.run(**self.mac)
+        retry = self.sbox.run(**self.mac)
+        self.assertIn("up to date", retry.stdout)
+        self.assertIn("not in a Mac build yet", retry.stdout)
+
+    def test_build_warnings_join_pull_warnings(self) -> None:
+        proc = self.sbox.run(**self.mac, FAKE_CI_WARNINGS="1")
+        self.assertIn("INSTALLED WITH 1 WARNING ", proc.stdout)
+        _git(self.sbox.bobcli, "remote", "set-url", "origin", "/no/such/remote")
+        proc = self.sbox.run(**self.mac, FAKE_CI_WARNINGS="1")
+        self.assertIn("INSTALLED WITH 2 WARNINGS", proc.stdout)
+
+    def test_ui_disabled_still_reports_the_build(self) -> None:
+        proc = self.sbox.run(**self.mac, BOB_INSTALL_UI="0")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.count(self.GAP), 2, proc.stdout)
+
+    def _plan(self) -> Optional[dict]:
+        status, raw, err = _run_install_all_pty(self.sbox, cols=100, **self.mac)
+        self.assertEqual(status, 0, raw.decode("utf-8", "replace") + err.decode())
+        runs = self.sbox.state / "bob-cli" / "install-all" / "runs"
+        plans = sorted(runs.glob("*/plan.json"))
+        return json.loads(plans[-1].read_text("utf-8")) if plans else None
+
+    def _seed_history(self) -> None:
+        """Slow compiles, quick downloads, and Mac Capture builds of one minute."""
+        rows = []
+        now = datetime.now(timezone.utc)
+        for index in range(6):
+            stamp = (now - timedelta(days=6 - index)).isoformat()
+            for step, phase, secs in (
+                ("bob-cli", "crate", 2400.0),
+                ("bob-cli-ci", "bob-cli-ci", 30.0),
+                ("bob-mac-capture", "app", 60.0),
+                ("bob-mac-capture", "helper", 0.0),
+                ("bob-mac-capture", "install", 0.0),
+            ):
+                mac = step == "bob-mac-capture"
+                rows.append({
+                    "v": 1, "run": f"seed-{index}", "ts": stamp,
+                    "host": socket.gethostname(), "step": step, "phase": phase,
+                    "kind": "cold" if mac else "rebuild", "secs": secs, "waited": 0.0,
+                    "outcome": "ok", "toolchain": "unknown",
+                    "profile": "release" if mac else "", "incremental": None,
+                    "slept": False,
+                })  # fmt: skip
+        path = self.sbox.state / "bob-cli" / "install-all"
+        path.mkdir(parents=True)
+        text = "".join(json.dumps(row) + "\n" for row in rows)
+        (path / "runs.jsonl").write_text(text, encoding="utf-8")
+
+    def test_plan_adds_the_download_median_to_mac_capture(self) -> None:
+        self._seed_history()
+        plan = self._plan()
+        assert plan is not None
+        self.assertTrue(plan["shown"])
+        self.assertEqual((plan["low"], plan["high"]), (90.0, 90.0))
+
+    def test_no_estimate_without_a_build_step(self) -> None:
+        self._seed_history()
+        shutil.rmtree(self.sbox.maccap)
+        # Skip the prompt that offers to clone the missing checkout.
+        self.mac.update(
+            BOB_INSTALL_ALL_HEADER_DONE="1", BOB_INSTALL_ALL_CLONES_OFFERED="1"
+        )
+        self.assertIsNone(self._plan())
 
 
 class EarnedEtaTests(_InstallAllCase):

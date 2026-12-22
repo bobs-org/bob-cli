@@ -47,7 +47,13 @@ deploys the plugin ids in `plugins.sync` from `../bob-plugins` with
 installs `../bob-mac-capture`. During a build, one live line reports the current
 activity and elapsed time. An ETA appears only after this host has enough
 comparable build history. Cargo output is saved to a log; if a build fails, the
-installer prints a short excerpt and the log path. Confirm each named row in the
+installer prints a short excerpt and the log path.
+
+On an Apple silicon Mac the `bob-cli` step
+[downloads a Mac build](../start/install.md#on-an-apple-silicon-mac) instead of
+compiling. The build can trail `master`; the row then names the commit it
+installed and what is missing, and those commits show up again in the next
+digest. Confirm each named row in the
 summary: `bob-cli`, `bob-plugins`, `bob-mac-capture`, and `obsidian`.
 
 ```text { .no-copy title="Output while the CLI build runs" }
@@ -117,10 +123,12 @@ For `just install`, set `BOB_INSTALL_VERBOSE=1` to stream compiler output. This
 also disables the live status line. Without a terminal, or when the helper is
 unavailable, the install continues with ordinary command output.
 
-These environment variables control the optional display and its local state:
+These environment variables control the CLI source, the optional display, and its
+local state:
 
 | Variable | Effect |
 | --- | --- |
+| `BOB_INSTALL_FROM=source` | Compile the CLI even where a Mac build exists. |
 | `BOB_INSTALL_UI=0` | Disable the helper UI and digest. |
 | `BOB_INSTALL_UI_PYTHON=/path` | Use this Python interpreter when it is version 3.9 or newer. |
 | `BOB_INSTALL_VERBOSE=1` | Stream raw build and sync output; disable live build rows. |
@@ -182,7 +190,9 @@ A failed clone, a failed `just install`, or a failed plugin sync exits 1 and
 leaves earlier successful rows in place. For a build failure, inspect the log
 path printed below the error excerpt; rerun with `just install-all -v` to see
 raw build and plugin-sync output in the terminal. Rerun `just install-all` after
-fixing the reported step. If plugins copied into the vault but Obsidian did not
+fixing the reported step. If a Mac build could not be downloaded, the previous
+`bob` stays in place and the other steps still run; rerun later, or run
+`BOB_INSTALL_FROM=source just install-all` to compile. If plugins copied into the vault but Obsidian did not
 reload, the next run retries that restart. Do not pass `--force` to the Cargo
 install.
 

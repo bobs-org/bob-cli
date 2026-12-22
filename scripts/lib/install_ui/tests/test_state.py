@@ -197,6 +197,17 @@ class WatermarkTests(_StateDirCase):
         )
         self.assertTrue(json.loads(water.stdout)["dirty"])
 
+    def test_mark_installed_records_an_explicit_sha_as_clean(self) -> None:
+        repo = Path(self._tmp.name) / "checkout"
+        _init_repo(repo, dirty=True)
+        subprocess.run(
+            [sys.executable, "-B", str(PKG), "mark-installed", "-r", "bob-cli",
+             "-d", str(repo), "-S", "a" * 40],
+            check=True,
+        )  # fmt: skip
+        record = state.get_watermark("bob-cli").value
+        self.assertEqual((record["sha"], record["dirty"]), ("a" * 40, False))
+
     def test_mark_installed_always_exits_zero(self) -> None:
         env = os.environ.copy()
         env["NO_COLOR"] = "1"

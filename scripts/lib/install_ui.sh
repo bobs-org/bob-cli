@@ -44,9 +44,10 @@ install_ui() {
   "${BOB_INSTALL_UI_PYTHON}" -B "${_install_ui_repo_root}/scripts/lib/install_ui" "$@"
 }
 
-# Best-effort watermark write; silent on every failure.
+# Best-effort watermark write; silent on every failure. Pass a SHA as $3 when the
+# installed build is not the checkout's HEAD.
 install_ui_mark_installed() {
-  install_ui mark-installed --repo "$1" --dir "$2" >/dev/null 2>&1 || true
+  install_ui mark-installed --repo "$1" --dir "$2" ${3:+--sha "$3"} >/dev/null 2>&1 || true
 }
 
 # True only when the live UI can safely own stdout in this terminal.

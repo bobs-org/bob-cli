@@ -14,6 +14,7 @@ with [Install a specific Bob release](../guides/install-a-tagged-release.md).
 | Surface | What it shows |
 | --- | --- |
 | [GitHub Releases](https://github.com/bobs-org/bob-cli/releases) | Version notes and, when the train ships them, prebuilt archives |
+| [`mac-builds`](https://github.com/bobs-org/bob-cli/releases/tag/mac-builds) prerelease | Per-commit [Mac builds](#mac-builds), which are not versions |
 | Git tags | CLI: `vX.Y.Z`; embedded assets: `bob-obsidian-assets-vA.B.C`, on [bobs-org/bob-cli](https://github.com/bobs-org/bob-cli) |
 | Changelogs | CLI: root `CHANGELOG.md`; assets: `crates/bob-obsidian-assets/CHANGELOG.md`, maintained by the release train |
 | crates.io | The train is configured for Git-only releases. Install from Git or a GitHub Release |
@@ -104,6 +105,27 @@ those URLs; `cargo binstall bob-obsidian` resolves them after the crate is
 on crates.io. Until then, download the archive from the GitHub Release or
 install from Git. See
 [Install a specific Bob release](../guides/install-a-tagged-release.md).
+
+## Mac builds
+
+The `mac-builds` prerelease holds builds of `master` for Apple silicon Macs, so
+that `just install` can
+[download `bob`](../start/install.md#on-an-apple-silicon-mac) instead of
+compiling it.
+
+These builds are not versions. Publishing one creates no `vX.Y.Z` tag or changelog
+entry, never becomes the latest release, and does not use up the day's release slot.
+To install a version, use its own GitHub Release.
+
+| Property | Value |
+| --- | --- |
+| Asset name | `bob-<full commit SHA>-aarch64-apple-darwin.tar.xz` |
+| Contents | `bob`, `bob_pomodoro`, `bob_notify`, and `tmux_bob_pomodoro` |
+| Built when | A `master` commit changes the files that go into `bob` |
+| Kept | The newest 30 |
+| `bob --version` | The same commit stamp that a local build prints |
+
+[bob-cli CI](../develop/ci.md#mac-builds) describes the workflow.
 
 ## Related
 

@@ -12,6 +12,7 @@ metadata:
   status: superseded-in-part
   superseded_by:
     - decisions/release-bumps-merge-back
+    - decisions/mac-bob-comes-from-ci-builds
 ---
 
 # bob-cli Releases Ride a Daily Train
@@ -22,6 +23,9 @@ metadata:
 per New York day, and only after full CI passes on the exact SHA. There is no release
 PR. Agents never edit the Cargo.toml version or CHANGELOG.md; release-plz owns both.
 Agents mark CLI or JSON contract breaks with ! in the Conventional Commit subject.
+The "ships only through" claim in this paragraph is retired by
+[[decisions/mac-bob-comes-from-ci-builds]] for per-commit Mac builds, which are not
+versions; the train still ships every version.
 
 **Why.** The research report
 research:202610/crates_io_daily_release_train/crates_io_daily_release_train.md

@@ -39,6 +39,10 @@ PAUSE_DOC_URL = "https://bobs-org.github.io/develop/releases/pause-and-resume-re
 RECOVER_DOC_URL = "https://bobs-org.github.io/develop/releases/recover-a-failed-release/"
 GUARD_REF_URL = "https://bobs-org.github.io/develop/releases/reference/#daily-guard"
 
+# Rolling prerelease of per-commit Mac builds (.github/workflows/mac-build.yml).
+# It is not a version, so it never counts as the day's release.
+MAC_BUILDS_TAG = "mac-builds"
+
 NY_TZ = ZoneInfo("America/New_York")
 USER_AGENT = "bob-cli-release-train/1.0 (+https://github.com/bobs-org/bob-cli)"
 
@@ -143,10 +147,12 @@ def parse_index_pubtimes(index_text: str) -> _dt.datetime | None:
 
 
 def parse_gh_releases_json(payload: str) -> _dt.datetime | None:
-    """Return the newest `createdAt` from `gh release list --json` output.
+    """Return the newest `createdAt` from a release list.
 
-    Drafts and prereleases are included (the CLI returns them unless asked
-    to exclude them). Returns None when the list is empty.
+    Accepts both REST (`tag_name`, `created_at`) and `gh release list --json`
+    (`tagName`, `createdAt`) payloads. Drafts and prereleases are included,
+    except the rolling `mac-builds` prerelease. Returns None when nothing
+    counts.
     """
     try:
         releases = json.loads(payload)
@@ -157,6 +163,8 @@ def parse_gh_releases_json(payload: str) -> _dt.datetime | None:
     latest: _dt.datetime | None = None
     for item in releases:
         if not isinstance(item, dict):
+            continue
+        if (item.get("tagName") or item.get("tag_name")) == MAC_BUILDS_TAG:
             continue
         raw = item.get("createdAt") or item.get("created_at")
         if not isinstance(raw, str) or not raw:
@@ -392,7 +400,7 @@ def fetch_rehearsal_last_release(repo: str | None = None) -> tuple[_dt.datetime 
     else:
         rest_error = "repository is unknown (pass --repo or set GITHUB_REPOSITORY)"
 
-    command = ["gh", "release", "list", "--limit", "100", "--json", "createdAt,isDraft,isPrerelease"]
+    command = ["gh", "release", "list", "--limit", "100", "--json", "createdAt,isDraft,isPrerelease,tagName"]
     if repo:
         command.extend(["--repo", repo])
     try:

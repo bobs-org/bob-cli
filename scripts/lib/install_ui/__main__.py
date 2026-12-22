@@ -38,7 +38,11 @@ def cmd_mark_installed(args: argparse.Namespace) -> int:
         if not snap.ok:
             _warn(f"install_ui: {snap.error}")
             return 0
-        written = state.write_watermark(args.repo, snap.value)
+        record = dict(snap.value)
+        if args.sha:
+            # A CI build: its commit was clean, whatever this checkout looks like.
+            record.update(sha=args.sha, dirty=False)
+        written = state.write_watermark(args.repo, record)
         if not written.ok:
             _warn(f"install_ui: {written.error}")
         return 0
@@ -336,6 +340,12 @@ def _build_parser() -> argparse.ArgumentParser:
         required=True,
         metavar="NAME",
         help="Repository name (bob-cli, bob-plugins, bob-mac-capture).",
+    )
+    mark.add_argument(
+        "-S", "--sha",
+        default="",
+        metavar="SHA",
+        help="Installed commit, when it is not the checkout's HEAD.",
     )
     mark.set_defaults(func=cmd_mark_installed)
 

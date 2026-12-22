@@ -27,7 +27,8 @@ just install
 That installs `bob` (and its compatibility binaries) into
 `${CARGO_INSTALL_ROOT:-${CARGO_HOME:-~/.cargo}}` and runs
 `bob completion install`. Put that `bin` directory on `PATH`. Do not pass
-`--force` to these installs.
+`--force` to these installs. On an Apple silicon Mac it downloads a recent CI
+build instead of compiling.
 
 Install the CLI, the Obsidian plugins, and (on macOS) Mac Capture from
 sibling checkouts:
