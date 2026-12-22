@@ -219,7 +219,7 @@ the shipped SVG `d` values (a circle is a `<circle>` element).
 | Mark | Path |
 | --- | --- |
 | Log-entry tick | `M8 4.6v6.8` |
-| SASE code brackets `< >` | `M10 3.5 5.5 8l4.5 4.5 M6 3.5l4.5 4.5L6 12.5` |
+| SASE code brackets `< >` | `M6 3.5 1.5 8l4.5 4.5 M10 3.5l4.5 4.5L10 12.5` |
 | LINKS ↗ | `M4 12 12 4 M6.2 4H12v5.8` |
 | LINKED FROM ↙ | `M12 4 4 12 M4 6.2V12h5.8` |
 | DEPENDS ON chain | `M6.5 9.5 9.5 6.5 M5.2 7.2 3.4 9a2.8 2.8 0 0 0 4 4l1.8-1.8 M10.8 8.8 12.6 7a2.8 2.8 0 0 0-4-4L6.8 4.8` |

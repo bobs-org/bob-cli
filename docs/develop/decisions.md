@@ -6958,7 +6958,7 @@ yields tasks, reqs, links, or drawers.
 
 The mark is the paired angle brackets `< >` monochrome stroke glyph in the shared stroke
 family (`16×16` viewBox, `fill="none"`, `stroke="black"`, `stroke-width="1.75"`, round
-caps and joins). Path: `M10 3.5 5.5 8l4.5 4.5 M6 3.5l4.5 4.5L6 12.5`. The `sase-block`
+caps and joins). Path: `M6 3.5 1.5 8l4.5 4.5 M10 3.5l4.5 4.5L10 12.5`. The `sase-block`
 ink tier is `--text-muted` at opacity `0.95`. At rest the opener hides the fence run and
 `sase` info text, showing `< >` in the slot. Marks stay display-only.
 
