@@ -7,6 +7,7 @@ use super::output::{
 };
 use super::*;
 use crate::native::capture_active_tasks;
+use crate::native::capture_language::{classify_project_row, ProjectRow};
 use crate::native::projects::CatalogState;
 use crate::native::task_fields;
 use crate::native::task_log_stamp::task_log_stamp;
@@ -289,35 +290,16 @@ pub(super) fn plan_project_note_item(
             let Some(owner) = parsed.sub_bullets.get(*owner_index) else {
                 continue;
             };
-            if owner.move_task.is_some() || owner.move_choice.is_some() {
-                continue;
-            }
-            let owner_body = owner.body.trim();
-            let (checkbox, _) =
-                crate::native::capture_language::split_leading_checkbox(
-                    owner_body,
-                );
-            if owner.task_id.is_some() || checkbox.is_some() {
-                continue;
-            }
-            let bold_title =
-                crate::native::capture_drawers::drawer_body_title(owner_body)
-                    .filter(|(_, marker)| {
-                        *marker
-                    == crate::native::capture_drawers::DrawerMarker::Bold
-                    })
-                    .map(|(title, _)| title.to_string());
-            let Some(title) = bold_title else {
+            let has_notes = !nested.is_empty() || clipped.contains(owner_index);
+            let ProjectRow::Section { title } =
+                classify_project_row(owner, has_notes)
+            else {
                 continue;
             };
             if crate::native::capture_project_note::normalize_project_section_title(
                 &title,
             ) == "tasks"
             {
-                continue;
-            }
-            let owner_has_clip = clipped.contains(owner_index);
-            if nested.is_empty() && !owner_has_clip {
                 continue;
             }
             section_indices.insert(*owner_index);

@@ -548,6 +548,19 @@ pub(crate) struct DraftResolution {
     pub(crate) span: Option<(usize, usize)>,
 }
 
+/// Whose relationship one modifier is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum RelationshipOwner {
+    /// The item itself: its new task or its selected existing task.
+    #[default]
+    Item,
+    /// The task row of a new project that shares the modifier's line.
+    ProjectRow,
+    /// A line of a new project that is not a task row, so nothing owns the
+    /// modifier. The line is already diagnosed.
+    Misplaced,
+}
+
 /// One complete `&note:block-id` modifier on an item, in source order.
 /// Additive schema-version-1 data: the discovery and writer phases add
 /// resolution results without changing these lexical fields. A
@@ -573,6 +586,9 @@ pub(crate) struct DependencyEntry {
     /// Whole-modifier range, sigil included.
     pub(crate) start: usize,
     pub(crate) end: usize,
+    /// Internal: a new project's rows own their own modifiers.
+    #[serde(skip)]
+    pub(crate) owner: RelationshipOwner,
 }
 
 /// One complete `*note:block-id` modifier. Its wire shape matches
@@ -625,6 +641,9 @@ pub(crate) struct RelationEntry {
     /// Label text end, when a label was typed.
     #[serde(skip)]
     pub(crate) label_end: Option<usize>,
+    /// Internal: a new project's rows own their own modifiers.
+    #[serde(skip)]
+    pub(crate) owner: RelationshipOwner,
 }
 
 /// One whole-item `!note:block-id` completion token, in lexical form.

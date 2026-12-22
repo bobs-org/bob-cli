@@ -453,7 +453,27 @@ fn capture(
     let _request_scope = request_context::RequestScope::enter();
     let routing = load_capture_routing(request.no_ref);
     let (batch, pull_in) = plan_with_pull_in(&mut request, routing.as_ref())?;
+    refuse_unwired_row_relationships(&batch)?;
     capture_finish(request, expected_clip_sha256, batch, pull_in)
+}
+
+/// Refuse a draft whose new project rows own relationship modifiers, live
+/// and in a dry run alike, before anything is written. The parsers already
+/// give each modifier its row, but the planner does not wire them yet, so a
+/// capture would create the project and silently drop the links. This is
+/// the only gate: remove it once the planner writes them end to end.
+fn refuse_unwired_row_relationships(
+    batch: &PlannedCaptureBatch,
+) -> Result<(), CaptureError> {
+    let Some(raw) = batch.unwired_row_relationship.as_deref() else {
+        return Ok(());
+    };
+    Err(CaptureError::usage_code(
+        format!(
+            "`{raw}` is on a new project's task, which `bob capture` cannot link yet (`project_relationships_unsupported`); create the project first, then add the link"
+        ),
+        "project_relationships_unsupported",
+    ))
 }
 
 #[cfg(test)]

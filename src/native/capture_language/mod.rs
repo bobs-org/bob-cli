@@ -39,6 +39,7 @@ pub(crate) mod notebook;
 pub(crate) mod past;
 pub(crate) mod place;
 mod pomodoro_literal;
+mod project_relationships;
 mod project_tasks;
 pub(crate) mod record;
 pub(crate) mod record_ref;
@@ -340,7 +341,9 @@ pub(crate) use self::notebook::{
     NotebookSectionResolution,
 };
 pub(crate) use self::pomodoro_literal::canonicalize_exact_name;
-pub(crate) use self::project_tasks::split_leading_checkbox;
+pub(crate) use self::project_tasks::{
+    classify_project_row, split_leading_checkbox, ProjectRow,
+};
 pub(crate) use self::record::album_task_home_invalid_message;
 pub(crate) use self::record::candidate_collection_routes;
 pub(crate) use self::record::candidate_dirs;

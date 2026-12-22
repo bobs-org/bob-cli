@@ -14,6 +14,9 @@ use super::move_bullet::MoveBulletInvalid;
 use super::pomodoro_literal::{
     canonicalize_exact_name, lex_exact_name_after_hash, opens_exact_name,
 };
+use super::project_relationships::{
+    assign_row_relationships, parent_line_relationships,
+};
 use super::project_tasks::*;
 use super::req_bullets::{
     invalid_child_line_message, is_deep_placeholder_row, leading_checkbox,
@@ -1097,6 +1100,11 @@ pub(super) fn parse_capture_item_with_sase<'a>(
             if let Some(code) = super::move_bullet::code_for_message(&error) {
                 return Err(CaptureItemParseError::coded(code, error));
             }
+            if let Some(code) =
+                super::project_relationships::code_for_message(&error)
+            {
+                return Err(CaptureItemParseError::coded(code, error));
+            }
             // An unfinished ` :` / ` ^` names no ID: like the list
             // path, it reports `invalid_project_task_id`. The checkbox
             // copy starts "` :<id>` makes", so the " needs" tail keeps
@@ -2160,6 +2168,7 @@ fn parse_list_bullet_item<'a>(
                 clip: None,
                 source: None,
                 slot: false,
+                relationships: None,
             },
             directive_occurrences,
             line_number,
@@ -3084,7 +3093,8 @@ fn parse_capture_item_masked<'a>(
     // remaining tokens unchanged. Ownership is decided once the finished
     // item kind is known; ownerless items retry after `@@` inheritance in
     // draft resolution.
-    let item_dependencies = scan_item_dependencies(item);
+    let (item_dependencies, relationship_lines) =
+        scan_item_relationship_lines(item);
     let invalid = [
         item_dependencies
             .invalid
@@ -3767,6 +3777,7 @@ fn parse_capture_item_masked<'a>(
                 clip: None,
                 source: None,
                 slot: false,
+                relationships: None,
             },
             directive_occurrences,
             line_number,
@@ -4408,6 +4419,16 @@ fn parse_capture_item_masked<'a>(
             }
         }
     }
+    // A new project owns no relationships: its rows do. Only the parent
+    // line's modifiers go to the item, where the ownership check below
+    // refuses them.
+    let rows_own_relationships =
+        matches!(kind, CaptureKind::ProjectNote { .. });
+    let item_dependencies = if rows_own_relationships {
+        parent_line_relationships(&relationship_lines)
+    } else {
+        item_dependencies
+    };
     let (dependencies, dependency_target) = execution_item_dependencies(
         &item_dependencies,
         &kind,
@@ -4416,6 +4437,22 @@ fn parse_capture_item_masked<'a>(
         has_creation_modifiers,
         local_destination_marker.as_deref(),
     )?;
+    if rows_own_relationships {
+        // A row's modifiers deferred the missing-text gate above for an
+        // item that might still inherit its owner; a project never does.
+        if parent_outcome.body.is_empty() {
+            return Err(missing_text_error());
+        }
+        if let Some(misplaced) = assign_row_relationships(
+            &relationship_lines,
+            item.source,
+            &mut sub_bullets,
+        )
+        .first()
+        {
+            return Err(misplaced.message.clone());
+        }
+    }
     Ok(parsed_capture_item_outcome(
         item,
         ParsedCaptureText {

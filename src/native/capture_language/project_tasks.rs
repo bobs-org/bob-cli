@@ -112,6 +112,50 @@ pub(crate) fn split_leading_checkbox(trimmed: &str) -> (Option<char>, &str) {
     (Some(status), rest.trim_start())
 }
 
+/// What one first-level bullet of a sealed project note becomes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ProjectRow {
+    /// `- ^id` / `- :id`: an open task moved from the parent note.
+    Move,
+    /// `- ^^`: moves chosen after Return.
+    Choice,
+    /// A whole-bold bullet with notes: a `##` section.
+    Section { title: String },
+    /// Everything else: a new task under `## Tasks`.
+    Task,
+}
+
+/// Classify one first-level project bullet. The renderer and both parsers
+/// decide what counts as a new task here, so a modifier can never belong to
+/// a row the renderer writes as something else.
+///
+/// `has_notes` is whether nested bullets or the bullet's own clipboard rows
+/// follow it. A task ID or a leading checkbox keeps a bold bullet a task.
+pub(crate) fn classify_project_row(
+    owner: &AuthoredSubBullet,
+    has_notes: bool,
+) -> ProjectRow {
+    use crate::native::capture_drawers::{drawer_body_title, DrawerMarker};
+
+    if owner.move_task.is_some() {
+        return ProjectRow::Move;
+    }
+    if owner.move_choice.is_some() {
+        return ProjectRow::Choice;
+    }
+    let body = owner.body.trim();
+    if has_notes
+        && owner.task_id.is_none()
+        && split_leading_checkbox(body).0.is_none()
+        && let Some((title, DrawerMarker::Bold)) = drawer_body_title(body)
+    {
+        return ProjectRow::Section {
+            title: title.to_string(),
+        };
+    }
+    ProjectRow::Task
+}
+
 pub(crate) fn invalid_project_task_id_charset_error(raw: &str) -> String {
     format!("task ID `{raw}` may use only A-Z, a-z, 0-9 or '-'")
 }
@@ -146,15 +190,34 @@ fn is_trailing_id_run_member(token: &str) -> bool {
 /// token parses as a project-note route marker (`@route^id@` /
 /// `@route:id@` and named seals). The whole item takes the trailing-run
 /// ID rule then, even when the parent line carries no marker itself.
+/// Relationship modifiers may trail the seal, like any other marker.
 pub(crate) fn child_line_seals_project_note(body: &str) -> bool {
-    body.split_whitespace().last().is_some_and(|last| {
-        super::tokens::parse_terminal_route_token(last)
+    fn is_seal(token: &str) -> bool {
+        super::tokens::parse_terminal_route_token(token)
             .ok()
             .flatten()
             .is_some_and(|route| {
                 matches!(route.kind, CaptureKind::ProjectNote { .. })
             })
-    })
+    }
+    if body.split_whitespace().last().is_some_and(is_seal) {
+        return true;
+    }
+    if !body.contains('@') || !body.contains(['&', '*', '~']) {
+        return false;
+    }
+    let line = RawLine {
+        text: body,
+        start: 0,
+        end: body.len(),
+    };
+    let (tokens, _) = super::dependencies::extract_line_dependencies(
+        super::editor_parse::tokenize_line_with_spans(&line),
+        body,
+        0,
+        false,
+    );
+    tokens.last().is_some_and(|token| is_seal(token.text))
 }
 
 /// Remove one trailing-run task ID token from `tokens`: the last ID-lex
@@ -627,6 +690,49 @@ mod tests {
         for (token, expected) in cases {
             assert_eq!(lex_project_task_id(token), *expected, "{token}");
         }
+    }
+
+    #[test]
+    fn a_child_seal_counts_past_trailing_relationships() {
+        for body in [
+            "Book @home^trip@",
+            "Book @home:trip@#deep",
+            "Book @home^trip@ &home:milk",
+            "Book ^book @home^trip@ &home:milk *home:bank ~^book|why",
+            "Book @home^trip@ &\"my note\":milk",
+        ] {
+            assert!(child_line_seals_project_note(body), "{body}");
+        }
+        for body in [
+            "Book &home:milk",
+            "Book @home^trip &home:milk",
+            "Book @home^trip@ and &home:milk",
+            "Ask @home^trip@ about **milk**",
+        ] {
+            assert!(!child_line_seals_project_note(body), "{body}");
+        }
+    }
+
+    #[test]
+    fn rows_classify_by_marker_then_id_checkbox_and_bold_title() {
+        let bold = AuthoredSubBullet::new("**Research**", AuthoredDepth::FIRST);
+        let section = ProjectRow::Section {
+            title: "Research".to_string(),
+        };
+        assert_eq!(classify_project_row(&bold, true), section);
+        assert_eq!(classify_project_row(&bold, false), ProjectRow::Task);
+        let mut named = bold.clone();
+        named.task_id = Some(ProjectTaskId {
+            block_id: "research".to_string(),
+            link: false,
+        });
+        assert_eq!(classify_project_row(&named, true), ProjectRow::Task);
+        let checked =
+            AuthoredSubBullet::new("[ ] **Research**", AuthoredDepth::FIRST);
+        assert_eq!(classify_project_row(&checked, true), ProjectRow::Task);
+        let mut choice = AuthoredSubBullet::new("", AuthoredDepth::FIRST);
+        choice.move_choice = Some(MoveChoiceBullet { range: (0, 2) });
+        assert_eq!(classify_project_row(&choice, false), ProjectRow::Choice);
     }
 
     #[test]

@@ -1323,6 +1323,32 @@ pub(crate) struct MoveChoiceBullet {
     pub(crate) range: (usize, usize),
 }
 
+/// The relationship modifiers one new task row owns, split by family and
+/// kept in typed order. A sealed project note is the only item whose rows
+/// own their own; every other item keeps them on [`ParsedCaptureText`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct RowRelationships {
+    pub(crate) dependencies: Vec<ParsedDependency>,
+    pub(crate) blocked_tasks: Vec<ParsedDependency>,
+    pub(crate) relations: Vec<ParsedRelation>,
+}
+
+impl RowRelationships {
+    /// The first typed modifier, for refusals that name one.
+    pub(crate) fn first_raw(&self) -> Option<&str> {
+        let tasks = self.dependencies.iter().chain(&self.blocked_tasks);
+        tasks
+            .map(|entry| (entry.span, entry.raw.as_str()))
+            .chain(
+                self.relations
+                    .iter()
+                    .map(|entry| (entry.span, entry.raw.as_str())),
+            )
+            .min_by_key(|(span, _)| *span)
+            .map(|(_, raw)| raw)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AuthoredSubBullet {
     pub(crate) body: String,
@@ -1352,6 +1378,9 @@ pub(crate) struct AuthoredSubBullet {
     /// the bullet. A slot is structural, not an empty note that later
     /// filtering may drop.
     pub(crate) slot: bool,
+    /// Relationship modifiers this first-level task row owns. Set only in
+    /// a sealed project note, once its rows are final.
+    pub(crate) relationships: Option<Box<RowRelationships>>,
 }
 
 impl AuthoredSubBullet {
@@ -1367,6 +1396,7 @@ impl AuthoredSubBullet {
             clip: None,
             source: None,
             slot: false,
+            relationships: None,
         }
     }
 }

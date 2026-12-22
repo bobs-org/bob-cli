@@ -992,6 +992,7 @@ pub(crate) fn slot_bullet(
             ordinal,
         }),
         slot: true,
+        relationships: None,
     })
 }
 
@@ -1483,6 +1484,7 @@ pub(crate) fn resolve_line_owned_clips(
                         clip: None,
                         source: None,
                         slot: site.is_slot,
+                        relationships: None,
                     };
                     bullet_clip_destination(
                         &bullet,

@@ -38,7 +38,9 @@ use chrono::{
 use chrono_tz::Tz;
 
 use super::capture_dependency_tasks::has_hide_tag;
-use super::capture_language::{split_leading_checkbox, AuthoredSubBullet};
+use super::capture_language::{
+    classify_project_row, split_leading_checkbox, AuthoredSubBullet, ProjectRow,
+};
 use super::note_tasks::{NoteTaskSettings, TaskStatusType};
 use super::projects::edits::normalize_prj_is_blocked_tag;
 use super::task_block_layout::{
@@ -436,37 +438,28 @@ pub(crate) fn render_project_note_with_clips(
     let mut sections: Vec<SectionEntry> = Vec::new();
     let mut section_index: HashMap<String, usize> = HashMap::new();
     for group in &groups {
-        if group.owner.move_task.is_some() {
+        // A bold owner with nested lines is a `##` section; a bold owner
+        // carrying its own `%c` is also a section even without nested
+        // lines, so `- **Research** %c` lands under `## Research`.
+        let owner_clip_lines: Vec<String> =
+            clips.get(&group.owner_index).cloned().unwrap_or_default();
+        let has_notes =
+            !group.nested.is_empty() || !owner_clip_lines.is_empty();
+        let row = classify_project_row(group.owner, has_notes);
+        if row == ProjectRow::Move {
             move_slots.push(ProjectNoteMoveSlot {
                 source_index: group.owner_index,
                 slot: task_entries + move_slots.len(),
             });
             continue;
         }
-        if group.owner.move_choice.is_some() {
+        if row == ProjectRow::Choice {
             // `- ^^` contributes nothing until `cli-execute` splices picks.
             continue;
         }
-        let owner_body = group.owner.body.trim();
-        let (checkbox, bare) = split_leading_checkbox(owner_body);
+        let (checkbox, bare) = split_leading_checkbox(group.owner.body.trim());
         let named = group.owner.task_id.as_ref();
-        let bold_section =
-            crate::native::capture_drawers::drawer_body_title(owner_body)
-                .filter(|(_, marker)| {
-                    *marker
-                        == crate::native::capture_drawers::DrawerMarker::Bold
-                })
-                .map(|(title, _)| title.to_string());
-        // A bold owner with nested lines is a `##` section; a bold owner
-        // carrying its own `%c` is also a section even without nested
-        // lines, so `- **Research** %c` lands under `## Research`.
-        let owner_clip_lines: Vec<String> =
-            clips.get(&group.owner_index).cloned().unwrap_or_default();
-        if named.is_none()
-            && checkbox.is_none()
-            && (!group.nested.is_empty() || !owner_clip_lines.is_empty())
-            && let Some(title) = bold_section
-        {
+        if let ProjectRow::Section { title } = row {
             let normalized = normalize_project_section_title(&title);
             // Section entries sit at the section's left edge; anything
             // deeper keeps its authored shape beneath its entry. Slots

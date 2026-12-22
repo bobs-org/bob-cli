@@ -170,6 +170,7 @@ pub(crate) fn link_existing_task(
             req_outcomes: Vec::new(),
             mail_close: None,
             agent: None,
+            unwired_row_relationship: None,
         };
         commit_capture_batch(&mut batch, bob_dir)?;
     }

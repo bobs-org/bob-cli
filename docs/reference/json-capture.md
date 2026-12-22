@@ -375,6 +375,17 @@ Refusals surface as inline diagnostics (`local_ref_no_previous`,
 `local_dependency_cycle`); `&:id` and `&^note:id` carry a rewrite to
 `&^id` when the draft names it.
 
+In a sealed project-note item, a modifier on a first-level task bullet
+belongs to that task. It stays in the same flat arrays in source order,
+with no `dependency_target` and no `dependency_target` need, because the
+item itself owns nothing. A draft-local one reports `draft_ref` without
+`resolved_item`, `resolved_text`, or `resolved_span`. A modifier on any
+other child line reports `misplaced_project_relationship` over its own
+range. `bob capture` does not write row-owned modifiers yet: it fails with
+code `project_relationships_unsupported`, in a dry run too, and writes
+nothing. Contract:
+[Relationships on a new project's tasks](../capture.md#project-task-relationships).
+
 ### Draft-local references {#draft-local-refs}
 
 All four sigils accept draft-local targets, recognized only where the

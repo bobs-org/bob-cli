@@ -142,6 +142,10 @@ pub(super) struct PlannedCaptureBatch {
     /// The agent that signed at least one record-note bullet in this
     /// batch. `None` when no signer resolved or nothing was signed.
     pub(super) agent: Option<crate::native::agent_signature::AgentSignature>,
+    /// The first relationship modifier a new project's task row owns, as
+    /// typed. The planner does not wire these yet, so `capture` refuses the
+    /// batch while this is set.
+    pub(super) unwired_row_relationship: Option<String>,
 }
 
 /// One reference item's staged ref job plus its position in the
@@ -429,6 +433,11 @@ fn plan_capture_batch_inner(
         .map(|item| item.template_row.clone())
         .collect();
     let mut parsed_items = parsed_draft.items;
+    let unwired_row_relationship = parsed_items
+        .iter()
+        .flat_map(|item| &item.parsed.sub_bullets)
+        .find_map(|row| row.relationships.as_deref()?.first_raw())
+        .map(str::to_string);
     // Draft-local pre-pass (grammar 53): standalone trailing `^id`
     // naming and the `DraftTargetTable` with every refusal. Backward
     // references resolve to staged identities in Pass 1; forward
@@ -1690,6 +1699,7 @@ fn plan_capture_batch_inner(
         &mut items,
     );
     Ok(PlannedCaptureBatch {
+        unwired_row_relationship,
         clip_sha256: clip_snapshot.digest(),
         items,
         read_guards: std::mem::take(&mut planner.read_guards),
@@ -8493,6 +8503,7 @@ fn merged_drawer_clip_carrier(header: AuthoredSubBullet) -> AuthoredSubBullet {
         clip: header.clip,
         source: header.source,
         slot: true,
+        relationships: None,
     }
 }
 

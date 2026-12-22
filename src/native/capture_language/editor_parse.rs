@@ -10,6 +10,10 @@ use super::markers::*;
 use super::model::*;
 use super::move_bullet::MoveBulletHit;
 use super::move_bullet::MoveBulletInvalid;
+use super::project_relationships::{
+    assign_row_relationships, parent_line_relationships, relationship_owner,
+    MisplacedReason, MISPLACED_PROJECT_RELATIONSHIP_CODE,
+};
 use super::project_tasks::*;
 use super::req_bullets::{
     checkbox_range, invalid_child_line_message, is_deep_placeholder_row,
@@ -1741,15 +1745,19 @@ fn attach_draft_ref_diagnostics(
     for diagnostic in table.duplicate_diagnostics() {
         push_draft_diagnostic(items, diagnostic);
     }
-    // Resolve every draft ref; resolved `&` / `*` edges feed the cycle
-    // check as (dependent, prerequisite) pairs.
+    // Resolve every draft ref the item itself owns; resolved `&` / `*`
+    // edges feed the cycle check as (dependent, prerequisite) pairs. A
+    // project row's references are not resolved here: reading them as the
+    // item's would point `&-` at the previous item, not the previous task.
     let mut edges: Vec<(usize, usize)> = Vec::new();
     for index in 0..items.len() {
         let pending = {
             let item = &items[index];
             let mut pending = Vec::new();
             for (position, entry) in item.dependencies.iter().enumerate() {
-                if let Some(draft_ref) = entry.draft_ref.as_ref() {
+                if entry.owner == RelationshipOwner::Item
+                    && let Some(draft_ref) = entry.draft_ref.as_ref()
+                {
                     pending.push((
                         DependencyKind::Dependency,
                         position,
@@ -1763,7 +1771,9 @@ fn attach_draft_ref_diagnostics(
                 }
             }
             for (position, entry) in item.blocked_tasks.iter().enumerate() {
-                if let Some(draft_ref) = entry.draft_ref.as_ref() {
+                if entry.owner == RelationshipOwner::Item
+                    && let Some(draft_ref) = entry.draft_ref.as_ref()
+                {
                     pending.push((
                         DependencyKind::BlockedTask,
                         position,
@@ -1777,7 +1787,9 @@ fn attach_draft_ref_diagnostics(
                 }
             }
             for (position, entry) in item.relations.iter().enumerate() {
-                if let Some(draft_ref) = entry.draft_ref.as_ref() {
+                if entry.owner == RelationshipOwner::Item
+                    && let Some(draft_ref) = entry.draft_ref.as_ref()
+                {
                     let sigil = match entry.direction {
                         RelationDirection::To => "~",
                         RelationDirection::From => "~~",
@@ -6214,6 +6226,7 @@ pub(super) fn parse_editor_list_item<'a>(
                 clip: None,
                 source: None,
                 slot: false,
+                relationships: None,
             },
             directive_occurrences,
             line_number,
@@ -6959,6 +6972,13 @@ pub(super) fn parse_editor_item_inner<'a>(
     // needs, and mode rejections resolve once the item's marker is known.
     let mut item_dependencies = ItemDependencySet::default();
     item_dependencies.absorb(&parent_parse.dependencies);
+    // The same modifiers line by line, for the rows of a new project.
+    let mut relationship_lines: Vec<LineRelationships> = Vec::new();
+    relationship_lines.extend(LineRelationships::from_line(
+        parent_line.start,
+        None,
+        &parent_parse.dependencies,
+    ));
 
     let caret = classify_caret_item(item, parent_line, has_clip);
 
@@ -7165,6 +7185,11 @@ pub(super) fn parse_editor_item_inner<'a>(
             line_number,
         );
         item_dependencies.absorb(&child_parse.dependencies);
+        relationship_lines.extend(LineRelationships::from_line(
+            raw.start,
+            Some(authored.depth),
+            &child_parse.dependencies,
+        ));
         declarations.extend(global_declarations_from_tokens(
             child_parse.declarations,
             line_number,
@@ -7341,6 +7366,7 @@ pub(super) fn parse_editor_item_inner<'a>(
                         clip: None,
                         source: None,
                         slot: false,
+                        relationships: None,
                     },
                     directive_occurrences,
                     line_number,
@@ -7747,7 +7773,11 @@ pub(super) fn parse_editor_item_inner<'a>(
     // offer form for the unused-`#pomodoro` diagnostic, which execution
     // only reports for the create form.
     let is_create_note = mode == EditorMode::ProjectNote;
-    if is_create_note || mode == EditorMode::PomodoroProjectNote {
+    // Kept apart from the mode, which an unfinished ID or move turns
+    // `Incomplete` while the item is still a sealed project.
+    let sealed_project =
+        is_create_note || mode == EditorMode::PomodoroProjectNote;
+    if sealed_project {
         let mut pass = ProjectTaskPass::new();
         let mut has_pending_colon_link = false;
         if let Some(message) = pass.check_parent(&body) {
@@ -8513,8 +8543,13 @@ pub(super) fn parse_editor_item_inner<'a>(
     // `@route:id` alongside modifiers is the narrow colon alias for the
     // same; anything else with a dependent resolves to a new task (or an
     // ownerless incomplete), while section bullets, note constructions,
-    // ledger links, and session operators reject the modifiers.
+    // ledger links, and session operators reject the modifiers. A sealed
+    // project refuses only its own line's: each task row owns the ones on
+    // its line, assigned below once the rows are final.
     let mut dependency_target: Option<DependencyTarget> = None;
+    let rows_own_relationships = sealed_project && !has_caret_item;
+    let parent_relationships = rows_own_relationships
+        .then(|| parent_line_relationships(&relationship_lines));
     if !item_dependencies.is_empty() {
         diagnostics
             .extend(invalid_relationship_diagnostics(&item_dependencies));
@@ -8538,7 +8573,15 @@ pub(super) fn parse_editor_item_inner<'a>(
             })
             && body.is_empty())
             || (caret_aliased && mode == EditorMode::PomodoroLink);
-        if has_explicit_toggle {
+        if let Some(own) = parent_relationships.as_ref() {
+            if !own.is_empty() {
+                diagnostics.push(dependency_unsupported_target_diagnostic(
+                    EditorMode::ProjectNote,
+                    None,
+                    own.sigil(),
+                ));
+            }
+        } else if has_explicit_toggle {
             diagnostics.push(invalid_dependency_target_diagnostic(
                 local_destination_marker.as_deref().unwrap_or("@route+id"),
                 spans.iter().find_map(|span| {
@@ -8741,6 +8784,9 @@ pub(super) fn parse_editor_item_inner<'a>(
             });
         }
         if dependency_target.is_none()
+            && !parent_relationships
+                .as_ref()
+                .is_some_and(ItemDependencySet::is_empty)
             && !matches!(
                 mode,
                 EditorMode::Task
@@ -8926,6 +8972,51 @@ pub(super) fn parse_editor_item_inner<'a>(
         &mut spans,
         &mut diagnostics,
     );
+    let mut dependencies = item_dependencies.dependency_entries();
+    let mut blocked_tasks = item_dependencies.blocked_task_entries();
+    let mut relations = item_dependencies.relation_entries();
+    if rows_own_relationships && !relationship_lines.is_empty() {
+        for misplaced in assign_row_relationships(
+            &relationship_lines,
+            item.source,
+            &mut sub_bullets,
+        ) {
+            // The ID and move rules already refuse a row that names a task
+            // without text or adds text to a move: one error per line.
+            let refused_line = matches!(
+                misplaced.reason,
+                MisplacedReason::Move | MisplacedReason::NoTaskText
+            ) && item.lines.iter().any(|line| {
+                let line = line.raw.start..line.raw.end;
+                line.contains(&misplaced.start)
+                    && diagnostics.iter().any(|diagnostic| {
+                        diagnostic.severity == Severity::Error
+                            && diagnostic
+                                .range
+                                .is_some_and(|(start, _)| line.contains(&start))
+                    })
+            });
+            if refused_line {
+                continue;
+            }
+            diagnostics.push(Diagnostic {
+                severity: Severity::Error,
+                code: MISPLACED_PROJECT_RELATIONSHIP_CODE,
+                message: misplaced.message,
+                range: Some((misplaced.start, misplaced.end)),
+                rewrite: None,
+            });
+        }
+        let owner = |start: usize| {
+            relationship_owner(start, parent_line.end, &sub_bullets)
+        };
+        for entry in dependencies.iter_mut().chain(&mut blocked_tasks) {
+            entry.owner = owner(entry.start);
+        }
+        for entry in &mut relations {
+            entry.owner = owner(entry.start);
+        }
+    }
     // A note-less `@route+id` whose only bullets were empty requirement
     // placeholders reads like `@route+id` plus a marker-only `- ` row:
     // the same task toggle `bob capture` executes.
@@ -9047,9 +9138,9 @@ pub(super) fn parse_editor_item_inner<'a>(
             pomodoro_merge: None,
             pomodoro_close,
             pomodoro_past: None,
-            dependencies: item_dependencies.dependency_entries(),
-            blocked_tasks: item_dependencies.blocked_task_entries(),
-            relations: item_dependencies.relation_entries(),
+            dependencies,
+            blocked_tasks,
+            relations,
             dependency_target,
             task_complete: None,
             list: None,

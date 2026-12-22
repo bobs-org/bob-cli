@@ -116,6 +116,7 @@ mod project_close;
 mod project_note;
 mod project_note_offer;
 mod project_pull_in;
+mod project_relationships;
 mod prose_home;
 mod record;
 mod r#ref;

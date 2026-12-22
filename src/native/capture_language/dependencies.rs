@@ -14,15 +14,17 @@
 //! and `` `code` `` spans is never a modifier.
 
 use super::draft_refs::DraftRef;
-use super::editor_model::{DependencyEntry, RelationEntry, Span, SpanKind};
+use super::editor_model::{
+    DependencyEntry, RelationEntry, RelationshipOwner, Span, SpanKind,
+};
 use super::editor_parse::tokenize_line_with_spans;
 use super::markers::{
     is_escaped_priority_token, is_priority_marker_token, parse_schedule_token,
 };
 use super::model::{
-    CaptureItem, CaptureKind, ParsedDependency, ParsedDependencyTarget,
-    ParsedDependencyTargetKind, ParsedRelation, RawLine, SubBulletTarget,
-    TaskToggleIntent, Token,
+    AuthoredDepth, CaptureItem, CaptureKind, ParsedDependency,
+    ParsedDependencyTarget, ParsedDependencyTargetKind, ParsedRelation,
+    RawLine, SubBulletTarget, TaskToggleIntent, Token,
 };
 use super::relations::{scan_line_relations, RelationRef, ScannedRelation};
 
@@ -1708,6 +1710,28 @@ impl ItemDependencySet {
             || !self.relation_entries.is_empty()
     }
 
+    /// Ranges of every complete or unfinished modifier, in source order.
+    /// Malformed ones carry their own diagnostic and stay out.
+    pub(crate) fn modifier_ranges(&self) -> Vec<(usize, usize)> {
+        let mut ranges: Vec<(usize, usize)> = self
+            .entries
+            .iter()
+            .chain(&self.blocked_entries)
+            .map(|entry| (entry.start, entry.end))
+            .chain(
+                self.relation_entries
+                    .iter()
+                    .map(|entry| (entry.start, entry.end)),
+            )
+            .chain(self.partials.iter().copied())
+            .chain(self.blocked_partials.iter().copied())
+            .chain(self.relation_target_partials.iter().copied())
+            .chain(self.relation_label_partials.iter().copied())
+            .collect();
+        ranges.sort_unstable();
+        ranges
+    }
+
     pub(crate) fn has_partial_tokens(&self) -> bool {
         !self.partials.is_empty()
             || !self.blocked_partials.is_empty()
@@ -1777,6 +1801,7 @@ impl ItemDependencySet {
                 draft_resolution: None,
                 start: entry.start,
                 end: entry.end,
+                owner: RelationshipOwner::Item,
             })
             .collect()
     }
@@ -1793,6 +1818,7 @@ impl ItemDependencySet {
                 draft_resolution: None,
                 start: entry.start,
                 end: entry.end,
+                owner: RelationshipOwner::Item,
             })
             .collect()
     }
@@ -1814,8 +1840,38 @@ impl ItemDependencySet {
                 end: entry.end,
                 label_start: entry.label_start,
                 label_end: entry.label_end,
+                owner: RelationshipOwner::Item,
             })
             .collect()
+    }
+}
+
+/// One physical line's relationship modifiers, kept apart from the item's
+/// aggregate so a new project can hand them to that line's own task row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LineRelationships {
+    /// Raw line start in the draft, the same coordinate the line's bullet
+    /// carries in [`AuthoredSubBullet::source`](super::model::AuthoredSubBullet::source).
+    pub(crate) line_start: usize,
+    /// The child bullet's depth, or `None` for the parent line.
+    pub(crate) depth: Option<AuthoredDepth>,
+    pub(crate) found: ItemDependencySet,
+}
+
+impl LineRelationships {
+    /// Keep one line's modifiers, or `None` when it has none.
+    pub(crate) fn from_line(
+        line_start: usize,
+        depth: Option<AuthoredDepth>,
+        line: &LineDependencies,
+    ) -> Option<Self> {
+        let mut found = ItemDependencySet::default();
+        found.absorb(line);
+        (!found.is_empty()).then_some(Self {
+            line_start,
+            depth,
+            found,
+        })
     }
 }
 
@@ -1828,8 +1884,30 @@ pub(crate) fn scan_item_dependencies(
     item: &CaptureItem<'_>,
 ) -> ItemDependencySet {
     let mut found = ItemDependencySet::default();
+    visit_item_dependency_lines(item, |_, _, line| found.absorb(line));
+    found
+}
+
+/// [`scan_item_dependencies`], plus the same modifiers line by line in
+/// source order for the item kinds whose rows own their own.
+pub(crate) fn scan_item_relationship_lines(
+    item: &CaptureItem<'_>,
+) -> (ItemDependencySet, Vec<LineRelationships>) {
+    let mut found = ItemDependencySet::default();
+    let mut lines = Vec::new();
+    visit_item_dependency_lines(item, |line_start, depth, line| {
+        found.absorb(line);
+        lines.extend(LineRelationships::from_line(line_start, depth, line));
+    });
+    (found, lines)
+}
+
+fn visit_item_dependency_lines(
+    item: &CaptureItem<'_>,
+    mut visit: impl FnMut(usize, Option<AuthoredDepth>, &LineDependencies),
+) {
     let Some((parent, children)) = item.lines.split_first() else {
-        return found;
+        return;
     };
     let parent_tokens = tokenize_line_with_spans(&parent.raw);
     // The inline Work Log star head (`x *`) is never a Blocks partial:
@@ -1853,7 +1931,7 @@ pub(crate) fn scan_item_dependencies(
     if let Some(star) = star_head {
         parent_deps.blocked_partials.retain(|range| *range != star);
     }
-    found.absorb(&parent_deps);
+    visit(parent.raw.start, None, &parent_deps);
     // Deeper lines count only where the parsers admit them: beneath a
     // requirement chain, with list bullets counting levels after the shift.
     let admitted = super::req_bullets::admitted_authored_lines(item);
@@ -1874,9 +1952,8 @@ pub(crate) fn scan_item_dependencies(
             child_line.start,
             false,
         );
-        found.absorb(&child_deps);
+        visit(child.raw.start, Some(authored.depth), &child_deps);
     }
-    found
 }
 
 /// Complete modifiers as execution [`ParsedDependency`] values, in typed
