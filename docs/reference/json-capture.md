@@ -438,6 +438,26 @@ on the project's one item, in the same arrays an ordinary task uses:
 Contract:
 [Relationships on a new project's tasks](../capture.md#project-task-relationships).
 
+### Unresolved block links {#unresolved-block-links}
+
+`bob capture -f json`, with or without `--dry-run`, adds one entry to the
+top-level `warnings[]` for each distinct `[[note#^id]]` typed in the draft whose
+note or block ID does not exist once the capture settles:
+
+```json
+{
+  "code": "unresolved_block_link",
+  "message": "[[mac_inbox#^add-card]] finds nothing. Did you mean [[sase_bob#^add-card]]?"
+}
+```
+
+`message` is ready to show. Entries follow draft order, and the capture still
+succeeds. In a draft with several items the warning belongs to the batch, not to
+an entry of `captures[]`. A draft without broken links gets no entry, so its
+JSON is unchanged.
+
+Contract: [Block links that find nothing](../capture.md#unresolved-block-links).
+
 ### Draft-local references {#draft-local-refs}
 
 All four sigils accept draft-local targets, recognized only where the

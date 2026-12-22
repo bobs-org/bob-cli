@@ -1819,6 +1819,9 @@ pub(crate) struct ParsedCaptureDraft {
     pub(crate) items: Vec<ParsedCaptureItem>,
     pub(crate) warnings: Vec<String>,
     pub(crate) template: Option<super::template::TemplateSummary>,
+    /// The text a template draft expanded to, which is what its items say.
+    /// `None` when the typed draft is already that text.
+    pub(crate) expanded_text: Option<String>,
 }
 
 /// Additive execution metadata for one item expanded from a template row.

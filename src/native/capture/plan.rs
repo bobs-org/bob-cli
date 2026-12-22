@@ -392,6 +392,7 @@ fn plan_capture_batch_inner(
             items,
             warnings: Vec::new(),
             template: None,
+            expanded_text: None,
         }
     } else {
         parse_capture_draft_with_options(
@@ -429,6 +430,7 @@ fn plan_capture_batch_inner(
             &request.bob_dir,
         );
     let template = parsed_draft.template;
+    let expanded_text = parsed_draft.expanded_text;
     let template_rows = parsed_draft
         .items
         .iter()
@@ -1815,6 +1817,21 @@ fn plan_capture_batch_inner(
         &dependency_ctx,
         &mut items,
     );
+    // Last, so every move, repair, and settle above has already landed.
+    warnings.extend(super::unresolved_links::unresolved_block_link_warnings(
+        &dependency_ctx,
+        &planner,
+        &request.bob_dir,
+        expanded_text.as_deref().unwrap_or(&request.raw_text),
+        &applied.moves,
+        || {
+            draft_identities
+                .values()
+                .filter(|task| !task.existing)
+                .map(|task| (task.home.clone(), task.block_id.clone()))
+                .collect()
+        },
+    ));
     Ok(PlannedCaptureBatch {
         clip_sha256: clip_snapshot.digest(),
         items,

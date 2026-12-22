@@ -2045,6 +2045,7 @@ fn parse_ordinary_draft(
         items,
         warnings,
         template: None,
+        expanded_text: None,
     })
 }
 
@@ -3045,6 +3046,7 @@ fn parse_template_expansion(
         items,
         warnings: Vec::new(),
         template: Some(expansion.summary),
+        expanded_text: Some(expansion.text),
     })
 }
 

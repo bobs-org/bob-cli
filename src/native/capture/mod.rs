@@ -142,6 +142,7 @@ mod tests;
 pub(crate) mod took;
 mod transfer;
 mod transfer_pending;
+mod unresolved_links;
 
 use batch::*;
 use block_diff::*;

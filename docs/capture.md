@@ -4573,6 +4573,34 @@ See [Adding prerequisites with `&`](#adding-prerequisites-with),
 [Linking tasks with `~` and `~~`](#linking-tasks), and
 [Task dependencies §13.5](task-dependencies.md#135-consumption).
 
+### Block links that find nothing {#unresolved-block-links}
+
+A block link typed in a draft, such as `[[sase_bob#^add-card]]`, is ordinary
+text. Changing a route or an ID, or deleting a task, can leave it pointing at
+nothing. `bob capture` and `--dry-run` then add the `unresolved_block_link`
+warning:
+
+| Case | Message |
+| --- | --- |
+| One new task elsewhere has that ID | `[[mac_inbox#^add-card]] finds nothing. Did you mean [[sase_bob#^add-card]]?` |
+| The note lacks the ID | `[[sase_bob#^nope]] finds nothing. sase_bob has no ^nope.` |
+| No such note | `[[bob_trip#^prj]] finds nothing. There is no bob_trip note.` |
+
+The warning never blocks the capture, and Bob saves the text as typed. Links
+are checked against the notes as the capture leaves them, so a link to a task
+earlier or later in the same draft, to a new project's `^prj`, or to a task the
+draft moves first is fine. Any block ID counts, not only a task's.
+
+Bob suggests a link only when exactly one task created by this capture has the
+ID. It never guesses from a title or from tasks already in the vault. Each note
+and ID is reported once, in draft order.
+
+Bob stays quiet when it cannot be sure: a note name shared by several notes, a
+note it cannot read, or an attachment. It also skips `[[#^id]]` and heading
+links, links inside code, comments, or a SASE recipe, links that came from the
+clipboard, and broken links that were already in the note. The check does not
+depend on the [text mention](task-relations.md#19-text-mentions) setting.
+
 ### Completing tasks with '!'
 
 A capture item that is exactly `!note:block-id` marks that existing open
