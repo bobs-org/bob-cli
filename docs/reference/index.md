@@ -28,6 +28,7 @@ Find a command, check a vault field, or look up a JSON response.
   ordering task contents, and renaming drawers.
 - [Task drawers](../task-drawers.md) for named groups of task notes, matching, and capture completion.
 - [Task anatomy](../task-anatomy.md) for list items under a `#task`.
+- [Task TODOs](../task-todos.md).
 - [Task birth and close minutes](../task-instants.md) for `created_at` and `closed_at`.
 - [Snoozed tasks](../snooze.md) for task links waiting outside Today, wake times, and notifications.
 - [Task log recall](../log-recall.md) for reusable Schedule, Work, Rotten, and Cancel Log phrases.

@@ -541,6 +541,7 @@ Each record carries:
 | `parent_chain[]` | The residence note, then each `parent` up to the root: `stem`, `path`, `kind` (`area`, `project`, `notebook`, `album`, `record`, or `note`), `project_name_aliases[]`, and frontmatter `sase_project` or null |
 | `machine` | Request ownership: `name` is the named machine or default, `source` is `block` or `default`, `known` says whether the name is configured, `owner` is the machine that may write dispatch state, and `owned` says whether that owner is this host. An unknown explicit name falls back to the default owner so only that host writes the refusal row |
 | `sase_block` | Structured state for the task's direct SASE fence: `state` is `absent`, `present`, or `invalid`; `text` and full `sha256:` `revision` are set only when present; `line` is the one-based opener (or null); `diagnostics[]` contains `{code, line, message}` for invalid blocks. A well-formed named fence stays `present`; the machine is reported separately |
+| `todo_count`, `todos[]` | The [TODOs](task-todos.md) still in the task, as `{line, kind, header, text}` in document order; `0` and `[]` for a closed task. No digest depends on them |
 | `snapshot` | [Ordered task content](reference/json-outputs.md#agent-request-snapshots) in `title_parts[]`, `rows[]`, `attachments[]`, `metadata`, and `relations[]`, alongside the original `title`, `reqs[]`, `notes[]`, and vault-relative `images[]` |
 | `flags` | `gmail` (a mail link on the line or a direct wire bullet), `recurring` (a `repeat` field), `prj_line` (`^prj`) |
 | `agent_links[]` | `[[<agents.folder>/…]]` links on the line as `{target, stem, alias}` |
@@ -756,7 +757,7 @@ Other agent commands remain on schema 1.
 | `bob agents list` | `folder`, `count`, `agents[]`, `warnings[]` naming damaged notes |
 | `bob agents redo` | `changed`, `path`, `state`, `change_request` (`{id, requested_at, feedback}`), `agent_note` |
 | `bob agents refuse` | `changed`, `action`, `locator`, `path`, `line`, `row`, `digest`, `intent_digest`, `note_revision` |
-| `bob agents requests` | `schema_version: 3`, `machines`, `count`, `eligible`, `requests[]` (each with `machine` and `sase_block`), `warnings[]` |
+| `bob agents requests` | `schema_version: 3`, `machines`, `count`, `eligible`, `requests[]` (each with `machine`, `sase_block`, `todo_count`, and `todos[]`), `warnings[]` |
 | `bob agents requests -t` / `-n -l` | `schema_version: 3`, `machines`, `request` (including untagged tasks), `warnings[]` |
 | `bob agents requests -t -f json -a -e` | `schema_version: 3`, `machines`, `request`, `attachment`, `warnings[]` |
 | `bob agents requests -t -f json -i -e` | `schema_version: 3`, `machines`, `request`, `image`, `warnings[]` |

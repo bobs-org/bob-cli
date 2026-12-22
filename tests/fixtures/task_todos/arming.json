@@ -1,0 +1,1089 @@
+{
+  "schema_version": 1,
+  "contract": "docs/task-todos.md",
+  "cases": [
+    {
+      "id": "TR1",
+      "title": "a first tag on a task with a TODO asks",
+      "before": {
+        "work.md": [
+          "- [ ] #task Ship ^a",
+          "\t- TODO: pick a host"
+        ]
+      },
+      "after": {
+        "work.md": [
+          "- [ ] #task Ship #agent ^a",
+          "\t- TODO: pick a host"
+        ]
+      },
+      "targets": [
+        {
+          "before": {
+            "path": "work.md",
+            "line": 1
+          },
+          "after": {
+            "path": "work.md",
+            "line": 1
+          }
+        }
+      ],
+      "expect": {
+        "ask": true,
+        "armed_count": 1,
+        "total": 1,
+        "tasks": [
+          {
+            "path": "work.md",
+            "line": 1,
+            "count": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "TR2",
+      "title": "a first tag on a task without a TODO arms it quietly",
+      "before": {
+        "work.md": [
+          "- [ ] #task Ship ^a",
+          "\t- a note"
+        ]
+      },
+      "after": {
+        "work.md": [
+          "- [ ] #task Ship #agent ^a",
+          "\t- a note"
+        ]
+      },
+      "targets": [
+        {
+          "before": {
+            "path": "work.md",
+            "line": 1
+          },
+          "after": {
+            "path": "work.md",
+            "line": 1
+          }
+        }
+      ],
+      "expect": {
+        "ask": false,
+        "armed_count": 1,
+        "total": 0,
+        "tasks": [
+          {
+            "path": "work.md",
+            "line": 1,
+            "count": 0
+          }
+        ]
+      }
+    },
+    {
+      "id": "TR3",
+      "title": "a new tagged task with a TODO asks",
+      "before": {
+        "work.md": []
+      },
+      "after": {
+        "work.md": [
+          "- [ ] #task TODO: name it #agent"
+        ]
+      },
+      "targets": [
+        {
+          "before": null,
+          "after": {
+            "path": "work.md",
+            "line": 1
+          }
+        }
+      ],
+      "expect": {
+        "ask": true,
+        "armed_count": 1,
+        "total": 1,
+        "tasks": [
+          {
+            "path": "work.md",
+            "line": 1,
+            "count": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "TR4",
+      "title": "the tag matches in any case",
+      "before": {
+        "work.md": [
+          "- [ ] #task Ship ^a",
+          "\t- TODO: pick a host"
+        ]
+      },
+      "after": {
+        "work.md": [
+          "- [ ] #task Ship #AGENT ^a",
+          "\t- TODO: pick a host"
+        ]
+      },
+      "targets": [
+        {
+          "before": {
+            "path": "work.md",
+            "line": 1
+          },
+          "after": {
+            "path": "work.md",
+            "line": 1
+          }
+        }
+      ],
+      "expect": {
+        "ask": true,
+        "armed_count": 1,
+        "total": 1,
+        "tasks": [
+          {
+            "path": "work.md",
+            "line": 1,
+            "count": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "TR5",
+      "title": "closing punctuation after the tag is accepted",
+      "before": {
+        "work.md": [
+          "- [ ] #task Ship ^a",
+          "\t- TODO: pick a host"
+        ]
+      },
+      "after": {
+        "work.md": [
+          "- [ ] #task Ship (now #Agent), please #agent. ^a",
+          "\t- TODO: pick a host"
+        ]
+      },
+      "targets": [
+        {
+          "before": {
+            "path": "work.md",
+            "line": 1
+          },
+          "after": {
+            "path": "work.md",
+            "line": 1
+          }
+        }
+      ],
+      "expect": {
+        "ask": true,
+        "armed_count": 1,
+        "total": 1,
+        "tasks": [
+          {
+            "path": "work.md",
+            "line": 1,
+            "count": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "TR6",
+      "title": "`#agents` alone arms nothing",
+      "before": {
+        "work.md": [
+          "- [ ] #task Ship ^a",
+          "\t- TODO: pick a host"
+        ]
+      },
+      "after": {
+        "work.md": [
+          "- [ ] #task Ship #agents ^a",
+          "\t- TODO: pick a host"
+        ]
+      },
+      "targets": [
+        {
+          "before": {
+            "path": "work.md",
+            "line": 1
+          },
+          "after": {
+            "path": "work.md",
+            "line": 1
+          }
+        }
+      ],
+      "expect": {
+        "ask": false,
+        "armed_count": 0,
+        "total": 0,
+        "tasks": []
+      }
+    },
+    {
+      "id": "TR7",
+      "title": "`#agent/x` alone arms nothing",
+      "before": {
+        "work.md": [
+          "- [ ] #task Ship ^a",
+          "\t- TODO: pick a host"
+        ]
+      },
+      "after": {
+        "work.md": [
+          "- [ ] #task Ship #agent/x ^a",
+          "\t- TODO: pick a host"
+        ]
+      },
+      "targets": [
+        {
+          "before": {
+            "path": "work.md",
+            "line": 1
+          },
+          "after": {
+            "path": "work.md",
+            "line": 1
+          }
+        }
+      ],
+      "expect": {
+        "ask": false,
+        "armed_count": 0,
+        "total": 0,
+        "tasks": []
+      }
+    },
+    {
+      "id": "TR8",
+      "title": "`#agent-plan` alone arms nothing",
+      "before": {
+        "work.md": [
+          "- [ ] #task Ship ^a",
+          "\t- TODO: pick a host"
+        ]
+      },
+      "after": {
+        "work.md": [
+          "- [ ] #task Ship #agent-plan ^a",
+          "\t- TODO: pick a host"
+        ]
+      },
+      "targets": [
+        {
+          "before": {
+            "path": "work.md",
+            "line": 1
+          },
+          "after": {
+            "path": "work.md",
+            "line": 1
+          }
+        }
+      ],
+      "expect": {
+        "ask": false,
+        "armed_count": 0,
+        "total": 0,
+        "tasks": []
+      }
+    },
+    {
+      "id": "TR9",
+      "title": "`x#agent` alone arms nothing",
+      "before": {
+        "work.md": [
+          "- [ ] #task Ship ^a",
+          "\t- TODO: pick a host"
+        ]
+      },
+      "after": {
+        "work.md": [
+          "- [ ] #task Ship x#agent ^a",
+          "\t- TODO: pick a host"
+        ]
+      },
+      "targets": [
+        {
+          "before": {
+            "path": "work.md",
+            "line": 1
+          },
+          "after": {
+            "path": "work.md",
+            "line": 1
+          }
+        }
+      ],
+      "expect": {
+        "ask": false,
+        "armed_count": 0,
+        "total": 0,
+        "tasks": []
+      }
+    },
+    {
+      "id": "TR10",
+      "title": "`#agent_plan` alone arms nothing",
+      "before": {
+        "work.md": [
+          "- [ ] #task Ship ^a",
+          "\t- TODO: pick a host"
+        ]
+      },
+      "after": {
+        "work.md": [
+          "- [ ] #task Ship #agent_plan ^a",
+          "\t- TODO: pick a host"
+        ]
+      },
+      "targets": [
+        {
+          "before": {
+            "path": "work.md",
+            "line": 1
+          },
+          "after": {
+            "path": "work.md",
+            "line": 1
+          }
+        }
+      ],
+      "expect": {
+        "ask": false,
+        "armed_count": 0,
+        "total": 0,
+        "tasks": []
+      }
+    },
+    {
+      "id": "TR11",
+      "title": "a tag in code or in a link's text arms nothing",
+      "before": {
+        "work.md": [
+          "- [ ] #task Ship ^a",
+          "\t- TODO: pick a host"
+        ]
+      },
+      "after": {
+        "work.md": [
+          "- [ ] #task Ship `#agent` [the #agent tag](https://x.test) ^a",
+          "\t- TODO: pick a host"
+        ]
+      },
+      "targets": [
+        {
+          "before": {
+            "path": "work.md",
+            "line": 1
+          },
+          "after": {
+            "path": "work.md",
+            "line": 1
+          }
+        }
+      ],
+      "expect": {
+        "ask": false,
+        "armed_count": 0,
+        "total": 0,
+        "tasks": []
+      }
+    },
+    {
+      "id": "TR12",
+      "title": "a tag on a child line arms nothing",
+      "before": {
+        "work.md": [
+          "- [ ] #task Ship ^a",
+          "\t- TODO: pick a host"
+        ]
+      },
+      "after": {
+        "work.md": [
+          "- [ ] #task Ship ^a",
+          "\t- TODO: ask #agent"
+        ]
+      },
+      "targets": [
+        {
+          "before": {
+            "path": "work.md",
+            "line": 1
+          },
+          "after": {
+            "path": "work.md",
+            "line": 1
+          }
+        }
+      ],
+      "expect": {
+        "ask": false,
+        "armed_count": 0,
+        "total": 0,
+        "tasks": []
+      }
+    },
+    {
+      "id": "TR13",
+      "title": "a Blocked task counts as open",
+      "before": {
+        "work.md": [
+          "- [?] #task Ship ^a",
+          "\t- TODO: pick a host"
+        ]
+      },
+      "after": {
+        "work.md": [
+          "- [?] #task Ship #agent ^a",
+          "\t- TODO: pick a host"
+        ]
+      },
+      "targets": [
+        {
+          "before": {
+            "path": "work.md",
+            "line": 1
+          },
+          "after": {
+            "path": "work.md",
+            "line": 1
+          }
+        }
+      ],
+      "expect": {
+        "ask": true,
+        "armed_count": 1,
+        "total": 1,
+        "tasks": [
+          {
+            "path": "work.md",
+            "line": 1,
+            "count": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "TR14",
+      "title": "a retired tag beside a new #agent still arms",
+      "before": {
+        "work.md": [
+          "- [ ] #task Ship #agent_plan ^a",
+          "\t- TODO: pick a host"
+        ]
+      },
+      "after": {
+        "work.md": [
+          "- [ ] #task Ship #agent_plan #agent ^a",
+          "\t- TODO: pick a host"
+        ]
+      },
+      "targets": [
+        {
+          "before": {
+            "path": "work.md",
+            "line": 1
+          },
+          "after": {
+            "path": "work.md",
+            "line": 1
+          }
+        }
+      ],
+      "expect": {
+        "ask": true,
+        "armed_count": 1,
+        "total": 1,
+        "tasks": [
+          {
+            "path": "work.md",
+            "line": 1,
+            "count": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "TR15",
+      "title": "adding a TODO to an armed task stays quiet",
+      "before": {
+        "work.md": [
+          "- [ ] #task Ship #agent ^a"
+        ]
+      },
+      "after": {
+        "work.md": [
+          "- [ ] #task Ship #agent ^a",
+          "\t- TODO: pick a host"
+        ]
+      },
+      "targets": [
+        {
+          "before": {
+            "path": "work.md",
+            "line": 1
+          },
+          "after": {
+            "path": "work.md",
+            "line": 1
+          }
+        }
+      ],
+      "expect": {
+        "ask": false,
+        "armed_count": 0,
+        "total": 0,
+        "tasks": []
+      }
+    },
+    {
+      "id": "TR16",
+      "title": "repeating the tag stays quiet",
+      "before": {
+        "work.md": [
+          "- [ ] #task Ship #agent ^a",
+          "\t- TODO: pick a host"
+        ]
+      },
+      "after": {
+        "work.md": [
+          "- [ ] #task Ship #agent #agent ^a",
+          "\t- TODO: pick a host"
+        ]
+      },
+      "targets": [
+        {
+          "before": {
+            "path": "work.md",
+            "line": 1
+          },
+          "after": {
+            "path": "work.md",
+            "line": 1
+          }
+        }
+      ],
+      "expect": {
+        "ask": false,
+        "armed_count": 0,
+        "total": 0,
+        "tasks": []
+      }
+    },
+    {
+      "id": "TR17",
+      "title": "removing the tag stays quiet",
+      "before": {
+        "work.md": [
+          "- [ ] #task Ship #agent ^a",
+          "\t- TODO: pick a host"
+        ]
+      },
+      "after": {
+        "work.md": [
+          "- [ ] #task Ship ^a",
+          "\t- TODO: pick a host"
+        ]
+      },
+      "targets": [
+        {
+          "before": {
+            "path": "work.md",
+            "line": 1
+          },
+          "after": {
+            "path": "work.md",
+            "line": 1
+          }
+        }
+      ],
+      "expect": {
+        "ask": false,
+        "armed_count": 0,
+        "total": 0,
+        "tasks": []
+      }
+    },
+    {
+      "id": "TR18",
+      "title": "reopening a tagged task asks",
+      "before": {
+        "work.md": [
+          "- [x] #task Ship #agent ^a",
+          "\t- TODO: pick a host"
+        ]
+      },
+      "after": {
+        "work.md": [
+          "- [ ] #task Ship #agent ^a",
+          "\t- TODO: pick a host"
+        ]
+      },
+      "targets": [
+        {
+          "before": {
+            "path": "work.md",
+            "line": 1
+          },
+          "after": {
+            "path": "work.md",
+            "line": 1
+          }
+        }
+      ],
+      "expect": {
+        "ask": true,
+        "armed_count": 1,
+        "total": 1,
+        "tasks": [
+          {
+            "path": "work.md",
+            "line": 1,
+            "count": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "TR19",
+      "title": "a tagged task that ends the write closed stays quiet",
+      "before": {
+        "work.md": [
+          "- [ ] #task Ship ^a",
+          "\t- TODO: pick a host"
+        ]
+      },
+      "after": {
+        "work.md": [
+          "- [x] #task Ship #agent ^a",
+          "\t- TODO: pick a host"
+        ]
+      },
+      "targets": [
+        {
+          "before": {
+            "path": "work.md",
+            "line": 1
+          },
+          "after": {
+            "path": "work.md",
+            "line": 1
+          }
+        }
+      ],
+      "expect": {
+        "ask": false,
+        "armed_count": 0,
+        "total": 0,
+        "tasks": []
+      }
+    },
+    {
+      "id": "TR20",
+      "title": "resolving the last TODO in the same write stays quiet",
+      "before": {
+        "work.md": [
+          "- [ ] #task Ship ^a",
+          "\t- TODO: pick a host"
+        ]
+      },
+      "after": {
+        "work.md": [
+          "- [ ] #task Ship #agent ^a",
+          "\t- [-] TODO: pick a host"
+        ]
+      },
+      "targets": [
+        {
+          "before": {
+            "path": "work.md",
+            "line": 1
+          },
+          "after": {
+            "path": "work.md",
+            "line": 1
+          }
+        }
+      ],
+      "expect": {
+        "ask": false,
+        "armed_count": 1,
+        "total": 0,
+        "tasks": [
+          {
+            "path": "work.md",
+            "line": 1,
+            "count": 0
+          }
+        ]
+      }
+    },
+    {
+      "id": "TR21",
+      "title": "a TODO in the recipe written with the tag counts",
+      "before": {
+        "work.md": [
+          "- [ ] #task Ship ^a"
+        ]
+      },
+      "after": {
+        "work.md": [
+          "- [ ] #task Ship #agent ^a",
+          "\t```sase",
+          "\tTODO: pick a model",
+          "\t```"
+        ]
+      },
+      "targets": [
+        {
+          "before": {
+            "path": "work.md",
+            "line": 1
+          },
+          "after": {
+            "path": "work.md",
+            "line": 1
+          }
+        }
+      ],
+      "expect": {
+        "ask": true,
+        "armed_count": 1,
+        "total": 1,
+        "tasks": [
+          {
+            "path": "work.md",
+            "line": 1,
+            "count": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "TR22",
+      "title": "only the new arm of a pair counts",
+      "before": {
+        "work.md": [
+          "- [ ] #task Old #agent ^a",
+          "\t- TODO: pick a host",
+          "\t- TODO: pick a host",
+          "- [ ] #task New ^b",
+          "\t- TODO: pick a host"
+        ]
+      },
+      "after": {
+        "work.md": [
+          "- [ ] #task Old #agent ^a",
+          "\t- TODO: pick a host",
+          "\t- TODO: pick a host",
+          "- [ ] #task New #agent ^b",
+          "\t- TODO: pick a host"
+        ]
+      },
+      "targets": [
+        {
+          "before": {
+            "path": "work.md",
+            "line": 1
+          },
+          "after": {
+            "path": "work.md",
+            "line": 1
+          }
+        },
+        {
+          "before": {
+            "path": "work.md",
+            "line": 4
+          },
+          "after": {
+            "path": "work.md",
+            "line": 4
+          }
+        }
+      ],
+      "expect": {
+        "ask": true,
+        "armed_count": 1,
+        "total": 1,
+        "tasks": [
+          {
+            "path": "work.md",
+            "line": 4,
+            "count": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "TR23",
+      "title": "equal tag totals on different tasks still arm one",
+      "before": {
+        "work.md": [
+          "- [ ] #task First #agent ^a",
+          "\t- TODO: pick a host",
+          "- [ ] #task Second ^b",
+          "\t- TODO: pick a host"
+        ]
+      },
+      "after": {
+        "work.md": [
+          "- [ ] #task First ^a",
+          "\t- TODO: pick a host",
+          "- [ ] #task Second #agent ^b",
+          "\t- TODO: pick a host"
+        ]
+      },
+      "targets": [
+        {
+          "before": {
+            "path": "work.md",
+            "line": 1
+          },
+          "after": {
+            "path": "work.md",
+            "line": 1
+          }
+        },
+        {
+          "before": {
+            "path": "work.md",
+            "line": 3
+          },
+          "after": {
+            "path": "work.md",
+            "line": 3
+          }
+        }
+      ],
+      "expect": {
+        "ask": true,
+        "armed_count": 1,
+        "total": 1,
+        "tasks": [
+          {
+            "path": "work.md",
+            "line": 3,
+            "count": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "TR24",
+      "title": "moving an armed task stays quiet, even with a new ID",
+      "before": {
+        "work.md": [
+          "- [ ] #task Ship #agent ^a",
+          "\t- TODO: pick a host"
+        ],
+        "job.md": []
+      },
+      "after": {
+        "work.md": [],
+        "job.md": [
+          "- [ ] #task Ship #agent ^a2",
+          "\t- TODO: pick a host"
+        ]
+      },
+      "targets": [
+        {
+          "before": {
+            "path": "work.md",
+            "line": 1
+          },
+          "after": {
+            "path": "job.md",
+            "line": 1
+          }
+        }
+      ],
+      "expect": {
+        "ask": false,
+        "armed_count": 0,
+        "total": 0,
+        "tasks": []
+      }
+    },
+    {
+      "id": "TR25",
+      "title": "a move that adds the tag asks at the destination",
+      "before": {
+        "work.md": [
+          "- [ ] #task Ship ^a",
+          "\t- TODO: pick a host"
+        ],
+        "job.md": []
+      },
+      "after": {
+        "work.md": [],
+        "job.md": [
+          "# Job",
+          "",
+          "- [ ] #task Ship #agent ^a",
+          "\t- TODO: pick a host"
+        ]
+      },
+      "targets": [
+        {
+          "before": {
+            "path": "work.md",
+            "line": 1
+          },
+          "after": {
+            "path": "job.md",
+            "line": 3
+          }
+        }
+      ],
+      "expect": {
+        "ask": true,
+        "armed_count": 1,
+        "total": 1,
+        "tasks": [
+          {
+            "path": "job.md",
+            "line": 3,
+            "count": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "TR26",
+      "title": "a mixed batch reports every new arm, with and without TODOs",
+      "before": {
+        "work.md": [
+          "- [ ] #task One ^a",
+          "- [ ] #task Two ^b",
+          "- [ ] #task Three ^c"
+        ]
+      },
+      "after": {
+        "work.md": [
+          "- [ ] #task One #agent ^a",
+          "- [ ] #task Two #agent ^b",
+          "\t- TODO: pick a host",
+          "\t- TODO(bryan): name it",
+          "- [ ] #task Three #agent ^c"
+        ]
+      },
+      "targets": [
+        {
+          "before": {
+            "path": "work.md",
+            "line": 1
+          },
+          "after": {
+            "path": "work.md",
+            "line": 1
+          }
+        },
+        {
+          "before": {
+            "path": "work.md",
+            "line": 2
+          },
+          "after": {
+            "path": "work.md",
+            "line": 2
+          }
+        },
+        {
+          "before": {
+            "path": "work.md",
+            "line": 3
+          },
+          "after": {
+            "path": "work.md",
+            "line": 5
+          }
+        }
+      ],
+      "expect": {
+        "ask": true,
+        "armed_count": 3,
+        "total": 2,
+        "tasks": [
+          {
+            "path": "work.md",
+            "line": 1,
+            "count": 0
+          },
+          {
+            "path": "work.md",
+            "line": 2,
+            "count": 2
+          },
+          {
+            "path": "work.md",
+            "line": 5,
+            "count": 0
+          }
+        ]
+      }
+    },
+    {
+      "id": "TR27",
+      "title": "a nested task's TODO belongs to the nested task",
+      "before": {
+        "work.md": [
+          "- [ ] #task Parent ^a",
+          "\t- [ ] #task Child ^b",
+          "\t\t- TODO: pick a host"
+        ]
+      },
+      "after": {
+        "work.md": [
+          "- [ ] #task Parent #agent ^a",
+          "\t- [ ] #task Child ^b",
+          "\t\t- TODO: pick a host"
+        ]
+      },
+      "targets": [
+        {
+          "before": {
+            "path": "work.md",
+            "line": 1
+          },
+          "after": {
+            "path": "work.md",
+            "line": 1
+          }
+        },
+        {
+          "before": {
+            "path": "work.md",
+            "line": 2
+          },
+          "after": {
+            "path": "work.md",
+            "line": 2
+          }
+        }
+      ],
+      "expect": {
+        "ask": false,
+        "armed_count": 1,
+        "total": 0,
+        "tasks": [
+          {
+            "path": "work.md",
+            "line": 1,
+            "count": 0
+          }
+        ]
+      }
+    }
+  ]
+}

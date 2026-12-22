@@ -67,6 +67,7 @@ These pages specify behavior that Bob components and their tests must agree on.
 - [Gap Notes: what filled each gap](../gap-notes.md) — Gap Notes: pin-keyed annotations saying what filled each gap, the ## Gaps row grammar, writer rules, configuration, and conformance vectors
 - [Task birth and close minutes](../task-instants.md) — Task birth and close minutes: created_at/closed_at storage, field grammar, placement, validity codes, resolver, placement helper, witness rule, and TI/TM/TP/TR vectors
 - [Recurring tasks](../recurring-tasks.md) — Recurring tasks: the recurrence rules Bob understands, Bob's shorthand, Tasks 8.7.0 golden vectors, Done/Skip/Stop planning, the pristine reopen reversal, and the refusals that name the rule
+- [Task TODOs](../task-todos.md) — Task TODOs: what counts as an unfinished TODO in a task, how it is shown, when Bob asks before arming one, and the shared TT, TC, and TR vectors
 
 ## References
 

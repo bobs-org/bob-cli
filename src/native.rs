@@ -210,6 +210,7 @@ pub(crate) mod task_tags;
 mod task_text_escape;
 mod task_theme;
 mod task_tidy;
+pub(crate) mod task_todos;
 mod task_warning_row;
 mod templater;
 #[cfg(test)]

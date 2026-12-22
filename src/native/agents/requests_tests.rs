@@ -1208,6 +1208,8 @@ fn json_schema_snapshot() {
                 "revision": null,
                 "diagnostics": [],
             },
+            "todo_count": 0,
+            "todos": [],
             "snapshot": {
                 "title": "Snapshot me",
                 "reqs": [],
@@ -1230,6 +1232,65 @@ fn json_schema_snapshot() {
                 "owned": false,
             },
         })
+    );
+}
+
+/// A task with a TODO in every kind of row that counts, and one in a row
+/// that does not.
+const TODO_BLOCK: &str = "- [ ] #task TODO: pick a host #agent ^host\n\
+    \t```sase\n\
+    \tTODO: pick a model\n\
+    \t```\n\
+    \t- [ ] TODO(bryan): name it\n\
+    \t- *2026-12-22 09:15* — TODO\n\
+    \t- ⚠️ AGENT: TODO: refused · fix it\n";
+
+#[test]
+fn todos_are_reported_for_listed_untagged_and_closed_tasks() {
+    let vault = Fixture::new();
+    vault.write(
+        "work.md",
+        &format!(
+            "{TODO_BLOCK}\
+             - [ ] #task Untagged ^plain\n\t- TODO: loose\n\
+             - [x] #task Done #agent ^done\n\t- TODO: too late\n\
+             - [?] #task Clean #agent ^clean\n"
+        ),
+    );
+    let todos = json!([
+        {"line": 1, "kind": "title", "header": "TODO:", "text": "pick a host #agent"},
+        {"line": 3, "kind": "sase-block", "header": "TODO:", "text": "pick a model"},
+        {"line": 5, "kind": "req", "header": "TODO(bryan):", "text": "name it"},
+        {"line": 6, "kind": "note", "header": "TODO", "text": ""},
+    ]);
+    let listed = vault.scan();
+    assert_eq!(listed.len(), 2, "TODOs never change what is listed");
+    let host = serde_json::to_value(&listed[0]).expect("serialize");
+    assert_eq!((&host["todo_count"], &host["todos"]), (&json!(4), &todos));
+    assert_eq!(host["eligible"], true);
+    assert_eq!((listed[1].todo_count, listed[1].todos.len()), (0, 0));
+
+    assert_eq!(vault.one("work:host"), listed[0]);
+    let plain = vault.one("work:plain");
+    assert_eq!((plain.todo_count, plain.todos[0].line), (1, 9));
+    let done = vault.one("work:done");
+    assert_eq!((done.todo_count, done.todos.len()), (0, 0));
+}
+
+#[test]
+fn todos_leave_every_existing_digest_unchanged() {
+    // Recorded from bob 0.10.0+168.g453140b, before requests had TODOs.
+    let vault = Fixture::new();
+    vault.write("work.md", TODO_BLOCK);
+    let request = vault.one("work:host");
+    assert_eq!(request.digest, "018624de44eb");
+    assert_eq!(request.intent_digest, "5c76357d0792");
+    assert_eq!(request.note_revision, "3381a0702ed30e04");
+    assert_eq!(
+        request.sase_block.revision.as_deref(),
+        Some(
+            "sha256:0945ffe5ebc68c0934da7679b1f33e26241b7ef68eea3050d0b857719664900c"
+        )
     );
 }
 

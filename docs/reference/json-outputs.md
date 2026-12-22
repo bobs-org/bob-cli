@@ -175,14 +175,14 @@ arrives. See [snapshot JSON](../snapshots.md#json) and [exit codes](../snapshots
 
 [`bob agents`](../agents.md#json) defaults to `list`. All subcommands
 accept `-f json` and return `ok`; all use `schema_version: 1` except
-`bob agents requests`, which uses schema 2.
+`bob agents requests`, which uses schema 3.
 
 | Command | Result |
 | --- | --- |
-| `bob agents requests` | Schema 2: open tasks tagged `#agent`, or a retired `#agent_plan` / `#agent_research` tag, in `requests[]`, plus `warnings[]`. `mode` reports a retired spelling even when `#agent` comes first. Each request includes structured `sase_block` state. `count` includes Blocked tasks. `eligible` counts only Ready, Next, and In Progress tasks. |
-| `bob agents requests -t LOCATOR` or `bob agents requests -n PATH -l N` | Schema 2: one `request` and `warnings[]`. [Targeted lookups](../agents.md#requests) also accept untagged or closed tasks. `PATH` is vault-relative and lines start at 1. |
-| `bob agents requests -t LOCATOR -f json -a N -e DIGEST` | Schema 2 with one `request`, one bounded `attachment`, and `warnings[]`. Errors also use schema 2. |
-| `bob agents requests -t LOCATOR -f json -i N -e DIGEST` | Schema 2: one `request`, one bounded `image`, and `warnings[]`; errors also use schema 2. |
+| `bob agents requests` | Schema 3: open tasks tagged `#agent`, or a retired `#agent_plan` / `#agent_research` tag, in `requests[]`, plus `warnings[]`. `mode` reports a retired spelling even when `#agent` comes first. Each request includes its `machine`, structured `sase_block` state, and the [TODOs](../task-todos.md#json) still in the task as `todo_count` and `todos[]`. `count` includes Blocked tasks. `eligible` counts only Ready, Next, and In Progress tasks. |
+| `bob agents requests -t LOCATOR` or `bob agents requests -n PATH -l N` | Schema 3: one `request` and `warnings[]`. [Targeted lookups](../agents.md#requests) also accept untagged or closed tasks; a closed task has `todo_count` 0. `PATH` is vault-relative and lines start at 1. |
+| `bob agents requests -t LOCATOR -f json -a N -e DIGEST` | Schema 3 with one `request`, one bounded `attachment`, and `warnings[]`. Errors also use schema 3. |
+| `bob agents requests -t LOCATOR -f json -i N -e DIGEST` | Schema 3: one `request`, one bounded `image`, and `warnings[]`; errors also use schema 3. |
 | `bob agents relink` | `changed`, `path`, `skipped[]`, and `warnings[]`; rewrites evidence suffixes only. |
 | `bob agents list`, `show` | `agents[]` summaries or one `agent_note` with evidence and timeline. Dispatch fields include `progress`, `report_artifact`, and `gate_id`. |
 | `bob agents anchor`, `refuse` | `changed`, locator, path, line, digests, and note revision. `refuse` adds the warning action and row. |
@@ -198,7 +198,7 @@ project}` entries for items with a Bob-rendered suffix.
 
 ### Agent request snapshots
 
-Schema 2 adds five fields to each [request snapshot](../agents.md#requests).
+Schemas 2 and later add five fields to each [request snapshot](../agents.md#requests).
 The original `title`, `reqs`, `notes`, and `images` keep their formats and ordering.
 
 - `title_parts` holds the task title as inline parts.

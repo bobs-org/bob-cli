@@ -1,0 +1,1773 @@
+{
+  "schema_version": 1,
+  "contract": "docs/task-todos.md",
+  "cases": [
+    {
+      "id": "TT1",
+      "title": "a header on a note and an owned header on a requirement",
+      "source_lines": [
+        "- [ ] #task Add the took panel ^took",
+        "\t- [ ] TODO(bryan): pick the confirm copy",
+        "\t- TODO: good support for \"took panel\""
+      ],
+      "expect": {
+        "tasks": [
+          {
+            "line": 1,
+            "block_id": "took",
+            "count": 2,
+            "items": [
+              {
+                "kind": "req",
+                "line": 2,
+                "header": "TODO(bryan):",
+                "header_span": [7, 19],
+                "body_span": [20, 41],
+                "paint_spans": [[20, 41]],
+                "excerpt": "pick the confirm copy"
+              },
+              {
+                "kind": "note",
+                "line": 3,
+                "header": "TODO:",
+                "header_span": [3, 8],
+                "body_span": [9, 38],
+                "paint_spans": [[9, 38]],
+                "excerpt": "good support for \"took panel\""
+              }
+            ],
+            "faded": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "TT2",
+      "title": "near misses are not markers",
+      "source_lines": [
+        "- [ ] #task TODO write the copy ^near",
+        "\t- TODOs: many",
+        "\t- todo: lower case",
+        "\t- @TODO: mention",
+        "\t- #TODO: tag",
+        "\t- TODO(): no owner",
+        "\t- TODO :space",
+        "\t- TODO (bryan): space",
+        "\t- TODO:: field-like",
+        "\t- TODO(a)::b",
+        "\t- TODO(a(b)): nested owner",
+        "\t- myTODO: glued",
+        "\t- 9TODO: digit",
+        "\t- _TODO: underscore",
+        "\t- TODO_x: suffix"
+      ],
+      "expect": {
+        "tasks": [
+          {
+            "line": 1,
+            "block_id": "near",
+            "count": 0,
+            "items": [],
+            "faded": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "TT3",
+      "title": "Unicode letters and digits glue; other neighbors do not",
+      "source_lines": [
+        "- [ ] #task Neighbors ^uni",
+        "\t- éTODO: letter",
+        "\t- 日TODO: letter",
+        "\t- ٣TODO: digit",
+        "\t- ⅣTODO: letter number",
+        "\t- ²TODO: other number",
+        "\t- ✨TODO: sparkle",
+        "\t- (TODO: paren)",
+        "\t- —TODO: dash",
+        "\t- café 🍅 TODO(zoë): añadir ☕ más"
+      ],
+      "expect": {
+        "tasks": [
+          {
+            "line": 1,
+            "block_id": "uni",
+            "count": 4,
+            "items": [
+              {
+                "kind": "note",
+                "line": 7,
+                "header": "TODO:",
+                "header_span": [6, 11],
+                "body_span": [12, 19],
+                "paint_spans": [[12, 19]],
+                "excerpt": "sparkle"
+              },
+              {
+                "kind": "note",
+                "line": 8,
+                "header": "TODO:",
+                "header_span": [4, 9],
+                "body_span": [10, 16],
+                "paint_spans": [[10, 16]],
+                "excerpt": "paren)"
+              },
+              {
+                "kind": "note",
+                "line": 9,
+                "header": "TODO:",
+                "header_span": [6, 11],
+                "body_span": [12, 16],
+                "paint_spans": [[12, 16]],
+                "excerpt": "dash"
+              },
+              {
+                "kind": "note",
+                "line": 10,
+                "header": "TODO(zoë):",
+                "header_span": [14, 25],
+                "body_span": [26, 42],
+                "paint_spans": [[26, 42]],
+                "excerpt": "añadir ☕ más"
+              }
+            ],
+            "faded": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "TT4",
+      "title": "stub rows: a requirement, note, or checklist that says only TODO",
+      "source_lines": [
+        "- [ ] #task TODO ^stubs",
+        "\t- [ ] TODO [created_at:: 2026-12-22T09:15]",
+        "\t- TODO",
+        "\t- TODO(bryan)…",
+        "\t- TODO? ^later",
+        "\t- *2026-12-22 09:15* — TODO",
+        "\t- *2026-12-22 09:15 · 🤖 bob-cli-x1* — TODO.",
+        "\t- **Notes**",
+        "\t\t- [ ] TODO!",
+        "\t\t- TODO %% later %%"
+      ],
+      "expect": {
+        "tasks": [
+          {
+            "line": 1,
+            "block_id": "stubs",
+            "count": 8,
+            "items": [
+              {
+                "kind": "req",
+                "line": 2,
+                "header": "TODO",
+                "header_span": [7, 11],
+                "body_span": [11, 11],
+                "paint_spans": [],
+                "excerpt": ""
+              },
+              {
+                "kind": "note",
+                "line": 3,
+                "header": "TODO",
+                "header_span": [3, 7],
+                "body_span": [7, 7],
+                "paint_spans": [],
+                "excerpt": ""
+              },
+              {
+                "kind": "note",
+                "line": 4,
+                "header": "TODO(bryan)",
+                "header_span": [3, 14],
+                "body_span": [14, 14],
+                "paint_spans": [],
+                "excerpt": ""
+              },
+              {
+                "kind": "note",
+                "line": 5,
+                "header": "TODO",
+                "header_span": [3, 7],
+                "body_span": [7, 7],
+                "paint_spans": [],
+                "excerpt": ""
+              },
+              {
+                "kind": "note",
+                "line": 6,
+                "header": "TODO",
+                "header_span": [26, 30],
+                "body_span": [30, 30],
+                "paint_spans": [],
+                "excerpt": ""
+              },
+              {
+                "kind": "note",
+                "line": 7,
+                "header": "TODO",
+                "header_span": [45, 49],
+                "body_span": [49, 49],
+                "paint_spans": [],
+                "excerpt": ""
+              },
+              {
+                "kind": "checklist",
+                "line": 9,
+                "header": "TODO",
+                "header_span": [8, 12],
+                "body_span": [12, 12],
+                "paint_spans": [],
+                "excerpt": ""
+              },
+              {
+                "kind": "note",
+                "line": 10,
+                "header": "TODO",
+                "header_span": [4, 8],
+                "body_span": [8, 8],
+                "paint_spans": [],
+                "excerpt": ""
+              }
+            ],
+            "faded": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "TT5",
+      "title": "not stubs: more text, two marks, code, a link, or a continuation",
+      "source_lines": [
+        "- [ ] #task Not stubs ^nostub",
+        "  TODO",
+        "\t- TODO!!",
+        "\t- TODO later",
+        "\t- `TODO`",
+        "\t- TODO [[bob]]",
+        "\t- TODO ~~old~~",
+        "\t- TODO()",
+        "\t- a note",
+        "\t  TODO",
+        "\t- **TODO**"
+      ],
+      "expect": {
+        "tasks": [
+          {
+            "line": 1,
+            "block_id": "nostub",
+            "count": 0,
+            "items": [],
+            "faded": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "TT6",
+      "title": "a header with no body, and two spaces after the bullet",
+      "source_lines": [
+        "- [ ] #task Spacing ^space",
+        "\t-  TODO: x",
+        "\t- TODO:",
+        "\t-  TODO"
+      ],
+      "expect": {
+        "tasks": [
+          {
+            "line": 1,
+            "block_id": "space",
+            "count": 3,
+            "items": [
+              {
+                "kind": "note",
+                "line": 2,
+                "header": "TODO:",
+                "header_span": [4, 9],
+                "body_span": [10, 11],
+                "paint_spans": [[10, 11]],
+                "excerpt": "x"
+              },
+              {
+                "kind": "note",
+                "line": 3,
+                "header": "TODO:",
+                "header_span": [3, 8],
+                "body_span": [8, 8],
+                "paint_spans": [],
+                "excerpt": ""
+              },
+              {
+                "kind": "note",
+                "line": 4,
+                "header": "TODO",
+                "header_span": [4, 8],
+                "body_span": [8, 8],
+                "paint_spans": [],
+                "excerpt": ""
+              }
+            ],
+            "faded": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "TT7",
+      "title": "two markers on one line; each body stops at the next header",
+      "source_lines": [
+        "- [ ] #task Two ^two",
+        "\t- TODO: pick a host, TODO(bryan): name it",
+        "\t- TODO: TODO: twice"
+      ],
+      "expect": {
+        "tasks": [
+          {
+            "line": 1,
+            "block_id": "two",
+            "count": 4,
+            "items": [
+              {
+                "kind": "note",
+                "line": 2,
+                "header": "TODO:",
+                "header_span": [3, 8],
+                "body_span": [9, 21],
+                "paint_spans": [[9, 21]],
+                "excerpt": "pick a host,"
+              },
+              {
+                "kind": "note",
+                "line": 2,
+                "header": "TODO(bryan):",
+                "header_span": [22, 34],
+                "body_span": [35, 42],
+                "paint_spans": [[35, 42]],
+                "excerpt": "name it"
+              },
+              {
+                "kind": "note",
+                "line": 3,
+                "header": "TODO:",
+                "header_span": [3, 8],
+                "body_span": [8, 8],
+                "paint_spans": [],
+                "excerpt": ""
+              },
+              {
+                "kind": "note",
+                "line": 3,
+                "header": "TODO:",
+                "header_span": [9, 14],
+                "body_span": [15, 20],
+                "paint_spans": [[15, 20]],
+                "excerpt": "twice"
+              }
+            ],
+            "faded": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "TT8",
+      "title": "the title counts, without its metadata or block ID",
+      "source_lines": [
+        "- [*] #task TODO: choose a host #agent [priority:: high] [created_at:: 2026-12-22T09:15] [created::2026-12-22] ^host",
+        "  TODO: and a continuation of the title"
+      ],
+      "expect": {
+        "tasks": [
+          {
+            "line": 1,
+            "block_id": "host",
+            "count": 2,
+            "items": [
+              {
+                "kind": "title",
+                "line": 1,
+                "header": "TODO:",
+                "header_span": [12, 17],
+                "body_span": [18, 38],
+                "paint_spans": [[18, 38]],
+                "excerpt": "choose a host #agent"
+              },
+              {
+                "kind": "title",
+                "line": 2,
+                "header": "TODO:",
+                "header_span": [2, 7],
+                "body_span": [8, 39],
+                "paint_spans": [[8, 39]],
+                "excerpt": "and a continuation of the title"
+              }
+            ],
+            "faded": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "TT9",
+      "title": "emphasis around a marker is not part of the excerpt",
+      "source_lines": [
+        "- [ ] #task Emphasis ^emph",
+        "\t- **TODO:** ship it",
+        "\t- **TODO: ship** it ==now==",
+        "\t- *TODO(bryan):* go",
+        "\t- *TODO: all italic*"
+      ],
+      "expect": {
+        "tasks": [
+          {
+            "line": 1,
+            "block_id": "emph",
+            "count": 4,
+            "items": [
+              {
+                "kind": "note",
+                "line": 2,
+                "header": "TODO:",
+                "header_span": [5, 10],
+                "body_span": [10, 20],
+                "paint_spans": [[10, 20]],
+                "excerpt": "ship it"
+              },
+              {
+                "kind": "note",
+                "line": 3,
+                "header": "TODO:",
+                "header_span": [5, 10],
+                "body_span": [11, 28],
+                "paint_spans": [[11, 28]],
+                "excerpt": "ship it now"
+              },
+              {
+                "kind": "note",
+                "line": 4,
+                "header": "TODO(bryan):",
+                "header_span": [4, 16],
+                "body_span": [16, 20],
+                "paint_spans": [[16, 20]],
+                "excerpt": "go"
+              },
+              {
+                "kind": "note",
+                "line": 5,
+                "header": "TODO:",
+                "header_span": [4, 9],
+                "body_span": [10, 21],
+                "paint_spans": [[10, 21]],
+                "excerpt": "all italic"
+              }
+            ],
+            "faded": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "TT10",
+      "title": "a stamped note counts from its text",
+      "source_lines": [
+        "- [ ] #task Stamped ^stamp",
+        "\t- *2026-12-22 09:15* — TODO: check the lane",
+        "\t- *2026-12-22 09:16 · 🤖 bob-cli-x1* — TODO(bryan): confirm"
+      ],
+      "expect": {
+        "tasks": [
+          {
+            "line": 1,
+            "block_id": "stamp",
+            "count": 2,
+            "items": [
+              {
+                "kind": "note",
+                "line": 2,
+                "header": "TODO:",
+                "header_span": [26, 31],
+                "body_span": [32, 46],
+                "paint_spans": [[32, 46]],
+                "excerpt": "check the lane"
+              },
+              {
+                "kind": "note",
+                "line": 3,
+                "header": "TODO(bryan):",
+                "header_span": [45, 57],
+                "body_span": [58, 65],
+                "paint_spans": [[58, 65]],
+                "excerpt": "confirm"
+              }
+            ],
+            "faded": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "TT11",
+      "title": "notes count loose, under a requirement, and in a drawer; drawer titles do not",
+      "source_lines": [
+        "- [ ] #task Homes ^homes",
+        "\t- [ ] First",
+        "\t\t- TODO: under a requirement",
+        "\t\t\t- TODO: under a note",
+        "\t- TODO: loose",
+        "\t- **TODO: Notes**",
+        "\t  TODO: under the drawer title",
+        "\t\t- TODO: in a drawer"
+      ],
+      "expect": {
+        "tasks": [
+          {
+            "line": 1,
+            "block_id": "homes",
+            "count": 4,
+            "items": [
+              {
+                "kind": "note",
+                "line": 3,
+                "header": "TODO:",
+                "header_span": [4, 9],
+                "body_span": [10, 29],
+                "paint_spans": [[10, 29]],
+                "excerpt": "under a requirement"
+              },
+              {
+                "kind": "note",
+                "line": 4,
+                "header": "TODO:",
+                "header_span": [5, 10],
+                "body_span": [11, 23],
+                "paint_spans": [[11, 23]],
+                "excerpt": "under a note"
+              },
+              {
+                "kind": "note",
+                "line": 5,
+                "header": "TODO:",
+                "header_span": [3, 8],
+                "body_span": [9, 14],
+                "paint_spans": [[9, 14]],
+                "excerpt": "loose"
+              },
+              {
+                "kind": "note",
+                "line": 8,
+                "header": "TODO:",
+                "header_span": [4, 9],
+                "body_span": [10, 21],
+                "paint_spans": [[10, 21]],
+                "excerpt": "in a drawer"
+              }
+            ],
+            "faded": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "TT12",
+      "title": "dropped and carried requirements silence everything under them",
+      "source_lines": [
+        "- [ ] #task Scope ^scope",
+        "\t- [-] TODO: dropped",
+        "\t\t- TODO: note under dropped",
+        "\t\t- [ ] TODO: requirement under dropped",
+        "\t- [>] [[#^other|TODO: carried]]",
+        "\t\t- TODO: note under carried",
+        "\t- [ ] TODO: open",
+        "\t\t- [ ] TODO: deeper",
+        "\t\t\t- [?] TODO: unknown mark still pending"
+      ],
+      "expect": {
+        "tasks": [
+          {
+            "line": 1,
+            "block_id": "scope",
+            "count": 3,
+            "items": [
+              {
+                "kind": "req",
+                "line": 7,
+                "header": "TODO:",
+                "header_span": [7, 12],
+                "body_span": [13, 17],
+                "paint_spans": [[13, 17]],
+                "excerpt": "open"
+              },
+              {
+                "kind": "req",
+                "line": 8,
+                "header": "TODO:",
+                "header_span": [8, 13],
+                "body_span": [14, 20],
+                "paint_spans": [[14, 20]],
+                "excerpt": "deeper"
+              },
+              {
+                "kind": "req",
+                "line": 9,
+                "header": "TODO:",
+                "header_span": [9, 14],
+                "body_span": [15, 41],
+                "paint_spans": [[15, 41]],
+                "excerpt": "unknown mark still pending"
+              }
+            ],
+            "faded": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "TT13",
+      "title": "a legacy tick meets only its own requirement",
+      "source_lines": [
+        "- [ ] #task Ticked ^tick",
+        "\t- [x] TODO: met by hand",
+        "\t  TODO: its continuation",
+        "\t\t- TODO: its note",
+        "\t\t\t- [ ] TODO: checklist in its note",
+        "\t\t- [ ] TODO: pending descendant",
+        "\t\t\t- TODO: note of the descendant"
+      ],
+      "expect": {
+        "tasks": [
+          {
+            "line": 1,
+            "block_id": "tick",
+            "count": 2,
+            "items": [
+              {
+                "kind": "req",
+                "line": 6,
+                "header": "TODO:",
+                "header_span": [8, 13],
+                "body_span": [14, 32],
+                "paint_spans": [[14, 32]],
+                "excerpt": "pending descendant"
+              },
+              {
+                "kind": "note",
+                "line": 7,
+                "header": "TODO:",
+                "header_span": [5, 10],
+                "body_span": [11, 33],
+                "paint_spans": [[11, 33]],
+                "excerpt": "note of the descendant"
+              }
+            ],
+            "faded": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "TT14",
+      "title": "checked and cancelled checklist rows silence everything under them",
+      "source_lines": [
+        "- [ ] #task Lists ^lists",
+        "\t- **Notes**",
+        "\t\t- [ ] TODO: open box",
+        "\t\t\t- TODO: under an open box",
+        "\t\t- [x] TODO: checked",
+        "\t\t\t- TODO: under checked",
+        "\t\t- [X] TODO: checked",
+        "\t\t- [-] TODO: cancelled",
+        "\t\t\t- [ ] TODO: under cancelled"
+      ],
+      "expect": {
+        "tasks": [
+          {
+            "line": 1,
+            "block_id": "lists",
+            "count": 2,
+            "items": [
+              {
+                "kind": "checklist",
+                "line": 3,
+                "header": "TODO:",
+                "header_span": [8, 13],
+                "body_span": [14, 22],
+                "paint_spans": [[14, 22]],
+                "excerpt": "open box"
+              },
+              {
+                "kind": "note",
+                "line": 4,
+                "header": "TODO:",
+                "header_span": [5, 10],
+                "body_span": [11, 28],
+                "paint_spans": [[11, 28]],
+                "excerpt": "under an open box"
+              }
+            ],
+            "faded": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "TT15",
+      "title": "continuation lines take their row's kind",
+      "source_lines": [
+        "- [ ] #task Wrapped ^wrap",
+        "\t- [ ] A long requirement",
+        "\t  TODO: second line",
+        "\t- A note",
+        "",
+        "\t  TODO: after a blank line",
+        "1. TODO: outside the task"
+      ],
+      "expect": {
+        "tasks": [
+          {
+            "line": 1,
+            "block_id": "wrap",
+            "count": 2,
+            "items": [
+              {
+                "kind": "req",
+                "line": 3,
+                "header": "TODO:",
+                "header_span": [3, 8],
+                "body_span": [9, 20],
+                "paint_spans": [[9, 20]],
+                "excerpt": "second line"
+              },
+              {
+                "kind": "note",
+                "line": 6,
+                "header": "TODO:",
+                "header_span": [3, 8],
+                "body_span": [9, 27],
+                "paint_spans": [[9, 27]],
+                "excerpt": "after a blank line"
+              }
+            ],
+            "faded": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "TT16",
+      "title": "a nested task counts on its own",
+      "source_lines": [
+        "- [ ] #task Parent ^parent",
+        "\t- [ ] #task Child ^child",
+        "\t\t- TODO: the child's",
+        "\t- [-] Dropped",
+        "\t\t- [ ] #task Kept TODO: own title ^kept"
+      ],
+      "expect": {
+        "tasks": [
+          {
+            "line": 1,
+            "block_id": "parent",
+            "count": 0,
+            "items": [],
+            "faded": []
+          },
+          {
+            "line": 2,
+            "block_id": "child",
+            "count": 1,
+            "items": [
+              {
+                "kind": "note",
+                "line": 3,
+                "header": "TODO:",
+                "header_span": [4, 9],
+                "body_span": [10, 21],
+                "paint_spans": [[10, 21]],
+                "excerpt": "the child's"
+              }
+            ],
+            "faded": []
+          },
+          {
+            "line": 5,
+            "block_id": "kept",
+            "count": 1,
+            "items": [
+              {
+                "kind": "title",
+                "line": 5,
+                "header": "TODO:",
+                "header_span": [19, 24],
+                "body_span": [25, 34],
+                "paint_spans": [[25, 34]],
+                "excerpt": "own title"
+              }
+            ],
+            "faded": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "TT17",
+      "title": "closed tasks count zero and keep faded spans",
+      "source_lines": [
+        "- [x] #task Done TODO: title ^done",
+        "\t- [ ] TODO: requirement",
+        "\t- TODO: note",
+        "\t- [-] TODO: dropped",
+        "\t- [ ] #task Open child ^open",
+        "\t\t- TODO: still live",
+        "- [-] #task Cancelled ^gone",
+        "\t- [ ] TODO"
+      ],
+      "expect": {
+        "tasks": [
+          {
+            "line": 1,
+            "block_id": "done",
+            "count": 0,
+            "items": [],
+            "faded": [
+              {
+                "kind": "title",
+                "line": 1,
+                "header": "TODO:",
+                "header_span": [17, 22],
+                "body_span": [23, 28],
+                "paint_spans": [[23, 28]],
+                "excerpt": "title"
+              },
+              {
+                "kind": "req",
+                "line": 2,
+                "header": "TODO:",
+                "header_span": [7, 12],
+                "body_span": [13, 24],
+                "paint_spans": [[13, 24]],
+                "excerpt": "requirement"
+              },
+              {
+                "kind": "note",
+                "line": 3,
+                "header": "TODO:",
+                "header_span": [3, 8],
+                "body_span": [9, 13],
+                "paint_spans": [[9, 13]],
+                "excerpt": "note"
+              }
+            ]
+          },
+          {
+            "line": 5,
+            "block_id": "open",
+            "count": 1,
+            "items": [
+              {
+                "kind": "note",
+                "line": 6,
+                "header": "TODO:",
+                "header_span": [4, 9],
+                "body_span": [10, 20],
+                "paint_spans": [[10, 20]],
+                "excerpt": "still live"
+              }
+            ],
+            "faded": []
+          },
+          {
+            "line": 7,
+            "block_id": "gone",
+            "count": 0,
+            "items": [],
+            "faded": [
+              {
+                "kind": "req",
+                "line": 8,
+                "header": "TODO",
+                "header_span": [7, 11],
+                "body_span": [11, 11],
+                "paint_spans": [],
+                "excerpt": ""
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "TT18",
+      "title": "logs, managed links, wires, and Bob's warning rows never count",
+      "source_lines": [
+        "- [ ] #task Managed ^managed",
+        "\t- ❌ **CANCEL LOG**",
+        "\t\t- *2026-12-20 10:00* — TODO: log",
+        "\t- ⛓️ **DEPENDS ON:** [[bob#^a|A]] TODO: link line",
+        "\t\t- TODO: under a link line",
+        "\t- 🪢 **LINKS:** TODO: x",
+        "\t- [[mail/2026/261207_lease|✉️ TODO: Lease]]",
+        "\t\t- TODO: under a wire",
+        "\t- ⚠️ AGENT: TODO: refused · fix it",
+        "\t\t- TODO: under a refusal",
+        "\t- ⚠️ **GMAIL ROUTE:** TODO: unknown note",
+        "\t- 🛠️ **WORK LOG**",
+        "\t\t- *2026-12-21 10:00* — did it",
+        "\t\t\t- TODO: deep in a log",
+        "\t- TODO: mine"
+      ],
+      "expect": {
+        "tasks": [
+          {
+            "line": 1,
+            "block_id": "managed",
+            "count": 1,
+            "items": [
+              {
+                "kind": "note",
+                "line": 15,
+                "header": "TODO:",
+                "header_span": [3, 8],
+                "body_span": [9, 13],
+                "paint_spans": [[9, 13]],
+                "excerpt": "mine"
+              }
+            ],
+            "faded": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "TT19",
+      "title": "a dropped requirement's log and a requirement's own managed rows stay out",
+      "source_lines": [
+        "- [ ] #task Reqs ^reqs",
+        "\t- [ ] Open",
+        "\t\t- ❌ **CANCEL LOG**",
+        "\t\t\t- TODO: log row",
+        "\t\t- TODO: note"
+      ],
+      "expect": {
+        "tasks": [
+          {
+            "line": 1,
+            "block_id": "reqs",
+            "count": 1,
+            "items": [
+              {
+                "kind": "note",
+                "line": 5,
+                "header": "TODO:",
+                "header_span": [4, 9],
+                "body_span": [10, 14],
+                "paint_spans": [[10, 14]],
+                "excerpt": "note"
+              }
+            ],
+            "faded": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "TT20",
+      "title": "quotes, headings, and text outside tasks do not count",
+      "source_lines": [
+        "TODO: preamble",
+        "",
+        "## TODO: heading",
+        "",
+        "- TODO: plain bullet",
+        "- [ ] #task Quoted ^quote",
+        "\t> TODO: quoted line",
+        "\t- > TODO: quoted bullet",
+        "\t\t- TODO: under a quoted bullet",
+        "",
+        "TODO: after the task"
+      ],
+      "expect": {
+        "tasks": [
+          {
+            "line": 6,
+            "block_id": "quote",
+            "count": 0,
+            "items": [],
+            "faded": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "TT21",
+      "title": "a ^prj task counts its own block, not the note's Notes section",
+      "source_lines": [
+        "---",
+        "type: \"[[project]]\"",
+        "TODO: frontmatter",
+        "---",
+        "",
+        "- [ ] #task Ship it ^prj",
+        "\t- TODO: mine",
+        "",
+        "## Notes",
+        "",
+        "- TODO: a project note"
+      ],
+      "expect": {
+        "tasks": [
+          {
+            "line": 6,
+            "block_id": "prj",
+            "count": 1,
+            "items": [
+              {
+                "kind": "note",
+                "line": 7,
+                "header": "TODO:",
+                "header_span": [3, 8],
+                "body_span": [9, 13],
+                "paint_spans": [[9, 13]],
+                "excerpt": "mine"
+              }
+            ],
+            "faded": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "TT22",
+      "title": "code, comments, links, embeds, URLs, fields, and struck text",
+      "source_lines": [
+        "- [ ] #task Masked ^mask",
+        "\t- `TODO: code`",
+        "\t- ``a ` TODO: b``",
+        "\t- %%TODO: comment%%",
+        "\t- <!-- TODO: html -->",
+        "\t- ~~TODO: struck~~",
+        "\t- [[bob#TODO: x|TODO: alias]]",
+        "\t- ![[TODO: x.png]]",
+        "\t- [TODO: a [b] c](https://x.test/(y))",
+        "\t- ![TODO: alt](img.png)",
+        "\t- https://x.test/TODO:1",
+        "\t- <https://x.test/?q=TODO:>",
+        "\t- [note:: TODO: x [y] z]",
+        "\t- (note:: TODO: (y) z)",
+        "\t- [home:: [[bob|TODO: b]]]",
+        "\t- ~~old [[bob]] TODO: https://x.test~~",
+        "\t- TODO\\: escaped"
+      ],
+      "expect": {
+        "tasks": [
+          {
+            "line": 1,
+            "block_id": "mask",
+            "count": 0,
+            "items": [],
+            "faded": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "TT23",
+      "title": "unclosed constructs stay ordinary text",
+      "source_lines": [
+        "- [ ] #task Unclosed ^open",
+        "\t- `TODO: a",
+        "\t- ~~TODO: b",
+        "\t- [[TODO: c",
+        "\t- [TODO: d](x",
+        "\t- [note:: TODO: e",
+        "\t- \\`TODO: f\\`"
+      ],
+      "expect": {
+        "tasks": [
+          {
+            "line": 1,
+            "block_id": "open",
+            "count": 6,
+            "items": [
+              {
+                "kind": "note",
+                "line": 2,
+                "header": "TODO:",
+                "header_span": [4, 9],
+                "body_span": [10, 11],
+                "paint_spans": [[10, 11]],
+                "excerpt": "a"
+              },
+              {
+                "kind": "note",
+                "line": 3,
+                "header": "TODO:",
+                "header_span": [5, 10],
+                "body_span": [11, 12],
+                "paint_spans": [[11, 12]],
+                "excerpt": "b"
+              },
+              {
+                "kind": "note",
+                "line": 4,
+                "header": "TODO:",
+                "header_span": [5, 10],
+                "body_span": [11, 12],
+                "paint_spans": [[11, 12]],
+                "excerpt": "c"
+              },
+              {
+                "kind": "note",
+                "line": 5,
+                "header": "TODO:",
+                "header_span": [4, 9],
+                "body_span": [10, 14],
+                "paint_spans": [[10, 14]],
+                "excerpt": "d](x"
+              },
+              {
+                "kind": "note",
+                "line": 6,
+                "header": "TODO:",
+                "header_span": [11, 16],
+                "body_span": [17, 18],
+                "paint_spans": [[17, 18]],
+                "excerpt": "e"
+              },
+              {
+                "kind": "note",
+                "line": 7,
+                "header": "TODO:",
+                "header_span": [5, 10],
+                "body_span": [11, 14],
+                "paint_spans": [[11, 14]],
+                "excerpt": "f\\"
+              }
+            ],
+            "faded": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "TT24",
+      "title": "masked parts of a body are not painted",
+      "source_lines": [
+        "- [ ] #task Paint ^paint",
+        "\t- TODO: ask [[ada|Ada]] about `x` and ~~y~~ z %%hm%% [due:: 2026-12-24] ^p1"
+      ],
+      "expect": {
+        "tasks": [
+          {
+            "line": 1,
+            "block_id": "paint",
+            "count": 1,
+            "items": [
+              {
+                "kind": "note",
+                "line": 2,
+                "header": "TODO:",
+                "header_span": [3, 8],
+                "body_span": [9, 46],
+                "paint_spans": [[9, 12], [25, 30], [35, 38], [45, 46]],
+                "excerpt": "ask Ada about x and z"
+              }
+            ],
+            "faded": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "TT25",
+      "title": "multi-line comments hide whole lines and end where they close",
+      "source_lines": [
+        "- [ ] #task Comments ^cmt",
+        "\t- before %% TODO: a",
+        "\t- TODO: b",
+        "\t- TODO: c %% TODO: d",
+        "\t- <!-- open",
+        "\t  TODO: e",
+        "\t  --> TODO: f",
+        "\t- `%%` TODO: g",
+        "- [ ] #task Next ^next",
+        "\t- TODO: h"
+      ],
+      "expect": {
+        "tasks": [
+          {
+            "line": 1,
+            "block_id": "cmt",
+            "count": 3,
+            "items": [
+              {
+                "kind": "note",
+                "line": 4,
+                "header": "TODO:",
+                "header_span": [14, 19],
+                "body_span": [20, 21],
+                "paint_spans": [[20, 21]],
+                "excerpt": "d"
+              },
+              {
+                "kind": "note",
+                "line": 7,
+                "header": "TODO:",
+                "header_span": [7, 12],
+                "body_span": [13, 14],
+                "paint_spans": [[13, 14]],
+                "excerpt": "f"
+              },
+              {
+                "kind": "note",
+                "line": 8,
+                "header": "TODO:",
+                "header_span": [8, 13],
+                "body_span": [14, 15],
+                "paint_spans": [[14, 15]],
+                "excerpt": "g"
+              }
+            ],
+            "faded": []
+          },
+          {
+            "line": 9,
+            "block_id": "next",
+            "count": 1,
+            "items": [
+              {
+                "kind": "note",
+                "line": 10,
+                "header": "TODO:",
+                "header_span": [3, 8],
+                "body_span": [9, 10],
+                "paint_spans": [[9, 10]],
+                "excerpt": "h"
+              }
+            ],
+            "faded": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "TT26",
+      "title": "a comment opened outside a task hides task text; a fence cannot open one",
+      "source_lines": [
+        "```",
+        "%%",
+        "```",
+        "- [ ] #task One ^one",
+        "\t- TODO: a",
+        "%%",
+        "- [ ] #task Two ^two",
+        "\t- TODO: b",
+        "%%",
+        "- [ ] #task Three ^three",
+        "\t- TODO: c"
+      ],
+      "expect": {
+        "tasks": [
+          {
+            "line": 4,
+            "block_id": "one",
+            "count": 1,
+            "items": [
+              {
+                "kind": "note",
+                "line": 5,
+                "header": "TODO:",
+                "header_span": [3, 8],
+                "body_span": [9, 10],
+                "paint_spans": [[9, 10]],
+                "excerpt": "a"
+              }
+            ],
+            "faded": []
+          },
+          {
+            "line": 7,
+            "block_id": "two",
+            "count": 0,
+            "items": [],
+            "faded": []
+          },
+          {
+            "line": 10,
+            "block_id": "three",
+            "count": 1,
+            "items": [
+              {
+                "kind": "note",
+                "line": 11,
+                "header": "TODO:",
+                "header_span": [3, 8],
+                "body_span": [9, 10],
+                "paint_spans": [[9, 10]],
+                "excerpt": "c"
+              }
+            ],
+            "faded": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "TT27",
+      "title": "a recipe payload counts; its indentation stays in the spans",
+      "source_lines": [
+        "- [ ] #task Recipe #agent ^recipe",
+        "\t```sase @apollo",
+        "\t%m:@xlarge",
+        "\t  TODO: pick a model",
+        "\t- TODO",
+        "\t`TODO: code` TODO(bryan): and a prompt ^x",
+        "\t```",
+        "\t- [ ] After"
+      ],
+      "expect": {
+        "tasks": [
+          {
+            "line": 1,
+            "block_id": "recipe",
+            "count": 2,
+            "items": [
+              {
+                "kind": "sase-block",
+                "line": 4,
+                "header": "TODO:",
+                "header_span": [3, 8],
+                "body_span": [9, 21],
+                "paint_spans": [[9, 21]],
+                "excerpt": "pick a model"
+              },
+              {
+                "kind": "sase-block",
+                "line": 6,
+                "header": "TODO(bryan):",
+                "header_span": [14, 26],
+                "body_span": [27, 42],
+                "paint_spans": [[27, 42]],
+                "excerpt": "and a prompt ^x"
+              }
+            ],
+            "faded": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "TT28",
+      "title": "fences inside a recipe, other fences, and fenced examples do not count",
+      "source_lines": [
+        "- [ ] #task Fences ^fence",
+        "\t````sase",
+        "\tTODO: before",
+        "\t```sh",
+        "\tTODO: nested code",
+        "\t```",
+        "\tTODO: after",
+        "\t````",
+        "\t- A note",
+        "\t\t```sase",
+        "\t\tTODO: example",
+        "\t\t```",
+        "\t```json",
+        "\tTODO: other language",
+        "\t```"
+      ],
+      "expect": {
+        "tasks": [
+          {
+            "line": 1,
+            "block_id": "fence",
+            "count": 2,
+            "items": [
+              {
+                "kind": "sase-block",
+                "line": 3,
+                "header": "TODO:",
+                "header_span": [1, 6],
+                "body_span": [7, 13],
+                "paint_spans": [[7, 13]],
+                "excerpt": "before"
+              },
+              {
+                "kind": "sase-block",
+                "line": 7,
+                "header": "TODO:",
+                "header_span": [1, 6],
+                "body_span": [7, 12],
+                "paint_spans": [[7, 12]],
+                "excerpt": "after"
+              }
+            ],
+            "faded": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "TT29",
+      "title": "comments in a recipe stay in the recipe",
+      "source_lines": [
+        "- [ ] #task Local ^local",
+        "\t```sase",
+        "\tTODO: a %% open",
+        "\tTODO: b",
+        "\t```",
+        "\t- TODO: c"
+      ],
+      "expect": {
+        "tasks": [
+          {
+            "line": 1,
+            "block_id": "local",
+            "count": 2,
+            "items": [
+              {
+                "kind": "sase-block",
+                "line": 3,
+                "header": "TODO:",
+                "header_span": [1, 6],
+                "body_span": [7, 8],
+                "paint_spans": [[7, 8]],
+                "excerpt": "a"
+              },
+              {
+                "kind": "note",
+                "line": 6,
+                "header": "TODO:",
+                "header_span": [3, 8],
+                "body_span": [9, 10],
+                "paint_spans": [[9, 10]],
+                "excerpt": "c"
+              }
+            ],
+            "faded": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "TT30",
+      "title": "duplicate recipes are invalid and count zero",
+      "source_lines": [
+        "- [ ] #task Twice ^twice",
+        "\t```sase",
+        "\tTODO: one",
+        "\t```",
+        "\t```sase",
+        "\tTODO: two",
+        "\t```",
+        "\t- TODO: note"
+      ],
+      "expect": {
+        "tasks": [
+          {
+            "line": 1,
+            "block_id": "twice",
+            "count": 1,
+            "items": [
+              {
+                "kind": "note",
+                "line": 8,
+                "header": "TODO:",
+                "header_span": [3, 8],
+                "body_span": [9, 13],
+                "paint_spans": [[9, 13]],
+                "excerpt": "note"
+              }
+            ],
+            "faded": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "TT31",
+      "title": "an invalid opener counts zero",
+      "source_lines": [
+        "- [ ] #task Extra ^extra",
+        "\t```sase extra",
+        "\tTODO: one",
+        "\t```"
+      ],
+      "expect": {
+        "tasks": [
+          {
+            "line": 1,
+            "block_id": "extra",
+            "count": 0,
+            "items": [],
+            "faded": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "TT32",
+      "title": "an unclosed recipe counts zero and hides nothing past its sibling",
+      "source_lines": [
+        "- [ ] #task Broken ^broken",
+        "\t```sase",
+        "\tTODO: lost",
+        "\t- TODO: literal",
+        "- [ ] #task Next ^next2",
+        "\t- TODO: x"
+      ],
+      "expect": {
+        "tasks": [
+          {
+            "line": 1,
+            "block_id": "broken",
+            "count": 0,
+            "items": [],
+            "faded": []
+          },
+          {
+            "line": 5,
+            "block_id": "next2",
+            "count": 1,
+            "items": [
+              {
+                "kind": "note",
+                "line": 6,
+                "header": "TODO:",
+                "header_span": [3, 8],
+                "body_span": [9, 10],
+                "paint_spans": [[9, 10]],
+                "excerpt": "x"
+              }
+            ],
+            "faded": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "TT33",
+      "title": "a closed task's recipe is faded",
+      "source_lines": [
+        "- [x] #task Shipped ^shipped",
+        "\t```sase",
+        "\tTODO: x",
+        "\t```"
+      ],
+      "expect": {
+        "tasks": [
+          {
+            "line": 1,
+            "block_id": "shipped",
+            "count": 0,
+            "items": [],
+            "faded": [
+              {
+                "kind": "sase-block",
+                "line": 3,
+                "header": "TODO:",
+                "header_span": [1, 6],
+                "body_span": [7, 8],
+                "paint_spans": [[7, 8]],
+                "excerpt": "x"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "TT34",
+      "title": "CRLF line endings stay out of every span",
+      "source_lines": [
+        "- [ ] #task Windows ^crlf",
+        "\t- TODO: x",
+        "\t- TODO",
+        "\t```sase",
+        "\tTODO: y",
+        "\t```"
+      ],
+      "eol": "crlf",
+      "expect": {
+        "tasks": [
+          {
+            "line": 1,
+            "block_id": "crlf",
+            "count": 3,
+            "items": [
+              {
+                "kind": "note",
+                "line": 2,
+                "header": "TODO:",
+                "header_span": [3, 8],
+                "body_span": [9, 10],
+                "paint_spans": [[9, 10]],
+                "excerpt": "x"
+              },
+              {
+                "kind": "note",
+                "line": 3,
+                "header": "TODO",
+                "header_span": [3, 7],
+                "body_span": [7, 7],
+                "paint_spans": [],
+                "excerpt": ""
+              },
+              {
+                "kind": "sase-block",
+                "line": 5,
+                "header": "TODO:",
+                "header_span": [1, 6],
+                "body_span": [7, 8],
+                "paint_spans": [[7, 8]],
+                "excerpt": "y"
+              }
+            ],
+            "faded": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "TT35",
+      "title": "an excerpt is cut to 120 characters and the body is not",
+      "source_lines": [
+        "- [ ] #task Long ^long",
+        "\t- TODO: ☕ word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word"
+      ],
+      "expect": {
+        "tasks": [
+          {
+            "line": 1,
+            "block_id": "long",
+            "count": 1,
+            "items": [
+              {
+                "kind": "note",
+                "line": 2,
+                "header": "TODO:",
+                "header_span": [3, 8],
+                "body_span": [9, 212],
+                "paint_spans": [[9, 212]],
+                "excerpt": "☕ word word word word word word word word word word word word word word word word word word word word word word word wo…"
+              }
+            ],
+            "faded": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "TT36",
+      "title": "a marker beyond 80 KB is found",
+      "source_lines": [
+        "- [ ] #task Big ^big",
+        {"repeat": "\t- filler text filler text filler text filler text filler text filler text filler text filler text", "times": 900},
+        "\t- TODO: at the end"
+      ],
+      "expect": {
+        "tasks": [
+          {
+            "line": 1,
+            "block_id": "big",
+            "count": 1,
+            "items": [
+              {
+                "kind": "note",
+                "line": 902,
+                "header": "TODO:",
+                "header_span": [3, 8],
+                "body_span": [9, 19],
+                "paint_spans": [[9, 19]],
+                "excerpt": "at the end"
+              }
+            ],
+            "faded": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "TT37",
+      "title": "every task is known even when the note has no marker",
+      "source_lines": [
+        "- [ ] #task One ^n1",
+        "\t- a note",
+        "- [ ] #task Two"
+      ],
+      "expect": {
+        "tasks": [
+          {
+            "line": 1,
+            "block_id": "n1",
+            "count": 0,
+            "items": [],
+            "faded": []
+          },
+          {
+            "line": 3,
+            "block_id": null,
+            "count": 0,
+            "items": [],
+            "faded": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "TT38",
+      "title": "this feature's own task wording counts zero",
+      "source_lines": [
+        "- [ ] #task Bob tasks should support `TODO`s, like SASE does ^tasks-todos",
+        "\t- [ ] Bob must warn before the `#agent` tag is added to any task containing TODOs.",
+        "\t- [ ] A task containing a TODO is treated and rendered differently.",
+        "\t- [ ] A link to such a task shows how many TODOs it has.",
+        "\t- [ ] TODOs are highlighted."
+      ],
+      "expect": {
+        "tasks": [
+          {
+            "line": 1,
+            "block_id": "tasks-todos",
+            "count": 0,
+            "items": [],
+            "faded": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "TT39",
+      "title": "configured task marker and mail folder",
+      "source_lines": [
+        "- [ ] #todo Custom ^custom",
+        "\t- [[post/2026/x|✉️ TODO: X]]",
+        "\t- [ ] #task TODO: a plain requirement here"
+      ],
+      "global_filter": "#todo",
+      "gmail_folder": "post",
+      "expect": {
+        "tasks": [
+          {
+            "line": 1,
+            "block_id": "custom",
+            "count": 1,
+            "items": [
+              {
+                "kind": "req",
+                "line": 3,
+                "header": "TODO:",
+                "header_span": [13, 18],
+                "body_span": [19, 43],
+                "paint_spans": [[19, 43]],
+                "excerpt": "a plain requirement here"
+              }
+            ],
+            "faded": []
+          }
+        ]
+      }
+    }
+  ]
+}

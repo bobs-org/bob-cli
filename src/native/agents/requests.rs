@@ -23,6 +23,7 @@ mod rows;
 mod targets;
 
 use std::{
+    cell::OnceCell,
     collections::{BTreeMap, HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
@@ -51,6 +52,7 @@ use crate::native::{
     task_anatomy::{self, AnatomyRole, AnatomyRow},
     task_reqs::{self, ReqNode},
     task_status_hooks::{self, TaskStatusType},
+    task_todos::{self, TaskTodos, TodoItem},
     vault_cache::{self, CacheError},
     vault_links::{LinkResolution, NoteIndex},
 };
@@ -140,9 +142,37 @@ pub(crate) struct Request {
     /// The configured machine that owns this request.
     pub(crate) machine: MachineOwnership,
     pub(crate) sase_block: SaseBlockRecord,
+    /// How many TODOs the task still has (`docs/task-todos.md`). Never part
+    /// of a digest, and 0 for a closed task.
+    pub(crate) todo_count: usize,
+    pub(crate) todos: Vec<RequestTodo>,
     pub(crate) snapshot: Snapshot,
     pub(crate) flags: Flags,
     pub(crate) agent_links: Vec<AgentLink>,
+}
+
+/// One TODO still in the task, in document order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct RequestTodo {
+    /// One-based line in the residence note.
+    pub(crate) line: usize,
+    /// `title`, `req`, `note`, `checklist`, or `sase-block`.
+    pub(crate) kind: &'static str,
+    /// The marker as written, such as `TODO:` or `TODO(bryan):`.
+    pub(crate) header: String,
+    /// What follows it, as plain text of at most 120 characters.
+    pub(crate) text: String,
+}
+
+impl From<&TodoItem> for RequestTodo {
+    fn from(item: &TodoItem) -> Self {
+        Self {
+            line: item.line_index + 1,
+            kind: item.kind.name(),
+            header: item.header.clone(),
+            text: item.excerpt.clone(),
+        }
+    }
 }
 
 /// The task-owned SASE recipe, reported as inert structured state.
@@ -1635,6 +1665,7 @@ struct NoteView<'c> {
     scan: NoteTaskScan,
     anatomy: Vec<AnatomyRow>,
     reqs: Vec<ReqNode>,
+    todos: OnceCell<Vec<TaskTodos>>,
 }
 
 impl<'c> NoteView<'c> {
@@ -1650,7 +1681,24 @@ impl<'c> NoteView<'c> {
             scan,
             anatomy,
             reqs,
+            todos: OnceCell::new(),
         }
+    }
+
+    /// The TODOs still in `task`. The first call reads the whole note once.
+    fn todos(&self, task: &NoteTask) -> &[TodoItem] {
+        self.todos
+            .get_or_init(|| {
+                task_todos::todos_for_note(
+                    &self.lines,
+                    &self.scan,
+                    &self.reqs,
+                    &self.anatomy,
+                )
+            })
+            .iter()
+            .find(|found| found.line_index == task.line_index)
+            .map_or(&[], |found| &found.items)
     }
 
     fn line(&self, index: usize) -> &'c str {
@@ -1706,6 +1754,7 @@ impl Vault<'_> {
         };
         let blocked_reason =
             (lane == Lane::Blocked).then(|| self.blocked_reason(task, line));
+        let todos = note.todos(task);
         Request {
             locator: stable_key(relative, &note.scan, task, self.settings),
             block_id: task.block_id.clone(),
@@ -1737,6 +1786,8 @@ impl Vault<'_> {
             sase_block: SaseBlockRecord::from(
                 note.scan.sase_block(task.line_index),
             ),
+            todo_count: todos.len(),
+            todos: todos.iter().map(RequestTodo::from).collect(),
             snapshot: self.snapshot(relative, note, task, &owned),
             flags,
             agent_links,

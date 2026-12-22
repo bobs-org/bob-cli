@@ -134,6 +134,9 @@ groups:
       - stem: task-anatomy
         summary: "Task anatomy: closed role model for every list line under a #task, TA vectors, marker grammar, and the guarantee that only note bullets wear the default dot"
         order: 63
+      - stem: task-todos
+        summary: "Task TODOs: what counts as an unfinished TODO in a task, how it is shown, when Bob asks before arming one, and the shared TT, TC, and TR vectors"
+        order: 70
       - stem: recurring-tasks
         summary: "Recurring tasks: the recurrence rules Bob understands, Bob's shorthand, Tasks 8.7.0 golden vectors, Done/Skip/Stop planning, the pristine reopen reversal, and the refusals that name the rule"
         order: 69

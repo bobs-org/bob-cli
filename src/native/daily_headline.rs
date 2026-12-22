@@ -160,7 +160,10 @@ fn replace_markdown_links(text: &str) -> String {
 /// Find a complete inline link beginning at `[`. Labels may contain nested
 /// brackets; destinations may contain balanced parentheses and backslash
 /// escapes. Returning `None` leaves the original bytes untouched.
-fn markdown_link_span(text: &str, start: usize) -> Option<(usize, usize)> {
+pub(crate) fn markdown_link_span(
+    text: &str,
+    start: usize,
+) -> Option<(usize, usize)> {
     let bytes = text.as_bytes();
     let mut cursor = start.checked_add(1)?;
     let mut brackets = 0usize;

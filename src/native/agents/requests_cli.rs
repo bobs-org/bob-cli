@@ -43,9 +43,10 @@ pub(crate) fn requests_command() -> ClapCommand {
              when #agent comes first. Each record includes a locator, task \
              block digest, lane, mode, residence and parent chain, ordered \
              task content, attachments, relations, metadata, opaque SASE \
-             recipe state, flags, and agent links. Ready, Next, and In \
-             Progress tasks are eligible. Blocked tasks include a reason. \
-             The list excludes Done and Cancelled tasks.\n\n\
+             recipe state, remaining TODOs, flags, and agent links. Ready, \
+             Next, and In Progress tasks are eligible. Blocked tasks \
+             include a reason. The list excludes Done and Cancelled \
+             tasks.\n\n\
              Use --task or --note with --line to report one task, even if \
              untagged or closed. On the request owner machine, combine \
              --task, --format json, and --expect with either --attachment-index \
@@ -379,6 +380,11 @@ fn agent_words(request: &Request) -> Vec<String> {
         .collect()
 }
 
+/// `TODO 2` when the task still has TODOs. It always includes the word.
+fn todo_word(request: &Request) -> Option<String> {
+    (request.todo_count > 0).then(|| format!("TODO {}", request.todo_count))
+}
+
 /// Flags then agent links, for the one-line list row.
 fn extras(request: &Request) -> Vec<String> {
     let mut extras = flag_words(request);
@@ -426,15 +432,19 @@ fn list_text(scan: &RequestScan, styler: &Styler) -> String {
             } else {
                 format!("  {extras}")
             };
+            let todos = todo_word(request)
+                .map(|word| format!("  {word}"))
+                .unwrap_or_default();
             let budget = terminal_width().saturating_sub(
                 lane_width
                     + mode_width
                     + request.locator.chars().count()
                     + suffix.chars().count()
+                    + todos.chars().count()
                     + 8,
             );
             out.push_str(&format!(
-                "  {}  {}  {}  {}{}\n",
+                "  {}  {}  {}{}  {}{}\n",
                 paint_lane(
                     styler,
                     request,
@@ -442,6 +452,7 @@ fn list_text(scan: &RequestScan, styler: &Styler) -> String {
                 ),
                 pad_right(request.mode.unwrap_or("—"), mode_width),
                 truncate(&request.snapshot.title, budget.max(16)),
+                styler.yellow(&todos),
                 styler.dim(&request.locator),
                 styler.yellow(&suffix),
             ));
@@ -482,7 +493,17 @@ fn detail_text(
     let flags = flag_words(request);
     let agents = agent_words(request);
     let rows: Vec<(&str, Option<String>)> = vec![
-        ("title", Some(request.snapshot.title.clone())),
+        (
+            "title",
+            Some(match todo_word(request) {
+                Some(word) => format!(
+                    "{}  {}",
+                    request.snapshot.title,
+                    styler.yellow(&word)
+                ),
+                None => request.snapshot.title.clone(),
+            }),
+        ),
         (
             "lane",
             Some(paint_lane(styler, request, &lane_label(request))),
@@ -509,6 +530,17 @@ fn detail_text(
             out.push_str(&format!(
                 "  {} {value}\n",
                 styler.dim(&pad_right(label, 9))
+            ));
+        }
+    }
+    if !request.todos.is_empty() {
+        out.push_str(&format!("{}\n", styler.bold("TODOs")));
+        for todo in &request.todos {
+            let text = format!("{} {}", todo.header, todo.text);
+            out.push_str(&format!(
+                "  {} {}\n",
+                styler.dim(&format!("line {}", todo.line)),
+                text.trim_end()
             ));
         }
     }

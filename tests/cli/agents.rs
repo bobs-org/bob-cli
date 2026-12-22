@@ -1208,6 +1208,39 @@ fn requests_detail_labels_a_req_birth_minute_from_today() {
 }
 
 #[test]
+fn requests_show_the_todo_count_beside_the_task() {
+    let vault = TempDir::new("bob-cli-agents-requests-todos");
+    write_note(
+        vault.path(),
+        "work.md",
+        "- [ ] #task Ship it #agent ^ship\n\t- TODO: pick a host\n\t- [ ] TODO\n\
+         - [ ] #task Clean #agent ^clean\n",
+    );
+    let output = agents(vault.path(), &["requests"]);
+    assert_success(&output);
+    let text = stdout(&output);
+    assert!(text.contains("Ship it  TODO 2  work.md#^ship"), "{text}");
+    assert!(text.contains("Clean  work.md#^clean"), "{text}");
+
+    let output = agents(vault.path(), &["requests", "-t", "work:ship"]);
+    assert_success(&output);
+    let text = stdout(&output);
+    assert!(text.contains("Ship it  TODO 2\n"), "{text}");
+    assert!(
+        text.contains("TODOs\n  line 2 TODO: pick a host\n  line 3 TODO\n"),
+        "{text}"
+    );
+
+    let output = agents(vault.path(), &["requests", "-f", "json"]);
+    assert_success(&output);
+    let value = json(&output);
+    assert_eq!(value["schema_version"], 3);
+    assert_eq!(value["requests"][0]["todo_count"], 2);
+    assert_eq!(value["requests"][0]["todos"][0]["text"], "pick a host");
+    assert_eq!(value["requests"][1]["todos"], serde_json::json!([]));
+}
+
+#[test]
 fn requests_is_empty_without_tagged_tasks() {
     let vault = TempDir::new("bob-cli-agents-requests-empty");
     write_note(vault.path(), "work.md", "- [ ] #task Untagged ^plain\n");

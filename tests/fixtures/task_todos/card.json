@@ -1,0 +1,549 @@
+{
+  "schema_version": 1,
+  "contract": "docs/task-todos.md",
+  "cases": [
+    {
+      "id": "TC1",
+      "gesture": "arm",
+      "armed_count": 1,
+      "tasks": [
+        {
+          "path": "sase_bob.md",
+          "title": "Add new `!!` capture syntax",
+          "count": 2
+        }
+      ],
+      "expect": {
+        "title": "Arm #agent with 2 TODOs?",
+        "subtitle": "sase_bob.md · Add new `!!` capture syntax",
+        "consequence": "Arming keeps the TODOs in the task.",
+        "keep": "Keep untagged",
+        "confirm": "Arm anyway"
+      }
+    },
+    {
+      "id": "TC2",
+      "gesture": "arm",
+      "armed_count": 1,
+      "tasks": [
+        {
+          "path": "work.md",
+          "title": "Ship it",
+          "count": 1
+        }
+      ],
+      "expect": {
+        "title": "Arm #agent with 1 TODO?",
+        "subtitle": "work.md · Ship it",
+        "consequence": "Arming keeps the TODO in the task.",
+        "keep": "Keep untagged",
+        "confirm": "Arm anyway"
+      }
+    },
+    {
+      "id": "TC3",
+      "gesture": "arm",
+      "armed_count": 3,
+      "tasks": [
+        {
+          "path": "sase_bob.md",
+          "title": "Add new `!!` capture syntax",
+          "count": 2
+        },
+        {
+          "path": "work.md",
+          "title": "Ship it",
+          "count": 1
+        },
+        {
+          "path": "work.md",
+          "title": "Pick a host",
+          "count": 3
+        }
+      ],
+      "expect": {
+        "title": "Arm #agent on 3 tasks with 6 TODOs?",
+        "subtitle": "All 3 tasks have TODOs",
+        "consequence": "Arming keeps the TODOs in the tasks.",
+        "keep": "Keep untagged",
+        "confirm": "Arm anyway"
+      }
+    },
+    {
+      "id": "TC4",
+      "gesture": "arm",
+      "armed_count": 5,
+      "tasks": [
+        {
+          "path": "sase_bob.md",
+          "title": "Add new `!!` capture syntax",
+          "count": 2
+        },
+        {
+          "path": "work.md",
+          "title": "Ship it",
+          "count": 1
+        }
+      ],
+      "expect": {
+        "title": "Arm #agent on 5 tasks with 3 TODOs?",
+        "subtitle": "2 of 5 tasks have TODOs",
+        "consequence": "Arming keeps the TODOs in the tasks.",
+        "keep": "Keep untagged",
+        "confirm": "Arm anyway"
+      }
+    },
+    {
+      "id": "TC5",
+      "gesture": "reopen",
+      "armed_count": 1,
+      "tasks": [
+        {
+          "path": "sase_bob.md",
+          "title": "Add new `!!` capture syntax",
+          "count": 2
+        }
+      ],
+      "expect": {
+        "title": "Reopen #agent task with 2 TODOs?",
+        "subtitle": "sase_bob.md · Add new `!!` capture syntax",
+        "consequence": "Reopening makes a live agent request and keeps the TODOs in the task.",
+        "keep": "Keep closed",
+        "confirm": "Reopen anyway"
+      }
+    },
+    {
+      "id": "TC6",
+      "gesture": "reopen",
+      "armed_count": 1,
+      "tasks": [
+        {
+          "path": "work.md",
+          "title": "Ship it",
+          "count": 1
+        }
+      ],
+      "expect": {
+        "title": "Reopen #agent task with 1 TODO?",
+        "subtitle": "work.md · Ship it",
+        "consequence": "Reopening makes a live agent request and keeps the TODO in the task.",
+        "keep": "Keep closed",
+        "confirm": "Reopen anyway"
+      }
+    },
+    {
+      "id": "TC7",
+      "gesture": "reopen",
+      "armed_count": 3,
+      "tasks": [
+        {
+          "path": "sase_bob.md",
+          "title": "Add new `!!` capture syntax",
+          "count": 2
+        },
+        {
+          "path": "work.md",
+          "title": "Ship it",
+          "count": 1
+        },
+        {
+          "path": "work.md",
+          "title": "Pick a host",
+          "count": 3
+        }
+      ],
+      "expect": {
+        "title": "Reopen 3 #agent tasks with 6 TODOs?",
+        "subtitle": "All 3 tasks have TODOs",
+        "consequence": "Reopening makes live agent requests and keeps the TODOs in the tasks.",
+        "keep": "Keep closed",
+        "confirm": "Reopen anyway"
+      }
+    },
+    {
+      "id": "TC8",
+      "gesture": "reopen",
+      "armed_count": 5,
+      "tasks": [
+        {
+          "path": "sase_bob.md",
+          "title": "Add new `!!` capture syntax",
+          "count": 2
+        },
+        {
+          "path": "work.md",
+          "title": "Ship it",
+          "count": 1
+        }
+      ],
+      "expect": {
+        "title": "Reopen 5 #agent tasks with 3 TODOs?",
+        "subtitle": "2 of 5 tasks have TODOs",
+        "consequence": "Reopening makes live agent requests and keeps the TODOs in the tasks.",
+        "keep": "Keep closed",
+        "confirm": "Reopen anyway"
+      }
+    },
+    {
+      "id": "TC9",
+      "gesture": "split",
+      "armed_count": 1,
+      "tasks": [
+        {
+          "path": "sase_bob.md",
+          "title": "Add new `!!` capture syntax",
+          "count": 2
+        }
+      ],
+      "expect": {
+        "title": "Split into an #agent task with 2 TODOs?",
+        "subtitle": "sase_bob.md · Add new `!!` capture syntax",
+        "consequence": "Splitting makes a live agent request and keeps the TODOs in the task.",
+        "keep": "Don't split",
+        "confirm": "Split anyway"
+      }
+    },
+    {
+      "id": "TC10",
+      "gesture": "split",
+      "armed_count": 1,
+      "tasks": [
+        {
+          "path": "work.md",
+          "title": "Ship it",
+          "count": 1
+        }
+      ],
+      "expect": {
+        "title": "Split into an #agent task with 1 TODO?",
+        "subtitle": "work.md · Ship it",
+        "consequence": "Splitting makes a live agent request and keeps the TODO in the task.",
+        "keep": "Don't split",
+        "confirm": "Split anyway"
+      }
+    },
+    {
+      "id": "TC11",
+      "gesture": "split",
+      "armed_count": 3,
+      "tasks": [
+        {
+          "path": "sase_bob.md",
+          "title": "Add new `!!` capture syntax",
+          "count": 2
+        },
+        {
+          "path": "work.md",
+          "title": "Ship it",
+          "count": 1
+        },
+        {
+          "path": "work.md",
+          "title": "Pick a host",
+          "count": 3
+        }
+      ],
+      "expect": {
+        "title": "Split into 3 #agent tasks with 6 TODOs?",
+        "subtitle": "All 3 tasks have TODOs",
+        "consequence": "Splitting makes live agent requests and keeps the TODOs in the tasks.",
+        "keep": "Don't split",
+        "confirm": "Split anyway"
+      }
+    },
+    {
+      "id": "TC12",
+      "gesture": "split",
+      "armed_count": 5,
+      "tasks": [
+        {
+          "path": "sase_bob.md",
+          "title": "Add new `!!` capture syntax",
+          "count": 2
+        },
+        {
+          "path": "work.md",
+          "title": "Ship it",
+          "count": 1
+        }
+      ],
+      "expect": {
+        "title": "Split into 5 #agent tasks with 3 TODOs?",
+        "subtitle": "2 of 5 tasks have TODOs",
+        "consequence": "Splitting makes live agent requests and keeps the TODOs in the tasks.",
+        "keep": "Don't split",
+        "confirm": "Split anyway"
+      }
+    },
+    {
+      "id": "TC13",
+      "gesture": "carry",
+      "armed_count": 1,
+      "tasks": [
+        {
+          "path": "sase_bob.md",
+          "title": "Add new `!!` capture syntax",
+          "count": 2
+        }
+      ],
+      "expect": {
+        "title": "Carry into an #agent task with 2 TODOs?",
+        "subtitle": "sase_bob.md · Add new `!!` capture syntax",
+        "consequence": "Carrying makes a live agent request and keeps the TODOs in the task.",
+        "keep": "Don't carry",
+        "confirm": "Carry anyway"
+      }
+    },
+    {
+      "id": "TC14",
+      "gesture": "carry",
+      "armed_count": 1,
+      "tasks": [
+        {
+          "path": "work.md",
+          "title": "Ship it",
+          "count": 1
+        }
+      ],
+      "expect": {
+        "title": "Carry into an #agent task with 1 TODO?",
+        "subtitle": "work.md · Ship it",
+        "consequence": "Carrying makes a live agent request and keeps the TODO in the task.",
+        "keep": "Don't carry",
+        "confirm": "Carry anyway"
+      }
+    },
+    {
+      "id": "TC15",
+      "gesture": "carry",
+      "armed_count": 3,
+      "tasks": [
+        {
+          "path": "sase_bob.md",
+          "title": "Add new `!!` capture syntax",
+          "count": 2
+        },
+        {
+          "path": "work.md",
+          "title": "Ship it",
+          "count": 1
+        },
+        {
+          "path": "work.md",
+          "title": "Pick a host",
+          "count": 3
+        }
+      ],
+      "expect": {
+        "title": "Carry into 3 #agent tasks with 6 TODOs?",
+        "subtitle": "All 3 tasks have TODOs",
+        "consequence": "Carrying makes live agent requests and keeps the TODOs in the tasks.",
+        "keep": "Don't carry",
+        "confirm": "Carry anyway"
+      }
+    },
+    {
+      "id": "TC16",
+      "gesture": "carry",
+      "armed_count": 5,
+      "tasks": [
+        {
+          "path": "sase_bob.md",
+          "title": "Add new `!!` capture syntax",
+          "count": 2
+        },
+        {
+          "path": "work.md",
+          "title": "Ship it",
+          "count": 1
+        }
+      ],
+      "expect": {
+        "title": "Carry into 5 #agent tasks with 3 TODOs?",
+        "subtitle": "2 of 5 tasks have TODOs",
+        "consequence": "Carrying makes live agent requests and keeps the TODOs in the tasks.",
+        "keep": "Don't carry",
+        "confirm": "Carry anyway"
+      }
+    },
+    {
+      "id": "TC17",
+      "gesture": "promote",
+      "armed_count": 1,
+      "tasks": [
+        {
+          "path": "sase_bob.md",
+          "title": "Add new `!!` capture syntax",
+          "count": 2
+        }
+      ],
+      "expect": {
+        "title": "Promote to an #agent task with 2 TODOs?",
+        "subtitle": "sase_bob.md · Add new `!!` capture syntax",
+        "consequence": "Promoting makes a live agent request and keeps the TODOs in the task.",
+        "keep": "Don't promote",
+        "confirm": "Promote anyway"
+      }
+    },
+    {
+      "id": "TC18",
+      "gesture": "promote",
+      "armed_count": 1,
+      "tasks": [
+        {
+          "path": "work.md",
+          "title": "Ship it",
+          "count": 1
+        }
+      ],
+      "expect": {
+        "title": "Promote to an #agent task with 1 TODO?",
+        "subtitle": "work.md · Ship it",
+        "consequence": "Promoting makes a live agent request and keeps the TODO in the task.",
+        "keep": "Don't promote",
+        "confirm": "Promote anyway"
+      }
+    },
+    {
+      "id": "TC19",
+      "gesture": "promote",
+      "armed_count": 3,
+      "tasks": [
+        {
+          "path": "sase_bob.md",
+          "title": "Add new `!!` capture syntax",
+          "count": 2
+        },
+        {
+          "path": "work.md",
+          "title": "Ship it",
+          "count": 1
+        },
+        {
+          "path": "work.md",
+          "title": "Pick a host",
+          "count": 3
+        }
+      ],
+      "expect": {
+        "title": "Promote to 3 #agent tasks with 6 TODOs?",
+        "subtitle": "All 3 tasks have TODOs",
+        "consequence": "Promoting makes live agent requests and keeps the TODOs in the tasks.",
+        "keep": "Don't promote",
+        "confirm": "Promote anyway"
+      }
+    },
+    {
+      "id": "TC20",
+      "gesture": "promote",
+      "armed_count": 5,
+      "tasks": [
+        {
+          "path": "sase_bob.md",
+          "title": "Add new `!!` capture syntax",
+          "count": 2
+        },
+        {
+          "path": "work.md",
+          "title": "Ship it",
+          "count": 1
+        }
+      ],
+      "expect": {
+        "title": "Promote to 5 #agent tasks with 3 TODOs?",
+        "subtitle": "2 of 5 tasks have TODOs",
+        "consequence": "Promoting makes live agent requests and keeps the TODOs in the tasks.",
+        "keep": "Don't promote",
+        "confirm": "Promote anyway"
+      }
+    },
+    {
+      "id": "TC21",
+      "gesture": "arm",
+      "armed_count": 2,
+      "tasks": [
+        {
+          "path": "sase_bob.md",
+          "title": "Add new `!!` capture syntax",
+          "count": 2
+        },
+        {
+          "path": "work.md",
+          "title": "Ship it",
+          "count": 1
+        }
+      ],
+      "expect": {
+        "title": "Arm #agent on 2 tasks with 3 TODOs?",
+        "subtitle": "Both tasks have TODOs",
+        "consequence": "Arming keeps the TODOs in the tasks.",
+        "keep": "Keep untagged",
+        "confirm": "Arm anyway"
+      }
+    },
+    {
+      "id": "TC22",
+      "gesture": "arm",
+      "armed_count": 4,
+      "tasks": [
+        {
+          "path": "work.md",
+          "title": "Ship it",
+          "count": 1
+        }
+      ],
+      "expect": {
+        "title": "Arm #agent on 4 tasks with 1 TODO?",
+        "subtitle": "1 of 4 tasks has a TODO",
+        "consequence": "Arming keeps the TODO in the task.",
+        "keep": "Keep untagged",
+        "confirm": "Arm anyway"
+      }
+    },
+    {
+      "id": "TC23",
+      "gesture": "arm",
+      "armed_count": 4,
+      "tasks": [
+        {
+          "path": "work.md",
+          "title": "Pick a host",
+          "count": 3
+        }
+      ],
+      "expect": {
+        "title": "Arm #agent on 4 tasks with 3 TODOs?",
+        "subtitle": "1 of 4 tasks has TODOs",
+        "consequence": "Arming keeps the TODOs in the task.",
+        "keep": "Keep untagged",
+        "confirm": "Arm anyway"
+      }
+    },
+    {
+      "id": "TC24",
+      "gesture": "arm",
+      "armed_count": 1,
+      "tasks": [
+        {
+          "path": "a/b.md",
+          "title": "Long title with an accent é and a mug ☕ that runs on well past sixty characters",
+          "count": 1
+        }
+      ],
+      "expect": {
+        "title": "Arm #agent with 1 TODO?",
+        "subtitle": "a/b.md · Long title with an accent é and a mug ☕ that runs on well p…",
+        "consequence": "Arming keeps the TODO in the task.",
+        "keep": "Keep untagged",
+        "confirm": "Arm anyway"
+      }
+    },
+    {
+      "id": "TC25",
+      "gesture": "arm",
+      "armed_count": 3,
+      "tasks": [],
+      "expect": null
+    }
+  ]
+}
