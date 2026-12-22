@@ -225,8 +225,9 @@ pub(crate) use relation_gesture::{
 pub(crate) use row_links::row_born_open;
 pub(crate) use sections::{
     append_h2_at_end, document_line_ending, empty_section_insertion_text,
-    insert_at, insert_task_line, line_spans, non_tasks_section_headings,
-    section_completion_rows, LineSpan, SectionHeading,
+    h2_tasks_body_start, insert_at, insert_task_line, line_spans,
+    non_tasks_section_headings, section_completion_rows, LineSpan,
+    SectionHeading,
 };
 pub(crate) use sub_bullet::{
     dominant_indent_unit, first_child_indentation,

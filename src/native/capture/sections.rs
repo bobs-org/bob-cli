@@ -1023,6 +1023,21 @@ pub(super) fn tasks_heading_end_after_badge_row(
     heading_end
 }
 
+/// Byte offset just below the first level-two `## Tasks` heading, past its
+/// generated status-count row. Frontmatter and fenced lines never match.
+///
+/// Stricter than [`tasks_section`], which accepts a `Tasks` heading at any
+/// level and could therefore answer with a nested `### Tasks`.
+pub(crate) fn h2_tasks_body_start(contents: &str) -> Option<usize> {
+    let lines = line_spans(contents);
+    markdown_headings(&lines)
+        .into_iter()
+        .find(|heading| heading.level == 2 && heading.title == "Tasks")
+        .map(|heading| {
+            tasks_heading_end_after_badge_row(&lines, heading.line_index)
+        })
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(super) struct FenceMarker {
     pub(super) character: u8,

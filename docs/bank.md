@@ -811,7 +811,10 @@ creates an unstamped Ready `[ ] #task` carrying `[created_at::]` /
 the morning `]s` review), an optional Zone-4 context note (`-n`), and a
 Zone-5 `- **Flagged rows**` drawer listing the selected rows
 chronologically (ID-less typed rows link to their day heading with
-`— awaiting import`). Smart default titles (`-t` overrides) use sanitized
+`— awaiting import`). The new task is the first one under the note's
+level-two `## Tasks` heading, below the generated status-count row when
+there is one; a note without that heading gets one at its end. Smart
+default titles (`-t` overrides) use sanitized
 vault row fields and never net mixed inflows and outflows. With
 `-a HOME#^ID`, `flag` appends row bullets to an open flag task (refusing
 missing, done, or cancelled tasks and same-task row duplicates while

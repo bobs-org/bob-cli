@@ -893,39 +893,35 @@ fn new_task_block(
     lines.join("\n")
 }
 
+/// Insert `block` as the first task of `## Tasks`, below the generated
+/// status-count row, with one blank line between it and its neighbors.
 fn insert_task_at_top(contents: &str, block: &str) -> String {
     let ending = capture::document_line_ending(contents);
     let block = block.replace('\n', ending);
-    let mut offset = 0;
-    for segment in contents.split_inclusive('\n') {
-        let line = segment.trim_end_matches(['\n', '\r']);
-        if crate::native::markdown::atx_heading(line)
-            .is_some_and(|(level, title)| level == 2 && title.trim() == "Tasks")
-        {
-            let heading_end = offset + segment.len();
-            let rest = &contents[heading_end..];
-            let has_blank = rest.starts_with(ending);
-            let insert_at = if has_blank {
-                heading_end + ending.len()
-            } else {
-                heading_end
-            };
-            let prefix = if has_blank { "" } else { ending };
-            let addition = format!("{prefix}{block}{ending}{ending}");
-            let mut updated = contents.to_owned();
-            updated.insert_str(insert_at, &addition);
-            return updated;
-        }
-        offset += segment.len();
-    }
-    let prefix = if contents.is_empty() {
-        "".to_owned()
-    } else if contents.ends_with('\n') {
-        ending.to_owned()
-    } else {
-        format!("{ending}{ending}")
+    let Some(body_start) = capture::h2_tasks_body_start(contents) else {
+        let headed = capture::append_h2_at_end(contents, "Tasks");
+        return format!("{headed}{ending}{block}{ending}");
     };
-    format!("{contents}{prefix}## Tasks{ending}{ending}{block}{ending}")
+    // Reuse the blank line already under the heading or count row.
+    let next_line = contents[body_start..].split_inclusive('\n').next();
+    let (insert_at, before) = match next_line {
+        Some(line) if line.ends_with('\n') && line.trim().is_empty() => {
+            (body_start + line.len(), String::new())
+        }
+        _ if contents[..body_start].ends_with('\n') => {
+            (body_start, ending.to_owned())
+        }
+        _ => (body_start, format!("{ending}{ending}")),
+    };
+    let after = match contents[insert_at..].lines().next() {
+        Some(line) if !line.trim().is_empty() => ending,
+        _ => "",
+    };
+    capture::insert_at(
+        contents,
+        insert_at,
+        &format!("{before}{block}{ending}{after}"),
+    )
 }
 
 fn append_to_task(
@@ -1951,6 +1947,96 @@ mod tests {
             let err = resolve_home(vault.path(), route).unwrap_err();
             assert_eq!(err.code, expected_code, "route {route}");
             assert_eq!(err.exit_code(), 2, "route {route}");
+        }
+    }
+
+    const BADGE_ROW: &str = "[`⚪ 2 open`](#Tasks) · [`🔵 1 next/wip`](#Tasks#Next%20&%20In%20Progress) · [`🔴 0 blocked`](#Tasks#Blocked) · [`🟢 3 done/canceled`](#Tasks#Done%20&%20Canceled)";
+    const BLOCK: &str =
+        "- [ ] #task New ^flag-aabbccdd\n  - **Flagged rows**\n    - row";
+
+    #[test]
+    fn new_task_goes_below_the_status_row_and_above_existing_tasks() {
+        let marker = "<!-- bob:task-status-badges:v1 -->\n";
+        for legacy in ["", marker] {
+            for blank in ["", "\n"] {
+                let head = format!("# Cash\n\n## Tasks\n{legacy}{BADGE_ROW}\n");
+                let tail = "- [ ] #task Old ^old\n\n### Blocked\n";
+                assert_eq!(
+                    insert_task_at_top(&format!("{head}{blank}{tail}"), BLOCK),
+                    format!("{head}\n{BLOCK}\n\n{tail}"),
+                    "legacy: {legacy:?}, blank: {blank:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn new_task_keeps_crlf_line_endings() {
+        let before = format!(
+            "# Cash\n\n## Tasks\n{BADGE_ROW}\n\n- [ ] #task Old ^old\n"
+        )
+        .replace('\n', "\r\n");
+        let expected = format!(
+            "# Cash\n\n## Tasks\n{BADGE_ROW}\n\n{BLOCK}\n\n- [ ] #task Old ^old\n"
+        )
+        .replace('\n', "\r\n");
+        assert_eq!(insert_task_at_top(&before, BLOCK), expected);
+    }
+
+    #[test]
+    fn new_task_follows_a_status_row_at_end_of_file() {
+        let head = format!("## Tasks\n{BADGE_ROW}");
+        for ending in ["", "\n", "\n\n"] {
+            assert_eq!(
+                insert_task_at_top(&format!("{head}{ending}"), BLOCK),
+                format!("{head}\n\n{BLOCK}\n"),
+                "ending: {ending:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn new_task_ignores_tasks_decoys() {
+        let decoys = "---\nnote: |\n## Tasks\n---\n# Cash\n\n```md\n## Tasks\n```\n\n### Tasks\n- [ ] #task Nested ^nested\n\n";
+        let with_section =
+            format!("{decoys}## Tasks\n{BADGE_ROW}\n\n- [ ] #task Old ^old\n");
+        assert_eq!(
+            insert_task_at_top(&with_section, BLOCK),
+            format!("{decoys}## Tasks\n{BADGE_ROW}\n\n{BLOCK}\n\n- [ ] #task Old ^old\n")
+        );
+        assert_eq!(
+            insert_task_at_top(decoys, BLOCK),
+            format!("{decoys}## Tasks\n\n{BLOCK}\n")
+        );
+    }
+
+    #[test]
+    fn new_task_handles_a_missing_status_row_or_section() {
+        for blank in ["", "\n"] {
+            assert_eq!(
+                insert_task_at_top(
+                    &format!("## Tasks\n{blank}- [ ] #task Old ^old\n"),
+                    BLOCK
+                ),
+                format!("## Tasks\n\n{BLOCK}\n\n- [ ] #task Old ^old\n"),
+                "blank: {blank:?}"
+            );
+        }
+        // Prose under the heading is not a count row.
+        assert_eq!(
+            insert_task_at_top("## Tasks\nContext.\n", BLOCK),
+            format!("## Tasks\n\n{BLOCK}\n\nContext.\n")
+        );
+        assert_eq!(
+            insert_task_at_top("", BLOCK),
+            format!("## Tasks\n\n{BLOCK}\n")
+        );
+        for contents in ["# Cash", "# Cash\n", "# Cash\n\n"] {
+            assert_eq!(
+                insert_task_at_top(contents, BLOCK),
+                format!("# Cash\n\n## Tasks\n\n{BLOCK}\n"),
+                "contents: {contents:?}"
+            );
         }
     }
 }
