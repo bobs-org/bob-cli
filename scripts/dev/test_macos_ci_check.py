@@ -3,8 +3,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -14,7 +16,9 @@ import subprocess
 import sys
 import tempfile
 import time
+from typing import Any
 import unittest
+from unittest import mock
 
 
 HERE = Path(__file__).resolve().parent
@@ -31,7 +35,19 @@ else:
     REPO = "bobs-org/bob-cli"
     REL_SCRIPT = Path("scripts/dev/macos-ci-check")
 
-PROFILE = GATE.PROFILES[REPO]
+# The checked-in gate file changes with the workflows; these tests supply their own.
+FAILURE_KIND = GATE.REPOS[REPO]["failure_kind"]
+JOB = "macOS tests"
+STEPS = ("Lint", "Build", "Test", "Bundle")
+GATE_JSON = {
+    "workflows": [
+        {
+            "path": ".github/workflows/ci.yml",
+            "jobs": [{"name": JOB, "steps": list(STEPS)}],
+        }
+    ]
+}
+NEED = GATE.parse_gate(json.dumps(GATE_JSON))[0]
 ORIGIN = f"https://github.com/{REPO}.git"
 HEAD = "a" * 40
 SNAP = "b" * 40
@@ -59,6 +75,8 @@ if mode == "stall" or (mode == "stall-push" and args[:1] == ["push"] and not any
     time.sleep(float(os.environ.get("STALL_SECONDS", "8")))
 if args[:2] == ["rev-parse", "--show-toplevel"]:
     print(os.environ["GATE_ROOT"])
+elif args[:1] == ["show"] and args[-1].endswith(":.github/ci-gate.json"):
+    print(os.environ["GATE_JSON"])
 elif args[:1] == ["rev-parse"] and "HEAD" in args and "MERGE_HEAD" not in args:
     print(os.environ.get("HEAD_SHA", "a" * 40))
 elif "MERGE_HEAD" in args:
@@ -119,7 +137,7 @@ else:
 '''
 
 GH_STUB = r'''
-import json, os, pathlib, sys, time
+import json, os, pathlib, subprocess, sys, time
 root = pathlib.Path(os.environ["TEST_ROOT"])
 args = sys.argv[1:]
 with (root / "gh.log").open("a") as log:
@@ -127,7 +145,12 @@ with (root / "gh.log").open("a") as log:
 mode = os.environ.get("GH_MODE", "success")
 state_path = root / "gh-state.json"
 state = json.loads(state_path.read_text()) if state_path.exists() else {}
-if mode == "stall" and args[:2] == ["run", "list"]:
+params = dict(
+    args[index + 1].split("=", 1) for index, arg in enumerate(args) if arg == "-f"
+)
+# Only discovery names a branch; the green-tree lookup lists every run.
+discovering = args[:1] == ["api"] and args[3].endswith("/runs") and "branch" in params
+if mode == "stall" and discovering:
     time.sleep(float(os.environ.get("STALL_SECONDS", "8")))
 if args[:2] == ["auth", "status"] or args[:1] == ["auth"]:
     if mode == "auth":
@@ -149,16 +172,14 @@ def emit_json(value):
         )
     print(text)
 
-def arg_value(flag, default=""):
-    if flag in args:
-        return args[args.index(flag) + 1]
-    return default
-
-if "--commit" in args:
-    sha = arg_value("--commit", sha)
-    state["sha"] = sha
-if "--branch" in args:
-    state["branch"] = arg_value("--branch")
+if discovering:
+    state["branch"] = params["branch"]
+    if os.environ.get("GATE_BARE"):
+        state["sha"] = subprocess.run(
+            ["git", "--git-dir", os.environ["GATE_BARE"], "rev-parse",
+             "refs/heads/" + params["branch"]],
+            check=True, capture_output=True, text=True,
+        ).stdout.strip()
 if state.get("sha"):
     sha = state["sha"]
 state_path.write_text(json.dumps(state))
@@ -189,7 +210,7 @@ def run_payload(head_sha=None, head_branch=None, event="push", status="completed
     return {
         "databaseId": int(os.environ.get("RUN_ID", "40485333363")),
         "headSha": head_sha or sha,
-        "headBranch": head_branch or state.get("branch") or os.environ.get("RUN_BRANCH", ""),
+        "headBranch": head_branch or state.get("branch", ""),
         "event": event,
         "status": status,
         "conclusion": conclusion,
@@ -202,54 +223,75 @@ def run_payload(head_sha=None, head_branch=None, event="push", status="completed
         ],
     }
 
-def matching_branch(args):
-    if "--branch" in args:
-        return args[args.index("--branch") + 1]
-    return state.get("branch") or os.environ.get("RUN_BRANCH", "ci/precommit/test")
+def listed(payload):
+    return {
+        "id": payload["databaseId"],
+        "path": ".github/workflows/ci.yml",
+        "head_sha": payload["headSha"],
+        "head_branch": payload["headBranch"],
+        "event": payload["event"],
+        "status": payload["status"],
+        "conclusion": payload["conclusion"],
+        "html_url": payload["url"],
+    }
 
-if args[:2] == ["run", "list"]:
-    state["list_count"] = state.get("list_count", 0) + 1
-    branch = matching_branch(args)
-    state["branch"] = branch
-    state_path.write_text(json.dumps(state))
-    os.environ["RUN_BRANCH"] = branch
+if args[:1] == ["api"] and args[3].endswith("/runs"):
+    if discovering and "/workflows/" in args[3]:
+        state["list_count"] = state.get("list_count", 0) + 1
+        state_path.write_text(json.dumps(state))
+    branch = params.get("branch", "")
     if mode == "malformed":
         print("{not json")
         sys.exit(0)
     if mode == "api-error":
         sys.stderr.write("HTTP 502 Bad Gateway")
         sys.exit(1)
-    if mode == "empty":
-        emit_json("[]")
+    if mode == "empty" or not discovering:
+        emit_json({"workflow_runs": []})
         sys.exit(0)
     if mode == "delayed" and state["list_count"] < int(os.environ.get("DELAY_COUNT", "3")):
-        emit_json("[]")
+        emit_json({"workflow_runs": []})
         sys.exit(0)
     wrong = run_payload(head_sha="f" * 40, head_branch="master", event="pull_request")
     right = run_payload(head_branch=branch)
     if mode == "wrong-identity":
-        emit_json([wrong])
+        found = [wrong]
     elif mode == "mixed-identity":
-        emit_json([wrong, right])
+        found = [wrong, right]
     else:
-        emit_json([right])
+        found = [right]
+    emit_json({"workflow_runs": [listed(run) for run in found]})
     sys.exit(0)
 
 if args[:2] == ["run", "view"]:
-    branch = state.get("branch") or os.environ.get("RUN_BRANCH") or matching_branch(args)
+    branch = state["branch"]
     if "--log-failed" in args:
         if mode == "log-unavailable":
             sys.stderr.write("HTTP 500")
             sys.exit(1)
         if mode == "fail-rust":
-            print("test native::foo::bar ... FAILED\n\nfailures:\n    native::foo::bar\n")
+            lines = [
+                "^[[1mtest native::foo::bar ... FAILED^[[0m",
+                "",
+                "failures:",
+                "    native::foo::bar",
+                "    native::foo::baz",
+                "",
+            ]
         elif mode == "fail-swift":
-            print("Test Case '-[BobMacCaptureTests.FooTests testBar]' failed (0.012 seconds).\n")
-            print('✘ Test "launch smoke" failed after 1 retry\n')
+            lines = [
+                "Test Case '-[BobMacCaptureTests.FooTests testBar]' failed (0.012 seconds).",
+                '✘ Test "launch smoke" failed after 1 retry',
+                "Test hangWatchdog() failed",
+            ]
         elif mode == "fail-lint-skip":
-            print("error: cannot compile sample.swift\n")
+            lines = ["error: cannot compile sample.swift"]
         else:
-            print("test example ... FAILED\n")
+            lines = ["test example ... FAILED"]
+        # The prefix real gh puts on every line, with a byte-order mark on the first.
+        for index, line in enumerate(lines):
+            mark = "\ufeff" if index == 0 else ""
+            print(f"test (macos-latest)\tRun tests\t{mark}2026-12-22T03:29:01.3050690Z {line}")
         sys.exit(0)
     if mode == "queued":
         payload = run_payload(head_branch=branch, status="in_progress", conclusion="", jobs=[
@@ -280,7 +322,7 @@ if args[:2] == ["run", "view"]:
         extra = [step("Upload render fixtures", "skipped"), step("Install full-test tools", "skipped")]
         payload = run_payload(head_branch=branch, jobs=[macos_job(steps=required_steps(extra=extra))])
     elif mode == "fail-rust" or mode == "fail-swift":
-        failed = "Run tests" if "Run tests" in required else "Test"
+        failed = "Test"
         cmap = {failed: "failure"}
         later = False
         steps = [step("Set up job")]
@@ -407,40 +449,131 @@ class ParserTests(unittest.TestCase):
         self.assertIn("launch smoke", swift)
         self.assertIn("hangWatchdog", swift)
 
-    def test_evaluate_run_pass_fail_and_missing_coverage(self) -> None:
-        required = tuple(PROFILE["required_steps"])
-        steps = [{"name": "Set up job", "status": "completed", "conclusion": "success"}]
-        steps += [{"name": name, "status": "completed", "conclusion": "success"} for name in required]
-        steps.append({"name": "Upload render fixtures", "status": "completed", "conclusion": "skipped"})
-        job = {"name": PROFILE["job"], "status": "completed", "conclusion": "success", "steps": steps}
-        payload = {
-            "status": "completed", "conclusion": "success",
-            "jobs": [{"name": "lint", "status": "completed", "conclusion": "success", "steps": []}, job],
-        }
-        code, _ = GATE.evaluate_run(payload, PROFILE)
-        self.assertEqual(code, 0)
+    def test_reads_names_from_real_gh_log_lines(self) -> None:
+        def job(name: str, *lines: str) -> str:
+            stamp = "2026-12-22T03:29:01.3050690Z"
+            return "".join(f"{name}\tRun tests\t{stamp} {line}\n" for line in lines)
 
-        failed_steps = [dict(step) for step in steps]
-        failed_steps[1]["conclusion"] = "failure"
-        fail_payload = {
-            "status": "completed", "conclusion": "failure",
-            "jobs": [{**job, "conclusion": "failure", "steps": failed_steps}],
-        }
-        self.assertEqual(GATE.evaluate_run(fail_payload, PROFILE)[0], 1)
+        failed = "test native::foo::bar ... FAILED"
+        listed = ("failures:", "    native::foo::bar", "    native::foo::baz", "")
+        rust = GATE.plain_log(
+            "\ufeff"
+            + job("test (ubuntu-latest)", failed, *listed)
+            + job("test (macos-latest)", failed, *listed)
+        )
+        self.assertEqual(
+            GATE.extract_rust_failures(rust), ["native::foo::bar", "native::foo::baz"]
+        )
+        swift = GATE.plain_log(job("macOS 26 SwiftPM", "Test hangWatchdog() failed"))
+        self.assertEqual(GATE.extract_swift_failures(swift), ["hangWatchdog"])
+        for escape in ("\x1b", "^["):
+            colored = job("lint", f"{escape}[1m{escape}[31merror: no such module{escape}[0m")
+            self.assertEqual(
+                GATE.extract_diagnostics(GATE.plain_log(colored)),
+                ["error: no such module"],
+            )
 
-        other = {
-            "status": "completed", "conclusion": "failure",
-            "jobs": [
-                {"name": "lint", "status": "completed", "conclusion": "failure", "steps": []},
-                job,
-            ],
-        }
-        self.assertEqual(GATE.evaluate_run(other, PROFILE)[0], 1)
 
-        missing_job = {"status": "completed", "conclusion": "success", "jobs": []}
-        self.assertEqual(GATE.evaluate_run(missing_job, PROFILE)[0], 2)
-        cancelled = {"status": "completed", "conclusion": "cancelled", "jobs": [job]}
-        self.assertEqual(GATE.evaluate_run(cancelled, PROFILE)[0], 2)
+class GateFileTests(unittest.TestCase):
+    def test_checked_in_gate_names_real_workflow_steps(self) -> None:
+        root = SCRIPT_SRC.parents[len(REL_SCRIPT.parts) - 1]
+        for need in GATE.parse_gate((root / GATE.GATE_FILE).read_text()):
+            workflow = (root / need.path).read_text()
+            for job in need.jobs:
+                for step in job.steps:
+                    self.assertIn(f"- name: {step}\n", workflow)
+
+    def test_malformed_gates_are_refused(self) -> None:
+        job = {"name": JOB, "steps": ["Test"]}
+        path = ".github/workflows/ci.yml"
+
+        def one(**changes: Any) -> dict:
+            return {"workflows": [{"path": path, "jobs": [job], **changes}]}
+
+        malformed = {
+            "not JSON": "{",
+            "not an object": [],
+            "no workflows": {},
+            "empty workflows": {"workflows": []},
+            "unknown key": {**one(), "extra": 1},
+            "path outside workflows": one(path="ci.yml"),
+            "path escape": one(path=".github/workflows/../ci.yml"),
+            "no jobs": one(jobs=[]),
+            "repeated job": one(jobs=[job, job]),
+            "job without steps": one(jobs=[{"name": JOB}]),
+            "empty steps": one(jobs=[{"name": JOB, "steps": []}]),
+            "steps as text": one(jobs=[{"name": JOB, "steps": "Test"}]),
+            "repeated step": one(jobs=[{"name": JOB, "steps": ["Test", "Test"]}]),
+            "blank step": one(jobs=[{"name": JOB, "steps": [" "]}]),
+            "numeric name": one(jobs=[{"name": 7, "steps": ["Test"]}]),
+            "repeated workflow": {"workflows": one()["workflows"] * 2},
+        }
+        for label, value in malformed.items():
+            with self.subTest(label), self.assertRaises(GATE.Unrun) as raised:
+                GATE.parse_gate(value if isinstance(value, str) else json.dumps(value))
+            self.assertIn("malformed", str(raised.exception))
+
+
+def step_record(name: str, conclusion: str = "success") -> dict:
+    return {"name": name, "status": "completed", "conclusion": conclusion}
+
+
+def job_record(name: str, conclusion: str = "success", steps: Any = STEPS) -> dict:
+    return {
+        "name": name,
+        "status": "completed",
+        "conclusion": conclusion,
+        "steps": [s if isinstance(s, dict) else step_record(s) for s in steps],
+    }
+
+
+def run_record(conclusion: str, *jobs: dict) -> dict:
+    return {"status": "completed", "conclusion": conclusion, "jobs": list(jobs)}
+
+
+class EvaluateTests(unittest.TestCase):
+    def assert_code(self, code: int, conclusion: str, *jobs: dict) -> Any:
+        verdict = GATE.evaluate_run(run_record(conclusion, *jobs), NEED)
+        self.assertEqual(verdict.code, code, verdict.summary)
+        return verdict
+
+    def test_pass_fail_and_missing_coverage(self) -> None:
+        good = job_record(JOB)
+        lint = job_record("lint", steps=[])
+        skipped_extra = job_record(JOB, steps=[*STEPS, step_record("Upload", "skipped")])
+        failed = job_record(JOB, "failure", [step_record("Lint", "failure"), "Build"])
+        self.assert_code(0, "success", lint, good)
+        self.assert_code(0, "success", lint, skipped_extra)
+        self.assert_code(1, "failure", failed)
+        self.assert_code(1, "failure", job_record("lint", "failure", []), good)
+        self.assert_code(1, "failure")
+        self.assert_code(2, "success")
+        self.assert_code(2, "cancelled", good)
+        self.assert_code(2, "", good)
+        self.assert_code(2, "success", job_record(JOB, steps=STEPS[:-1]))
+        self.assert_code(2, "success", job_record(JOB, "skipped", []))
+        self.assert_code(2, "success", good, good)
+        for conclusion in ("skipped", "cancelled"):
+            steps = [*STEPS[:-1], step_record(STEPS[-1], conclusion)]
+            self.assert_code(2, "success", job_record(JOB, steps=steps))
+
+    def test_a_job_without_steps_is_unverified_not_failed(self) -> None:
+        # GitHub marks the whole run failed when no runner was found (bob-cli-wf).
+        missed = job_record(JOB, "cancelled", [])
+        verdict = self.assert_code(2, "failure", missed)
+        self.assertEqual([job["name"] for job in verdict.misses], [JOB])
+        dependent = job_record("check", "skipped", [])
+        self.assertTrue(self.assert_code(2, "failure", missed, dependent).misses)
+
+    def test_only_a_clean_miss_is_offered_for_retry(self) -> None:
+        missed = job_record(JOB, "cancelled", [])
+        broken = job_record("lint", "failure", [step_record("Format", "failure")])
+        cut_off = job_record("lint", "cancelled", [step_record("Format", "cancelled")])
+        cut_off_red = job_record("lint", "cancelled", [step_record("Test", "failure")])
+        self.assertFalse(self.assert_code(1, "failure", missed, broken).misses)
+        self.assertFalse(self.assert_code(1, "failure", missed, cut_off_red).misses)
+        self.assertFalse(self.assert_code(2, "failure", missed, cut_off).misses)
+        self.assertFalse(self.assert_code(2, "cancelled", cut_off).misses)
 
 
 class GateTests(unittest.TestCase):
@@ -465,9 +598,10 @@ class GateTests(unittest.TestCase):
             PATH=f"{self.bin}{os.pathsep}{self.env['PATH']}",
             TEST_ROOT=str(self.root),
             GATE_ROOT=str(self.checkout),
+            GATE_JSON=json.dumps(GATE_JSON),
             GATE_REPO=REPO,
-            GATE_JOB=PROFILE["job"],
-            GATE_REQUIRED=json.dumps(list(PROFILE["required_steps"])),
+            GATE_JOB=JOB,
+            GATE_REQUIRED=json.dumps(STEPS),
             ORIGIN_URL=ORIGIN,
             HEAD_SHA=HEAD,
             SNAP_SHA=SNAP,
@@ -475,10 +609,11 @@ class GateTests(unittest.TestCase):
             RUN_ID=RUN_ID,
             GIT_MODE="",
             GH_MODE="success",
-            BOB_MACOS_CI_DISCOVERY_SECONDS="2",
-            BOB_MACOS_CI_TOTAL_SECONDS="6",
-            BOB_MACOS_CI_COMMAND_SECONDS="3",
-            BOB_MACOS_CI_CLEANUP_SECONDS="2",
+            # Only tests about deadlines wait these out, and they set their own.
+            BOB_MACOS_CI_DISCOVERY_SECONDS="30",
+            BOB_MACOS_CI_TOTAL_SECONDS="60",
+            BOB_MACOS_CI_COMMAND_SECONDS="20",
+            BOB_MACOS_CI_CLEANUP_SECONDS="20",
             BOB_MACOS_CI_POLL_SECONDS="0.05",
         )
 
@@ -503,21 +638,27 @@ class GateTests(unittest.TestCase):
     def gh_calls(self) -> list[list[str]]:
         return json_lines(self.root / "gh.log")
 
+    def discovery_calls(self) -> list[list[str]]:
+        return [
+            args
+            for args in self.gh_calls()
+            if args[:1] == ["api"]
+            and "/workflows/" in args[3]
+            and any(arg.startswith("branch=") for arg in args)
+        ]
+
     def git_args(self) -> list[list[str]]:
         return [item["args"] for item in self.git_calls()]
 
     def assert_identity_filters(self, result: subprocess.CompletedProcess[str]) -> None:
-        lists = [args for args in self.gh_calls() if args[:2] == ["run", "list"]]
+        lists = self.discovery_calls()
         self.assertTrue(lists, result.stderr)
         args = lists[0]
-        self.assertEqual(args[args.index("--repo") + 1], REPO)
-        self.assertEqual(
-            args[args.index("--workflow") + 1], GATE.PROFILES[REPO]["workflow"]
-        )
-        self.assertEqual(args[args.index("--event") + 1], "push")
-        self.assertEqual(args[args.index("--commit") + 1], SNAP)
-        branch = args[args.index("--branch") + 1]
-        self.assertTrue(branch.startswith("ci/precommit/"), branch)
+        self.assertEqual(args[3], f"repos/{REPO}/actions/workflows/ci.yml/runs")
+        self.assertIn("event=push", args)
+        self.assertTrue(any(a.startswith("branch=ci/precommit/") for a in args), args)
+        # GitHub's SHA filter lags, so the SHA is matched locally (bob-cli-th).
+        self.assertFalse(any(SNAP in a or "commit" in a.split("=")[0] for a in args))
         views = [call for call in self.gh_calls() if call[:2] == ["run", "view"]]
         self.assertTrue(views, result.stderr)
         self.assertEqual(views[0][views[0].index("--repo") + 1], REPO)
@@ -551,7 +692,8 @@ class GateTests(unittest.TestCase):
         for needle in (
             "What is uploaded", "Prerequisites", "Result codes", "Cleanup",
             "python3 -B", REL_SCRIPT.as_posix(), "ci/precommit",
-            "BOB_MACOS_CI_", "never pushes master",
+            "BOB_MACOS_CI_", "never pushes master", "--fresh", "--landed",
+            ".github/ci-gate.json",
         ):
             self.assertIn(needle, text)
         self.assertNotIn("token", text.lower())
@@ -569,8 +711,8 @@ class GateTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(SNAP, result.stdout)
         self.assertIn(REPO, result.stdout)
-        self.assertIn(PROFILE["job"], result.stdout)
-        for name in PROFILE["required_steps"]:
+        self.assertIn(JOB, result.stdout)
+        for name in STEPS:
             self.assertIn(name, result.stdout)
         self.assert_identity_filters(result)
         self.assert_no_local_mutation()
@@ -594,22 +736,23 @@ class GateTests(unittest.TestCase):
         self.assert_cleanup_delete()
 
     def test_rust_or_swift_failure_prints_names(self) -> None:
-        mode = "fail-rust" if PROFILE["failure_kind"] == "rust" else "fail-swift"
+        mode = f"fail-{FAILURE_KIND}"
         result = self.run_gate(GH_MODE=mode)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         if mode == "fail-rust":
-            self.assertIn("native::foo::bar", result.stdout)
+            self.assertIn("\n  native::foo::bar\n  native::foo::baz\n", result.stdout)
         else:
-            self.assertIn("BobMacCaptureTests.FooTests testBar", result.stdout)
-            self.assertIn("launch smoke", result.stdout)
+            self.assertIn("\n  BobMacCaptureTests.FooTests testBar\n", result.stdout)
+            self.assertIn("\n  launch smoke\n  hangWatchdog\n", result.stdout)
         self.assert_cleanup_delete()
 
     def test_lint_failure_keeps_later_skipped_steps_in_the_report(self) -> None:
         result = self.run_gate(GH_MODE="fail-lint-skip")
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn(PROFILE["required_steps"][0], result.stdout)
+        self.assertIn(STEPS[0], result.stdout)
         self.assertIn("skipped", result.stdout)
-        self.assertIn(PROFILE["required_steps"][-1], result.stdout)
+        self.assertIn(STEPS[-1], result.stdout)
+        self.assertIn("\n  error: cannot compile sample.swift\n", result.stdout)
         self.assert_cleanup_delete()
 
     def test_unrelated_job_failure(self) -> None:
@@ -619,7 +762,7 @@ class GateTests(unittest.TestCase):
         self.assert_cleanup_delete()
 
     def test_wrong_identity_is_ignored(self) -> None:
-        result = self.run_gate(GH_MODE="wrong-identity")
+        result = self.run_gate(GH_MODE="wrong-identity", BOB_MACOS_CI_DISCOVERY_SECONDS="2")
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertIn("no matching", result.stderr)
         self.assertNotIn("timed out", result.stderr)
@@ -631,23 +774,21 @@ class GateTests(unittest.TestCase):
         self.assert_identity_filters(result)
 
     def test_delayed_run_discovery(self) -> None:
-        result = self.run_gate(GH_MODE="delayed", DELAY_COUNT="3", BOB_MACOS_CI_DISCOVERY_SECONDS="2")
+        result = self.run_gate(GH_MODE="delayed", DELAY_COUNT="3")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        lists = [args for args in self.gh_calls() if args[:2] == ["run", "list"]]
-        self.assertGreaterEqual(len(lists), 3)
+        self.assertGreaterEqual(len(self.discovery_calls()), 3)
 
     def test_colored_json_empty_then_matching_run(self) -> None:
         result = self.run_gate(
             GH_MODE="delayed",
             DELAY_COUNT="2",
             GH_COLOR_JSON="1",
-            BOB_MACOS_CI_DISCOVERY_SECONDS="2",
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assert_cleanup_delete()
 
     def test_no_run(self) -> None:
-        result = self.run_gate(GH_MODE="empty")
+        result = self.run_gate(GH_MODE="empty", BOB_MACOS_CI_DISCOVERY_SECONDS="2")
         self.assertEqual(result.returncode, 2)
         self.assertIn("no matching", result.stderr)
         self.assert_cleanup_delete()
@@ -685,7 +826,7 @@ class GateTests(unittest.TestCase):
         result = self.run_gate(GH_MODE="job-stuck")
         output = result.stdout + result.stderr
         self.assertEqual(result.returncode, 2, output)
-        self.assertIn("macOS job ended in_progress", output)
+        self.assertIn(f"jobs never finished: {JOB} (in_progress)", output)
         self.assert_cleanup_delete()
 
     def test_missing_required_job_and_step(self) -> None:
@@ -710,7 +851,7 @@ class GateTests(unittest.TestCase):
         self.assert_cleanup_delete()
 
     def test_api_error_does_not_pass(self) -> None:
-        result = self.run_gate(GH_MODE="api-error")
+        result = self.run_gate(GH_MODE="api-error", BOB_MACOS_CI_DISCOVERY_SECONDS="2")
         self.assertEqual(result.returncode, 2)
         self.assert_cleanup_delete()
 
@@ -813,7 +954,14 @@ class GateTests(unittest.TestCase):
         raise AssertionError(f"timed out waiting for {needle!r}: {buf}")
 
     def test_sigint_after_push(self) -> None:
-        env = {**self.env, "GH_MODE": "stall", "STALL_SECONDS": "6", "BOB_MACOS_CI_COMMAND_SECONDS": "5"}
+        env = {
+            **self.env,
+            "GH_MODE": "stall",
+            "STALL_SECONDS": "6",
+            "BOB_MACOS_CI_COMMAND_SECONDS": "5",
+            "BOB_MACOS_CI_TOTAL_SECONDS": "20",
+            "BOB_MACOS_CI_CLEANUP_SECONDS": "5",
+        }
         proc = subprocess.Popen(
             [sys.executable, "-B", str(self.script)],
             cwd=self.root, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
@@ -821,8 +969,10 @@ class GateTests(unittest.TestCase):
         output = self._wait_for(proc, "remote branch", 4)
         time.sleep(0.2)
         os.kill(proc.pid, signal.SIGINT)
+        # communicate() may run to the 5s command cap before the handler
+        # returns; leave room for terminate grace plus cleanup.
         try:
-            rest, _ = proc.communicate(timeout=6)
+            rest, _ = proc.communicate(timeout=15)
         except subprocess.TimeoutExpired:
             proc.kill()
             rest, _ = proc.communicate()
@@ -836,6 +986,8 @@ class GateTests(unittest.TestCase):
             "GIT_MODE": "stall-push",
             "STALL_SECONDS": "6",
             "BOB_MACOS_CI_COMMAND_SECONDS": "5",
+            "BOB_MACOS_CI_TOTAL_SECONDS": "20",
+            "BOB_MACOS_CI_CLEANUP_SECONDS": "5",
         }
         proc = subprocess.Popen(
             [sys.executable, "-B", str(self.script)],
@@ -843,8 +995,10 @@ class GateTests(unittest.TestCase):
         )
         output = self._wait_for(proc, "pushing", 4)
         os.kill(proc.pid, signal.SIGTERM)
+        # Master CI on 991c877e SIGKILL'd this wait at 6s (-9) after the
+        # stalled push hit the 5s command cap; cleanup had not finished.
         try:
-            rest, _ = proc.communicate(timeout=6)
+            rest, _ = proc.communicate(timeout=15)
         except subprocess.TimeoutExpired:
             proc.kill()
             rest, _ = proc.communicate()
@@ -880,6 +1034,9 @@ class GitFixtureTests(unittest.TestCase):
         shutil.copyfile(SCRIPT_SRC, dest)
         dest.chmod(0o755)
         self.script = dest
+        gate_file = self.work / GATE.GATE_FILE
+        gate_file.parent.mkdir(parents=True)
+        gate_file.write_text(json.dumps(GATE_JSON))
         self.bin = self.root / "bin"
         self.bin.mkdir()
         path = self.bin / "gh"
@@ -891,15 +1048,17 @@ class GitFixtureTests(unittest.TestCase):
             PATH=f"{self.bin}{os.pathsep}{self.env['PATH']}",
             TEST_ROOT=str(self.root),
             GATE_ROOT=str(self.work),
+            GATE_JSON=json.dumps(GATE_JSON),
             GATE_REPO=REPO,
-            GATE_JOB=PROFILE["job"],
-            GATE_REQUIRED=json.dumps(list(PROFILE["required_steps"])),
-            ORIGIN_URL=ORIGIN,
+            GATE_JOB=JOB,
+            GATE_REQUIRED=json.dumps(STEPS),
+            GATE_BARE=str(self.bare),
             GH_MODE="success",
-            BOB_MACOS_CI_DISCOVERY_SECONDS="2",
-            BOB_MACOS_CI_TOTAL_SECONDS="6",
-            BOB_MACOS_CI_COMMAND_SECONDS="3",
-            BOB_MACOS_CI_CLEANUP_SECONDS="2",
+            # Only tests about deadlines wait these out, and they set their own.
+            BOB_MACOS_CI_DISCOVERY_SECONDS="30",
+            BOB_MACOS_CI_TOTAL_SECONDS="60",
+            BOB_MACOS_CI_COMMAND_SECONDS="20",
+            BOB_MACOS_CI_CLEANUP_SECONDS="20",
             BOB_MACOS_CI_POLL_SECONDS="0.05",
         )
 
@@ -962,8 +1121,33 @@ class GitFixtureTests(unittest.TestCase):
         )
         self.assertEqual(remote.stdout.strip(), "")
 
-    def test_mac_profile_selects_ci_yml(self) -> None:
-        self.assertEqual(GATE.PROFILES["bobs-org/bob-mac-capture"]["workflow"], "ci.yml")
+    def test_landed_reads_the_commit_and_leaves_a_dirty_checkout_alone(self) -> None:
+        self._git(self.work, ["add", "-A"])
+        self._git(self.work, ["commit", "-m", "add the gate"])
+        landed = self._git(self.work, ["rev-parse", "HEAD"]).stdout.strip()
+
+        def check(revision: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                [sys.executable, "-B", str(self.script), "--landed", revision],
+                cwd=self.root, env=self.env, capture_output=True, text=True,
+            )
+
+        self._prepare_dirty_tree()
+        (self.work / GATE.GATE_FILE).write_text("{ not the landed gate")
+        before = self._snapshot_state()
+        unpushed = check("HEAD")
+        self.assertEqual(unpushed.returncode, 2, unpushed.stdout + unpushed.stderr)
+        self.assertIn("push it first", unpushed.stderr)
+
+        self._git(self.work, ["push", "origin", "master"])
+        before = self._snapshot_state()
+        result = check("HEAD")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"landed SHA {landed}", result.stdout)
+        self.assertEqual(self._snapshot_state(), before)
+        missing = check("HEAD~1")
+        self.assertEqual(missing.returncode, 2, missing.stdout + missing.stderr)
+        self.assertIn("cannot read .github/ci-gate.json", missing.stderr)
 
     def test_failed_gate_still_preserves_checkout(self) -> None:
         self._prepare_dirty_tree()
@@ -977,6 +1161,649 @@ class GitFixtureTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertEqual(self._snapshot_state(), before)
+
+
+CI, MAC = "ci.yml", "macos.yml"
+LINT_JOB, MAC_JOB = "lint", "macos"
+TWO_WORKFLOWS = {
+    "workflows": [
+        {
+            "path": f".github/workflows/{CI}",
+            "jobs": [{"name": LINT_JOB, "steps": ["Format"]}],
+        },
+        {
+            "path": f".github/workflows/{MAC}",
+            "jobs": [{"name": MAC_JOB, "steps": ["Build", "Test"]}],
+        },
+    ]
+}
+# Job outcomes. A miss never got a runner; a cut job was cancelled mid-step.
+OK, MISS, FAIL, CUT, SKIP = "ok", "miss", "fail", "cut", "skip"
+CONCLUSIONS = {OK: "success", FAIL: "failure", SKIP: "skipped"}
+LANDED, GREEN = "1" * 40, "2" * 40
+PRECOMMIT = "ci/precommit/earlier"
+START = 1_800_000_000.0
+
+
+def stamp(seconds: float) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(seconds))
+
+
+class Attempt:
+    def __init__(self, seconds: float = 600, lag: float = 0, **jobs: str) -> None:
+        self.seconds = seconds
+        # How long GitHub keeps showing the previous attempt.
+        self.lag = lag
+        self.outcomes = jobs
+        self.jobs: list[dict] = []
+        self.began = 0.0
+
+
+class Run:
+    """One workflow run and the attempts GitHub will give it, in order."""
+
+    def __init__(self, file: str, *attempts: Attempt, **identity: Any) -> None:
+        self.file = file
+        self.attempts = list(attempts)
+        self.current = -1
+        self.listed_after = identity.pop("listed_after", 0.0)
+        self.identity = identity
+        self.id = ""
+
+    @property
+    def attempt(self) -> Attempt:
+        return self.attempts[self.current]
+
+
+class World:
+    """GitHub, origin, and the clock, with no process and no real waiting."""
+
+    def __init__(self) -> None:
+        self.elapsed = 0.0
+        self.calls: list[list[str]] = []
+        self.refs = {"master": LANDED}
+        self.gate_text = json.dumps(TWO_WORKFLOWS)
+        self.runs: list[Run] = []
+        self.plan: list[Run] = []
+        self.unregistered: set[str] = set()
+        self.refused: tuple[str, ...] = ()
+        self.lost_reply = False
+        self.stale_copy = False
+        self.annotations = {
+            MISS: "The job was not acquired by Runner of type hosted even after "
+            "multiple attempts",
+            CUT: "The operation was canceled.",
+        }
+        self.outcome_of: dict[str, str] = {}
+        self.ids = 100
+
+    # The clock, in place of the script's time module.
+    strftime = staticmethod(time.strftime)
+    gmtime = staticmethod(time.gmtime)
+
+    def monotonic(self) -> float:
+        return self.elapsed
+
+    def time(self) -> float:
+        return START + self.elapsed
+
+    def sleep(self, seconds: float) -> None:
+        self.elapsed += seconds
+
+    def new_id(self) -> int:
+        self.ids += 1
+        return self.ids
+
+    def seed(self, run: Run, began: float | None = None) -> Run:
+        """Start a run's first attempt now, or at an offset from START."""
+        run.id = str(self.new_id())
+        self.runs.append(run)
+        self.begin(run, None, self.elapsed if began is None else began)
+        return run
+
+    def begin(self, run: Run, only: str | None, began: float) -> None:
+        previous = run.attempts[run.current].jobs if run.current >= 0 else []
+        run.current += 1
+        attempt = run.attempt
+        attempt.began = began
+        for name, kind in attempt.outcomes.items():
+            old = next((job for job in previous if job["name"] == name), None)
+            job = {"name": name, "kind": kind, "databaseId": self.new_id()}
+            job["began"] = began
+            if old and (self.stale_copy or (only and name != only and old["kind"] == OK)):
+                # A partial rerun copies siblings: new ID, original start time.
+                job.update(kind=old["kind"], began=old["began"])
+            self.outcome_of[str(job["databaseId"])] = job["kind"]
+            attempt.jobs.append(job)
+
+    def steps(self, run: Run, name: str, kind: str) -> list[dict]:
+        need = next(
+            (
+                job["steps"]
+                for workflow in json.loads(self.gate_text)["workflows"]
+                for job in workflow["jobs"]
+                if job["name"] == name and workflow["path"].endswith("/" + run.file)
+            ),
+            ["Work"],
+        )
+        if kind in (MISS, SKIP):
+            return []
+        last = {OK: "success", FAIL: "failure", CUT: "cancelled"}[kind]
+        return [*map(step_record, need[:-1]), step_record(need[-1], last)]
+
+    def shown(self, run: Run) -> dict[str, Any]:
+        """The run as GitHub reports it now, in `gh run view` form."""
+        number = run.current
+        if number and self.elapsed < run.attempt.began + run.attempt.lag:
+            number -= 1
+        attempt = run.attempts[number]
+        ended = attempt.began + attempt.seconds
+        done = self.elapsed >= ended
+        jobs = []
+        for job in attempt.jobs:
+            kind = job["kind"]
+            finished = done or kind == FAIL and self.elapsed >= attempt.began + 60
+            jobs.append(
+                {
+                    "name": job["name"],
+                    "databaseId": job["databaseId"],
+                    "status": "completed" if finished else "in_progress",
+                    "conclusion": CONCLUSIONS.get(kind, "cancelled") if finished else "",
+                    "startedAt": stamp(START + job["began"]),
+                    "completedAt": stamp(START + min(ended, self.elapsed)),
+                    "steps": self.steps(run, job["name"], kind) if finished else [],
+                }
+            )
+        kinds = {job["kind"] for job in attempt.jobs}
+        conclusion = "success" if kinds <= {OK, SKIP} else "failure"
+        return {
+            "attempt": number + 1,
+            "databaseId": int(run.id),
+            "event": "push",
+            "headBranch": run.identity["branch"],
+            "headSha": run.identity["sha"],
+            "status": "completed" if done else "in_progress",
+            "conclusion": conclusion if done else "",
+            "url": f"https://github.com/{REPO}/actions/runs/{run.id}",
+            "jobs": jobs,
+        }
+
+    def listing(self, run: Run) -> dict[str, Any]:
+        view = self.shown(run)
+        ended = run.attempt.began + run.attempt.seconds
+        sha = run.identity["sha"]
+        record = {
+            "id": view["databaseId"],
+            "path": f".github/workflows/{run.file}",
+            "event": view["event"],
+            "head_branch": view["headBranch"],
+            "head_sha": sha,
+            "status": view["status"],
+            "conclusion": view["conclusion"] or None,
+            "html_url": view["url"],
+            "created_at": stamp(START + run.attempt.began),
+            "run_started_at": stamp(START + run.attempt.began),
+            "updated_at": stamp(START + min(ended, self.elapsed)),
+            "head_commit": {"id": sha, "tree_id": TREE},
+            "repository": {"full_name": REPO},
+            "head_repository": {"full_name": REPO},
+        }
+        return {**record, **run.identity.get("listing", {})}
+
+    def run_command(
+        self, runner: Any, argv: list[str], **_options: Any
+    ) -> subprocess.CompletedProcess[str]:
+        self.elapsed += 1
+        self.calls.append(argv)
+        args = argv[3:] if argv[0] == "git" else argv[1:]
+        result = self.git(args) if argv[0] == "git" else self.gh(args)
+        code, out, err = result if isinstance(result, tuple) else (0, result, "")
+        text = out if isinstance(out, str) else json.dumps(out)
+        return subprocess.CompletedProcess(argv, code, text, err)
+
+    def git(self, args: list[str]) -> Any:
+        command = args[0]
+        if args[:2] == ["rev-parse", "--show-toplevel"]:
+            return str(SCRIPT_SRC.parents[len(REL_SCRIPT.parts) - 1])
+        if "MERGE_HEAD" in args:
+            return 1, "", ""
+        if command == "rev-parse":
+            if args[-1].endswith("^{tree}"):
+                return TREE
+            return LANDED if args[-1].endswith("^{commit}") else HEAD
+        if command == "config":
+            return (0, ORIGIN, "") if args[-1].endswith(".url") else (1, "", "")
+        if command in ("status", "read-tree", "add"):
+            return ""
+        if command == "write-tree":
+            return TREE
+        if command == "commit-tree":
+            return SNAP
+        if command == "show":
+            return self.gate_text if self.gate_text else (128, "", "no such path")
+        if command == "ls-remote":
+            sha = self.refs.get(args[-1].removeprefix("refs/heads/"))
+            return f"{sha}\t{args[-1]}" if sha else ""
+        if command == "merge-base":
+            return 1, "", ""
+        if command == "push":
+            sha, _, ref = args[-1].partition(":")
+            branch = ref.removeprefix("refs/heads/")
+            if not sha:
+                self.refs.pop(branch)
+                return ""
+            self.refs[branch] = sha
+            for run in self.plan:
+                run.identity.update(sha=sha, branch=branch)
+                self.seed(run)
+            return ""
+        raise AssertionError(f"unhandled git {args}")
+
+    def gh(self, args: list[str]) -> Any:
+        if args[0] == "auth":
+            return ""
+        if args[0] == "api":
+            endpoint = args[3] if args[1] == "--method" else args[1]
+            if endpoint.endswith("/annotations"):
+                kind = self.outcome_of[endpoint.split("/")[-2]]
+                message = self.annotations.get(kind)
+                return [{"message": message}] if message else []
+            params = dict(a.split("=", 1) for a in args if "=" in a)
+            file = endpoint.split("/")[-2]
+            named = "/workflows/" in endpoint
+            if named and file in self.unregistered:
+                return 1, "{}", "gh: Not Found (HTTP 404)"
+            found = [
+                self.listing(run)
+                for run in reversed(self.runs)
+                if (not named or run.file == file)
+                and self.elapsed >= run.attempts[0].began + run.listed_after
+                and params.get("branch", run.identity["branch"])
+                == run.identity["branch"]
+            ]
+            return {"workflow_runs": found if params["page"] == "1" else []}
+        if args[:2] == ["run", "rerun"]:
+            return self.rerun(args)
+        run = next(run for run in self.runs if run.id == args[2])
+        if args[:2] == ["run", "cancel"] or "--log-failed" in args:
+            return ""
+        return self.shown(run)
+
+    def rerun(self, args: list[str]) -> Any:
+        by_job = args[2] == "--job"
+        if ("job" if by_job else "run") in self.refused:
+            return 1, "", "this workflow run cannot be retried"
+        name = None
+        for run in self.runs:
+            if not by_job and run.id == args[2]:
+                break
+            name = next(
+                (
+                    job["name"]
+                    for job in run.attempt.jobs
+                    if by_job and str(job["databaseId"]) == args[3]
+                ),
+                None,
+            )
+            if name:
+                break
+        self.begin(run, name, self.elapsed)
+        return (1, "", "HTTP 502") if self.lost_reply else ""
+
+    def said(self, *words: str) -> list[list[str]]:
+        """Calls whose arguments start with these words, after git's -C ROOT."""
+        found = []
+        for argv in self.calls:
+            args = argv[3:] if argv[0] == "git" else argv[1:]
+            if [argv[0], *args][: len(words)] == list(words):
+                found.append(args)
+        return found
+
+    def check(self, *argv: str) -> tuple[int, str]:
+        output = io.StringIO()
+        with (
+            mock.patch.object(GATE, "run_command", self.run_command),
+            mock.patch.object(GATE, "time", self),
+            mock.patch.object(GATE.Runner, "pause", lambda _, s: self.sleep(s)),
+            mock.patch.object(GATE, "which_or_unrun", lambda name: name),
+            mock.patch.object(GATE, "install_signal_handlers", lambda _: None),
+            mock.patch.dict(os.environ),
+            contextlib.redirect_stdout(output),
+            contextlib.redirect_stderr(output),
+        ):
+            for name in list(os.environ):
+                if name.startswith("BOB_MACOS_CI_"):
+                    del os.environ[name]
+            code = GATE.main(list(argv))
+        return code, output.getvalue()
+
+
+class WorldTests(unittest.TestCase):
+    """Whole checks against the simulated GitHub, on its controlled clock."""
+
+    def setUp(self) -> None:
+        self.world = World()
+        self.world.plan = [
+            Run(CI, Attempt(lint=OK)),
+            Run(MAC, Attempt(seconds=1800, macos=OK)),
+        ]
+
+    def plan_mac(self, *attempts: Attempt, **options: Any) -> None:
+        self.world.plan[1] = Run(MAC, *attempts, **options)
+
+    def check(self, code: int, *argv: str) -> str:
+        got, output = self.world.check(*argv)
+        self.assertEqual(got, code, output)
+        if "--landed" in argv:
+            self.assertEqual(self.world.said("git", "push"), [])
+            self.assertEqual(self.world.said("gh", "run", "cancel"), [])
+        else:
+            self.assertEqual(set(self.world.refs), {"master"}, output)
+        return output
+
+    def reruns(self) -> list[list[str]]:
+        return self.world.said("gh", "run", "rerun")
+
+    # Discovery and following
+
+    def test_all_workflows_are_followed_together(self) -> None:
+        output = self.check(0)
+        self.assertIn("required job lint (success)", output)
+        self.assertIn("required job macos (success)", output)
+        self.assertLess(self.world.elapsed, 1900)
+        self.assertEqual(self.world.said("gh", "run", "cancel"), [])
+
+    def test_lookup_lag_does_not_hide_a_run(self) -> None:
+        self.plan_mac(Attempt(macos=OK), listed_after=250)
+        self.check(0)
+        for args in self.world.said("gh", "api"):
+            self.assertFalse(any("head_sha" in arg or SNAP in arg for arg in args))
+
+    def test_an_unregistered_workflow_is_found_by_path(self) -> None:
+        self.world.unregistered = {MAC}
+        self.check(0)
+
+    def test_a_missing_workflow_stops_at_the_discovery_deadline(self) -> None:
+        self.world.plan = [Run(CI, Attempt(seconds=3000, lint=OK))]
+        output = self.check(2)
+        self.assertIn(f"no matching push run of {MAC}", output)
+        self.assertLess(self.world.elapsed, 400)
+        self.assertEqual(len(self.world.said("gh", "run", "cancel")), 1)
+
+    def test_the_total_deadline_cancels_only_unfinished_runs(self) -> None:
+        self.plan_mac(Attempt(seconds=9000, macos=OK))
+        self.check(2)
+        cancelled = [args[2] for args in self.world.said("gh", "run", "cancel")]
+        self.assertEqual(cancelled, [self.world.plan[1].id])
+
+    def test_a_real_failure_survives_the_total_deadline(self) -> None:
+        self.world.plan[0] = Run(CI, Attempt(lint=FAIL))
+        self.plan_mac(Attempt(seconds=9000, macos=OK))
+        self.check(1)
+
+    def test_missing_jobs_and_steps_are_unverified(self) -> None:
+        self.plan_mac(Attempt(other=OK))
+        self.assertIn("job macos (not present)", self.check(2))
+        renamed = json.loads(json.dumps(TWO_WORKFLOWS))
+        renamed["workflows"][1]["jobs"][0]["steps"].append("Install")
+        self.setUp()
+        with mock.patch.object(self.world, "steps", lambda *_: [step_record("Build")]):
+            self.assertIn("macos / Test (not present)", self.check(2))
+
+    def test_a_missing_or_malformed_gate_file_pushes_nothing(self) -> None:
+        for text, message in (("", "cannot read"), ("{}", "malformed")):
+            with self.subTest(message):
+                self.world.gate_text = text
+                self.assertIn(message, self.check(2))
+                self.assertEqual(self.world.said("git", "push"), [])
+
+    # Runner misses
+
+    def test_a_delayed_retry_keeps_finished_siblings(self) -> None:
+        self.plan_mac(
+            Attempt(seconds=900, macos=MISS, extra=OK),
+            Attempt(lag=60, macos=OK, extra=OK),
+        )
+        output = self.check(0)
+        first, second = self.world.plan[1].attempts
+        self.assertEqual(
+            [args[2:4] for args in self.reruns()],
+            [["--job", str(first.jobs[0]["databaseId"])]],
+        )
+        self.assertEqual(second.jobs[1]["began"], first.jobs[1]["began"])
+        self.assertIn("retry 1 of 2", output)
+        self.assertIn("waiting for attempt 2 to appear", output)
+
+    def test_a_copied_old_result_is_never_accepted(self) -> None:
+        self.plan_mac(
+            Attempt(macos=MISS, extra=OK),
+            Attempt(macos=OK, extra=OK),
+        )
+        self.world.stale_copy = True
+        self.assertIn("no new result for rerun jobs: macos", self.check(2))
+        self.assertEqual(len(self.reruns()), 1)
+
+    def test_a_sibling_left_out_of_the_new_attempt_still_counts(self) -> None:
+        gate = json.loads(self.world.gate_text)
+        gate["workflows"][1]["jobs"].append({"name": "extra", "steps": ["Work"]})
+        self.world.gate_text = json.dumps(gate)
+        self.plan_mac(Attempt(macos=MISS, extra=OK), Attempt(macos=OK))
+        self.check(0)
+
+    def test_an_attempt_that_never_appears_is_unverified(self) -> None:
+        self.plan_mac(Attempt(macos=MISS), Attempt(lag=9000, macos=OK))
+        self.assertIn("attempt 2 never appeared", self.check(2))
+        self.assertEqual(len(self.world.said("gh", "run", "cancel")), 1)
+
+    def test_retries_stop_after_two(self) -> None:
+        self.plan_mac(*(Attempt(seconds=900, macos=MISS) for _ in range(4)))
+        output = self.check(2)
+        self.assertEqual(len(self.reruns()), 2)
+        self.assertIn("not retried: already retried 2 times", output)
+
+    def test_real_and_mixed_failures_are_never_retried(self) -> None:
+        for label, lint, mac in (
+            ("real", {"lint": OK}, {"macos": FAIL}),
+            ("same workflow", {"lint": OK}, {"macos": MISS, "extra": FAIL}),
+            ("other workflow", {"lint": FAIL}, {"macos": MISS}),
+        ):
+            with self.subTest(label):
+                self.setUp()
+                self.world.plan = [
+                    Run(CI, Attempt(seconds=1800, **lint)),
+                    Run(MAC, Attempt(seconds=900, **mac)),
+                ]
+                self.check(1)
+                self.assertEqual(self.reruns(), [])
+
+    def test_only_confirmed_misses_are_retried(self) -> None:
+        self.plan_mac(Attempt(macos=MISS, extra=CUT))
+        self.assertIn("also unverified: extra (cancelled)", self.check(2))
+        self.assertEqual(self.reruns(), [])
+        for message in ("The run was canceled by @someone.", ""):
+            with self.subTest(message):
+                self.setUp()
+                self.world.annotations[MISS] = message
+                self.plan_mac(Attempt(macos=MISS))
+                self.assertIn("did not report a missing hosted runner", self.check(2))
+                self.assertEqual(self.reruns(), [])
+
+    def test_several_misses_rerun_only_their_workflow(self) -> None:
+        self.plan_mac(Attempt(macos=MISS, extra=MISS), Attempt(macos=OK, extra=OK))
+        self.check(0)
+        self.assertEqual(
+            [args[2] for args in self.reruns()], [self.world.plan[1].id]
+        )
+
+    def test_a_refused_job_rerun_falls_back_to_the_workflow(self) -> None:
+        self.plan_mac(Attempt(macos=MISS), Attempt(macos=OK))
+        self.world.refused = ("job",)
+        self.check(0)
+        self.assertEqual([args[2] for args in self.reruns()][0], "--job")
+        self.assertEqual(self.reruns()[1][2], self.world.plan[1].id)
+
+    def test_a_refused_rerun_is_unverified(self) -> None:
+        self.plan_mac(Attempt(macos=MISS), Attempt(macos=OK))
+        self.world.refused = ("job", "run")
+        self.assertIn("GitHub refused the rerun", self.check(2))
+
+    def test_a_rerun_with_a_lost_reply_is_not_repeated(self) -> None:
+        self.plan_mac(Attempt(macos=MISS), Attempt(macos=OK))
+        self.world.lost_reply = True
+        self.check(0)
+        self.assertEqual(len(self.reruns()), 1)
+
+    # Reusing a green tree
+
+    def seed_green(self, *files: str, began: float = -3600, **options: Any) -> list[Run]:
+        jobs = {CI: LINT_JOB, MAC: MAC_JOB}
+        identity = {"sha": GREEN, "branch": PRECOMMIT, **options}
+        return [
+            self.world.seed(Run(file, Attempt(**{jobs[file]: OK}), **identity), began)
+            for file in files or (CI, MAC)
+        ]
+
+    def test_a_green_tree_is_reused_without_a_push(self) -> None:
+        for branch in (PRECOMMIT, "master"):
+            with self.subTest(branch):
+                self.setUp()
+                runs = self.seed_green(branch=branch)
+                output = self.check(0)
+                self.assertIn(f"tested SHA {GREEN}", output)
+                for run in runs:
+                    self.assertIn(f"/actions/runs/{run.id}", output)
+                self.assertEqual(self.world.said("git", "push"), [])
+                self.assertEqual(self.world.said("git", "commit-tree"), [])
+
+    def test_fresh_ignores_a_green_tree(self) -> None:
+        self.seed_green()
+        self.check(0, "--fresh")
+        self.assertEqual(len(self.world.said("git", "push")), 2)
+
+    def test_untrusted_greens_are_not_reused(self) -> None:
+        for label, listing in (
+            ("different files", {"head_commit": {"id": GREEN, "tree_id": "9" * 40}}),
+            ("different commit", {"head_commit": {"id": HEAD, "tree_id": TREE}}),
+            ("no commit", {"head_commit": None}),
+            ("pull request", {"event": "pull_request"}),
+            ("fork", {"head_repository": {"full_name": "someone/fork"}}),
+            ("no repository", {"head_repository": None}),
+            ("no start time", {"run_started_at": None}),
+            ("other branch", {"head_branch": "ci/full/x"}),
+            ("too old", {"created_at": stamp(START - GATE.REUSE_SECONDS - 60)}),
+        ):
+            with self.subTest(label):
+                self.setUp()
+                self.seed_green(listing=listing)
+                self.assertIn("no reusable green run", self.check(0))
+                self.assertEqual(len(self.world.said("git", "push")), 2)
+
+    def test_partial_greens_are_not_reused(self) -> None:
+        def one_workflow() -> None:
+            self.seed_green(CI)
+
+        def split_across_commits() -> None:
+            self.seed_green(CI)
+            self.seed_green(MAC, sha="3" * 40)
+
+        def split_across_branches() -> None:
+            self.seed_green(CI)
+            self.seed_green(MAC, branch="master")
+
+        def skipped_job() -> None:
+            self.seed_green(CI)
+            identity = {"sha": GREEN, "branch": PRECOMMIT}
+            self.world.seed(Run(MAC, Attempt(macos=SKIP), **identity), -3600)
+
+        for seed in (
+            one_workflow,
+            split_across_commits,
+            split_across_branches,
+            skipped_job,
+        ):
+            with self.subTest(seed.__name__):
+                self.setUp()
+                seed()
+                self.check(0)
+                self.assertEqual(len(self.world.said("git", "push")), 2)
+
+    def test_only_a_later_real_failure_overrides_a_green(self) -> None:
+        for kind, began, pushes in (
+            (FAIL, -1200, 2),
+            (FAIL, -100, 2),  # still running, with one job already red
+            (FAIL, -9000, 0),
+            (MISS, -1200, 0),
+        ):
+            with self.subTest(kind=kind, began=began):
+                self.setUp()
+                self.seed_green()
+                later = Run(MAC, Attempt(macos=kind), sha="4" * 40, branch="master")
+                self.world.seed(later, began)
+                self.check(0)
+                self.assertEqual(len(self.world.said("git", "push")), pushes)
+
+    # Landed commits
+
+    def seed_landed(self, *mac: Attempt, began: float = -30) -> Run:
+        identity = {"sha": LANDED, "branch": "master"}
+        self.world.seed(Run(CI, Attempt(lint=OK), **identity), began)
+        attempts = mac or (Attempt(seconds=1800, macos=OK),)
+        return self.world.seed(Run(MAC, *attempts, **identity), began)
+
+    def test_landed_stops_on_a_file_match(self) -> None:
+        self.seed_green()
+        self.seed_landed()
+        output = self.check(0, "--landed")
+        self.assertIn(f"tested SHA {GREEN}", output)
+        self.assertIn("only the files matched", output)
+        self.assertLess(self.world.elapsed, 60)
+        for command in ("status", "write-tree", "commit-tree"):
+            self.assertEqual(self.world.said("git", command), [])
+
+    def test_landed_never_overrides_its_own_failure(self) -> None:
+        # Finished, still running, and older than the green run it must outrank.
+        for began in (-1200, -100, -5000):
+            with self.subTest(began=began):
+                self.setUp()
+                self.seed_green()
+                self.seed_landed(Attempt(macos=FAIL), began=began)
+                self.assertNotIn("only the files matched", self.check(1, "--landed"))
+
+    def test_landed_follows_the_exact_push_with_retries(self) -> None:
+        self.seed_landed(Attempt(seconds=900, macos=MISS), Attempt(macos=OK))
+        output = self.check(0, "--landed", "HEAD~2")
+        self.assertIn("no reusable green run", output)
+        self.assertEqual(len(self.reruns()), 1)
+        self.assertEqual(self.world.said("git", "rev-parse", "--verify")[0][-1], "HEAD~2^{commit}")
+
+    def test_landed_fresh_requires_the_exact_sha(self) -> None:
+        self.seed_green()
+        self.seed_landed()
+        output = self.check(0, "--landed", "--fresh")
+        self.assertNotIn(GREEN, output)
+        self.assertGreater(self.world.elapsed, 1700)
+
+    def test_landed_does_not_retry_a_superseded_run(self) -> None:
+        self.seed_landed(Attempt(seconds=900, macos=MISS), Attempt(macos=OK))
+        self.world.refs["master"] = "5" * 40
+        self.assertIn("master no longer points at", self.check(2, "--landed"))
+        self.assertEqual(self.reruns(), [])
+
+    def test_landed_refuses_an_unpushed_commit_quickly(self) -> None:
+        self.seed_green()
+        self.world.refs["master"] = "5" * 40
+        self.assertIn("push it first", self.check(2, "--landed"))
+        self.assertLess(self.world.elapsed, 60)
+
+    def test_landed_deadline_leaves_the_run_alone(self) -> None:
+        self.seed_landed(Attempt(seconds=9000, macos=OK))
+        self.check(2, "--landed")
+
+    def test_bad_arguments_are_refused(self) -> None:
+        for argv in (["--nope"], ["extra"], ["--landed", ""], ["--landed=-x"], ["--land"]):
+            with self.subTest(argv=argv):
+                self.assertIn("Usage:", self.check(2, *argv))
+                self.assertEqual(self.world.calls, [])
 
 
 if __name__ == "__main__":

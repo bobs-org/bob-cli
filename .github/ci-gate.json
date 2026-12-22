@@ -1,0 +1,17 @@
+{
+  "workflows": [
+    {
+      "path": ".github/workflows/ci.yml",
+      "jobs": [
+        {
+          "name": "test (macos-latest)",
+          "steps": [
+            "Lint macOS-only targets",
+            "Run tests",
+            "Run archive-move presenter cases"
+          ]
+        }
+      ]
+    }
+  ]
+}

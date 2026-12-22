@@ -165,14 +165,19 @@ runs.
 
 ## Precommit macOS check
 
-`scripts/dev/macos-ci-check` snapshots this checkout's current working tree into a
-throwaway commit object through a temporary index, pushes it only to
-`refs/heads/ci/precommit/<id>`, waits for the GitHub Actions run for that exact SHA,
-prints every macOS step's verdict, and deletes the remote branch. HEAD, local
+`scripts/dev/macos-ci-check` checks this checkout's current files on GitHub Actions. It snapshots the
+working tree into a throwaway commit object through a temporary index, pushes it only to
+`refs/heads/ci/precommit/<id>`, follows every required workflow for that exact SHA,
+prints each required job's steps, and deletes the remote branch. HEAD, local
 branches, the caller's index, and working files stay unchanged. The snapshot includes
 tracked modifications, deletions, and non-ignored untracked files as they exist on
 disk, including partially staged files' worktree contents. Ignored files and dirty
 submodules are not uploaded; dirty submodules are refused.
+
+| Option | Effect |
+| --- | --- |
+| `-f`, `--fresh` | Never reuse an earlier green run |
+| `-l`, `--landed [REV]` | Check a commit already on master (default `HEAD`) instead of the working files |
 
 Prerequisites: `python3`, `git`, authenticated `gh`, push access, and a GitHub origin
 that identifies `bobs-org/bob-cli`. The command never prints credentials or logs in
@@ -182,24 +187,65 @@ Default deadlines, overridable with positive finite `BOB_MACOS_CI_*_SECONDS` val
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `BOB_MACOS_CI_DISCOVERY_SECONDS` | 300 | Find the first matching run after push |
-| `BOB_MACOS_CI_TOTAL_SECONDS` | 5400 | Overall check, including push and wait |
+| `BOB_MACOS_CI_DISCOVERY_SECONDS` | 300 | Find every required run after the push, and see a requested rerun start |
+| `BOB_MACOS_CI_TOTAL_SECONDS` | 5400 | Overall check, including push, wait, and reruns |
 | `BOB_MACOS_CI_COMMAND_SECONDS` | 60 | Each git/gh call, capped by remaining time; leftover below 1s (or the command cap) is the deadline |
-| `BOB_MACOS_CI_CLEANUP_SECONDS` | 120 | Cancel an unfinished run and delete the ref |
+| `BOB_MACOS_CI_CLEANUP_SECONDS` | 120 | Cancel unfinished runs and delete the ref |
 | `BOB_MACOS_CI_POLL_SECONDS` | 10 | Interval between status polls |
 
-The selected `ci.yml` push run must pass, including non-macOS jobs. Required macOS
-coverage is job `test (macos-latest)` with steps `Lint macOS-only targets`,
-`Run tests`, and `Run archive-move presenter cases`. Conditional diagnostic, upload,
-and Linux-only steps may be skipped.
+### Required coverage
 
-Exit codes: `0` the workflow and required macOS checks passed and remote branch
-deletion was verified; `1` the selected run completed with a real CI failure; `2`
-verification could not finish (missing prerequisites, no matching run, deadline,
-cancellation, missing coverage, or cleanup failure). Cleanup failure takes
-precedence and returns `2` while still reporting any observed CI failure.
+`.github/ci-gate.json` names the workflows, their required jobs, and each job's required
+steps. The gate reads it from the revision being tested, so change it in the same commit
+as the workflow. Today that is `ci.yml` with job
+`test (macos-latest)` and steps `Lint macOS-only targets`, `Run tests`, and
+`Run archive-move presenter cases`.
 
-SIGINT and SIGTERM stop child processes, cancel an unfinished selected run when
+Each named workflow must succeed as a whole, including jobs the file does not name.
+Every named job and step must succeed; other steps may be skipped. A missing or
+malformed file, or a green run without the named coverage, exits `2`.
+
+A job that depends on others should not run under `always()`. If one of them gets no
+runner, that job would fail, and the gate would report a real failure instead of
+retrying.
+
+### Runner misses
+
+GitHub sometimes cancels a job after about 15 minutes because no hosted runner picked
+it up, and may still mark the whole run failed. The gate treats a cancelled job with no
+steps as unverified. It asks for a rerun only when GitHub's annotation confirms the
+miss, nothing else failed, and the branch still points at the tested SHA. It retries at
+most twice within the total deadline and accepts only results from the new attempt.
+Tests that ran, user cancellations, and superseded runs are never retried.
+
+### Reusing a green run
+
+Before pushing, the gate looks for a run from the last 24 hours that tested exactly the
+same files. The run must be a push to `ci/precommit/*` or master in this repository.
+Every required workflow must be green for one SHA and branch, and the same job and step
+checks apply as for a new run. A later real failure of the same files rules the match
+out. On a match the gate prints the tested SHA and run URLs and pushes nothing. Use
+`--fresh` when you need a new run.
+
+### After landing
+
+`--landed` checks a pushed commit without pushing, deleting, or cancelling anything. It
+works in a dirty checkout. If the same files already passed, the
+match ends the wait. A failure of the landed commit's own run is
+never overridden. Without a match, the gate follows that commit's own master push, with
+the same retry rule and exit codes. Use `--landed --fresh` when the exact SHA itself
+must pass, such as for a release.
+
+### Results and cleanup
+
+Exit codes: `0` every required workflow, job, and step passed, in this run or a
+verified run of the same files, and any pushed branch was verifiably deleted; `1` a
+required workflow completed with a real CI failure; `2` verification could not finish
+(missing prerequisites, no matching run, deadline, cancellation, no hosted runner after
+the reruns, missing coverage, or cleanup failure). Cleanup failure takes precedence and
+returns `2` while still reporting any observed CI failure.
+
+SIGINT and SIGTERM stop child processes, cancel this snapshot's unfinished runs when
 possible, delete only this invocation's ref, and verify it is gone. An already-absent
 ref is success. A ref that now points at a different SHA is not deleted. If deletion
 cannot be verified, the printed repository, ref, snapshot SHA, and deletion command
