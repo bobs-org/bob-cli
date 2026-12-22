@@ -4,7 +4,8 @@ use super::{
         model::{Candidates, DraftAwareCandidate},
         shell::shell_completion,
     },
-    result, result_with_draft_candidates, write_file, write_settings, TempDir,
+    result, result_with_draft_candidates, result_with_draft_scope, write_file,
+    write_settings, TempDir,
 };
 use crate::native::capture_language::CompletionContext;
 
@@ -186,6 +187,54 @@ fn relation_sigils_share_draft_rows_and_shell_uses_single_edits() {
     }));
     assert!(!shell.rows.iter().any(|row| row.group == "In this capture"
         && row.full.contains("^first-task")));
+}
+
+#[test]
+fn closed_scope_leaves_draft_rows_out_unless_the_query_names_the_draft() {
+    let temp = draft_vault();
+    write_file(
+        &temp.path().join("history.md"),
+        "- [x] #task Closed target [completion:: 2026-12-20] ^closed-target\n",
+    );
+    for sigil in ["&", "~", "~~"] {
+        let raw = format!("First task\n\nOwner {sigil}");
+        let open =
+            result_with_draft_scope(temp.path(), &raw, raw.len(), true, false);
+        assert_eq!(draft_rows(&open).len(), 1, "{sigil}");
+
+        // A draft task is always open, so `-C` lists closed rows alone and
+        // `-D` changes nothing.
+        let closed =
+            result_with_draft_scope(temp.path(), &raw, raw.len(), true, true);
+        assert!(draft_rows(&closed).is_empty(), "{sigil}");
+        let plain =
+            result_with_draft_scope(temp.path(), &raw, raw.len(), false, true);
+        let json = serde_json::to_value(&closed).expect("closed JSON");
+        assert_eq!(
+            json,
+            serde_json::to_value(&plain).expect("plain closed JSON"),
+            "{sigil}"
+        );
+        let ids: Vec<_> = json["candidates"]
+            .as_array()
+            .expect("candidate array")
+            .iter()
+            .map(|row| row["block_id"].as_str().unwrap_or_default())
+            .collect();
+        assert_eq!(ids, ["closed-target"], "{sigil}");
+
+        // `^` names the draft, so its rows stay in either scope.
+        let raw = format!("{raw}^");
+        let named =
+            result_with_draft_scope(temp.path(), &raw, raw.len(), true, true);
+        assert_eq!(draft_rows(&named).len(), 1, "{sigil}^");
+    }
+
+    // `*` is open-only: `-C` does nothing there, so its draft rows stay.
+    let raw = "First task\n\nOwner *";
+    let blocked =
+        result_with_draft_scope(temp.path(), raw, raw.len(), true, true);
+    assert_eq!(draft_rows(&blocked).len(), 1);
 }
 
 #[test]

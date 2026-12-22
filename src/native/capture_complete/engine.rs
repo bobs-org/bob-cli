@@ -437,6 +437,16 @@ fn wikilink_field_result(
     })
 }
 
+/// Whether a scoped picker (`&`, `~`, `~~`) lists this capture's own tasks.
+/// `-C` asks for closed history and a draft task is always open, so it drops
+/// the rows `-D` adds. A typed `^` query names the draft and keeps them.
+fn lists_draft_rows(
+    request: &CompleteRequest<'_>,
+    explicit_draft_query: bool,
+) -> bool {
+    explicit_draft_query || (request.draft_candidates && !request.closed_tasks)
+}
+
 fn build_result_inner(
     request: &CompleteRequest<'_>,
 ) -> Result<CaptureCompleteResult, CompleteError> {
@@ -1067,7 +1077,7 @@ fn build_result_inner(
                 .unwrap_or_default();
             let explicit_draft_query =
                 super::draft_candidates::is_explicit_draft_query(&field);
-            if request.draft_candidates || explicit_draft_query {
+            if lists_draft_rows(request, explicit_draft_query) {
                 let discovered = (!explicit_draft_query)
                     .then(|| capture_dependency_tasks::discover(bob_dir));
                 let draft_rows = super::draft_candidates::rows(
@@ -1224,7 +1234,7 @@ fn build_result_inner(
             };
             let explicit_draft_query =
                 super::draft_candidates::is_explicit_draft_query(&field);
-            if request.draft_candidates || explicit_draft_query {
+            if lists_draft_rows(request, explicit_draft_query) {
                 let discovered = (!explicit_draft_query)
                     .then(|| capture_dependency_tasks::discover(bob_dir));
                 let draft_rows = super::draft_candidates::rows(

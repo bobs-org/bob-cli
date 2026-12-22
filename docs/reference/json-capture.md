@@ -489,6 +489,7 @@ Without `-D`, bare sigils keep the existing vault candidate list. A typed
 `&^`, `*^`, `~^`, or `~~^` query returns single-edit draft rows only and skips
 vault discovery; this also serves clients that have not started sending
 `-D`. Shell completion offers single-edit draft rows and omits splices.
+With `-C`, `-D` adds no rows to `&`, `~`, or `~~`: draft tasks are open.
 Unexpanded `%t` templates never receive two-edit rows.
 
 ### Bank reports {#bank-reports}

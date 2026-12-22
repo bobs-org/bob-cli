@@ -3415,7 +3415,9 @@ Without `-D`, a bare `&`, `*`, `~`, or `~~` keeps the existing vault-only
 candidate list. Typing `&^`, `*^`, `~^`, or `~~^` opens only draft rows and
 does not scan the vault; these rows use one edit, such as `&-` or `&^id`.
 Shell completion also offers single-edit draft rows and omits the two-edit
-splice rows. `--draft-candidates` conflicts with `--links-only`.
+splice rows. `--draft-candidates` conflicts with `--links-only`. A draft task
+is always open, so with `-C`/`--closed-tasks` the flag adds no rows to `&`,
+`~`, or `~~`; see [Task picker scope](#task-picker-scope).
 
 ```bash
 bob capture-complete -D -c 14 -f json -- $'First\n\nOwner &'
@@ -12264,7 +12266,8 @@ keeps its own Show Archive / Show Notes toggle.
 
 **Partition.** Closed is `!open || in done/`. Open is the rest. The scopes
 never overlap and together cover the catalog. An unchecked task inside
-`done/` is Closed.
+`done/` is Closed. Tasks in the current draft (`-D`) are open, so Closed
+never lists them.
 
 **Closed order** (`order_closed_for_picker`): fuzzy score descending (typed
 query only), then `#hide` last, dated before undated, close date newest

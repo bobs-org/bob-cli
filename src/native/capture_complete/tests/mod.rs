@@ -79,6 +79,17 @@ fn result_with_draft_candidates(
     cursor: usize,
     draft_candidates: bool,
 ) -> CaptureCompleteResult {
+    result_with_draft_scope(bob_dir, raw, cursor, draft_candidates, false)
+}
+
+/// Draft-aware completion with `-C` when `closed_tasks` is set.
+fn result_with_draft_scope(
+    bob_dir: &Path,
+    raw: &str,
+    cursor: usize,
+    draft_candidates: bool,
+    closed_tasks: bool,
+) -> CaptureCompleteResult {
     let _guard = isolate_missing_config();
     build_result_for(&CompleteRequest {
         bob_dir,
@@ -86,7 +97,7 @@ fn result_with_draft_candidates(
         cursor,
         all_tasks: false,
         archived_notes: false,
-        closed_tasks: false,
+        closed_tasks,
         goto: None,
         open_first: false,
         links_only: false,
