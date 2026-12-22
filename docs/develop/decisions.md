@@ -7037,7 +7037,7 @@ and requirements; the roles, note homes, and dot rule otherwise stand.
 
 Superseded in part by [Machine Owns Agent Request](#machine-owns-agent-request): the request record now reports machine ownership and uses schema 3. SASE block placement, opaque payload handling, and the remaining writer rules stay.
 
-## Task Pickers Toggle Closed With Mod+X {#task-pickers-toggle-closed-with-cmd-x}
+## Task Pickers Toggle Closed With Cmd X {#task-pickers-toggle-closed-with-cmd-x}
 
 **Status:** Accepted
 
@@ -7052,12 +7052,17 @@ closed task history.
 `Ctrl+X` elsewhere switches to Closed and the same chord switches back. The toggle
 does not run on auto-repeat or while text composition is active. A non-collapsed
 selection in the filter keeps the native Cut action. Open contains open tasks outside
-`done/`; Closed contains every non-open task and every `done/` archive row. Scope changes are
-explicit, session-local, and never happen because of typing or zero matches. Closed
+`done/`; Closed contains every non-open task and every `done/` archive row. Scope
+changes are explicit, session-local, and never happen because of typing or zero
+matches. CURRENT rows show in both scopes, and a toggle never selects one. Closed
 ordering keeps query score first, then visible rows before `#hide`, dated rows newest
 first, witnessed close minute newest first, then note path and line. Scope chrome says
 Closed / Open; Done and Cancelled stay visible as row status.
 
+Eligible pickers are the Obsidian Task Card's Links to and Linked from, the Obsidian
+`((` modal and prose bands, and Mac Capture's `/`, `((`, `~`, `~~`, and Pull-In `((`.
+Every other task picker is open-only: Mac `&`, `*`, `:`, `^`, `!`, and `+`, and
+Obsidian Depends on, Blocks, Pomodoro `((`, `[[note^^`, and the successor card.
 Depends On pickers remain open-only because they model live blockers. A Closed
 Linked-from picker offers only editable closed tasks; read-only `done/` and daily-note
 sources are omitted.
@@ -7074,6 +7079,12 @@ Rejected alternatives:
 
 - **Always mix by score.** Closed history can outrank live work and obscure the task
   the user meant to link.
+- **Mix, but list open tasks first.** It fails whenever a closed task scores higher.
+- **Cycle Open → Closed → All.** The user must count presses and read the state before
+  trusting Return.
+- **Type `is:closed` in the filter.** Query syntax collides with capture grammar,
+  which bob-cli owns ([Bob Mac Capture Is A Thin Client Of bob](#mac-capture-is-a-thin-client)).
+- **Remember the last scope.** Open tasks would seem to be missing in the next session.
 - **Merge Closed after an Open miss.** A zero match would change the result pool
   without a user gesture.
 - **Call the scope Completed.** Cancelled tasks are not completed.
@@ -7090,8 +7101,11 @@ own sub-stages and expose an accessible scope announcement.
 to receive live LINKS lines; or the vault shows that Open-first hides a more common
 legitimate task workflow.
 
-Evidence: `plan:202612/task_picker_closed_scope.md`; bead `bob-cli-11y.2` and the
-accepted epic decisions; `docs/block-id-prompt.md`; `docs/capture.md`.
+Evidence: `research:202612/task_picker_closed_scope/task_picker_closed_scope__final.md`;
+`plan:202612/task_picker_closed_scope.md`; epic `bob-cli-11y` and its accepted
+decisions; bob-cli `c06fb5b2e`, `10e312a5a`; bob-plugins `6ff32a90`, `36acd181`,
+`f146a96b`; bob-mac-capture `febc9e01`, `a830ce43`, `afc004b1`; `docs/capture.md`
+("Task picker scope").
 
 Links [Bob Mac Capture Is A Thin Client Of bob](#mac-capture-is-a-thin-client),
 [Capture Keystrokes Have Latency Budgets](#capture-keystrokes-have-latency-budgets),

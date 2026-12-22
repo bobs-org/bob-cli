@@ -12234,12 +12234,12 @@ Notes.
 ## Task picker scope
 
 Eligible Bob task pickers open on **Open** tasks and switch to **Closed**
-history only when the user toggles: `⌘X` / `Mod+X` in Mac Capture and
-Obsidian, or `-C` / `--closed-tasks` on `bob capture-complete`. Clients
-request `-O` / `--open-first` for Open scope. Typing, backspace, and a
-zero-match Open list never merge history. The two flags are mutually
-exclusive. Without either flag, `bob capture-complete` keeps today's mixed
-catalog and its JSON bytes.
+history only when the user toggles: `⌘X` in Mac Capture and Obsidian on
+macOS, `Ctrl+X` in Obsidian elsewhere. The matching `bob capture-complete`
+flags are `-O` / `--open-first` for Open and `-C` / `--closed-tasks` for
+Closed. Typing, backspace, and a zero-match Open list never merge history.
+The two flags are mutually exclusive. Without either flag,
+`bob capture-complete` keeps today's mixed catalog and its JSON bytes.
 
 **Eligible (Open default ⇄ Closed on toggle):** Obsidian Task Card Links to
 (`l`) and Linked from (`⇧L`); Obsidian `((` Task Wikilink Modal; Obsidian
@@ -12267,8 +12267,25 @@ living notes and omits `done/`, daily notes, and read-only files.
 **Lifecycle.** Every fresh trigger starts Open. The toggle is the only
 transition. Scope, filter text, and caret survive `~` / `=` flips, Relation
 Label, Add Block ID, Esc clearing a non-empty filter, and a Mac reopen chip
-on the same token. A new token starts Open. `⌘X` with highlighted filter
-text is native Cut (`cut_on_selection`).
+on the same token. A new token starts Open. A toggle selects the first
+candidate row, never a CURRENT row, and keeps Obsidian `⇥` marks. CURRENT
+rows show in both scopes. With highlighted filter text the chord is native
+Cut. Key repeat and text composition never toggle.
+
+**Copy.** The scope words are Open and Closed on every surface. Closed rows
+you can select stay at full contrast and are never struck through.
+
+| Element | Open | Closed |
+| --- | --- | --- |
+| Obsidian pill | none | amber `✓ Closed` |
+| Mac capsule | `Go To · Tasks` and the other picker names | amber archive box with `Go To · Closed`, `Link to Task · Closed`, `Links To · Closed`, or `Linked From · Closed` |
+| Obsidian subtitle | `searching 668 open tasks` | `searching 6,063 closed tasks · newest first` |
+| Footer hint | `⌘X show closed` (Obsidian), `⌘X Show Closed` (Mac) | `⌘X show open`, `⌘X Show Open` |
+| Prose band header | `LINK · tasks` | `LINK · closed tasks` |
+| Row badge | unchanged | `Done Dec 14`, `Cancelled Nov 30`, `Cancelled Oct 3, 2025` for an earlier year, bare `Done` / `Cancelled` when undated, and `Archived` on `done/` rows |
+
+Obsidian shows `Ctrl+X` in place of `⌘X` off macOS. The pill, the capsule,
+and each `⌘X` hint are also click targets that keep focus in the filter.
 
 **Acceptance vectors CS1–CS10.** CS1: eligible pickers start Open with no
 closed or `done/` candidate rows. CS2: a query whose best fuzzy match is
@@ -12282,9 +12299,24 @@ dry-run uses an identified id. CS8: `&` / Depends on stay open-only. CS9:
 Pull-In and prose `((` bands start Open per token. CS10: empty Closed
 filter is newest close first.
 
-See [Going to a task with `/`](#going-to-a-task-with),
-[Linking tasks with '~' and '~~'](#linking-tasks), and
-[`bob capture-complete`](#bob-capture-complete).
+**Surface references.**
+
+- Obsidian Links to and Linked from:
+  [Linking from the Task Card](reference/plugins/task-relations.md#linking-from-the-task-card),
+  the [Task Card keys](reference/plugins/bob-navigation-hotkeys.md#task-card),
+  and the LG vectors in [Task relations](task-relations.md).
+- Obsidian `((` modal:
+  [Linking any task](reference/plugins/block-id-prompt.md#linking-any-task-with).
+- Obsidian prose `((` bands:
+  [Task links in prompts](reference/plugins/block-id-prompt.md#task-links-in-prompts).
+- Mac `/`: [Go To Picker](reference/mac-capture/task-pickers.md#go-to-picker).
+- Mac `((`: [Task wikilinks](reference/mac-capture/wikilink-completion.md#task-wikilinks).
+- Mac `~` / `~~`: [Relation Picker](reference/mac-capture/relationship-pickers.md#relation-picker).
+- Mac Pull-In `((`:
+  [Pull-In reason LINK band](reference/mac-capture/wikilink-completion.md#pull-in-reason-link-band).
+- CLI: [Going to a task with `/`](#going-to-a-task-with),
+  [Linking tasks with '~' and '~~'](#linking-tasks), and
+  [`bob capture-complete`](#bob-capture-complete).
 
 ## `bob capture-complete`
 
@@ -13744,8 +13776,8 @@ file rename. The write is observable only after that rename completes.
 vault-relative path of any task- or note-bearing note, so nested, case-sensitive, and
 quoted paths round-trip exactly without the lowercasing route parser; the two
 flags are mutually exclusive. `--allow-closed` additionally permits
-Done/Cancelled tasks — the dependency picker's completed history — without
-reopening them, and never applies to non-task lines or notebook notes. The previous daily
+Done/Cancelled tasks, such as Closed rows in the `((`, `~`, and `~~` pickers,
+without reopening them, and never applies to non-task lines or notebook notes. The previous daily
 snapshot stays read-only and fails with a guarded refusal, as do traversal,
 absolute, ambiguous, and symlink-escaping paths.
 
