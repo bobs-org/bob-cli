@@ -98,7 +98,7 @@ A running build always finishes. At most one run waits, and it builds the newest
 Re-running a failed job removes a half-finished upload first and never replaces a
 finished one.
 
-GitHub drops a job that waits 15 minutes for a macOS runner, and the build then shows as
+GitHub drops a job that waits too long for a macOS runner, and the build then shows as
 cancelled with no steps. The retry job starts up to four more runs in a row. A build that
 fails on a runner is not retried, because it needs a fix.
 
@@ -179,26 +179,57 @@ that need it while preserving its native BSD utilities.
 
 ## Measured GitHub job times
 
-Wall times measured on 2026-12-22 without a build cache, as the range over two or three
-runs. They leave out the wait for a runner. The macOS runners differ a lot in speed.
+Measured on 2026-12-22 from 06:00 to 17:20 UTC, without a build cache. Job times are
+medians with the range in parentheses. They leave out the wait for a runner. The macOS
+runners differ a lot in speed.
 
 | Workflow | Job | Normal | With the full Linux tools | Peak memory |
 | --- | --- | --- | --- | --- |
-| `ci.yml` | lint | 5m56s to 7m22s | same steps | 8.8 GiB |
-| `ci.yml` | scripts | 5m02s to 7m05s | same steps | 8.5 GiB |
-| `ci.yml` | unit | 8m05s to 8m15s | 8m06s to 10m26s | 12.1 GiB |
-| `ci.yml` | cli | 8m16s to 8m37s | 10m35s to 13m21s | 8.8 GiB |
-| `ci.yml` | integration | 5m53s to 6m02s | 6m47s to 10m04s | 8.8 GiB |
-| `ci.yml` | package | 2m45s to 3m23s | same steps | 9.1 GiB |
-| `macos.yml` | unit | 20m09s to 34m36s | not used | 5.8 GiB, plus 1.0 GiB of swap |
-| `macos.yml` | integration | 22m09s to 28m19s | not used | 5.7 GiB |
+| `ci.yml` | lint | 5m56s (4m29s to 7m43s) | same steps | 8.8 GiB |
+| `ci.yml` | scripts | 5m26s (4m31s to 7m05s) | same steps | 8.5 GiB |
+| `ci.yml` | unit | 6m46s (5m50s to 8m15s) | 9m18s (8m06s to 10m26s) | 12.1 GiB |
+| `ci.yml` | cli | 9m48s (8m15s to 11m06s) | 11m47s (10m15s to 13m21s) | 8.8 GiB |
+| `ci.yml` | integration | 5m30s (5m05s to 6m38s) | 7m18s (6m47s to 10m04s) | 8.8 GiB |
+| `ci.yml` | package | 2m49s (1m58s to 3m37s) | same steps | 9.1 GiB |
+| `macos.yml` | unit | 30m45s (20m09s to 38m28s) | not used | 5.8 GiB, plus 1.0 GiB of swap |
+| `macos.yml` | integration | 27m10s (22m09s to 30m22s) | not used | 5.7 GiB |
 
-The runners have 16 GB on Linux and 7 GB on macOS. The single test jobs that these lanes
-replaced took 18m48s on Linux and 63m24s on macOS. The longest macOS compiles are Clippy,
-at up to 14m31s, and the library's unit tests, at up to 11m39s.
+The normal Linux times come from 11 runs, and the full-tools times from three or four.
+The macOS times come from six unit jobs and eight integration jobs, including those the
+release train ran. The runners have 16 GB on Linux and 7 GB on macOS.
 
-Use these times as a reference, not a service-level target. A macOS job can also wait a
-long time to start: the account runs five at once, shared with bob-mac-capture.
+Use these times as a reference, not a service-level target.
+
+### Before and after the split
+
+Before the split, one workflow ran a single test job per platform, and a newer push
+cancelled the older run.
+
+| Measure | Before | After |
+| --- | --- | --- |
+| Linux, push to green on master | No Linux-only result; its test job alone took 18m47s (2 runs) | 10m05s (8m21s to 11m13s, 9 runs) |
+| Linux runs cancelled by a newer push | 152 of the last 200 `ci.yml` runs were cancelled | 0 of 9 master pushes |
+| Longest macOS job | 48 to 88 minutes | 38m28s |
+| macOS, push to green | One full run: 87m32s, Linux included | 65m41s (59m04s to 124m03s, 5 runs) |
+
+- **Linux** meets its target of about 12 minutes. A Linux job waits about seven seconds
+  for a runner. The slowest step left is the `cli` job's test step, at 9m35s.
+- **macOS** jobs are shorter, but often wait longer than they run. The median wait was
+  32m13s for `unit` and 20m29s for `integration`. The slowest steps left are in `unit`:
+  its tests, at 19m31s, and Clippy, at 12m10s. The longest compiles are Clippy, at up to
+  14m31s, and the library's unit tests, at up to 11m39s.
+
+### macOS runs without a result
+
+Only three of the nine master pushes got a macOS result. Three waiting runs were replaced
+by a newer push, as intended. The other three failed because GitHub had no runner for a
+job. Counting every branch and the release train, that happened to 5 of 11 `unit` jobs and
+3 of 11 `integration` jobs. A missed job waited a median of 45 minutes before GitHub
+cancelled it.
+
+The account can run five macOS jobs at once, shared with bob-mac-capture. That limit was
+not the cause: the two repositories averaged 2.7 running macOS jobs and reached five in
+2% of minutes. [Mac Capture CI](mac-capture/ci.md) has its own times from the same day.
 
 ## Keep tests portable
 
@@ -262,8 +293,9 @@ retrying.
 
 ### Runner misses
 
-GitHub sometimes cancels a job after about 15 minutes because no hosted runner picked
-it up, and may still mark the whole run failed. The gate treats a cancelled job with no
+GitHub sometimes cancels a job because no hosted runner picked it up, and may still mark
+the whole run failed. This can take 15 minutes, or more than an hour when runners are
+short. The gate treats a cancelled job with no
 steps as unverified. It asks for a rerun only when GitHub's annotation confirms the
 miss, nothing else failed, and the branch still points at the tested SHA. It retries at
 most twice within the total deadline and accepts only results from the new attempt.
