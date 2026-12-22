@@ -18,14 +18,14 @@ const NODES: [(&str, &str); 3] =
 const PAIRS: [(usize, usize); 6] =
     [(0, 1), (0, 2), (1, 0), (1, 2), (2, 0), (2, 1)];
 
-struct Fixture {
+pub(super) struct Fixture {
     _temp: tempfile::TempDir,
-    vault: PathBuf,
-    config: PathBuf,
-    day: PathBuf,
+    pub(super) vault: PathBuf,
+    pub(super) config: PathBuf,
+    pub(super) day: PathBuf,
 }
 
-fn fixture() -> Fixture {
+pub(super) fn fixture() -> Fixture {
     let temp = tempfile::tempdir().expect("tempdir");
     let vault = temp.path().join("vault");
     std::fs::create_dir_all(&vault).expect("vault");
@@ -68,22 +68,34 @@ fn fixture() -> Fixture {
     }
 }
 
-fn plan(
+pub(super) fn plan(
     fixture: &Fixture,
     raw_text: &str,
 ) -> Result<PlannedCaptureBatch, CaptureError> {
-    let _env = crate::native::env::TestEnvGuard::set(&[
+    plan_request(fixture, &request(&fixture.vault, raw_text))
+}
+
+pub(super) fn plan_request(
+    fixture: &Fixture,
+    request: &CaptureRequest,
+) -> Result<PlannedCaptureBatch, CaptureError> {
+    let _env = test_env(fixture);
+    let _scope = super::super::request_context::RequestScope::enter();
+    plan_capture_batch(request, None)
+}
+
+/// Fixed clock, config, and day note, for as long as the guard lives.
+pub(super) fn test_env(fixture: &Fixture) -> crate::native::env::TestEnvGuard {
+    crate::native::env::TestEnvGuard::set(&[
         ("BOB_CONFIG_FILE", Some(fixture.config.as_os_str())),
         ("BOB_NOW", Some(OsStr::new(NOW))),
         ("TZ", Some(OsStr::new("UTC0"))),
         ("HOSTNAME", Some(OsStr::new("Apollo Test"))),
         ("BOB_DAY_FILE", Some(fixture.day.as_os_str())),
-    ]);
-    let _scope = super::super::request_context::RequestScope::enter();
-    plan_capture_batch(&request(&fixture.vault, raw_text), None)
+    ])
 }
 
-fn staged_map(
+pub(super) fn staged_map(
     batch: &PlannedCaptureBatch,
     fixture: &Fixture,
 ) -> BTreeMap<String, String> {
@@ -149,7 +161,7 @@ fn draft_from_mods(mods: [Vec<String>; 3]) -> String {
     )
 }
 
-fn edges_for_mask(mask: u8) -> Vec<(usize, usize)> {
+pub(super) fn edges_for_mask(mask: u8) -> Vec<(usize, usize)> {
     PAIRS
         .iter()
         .enumerate()
@@ -157,7 +169,7 @@ fn edges_for_mask(mask: u8) -> Vec<(usize, usize)> {
         .collect()
 }
 
-fn graph_is_cyclic(edges: &[(usize, usize)]) -> bool {
+pub(super) fn graph_is_cyclic(edges: &[(usize, usize)]) -> bool {
     let mut adj = [Vec::new(), Vec::new(), Vec::new()];
     for &(dependent, prerequisite) in edges {
         adj[dependent].push(prerequisite);

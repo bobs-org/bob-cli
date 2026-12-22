@@ -1971,6 +1971,7 @@ pub(crate) fn execution_dependencies(
             block_id: entry.block_id.clone(),
             quoted: entry.quoted,
             draft_ref: entry.draft_ref.clone(),
+            home: None,
             span: Some((entry.start, entry.end)),
         })
         .collect()
@@ -1988,6 +1989,7 @@ pub(crate) fn execution_blocked_tasks(
             block_id: entry.block_id.clone(),
             quoted: entry.quoted,
             draft_ref: entry.draft_ref.clone(),
+            home: None,
             span: Some((entry.start, entry.end)),
         })
         .collect()

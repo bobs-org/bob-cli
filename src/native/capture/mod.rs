@@ -108,6 +108,7 @@ mod pomodoro_start;
 pub(crate) mod pomodoro_timeline;
 mod project_deps;
 mod project_note;
+mod project_rows;
 mod pull_in;
 mod pull_in_copy;
 mod record_note;
@@ -170,6 +171,7 @@ use pomodoro_split::*;
 use pomodoro_start::*;
 use project_deps::*;
 use project_note::*;
+use project_rows::*;
 use pull_in::*;
 use record_note::*;
 use relations::*;
@@ -458,10 +460,10 @@ fn capture(
 }
 
 /// Refuse a draft with a relationship to or from a new project's task row,
-/// live and in a dry run alike, before anything is written. The parsers
-/// already resolve both ends, but the planner does not wire them yet, so a
-/// capture would create the project and silently drop the links. This is
-/// the only gate: remove it once the planner writes them end to end.
+/// live and in a dry run alike, before anything is written. The planner
+/// writes a row's `&` and `*` edges, but it still drops `~` relations and
+/// does not settle the row's Task Link or offer around an edge. This is
+/// the only gate: remove it once every one of those works end to end.
 fn refuse_unwired_row_relationships(
     batch: &PlannedCaptureBatch,
 ) -> Result<(), CaptureError> {

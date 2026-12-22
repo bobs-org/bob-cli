@@ -170,6 +170,7 @@ pub(super) fn plan_project_note_item(
     clip_parent_line: usize,
     clip_parent_start: usize,
     clip_parent_end: usize,
+    rows: &mut ProjectRowPlan,
 ) -> Result<PlannedCaptureItem, CaptureError> {
     let CaptureKind::ProjectNote {
         block_id,
@@ -431,6 +432,32 @@ pub(super) fn plan_project_note_item(
     }
     validate_target_parent(&new_target)?;
 
+    // Every ID this note may not mint is known before the first render, so
+    // a row that a reference names and a row that an offer selects can
+    // never take an authored, moved, or carried ID, or each other's.
+    let note_relative = PathBuf::from(&basename);
+    let mut reserved_ids =
+        dependency_ctx.block_reservations_for(&note_relative);
+    if !resolved_moves.is_empty() {
+        reserved_ids.extend(
+            resolved_moves
+                .iter()
+                .map(|resolved| resolved.block_id.clone()),
+        );
+        if let Some(parent_contents) = planner.peek_text(&source_path) {
+            reserved_ids
+                .extend(collect_done::block_ids_in_markdown(&parent_contents));
+        }
+    }
+    let mut row_ids = ProjectRowIds::new(&parsed.sub_bullets, reserved_ids);
+    rows.mint_ids(
+        &mut parsed.sub_bullets,
+        &mut row_ids,
+        &note_relative,
+        planner,
+        dependency_ctx,
+    )?;
+
     let schedule_log_lines: Vec<String> = schedule_log
         .as_ref()
         .map(|log| log.lines.clone())
@@ -514,15 +541,8 @@ pub(super) fn plan_project_note_item(
         let mut moved_already_extra: usize = 0;
         let mut moved_hidden_extra: usize = 0;
         let mut moved_eligible_indices: Vec<usize> = Vec::new();
-        let mut parent_all_ids: Vec<String> = Vec::new();
         if form == ProjectNoteForm::Offer && !resolved_moves.is_empty() {
             if let Some(parent_contents) = planner.peek_text(&source_path) {
-                let parent_scan = note_tasks::scan(&parent_contents, &settings);
-                parent_all_ids = parent_scan
-                    .tasks()
-                    .iter()
-                    .filter_map(|task| task.block_id.clone())
-                    .collect();
                 let day_path = pomodoro::day_file_for(&request.bob_dir);
                 // Staged-aware ledger: load the day only when offers need
                 // it, so a never-loaded disk day agrees with the same day
@@ -751,20 +771,6 @@ pub(super) fn plan_project_note_item(
             }
         }
         if frozen_offers.iter().any(|offer| offer.selected) {
-            let mut reserved: Vec<String> = parsed
-                .sub_bullets
-                .iter()
-                .filter_map(|bullet| {
-                    bullet.task_id.as_ref().map(|task| task.block_id.clone())
-                })
-                .collect();
-            reserved.push("prj".to_string());
-            // Moved and descendant IDs must never collide with minted IDs
-            // for selected ID-less authored tasks.
-            for resolved in resolved_moves.iter() {
-                reserved.push(resolved.block_id.clone());
-            }
-            reserved.extend(parent_all_ids.iter().cloned());
             for offer in frozen_offers
                 .iter_mut()
                 .filter(|offer| offer.selected && offer.moved_from.is_none())
@@ -782,14 +788,7 @@ pub(super) fn plan_project_note_item(
                         offer.final_block_id = Some(task.block_id.clone());
                     }
                     None => {
-                        let used: std::collections::HashSet<&str> =
-                            reserved.iter().map(String::as_str).collect();
-                        let minted =
-                            crate::native::capture_block_ids::mint_block_id(
-                                &offer.text,
-                                &used,
-                            );
-                        reserved.push(minted.clone());
+                        let minted = row_ids.mint(&offer.text);
                         bullet.task_id = Some(
                             crate::native::capture_language::ProjectTaskId {
                                 block_id: minted.clone(),
@@ -953,6 +952,33 @@ pub(super) fn plan_project_note_item(
     // not rendered here and stay existing tasks.
     for task in &rendered.named_tasks {
         planner.record_created_task(&new_target, &task.block_id);
+    }
+    // The note and its moves are staged, and no later step renders it
+    // again, so each row's ID is settled now.
+    rows.bind(
+        &parsed.sub_bullets,
+        &rendered.task_rows,
+        &planner.read_existing(&new_target)?,
+        &settings,
+    );
+    if !resolved_moves.is_empty() {
+        // A moved task this draft created stays newborn in its new note.
+        for resolved in &resolved_moves {
+            planner.remap_created_task(
+                &source_path,
+                &resolved.block_id,
+                &new_target,
+                Some(&resolved.block_id),
+            );
+        }
+        rows.follow_moves(
+            &PathBuf::from(format!("{route}.md")),
+            &note_relative,
+            &resolved_moves
+                .iter()
+                .map(|resolved| resolved.block_id.as_str())
+                .collect(),
+        );
     }
     let need_moved_day = !project_blocked
         && move_execution.as_ref().is_some_and(|execution| {
@@ -1868,6 +1894,18 @@ pub(super) fn plan_project_note_item(
         let _ = current_destination;
     }
 
+    // Row dependencies go last, as `*` does on an ordinary item: a linked
+    // blocker holds its place before its target's own links are consumed.
+    // The edges insert child lines, so line numbers are read back below.
+    let row_writes = rows.write_edges(
+        &note_relative,
+        dependency_ctx,
+        planner,
+        &request.bob_dir,
+        now,
+        warnings,
+    )?;
+
     // Re-resolve every moved root by stable block-ID identity after the
     // item's links: dependency-child removals, schedule-log edits, and
     // later same-note writes shift destination rows, so carrying the
@@ -1961,6 +1999,21 @@ pub(super) fn plan_project_note_item(
         &route,
         today,
     )?;
+    // The row edges and the parent's catalog both shift lines under refs
+    // recorded earlier in this item.
+    let (dependency_update, dependency_updates) =
+        fold_dependency_updates(row_writes.summaries);
+    extra_task_block_refs.extend(row_writes.task_block_refs);
+    if !dependency_updates.is_empty() {
+        extra_task_block_refs = relocate_task_block_refs(
+            dependency_ctx,
+            planner,
+            &request.bob_dir,
+            extra_task_block_refs,
+        )?;
+    }
+    extra_pomodoro_refs.extend(row_writes.pomodoro_refs);
+    extra_blocks_updates.extend(row_writes.blocks_line_updates);
     let (clip_output, clips) = clip_site_outputs(&clip_sites);
 
     let prj_text = parsed.body.trim().to_string();
@@ -2324,7 +2377,7 @@ pub(super) fn plan_project_note_item(
             pomodoro_close: None,
             pomodoro_past: None,
             pomodoro_reset: None,
-            dependency_update: None,
+            dependency_update,
             consumed_links: Vec::new(),
             task_complete: None,
             took: None,
@@ -2336,14 +2389,19 @@ pub(super) fn plan_project_note_item(
             dropped_dependencies: extra_dropped,
             blocks_line_updates: extra_blocks_updates,
             minted_dependent_block_id: None,
-            dependency_updates: Vec::new(),
+            dependency_updates,
             minted_blocker_block_id: None,
             relation_updates: Vec::new(),
             relation_cancels: Vec::new(),
             relation_completes: Vec::new(),
             relation_merge_output: Default::default(),
-            transfer_move_output: Default::default(),
-            linked_from_line_updates: Vec::new(),
+            transfer_move_output: super::transfer::TransferMoveOutput {
+                absorbed_plain_link_output: AbsorbedPlainLinkOutput {
+                    absorbed_plain_links: row_writes.absorbed_plain_links,
+                },
+                ..Default::default()
+            },
+            linked_from_line_updates: row_writes.linked_from_line_updates,
             minted_relation_block_ids: Vec::new(),
             mirror_skipped: Vec::new(),
             list: None,
@@ -3517,6 +3575,7 @@ mod tests {
             1,
             0,
             0,
+            &mut ProjectRowPlan::default(),
         )
     }
 

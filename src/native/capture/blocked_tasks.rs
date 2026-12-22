@@ -85,18 +85,18 @@ pub(super) fn resolve_blocked_task_target(
     ctx: &mut DependencyContext,
     planner: &mut CaptureBatchPlanner,
     bob_dir: &Path,
-    typed_note: &str,
-    block_id: &str,
+    typed: &ParsedDependency,
     owner: Option<&DependentRef>,
 ) -> Result<DependentRef, CaptureError> {
+    let typed_note = typed.note.as_str();
+    let block_id = typed.block_id.as_str();
     let star = star_token(typed_note, block_id);
     refuse_blocked_task_path(
         typed_note,
         block_id,
         &typed_note_as_relative(typed_note),
     )?;
-    let relative =
-        resolve_prerequisite_note(ctx, planner, bob_dir, typed_note)?;
+    let relative = resolve_dependency_home(ctx, planner, bob_dir, typed)?;
     refuse_blocked_task_path(typed_note, block_id, &relative)?;
     let absolute = absolute_note(bob_dir, &relative);
     let contents = current_note_text(planner, &absolute)?;
@@ -113,8 +113,8 @@ pub(super) fn resolve_blocked_task_target(
             return Err(error);
         }
     };
-    if !super::dependencies::endpoint_batch_born(
-        ctx, planner, bob_dir, &relative, block_id,
+    if !super::dependencies::draft_check_covers(
+        ctx, planner, bob_dir, typed, &relative,
     ) {
         super::dependencies::mark_draft_vault_touched(ctx);
     }
@@ -188,8 +188,8 @@ pub(super) fn resolve_blocked_task_target(
     })
 }
 
-/// N as a prerequisite of T: the existing-dependent writer resolves
-/// `note` vault-wide, including notes this batch just created.
+/// N as a prerequisite of T. N's note is already known, so the writer
+/// takes it as is and never looks the name up again.
 fn blocker_as_dependency(owner: &DependentRef) -> ParsedDependency {
     let note = route_without_extension(&owner.relative);
     ParsedDependency {
@@ -198,6 +198,7 @@ fn blocker_as_dependency(owner: &DependentRef) -> ParsedDependency {
         block_id: owner.block_id.clone(),
         quoted: false,
         draft_ref: None,
+        home: Some(owner.relative.clone()),
         span: None,
     }
 }
@@ -279,8 +280,7 @@ pub(super) fn plan_blocked_task_writes(
             ctx,
             planner,
             bob_dir,
-            &typed.note,
-            &typed.block_id,
+            typed,
             Some(owner),
         )?;
         let identity =
@@ -361,6 +361,7 @@ mod tests {
             block_id: block_id.to_string(),
             quoted: false,
             draft_ref: None,
+            home: None,
             span: None,
         }
     }
@@ -691,8 +692,7 @@ mod tests {
             &mut ctx,
             &mut planner,
             root,
-            typed,
-            block_id,
+            &parsed_dep(typed, block_id),
             owner,
         )
     }

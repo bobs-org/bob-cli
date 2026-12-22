@@ -86,10 +86,11 @@ pub(super) struct DependencyContext {
     close_policy_consulted: AtomicBool,
     closing_intents: HashMap<(String, String), config::relations::CloseEffect>,
     block_reservations: BTreeMap<PathBuf, BTreeSet<String>>,
-    /// Whether any planned write this batch resolved a vault endpoint
-    /// (an existing task, not one this capture creates). Writers use it
-    /// to gate the newborn fast path: pure-newborn batches skip the
-    /// vault graph, mixed batches keep today's full check.
+    /// Whether any planned write this batch resolved an endpoint the draft
+    /// graph never checked: an existing task, or a new one named by a
+    /// typed locator. Writers use it to gate the newborn fast path:
+    /// pure-newborn batches skip the vault graph, mixed batches keep
+    /// today's full check.
     draft_vault_touched: AtomicBool,
     #[cfg(test)]
     graph_builds: AtomicUsize,
@@ -1095,6 +1096,21 @@ pub(super) fn identities_newborn(
     })
 }
 
+/// Whether the draft graph already checked this modifier for cycles: both
+/// its task is newborn and it was written as a draft reference. A typed
+/// `&note:id` can name a newborn task too, but the draft graph never sees
+/// it, so it needs the full check.
+pub(super) fn draft_check_covers(
+    ctx: &DependencyContext,
+    planner: &CaptureBatchPlanner,
+    bob_dir: &Path,
+    dep: &ParsedDependency,
+    relative: &Path,
+) -> bool {
+    dep.home.is_some()
+        && endpoint_batch_born(ctx, planner, bob_dir, relative, &dep.block_id)
+}
+
 /// Record that this batch resolved a vault endpoint. Pure-newborn
 /// batches keep the fast path; mixed batches keep today's full check.
 pub(super) fn mark_draft_vault_touched(ctx: &DependencyContext) {
@@ -1498,6 +1514,20 @@ pub(super) fn resolve_prerequisite_note(
     }
 }
 
+/// The note one dependency modifier names. A task this capture created
+/// carries its proven path; a typed locator goes through the vault lookup.
+pub(super) fn resolve_dependency_home(
+    ctx: &DependencyContext,
+    planner: &CaptureBatchPlanner,
+    bob_dir: &Path,
+    dep: &ParsedDependency,
+) -> Result<PathBuf, CaptureError> {
+    match &dep.home {
+        Some(home) => Ok(home.clone()),
+        None => resolve_prerequisite_note(ctx, planner, bob_dir, &dep.note),
+    }
+}
+
 /// Staged-only counterpart to basename/exact resolution for notes this
 /// batch created: exact relative paths win, otherwise a unique
 /// case-insensitive basename.
@@ -1768,8 +1798,7 @@ fn resolve_prerequisites(
     let mut repeats = 0usize;
     let mut touches = Vec::new();
     for dep in deps {
-        let relative =
-            resolve_prerequisite_note(ctx, planner, bob_dir, &dep.note)?;
+        let relative = resolve_dependency_home(ctx, planner, bob_dir, dep)?;
         let absolute = absolute_note(bob_dir, &relative);
         let identity = (display_relative(&relative), dep.block_id.clone());
         if !seen.insert(identity.clone()) {
@@ -1805,8 +1834,7 @@ fn resolve_prerequisites(
         let scan = note_tasks::scan(&contents, ctx.settings());
         let route_label = display_relative(&relative);
         let task = lookup_staged_task(&scan, &route_label, &dep.block_id)?;
-        if !endpoint_batch_born(ctx, planner, bob_dir, &relative, &dep.block_id)
-        {
+        if !draft_check_covers(ctx, planner, bob_dir, dep, &relative) {
             mark_draft_vault_touched(ctx);
         }
         resolved.push(ResolvedPrerequisite {

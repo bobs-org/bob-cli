@@ -1197,6 +1197,11 @@ pub(crate) struct ParsedDependency {
     pub(crate) quoted: bool,
     /// Draft-local reference (`&-` / `&^id`), when the modifier is one.
     pub(crate) draft_ref: Option<super::draft_refs::DraftRef>,
+    /// The task's exact vault-relative note, once the planner has proven it
+    /// from staged state. Writers use it as is, so a vault note with the
+    /// same basename can never take its place. Always `None` for a typed
+    /// locator, which keeps the ordinary vault lookup.
+    pub(crate) home: Option<std::path::PathBuf>,
     /// Absolute UTF-8 byte range in the original capture draft. Absent for
     /// dependencies synthesized by internal planning helpers.
     pub(crate) span: Option<(usize, usize)>,
@@ -1381,6 +1386,10 @@ pub(crate) struct AuthoredSubBullet {
     /// Relationship modifiers this first-level task row owns. Set only in
     /// a sealed project note, once its rows are final.
     pub(crate) relationships: Option<Box<RowRelationships>>,
+    /// Index this bullet had among its item's authored bullets, which is
+    /// how the draft graph names a new project's row. Set by the batch
+    /// planner, and kept when answered `- ^^` picks shift the bullets.
+    pub(crate) draft_row: Option<usize>,
 }
 
 impl AuthoredSubBullet {
@@ -1397,6 +1406,7 @@ impl AuthoredSubBullet {
             source: None,
             slot: false,
             relationships: None,
+            draft_row: None,
         }
     }
 }
