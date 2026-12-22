@@ -33,6 +33,7 @@ mod capture_completable_tasks;
 mod capture_complete;
 mod capture_dependency_tasks;
 mod capture_drawers;
+mod capture_editor_policies;
 mod capture_flag_guard;
 mod capture_language;
 mod capture_link_tasks;

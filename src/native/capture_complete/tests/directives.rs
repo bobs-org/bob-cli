@@ -733,3 +733,34 @@ fn sase_shortcut_offers_the_empty_recipe_instead_of_schedule() {
         "{existing:?}"
     );
 }
+
+#[test]
+fn sase_row_reads_the_real_caret_and_the_route() {
+    let temp = TempDir::new("bob-cli-capture-complete-sase-caret");
+    write_file(
+        &temp.path().join("dev_tools.md"),
+        "---\ntype: \"[[notebook]]\"\nsummary: Tools.\n---\n\n# Tools\n",
+    );
+    let offers = |marked: &str| {
+        let cursor = marked.find('|').expect("caret");
+        let raw = marked.replacen('|', "", 1);
+        directive_rows_at(temp.path(), &raw, cursor)
+            .iter()
+            .any(|row| row.token == "%sase:")
+    };
+    for marked in ["Fix %|", "Fix %sa|", "Fix %sase|", "@work+demo %sa|"] {
+        assert!(offers(marked), "{marked}");
+    }
+    for marked in [
+        "Fix |%",
+        "Fix %s|a",
+        "Fix %sa|se",
+        "@work+ %sa|",
+        "@work+ %|",
+        "Fix @ %sa|",
+        "Fix @dev_tools %sa|",
+        "Fix @dev_tools %|",
+    ] {
+        assert!(!offers(marked), "{marked}");
+    }
+}

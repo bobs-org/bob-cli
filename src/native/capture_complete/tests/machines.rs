@@ -345,6 +345,7 @@ fn a_links_only_request_never_opens_the_menu() {
         all_tasks: false,
         archived_notes: false,
         closed_tasks: false,
+        goto: None,
         open_first: false,
         links_only: true,
         next_missing_field: false,

@@ -382,8 +382,11 @@ pub(crate) use self::sase_block::{
     INCOMPLETE_SASE_BLOCK_CODE, SASE_MACHINE_CLEAR_CODE,
     UNSUPPORTED_SASE_BLOCK_CODE,
 };
+pub(crate) use self::sase_expand::expand_sase_directive;
 pub(crate) use self::sase_expand::prove_sase_directive_expansion;
-pub(crate) use self::sase_expand::sase_marker_preflight;
+pub(crate) use self::sase_expand::sase_shortcut_preflight;
+pub(crate) use self::sase_expand::sase_sigil_preflight;
+pub(crate) use self::sase_expand::space_sase_recipe;
 #[cfg(test)]
 pub(crate) use self::sase_expand::SaseDirectiveExpansion;
 pub(crate) use self::tokens::is_block_id;

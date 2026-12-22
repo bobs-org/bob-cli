@@ -30,9 +30,6 @@ pub(crate) struct RewritePolicies<'a> {
     /// Task-tag catalog for the editor parses rewrite runs. `None` means
     /// the built-in default.
     pub(crate) task_tags: Option<&'a crate::native::task_tags::TaskTagCatalog>,
-    /// `agents.machines`, for the `%sase:` marker's machine menu. `None`
-    /// keeps the marker's single-machine behavior.
-    pub(crate) machines: Option<&'a crate::native::config::MachinesPin>,
 }
 
 /// The result of applying the capture grammar's automatic draft rewrites to
@@ -137,7 +134,9 @@ pub(crate) fn rewrite_draft(
 /// Policy-aware assists include the requirement marker expansion, the
 /// drawer marker expansion, the `/` -> `#` alias at a first-level bullet
 /// start (notebook section menu), and the same alias glued to `@route`
-/// (literal `/` on an album record route). The caller performs any vault
+/// (literal `/` on an album record route). The `%sase:` marker assists are
+/// separate functions with their own policies ([`expand_sase_directive`],
+/// [`space_sase_recipe`]). The caller performs any vault
 /// I/O (see [`req_marker_may_need_notebook_policy`],
 /// [`drawer_marker_may_need_notebook_policy`],
 /// [`bullet_sigil_may_need_notebook_policy`],
@@ -149,23 +148,10 @@ pub(crate) fn rewrite_draft_with(
     cursor: Option<usize>,
     policies: RewritePolicies<'_>,
 ) -> DraftRewrite {
-    if let Some(position) = cursor
-        && let Some(rewrite) =
-            super::sase_expand::space_sase_recipe(raw_text, position, policies)
-    {
-        return rewrite;
-    }
     if cursor.is_some_and(|position| {
         super::sase_block::cursor_in_sase_block(raw_text, position)
     }) {
         return unchanged_rewrite(raw_text, cursor, Vec::new());
-    }
-    if let Some(position) = cursor
-        && let Some(rewrite) = super::sase_expand::expand_sase_directive(
-            raw_text, position, policies,
-        )
-    {
-        return rewrite;
     }
     if !super::sase_block::may_contain_sase(raw_text) {
         return rewrite_masked_draft_with(raw_text, cursor, policies);

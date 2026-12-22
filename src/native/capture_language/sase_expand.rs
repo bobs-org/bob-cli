@@ -1,21 +1,22 @@
 //! Shared proof that `%sa` / `%sas` / `%sase` / trailing `%` can become an
 //! empty `%sase:` recipe on an eligible task line.
 //!
-//! Completion and rewrite call [`prove_sase_directive_expansion`] so both
-//! paths accept the same locations. The helper never calls rewrite or
-//! completion, and it never scans the vault.
+//! Completion and rewrite call [`prove_sase_directive_expansion`] with the
+//! same editor policies and the real caret, so both paths accept the same
+//! locations. The helper never calls rewrite or completion, and it never
+//! scans the vault.
 //!
 //! With two or more configured machines the expansion stops at the colon,
 //! where the MACHINE menu opens. Space keeps the default machine, and so does
 //! a recipe sigil, which [`space_sase_recipe`] sets apart from the colon.
 
-use super::editor_model::{EditorMode, Need, Severity};
+use super::editor_model::{EditorMode, EditorParse, Need, Severity};
 use super::editor_parse::parse_for_editor_with;
 use super::model::EditorParseOptions;
-use super::rewrite::{
-    apply_text_edits, DraftRewrite, RewritePolicies, RewriteRule, TextEdit,
+use super::rewrite::{apply_text_edits, DraftRewrite, RewriteRule, TextEdit};
+use super::sase_block::{
+    cursor_in_sase_block, machine_slot_at, SaseBlockSyntax,
 };
-use super::sase_block::{machine_slot_at, SaseBlockSyntax};
 use super::template;
 use crate::native::config::MachinesPin;
 use crate::native::url_routing::is_url_list_line;
@@ -46,11 +47,10 @@ fn offers_machines(machines: Option<&MachinesPin>) -> bool {
     machines.is_some_and(|pin| pin.choices().is_some())
 }
 
-/// Cheap lexical gate for the rewrites that read `agents.machines`: `%sa`,
-/// or `%sase:` plus one glued recipe sigil, ends at `cursor`.
-pub(crate) fn sase_marker_preflight(raw: &str, cursor: usize) -> bool {
-    sase_shortcut_preflight(raw, cursor)
-        || glued_sigil_at(raw, cursor).is_some()
+/// Lexical gate for [`space_sase_recipe`]: `%sase:` plus one glued recipe
+/// sigil ends at `cursor`. Its caller then reads `agents.machines`.
+pub(crate) fn sase_sigil_preflight(raw: &str, cursor: usize) -> bool {
+    glued_sigil_at(raw, cursor).is_some()
 }
 
 /// The colon's end when `%sase:` and one recipe sigil end at `cursor`.
@@ -59,13 +59,37 @@ fn glued_sigil_at(raw: &str, cursor: usize) -> Option<usize> {
     head.ends_with(SASE_SET_MARKER).then_some(head.len())
 }
 
-/// Cheap lexical gate: the three bytes ending at `cursor` are `%sa`.
-fn sase_shortcut_preflight(raw: &str, cursor: usize) -> bool {
-    cursor >= SASE_SHORTCUT.len()
-        && cursor <= raw.len()
-        && raw.is_char_boundary(cursor)
-        && raw.is_char_boundary(cursor - SASE_SHORTCUT.len())
-        && raw.get(cursor - SASE_SHORTCUT.len()..cursor) == Some(SASE_SHORTCUT)
+/// Lexical gate for [`expand_sase_directive`]: an exact `%sa` ends at
+/// `cursor` where the token may expand. Opaque recipe bytes, protected text,
+/// and following prose stop here, before the caller loads any policy.
+pub(crate) fn sase_shortcut_preflight(raw: &str, cursor: usize) -> bool {
+    cursor
+        .checked_sub(SASE_SHORTCUT.len())
+        .filter(|start| raw.get(*start..cursor) == Some(SASE_SHORTCUT))
+        .is_some_and(|start| expandable_site(raw, (start, cursor)).is_some())
+}
+
+/// The lexical half of the proof, which needs no policy. `Some(true)` reuses
+/// the one separator space already after the token; `None` keeps the token
+/// literal.
+fn expandable_site(raw: &str, token_range: (usize, usize)) -> Option<bool> {
+    let (token_start, token_end) = token_range;
+    let before = raw.get(..token_start)?;
+    if before.ends_with(|ch: char| {
+        ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '@')
+    }) {
+        return None;
+    }
+    let escapes = before.len() - before.trim_end_matches('\\').len();
+    if escapes % 2 == 1 {
+        return None;
+    }
+    let reuse_space = trailing_separator_space(raw, token_end)?;
+    let literal = cursor_in_sase_block(raw, token_end)
+        || template::analyze(raw).directive.is_some()
+        || super::record::in_record_field_value(raw, token_start, token_end)
+        || token_site_is_protected(raw, token_start);
+    (!literal).then_some(reuse_space)
 }
 
 /// Whether `at` is the physical end of its line, optionally after one
@@ -168,29 +192,56 @@ fn token_site_is_protected(raw: &str, token_start: usize) -> bool {
     false
 }
 
-fn editor_options_from_policies<'a>(
-    policies: RewritePolicies<'a>,
-) -> EditorParseOptions<'a> {
-    EditorParseOptions {
-        url_routing: None,
-        has_global_destination: false,
-        record_policy: policies.record,
-        notebook_policy: policies.notebook,
-        known_drawer_keys: None,
-        global_route: None,
-        priority_level_count: None,
-        route_scopes: None,
-        task_tags: policies.task_tags,
-        machines: policies.machines,
-        sase_blocks: true,
-    }
+/// Whether `probed` splits into the same items, on the same lines, as
+/// `original` once every offset past the token moves by the inserted bytes.
+/// The edited item's end may differ by the separator space, which the draft
+/// splitter trims.
+fn same_item_boundaries(
+    original: &EditorParse,
+    probed: &EditorParse,
+    token_range: (usize, usize),
+    replacement_len: usize,
+) -> bool {
+    let (token_start, token_end) = token_range;
+    let moved = |offset: usize| {
+        if offset < token_end {
+            offset
+        } else {
+            offset - (token_end - token_start) + replacement_len
+        }
+    };
+    original.items.len() == probed.items.len()
+        && original
+            .items
+            .iter()
+            .zip(&probed.items)
+            .all(|(before, after)| {
+                let owns_token =
+                    before.start <= token_start && token_end <= before.end;
+                before.index == after.index
+                    && moved(before.start) == after.start
+                    && (before.line_start, before.line_end)
+                        == (after.line_start, after.line_end)
+                    && (owns_token || moved(before.end) == after.end)
+            })
+}
+
+fn error_count(parse: &EditorParse) -> usize {
+    parse
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.severity == Severity::Error)
+        .count()
 }
 
 /// Prove that replacing `token_range` with an empty `%sase:` recipe is a
 /// valid editor-only expansion at `cursor`.
 ///
-/// `cursor` must sit at the token's end. The token must be exact lowercase
-/// `%`, `%sa`, `%sas`, or `%sase` on the task's own first physical line.
+/// `cursor` is the request's real caret and must sit at the token's end. The
+/// token must be exact lowercase `%`, `%sa`, `%sas`, or `%sase` on the task's
+/// own first physical line. `options` must carry the draft's route policies:
+/// the recipe text has to be the only thing the item still needs, and the
+/// edit may not add an error or move an item boundary anywhere in the draft.
 pub(crate) fn prove_sase_directive_expansion(
     raw: &str,
     cursor: usize,
@@ -213,37 +264,7 @@ pub(crate) fn prove_sase_directive_expansion(
     if !matches!(token, "%" | "%sa" | "%sas" | "%sase") {
         return None;
     }
-    if token_start > 0 {
-        let prev = raw.as_bytes()[token_start - 1];
-        if prev.is_ascii_alphanumeric()
-            || prev == b'_'
-            || prev == b'-'
-            || prev == b'@'
-        {
-            return None;
-        }
-        if prev == b'\\' {
-            let mut run = 0usize;
-            let mut i = token_start;
-            while i > 0 && raw.as_bytes()[i - 1] == b'\\' {
-                run += 1;
-                i -= 1;
-            }
-            if run % 2 == 1 {
-                return None;
-            }
-        }
-    }
-    let reuse_space = trailing_separator_space(raw, token_end)?;
-    if template::analyze(raw).directive.is_some() {
-        return None;
-    }
-    if super::record::in_record_field_value(raw, token_start, token_end) {
-        return None;
-    }
-    if token_site_is_protected(raw, token_start) {
-        return None;
-    }
+    let reuse_space = expandable_site(raw, token_range)?;
 
     let original = parse_for_editor_with(raw, options);
     let item = original
@@ -288,29 +309,41 @@ pub(crate) fn prove_sase_directive_expansion(
     } else {
         token_start + replacement.len()
     };
-    let marker_range = (token_start, token_start + SASE_SET_MARKER.len());
+    let marker_end = token_start + SASE_SET_MARKER.len();
 
     let probed = parse_for_editor_with(&candidate, options);
+    if !same_item_boundaries(&original, &probed, token_range, replacement.len())
+        || error_count(&probed) > error_count(&original)
+    {
+        return None;
+    }
     let probed_item = probed
         .items
         .iter()
         .find(|probed_item| probed_item.index == item.index)?;
-    if probed_item
-        .diagnostics
-        .iter()
-        .any(|diag| diag.severity == Severity::Error)
+    // Any other need means the item is not a finished target yet: `@work+`
+    // still wants its task and a bare `@` its route.
+    if probed_item.needs != [Need::SasePayload]
+        || probed_item
+            .diagnostics
+            .iter()
+            .any(|diag| diag.severity == Severity::Error)
     {
         return None;
     }
     let set = probed_item.sase_block.set()?;
+    let has_separator = candidate
+        .get(marker_end..)
+        .is_some_and(|rest| rest.starts_with(' '));
+    let payload_at = marker_end + usize::from(has_separator);
     if set.syntax != SaseBlockSyntax::InlineTail
         || !set.closed
-        || !set.payload.trim().is_empty()
-        || set.marker_range != marker_range
+        || set.marker_range != (token_start, marker_end)
+        || !matches!(
+            set.payload_lines.as_slice(),
+            [line] if (line.start, line.end) == (payload_at, payload_at)
+        )
     {
-        return None;
-    }
-    if !probed_item.needs.contains(&Need::SasePayload) {
         return None;
     }
 
@@ -326,21 +359,24 @@ pub(crate) fn prove_sase_directive_expansion(
 /// when a trailing separator space is reused) so `%sa` becomes `%sase: `
 /// with the caret after the space. With a choice of machines it inserts
 /// `se:` and stops at the colon, in the machine menu.
+///
+/// This is not a step of [`super::rewrite_draft_with`]: only the caller that
+/// loaded the draft's full editor policies can offer it, so no later step can
+/// repeat the proof with weaker defaults.
 pub(crate) fn expand_sase_directive(
     raw: &str,
     cursor: usize,
-    policies: RewritePolicies<'_>,
+    options: &EditorParseOptions<'_>,
 ) -> Option<DraftRewrite> {
     if !sase_shortcut_preflight(raw, cursor) {
         return None;
     }
     let token_start = cursor - SASE_SHORTCUT.len();
-    let options = editor_options_from_policies(policies);
     let expansion = prove_sase_directive_expansion(
         raw,
         cursor,
         (token_start, cursor),
-        &options,
+        options,
     )?;
     let edits = vec![TextEdit {
         start: cursor,
@@ -372,13 +408,16 @@ pub(crate) fn expand_sase_directive(
 /// marker has always produced. Only the separator is inserted, so the recipe
 /// bytes stay exactly as typed. Without a choice of machines there is no
 /// menu to leave, and the glued form keeps its literal meaning.
+///
+/// Like the MACHINE menu it leaves, this reads config alone: a route that
+/// cannot hold a recipe is the preview's to refuse.
 pub(crate) fn space_sase_recipe(
     raw: &str,
     cursor: usize,
-    policies: RewritePolicies<'_>,
+    machines: Option<&MachinesPin>,
 ) -> Option<DraftRewrite> {
     let colon = glued_sigil_at(raw, cursor)?;
-    if !offers_machines(policies.machines)
+    if !offers_machines(machines)
         || trailing_separator_space(raw, cursor).is_none()
         || template::analyze(raw).directive.is_some()
     {
@@ -392,9 +431,11 @@ pub(crate) fn space_sase_recipe(
     let text = apply_text_edits(raw, &edits);
     // Prove the marker is a live machine slot, not protected or fenced text.
     let slot = machine_slot_at(&text, colon)?;
-    let parsed =
-        parse_for_editor_with(&text, &editor_options_from_policies(policies));
-    parsed
+    let options = EditorParseOptions {
+        machines,
+        ..EditorParseOptions::routing_off()
+    };
+    parse_for_editor_with(&text, &options)
         .items
         .iter()
         .any(|item| {

@@ -1215,7 +1215,11 @@ turns `\o;h` back into a menu, and the `#hide` row's underline grows to
 Store one reusable recipe on a task. A task without a request tag keeps
 the recipe as a draft. To request dispatch in the same edit, put
 `%o:agent` **before** `%sase:`. Typing `%sa` on an eligible task line
-inserts `%sase:` and one space, with the caret ready for the recipe.
+inserts `%sase:` and one space, with the caret ready for the recipe. With two
+or more [machines](#machine-menu) it inserts `%sase:` alone and leaves the
+caret at the colon, where the MACHINE menu opens. An existing space stays after
+that caret. A line is eligible when only the recipe is missing: `@work+` still
+needs its task, and a notebook or record route holds no recipe.
 Bob skips at most one separating space and
 keeps the rest of that line literally, including trailing spaces.
 
@@ -11720,7 +11724,10 @@ editor parser can decide whether that position admits a drawer container.
 When the byte before `--cursor` is `,` or `+` and the draft has a record
 route (`@album/stem`), it reads that album's head so a comma on record-note
 text aliases `+` as `record_ref` and a typed `+` teaches the `record_ref`
-tip. Every other rewrite never opens the vault, never reads the clipboard or the
+tip. When an exact `%sa` ends at `--cursor` where the marker could expand, it
+reads the config and the notes the draft's routes name, exactly as the
+`capture-complete` menu does. Every other rewrite never opens the vault, never
+reads the clipboard or the
 URL routing config, and never touches the filesystem. `bob capture-parse` reads that config unless
 `--no-ref` is set; see [above](#bob-capture-parse).
 If `TEXT` is omitted and stdin is piped, it reads the complete piped stdin
@@ -11877,7 +11884,11 @@ with the caret after the space. A single trailing separator space is reused
 token must end at `--cursor` on the task's own first physical line. `%s` and
 `%s3` stay Schedule; `%SA`, `%salt`, `%sas`, mid-token carets, following
 text, templates, protected code, and a second recipe or child fence stay
-literal. The rule is `expand_sase_directive`, carries no alias object or tip,
+literal. So does a line whose target is unfinished (`@work+`, a bare `@`) or
+whose route holds no recipe (a notebook, a record). `%sa` expands exactly where
+`capture-complete` offers the `%sase:` row, from the same config and the same
+notes the draft's routes name.
+The rule is `expand_sase_directive`, carries no alias object or tip,
 and runs before the other typing assists. `bob capture` and
 `bob capture-parse` keep the literal text. For example:
 
@@ -12747,7 +12758,8 @@ on a bare-URL reference item. A Task group follows: Fresh (`%f`), Schedule
 SASE recipe (`%sase:`) when the shared empty-recipe proof accepts the site.
 The SASE row appears after Tag when present, including after `%o:agent` on a
 plus target. Typing `%sa`, `%sas`, or `%sase` offers that same empty-recipe
-row instead of Schedule. `%s` and `%s3` stay Schedule. A completed `%sase!`
+row instead of Schedule, once the caret ends the word. `%s` and `%s3` stay
+Schedule. A completed `%sase!`
 never converts to a set. With a choice of machines the row inserts `%sase:`
 alone and carries a `continuation` that opens the
 [MACHINE menu](#machine-menu).

@@ -3457,7 +3457,6 @@ fn record_policies(policy: &RecordRoutePolicy) -> RewritePolicies<'_> {
         notebook: None,
         record: Some(policy),
         task_tags: None,
-        machines: None,
     }
 }
 
@@ -3617,7 +3616,6 @@ fn drawer_policies<'a>(
         notebook: Some(notebook),
         record: Some(record),
         task_tags: None,
-        machines: None,
     }
 }
 

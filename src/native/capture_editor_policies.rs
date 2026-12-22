@@ -1,0 +1,108 @@
+//! The config and bounded route lookups behind one draft's editor parse.
+//!
+//! `capture-complete`'s `%` menu and `capture-rewrite`'s `%sa` expansion ask
+//! the same question of the same line, so both load their policies here and
+//! cannot answer it from different defaults. Only the notes a draft's routes
+//! name are opened, and never the whole vault. Each config section costs a
+//! YAML parse on a keystroke, so one that no token in the draft can consult
+//! stays unread.
+
+use std::path::Path;
+
+use super::{
+    capture_language::{
+        EditorParseOptions, NotebookRoutePolicy, RecordRoutePolicy,
+    },
+    capture_notebooks, capture_record,
+    config::{
+        self, agents::AgentsConfig, capture::RouteScopesConfig, TaskTagsConfig,
+    },
+    url_routing::UrlRoutingPolicy,
+};
+
+pub(crate) struct EditorPolicies {
+    /// `None` also when the draft holds no URL.
+    pub(crate) url_routing: Option<UrlRoutingPolicy>,
+    pub(crate) record: RecordRoutePolicy,
+    notebook: NotebookRoutePolicy,
+    /// `None` also when the draft holds no `$` token.
+    priority_level_count: Option<u32>,
+    route_scopes: RouteScopesConfig,
+    task_tags: TaskTagsConfig,
+    agents: Option<AgentsConfig>,
+}
+
+impl EditorPolicies {
+    /// Read the config and the route heads `raw_text` names under `bob_dir`.
+    pub(crate) fn load(bob_dir: &Path, raw_text: &str) -> Self {
+        let config_path = config::config_path();
+        let (route_scopes, task_tags) =
+            config::load_route_scopes_and_task_tags(&config_path);
+        Self {
+            url_routing: may_hold_url(raw_text)
+                .then(|| config::load_highlights_config(&config_path).ok())
+                .flatten()
+                .as_ref()
+                .map(UrlRoutingPolicy::from_highlights),
+            record: capture_record::record_policy_for_draft(bob_dir, raw_text),
+            notebook: capture_notebooks::notebook_policy_for_draft(
+                bob_dir, raw_text,
+            ),
+            priority_level_count: raw_text
+                .contains('$')
+                .then(config::loaded_priority_level_count)
+                .flatten(),
+            route_scopes,
+            task_tags,
+            agents: config::load_agents_config(&config_path).ok(),
+        }
+    }
+
+    pub(crate) fn options(&self) -> EditorParseOptions<'_> {
+        EditorParseOptions {
+            url_routing: self.url_routing.as_ref(),
+            has_global_destination: false,
+            record_policy: Some(&self.record),
+            notebook_policy: Some(&self.notebook),
+            known_drawer_keys: None,
+            global_route: None,
+            priority_level_count: self.priority_level_count,
+            route_scopes: Some(&self.route_scopes.scopes),
+            task_tags: Some(&self.task_tags.catalog),
+            machines: self.agents.as_ref().map(|agents| &agents.machines),
+            sase_blocks: true,
+        }
+    }
+}
+
+/// URL routing admits only `http` and `https`, in any case.
+fn may_hold_url(raw_text: &str) -> bool {
+    raw_text
+        .as_bytes()
+        .windows(4)
+        .any(|word| word.eq_ignore_ascii_case(b"http"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_section_is_read_only_for_a_token_that_consults_it() {
+        let vault = Path::new("/nonexistent-vault");
+        let plain = EditorPolicies::load(vault, "Fix @work:demo %o:agent %sa");
+        assert!(plain.options().url_routing.is_none());
+        assert!(plain.options().priority_level_count.is_none());
+        assert!(plain.options().record_policy.is_some());
+        assert!(plain.options().notebook_policy.is_some());
+        for url in ["https://example.com/a %sa", "HTTP://example.com %sa"] {
+            let policies = EditorPolicies::load(vault, url);
+            assert!(policies.options().url_routing.is_some(), "{url}");
+        }
+        let priority = EditorPolicies::load(vault, "Fix $1 %sa");
+        assert_eq!(
+            priority.options().priority_level_count,
+            config::loaded_priority_level_count()
+        );
+    }
+}

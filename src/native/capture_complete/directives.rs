@@ -12,6 +12,7 @@ use crate::native::{
         select_default_pomodoro_line, DefaultPomodoroBranch,
         DefaultPomodoroSelection,
     },
+    capture_editor_policies::EditorPolicies,
     capture_language::{
         self, CompletionField, EditorItemParse, EditorMode, SpanKind,
     },
@@ -20,23 +21,17 @@ use crate::native::{
     url_routing::{classify_token, RoutingEntry, UrlRoutingPolicy},
 };
 
+/// The `%` menu at `cursor`, the request's real caret: a field can reach past
+/// it, and only a caret at the end of the whole token may expand one.
 pub(super) fn candidates(
     bob_dir: &Path,
     raw_text: &str,
+    cursor: usize,
     field: &CompletionField,
     item: Option<&EditorItemParse>,
 ) -> Result<Vec<DirectiveCandidate>, CompleteError> {
-    let highlights =
-        config::load_highlights_config(&config::config_path()).ok();
-    let reference_policy =
-        highlights.as_ref().map(UrlRoutingPolicy::from_highlights);
-    let record_policy = crate::native::capture_record::record_policy_for_draft(
-        bob_dir, raw_text,
-    );
-    let notebook_policy =
-        crate::native::capture_notebooks::notebook_policy_for_draft(
-            bob_dir, raw_text,
-        );
+    let policies = EditorPolicies::load(bob_dir, raw_text);
+    let options = policies.options();
     let priority_result =
         config::load_priority_property(&config::config_path());
     let priority_error =
@@ -47,25 +42,6 @@ pub(super) fn candidates(
     let freshness_error =
         freshness_result.as_ref().err().map(ToString::to_string);
     let freshness = freshness_result.ok();
-    let (route_scope_config, task_tags) =
-        config::load_route_scopes_and_task_tags(&config::config_path());
-    let agents_config = config::load_agents_config(&config::config_path()).ok();
-    let machines = agents_config.as_ref().map(|agents| &agents.machines);
-    let options = capture_language::EditorParseOptions {
-        url_routing: reference_policy.as_ref(),
-        has_global_destination: false,
-        record_policy: Some(&record_policy),
-        notebook_policy: Some(&notebook_policy),
-        known_drawer_keys: None,
-        global_route: None,
-        priority_level_count: priority
-            .as_ref()
-            .map(|property| property.level_count() as u32),
-        route_scopes: Some(&route_scope_config.scopes),
-        task_tags: Some(&task_tags.catalog),
-        machines,
-        sase_blocks: true,
-    };
     let item_index = item.map_or(0, |item| item.index);
     let resolved_item =
         capture_language::parse_for_editor_with(raw_text, &options)
@@ -75,7 +51,7 @@ pub(super) fn candidates(
     let line = physical_line(raw_text, field);
     let template = capture_language::template::analyze_for_capture(
         raw_text,
-        Some(&record_policy),
+        Some(&policies.record),
     );
     let request = DirectiveRequest {
         bob_dir,
@@ -85,7 +61,7 @@ pub(super) fn candidates(
         item_index,
         item: resolved_item.as_ref(),
         line,
-        reference_policy: reference_policy.as_ref(),
+        reference_policy: policies.url_routing.as_ref(),
         template: &template,
         priority: priority.as_ref(),
         priority_error: priority_error.as_deref(),
@@ -96,10 +72,10 @@ pub(super) fn candidates(
 
     match field.query.as_bytes().first().map(u8::to_ascii_lowercase) {
         Some(b'f') => fresh_candidates(&request),
-        Some(b's') => sase_or_schedule_candidates(&request),
+        Some(b's') => sase_or_schedule_candidates(&request, cursor),
         Some(b'p') => priority_candidates(&request),
         Some(b'o') => task_tag_candidates(&request),
-        _ => Ok(stage_one_candidates(&request)),
+        _ => Ok(stage_one_candidates(&request, cursor)),
     }
 }
 
@@ -296,6 +272,7 @@ pub(super) fn is_reference_item(
 
 fn stage_one_candidates(
     request: &DirectiveRequest<'_>,
+    cursor: usize,
 ) -> Vec<DirectiveCandidate> {
     let query = request.field.query.to_ascii_lowercase();
     let listening_configured =
@@ -478,7 +455,7 @@ fn stage_one_candidates(
         ]);
     }
     if query.is_empty()
-        && let Some(row) = sase_directive_row(request)
+        && let Some(row) = sase_directive_row(request, cursor)
         && !rows.iter().any(|existing| existing.token == SASE_ROW_TOKEN)
     {
         rows.push(row);
@@ -495,9 +472,11 @@ const SASE_ROW_MACHINE_DETAIL: &str =
     "Type %sa to start. Choose a machine, then write the recipe.";
 
 /// Exact `%sa` / `%sas` / `%sase` offer the empty recipe instead of
-/// Schedule. A completed `%sase!` never converts to a set.
+/// Schedule, and nothing while the caret is still inside the word. A
+/// completed `%sase!` never converts to a set.
 fn sase_or_schedule_candidates(
     request: &DirectiveRequest<'_>,
+    cursor: usize,
 ) -> Result<Vec<DirectiveCandidate>, CompleteError> {
     let typed = current_token(request);
     if typed == "%sase!"
@@ -507,7 +486,7 @@ fn sase_or_schedule_candidates(
         return Ok(Vec::new());
     }
     if matches!(typed.as_str(), "%sa" | "%sas" | "%sase") {
-        return Ok(sase_directive_row(request).into_iter().collect());
+        return Ok(sase_directive_row(request, cursor).into_iter().collect());
     }
     schedule_candidates(request)
 }
@@ -515,12 +494,12 @@ fn sase_or_schedule_candidates(
 /// Bob-authored empty `%sase:` row when the shared proof accepts this site.
 fn sase_directive_row(
     request: &DirectiveRequest<'_>,
+    cursor: usize,
 ) -> Option<DirectiveCandidate> {
-    let token_range = request.field.replacement;
     let expansion = capture_language::prove_sase_directive_expansion(
         request.raw_text,
-        token_range.1,
-        token_range,
+        cursor,
+        request.field.replacement,
         &request.options,
     )?;
     Some(candidate(

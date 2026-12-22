@@ -1015,6 +1015,7 @@ fn build_result_inner(
             Candidates::Directive(super::directives::candidates(
                 bob_dir,
                 raw_text,
+                cursor,
                 &field,
                 editor_item.as_ref(),
             )?),

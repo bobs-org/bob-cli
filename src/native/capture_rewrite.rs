@@ -12,6 +12,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use super::{
+    capture_editor_policies::EditorPolicies,
     capture_flag_guard,
     capture_language::{
         self, AliasStamp, DraftRewrite, RewritePolicies, RewriteRule,
@@ -112,7 +113,10 @@ editor parser can decide whether that position admits a drawer container. \
 When the byte before --cursor is `,` or `+` and the draft has a record \
 route (`@album/stem`), it reads that album's head so a comma on record-note \
 text aliases `+` as `record_ref` and a typed `+` teaches the `record_ref` \
-tip. Every other rewrite never opens the vault, never reads the clipboard, \
+tip. When an exact `%sa` ends at --cursor where the marker could expand, it \
+reads the config and the notes the draft's routes name, exactly as the \
+`capture-complete` menu does. \
+Every other rewrite never opens the vault, never reads the clipboard, \
 and never touches the filesystem. The rules are described below.\n\n\
 Block-ID separator toggle (requires --cursor): typing '^' immediately after \
 a complete plain '@route:id' or '@route+id', ':' after '@route^id' or \
@@ -178,7 +182,9 @@ the caret after the space. A single trailing separator space is reused \
 token must end at --cursor on the task's own first physical line. '%s' and \
 '%s3' stay Schedule; '%SA', '%salt', '%sas', mid-token carets, following \
 text, templates, protected code, and a second recipe or child fence stay \
-literal. The rule is 'expand_sase_directive', carries no alias object or tip, \
+literal. So does a line whose target is unfinished ('@work+', a bare '@') or \
+whose route holds no recipe (a notebook, a record): '%sa' expands exactly \
+where 'capture-complete' offers the '%sase:' row. The rule is 'expand_sase_directive', carries no alias object or tip, \
 and runs before the other typing assists. 'bob capture' and \
 'bob capture-parse' keep the literal text. Without --cursor this rule is \
 skipped rather than searching the draft. With two or more 'agents.machines' \
@@ -226,9 +232,10 @@ notebook route frontmatter from the configured vault (BOB_DIR). A '/' glued \
 to a single-'@' album route stays literal ('@eat/' keeps the record route); \
 a typed '#' still opens the section menu. Deciding that reads one album head \
 from the configured vault. Those are the command's two bounded vault reads \
-(notebook route frontmatter and one album head). A record-note comma or '+' \
-uses the same album-head read. A draft with no notebook bullet, no \
-album-route '/' or '#', and no record-route comma or '+' reads no files. \
+(notebook route frontmatter and one album head); '%sa' makes the same two. \
+A record-note comma or '+' uses the same album-head read. A draft with no \
+notebook bullet, no album-route '/' or '#', no record-route comma or '+', and \
+no '%sa' reads no notes. \
 A slash glued to a word, or right after another slash, stays \
 literal. A '/' also stays literal where bob reads it as a field (the '/query' \
 and '//query' Go To claims, the '=/' split, wikilink note paths, section and \
@@ -515,40 +522,12 @@ struct SourceRange {
 
 impl CaptureRewriteResult {
     fn new(input: String, cursor: Option<usize>) -> Self {
-        // Only the `%sase:` marker consults the machine list, so every
-        // other draft skips this config read.
-        let agents = cursor
-            .is_some_and(|at| {
-                capture_language::sase_marker_preflight(&input, at)
-            })
-            .then(|| {
-                crate::native::config::load_agents_config(
-                    &crate::native::config::config_path(),
-                )
-                .ok()
-            })
-            .flatten();
-        let machines = agents.as_ref().map(|agents| &agents.machines);
-        if cursor.is_some_and(|at| {
-            capture_language::sase_marker_preflight(&input, at)
-        }) {
-            let rewrite = capture_language::rewrite_draft_with(
-                &input,
-                cursor,
-                RewritePolicies {
-                    machines,
-                    ..RewritePolicies::default()
-                },
-            );
-            if matches!(
-                rewrite.rule,
-                Some(
-                    RewriteRule::ExpandSaseDirective
-                        | RewriteRule::SpaceSaseRecipe
-                )
-            ) {
-                return Self::from_rewrite(input, rewrite, None);
-            }
+        // The `%sase:` marker assists come first and are never retried below:
+        // the general rewrite has no weaker form of either one.
+        if let Some(position) = cursor
+            && let Some(rewrite) = sase_marker_rewrite(&input, position)
+        {
+            return Self::from_rewrite(input, rewrite, None);
         }
         if cursor.is_some_and(|at| {
             capture_language::sase_block::cursor_in_sase_block(&input, at)
@@ -637,7 +616,6 @@ impl CaptureRewriteResult {
             notebook: notebook_store.as_ref(),
             record: record_store.as_ref(),
             task_tags: task_tags.as_ref().map(|config| &config.catalog),
-            machines,
         };
         let rewrite =
             capture_language::rewrite_draft_with(&input, cursor, policies);
@@ -674,6 +652,31 @@ impl CaptureRewriteResult {
             sigil_alias_tip,
         }
     }
+}
+
+/// The two `%sase:` marker assists. Each lexical preflight decides whether
+/// to read anything: `%sa` loads the same editor policies as the `%` menu,
+/// so the two agree on every line, and a glued sigil loads the machine list.
+fn sase_marker_rewrite(input: &str, position: usize) -> Option<DraftRewrite> {
+    if capture_language::sase_shortcut_preflight(input, position) {
+        let policies = EditorPolicies::load(&bob_env::bob_dir(), input);
+        return capture_language::expand_sase_directive(
+            input,
+            position,
+            &policies.options(),
+        );
+    }
+    if capture_language::sase_sigil_preflight(input, position) {
+        let agents =
+            super::config::load_agents_config(&super::config::config_path())
+                .ok()?;
+        return capture_language::space_sase_recipe(
+            input,
+            position,
+            Some(&agents.machines),
+        );
+    }
+    None
 }
 
 fn alias_json(stamp: AliasStamp) -> AliasJson {

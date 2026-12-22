@@ -955,6 +955,7 @@ pub(crate) fn shell_completion(
             let context = super::directives::candidates(
                 bob_dir,
                 raw_text,
+                cursor,
                 &field,
                 capture_language::editor_item_at(raw_text, cursor).as_ref(),
             )

@@ -14,6 +14,24 @@ fn prove(
     prove_sase_directive_expansion(raw, cursor, range, &opts())
 }
 
+/// `capture-rewrite`'s order: the marker assists, then the general rewrite.
+fn rewrite_in(
+    raw: &str,
+    cursor: Option<usize>,
+    options: &EditorParseOptions<'_>,
+) -> DraftRewrite {
+    cursor
+        .and_then(|at| {
+            expand_sase_directive(raw, at, options)
+                .or_else(|| space_sase_recipe(raw, at, options.machines))
+        })
+        .unwrap_or_else(|| rewrite_draft(raw, cursor))
+}
+
+fn expand(raw: &str, cursor: Option<usize>) -> DraftRewrite {
+    rewrite_in(raw, cursor, &opts())
+}
+
 fn token_at(raw: &str, token: &str) -> (usize, usize) {
     let start = raw
         .rfind(token)
@@ -43,7 +61,7 @@ fn assert_no_proof(raw: &str, token: &str) {
 fn pictured_task_line_expands_percent_sa_to_an_empty_recipe() {
     let raw = "Fix @work:demo %o:agent %sa";
     assert_eq!(raw.len(), 27);
-    let rewrite = rewrite_draft(raw, Some(27));
+    let rewrite = expand(raw, Some(27));
     assert_eq!(rewrite.rule, Some(RewriteRule::ExpandSaseDirective));
     assert_eq!(
         RewriteRule::ExpandSaseDirective.code(),
@@ -64,7 +82,7 @@ fn pictured_task_line_expands_percent_sa_to_an_empty_recipe() {
         Some("Expanded SASE recipe marker")
     );
     assert!(rewrite.alias.is_none());
-    let again = rewrite_draft(&rewrite.text, rewrite.cursor);
+    let again = expand(&rewrite.text, rewrite.cursor);
     assert_eq!(again.rule, None);
     assert_eq!(again.text, rewrite.text);
 
@@ -88,7 +106,7 @@ fn pictured_task_line_expands_percent_sa_to_an_empty_recipe() {
 #[test]
 fn pictured_parent_with_child_notes_still_expands() {
     let raw = "Fix @work:demo %o:agent %sa\n- detail";
-    let rewrite = rewrite_draft(raw, Some(27));
+    let rewrite = expand(raw, Some(27));
     assert_eq!(
         rewrite.rule,
         Some(RewriteRule::ExpandSaseDirective),
@@ -124,7 +142,7 @@ fn prove_accepts_bare_percent_plus_target_and_reused_space() {
     let expanded = "Fix sink %sase: ";
     assert_eq!(expansion.replacement, "%sase:");
     assert_eq!(expansion.cursor_after, expanded.len());
-    let rewrite = rewrite_draft(reuse, Some(range.1));
+    let rewrite = expand(reuse, Some(range.1));
     assert_eq!(
         rewrite.edits,
         vec![TextEdit {
@@ -143,19 +161,19 @@ fn prove_accepts_crlf_unicode_and_a_later_item() {
     let range = token_at(crlf.trim_end(), "%sa");
     let expansion = prove(crlf, range.1, range).expect(crlf);
     assert_eq!(expansion.replacement, "%sase: ");
-    let rewritten = rewrite_draft(crlf, Some(range.1));
+    let rewritten = expand(crlf, Some(range.1));
     assert_eq!(rewritten.text, "Fix sink %sase: \r\n");
 
     let unicode = "caf\u{e9} \u{1f680} Fix %sa";
     let range = token_at(unicode, "%sa");
     assert!(prove(unicode, range.1, range).is_some(), "{unicode}");
-    let rewrite = rewrite_draft(unicode, Some(range.1));
+    let rewrite = expand(unicode, Some(range.1));
     assert_eq!(rewrite.rule, Some(RewriteRule::ExpandSaseDirective));
     assert!(rewrite.text.ends_with("%sase: "));
 
     let batch = "First task\n\nFix sink %sa";
     let range = token_at(batch, "%sa");
-    let rewrite = rewrite_draft(batch, Some(range.1));
+    let rewrite = expand(batch, Some(range.1));
     assert_eq!(rewrite.text, "First task\n\nFix sink %sase: ");
 }
 
@@ -183,7 +201,7 @@ fn prove_declines_schedule_glued_protected_and_ineligible_shapes() {
         assert_no_proof(raw, token);
         if token == "%sa" {
             let cursor = raw.rfind("%sa").unwrap() + 3;
-            let rewrite = rewrite_draft(raw, Some(cursor));
+            let rewrite = expand(raw, Some(cursor));
             assert_ne!(
                 rewrite.rule,
                 Some(RewriteRule::ExpandSaseDirective),
@@ -196,7 +214,7 @@ fn prove_declines_schedule_glued_protected_and_ineligible_shapes() {
     let mid = "Fix sink %sa";
     let range = token_at(mid, "%sa");
     assert!(prove(mid, range.1 - 1, range).is_none(), "mid-token");
-    assert_eq!(rewrite_draft(mid, Some(range.1 - 1)).rule, None);
+    assert_eq!(expand(mid, Some(range.1 - 1)).rule, None);
     let fenced = "Fix sink %sa\n```sase\n#other\n```";
     let range = token_at("Fix sink %sa", "%sa");
     assert!(
@@ -217,7 +235,7 @@ fn sas_and_sase_tokens_prove_but_do_not_rewrite() {
         let range = token_at(&raw, token);
         let expansion = prove(&raw, range.1, range).expect(&raw);
         assert_eq!(expansion.replacement, "%sase: ");
-        assert_eq!(rewrite_draft(&raw, Some(range.1)).rule, None, "{raw}");
+        assert_eq!(expand(&raw, Some(range.1)).rule, None, "{raw}");
     }
 }
 
@@ -242,14 +260,11 @@ fn hosts() -> crate::native::config::MachinesPin {
 
 fn rewrite_with_hosts(raw: &str, cursor: usize) -> DraftRewrite {
     let hosts = hosts();
-    rewrite_draft_with(
-        raw,
-        Some(cursor),
-        RewritePolicies {
-            machines: Some(&hosts),
-            ..RewritePolicies::default()
-        },
-    )
+    let options = EditorParseOptions {
+        machines: Some(&hosts),
+        ..opts()
+    };
+    rewrite_in(raw, Some(cursor), &options)
 }
 
 #[test]
@@ -325,7 +340,7 @@ fn a_recipe_sigil_leaves_the_machine_slot_with_one_space() {
         assert_eq!(again.rule, None, "{raw:?}");
 
         // Without a choice of machines the glued recipe stays literal.
-        assert_eq!(rewrite_draft(raw, Some(cursor)).rule, None, "{raw:?}");
+        assert_eq!(expand(raw, Some(cursor)).rule, None, "{raw:?}");
     }
     for (raw, cursor) in [
         // Not at the caret, past the first recipe byte, or not a sigil.
@@ -342,5 +357,138 @@ fn a_recipe_sigil_leaves_the_machine_slot_with_one_space() {
     ] {
         let rewrite = rewrite_with_hosts(raw, cursor);
         assert_ne!(rewrite.rule, Some(RewriteRule::SpaceSaseRecipe), "{raw:?}");
+    }
+}
+
+/// Split `|` out of `marked` as the caret.
+fn at_caret(marked: &str) -> (String, usize) {
+    let cursor = marked.find('|').expect("caret");
+    (marked.replacen('|', "", 1), cursor)
+}
+
+#[test]
+fn a_target_that_still_needs_anything_else_keeps_percent_sa_literal() {
+    for marked in [
+        "@work+ %sa|",
+        "@work+ %o:agent %sa|",
+        "Fix @ %sa|",
+        "Fix @work: %sa|",
+        "Fix @work^ %sa|",
+        "Fix @work# %sa|",
+        "Fix # %sa|",
+        "Fix %o: %sa|",
+        "First & %sa|",
+        "First * %sa|",
+        "First ~ %sa|",
+    ] {
+        let (raw, cursor) = at_caret(marked);
+        assert_no_proof(&raw, "%sa");
+        assert_eq!(expand(&raw, Some(cursor)).rule, None, "{marked}");
+        assert_eq!(rewrite_with_hosts(&raw, cursor).rule, None, "{marked}");
+    }
+}
+
+#[test]
+fn finished_targets_and_their_neighbors_still_expand() {
+    for marked in [
+        "@work+demo %sa|",
+        "@work+demo %o:agent %sa|",
+        "@work:demo Fix sink %sa|",
+        "= Fix sink %sa|",
+        "Fix sink #fix %sa|",
+        // Another item's own needs, errors, and recipes are independent.
+        "Fix sink %sa|\n\n@work+",
+        "@work+\n\nFix sink %sa|",
+        "Fix sink %sa|\n\nOther %sase:",
+        "Fix sink %sa|\n\nOther %sase: #a\n```sase\n#b\n```",
+        "Other\n```sase\n#other\n```\n\nFix sink %sa|",
+        "Fix sink %sa|\n- see `%sase:`",
+        // More lines below than bytes above.
+        "A %sa|\n\nb\n\nc\n\nd\n\ne\n\nf",
+        // Draft-local references in and out of the edited item.
+        "First task\n\nFix sink &- %sa|",
+        "First task ^one\n\nFix sink &^one %sa|",
+        "Fix sink %sa|\n\nNext task &-",
+    ] {
+        let (raw, cursor) = at_caret(marked);
+        for (rewrite, inserted, caret) in [
+            (expand(&raw, Some(cursor)), "se: ", cursor + 4),
+            (rewrite_with_hosts(&raw, cursor), "se:", cursor + 3),
+        ] {
+            assert_eq!(
+                rewrite.rule,
+                Some(RewriteRule::ExpandSaseDirective),
+                "{marked}"
+            );
+            let mut text = raw.clone();
+            text.insert_str(cursor, inserted);
+            assert_eq!(rewrite.text, text, "{marked}");
+            assert_eq!(rewrite.cursor, Some(caret), "{marked}");
+        }
+    }
+}
+
+#[test]
+fn only_a_caret_after_the_whole_token_proves() {
+    for marked in [
+        "Fix |%sa",
+        "Fix %|sa",
+        "Fix %s|a",
+        "Fix %sa|s",
+        "Fix %sa|se",
+        "Fix %sas|e",
+        "Fix |%",
+    ] {
+        let (raw, cursor) = at_caret(marked);
+        let range = (4, raw.len());
+        assert!(prove(&raw, cursor, range).is_none(), "{marked}");
+        assert!(prove(&raw, range.1, range).is_some(), "{marked}");
+        assert_eq!(expand(&raw, Some(cursor)).rule, None, "{marked}");
+    }
+}
+
+#[test]
+fn the_shortcut_preflight_skips_every_site_the_token_cannot_own() {
+    for marked in [
+        "Fix sink %sa|",
+        "Fix sink %sa| ",
+        "Fix sink %sa|\r\n- note",
+        "caf\u{e9} %sa|",
+        // Only the policies can tell that these lines refuse a recipe.
+        "Fix @ %sa|",
+        "Fix @dev_tools %sa|",
+    ] {
+        let (raw, cursor) = at_caret(marked);
+        assert!(sase_shortcut_preflight(&raw, cursor), "{marked}");
+    }
+    for marked in [
+        "|",
+        "Fix sink %s|",
+        "Fix sink %SA|",
+        "Fix sink %sas|",
+        "Fix sink %sa milk|",
+        "Fix sink %sa| milk",
+        "Fix sink %sa|  ",
+        "Fix 50%sa|",
+        "Fix \\%sa|",
+        "Fix `%sa|",
+        "see [[%sa|",
+        "Fix %sase: see %sa|",
+        "Fix\n```sase\n%sa|\n```",
+        "Fix\n```text\n%sa|\n```",
+        "Fix {0} %sa| %t\n\nmilk",
+        "\u{e9}\u{e9}|",
+    ] {
+        let (raw, cursor) = at_caret(marked);
+        assert!(!sase_shortcut_preflight(&raw, cursor), "{marked}");
+    }
+    assert!(!sase_shortcut_preflight("Fix %sa", 99));
+}
+
+#[test]
+fn the_general_rewrite_has_no_weaker_marker_proof() {
+    for raw in ["Fix sink %sa", "Fix sink %sase:#"] {
+        assert_eq!(rewrite_draft(raw, Some(raw.len())).rule, None, "{raw}");
+        assert!(rewrite_with_hosts(raw, raw.len()).rule.is_some(), "{raw}");
     }
 }
