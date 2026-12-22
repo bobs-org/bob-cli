@@ -2400,6 +2400,37 @@ two-line clipboard writes:
 
 See [Clipboard notes](#clipboard-notes).
 
+#### Saved clips
+
+A saved clip is one or more clipboard values kept outside the vault, so a draft
+can still use them after you copy something else. No capture spelling saves or
+reads one yet.
+
+Each saved clip is one JSON file in
+`${XDG_STATE_HOME:-~/.local/state}/bob-cli/capture/clips/`. The folder is
+`0700` and the files are `0600`. A file is named by its kind (`text`, `image`,
+`video`, `file`, or `clips` for several values), a dash, and 16 hex digits of
+its SHA-256, so names never show what you copied. Saving the same clip again
+reuses its file.
+
+The file holds the copied text and how Bob files it, plus the source app and
+time of each clipboard history value. For a copied attachment it holds the path,
+size, and SHA-256, not a copy of the file. If that file is moved or its content
+changes, Bob refuses the saved clip and you need to copy again.
+
+Bob keeps a saved clip for at least 30 days after it was last saved. Saving any
+clip removes the expired ones, except those named in the draft being edited.
+Having many recent clips never removes one, and neither does capturing,
+previewing, or restoring a draft. A stashed draft holds only the clip's name, so
+it can outlive the clip. Its text is unaffected, but that clip must be copied
+again.
+
+To clear every saved clip, delete the folder:
+
+```sh
+rm -r "${XDG_STATE_HOME:-$HOME/.local/state}/bob-cli/capture/clips"
+```
+
 ### Gmail links
 
 Paste a Gmail thread URL alone or inside task text. It stays a task, including

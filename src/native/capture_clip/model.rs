@@ -137,6 +137,21 @@ pub(crate) struct ClipHistoryEntryOutput {
     pub(crate) app: Option<String>,
 }
 
+impl ClipHistoryEntryOutput {
+    pub(super) fn new(
+        at: Option<SystemTime>,
+        app: Option<String>,
+        now: SystemTime,
+    ) -> Self {
+        Self {
+            age_seconds: at.map(|at| {
+                now.duration_since(at).unwrap_or(Duration::ZERO).as_secs()
+            }),
+            app,
+        }
+    }
+}
+
 impl ClipHistoryOutput {
     pub(crate) fn from_rows(
         provider: &str,
@@ -147,13 +162,8 @@ impl ClipHistoryOutput {
             provider: provider.to_string(),
             entries: rows
                 .iter()
-                .map(|row| ClipHistoryEntryOutput {
-                    age_seconds: row.at.map(|at| {
-                        now.duration_since(at)
-                            .unwrap_or(Duration::ZERO)
-                            .as_secs()
-                    }),
-                    app: row.app.clone(),
+                .map(|row| {
+                    ClipHistoryEntryOutput::new(row.at, row.app.clone(), now)
                 })
                 .collect(),
         }

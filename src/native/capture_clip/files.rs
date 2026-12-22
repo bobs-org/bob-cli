@@ -147,19 +147,13 @@ fn hex(byte: u8) -> Option<u8> {
     }
 }
 
-pub(super) fn plan_attachments<'a>(
-    bob_dir: &Path,
+/// Check every size before the caller hashes any source. Besides enforcing
+/// the sync ceiling, this keeps a later oversized path from making an
+/// earlier large attachment do needless work.
+pub(super) fn measure_attachments<'a>(
     sources: impl IntoIterator<Item = &'a Path>,
-    indent: &str,
-    reservations: &mut FileReservations,
     limits: AttachmentLimits,
-) -> Result<ClipOutput, ClipPlanError> {
-    let mut attachments = Vec::new();
-    let mut warning_rows = Vec::new();
-
-    // Check every size before hashing any source. Besides enforcing the
-    // sync ceiling, this keeps a later oversized path from making an
-    // earlier large attachment do needless work.
+) -> Result<Vec<(&'a Path, u64)>, ClipPlanError> {
     let mut measured = Vec::new();
     for source in sources {
         let metadata = fs::metadata(source).map_err(|error| {
@@ -183,20 +177,42 @@ pub(super) fn plan_attachments<'a>(
         }
         measured.push((source, size));
     }
+    Ok(measured)
+}
 
+/// SHA-256 of a source [`measure_attachments`] accepted at `size` bytes.
+pub(super) fn hash_attachment(
+    source: &Path,
+    size: u64,
+) -> Result<String, ClipPlanError> {
+    let (actual_size, hash) = hash_file(source).map_err(|error| {
+        ClipPlanError::Other(format!(
+            "hash clipboard attachment {}: {error}",
+            source.display()
+        ))
+    })?;
+    if actual_size != size {
+        return Err(ClipPlanError::Other(format!(
+            "clipboard attachment changed while planning: {}",
+            source.display()
+        )));
+    }
+    Ok(hash)
+}
+
+pub(super) fn plan_attachments<'a>(
+    bob_dir: &Path,
+    sources: impl IntoIterator<Item = &'a Path>,
+    indent: &str,
+    reservations: &mut FileReservations,
+    limits: AttachmentLimits,
+) -> Result<ClipOutput, ClipPlanError> {
+    let mut attachments = Vec::new();
+    let mut warning_rows = Vec::new();
+
+    let measured = measure_attachments(sources, limits)?;
     for (source, size_bytes) in measured {
-        let (actual_size, hash) = hash_file(source).map_err(|error| {
-            ClipPlanError::Other(format!(
-                "hash clipboard attachment {}: {error}",
-                source.display()
-            ))
-        })?;
-        if actual_size != size_bytes {
-            return Err(ClipPlanError::Other(format!(
-                "clipboard attachment changed while planning: {}",
-                source.display()
-            )));
-        }
+        let hash = hash_attachment(source, size_bytes)?;
         let kind = attachment_kind(source);
         let directory = match kind {
             AttachmentKind::Image => "img",
@@ -280,7 +296,7 @@ pub(crate) fn attachment_reference(attachment: &AttachmentOutput) -> String {
     }
 }
 
-fn attachment_kind(path: &Path) -> AttachmentKind {
+pub(super) fn attachment_kind(path: &Path) -> AttachmentKind {
     let extension = path
         .extension()
         .and_then(|extension| extension.to_str())

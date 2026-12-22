@@ -1,6 +1,7 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use chrono::NaiveDateTime;
+use serde::{Deserialize, Serialize};
 
 use super::{
     files::{
@@ -119,7 +120,7 @@ pub(crate) fn plan_attachment_file(
 }
 
 /// Run one planner and wrap what it alone reserved as a `ClipPlan`.
-fn with_new_reservations(
+pub(super) fn with_new_reservations(
     reservations: &mut ClipReservations,
     plan: impl FnOnce(&mut FileReservations) -> Result<ClipOutput, ClipPlanError>,
 ) -> Result<ClipPlan, ClipPlanError> {
@@ -214,10 +215,8 @@ fn plan_with_reservations_and_limits(
     limits: AttachmentLimits,
 ) -> Result<ClipPlan, ClipPlanError> {
     with_new_reservations(reservations, |files| {
-        plan_entry(
-            bob_dir, clipboard, now, indent, style, as_file, "%c!", files,
-            limits,
-        )
+        classify_clip(clipboard, as_file, "%c!")?
+            .plan(bob_dir, now, indent, style, files, limits)
     })
 }
 
@@ -279,85 +278,112 @@ fn plan_history_values_with_reservations(
     reservations: &mut ClipReservations,
     history: Option<ClipHistoryOutput>,
 ) -> Result<ClipPlan, ClipPlanError> {
-    let start = reservations.files.files.len();
-    let source_check_start = reservations.files.attachment_source_checks.len();
-    let warning_start = reservations.files.warnings.len();
     let file_token = format!("%c{}!", clipboards.len());
-    let entries = clipboards
-        .iter()
-        .enumerate()
-        .map(|(index, clipboard)| {
-            plan_entry(
-                bob_dir,
-                clipboard,
-                now,
-                indent,
-                style,
-                as_file,
-                &file_token,
-                &mut reservations.files,
-                AttachmentLimits::default(),
-            )
-            .map_err(|error| {
-                ClipPlanError::Other(format!(
-                    "clipboard history entry {}: {error}",
-                    index + 1
-                ))
+    with_new_reservations(reservations, |files| {
+        let entries = clipboards
+            .iter()
+            .enumerate()
+            .map(|(index, clipboard)| {
+                classify_clip(clipboard, as_file, &file_token)
+                    .and_then(|clip| {
+                        clip.plan(
+                            bob_dir,
+                            now,
+                            indent,
+                            style,
+                            files,
+                            AttachmentLimits::default(),
+                        )
+                    })
+                    .map_err(|error| history_entry_error(index, error))
             })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let lines = entries
-        .iter()
-        .flat_map(|entry| entry.lines.iter().cloned())
-        .collect();
-    let attachments = entries
-        .iter()
-        .flat_map(|entry| entry.attachments.iter().cloned())
-        .collect();
-    Ok(ClipPlan {
-        output: ClipOutput {
-            status: ClipStatus::Read,
-            count: None,
-            mode: ClipMode::History,
-            lines,
-            attachments,
-            snippet: None,
-            snippet_preview: None,
-            entries,
-            history,
-        },
-        files: reservations.files.files[start..].to_vec(),
-        attachment_source_checks: reservations.files.attachment_source_checks
-            [source_check_start..]
-            .to_vec(),
-        warnings: reservations.files.warnings[warning_start..].to_vec(),
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(history_output(entries, history))
     })
 }
 
-/// Plan one clipboard value. `file_token` is the site's own spelling with
-/// `!`, offered when a copied path cannot be attached.
-fn plan_entry(
-    bob_dir: &Path,
-    clipboard: &str,
-    now: NaiveDateTime,
-    indent: &str,
-    style: ClipRowStyle,
+/// Name the counted value a failure belongs to; `index` is zero-based.
+pub(super) fn history_entry_error(
+    index: usize,
+    error: ClipPlanError,
+) -> ClipPlanError {
+    ClipPlanError::Other(format!(
+        "clipboard history entry {}: {error}",
+        index + 1
+    ))
+}
+
+/// One counted site's output: its entries' rows and files, in order.
+pub(super) fn history_output(
+    entries: Vec<ClipOutput>,
+    history: Option<ClipHistoryOutput>,
+) -> ClipOutput {
+    ClipOutput {
+        status: ClipStatus::Read,
+        count: None,
+        mode: ClipMode::History,
+        lines: entries
+            .iter()
+            .flat_map(|entry| entry.lines.iter().cloned())
+            .collect(),
+        attachments: entries
+            .iter()
+            .flat_map(|entry| entry.attachments.iter().cloned())
+            .collect(),
+        snippet: None,
+        snippet_preview: None,
+        entries,
+        history,
+    }
+}
+
+/// How one clipboard value is filed. Saved clips store it, so a value that
+/// would be filed differently later is caught.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ClipShape {
+    /// `!`: the text as its own linked note, whatever it looks like.
+    File,
+    /// Existing files the text names, copied into the vault.
+    Attachments,
+    /// A flat unordered list, one bullet per item.
+    List,
+    /// One line, one bullet.
+    Inline,
+    /// Ordinary lines, one bullet each.
+    Lines,
+    /// Text too long or structured for bullets, as a linked note.
+    Snippet,
+}
+
+/// One clipboard value's shape, decided before any vault path is chosen.
+#[derive(Debug)]
+pub(super) struct ClassifiedClip<'a> {
+    text: &'a str,
+    pub(super) shape: ClipShape,
+    /// The bullets of [`ClipShape::List`] and [`ClipShape::Lines`].
+    items: Vec<&'a str>,
+    /// The files of [`ClipShape::Attachments`], in order.
+    pub(super) sources: Vec<PathBuf>,
+}
+
+/// Classify one clipboard value. Only a value without `!` looks at the
+/// filesystem, to tell copied paths from text. `file_token` is the site's
+/// own spelling with `!`, offered when a copied path cannot be attached.
+pub(super) fn classify_clip<'a>(
+    clipboard: &'a str,
     as_file: bool,
     file_token: &str,
-    reservations: &mut FileReservations,
-    limits: AttachmentLimits,
-) -> Result<ClipOutput, ClipPlanError> {
+) -> Result<ClassifiedClip<'a>, ClipPlanError> {
+    let classified = |shape| ClassifiedClip {
+        text: clipboard,
+        shape,
+        items: Vec::new(),
+        sources: Vec::new(),
+    };
     // `!` means text, always: a path is never read and a list never splits.
     if as_file {
-        return plan_snippet(
-            bob_dir,
-            clipboard,
-            now,
-            indent,
-            SnippetBody::Fenced,
-            reservations,
-        )
-        .map_err(ClipPlanError::Other);
+        return Ok(classified(ClipShape::File));
     }
     let lines = clipboard.split('\n').collect::<Vec<_>>();
     let path_states = lines
@@ -391,54 +417,81 @@ fn plan_entry(
                 lines.len()
             )));
         }
-        return plan_attachments(
-            bob_dir,
-            path_states.iter().filter_map(|state| match state {
-                PathState::File(path) => Some(path.as_path()),
-                _ => None,
-            }),
-            indent,
-            reservations,
-            limits,
-        );
+        return Ok(ClassifiedClip {
+            sources: path_states
+                .into_iter()
+                .filter_map(|state| match state {
+                    PathState::File(path) => Some(path),
+                    _ => None,
+                })
+                .collect(),
+            ..classified(ClipShape::Attachments)
+        });
     }
 
     if let Some(items) = flat_unordered_list_items(&lines) {
-        return Ok(lines_output(&items, indent, style));
+        return Ok(ClassifiedClip {
+            items,
+            ..classified(ClipShape::List)
+        });
     }
 
     if lines.len() == 1 {
-        return if lines[0].chars().count() > MAX_INLINE_CHARACTERS {
-            plan_snippet(
-                bob_dir,
-                clipboard,
-                now,
-                indent,
-                SnippetBody::Verbatim,
-                reservations,
-            )
-            .map_err(ClipPlanError::Other)
-        } else {
-            Ok(inline_output(lines[0], indent, style))
-        };
+        return Ok(classified(
+            if lines[0].chars().count() > MAX_INLINE_CHARACTERS {
+                ClipShape::Snippet
+            } else {
+                ClipShape::Inline
+            },
+        ));
     }
 
     if lines.len() > MAX_LINES
         || lines.iter().any(|line| line.trim().is_empty())
         || lines.iter().any(|line| is_structural_line(line))
     {
-        return plan_snippet(
-            bob_dir,
-            clipboard,
-            now,
-            indent,
-            SnippetBody::Verbatim,
-            reservations,
-        )
-        .map_err(ClipPlanError::Other);
+        return Ok(classified(ClipShape::Snippet));
     }
 
-    Ok(lines_output(&lines, indent, style))
+    Ok(ClassifiedClip {
+        items: lines,
+        ..classified(ClipShape::Lines)
+    })
+}
+
+impl ClassifiedClip<'_> {
+    /// Choose the value's vault files and render its rows.
+    pub(super) fn plan(
+        &self,
+        bob_dir: &Path,
+        now: NaiveDateTime,
+        indent: &str,
+        style: ClipRowStyle,
+        reservations: &mut FileReservations,
+        limits: AttachmentLimits,
+    ) -> Result<ClipOutput, ClipPlanError> {
+        let body = match self.shape {
+            ClipShape::Attachments => {
+                return plan_attachments(
+                    bob_dir,
+                    self.sources.iter().map(PathBuf::as_path),
+                    indent,
+                    reservations,
+                    limits,
+                );
+            }
+            ClipShape::Inline => {
+                return Ok(inline_output(self.text, indent, style));
+            }
+            ClipShape::List | ClipShape::Lines => {
+                return Ok(lines_output(&self.items, indent, style));
+            }
+            ClipShape::File => SnippetBody::Fenced,
+            ClipShape::Snippet => SnippetBody::Verbatim,
+        };
+        plan_snippet(bob_dir, self.text, now, indent, body, reservations)
+            .map_err(ClipPlanError::Other)
+    }
 }
 
 fn flat_unordered_list_items<'a>(lines: &[&'a str]) -> Option<Vec<&'a str>> {

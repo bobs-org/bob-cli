@@ -1,7 +1,8 @@
 //! Clipboard capture planning, persistence, and history.
 //!
 //! Small facade over focused child modules. Production dependencies flow
-//! `plan -> {model, files, render}`, `files -> {model, render}`,
+//! `pins -> {plan, files, model}`, `plan -> {model, files, render}`,
+//! `files -> {model, render}`,
 //! `render/persist -> model`, and `clipboard -> history -> {alfred, clipy}`
 //! on macOS history.
 
@@ -14,6 +15,8 @@ mod files;
 mod history;
 mod model;
 mod persist;
+#[cfg_attr(not(test), allow(dead_code))] // Used by the pinned-clips phase.
+mod pins;
 mod plan;
 mod render;
 #[cfg(test)]
