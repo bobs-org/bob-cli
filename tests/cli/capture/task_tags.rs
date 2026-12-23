@@ -600,7 +600,7 @@ fn capture_parse_pins_task_tag_spans_hue_and_tag() {
         serde_json::json!({
             "ok": true,
             "schema_version": 1,
-            "grammar": 57,
+            "grammar": 58,
             "input": "Fix it %o:agent %o:OFF %o:on",
             "body": "Fix it",
             "mode": "task",
@@ -842,7 +842,7 @@ fn capture_parse_snapshots_every_token_table_row() {
     for (token, mode, spans, diagnostics) in rows {
         let draft = format!("Fix it {token}");
         let value = parse(&draft);
-        assert_eq!(value["grammar"], 57, "{draft}");
+        assert_eq!(value["grammar"], 58, "{draft}");
         assert_eq!(value["body"], "Fix it", "{draft}");
         assert_eq!(value["mode"], mode, "{draft}: {value}");
         assert_eq!(value["spans"], spans, "{draft}: {value}");
@@ -1148,7 +1148,7 @@ fn mixed_order_guard_moves_the_tag_directive_last() {
         serde_json::json!({
             "ok": true,
             "schema_version": 1,
-            "grammar": 57,
+            "grammar": 58,
             "input": "Review %o:agent #off",
             "body": "Review %o:agent #off",
             "mode": "task",

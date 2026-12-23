@@ -114,6 +114,8 @@
   location: /reference/capture-syntax/#bang-picker
 - query: "!note:block-id"
   location: /reference/capture-syntax/#bang-complete
+- query: "- answer::"
+  location: /reference/capture-syntax/#bang-answer
 - query: "+[N]"
   location: /reference/capture-syntax/#plus-adjust
 - query: "-[N]"

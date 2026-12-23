@@ -54,6 +54,7 @@ pub(crate) fn parse_template_protocol(text: &str) -> TemplateProtocolParse {
         url_routing: None,
         has_global_destination: false,
         record_policy: None,
+        question_policy: None,
         notebook_policy: None,
         known_drawer_keys: None,
         global_route: None,
@@ -187,10 +188,13 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
     let known_drawer_keys = super::capture_drawers::known_drawer_keys_for_draft(
         &bob_dir, &raw_text,
     );
+    let question_policy =
+        super::questions::draft::question_policy_for_draft(&bob_dir, &raw_text);
     let options = EditorParseOptions {
         url_routing: policy.as_ref(),
         has_global_destination: false,
         record_policy: Some(&record_policy),
+        question_policy: Some(&question_policy),
         notebook_policy: Some(&notebook_policy),
         known_drawer_keys: known_drawer_keys.as_ref(),
         global_route: None,
@@ -270,7 +274,7 @@ those refs. It never writes to the vault or reads the clipboard, and takes no \
 or `pending` (a '%c*' that no editor expanded, also a `clip_not_expanded` \
 error), `file` is true with a `!`, and `count` is given unless the clip is \
 saved.\n\n\
-Success JSON reports `grammar: 57` for the capture-language revision while \
+Success JSON reports `grammar: 58` for the capture-language revision while \
 `schema_version` stays 1. A marker-only `@route+id %o:<tag>` reports \
 `mode: \"task_tag\"` for a tag-only edit of one open existing task; bare \
 `@route+id` remains Ensure Next. A `%o:<tag>` directive reports a `task_tag_sigil` \
@@ -5461,6 +5465,7 @@ record:
             url_routing: None,
             has_global_destination: false,
             record_policy: Some(&policy),
+            question_policy: None,
             notebook_policy: None,
             known_drawer_keys: None,
             global_route: None,
@@ -5755,6 +5760,7 @@ record:
             url_routing: None,
             has_global_destination: false,
             record_policy: Some(&policy),
+            question_policy: None,
             notebook_policy: None,
             known_drawer_keys: None,
             global_route: None,
@@ -5800,6 +5806,7 @@ record:
             url_routing: None,
             has_global_destination: false,
             record_policy: Some(&policy),
+            question_policy: None,
             notebook_policy: None,
             known_drawer_keys: None,
             global_route: None,
@@ -6249,7 +6256,7 @@ record:
         let value = json("Call bank @Cash+");
         assert_eq!(value["ok"], true);
         assert_eq!(value["schema_version"], 1);
-        assert_eq!(value["grammar"], 57);
+        assert_eq!(value["grammar"], 58);
         assert_eq!(value["input"], "Call bank @Cash+");
         assert_eq!(value["body"], "Call bank");
         assert_eq!(value["mode"], "incomplete");
@@ -6282,6 +6289,7 @@ record:
             url_routing: None,
             has_global_destination: false,
             record_policy: None,
+            question_policy: None,
             notebook_policy: None,
             known_drawer_keys: None,
             global_route: None,
@@ -6322,7 +6330,7 @@ record:
         // "start a list" from it.
         let value = json("@sase");
         assert_eq!(value["ok"], true);
-        assert_eq!(value["grammar"], 57);
+        assert_eq!(value["grammar"], 58);
         assert_eq!(value["mode"], "note_pull");
         assert_eq!(value["route"], "sase");
         assert!(value["section"].is_null());
@@ -7181,7 +7189,7 @@ record:
     fn json_reports_merge_in_wire_shape_and_grammar_34() {
         let value = json("New task < @a+x @b+y");
         assert_eq!(value["ok"], true);
-        assert_eq!(value["grammar"], 57);
+        assert_eq!(value["grammar"], 58);
         assert_eq!(value["schema_version"], 1);
         assert_eq!(value["mode"], "task");
         let merge_in = value.get("merge_in").expect("merge_in");

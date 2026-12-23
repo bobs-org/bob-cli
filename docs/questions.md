@@ -341,9 +341,12 @@ would finish it refuses with `question_answer_required` and changes no file:
 $ bob capture '!sase_bob:pair'
 bob capture: a question becomes Done only after its answer is filed; file it first, or cancel the question
   How do I pair the gateway? (sase_bob.md) has an answer that is not filed: bob questions file 'sase_bob:pair' -t TOPIC
+  or add to the draft, under `!sase_bob:pair`:
+    - topic:: gateway
+  topics: one of gateway, house, or a new one as "Name" — What it covers.
 ```
 
-File the answer, then run the same command again.
+File the answer and run the same command again, or [answer it in the draft](#drafts).
 
 - **No option skips the rule.** When a question no longer matters, cancel it, merge it,
   or mark it as a duplicate. None of those needs an answer, and an answer that is
@@ -360,6 +363,66 @@ File the answer, then run the same command again.
 - When `questions.type` can be read but the rest of the block is broken, Bob cannot tell
   what is filed. It refuses every question until the config is fixed.
 
+### Answering in a draft {#drafts}
+
+One capture can file the answer and finish the question. Write the answer as bullets
+under `!note:block-id`:
+
+```text
+!sase_bob:pair
+- answer:: Run the pair command on athena, then paste the code into settings.
+- topic:: sase
+- Pairing is per device.
+```
+
+| Bullet | Same as this [filing](#filing) option |
+| --- | --- |
+| `- answer:: TEXT` | `--answer`. Leave it out to file the answer that is on the task; a written one replaces it |
+| `- topic:: sase` | `--topic` |
+| `- topic:: "Gateway" — Pairing devices with SASE` | `--topic` and `--topic-description`: a new [topic](#topics) and its sentence |
+| `- title:: TEXT` | `--title`, for when another note has the filename |
+| `- TEXT` | `--note`, one detail |
+
+- **One write does both.** The record, the album, the answer, and the checkbox change
+  together, or nothing does. `-T` works as usual, and so do other items in the draft.
+- **Only a saved question takes bullets.** Under any other task, or with questions off,
+  capture refuses them with `invalid_task_complete`, as it always has.
+- **One draft answers one question.** A second one is refused.
+- The bullets are plain text. An unknown `key::`, a field written twice, an indented
+  bullet, and `%c` are refused with `invalid_question_answer`. A blank field counts as
+  not given.
+- An agent cannot answer this way, because [agents cannot file](#filing).
+
+When the answer was filed, the result has a `question_filed` object: `action`
+(`filed`, `updated`, or `unchanged`) and the [form](#form). A dry run has it too.
+
+[Completion](capture.md#completing-tasks-with) offers the field names and the album's
+topics. They are ordinary `record_field` and `record_value` menus.
+
+#### The edit for the draft {#draft-edit}
+
+When something is missing, a dry run returns `question_close.draft_edit`. Bob writes
+the bullets, so that a client only has to apply them:
+
+| Key | Meaning |
+| --- | --- |
+| `replacement_range` | `start` and `end`, the bytes of the draft to replace |
+| `replacement` | The missing bullets, with the default topic filled in. A new topic without a sentence becomes `"Name" — ` |
+| `cursor_after` | Where the caret goes: the first field to fill in, as a byte offset after the edit |
+
+Applied to `!sase_bob:pair` before it has an answer, with `|` for the caret:
+
+```text
+!sase_bob:pair
+- answer:: |
+- topic:: sase
+```
+
+It is null unless exactly one question is missing something and a `!note:block-id` item
+of the draft finishes it. It is never a [rewrite](capture.md#bob-capture-rewrite): capture
+applies those by itself, but this one changes what the draft says, so a client applies
+it only when asked. A plain run refuses and prints the same bullets.
+
 ### What a dry run shows {#question-close}
 
 A dry run succeeds. When the real run would refuse, its JSON has a `question_close`
@@ -370,6 +433,7 @@ object; otherwise the key is absent.
 | `questions[]` | Each question that is not filed, with [the usual keys](#json) and `fix`, the command that files its answer. `fix` is null for a question that is not saved yet |
 | `form` | [The form](#form) that `bob questions file LOCATOR -d` returns, when there is exactly one question. Otherwise null |
 | `form_error` | Null, or the `code` and `message` that say why one question has no form: a [filing refusal](#filing-refusals), `config_invalid`, or `question_not_saved` |
+| `draft_edit` | Null, or the [change to the draft](#draft-edit) that adds what is missing |
 
 A refusal carries the same object: `bob capture` puts `question_close` next to `code`,
 and `bob task relate` puts it in `error.details`. `bob agents accept` has no dry run and
@@ -381,7 +445,7 @@ These can finish a question, so they follow the rule:
 
 | Command | How it finishes a task | Refusal exits |
 | --- | --- | --- |
-| `bob capture` | [`!note:id`](capture.md#completing-tasks-with), with or without `--took` | 1 |
+| `bob capture` | [`!note:id`](capture.md#completing-tasks-with), with or without `--took` or an [answer](#drafts) | 1 |
 | `bob capture` | A Pomodoro close or a past session that completes its links: `x!`, `x!1`, `5x!1`, `x==!1` | 1 |
 | `bob capture` | A relation whose label completes the task | 1 |
 | `bob capture` | A successor offer marked Done with `-x` | 1 |

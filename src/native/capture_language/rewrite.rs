@@ -181,6 +181,12 @@ fn rewrite_masked_draft_with(
     if super::template::analyze(raw_text).directive.is_some() {
         return unchanged_rewrite(raw_text, cursor, Vec::new());
     }
+    // The bullets of an answer are its own words.
+    if cursor.is_some_and(|position| {
+        super::question_answer::in_answer_bullets(raw_text, position)
+    }) {
+        return unchanged_rewrite(raw_text, cursor, Vec::new());
+    }
     if let Some(position) = cursor
         && let Some(rewrite) = insert_task_tag_colon(raw_text, position)
     {

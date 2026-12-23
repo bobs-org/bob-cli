@@ -699,6 +699,46 @@ areas twice and built the note index again for every topic. Both now happen once
 `bob questions file -d` fell from 245 to 101 ms, and creating a record with no typed
 area skips that read too.
 
+### Answer in a draft (bob-cli-13r.1.7)
+
+[Bullets under `!note:block-id`](../questions.md#drafts) are the only drafts that cost
+more. Any other draft pays one scan of its text for a line that starts with `!`. The
+vault is read only when such a line has bullets, to ask whether the task is a question.
+
+Athena A/B, 2026-12-23: release builds of `d9e410f80` and of this phase, on the same
+kind of vault: 3,205 notes, 200 records, 20 topics. 45 runs per lane, in random order,
+with a second copy of the baseline as a control. The host was busy, and no Mac run was
+made, so these are floors.
+
+| Lane | Before p50 / p95 (ms) | Control p95 (ms) | After p50 / p95 (ms) | stdout bytes |
+| --- | ---: | ---: | ---: | ---: |
+| `parse-plain` | 6.4 / 10.3 | 8.3 | 6.3 / 10.3 | 219 |
+| `parse-bullets`, a task with two bullets | 6.3 / 8.4 | 8.7 | 6.3 / 8.1 | 279 |
+| `complete-hash` | 7.5 / 10.6 | 10.6 | 7.6 / 11.3 | 742 |
+| `rewrite-comma` | 5.5 / 9.4 | 7.0 | 5.4 / 6.9 | 263 |
+| `dry-run-plain` | 9.8 / 14.2 | 12.6 | 9.6 / 13.6 | 1004 |
+| `dry-run-link` | 169.6 / 190.2 | 181.9 | 168.7 / 187.2 | 3203 |
+| `!dev:plain`, an ordinary close | 21.9 / 28.1 | 31.3 | 23.0 / 28.3 | 2853 |
+| `!dev:port`, a question with its form | 138.1 / 156.0 | 152.3 | 130.2 / 155.0 | 6696 → 6818 |
+
+**The 20% gate passes.** These drafts were refused before, so they have no baseline:
+
+| Draft | p50 / p95 (ms) | stdout bytes |
+| --- | ---: | ---: |
+| Parse an answer | 14.6 / 19.4 | 760 |
+| Field menu | 14.8 / 18.1 | 926 |
+| Topic menu, 20 topics and 200 records | 18.2 / 24.9 | 413 |
+| Typing assist inside an answer | 5.3 / 7.8 | 162 |
+| Dry run that files and closes | 118.5 / 170.3 | 7549 |
+
+The dry run's p50 is inside the 150 ms preview budget. Its p95 is over on this busy
+host, like the form above, and filing is most of it: `bob questions file -d` alone takes
+96 ms at p50.
+
+A first run showed every lane 5 to 17% slower. The cause was the copy of the binary, not
+the code: fresh copies of both builds came out even. Copy both binaries the same way
+just before an A/B.
+
 ## Related
 
 - [Vault fact cache](vault-cache.md)

@@ -147,8 +147,8 @@ pub(super) struct Filing {
     /// Names the question after the write, which may give it a block ID.
     locator: String,
     /// Empty when something is missing or nothing changes.
-    staged: Vec<StagedTextFile>,
-    deps: ReadDependencies,
+    pub(super) staged: Vec<StagedTextFile>,
+    pub(super) deps: ReadDependencies,
 }
 
 impl Filing {
@@ -177,6 +177,15 @@ pub(super) enum FileAction {
 }
 
 impl FileAction {
+    /// What filing a complete `form` does.
+    pub(super) fn of(form: &Form, changes_nothing: bool) -> Self {
+        match form.record.action {
+            _ if changes_nothing => Self::Unchanged,
+            RecordAction::Create => Self::Filed,
+            RecordAction::Update => Self::Updated,
+        }
+    }
+
     pub(super) fn as_str(self) -> &'static str {
         match self {
             Self::Filed => "filed",
@@ -200,11 +209,7 @@ pub(super) fn file_answer(
         let filing = plan_filing(vault, questions, input, now)?;
         refuse_incomplete(&filing, input)?;
         before_write();
-        let action = match filing.form.record.action {
-            _ if filing.staged.is_empty() => FileAction::Unchanged,
-            RecordAction::Create => FileAction::Filed,
-            RecordAction::Update => FileAction::Updated,
-        };
+        let action = FileAction::of(&filing.form, filing.staged.is_empty());
         if action == FileAction::Unchanged {
             return Ok(filing.into_filed(action));
         }
@@ -330,8 +335,8 @@ pub(super) fn plan_filing(
         return Err(AgentsError::refused(
             "title_fixed",
             format!(
-                "this answer is already filed as {}, titled \"{}\"; run this \
-                 without --title",
+                "this answer is already filed as {}, titled \"{}\"; leave \
+                 the title out",
                 requests::slash_path(&record.path),
                 record.title
             ),
@@ -601,7 +606,7 @@ fn choose_topic(
     })
 }
 
-fn topic_keys(topics: &[Topic]) -> String {
+pub(super) fn topic_keys(topics: &[Topic]) -> String {
     if topics.is_empty() {
         return "the album has none yet".to_owned();
     }

@@ -1,0 +1,522 @@
+//! A question answered and finished in one capture draft. The contract is
+//! `docs/questions.md` §Answering in a draft.
+
+use crate::{
+    question_closing::{
+        bob, bob_with, capture, captured, file, refused, refused_as, status,
+        CONFIG, IDLE_DAY, REQUIRED,
+    },
+    questions::{parse, Bob, AGENT},
+    support::*,
+};
+use serde_json::{json, Value};
+use std::{collections::BTreeMap, path::PathBuf};
+
+const PORT: &str = "\
+!dev:port
+- answer:: Port 8080.
+- topic:: gateway
+- Only on the tailnet.";
+
+/// Every note by its place in the vault, so that two vaults can be compared.
+fn notes(bob: &Bob) -> BTreeMap<PathBuf, String> {
+    let root = bob.path("");
+    bob.notes()
+        .into_iter()
+        .map(|(path, text)| {
+            let path = path.strip_prefix(&root).expect("vault path");
+            (path.to_path_buf(), text)
+        })
+        .collect()
+}
+
+/// What filing and then closing leaves, in two commands.
+fn in_two_steps(name: &str, args: &[&str], draft: &str) -> Bob {
+    let bob = bob(name);
+    bob.ok(&[&["questions", "file"], args].concat());
+    captured(&bob, draft);
+    bob
+}
+
+/// A dry run's JSON, which must write nothing.
+fn dry_run(bob: &Bob, draft: &str) -> Value {
+    let before = bob.notes();
+    let output = bob.run_as(None, &capture(&["-d"], draft));
+    assert_success(&output);
+    assert_eq!(before, bob.notes(), "{draft} wrote something");
+    parse(&output)
+}
+
+/// The JSON of a command that reads a draft while it is typed.
+fn typing(bob: &Bob, command: &[&str], draft: &str) -> Value {
+    let args = [command, &["-f", "json", "--", draft]].concat();
+    let output = bob.run_as(None, &args);
+    assert_success(&output);
+    parse(&output)
+}
+
+/// What an editor asks with the caret at the end of `draft`.
+fn complete(bob: &Bob, draft: &str) -> Value {
+    let cursor = draft.len().to_string();
+    typing(bob, &["capture-complete", "-c", &cursor], draft)
+}
+
+/// The draft after Bob's edit, with `|` at the caret.
+fn edited(draft: &str, report: &Value) -> String {
+    let edit = &report["question_close"]["draft_edit"];
+    let at = |value: &Value| value.as_u64().expect("offset") as usize;
+    let range = &edit["replacement_range"];
+    let mut text = draft.to_owned();
+    text.replace_range(
+        at(&range["start"])..at(&range["end"]),
+        edit["replacement"].as_str().expect("replacement"),
+    );
+    text.insert(at(&edit["cursor_after"]), '|');
+    text
+}
+
+#[test]
+fn one_draft_files_the_answer_and_finishes_the_question() {
+    let bob = bob("draft-one");
+    let preview = dry_run(&bob, PORT);
+    assert!(preview["question_close"].is_null(), "{preview}");
+    let report = captured(&bob, PORT);
+    let filed = &report["question_filed"];
+    assert_eq!(filed, &preview["question_filed"]);
+    assert_eq!(filed["action"], "filed");
+    assert_eq!(filed["form"]["ready"], true);
+    assert_eq!(filed["form"]["record"]["path"], "question/which_port.md");
+    assert_eq!(status(&bob, "dev.md", "port"), 'x');
+
+    let twin = in_two_steps(
+        "draft-one-twin",
+        &[
+            "dev:port",
+            "-a",
+            "Port 8080.",
+            "-t",
+            "gateway",
+            "-n",
+            "Only on the tailnet.",
+        ],
+        "!dev:port",
+    );
+    assert_eq!(notes(&bob), notes(&twin));
+    assert_eq!(bob.ok(&["questions", "check"])["count"], 0);
+}
+
+#[test]
+fn the_returned_edit_filled_in_gives_the_same_result() {
+    let bob = bob("draft-edit");
+    let report = dry_run(&bob, "!dev:port");
+    assert!(report["question_filed"].is_null());
+    let draft = edited("!dev:port", &report);
+    assert_eq!(draft, "!dev:port\n- answer:: |\n- topic:: gateway");
+    captured(&bob, &draft.replace('|', "Port 8080."));
+
+    let twin = in_two_steps(
+        "draft-edit-twin",
+        &["dev:port", "-a", "Port 8080.", "-t", "gateway"],
+        "!dev:port",
+    );
+    assert_eq!(notes(&bob), notes(&twin));
+}
+
+#[test]
+fn an_answered_question_needs_only_its_topic() {
+    let bob = bob("draft-topic");
+    let draft = edited("!dev:pair", &dry_run(&bob, "!dev:pair"));
+    assert_eq!(draft, "!dev:pair\n- topic:: gateway|");
+    captured(&bob, &draft.replace('|', ""));
+    let twin = in_two_steps(
+        "draft-topic-twin",
+        &["dev:pair", "-t", "gateway"],
+        "!dev:pair",
+    );
+    assert_eq!(notes(&bob), notes(&twin));
+}
+
+#[test]
+fn a_written_answer_replaces_the_one_on_the_task() {
+    let bob = bob("draft-replace");
+    captured(
+        &bob,
+        "!dev:pair\n- answer:: Scan the code.\n- topic:: gateway",
+    );
+    let text = bob.read("dev.md");
+    assert!(
+        text.contains("Scan the code.") && !text.contains("Run `bob pair`"),
+        "{text}"
+    );
+    assert_eq!(status(&bob, "dev.md", "pair"), 'x');
+}
+
+#[test]
+fn a_quoted_topic_with_a_sentence_is_created() {
+    let bob = bob("draft-new-topic");
+    let draft = |topic: &str| format!("!dev:pair\n- topic:: {topic}");
+    // Without quotes it could be a misspelled topic, so Bob asks first.
+    let unknown = draft("Phones");
+    let report = dry_run(&bob, &unknown);
+    let missing = &report["question_close"]["form"]["missing"];
+    assert_eq!(missing, &json!(["topic_description"]));
+    let quoted = edited(&unknown, &report);
+    assert_eq!(quoted, draft("\"Phones\" — |"));
+
+    let report = captured(&bob, &quoted.replace('|', "How phones reach Bob."));
+    let topic = &report["question_filed"]["form"]["topic"];
+    assert_eq!(topic["new"], true);
+    assert_eq!(topic["label"], "Phones");
+    assert_eq!(topic["description"], "How phones reach Bob.");
+    assert!(bob.read("question.md").contains("How phones reach Bob."));
+    assert_eq!(status(&bob, "dev.md", "pair"), 'x');
+}
+
+#[test]
+fn a_taken_filename_asks_for_a_title() {
+    let bob = bob("draft-title");
+    bob.write("question/which_port.md", "# Something else\n");
+    let report = dry_run(&bob, PORT);
+    let asked = edited(PORT, &report);
+    assert_eq!(asked, PORT.replace("gateway\n", "gateway\n- title:: |\n"));
+    let refusal = refused(&bob, &capture(&[], PORT), 1);
+    assert!(
+        refusal["error"]
+            .as_str()
+            .expect("message")
+            .contains("question/which_port.md has this one's filename"),
+        "{refusal}"
+    );
+    captured(&bob, &asked.replace('|', "Gateway port"));
+    assert!(bob.read("question/gateway_port.md").contains("Port 8080."));
+    assert_eq!(bob.read("question/which_port.md"), "# Something else\n");
+    assert_eq!(status(&bob, "dev.md", "port"), 'x');
+}
+
+#[test]
+fn took_records_the_session_too() {
+    let bob = bob("draft-took");
+    bob.write("2026/20261222.md", IDLE_DAY);
+    let draft = "!dev:pair\n- topic:: gateway";
+    let output = bob.run_as(None, &capture(&["-T", "1"], draft));
+    assert_success(&output);
+    assert_eq!(parse(&output)["question_filed"]["action"], "filed");
+    assert_eq!(status(&bob, "dev.md", "pair"), 'x');
+    let day = bob.read("2026/20261222.md");
+    assert!(day.contains("- [x] (**"), "{day}");
+}
+
+#[test]
+fn other_items_of_the_draft_are_captured_with_it() {
+    let bob = bob("draft-several");
+    let draft = format!("Buy milk @dev\n\n{PORT}\n\n!dev:plain");
+    let report = captured(&bob, &draft);
+    assert_eq!(report["question_filed"]["action"], "filed");
+    let text = bob.read("dev.md");
+    assert!(text.contains("#task Buy milk"), "{text}");
+    assert_eq!(status(&bob, "dev.md", "port"), 'x');
+    assert_eq!(status(&bob, "dev.md", "plain"), 'x');
+
+    // The edit lands in its own item and keeps the draft's line endings.
+    let draft = "Buy eggs\r\n\r\n!dev:pair\r\n\r\nBuy bread";
+    assert_eq!(
+        edited(draft, &dry_run(&bob, draft)),
+        draft.replace("pair", "pair\r\n- topic:: gateway|")
+    );
+}
+
+#[test]
+fn an_answer_does_not_free_another_question() {
+    let bob = bob("draft-other");
+    let draft = format!("{PORT}\n\n!dev:pair");
+    let report = refused(&bob, &capture(&[], &draft), 1);
+    assert_eq!(report["code"], REQUIRED);
+    let close = &report["question_close"];
+    assert_eq!(close["questions"].as_array().expect("questions").len(), 1);
+    assert_eq!(
+        edited(&draft, &report),
+        format!("{draft}\n- topic:: gateway|")
+    );
+}
+
+#[test]
+fn blank_fields_only_move_the_caret() {
+    let bob = bob("draft-blank");
+    for (draft, wanted) in [
+        (
+            "!dev:port\n- answer:: \n- topic:: gateway",
+            "!dev:port\n- answer:: |\n- topic:: gateway",
+        ),
+        (
+            "!dev:port\n- topic::\n- Only here.",
+            "!dev:port\n- answer:: |\n- topic:: gateway\n- Only here.",
+        ),
+        (
+            "!dev:port\n- topic:: gateway",
+            "!dev:port\n- answer:: |\n- topic:: gateway",
+        ),
+    ] {
+        assert_eq!(edited(draft, &dry_run(&bob, draft)), wanted);
+    }
+}
+
+#[test]
+fn a_question_that_is_done_already_still_gets_its_answer() {
+    let bob = bob("draft-done");
+    file(&bob, "dev:port");
+    captured(&bob, "!dev:port");
+    let old = "- [x] #task Old one [type:: QUESTION] [created:: 2026-12-01] \
+               [completion:: 2026-12-02] ^old\n";
+    bob.write("dev.md", &format!("{}{old}", bob.read("dev.md")));
+
+    let half = "!dev:old\n- answer:: Yes.";
+    let report = refused(&bob, &capture(&[], half), 1);
+    assert_eq!(report["code"], REQUIRED);
+    let whole = edited(half, &report);
+    assert_eq!(whole, format!("{half}\n- topic:: gateway|"));
+    let report = captured(&bob, &whole.replace('|', ""));
+    assert_eq!(report["question_filed"]["action"], "filed");
+    assert_eq!(bob.ok(&["questions", "check"])["count"], 0);
+}
+
+#[test]
+fn an_agent_cannot_answer_in_a_draft() {
+    let bob = bob("draft-agent");
+    let report = refused_as(&bob, Some("athena.k3"), &capture(&[], PORT), 1);
+    assert_eq!(report["code"], REQUIRED);
+    let close = &report["question_close"];
+    assert_eq!(close["form_error"]["code"], "agent_refused");
+    assert!(close["draft_edit"].is_null());
+}
+
+#[test]
+fn a_person_sees_the_bullets_to_add_and_what_was_filed() {
+    let bob = bob("draft-human");
+    let refusal = bob.run_as(None, &["capture", "!dev:port"]);
+    assert_eq!(refusal.status.code(), Some(1));
+    assert!(
+        stderr(&refusal).contains(
+            "\n  or add to the draft, under `!dev:port`:\
+             \n    - answer:: ANSWER\
+             \n    - topic:: gateway\
+             \n  topics: one of gateway, house, or a new one as \"Name\" — \
+             What it covers.\n"
+        ),
+        "{}",
+        format_output(&refusal)
+    );
+    let output = bob.run_as(None, &["capture", PORT]);
+    assert_success(&output);
+    assert!(
+        stdout(&output).contains(
+            "\n  answer filed as question/which_port.md · 📎 Gateway\n"
+        ),
+        "{}",
+        format_output(&output)
+    );
+}
+
+/// Bullets that are no answer. The editor and the capture say the same.
+#[test]
+fn a_bullet_that_is_no_answer_is_refused() {
+    let bob = bob("draft-invalid");
+    for (draft, wanted) in [
+        ("!dev:port\n- topc:: gateway", "no `topc::` field"),
+        ("!dev:port\n- answer:: a\n- Answer:: b", "written twice"),
+        ("!dev:port\n- a\n  - b", "one level of bullets"),
+        ("!dev:port\n- a\n\t- b", "start this line with `- `"),
+        ("!dev:port\n- answer:: a\nb", "start this line with `- `"),
+        ("!dev:port\n- answer:: %c", "takes no `%c`"),
+        ("!dev:port\n- topic:: \"Phones", "\"Name\" — What it covers"),
+        (
+            "!dev:port\n- answer:: a\n\n!dev:pair\n- topic:: gateway",
+            "a draft answers one question",
+        ),
+    ] {
+        let report = refused(&bob, &capture(&[], draft), 2);
+        assert_eq!(report["code"], "invalid_question_answer", "{report}");
+        let message = report["error"].as_str().expect("message");
+        assert!(message.contains(wanted), "{draft}: {message}");
+
+        let parsed = typing(&bob, &["capture-parse"], draft);
+        let shown = &parsed["diagnostics"][0];
+        assert_eq!(shown["code"], "invalid_question_answer", "{parsed}");
+        let shown = shown["message"].as_str().expect("message");
+        assert!(message.contains(shown), "{message}\n{shown}");
+    }
+    // A path is prose, not a misspelled field.
+    let draft = "!dev:port\n- std::fs reads it.\n- topic:: gateway";
+    let parsed = typing(&bob, &["capture-parse"], draft);
+    assert_eq!(parsed["diagnostics"], json!([]));
+}
+
+#[test]
+fn the_editor_colors_the_fields() {
+    let bob = bob("draft-spans");
+    let parsed = typing(&bob, &["capture-parse"], PORT);
+    assert_eq!(parsed["mode"], "task_complete");
+    assert_eq!(parsed["needs"], json!([]));
+    assert_eq!(parsed["diagnostics"], json!([]));
+    let spans: Vec<(&str, &str)> = parsed["spans"]
+        .as_array()
+        .expect("spans")
+        .iter()
+        .map(|span| {
+            let at = |key: &str| span[key].as_u64().expect("offset") as usize;
+            (
+                span["kind"].as_str().expect("kind"),
+                &PORT[at("start")..at("end")],
+            )
+        })
+        .collect();
+    assert_eq!(
+        spans,
+        [
+            ("task_complete_sigil", "!"),
+            ("task_complete_note", "dev"),
+            ("task_complete_block_id", "port"),
+            ("record_field_key", "answer"),
+            ("record_field_value", "Port 8080."),
+            ("record_field_key", "topic"),
+            ("record_field_value", "gateway"),
+        ]
+    );
+}
+
+/// The menu at the end of `draft`: its context, and each row's replacement.
+fn menu(bob: &Bob, draft: &str) -> (Value, Vec<String>) {
+    let report = complete(bob, draft);
+    let rows = report["candidates"]
+        .as_array()
+        .expect("candidates")
+        .iter()
+        .map(|row| row["replacement"].as_str().expect("text").to_owned())
+        .collect();
+    (report["context"].clone(), rows)
+}
+
+#[test]
+fn field_names_and_topics_complete() {
+    let bob = bob("draft-menu");
+    for (draft, context, wanted) in [
+        (
+            "!dev:port\n- ",
+            json!("record_field"),
+            vec!["answer:: ", "topic:: ", "title:: "],
+        ),
+        // The task has an answer, so the topic is what is missing.
+        (
+            "!dev:pair\n- ",
+            json!("record_field"),
+            vec!["topic:: ", "answer:: ", "title:: "],
+        ),
+        ("!dev:port\n- to", json!("record_field"), vec!["topic:: "]),
+        (
+            "!dev:port\n- answer:: a\n- ",
+            json!("record_field"),
+            vec!["topic:: ", "title:: "],
+        ),
+        (
+            "!dev:port\n- topic:: ",
+            json!("record_value"),
+            vec!["gateway", "house"],
+        ),
+        (
+            "!dev:port\n- topic::ho",
+            json!("record_value"),
+            vec!["house"],
+        ),
+        ("!dev:port\n- topic::", json!("record_value"), {
+            vec![" gateway", " house"]
+        }),
+        // An answer is plain text.
+        ("!dev:port\n- answer:: See #bu", Value::Null, vec![]),
+        ("!dev:port\n- answer:: See @de", Value::Null, vec![]),
+        ("!dev:port\n- Pairing is per device", Value::Null, vec![]),
+        (
+            "!dev:port\n- answer:: See [[home",
+            json!("wikilink_note"),
+            vec!["home]]"],
+        ),
+        // Nothing changes for another task.
+        ("!dev:plain\n- ", Value::Null, vec![]),
+        ("!dev:plain\n- to", Value::Null, vec![]),
+    ] {
+        let wanted: Vec<String> =
+            wanted.into_iter().map(str::to_owned).collect();
+        assert_eq!(menu(&bob, draft), (context, wanted), "{draft}");
+    }
+
+    let draft = "!dev:pair\n- topic:: gate";
+    let report = complete(&bob, draft);
+    assert_eq!(report["replacement"], json!({"start": 20, "end": 24}));
+    assert_eq!(report["record"]["type"], "question");
+    assert_eq!(report["record"]["field"], "topic");
+    assert_eq!(
+        report["candidates"],
+        json!([{
+            "replacement": "gateway",
+            "value": "gateway",
+            "display": "📎 Gateway",
+            "kind": "choices",
+            "count": 0,
+            "description": "How devices reach Bob.",
+            "cursor_after": 27,
+        }])
+    );
+}
+
+/// Asking one needs no new code: the type menu types the rest.
+#[test]
+fn a_new_question_starts_with_two_keys() {
+    let bob = bob("draft-ask");
+    let draft = "Which cable? #q";
+    let report = complete(&bob, draft);
+    let row = report["auto_apply"]["index"].as_u64().expect("index");
+    assert_eq!(
+        report["candidates"][row as usize]["replacement"],
+        "#question"
+    );
+}
+
+#[test]
+fn typing_never_changes_an_answer() {
+    let bob = bob("draft-typing");
+    for lead in ["- ", "- answer:: ", "- answer:: See "] {
+        for key in [",", ".", ";", "/", "\\", "x", "=", "%o", "@@"] {
+            let draft = format!("!dev:port\n{lead}{key}");
+            let cursor = draft.len().to_string();
+            let report =
+                typing(&bob, &["capture-rewrite", "--cursor", &cursor], &draft);
+            assert_eq!(report["text"], draft, "{report}");
+        }
+    }
+}
+
+/// Only a question takes bullets, and only where questions are on.
+#[test]
+fn every_other_task_refuses_bullets_as_before() {
+    let on = bob("draft-plain");
+    let off = bob_with("draft-off", &format!("{AGENT}{CONFIG}"));
+    let bullets = "- answer:: Yes.\n- topic:: gateway";
+    let said = |bob: &Bob, id: &str| {
+        let draft = format!("!dev:{id}\n{bullets}");
+        let report = refused(bob, &capture(&[], &draft), 2);
+        let parsed = typing(bob, &["capture-parse"], &draft);
+        assert_eq!(parsed["diagnostics"][0]["code"], "invalid_task_complete");
+        report["error"].as_str().expect("message").to_owned()
+    };
+    let wanted = "completes an existing task and must be the whole capture \
+                  item; remove its child lines";
+    for message in [
+        said(&on, "plain"),
+        said(&on, "missing"),
+        said(&off, "port"),
+        said(&off, "plain"),
+    ] {
+        assert!(message.contains(wanted), "{message}");
+    }
+    let report = captured(&off, "!dev:port");
+    assert!(report["question_filed"].is_null(), "{report}");
+    assert_eq!(status(&off, "dev.md", "port"), 'x');
+}

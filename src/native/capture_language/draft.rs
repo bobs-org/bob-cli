@@ -1446,6 +1446,13 @@ pub(crate) fn parse_capture_text_with_options(
             item_outcomes.push(outcome);
             continue;
         }
+        if let Some(outcome) =
+            claim_question_answer(item, forced_route, forced_section, &options)
+                .map_err(|error| error.message)?
+        {
+            item_outcomes.push(outcome);
+            continue;
+        }
         if let Some(outcomes) =
             parse_transfer_claim(item, forced_route, forced_section, &options)
                 .map_err(|error| error.message)?
@@ -1886,6 +1893,27 @@ fn parse_ordinary_draft(
         }
     }
 
+    let mut answered = item_outcomes.iter().filter(|outcome| {
+        matches!(
+            outcome.parsed.kind,
+            CaptureKind::TaskComplete {
+                answer: Some(_),
+                ..
+            }
+        )
+    });
+    if let (Some(first), Some(second)) = (answered.next(), answered.next()) {
+        return Err(CaptureItemParseError::coded(
+            super::question_answer::INVALID_QUESTION_ANSWER,
+            format!(
+                "capture item {} starting on line {}: {}",
+                second.index + 1,
+                second.line_start,
+                super::question_answer::second_answer_error(first.line_start),
+            ),
+        ));
+    }
+
     let mut declarations = draft.declarations;
     let mut seen_declarations = std::collections::HashSet::new();
     for outcome in &item_outcomes {
@@ -2190,6 +2218,10 @@ fn parse_capture_item_members_inner<'a>(
             forced_section,
             options,
         )? {
+            Some(vec![outcome])
+        } else if let Some(outcome) =
+            claim_question_answer(view, forced_route, forced_section, options)?
+        {
             Some(vec![outcome])
         } else if let Some(outcomes) =
             parse_transfer_claim(view, forced_route, forced_section, options)?

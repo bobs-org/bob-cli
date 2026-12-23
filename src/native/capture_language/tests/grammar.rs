@@ -3254,7 +3254,9 @@ fn bang_claim_covers_the_contract_table() {
             note,
             block_id,
             quoted,
+            answer,
         } => {
+            assert_eq!(answer, None);
             assert_eq!(raw, "!sase:fix-flaky");
             assert_eq!(note, "sase");
             assert_eq!(block_id, "fix-flaky");

@@ -126,6 +126,7 @@ impl<'a> Session<'a> {
                 url_routing: None,
                 has_global_destination: false,
                 record_policy: Some(&policy),
+                question_policy: None,
                 notebook_policy: Some(&notebook_policy),
                 known_drawer_keys: None,
                 global_route: None,
@@ -1433,9 +1434,9 @@ fn record_section_row(
     SectionMenuRow::Section(row)
 }
 
-struct FieldKeyProbe {
-    query: String,
-    replace: Range<usize>,
+pub(super) struct FieldKeyProbe {
+    pub(super) query: String,
+    pub(super) replace: Range<usize>,
 }
 
 #[derive(Clone)]
@@ -1733,29 +1734,32 @@ fn field_key_probe(
         if line.start < item.start || line.start > item.end {
             return None;
         }
-        let (body_offset, body) = first_level_dash_body(line.text)?;
-        let body_start = line.start + body_offset;
-        if cursor < body_start {
-            return None;
-        }
-        if body.contains("::") {
-            return None;
-        }
-        let typed = raw_text.get(body_start..cursor).unwrap_or("");
-        if !typed.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric()
-                || matches!(byte, b'_' | b'-' | b' ' | b'\t')
-        }) {
-            return None;
-        }
-        let query = typed.trim().to_string();
-        let body_end = body_start + body.trim_end().len();
-        return Some(FieldKeyProbe {
-            query,
-            replace: body_start..body_end,
-        });
+        return bullet_key_probe(line, cursor);
     }
     None
+}
+
+/// The field name being typed on one first-level bullet.
+pub(super) fn bullet_key_probe(
+    line: capture_language::RawLine<'_>,
+    cursor: usize,
+) -> Option<FieldKeyProbe> {
+    let (body_offset, body) = first_level_dash_body(line.text)?;
+    let body_start = line.start + body_offset;
+    if cursor < body_start || body.contains("::") {
+        return None;
+    }
+    let typed = line.text.get(body_offset..cursor - line.start)?;
+    if !typed.bytes().all(|byte| {
+        byte.is_ascii_alphanumeric()
+            || matches!(byte, b'_' | b'-' | b' ' | b'\t')
+    }) {
+        return None;
+    }
+    Some(FieldKeyProbe {
+        query: typed.trim().to_string(),
+        replace: body_start..body_start + body.trim_end().len(),
+    })
 }
 
 fn first_level_dash_body(line_text: &str) -> Option<(usize, &str)> {
@@ -2259,7 +2263,7 @@ fn item_newline(raw_text: &str, range: Range<usize>) -> &'static str {
     }
 }
 
-fn value_insert_text(
+pub(super) fn value_insert_text(
     raw: &str,
     replace: &Range<usize>,
     value: &str,
@@ -2308,7 +2312,7 @@ fn remaining_missing(entry: &RecordParseEntry, filled: &str) -> bool {
     entry.missing.iter().any(|key| key != filled)
 }
 
-fn query_matches(query: &str, text: &str) -> bool {
+pub(super) fn query_matches(query: &str, text: &str) -> bool {
     if query.is_empty() {
         return true;
     }

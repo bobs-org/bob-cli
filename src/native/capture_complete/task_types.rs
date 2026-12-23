@@ -423,6 +423,7 @@ fn attach_leads(
         url_routing: None,
         has_global_destination: false,
         record_policy: Some(&record_policy),
+        question_policy: None,
         notebook_policy: Some(&notebook_policy),
         known_drawer_keys: None,
         global_route: None,

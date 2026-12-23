@@ -115,6 +115,10 @@ pub(crate) struct CaptureParseOptions<'a> {
     /// creation. `None` keeps every record candidate literal. Callers
     /// outside the grammar build exactly one policy per invocation.
     pub(crate) record_policy: Option<&'a super::record::RecordRoutePolicy>,
+    /// The draft's `!note:block-id` tasks that are questions. `None` keeps
+    /// refusing bullets beneath every one of them.
+    pub(crate) question_policy:
+        Option<&'a super::question_answer::QuestionPolicy>,
     /// Immutable index of notebook route candidates for this invocation.
     /// `None` keeps notebook-looking text on its established grammar path.
     pub(crate) notebook_policy:
@@ -168,6 +172,7 @@ impl<'a> CaptureParseOptions<'a> {
         Self {
             url_routing: None,
             record_policy: None,
+            question_policy: None,
             notebook_policy: None,
             explicit_destination: false,
             has_global_destination: false,
@@ -226,6 +231,10 @@ pub(crate) struct EditorParseOptions<'a> {
     /// Immutable record route policy, shared with the strict path.
     /// `None` keeps every record candidate literal.
     pub(crate) record_policy: Option<&'a super::record::RecordRoutePolicy>,
+    /// The draft's `!note:block-id` tasks that are questions, shared with
+    /// the strict path. `None` keeps refusing bullets beneath them.
+    pub(crate) question_policy:
+        Option<&'a super::question_answer::QuestionPolicy>,
     /// Immutable notebook route policy, shared with the strict parser.
     pub(crate) notebook_policy:
         Option<&'a super::notebook::NotebookRoutePolicy>,
@@ -261,6 +270,7 @@ impl<'a> EditorParseOptions<'a> {
             url_routing: None,
             has_global_destination: false,
             record_policy: None,
+            question_policy: None,
             notebook_policy: None,
             known_drawer_keys: None,
             global_route: None,
@@ -405,12 +415,14 @@ pub(crate) enum CaptureKind {
     },
     /// A whole-item `!note:block-id` task completion: complete the existing
     /// open task the vault-wide note locator names. The token must be the
-    /// entire capture item; anything extra is a teaching error.
+    /// entire capture item; anything extra is a teaching error. Only a
+    /// question takes bullets, and `answer` holds what they say.
     TaskComplete {
         raw: String,
         note: String,
         block_id: String,
         quoted: bool,
+        answer: Option<Box<super::question_answer::QuestionAnswer>>,
     },
     /// A lone `@route` task-list header with no section, bullets, or other
     /// markers: pull that note's eligible tasks through the Pull-In

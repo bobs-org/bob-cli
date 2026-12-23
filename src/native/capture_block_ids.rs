@@ -188,6 +188,7 @@ pub(crate) fn build_block_id_field_with_notebooks(
                     url_routing: None,
                     has_global_destination: false,
                     record_policy: None,
+                    question_policy: None,
                     notebook_policy: Some(policy),
                     known_drawer_keys: None,
                     global_route: None,

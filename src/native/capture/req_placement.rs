@@ -517,6 +517,7 @@ mod tests {
             items: Vec::new(),
             text_files: planner.into_staged_files().expect("staged files"),
             read_guards,
+            questions: Default::default(),
             global_destination: None,
             offer_closes: Vec::new(),
             warnings: Vec::new(),

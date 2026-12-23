@@ -14,6 +14,7 @@ mod machines;
 mod merge;
 mod model;
 mod pomodoros;
+mod question_answer;
 mod records;
 mod relationship_owner;
 mod render;

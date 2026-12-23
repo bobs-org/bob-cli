@@ -7,7 +7,8 @@
 
 use super::*;
 use crate::native::questions::close::{
-    unfiled_closes, NoteChange, TaskOrigin, UnfiledCloses, ANSWER_REQUIRED,
+    unfiled_draft_answer, unfiled_draft_closes, NoteChange, TaskOrigin,
+    UnfiledCloses, ANSWER_REQUIRED,
 };
 
 /// Refuse a real run that would finish a question whose answer is not
@@ -32,26 +33,45 @@ pub(super) fn gate_question_closes(
         })
         .collect();
     let now = bob_env::current_datetime();
-    let report = unfiled_closes(bob_dir, &changes, now, |change, settings| {
-        batch
-            .task_lineage
-            .origins(
-                &bob_dir.join(change.relative),
-                change.before,
-                change.after,
-                settings,
-            )
-            .into_iter()
-            .map(|(line, (path, old_line))| {
-                let relative = path.strip_prefix(bob_dir).unwrap_or(&path);
-                (line, TaskOrigin::new(relative, old_line))
-            })
-            .collect()
+    let typed = batch.questions.unfiled();
+    let report = unfiled_draft_closes(
+        bob_dir,
+        &changes,
+        now,
+        typed,
+        |change, settings| {
+            batch
+                .task_lineage
+                .origins(
+                    &bob_dir.join(change.relative),
+                    change.before,
+                    change.after,
+                    settings,
+                )
+                .into_iter()
+                .map(|(line, (path, old_line))| {
+                    let relative = path.strip_prefix(bob_dir).unwrap_or(&path);
+                    (line, TaskOrigin::new(relative, old_line))
+                })
+                .collect()
+        },
+    )
+    .and_then(|report| match (report, typed) {
+        (None, Some(typed)) => {
+            unfiled_draft_answer(bob_dir, typed.filing, now).map(Some)
+        }
+        (report, _) => Ok(report),
     })
     .map_err(|error| CaptureError::io_code(error.message, error.code))?;
-    let Some(report) = report else {
+    let Some(mut report) = report else {
         return Ok(None);
     };
+    // A template's items are not in the draft, so no edit can reach them.
+    if batch.template.is_none() {
+        report.offer_draft_edit(
+            &batch.questions.closing_items(&request.raw_text),
+        );
+    }
     if request.dry_run {
         return Ok(Some(report));
     }

@@ -73,6 +73,7 @@ impl EditorPolicies {
         CaptureParseOptions {
             url_routing: options.url_routing,
             record_policy: options.record_policy,
+            question_policy: None,
             notebook_policy: options.notebook_policy,
             explicit_destination: false,
             recognize_lists: true,
@@ -94,6 +95,7 @@ impl EditorPolicies {
             url_routing: self.url_routing.as_ref(),
             has_global_destination: false,
             record_policy: Some(&self.record),
+            question_policy: None,
             notebook_policy: Some(&self.notebook),
             known_drawer_keys: None,
             global_route: None,

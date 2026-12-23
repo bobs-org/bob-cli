@@ -623,6 +623,10 @@ pub(super) struct CaptureResult {
     /// Previews only: a real run refuses instead.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) question_close: Option<UnfiledCloses>,
+    /// The answer this capture files with the question it finishes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) question_filed:
+        Option<crate::native::questions::draft::FiledInDraft>,
     /// Newly armed `#agent` tasks that still have TODOs. Previews only:
     /// absent when there are none, and after a write.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -776,6 +780,7 @@ impl CaptureResult {
             walk_files,
             mail_close: None,
             question_close: None,
+            question_filed: None,
             agent_todo: None,
             gap_note: None,
             copy_text: CopyTextJson::supported_only(),
@@ -3261,6 +3266,9 @@ pub(super) fn print_human_success(result: &CaptureResult) {
 }
 
 fn print_question_close(result: &CaptureResult) {
+    if let Some(filed) = result.question_filed.as_ref() {
+        println!("  {} {}", Styler::detect().dim("answer"), filed.text());
+    }
     let Some(report) = result.question_close.as_ref() else {
         return;
     };

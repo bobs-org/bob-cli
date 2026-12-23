@@ -9,9 +9,9 @@ use crate::{
 };
 use serde_json::{json, Value};
 
-const REQUIRED: &str = "question_answer_required";
+pub(crate) const REQUIRED: &str = "question_answer_required";
 
-const CONFIG: &str = "\
+pub(crate) const CONFIG: &str = "\
 types:
   QUESTION: auto
   BUILD: auto
@@ -44,7 +44,7 @@ type: \"[[area]]\"
 - [?] #task What comes next? [type:: QUESTION] [dependsOn:: first] [id:: next] [created:: 2026-12-19] ^next
 ";
 
-const DAY: &str = "\
+pub(crate) const DAY: &str = "\
 ## Pomodoros
 - [ ] (**1900-1925** [t:: 25m]) — QUESTION + BUILD
 \t- [[dev#^pair]]
@@ -52,7 +52,7 @@ const DAY: &str = "\
 ";
 
 /// The same work with no Pomodoro running.
-const IDLE_DAY: &str = "\
+pub(crate) const IDLE_DAY: &str = "\
 ## Pomodoros
 - [ ] ()
 \t- [[dev#^pair]]
@@ -103,7 +103,7 @@ content: agent-authored
     )
 }
 
-fn bob_with(name: &str, config: &str) -> Bob {
+pub(crate) fn bob_with(name: &str, config: &str) -> Bob {
     let bob = Bob::with_config(&format!("close-{name}"), config);
     write_toggle_task_settings(&bob.path(""));
     bob.write("root.md", "---\ntype: \"[[root]]\"\n---\n");
@@ -119,16 +119,16 @@ fn bob_with(name: &str, config: &str) -> Bob {
     bob
 }
 
-fn bob(name: &str) -> Bob {
+pub(crate) fn bob(name: &str) -> Bob {
     bob_with(name, &format!("{QUESTIONS}{AGENT}{CONFIG}"))
 }
 
 /// The JSON of a run that must refuse and leave every note alone.
-fn refused(bob: &Bob, args: &[&str], exit: i32) -> Value {
+pub(crate) fn refused(bob: &Bob, args: &[&str], exit: i32) -> Value {
     refused_as(bob, None, args, exit)
 }
 
-fn refused_as(
+pub(crate) fn refused_as(
     bob: &Bob,
     agent: Option<&str>,
     args: &[&str],
@@ -149,19 +149,19 @@ fn refused_as(
 }
 
 /// `bob capture` with JSON output.
-fn capture<'a>(flags: &[&'a str], draft: &'a str) -> Vec<&'a str> {
+pub(crate) fn capture<'a>(flags: &[&'a str], draft: &'a str) -> Vec<&'a str> {
     [&["capture", "-f", "json"], flags, &["--", draft]].concat()
 }
 
 /// A capture that must succeed.
-fn captured(bob: &Bob, draft: &str) -> Value {
+pub(crate) fn captured(bob: &Bob, draft: &str) -> Value {
     let output = bob.run_as(None, &capture(&[], draft));
     assert_success(&output);
     parse(&output)
 }
 
 /// The `question_close` object of a dry run, which must write nothing.
-fn preview(bob: &Bob, args: &[&str]) -> Value {
+pub(crate) fn preview(bob: &Bob, args: &[&str]) -> Value {
     let before = bob.notes();
     let output = bob.run_as(None, args);
     assert_success(&output);
@@ -169,7 +169,7 @@ fn preview(bob: &Bob, args: &[&str]) -> Value {
     parse(&output)["question_close"].clone()
 }
 
-fn file(bob: &Bob, locator: &str) {
+pub(crate) fn file(bob: &Bob, locator: &str) {
     bob.ok(&[
         "questions",
         "file",
@@ -181,7 +181,7 @@ fn file(bob: &Bob, locator: &str) {
     ]);
 }
 
-fn status(bob: &Bob, note: &str, id: &str) -> char {
+pub(crate) fn status(bob: &Bob, note: &str, id: &str) -> char {
     let text = bob.read(note);
     let line = text
         .lines()
@@ -343,7 +343,11 @@ fn a_refusal_describes_the_question_as_it_is_now() {
         "a question becomes Done only after its answer is filed; file it \
          first, or cancel the question\n  \
          How do I pair? (dev.md) has an answer that is not filed: \
-         bob questions file 'dev:pair' -t TOPIC"
+         bob questions file 'dev:pair' -t TOPIC\n  \
+         or add to the draft, under `!dev:pair`:\n    \
+         - topic:: gateway\n  \
+         topics: one of gateway, house, or a new one as \"Name\" — What it \
+         covers."
     );
 }
 

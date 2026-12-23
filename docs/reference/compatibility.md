@@ -68,9 +68,12 @@ Old top-level spellings remain as hidden aliases. See
 ## Capture-language revision
 
 `capture-parse` and `capture-complete` keep `schema_version: 1` and report the
-additive top-level `grammar: 57` revision. Clients can use it to distinguish
+additive top-level `grammar: 58` revision. Clients can use it to distinguish
 capture-language updates while continuing to read the same versioned JSON
-envelope. Grammar 57 adds a final `*` to the live `%c` spellings, refused as
+envelope. Grammar 58 lets a `!note:block-id` that names a question task take
+answer bullets, refused as `invalid_task_complete` before and
+still refused under every other task. `capture-parse` adds the
+`invalid_question_answer` diagnostic. Grammar 57 adds a final `*` to the live `%c` spellings, refused as
 `unknown_directive` before. `%c*` asks an editor to read the clipboard through
 `capture-rewrite --expand-clip`; its span has `clip.source: "pending"`, and one that
 was never expanded is a `clip_not_expanded` error. Grammar 56 adds `%c:<name>` and `%c:<name>!`, refused as

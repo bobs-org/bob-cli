@@ -1102,6 +1102,7 @@ pub(crate) fn parse_for_editor_with(
         }
     }
     attach_list_duplicate_id_diagnostics(&mut item_outcomes);
+    attach_second_answer_diagnostic(&mut item_outcomes);
     let record_intents = draft
         .items
         .iter()
@@ -2574,17 +2575,179 @@ pub(super) fn parse_editor_task_complete_item<'a>(
     item: &CaptureItem<'a>,
 ) -> Option<EditorItemOutcome<'a>> {
     let claim = claim_bang_item(item)?;
-    let outcome = |parsed: EditorItemParse| EditorItemOutcome {
-        item: parsed,
-        declarations: Vec::new(),
+    match claim {
+        BangClaim::Query { raw: _, start, end } => Some(whole_item_bang(
+            item,
+            EditorMode::Incomplete,
+            vec![Need::TaskComplete],
+            None,
+            None,
+            vec![Span {
+                start,
+                end,
+                kind: SpanKind::InteractivePlaceholder,
+                project_note: None,
+                title: None,
+                key: None,
+                section_action: None,
+            }],
+            Vec::new(),
+        )),
+        BangClaim::Complete(dependency) => {
+            Some(bang_item_outcome(item, &dependency, Vec::new(), Vec::new()))
+        }
+        BangClaim::Invalid(invalid) => Some(whole_item_bang(
+            item,
+            EditorMode::TaskComplete,
+            Vec::new(),
+            None,
+            None,
+            Vec::new(),
+            vec![Diagnostic {
+                severity: Severity::Error,
+                code: "invalid_task_complete",
+                message: invalid.message.clone(),
+                range: Some((invalid.start, invalid.end)),
+                rewrite: None,
+            }],
+        )),
+    }
+}
+
+/// The editor view of a complete `!note:block-id`: its spans and object, plus
+/// what an answer's bullets add.
+fn bang_item_outcome<'a>(
+    item: &CaptureItem<'a>,
+    dependency: &super::dependencies::DependencyRef,
+    answer_spans: Vec<Span>,
+    diagnostics: Vec<Diagnostic>,
+) -> EditorItemOutcome<'a> {
+    let entry = TaskCompleteEntry {
+        raw: dependency.raw.clone(),
+        note: dependency.note.clone(),
+        block_id: dependency.block_id.clone(),
+        quoted: dependency.quoted,
+        start: dependency.start,
+        end: dependency.end,
     };
-    let base_item = |mode: EditorMode,
-                     needs: Vec<Need>,
-                     block_id: Option<String>,
-                     task_complete: Option<TaskCompleteEntry>,
-                     spans: Vec<Span>,
-                     diagnostics: Vec<Diagnostic>| {
-        outcome(EditorItemParse {
+    let span = |start, end, kind| Span {
+        start,
+        end,
+        kind,
+        project_note: None,
+        title: None,
+        key: None,
+        section_action: None,
+    };
+    let mut spans = vec![
+        span(
+            dependency.start,
+            dependency.start + 1,
+            SpanKind::TaskCompleteSigil,
+        ),
+        span(
+            dependency.start + 1,
+            dependency.block_start - 1,
+            SpanKind::TaskCompleteNote,
+        ),
+        span(
+            dependency.block_start,
+            dependency.block_end,
+            SpanKind::TaskCompleteBlockId,
+        ),
+    ];
+    spans.extend(answer_spans);
+    whole_item_bang(
+        item,
+        EditorMode::TaskComplete,
+        Vec::new(),
+        Some(dependency.block_id.clone()),
+        Some(entry),
+        spans,
+        diagnostics,
+    )
+}
+
+/// The editor view of a question item with answer bullets, or `None` for
+/// every other item. The field spans are the ones record bullets get.
+fn parse_editor_question_answer<'a>(
+    item: &CaptureItem<'a>,
+    options: &EditorParseOptions<'_>,
+) -> Option<EditorItemOutcome<'a>> {
+    let claim = super::question_answer::claim(item, options.question_policy)?;
+    let spans = claim
+        .answer
+        .fields()
+        .into_iter()
+        .flat_map(|field| {
+            [
+                (field.key_range, SpanKind::RecordFieldKey),
+                (field.value_range, SpanKind::RecordFieldValue),
+            ]
+            .map(|((start, end), kind)| Span {
+                start,
+                end,
+                kind,
+                project_note: None,
+                title: None,
+                key: Some(field.key.clone()),
+                section_action: None,
+            })
+        })
+        .collect();
+    let diagnostics = claim
+        .problems
+        .into_iter()
+        .map(|problem| Diagnostic {
+            severity: Severity::Error,
+            code: super::question_answer::INVALID_QUESTION_ANSWER,
+            message: problem.message,
+            range: Some(problem.range),
+            rewrite: None,
+        })
+        .collect();
+    Some(bang_item_outcome(
+        item,
+        &claim.dependency,
+        spans,
+        diagnostics,
+    ))
+}
+
+/// One write files one record, so the second answered question is refused.
+fn attach_second_answer_diagnostic(outcomes: &mut [EditorItemOutcome<'_>]) {
+    // Only an answer leaves a complete `!note:block-id` with lines below it.
+    let mut answered = outcomes.iter_mut().filter_map(|outcome| {
+        let item = &mut outcome.item;
+        let task = item.task_complete.as_ref()?;
+        let range = (task.start, task.end);
+        (item.line_end > item.line_start).then_some((item, range))
+    });
+    let (Some((first, _)), Some((second, range))) =
+        (answered.next(), answered.next())
+    else {
+        return;
+    };
+    second.diagnostics.push(Diagnostic {
+        severity: Severity::Error,
+        code: super::question_answer::INVALID_QUESTION_ANSWER,
+        message: super::question_answer::second_answer_error(first.line_start),
+        range: Some(range),
+        rewrite: None,
+    });
+}
+
+fn whole_item_bang<'a>(
+    item: &CaptureItem<'a>,
+    mode: EditorMode,
+    needs: Vec<Need>,
+    block_id: Option<String>,
+    task_complete: Option<TaskCompleteEntry>,
+    spans: Vec<Span>,
+    diagnostics: Vec<Diagnostic>,
+) -> EditorItemOutcome<'a> {
+    EditorItemOutcome {
+        item: EditorItemParse {
             index: item.index,
             start: item.start,
             end: item.end,
@@ -2620,85 +2783,8 @@ pub(super) fn parse_editor_task_complete_item<'a>(
             merge_in: None,
             req_markers: Vec::new(),
             sase_block: super::sase_block::SaseBlockIntent::NoEdit,
-        })
-    };
-    match claim {
-        BangClaim::Query { raw: _, start, end } => Some(base_item(
-            EditorMode::Incomplete,
-            vec![Need::TaskComplete],
-            None,
-            None,
-            vec![Span {
-                start,
-                end,
-                kind: SpanKind::InteractivePlaceholder,
-                project_note: None,
-                title: None,
-                key: None,
-                section_action: None,
-            }],
-            Vec::new(),
-        )),
-        BangClaim::Complete(dependency) => {
-            let entry = TaskCompleteEntry {
-                raw: dependency.raw.clone(),
-                note: dependency.note.clone(),
-                block_id: dependency.block_id.clone(),
-                quoted: dependency.quoted,
-                start: dependency.start,
-                end: dependency.end,
-            };
-            Some(base_item(
-                EditorMode::TaskComplete,
-                Vec::new(),
-                Some(dependency.block_id.clone()),
-                Some(entry),
-                vec![
-                    Span {
-                        start: dependency.start,
-                        end: dependency.start + 1,
-                        kind: SpanKind::TaskCompleteSigil,
-                        project_note: None,
-                        title: None,
-                        key: None,
-                        section_action: None,
-                    },
-                    Span {
-                        start: dependency.start + 1,
-                        end: dependency.block_start - 1,
-                        kind: SpanKind::TaskCompleteNote,
-                        project_note: None,
-                        title: None,
-                        key: None,
-                        section_action: None,
-                    },
-                    Span {
-                        start: dependency.block_start,
-                        end: dependency.block_end,
-                        kind: SpanKind::TaskCompleteBlockId,
-                        project_note: None,
-                        title: None,
-                        key: None,
-                        section_action: None,
-                    },
-                ],
-                Vec::new(),
-            ))
-        }
-        BangClaim::Invalid(invalid) => Some(base_item(
-            EditorMode::TaskComplete,
-            Vec::new(),
-            None,
-            None,
-            Vec::new(),
-            vec![Diagnostic {
-                severity: Severity::Error,
-                code: "invalid_task_complete",
-                message: invalid.message.clone(),
-                range: Some((invalid.start, invalid.end)),
-                rewrite: None,
-            }],
-        )),
+        },
+        declarations: Vec::new(),
     }
 }
 
@@ -3249,6 +3335,11 @@ fn parse_editor_item_top_core<'a>(
     // hold `>`/`<` prose that must stay opaque.
     if let Some(view) = super::record::claim_editor_record(item, options) {
         return record_editor_outcome(item, view);
+    }
+    // The bullets of an answer are plain text, so they come before every
+    // sigil too.
+    if let Some(answer) = parse_editor_question_answer(item, options) {
+        return answer;
     }
     let transfer = item.lines.first().map(|parent| {
         super::transfer::scan_transfer_line(

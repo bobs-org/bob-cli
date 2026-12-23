@@ -31,8 +31,8 @@ use crate::native::{
         context::{RecordContext, RecordKindResolution, ResolvedRecordKind},
         stage::RecordStage,
         stem::normalize_stem,
-        IndexedFieldValue, IndexedRecord, RecordChoice, RecordScalar,
-        RecordType, RecordValue,
+        FolderIndex, IndexedFieldValue, IndexedRecord, RecordChoice,
+        RecordScalar, RecordType, RecordValue,
     },
     task_complete::successors::is_inbox_note,
     vault_links::NoteIndex,
@@ -233,11 +233,7 @@ impl AnswerAlbum {
     }
 
     fn choices(&self) -> &[RecordChoice] {
-        use crate::native::records::FieldKind;
-        match self.record_type().field(TOPIC).map(|field| &field.kind) {
-            Some(FieldKind::Choices(choices)) => choices,
-            _ => &[],
-        }
+        topic_choices(self.record_type())
     }
 
     fn area_at(&self, path: &Path) -> Option<TopicArea> {
@@ -251,15 +247,11 @@ impl AnswerAlbum {
 
     /// The area `choice`'s own rule sets.
     fn choice_area(&self, choice: &RecordChoice) -> Option<TopicArea> {
-        let RecordValue::Scalar(RecordScalar::Link(link)) =
-            choice.rules.set.get(AREA)?
-        else {
-            return None;
-        };
+        let link = choice_area_link(choice)?;
         let path =
             resolve_live_area_path_in(&self.snapshot, &self.index, link)?;
         Some(TopicArea {
-            link: link.clone(),
+            link: link.to_owned(),
             ..self.area_at(&path)?
         })
     }
@@ -310,45 +302,12 @@ impl AnswerAlbum {
     ) -> Vec<Topic> {
         let home = home.map(slash_path);
         let folder = catalog.folder(&self.record_type().dir);
-        let mut topics: Vec<Topic> = self
-            .choices()
-            .iter()
-            .map(|choice| {
-                let filed: Vec<&IndexedRecord> = folder
-                    .notes()
-                    .iter()
-                    .filter(|note| {
-                        scalar(note, TOPIC) == Some(choice.value.as_str())
-                    })
-                    .collect();
-                let area = self.choice_area(choice);
-                Topic {
-                    key: choice.value.clone(),
-                    label: choice.label.clone(),
-                    description: description(choice),
-                    own_area: area.is_some()
-                        && area.as_ref().map(|area| &area.note)
-                            == home.as_ref(),
-                    area,
-                    records: filed.len(),
-                    last_used: filed.into_iter().filter_map(created_day).max(),
-                    default: false,
-                }
-            })
-            .collect();
-        topics.sort_by_key(|topic| (!topic.own_area, Reverse(topic.last_used)));
-        // Guessing a topic from another area would misfile the answer
-        // without anyone noticing, so then nothing is preselected.
-        let default = match current {
-            Some(current) => {
-                topics.iter().position(|topic| topic.key == current)
-            }
-            None => topics.iter().position(|topic| topic.own_area),
-        };
-        if let Some(topic) = default.and_then(|at| topics.get_mut(at)) {
-            topic.default = true;
-        }
-        topics
+        ranked_topics(self.record_type(), folder, current, |choice| {
+            let area = self.choice_area(choice);
+            let own_area = area.is_some()
+                && area.as_ref().map(|area| &area.note) == home.as_ref();
+            (area, own_area)
+        })
     }
 
     /// The topic named `name`, by its key or its label.
@@ -419,6 +378,67 @@ impl AnswerAlbum {
         })?;
         Ok((album, ChosenTopic { new: true, ..topic }))
     }
+}
+
+/// The choices of an album's `topic` field.
+fn topic_choices(record_type: &RecordType) -> &[RecordChoice] {
+    use crate::native::records::FieldKind;
+    match record_type.field(TOPIC).map(|field| &field.kind) {
+        Some(FieldKind::Choices(choices)) => choices,
+        _ => &[],
+    }
+}
+
+/// The link a choice's own rule sets as its area, such as `[[dev]]`.
+pub(super) fn choice_area_link(choice: &RecordChoice) -> Option<&str> {
+    match choice.rules.set.get(AREA)? {
+        RecordValue::Scalar(RecordScalar::Link(link)) => Some(link),
+        _ => None,
+    }
+}
+
+/// Every topic of `record_type` in the order [`AnswerAlbum::topics`] says.
+/// `area_of` returns a topic's area, and whether it is the question's own.
+pub(super) fn ranked_topics(
+    record_type: &RecordType,
+    folder: &FolderIndex,
+    current: Option<&str>,
+    area_of: impl Fn(&RecordChoice) -> (Option<TopicArea>, bool),
+) -> Vec<Topic> {
+    let mut topics: Vec<Topic> = topic_choices(record_type)
+        .iter()
+        .map(|choice| {
+            let filed: Vec<&IndexedRecord> = folder
+                .notes()
+                .iter()
+                .filter(|note| {
+                    scalar(note, TOPIC) == Some(choice.value.as_str())
+                })
+                .collect();
+            let (area, own_area) = area_of(choice);
+            Topic {
+                key: choice.value.clone(),
+                label: choice.label.clone(),
+                description: description(choice),
+                own_area,
+                area,
+                records: filed.len(),
+                last_used: filed.into_iter().filter_map(created_day).max(),
+                default: false,
+            }
+        })
+        .collect();
+    topics.sort_by_key(|topic| (!topic.own_area, Reverse(topic.last_used)));
+    // Guessing a topic from another area would misfile the answer without
+    // anyone noticing, so then nothing is preselected.
+    let default = match current {
+        Some(current) => topics.iter().position(|topic| topic.key == current),
+        None => topics.iter().position(|topic| topic.own_area),
+    };
+    if let Some(topic) = default.and_then(|at| topics.get_mut(at)) {
+        topic.default = true;
+    }
+    topics
 }
 
 fn topic_refused(error: UpdatePlanError) -> AgentsError {

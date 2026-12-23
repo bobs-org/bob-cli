@@ -11,6 +11,7 @@ mod answer;
 mod check;
 pub(crate) mod cli;
 pub(crate) mod close;
+pub(crate) mod draft;
 mod file;
 pub(crate) mod lookup;
 mod vault;

@@ -277,7 +277,7 @@ fn percent_o_agent_refuses_ineligible_shapes_and_duplicates() {
 #[test]
 fn percent_o_agent_grammar_spans_rewrites_and_menu() {
     let value = parse_json("Fix the build %o:agent");
-    assert_eq!(value["grammar"], 57);
+    assert_eq!(value["grammar"], 58);
     assert_eq!(
         value["spans"],
         serde_json::json!([

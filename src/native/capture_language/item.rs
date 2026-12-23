@@ -2970,6 +2970,77 @@ fn snooze_unsupported_kind_detail(kind: &CaptureKind) -> &'static str {
     }
 }
 
+fn task_complete_outcome<'a>(
+    item: &CaptureItem<'a>,
+    dependency: &super::dependencies::DependencyRef,
+    answer: Option<super::question_answer::QuestionAnswer>,
+) -> ParsedCaptureItemOutcome<'a> {
+    parsed_capture_item_outcome(
+        item,
+        ParsedCaptureText {
+            body: String::new(),
+            clip: None,
+            route: None,
+            kind: CaptureKind::TaskComplete {
+                raw: dependency.raw.clone(),
+                note: dependency.note.clone(),
+                block_id: dependency.block_id.clone(),
+                quoted: dependency.quoted,
+                answer: answer.map(Box::new),
+            },
+            scheduled_offset: None,
+            priority_level: None,
+            fresh: None,
+            task_tags: Vec::new(),
+            snooze: None,
+            sub_bullets: Vec::new(),
+            dependencies: Vec::new(),
+            blocked_tasks: Vec::new(),
+            relations: Vec::new(),
+            dependency_target: None,
+            type_marker: None,
+            merge_in: None,
+            sase_block: super::sase_block::SaseBlockIntent::NoEdit,
+        },
+        Vec::new(),
+        Some(dependency.raw.clone()),
+    )
+}
+
+/// Claim a question item with answer bullets. It comes before transfers and
+/// masking, like a record, because the bullets are plain text. `None` for
+/// every other item, whose bullets the ordinary parser refuses.
+pub(super) fn claim_question_answer<'a>(
+    item: &CaptureItem<'a>,
+    forced_route: Option<&str>,
+    forced_section: Option<&str>,
+    options: &CaptureParseOptions<'_>,
+) -> Result<Option<ParsedCaptureItemOutcome<'a>>, CaptureItemParseError> {
+    if forced_route.is_some()
+        || forced_section.is_some()
+        || options.explicit_destination
+    {
+        return Ok(None);
+    }
+    let Some(claim) =
+        super::question_answer::claim(item, options.question_policy)
+    else {
+        return Ok(None);
+    };
+    match claim.problems.into_iter().next() {
+        Some(problem) => Err(CaptureItemParseError::coded_at(
+            super::question_answer::INVALID_QUESTION_ANSWER,
+            problem.message,
+            Some(problem.range),
+        )),
+        None => Ok(Some(task_complete_outcome(
+            item,
+            &claim.dependency,
+            Some(claim.answer),
+        ))),
+    }
+}
+
 fn parse_capture_item_masked<'a>(
     item: &CaptureItem<'a>,
     forced_route: Option<&str>,
@@ -3033,35 +3104,7 @@ fn parse_capture_item_masked<'a>(
                         ),
                     ));
                 }
-                return Ok(parsed_capture_item_outcome(
-                    item,
-                    ParsedCaptureText {
-                        body: String::new(),
-                        clip: None,
-                        route: None,
-                        kind: CaptureKind::TaskComplete {
-                            raw: dependency.raw.clone(),
-                            note: dependency.note.clone(),
-                            block_id: dependency.block_id.clone(),
-                            quoted: dependency.quoted,
-                        },
-                        scheduled_offset: None,
-                        priority_level: None,
-                        fresh: None,
-                        task_tags: Vec::new(),
-                        snooze: None,
-                        sub_bullets: Vec::new(),
-                        dependencies: Vec::new(),
-                        blocked_tasks: Vec::new(),
-                        relations: Vec::new(),
-                        dependency_target: None,
-                        type_marker: None,
-                        merge_in: None,
-                        sase_block: super::sase_block::SaseBlockIntent::NoEdit,
-                    },
-                    Vec::new(),
-                    Some(dependency.raw.clone()),
-                ));
+                return Ok(task_complete_outcome(item, &dependency, None));
             }
         }
     }

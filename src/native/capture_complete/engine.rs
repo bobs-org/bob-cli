@@ -550,6 +550,9 @@ fn build_result_inner(
     let cursor = request.cursor;
     let all_tasks = request.all_tasks;
     let closed_tasks = request.closed_tasks;
+    if let Some(result) = super::question_answer::try_complete(request) {
+        return Ok(result);
+    }
     if let Some(result) = super::records::try_complete(request)? {
         return Ok(result);
     }
@@ -577,6 +580,7 @@ fn build_result_inner(
         url_routing: url_routing.as_ref(),
         has_global_destination: false,
         record_policy: None,
+        question_policy: None,
         notebook_policy: Some(&notebook_policy),
         known_drawer_keys: None,
         global_route: None,

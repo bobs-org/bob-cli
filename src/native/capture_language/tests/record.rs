@@ -56,6 +56,7 @@ fn strict_options(
     CaptureParseOptions {
         url_routing: None,
         record_policy: policy,
+        question_policy: None,
         notebook_policy: None,
         explicit_destination: false,
         has_global_destination: false,
@@ -79,6 +80,7 @@ fn editor_options(
         url_routing: None,
         has_global_destination: false,
         record_policy: policy,
+        question_policy: None,
         notebook_policy: None,
         known_drawer_keys: None,
         global_route: None,

@@ -1343,7 +1343,7 @@ fn decode_title_escapes(
 /// Unknown keys stay field inputs so the records engine can teach
 /// their correction. Nested content under a field is refused by the
 /// caller, which sees the nested lines after this first-level bullet.
-fn parse_record_field(
+pub(super) fn parse_record_field(
     body: &str,
     body_start: usize,
 ) -> Option<RecordFieldInput> {
@@ -1396,7 +1396,7 @@ fn is_record_field_key(key: &str) -> bool {
 /// territory, so staying literal is safe either way (unconfigured routes
 /// error on capture). Ordinary task bullets without a `@dir/` parent, note
 /// bullets without `::`, and leading lines are never suppressed, so their
-/// aliases still fire.
+/// aliases still fire. The bullets of an answer are all literal.
 pub(crate) fn in_record_field_value(
     raw_text: &str,
     start: usize,
@@ -1408,6 +1408,9 @@ pub(crate) fn in_record_field_value(
         || !raw_text.is_char_boundary(cursor)
     {
         return false;
+    }
+    if super::question_answer::in_answer_bullets(raw_text, start) {
+        return true;
     }
     let draft = super::draft::split_capture_draft(raw_text);
     let Some(item) = draft.items.iter().find(|item| {

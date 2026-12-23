@@ -52,6 +52,7 @@ unknown alphabetic options fail. `--` makes `-o` and `--flag` text.
 | [`^route:block-id ~note:id`](#tilde-existing) | Relate an existing owner |
 | [`!` / `!query`](#bang-picker) | **Picker:** choose a task to complete |
 | [`!note:block-id`](#bang-complete) | Complete a task, optionally recording past work with `-T` |
+| [`- answer::`](#bang-answer) | Answer and finish a question |
 | [`+[N]`](#plus-adjust) | Extend today's timed Pomodoro |
 | [`-[N]`](#minus-adjust) | Shorten today's timed Pomodoro |
 | [`++[N]`](#plus-plus-shift) | Shift the session later |
@@ -821,7 +822,7 @@ Contract: [Linking tasks with '~' and '~~'](../capture.md#linking-tasks).
 ### `!` / `!query` {#bang-picker}
 
 In the editor, select a task to insert `!<note>:<block-id>`. The CLI
-rejects unfinished queries such as `!fix` or `!sase:`.
+rejects unfinished queries.
 
 ```bash
 bob capture '!'
@@ -841,18 +842,17 @@ Bob closes the task, unblocks eligible dependents, then retires today's
 Task Links. A [recurring close](../recurring-tasks.md#done-planning)
 also creates the next occurrence.
 
-To record past work as part of the close, preview
-[`-T` / `--took`](../capture.md#recording-a-past-pomodoro-with-took)
-first. It needs one `!` item, one live link under a planned Pomodoro
-today, and no running session. `3` requests 15 minutes, `0` skips
+To record past work, first preview
+[`-T` / `--took`](../capture.md#recording-a-past-pomodoro-with-took).
+It needs one `!` item, one live link under a planned Pomodoro
+today, and no running session. `3` is 15 minutes, `0` skips
 recording. Recurring tasks are ineligible.
 
 ```bash
 bob capture --dry-run -T 3 -- '!work:prep'
 ```
 
-Remove `--dry-run` to record the time and close the task. To close
-without recording time, use the plain command.
+Remove `--dry-run` to record. Without recording:
 
 ```bash
 bob capture '!work:prep'
@@ -864,6 +864,16 @@ bob capture '!work:prep'
 
 ```bob-task
 - [x] #task Prep the intake [closed_at:: 2026-10-20T12:00] [created::2026-10-20]  [completion:: 2026-10-20] ^prep
+```
+
+### `- answer::` {#bang-answer}
+
+[Answer and finish a question](../questions.md#drafts).
+
+```text
+!sase_bob:pair
+- answer:: Run the pair command.
+- topic:: sase
 ```
 
 ## Adjustments, shifts, and session start

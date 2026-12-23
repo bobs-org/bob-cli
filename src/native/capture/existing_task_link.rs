@@ -137,6 +137,7 @@ pub(crate) fn link_existing_task(
             items: vec![planned],
             text_files,
             read_guards,
+            questions: Default::default(),
             global_destination: None,
             offer_closes: Vec::new(),
             warnings,

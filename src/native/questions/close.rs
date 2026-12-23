@@ -15,6 +15,7 @@ use serde::Serialize;
 use super::{
     check::repair_command,
     cli::{questions_off, refuse_agent},
+    draft::{ClosingItem, DraftEdit, DraftFiling, UnfiledAnswer},
     file::{plan_filing, FileInput, Form},
     lookup::{QuestionLookup, QuestionState},
     vault::{Question, QuestionNote, QuestionVault},
@@ -96,9 +97,18 @@ struct UnfiledQuestion {
 
 /// Why there is no form.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-struct FormError {
+pub(super) struct FormError {
     code: &'static str,
     message: String,
+}
+
+impl From<AgentsError> for FormError {
+    fn from(error: AgentsError) -> Self {
+        Self {
+            code: error.code,
+            message: error.message,
+        }
+    }
 }
 
 /// Every unfiled question one write would finish.
@@ -106,8 +116,14 @@ struct FormError {
 pub(crate) struct UnfiledCloses {
     questions: Vec<UnfiledQuestion>,
     /// What `bob questions file --dry-run` returns for a single question.
+    /// The bullets of a draft that answers it count as its arguments.
     form: Option<Form>,
     form_error: Option<FormError>,
+    /// The change to a capture draft that adds what is missing.
+    draft_edit: Option<DraftEdit>,
+    /// A draft answers the question, so `form_error` is about its bullets.
+    #[serde(skip)]
+    typed: bool,
 }
 
 /// Find every question that `changes` turn Done while its answer is not
@@ -120,6 +136,18 @@ pub(crate) fn unfiled_closes(
     root: &Path,
     changes: &[NoteChange<'_>],
     now: NaiveDateTime,
+    origins: impl Fn(&NoteChange<'_>, &NoteTaskSettings) -> TaskOrigins,
+) -> Result<Option<UnfiledCloses>, AgentsError> {
+    unfiled_draft_closes(root, changes, now, None, origins)
+}
+
+/// [`unfiled_closes`] for a capture whose draft may answer the question.
+/// `typed` is that answer when it could not be filed.
+pub(crate) fn unfiled_draft_closes(
+    root: &Path,
+    changes: &[NoteChange<'_>],
+    now: NaiveDateTime,
+    typed: Option<UnfiledAnswer<'_>>,
     origins: impl Fn(&NoteChange<'_>, &NoteTaskSettings) -> TaskOrigins,
 ) -> Result<Option<UnfiledCloses>, AgentsError> {
     let finished = newly_finished(changes);
@@ -198,6 +226,10 @@ pub(crate) fn unfiled_closes(
         };
         place(left).cmp(&place(right))
     });
+    // One draft can answer one question and finish another.
+    let typed = typed.filter(|typed| {
+        matches!(unfiled.as_slice(), [only] if typed.is_for(&only.question))
+    });
     let (form, form_error) = match (unfiled.as_slice(), broken) {
         (_, Some(message)) => (
             None,
@@ -206,17 +238,74 @@ pub(crate) fn unfiled_closes(
                 message,
             }),
         ),
-        ([only], None) => single_form(&vault, root, only, now),
+        ([only], None) => match typed {
+            Some(typed) => split_form(&typed.filing.form),
+            None => single_form(&vault, root, only, now),
+        },
         _ => (None, None),
     };
     Ok(Some(UnfiledCloses {
+        typed: typed.is_some(),
         questions: unfiled,
         form,
         form_error,
+        draft_edit: None,
     }))
 }
 
+/// The report about an answer that a draft could not file. The close rule has
+/// nothing to say when the question is Done already, but its bullets must not
+/// be dropped in silence.
+pub(crate) fn unfiled_draft_answer(
+    root: &Path,
+    typed: &DraftFiling,
+    now: NaiveDateTime,
+) -> Result<UnfiledCloses, AgentsError> {
+    let vault = QuestionVault::open(root.to_path_buf())?;
+    let mut questions = QuestionLookup::load(root)
+        .map_err(|message| AgentsError::refused("config_invalid", message))?
+        .ok_or_else(questions_off)?;
+    let found = vault.resolve_question(&mut questions, &typed.locator)?;
+    let question = vault.describe(&questions, &found, now.date());
+    let lines: Vec<&str> = found.contents.lines().collect();
+    let answer = read_answer(&lines, &found.scan, found.task.line_index);
+    let (form, form_error) = split_form(&typed.form);
+    Ok(UnfiledCloses {
+        questions: vec![UnfiledQuestion {
+            fix: Some(repair_command(root, &question, &answer)),
+            question,
+        }],
+        form,
+        form_error,
+        draft_edit: None,
+        typed: true,
+    })
+}
+
+fn split_form(
+    form: &Result<Form, FormError>,
+) -> (Option<Form>, Option<FormError>) {
+    match form {
+        Ok(form) => (Some(form.clone()), None),
+        Err(error) => (None, Some(error.clone())),
+    }
+}
+
 impl UnfiledCloses {
+    /// Add the edit that puts the missing bullets in the draft, when one of
+    /// its `items` finishes the question.
+    pub(crate) fn offer_draft_edit(&mut self, items: &[ClosingItem<'_>]) {
+        let ([only], Some(form)) = (self.questions.as_slice(), &self.form)
+        else {
+            return;
+        };
+        let item = items.iter().find(|item| {
+            item.note == only.question.note
+                && Some(item.block_id) == only.question.block_id.as_deref()
+        });
+        self.draft_edit = item.and_then(|item| DraftEdit::new(item, form));
+    }
+
     /// The refusal of a real run: every question with its note and what to
     /// do about it.
     pub(crate) fn message(&self) -> String {
@@ -233,10 +322,20 @@ impl UnfiledCloses {
         for unfiled in &self.questions {
             text.push_str(&format!("\n  {}", unfiled.line()));
         }
-        if let Some(error) = &self.form_error
-            && error.code == "config_invalid"
-        {
-            text.push_str(&format!("\n  fix the config: {}", error.message));
+        match &self.form_error {
+            Some(error) if error.code == "config_invalid" => {
+                text.push_str(&format!(
+                    "\n  fix the config: {}",
+                    error.message
+                ));
+            }
+            Some(error) if self.typed => {
+                text.push_str(&format!("\n  {}", error.message));
+            }
+            _ => {}
+        }
+        if let Some(edit) = &self.draft_edit {
+            text.push_str(&format!("\n  {}", edit.help));
         }
         text
     }
@@ -297,13 +396,7 @@ fn single_form(
     });
     match form {
         Ok(filing) => (Some(filing.form), None),
-        Err(error) => (
-            None,
-            Some(FormError {
-                code: error.code,
-                message: error.message,
-            }),
-        ),
+        Err(error) => (None, Some(FormError::from(error))),
     }
 }
 

@@ -41,6 +41,7 @@ pub(crate) mod place;
 mod pomodoro_literal;
 mod project_relationships;
 mod project_tasks;
+pub(crate) mod question_answer;
 pub(crate) mod record;
 pub(crate) mod record_ref;
 mod relations;
@@ -161,7 +162,11 @@ mod type_marker;
 /// drafting, through `capture-rewrite --expand-clip`. Left in a draft it is
 /// `clip.source: "pending"` and capture refuses it with `clip_not_expanded`;
 /// `%c*` was an unknown directive before.
-pub(crate) const GRAMMAR_REVISION: u32 = 57;
+/// Grammar 58 lets a whole-item `!note:block-id` that names a question task
+/// take bullets: `answer::`, `topic::`, `title::`, and plain details. One
+/// capture then files the answer and finishes the question. Bullets under any
+/// other task are still refused, as they all were before.
+pub(crate) const GRAMMAR_REVISION: u32 = 58;
 
 #[cfg(test)]
 mod tests;

@@ -1738,6 +1738,7 @@ mod tests {
                     note: "a".to_string(),
                     block_id: "b".to_string(),
                     quoted: false,
+                    answer: None,
                 },
                 "invalid_task_complete",
             ),

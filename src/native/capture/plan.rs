@@ -4,6 +4,7 @@ use super::*;
 use crate::native::capture_language::draft_refs::{
     DraftOccurrence, DraftRefKind,
 };
+use crate::native::questions::draft::question_policy_for_draft;
 use crate::native::task_instants::stamp_birth;
 use crate::native::task_log_stamp::task_log_stamp;
 use chrono::NaiveDateTime;
@@ -80,6 +81,7 @@ pub(super) struct PlannedCaptureBatch {
     pub(super) items: Vec<PlannedCaptureItem>,
     pub(super) text_files: Vec<StagedTextFile>,
     pub(super) read_guards: super::batch::BatchReadGuards,
+    pub(super) questions: DraftQuestions,
     pub(super) global_destination: Option<GlobalDestinationSummary>,
     pub(super) offer_closes: Vec<OfferCloseJson>,
     pub(super) warnings: Vec<CaptureWarning>,
@@ -392,6 +394,8 @@ fn plan_capture_batch_inner(
         Some(route) => notebook_policy.get(route).is_some(),
         None => !forced_literal,
     };
+    let question_policy =
+        question_policy_for_draft(&request.bob_dir, &request.raw_text);
     let options = CaptureParseOptions {
         // A forced clipboard request keeps bare URLs on the task path. Keep
         // record claiming enabled so a claimed record can refuse `--clip`
@@ -402,6 +406,7 @@ fn plan_capture_batch_inner(
             routing
         },
         record_policy: (!forced_literal).then_some(&record_policy),
+        question_policy: Some(&question_policy),
         notebook_policy: notebook_policy_for_parse.then_some(&notebook_policy),
         explicit_destination: request.forced_section.is_some()
             || request.forced_sub_bullet_target.is_some()
@@ -613,6 +618,8 @@ fn plan_capture_batch_inner(
         planner.id_reservations =
             collect_done::BlockIdReservations::for_vault(&request.bob_dir);
     }
+    let mut questions =
+        DraftQuestions::file(request, &parsed_items, now, &mut planner)?;
     if parsed_items.iter().any(|item| item.parsed.snooze.is_some()) {
         super::snooze::guard_settings(
             &mut planner,
@@ -1868,6 +1875,7 @@ fn plan_capture_batch_inner(
                 .collect()
         },
     ));
+    questions.locate(&items);
     Ok(PlannedCaptureBatch {
         clip_sha256: clip_snapshot.digest(),
         items,
@@ -1875,6 +1883,7 @@ fn plan_capture_batch_inner(
             expanded_text.as_deref().unwrap_or(&request.raw_text),
         ),
         read_guards: std::mem::take(&mut planner.read_guards),
+        questions,
         text_files: planner.into_staged_files()?,
         #[cfg(test)]
         record_folders,

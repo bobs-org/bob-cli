@@ -43,6 +43,8 @@ pub(super) struct DayStep {
 pub(super) struct BatchReadGuards {
     files: BTreeMap<PathBuf, Option<String>>,
     scan_paths: Option<Vec<PathBuf>>,
+    /// What filing a question's answer read.
+    filing: crate::native::host_catalog::ReadDependencies,
 }
 
 impl BatchReadGuards {
@@ -82,7 +84,7 @@ impl BatchReadGuards {
                 .with_typed(CaptureFailureKind::NoteChanged));
             }
         }
-        Ok(())
+        self.filing.validate(bob_dir)
     }
 }
 
@@ -146,6 +148,14 @@ impl CaptureBatchPlanner {
             .files
             .entry(path.to_path_buf())
             .or_insert(original);
+    }
+
+    /// Refuse the commit when anything a question's filing read changes.
+    pub(super) fn guard_filing(
+        &mut self,
+        reads: crate::native::host_catalog::ReadDependencies,
+    ) {
+        self.read_guards.filing.extend(reads);
     }
 
     /// Register a commit-time read guard on a planning input that is not a

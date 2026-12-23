@@ -1290,6 +1290,7 @@ pub(super) fn parse_took_answer(
     let options = CaptureParseOptions {
         url_routing: None,
         record_policy: None,
+        question_policy: None,
         notebook_policy: None,
         explicit_destination: false,
         has_global_destination: false,
