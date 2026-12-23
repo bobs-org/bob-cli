@@ -412,6 +412,7 @@ pub(super) fn plan_pomodoro_adjust_item(
     Ok(PlannedCaptureItem {
         result: CaptureItemResult {
             existing_sase_block: None,
+            task_edit: None,
             machine: None,
             inferred_route: None,
             snooze: None,
@@ -644,6 +645,7 @@ pub(super) fn plan_pomodoro_shift_item(
     Ok(PlannedCaptureItem {
         result: CaptureItemResult {
             existing_sase_block: None,
+            task_edit: None,
             machine: None,
             inferred_route: None,
             snooze: None,

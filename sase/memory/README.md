@@ -109,8 +109,8 @@ strand inherits no `type:` of its own and never inlines into `AGENTS.md`.
 - Description: Accepted architecture and policy decisions for bob-cli, bob-plugins, Bob
   Mac Capture, and the Bob vault — the choice, its rejected alternatives, and what would
   reopen it.
-- Lines: 705
-- Approx. tokens: 12491
+- Lines: 709
+- Approx. tokens: 12572
 
 ### `sase/memory/glossary.md`
 
@@ -178,8 +178,8 @@ strand inherits no `type:` of its own and never inlines into `AGENTS.md`.
 - Core notes: 2
 - Reference notes: 5
 - Web descriptor notes: 3
-- Total lines: 1277
-- Total approx. tokens: 19890
+- Total lines: 1281
+- Total approx. tokens: 19971
 
 ## Commands
 

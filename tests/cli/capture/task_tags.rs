@@ -600,7 +600,7 @@ fn capture_parse_pins_task_tag_spans_hue_and_tag() {
         serde_json::json!({
             "ok": true,
             "schema_version": 1,
-            "grammar": 58,
+            "grammar": 59,
             "input": "Fix it %o:agent %o:OFF %o:on",
             "body": "Fix it",
             "mode": "task",
@@ -842,7 +842,7 @@ fn capture_parse_snapshots_every_token_table_row() {
     for (token, mode, spans, diagnostics) in rows {
         let draft = format!("Fix it {token}");
         let value = parse(&draft);
-        assert_eq!(value["grammar"], 58, "{draft}");
+        assert_eq!(value["grammar"], 59, "{draft}");
         assert_eq!(value["body"], "Fix it", "{draft}");
         assert_eq!(value["mode"], mode, "{draft}: {value}");
         assert_eq!(value["spans"], spans, "{draft}: {value}");
@@ -1092,8 +1092,52 @@ fn conflict_matrix_against_typed_line_tags() {
     }
 }
 
-/// `%o:<tag>` only tags the new task its own line writes: existing-task
-/// items and child lines refuse, naming the typed tag.
+/// Notes and a tag for one existing task share an item: the tag lands on the
+/// task, the notes are filed, and both reports say so.
+#[test]
+fn a_tag_beside_notes_lands_on_the_existing_task() {
+    let fixture = fixture("bob-cli-task-tags-beside-notes");
+    let draft = "@cash+bench %o:agent\n- See the epic bead for context.\n- Think hard about #agent runs.";
+    let parsed = parse(draft);
+    assert_eq!(parsed["mode"], "sub_bullet", "{parsed}");
+    assert_eq!(parsed["diagnostics"], serde_json::json!([]), "{parsed}");
+    let before = vault_files(&fixture.vault);
+    let dry = capture(&fixture, draft, true);
+    assert_success(&dry);
+    let dry = json(&dry);
+    assert_eq!(dry["kind"], "sub_bullet", "{dry}");
+    assert_eq!(
+        dry["task_edit"],
+        serde_json::json!({
+            "summary": "would add #agent to `@cash+bench`",
+            "added_tags": ["#agent"],
+        })
+    );
+    assert_eq!(vault_files(&fixture.vault), before);
+
+    let output = capture_human(&fixture, draft, false);
+    assert_success(&output);
+    let human = stdout(&output);
+    let edited = human
+        .lines()
+        .position(|line| line == "  added #agent to `@cash+bench`");
+    let noted = human
+        .lines()
+        .position(|line| line.ends_with("Think hard about #agent runs."));
+    assert!(edited.is_some() && noted < edited, "{human}");
+    assert_eq!(
+        fs::read_to_string(fixture.vault.join("cash.md")).expect("cash"),
+        concat!(
+            "# Tasks\n",
+            "- [ ] #task Bench #agent ^bench\n",
+            "\t- *2026-11-30 10:00* — See the epic bead for context.\n",
+            "\t- *2026-11-30 10:00* — Think hard about #agent runs.\n",
+        )
+    );
+}
+
+/// `%o:<tag>` only tags the task its own line writes or names with
+/// `@route+id`: links and child lines refuse, naming the typed tag.
 #[test]
 fn existing_task_and_child_line_refusals_name_the_typed_tag() {
     for (draft, message) in [
@@ -1106,8 +1150,8 @@ fn existing_task_and_child_line_refusals_name_the_typed_tag() {
             "`%o:hide` tags a new task #hide; this item edits an existing task — press `g` on its Task Card (or edit the line) to add #hide",
         ),
         (
-            "@cash+bench Note %o:agent",
-            "`%o:agent` tags a new task #agent; this item files under an existing task — press `g` on its Task Card (or edit the line) to add #agent",
+            "@cash+bench! %o:agent",
+            "`%o:<tag>` on `@route+id` shares its item only with a SASE edit and notes for that task (a drawer, `#type`, or `&`/`*`/`~` link needs those notes) — put anything else in a separate capture item",
         ),
     ] {
         assert_eq!(refusal(draft), message, "{draft}");
@@ -1148,7 +1192,7 @@ fn mixed_order_guard_moves_the_tag_directive_last() {
         serde_json::json!({
             "ok": true,
             "schema_version": 1,
-            "grammar": 58,
+            "grammar": 59,
             "input": "Review %o:agent #off",
             "body": "Review %o:agent #off",
             "mode": "task",

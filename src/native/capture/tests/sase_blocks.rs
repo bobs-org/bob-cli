@@ -7,7 +7,7 @@ fn test_config_with_agent_env() -> &'static str {
     "agent:\n  name_env:\n    - BOB_TEST_AGENT_NAME\n"
 }
 
-const TASKS_PLUGIN_DATA_JSON: &str = r##"{
+pub(super) const TASKS_PLUGIN_DATA_JSON: &str = r##"{
   "globalFilter": "#task",
   "statusSettings": {
     "coreStatuses": [
@@ -63,7 +63,11 @@ fn base_env(config: &Path, agent: Option<&str>) -> TestEnvGuard {
     ])
 }
 
-fn make_request(vault: &Path, raw_text: &str, dry_run: bool) -> CaptureRequest {
+pub(super) fn make_request(
+    vault: &Path,
+    raw_text: &str,
+    dry_run: bool,
+) -> CaptureRequest {
     CaptureRequest {
         bob_dir: vault.to_path_buf(),
         dry_run,
@@ -643,13 +647,12 @@ fn rejects_bad_targets_tag_conflicts_invalid_blocks_and_legacy_mixes() {
         "^work:open\n```sase\n#plan\n```",
         "@work+open %o:off %sase: #plan",
         "@work+open %o:agent_plan %sase: #plan",
-        "@work+open Extra prose %sase: #plan",
         "@work+open#Drawer %sase: #plan",
         "@work+open! %sase: #plan",
         "@work+open #fix %sase: #plan",
         "@work+open %s3 %sase: #plan",
-        "@work+open\n- child\n```sase\n#plan\n```",
-        "@work+open\n- [ ] req\n```sase\n#plan\n```",
+        "@work+closed\n- child\n```sase\n#plan\n```",
+        "@work+open %s3\n- child\n```sase\n#plan\n```",
     ] {
         let err = run_sase_err(&vault, bad, false);
         assert!(!err.message.is_empty(), "{bad}");

@@ -4867,6 +4867,7 @@ fn plan_ref_item(
     let planned = PlannedCaptureItem {
         result: CaptureItemResult {
             existing_sase_block: None,
+            task_edit: None,
             machine: None,
             inferred_route: None,
             snooze: None,
@@ -5330,100 +5331,301 @@ fn attach_dry_run_sase_context(
     result.inferred_route = Some(route.to_string());
 }
 
-fn plan_existing_task_tag_item(
+/// A staged `%o:<tag>` and recipe edit of one open `@route+id` task.
+struct ExistingTaskEdit {
+    target: PathBuf,
+    relative_target: String,
+    route: String,
+    block_id: String,
+    previous_task_line: String,
+    task_line: String,
+    /// Tags the edit added; one already on the task is not listed.
+    added_tags: Vec<String>,
+    /// What happened to the recipe, or `None` when the draft names none.
+    sase_block: Option<&'static str>,
+    changed: bool,
+    summary: String,
+    refs: Vec<TaskBlockRef>,
+}
+
+impl ExistingTaskEdit {
+    /// The result of an item that makes only this edit.
+    fn into_item(
+        self,
+        request: &CaptureRequest,
+        kind: &'static str,
+        fanout: Option<capture_language::FanoutContext>,
+        today: NaiveDate,
+    ) -> PlannedCaptureItem {
+        let mut result = CaptureItemResult::default();
+        result.ok = true;
+        result.dry_run = request.dry_run;
+        result.routed = true;
+        result.route_label = route_label(&self.route);
+        result.route = Some(self.route);
+        result.relative_target = self.relative_target;
+        result.target = self.target.display().to_string();
+        result.text = self.summary;
+        result.task_line = self.task_line;
+        result.kind = kind;
+        result.fanout = fanout;
+        result.created = date_string(today);
+        result.placement = if self.changed {
+            Placement::Updated
+        } else {
+            Placement::Unchanged
+        };
+        result.block_id = Some(self.block_id);
+        result.previous_task_line = Some(self.previous_task_line);
+        PlannedCaptureItem {
+            result,
+            clip_plans: Vec::new(),
+            pomodoro_refs: Vec::new(),
+            task_block_refs: self.refs,
+            project_move_landings: Vec::new(),
+            req_owners: Vec::new(),
+            req_closing: None,
+        }
+    }
+
+    /// Report this edit on the notes item that made it.
+    fn attach_to_notes(
+        mut self,
+        planned: &mut PlannedCaptureItem,
+        planner: &mut CaptureBatchPlanner,
+        task_settings: &note_tasks::NoteTaskSettings,
+    ) -> Result<(), CaptureError> {
+        // The notes and their relationships can move the task after this
+        // edit. Task blocks group by line, so every ref names the final one.
+        let contents = planner.read_existing(&self.target)?;
+        let line = note_tasks::scan(&contents, task_settings)
+            .lookup_capture_task(&self.route, &self.block_id)
+            .map(|task| task.line_index)
+            .ok();
+        for note in &mut planned.task_block_refs {
+            if note.role != TaskBlockRole::SubBullet
+                || note.target != self.target
+                || note.block_id.as_ref() != Some(&self.block_id)
+            {
+                continue;
+            }
+            note.line = line.unwrap_or(note.line);
+            for edit in &mut self.refs {
+                edit.line = note.line;
+            }
+        }
+        self.refs.append(&mut planned.task_block_refs);
+        planned.task_block_refs = self.refs;
+        planned.result.previous_task_line = Some(self.previous_task_line);
+        planned.result.task_edit = Some(TaskEditJson {
+            summary: self.summary,
+            added_tags: self.added_tags,
+            sase_block: self.sase_block,
+        });
+        Ok(())
+    }
+}
+
+/// Stage the draft's tags and recipe on the open task `@route+block_id`.
+/// The marker-only planners stop here; a notes item then files its notes on
+/// the edited text.
+#[allow(clippy::too_many_arguments)]
+fn edit_existing_task(
     request: &CaptureRequest,
-    parsed_item: ParsedCaptureItem,
-    today: NaiveDate,
+    parsed: &ParsedCaptureText,
+    route: &str,
+    block_id: &str,
     planner: &mut CaptureBatchPlanner,
     task_settings: &note_tasks::NoteTaskSettings,
     catalog: &crate::native::task_tags::TaskTagCatalog,
     warnings: &mut Vec<CaptureWarning>,
-) -> Result<PlannedCaptureItem, CaptureError> {
-    let parsed = &parsed_item.parsed;
-    let route = parsed.route.as_deref().ok_or_else(|| {
-        CaptureError::io("task tag capture invariant failed: route is missing")
-    })?;
-    let block_id = match &parsed.kind {
-        CaptureKind::TaskTag { block_id } => block_id.as_str(),
-        _ => {
-            return Err(CaptureError::io(
-                "task tag capture invariant failed: target is missing",
-            ));
-        }
+) -> Result<ExistingTaskEdit, CaptureError> {
+    let edits_sase = !parsed.sase_block.is_no_edit();
+    let (closed_verb, closed_code) = if edits_sase {
+        ("edit SASE block on", "task_sase_block_closed")
+    } else {
+        ("tag", "task_tag_closed")
     };
     let open = planner.lookup_open_plus_task(
         &request.bob_dir,
         route,
         block_id,
         task_settings,
-        "tag",
-        "task_tag_closed",
-        false,
-    )?;
-    let tag_edit = planner.apply_guarded_task_line_tags(
-        &open.target,
-        route,
-        block_id,
-        task_settings,
-        &parsed.task_tags,
-        catalog,
+        closed_verb,
+        closed_code,
+        edits_sase,
     )?;
     let target_label = format!("@{route}+{block_id}");
+    let relative_target = open.relative.to_string_lossy().into_owned();
+    let task_ref = |line, role| TaskBlockRef {
+        target: open.target.clone(),
+        relative_target: relative_target.clone(),
+        route: route.to_string(),
+        line,
+        block_id: Some(block_id.to_string()),
+        role,
+    };
+    let (tag_edit, edit) = if edits_sase {
+        if parsed.sase_block.clear().is_some() {
+            refuse_machine_clear(
+                parsed,
+                &open,
+                route,
+                block_id,
+                planner,
+                task_settings,
+            )?;
+        }
+        let (tag_edit, sase_changed, task_line, line, preloaded) = planner
+            .apply_existing_task_tag_and_sase(
+                &open.target,
+                route,
+                block_id,
+                request.dry_run,
+                task_settings,
+                &parsed.task_tags,
+                catalog,
+                &parsed.sase_block,
+            )?;
+        let mut refs = Vec::new();
+        if tag_edit.changed {
+            refs.push(task_ref(line, TaskBlockRole::TagEdited));
+        }
+        refs.push(task_ref(line, TaskBlockRole::SaseBlockEdited));
+        let edit = ExistingTaskEdit {
+            summary: existing_sase_summary(
+                request.dry_run,
+                &target_label,
+                &tag_edit.changed_tags,
+                &parsed.sase_block,
+                sase_changed,
+                preloaded,
+            ),
+            sase_block: Some(if preloaded {
+                "preloaded"
+            } else if !sase_changed {
+                "unchanged"
+            } else if parsed.sase_block.clear().is_some() {
+                "removed"
+            } else {
+                "updated"
+            }),
+            changed: tag_edit.changed || sase_changed,
+            added_tags: tag_edit.changed_tags.clone(),
+            task_line,
+            refs,
+            relative_target,
+            route: route.to_string(),
+            block_id: block_id.to_string(),
+            previous_task_line: open.previous_task_line,
+            target: open.target,
+        };
+        (tag_edit, edit)
+    } else {
+        let tag_edit = planner.apply_guarded_task_line_tags(
+            &open.target,
+            route,
+            block_id,
+            task_settings,
+            &parsed.task_tags,
+            catalog,
+        )?;
+        let added = tag_edit.changed_tags.join(", ");
+        let edit = ExistingTaskEdit {
+            summary: if added.is_empty() {
+                format!("`{target_label}` already has the requested task tags")
+            } else if request.dry_run {
+                format!("would add {added} to `{target_label}`")
+            } else {
+                format!("added {added} to `{target_label}`")
+            },
+            sase_block: None,
+            changed: tag_edit.changed,
+            added_tags: tag_edit.changed_tags.clone(),
+            task_line: tag_edit.current_task_line.clone(),
+            refs: vec![task_ref(open.line_index, TaskBlockRole::TagEdited)],
+            relative_target,
+            route: route.to_string(),
+            block_id: block_id.to_string(),
+            previous_task_line: open.previous_task_line,
+            target: open.target,
+        };
+        (tag_edit, edit)
+    };
     if tag_edit.added_hide && matches!(open.status_symbol, '*' | '/') {
         warnings.push(CaptureWarning::Text(format!(
             "`#hide` on `{target_label}` skips daily lane review"
         )));
     }
-    let summary = if tag_edit.changed_tags.is_empty() {
-        format!("`{target_label}` already has the requested task tags")
-    } else if request.dry_run {
-        format!(
-            "would add {} to `{target_label}`",
-            tag_edit.changed_tags.join(", ")
-        )
-    } else {
-        format!(
-            "added {} to `{target_label}`",
-            tag_edit.changed_tags.join(", ")
-        )
-    };
-    let mut result = CaptureItemResult::default();
-    result.ok = true;
-    result.dry_run = request.dry_run;
-    result.routed = true;
-    result.route = Some(route.to_string());
-    result.route_label = route_label(route);
-    result.relative_target = open.relative.to_string_lossy().into_owned();
-    result.target = open.target.display().to_string();
-    result.text = summary;
-    result.task_line = tag_edit.current_task_line;
-    result.kind = "task_tag";
-    result.fanout = parsed_item.fanout.clone();
-    result.created = date_string(today);
-    result.placement = if tag_edit.changed {
-        Placement::Updated
-    } else {
-        Placement::Unchanged
-    };
-    result.block_id = Some(block_id.to_string());
-    result.previous_task_line = Some(open.previous_task_line);
+    Ok(edit)
+}
 
-    Ok(PlannedCaptureItem {
-        result,
-        clip_plans: Vec::new(),
-        pomodoro_refs: Vec::new(),
-        task_block_refs: vec![TaskBlockRef {
-            target: open.target,
-            relative_target: open.relative.to_string_lossy().into_owned(),
-            route: route.to_string(),
-            line: open.line_index,
-            block_id: Some(block_id.to_string()),
-            role: TaskBlockRole::TagEdited,
-        }],
-        project_move_landings: Vec::new(),
-        req_owners: Vec::new(),
-        req_closing: None,
-    })
+/// `%sase!` also drops the recipe's machine, so an armed task that names a
+/// machine other than the default would run somewhere else.
+fn refuse_machine_clear(
+    parsed: &ParsedCaptureText,
+    open: &super::batch::ExistingOpenTask,
+    route: &str,
+    block_id: &str,
+    planner: &mut CaptureBatchPlanner,
+    task_settings: &note_tasks::NoteTaskSettings,
+) -> Result<(), CaptureError> {
+    let has_agent_tag = parsed.task_tags.iter().any(|tag| {
+        tag.name
+            .as_str()
+            .eq_ignore_ascii_case(crate::native::task_tags::AGENT)
+    }) || open
+        .previous_task_line
+        .split_whitespace()
+        .any(|word| word.eq_ignore_ascii_case("#agent"));
+    if !has_agent_tag {
+        return Ok(());
+    }
+    let contents = planner.read_existing(&open.target)?;
+    let scan = note_tasks::scan(&contents, task_settings);
+    let existing_machine = scan
+        .lookup_capture_task(route, block_id)
+        .ok()
+        .and_then(|task| scan.sase_block(task.line_index).machine());
+    let default_machine = crate::native::config::load_agents_config(
+        &crate::native::config::config_path(),
+    )
+    .ok()
+    .and_then(|agents| agents.writer.host().map(str::to_owned));
+    if let Some(machine) = existing_machine
+        && !default_machine
+            .as_deref()
+            .is_some_and(|default| default.eq_ignore_ascii_case(machine))
+    {
+        let default = default_machine.as_deref().unwrap_or("unset");
+        return Err(CaptureError::usage_code(
+            capture_language::sase_machine_clear_error(machine, default),
+            capture_language::SASE_MACHINE_CLEAR_CODE,
+        ));
+    }
+    Ok(())
+}
+
+/// The route and block ID an existing-task edit targets.
+fn existing_edit_target(
+    parsed: &ParsedCaptureText,
+) -> Result<(&str, &str), CaptureError> {
+    let route = parsed.route.as_deref().ok_or_else(|| {
+        CaptureError::io(
+            "existing-task edit invariant failed: route is missing",
+        )
+    })?;
+    match &parsed.kind {
+        CaptureKind::TaskTag { block_id }
+        | CaptureKind::TaskSaseBlock { block_id }
+        | CaptureKind::SubBullet {
+            target: SubBulletTarget::BlockId(block_id),
+            ..
+        } => Ok((route, block_id)),
+        _ => Err(CaptureError::io(
+            "existing-task edit invariant failed: target is missing",
+        )),
+    }
 }
 
 fn reject_existing_sase_mix(
@@ -5532,151 +5734,6 @@ fn existing_sase_summary(
     }
 }
 
-fn plan_existing_sase_block_item(
-    request: &CaptureRequest,
-    parsed_item: ParsedCaptureItem,
-    today: NaiveDate,
-    planner: &mut CaptureBatchPlanner,
-    task_settings: &note_tasks::NoteTaskSettings,
-    catalog: &crate::native::task_tags::TaskTagCatalog,
-) -> Result<PlannedCaptureItem, CaptureError> {
-    let parsed = &parsed_item.parsed;
-    reject_existing_sase_mix(request, parsed)?;
-    let route = parsed.route.as_deref().ok_or_else(|| {
-        CaptureError::io(
-            "sase block capture invariant failed: route is missing",
-        )
-    })?;
-    let block_id = match &parsed.kind {
-        CaptureKind::TaskSaseBlock { block_id } => block_id.as_str(),
-        _ => {
-            return Err(CaptureError::io(
-                "sase block capture invariant failed: target is missing",
-            ));
-        }
-    };
-    if parsed.sase_block.is_no_edit() {
-        return Err(CaptureError::io(
-            "sase block capture invariant failed: missing SASE edit intent",
-        ));
-    }
-    let open = planner.lookup_open_plus_task(
-        &request.bob_dir,
-        route,
-        block_id,
-        task_settings,
-        "edit SASE block on",
-        "task_sase_block_closed",
-        true,
-    )?;
-    if parsed.sase_block.clear().is_some() {
-        let has_agent_tag = parsed.task_tags.iter().any(|tag| {
-            tag.name
-                .as_str()
-                .eq_ignore_ascii_case(crate::native::task_tags::AGENT)
-        }) || open
-            .previous_task_line
-            .split_whitespace()
-            .any(|word| word.eq_ignore_ascii_case("#agent"));
-        if has_agent_tag {
-            let contents = planner.read_existing(&open.target)?;
-            let scan = note_tasks::scan(&contents, task_settings);
-            let existing_machine = scan
-                .lookup_capture_task(route, block_id)
-                .ok()
-                .and_then(|task| scan.sase_block(task.line_index).machine());
-            let default_machine = crate::native::config::load_agents_config(
-                &crate::native::config::config_path(),
-            )
-            .ok()
-            .and_then(|agents| agents.writer.host().map(str::to_owned));
-            if let Some(machine) = existing_machine
-                && !default_machine.as_deref().is_some_and(|default| {
-                    default.eq_ignore_ascii_case(machine)
-                })
-            {
-                let default = default_machine.as_deref().unwrap_or("unset");
-                return Err(CaptureError::usage_code(
-                    capture_language::sase_machine_clear_error(
-                        machine, default,
-                    ),
-                    capture_language::SASE_MACHINE_CLEAR_CODE,
-                ));
-            }
-        }
-    }
-    let (tag_edit, sase_changed, final_line, final_line_index, preloaded) =
-        planner.apply_existing_task_tag_and_sase(
-            &open.target,
-            route,
-            block_id,
-            request.dry_run,
-            task_settings,
-            &parsed.task_tags,
-            catalog,
-            &parsed.sase_block,
-        )?;
-    let target_label = format!("@{route}+{block_id}");
-    let changed = tag_edit.changed || sase_changed;
-    let relative_str = open.relative.to_string_lossy().into_owned();
-    let mut task_block_refs = Vec::new();
-    if tag_edit.changed {
-        task_block_refs.push(TaskBlockRef {
-            target: open.target.clone(),
-            relative_target: relative_str.clone(),
-            route: route.to_string(),
-            line: final_line_index,
-            block_id: Some(block_id.to_string()),
-            role: TaskBlockRole::TagEdited,
-        });
-    }
-    task_block_refs.push(TaskBlockRef {
-        target: open.target.clone(),
-        relative_target: relative_str.clone(),
-        route: route.to_string(),
-        line: final_line_index,
-        block_id: Some(block_id.to_string()),
-        role: TaskBlockRole::SaseBlockEdited,
-    });
-    let mut result = CaptureItemResult::default();
-    result.ok = true;
-    result.dry_run = request.dry_run;
-    result.routed = true;
-    result.route = Some(route.to_string());
-    result.route_label = route_label(route);
-    result.relative_target = relative_str;
-    result.target = open.target.display().to_string();
-    result.text = existing_sase_summary(
-        request.dry_run,
-        &target_label,
-        &tag_edit.changed_tags,
-        &parsed.sase_block,
-        sase_changed,
-        preloaded,
-    );
-    result.task_line = final_line;
-    result.kind = "task_sase_block";
-    result.fanout = parsed_item.fanout.clone();
-    result.created = date_string(today);
-    result.placement = if changed {
-        Placement::Updated
-    } else {
-        Placement::Unchanged
-    };
-    result.block_id = Some(block_id.to_string());
-    result.previous_task_line = Some(open.previous_task_line);
-
-    Ok(PlannedCaptureItem {
-        result,
-        clip_plans: Vec::new(),
-        pomodoro_refs: Vec::new(),
-        task_block_refs,
-        project_move_landings: Vec::new(),
-        req_owners: Vec::new(),
-        req_closing: None,
-    })
-}
-
 #[allow(clippy::too_many_arguments)]
 fn plan_capture_item_inner(
     request: &CaptureRequest,
@@ -5753,11 +5810,33 @@ fn plan_capture_item_inner(
     // downstream writer, body-dependent freshness check, and the next tag's
     // check see the typed-tag text. An agent's own `%o:agent` refuses later
     // with every other added request tag (`agent_tags`).
+    //
+    // On an explicit `@route+id` target the tags go on that task instead,
+    // alone or beside the notes the item files there. `--clip` files notes
+    // like a header `%c`, so it turns a marker-only edit into that form.
+    if let Some(clip) = request.forced_clip.as_ref()
+        && request.forced_sub_bullet_target.is_none()
+        && request.forced_drawer.is_none()
+        && let CaptureKind::TaskTag { block_id }
+        | CaptureKind::TaskSaseBlock { block_id } = &parsed_item.parsed.kind
+    {
+        parsed_item.parsed.kind = CaptureKind::SubBullet {
+            target: SubBulletTarget::BlockId(block_id.clone()),
+            section: None,
+        };
+        parsed_item.parsed.clip = Some(clip.clone());
+    }
     let task_tags = parsed_item.parsed.task_tags.clone();
-    let existing_task_tag = matches!(
-        parsed_item.parsed.kind,
-        CaptureKind::TaskTag { .. } | CaptureKind::TaskSaseBlock { .. }
-    );
+    let edits_beside_notes = (!task_tags.is_empty()
+        || !parsed_item.parsed.sase_block.is_no_edit())
+        && crate::native::task_tag_policy::files_notes_on_existing_task(
+            &parsed_item.parsed,
+        );
+    let existing_task_tag = edits_beside_notes
+        || matches!(
+            parsed_item.parsed.kind,
+            CaptureKind::TaskTag { .. } | CaptureKind::TaskSaseBlock { .. }
+        );
     if matches!(parsed_item.parsed.kind, CaptureKind::TaskSaseBlock { .. })
         && (request.forced_sub_bullet_target.is_some()
             || request.forced_drawer.is_some()
@@ -5835,32 +5914,108 @@ fn plan_capture_item_inner(
             return Err(error);
         }
     }
-    if matches!(parsed_item.parsed.kind, CaptureKind::TaskTag { .. }) {
-        if parsed_item.parsed.type_marker.is_some() {
-            return Err(CaptureError::usage(
-                crate::native::task_tag_policy::existing_task_tag_mix_error(),
-            ));
+    let marker_only_kind = match parsed_item.parsed.kind {
+        CaptureKind::TaskTag { .. } => {
+            if parsed_item.parsed.type_marker.is_some() {
+                return Err(CaptureError::usage(
+                    crate::native::task_tag_policy::existing_task_tag_mix_error(
+                    ),
+                ));
+            }
+            Some("task_tag")
         }
-        return plan_existing_task_tag_item(
+        CaptureKind::TaskSaseBlock { .. } => {
+            reject_existing_sase_mix(request, &parsed_item.parsed)?;
+            if parsed_item.parsed.sase_block.is_no_edit() {
+                return Err(CaptureError::io(
+                    "sase block capture invariant failed: missing SASE edit intent",
+                ));
+            }
+            Some("task_sase_block")
+        }
+        _ => None,
+    };
+    let edit = if marker_only_kind.is_some() || edits_beside_notes {
+        let (route, block_id) = existing_edit_target(&parsed_item.parsed)?;
+        Some(edit_existing_task(
             request,
-            parsed_item,
-            today,
+            &parsed_item.parsed,
+            route,
+            block_id,
             planner,
             task_settings,
             task_tag_catalog,
             warnings,
-        );
+        )?)
+    } else {
+        None
+    };
+    if let Some(kind) = marker_only_kind
+        && let Some(edit) = edit
+    {
+        return Ok(edit.into_item(request, kind, parsed_item.fanout, today));
     }
-    if matches!(parsed_item.parsed.kind, CaptureKind::TaskSaseBlock { .. }) {
-        return plan_existing_sase_block_item(
-            request,
-            parsed_item,
-            today,
-            planner,
-            task_settings,
-            task_tag_catalog,
-        );
+    if edits_beside_notes {
+        parsed_item.parsed.task_tags.clear();
+        parsed_item.parsed.sase_block =
+            capture_language::SaseBlockIntent::NoEdit;
     }
+    let mut planned = plan_capture_item_body(
+        request,
+        parsed_item,
+        now,
+        timezone,
+        today,
+        roll_seed,
+        planner,
+        task_settings,
+        clip_reservations,
+        clip_snapshot,
+        warnings,
+        dependency_ctx,
+        config_path,
+        record_context,
+        notebook_policy,
+        task_theme_context,
+        earlier_items,
+        project_moves,
+        recorded_past_windows,
+        draft_locally_referenced,
+        defer_pomodoro_link,
+        project_rows,
+    )?;
+    if let Some(edit) = edit {
+        edit.attach_to_notes(&mut planned, planner, task_settings)?;
+    }
+    Ok(planned)
+}
+
+/// Plan one item once its fresh, tag, and existing-task edit steps are done.
+#[allow(clippy::too_many_arguments)]
+fn plan_capture_item_body(
+    request: &CaptureRequest,
+    parsed_item: ParsedCaptureItem,
+    now: chrono::NaiveDateTime,
+    timezone: Option<chrono_tz::Tz>,
+    today: NaiveDate,
+    roll_seed: u64,
+    planner: &mut CaptureBatchPlanner,
+    task_settings: &note_tasks::NoteTaskSettings,
+    clip_reservations: &mut capture_clip::ClipReservations,
+    clip_snapshot: &mut ClipSnapshot,
+    warnings: &mut Vec<CaptureWarning>,
+    dependency_ctx: &mut DependencyContext,
+    config_path: Option<&Path>,
+    record_context: &mut super::super::capture_record::CaptureRecordContext,
+    notebook_policy: &mut super::super::capture_language::NotebookRoutePolicy,
+    task_theme_context: &mut CaptureTaskThemeContext,
+    earlier_items: &[PlannedCaptureItem],
+    project_moves: &[ProjectMoveLanding],
+    recorded_past_windows: &[(i64, i64)],
+    draft_locally_referenced: bool,
+    defer_pomodoro_link: bool,
+    project_rows: &mut ProjectRowPlan,
+) -> Result<PlannedCaptureItem, CaptureError> {
     if matches!(
         parsed_item.parsed.kind,
         CaptureKind::RecordNote { .. } | CaptureKind::RecordUpdate { .. }
@@ -6293,6 +6448,7 @@ fn plan_capture_item_inner(
         let mut planned = PlannedCaptureItem {
             result: CaptureItemResult {
                 existing_sase_block: None,
+                task_edit: None,
                 machine: None,
                 inferred_route: None,
                 snooze: None,
@@ -7653,6 +7809,7 @@ fn plan_capture_item_inner(
             return Ok(PlannedCaptureItem {
                 result: CaptureItemResult {
                     existing_sase_block: None,
+                    task_edit: None,
                     machine: None,
                     inferred_route: None,
                     snooze: None,
@@ -8654,6 +8811,7 @@ fn plan_capture_item_inner(
     let mut planned = PlannedCaptureItem {
         result: CaptureItemResult {
             existing_sase_block: None,
+            task_edit: None,
             machine: None,
             inferred_route: None,
             snooze: None,
@@ -9930,9 +10088,6 @@ pub(super) fn refuse_multi_note_markers(
             parsed.scheduled_offset,
             parsed.priority_level,
             false,
-            &[],
-            // No task tags, so the catalog is never read.
-            crate::native::task_tags::TaskTagCatalog::builtin_ref(),
         )
     {
         return Err(CaptureError::usage_code(message, "multi_note_marker"));
@@ -10504,6 +10659,7 @@ pub(super) fn plan_multi_note_sub_bullet_item(
     Ok(PlannedCaptureItem {
         result: CaptureItemResult {
             existing_sase_block: None,
+            task_edit: None,
             machine: None,
             inferred_route: None,
             snooze: None,

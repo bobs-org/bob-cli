@@ -1625,6 +1625,7 @@ fn plan_reset_link_item(
     Ok(PlannedCaptureItem {
         result: CaptureItemResult {
             existing_sase_block: None,
+            task_edit: None,
             machine: None,
             inferred_route: None,
             snooze: None,
@@ -1804,6 +1805,7 @@ fn plan_reset_task_item(
     Ok(PlannedCaptureItem {
         result: CaptureItemResult {
             existing_sase_block: None,
+            task_edit: None,
             machine: None,
             inferred_route: None,
             snooze: None,
@@ -1955,6 +1957,7 @@ fn plan_reset_whole_item(
     Ok(PlannedCaptureItem {
         result: CaptureItemResult {
             existing_sase_block: None,
+            task_edit: None,
             machine: None,
             inferred_route: None,
             snooze: None,
@@ -2729,6 +2732,7 @@ pub(super) fn plan_pomodoro_close_item(
         return Ok(PlannedCaptureItem {
             result: CaptureItemResult {
                 existing_sase_block: None,
+                task_edit: None,
                 machine: None,
                 inferred_route: None,
                 snooze: None,
@@ -2933,6 +2937,7 @@ pub(super) fn plan_pomodoro_close_item(
     Ok(PlannedCaptureItem {
         result: CaptureItemResult {
             existing_sase_block: None,
+            task_edit: None,
             machine: None,
             inferred_route: None,
             snooze: None,
@@ -3836,6 +3841,7 @@ pub(super) fn plan_pomodoro_close_link_item(
     Ok(PlannedCaptureItem {
         result: CaptureItemResult {
             existing_sase_block: None,
+            task_edit: None,
             machine: None,
             inferred_route: None,
             snooze: None,
@@ -4264,6 +4270,7 @@ pub(super) fn plan_pomodoro_close_task_item(
     Ok(PlannedCaptureItem {
         result: CaptureItemResult {
             existing_sase_block: None,
+            task_edit: None,
             machine: None,
             inferred_route: None,
             snooze: None,

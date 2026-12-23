@@ -111,7 +111,9 @@ pub(super) fn rows(
 /// The resolver's shape and conflict steps for writing `entry` with
 /// `token` at the cursor: the child-line and new-task-only refusals, then
 /// a duplicate or same-group conflict with a sibling `%o:` directive, then
-/// a duplicate or conflict with a tag the line's text already carries.
+/// a duplicate or conflict with a tag the line's text already carries. A
+/// note filed on an existing task may say anything: the tag goes on the
+/// task.
 fn resolver_refusal(
     entry: &TaskTagEntry,
     token: &str,
@@ -144,6 +146,9 @@ fn resolver_refusal(
             &capture_language::task_tag_token(&sibling.name),
             group,
         ));
+    }
+    if task_tag_policy::existing_task_notes_item_eligible(item) {
+        return None;
     }
     task_tag_policy::line_conflict(token, entry, &item.body)
         .map(|conflict| conflict.message)

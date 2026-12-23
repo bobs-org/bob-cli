@@ -68,9 +68,16 @@ Old top-level spellings remain as hidden aliases. See
 ## Capture-language revision
 
 `capture-parse` and `capture-complete` keep `schema_version: 1` and report the
-additive top-level `grammar: 58` revision. Clients can use it to distinguish
+additive top-level `grammar: 59` revision. Clients can use it to distinguish
 capture-language updates while continuing to read the same versioned JSON
-envelope. Grammar 58 lets a `!note:block-id` that names a question task take
+envelope. Grammar 59 lets `%o:<tag>` and one SASE recipe edit share an item
+with [notes for the same `@route+id` task](../capture.md#tags), refused before.
+The item reports mode and kind `sub_bullet`, and capture adds an optional
+[`task_edit`](../capture.md#task-edit). `bob capture --clip '@route+id
+%o:<tag>'` now also files the clipboard, so its kind changes from `task_tag` to
+`sub_bullet`: omit `--clip` to add only the tag. `capture-parse` adds the
+`task_tag_not_applicable` diagnostic for a finished existing-task item that
+can't take its tag. Grammar 58 lets a `!note:block-id` that names a question task take
 answer bullets, refused as `invalid_task_complete` before and
 still refused under every other task. `capture-parse` adds the
 `invalid_question_answer` diagnostic. Grammar 57 adds a final `*` to the live `%c` spellings, refused as

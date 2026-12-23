@@ -390,6 +390,19 @@ fn an_agent_tag_leads_into_the_menu() {
             false,
         ),
         ("@work+ex %o:a|", "@work+ex %o:agent", " %sase:", true),
+        (
+            "@work+ex %o:a|\n- note\n- [ ] req",
+            "@work+ex %o:agent",
+            " %sase:",
+            true,
+        ),
+        (
+            "@work+ex#ideas %o:a|\n- note",
+            "@work+ex#ideas %o:agent",
+            " %sase:",
+            true,
+        ),
+        ("@work+ex %c %o:a|", "@work+ex %c %o:agent", " %sase:", true),
     ] {
         let (raw, value) = at(marked);
         let proposal = value.auto_apply.as_ref().expect("auto_apply");
@@ -439,6 +452,12 @@ fn the_lead_stays_out_of_every_other_draft() {
         "Fix sink %o:a|\n```sase\n#plan\n```",
         // Other tags are not agent requests.
         "Fix sink %o:h|",
+        // A client could mistake the note for a new task and skip the
+        // stored-recipe check.
+        "Note @work+ex %o:a|",
+        "Note @work+ex %o:a|\n- more",
+        // A recipe takes one task.
+        "@work+ex @work+why %o:a|\n- note",
     ] {
         let (_, value) = at(marked);
         assert!(
@@ -451,6 +470,48 @@ fn the_lead_stays_out_of_every_other_draft() {
     // Return on an untouched menu needs a default machine.
     let (_, value) = with_config(NO_WRITER, "Fix sink %o:a|");
     assert!(value.auto_apply.expect("auto_apply").lead.is_none());
+}
+
+#[test]
+fn return_never_picks_a_machine_for_a_same_line_note() {
+    for marked in [
+        "Note @work+ex %sase:|",
+        "Note @work+ex %o:agent %sase:|\n- more",
+    ] {
+        let (raw, value) = at(marked);
+        assert_eq!(names(&value), ["athena", "apollo"], "{marked:?}");
+        assert_eq!(value.initial_selection, Some("none"), "{marked:?}");
+        assert_eq!(
+            value.place_menu.as_ref().expect("menu").footer_hint,
+            "⏎ choose · ⎋ close",
+            "{marked:?}"
+        );
+        // Choosing one still works.
+        assert!(accept(&raw, &value, 1).contains("%sase:apollo |"));
+    }
+    // A typed letter chooses, and `%sa` opens the same slot.
+    let (_, value) = at("Note @work+ex %sase:ap|");
+    assert_eq!(value.initial_selection, None);
+    assert!(value.auto_apply.is_some());
+    let (_, value) = at("Note @work+ex %sa|");
+    let Candidates::Directive(rows) = &value.candidates else {
+        panic!("expected directive rows: {value:?}");
+    };
+    assert_eq!(rows[0].replacement, "%sase:");
+    // Everywhere else the untouched menu keeps its default.
+    for marked in [
+        "@work+ex %sase:|\n- note",
+        "@work+ex %sase:|",
+        "Fix %sase:|",
+    ] {
+        let (_, value) = at(marked);
+        assert_eq!(value.initial_selection, None, "{marked:?}");
+        assert_eq!(
+            value.place_menu.as_ref().expect("menu").footer_hint,
+            "⏎ default · ⎋ close",
+            "{marked:?}"
+        );
+    }
 }
 
 #[test]

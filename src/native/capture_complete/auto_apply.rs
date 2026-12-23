@@ -511,7 +511,9 @@ fn tag_letters_after(name: &str, query_lower: &str) -> Option<String> {
 
 /// Whether the reparse may keep the item's mode, or take a marker-only
 /// explicit `@route+id` existing-task edit from [`EditorMode::TaskToggle`]
-/// to [`EditorMode::TaskTag`]. Mixed multi-target runs stay ineligible.
+/// to [`EditorMode::TaskTag`]. An unfinished `%o:a` beside a recipe holds a
+/// marker-only item back from [`EditorMode::TaskSaseBlock`]. Mixed
+/// multi-target runs stay ineligible.
 fn task_tag_mode_compatible(
     before_item: &EditorItemParse,
     after_item: &EditorItemParse,
@@ -521,6 +523,11 @@ fn task_tag_mode_compatible(
             || crate::native::task_tag_policy::existing_task_tag_item_eligible(
                 after_item,
             );
+    }
+    if before_item.mode == EditorMode::SubBullet
+        && after_item.mode == EditorMode::TaskSaseBlock
+    {
+        return true;
     }
     before_item.mode == EditorMode::TaskToggle
         && after_item.mode == EditorMode::TaskTag

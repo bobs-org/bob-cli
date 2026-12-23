@@ -1138,7 +1138,7 @@ live read and one history read. A saved clip files the values it was saved with.
 
 ## Capture Edits A Task's SASE Block Through An Explicit Plus Target {#capture-edits-sase-blocks}
 
-**Status:** Superseded in part by [Machine Owns Agent Request](#machine-owns-agent-request)
+**Status:** Superseded in part by [Machine Owns Agent Request](#machine-owns-agent-request), [Capture Notes Carry Task Edits](#capture-notes-carry-task-edits)
 
 A marker-only `@route+id` item may set, replace, or clear the task's SASE block, optionally arming `#agent` with `%o:agent`; grammar 52.
 
@@ -1170,6 +1170,8 @@ Rejected alternatives:
 Supersedes in part [Capture Tags Existing Tasks](#capture-tags-existing-tasks): a marker-only `@route+id` item may also set, replace, or clear the task's SASE block, optionally arming `#agent` with `%o:agent`; every other operation still cannot share the item.
 
 Superseded in part by [Machine Owns Agent Request](#machine-owns-agent-request): with `agents.machines` configured, a name glued to the marker (`%sase:apollo`) sets the block's owning machine, so an edit may change the recipe, the machine, or both and keeps the part it does not name. `%sase!` clears both, and refuses while an armed task names a machine other than the default. The capture grammar is 54. The target rules, raw payload handling, and every other clause stay.
+
+Superseded in part by [Capture Notes Carry Task Edits](#capture-notes-carry-task-edits): notes for the same task may share the item with a recipe edit.
 
 ## Capture Expands Unique Type Prefixes {#capture-expands-unique-type-prefixes}
 
@@ -1424,6 +1426,34 @@ output and vault git. Capture and plugins diverge. Project-blocked and
 `^prj` drop through the subtree pass; or dropped edges need a record
 on the task.
 
+## Capture Notes Carry Task Edits {#capture-notes-carry-task-edits}
+
+**Status:** Accepted
+
+One `@route+id` item may tag a task or edit its recipe and file notes for it, writing exactly what two items would or nothing; grammar 59.
+
+**Applies to.** bob-cli Capture parsing, completion, preview, and commit; Bob Mac Capture remains a thin client ([Bob Mac Capture Is A Thin Client Of bob](#mac-capture-is-a-thin-client)).
+
+**Claim.** An item that files notes on an explicit, open `@route+id` task may also carry `%o:<tag>`, one SASE recipe edit (`%sase:`, `%sase:<machine>`, `%sase!`, or a child fence), or both. The notes may take any shape such an item already takes: a same-line note, bullets, requirements, a drawer, clipboard notes, a `#type`, or a `&`/`*`/`~` link. Bob writes exactly what two items would, the edit first and then the notes, in one atomic write; if any part refuses, nothing is written. The tag belongs to the task, never to the note text.
+
+The item stays a note: its mode and kind are `sub_bullet`, and `task_edit` describes the edit. `agent` is still the only tag that shares an item with a recipe, and a recipe still takes one task, while a tag may take a run of targets. Without notes the item stays the marker-only edit it was, and empty bullets are not notes. Completion never picks a machine or adds ` %sase:` for a same-line note, because released Mac builds read that note as a new task.
+
+**Why.** Bryan tagged a task `%o:agent` and typed two bullets of context for the agent beneath it. Capture refused the draft, though its two halves were each valid and could only mean one thing. Arming a task and briefing its agent is one thought.
+
+Rejected alternatives:
+
+- **Keep requiring two items.** It repeats the target, splits one thought, and the refusal arrives after the notes are typed.
+- **Tag the note text.** A tag on a note line does nothing in Bob, and it would give `%o:` a second meaning.
+- **A new sigil for the combined form.** The two existing spellings already read correctly together.
+
+**Cost.** Grammar 59 is a breaking change for one draft: `--clip` beside a marker-only tag now files the clipboard, so its kind changes from `task_tag` to `sub_bullet`. The planner stages two operations for one item, and the result has to keep the pre-edit task line. Clients must take an existing target from Bob's spans, not from an empty body.
+
+**Reopens when.** Tags or recipes are wanted on `@route:id`/`^route:id` links or on closed tasks, or one recipe should go to several targets.
+
+**Evidence.** `plan:202612/notes_carry_task_edits.md`; `docs/capture.md`; `src/native/capture/tests/notes_task_edits.rs` compares one item with two byte for byte.
+
+Supersedes in part [Capture Tags Existing Tasks](#capture-tags-existing-tasks) and [Capture Edits A Task's SASE Block Through An Explicit Plus Target](#capture-edits-sase-blocks) for the rule that nothing else shares the item. Builds on [Existing-Task Links Carry Note Bullets](#existing-task-links-carry-notes).
+
 ## Capture Percent O Tags Tasks {#capture-percent-o-tags-tasks}
 
 **Status:** Superseded in part by [Capture Tags Existing Tasks](#capture-tags-existing-tasks)
@@ -1641,7 +1671,7 @@ See also [Task Dependencies Are Links On One Depends-On Line](#task-deps-are-dep
 
 ## Capture Tags Existing Tasks {#capture-tags-existing-tasks}
 
-**Status:** Superseded in part by [Capture Edits A Task's SASE Block Through An Explicit Plus Target](#capture-edits-sase-blocks)
+**Status:** Superseded in part by [Capture Edits A Task's SASE Block Through An Explicit Plus Target](#capture-edits-sase-blocks), [Capture Notes Carry Task Edits](#capture-notes-carry-task-edits)
 
 `%o:<tag>` may add tags to one open task through an explicit marker-only `@route+id` target; group conflicts refuse instead of replacing stored tags.
 
@@ -1667,6 +1697,8 @@ Rejected alternatives:
 Supersedes in part [Capture Percent O Tags Tasks](#capture-percent-o-tags-tasks) and [Capture Percent O Writes Off](#capture-percent-o-writes-off) for the former new-task-only restriction. The accepted catalog, spelling, ordering, and existing-clock-conflict rules continue to apply.
 
 Superseded in part by [Capture Edits A Task's SASE Block Through An Explicit Plus Target](#capture-edits-sase-blocks): a marker-only @route+id item may also set, replace, or clear the task's SASE block, optionally arming #agent with %o:agent; every other operation still cannot share the item.
+
+Superseded in part by [Capture Notes Carry Task Edits](#capture-notes-carry-task-edits): notes for the same task may share the item with a tag.
 
 ## Capture Task Directives Are Line-Owned {#capture-task-directives-are-line-owned}
 

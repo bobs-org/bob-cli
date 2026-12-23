@@ -1433,6 +1433,7 @@ fn record_item_result(
 ) -> CaptureItemResult {
     CaptureItemResult {
         existing_sase_block: None,
+        task_edit: None,
         machine: None,
         inferred_route: None,
         snooze: None,

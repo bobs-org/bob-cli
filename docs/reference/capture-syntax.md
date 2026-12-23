@@ -1356,12 +1356,13 @@ Contract: [Sub-bullets under existing tasks](../capture.md#sub-bullets-under-exi
 ### Tag an existing task {#plus-tag-existing}
 
 `@route+id %o:<tag>` tags one open task without changing its lane or ledger.
-Only `%o:agent` also permits a [recipe edit](#sase-block).
-A different clock or agent tag in the same group gives `tag_conflict`.
+Its notes can share the item. `%o:agent` also permits a [recipe edit](#sase-block).
+Another clock or agent tag gives `tag_conflict`.
 `@route+id` alone means Ensure Next.
 
 ```bash
 bob capture --dry-run '@work+prep %o:off'
+bob capture $'@work+prep %o:agent\n- Bring slides'
 ```
 
 Contract: [Tags](../capture.md#tags).
@@ -1596,7 +1597,7 @@ Contract: [Tags (`%o:`)](../capture.md#tags).
 ### `%sase:` / `%sase!` {#sase-block}
 
 A `%sase:` tail or `sase` child fence stores a literal recipe.
-`@route+id %sase!` clears it.
+`@route+id %sase!` clears it. [Notes](#plus-tag-existing) can share the item.
 
 Contract: [Recipes](../capture.md#sase-recipes),
 [JSON capture](json-capture.md#sase-block-recipes).

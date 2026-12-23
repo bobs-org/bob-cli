@@ -1009,6 +1009,7 @@ pub(super) fn notebook_item_result(
 ) -> crate::native::capture::output::CaptureItemResult {
     crate::native::capture::output::CaptureItemResult {
         existing_sase_block: None,
+        task_edit: None,
         machine: None,
         inferred_route: None,
         snooze: None,

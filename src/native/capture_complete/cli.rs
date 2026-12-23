@@ -376,7 +376,7 @@ unclaimed positions inside a claimed record item remain empty successes. \
 Record parse objects and record completion metadata advertise \
 `assist_version: 1` when this named-field contract is present.\n\n\
 Every success response reports \
-`grammar: 58` while `schema_version` stays 1. Completion stays empty inside \
+`grammar: 59` while `schema_version` stays 1. Completion stays empty inside \
 an inline `%sase:` tail or child `sase` fence, where recipe tokens are opaque. \
 An eligible task line's empty `%` menu appends a Task row `%sase:` (SASE recipe) \
 after Tag when present. Typing `%sa`, `%sas`, or `%sase` offers that same \
@@ -389,8 +389,10 @@ unique prefix or that letter adds `auto_apply` with the name and one space. \
 Expanding `%o:a` to `%o:agent` then also carries `auto_apply.lead`, a \
 ` %sase:` that opens the menu; `lead.requires` names the preview fact an \
 existing task must hold first. The rows come from config alone. \
-A marker-only `@route+id \
-%o:<tag>` is an existing-task tag edit; menu rows remain catalog-only, and \
+A same-line \
+note for an existing task opens that menu with `initial_selection: \"none\"` \
+and gets no lead. `@route+id %o:<tag>` is an existing-task tag edit, alone or \
+beside notes for that task; menu rows remain catalog-only, and \
 stored-line validation happens during preview and commit. At a first-level record \
 bullet, `#` opens `record_section` completion over the current record's H2s \
 (updates only), `Notes`, a create row, and the `#hide` utility row. Accepting \

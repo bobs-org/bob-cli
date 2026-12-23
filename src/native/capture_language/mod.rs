@@ -166,7 +166,11 @@ mod type_marker;
 /// take bullets: `answer::`, `topic::`, `title::`, and plain details. One
 /// capture then files the answer and finishes the question. Bullets under any
 /// other task are still refused, as they all were before.
-pub(crate) const GRAMMAR_REVISION: u32 = 58;
+/// Grammar 59 lets an item that files notes on `@route+id` also carry
+/// `%o:<tag>`, one recipe edit, or both. They edit that task, the item stays a
+/// `sub_bullet`, and the capture result gains `task_edit`. Notes beside a tag
+/// or recipe edit were refused before.
+pub(crate) const GRAMMAR_REVISION: u32 = 59;
 
 #[cfg(test)]
 mod tests;

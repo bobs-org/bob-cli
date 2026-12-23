@@ -293,11 +293,48 @@ fn a_marker_from_a_later_item_or_a_clip_counts() {
     assert!(!confirm.contains("--dry-run"), "{confirm}");
 }
 
+/// The TODO and the tag that arms it arrive in one item, so nothing is
+/// written until the whole item is confirmed.
+#[test]
+fn a_todo_filed_beside_the_tag_asks_before_either_is_written() {
+    let fx =
+        Fixture::new("beside", &[("work.md", "- [ ] #task Ship it ^ship\n")]);
+    for draft in [
+        "@work+ship %o:agent\n- TODO: pick a host",
+        "TODO: pick a host @work+ship %o:agent",
+        "@work+ship %o:agent %sase: #plan\n- TODO: pick a host",
+    ] {
+        let report = fx.asks(&[], draft);
+        assert_eq!(tasks(&report), [("work.md", Some("ship"), 1)], "{draft}");
+    }
+    // Unarmed, the same note needs no answer; `#agent` in it arms nothing.
+    let preview = fx.preview(
+        &[],
+        "@work+ship\n- ask the #agent first\n- TODO: pick a host",
+    );
+    assert!(preview.get("agent_todo").is_none(), "{preview}");
+
+    let draft = "@work+ship %o:agent %sase: #plan\n- TODO: pick a host";
+    let report = fx.asks(&[], draft);
+    fx.write(&["-A", text(&report, "digest")], draft);
+    assert_eq!(
+        fx.read("work.md"),
+        concat!(
+            "- [ ] #task Ship it #agent ^ship\n",
+            "\t```sase\n",
+            "\t#plan\n",
+            "\t```\n",
+            "\t- *2026-12-22 10:00* — TODO: pick a host\n",
+        )
+    );
+}
+
 #[test]
 fn a_task_that_was_already_armed_stays_quiet() {
     let armed = SHIP.replace("Ship it", "Ship it #agent");
     let fx = Fixture::new("armed", &[("work.md", &armed)]);
     fx.quiet(&[], "@work+ship %o:agent");
+    fx.quiet(&[], "@work+ship %o:agent\n- TODO: one more");
     fx.quiet(&[], "TODO: one more @work+ship");
     fx.quiet(&[], "An unrelated task @work");
 }

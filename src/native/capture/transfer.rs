@@ -356,6 +356,7 @@ pub(super) fn plan_transfer_item(
     Ok(PlannedCaptureItem {
         result: CaptureItemResult {
             existing_sase_block: None,
+            task_edit: None,
             machine: None,
             inferred_route: None,
             snooze: None,

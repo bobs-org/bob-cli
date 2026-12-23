@@ -900,6 +900,10 @@ pub(crate) const TAG_NOT_CONFIGURED_CODE: &str = "tag_not_configured";
 /// Code for a `%o:<name>` naming a tag Bob's own writers own.
 pub(crate) const TAG_BOB_OWNED_CODE: &str = "tag_bob_owned";
 
+/// Editor code for a `%o:<tag>` on an existing task whose item does
+/// something a tag never shares an item with.
+pub(crate) const TASK_TAG_NOT_APPLICABLE_CODE: &str = "task_tag_not_applicable";
+
 /// Code for two tags from one conflict group on a line.
 pub(crate) const TAG_CONFLICT_CODE: &str = "tag_conflict";
 
@@ -1905,13 +1909,14 @@ pub(crate) fn duplicate_task_tag_message(token: &str) -> String {
 /// line, in typed order, skipping the occurrence at `current`. Offsets are
 /// absolute UTF-8 byte ranges, as for [`has_other_task_family_on_line`].
 /// The TAGS menu resolves them against the catalog to disable rows that
-/// would repeat or conflict with a sibling directive.
+/// would repeat or conflict with a sibling directive. Recipe text after
+/// `%sase:` is not a sibling, whatever it says.
 pub(crate) fn other_task_tag_names_on_line(
     line: &str,
     base: usize,
     current: &Range<usize>,
 ) -> Vec<String> {
-    scan_line(line, base)
+    scan_line(super::sase_block::before_sase_tail(line), base)
         .into_iter()
         .filter_map(|occurrence| match occurrence {
             DirectiveOccurrence::Complete {

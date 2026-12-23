@@ -12,6 +12,7 @@ metadata:
   decided: 2026-12-17
   superseded_by:
     - decisions:capture-edits-sase-blocks
+    - decisions:capture-notes-carry-task-edits
 ---
 
 **Applies to.** bob-cli Capture parsing, completion, preview, and commit; Bob Mac Capture remains a thin client.
@@ -36,3 +37,5 @@ Rejected alternatives:
 Supersedes in part [[decisions:capture-percent-o-tags-tasks]] and [[decisions:capture-percent-o-writes-off]] for the former new-task-only restriction. The accepted catalog, spelling, ordering, and existing-clock-conflict rules continue to apply.
 
 Superseded in part by [[decisions:capture-edits-sase-blocks]]: a marker-only @route+id item may also set, replace, or clear the task's SASE block, optionally arming #agent with %o:agent; every other operation still cannot share the item.
+
+Superseded in part by [[decisions:capture-notes-carry-task-edits]]: notes for the same task may share the item with a tag.

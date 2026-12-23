@@ -798,13 +798,8 @@ pub(super) fn parse_capture_item_with_sase<'a>(
         None
     };
     if let Some((outcome, occurrences)) = early_outcome {
-        let outcome = finish_clip_ownership(
-            outcome,
-            item,
-            &occurrences,
-            false,
-            options.task_tag_catalog(),
-        )?;
+        let outcome =
+            finish_clip_ownership(outcome, item, &occurrences, false)?;
         return Ok(remap_type_marker_declarations_outcome(
             outcome,
             original_item.source,
@@ -961,7 +956,6 @@ pub(super) fn parse_capture_item_with_sase<'a>(
             item,
             &directive_occurrences,
             template,
-            options.task_tag_catalog(),
         );
     }
     if forced_route.is_none()
@@ -1244,7 +1238,6 @@ pub(super) fn parse_capture_item_with_sase<'a>(
             item,
             &directive_occurrences,
             template,
-            options.task_tag_catalog(),
         );
     };
     let marker = match occurrence {
@@ -1326,7 +1319,6 @@ pub(super) fn parse_capture_item_with_sase<'a>(
         item,
         &directive_occurrences,
         template,
-        options.task_tag_catalog(),
     )
 }
 
@@ -2597,7 +2589,6 @@ fn finish_clip_ownership<'a>(
     item: &CaptureItem<'_>,
     directive_occurrences: &[super::directive::DirectiveOccurrence],
     is_template: bool,
-    tag_catalog: &TaskTagCatalog,
 ) -> Result<ParsedCaptureItemOutcome<'a>, CaptureItemParseError> {
     for line in &item.lines {
         super::directive::refuse_same_line_clip_duplicate(
@@ -2649,7 +2640,6 @@ fn finish_clip_ownership<'a>(
         parent_clip,
         parent_is_clip_list_header(item),
         is_template,
-        tag_catalog,
     )
     .map_err(|refusal| {
         CaptureItemParseError::coded(refusal.code, refusal.message)
@@ -4189,15 +4179,18 @@ fn parse_capture_item_masked<'a>(
         && sub_bullets.iter().any(|bullet| bullet.depth.is_first());
     // `@route+id &dep %c` keeps the target as owner: the line-owned `%c`
     // files clipboard notes on it, exactly like `@route+id %c`, so it is
-    // not a second action needing task text. Schedule, priority, and the
-    // other task-creation modifiers still need text.
+    // not a second action needing task text, and `%o:<tag>` beside those
+    // notes tags the target. Schedule, priority, and the other
+    // task-creation modifiers still need text.
     let clip_files_notes = matches!(kind, CaptureKind::SubBullet { .. });
+    let tags_need_text = !aggregate.task_tags.is_empty()
+        && !(clip_files_notes && aggregate.clip.is_some());
     let needs_text_modifiers = (aggregate.clip.is_some() && !clip_files_notes)
         || aggregate.scheduled_offset.is_some()
         || aggregate.priority_level.is_some()
         || aggregate.snooze.is_some()
         || aggregate.fresh.is_some()
-        || !aggregate.task_tags.is_empty();
+        || tags_need_text;
     debug_assert!(!needs_text_modifiers || has_creation_modifiers);
     if has_dependencies
         && parent_body_is_empty
@@ -4220,7 +4213,7 @@ fn parse_capture_item_masked<'a>(
     let sase_active = sase_scan.is_some_and(|scan| !scan.is_empty());
     let sase_clear_only = sase_scan
         .is_some_and(super::sase_block::CollectedSaseItem::is_clear_only);
-    let sase_snooze_or_deps = aggregate.snooze.is_some() || has_dependencies;
+    let snooze_present = aggregate.snooze.is_some();
     let kind = resolve_sub_bullet_kind_with_sase(
         kind,
         parent_body_is_empty,
@@ -4231,26 +4224,15 @@ fn parse_capture_item_masked<'a>(
         aggregate.fresh.is_some(),
         &aggregate.task_tags,
         route_for_multi_note.as_deref(),
-        options.task_tag_catalog(),
         sase_active,
         sase_clear_only,
-        sase_snooze_or_deps,
+        snooze_present,
     )?;
-    if matches!(
-        kind,
-        CaptureKind::TaskTag { .. } | CaptureKind::TaskSaseBlock { .. }
-    ) && item_dependencies.has_entries()
-    {
-        return Err(if matches!(kind, CaptureKind::TaskSaseBlock { .. }) {
-            if sase_clear_only {
-                super::sase_block::misplaced_sase_clear_error()
-            } else {
-                super::sase_block::existing_task_sase_mix_error()
-            }
-        } else {
-            super::super::task_tag_policy::existing_task_tag_mix_error()
-        });
-    }
+    refuse_marker_only_relationships(
+        &kind,
+        item_dependencies.has_entries(),
+        sase_clear_only,
+    )?;
     if matches!(kind, CaptureKind::PomodoroNote) {
         if aggregate.scheduled_offset.is_some() {
             return Err(pomodoro_note_schedule_conflict_error());
@@ -4398,21 +4380,26 @@ fn parse_capture_item_masked<'a>(
         && sub_bullets.is_empty()
         && matches!(kind, CaptureKind::SubBullet { .. })
     {
-        resolve_sub_bullet_kind_with_sase(
+        let kind = resolve_sub_bullet_kind_with_sase(
             kind,
             parent_body_is_empty,
-            !sase_active,
+            true,
             aggregate.scheduled_offset,
             aggregate.priority_level,
             aggregate.clip.is_some(),
             aggregate.fresh.is_some(),
             &aggregate.task_tags,
             route_for_multi_note.as_deref(),
-            options.task_tag_catalog(),
             sase_active,
             sase_clear_only,
-            sase_snooze_or_deps,
-        )?
+            snooze_present,
+        )?;
+        refuse_marker_only_relationships(
+            &kind,
+            item_dependencies.has_entries(),
+            sase_clear_only,
+        )?;
+        kind
     } else {
         kind
     };
@@ -4655,6 +4642,11 @@ pub(super) fn execution_item_dependencies(
 /// empty parent body, no authored children, and no other item-wide marker;
 /// an item that looks like a toggle but fails one of those still needs text,
 /// exactly like it always has. Every other kind passes through unchanged.
+///
+/// `%o:<tag>` and a recipe edit make a marker-only item a tag or recipe
+/// edit. Beside notes they stay out of the kind: the item files its notes
+/// under the same rules as without them, and the planner edits the task
+/// first.
 #[allow(clippy::too_many_arguments)]
 fn resolve_sub_bullet_kind_with_sase(
     kind: CaptureKind,
@@ -4666,10 +4658,9 @@ fn resolve_sub_bullet_kind_with_sase(
     fresh_present: bool,
     task_tags: &[super::model::TaskTagIntent],
     route: Option<&str>,
-    tag_catalog: &TaskTagCatalog,
     has_sase_op: bool,
     sase_clear_only: bool,
-    sase_has_snooze_or_deps: bool,
+    snooze_present: bool,
 ) -> Result<CaptureKind, String> {
     let no_other_item_markers = scheduled_offset.is_none()
         && priority_level.is_none()
@@ -4686,10 +4677,10 @@ fn resolve_sub_bullet_kind_with_sase(
             scheduled_offset,
             priority_level,
             fresh_present,
-            task_tags,
-            tag_catalog,
         )
     };
+    let files_notes =
+        !parent_body_is_empty || !sub_bullets_is_empty || clip_present;
     if matches!(kind, CaptureKind::TaskToggle { .. }) {
         if has_sase_op {
             return Err(if sase_clear_only {
@@ -4728,7 +4719,7 @@ fn resolve_sub_bullet_kind_with_sase(
                 && priority_level.is_none()
                 && !clip_present
                 && !fresh_present
-                && !sase_has_snooze_or_deps,
+                && !snooze_present,
             &tag_names,
         );
         if eligible {
@@ -4736,16 +4727,26 @@ fn resolve_sub_bullet_kind_with_sase(
                 block_id: block_id.clone(),
             });
         }
-        return Err(if sase_clear_only {
-            super::sase_block::misplaced_sase_clear_error()
-        } else {
-            super::sase_block::existing_task_sase_mix_error()
-        });
+        let shares_with_notes = files_notes
+            && route.is_some()
+            && super::sase_block::notes_item_takes_sase(
+                !parent_body_is_empty,
+                scheduled_offset.is_some() || priority_level.is_some(),
+                fresh_present || snooze_present,
+                &tag_names,
+            );
+        if !shares_with_notes {
+            return Err(if sase_clear_only {
+                super::sase_block::misplaced_sase_clear_error()
+            } else {
+                super::sase_block::existing_task_sase_mix_error()
+            });
+        }
     }
-    // `%o:<tag>` has a narrow existing-task exception. It remains a
-    // distinct kind so the planner can edit only the task line and cannot
-    // fall through to the Ensure-Next path.
+    // A marker-only `%o:<tag>` is a distinct kind so the planner edits only
+    // the task line and cannot fall through to the Ensure-Next path.
     if !task_tags.is_empty()
+        && !has_sase_op
         && let SubBulletTarget::BlockId(block_id) = &target
     {
         let eligible =
@@ -4766,15 +4767,13 @@ fn resolve_sub_bullet_kind_with_sase(
                 block_id: block_id.clone(),
             });
         }
-        // Keep the pre-existing existing-task shape refusal for authored
-        // note text and children. The tag-only diagnostic is for marker-only
-        // forms that mix `%o` with another task operation.
-        if parent_body_is_empty && sub_bullets_is_empty {
+        // With no note to file, `%o` shares a marker-only target with
+        // nothing else.
+        if !files_notes {
             return Err(
                 super::super::task_tag_policy::existing_task_tag_mix_error(),
             );
         }
-        return Ok(CaptureKind::SubBullet { target, section });
     }
     // Clipboard notes: a note-less `@route+id` (or `@route+id#drawer`)
     // whose only extra is `%c` files the clipboard as notes directly
@@ -4856,6 +4855,30 @@ fn resolve_sub_bullet_kind_with_sase(
         target,
         section: None,
     })
+}
+
+/// A marker-only tag or recipe edit takes no `&`/`*`/`~` link: those need a
+/// note beside them, so the link's own item stays one clear action.
+fn refuse_marker_only_relationships(
+    kind: &CaptureKind,
+    has_relationships: bool,
+    sase_clear_only: bool,
+) -> Result<(), String> {
+    if !has_relationships {
+        return Ok(());
+    }
+    match kind {
+        CaptureKind::TaskTag { .. } => {
+            Err(super::super::task_tag_policy::existing_task_tag_mix_error())
+        }
+        CaptureKind::TaskSaseBlock { .. } if sase_clear_only => {
+            Err(super::sase_block::misplaced_sase_clear_error())
+        }
+        CaptureKind::TaskSaseBlock { .. } => {
+            Err(super::sase_block::existing_task_sase_mix_error())
+        }
+        _ => Ok(()),
+    }
 }
 
 pub(super) fn parsed_capture_item_outcome<'a>(

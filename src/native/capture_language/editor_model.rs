@@ -980,6 +980,54 @@ pub(crate) struct EditorItemParse {
     /// Typed SASE block operation (`NoEdit`, `Set`, or `Clear`) with original
     /// UTF-8 source ranges.
     pub(crate) sase_block: super::sase_block::SaseBlockIntent,
+    /// A `%c` on one of this item's lines files clipboard notes.
+    pub(crate) has_clip: bool,
+}
+
+impl EditorItemParse {
+    /// Whether any span has a kind `wanted` accepts.
+    pub(crate) fn has_span(&self, wanted: impl Fn(SpanKind) -> bool) -> bool {
+        self.spans.iter().any(|span| wanted(span.kind))
+    }
+
+    /// Whether every destination of this item is an explicit `@route+id`
+    /// target, without a `!` toggle.
+    pub(crate) fn has_plus_target(&self) -> bool {
+        self.names_plus_target()
+            && !self
+                .local_destination_markers
+                .iter()
+                .any(|marker| marker.text.ends_with('!'))
+    }
+
+    /// Whether every destination of this item is written `@route+id`, as an
+    /// edit, a note, or a `!` toggle.
+    pub(crate) fn names_plus_target(&self) -> bool {
+        self.block_id.is_some()
+            && !self.local_destination_markers.is_empty()
+            && self
+                .local_destination_markers
+                .iter()
+                .all(|marker| marker.text.contains('+'))
+    }
+
+    /// Whether this item carries a recipe edit for an existing task.
+    pub(crate) fn edits_existing_recipe(&self) -> bool {
+        self.has_plus_target() && !self.sase_block.is_no_edit()
+    }
+
+    /// Whether this item files notes on the existing tasks it targets: a
+    /// same-line note, authored children, or clipboard notes.
+    pub(crate) fn files_notes(&self) -> bool {
+        self.mode == EditorMode::SubBullet
+            && self
+                .targets
+                .iter()
+                .all(|target| target.mode == EditorMode::SubBullet)
+            && (!self.body.trim().is_empty()
+                || !self.sub_bullets.is_empty()
+                || self.has_clip)
+    }
 }
 
 /// One admitted requirement's `req_marker` range and depth (1 is a direct

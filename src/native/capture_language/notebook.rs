@@ -1639,8 +1639,6 @@ fn finish_notebook_line_owned_clips(
         parent_clip,
         super::item::parent_is_clip_list_header(item),
         false,
-        // Notebook items carry no task tags, so the catalog is never read.
-        crate::native::task_tags::TaskTagCatalog::builtin_ref(),
     )
     .map_err(|refusal| {
         CaptureItemParseError::coded(refusal.code, refusal.message)

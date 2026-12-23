@@ -739,6 +739,48 @@ A first run showed every lane 5 to 17% slower. The cause was the copy of the bin
 the code: fresh copies of both builds came out even. Copy both binaries the same way
 just before an A/B.
 
+### Notes beside a tag or recipe (bob-cli-153)
+
+[One item can now hold notes and an edit](../capture.md#tags) for the same task. The
+parser decides that from the draft, so no menu or typing lane reads the vault for it.
+The preview stages the edit, files the notes, and scans the note once more to find the
+task's final line.
+
+Apollo release A/B, 2026-12-23: `b584263ce` versus this change, on a clean clone of the
+vault plus one note of 100 tasks. 110 runs per lane, in random order, with a second copy
+of the baseline as a control. The host was busy, and no Mac run was made, so these are
+floors.
+
+| Lane | Before p50 / p95 (ms) | Control p95 (ms) | After p50 / p95 (ms) | stdout bytes |
+| --- | ---: | ---: | ---: | ---: |
+| `parse-plain` | 8.5 / 10.9 | 12.0 | 8.1 / 11.5 | 178 |
+| Parse a task with two bullets | 8.4 / 11.2 | 11.4 | 7.8 / 10.9 | 376 |
+| Parse `@route+id %o:agent` | 8.6 / 11.3 | 12.5 | 8.2 / 11.3 | 414 |
+| TAGS menu, `@route+id %o:` | 9.4 / 12.5 | 12.8 | 8.6 / 12.2 | 1033 |
+| Tag expansion, `@route+id %o:a` | 9.2 / 12.8 | 13.0 | 8.8 / 12.1 | 670 |
+| MACHINE menu, `%o:agent %sase:` | 7.9 / 11.1 | 10.7 | 7.5 / 10.2 | 645 |
+| `%sa` rewrite | 8.3 / 11.2 | 11.2 | 7.5 / 11.1 | 239 |
+| `dry-run-plain` | 13.1 / 17.4 | 18.9 | 12.5 / 17.3 | 1013 |
+| Dry run of a tag | 22.8 / 32.3 | 31.1 | 23.1 / 29.4 | 1584 |
+| Dry run of two notes | 23.6 / 30.6 | 31.4 | 23.9 / 32.7 | 1903 |
+| Dry run of a tag and recipe | 24.7 / 31.9 | 33.1 | 24.4 / 31.1 | 1895 |
+
+**The 20% gate passes.** The largest p95 rise is 7%, inside the control's own spread, and
+every payload keeps its size. These drafts, each with two notes under the header, were
+refused before, so they have no baseline:
+
+| Draft with two notes | p50 / p95 (ms) | stdout bytes |
+| --- | ---: | ---: |
+| Parse, tag | 8.2 / 12.0 | 612 |
+| TAGS menu | 9.0 / 13.5 | 1033 |
+| Tag expansion | 10.4 / 13.7 | 670 |
+| MACHINE menu | 7.7 / 10.4 | 645 |
+| `%sa` rewrite | 8.1 / 11.3 | 411 |
+| Dry run, tag | 26.0 / 33.6 | 2173 |
+| Dry run, tag and recipe | 27.6 / 35.9 | 2500 |
+
+The notes add about 3 ms to a tag's dry run, well inside the 150 ms preview budget.
+
 ## Related
 
 - [Vault fact cache](vault-cache.md)

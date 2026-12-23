@@ -64,6 +64,7 @@ mod draft_backward;
 mod draft_forward;
 mod grammar;
 mod note_stamp_gate;
+mod notes_task_edits;
 mod placement;
 mod preview_context;
 mod project_links;

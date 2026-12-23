@@ -880,6 +880,7 @@ pub(super) fn plan_pomodoro_merge_item(
     Ok(PlannedCaptureItem {
         result: CaptureItemResult {
             existing_sase_block: None,
+            task_edit: None,
             machine: None,
             inferred_route: None,
             snooze: None,

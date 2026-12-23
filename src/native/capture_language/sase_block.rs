@@ -618,6 +618,16 @@ pub(crate) fn pre_scan_and_mask_item_tails(
     }
 }
 
+/// The part of one physical line that is not `%sase:` recipe text.
+pub(super) fn before_sase_tail(line: &str) -> &str {
+    if !line.contains("%sase:") {
+        return line;
+    }
+    scan_sase_tail_in_line(line, 0)
+        .and_then(|tail| line.get(..tail.delimiter_start))
+        .unwrap_or(line)
+}
+
 pub(crate) fn masked_item_view<'a>(
     item: &CaptureItem<'a>,
     masked_source: &'a str,
@@ -1000,7 +1010,7 @@ pub(crate) fn child_line_sase_error() -> String {
 }
 
 pub(crate) fn misplaced_sase_clear_error() -> String {
-    "`%sase!` clears an existing task's SASE block and requires a marker-only `@route+id` target (optionally with `%o:agent`)".to_string()
+    "`%sase!` clears an existing task's SASE block: put it on one `@route+id` target, with only `%o:agent` and notes for that task beside it".to_string()
 }
 
 pub(crate) fn sase_machine_clear_error(machine: &str, default: &str) -> String {
@@ -1010,7 +1020,7 @@ pub(crate) fn sase_machine_clear_error(machine: &str, default: &str) -> String {
 }
 
 pub(crate) fn existing_task_sase_mix_error() -> String {
-    "SASE edits on an existing task require a marker-only `@route+id` target (optionally with `%o:agent`) — remove extra text, drawers, retypes, toggles, child bullets, or other markers".to_string()
+    "a SASE edit on `@route+id` shares its item only with `%o:agent` and notes for that task (a drawer, `#type`, or `&`/`*`/`~` link needs those notes) — put anything else in a separate capture item".to_string()
 }
 
 pub(crate) fn missing_new_task_title_for_sase_error() -> String {
@@ -1018,7 +1028,8 @@ pub(crate) fn missing_new_task_title_for_sase_error() -> String {
 }
 
 pub(crate) fn unsupported_sase_shape_error() -> String {
-    "SASE blocks only belong on new tasks or clean `@route+id` existing-task edits".to_string()
+    "SASE blocks only belong on new tasks or an existing `@route+id` task"
+        .to_string()
 }
 
 pub(crate) fn multi_target_sase_error() -> String {
@@ -1026,7 +1037,9 @@ pub(crate) fn multi_target_sase_error() -> String {
         .to_string()
 }
 
-/// Shared existing-task `@route+id` eligibility check for SASE block edits.
+/// Shared eligibility check for a marker-only `@route+id` SASE block edit.
+/// An item that also files notes stays a sub-bullet and is judged by
+/// [`notes_item_takes_sase`].
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn existing_target_sase_eligible(
     has_route: bool,
@@ -1046,6 +1059,39 @@ pub(crate) fn existing_target_sase_eligible(
         && no_children
         && no_other_markers
         && sase_tag_names_allow(tag_names)
+}
+
+/// Whether an `@route+id` item that files notes may also carry one recipe
+/// edit. The notes themselves are checked by the notes form; this only keeps
+/// out what never shares an item with a recipe: a tag other than `agent`,
+/// `%f`, `%z`, and a schedule or priority spread over several notes. Strict
+/// and editor parsing ask it the same question.
+pub(crate) fn notes_item_takes_sase(
+    single_note: bool,
+    schedule_or_priority: bool,
+    fresh_or_snooze: bool,
+    tag_names: &[&str],
+) -> bool {
+    !fresh_or_snooze
+        && (single_note || !schedule_or_priority)
+        && sase_tag_names_allow(tag_names)
+}
+
+/// Whether a strict item files notes on an explicit `@route+id` target that
+/// may also take a recipe edit.
+fn strict_notes_item_takes_sase(parsed: &ParsedCaptureText) -> bool {
+    crate::native::task_tag_policy::files_notes_on_existing_task(parsed)
+        && notes_item_takes_sase(
+            !parsed.body.trim().is_empty(),
+            parsed.scheduled_offset.is_some()
+                || parsed.priority_level.is_some(),
+            parsed.fresh.is_some() || parsed.snooze.is_some(),
+            &parsed
+                .task_tags
+                .iter()
+                .map(|tag| tag.name.as_str())
+                .collect::<Vec<_>>(),
+        )
 }
 
 /// Strict-mode structural check for one parsed capture item carrying a SASE
@@ -1185,6 +1231,14 @@ pub(crate) fn finalize_strict_sase_block(
                 parsed.sase_block = SaseBlockIntent::Clear(*clear);
                 Ok(())
             }
+            CaptureKind::SubBullet { .. }
+                if forced_task.is_none()
+                    && forced_drawer.is_none()
+                    && strict_notes_item_takes_sase(parsed) =>
+            {
+                parsed.sase_block = SaseBlockIntent::Clear(*clear);
+                Ok(())
+            }
             _ => Err((MISPLACED_SASE_CLEAR_CODE, misplaced_sase_clear_error())),
         },
         SaseGesture::Set(set) => {
@@ -1200,12 +1254,10 @@ pub(crate) fn finalize_strict_sase_block(
                     unclosed_sase_block_error(),
                 ));
             }
-            let allow_empty =
-                matches!(&parsed.kind, CaptureKind::TaskSaseBlock { .. })
-                    && is_allowed_empty_sase_preload(
-                        set,
-                        allow_empty_sase_preload,
-                    );
+            let files_notes = strict_notes_item_takes_sase(parsed);
+            let allow_empty = (files_notes
+                || matches!(&parsed.kind, CaptureKind::TaskSaseBlock { .. }))
+                && is_allowed_empty_sase_preload(set, allow_empty_sase_preload);
             if set.payload.trim().is_empty()
                 && !is_machine_only_set(set)
                 && !allow_empty
@@ -1267,9 +1319,10 @@ pub(crate) fn finalize_strict_sase_block(
                         missing_new_task_title_for_sase_error(),
                     ));
                 }
+                CaptureKind::SubBullet { .. } if files_notes => {}
                 CaptureKind::SubBullet { .. } | CaptureKind::TaskTag { .. } => {
-                    // Any `@route+id` that stayed `SubBullet` / `TaskTag` while
-                    // carrying a SASE block mixed prose, drawer, tag, or children.
+                    // Any other `@route+id` that stayed `SubBullet` / `TaskTag`
+                    // mixed the recipe with something that is not a note.
                     let _ = item;
                     return Err((
                         UNSUPPORTED_SASE_BLOCK_CODE,
@@ -1382,12 +1435,17 @@ pub(crate) fn finalize_editor_sase_block(
             if editor_existing_target_sase_eligible(parsed, tag_names) {
                 parsed.sase_block = SaseBlockIntent::Clear(*clear);
             } else {
+                let (code, message) = if editor_targets_several_tasks(parsed) {
+                    (UNSUPPORTED_SASE_BLOCK_CODE, multi_target_sase_error())
+                } else {
+                    (MISPLACED_SASE_CLEAR_CODE, misplaced_sase_clear_error())
+                };
                 push_unique_diag(
                     &mut parsed.diagnostics,
                     Diagnostic {
                         severity: Severity::Error,
-                        code: MISPLACED_SASE_CLEAR_CODE,
-                        message: misplaced_sase_clear_error(),
+                        code,
+                        message,
                         range: Some(clear.range),
                         rewrite: None,
                     },
@@ -1446,6 +1504,9 @@ pub(crate) fn finalize_editor_sase_block(
                 editor_shape_allows_sase_set(parsed, item, tag_names);
             if !eligible_shape {
                 let (code, message) = match parsed.mode {
+                    _ if editor_targets_several_tasks(parsed) => {
+                        (UNSUPPORTED_SASE_BLOCK_CODE, multi_target_sase_error())
+                    }
                     EditorMode::NotePull => (
                         INVALID_SASE_BLOCK_CODE,
                         missing_new_task_title_for_sase_error(),
@@ -1468,11 +1529,6 @@ pub(crate) fn finalize_editor_sase_block(
                         UNSUPPORTED_SASE_BLOCK_CODE,
                         existing_task_sase_mix_error(),
                     ),
-                    _ if !parsed.targets.is_empty()
-                        && parsed.block_id.is_some() =>
-                    {
-                        (UNSUPPORTED_SASE_BLOCK_CODE, multi_target_sase_error())
-                    }
                     _ => (
                         UNSUPPORTED_SASE_BLOCK_CODE,
                         unsupported_sase_shape_error(),
@@ -1574,8 +1630,14 @@ fn editor_shape_allows_sase_set(
     }) {
         return false;
     }
+    if editor_targets_several_tasks(parsed) {
+        return false;
+    }
     match parsed.mode {
-        EditorMode::TaskSaseBlock => {
+        EditorMode::TaskSaseBlock | EditorMode::SubBullet => {
+            editor_existing_target_sase_eligible(parsed, tag_names)
+        }
+        EditorMode::Incomplete if parsed.has_plus_target() => {
             editor_existing_target_sase_eligible(parsed, tag_names)
         }
         EditorMode::Task => {
@@ -1609,22 +1671,58 @@ fn editor_shape_allows_sase_set(
     }
 }
 
+/// A run of existing tasks: a recipe edit takes exactly one of them.
+fn editor_targets_several_tasks(parsed: &EditorItemParse) -> bool {
+    parsed.targets.len() > 1 && parsed.block_id.is_some()
+}
+
 fn editor_existing_target_sase_eligible(
     parsed: &EditorItemParse,
     tag_names: &[&str],
 ) -> bool {
-    parsed.mode == EditorMode::TaskSaseBlock
-        && parsed.route.is_some()
-        && parsed.block_id.is_some()
-        && parsed.section.is_none()
-        && parsed.body.trim().is_empty()
-        && parsed.sub_bullets.is_empty()
-        && parsed.dependencies.is_empty()
-        && parsed.blocked_tasks.is_empty()
-        && parsed.relations.is_empty()
-        && parsed.targets.is_empty()
-        && !editor_has_disallowed_existing_sase_span(&parsed.spans)
-        && sase_tag_names_allow(tag_names)
+    if parsed.route.is_none()
+        || parsed.block_id.is_none()
+        || !parsed.targets.is_empty()
+    {
+        return false;
+    }
+    match parsed.mode {
+        EditorMode::TaskSaseBlock => {
+            parsed.section.is_none()
+                && parsed.body.trim().is_empty()
+                && parsed.sub_bullets.is_empty()
+                && parsed.dependencies.is_empty()
+                && parsed.blocked_tasks.is_empty()
+                && parsed.relations.is_empty()
+                && !editor_has_disallowed_existing_sase_span(&parsed.spans)
+                && sase_tag_names_allow(tag_names)
+        }
+        // The notes form checks its own notes; an item that is still being
+        // typed (`- #`, `%o:`) is not judged for the notes it lacks.
+        EditorMode::SubBullet | EditorMode::Incomplete => {
+            (parsed.mode == EditorMode::Incomplete || parsed.files_notes())
+                && parsed.has_plus_target()
+                && !parsed.has_span(|kind| {
+                    matches!(
+                        kind,
+                        SpanKind::TaskToggleExplicitToggle
+                            | SpanKind::PomodoroStart
+                            | SpanKind::PomodoroClose
+                    )
+                })
+                && notes_item_takes_sase(
+                    !parsed.body.trim().is_empty(),
+                    parsed.has_span(|kind| {
+                        matches!(kind, SpanKind::Schedule | SpanKind::Priority)
+                    }),
+                    parsed.has_span(|kind| {
+                        matches!(kind, SpanKind::Fresh | SpanKind::Snooze)
+                    }),
+                    tag_names,
+                )
+        }
+        _ => false,
+    }
 }
 
 fn editor_has_disallowed_existing_sase_span(spans: &[Span]) -> bool {

@@ -189,6 +189,11 @@ fn enabled_rows_reparse_clean_and_disabled_rows_reparse_with_an_error() {
         ("Fix #hide sink #on %o:", 22),
         ("Fix sink\n- note %o:", 19),
         ("%o: Fix sink #agent", 3),
+        ("@jobs+later %o:\n- note", 15),
+        ("note #agent @jobs+later %o:off %o:", 34),
+        ("@jobs+later %o: %sase: #plan\n- note", 15),
+        ("@jobs+later! %o:", 16),
+        ("@jobs:later %o:\n- note", 15),
     ] {
         let value = tags_at(raw, cursor);
         let (start, end) = (value.replacement.start, value.replacement.end);
@@ -610,8 +615,9 @@ fn existing_task_ineligible_shapes_never_expand() {
     for raw in [
         "@jobs:later %o:h",
         "@jobs+later! %o:h",
-        "@jobs+later note %o:h",
-        "@jobs+later %o:h\n- child",
+        // The caret ends the child line, which tags nothing.
+        "@jobs+later\n- child %o:h",
+        "@jobs+later %f note %o:h",
         "@jobs+later %s1 %o:h",
         "@jobs+later #FIX %o:h",
         "@jobs+later #Notes %o:h",
@@ -620,6 +626,65 @@ fn existing_task_ineligible_shapes_never_expand() {
     ] {
         assert!(tags_at(raw, raw.len()).auto_apply.is_none(), "{raw:?}");
     }
+}
+
+/// Tags beside notes for an existing task go on that task, so every row is
+/// open whatever the note says, and one letter expands on the header with the
+/// notes still below the caret.
+#[test]
+fn notes_on_an_existing_task_keep_the_tags_menu_open() {
+    for marked in [
+        "@jobs+later %o:h|\n- one\n- two",
+        "@jobs+later#Notes %o:h|\n- one",
+        "note @jobs+later %o:h|",
+        "note about #hide @jobs+later %o:h|\n- one",
+        "@jobs+later %c %o:h|",
+        "@jobs+a @jobs+b %o:h|\n- one",
+    ] {
+        let cursor = marked.find('|').expect("caret");
+        let raw = marked.replacen('|', "", 1);
+        let value = tags_at(&raw, cursor);
+        let proposal = value.auto_apply.as_ref().expect(marked);
+        assert_eq!(
+            rows_of(&value)[proposal.index].replacement,
+            "%o:hide",
+            "{marked:?}"
+        );
+        assert_applied_parses_clean(&raw, &value);
+
+        let open = raw.replacen("%o:h", "%o:", 1);
+        for row in rows_of(&tags_at(&open, cursor - 1)) {
+            assert_eq!(row.disabled_reason, None, "{marked:?}: {row:?}");
+        }
+    }
+
+    // Recipe text is opaque: a tag it mentions is no sibling directive.
+    for raw in [
+        "@jobs+later %o: %sase: #plan %o:agent %o:off\n- one",
+        "@jobs+later %o: %sase: #plan %o:agent",
+    ] {
+        let value = tags_at(raw, raw.find("%o:").unwrap() + 3);
+        let rows = rows_of(&value);
+        assert_eq!(reason(rows, "agent"), None, "{raw:?}");
+        // A recipe on an existing task shares its item with `agent` alone.
+        assert!(reason(rows, "hide").is_some(), "{raw:?}");
+    }
+    for marked in [
+        "@jobs+later %o:a| %sase: #x\n- one",
+        "@jobs+later %o:a| %sase: #x",
+    ] {
+        let cursor = marked.find('|').expect("caret");
+        let raw = marked.replacen('|', "", 1);
+        let value = tags_at(&raw, cursor);
+        assert!(value.auto_apply.is_some(), "{marked:?}: {value:?}");
+        assert_applied_parses_clean(&raw, &value);
+    }
+
+    // Two siblings from one group still conflict.
+    let raw = "@jobs+later %o:off %o:\n- one";
+    let value = tags_at(raw, 22);
+    assert!(reason(rows_of(&value), "on").is_some());
+    assert_eq!(reason(rows_of(&value), "agent"), None);
 }
 
 #[test]

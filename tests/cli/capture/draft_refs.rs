@@ -136,7 +136,7 @@ fn capture_json(vault: &std::path::Path, draft: &str) -> serde_json::Value {
 fn parse_reports_anchor_draft_ref_json() {
     let json = parse_json("@bob\n- A &^b\n- B ^b\n");
     assert_eq!(json["ok"], true);
-    assert_eq!(json["grammar"], 58);
+    assert_eq!(json["grammar"], 59);
     let items = json["items"].as_array().expect("items");
     assert_eq!(items.len(), 2);
     let dependencies =

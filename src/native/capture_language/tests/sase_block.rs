@@ -66,7 +66,7 @@ fn sase_directive_spans(parse: &EditorParse) -> Vec<(usize, usize)> {
 
 #[test]
 fn public_grammar_keeps_sase_blocks_compatible() {
-    assert_eq!(GRAMMAR_REVISION, 58);
+    assert_eq!(GRAMMAR_REVISION, 59);
     let strict = parse_capture_text_with_options(
         "@work Fix %sase: #plan",
         None,
@@ -704,12 +704,13 @@ fn incomplete_open_fence_misplaced_clear_and_unsupported_shapes_never_fall_throu
     for bad_clear in [
         "Fix bug %sase!",
         "@work Fix bug %sase!",
-        "@work+focus-1 Extra %sase!",
         "@work+focus-1! %sase!",
         "@work+focus-1#notes %sase!",
         "@work+focus-1 #fix %sase!",
         "@work+focus-1 %o:off %sase!",
         "@work+focus-1 &a:b %sase!",
+        "@work:focus-1 %sase!\n- note",
+        "@work+focus-1 %o:off %sase!\n- note",
         "%sase!",
     ] {
         let err = exec_sase_coded(bad_clear).expect_err(bad_clear);
@@ -760,7 +761,6 @@ fn incomplete_open_fence_misplaced_clear_and_unsupported_shapes_never_fall_throu
         "@work\n```sase\n#plan\n```",
         "@work %sase: #plan",
         "%sase: #plan",
-        "@work+focus-1 Extra prose %sase: #plan",
         "@work+focus-1#notes %sase: #plan",
         "@work+focus-1! %sase: #plan",
         "@work+focus-1 #fix %sase: #plan",
@@ -769,9 +769,13 @@ fn incomplete_open_fence_misplaced_clear_and_unsupported_shapes_never_fall_throu
         "@work+focus-1 %f %sase: #plan",
         "@work+focus-1 %z:2d %sase: #plan",
         "@work+focus-1 &a:b %sase: #plan",
-        "@work+focus-1\n- child\n```sase\n#plan\n```",
-        "@work+focus-1 %sase: #plan\n- [ ] req",
+        "@work+focus-1 %o:off %sase: #plan\n- note",
+        "@work+focus-1 %s3 %sase: #plan\n- one\n- two",
+        "@work+focus-1 %f %sase: #plan\n- note",
+        "@work+focus-1 %z:2d %sase: #plan\n- note",
+        "@work+focus-1! %sase: #plan\n- note",
         "@work+a @work+b %sase: #plan",
+        "@work+a @work+b %sase: #plan\n- note",
         "@work:focus-1 %sase: #plan",
         "^work:focus-1\n```sase\n#plan\n```",
         "@work#Section\n- Note bullet %sase: #plan",
@@ -844,8 +848,9 @@ fn empty_sase_preload_option_permits_only_inline_task_sase_block() {
         "@work Fix %sase:",
         "@work+preview\n```sase\n   \n```",
         "@work+preview %sase",
-        "@work+preview Extra %sase:",
         "@work+preview %o:off %sase:",
+        "@work+preview %o:off %sase:\n- note",
+        "@work+preview\n- note\n```sase\n```",
     ] {
         assert!(
             parse_capture_text_with_options(
@@ -856,6 +861,132 @@ fn empty_sase_preload_option_permits_only_inline_task_sase_block() {
             )
             .is_err(),
             "preload option must still refuse {disallowed:?}"
+        );
+    }
+}
+
+/// An item that files notes on `@route+id` keeps its `sub_bullet` shape and
+/// carries the recipe edit beside them, the same in both parsers.
+#[test]
+fn notes_on_an_existing_task_share_the_item_with_one_recipe_edit() {
+    for (raw, payload, note, rows) in [
+        ("@work+id %sase: #plan\n- One\n- Two", Some("#plan"), "", 2),
+        (
+            "@work+id %sase: #plan\n- #ideas\n  - Deep",
+            Some("#plan"),
+            "",
+            2,
+        ),
+        ("@work+id %sase: #plan\n- [ ] A req", Some("#plan"), "", 1),
+        ("@work+id#ideas %sase: #plan\n- One", Some("#plan"), "", 1),
+        ("Note @work+id %sase: #plan", Some("#plan"), "Note", 0),
+        ("Note @work+id %s2 %sase: #plan", Some("#plan"), "Note", 0),
+        ("Note @work+id %o:agent %sase!\n- One", None, "Note", 1),
+        ("@work+id %c %sase: #plan %c", Some("#plan %c"), "", 0),
+        ("@work+id &other:dep %c %o:agent %sase!", None, "", 0),
+        ("@work+id #fix %o:agent %sase!\n- One", None, "", 1),
+        ("@work+id\n```sase\n#plan\n```\n- One", Some("#plan"), "", 1),
+        (
+            "@work+id\n- One\n```sase\n#plan\n```\n- Two",
+            Some("#plan"),
+            "",
+            2,
+        ),
+        ("@work+id\n- One\n```sase\n#plan\n```", Some("#plan"), "", 1),
+    ] {
+        let parsed = exec_sase_item(raw).expect(raw);
+        assert!(
+            matches!(
+                &parsed.kind,
+                CaptureKind::SubBullet {
+                    target: SubBulletTarget::BlockId(id),
+                    ..
+                } if id == "id"
+            ),
+            "{raw}: {parsed:?}"
+        );
+        assert_eq!(parsed.body, note, "{raw}");
+        assert_eq!(parsed.sub_bullets.len(), rows, "{raw}");
+        match payload {
+            Some(payload) => assert_eq!(
+                parsed.sase_block.set().expect(raw).payload,
+                payload,
+                "{raw}"
+            ),
+            None => assert!(parsed.sase_block.clear().is_some(), "{raw}"),
+        }
+        let editor = edit_sase(raw);
+        let item = &editor.items[0];
+        assert!(item.diagnostics.is_empty(), "{raw}: {item:?}");
+        assert_eq!(item.mode, EditorMode::SubBullet, "{raw}");
+        assert_eq!(item.sase_block, parsed.sase_block, "{raw}");
+        assert_eq!(item.sub_bullets.len(), rows, "{raw}");
+    }
+}
+
+/// Empty rows supply no notes, so the item is still a marker-only edit, and
+/// an unfinished row never makes a valid recipe look wrong.
+#[test]
+fn placeholder_rows_never_turn_a_recipe_edit_into_an_error() {
+    for (raw, mode) in [
+        ("@work+id %sase: #plan\n- ", EditorMode::TaskSaseBlock),
+        ("@work+id %sase: #plan\n- [ ] ", EditorMode::TaskSaseBlock),
+        (
+            "@work+id %o:agent %sase!\n- [ ] ",
+            EditorMode::TaskSaseBlock,
+        ),
+        ("@work+id %o:agent\n- [ ] ", EditorMode::TaskTag),
+        (
+            "@work+id %sase: #plan\n- [ ] \n- One",
+            EditorMode::SubBullet,
+        ),
+    ] {
+        let parsed = exec_sase_item(raw).expect(raw);
+        let same_shape = match &parsed.kind {
+            CaptureKind::TaskSaseBlock { .. } => EditorMode::TaskSaseBlock,
+            CaptureKind::TaskTag { .. } => EditorMode::TaskTag,
+            CaptureKind::SubBullet { .. } => EditorMode::SubBullet,
+            other => panic!("{raw}: {other:?}"),
+        };
+        assert_eq!(same_shape, mode, "{raw}");
+        let item = &edit_sase(raw).items[0];
+        assert_eq!(item.mode, mode, "{raw}");
+        assert!(item.diagnostics.is_empty(), "{raw}: {item:?}");
+    }
+    // A relationship still needs a real note beside the edit.
+    for raw in [
+        "@work+id &other:dep %o:agent\n- [ ] ",
+        "@work+id &other:dep %sase: #plan\n- [ ] ",
+        "@work+id &other:dep %sase!\n- ",
+    ] {
+        assert!(exec_sase_item(raw).is_err(), "{raw}");
+        assert!(
+            !edit_sase(raw).items[0].diagnostics.is_empty(),
+            "{raw}: editor"
+        );
+    }
+    for raw in [
+        "@work+id %sase: #plan\n- #",
+        "@work+id %o:agent %sase!\n- #",
+        "@work+id %o:agent\n- #",
+        "@work+id %sase:\n- One",
+        "Note @work+id %o:agent %sase:",
+        "@work+id\n- One\n```sase\n#plan",
+    ] {
+        let item = &edit_sase(raw).items[0];
+        assert_eq!(item.mode, EditorMode::Incomplete, "{raw}");
+        assert!(item.diagnostics.is_empty(), "{raw}: {item:?}");
+        assert!(exec_sase_item(raw).is_err(), "{raw}");
+    }
+    assert_eq!(
+        edit_sase("@work+id %sase:\n- One").items[0].needs,
+        [Need::SasePayload]
+    );
+    // `- #` still names its drawer menu's target beside either edit.
+    for raw in ["@work+id %o:agent\n- #", "@work+id %sase!\n- #"] {
+        assert!(
+            edit_sase(raw).items[0].drawer_bullet_target.is_some(),
+            "{raw}"
         );
     }
 }

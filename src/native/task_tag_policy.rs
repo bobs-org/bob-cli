@@ -10,7 +10,8 @@
 //! the directive-neutral `capture_shape` helper alongside the `%f` policy.
 
 use crate::native::capture_language::{
-    EditorItemParse, EditorMode, ParsedCaptureText, SpanKind, TaskTagIntent,
+    CaptureKind, EditorItemParse, EditorMode, ParsedCaptureText, SpanKind,
+    SubBulletTarget, TaskTagIntent,
 };
 use crate::native::capture_shape::{
     shape_of_editor, shape_of_kind, CaptureShape,
@@ -21,7 +22,9 @@ use crate::native::task_tags::{
 use crate::native::{agent_tags, clock_tags};
 
 /// Pure shape refusal: reject every writer that does not create exactly one
-/// ordinary new task on the owning line, plus the new-project refusal.
+/// ordinary new task on the owning line, plus the new-project refusal. An
+/// explicit `@route+id` target is the exception: it takes the tag alone or
+/// beside the notes the item files on it.
 /// Returns the refusal message, naming what the item actually writes. Has
 /// no scope check: recurring, PRE/POST, hidden, and daily-note
 /// destinations all accept task tags, because a tag is valid on any task
@@ -33,14 +36,29 @@ pub(crate) fn reject_shape(
 ) -> Option<String> {
     // This kind is built only after the explicit plus-target and
     // marker-only proof in `resolve_sub_bullet_kind`.
-    if matches!(
-        parsed.kind,
-        crate::native::capture_language::CaptureKind::TaskTag { .. }
-    ) {
+    if matches!(parsed.kind, CaptureKind::TaskTag { .. })
+        || files_notes_on_existing_task(parsed)
+    {
         return None;
     }
     let shape = shape_of_kind(&parsed.kind, parsed.body.trim().is_empty());
     refuse_shape(shape, token, Some(tag))
+}
+
+/// Whether a strict item files notes on an explicit `@route+id` target: its
+/// typed tags then go on that task, not on the note.
+pub(crate) fn files_notes_on_existing_task(parsed: &ParsedCaptureText) -> bool {
+    parsed.route.is_some()
+        && matches!(
+            parsed.kind,
+            CaptureKind::SubBullet {
+                target: SubBulletTarget::BlockId(_),
+                ..
+            }
+        )
+        && (!parsed.body.trim().is_empty()
+            || !parsed.sub_bullets.is_empty()
+            || parsed.has_clip_site())
 }
 
 /// The completion probe has editor semantics rather than a strict capture
@@ -52,7 +70,18 @@ pub(crate) fn reject_editor_shape(
     token: &str,
     tag: Option<&TaskTagEntry>,
 ) -> Option<String> {
-    if existing_task_tag_item_eligible(item) {
+    // A recipe on an existing task shares its item with `agent` alone.
+    if item.edits_existing_recipe()
+        && tag.is_some_and(|tag| tag.name != crate::native::task_tags::AGENT)
+    {
+        return Some(
+            crate::native::capture_language::existing_task_sase_mix_error(),
+        );
+    }
+    if existing_task_tag_item_eligible(item)
+        || existing_task_notes_item_eligible(item)
+        || item.mode == EditorMode::TaskSaseBlock
+    {
         return None;
     }
     let Some(shape) = shape_of_editor(item.mode, item.body.trim().is_empty())
@@ -129,6 +158,42 @@ pub(crate) fn existing_task_tag_item_eligible(item: &EditorItemParse) -> bool {
     }
 }
 
+/// Editor twin of [`files_notes_on_existing_task`]: an item that files notes
+/// on explicit `@route+id` targets and holds none of the markers `%o` never
+/// shares an item with. The typed tags go on those tasks, so nothing in the
+/// notes can repeat or conflict with them.
+pub(crate) fn existing_task_notes_item_eligible(
+    item: &EditorItemParse,
+) -> bool {
+    item.route.is_some()
+        && item.files_notes()
+        && item.has_plus_target()
+        && !item.has_span(|kind| {
+            matches!(
+                kind,
+                SpanKind::TaskToggleExplicitToggle
+                    | SpanKind::Snooze
+                    | SpanKind::Fresh
+                    | SpanKind::PomodoroStart
+                    | SpanKind::PomodoroClose
+            )
+        })
+}
+
+/// Why a complete existing-task item refuses its typed tags, or `None` when
+/// the target takes them.
+pub(crate) fn existing_task_refusal(
+    item: &EditorItemParse,
+    token: &str,
+) -> Option<String> {
+    let refusal = reject_editor_shape(item, token, None)?;
+    Some(if item.names_plus_target() {
+        existing_task_tag_mix_error()
+    } else {
+        refusal
+    })
+}
+
 /// Shared structural proof used by strict parsing and the editor's
 /// token-removed completion probe.
 pub(crate) fn existing_target_tag_eligible(
@@ -148,7 +213,7 @@ pub(crate) fn existing_target_tag_eligible(
 }
 
 pub(crate) fn existing_task_tag_mix_error() -> String {
-    "`%o:<tag>` on an existing task is tag-only: keep it on a marker-only `@route+id` line; put other work in a separate capture item".to_string()
+    "`%o:<tag>` on `@route+id` shares its item only with a SASE edit and notes for that task (a drawer, `#type`, or `&`/`*`/`~` link needs those notes) — put anything else in a separate capture item".to_string()
 }
 
 /// Existing-task refusal copy: a task-tag directive creates, never edits.
@@ -676,6 +741,99 @@ mod tests {
         ] {
             assert!(
                 !existing_task_tag_item_eligible(&editor_item(raw)),
+                "{raw:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn notes_items_take_a_tag_only_on_explicit_plus_targets() {
+        for raw in [
+            "@jobs+later note",
+            "note about #hide @jobs+later",
+            "@jobs+later\n- child",
+            "@jobs+later#Notes\n- child",
+            "@jobs+later %c",
+            "@jobs+later #FIX\n- child",
+            "@jobs+later &other:dep\n- child",
+            "@jobs+a @jobs+b\n- child",
+        ] {
+            let item = editor_item(raw);
+            assert!(existing_task_notes_item_eligible(&item), "{raw:?}");
+            assert_eq!(
+                reject_editor_shape(&item, "%o:hide", Some(entry("hide"))),
+                None,
+                "{raw:?}"
+            );
+            let end = raw.find('\n').unwrap_or(raw.len());
+            let tagged = format!("{} %o:hide{}", &raw[..end], &raw[end..]);
+            let item = editor_item(&tagged);
+            assert!(item.diagnostics.is_empty(), "{tagged:?}: {item:?}");
+        }
+        for raw in [
+            "@jobs+later",
+            "@jobs+later#Notes",
+            "@jobs:later\n- child",
+            "^jobs:later\n- child",
+            "@jobs+later!\n- child",
+            "@jobs+a @jobs+b!\n- child",
+            "@jobs+later %z:2d\n- child",
+            "@jobs+later %f\n- child",
+            "@jobs New task\n- child",
+        ] {
+            assert!(
+                !existing_task_notes_item_eligible(&editor_item(raw)),
+                "{raw:?}"
+            );
+        }
+        // A recipe on an existing task leaves room for `agent` alone.
+        for raw in ["@jobs+later %sase: #x", "@jobs+later %sase!\n- child"] {
+            let item = editor_item(raw);
+            assert_eq!(
+                reject_editor_shape(&item, "%o:agent", Some(entry(AGENT))),
+                None,
+                "{raw:?}"
+            );
+            assert_eq!(
+                reject_editor_shape(&item, "%o:hide", Some(entry("hide"))),
+                Some(capture_language::existing_task_sase_mix_error()),
+                "{raw:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_editor_reports_a_tag_no_existing_task_action_takes() {
+        for (raw, mixed) in [
+            ("@jobs+later! %o:hide", true),
+            ("@jobs+later &other:dep %o:hide", true),
+            ("@jobs+later #FIX %o:hide", true),
+            ("@jobs+later %f %o:hide\n- child", true),
+            ("@jobs:later %o:hide", false),
+            ("^jobs:later %o:hide\n- child", false),
+        ] {
+            let item = editor_item(raw);
+            let error = item
+                .diagnostics
+                .iter()
+                .find(|found| found.code == "task_tag_not_applicable")
+                .unwrap_or_else(|| panic!("{raw:?}: {item:?}"));
+            assert_eq!(
+                error.message == existing_task_tag_mix_error(),
+                mixed,
+                "{raw:?}: {}",
+                error.message
+            );
+            let (start, end) = error.range.expect("range");
+            assert_eq!(&raw[start..end], "hide");
+        }
+        // An unfinished item is not judged yet.
+        for raw in ["@jobs+later#Notes %o:hide", "@jobs+ %o:hide"] {
+            assert!(
+                !editor_item(raw)
+                    .diagnostics
+                    .iter()
+                    .any(|found| found.code == "task_tag_not_applicable"),
                 "{raw:?}"
             );
         }

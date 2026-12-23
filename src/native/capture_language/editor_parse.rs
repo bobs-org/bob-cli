@@ -320,8 +320,18 @@ pub(super) fn parse_editor_line_with<'a>(
     // read (code spans and Markdown links ignored, child lines never
     // count). Child-line and same-line directive duplicates already
     // reported via `apply_line_task_directives`; only report the line's
-    // existing tags here.
-    if !child_line {
+    // existing tags here. On `@route+id` the tag goes on that task, so the
+    // note's own words never conflict with it.
+    let tags_an_existing_task = marker_text
+        .as_deref()
+        .is_some_and(|text| text.contains('+') && !text.ends_with('!'))
+        && matches!(
+            &selected,
+            Some((_, TokenParse::Marker(marker)))
+                if marker.mode == EditorMode::SubBullet
+                    && marker.block_id.is_some()
+        );
+    if !child_line && !tags_an_existing_task {
         for occurrence in occurrences.iter() {
             let span = occurrence.span();
             if span.start < line_base || span.end > line_end {
@@ -2369,6 +2379,7 @@ pub(super) fn parse_editor_task_link_item<'a>(
             targets: Vec::new(),
             merge_in: None,
             req_markers: Vec::new(),
+            has_clip: false,
             sase_block: super::sase_block::SaseBlockIntent::NoEdit,
         },
         declarations: Vec::new(),
@@ -2439,6 +2450,7 @@ pub(super) fn parse_editor_caret_goto_item<'a>(
             targets: Vec::new(),
             merge_in: None,
             req_markers: Vec::new(),
+            has_clip: false,
             sase_block: super::sase_block::SaseBlockIntent::NoEdit,
         },
         declarations: Vec::new(),
@@ -2498,6 +2510,7 @@ pub(super) fn parse_editor_note_goto_item<'a>(
             targets: Vec::new(),
             merge_in: None,
             req_markers: Vec::new(),
+            has_clip: false,
             sase_block: super::sase_block::SaseBlockIntent::NoEdit,
         },
         declarations: Vec::new(),
@@ -2557,6 +2570,7 @@ pub(super) fn parse_editor_task_goto_item<'a>(
             targets: Vec::new(),
             merge_in: None,
             req_markers: Vec::new(),
+            has_clip: false,
             sase_block: super::sase_block::SaseBlockIntent::NoEdit,
         },
         declarations: Vec::new(),
@@ -2782,6 +2796,7 @@ fn whole_item_bang<'a>(
             targets: Vec::new(),
             merge_in: None,
             req_markers: Vec::new(),
+            has_clip: false,
             sase_block: super::sase_block::SaseBlockIntent::NoEdit,
         },
         declarations: Vec::new(),
@@ -2860,6 +2875,7 @@ pub(super) fn parse_editor_parent_task_item<'a>(
             targets: Vec::new(),
             merge_in: None,
             req_markers: Vec::new(),
+            has_clip: false,
             sase_block: super::sase_block::SaseBlockIntent::NoEdit,
         },
         declarations: Vec::new(),
@@ -2959,6 +2975,7 @@ fn parse_editor_ref_item<'a>(
                 targets: Vec::new(),
                 merge_in: None,
                 req_markers: Vec::new(),
+                has_clip: false,
                 sase_block: super::sase_block::SaseBlockIntent::NoEdit,
             },
             declarations: Vec::new(),
@@ -3043,6 +3060,7 @@ fn parse_editor_ref_item<'a>(
                 targets: Vec::new(),
                 merge_in: None,
                 req_markers: Vec::new(),
+                has_clip: false,
                 sase_block: super::sase_block::SaseBlockIntent::NoEdit,
             },
             declarations: Vec::new(),
@@ -3101,6 +3119,7 @@ fn record_editor_outcome<'a>(
             targets: Vec::new(),
             merge_in: None,
             req_markers: Vec::new(),
+            has_clip: false,
             sase_block: super::sase_block::SaseBlockIntent::NoEdit,
         },
         declarations: Vec::new(),
@@ -3177,6 +3196,7 @@ fn notebook_editor_outcome<'a>(
             targets: Vec::new(),
             merge_in: None,
             req_markers: Vec::new(),
+            has_clip: false,
             sase_block: super::sase_block::SaseBlockIntent::NoEdit,
         },
         declarations: Vec::new(),
@@ -3270,6 +3290,7 @@ pub(super) fn parse_editor_item_top_inner<'a>(
                     targets: Vec::new(),
                     merge_in: None,
                     req_markers: Vec::new(),
+                    has_clip: false,
                     sase_block: super::sase_block::SaseBlockIntent::NoEdit,
                 },
                 declarations: Vec::new(),
@@ -3315,9 +3336,59 @@ pub(super) fn parse_editor_item_top_inner<'a>(
             true,
             &tag_names,
         );
+        attach_refused_task_tag(&mut outcome.item, item.source);
         return outcome;
     }
-    parse_editor_item_top_core(item, options, false)
+    let mut outcome = parse_editor_item_top_core(item, options, false);
+    attach_refused_task_tag(&mut outcome.item, item.source);
+    outcome
+}
+
+/// Report a typed `%o:<tag>` that `bob capture` refuses because this
+/// existing-task item does something a tag never shares an item with. The
+/// notes form and a marker-only tag edit pass; an item that is still
+/// missing something, or already holds an error, says nothing more.
+fn attach_refused_task_tag(parsed: &mut EditorItemParse, source: &str) {
+    if parsed.route.is_none()
+        || parsed.block_id.is_none()
+        || !parsed.needs.is_empty()
+        || !matches!(
+            parsed.mode,
+            EditorMode::SubBullet
+                | EditorMode::TaskTag
+                | EditorMode::TaskToggle
+                | EditorMode::TaskDependency
+                | EditorMode::PomodoroLink
+        )
+        || parsed
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.severity == Severity::Error)
+    {
+        return;
+    }
+    let Some((start, end)) = parsed
+        .spans
+        .iter()
+        .find(|span| span.kind == SpanKind::TaskTag)
+        .map(|span| (span.start, span.end))
+    else {
+        return;
+    };
+    let name = source.get(start..end).unwrap_or_default();
+    let Some(message) = super::super::task_tag_policy::existing_task_refusal(
+        parsed,
+        &format!("%o:{name}"),
+    ) else {
+        return;
+    };
+    parsed.diagnostics.push(Diagnostic {
+        severity: Severity::Error,
+        code: super::directive::TASK_TAG_NOT_APPLICABLE_CODE,
+        message,
+        range: Some((start, end)),
+        rewrite: None,
+    });
 }
 
 fn parse_editor_item_top_core<'a>(
@@ -4322,6 +4393,7 @@ fn empty_editor_item(
         targets: Vec::new(),
         merge_in: None,
         req_markers: Vec::new(),
+        has_clip: false,
         sase_block: super::sase_block::SaseBlockIntent::NoEdit,
     }
 }
@@ -4834,6 +4906,7 @@ fn combine_editor_target_members<'a>(
         targets,
         merge_in: None,
         req_markers: Vec::new(),
+        has_clip: members.iter().any(|outcome| outcome.item.has_clip),
         sase_block: super::sase_block::SaseBlockIntent::NoEdit,
     };
     EditorItemOutcome { item, declarations }
@@ -5945,6 +6018,7 @@ pub(super) fn list_refusal_item<'a>(
             targets: Vec::new(),
             merge_in: None,
             req_markers: Vec::new(),
+            has_clip: false,
             sase_block: super::sase_block::SaseBlockIntent::NoEdit,
         },
         declarations: Vec::new(),
@@ -6561,6 +6635,7 @@ pub(super) fn parse_editor_list_item<'a>(
             targets: Vec::new(),
             merge_in: None,
             req_markers,
+            has_clip: false,
             sase_block: super::sase_block::SaseBlockIntent::NoEdit,
         },
         declarations,
@@ -7168,6 +7243,7 @@ pub(super) fn parse_editor_item_inner<'a>(
                 targets: Vec::new(),
                 merge_in: None,
                 req_markers: Vec::new(),
+                has_clip: false,
                 sase_block: super::sase_block::SaseBlockIntent::NoEdit,
             },
             declarations: Vec::new(),
@@ -7724,7 +7800,9 @@ pub(super) fn parse_editor_item_inner<'a>(
             sase_sigils_complete = false;
         }
     }
-    let sase_existing_eligible = has_sase_op
+    // Judged without the children: empty placeholder rows drop out only
+    // once requirements are read, below.
+    let sase_marker_only = has_sase_op
         && sase_sigils_complete
         && !seen.fresh
         && !seen.snooze
@@ -7732,7 +7810,6 @@ pub(super) fn parse_editor_item_inner<'a>(
         && !has_note
         && item_dependencies.is_empty()
         && !has_explicit_toggle
-        && item.lines.len() == 1
         && !spans.iter().any(|span| {
             matches!(
                 span.kind,
@@ -7750,18 +7827,19 @@ pub(super) fn parse_editor_item_inner<'a>(
             true,
             !has_drawer,
             body.is_empty(),
-            sub_bullets.is_empty(),
+            true,
             !seen.schedule && !seen.priority && !seen.clip,
             &parent_tag_names,
         );
-    if has_sase_op && mode == EditorMode::SubBullet {
-        if sase_existing_eligible {
-            mode = EditorMode::TaskSaseBlock;
-            rekind_sub_bullet_spans(&mut spans);
-            if let Some(index) = own_local_destination_marker_index {
-                local_destination_markers[index].mode =
-                    EditorMode::TaskSaseBlock;
-            }
+    let toggle_eligible = toggle_eligible && !has_sase_op;
+    if sase_marker_only
+        && sub_bullets.is_empty()
+        && mode == EditorMode::SubBullet
+    {
+        mode = EditorMode::TaskSaseBlock;
+        rekind_sub_bullet_spans(&mut spans);
+        if let Some(index) = own_local_destination_marker_index {
+            local_destination_markers[index].mode = EditorMode::TaskSaseBlock;
         }
     } else if toggle_eligible && mode == EditorMode::SubBullet && task_tags_only
     {
@@ -9265,8 +9343,8 @@ pub(super) fn parse_editor_item_inner<'a>(
     }
     // A note-less `@route+id` whose only bullets were empty requirement
     // placeholders reads like `@route+id` plus a marker-only `- ` row:
-    // the same task toggle `bob capture` executes.
-    if !has_sase_op
+    // the same recipe edit, tag edit, or task toggle `bob capture` executes.
+    if (sase_marker_only || !has_sase_op)
         && mode == EditorMode::SubBullet
         && had_sub_bullets
         && sub_bullets.is_empty()
@@ -9276,7 +9354,9 @@ pub(super) fn parse_editor_item_inner<'a>(
         && !seen.priority
         && !seen.clip
     {
-        mode = if task_tags_only {
+        mode = if sase_marker_only {
+            EditorMode::TaskSaseBlock
+        } else if task_tags_only {
             EditorMode::TaskTag
         } else {
             EditorMode::TaskToggle
@@ -9399,6 +9479,7 @@ pub(super) fn parse_editor_item_inner<'a>(
             targets: Vec::new(),
             merge_in: None,
             req_markers,
+            has_clip: seen.clip,
             sase_block: super::sase_block::SaseBlockIntent::NoEdit,
         },
         declarations,

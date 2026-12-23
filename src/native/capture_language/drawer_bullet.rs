@@ -204,6 +204,8 @@ pub(crate) fn classify_target(
         }
         EditorMode::SubBullet
         | EditorMode::TaskToggle
+        | EditorMode::TaskTag
+        | EditorMode::TaskSaseBlock
         | EditorMode::PomodoroLink => {
             let glued =
                 glued_section.is_some_and(|section| !section.is_empty());
@@ -371,27 +373,20 @@ pub(crate) fn multi_note_priority_error_for(
 }
 
 /// The first item-wide single-note marker a multi-note item refuses, in
-/// the parser's order: a schedule, a priority, `%f`, then the first typed
-/// task tag. `%c` is line-owned and never refuses here.
+/// the parser's order: a schedule, a priority, then `%f`. `%c` is line-owned
+/// and `%o:<tag>` edits the target, so neither refuses here.
 pub(crate) fn multi_note_marker_message(
     route: Option<&str>,
     scheduled_offset: Option<u64>,
     priority_level: Option<u64>,
     fresh_present: bool,
-    task_tags: &[super::model::TaskTagIntent],
-    tag_catalog: &crate::native::task_tags::TaskTagCatalog,
 ) -> Option<String> {
     if let Some(offset) = scheduled_offset {
         Some(multi_note_schedule_error_for(route, offset))
     } else if let Some(level) = priority_level {
         Some(multi_note_priority_error_for(route, level))
-    } else if fresh_present {
-        Some(super::directive::fresh_existing_task_error("%f"))
     } else {
-        crate::native::task_tag_policy::first_existing_task_error(
-            task_tags,
-            tag_catalog,
-        )
+        fresh_present.then(|| super::directive::fresh_existing_task_error("%f"))
     }
 }
 

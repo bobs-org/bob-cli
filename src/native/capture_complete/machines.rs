@@ -177,14 +177,18 @@ fn menu_at(raw_text: &str, cursor: usize) -> Option<CaptureCompleteResult> {
     // Every configured name parses the same way, so one reparse proves the
     // item takes a machine for the whole menu, expansion included.
     let probe = proved.or(menu.names.first())?;
-    if !machine_lands(raw_text, slot, &probe.machine.name, separator, &agents) {
-        return None;
-    }
+    let site =
+        machine_site(raw_text, slot, &probe.machine.name, separator, &agents)?;
 
     let rows = menu.rows(slot, &query_lower, separator);
     let untouched = slot.start == slot.end && after_slot.trim().is_empty();
+    // The task under a same-line note may already have a recipe, and
+    // released Mac builds read that note as a new task. Return must not
+    // pick a machine there until one is chosen.
+    let offers_default =
+        untouched && menu.has_default && site != MachineSite::SameLineNote;
     let preselects = if query.is_empty() {
-        untouched && menu.has_default
+        offers_default
     } else {
         let exact = cursor == slot.end
             && rows.iter().any(|row| row.name == query_lower);
@@ -228,7 +232,7 @@ fn menu_at(raw_text: &str, cursor: usize) -> Option<CaptureCompleteResult> {
         new_row_prefix: String::new(),
         empty_hint: None,
         results_label: "machines".to_string(),
-        footer_hint: if untouched && menu.has_default {
+        footer_hint: if offers_default {
             "⏎ default · ⎋ close"
         } else {
             "⏎ choose · ⎋ close"
@@ -239,41 +243,59 @@ fn menu_at(raw_text: &str, cursor: usize) -> Option<CaptureCompleteResult> {
     Some(result)
 }
 
+/// Where a machine slot sits.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MachineSite {
+    /// `Note @route+id %sase:`: the text is a note on an existing task.
+    SameLineNote,
+    Other,
+}
+
 /// The reparse proof: with `name` in the slot, the item owns that inline
 /// recipe, names that machine, and is a shape that takes a recipe. Route
 /// policies would need a vault read, so a notebook or record route can open
 /// the menu; the preview refuses the recipe there.
-fn machine_lands(
+fn machine_site(
     raw_text: &str,
     slot: SaseMachineSlot,
     name: &str,
     separator: &str,
     agents: &AgentsConfig,
-) -> bool {
+) -> Option<MachineSite> {
     let options = EditorParseOptions {
         machines: Some(&agents.machines),
         ..EditorParseOptions::routing_off()
     };
-    splice(
+    let text = splice(
         raw_text,
         (slot.start, slot.end),
         &format!("{name}{separator}"),
-    )
-    .is_some_and(|text| {
-        capture_language::parse_for_editor_with(&text, &options)
-            .items
-            .iter()
-            .any(|item| {
-                item.sase_block.set().is_some_and(|set| {
-                    set.syntax == SaseBlockSyntax::InlineTail
-                        && set.marker_range.0 == slot.marker_start
-                        && set.machine.as_deref() == Some(name)
-                }) && !item.diagnostics.iter().any(|diagnostic| {
-                    [UNSUPPORTED_SASE_BLOCK_CODE, INVALID_SASE_BLOCK_CODE]
-                        .contains(&diagnostic.code)
-                })
+    )?;
+    capture_language::parse_for_editor_with(&text, &options)
+        .items
+        .iter()
+        .find(|item| {
+            item.sase_block.set().is_some_and(|set| {
+                set.syntax == SaseBlockSyntax::InlineTail
+                    && set.marker_range.0 == slot.marker_start
+                    && set.machine.as_deref() == Some(name)
+            }) && !item.diagnostics.iter().any(|diagnostic| {
+                [UNSUPPORTED_SASE_BLOCK_CODE, INVALID_SASE_BLOCK_CODE]
+                    .contains(&diagnostic.code)
             })
-    })
+        })
+        .map(|item| {
+            if has_same_line_note(item) {
+                MachineSite::SameLineNote
+            } else {
+                MachineSite::Other
+            }
+        })
+}
+
+/// Whether the item's own line is a note filed on an existing task.
+fn has_same_line_note(item: &EditorItemParse) -> bool {
+    item.files_notes() && item.has_plus_target() && !item.body.trim().is_empty()
 }
 
 /// The chain after `%o:agent`: a ` %sase:` lead that opens the MACHINE menu.
@@ -282,6 +304,8 @@ fn machine_lands(
 /// `%sase:` proof accepts the site. An existing task may already own a
 /// recipe, which completion does not read the vault to learn, so its lead
 /// carries the preview fact the client must hold before applying it.
+/// Released Mac builds read a same-line note as a new task and would skip
+/// that check, so such an item gets no lead.
 pub(super) fn agent_lead(
     menu: &MachineMenu<'_>,
     raw_text: &str,
@@ -298,7 +322,10 @@ pub(super) fn agent_lead(
     {
         return None;
     }
-    let mode = editor_item?.mode;
+    let item = editor_item?;
+    if has_same_line_note(item) {
+        return None;
+    }
     let tagged = splice(raw_text, field.replacement, replacement)?;
     let insert_at = field.replacement.0 + replacement.len();
     let token = (insert_at + 1, insert_at + 1 + SHORTCUT.len());
@@ -308,7 +335,9 @@ pub(super) fn agent_lead(
         token,
         options,
     )?;
-    let existing = matches!(mode, EditorMode::TaskToggle | EditorMode::TaskTag);
+    let existing =
+        matches!(item.mode, EditorMode::TaskToggle | EditorMode::TaskTag)
+            || item.files_notes();
     Some(AutoApplyLead {
         insertion: format!(" {}", expansion.replacement),
         text: expansion.replacement,

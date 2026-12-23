@@ -1001,10 +1001,26 @@ impl From<&crate::native::note_tasks::sase_blocks::SaseBlock>
     }
 }
 
+/// What a notes item's `%o:<tag>` and recipe edit did to the task itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct TaskEditJson {
+    pub(super) summary: String,
+    /// Tags this edit added; empty when the task already had them.
+    pub(super) added_tags: Vec<String>,
+    /// `updated`, `removed`, `unchanged`, or `preloaded`; absent when the
+    /// draft names no recipe edit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) sase_block: Option<&'static str>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Default)]
 pub(crate) struct CaptureItemResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) existing_sase_block: Option<ExistingSaseBlock>,
+    /// The tag and recipe edit a notes item makes on its own task. A
+    /// marker-only edit reports itself as the item instead.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) task_edit: Option<TaskEditJson>,
     /// Machine explicitly selected by this draft's SASE marker.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) machine: Option<String>,
@@ -5269,6 +5285,9 @@ pub(super) fn print_human_item_success(
         for line in &schedule_log.lines {
             println!("  {}", styler.dim(line));
         }
+    }
+    if let Some(edit) = &result.task_edit {
+        println!("  {}", styler.dim(&edit.summary));
     }
     print_human_requirement_writes(result, &styler);
     if let (Some(day_file), Some(block_link)) =
@@ -9903,6 +9922,7 @@ mod tests {
     fn minimal_result() -> CaptureItemResult {
         CaptureItemResult {
             existing_sase_block: None,
+            task_edit: None,
             machine: None,
             inferred_route: None,
             snooze: None,

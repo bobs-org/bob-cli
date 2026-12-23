@@ -148,17 +148,18 @@ on the same line. A new-task `@route:id` or list ` :id` is written as \
 link refuse.\n\n\
 Append a `%o:<tag>` directive at either edge of any physical line to tag \
 the new task it creates with a tag from the task-tag catalog, byte-identical \
-to typing that tag at the end of the task text. A marker-only `@route+id \
-%o:<tag>` instead adds the tag to that open existing task without changing \
-its status, dates, prerequisites, children, or ledger. The built-in catalog is \
+to typing that tag at the end of the task text. `@route+id %o:<tag>` instead \
+adds the tag to that open existing task without changing its status, dates, \
+prerequisites, or ledger. Notes for that task can share the item: Bob writes \
+the tag, then the notes, or nothing. The built-in catalog is \
 `#agent`, `#off`, `#on`, and `#hide`; the \
 name matches ignoring case and Bob writes the catalog spelling (`%o:AGENT` \
 writes `#agent`). Tags land after the task text (trailing whitespace \
 trimmed), in the order typed, and before `[created::]`, priority, \
 `[scheduled::]`, the fresh stamp, and the block ID. Several distinct tags \
 compose (`%o:off %o:agent` writes `#off #agent`). Existing-task tagging \
-requires one explicit `@route+id` target, no task text, child lines, or other \
-operations; bare `@route+id` still means Ensure Next. Closed, missing, \
+requires an explicit `@route+id` target; bare `@route+id` still means Ensure \
+Next. Without notes, only a SASE edit fits beside the tag. Closed, missing, \
 ambiguous, or project-owned targets refuse. Other forms that edit an existing \
 task, write no task, or create a project refuse (set `offclock: true` in the \
 new project note to default its tasks off-clock). A different existing clock \
@@ -183,7 +184,8 @@ Grammar 52 adds opaque SASE recipes: `%sase: <tail>` consumes the remainder \
 of its physical line, and a standalone child `sase` fence carries a \
 multiline payload without interpreting its markers. New tasks may store one; \
 an explicit open `@route+id` may set, replace, or clear it with `%sase!` \
-without changing the task's other fields. Dry-run JSON shows the existing \
+without changing the task's other fields, alone or beside notes for that \
+task. Dry-run JSON shows the existing \
 block and exact before/after task rows. `capture-parse` publishes byte-accurate \
 `sase_block_payload` spans; completion and rewrites leave their contents inert.\n\n\
 Grammar 54 recognizes `%sase:<machine>` when `agents.machines` is configured. \

@@ -175,7 +175,7 @@ fn the_pictured_line_expands_the_same_way_from_the_key_and_the_menu() {
             assert_eq!(rewrite["cursor"], caret, "{context}");
 
             let menu = scratch.complete(&raw, 27);
-            assert_eq!(menu["grammar"], 58, "{context}");
+            assert_eq!(menu["grammar"], 59, "{context}");
             assert_eq!(
                 menu["replacement"],
                 json!({"start": 24, "end": 27}),
@@ -376,6 +376,26 @@ fn an_expanded_target_previews_and_never_writes_an_empty_recipe() {
         let rewrite = scratch.rewrite(&raw, raw.len());
         let text = rewrite["text"].as_str().expect("text");
         assert_eq!(text, format!("@work+{id} %sase: "));
+        let preload = scratch.dry_run(text);
+        assert_eq!(preload["ok"], true, "{preload}");
+        assert_eq!(preload["existing_sase_block"]["state"], state, "{preload}");
+        let refused = scratch.run("capture", &[], text);
+        assert_eq!(refused["ok"], false, "{refused}");
+    }
+    // Notes below the caret change nothing: the shortcut opens the recipe,
+    // the preview reads the stored one, and submitting it empty refuses.
+    for (marked, id, state) in [
+        ("@work+bare %sa|\n- one\n- two", "bare", "absent"),
+        ("@work+preview %sa|\n- one\n- two", "preview", "present"),
+        ("Note @work+preview %sa|", "preview", "present"),
+    ] {
+        let (raw, cursor) = at_caret(marked);
+        let rewrite = scratch.rewrite(&raw, cursor);
+        let text = rewrite["text"].as_str().expect("text");
+        assert!(text.contains(&format!("@work+{id} %sase:")), "{rewrite}");
+        let parse = scratch.parse(text);
+        assert_eq!(parse["needs"], json!(["sase_payload"]), "{parse}");
+        assert_eq!(parse["diagnostics"], json!([]), "{parse}");
         let preload = scratch.dry_run(text);
         assert_eq!(preload["ok"], true, "{preload}");
         assert_eq!(preload["existing_sase_block"]["state"], state, "{preload}");
