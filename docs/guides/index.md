@@ -33,6 +33,7 @@ and rules. Filter the same pages by CLI, Obsidian, or macOS on
 - [Snooze a task until later today](snooze-task-for-later-today.md)
 - [Keep Ready lanes under their cap](keep-ready-under-cap.md)
 - [Finish a task before an agent gets it](finish-a-task-before-an-agent.md)
+- [Ask a question and keep the answer](ask-a-question.md)
 - [Acknowledge bank transactions](acknowledge-bank-transactions.md)
 - [Audit subscriptions](audit-subscriptions.md)
 

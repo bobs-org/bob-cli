@@ -1043,9 +1043,10 @@ A plain list item that holds authored prose: the unit Bob calls a note. Under a 
 it is the remainder of the one task-anatomy classifier: any list item that is not a
 nested `#task` subtask, a [Task Requirement](#task-requirement), a [Task Drawer](#task-drawer) header, a managed link
 line (Depends-On, BLOCKS, MOVED, [Task Relation](#task-relation) LINKS or LINKED FROM, legacy
-Sub-projects), a [Gmail Task](#gmail-task) wire (a direct link-only bullet to a saved mail note), a
-managed log header (Cancel, Schedule, Work, Rotten, Reopen) or any row beneath one, or a
-checkbox nested in note content. A [Notebook](#notebook)'s body is note bullets too.
+Sub-projects), the answer bullet of a [Question Task](#question-task) (its details are notes), a
+[Gmail Task](#gmail-task) wire (a direct link-only bullet to a saved mail note), a managed log header
+(Cancel, Schedule, Work, Rotten, Reopen) or any row beneath one, or a checkbox nested in
+note content. A [Notebook](#notebook)'s body is note bullets too.
 
 **Home.** Under a task, a note bullet sits in a drawer, under a req (it stays with that
 req), under another note bullet, or directly under the task only while the task owns no
@@ -1070,8 +1071,8 @@ from stored album tracks and reading editions. Bob counts hidden roots; checkbox
 This rule covers record notes, not task or notebook note bullets.
 
 **Display.** Inside a task block, Obsidian's default dot belongs to note bullets alone;
-every other row wears its own mark (checkbox, req diamond, drawer tray, link and log
-glyphs, the log-row tick). The dot means every Bob writer treats the line as a note, so
+every other row wears its own mark (checkbox, req diamond, drawer tray, answer A, link and
+log glyphs, the log-row tick). The dot means every Bob writer treats the line as a note, so
 an unrecognized row keeps it. Plugins off, a note bullet is an ordinary Markdown list
 item. See `docs/task-anatomy.md` and [A Task Block Has One Anatomy, And Only Notes Wear The Dot](../develop/decisions.md#task-block-anatomy).
 
@@ -1471,6 +1472,25 @@ exact bytes in git. Keeping a version never changes the note.
 Not a git commit, not the reference note a reading copy files, and not the `source.md`
 saved beside one. See [Prose Snapshots Are Archive-First](../develop/decisions.md#prose-snapshots-are-archive-first) and `docs/prose.md`
 "Snapshots".
+
+### Question Task {#question-task}
+
+*Aliases: question, answer bullet.*
+
+A `#task` whose effective [Task Type](#task-type) is `QUESTION`, the type that `questions.type`
+names in Bob's config. Its **answer bullet** is the one managed `🅰️ **ANSWER:**` row
+beneath it: a one-line answer with who wrote it and when, and optional details. No agent
+name in the lead means Bryan wrote it.
+
+Agents or Bryan may answer while the task is open; an agent on a question's bead uses
+`sase bob answer`. The task becomes Done only once the answer is filed as a
+[Record Note](#record-note) in the question album, with links both ways, and only Bryan files and
+closes. Cancelling files nothing. Naming a [Pomodoro](#pomodoro) never changes a question's type.
+
+It is not a SASE question (`/sase_questions`), not a Blocked `[?]` task, and never
+inferred from a `?` in the title. Recurring tasks, [Event Task](#event-task)s, reading tasks, `^prj`
+lines and `#gtd` checklist rows never count. See `docs/questions.md` and
+[Questions File Their Answer Before Done](../develop/decisions.md#questions-file-before-done).
 
 ### Recipe {#recipe}
 
@@ -2263,10 +2283,12 @@ A Pomodoro name can contain several `+`-separated components. With a configured
 vocabulary, matching components are types and the others are labels; without one, each
 component is a type unless it is an inventory label. A task's effective type and its
 live Pomodoro Task Link agree: retyping updates the task field and moves or renames its
-link as needed, while naming a linked entry retypes its open linked tasks. Writers
-keep open names in agreement and `bob task reconcile` repairs today's open names,
-never task fields ([Open Pomodoro Names Follow Task Links](../develop/decisions.md#open-pomodoro-names-follow-task-links)). PLAN is an
-ordinary type, while `plan.exempt` only controls budget counting and mute color.
+link as needed, while naming a linked entry retypes its open linked tasks. A
+[Question Task](#question-task) is the exception: naming never changes its type. The entry's name
+grows to hold it, or stays MEET with a warning. Writers keep open names in agreement and
+`bob task reconcile` repairs today's open names, never task fields
+([Open Pomodoro Names Follow Task Links](../develop/decisions.md#open-pomodoro-names-follow-task-links)). PLAN is an ordinary type, while
+`plan.exempt` only controls budget counting and mute color.
 
 `bob types` manages the catalog and preferences; `bob themes` remains a CLI alias.
 Configured `types:` colors take precedence, followed by journal pins, exempt and

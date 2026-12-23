@@ -5159,7 +5159,8 @@ The result reports a top-level `question_filed` object. While something is missi
 keeps mode `task_complete` and adds `record_field_key` and `record_field_value` spans; a
 bullet that cannot be part of an answer is an `invalid_question_answer` diagnostic. The
 bullets, the menus, and the edit are in
-[Answering in a draft](questions.md#drafts).
+[Answering in a draft](questions.md#drafts). For the whole path from asking to closing,
+see [Ask a question and keep the answer](guides/ask-a-question.md).
 
 ### Confirming #agent on tasks with TODOs {#confirming-agent-todos}
 

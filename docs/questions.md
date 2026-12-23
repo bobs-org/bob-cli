@@ -2,7 +2,8 @@
 
 A question task holds one answer, and it becomes Done only after that answer is
 filed as a record. This page is the contract. If the code and this page disagree,
-fix this page first, in the same change.
+fix this page first, in the same change. To start using questions, follow
+[Ask a question and keep the answer](guides/ask-a-question.md).
 
 Every `bob` command that can finish a task follows [the close rule](#closing), and so do
 the closing gestures [in Obsidian](#in-obsidian).
@@ -21,7 +22,11 @@ questions:
 | `questions.album` | The note name of the [album](records.md#albums) that keeps answers, without `.md`. |
 
 Both keys are required. Without the block, no task is a question task and every
-type behaves as it does today.
+type behaves like any other.
+
+**Update every computer first.** The block changes nothing in an older `bob` or in
+older plugins, so they close a question without asking. Update both everywhere, then add
+the block.
 
 Add the type under `types:` too. Bob warns when it is missing there, or when the
 block is broken, in `bob types list` and in captures that read task types. A broken
@@ -151,7 +156,8 @@ since its `created` date. A note Bob cannot read becomes a warning, not a failur
 
 `-t LOCATOR` shows one question in any lane, with its full answer and digest. Locators
 are the ones [`bob agents requests -t`](agents.md#requests) takes: `note:block-id`,
-`[[note#^block-id]]`, or a stable key (`path#^block-id`, `path@hex8[~N]`).
+`[[note#^block-id]]`, or a stable key (`path#^block-id`, `path@hex8[~N]`). It doesn't look
+in the `done/` archive; for an archived question, use `bob questions file LOCATOR -d`.
 
 ## Writing an answer {#answering}
 
@@ -167,6 +173,8 @@ bob questions answer sase_bob:pair 'Run `bob pair` on athena.' -n 'Pairing is pe
 - **An agent's answer is signed.** The name comes from `agent.name_env`, as it does for
   [notes in records](records.md#agent-signed-notes). If that name is set but unusable, Bob
   refuses. An unsigned answer would say that Bryan wrote it.
+- **Agents that SASE starts on a question** run `sase bob answer`. It calls this command,
+  then reports the work as returned. The report never holds the answer.
 - **Repeating an answer changes nothing.** The same text and details give
   `unchanged`, whoever sends them, and the first time and name stay.
 - **Replacing an answer needs its digest.** Read the answer first, then pass its digest
@@ -550,3 +558,13 @@ Each [`bob agents requests`](agents.md#requests) record has a `question` object,
 when the task is not a question. It holds `state`, `signer`, `stamp`, and `digest`, and
 **never the answer's text**: requests feed bead pages, and those can be public. A broken
 `questions:` block gives one warning and null.
+
+## Related
+
+- [Ask a question and keep the answer](guides/ask-a-question.md)
+- [Question tasks in Obsidian](reference/plugins/question-tasks.md)
+- [Task types](task-types.md)
+- [Task anatomy](task-anatomy.md#answer)
+- [Albums and record notes](records.md)
+- [Completing tasks with `!`](capture.md#completing-tasks-with)
+- [`bob questions` CLI](reference/cli/questions.md)

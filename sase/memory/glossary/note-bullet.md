@@ -10,9 +10,10 @@ A plain list item that holds authored prose: the unit Bob calls a note. Under a 
 it is the remainder of the one task-anatomy classifier: any list item that is not a
 nested `#task` subtask, a [[task-requirement]], a [[task-drawer]] header, a managed link
 line (Depends-On, BLOCKS, MOVED, [[task-relation]] LINKS or LINKED FROM, legacy
-Sub-projects), a [[gmail-task]] wire (a direct link-only bullet to a saved mail note), a
-managed log header (Cancel, Schedule, Work, Rotten, Reopen) or any row beneath one, or a
-checkbox nested in note content. A [[notebook]]'s body is note bullets too.
+Sub-projects), the answer bullet of a [[question-task]] (its details are notes), a
+[[gmail-task]] wire (a direct link-only bullet to a saved mail note), a managed log header
+(Cancel, Schedule, Work, Rotten, Reopen) or any row beneath one, or a checkbox nested in
+note content. A [[notebook]]'s body is note bullets too.
 
 **Home.** Under a task, a note bullet sits in a drawer, under a req (it stays with that
 req), under another note bullet, or directly under the task only while the task owns no
@@ -37,7 +38,7 @@ from stored album tracks and reading editions. Bob counts hidden roots; checkbox
 This rule covers record notes, not task or notebook note bullets.
 
 **Display.** Inside a task block, Obsidian's default dot belongs to note bullets alone;
-every other row wears its own mark (checkbox, req diamond, drawer tray, link and log
-glyphs, the log-row tick). The dot means every Bob writer treats the line as a note, so
+every other row wears its own mark (checkbox, req diamond, drawer tray, answer A, link and
+log glyphs, the log-row tick). The dot means every Bob writer treats the line as a note, so
 an unrecognized row keeps it. Plugins off, a note bullet is an ordinary Markdown list
 item. See `docs/task-anatomy.md` and [[decisions:task-block-anatomy]].

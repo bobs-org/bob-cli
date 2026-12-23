@@ -2217,5 +2217,7 @@ setup path.
 - [JSON outputs](reference/json-capture.md#record-reports)
 - [JSON outputs](reference/json-capture.md#record-notes)
 - [Task types](task-types.md)
+- [Question tasks](questions.md), which file their answers as records
+- [Ask a question and keep the answer](guides/ask-a-question.md)
 - [`bob albums` CLI](reference/cli/albums.md)
 - [`bob records` CLI](reference/cli/records.md)

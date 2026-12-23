@@ -223,6 +223,7 @@ nav:
           - Snooze a task until later today: guides/snooze-task-for-later-today.md
           - Keep Ready lanes under their cap: guides/keep-ready-under-cap.md
           - Finish a task before an agent gets it: guides/finish-a-task-before-an-agent.md
+          - Ask a question and keep the answer: guides/ask-a-question.md
           - Acknowledge bank transactions: guides/acknowledge-bank-transactions.md
           - Audit subscriptions: guides/audit-subscriptions.md
       - Projects and dependencies:

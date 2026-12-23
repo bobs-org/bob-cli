@@ -1215,6 +1215,7 @@ vectors are the Ledger Tools JS mirror's contract.
 
 - [Plan budget](plan.md#types)
 - [Question tasks](questions.md)
+- [Ask a question and keep the answer](guides/ask-a-question.md)
 - [Daily Stats](stats.md)
 - [Pomodoro homes](pomodoro-homes.md)
 - [Vault Git sync](vault-git-sync.md)

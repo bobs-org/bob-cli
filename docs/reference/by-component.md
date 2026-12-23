@@ -13,6 +13,7 @@ uses more than one surface appears in each matching group.
 
 - [Acknowledge bank transactions](../guides/acknowledge-bank-transactions.md)
 - [Add prerequisites while capturing](../guides/add-prerequisites.md)
+- [Ask a question and keep the answer](../guides/ask-a-question.md)
 - [Audit subscriptions](../guides/audit-subscriptions.md)
 - [Capture a task from anywhere on your Mac](../guides/capture-from-your-mac.md)
 - [Connect Google Calendar](../guides/connect-google-calendar.md)
@@ -50,6 +51,7 @@ uses more than one surface appears in each matching group.
 ## Obsidian {#obsidian}
 
 - [Acknowledge bank transactions](../guides/acknowledge-bank-transactions.md)
+- [Ask a question and keep the answer](../guides/ask-a-question.md)
 - [Audit subscriptions](../guides/audit-subscriptions.md)
 - [Deploy the Obsidian plugins](../guides/deploy-obsidian-plugins.md)
 - [Finish a task before an agent gets it](../guides/finish-a-task-before-an-agent.md)
@@ -72,6 +74,7 @@ uses more than one surface appears in each matching group.
 ## macOS {#macos}
 
 - [Add prerequisites while capturing](../guides/add-prerequisites.md)
+- [Ask a question and keep the answer](../guides/ask-a-question.md)
 - [Capture a task from anywhere on your Mac](../guides/capture-from-your-mac.md)
 - [Finish a task before an agent gets it](../guides/finish-a-task-before-an-agent.md)
 - [Fix Mac Capture when bob is not resolved](../guides/fix-mac-capture-bob-resolution.md)

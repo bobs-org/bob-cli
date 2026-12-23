@@ -94,7 +94,7 @@ groups:
       - stem: questions
         summary: "Question tasks: the `questions:` switch, what counts as a question, its protected type, its one answer and the record it is filed as, `bob questions`, the filing form, refusals, and JSON"
         order: 71
-        reader: concepts/today-and-the-pomodoro-ledger.md
+        reader: guides/ask-a-question.md
       - stem: randomize
         summary: "`bob task reroll` bulk re-roll of due prioritized tasks"
         order: 25
