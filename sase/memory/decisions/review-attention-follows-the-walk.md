@@ -8,8 +8,9 @@ summary:
   of the group `]s` enters first; PRE and POST share cyan as bookends and the
   Mac `s` count reads the walk total."
 metadata:
-  status: accepted
+  status: superseded-in-part
   decided: 2026-11-18
+  superseded_by: decisions:gmail-tasks-walk-in-their-own-group
 ---
 *Accepted · project*
 
@@ -64,3 +65,6 @@ morning that ends in upkeep keeps its dot to the last landing.
 
 **Reopens when.** `]s` starts skipping a tier, or ROTTEN gains a stopping rule
 that removes rows from the walk.
+
+[[decisions:gmail-tasks-walk-in-their-own-group]] retires only the list of nine groups
+here: `walk` and `tier` now cover ten, with GMAIL between PRE and NEW in NEW's red.

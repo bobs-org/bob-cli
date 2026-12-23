@@ -12,7 +12,9 @@ summary:
 metadata:
   status: superseded-in-part
   decided: 2026-10-27
-  superseded_by: decisions:bob-owns-recurring-occurrence-spawn
+  superseded_by:
+    - decisions:bob-owns-recurring-occurrence-spawn
+    - decisions:gmail-tasks-walk-in-their-own-group
 ---
 
 **Applies to.** bob-cli, bob-plugins, vault.
@@ -98,3 +100,7 @@ supersedes in part) and [[decisions/answering-advances-the-walk]]
 [[decisions:bob-owns-recurring-occurrence-spawn]] (retires the clause that a recurring
 task leaves the walk through cancellation by Obsidian Tasks; the walk tier and
 no-stamp rules remain).
+
+[[decisions:gmail-tasks-walk-in-their-own-group]] retires only the list of nine groups
+here: the walk now has ten, with GMAIL between PRE and NEW. RECURRING keeps its rules and
+its place between NEXT and TICKLER.
