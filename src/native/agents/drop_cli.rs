@@ -123,6 +123,7 @@ fn execute(matches: &ArgMatches) -> i32 {
         note: outcome.note,
         located,
         task_changed: false,
+        task_left_open: None,
     };
     print_drop(format, &report)
 }

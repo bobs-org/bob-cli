@@ -147,6 +147,7 @@ fn accept_completes_the_task_and_retries_as_a_no_op() {
     assert_eq!(payload["changed"], true);
     assert_eq!(payload["state"], "accepted");
     assert_eq!(payload["task_changed"], true);
+    assert_eq!(payload.get("task_left_open"), None);
     let work = read(vault.path(), "work.md");
     assert!(
         work.contains("- [x] #task Fix images from Google Keep!"),
@@ -166,6 +167,72 @@ fn accept_completes_the_task_and_retries_as_a_no_op() {
     assert_eq!(payload["state"], "accepted");
     assert_eq!(read(vault.path(), "work.md"), work);
     assert_eq!(read(vault.path(), NOTE), note);
+}
+
+const MAIL: &str = "\
+---
+type: \"[[mail]]\"
+content: untrusted-email
+gmail_thread_id: 00aa11bb22cc33dd
+title: Lantern quote
+who: Pat Example
+---
+Made-up body
+";
+
+#[test]
+fn accept_reports_an_email_task_it_leaves_open() {
+    let work = WORK.replace(
+        "Fix images from Google Keep!",
+        "Answer [[lantern-quote|Lantern quote]]",
+    );
+    let vault = review_vault("accept-email");
+    write_note(vault.path(), "mail/2026/lantern-quote.md", MAIL);
+    write_note(vault.path(), "work.md", &work);
+    let accept = ["accept", "-a", "bob-cli-k3", "-f", "json"];
+    let output = writer(vault.path(), &accept);
+    assert_success(&output);
+    let payload = json(&output);
+    assert_eq!(payload["schema_version"], 1);
+    assert_eq!(payload["changed"], true);
+    assert_eq!(payload["state"], "accepted");
+    assert_eq!(payload["task_changed"], false);
+    assert_eq!(payload["task_left_open"], "gmail");
+    assert_eq!(read(vault.path(), "work.md"), work);
+
+    let retry = json(&writer(vault.path(), &accept));
+    assert_eq!(retry["changed"], false);
+    assert_eq!(retry.get("task_left_open"), None);
+
+    write_note(vault.path(), NOTE, REVIEW);
+    let human = writer(vault.path(), &accept[..3]);
+    assert_success(&human);
+    assert_eq!(
+        stdout(&human),
+        "ok Updated agents/2026/bob-cli-k3.md: review → accepted\n  \
+         The email task is still open. Close it yourself when you are done \
+         with the thread.\n"
+    );
+    assert_eq!(read(vault.path(), "work.md"), work);
+}
+
+#[test]
+fn accept_refuses_to_close_an_email_subtask() {
+    let work = WORK
+        .replace("^gkeep-images\n", "^gkeep-images\n\t- ![[#^neighbor]]\n")
+        .replace("Untouched neighbor", "Answer [[lantern-quote]]");
+    let vault = review_vault("accept-email-subtask");
+    write_note(vault.path(), "mail/2026/lantern-quote.md", MAIL);
+    write_note(vault.path(), "work.md", &work);
+    let output =
+        writer(vault.path(), &["accept", "-a", "bob-cli-k3", "-f", "json"]);
+    assert_eq!(output.status.code(), Some(2), "{}", format_output(&output));
+    let error = &json(&output)["error"];
+    assert_eq!(error["code"], "mail_close_confirmation_required");
+    let message = error["message"].as_str().expect("message");
+    assert!(message.contains("`^neighbor` in work.md"), "{message}");
+    assert_eq!(read(vault.path(), "work.md"), work);
+    assert_eq!(read(vault.path(), NOTE), REVIEW);
 }
 
 #[test]

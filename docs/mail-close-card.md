@@ -190,6 +190,10 @@ Documented, not guarded:
 - **Requirement lines.** They are never `#task` lines.
 - **Tasks created and closed by the same capture.**
 
+[`bob agents accept`](agents.md#accept-email) shows no card, because it never
+closes a Gmail Task. It leaves an open one open, and it refuses when one is
+embedded under the task it would close.
+
 ## Known limits
 
 No interactive gesture can intercept these:

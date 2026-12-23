@@ -53,8 +53,8 @@ pub(crate) use successors::{
     SuccessorSelection, UnblockedRow, NOTE_PULL_TRIGGER,
 };
 pub(crate) use tree::{
-    complete_embedded_trees, complete_task_tree, CompleteTreeOutcome,
-    EmbeddedTreeRoot, EmbeddedVisitOutcome, RootPolicy,
+    complete_embedded_trees, complete_task_tree, ClosedTask,
+    CompleteTreeOutcome, EmbeddedTreeRoot, EmbeddedVisitOutcome, RootPolicy,
 };
 
 /// Shared completable-status rule for the `!` picker catalog and the

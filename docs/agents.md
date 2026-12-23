@@ -206,7 +206,7 @@ character that would open a list, heading, or quote is escaped.
 
 | Command | Effect |
 | --- | --- |
-| `bob agents accept -a STEM` | Accepts a returned run: completes the bound task and sets `accepted` ([accept](#accept)). Agents are refused |
+| `bob agents accept -a STEM` | Accepts a returned run: completes the bound task, unless it is an open Gmail Task, and sets `accepted` ([accept](#accept)). Agents are refused |
 | `bob agents anchor -t LOCATOR -e DIGEST -R REVISION -n N -o dispatch` | Gives one requested task a block ID for dispatch; [owner-checked](#writer-pin) ([anchor](#anchor)) |
 | `bob agents bind -t LOCATOR -a NAME [...]` | Binds an agent run to its task: the one task-line write ([bind](#bind)); `-s claimed -o dispatch` [claims](#claim) it |
 | `bob agents drop -a STEM` | Drops a run without touching the bound task ([drop](#drop)). Agents are refused |
@@ -408,13 +408,13 @@ Under one vault lock, Bob checks the bound task, completes it if open,
 then sets the agent note to `accepted` with a timeline entry and
 `state_since`. If the task is already Done, Bob updates only the note.
 
-Bob checks these restrictions **before** skipping a Done task.
+Bob checks these restrictions **before** skipping a Done task or leaving a
+[Gmail Task](#accept-email) open.
 
 - Recurring tasks return `invalid_value`. [`bob capture '!note:id'`](capture.md#completing-tasks-with)
   closes an open occurrence and creates the next one. The agent note
   stays in review, and the closed task still fails the recurrence check.
 - Cancelled tasks return `invalid_value`. Reopen the task before accepting.
-- Gmail-bound tasks return `mail_close_confirmation_required`.
 
 A [question](questions.md#closing) whose answer is not filed returns
 `question_answer_required`, and nothing changes. This covers the bound task and the
@@ -422,6 +422,19 @@ subtasks that would close with it. File the answer, then accept again.
 
 While a [queued change](#queued) to the bound task is on its way, accept exits 1
 (`note_queue_pending`). Accept again after the next sync.
+
+### Email tasks {#accept-email}
+
+Accepting a run on an open [Gmail Task](mail-close-card.md#what-a-gmail-task-is)
+settles only the run. The agent note becomes `accepted`, and no task file
+changes, so the task and its subtasks stay open and Bob keeps watching the
+thread. The report carries `task_changed: false` and
+`task_left_open: "gmail"`. Accepting it again is a no-op without that key.
+Reply if you need to, then close the task yourself.
+
+Accepting an ordinary task also closes the open tasks embedded under it. If one
+of those is a Gmail Task, accept returns `mail_close_confirmation_required`,
+names it, and changes nothing. Close that task by hand, then accept again.
 
 ## Drop {#drop}
 
@@ -820,7 +833,7 @@ have no such key otherwise.
 
 | Command | Shape |
 | --- | --- |
-| `bob agents accept` | `changed`, `path`, `state_before`, `state`, `task_changed`, `agent_note` |
+| `bob agents accept` | `changed`, `path`, `state_before`, `state`, `task_changed`, `agent_note`, and `task_left_open: "gmail"` when it leaves an open [Gmail Task](#accept-email) open |
 | `bob agents anchor` | `changed`, `locator`, `block_id`, `block_id_minted`, `path`, `line`, `digest`, `intent_digest`, `note_revision` |
 | `bob agents bind` | `changed`, `path`, `task`, `line`, `block_id`, `block_id_minted`, `task_link`, `lane_before`, `lane`, `lane_raised`, `digest_before`, `digest`, `link`, `consumed_tags[]`, `replaced`, `work_log`, `note_created`, `adopted`, `agent_note` |
 | `bob agents drop` | `changed`, `path`, `state_before`, `state`, `agent_note` |
@@ -898,7 +911,7 @@ Refusals from requests use `{"ok":false,"schema_version":3,"machines":{...},"err
 | `state_regression` | 2 | A terminal state would return to an active one |
 | `agent_refused` | 2 | An agent ran `accept`, `drop`, or `redo` |
 | `redo_pending` | 2 | `redo` with different feedback while a change request is pending, without `--replace` |
-| `mail_close_confirmation_required` | 2 | `accept` named a Gmail-bound task |
+| `mail_close_confirmation_required` | 2 | `accept` would also close a [Gmail Task](#accept-email) embedded under the bound task |
 | `question_answer_required` | 2 | `accept` would finish a [question](questions.md#closing) whose answer is not filed |
 | `evidence_invalid` | 2 | `-E` is unreadable or not one of the accepted shapes |
 | `invalid_value` | 2 | `-r`, `-q`, or `-B` is empty, `-e` is not a 12-hex digest, `anchor -R` is not a 16-hex revision, a claim's `-r` differs from its `-q`, `update -R` is over 60 characters, `update -P` is over 40 characters, `update -T` is over 160 characters, an instant is not RFC 3339, `refuse -r`/`-F` is empty, `--feedback-file` is empty or over 2000 characters, or `--supersedes` is empty, not a claim, or not the currently linked stem |

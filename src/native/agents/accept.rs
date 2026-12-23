@@ -4,11 +4,19 @@
 //! task-complete engine (the same engine as `bob capture '!note:…'`), then
 //! write `state: accepted` on the agent note. Capture's vault lock is
 //! never taken, so the agents lock this command already holds cannot
-//! deadlock. A Gmail-bound task refuses with the existing mail-close
-//! code; a recurring task refuses like capture; and a question whose answer
-//! is not filed refuses, whether it is the bound task or a subtask that would
-//! close with it. An already-done task skips the complete and only writes the
-//! note.
+//! deadlock. An already-done task skips the complete and only writes the
+//! note. So does an open Gmail Task: it stays open, because Bryan usually
+//! still has to reply, and closing it would stop the watch on its thread.
+//!
+//! A recurring task refuses like capture. A question whose answer is not
+//! filed refuses, whether it is the bound task or a subtask that would close
+//! with it. A subtask that is a Gmail Task refuses with the mail-close code,
+//! because accept cannot show the Mail Close Card.
+
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use crate::native::{
     capture_pomodoro_close::CloseVault,
@@ -18,7 +26,7 @@ use crate::native::{
     questions::close::{
         same_note_origins, unfiled_closes, NoteChange, ANSWER_REQUIRED,
     },
-    task_complete::{self, RootPolicy},
+    task_complete::{self, ClosedTask, RootPolicy},
     vault_links::{LinkResolution, VaultLinkResolver},
 };
 
@@ -45,6 +53,21 @@ pub(crate) struct AcceptReport {
     pub(crate) note: AgentNote,
     pub(crate) located: Located,
     pub(crate) task_changed: bool,
+    /// Why this accept left an open bound task open: [`GMAIL_TASK`], or
+    /// `None` when it did not.
+    pub(crate) task_left_open: Option<&'static str>,
+}
+
+/// The `task_left_open` word for an open Gmail Task.
+pub(crate) const GMAIL_TASK: &str = "gmail";
+
+/// What settling did with the bound task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BoundTask {
+    Closed,
+    AlreadyDone,
+    /// An open Gmail Task. No task file changed.
+    EmailLeftOpen,
 }
 
 /// Accept `stem` under the vault lock the caller already holds.
@@ -72,6 +95,7 @@ pub(crate) fn accept(
             note: parsed.note,
             located,
             task_changed: false,
+            task_left_open: None,
         });
     }
     if !matches!(state_before, AgentState::Review | AgentState::ReviewThin) {
@@ -84,7 +108,7 @@ pub(crate) fn accept(
             ),
         ));
     }
-    let task_changed = settle_bound_task(vault, &located, &parsed.note)?;
+    let bound = settle_bound_task(vault, &located, &parsed.note)?;
     fault_point(FAIL_AFTER_TASK_WRITE)?;
     let outcome = apply_accept(&text, clock)
         .map_err(|error| settle_error("accept", &located, error))?;
@@ -96,21 +120,24 @@ pub(crate) fn accept(
             )
         })?;
     }
+    let task_changed = bound == BoundTask::Closed;
     Ok(AcceptReport {
         changed: outcome.changed || task_changed,
         state_before,
         note: outcome.note,
         located,
         task_changed,
+        task_left_open: (bound == BoundTask::EmailLeftOpen)
+            .then_some(GMAIL_TASK),
     })
 }
 
-/// Complete the bound task. Returns whether any task file changed.
+/// Complete the bound task, unless it is Done already or an open Gmail Task.
 fn settle_bound_task(
     vault: &AgentsVault,
     located: &Located,
     note: &AgentNote,
-) -> Result<bool, AgentsError> {
+) -> Result<BoundTask, AgentsError> {
     let task = note.facts.task.as_deref().ok_or_else(|| {
         AgentsError::refused(
             "invalid_value",
@@ -203,27 +230,12 @@ fn settle_bound_task(
             ),
         ));
     }
-    let lines: Vec<&str> = contents.lines().collect();
-    let resolver = VaultLinkResolver::new(vault.root.clone());
-    if !linked_mail_notes(
-        &vault.root,
-        relative,
-        &lines,
-        task_row.line_index,
-        &resolver,
-    )
-    .is_empty()
-    {
-        return Err(AgentsError::refused(
-            "mail_close_confirmation_required",
-            format!(
-                "`^{block_id}` in {residence} is bound to Gmail; dispatch \
-                 never binds a mail task, so accept refuses it"
-            ),
-        ));
-    }
     if task_row.status_type == TaskStatusType::Done {
-        return Ok(false);
+        return Ok(BoundTask::AlreadyDone);
+    }
+    let resolver = VaultLinkResolver::new(vault.root.clone());
+    if links_mail(vault, relative, &contents, task_row.line_index, &resolver) {
+        return Ok(BoundTask::EmailLeftOpen);
     }
     if !task_complete::is_completable_status(task_row.status_symbol) {
         return Err(AgentsError::refused(
@@ -253,16 +265,23 @@ fn settle_bound_task(
         ));
     }
     if !outcome.changed_files.is_empty() {
-        let mut befores = Vec::with_capacity(outcome.changed_files.len());
+        let mut befores = BTreeMap::new();
         for path in outcome.changed_files.keys() {
             let before = close_vault
                 .read_latest(path)
                 .map_err(|error| AgentsError::io("io_error", error))?
                 .unwrap_or_default();
-            befores.push(before);
+            befores.insert(path.clone(), before);
         }
+        refuse_email_subtasks(
+            vault,
+            &block_id,
+            &outcome.closed_subtasks,
+            &befores,
+            &resolver,
+        )?;
         let changes: Vec<NoteChange<'_>> = befores
-            .iter()
+            .values()
             .zip(&outcome.changed_files)
             .map(|(before, (path, after))| NoteChange {
                 relative: path.strip_prefix(&vault.root).unwrap_or(path),
@@ -293,7 +312,6 @@ fn settle_bound_task(
             ));
         }
     }
-    let mut changed = false;
     for (path, text) in &outcome.changed_files {
         atomic_write(path, text).map_err(|error| {
             AgentsError::io(
@@ -301,9 +319,63 @@ fn settle_bound_task(
                 format!("write {}: {error}", path.display()),
             )
         })?;
-        changed = true;
     }
-    Ok(changed)
+    Ok(BoundTask::Closed)
+}
+
+/// Whether the task at `line_index` of `contents` is a Gmail Task.
+fn links_mail(
+    vault: &AgentsVault,
+    relative: &Path,
+    contents: &str,
+    line_index: usize,
+    resolver: &VaultLinkResolver,
+) -> bool {
+    let lines: Vec<&str> = contents.lines().collect();
+    !linked_mail_notes(&vault.root, relative, &lines, line_index, resolver)
+        .is_empty()
+}
+
+/// Refuse when the close would also finish an email task embedded under the
+/// bound task. `befores` holds each changed file as it is on disk; a close
+/// never moves a line, so the line numbers of `closed` apply to it.
+fn refuse_email_subtasks(
+    vault: &AgentsVault,
+    block_id: &str,
+    closed: &[ClosedTask],
+    befores: &BTreeMap<PathBuf, String>,
+    resolver: &VaultLinkResolver,
+) -> Result<(), AgentsError> {
+    let emails: Vec<String> = closed
+        .iter()
+        .filter(|subtask| {
+            befores.get(&subtask.absolute_path).is_some_and(|before| {
+                links_mail(
+                    vault,
+                    Path::new(&subtask.relative_path),
+                    before,
+                    subtask.line - 1,
+                    resolver,
+                )
+            })
+        })
+        .map(|subtask| {
+            format!("`^{}` in {}", subtask.block_id, subtask.relative_path)
+        })
+        .collect();
+    let (tasks, them) = match emails.len() {
+        0 => return Ok(()),
+        1 => ("an email task", "it"),
+        _ => ("email tasks", "them"),
+    };
+    Err(AgentsError::refused(
+        "mail_close_confirmation_required",
+        format!(
+            "accepting `^{block_id}` would also close {tasks} under it: {}; \
+             close {them} first, then accept again",
+            emails.join(", ")
+        ),
+    ))
 }
 
 fn clock_date() -> String {

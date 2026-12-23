@@ -1,15 +1,15 @@
 //! `bob agents accept` over fixture vaults: state rules, idempotent
-//! retry, the task-complete write, and crash convergence after the task
-//! lands.
+//! retry, the task-complete write, crash convergence after the task
+//! lands, and email tasks, which stay open.
 
 use std::{ffi::OsStr, fs, path::PathBuf};
 
 use super::{
-    accept::{accept, FAIL_AFTER_TASK_WRITE},
+    accept::{accept, AcceptReport, FAIL_AFTER_TASK_WRITE, GMAIL_TASK},
     actor::refuse_agent_actor,
     model::AgentState,
     note::{apply_accept, parse_note, Clock},
-    store::{clock_at, AgentsVault},
+    store::{clock_at, AgentsError, AgentsVault},
 };
 use crate::native::env::TestEnvGuard;
 
@@ -111,6 +111,48 @@ impl Fixture {
             .expect("minute"),
         )
     }
+
+    /// Replace the bound task's line, and add `below` under it.
+    fn bind_task(&self, line: &str, below: &str) {
+        let bound = WORK
+            .lines()
+            .find(|line| line.ends_with("^gkeep-images"))
+            .expect("bound task");
+        self.write(MAIL_NOTE, MAIL);
+        self.write("work.md", &WORK.replace(bound, &format!("{line}{below}")));
+    }
+
+    fn accept(&self) -> Result<AcceptReport, AgentsError> {
+        accept(&self.vault(), "bob-cli-k3", None, &self.clock())
+    }
+}
+
+const MAIL_NOTE: &str = "mail/2026/lantern-quote.md";
+const MAIL: &str = "\
+---
+type: \"[[mail]]\"
+content: untrusted-email
+gmail_thread_id: 00aa11bb22cc33dd
+title: Lantern quote
+who: Pat Example
+---
+Made-up body
+";
+
+/// The bound task with each way to link its email: the line, and what
+/// follows it.
+fn gmail_tasks(status: char) -> [(String, &'static str); 3] {
+    let line = |words: &str| {
+        format!(
+            "- [{status}] #task {words} \
+             [[agents/2026/bob-cli-k3|🤖 bob-cli-k3]] ^gkeep-images"
+        )
+    };
+    [
+        (line("Answer [[mail/2026/lantern-quote|Lantern quote]]"), ""),
+        (line("Answer Pat"), "\n\t- [[mail/2026/lantern-quote]]"),
+        (line("Answer [[lantern-quote]]"), ""),
+    ]
 }
 
 #[test]
@@ -241,4 +283,150 @@ fn accept_preserves_task_sase_blocks_and_ignores_embeds_inside_fences() {
         ),
         "{work}"
     );
+}
+
+#[test]
+fn accept_leaves_an_open_gmail_task_open() {
+    for status in [' ', '*', '/', '?'] {
+        for (line, below) in gmail_tasks(status) {
+            let fixture = Fixture::new();
+            fixture.bind_task(&line, below);
+            let work = fixture.read("work.md");
+
+            let report = fixture.accept().expect("accept");
+            assert!(report.changed, "{line}");
+            assert!(!report.task_changed, "{line}");
+            assert_eq!(report.task_left_open, Some(GMAIL_TASK), "{line}");
+            assert_eq!(report.note.facts.state, AgentState::Accepted);
+            assert_eq!(fixture.read("work.md"), work);
+            let note = fixture.read(NOTE);
+            assert!(note.contains("state: accepted"), "{note}");
+
+            let retry = fixture.accept().expect("retry");
+            assert!(!retry.changed, "{line}");
+            assert_eq!(retry.task_left_open, None, "{line}");
+            assert_eq!(fixture.read("work.md"), work);
+            assert_eq!(fixture.read(NOTE), note);
+        }
+    }
+}
+
+#[test]
+fn accept_of_a_done_gmail_task_only_writes_the_note() {
+    for (line, below) in gmail_tasks('x') {
+        let fixture = Fixture::new();
+        fixture.bind_task(&line, below);
+        let work = fixture.read("work.md");
+
+        let report = fixture.accept().expect("accept");
+        assert!(report.changed, "{line}");
+        assert!(!report.task_changed, "{line}");
+        assert_eq!(report.task_left_open, None, "{line}");
+        assert_eq!(report.note.facts.state, AgentState::Accepted);
+        assert_eq!(fixture.read("work.md"), work);
+    }
+}
+
+#[test]
+fn accept_still_refuses_recurring_and_canceled_gmail_tasks() {
+    let [(open, _), ..] = gmail_tasks('/');
+    let [(canceled, _), ..] = gmail_tasks('-');
+    let recurring = open.replace(" ^gkeep", " [repeat:: every week] ^gkeep");
+    for (line, reason) in [(recurring, "repeats"), (canceled, "is Canceled")] {
+        let fixture = Fixture::new();
+        fixture.bind_task(&line, "");
+        let error = fixture.accept().expect_err(reason);
+        assert_eq!((error.code, error.exit_code), ("invalid_value", 2));
+        assert!(error.message.contains(reason), "{}", error.message);
+        assert_eq!(fixture.read(NOTE), REVIEW);
+    }
+}
+
+#[test]
+fn accept_of_a_gmail_task_converges_after_a_crash() {
+    let [(line, below), ..] = gmail_tasks('/');
+    let fixture = Fixture::new();
+    fixture.bind_task(&line, below);
+    let work = fixture.read("work.md");
+    {
+        let _fail = TestEnvGuard::set(&[(
+            FAIL_AFTER_TASK_WRITE,
+            Some(OsStr::new("1")),
+        )]);
+        let error = fixture.accept().expect_err("fault");
+        assert_eq!(error.code, "fault_injected");
+    }
+    assert_eq!(fixture.read("work.md"), work);
+    assert_eq!(fixture.read(NOTE), REVIEW);
+
+    let retry = fixture.accept().expect("retry");
+    assert_eq!(retry.task_left_open, Some(GMAIL_TASK));
+    assert_eq!(retry.note.facts.state, AgentState::Accepted);
+    assert_eq!(fixture.read("work.md"), work);
+}
+
+const PARENT: &str = "- [/] #task Plan the lights \
+    [[agents/2026/bob-cli-k3|🤖 bob-cli-k3]] ^gkeep-images";
+
+#[test]
+fn accept_refuses_to_close_an_email_subtask() {
+    let subtask = "- [ ] #task Answer [[lantern-quote]] ^answer-pat";
+    let fixture = Fixture::new();
+    // The email task is two levels down, in another note, below a Done task.
+    fixture.bind_task(PARENT, "\n\t- ![[lights#^order]]");
+    fixture.write(
+        "lights.md",
+        &format!(
+            "- [x] #task Order lights ^order\n\t- ![[#^answer-pat]]\n\
+             \t- ![[work#^neighbor]]\n{subtask}\n"
+        ),
+    );
+    let (work, lights) = (fixture.read("work.md"), fixture.read("lights.md"));
+
+    let error = fixture.accept().expect_err("email subtask");
+    assert_eq!(
+        (error.code, error.exit_code),
+        ("mail_close_confirmation_required", 2)
+    );
+    assert_eq!(
+        error.message,
+        "accepting `^gkeep-images` would also close an email task under it: \
+         `^answer-pat` in lights.md; close it first, then accept again"
+    );
+    assert_eq!(fixture.read("work.md"), work);
+    assert_eq!(fixture.read("lights.md"), lights);
+    assert_eq!(fixture.read(NOTE), REVIEW);
+
+    let closed = lights.replace(subtask, &subtask.replace("[ ]", "[x]"));
+    fixture.write("lights.md", &closed);
+    let report = fixture.accept().expect("accept");
+    assert!(report.task_changed);
+    assert_eq!(report.task_left_open, None);
+    let work = fixture.read("work.md");
+    assert!(work.contains("- [x] #task Plan the lights"), "{work}");
+    assert!(work.contains("- [x] #task Untouched neighbor"), "{work}");
+    assert_eq!(fixture.read("lights.md"), closed);
+}
+
+#[test]
+fn accept_names_every_email_subtask_it_would_close() {
+    let fixture = Fixture::new();
+    fixture.bind_task(
+        PARENT,
+        concat!(
+            "\n\t- ![[#^one]]\n\t- ![[#^two]]\n\t- ![[#^held]]",
+            "\n- [ ] #task Answer [[lantern-quote]] ^one",
+            "\n- [*] #task Call Pat ^two\n\t- [[mail/2026/lantern-quote]]",
+            "\n- [?] #task Wait for [[lantern-quote]] ^held",
+        ),
+    );
+    let work = fixture.read("work.md");
+    let error = fixture.accept().expect_err("email subtasks");
+    assert_eq!(
+        error.message,
+        "accepting `^gkeep-images` would also close email tasks under it: \
+         `^one` in work.md, `^two` in work.md; close them first, then accept \
+         again"
+    );
+    assert_eq!(fixture.read("work.md"), work);
 }
