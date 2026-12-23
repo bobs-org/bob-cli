@@ -30,7 +30,8 @@ pub(crate) fn accept_command() -> ClapCommand {
              set the agent note to accepted, with a timeline entry and \
              state_since. Allowed only from review or review_thin. A \
              Gmail-bound task refuses with the mail-close code; a \
-             recurring task refuses like capture. An already-accepted \
+             recurring task refuses like capture; a question refuses until \
+             its answer is filed. An already-accepted \
              note is a no-op (changed: false), even when --expect-state \
              still names the pre-accept state. Agents cannot run this \
              command. See docs/agents.md.",
@@ -46,7 +47,8 @@ pub(crate) fn accept_command() -> ClapCommand {
              0  accepted, or already accepted\n  \
              1  vault I/O failure or lock busy\n  \
              2  usage error, an agent signature, a missing or damaged \
-             note, a state conflict, or a Gmail-bound or recurring task\n\n\
+             note, a state conflict, a Gmail-bound or recurring task, or a \
+             question whose answer is not filed\n\n\
              See docs/agents.md."
         ))
         .disable_help_flag(true)

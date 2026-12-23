@@ -1,6 +1,8 @@
 //! What is wrong with the vault's questions: `bob questions check`. The
 //! rules are `docs/questions.md` §Checking questions. Nothing here writes.
 
+use std::path::Path;
+
 use chrono::NaiveDate;
 use serde::Serialize;
 
@@ -99,7 +101,7 @@ fn problem(
     question: Question,
     lane: Lane,
 ) -> Option<Problem> {
-    let (code, message, fix) = match (question.state, broken_link) {
+    let (code, message) = match (question.state, broken_link) {
         (QuestionState::Filed, _) => return None,
         (QuestionState::DuplicateAnswer, _) => {
             let TaskAnswer::Duplicate(rows) = answer else {
@@ -107,7 +109,6 @@ fn problem(
             };
             let lines: Vec<String> =
                 rows.iter().map(|row| (row + 1).to_string()).collect();
-            let path = vault.root.join(&question.note);
             (
                 ProblemCode::DuplicateAnswer,
                 format!(
@@ -115,17 +116,11 @@ fn problem(
                     rows.len(),
                     lines.join(" and ")
                 ),
-                format!(
-                    "${{EDITOR:-vi}} +{} {}",
-                    rows.last().map_or(question.line, |row| row + 1),
-                    shell_quote(&path.to_string_lossy())
-                ),
             )
         }
         (_, Some(target)) => (
             ProblemCode::BrokenRecordLink,
             format!("its record link reaches no record: [[{target}]]"),
-            file_command(&question),
         ),
         (_, None) if lane == Lane::Done => (
             ProblemCode::MissingRecord,
@@ -134,10 +129,10 @@ fn problem(
                 None => "it is done, but it has no answer",
             }
             .to_owned(),
-            file_command(&question),
         ),
         (_, None) => return None,
     };
+    let fix = repair_command(&vault.root, &question, answer);
     Some(Problem {
         code,
         message,
@@ -151,7 +146,21 @@ fn problem(
     })
 }
 
-fn file_command(question: &Question) -> String {
+/// The shell command that gets a question's `answer` filed. Words in capitals
+/// are for the caller to fill in.
+pub(super) fn repair_command(
+    root: &Path,
+    question: &Question,
+    answer: &TaskAnswer,
+) -> String {
+    if let TaskAnswer::Duplicate(rows) = answer {
+        let path = root.join(&question.note);
+        return format!(
+            "${{EDITOR:-vi}} +{} {}",
+            rows.last().map_or(question.line, |row| row + 1),
+            shell_quote(&path.to_string_lossy())
+        );
+    }
     let answer = match &question.answer {
         Some(answer) if !answer.text.is_empty() => "",
         _ => " -a ANSWER",

@@ -3356,10 +3356,13 @@ draft.
   reread. A settled live project cancel adds top-level
   `project_cascades[]`; a failed settle adds `project_cascade_warning`
   and leaves the relation cancel committed. A retried apply reports the
-  final successful plan.
+  final successful plan. A dry run that would finish a question whose
+  answer is not filed adds
+  [`question_close`](questions.md#question-close).
 - **Refusals:** id-less source or target (`relate_missing_block_id`,
   because nav prompts for ids first), and every capture refusal code
-  unchanged.
+  unchanged. `question_answer_required` carries `question_close` in
+  `error.details`.
 - **Capability probe:** `bob task relate --help` exits 0.
 
 ### MD vector index

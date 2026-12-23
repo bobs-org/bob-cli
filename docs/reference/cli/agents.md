@@ -56,7 +56,7 @@ Run 'bob agents <command> --help' for more information on a command.
 Accept a returned agent run and complete its bound task
 
 ```text title="bob agents accept --help"
-Settle one agent run that has returned: complete the bound task through the same engine as bob capture '!note:…', then set the agent note to accepted, with a timeline entry and state_since. Allowed only from review or review_thin. A Gmail-bound task refuses with the mail-close code; a recurring task refuses like capture. An already-accepted note is a no-op (changed: false), even when --expect-state still names the pre-accept state. Agents cannot run this command. See docs/agents.md.
+Settle one agent run that has returned: complete the bound task through the same engine as bob capture '!note:…', then set the agent note to accepted, with a timeline entry and state_since. Allowed only from review or review_thin. A Gmail-bound task refuses with the mail-close code; a recurring task refuses like capture; a question refuses until its answer is filed. An already-accepted note is a no-op (changed: false), even when --expect-state still names the pre-accept state. Agents cannot run this command. See docs/agents.md.
 
 Usage: bob agents accept [OPTIONS] --agent <STEM>
 
@@ -94,7 +94,7 @@ Environment:
 Exit codes:
   0  accepted, or already accepted
   1  vault I/O failure or lock busy
-  2  usage error, an agent signature, a missing or damaged note, a state conflict, or a Gmail-bound or recurring task
+  2  usage error, an agent signature, a missing or damaged note, a state conflict, a Gmail-bound or recurring task, or a question whose answer is not filed
 
 See docs/agents.md.
 ```

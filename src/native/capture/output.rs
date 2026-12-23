@@ -1,7 +1,10 @@
 //! Capture result/error types and human/JSON output.
 use super::*;
-use crate::native::task_todos::confirm::{
-    print_block as print_agent_todo_block, AgentTodoReport,
+use crate::native::{
+    questions::close::UnfiledCloses,
+    task_todos::confirm::{
+        print_block as print_agent_todo_block, AgentTodoReport,
+    },
 };
 use std::borrow::Cow;
 
@@ -616,6 +619,10 @@ pub(super) struct CaptureResult {
     /// Guarded Gmail Task closes. Absent when nothing is guarded.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) mail_close: Option<MailCloseReport>,
+    /// Questions this capture would finish before their answers are filed.
+    /// Previews only: a real run refuses instead.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) question_close: Option<UnfiledCloses>,
     /// Newly armed `#agent` tasks that still have TODOs. Previews only:
     /// absent when there are none, and after a write.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -768,6 +775,7 @@ impl CaptureResult {
             album_files,
             walk_files,
             mail_close: None,
+            question_close: None,
             agent_todo: None,
             gap_note: None,
             copy_text: CopyTextJson::supported_only(),
@@ -3192,6 +3200,7 @@ pub(super) fn print_human_success(result: &CaptureResult) {
         if let Some(report) = result.mail_close.as_ref() {
             print_mail_close_block(report, false);
         }
+        print_question_close(result);
         if let Some(report) = result.agent_todo.as_ref() {
             print_agent_todo_block(report, false);
         }
@@ -3244,10 +3253,21 @@ pub(super) fn print_human_success(result: &CaptureResult) {
     if let Some(report) = result.mail_close.as_ref() {
         print_mail_close_block(report, false);
     }
+    print_question_close(result);
     if let Some(report) = result.agent_todo.as_ref() {
         print_agent_todo_block(report, false);
     }
     print_project_cascades(&result.project_cascades);
+}
+
+fn print_question_close(result: &CaptureResult) {
+    let Some(report) = result.question_close.as_ref() else {
+        return;
+    };
+    println!();
+    for line in question_close_lines(report, &Styler::detect()) {
+        println!("{line}");
+    }
 }
 
 fn print_project_cascades(events: &[serde_json::Value]) {

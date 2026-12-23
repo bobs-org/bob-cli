@@ -246,7 +246,7 @@ fn execute_file(matches: &ArgMatches) -> Result<Output, AgentsError> {
 }
 
 /// Filing says Bryan accepts the answer, so an agent cannot do it.
-fn refuse_agent() -> Result<(), AgentsError> {
+pub(in crate::native::questions) fn refuse_agent() -> Result<(), AgentsError> {
     let (agent, warnings) = resolve_agent_for_records();
     if agent_present(agent.as_ref(), &warnings) {
         return Err(AgentsError::refused(

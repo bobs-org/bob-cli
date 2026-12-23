@@ -64,7 +64,12 @@ impl AreaLookup {
         field: &RecordField,
         value: &RecordValue,
     ) -> Result<(), RecordDiagnostic> {
-        validate_record_value(&self.snapshot, field, value)
+        validate_record_value(
+            &self.snapshot,
+            &self.snapshot.index(),
+            field,
+            value,
+        )
     }
 
     pub(crate) fn is_live_area_link(&self, link: &str) -> bool {
@@ -114,19 +119,22 @@ pub(crate) fn identity_area_field() -> RecordField {
     }
 }
 
+/// `index` is `snapshot.index()`, which goes through every path. A
+/// caller with many values makes it once.
 pub(crate) fn validate_record_value(
     snapshot: &VaultSnapshot,
+    index: &NoteIndex,
     field: &RecordField,
     value: &RecordValue,
 ) -> Result<(), RecordDiagnostic> {
     match value {
         RecordValue::Scalar(RecordScalar::Link(link)) => {
-            validate_area_link(snapshot, field, link)
+            validate_area_link(snapshot, index, field, link)
         }
         RecordValue::List(items) => {
             for item in items {
                 if let RecordScalar::Link(link) = item {
-                    validate_area_link(snapshot, field, link)?;
+                    validate_area_link(snapshot, index, field, link)?;
                 }
             }
             Ok(())
@@ -144,6 +152,16 @@ pub(crate) fn resolve_live_area_path(
     link: &str,
 ) -> Option<PathBuf> {
     resolve_live_area(snapshot, link).ok()
+}
+
+/// [`resolve_live_area_path`] for a caller that resolves many links and
+/// keeps the snapshot's index.
+pub(crate) fn resolve_live_area_path_in(
+    snapshot: &VaultSnapshot,
+    index: &NoteIndex,
+    link: &str,
+) -> Option<PathBuf> {
+    resolve_live_area_in(snapshot, index, link).ok()
 }
 
 /// Canonical `AreaGraph` outline pre-order of live non-inbox areas: rooted
@@ -202,10 +220,11 @@ pub(crate) fn area_outline_preorder<'a>(
 
 fn validate_area_link(
     snapshot: &VaultSnapshot,
+    index: &NoteIndex,
     field: &RecordField,
     link: &str,
 ) -> Result<(), RecordDiagnostic> {
-    match resolve_live_area(snapshot, link) {
+    match resolve_live_area_in(snapshot, index, link) {
         Ok(_) => Ok(()),
         Err(AreaResolveError::Inbox { stem }) => Err(RecordDiagnostic::value(
             field,
@@ -256,12 +275,19 @@ fn resolve_live_area(
     snapshot: &VaultSnapshot,
     link: &str,
 ) -> Result<PathBuf, AreaResolveError> {
+    resolve_live_area_in(snapshot, &snapshot.index(), link)
+}
+
+fn resolve_live_area_in(
+    snapshot: &VaultSnapshot,
+    index: &NoteIndex,
+    link: &str,
+) -> Result<PathBuf, AreaResolveError> {
     let target = link_target(link);
     let stem = stem_of(&target);
     if target.is_empty() {
         return Err(AreaResolveError::Missing { stem });
     }
-    let index = snapshot.index();
     let path = match index.resolve_detailed(None, &target) {
         LinkResolution::Found(path) => path,
         LinkResolution::Missing | LinkResolution::Ambiguous => {
@@ -272,7 +298,7 @@ fn resolve_live_area(
         return Err(AreaResolveError::Missing { stem });
     };
     let contents = snapshot.contents(&path).unwrap_or("");
-    if is_inbox_note(&path, contents, &index) {
+    if is_inbox_note(&path, contents, index) {
         return Err(AreaResolveError::Inbox {
             stem: file.lite.stem.clone(),
         });

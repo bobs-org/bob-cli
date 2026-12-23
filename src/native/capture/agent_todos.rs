@@ -198,6 +198,35 @@ impl TaskLineage {
         }
         notes
     }
+
+    /// The original note and line of each task in the final note `path`, by
+    /// final line. A task that is not listed is new.
+    pub(super) fn origins(
+        &self,
+        path: &Path,
+        original: &str,
+        updated: &str,
+        settings: &NoteTaskSettings,
+    ) -> BTreeMap<usize, (PathBuf, usize)> {
+        let scans = &mut Scans::new(settings);
+        let mut note = self
+            .follow(scans)
+            .remove(path)
+            .unwrap_or_else(|| Tracked::start(path, original, scans));
+        note.advance(updated, scans);
+        // A new task can take the ID an old one had.
+        for task in scans.of(updated).tasks() {
+            if let Some(id) = &task.block_id
+                && self.created.contains(&(path.to_path_buf(), id.clone()))
+            {
+                note.tasks.remove(&task.line_index);
+            }
+        }
+        note.tasks
+            .into_iter()
+            .map(|(line, before)| (line, (before.path, before.line)))
+            .collect()
+    }
 }
 
 /// Whether the draft itself gives a new task this block ID. Bob generates

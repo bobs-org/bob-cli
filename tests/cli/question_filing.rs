@@ -33,7 +33,7 @@ type: \"[[area]]\"
 const ANSWER: &str =
     "*2026-12-21 08:00 · 🤖 athena.k3* — Run `bob pair` on \\#athena.";
 
-const ALBUM: &str = "\
+pub(crate) const ALBUM: &str = "\
 ---
 parent: \"[[root]]\"
 type: \"[[album]]\"

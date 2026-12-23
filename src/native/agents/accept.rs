@@ -5,14 +5,19 @@
 //! write `state: accepted` on the agent note. Capture's vault lock is
 //! never taken, so the agents lock this command already holds cannot
 //! deadlock. A Gmail-bound task refuses with the existing mail-close
-//! code; a recurring task refuses like capture. An already-done task
-//! skips the complete and only writes the note.
+//! code; a recurring task refuses like capture; and a question whose answer
+//! is not filed refuses, whether it is the bound task or a subtask that would
+//! close with it. An already-done task skips the complete and only writes the
+//! note.
 
 use crate::native::{
     capture_pomodoro_close::CloseVault,
     gmail::close_guard::predicate::linked_mail_notes,
     note_tasks::{self, BlockIdLookup, TaskStatusType},
     plan_budget::off_clock::DiskCloseVault,
+    questions::close::{
+        same_note_origins, unfiled_closes, NoteChange, ANSWER_REQUIRED,
+    },
     task_complete::{self, RootPolicy},
     vault_links::{LinkResolution, VaultLinkResolver},
 };
@@ -254,18 +259,35 @@ fn settle_bound_task(
                 .unwrap_or_default();
             befores.push(before);
         }
-        let pairs = befores
+        let changes: Vec<NoteChange<'_>> = befores
             .iter()
-            .zip(outcome.changed_files.values())
-            .map(|(before, after)| (before.as_str(), after.as_str()));
+            .zip(&outcome.changed_files)
+            .map(|(before, (path, after))| NoteChange {
+                relative: path.strip_prefix(&vault.root).unwrap_or(path),
+                before,
+                after,
+            })
+            .collect();
         if let Err(message) =
             crate::native::agent_tags::check_sase_block_preservation(
-                pairs, &settings,
+                changes.iter().map(|change| (change.before, change.after)),
+                &settings,
             )
         {
             return Err(AgentsError::refused(
                 crate::native::agent_tags::AGENT_REQUEST_REFUSED,
                 message,
+            ));
+        }
+        if let Some(report) = unfiled_closes(
+            &vault.root,
+            &changes,
+            close_minute,
+            same_note_origins,
+        )? {
+            return Err(AgentsError::refused(
+                ANSWER_REQUIRED,
+                report.message(),
             ));
         }
     }

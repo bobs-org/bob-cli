@@ -249,7 +249,7 @@ impl AlbumRegistry {
         }
 
         add_child_reparent_findings(&mut albums, files, &index);
-        add_area_rule_findings(&mut albums, snapshot);
+        add_area_rule_findings(&mut albums, snapshot, &index);
         let claims = build_claims(&albums);
         add_claim_conflicts(&mut albums, &claims);
         add_property_conflicts(&mut albums);
@@ -948,7 +948,11 @@ fn add_root_area_identity_findings(
     }
 }
 
-fn add_area_rule_findings(albums: &mut [AlbumEntry], snapshot: &VaultSnapshot) {
+fn add_area_rule_findings(
+    albums: &mut [AlbumEntry],
+    snapshot: &VaultSnapshot,
+    index: &NoteIndex,
+) {
     for album in albums {
         let Some(record_type) = album.declaration.record_type.as_ref() else {
             continue;
@@ -968,7 +972,9 @@ fn add_area_rule_findings(albums: &mut [AlbumEntry], snapshot: &VaultSnapshot) {
                     if !matches!(target.kind, FieldKind::Area) {
                         continue;
                     }
-                    if validate_record_value(snapshot, target, value).is_err() {
+                    if validate_record_value(snapshot, index, target, value)
+                        .is_err()
+                    {
                         push_finding(
                             &mut album.findings,
                             "album_rule_area_missing",

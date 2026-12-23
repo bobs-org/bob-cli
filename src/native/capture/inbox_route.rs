@@ -902,7 +902,9 @@ fn blame_by_task_candidate(
     }
 }
 
-pub(super) fn pair_task_lines(
+/// Which task line of `current` each task line of `original` became. A task
+/// that is not listed is gone, or new.
+pub(crate) fn pair_task_lines(
     original: &str,
     current: &str,
     original_scan: &note_tasks::NoteTaskScan,

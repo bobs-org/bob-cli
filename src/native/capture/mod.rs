@@ -115,6 +115,7 @@ mod project_note;
 mod project_rows;
 mod pull_in;
 mod pull_in_copy;
+mod question_close;
 mod record_note;
 mod relation_gesture;
 mod relation_sources;
@@ -181,6 +182,7 @@ use project_deps::*;
 use project_note::*;
 use project_rows::*;
 use pull_in::*;
+use question_close::*;
 use record_note::*;
 use relations::*;
 use relations_cancel::*;
@@ -207,6 +209,7 @@ pub(crate) use existing_task_link::{
     link_existing_task, list_today_link_pomodoros, today_error_code,
     ExistingTaskLinkOutcome, TodayPomodoroRow,
 };
+pub(crate) use inbox_route::pair_task_lines;
 pub(crate) use meet_event_run::{
     bare_start_final_interval_with, bare_start_interval_with,
     compute_event_run_with, is_meet_name, latest_closed_end_pub,
@@ -572,6 +575,9 @@ fn capture_finish(
             crate::native::agent_tags::AGENT_REQUEST_REFUSED,
         )
     })?;
+    // Before the TODO question: answering that one cannot help a draft that
+    // is refused here.
+    let question_close = gate_question_closes(&request, &batch)?;
     let agent_todo = gate_agent_todos(&request, &mut batch)?;
     let cancels_project = batch.items.iter().any(|item| {
         item.result.relation_cancels.iter().any(|cancel| {
@@ -696,6 +702,7 @@ fn capture_finish(
         batch.walk_files,
     );
     result.mail_close = batch.mail_close;
+    result.question_close = question_close;
     result.agent_todo = agent_todo;
     result.clip_sha256 = batch.clip_sha256;
     result.agent = batch.agent.map(Into::into);

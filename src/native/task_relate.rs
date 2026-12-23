@@ -693,6 +693,10 @@ fn json_document(report: &Report) -> Value {
         "recovery": report.recovery,
         "error": error,
     });
+    if let Some(report) = prepared.and_then(|plan| plan.question_close.as_ref())
+    {
+        document["question_close"] = report.clone();
+    }
     if !report.project_cascades.is_empty() {
         document["project_cascades"] = json!(report.project_cascades);
     }

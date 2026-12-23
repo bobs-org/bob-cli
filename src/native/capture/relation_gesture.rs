@@ -18,17 +18,21 @@ use serde_json::Value;
 
 use super::{
     human_relation_line, parse_pull_in_picks, plan_capture_batch_from_items,
-    plan_with_pull_in_using, refuse_unconfirmed, BatchReadGuards, CaptureError,
-    CaptureFailureKind, CaptureItemResult, CaptureKind, CaptureRequest,
-    ParsedCaptureItem, ParsedCaptureText, ParsedDependencyTarget,
-    ParsedDependencyTargetKind, ParsedRelation, PlannedCaptureBatch,
-    RelationDirection, StagedTextFile, TaskToggleIntent,
+    plan_with_pull_in_using,
+    question_close::{gate_question_closes, question_close_lines},
+    refuse_unconfirmed, BatchReadGuards, CaptureError, CaptureFailureKind,
+    CaptureItemResult, CaptureKind, CaptureRequest, ParsedCaptureItem,
+    ParsedCaptureText, ParsedDependencyTarget, ParsedDependencyTargetKind,
+    ParsedRelation, PlannedCaptureBatch, RelationDirection, StagedTextFile,
+    TaskToggleIntent,
 };
 use crate::native::capture_block_ids;
 use crate::native::capture_dependency_tasks::{
     escape_quoted_note, needs_quoting,
 };
 use crate::native::collect_done;
+use crate::native::questions::close::UnfiledCloses;
+use crate::native::style::Styler;
 use crate::native::task_locator::TaskLocator;
 use crate::native::task_relations::label::{
     normalize_relation_label, relation_label_quoted_form, LabelError,
@@ -60,6 +64,8 @@ pub(crate) struct PreparedRelationGesture {
     pub pull_in: Value,
     pub warnings: Vec<Value>,
     pub human: String,
+    /// Questions a real run refuses to finish. Previews only.
+    pub question_close: Option<Value>,
     pub changed_paths: Vec<PathBuf>,
     pub write_plan: WritePlan,
 }
@@ -228,6 +234,7 @@ pub(crate) fn prepare_after_plan(
     {
         refuse_unconfirmed(&capture, report)?;
     }
+    let question_close = gate_question_closes(&capture, &batch)?;
     let expected_scan = match batch.read_guards.scan_paths() {
         Some(paths) => paths.to_vec(),
         None => collect_done::link_repair_markdown_files(request.vault)
@@ -239,7 +246,13 @@ pub(crate) fn prepare_after_plan(
             })?,
     };
     after();
-    finish_prepared(request.vault, batch, pull_in, &expected_scan)
+    finish_prepared(
+        request.vault,
+        batch,
+        pull_in,
+        question_close,
+        &expected_scan,
+    )
 }
 
 fn parse_locator(raw: &str) -> Result<TaskLocator, RelationGestureError> {
@@ -546,6 +559,7 @@ fn finish_prepared(
     vault: &Path,
     batch: PlannedCaptureBatch,
     pull_in: super::PullInJson,
+    question_close: Option<UnfiledCloses>,
     expected_scan: &[PathBuf],
 ) -> Result<PreparedRelationGesture, RelationGestureError> {
     let mut relation_updates = Vec::new();
@@ -573,6 +587,11 @@ fn finish_prepared(
         render_item_human(&item.result, &mut human_lines);
     }
     render_offer_human(&batch, &mut human_lines);
+    if let Some(report) = &question_close {
+        human_lines.extend(question_close_lines(report, &Styler::detect()));
+    }
+    let question_close = question_close
+        .map(|report| serde_json::to_value(report).unwrap_or(Value::Null));
     let warnings = batch
         .warnings
         .iter()
@@ -601,6 +620,7 @@ fn finish_prepared(
         pull_in,
         warnings,
         human: human_lines.join("\n"),
+        question_close,
         changed_paths,
         write_plan,
     })

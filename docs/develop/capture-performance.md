@@ -665,6 +665,40 @@ None of those drafts arms a task. These dry runs do, on a scratch vault with an
 
 The question costs about 2.5 ms and 520 bytes there, well under the 150 ms budget.
 
+### Close rule (bob-cli-13r.1.6)
+
+[The close rule](../questions.md#closing) looks at a draft only when it finishes a
+task: one pass over the changed notes finds the newly finished lines, and nothing else
+is read when there are none.
+
+Athena A/B, 2026-12-23: `local-install` builds of `37394e1d7` and of this phase, on a
+scratch vault of 3,200 notes with 200 records and 20 topics. 60 runs per lane, in random
+order, with a second copy of the baseline as a control. The host was busy. No Mac run was
+made, so these are floors.
+
+| Lane | Before p50 / p95 (ms) | Control p95 (ms) | After p50 / p95 (ms) | stdout bytes |
+| --- | ---: | ---: | ---: | ---: |
+| `parse-plain` | 7.3 / 9.6 | 9.9 | 7.3 / 9.4 | 178 |
+| `complete-hash` | 8.7 / 11.2 | 11.8 | 8.8 / 11.5 | 742 |
+| `dry-run-plain` | 10.7 / 13.3 | 13.5 | 10.7 / 13.4 | 1136 |
+| `dry-run-link` | 23.7 / 30.7 | 29.5 | 23.3 / 29.9 | 2067 |
+| `!dev:plain`, an ordinary close | 26.6 / 37.6 | 31.3 | 26.3 / 33.4 | 3081 |
+| `x!2`, a counted close | 25.9 / 30.7 | 32.2 | 26.1 / 33.3 | 3804 |
+
+**The 20% gate passes.** These two finish a question whose answer is not filed, so the
+preview has something new to show:
+
+| Draft | Before p50 / p95 (ms) | After p50 / p95 (ms) | stdout bytes |
+| --- | ---: | ---: | ---: |
+| Two questions, no form | 34.0 / 40.2 | 49.4 / 57.9 | 7301 → 8054 |
+| One question, with its filing form | 33.1 / 40.5 | 139.1 / 160.5 | 3529 → 8346 |
+
+The form is most of the second row. Its p50 is inside the 150 ms preview budget and its
+p95 is just over on this busy host. It first took 245 ms, because it read the vault's
+areas twice and built the note index again for every topic. Both now happen once, so
+`bob questions file -d` fell from 245 to 101 ms, and creating a record with no typed
+area skips that read too.
+
 ## Related
 
 - [Vault fact cache](vault-cache.md)

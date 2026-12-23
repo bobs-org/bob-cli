@@ -48,6 +48,7 @@ workflow guide.
   - [Completing tasks with '!'](#completing-tasks-with)
     - [Recording a past Pomodoro with -T/--took](#recording-a-past-pomodoro-with-took)
   - [Confirming email-task closes](#confirming-email-task-closes)
+  - [Finishing a question](#finishing-a-question)
   - [Confirming #agent on tasks with TODOs](#confirming-agent-todos)
   - [Routing inbox tasks out](#routing-inbox-tasks-out)
   - [Plan budget](#plan-budget-and-strict-mode)
@@ -5124,6 +5125,20 @@ nothing to guard is ignored. `confirm` is the exact rerun command for this
 vault, quoted like `bob gmail send`. Human output prints the same card strings,
 then `Nothing was written.` and `Confirm with:`. The shared copy, digest,
 and orphaned-thread rules live in [mail-close-card.md](mail-close-card.md).
+
+### Finishing a question
+
+A [question task](questions.md) becomes Done only after its answer is filed. After
+every item and post-pass, `bob capture` checks each task the draft would finish, by a
+toggle, a Pomodoro close, a relation, a successor offer, or a parent that closes its
+subtasks.
+
+A dry run succeeds and reports a top-level
+[`question_close`](questions.md#question-close) object, with the filing form when there
+is one question. A real run writes nothing, returns exit 1 with code
+`question_answer_required`, and flattens `question_close` into the error JSON. No option
+skips it: [file the answer](questions.md#filing), or cancel the question. See
+[Closing a question](questions.md#closing).
 
 ### Confirming #agent on tasks with TODOs {#confirming-agent-todos}
 
@@ -10287,7 +10302,9 @@ and [Choosing parent tasks in](#choosing-parent-tasks-in)),
 and `texts` — see [Copying new tasks' text with `--copy-text`](#copying-new-tasks-text-with-copy-text)),
 `mail_close` when the plan would close a Gmail Task
 (see [Confirming email-task closes](#confirming-email-task-closes)),
-and on a dry run `agent_todo` when the plan would arm a task that has a TODO
+and on a dry run `question_close` when the plan would finish a question whose answer is
+not filed (see [Finishing a question](#finishing-a-question)) and `agent_todo` when it
+would arm a task that has a TODO
 (see [Confirming #agent on tasks with TODOs](#confirming-agent-todos)).
 `open_notes` is a batch-level array on every success (dry-run and real run
 alike); see [Open notes](#open-notes). A successful real capture that
@@ -10345,7 +10362,8 @@ refusal errors include their stable `template_*` code. `code` also appears on
 `inbox_route_choice_required`, `inbox_route_stale`, `inbox_route_refused`,
 `ref_parent_required`,
 move-choice refusal codes, `mail_close_confirmation_required`,
-`mail_close_confirmation_mismatch`, `agent_todo_confirmation_required`,
+`mail_close_confirmation_mismatch`, `question_answer_required`,
+`agent_todo_confirmation_required`,
 `agent_todo_confirmation_mismatch`, `copy_template_unset`,
 `copy_template_invalid`, `copy_needs_task`, and `copy_needs_block_id`.
 

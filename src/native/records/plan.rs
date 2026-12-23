@@ -373,16 +373,20 @@ pub(crate) fn plan_fields(
     plan_fields_with_vault(record_type, inputs, today, None)
 }
 
-/// Validate inputs like [`plan_fields`], loading live areas from `vault`
-/// when the schema has an Area field.
+/// Validate inputs like [`plan_fields`], checking each area value against
+/// the live areas of `vault`. The areas come from every note in the vault,
+/// so they are read only when `inputs` has such a value.
 pub(crate) fn plan_fields_with_vault(
     record_type: &RecordType,
     inputs: &[RecordFieldInput],
     today: chrono::NaiveDate,
     vault: Option<&Path>,
 ) -> RecordFieldPlan {
-    let areas =
-        vault.and_then(|path| AreaLookup::load_if_needed(path, record_type));
+    let has_area_input = record_type.fields.iter().any(|field| {
+        matches!(field.kind, FieldKind::Area)
+            && inputs.iter().any(|input| input.key == field.key)
+    });
+    let areas = vault.filter(|_| has_area_input).map(AreaLookup::load);
     let mut invalid = Vec::new();
     let mut rule_inputs = std::collections::HashMap::new();
 

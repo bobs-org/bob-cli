@@ -4,10 +4,10 @@ A question task holds one answer, and it becomes Done only after that answer is
 filed as a record. This page is the contract. If the code and this page disagree,
 fix this page first, in the same change.
 
-Question tasks are being built in steps. Today Bob can tell which tasks are
-questions, protect their type, list them, write their answers, and file those answers
-as records. The close rule is not available yet: Bob still lets you close a question
-whose answer was never filed, and [`bob questions check`](#check) finds it later.
+Question tasks are being built in steps. The `bob` commands on this page all work, and
+every one that can finish a task follows [the close rule](#closing). Obsidian does not
+follow it yet: a question you tick there becomes Done without a filed answer, and
+[`bob questions check`](#check) finds it later.
 
 ## The switch
 
@@ -86,7 +86,7 @@ A question that moves to another note takes its type along. When only the old
 note's default made it a question, the move writes `[type:: QUESTION]` on the task.
 
 An open question with an answer shows an `ANSWERED` pill after its title. It is
-ready to close.
+ready to [file](#filing), and then to close.
 
 Obsidian on a phone or tablet can't read Bob's config, so it treats a question as any
 other task.
@@ -114,8 +114,8 @@ A question is in one of four states:
 | `filed` | One answer whose `[[…\|❓ record]]` link reaches an existing record in `questions.album`. A record with a matching title is not enough |
 | `duplicate_answer` | Two or more answer bullets. Bob cannot tell which one counts, so remove all but one |
 
-The state says nothing about the checkbox. An answered question stays open until it
-is closed.
+The state says nothing about the checkbox. An answered or filed question stays open
+until you [close it](#closing).
 
 ### The answer digest {#digest}
 
@@ -324,6 +324,79 @@ and gets back what is still missing. A form with something missing exits 0.
 An area is `link`, `note`, and `title`. To protect an answer that arrives while the form
 is open, send the digest of the question's answer back with `--expect`.
 
+## Closing a question {#closing}
+
+A question becomes Done only after its answer is filed. Until then, every command that
+would finish it refuses with `question_answer_required` and changes no file:
+
+```text
+$ bob capture '!sase_bob:pair'
+bob capture: a question becomes Done only after its answer is filed; file it first, or cancel the question
+  How do I pair the gateway? (sase_bob.md) has an answer that is not filed: bob questions file 'sase_bob:pair' -t TOPIC
+```
+
+File the answer, then run the same command again.
+
+- **No option skips the rule.** When a question no longer matters, cancel it, merge it,
+  or mark it as a duplicate. None of those needs an answer, and an answer that is
+  already there stays.
+- **One refusal covers the whole run.** It names every question the command would
+  finish, with its note, and nothing is written until all of them are filed.
+- A subtask that closes with its parent is checked too.
+- A record written in the same run counts as filed.
+- A question that was already Done is not checked again.
+- Moving a question in the same draft does not free it, even when only its old note made
+  it a question. A move in an earlier run does: `bob task move` and capture do not write
+  that type on the task yet, so it stops being a question.
+- A question the draft creates cannot be finished in that draft.
+- When `questions.type` can be read but the rest of the block is broken, Bob cannot tell
+  what is filed. It refuses every question until the config is fixed.
+
+### What a dry run shows {#question-close}
+
+A dry run succeeds. When the real run would refuse, its JSON has a `question_close`
+object; otherwise the key is absent.
+
+| Key | Meaning |
+| --- | --- |
+| `questions[]` | Each question that is not filed, with [the usual keys](#json) and `fix`, the command that files its answer. `fix` is null for a question that is not saved yet |
+| `form` | [The form](#form) that `bob questions file LOCATOR -d` returns, when there is exactly one question. Otherwise null |
+| `form_error` | Null, or the `code` and `message` that say why one question has no form: a [filing refusal](#filing-refusals), `config_invalid`, or `question_not_saved` |
+
+A refusal carries the same object: `bob capture` puts `question_close` next to `code`,
+and `bob task relate` puts it in `error.details`. `bob agents accept` has no dry run and
+returns only the message.
+
+### Every command that finishes tasks {#writers}
+
+These can finish a question, so they follow the rule:
+
+| Command | How it finishes a task | Refusal exits |
+| --- | --- | --- |
+| `bob capture` | [`!note:id`](capture.md#completing-tasks-with), with or without `--took` | 1 |
+| `bob capture` | A Pomodoro close or a past session that completes its links: `x!`, `x!1`, `5x!1`, `x==!1` | 1 |
+| `bob capture` | A relation whose label completes the task | 1 |
+| `bob capture` | A successor offer marked Done with `-x` | 1 |
+| `bob task relate` | A label that completes the task | 1 |
+| `bob agents accept` | [Accepting](agents.md#accept) a run completes its task | 2 |
+
+These also write Done, or move tasks that are Done, and cannot finish a question:
+
+| Command | Why |
+| --- | --- |
+| Closing a recurring task | Recurring tasks [never count](#what-counts-as-a-question-task) |
+| `bob gcal sync` and `bob task reconcile` | They finish only Event Tasks |
+| Highlights, reference, and book syncs | They finish only reading tasks |
+| `bob projects sync`, and a project finished from capture | They finish only `^prj` lines |
+| Merging and cancelling, one task or a whole project | They write Cancelled, not Done |
+| Moving, archiving, restoring, splitting, and tidying | They keep the checkbox or open it again |
+| Gmail and Google Keep syncs, and new captured tasks | They only create or reopen tasks |
+| `bob questions file` | It never touches the checkbox |
+| `bob vault-sync` | It only brings in a close made on another device. `bob questions check` finds one that was never filed |
+
+A new command that can finish a task calls `unfiled_closes` in
+`src/native/questions/close.rs` before it writes, and gets a row here.
+
 ## Checking questions {#check}
 
 `bob questions check` reads every question, archived ones included, and lists what needs
@@ -339,7 +412,7 @@ repair, each with the command that repairs it:
 
 | Code | Problem |
 | --- | --- |
-| `missing_record` | The question is Done and its answer was never filed |
+| `missing_record` | The question is Done and its answer was never filed. It was ticked in Obsidian or by hand, or closed before the rule |
 | `broken_record_link` | The answer's record link reaches no record in `questions.album` |
 | `duplicate_answer` | The question has two or more answers. The command opens the note; keep one |
 
@@ -368,7 +441,7 @@ command is read-only. It exits 1 when it finds a problem and 0 when it finds non
 
 `bob questions` and `bob questions check` say that questions are off and exit 0, with
 `"enabled": false` in JSON. `bob questions list -t`, `bob questions answer`, and
-`bob questions file` refuse with `questions_off`.
+`bob questions file` refuse with `questions_off`. Every task closes as it did before.
 
 ## JSON {#json}
 

@@ -1,0 +1,524 @@
+//! A question becomes Done only after its answer is filed: every `bob`
+//! command that can finish a task refuses before filing and works after it.
+//! The contract is `docs/questions.md` §Closing a question.
+
+use crate::{
+    question_filing::ALBUM,
+    questions::{parse, Bob, AGENT, QUESTIONS},
+    support::*,
+};
+use serde_json::{json, Value};
+
+const REQUIRED: &str = "question_answer_required";
+
+const CONFIG: &str = "\
+types:
+  QUESTION: auto
+  BUILD: auto
+relations:
+  complete_labels:
+    - implemented by
+  cancel_labels:
+    - replaced by
+    - duplicate of
+agents:
+  writer: athena
+";
+
+const DEV: &str = "\
+---
+type: \"[[area]]\"
+---
+# Dev
+
+## Tasks
+
+- [ ] #task Which port? [type:: QUESTION] [created:: 2026-12-20] ^port
+- [/] #task How do I pair? [[agents/2026/k3|🤖 k3]] [type:: QUESTION] [created:: 2026-12-19] ^pair
+\t- 🅰️ **ANSWER:** *2026-12-21 08:00 · 🤖 athena.k3* — Run `bob pair`.
+\t\t- Pairing is per device.
+- [/] #task Set up the phone [[agents/2026/k4|🤖 k4]] [created:: 2026-12-19] ^parent
+\t- ![[dev#^port]]
+- [ ] #task Plain work [created:: 2026-12-19] ^plain
+- [ ] #task First step [id:: first] [created:: 2026-12-19] ^first
+- [?] #task What comes next? [type:: QUESTION] [dependsOn:: first] [id:: next] [created:: 2026-12-19] ^next
+";
+
+const DAY: &str = "\
+## Pomodoros
+- [ ] (**1900-1925** [t:: 25m]) — QUESTION + BUILD
+\t- [[dev#^pair]]
+\t- [[dev#^plain]]
+";
+
+/// The same work with no Pomodoro running.
+const IDLE_DAY: &str = "\
+## Pomodoros
+- [ ] ()
+\t- [[dev#^pair]]
+";
+
+/// `^first` is planned, so finishing it offers the question it unblocks.
+const PLANNED_DAY: &str = "\
+## Pomodoros
+- [ ] ()
+\t- [[dev#^first]]
+";
+
+/// Returned agent work: `stem` waits for Bryan to accept `dev#^task`.
+fn agent_note(stem: &str, task: &str) -> String {
+    format!(
+        "\
+---
+parent: \"[[dev]]\"
+agent: {stem}
+run: run-1
+task: \"[[dev#^{task}]]\"
+project: bob-cli
+mode: manual
+origin: bind
+state: review
+state_since: \"2026-12-22T19:05:00+00:00\"
+host: athena
+launched_at: \"2026-12-22T18:33:00+00:00\"
+ended_at: \"2026-12-22T19:05:00+00:00\"
+outcome: done
+summary: Answered in Bob
+evidence: 0
+content: agent-authored
+---
+<!-- bob:agent:begin v1 -->
+> [!success] ✓ Review · since 2026-12-22 19:05
+> **Outcome:** done
+> **Summary:** Answered in Bob
+
+**Timeline**
+
+- *2026-12-22 18:33* — running · picked up on athena
+- *2026-12-22 19:05* — review
+<!-- bob:agent:end -->
+
+## Notes
+"
+    )
+}
+
+fn bob_with(name: &str, config: &str) -> Bob {
+    let bob = Bob::with_config(&format!("close-{name}"), config);
+    write_toggle_task_settings(&bob.path(""));
+    bob.write("root.md", "---\ntype: \"[[root]]\"\n---\n");
+    bob.write(
+        "home.md",
+        "---\ntype: \"[[area]]\"\n---\n# Home\n\n## Tasks\n",
+    );
+    bob.write("dev.md", DEV);
+    bob.write("question.md", ALBUM);
+    bob.write("2026/20261222.md", DAY);
+    bob.write("agents/2026/k3.md", &agent_note("k3", "pair"));
+    bob.write("agents/2026/k4.md", &agent_note("k4", "parent"));
+    bob
+}
+
+fn bob(name: &str) -> Bob {
+    bob_with(name, &format!("{QUESTIONS}{AGENT}{CONFIG}"))
+}
+
+/// The JSON of a run that must refuse and leave every note alone.
+fn refused(bob: &Bob, args: &[&str], exit: i32) -> Value {
+    refused_as(bob, None, args, exit)
+}
+
+fn refused_as(
+    bob: &Bob,
+    agent: Option<&str>,
+    args: &[&str],
+    exit: i32,
+) -> Value {
+    let before = bob.notes();
+    let output = bob.run_as(agent, args);
+    assert_eq!(
+        output.status.code(),
+        Some(exit),
+        "{args:?}: {}",
+        format_output(&output)
+    );
+    assert_eq!(before, bob.notes(), "{args:?} wrote something");
+    let report = parse(&output);
+    assert_eq!(report["ok"], false);
+    report
+}
+
+/// `bob capture` with JSON output.
+fn capture<'a>(flags: &[&'a str], draft: &'a str) -> Vec<&'a str> {
+    [&["capture", "-f", "json"], flags, &["--", draft]].concat()
+}
+
+/// A capture that must succeed.
+fn captured(bob: &Bob, draft: &str) -> Value {
+    let output = bob.run_as(None, &capture(&[], draft));
+    assert_success(&output);
+    parse(&output)
+}
+
+/// The `question_close` object of a dry run, which must write nothing.
+fn preview(bob: &Bob, args: &[&str]) -> Value {
+    let before = bob.notes();
+    let output = bob.run_as(None, args);
+    assert_success(&output);
+    assert_eq!(before, bob.notes(), "{args:?} wrote something");
+    parse(&output)["question_close"].clone()
+}
+
+fn file(bob: &Bob, locator: &str) {
+    bob.ok(&[
+        "questions",
+        "file",
+        locator,
+        "-a",
+        "Filed.",
+        "-t",
+        "gateway",
+    ]);
+}
+
+fn status(bob: &Bob, note: &str, id: &str) -> char {
+    let text = bob.read(note);
+    let line = text
+        .lines()
+        .find(|line| {
+            line.contains("#task") && line.ends_with(&format!("^{id}"))
+        })
+        .unwrap_or_else(|| panic!("no ^{id} in {note}:\n{text}"));
+    line.trim_start().chars().nth(3).expect("checkbox")
+}
+
+/// One way to finish a question.
+struct Way {
+    name: &'static str,
+    args: Vec<&'static str>,
+    /// The flag that previews it, for commands that have one.
+    dry_run: Option<&'static str>,
+    exit: i32,
+    day: &'static str,
+    /// The question it would finish.
+    id: &'static str,
+    title: &'static str,
+}
+
+fn ways() -> Vec<Way> {
+    let capture = |name, flags: &[&'static str], draft, id, title| Way {
+        name,
+        args: capture(flags, draft),
+        dry_run: Some("-d"),
+        exit: 1,
+        day: DAY,
+        id,
+        title,
+    };
+    let pair = "How do I pair?";
+    vec![
+        capture("toggle", &[], "!dev:pair", "pair", pair),
+        capture("counted", &[], "x!1", "pair", pair),
+        capture("sized", &[], "5x!1", "pair", pair),
+        capture("wildcard", &[], "x!", "pair", pair),
+        capture(
+            "relation",
+            &[],
+            "@dev+pair ~dev:plain|\"implemented by\"",
+            "pair",
+            pair,
+        ),
+        capture("subtask", &[], "!dev:parent", "port", "Which port?"),
+        Way {
+            day: IDLE_DAY,
+            ..capture("took", &["-T", "1"], "!dev:pair", "pair", pair)
+        },
+        Way {
+            day: IDLE_DAY,
+            ..capture("past", &[], "x==!1", "pair", pair)
+        },
+        Way {
+            day: PLANNED_DAY,
+            ..capture(
+                "offer",
+                &["-x", "1"],
+                "!dev:first",
+                "next",
+                "What comes next?",
+            )
+        },
+        Way {
+            name: "relate",
+            args: vec![
+                "task",
+                "relate",
+                "dev:pair",
+                "-t",
+                "dev:plain",
+                "-l",
+                "implemented by",
+                "-f",
+                "json",
+            ],
+            dry_run: Some("-d"),
+            exit: 1,
+            day: DAY,
+            id: "pair",
+            title: pair,
+        },
+        Way {
+            name: "accept",
+            args: vec!["agents", "accept", "-a", "k3", "-f", "json"],
+            dry_run: None,
+            exit: 2,
+            day: DAY,
+            id: "pair",
+            title: pair,
+        },
+        Way {
+            name: "accept-subtask",
+            args: vec!["agents", "accept", "-a", "k4", "-f", "json"],
+            dry_run: None,
+            exit: 2,
+            day: DAY,
+            id: "port",
+            title: "Which port?",
+        },
+    ]
+}
+
+#[test]
+fn every_way_to_finish_a_question_waits_for_its_answer() {
+    for way in ways() {
+        let bob = bob(way.name);
+        bob.write("2026/20261222.md", way.day);
+        let locator = format!("dev:{}", way.id);
+        if let Some(flag) = way.dry_run {
+            let mut args = way.args.clone();
+            args.insert(if args[0] == "capture" { 1 } else { 2 }, flag);
+            let report = preview(&bob, &args);
+            let form = bob.ok(&["questions", "file", &locator, "-d"]);
+            assert_eq!(report["form"], form["form"], "{}", way.name);
+            assert_eq!(report["form_error"], Value::Null, "{}", way.name);
+            let questions = report["questions"].as_array().expect("questions");
+            assert_eq!(questions.len(), 1, "{}: {report}", way.name);
+            assert_eq!(questions[0]["title"], way.title, "{}", way.name);
+        }
+
+        let report = refused(&bob, &way.args, way.exit);
+        // `bob capture` keeps its code and message at the top level.
+        let (code, message) = match &report["error"] {
+            Value::String(message) => (&report["code"], message.as_str()),
+            error => (&error["code"], error["message"].as_str().expect("text")),
+        };
+        assert_eq!(code, REQUIRED, "{}: {report}", way.name);
+        assert!(
+            message.contains(&format!("{} (dev.md)", way.title))
+                && message.contains(&format!("bob questions file '{locator}'")),
+            "{}: {message}",
+            way.name
+        );
+
+        file(&bob, &locator);
+        let output = bob.run_as(None, &way.args);
+        assert_success(&output);
+        assert!(parse(&output)["question_close"].is_null(), "{}", way.name);
+        assert_eq!(status(&bob, "dev.md", way.id), 'x', "{}", way.name);
+        assert_eq!(bob.ok(&["questions", "check"])["count"], 0, "{}", way.name);
+    }
+}
+
+#[test]
+fn a_refusal_describes_the_question_as_it_is_now() {
+    let bob = bob("report");
+    let report = refused(&bob, &capture(&[], "!dev:pair"), 1);
+    let close = &report["question_close"];
+    let mut expected = bob.question("dev:pair");
+    expected["fix"] = json!("bob questions file 'dev:pair' -t TOPIC");
+    assert_eq!(close["questions"], json!([expected]));
+    assert_eq!(expected["lane"], "in_progress");
+    assert_eq!(close["form"]["missing"], json!(["topic"]));
+    assert_eq!(
+        report["error"],
+        "a question becomes Done only after its answer is filed; file it \
+         first, or cancel the question\n  \
+         How do I pair? (dev.md) has an answer that is not filed: \
+         bob questions file 'dev:pair' -t TOPIC"
+    );
+}
+
+#[test]
+fn a_draft_that_finishes_several_questions_names_them_all() {
+    let bob = bob("several");
+    let draft = "!dev:pair\n\n!dev:parent";
+    let report = preview(&bob, &capture(&["-d"], draft));
+    assert_eq!(report["questions"].as_array().expect("questions").len(), 2);
+    assert!(report["form"].is_null() && report["form_error"].is_null());
+
+    let message = |report: Value| {
+        assert_eq!(report["code"], REQUIRED);
+        report["error"].as_str().expect("message").to_owned()
+    };
+    let both = message(refused(&bob, &capture(&[], draft), 1));
+    assert!(both.starts_with("2 questions become Done only"), "{both}");
+    assert!(both.contains("How do I pair? (dev.md)"), "{both}");
+    assert!(
+        both.contains(
+            "Which port? (dev.md) has no answer: \
+             bob questions file 'dev:port' -a ANSWER -t TOPIC"
+        ),
+        "{both}"
+    );
+
+    // One filed answer is not enough for the whole draft.
+    file(&bob, "dev:pair");
+    let one = message(refused(&bob, &capture(&[], draft), 1));
+    assert!(!one.contains("How do I pair?"), "{one}");
+    file(&bob, "dev:port");
+    captured(&bob, draft);
+}
+
+#[test]
+fn a_person_sees_the_question_in_a_dry_run() {
+    let bob = bob("human");
+    let output = bob.run_as(None, &["capture", "-d", "!dev:pair"]);
+    assert_success(&output);
+    let text = stdout(&output);
+    assert!(
+        text.contains("❓  a question becomes Done only")
+            && text.contains("bob questions file 'dev:pair' -t TOPIC"),
+        "{text}"
+    );
+}
+
+#[test]
+fn moving_a_question_first_does_not_free_it() {
+    let bob = bob("move");
+    // `^ask` is a question only because of the note it starts in.
+    let draft = "@asks+ask > @home\n\n!home:ask";
+    let report = refused(&bob, &capture(&[], draft), 1);
+    assert_eq!(report["code"], REQUIRED);
+    let question = &report["question_close"]["questions"][0];
+    assert_eq!(question["note"], "asks.md");
+    assert_eq!(question["title"], "What is next");
+    file(&bob, "asks:ask");
+    captured(&bob, draft);
+    assert_eq!(status(&bob, "home.md", "ask"), 'x');
+}
+
+#[test]
+fn a_question_that_is_not_saved_yet_cannot_be_finished() {
+    let bob = bob("new");
+    for draft in [
+        "Is it new? #question @dev:fresh\n\n!dev:fresh",
+        "@dev:plain #question\n\n!dev:plain",
+    ] {
+        let report = refused(&bob, &capture(&[], draft), 1);
+        assert_eq!(report["code"], REQUIRED, "{report}");
+        let message = report["error"].as_str().expect("message");
+        assert!(message.contains("save it open"), "{message}");
+        let close = &report["question_close"];
+        assert!(close["questions"][0]["fix"].is_null(), "{close}");
+        assert!(close["form"].is_null(), "{close}");
+        assert_eq!(close["form_error"]["code"], "question_not_saved");
+    }
+}
+
+#[test]
+fn an_answer_that_counts_twice_must_be_sorted_out_first() {
+    let bob = bob("duplicate");
+    let second = "\t- 🅰️ **ANSWER:** *2026-12-21 09:00* — No, wait.\n";
+    let text = bob.read("dev.md");
+    let at = text.find("- [/] #task Set up").expect("next task");
+    bob.write("dev.md", &format!("{}{second}{}", &text[..at], &text[at..]));
+    let report = refused(&bob, &capture(&[], "!dev:pair"), 1);
+    let message = report["error"].as_str().expect("message");
+    assert!(
+        message.contains("more than one answer; keep one: $"),
+        "{message}"
+    );
+    assert_eq!(
+        report["question_close"]["form_error"]["code"],
+        "duplicate_answer"
+    );
+}
+
+#[test]
+fn an_agent_gets_no_form() {
+    let bob = bob("agent");
+    let output = bob.run_as(Some("athena.k3"), &capture(&["-d"], "!dev:pair"));
+    assert_success(&output);
+    let close = parse(&output)["question_close"].clone();
+    assert!(close["form"].is_null());
+    assert_eq!(close["form_error"]["code"], "agent_refused");
+    let report =
+        refused_as(&bob, Some("athena.k3"), &capture(&[], "!dev:pair"), 1);
+    assert_eq!(report["code"], REQUIRED);
+}
+
+#[test]
+fn a_question_that_no_longer_matters_needs_no_answer() {
+    for (name, draft) in [
+        ("cancel", "@dev+pair ~dev:plain|\"replaced by\""),
+        ("duplicate", "@dev+pair ~dev:plain|\"duplicate of\""),
+        ("merge", "@dev+pair > @dev+plain"),
+    ] {
+        let bob = bob(name);
+        let report = captured(&bob, draft);
+        assert!(report["question_close"].is_null());
+        assert_eq!(status(&bob, "dev.md", "pair"), '-', "{name}");
+        let text = bob.read("dev.md");
+        let row = "\t- 🅰️ **ANSWER:** *2026-12-21 08:00 · 🤖 athena.k3* — Run `bob pair`.\n";
+        assert!(text.contains(row), "{name}: {text}");
+    }
+}
+
+#[test]
+fn a_filed_question_closes_again_after_it_is_reopened() {
+    let bob = bob("reopen");
+    file(&bob, "dev:port");
+    captured(&bob, "!dev:port");
+    let text = bob
+        .read("dev.md")
+        .replace("- [x] #task Which port?", "- [/] #task Which port?");
+    bob.write("dev.md", &text);
+    captured(&bob, "!dev:port");
+    assert_eq!(status(&bob, "dev.md", "port"), 'x');
+}
+
+#[test]
+fn an_explicit_type_change_ends_the_question() {
+    let bob = bob("retype");
+    captured(&bob, "@dev:pair #build\n\n!dev:pair");
+    assert_eq!(status(&bob, "dev.md", "pair"), 'x');
+}
+
+#[test]
+fn a_broken_album_name_does_not_open_the_door() {
+    let bob = bob_with(
+        "broken",
+        &format!("questions:\n  type: QUESTION\n{AGENT}{CONFIG}"),
+    );
+    let report = refused(&bob, &capture(&[], "!dev:pair"), 1);
+    assert_eq!(report["code"], REQUIRED);
+    let message = report["error"].as_str().expect("message");
+    assert!(message.contains("questions.album"), "{message}");
+    assert_eq!(
+        report["question_close"]["form_error"]["code"],
+        "config_invalid"
+    );
+    captured(&bob, "!dev:plain");
+}
+
+#[test]
+fn without_the_block_every_way_works_as_before() {
+    for way in ways() {
+        let bob =
+            bob_with(&format!("off-{}", way.name), &format!("{AGENT}{CONFIG}"));
+        bob.write("2026/20261222.md", way.day);
+        let output = bob.run_as(None, &way.args);
+        assert_success(&output);
+        assert!(!stdout(&output).contains("question_close"), "{}", way.name);
+        assert_eq!(status(&bob, "dev.md", way.id), 'x', "{}", way.name);
+    }
+}

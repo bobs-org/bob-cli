@@ -2,6 +2,7 @@
 //! config once, so one command sees one set of rules.
 
 use std::{
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
 };
@@ -49,6 +50,8 @@ pub(crate) struct QuestionLookup {
     config: PlanConfig,
     album: String,
     homes: HomeResolver<DiskHomeSource>,
+    /// Notes a command is about to write, by vault-relative path.
+    staged: HashMap<PathBuf, String>,
 }
 
 impl QuestionLookup {
@@ -62,12 +65,40 @@ impl QuestionLookup {
         };
         let config = config::load_plan_config(&path)
             .map_err(|error| error.to_string())?;
-        Ok(Some(Self {
+        Ok(Some(Self::new(root, config, questions.album)))
+    }
+
+    /// [`Self::load`] for the close rule. A `questions:` block that names a
+    /// type but no usable album still says which tasks are questions, so the
+    /// lookup comes with what is wrong with the block.
+    pub(super) fn load_for_close(
+        root: &Path,
+    ) -> Option<(Self, Option<String>)> {
+        match Self::load(root) {
+            Ok(questions) => Some((questions?, None)),
+            Err(broken) => {
+                let config =
+                    config::load_plan_config(&config::config_path()).ok()?;
+                config.question_type()?;
+                Some((Self::new(root, config, String::new()), Some(broken)))
+            }
+        }
+    }
+
+    fn new(root: &Path, config: PlanConfig, album: String) -> Self {
+        Self {
             root: root.to_path_buf(),
             config,
-            album: questions.album,
+            album,
             homes: HomeResolver::new(DiskHomeSource::new(root)),
-        }))
+            staged: HashMap::new(),
+        }
+    }
+
+    /// Read the note at `relative` as a command is about to write it.
+    pub(super) fn stage(&mut self, relative: &Path, contents: &str) {
+        self.staged
+            .insert(relative.to_path_buf(), contents.to_owned());
     }
 
     /// The configured type name, such as `QUESTION`.
@@ -106,7 +137,10 @@ impl QuestionLookup {
         if path.parent() != Some(Path::new(&self.album)) {
             return None;
         }
-        let contents = fs::read_to_string(self.root.join(&path)).ok()?;
+        let contents = match self.staged.get(&path) {
+            Some(contents) => contents.clone(),
+            None => fs::read_to_string(self.root.join(&path)).ok()?,
+        };
         parse_frontmatter(&contents)
             .is_some_and(|frontmatter| frontmatter_is_record(&frontmatter))
             .then_some(path)

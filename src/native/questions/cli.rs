@@ -30,6 +30,7 @@ use crate::native::{
 
 mod filing;
 
+pub(super) use filing::refuse_agent;
 pub(crate) use filing::{check_command, file_command, run_check, run_file};
 
 const COMMAND_LIST: &str = "bob questions list";
@@ -279,7 +280,7 @@ fn load_questions(
         .map_err(|message| AgentsError::refused("config_invalid", message))
 }
 
-fn questions_off() -> AgentsError {
+pub(super) fn questions_off() -> AgentsError {
     AgentsError::refused("questions_off", OFF_MESSAGE.to_owned())
 }
 

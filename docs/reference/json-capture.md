@@ -19,7 +19,7 @@ Template save/delete/clear mutate the shelf. Moving labels expose `moves_depende
 | Command | Flag | Shape | Version | Contract |
 | --- | --- | --- | --- | --- |
 | `bob clipboard` | `-f json` | Read-only selection and provider diagnostics; `would_succeed`, ages, or refusal `code` and message. Clipboard text is omitted | `schema_version: 1` | [Capture](../capture.md#clipboard) |
-| `bob capture` | `-f json` | Item previews, block changes, `copy_text`, optional `clip_sha256` and `gap_note` | Unversioned (`ok`, no `schema_version`) | [Capture JSON](../capture.md#input-stdin-and-json-output), [Gap Notes](../gap-notes.md#capture), [capture snooze](#capture-snooze), [task requirements](../task-requirements.md#5-authoring), [Mail-close results](#mail-close-results), [Agent TODO results](#agent-todo-results) |
+| `bob capture` | `-f json` | Item previews, block changes, `copy_text`, optional `clip_sha256` and `gap_note` | Unversioned (`ok`, no `schema_version`) | [Capture JSON](../capture.md#input-stdin-and-json-output), [Gap Notes](../gap-notes.md#capture), [capture snooze](#capture-snooze), [task requirements](../task-requirements.md#5-authoring), [Mail-close results](#mail-close-results), [Question results](#question-results), [Agent TODO results](#agent-todo-results) |
 | `bob capture-parse` | `-f json` | Modes, spans, needs, diagnostics; `grammar: 57`, including byte ranges and source mapping for SASE payload spans and configured SASE machine spans. | `schema_version: 1` | [Capture parse](../capture.md#bob-capture-parse) |
 | `bob capture-complete` | `-f json` | `grammar: 57`, contexts, candidates, ranges, effects; `-D` prepends `in_draft` rows to the dependency, relation, and `((` pickers, with optional `draft_edits`, `final_cursor`, and `action_summary`; completion is empty inside opaque SASE payloads; optional `route_scope` (`description`, `broader`, `legend`), `auto_apply`, and row `role`/`accelerator`/[`closed_at`](../task-instants.md#json); `-g tasks` and `-g notes` search the [Go To rows](../capture.md#capture-complete-goto) with a plain query; `-O` adds `omitted_closed_tasks`; `-C` adds row `closed` / `closed_at` on `task_goto`, `relation_to`, `relation_from`, and `wikilink_task` | `schema_version: 1` | [Capture completion](../capture.md#bob-capture-complete) |
 | `bob capture-pomodoro-name` | `-f json` | Name write (or `-d` plan) for one open Pomodoro, plus optional `warnings`, `retyped[]`, and `merged` | `schema_version: 1` | [Capture](../capture.md) |
@@ -828,15 +828,19 @@ A URL that would queue a job without a named parent returns
 ### Mail-close results
 
 Guarded Gmail Task closes add `mail_close` (`digest`, `verb`, card copy,
-`confirm`, uncapped `tasks[]`). Real runs refuse unless
-`-C, --mail-close DIGEST` matches. See
+`confirm`, uncapped `tasks[]`). Real runs need a
+matching `-C, --mail-close DIGEST`. See
 [Confirming email-task closes](../capture.md#confirming-email-task-closes).
+
+### Question results
+
+Finishing an unfiled question adds
+[`question_close`](../questions.md#question-close).
 
 ### Agent TODO results
 
-Arming a task with a TODO adds `agent_todo` to dry runs and to the refusal of
-a real run without a matching `-A, --agent-todos DIGEST`. See
-[Asking from a command](../task-todos.md#confirm).
+Arming a task with a TODO adds [`agent_todo`](../task-todos.md#confirm) to dry
+runs and to refusals without `-A, --agent-todos DIGEST`.
 
 ### Similar-task draft results
 

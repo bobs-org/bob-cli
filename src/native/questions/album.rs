@@ -26,7 +26,7 @@ use crate::native::{
     host_catalog::FileEdit,
     notebooks::snapshot::VaultSnapshot,
     records::{
-        area::resolve_live_area_path,
+        area::resolve_live_area_path_in,
         catalog::RecordCatalog,
         context::{RecordContext, RecordKindResolution, ResolvedRecordKind},
         stage::RecordStage,
@@ -35,6 +35,7 @@ use crate::native::{
         RecordType, RecordValue,
     },
     task_complete::successors::is_inbox_note,
+    vault_links::NoteIndex,
 };
 
 pub(super) const TOPIC: &str = "topic";
@@ -45,6 +46,8 @@ pub(super) const ANSWER: &str = "answer";
 /// The vault as filing sees it: the album, its schema, and every area.
 pub(super) struct AnswerAlbum {
     snapshot: VaultSnapshot,
+    /// Every note of `snapshot`, for resolving links.
+    index: NoteIndex,
     graph: AreaGraph,
     stem: String,
     context: RecordContext,
@@ -160,6 +163,7 @@ impl AnswerAlbum {
             }
         };
         Ok(Self {
+            index: snapshot.index(),
             snapshot,
             graph,
             stem: stem.to_owned(),
@@ -252,7 +256,8 @@ impl AnswerAlbum {
         else {
             return None;
         };
-        let path = resolve_live_area_path(&self.snapshot, link)?;
+        let path =
+            resolve_live_area_path_in(&self.snapshot, &self.index, link)?;
         Some(TopicArea {
             link: link.clone(),
             ..self.area_at(&path)?
@@ -260,9 +265,9 @@ impl AnswerAlbum {
     }
 
     fn is_inbox(&self, path: &Path) -> bool {
-        self.snapshot.contents(path).is_some_and(|contents| {
-            is_inbox_note(path, contents, &self.snapshot.index())
-        })
+        self.snapshot
+            .contents(path)
+            .is_some_and(|contents| is_inbox_note(path, contents, &self.index))
     }
 
     /// Whether a question in the note `residence`, whose area is `home`,
