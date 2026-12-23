@@ -149,6 +149,10 @@ def _fixture_root(root: Path) -> Path:
     _write(root / "docs/reference/plugins/index.md", "# Obsidian plugins inventory\n")
     _write(root / "docs/reference/configuration.md", "# Configuration\n\nStub.\n")
     _write(root / "docs/develop/migration-notes.md", "# Migration notes\n\nStub.\n")
+    _write(
+        root / "docs/capture.md",
+        '# Capture\n\n<a id="tags"></a>Stub.\n\n<a id="task-edit"></a>Stub.\n',
+    )
     _write(root / "docs/alpha.md", "# Alpha contract\n")
     for stub in ("start/index.md", "start/install.md", "start/obsidian.md", "start/mac-capture.md"):
         _write(root / "docs" / stub, f"# {stub}\n\nStub.\n")
