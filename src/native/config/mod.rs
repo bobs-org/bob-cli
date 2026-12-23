@@ -23,6 +23,7 @@ pub(crate) mod gmail;
 pub(crate) mod meetings;
 pub(crate) mod plan;
 pub(crate) mod plugins;
+pub(crate) mod questions;
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod recur;
 pub(crate) mod relations;
@@ -70,6 +71,10 @@ pub(crate) use plan::{load_plan_config, parse_plan_config, PlanConfig};
 pub(crate) use plugins::{
     load_plugins_config, parse_plugins_config, PluginsConfig,
 };
+// The answer commands, filing, and the close rule read the album; type
+// protection only needs `PlanConfig::question_type`.
+#[allow(unused_imports)]
+pub(crate) use questions::{load_questions_config, QuestionsConfig};
 pub(crate) use recur::AutoLink;
 // Relation-successor authoring consumers use `LabelEffect`; this phase
 // publishes the policy type before those consumers land.
@@ -640,6 +645,8 @@ pub(crate) struct RawConfig {
     pub(crate) stats: Option<serde_yaml::Value>,
     #[serde(default)]
     pub(crate) plugins: Option<serde_yaml::Value>,
+    #[serde(default)]
+    pub(crate) questions: Option<serde_yaml::Value>,
 }
 
 #[derive(Debug, Deserialize)]

@@ -2965,6 +2965,7 @@ mod tests {
                     .collect(),
             }),
             warning: None,
+            questions_warning: None,
         }
     }
 
@@ -2975,6 +2976,7 @@ mod tests {
             inventory: BTreeSet::from(["later".to_string()]),
             themes: None,
             warning: None,
+            questions_warning: None,
         }
     }
 

@@ -3131,6 +3131,340 @@
         "name": "FIX",
         "key": "fix"
       }
+    },
+    {
+      "vocab": [
+        "BUILD",
+        "CHORE",
+        "FIX",
+        "MEET",
+        "PLAN",
+        "READ",
+        "WRITE",
+        "SASE V18",
+        "QUESTION"
+      ],
+      "exempt": [
+        "PLAN"
+      ],
+      "inventory": [
+        "LATER"
+      ],
+      "name": "question-retype-merges",
+      "field": "set",
+      "field_value": "QUESTION",
+      "effective": "question",
+      "effective_name": "QUESTION",
+      "inherited": "build",
+      "destination": "BUILD",
+      "selector": "build",
+      "retype": true,
+      "tab_pick": null,
+      "question": true,
+      "expected": {
+        "kind": "merge",
+        "name": "BUILD + QUESTION"
+      }
+    },
+    {
+      "vocab": [
+        "BUILD",
+        "CHORE",
+        "FIX",
+        "MEET",
+        "PLAN",
+        "READ",
+        "WRITE",
+        "SASE V18",
+        "QUESTION"
+      ],
+      "exempt": [
+        "PLAN"
+      ],
+      "inventory": [
+        "LATER"
+      ],
+      "name": "question-retype-never-clears",
+      "field": "set",
+      "field_value": "QUESTION",
+      "effective": "question",
+      "effective_name": "QUESTION",
+      "inherited": "build",
+      "destination": "BUILD",
+      "selector": null,
+      "retype": true,
+      "tab_pick": null,
+      "question": true,
+      "expected": {
+        "kind": "merge",
+        "name": "BUILD + QUESTION"
+      }
+    },
+    {
+      "vocab": [
+        "BUILD",
+        "CHORE",
+        "FIX",
+        "MEET",
+        "PLAN",
+        "READ",
+        "WRITE",
+        "SASE V18",
+        "QUESTION"
+      ],
+      "exempt": [
+        "PLAN"
+      ],
+      "inventory": [
+        "LATER"
+      ],
+      "name": "question-inherited-type-merges",
+      "field": "none",
+      "effective": "question",
+      "effective_name": "QUESTION",
+      "inherited": "question",
+      "destination": "FIX",
+      "selector": null,
+      "retype": true,
+      "tab_pick": null,
+      "question": true,
+      "expected": {
+        "kind": "merge",
+        "name": "FIX + QUESTION"
+      }
+    },
+    {
+      "vocab": [
+        "BUILD",
+        "CHORE",
+        "FIX",
+        "MEET",
+        "PLAN",
+        "READ",
+        "WRITE",
+        "SASE V18",
+        "QUESTION"
+      ],
+      "exempt": [
+        "PLAN"
+      ],
+      "inventory": [
+        "LATER"
+      ],
+      "name": "question-tab-pick-merges",
+      "field": "set",
+      "field_value": "QUESTION",
+      "effective": "question",
+      "effective_name": "QUESTION",
+      "inherited": "build",
+      "destination": "PLAN + FIX",
+      "selector": null,
+      "retype": true,
+      "tab_pick": "fix",
+      "question": true,
+      "expected": {
+        "kind": "merge",
+        "name": "PLAN + FIX + QUESTION"
+      }
+    },
+    {
+      "vocab": [
+        "BUILD",
+        "CHORE",
+        "FIX",
+        "MEET",
+        "PLAN",
+        "READ",
+        "WRITE",
+        "SASE V18",
+        "QUESTION"
+      ],
+      "exempt": [
+        "PLAN"
+      ],
+      "inventory": [
+        "LATER"
+      ],
+      "name": "question-link-merges",
+      "field": "set",
+      "field_value": "QUESTION",
+      "effective": "question",
+      "effective_name": "QUESTION",
+      "inherited": "build",
+      "destination": "BUILD",
+      "selector": null,
+      "retype": false,
+      "tab_pick": null,
+      "question": true,
+      "expected": {
+        "kind": "merge",
+        "name": "BUILD + QUESTION"
+      }
+    },
+    {
+      "vocab": [
+        "BUILD",
+        "CHORE",
+        "FIX",
+        "MEET",
+        "PLAN",
+        "READ",
+        "WRITE",
+        "SASE V18",
+        "QUESTION"
+      ],
+      "exempt": [
+        "PLAN"
+      ],
+      "inventory": [
+        "LATER"
+      ],
+      "name": "question-consistent",
+      "field": "set",
+      "field_value": "QUESTION",
+      "effective": "question",
+      "effective_name": "QUESTION",
+      "inherited": "build",
+      "destination": "BUILD + QUESTION",
+      "selector": "build",
+      "retype": true,
+      "tab_pick": null,
+      "question": true,
+      "expected": {
+        "kind": "consistent"
+      }
+    },
+    {
+      "vocab": [
+        "BUILD",
+        "CHORE",
+        "FIX",
+        "MEET",
+        "PLAN",
+        "READ",
+        "WRITE",
+        "SASE V18",
+        "QUESTION"
+      ],
+      "exempt": [
+        "PLAN"
+      ],
+      "inventory": [
+        "LATER"
+      ],
+      "name": "question-container-keeps",
+      "field": "set",
+      "field_value": "QUESTION",
+      "effective": "question",
+      "effective_name": "QUESTION",
+      "inherited": "build",
+      "destination": "LATER",
+      "selector": null,
+      "retype": true,
+      "tab_pick": null,
+      "question": true,
+      "expected": {
+        "kind": "container"
+      }
+    },
+    {
+      "vocab": [
+        "BUILD",
+        "CHORE",
+        "FIX",
+        "MEET",
+        "PLAN",
+        "READ",
+        "WRITE",
+        "SASE V18",
+        "QUESTION"
+      ],
+      "exempt": [
+        "PLAN"
+      ],
+      "inventory": [
+        "LATER"
+      ],
+      "name": "question-under-meet-keeps",
+      "field": "set",
+      "field_value": "QUESTION",
+      "effective": "question",
+      "effective_name": "QUESTION",
+      "inherited": "build",
+      "destination": "MEET",
+      "selector": "meet",
+      "retype": true,
+      "tab_pick": null,
+      "question": true,
+      "expected": {
+        "kind": "keep"
+      }
+    },
+    {
+      "vocab": [
+        "BUILD",
+        "CHORE",
+        "FIX",
+        "MEET",
+        "PLAN",
+        "READ",
+        "WRITE",
+        "SASE V18",
+        "QUESTION"
+      ],
+      "exempt": [
+        "PLAN"
+      ],
+      "inventory": [
+        "LATER"
+      ],
+      "name": "question-link-under-meet-keeps",
+      "field": "set",
+      "field_value": "QUESTION",
+      "effective": "question",
+      "effective_name": "QUESTION",
+      "inherited": "build",
+      "destination": "MEET",
+      "selector": null,
+      "retype": false,
+      "tab_pick": null,
+      "question": true,
+      "expected": {
+        "kind": "keep"
+      }
+    },
+    {
+      "vocab": [
+        "BUILD",
+        "CHORE",
+        "FIX",
+        "MEET",
+        "PLAN",
+        "READ",
+        "WRITE",
+        "SASE V18",
+        "QUESTION"
+      ],
+      "exempt": [
+        "PLAN"
+      ],
+      "inventory": [
+        "LATER"
+      ],
+      "name": "question-type-without-question-flag-retypes",
+      "field": "set",
+      "field_value": "QUESTION",
+      "effective": "question",
+      "effective_name": "QUESTION",
+      "inherited": "build",
+      "destination": "BUILD",
+      "selector": null,
+      "retype": true,
+      "tab_pick": null,
+      "question": false,
+      "expected": {
+        "kind": "clear"
+      }
     }
   ],
   "place": [
@@ -5979,6 +6313,128 @@
         "name": "BUILD + FIX",
         "added": [
           "fix"
+        ],
+        "removed": [],
+        "unrepaired": []
+      }
+    },
+    {
+      "name": "meet-accepts-question",
+      "entry": "MEET",
+      "open": true,
+      "children": [
+        {
+          "kind": "live",
+          "key": "question",
+          "name": "QUESTION",
+          "question": true
+        }
+      ],
+      "vocab": [
+        "BUILD",
+        "CHORE",
+        "FIX",
+        "MEET",
+        "PLAN",
+        "READ",
+        "WRITE",
+        "QUESTION"
+      ],
+      "exempt": [
+        "PLAN"
+      ],
+      "inventory": [
+        "LATER"
+      ],
+      "expected": {
+        "name": "MEET",
+        "added": [],
+        "removed": [],
+        "unrepaired": []
+      }
+    },
+    {
+      "name": "meet-accepts-question-but-reports-others",
+      "entry": "MEET",
+      "open": true,
+      "children": [
+        {
+          "kind": "live",
+          "key": "question",
+          "name": "QUESTION",
+          "question": true
+        },
+        {
+          "kind": "live",
+          "key": "write",
+          "name": "WRITE"
+        }
+      ],
+      "vocab": [
+        "BUILD",
+        "CHORE",
+        "FIX",
+        "MEET",
+        "PLAN",
+        "READ",
+        "WRITE",
+        "QUESTION"
+      ],
+      "exempt": [
+        "PLAN"
+      ],
+      "inventory": [
+        "LATER"
+      ],
+      "expected": {
+        "name": "MEET",
+        "added": [],
+        "removed": [],
+        "unrepaired": [
+          {
+            "code": "meet_mismatch",
+            "key": "write"
+          }
+        ]
+      }
+    },
+    {
+      "name": "question-grows-an-ordinary-name",
+      "entry": "BUILD",
+      "open": true,
+      "children": [
+        {
+          "kind": "live",
+          "key": "build",
+          "name": "BUILD"
+        },
+        {
+          "kind": "live",
+          "key": "question",
+          "name": "QUESTION",
+          "question": true
+        }
+      ],
+      "vocab": [
+        "BUILD",
+        "CHORE",
+        "FIX",
+        "MEET",
+        "PLAN",
+        "READ",
+        "WRITE",
+        "QUESTION"
+      ],
+      "exempt": [
+        "PLAN"
+      ],
+      "inventory": [
+        "LATER"
+      ],
+      "expected": {
+        "name": "BUILD + QUESTION",
+        "added": [
+          "question"
         ],
         "removed": [],
         "unrepaired": []

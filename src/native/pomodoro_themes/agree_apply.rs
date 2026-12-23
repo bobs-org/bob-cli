@@ -22,7 +22,7 @@ use crate::native::{
         agree::{self, AgreeChild},
         relocation_apply,
     },
-    task_dependencies,
+    questions, task_dependencies,
     vault_links::LinkResolution,
 };
 
@@ -34,6 +34,8 @@ pub(crate) enum TaskResolution {
         name: String,
         is_open: bool,
         has_repair: bool,
+        /// Decided by [`questions::is_question_task`].
+        question: bool,
     },
     Untyped {
         is_open: bool,
@@ -220,6 +222,12 @@ impl TaskTypeLookup for SnapshotTaskTypeLookup {
         match result.suggestion {
             None => TaskResolution::Untyped { is_open },
             Some(suggestion) => TaskResolution::Typed {
+                question: questions::is_question_of_type(
+                    &self.config,
+                    &residence,
+                    line,
+                    Some(&suggestion.theme.key),
+                ),
                 key: suggestion.theme.key,
                 name: suggestion.theme.name,
                 is_open,
@@ -535,6 +543,7 @@ fn classify_child_line<L: TaskTypeLookup>(
             name,
             is_open,
             has_repair,
+            question,
         } => {
             if has_repair {
                 return AgreeChild::Unknown;
@@ -547,7 +556,11 @@ fn classify_child_line<L: TaskTypeLookup>(
             } else if !is_open {
                 AgreeChild::Unknown
             } else {
-                AgreeChild::Live { key, name }
+                AgreeChild::Live {
+                    key,
+                    name,
+                    question,
+                }
             }
         }
     }
@@ -705,6 +718,12 @@ impl TaskTypeLookup for DefaultTaskTypeLookup {
         match result.suggestion {
             None => TaskResolution::Untyped { is_open },
             Some(suggestion) => TaskResolution::Typed {
+                question: questions::is_question_of_type(
+                    &self.config,
+                    &residence,
+                    line,
+                    Some(&suggestion.theme.key),
+                ),
                 key: suggestion.theme.key,
                 name: suggestion.theme.name,
                 is_open,
@@ -744,6 +763,7 @@ pub(crate) fn typed(key: &str, name: &str, is_open: bool) -> TaskResolution {
         name: name.to_string(),
         is_open,
         has_repair: false,
+        question: false,
     }
 }
 
@@ -767,6 +787,7 @@ mod tests {
                     .collect(),
             }),
             warning: None,
+            questions_warning: None,
         }
     }
 

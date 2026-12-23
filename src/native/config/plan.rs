@@ -19,6 +19,11 @@ pub(crate) struct PlanConfig {
     pub(crate) reading_theme: Option<String>,
     /// Last-resort inherited type for tasks without a more specific source.
     pub(crate) default_type: Option<String>,
+    /// Canonical question type from the top-level `questions:` block, or
+    /// `None` when questions are off. It travels with the other inputs of
+    /// the effective-type rule, so every reader that can type a task also
+    /// knows which type Pomodoro naming must keep.
+    pub(crate) question_type: Option<String>,
 }
 
 impl Default for PlanConfig {
@@ -40,6 +45,7 @@ impl Default for PlanConfig {
             ],
             reading_theme: Some("READ".to_string()),
             default_type: None,
+            question_type: None,
         }
     }
 }
@@ -88,6 +94,10 @@ impl PlanConfig {
     pub(crate) fn default_type(&self) -> Option<&str> {
         self.default_type.as_deref()
     }
+
+    pub(crate) fn question_type(&self) -> Option<&str> {
+        self.question_type.as_deref()
+    }
 }
 
 pub(crate) fn load_plan_config(path: &Path) -> Result<PlanConfig, ConfigError> {
@@ -106,24 +116,22 @@ pub(crate) fn load_plan_config(path: &Path) -> Result<PlanConfig, ConfigError> {
     parse_plan_config(&text, path)
 }
 
-fn plan_value(
-    text: &str,
-    path: &Path,
-) -> Result<Option<serde_yaml::Value>, ConfigError> {
-    let config: super::RawConfig =
-        serde_yaml::from_str(text).map_err(|error| {
-            ConfigError::Invalid(format!("parse {}: {error}", path.display()))
-        })?;
-    Ok(config.plan)
-}
-
 pub(crate) fn parse_plan_config(
     text: &str,
     path: &Path,
 ) -> Result<PlanConfig, ConfigError> {
-    let plan = plan_value(text, path)?;
+    let config: super::RawConfig =
+        serde_yaml::from_str(text).map_err(|error| {
+            ConfigError::Invalid(format!("parse {}: {error}", path.display()))
+        })?;
+    let plan = config.plan;
     let path_display = path.display();
-    let defaults = PlanConfig::default();
+    let defaults = PlanConfig {
+        question_type: super::questions::question_type_from_value(
+            config.questions.as_ref(),
+        ),
+        ..PlanConfig::default()
+    };
 
     let Some(plan) = plan else {
         return Ok(defaults);
@@ -320,6 +328,7 @@ pub(crate) fn parse_plan_config(
         inventory_labels: strings("inventory_labels", get("inventory_labels"))?,
         reading_theme,
         default_type,
+        question_type: defaults.question_type,
     })
 }
 

@@ -507,9 +507,8 @@ impl Catalog {
         bump_catalog_load_count(vault);
         let sources = config::load_theme_sources();
         let (prefs, mut warnings) = journal::load_prefs(vault)?;
-        if let Some(warning) = sources.warning.clone() {
-            warnings.push(warning);
-        }
+        warnings.extend(sources.warning.clone());
+        warnings.extend(sources.questions_warning.clone());
         let mut scan_warnings = Vec::new();
         let (records, days) = load_records(
             vault,
@@ -595,6 +594,8 @@ impl Catalog {
             inventory: self.inventory.clone(),
             themes: self.themes.clone(),
             warning: self.config_warning.clone(),
+            // Already in `warnings`; the planners never read it.
+            questions_warning: None,
         }
     }
 

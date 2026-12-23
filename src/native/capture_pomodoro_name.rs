@@ -27,6 +27,7 @@ use super::{
     pomodoro,
     pomodoro_homes::{DiskHomeSource, HomeResolver},
     pomodoro_themes::{self, routing, Catalog},
+    questions,
     style::Styler,
     task_dependencies,
     task_theme::{clear_task_theme, parse_task_theme, set_task_theme},
@@ -38,6 +39,9 @@ const COMMAND_NAME: &str = "bob capture-pomodoro-name";
 /// Bump only for a breaking change to the JSON object below; new optional
 /// fields keep version 1.
 const SCHEMA_VERSION: u32 = 1;
+
+/// A linked question kept its type under a name that cannot grow.
+const QUESTION_KEEPS_TYPE: &str = "question_keeps_type";
 
 pub(crate) fn run(args: Vec<OsString>) -> i32 {
     let mut command = build_cli();
@@ -96,7 +100,9 @@ the existing em-dash tail rather than appending a second one.\n\n\
 On success the command appends ' — NAME' to the resolved physical line after \
 trimming that line's trailing spaces, preserves that line's ending and every \
 unrelated byte, and replaces the note with one same-directory temporary file \
-rename. The written contents are re-scanned and must parse with the expected \
+rename. Tasks linked under the entry take the new type, except question \
+tasks: they keep theirs and NAME gains it, so BUILD becomes BUILD + QUESTION. \
+The written contents are re-scanned and must parse with the expected \
 name and slug before success is reported. Dry-run plans the same mutation \
 and returns the same success shape without writing. When `types:` is \
 configured, every + component of NAME must be a configured type or the \
@@ -254,6 +260,18 @@ struct CapturePomodoroNameResult {
     warnings: Vec<NameWarning>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     retyped: Vec<RetypedEntry>,
+    /// Set when linked questions kept their type and grew the name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    merged: Option<MergedName>,
+}
+
+/// How linked questions grew the requested name, in the shape of capture's
+/// destination `merged` record.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+struct MergedName {
+    before: String,
+    after: String,
+    added: Vec<pomodoro_themes::ThemeRef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -291,6 +309,18 @@ struct RetypeWrite {
     after: String,
     action: String,
     theme: pomodoro_themes::ThemeRef,
+}
+
+/// What naming an entry does to the tasks linked under it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct EntryRetypePlan {
+    writes: Vec<RetypeWrite>,
+    /// The requested name plus each type a linked question kept.
+    name: String,
+    /// The types questions added to `name`, in link order.
+    added: Vec<pomodoro_themes::ThemeRef>,
+    /// Questions kept under a name that cannot grow (MEET).
+    warnings: Vec<NameWarning>,
 }
 
 fn assign_capture_pomodoro_name(
@@ -434,15 +464,23 @@ fn plan_assignment(
         )
     })?;
 
-    let slug = capture_language::selector_slug(&request.name);
+    let EntryRetypePlan {
+        writes: retype_writes,
+        name,
+        added,
+        warnings: keep_warnings,
+    } = plan_entry_retypes(
+        &request.bob_dir,
+        day_file,
+        &original,
+        entry.line,
+        &request.name,
+    );
+    let slug = capture_language::selector_slug(&name);
     let line_index = entry.line - 1;
     let replace_existing = entry.name.is_some();
-    let mut updated = assign_name_to_line(
-        &original,
-        line_index,
-        &request.name,
-        replace_existing,
-    )?;
+    let mut updated =
+        assign_name_to_line(&original, line_index, &name, replace_existing)?;
     let updated_scan = capture_pomodoros::scan(&updated);
     let named_entry = updated_scan
         .entries
@@ -453,23 +491,16 @@ fn plan_assignment(
                 "updated Pomodoro disappeared from {relative_day_file}"
             ))
         })?;
-    if named_entry.name.as_deref() != Some(request.name.as_str())
+    if named_entry.name.as_deref() != Some(name.as_str())
         || named_entry.slug != slug
         || !named_entry.selectable
     {
         return Err(CapturePomodoroNameError::io(format!(
-            "failed to assign Pomodoro name {} on line {} of {relative_day_file}",
-            request.name, entry.line
+            "failed to assign Pomodoro name {name} on line {} of {relative_day_file}",
+            entry.line
         )));
     }
 
-    let retype_writes = plan_entry_retypes(
-        &request.bob_dir,
-        day_file,
-        &updated,
-        named_entry.line,
-        &request.name,
-    );
     if !retype_writes.is_empty() {
         let postimages =
             retype_postimages(&retype_writes).map_err(|error| {
@@ -513,6 +544,13 @@ fn plan_assignment(
             theme: write.theme.clone(),
         })
         .collect::<Vec<_>>();
+    let mut warnings = name_warnings(&request.bob_dir, day_file, &name);
+    warnings.extend(keep_warnings);
+    let merged = (!added.is_empty()).then(|| MergedName {
+        before: request.name.clone(),
+        after: name.clone(),
+        added,
+    });
 
     Ok(AssignmentPlan {
         target: day_file.to_path_buf(),
@@ -524,13 +562,14 @@ fn plan_assignment(
             dry_run: request.dry_run,
             day_file: day_file.display().to_string(),
             relative_day_file,
-            name: request.name.clone(),
+            name,
             slug,
             line: final_entry.line,
             pomodoro_ref: final_entry.pomodoro_ref.to_string(),
             pomodoro: final_entry,
-            warnings: name_warnings(&request.bob_dir, day_file, &request.name),
+            warnings,
             retyped,
+            merged,
         },
         retype_writes,
     })
@@ -593,17 +632,23 @@ fn plan_entry_retypes(
     day_contents: &str,
     entry_line: usize,
     new_name: &str,
-) -> Vec<RetypeWrite> {
+) -> EntryRetypePlan {
+    let mut plan = EntryRetypePlan {
+        writes: Vec::new(),
+        name: new_name.to_string(),
+        added: Vec::new(),
+        warnings: Vec::new(),
+    };
     let links = entry_child_task_links(day_contents, entry_line);
     if links.is_empty() {
-        return Vec::new();
+        return plan;
     }
     let today = super::capture_pomodoros_agenda::agenda_date(day_file);
     let Ok(catalog) = Catalog::load(bob_dir, today, false) else {
-        return Vec::new();
+        return plan;
     };
     let Ok(cfg) = config::load_plan_config(&config::config_path()) else {
-        return Vec::new();
+        return plan;
     };
     let mut resolver = HomeResolver::new(DiskHomeSource::new(bob_dir));
     let link_resolver = VaultLinkResolver::new(bob_dir);
@@ -679,25 +724,51 @@ fn plan_entry_retypes(
             .inherited
             .as_ref()
             .and_then(|opt| opt.as_ref().map(|inner| inner.theme.key.clone()));
+        let question = questions::is_question_of_type(
+            &cfg,
+            &relative,
+            &task_line,
+            Some(&effective_key),
+        );
         // Typeless tasks agree everywhere; nothing to do.
         // suggest returns None when no effective type, handled above.
+        // A question lands on the name as grown so far, so two questions
+        // add their type once. Every other task retypes to the name Bryan
+        // typed, never to a type a question added.
+        let destination = if question { &plan.name } else { new_name };
         let outcome = routing::land(
             &routing::LandInput {
                 field: &field,
                 effective_key: Some(effective_key.as_str()),
                 effective_name: Some(effective_name.as_str()),
                 inherited_key: inherited_key.as_deref(),
-                destination: new_name,
+                destination,
                 selector: None,
                 retype: true,
                 tab_pick: None,
+                question,
             },
             &sources,
         );
         let (action, new_task_line, theme) = match outcome {
             routing::LandOutcome::Container
-            | routing::LandOutcome::Consistent
-            | routing::LandOutcome::Merge { .. } => continue,
+            | routing::LandOutcome::Consistent => continue,
+            routing::LandOutcome::Merge { name } => {
+                plan.name = name;
+                plan.added
+                    .push(catalog.theme_ref(&effective_key, &effective_name));
+                continue;
+            }
+            routing::LandOutcome::Keep => {
+                plan.warnings.push(NameWarning {
+                    code: QUESTION_KEEPS_TYPE,
+                    label: Some(effective_name.clone()),
+                    message: format!(
+                        "^{block_id} stays {effective_name} under {new_name} · naming never changes a question's type"
+                    ),
+                });
+                continue;
+            }
             routing::LandOutcome::Set { name, key } => {
                 let display = catalog.display_name(&key, &name);
                 let theme = catalog.theme_ref(&key, &display);
@@ -767,7 +838,8 @@ fn plan_entry_retypes(
             .then_with(|| a.block_id.cmp(&b.block_id))
     });
     writes.dedup_by(|b, a| a.route == b.route && a.block_id == b.block_id);
-    writes
+    plan.writes = writes;
+    plan
 }
 
 fn entry_child_task_links(
@@ -887,6 +959,18 @@ fn human_success(
         result.line,
         styler.dim(&result.pomodoro_ref)
     ));
+    if let Some(merged) = &result.merged {
+        let names = merged
+            .added
+            .iter()
+            .map(|theme| theme.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        output.push_str(&format!(
+            "    {} grew by {names} · naming never changes a question's type\n",
+            merged.before
+        ));
+    }
     if !result.retyped.is_empty() {
         let count = result.retyped.len();
         let noun = if count == 1 { "task" } else { "tasks" };
@@ -1492,6 +1576,7 @@ mod tests {
             },
             warnings: Vec::new(),
             retyped: Vec::new(),
+            merged: None,
         };
 
         let value: serde_json::Value =

@@ -111,6 +111,8 @@ pub(crate) fn close_names(
                 .map(|(key, display)| agree::AgreeChild::Live {
                     key: key.clone(),
                     name: display.clone(),
+                    // Only MEET reads this, and MEET closes keep their name.
+                    question: false,
                 })
                 .unwrap_or(agree::AgreeChild::Unknown)
         })
@@ -160,6 +162,7 @@ mod tests {
                     .collect(),
             }),
             warning: None,
+            questions_warning: None,
         }
     }
 
@@ -216,6 +219,7 @@ mod tests {
                     .map(|(key, display)| agree::AgreeChild::Live {
                         key: key.clone(),
                         name: display.clone(),
+                        question: false,
                     })
                     .unwrap_or(agree::AgreeChild::Unknown)
             })

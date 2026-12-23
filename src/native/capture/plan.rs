@@ -5021,6 +5021,11 @@ fn apply_existing_marker_after_gesture(
             marker_literal,
             resolved.as_deref(),
         )?;
+        let destination_is_new = planned
+            .result
+            .pomodoro_link_destination
+            .as_ref()
+            .is_some_and(|destination| destination.role == Some("created"));
         // R2: the marker sets X first, then a disagreeing named destination
         // merges. Stage the rename before D8, which then sees agreement.
         if let Some(before) = resolved
@@ -5028,6 +5033,7 @@ fn apply_existing_marker_after_gesture(
                 planner,
                 block_id,
                 &before,
+                destination_is_new,
                 &applied.type_key,
                 &applied.type_name,
                 warnings,
@@ -5044,26 +5050,7 @@ fn apply_existing_marker_after_gesture(
                     added: vec![merge.added.clone()],
                 });
             }
-            for item in planned.pomodoro_refs.iter_mut() {
-                if item.after == Some(merge.dest_index)
-                    && matches!(
-                        item.before,
-                        crate::native::capture::PomodoroBlockBefore::Resolve
-                    )
-                {
-                    item.before =
-                        crate::native::capture::PomodoroBlockBefore::At(
-                            merge.dest_index,
-                        );
-                }
-            }
-            planned.pomodoro_refs.push(
-                crate::native::capture::PomodoroBlockRef::at(
-                    crate::native::capture::PomodoroBlockRole::Changed,
-                    merge.dest_index,
-                    merge.dest_index,
-                ),
-            );
+            merge.pin_refs(&mut planned.pomodoro_refs);
         }
     }
     if skip_relocation {
@@ -8582,23 +8569,7 @@ fn plan_capture_item_inner(
         // Pin the renamed headline for the block tracker (in-place rename).
         // `pomodoro_refs` was taken from `note_plan` before landing, so pin
         // the local vec that the final item returns.
-        let dest_index = merge.dest_index;
-        for item in pomodoro_refs.iter_mut() {
-            if item.after == Some(dest_index)
-                && matches!(
-                    item.before,
-                    crate::native::capture::PomodoroBlockBefore::Resolve
-                )
-            {
-                item.before =
-                    crate::native::capture::PomodoroBlockBefore::At(dest_index);
-            }
-        }
-        pomodoro_refs.push(crate::native::capture::PomodoroBlockRef::at(
-            crate::native::capture::PomodoroBlockRole::Changed,
-            dest_index,
-            dest_index,
-        ));
+        merge.pin_refs(&mut pomodoro_refs);
     }
     let (dependency_update, dependency_updates) =
         fold_dependency_updates(dependency_summaries);

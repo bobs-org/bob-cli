@@ -2436,16 +2436,10 @@ pub(super) fn plan_project_note_item(
         },
         clip_plans: into_clip_plans(clip_sites),
         pomodoro_refs: {
-            let mut refs: Vec<super::PomodoroBlockRef> = project_merges
-                .iter()
-                .map(|merge| {
-                    super::PomodoroBlockRef::at(
-                        super::PomodoroBlockRole::Changed,
-                        merge.dest_index,
-                        merge.dest_index,
-                    )
-                })
-                .collect();
+            let mut refs: Vec<super::PomodoroBlockRef> = Vec::new();
+            for merge in &project_merges {
+                merge.pin_refs(&mut refs);
+            }
             refs.extend(extra_pomodoro_refs);
             refs
         },

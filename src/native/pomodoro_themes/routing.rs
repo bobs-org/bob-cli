@@ -4,8 +4,9 @@
 //! These are the shared contract behind capture, move, link, ref-today,
 //! successor, and Task Card gestures. Every function is pure over plain
 //! data so the Ledger Tools JS mirror can consume the same vectors.
-//! Capture links land by merging (R2); only Pomodoro rename (D6) passes
-//! `retype: true`. Merge, split, narrow, shed, and type-select live in
+//! Capture links land by merging (R2); only Pomodoro rename (D6) and a
+//! destination the same capture created (A10) pass `retype: true`, and a
+//! question task never retypes (`docs/questions.md`). Merge, split, narrow, shed, and type-select live in
 //! [`super::merged`].
 
 use std::collections::BTreeSet;
@@ -94,9 +95,17 @@ pub(crate) fn agrees(
 pub(crate) enum LandOutcome {
     Container,
     Consistent,
-    Merge { name: String },
-    Set { name: String, key: String },
+    Merge {
+        name: String,
+    },
+    Set {
+        name: String,
+        key: String,
+    },
     Clear,
+    /// A question under MEET: MEET never grows and a question never
+    /// retypes, so both stay as they are and the caller warns.
+    Keep,
 }
 
 pub(crate) struct LandInput<'a> {
@@ -110,6 +119,9 @@ pub(crate) struct LandInput<'a> {
     /// Alt+Enter and Pomodoro rename). False is the default merge.
     pub(crate) retype: bool,
     pub(crate) tab_pick: Option<&'a str>,
+    /// The task is a question (`questions::is_question_task`): it keeps
+    /// its type whatever `retype` asks, so the name grows instead.
+    pub(crate) question: bool,
 }
 
 /// Pure landing rule (R2). `effective_*` is the task's current effective
@@ -136,7 +148,11 @@ pub(crate) fn land(
     if entry_keys.contains(effective) {
         return LandOutcome::Consistent;
     }
-    if !input.retype && !is_meet_name(Some(input.destination)) {
+    let is_meet = is_meet_name(Some(input.destination));
+    if input.question && is_meet {
+        return LandOutcome::Keep;
+    }
+    if (!input.retype || input.question) && !is_meet {
         let current = input.effective_name.unwrap_or(effective);
         let current = canonical_theme_name(current)
             .unwrap_or_else(|| current.to_string());
@@ -615,6 +631,7 @@ mod tests {
                 })
             },
             warning: None,
+            questions_warning: None,
         }
     }
 
@@ -693,6 +710,7 @@ mod tests {
                     selector: selector.as_deref(),
                     retype: case["retype"].as_bool().unwrap_or(false),
                     tab_pick: case["tab_pick"].as_str(),
+                    question: case["question"].as_bool().unwrap_or(false),
                 },
                 &made,
             );
@@ -727,6 +745,9 @@ mod tests {
                 }
                 "clear" => {
                     assert_eq!(outcome, LandOutcome::Clear, "{id}");
+                }
+                "keep" => {
+                    assert_eq!(outcome, LandOutcome::Keep, "{id}");
                 }
                 other => panic!("{id}: unexpected land kind {other}"),
             }

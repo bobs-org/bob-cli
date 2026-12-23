@@ -97,7 +97,7 @@ Bob reads the first property with exactly `values: priority`.
 | Key | Type and rules | Default or effect |
 | --- | --- | --- |
 | `properties` | Sequence of mappings | No priority fallback; priority rolls require an entry with `values: priority`. |
-| `name` | String | Property name, commonly `priority`; required in practice for useful metadata. |
+| `name` | String | Property name, commonly `priority`; required in practice. |
 | `values` | Scalar | Set to `priority` on the priority entry. Other values, such as `date` and `local_task_id`, declare the property kind. |
 | `schedules` | String | The priority entry must use `scheduled`. |
 | `levels` | Nonempty sequence | Ordered priority levels. |
@@ -199,11 +199,11 @@ Caps are positive integers (`max_ready_per_note` 1–999) and lists hold nonempt
 | Key | Type | Default | Effect |
 | --- | --- | --- | --- |
 | `plan.max_links` | Positive integer | `10` | Maximum distinct on-clock Task Links in today's open Pomodoros; off-clock links are uncapped. |
-| `plan.max_next` | Positive integer | `15` | NEXT lane count cap; reported, never enforced. |
-| `plan.max_pending` | Positive integer | `10` | PENDING lane count cap; reported, never enforced. |
+| `plan.max_next` | Positive integer | `15` | NEXT lane cap; reported, never enforced. |
+| `plan.max_pending` | Positive integer | `10` | PENDING lane cap; reported, never enforced. |
 | `plan.max_ready` | Positive integer | `100` | Dashboard READY backlog cap. |
-| `plan.max_ready_per_note` | Integer, 1–999 | `5` | Soft cap for the Ready lane in each area or project note; note frontmatter may override it with `ready_cap`. |
-| `plan.link_unblocked` | Boolean | `true` | Offer recovered dependents as successor choices after a managed close; false recovers without offering links. |
+| `plan.max_ready_per_note` | Integer, 1–999 | `5` | Soft Ready lane cap per area or project note; note frontmatter `ready_cap` overrides it. |
+| `plan.link_unblocked` | Boolean | `true` | Offer recovered dependents as successors after a managed close; false only recovers them. |
 | `plan.exempt` | Sequence of nonempty strings | `[PLAN]` | Themes excluded from theme and link budgets. |
 | `plan.inventory_labels` | Sequence of nonempty strings | `[LATER, MISC, NEW FEATURES, SASE]` | Labels producing an inventory warning when used as open Task types. |
 | `plan.default_type` | Single task type name, `off`, or `null` | Unset | Last type suggestion after the task field, reading rule, and note defaults; `off` and `null` disable it. A name outside `types:` still applies, producing a `default_type_not_configured` lint in `bob plan`. |
@@ -226,9 +226,9 @@ planning. See [archive contract](../task-archive.md#command).
 
 | Key | Type | Default | Effect |
 | --- | --- | --- | --- |
-| `types` | Mapping from task type name to palette slot, `auto`, or empty | Unset (no configured types) | Declares the task type vocabulary and each type's color. `themes` remains a legacy alias with the same shape. |
+| `types` | Mapping from task type name to palette slot, `auto`, or empty | Unset | Declares the task types and their colors. |
 
-Quote numeric and boolean type names. Values take palette slots (`blue`, `orange`,
+Quote numeric and boolean names. Values are palette slots (`blue`, `orange`,
 `aqua`, `yellow`, `magenta`, `green`, `violet`, `red`), `auto`, or null (case-insensitive);
 `auto` and null fall through to pin, exempt, area, then hash. Invalid values, duplicates,
 non-mappings, or setting both `types` and `themes` warn and discard the map in
@@ -239,6 +239,15 @@ When types are configured, each `+` component of a new [Pomodoro name](capture-s
 must match one. Existing open names remain selectable.
 
 See [task type suggestions](../task-types.md#pt12-type-vocabulary-and-display).
+
+### `questions`
+
+| Key | Type | Default | Effect |
+| --- | --- | --- | --- |
+| `questions.type` | Task type name | Unset (off) | Marks question tasks; naming a Pomodoro never changes this type. |
+| `questions.album` | Album note name, no `.md` | Required | Keeps the answers. |
+
+Problems warn in `bob types list` and `bob capture`; see [question tasks](../questions.md).
 
 ### `dependencies`
 
@@ -255,7 +264,7 @@ See [task dependency links](../task-dependencies.md#14-blocks-lines).
 | `relations.linked_from_lines` | Boolean | `true` | Write `🪢 LINKED FROM` mirrors; `false` removes writable mirrors, suppresses mints, and disables plain-link folding. |
 | `relations.linked_from_mentions` | Boolean | `true` | Write inert [(💬 mentions)](../task-relations.md#19-text-mentions); `false` removes writable mention entries and mints nothing. |
 | `relations.cancel_labels` | List of relation labels | `[]` | A matching committed link [cancels its source](../task-relations.md#17-cancel-labels); matching ignores case, spacing, and trailing colon. |
-| `relations.complete_labels` | List of relation labels | `[]` | A matching committed link [completes its source](../task-relations.md#18-complete-labels); matching ignores case, spacing, and trailing colon. |
+| `relations.complete_labels` | List of relation labels | `[]` | A matching committed link [completes its source](../task-relations.md#18-complete-labels); matching as above. |
 | `relations.successor_labels` | List of relation labels | `[]` | Offer eligible sources when Bob parks or completes their target with `plan.link_unblocked` enabled; later links make no offer ([successor labels](../task-relations.md#20-successor-labels)). |
 | `relations.merge_labels` | List of relation labels | `[]` | Merge an open source into the target on commit; capture and `bob task merge` default to `merged into` ([merge labels](../task-relations.md#21-merge-labels)). |
 
@@ -316,7 +325,7 @@ deprecated `stale_daily_budget` key still works; use
 | `highlights.ingest_on_create` | Boolean | `true` | Whether create-time intake files the PDF and reference note immediately when safe. `BOB_HIGHLIGHTS_INGEST_ON_CREATE` overrides it. |
 | `highlights.podcasts.enrich` | `auto` or `off` | `auto` | Add publisher notes, chapters, and transcripts (`off` skips feeds). See [Publisher feed](../highlights-create.md#publisher-feed). |
 | `highlights.youtube.enrich` | `auto` or `off` | `auto` | Run `/shorts/<ID>`, `ytInitialData`, and Data API enrichment (`off` keeps oEmbed). See [YouTube videos](../highlights-create.md#youtube). |
-| `highlights.youtube.api_key` | Non-empty string or unset | Unset | Optional YouTube Data API v3 key; `BOB_YOUTUBE_API_KEY` overrides it. Zero-config capture needs no key. |
+| `highlights.youtube.api_key` | Non-empty string or unset | Unset | Optional YouTube Data API v3 key; `BOB_YOUTUBE_API_KEY` overrides it. |
 | `highlights.audible.chapters` | `auto` or `off` | `auto` | Fetch first-party chapters (`off` skips; failures warn only). See [Metadata ladder](../highlights-create.md#metadata-ladder). |
 | `highlights.coordinate_pdf_writes` | Boolean | `false` | Wrap PDF marker writes in macOS `.forMerging` checks; hold while Highlights holds the file. See [PDFs open in Highlights](../highlights-ref-sync.md#pdfs-open-in-highlights). |
 | `highlights.table_layout` | `auto`, `records`, or `grid` | `auto` | Default PDF table layout; `bob-records`/`bob-grid` Divs and `bob-tables` override it. See [Tables](../highlights-create.md#tables). |
@@ -385,7 +394,7 @@ store left under `~/Library/Application Support/gogcli` is not read. Rerun
 
 | Key | Type and rules | Default | Effect |
 | --- | --- | --- | --- |
-| `gmail.account` | String containing `@` | Optional when the isolated `bob-gmail` bucket holds exactly one unique email, else when gog as a whole holds exactly one | Account identity; `bob gmail login -a` overrides it per invocation. Commands prefer the Bob bucket before gog's default accounts. |
+| `gmail.account` | String containing `@` | Same rule as `gcal.account`, with the `bob-gmail` bucket | Account identity; `bob gmail login -a` overrides it per invocation. |
 | `gmail.writer` | Hostname slug | Unset (this host may write) | The one host label allowed to write; `doctor` compares it to vault-sync's hostname slug. |
 | `gmail.body` | `full` or `headers` | `full` | `save` keeps full bodies or headers plus snippet; `doctor` reports the mode. |
 | `gmail.folder` | Nonempty relative path without parent segments | `mail` | Vault folder for mail notes. |
@@ -394,14 +403,14 @@ store left under `~/Library/Application Support/gogcli` is not read. Rerun
 | `gmail.never_save.labels` | Sequence of strings | `[]` | Gmail label names that `save` refuses. |
 | `gmail.pull.inbox` | Safe relative path inside the vault | `gmail_inbox.md` | Older spelling of `gmail.sync.inbox`. |
 | `gmail.pull.label` | String or unset | `bob` | Older spelling of `gmail.sync.label`. A missing value falls through to `bob`; an empty string disables sync. |
-| `gmail.signature` | `gmail` or `none` | `gmail` | Include the account's Gmail signature in remote drafts, or omit it. The stored-draft preview includes the resulting body. |
+| `gmail.signature` | `gmail` or `none` | `gmail` | Include the account's Gmail signature in remote drafts, or omit it. The stored-draft preview shows the result. |
 | `gmail.sync.inbox` | Safe relative path inside the vault | `gmail.pull.inbox`, then `gmail_inbox.md` | Task file for unrouted threads and route problems. |
 | `gmail.sync.label` | String or unset | `gmail.pull.label`, then `bob` | Enrollment label; an empty string disables sync. |
 | `gmail.sync.reply_wait_days` | Integer at least 1 | `3` | Calendar days from your send to the awaiting-reply nudge date; changing it never reschedules existing holds. |
 | `gmail.sync.route_prefixes` | Sequence of distinct quoted strings without `/` or whitespace | `[]` (no-prefix mode) | A user label `<prefix>/<note>` routes a thread to that area or project note; `[]` routes by any label that names one. |
 | `gmail.sync.archive` | `off` or `on`; booleans are rejected | `off` | Sync archives saved messages in enrolled threads after observing open tasks and later finding every linking task closed; requires enabled sync and the writer's modify grant. |
 | `gmail.sync.archive_label` | Nonempty, non-reserved Gmail label distinct from enrollment | `<sync label>/closed`; `bob/closed` if sync is disabled | Receipt for Bob-owned archives. Changing it resets observations; already-closed threads need confirmation. |
-| `gmail.sync.archive_max` | Integer, 1–4294967295 | `10` | Maximum threads per run without confirmation. Larger batches and already-closed backlog need `bob gmail sync -c DIGEST` from a `-d` preview. |
+| `gmail.sync.archive_max` | Integer, 1–4294967295 | `10` | Maximum threads per unconfirmed run. Larger batches and already-closed backlog need `bob gmail sync -c DIGEST` from a `-d` preview. |
 | `gmail.gog` | Absolute executable path; a leading `~/` is expanded | `gog` on `PATH`, then standard install locations | Configured gog executable for Gmail. |
 | `gmail.timeout_secs` | Integer greater than 0 | `60` | gog timeout in seconds. |
 

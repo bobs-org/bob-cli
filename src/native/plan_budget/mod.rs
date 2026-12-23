@@ -478,7 +478,14 @@ pub(crate) fn with_type_mismatch_lints(
         if super::pomodoro_themes::routing::is_meet_name(Some(
             task.entry_name.as_str(),
         )) {
-            if key != "meet" {
+            // A question keeps its type under MEET, and reconcile accepts it.
+            let is_question = super::questions::is_question_of_type(
+                config,
+                Path::new(&task.path),
+                line,
+                Some(&key),
+            );
+            if key != "meet" && !is_question {
                 push_lint(
                     format!(
                         "{} task under {} · {route}#^{} · Ctrl+Shift+M to move or Space t to retype",

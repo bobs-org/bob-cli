@@ -134,7 +134,7 @@ one applies:
 | `theme_not_configured` | an open entry uses a type outside the `themes:` vocabulary; once per key, at the first open-entry line |
 | `themes_config_invalid` | the `types:` block (or legacy `themes:` alias) is invalid, or both keys are present; the catalog degrades to no configured types |
 | `default_type_not_configured` | `plan.default_type` is outside a configured `types:` vocabulary; it still applies to task suggestions |
-| `type_mismatch` | only what reconcile refuses: a MEET mismatch, an unconfigured type, or an unknown link (an unresolved target or a type field that needs repair); read-only, one per link at its ledger line; repaired shapes and tasks with no effective type yield no lint because reconcile fixes today's open names and an untyped task agrees with any entry |
+| `type_mismatch` | only what reconcile refuses: a MEET mismatch (a [question](questions.md#the-type-is-protected) under MEET is accepted), an unconfigured type, or an unknown link (an unresolved target or a type field that needs repair); read-only, one per link at its ledger line; repaired shapes and tasks with no effective type yield no lint because reconcile fixes today's open names and an untyped task agrees with any entry |
 | `snooze_wake_would_exceed_cap` | the nonbinding wake forecast exceeds `max_links`; never changes `status`, nothing is refused |
 
 ## Today

@@ -295,11 +295,13 @@ task fields (including `done/`), modeled on `bob ref rename`.
   contains `+` or is blank), `unchanged` (OLD and NEW share a key),
   `theme_exists` (NEW already used without `--merge`), `config_reference`
   (OLD is in `plan.exempt`, `plan.inventory_labels`, `plan.reading_theme`,
-  a Stats metric filter, or the `themes:` vocabulary, and NEW is not — edit
+  a Stats metric filter, or the `themes:` vocabulary, and NEW is not, or
+  OLD is the [question type](questions.md#the-type-is-protected) — edit
   the chezmoi config to add NEW first; a configured OLD reads "OLD is a
   configured type; add NEW under types: first"; a `plan.reading_theme`
   OLD reads "OLD is plan.reading_theme; set plan.reading_theme to NEW
-  first"), plus
+  first"; the question type reads "OLD is questions.type; set
+  questions.type to NEW first"), plus
   `lock_busy`, `dirty_paths` (offline with dirty targets), `not_a_worktree`,
   `vault_mismatch`, `sync_failed`, `verify_failed`, `recovery_pending`,
   and `stale_note`.
@@ -651,21 +653,27 @@ Capture `#NAME`, `#"NAME"`, and `=name` land by merging (R2) into an
 existing destination: the task keeps its type and the destination
 Pomodoro gains it. When the same capture run created the destination
 entry (A10), the task instead takes the explicit retype path, the same
-D6 path that renaming an entry uses. Bob resolves the destination
-Pomodoro name D, then applies the landing rule:
+D6 path that renaming an entry uses. A
+[question task](questions.md#the-type-is-protected) never retypes. Bob
+resolves the destination Pomodoro name D, then applies the landing rule:
 
 1. D is a container (no type components): the task keeps its type, and
    capture warns `LATER is a label · tasks keep their own types` or
    `SNACK isn't one of your types; tasks here keep their own types`.
 2. The task has no effective type, or its type is already a component of
    D: consistent, nothing changes.
-3. D is MEET, or D was created by the same capture run: take the retype
+3. The task is a question: under MEET it keeps its type and capture warns
+   `^pair stays QUESTION under MEET · naming never changes a question's
+   type`; anywhere else it takes step 5, even when this run created D.
+4. D is MEET, or D was created by the same capture run: take the retype
    path. The task field is set to one type component of D (the authored
    selector's match, else the first non-exempt type component, else the
    first type component; a match with the inherited type clears the
    field instead); MEET names never grow. An entry created earlier in
    the same batch counts as new.
-4. Otherwise merge: D gains ` + T`, where T is the task's effective type
+   Once a question has grown that entry, later tasks still retype to the
+   name it was created with.
+5. Otherwise merge: D gains ` + T`, where T is the task's effective type
    in catalog spelling. No task field is written. Several links landing
    at once append each missing type once, in link order, deduped by key.
 
@@ -683,7 +691,8 @@ A batch re-evaluates against its staged note snapshot, so two captures
 landing BUILD in BUGS append it once, and the destination rename joins
 the same task-and-ledger transaction. A retyped landing reports
 `task_theme` like any Set/Clear and carries no `merged` object: the
-destination role is `created`.
+destination role is `created`. A question that grows a created entry
+reports role `created` with a `merged` object.
 
 Capture JSON omits `task_theme` on an unchanged write unless the capture
 has an explicit `#<type>` marker. A marker always reports the result, including
@@ -880,7 +889,7 @@ Pure planners in `src/native/pomodoro_themes/routing.rs`,
 `preselect.rs`. `place` now serves bare capture, existing-task links,
 ref-today, and successor offers; note moves relocate the link when
 inherited types change, and Pomodoro naming and renames retype linked
-tasks (D6 Enter). The `agree`, `agree_entry`, `settle`, `land`,
+tasks other than [questions](questions.md#the-type-is-protected) (D6 Enter). The `agree`, `agree_entry`, `settle`, `land`,
 `place`, `relocate`, `merge`, `split`, `shed`, and `select`
 vector sections are the Ledger Tools JS mirror's contract (the `narrow`
 section stays in the file for the mirror's `narrowClosed`).
@@ -891,10 +900,10 @@ section stays in the file for the mirror's `narrowClosed`).
 | Task move to another note | the inherited type, if no field | relocating the live link (D8), then agreeing the source entry |
 | Capture `#<type>` on an existing task | the type | relocating the live link (D8) via the shared applier |
 | Capture unlink, drop, Ensure Next, link into running, dependency drops, consumed links | the entry's links | agreeing each touched entry via the shared applier |
-| Capture `#NAME` / `=name` creating its entry | the task's type | retyping the task (A10); later items in the batch retype too |
+| Capture `#NAME` / `=name` creating its entry | the task's type | retyping the task (A10); later items in the batch retype too; a question grows the name instead |
 | `bob task cancel`, `bob task complete` ledger edits | the entry's links | agreeing each touched entry via the shared applier |
 | D8 `MoveTo` source | the entry's links | agreeing the source entry in the same write |
-| Naming or renaming an entry that holds links | the entry's types | retyping its tasks, count previewed (D6) |
+| Naming or renaming an entry that holds links | the entry's types | retyping its tasks, count previewed (D6), and adding each linked question's type to the name |
 | `bob task reconcile` | today's open entry names | repairing names through the shared applier; never writes task fields |
 
 - **Type components.** A component of a Pomodoro name is a type component
@@ -921,7 +930,7 @@ section stays in the file for the mirror's `narrowClosed`).
   an open entry's name in agreement with its direct children (`Live`,
   `Worked`, `Unknown`, `Prose`). Closed entries, containers, and MEET
   entries keep their names; under MEET each non-MEET live link reports
-  `meet_mismatch`. Each missing live type appends in child order in
+  `meet_mismatch`, except a question, which agrees. Each missing live type appends in child order in
   catalog spelling, deduped by key; a type that would not classify as a
   type reports `unconfigured_type` instead. Drops run only when every
   child is live or worked: each unsupported type component drops, while
@@ -940,8 +949,9 @@ section stays in the file for the mirror's `narrowClosed`).
   merges D's name unless the gesture asked to retype. The first matching
   step wins: a container D means no change (`keeps BUILD`); the task has
   no effective type, or its type is already a component of D, means
-  consistent; a MEET destination takes today's Set/Clear path (MEET
-  names never grow); an explicit retype (Obsidian Alt+Enter, a Pomodoro
+  consistent; a question under MEET means keep (no change, and the caller
+  warns), and a question anywhere else merges even when asked to retype; a
+  MEET destination takes today's Set/Clear path (MEET names never grow); an explicit retype (Obsidian Alt+Enter, a Pomodoro
   rename, or a capture `#NAME` / `=name` landing into an entry the same
   run created) chooses one type
   component X of D — the authored selector's match (by slug or prefix),
@@ -953,7 +963,7 @@ section stays in the file for the mirror's `narrowClosed`).
   each missing type once, in link order, deduped by key. PLAN is a
   legal retype result: there is no suggestion-shown guard and no
   single-non-exempt-component guard. Naming or renaming an entry still
-  retypes its linked tasks.
+  retypes its linked tasks, except questions.
 - **Placement.** Bob picks the Pomodoro for type T: an already-queued
   task keeps its queue (Ensure Next `@route+id` is the one exception,
   handled by `capture-placement`); otherwise the first running exact
@@ -1204,6 +1214,7 @@ vectors are the Ledger Tools JS mirror's contract.
 ## Related
 
 - [Plan budget](plan.md#types)
+- [Question tasks](questions.md)
 - [Daily Stats](stats.md)
 - [Pomodoro homes](pomodoro-homes.md)
 - [Vault Git sync](vault-git-sync.md)

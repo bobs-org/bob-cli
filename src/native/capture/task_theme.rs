@@ -14,6 +14,7 @@ use crate::native::{
         suggest::{self, ThemeSuggestion},
         Catalog, ThemeRef,
     },
+    questions,
     task_fields::canonical_theme_name,
     task_theme::{
         clear_task_theme, parse_task_theme, set_task_theme, TaskThemeState,
@@ -37,11 +38,13 @@ pub(crate) struct CaptureTaskThemeContext {
     catalog: Option<Catalog>,
     resolver: HomeResolver<CaptureHomeSource>,
     warned_suggestions: BTreeSet<(String, Option<String>)>,
-    /// Normalized names of ledger entries this capture run created. A
-    /// `#NAME` / `=name` destination created by the same run retypes the
-    /// tasks landing in it (A10); an entry created earlier in the same
-    /// batch counts as new.
-    created_entry_names: BTreeSet<String>,
+    /// Ledger entries this capture run created: normalized current name to
+    /// the name as created. A `#NAME` / `=name` destination created by the
+    /// same run retypes the tasks landing in it (A10); an entry created
+    /// earlier in the same batch counts as new. The two names differ once a
+    /// question has grown the entry, and later tasks still retype to the
+    /// name Bryan typed.
+    created_entry_names: BTreeMap<String, String>,
 }
 
 /// Pre-close type inputs for R6 close names: the theme vocabulary, each
@@ -66,6 +69,32 @@ pub(super) struct AppliedMerge {
     pub(super) after: String,
     pub(super) added: ThemeRef,
     pub(super) dest_index: usize,
+    /// This item created the entry, so it has no headline before the item.
+    /// Only a question merges into one; other tasks retype (A10).
+    pub(super) created: bool,
+}
+
+impl AppliedMerge {
+    /// Tell the block tracker about the in-place rename: pin refs that would
+    /// look the old headline up by its bytes, and report the change. A
+    /// created entry is already pinned as created.
+    pub(super) fn pin_refs(&self, refs: &mut Vec<PomodoroBlockRef>) {
+        if self.created {
+            return;
+        }
+        for item in refs.iter_mut() {
+            if item.after == Some(self.dest_index)
+                && matches!(item.before, PomodoroBlockBefore::Resolve)
+            {
+                item.before = PomodoroBlockBefore::At(self.dest_index);
+            }
+        }
+        refs.push(PomodoroBlockRef::at(
+            PomodoroBlockRole::Changed,
+            self.dest_index,
+            self.dest_index,
+        ));
+    }
 }
 
 /// Result of landing a task in a named Pomodoro (R2): an optional task
@@ -144,7 +173,7 @@ impl CaptureTaskThemeContext {
             catalog: None,
             resolver: HomeResolver::new(CaptureHomeSource::new(root)),
             warned_suggestions: BTreeSet::new(),
-            created_entry_names: BTreeSet::new(),
+            created_entry_names: BTreeMap::new(),
         }
     }
 
@@ -676,10 +705,11 @@ impl CaptureTaskThemeContext {
         // the same batch counts as new.
         let normalized = normalize_component(destination_name);
         if destination_is_new {
-            self.created_entry_names.insert(normalized.clone());
+            self.created_entry_names
+                .entry(normalized.clone())
+                .or_insert_with(|| destination_name.to_string());
         }
-        let retype = destination_is_new
-            || self.created_entry_names.contains(&normalized);
+        let created_name = self.created_entry_names.get(&normalized).cloned();
         self.refresh_residence_snapshot(planner);
         if !self.load_config(warnings) || !self.load_catalog(warnings) {
             return Ok(None);
@@ -718,24 +748,57 @@ impl CaptureTaskThemeContext {
         let inherited_key =
             inherited.as_ref().map(|item| item.theme.key.as_str());
         let sources = catalog.theme_sources();
+        // A question keeps its type in every landing below: the entry grows
+        // instead, and MEET, which never grows, just holds it.
+        let question = questions::is_question_of_type(
+            cfg,
+            residence,
+            source_line,
+            effective_key,
+        );
         // R2 landing: links merge into existing destinations by default.
         // A destination created by the same capture run takes the
         // explicit Set/Clear retype path instead (A10); MEET destinations
         // always do.
-        let outcome = routing::land(
-            &routing::LandInput {
-                field: &field,
-                effective_key,
-                effective_name,
-                inherited_key,
-                destination: destination_name,
-                selector,
-                retype,
-                tab_pick: None,
-            },
-            &sources,
-        );
+        let land = |destination: &str| {
+            routing::land(
+                &routing::LandInput {
+                    field: &field,
+                    effective_key,
+                    effective_name,
+                    inherited_key,
+                    destination,
+                    selector,
+                    retype: created_name.is_some(),
+                    tab_pick: None,
+                    question,
+                },
+                &sources,
+            )
+        };
+        let mut outcome = land(destination_name);
+        // A retype picks from the name as created, never from the type a
+        // question added to it.
+        if let Some(created_name) = &created_name
+            && matches!(
+                outcome,
+                routing::LandOutcome::Set { .. } | routing::LandOutcome::Clear
+            )
+        {
+            outcome = land(created_name);
+        }
         match outcome {
+            routing::LandOutcome::Keep => {
+                let name = effective_name.unwrap_or_default();
+                let message = question_keep_warning(block_id, name);
+                if !warnings
+                    .iter()
+                    .any(|existing| existing.message() == message)
+                {
+                    warnings.push(CaptureWarning::Text(message));
+                }
+                Ok(None)
+            }
             routing::LandOutcome::Container => {
                 if let Some(message) =
                     label_keep_warning(destination_name, &sources)
@@ -769,6 +832,10 @@ impl CaptureTaskThemeContext {
                 let Some(dest_index) = dest_index else {
                     return Ok(None);
                 };
+                if let Some(created_name) = created_name {
+                    self.created_entry_names
+                        .insert(normalize_component(&after), created_name);
+                }
                 Ok(Some(AppliedLanding {
                     task_line: source_line.to_string(),
                     theme: None,
@@ -777,6 +844,7 @@ impl CaptureTaskThemeContext {
                         after,
                         added,
                         dest_index,
+                        created: destination_is_new,
                     }),
                     clock: None,
                 }))
@@ -1220,6 +1288,7 @@ impl CaptureTaskThemeContext {
         planner: &mut CaptureBatchPlanner,
         block_id: &str,
         destination_before: &str,
+        destination_is_new: bool,
         x_key: &str,
         x_name: &str,
         warnings: &mut Vec<CaptureWarning>,
@@ -1269,6 +1338,7 @@ impl CaptureTaskThemeContext {
             after,
             added,
             dest_index,
+            created: destination_is_new,
         }))
     }
 
@@ -1669,6 +1739,13 @@ fn valid_previous_theme(
         }
         TaskThemeState::None | TaskThemeState::Repair { .. } => None,
     }
+}
+
+/// Copy for a question that stays itself under a MEET entry.
+fn question_keep_warning(block_id: &str, type_name: &str) -> String {
+    format!(
+        "^{block_id} stays {type_name} under MEET · naming never changes a question's type"
+    )
 }
 
 /// D4/D10 label copy when a named destination is a container.

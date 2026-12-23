@@ -583,6 +583,27 @@ The rows are identical. The 29 fewer bytes are the envelope, which drops
 binary measured `//` at 120.1 / 128.1 ms p50 / p95 and `--goto notes` at
 116.7 / 122.0 ms, with identical rows.
 
+### Question type (bob-cli-13r.1.2)
+
+The protected [question type](../questions.md) adds no file read and no YAML parse to
+a keystroke. `questions.type` comes from config that is already parsed, and the check
+runs on a type the landing has already resolved.
+
+Athena A/B, 2026-12-22: `local-install` builds of `2d85cd4d` and of this phase, on a
+scratch vault of 3001 notes with `questions:` set. The two binaries alternated in random
+order, 150 runs each, warm private per-binary cache. The link lanes used
+`^dev:pair#build` on a question task. No Mac run was made, so these are floors.
+
+| Lane | Before p50 / p95 (ms) | After p50 / p95 (ms) |
+| --- | ---: | ---: |
+| `parse-link` | 28.2 / 33.1 | 27.9 / 31.5 |
+| `complete-hash` | 10.6 / 13.2 | 10.2 / 12.9 |
+| `dry-run-link` | 38.9 / 43.3 | 38.9 / 44.1 |
+| `dry-run-start` | 33.0 / 40.0 | 32.8 / 40.9 |
+
+**The 20% gate passes.** Shorter runs of eight more lanes with `bench_capture` showed no
+p50 change above 3 ms.
+
 ### Expand now (bob-cli-13m.1.4)
 
 Athena A/B, 2026-12-22: `local-install` builds of `fe577bdf` and of this

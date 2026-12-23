@@ -14355,21 +14355,27 @@ Naming an entry that holds Task Links applies the shared retype rule (D6
 Enter) to each linked task whose type the new name does not include: a
 container or label result retypes nothing, otherwise the task gains
 `[type:: X]` or clears to its inherited type, catalog-spelled. A label or
-container result keeps the task's type. If the entry is already timed, its
+container result keeps the task's type. A linked
+[question](questions.md#the-type-is-protected) keeps its type and adds it to
+the name, so naming an entry `BUILD` can produce `BUILD + QUESTION`; a MEET
+name never grows, so the question stays under it with a
+`question_keeps_type` warning. If the entry is already timed, its
 clock key is recomputed from the counted links after these retypes; dry-run
 returns the same post-image. Other effective-type changes keep a running
 entry's key until close re-stamps it. Ctrl+X merges only add types, so they
 never retype.
 
 JSON success is a single versioned object with `ok`, `schema_version` `1`,
-`dry_run`, `day_file`, `relative_day_file`, the canonical `name`, the `slug` to
+`dry_run`, `day_file`, `relative_day_file`, the canonical `name` as written
+(including types that questions added), the `slug` to
 type, the updated one-based `line`, the updated `ref`, a `pomodoro` object
 with the same picker metadata as `capture-pomodoros` after the assignment,
 `warnings` when a `types:` vocabulary is configured and the name is
-outside it (`theme_not_configured`, omitted when empty), and `retyped[]`
+outside it (`theme_not_configured`, omitted when empty), `retyped[]`
 (omitted when empty) with each retyped task as
-`{route, block_id, action, type}` where `action` is `set` or `cleared` and
-`type` the new effective type. Human output prints `N tasks become TYPE`
+`{route, block_id, action, theme}` where `action` is `set` or `cleared` and
+`theme` the new effective type, and `merged` (omitted when no question grew
+the name) as `{before, after, added[]}`. Human output prints `N tasks become TYPE`
 plus per-task rows after the success lines, then any warnings.
 `--dry-run` returns the same success shape without writing.
 JSON failure is `{"ok": false, "error": "..."}` and is write-free, as are

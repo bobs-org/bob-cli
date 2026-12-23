@@ -573,6 +573,7 @@ mod tests {
                 ],
             }),
             warning: None,
+            questions_warning: None,
         }
     }
 
@@ -727,6 +728,7 @@ mod tests {
                     name: "BUILD".to_string(),
                     is_open: true,
                     has_repair: false,
+                    question: false,
                 },
             )]
             .into_iter()
@@ -751,6 +753,7 @@ mod tests {
                     name: "BUILD".to_string(),
                     is_open: true,
                     has_repair: false,
+                    question: false,
                 },
             )]
             .into_iter()

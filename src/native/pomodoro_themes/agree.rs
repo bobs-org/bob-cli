@@ -19,8 +19,16 @@ use super::routing::{is_meet_name, type_components};
 /// One direct child of a ledger entry as seen by agreement.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum AgreeChild {
-    Live { key: String, name: String },
-    Worked { key: String, name: String },
+    Live {
+        key: String,
+        name: String,
+        /// A question keeps its type under MEET, so that pair agrees.
+        question: bool,
+    },
+    Worked {
+        key: String,
+        name: String,
+    },
     Unknown,
     Prose,
 }
@@ -91,7 +99,8 @@ pub(crate) fn agree_entry(
     if is_meet_name(name) {
         let mut unrepaired = Vec::new();
         for child in children {
-            if let AgreeChild::Live { key, .. } = child
+            if let AgreeChild::Live { key, question, .. } = child
+                && !question
                 && normalize_component(key) != "meet"
             {
                 unrepaired.push(AgreeUnrepaired {
@@ -120,7 +129,7 @@ pub(crate) fn agree_entry(
 
     for child in children {
         match child {
-            AgreeChild::Live { key, name } => {
+            AgreeChild::Live { key, name, .. } => {
                 let key = normalize_component(key);
                 if component_keys.contains(&key) {
                     continue;
@@ -386,6 +395,7 @@ mod tests {
                 })
             },
             warning: None,
+            questions_warning: None,
         }
     }
 
@@ -422,6 +432,9 @@ mod tests {
                                     .as_str()
                                     .unwrap_or("")
                                     .to_string(),
+                                question: item["question"]
+                                    .as_bool()
+                                    .unwrap_or(false),
                             },
                             "worked" => AgreeChild::Worked {
                                 key: normalize_component(

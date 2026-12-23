@@ -288,12 +288,13 @@ Each entry's own direct children decide: live links add their missing types
 in child order, unsupported types drop only when every child is live or
 worked, and any prose or unknown child protects every existing type. MEET
 entries, containers, and closed entries keep their names; a MEET entry
-holding a non-MEET task reports `meet_mismatch` instead.
+holding a non-MEET task reports `meet_mismatch` instead, unless the task is a
+[question](questions.md#the-type-is-protected), which may stay there.
 
 Name-tail edits are structural: they obey the quiet period and the
 stale-input guard like the rest of the daily rewrite, and they extend the
 guarded read-set to the type configuration (`types:`, `plan.default_type`,
-`plan.reading_type`) and the area and project notes the inheritance walk
+`plan.reading_type`, `questions.type`) and the area and project notes the inheritance walk
 read. A run changing any of these between planning and writing defers
 instead of writing stale names. Renaming never empties an entry, so no
 later cleanup is needed.

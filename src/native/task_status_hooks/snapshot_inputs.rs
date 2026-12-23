@@ -839,6 +839,7 @@ dependencies:
             inventory: std::collections::BTreeSet::new(),
             themes: None,
             warning: None,
+            questions_warning: None,
         };
         let empty_facts: std::collections::BTreeMap<
             String,

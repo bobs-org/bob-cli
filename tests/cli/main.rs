@@ -50,6 +50,7 @@ mod prose;
 mod prose_align;
 mod prose_diff;
 mod prose_snapshot;
+mod question_type;
 mod ready;
 mod records;
 mod records_batch;

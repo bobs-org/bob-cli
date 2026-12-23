@@ -119,6 +119,7 @@ plugins:
           - projects.md
           - pomodoro-homes.md
           - task-types.md
+          - questions.md
           - randomize.md
           - periods.md
           - stats.md
@@ -410,6 +411,7 @@ nav:
               - "Task birth and close minutes": task-instants.md
               - "Recurring tasks": recurring-tasks.md
               - "Task TODOs": task-todos.md
+              - "Question tasks": questions.md
           - "References":
               - "bob query": dataview.md
               - "Reference library (`bob ref`)": ref.md

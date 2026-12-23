@@ -2489,6 +2489,12 @@ impl crate::native::pomodoro_themes::agree_apply::TaskTypeLookup
         match result.suggestion {
             None => TaskResolution::Untyped { is_open },
             Some(suggestion) => TaskResolution::Typed {
+                question: crate::native::questions::is_question_of_type(
+                    &self.plan_config,
+                    &residence,
+                    &line,
+                    Some(&suggestion.theme.key),
+                ),
                 key: suggestion.theme.key,
                 name: suggestion.theme.name,
                 is_open,

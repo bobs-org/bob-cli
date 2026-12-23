@@ -1185,8 +1185,20 @@ fn config_reference(
             ));
         }
     }
-    // plan.exempt, plan.inventory_labels, and plan.reading_theme.
+    // questions.type, plan.exempt, plan.inventory_labels, and
+    // plan.reading_theme.
     if let Ok(plan) = config::load_plan_config(&config_path) {
+        if let Some(question) = plan.question_type()
+            && normalize_component(question) == old_key
+        {
+            return Some(RenameFailure::new(
+                "config_reference",
+                format!(
+                    "{old_raw} is questions.type; set questions.type to {new_raw} first"
+                ),
+                Some("edit the chezmoi config to add NEW first"),
+            ));
+        }
         if let Some(reading) = plan.reading_theme()
             && normalize_component(reading) == old_key
         {

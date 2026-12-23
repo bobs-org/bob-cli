@@ -102,6 +102,7 @@ queued intake; full scans also synchronize annotations. The
 | [snapshots.md](snapshots.md) | Keep and print versions with `gs` or `bob snapshots`, compare reading copies with live notes, and recover exact matches from vault Git |
 | [recurring-tasks.md](recurring-tasks.md) | Recurring tasks: the recurrence rules Bob understands, Bob's shorthand, Tasks 8.7.0 golden vectors, Done/Skip/Stop planning, the pristine reopen reversal, and the refusals that name the rule |
 | [task-todos.md](task-todos.md) | Task TODOs: what counts as an unfinished TODO in a task, how it is shown, when Bob asks before arming one, and the shared TT, TC, and TR vectors |
+| [questions.md](questions.md) | Question tasks: the `questions:` switch, what counts as a question, and why naming a Pomodoro never changes its type |
 <!-- END GENERATED: contract table -->
 
 `bob <command> --help` is the concise usage source for that command, and

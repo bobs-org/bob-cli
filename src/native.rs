@@ -130,6 +130,7 @@ mod project_dependencies;
 mod project_cancel;
 mod projects;
 pub(crate) mod props;
+pub(crate) mod questions;
 mod randomize;
 mod randomize_plan;
 pub(crate) mod records;

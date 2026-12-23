@@ -85,6 +85,7 @@ fn context(kind: NoteKind, note: &str) -> InspectContext {
                 inventory: Default::default(),
                 themes: None,
                 warning: None,
+                questions_warning: None,
             },
             plan: PlanConfig::default(),
             freshness: FreshnessConfig::default(),

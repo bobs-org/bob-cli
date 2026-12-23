@@ -418,7 +418,7 @@ fn is_closed_task(line: &str) -> bool {
     matches!(task_mark(stripped), Some('x' | 'X' | '-'))
 }
 
-fn is_reading_task(line: &str) -> bool {
+pub(crate) fn is_reading_task(line: &str) -> bool {
     if has_ref_token(line) {
         return true;
     }

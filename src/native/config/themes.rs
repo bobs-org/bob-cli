@@ -50,6 +50,9 @@ pub(crate) struct ThemeSources {
     pub(crate) inventory: BTreeSet<String>,
     pub(crate) themes: Option<ThemesConfig>,
     pub(crate) warning: Option<String>,
+    /// Set when the `questions:` block is broken or names a type that
+    /// `types:` does not declare.
+    pub(crate) questions_warning: Option<String>,
 }
 
 impl ThemeSources {
@@ -67,6 +70,7 @@ impl ThemeSources {
                 .collect(),
             themes: None,
             warning: None,
+            questions_warning: None,
         }
     }
 }
@@ -121,7 +125,16 @@ pub(crate) fn theme_sources_from_text(text: &str, path: &Path) -> ThemeSources {
             }
         }
     }
-    match parse_themes_config(text, path) {
+    let themes = parse_document(text, path).and_then(|document| {
+        let themes = themes_config_from_value(&document, path)?;
+        sources.questions_warning = super::questions::questions_warning(
+            document.get("questions"),
+            themes.as_ref(),
+            path,
+        );
+        Ok(themes)
+    });
+    match themes {
         Ok(themes) => {
             sources.themes = themes;
         }
@@ -133,17 +146,23 @@ pub(crate) fn theme_sources_from_text(text: &str, path: &Path) -> ThemeSources {
     sources
 }
 
+fn parse_document(
+    text: &str,
+    path: &Path,
+) -> Result<serde_yaml::Value, ConfigError> {
+    serde_yaml::from_str(text).map_err(|error| {
+        ConfigError::Invalid(format!("parse {}: {error}", path.display()))
+    })
+}
+
 /// Parse the canonical `types:` block or its legacy `themes:` alias.
 /// `Ok(None)` means no configured vocabulary: missing, null, or empty.
+#[cfg(test)]
 pub(crate) fn parse_themes_config(
     text: &str,
     path: &Path,
 ) -> Result<Option<ThemesConfig>, ConfigError> {
-    let config: serde_yaml::Value =
-        serde_yaml::from_str(text).map_err(|error| {
-            ConfigError::Invalid(format!("parse {}: {error}", path.display()))
-        })?;
-    themes_config_from_value(&config, path)
+    themes_config_from_value(&parse_document(text, path)?, path)
 }
 
 /// [`parse_themes_config`] over an already parsed config document, for

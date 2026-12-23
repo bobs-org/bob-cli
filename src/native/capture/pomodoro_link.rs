@@ -802,21 +802,7 @@ pub(super) fn plan_existing_task_pomodoro_link_item(
                         added: vec![merge.added.clone()],
                     });
                 }
-                // Pin the destination ref with an explicit before so the
-                // block tracker resolves the renamed headline, and record
-                // the rename itself.
-                for item in note_plan.pomodoro_refs.iter_mut() {
-                    if item.after == Some(merge.dest_index)
-                        && matches!(item.before, PomodoroBlockBefore::Resolve)
-                    {
-                        item.before = PomodoroBlockBefore::At(merge.dest_index);
-                    }
-                }
-                note_plan.pomodoro_refs.push(PomodoroBlockRef::at(
-                    PomodoroBlockRole::Changed,
-                    merge.dest_index,
-                    merge.dest_index,
-                ));
+                merge.pin_refs(&mut note_plan.pomodoro_refs);
                 landing_merge = Some(merge);
             }
         }
