@@ -1,6 +1,8 @@
 ---
 metadata:
-  status: accepted
+  status: superseded-in-part
+  superseded_by:
+    - decisions:servers-queue-note-writes
 summary: >-
   The creating host files each reference under the maintenance and scan locks,
   queues locally when unsafe, and leaves annotation sync to the Mac.
@@ -13,6 +15,9 @@ summary: >-
 `bob_sync.lock → scan.lock`, with a pre-sync and one scoped commit. If it cannot
 ingest safely, the PDF stays in that host's `xlib/` for its local intake drain.
 Annotation sync remains the Mac's full scan.
+[[decisions:servers-queue-note-writes]] retires this record for the reading task only: a
+server still files the PDF and the reference at birth, but queues the task for the enrolled
+machine to add.
 
 **Why.** The research measured a median 4.6-minute delay, an 11.6-hour maximum,
 and a 24% rate of commits that contained a new library PDF without its note.

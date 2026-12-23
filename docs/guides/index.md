@@ -49,7 +49,7 @@ and rules. Filter the same pages by CLI, Obsidian, or macOS on
 
 ## Fix problems
 
-- [Resolve a vault-sync conflict copy](resolve-vault-conflict-copy.md)
+- [Resolve a sync conflict](resolve-vault-conflict-copy.md)
 - [Recover a stuck reference job](recover-reference-job.md)
 - [Fix Mac Capture when bob is not resolved](fix-mac-capture-bob-resolution.md)
 - [Resolve a Mac Capture hotkey conflict](resolve-mac-capture-hotkey-conflict.md)

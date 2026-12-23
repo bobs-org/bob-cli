@@ -1,95 +1,104 @@
 ---
-title: "Resolve a vault-sync conflict copy"
-description: "Inspect a vault-sync conflict copy, keep the edits you want, verify, and sync again."
+title: "Resolve a sync conflict"
+description: "Put back what vault sync set aside, or leave it out, with one key in Obsidian or from the command line."
 tags:
   - CLI
+  - macOS
   - Obsidian
 ---
 
-# Resolve a vault-sync conflict copy
+# Resolve a sync conflict
 
-This guide recovers a change that `bob vault-sync` set aside. Sync merges
-notes task by task, so most edits from two machines are both kept. When both
-changed the same thing, one version stays in the live note. The other is
-saved in a complete copy under `_conflicts/`, and
-`_conflicts/sync_conflicts.md` names the task. A halted merge is a different
-failure: the command stopped before changing the vault again.
+Vault sync merges notes task by task, so most edits from two machines are both
+kept. When both changed the same thing, or a linked task vanished, sync keeps
+one version and sets the other aside. This guide puts the change back or leaves
+it out. A stopped sync is a different failure with
+[its own steps](#halted-merge).
+
+While something is set aside, you see a red `⚠ 1 conflict` chip in the Obsidian
+footer, a red banner on the note, and a red badge on Bob in the Mac menu bar.
+They stay until you decide.
 
 ## Before you start
 
-Set `BOB_DIR` to the vault. Have `git` and a pager or diff tool. Do not run
-`git reset --hard` or force-push.
+Turn on **Bob Conflicts** once per machine under **Settings → Community
+plugins** in Obsidian. If it is not in the list,
+[deploy the plugins](deploy-obsidian-plugins.md) first. Without the plugin, use
+[the command line](#without-obsidian).
 
-## 1. Distinguish a conflict copy from a halted merge
+## 1. Open the conflict
+
+Press `]c` in Vim normal mode, in any note. You can also click the red chip or
+run **Bob Conflicts: Open conflicts** from the command palette. From Bob Mac
+Capture, press `⇧⌘C` in the panel or choose **Review Conflicts…** in the menu.
+
+Obsidian goes to the place in the note and opens the Conflict Card. Lines with
+`+` were set aside. Lines with `−` are in the note now. If the chip reads
+`⚠ Sync stopped`, go to [Halted merge](#halted-merge).
+
+## 2. Answer it
+
+| You want to | Press |
+| --- | --- |
+| Put a lost task back | `Enter` |
+| Leave the note as it is | `x` |
+| Put back every task that is safe to restore | `a` |
+| Take the other version of an edit | `Tab`, look at the lines, then `Enter` |
+| Compare the two versions | `e` |
+
+`Enter` makes the highlighted choice. The card never starts on one that replaces
+or deletes something.
+
+After an answer the card moves to the next conflict, and after the last one it
+closes. Confirm that the chip, the banner, and the badge are gone.
+
+Changed your mind? Press `u` in the card, or `]c` and then `u` after it has
+closed. The note reads as it did before, and the conflict is open again.
+
+## 3. Fix by hand what Bob will not guess
+
+Sometimes the card only offers to leave the note as it is, and says why. Press
+`e` to see both versions, then type what you want into the note. The conflict
+closes by itself once the change is there. Do not copy the whole file from
+`_conflicts/` back, because that reverts the other machine's work.
+
+## Find a task that vanished without a conflict
+
+You often take a task out on purpose, so one that nothing links to raises no
+alarm. If it was a mistake, press `]c` and then `r`. **Recently removed** has
+the tasks of the last 14 days, and `Enter` puts one back.
+
+## Without Obsidian
+
+The command line lists the same conflicts and takes the same answers:
 
 ```bash
 export BOB_DIR=/path/to/vault
-bob conflicts
-```
-
-If it lists conflicts, continue below. If it starts with `Sync stopped until
-you finish a merge by hand`, skip to [Halted merge](#halted-merge). Confirm there are no leftover conflict
-markers in the live tree:
-
-```bash
-git -C "$BOB_DIR" status --short
-rg -n '<<<<<<<|=======|>>>>>>>' "$BOB_DIR"
-```
-
-An empty `rg` result is the expected live tree after a supported auto-resolve.
-
-## 2. Answer each conflict
-
-`bob conflicts` shows each change with its note, its section, and the lines
-that differ. Lines with `+` were set aside, and lines with `-` are in the note
-instead. Below them are the choices and the command for the default one:
-
-```bash
+bob conflicts                            # each change, its choices, and its ID
 bob conflicts resolve -i <id>            # the default, which deletes nothing
 bob conflicts resolve -i <id> -c keep    # leave the note as it is
+bob conflicts undo                       # take the last answer back
 ```
 
-`restore` makes the change to the note as it is now, so later edits stay. A
-choice that replaces or deletes something wants to be seen first. Preview it,
-then repeat it with the revision the preview prints:
+A choice that replaces or deletes something needs a preview first. Repeat it
+with the revision that the preview prints:
 
 ```bash
 bob conflicts resolve -i <id> -c restore -d
 bob conflicts resolve -i <id> -c restore -R <revision>
 ```
 
-After a sync that lost several tasks, preview and restore all the safe ones
-together with `-A` in place of `-i`. `bob conflicts undo` takes the last answer
-back.
-
-When Bob would have to guess, it offers only `keep` and says why. Compare the
-note with the complete file that `Copy:` names, and put the parts you want into
-the note. The conflict leaves the list by itself. Do not copy the whole file
-back, because that reverts the other machine's work.
-
-Changes from before the list existed are only in `_conflicts/sync_conflicts.md`.
-Compare the copy each line names with the note instead. Conflict copies are
-committed so they reach the other machines; they stay out of dashboards because
-`_conflicts/` is excluded from Bob's walkers.
-
-## 3. Verify and sync
-
-```bash
-rg -n '<<<<<<<|=======|>>>>>>>' "$BOB_DIR"
-bob vault-sync run --dry-run
-bob vault-sync
-bob vault-sync status
-```
-
-Confirm no conflict markers remain, the dry run exits 0, and the status says
-`last_error: none` and lists only the `open_conflicts` you left for later.
-Reload Obsidian on each machine after the push lands.
+To put back every safe task, use `-A` in place of `-i`. The next
+`bob vault-sync` publishes your answers. Confirm with `bob vault-sync status`
+that `last_error` is `none` and that `open_conflicts` lists only what you left
+for later.
 
 ## Halted merge
 
 A halted cycle found the same interrupted merge after it had already aborted
-and retried once. Later cycles keep halting until you finish or abort that
-merge by hand:
+and retried once. The chip reads `⚠ Sync stopped`, and `bob conflicts` starts
+with `Sync stopped until you finish a merge by hand`. Later cycles keep halting
+until you finish or abort that merge:
 
 ```bash
 git -C "$BOB_DIR" status
@@ -97,19 +106,26 @@ git -C "$BOB_DIR" status
 
 Finish it with `git add` on the resolved paths and `git commit --no-edit`,
 or discard it with `git merge --abort`. A later successful `bob vault-sync`
-clears the halt fields. Full recovery notes are in
+clears the halt. Full recovery notes are in
 [Halted sync](../vault-git-sync.md#halted-sync).
 
 ## If it goes wrong
 
-Unhandled conflicts abort the merge and set `last_error`. Inspect
-`git status`, keep the wanted bytes, and follow the halted-merge steps.
-Never use `reset --hard`, force-push, or `-X ours` / `-X theirs` to clear
-the vault.
+- **The card says that something changed.** A note was saved or synced after the
+  card had read the list, so nothing was written. Look at the new list and
+  answer again.
+- **There is no chip, but a task is missing.** Run `bob conflicts`, then
+  `bob conflicts --removed`. Changes from before Bob kept a list are only in
+  `_conflicts/sync_conflicts.md`, where each line names its conflict copy.
+- **A note has `<<<<<<<` lines.** A merge is unfinished. Follow the steps under
+  [Halted merge](#halted-merge).
+
+Never use `reset --hard`, force-push, or `-X ours` / `-X theirs` to clear the
+vault.
 
 ## Related
 
+- [Bob Conflicts](../reference/plugins/bob-conflicts.md)
 - [Conflicts](../conflicts.md)
 - [Bob vault Git sync runbook](../vault-git-sync.md)
 - [Sync the vault across machines](sync-vault-across-machines.md)
-- [bob vault-sync](../reference/cli/vault-sync.md)

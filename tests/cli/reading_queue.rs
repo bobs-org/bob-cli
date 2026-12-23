@@ -19,8 +19,8 @@ const NOTE: &str = "ref/chat/seeds.md";
 const TASK: &str = "- [ ] #task #ref [[ref/chat/seeds|Seeds]] [created_at:: 2026-11-06T12:00] [created::2026-11-06] ^ref-seeds";
 const STREAM: &str = ".bob/note-queue/apollo.jsonl";
 
-struct Library {
-    fleet: Fleet,
+pub(crate) struct Library {
+    pub(crate) fleet: Fleet,
     temp: TempDir,
     pdf: PathBuf,
     pandoc: PathBuf,
@@ -28,7 +28,7 @@ struct Library {
 
 /// Every machine has the area `sase`. As in the real vault, Git ignores the
 /// queue, so what is committed of it was added on purpose.
-fn library(fleet: Fleet, name: &str) -> Library {
+pub(crate) fn library(fleet: Fleet, name: &str) -> Library {
     let temp = TempDir::new(&format!("bob-cli-reading-queue-{name}-files"));
     let (pdf, pandoc) = create_fixture(&temp);
     fleet.mac.write(
@@ -52,7 +52,7 @@ fn enrolled(name: &str) -> Library {
 }
 
 impl Library {
-    fn command(&self, host: &Host, args: &[&str]) -> Command {
+    pub(crate) fn command(&self, host: &Host, args: &[&str]) -> Command {
         let mut command = host.bob(&[&["ref"], args].concat());
         command
             .env("BOB_HIGHLIGHTS_INGEST_ON_CREATE", "1")
@@ -68,7 +68,7 @@ impl Library {
         self.command(host, args).output().expect("run bob ref")
     }
 
-    fn source(&self, name: &str, title: &str) -> String {
+    pub(crate) fn source(&self, name: &str, title: &str) -> String {
         let path = self.temp.path().join(name);
         write_file(&path, &format!("# {title}\n\nSow them early.\n"));
         path_str(&path).to_string()
@@ -117,6 +117,23 @@ impl Library {
             });
         error["error"].clone()
     }
+}
+
+/// `command` for a script that Git runs, which sets variables of its own.
+pub(crate) fn shell_line(command: &Command) -> String {
+    let env = command
+        .get_envs()
+        .filter_map(|(key, value)| {
+            Some(format!("{}='{}'", key.to_str()?, value?.to_str()?))
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    let words = std::iter::once(command.get_program())
+        .chain(command.get_args())
+        .map(|word| format!("'{}'", word.to_str().unwrap()))
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!("env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE {env} {words}")
 }
 
 fn status(vault: &Path) -> String {
@@ -312,23 +329,8 @@ fn two_servers_reserve_one_id_and_both_get_a_task() {
             "-N", "seeds",
         ],
     );
-    let env = other
-        .get_envs()
-        .filter_map(|(key, value)| {
-            Some(format!("{}='{}'", key.to_str()?, value?.to_str()?))
-        })
-        .collect::<Vec<_>>()
-        .join(" ");
-    let args = other
-        .get_args()
-        .map(|arg| format!("'{}'", arg.to_str().unwrap()))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let script = format!(
-        "env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE {env} '{}' {args} && : > '{}'",
-        other.get_program().to_str().unwrap(),
-        marker.display()
-    );
+    let script =
+        format!("{} && : > '{}'", shell_line(&other), marker.display());
     let path = apollo.before_git(" commit ", &script);
     let output = library
         .create_command(apollo, &[])

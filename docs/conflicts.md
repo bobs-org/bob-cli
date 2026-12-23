@@ -4,6 +4,10 @@ A **conflict** is one change that is not in your vault although somebody made it
 nobody has decided about. `bob conflicts` lists them, `bob conflicts resolve` puts a change
 back or leaves the note as it is, and `bob conflicts undo` takes the last answer back.
 
+In Obsidian, [Bob Conflicts](reference/plugins/bob-conflicts.md) shows the same list as a
+card that opens with `]c`. Bob Mac Capture shows a red badge and the way to the card. For the
+steps, see [Resolve a sync conflict](guides/resolve-vault-conflict-copy.md).
+
 This page is the contract for the commands, their JSON, and what opens and closes a conflict.
 How sync decides what to keep is in [Conflict policy](vault-git-sync.md#conflict-policy).
 The code is `src/native/conflicts/`.

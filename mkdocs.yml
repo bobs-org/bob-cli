@@ -234,7 +234,7 @@ nav:
           - Save a link to your reading queue: guides/save-link-to-reading-queue.md
           - File meeting notes: guides/file-meeting-notes.md
       - Fix problems:
-          - Resolve a vault-sync conflict copy: guides/resolve-vault-conflict-copy.md
+          - Resolve a sync conflict: guides/resolve-vault-conflict-copy.md
           - Recover a stuck reference job: guides/recover-reference-job.md
           - Fix Mac Capture when bob is not resolved: guides/fix-mac-capture-bob-resolution.md
           - Resolve a Mac Capture hotkey conflict: guides/resolve-mac-capture-hotkey-conflict.md

@@ -1242,8 +1242,7 @@ on exit status 1:
 
 Backoff delays follow ceilings of 2, 4, 8, 16, then 30 seconds and capped
 there, drawing a random subsecond delay from the upper half of each ceiling
-so retries do not synchronize with the 15-second vault-sync LaunchAgent
-timer. Lock-contention polling uses that same window as its deadline instead
+so retries do not synchronize with the vault-sync LaunchAgent timer. Lock-contention polling uses that same window as its deadline instead
 of sleeping through it, checking the lock roughly every 150 ms without
 replanning or rewriting anything. Each sleep is clamped to the remaining
 budget, and the elapsed budget is checked again before every new attempt, so

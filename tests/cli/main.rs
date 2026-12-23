@@ -22,6 +22,7 @@ mod catalog;
 mod clipboard_status;
 mod completion;
 mod conflict_answers;
+mod conflict_drill;
 mod conflicts;
 mod dataview;
 mod dataview_oom;

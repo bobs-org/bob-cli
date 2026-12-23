@@ -74,7 +74,7 @@ queued intake; full scans also synchronize annotations. The
 | [today-marks.md](today-marks.md) | Today marks: a display-only tomato on task lines linked under today's open Pomodoros |
 | [frees-marks.md](frees-marks.md) | Frees marks: a quiet `🔑 N` after Task Links in today's ledger whose task is the last blocker of N open tasks |
 | [keep-moving-marks.md](keep-moving-marks.md) | Keep-moving marks: a quiet `⏭ N` after the last planned Task Link of a project, forecasting the Keep ‹N› moving picker |
-| [vault-git-sync.md](vault-git-sync.md) | Git-only Bob vault sync operations, triggers, conflict copies, Keep receipts, and the Stats review journal |
+| [vault-git-sync.md](vault-git-sync.md) | Git-only Bob vault sync operations, triggers, block merges, the note queue, Keep receipts, and the Stats review journal |
 | [command-catalog.md](command-catalog.md) | Command catalog protocol: `bob __catalog --protocol 1` handshake, fields, inclusion, and coverage |
 | [decay-ladder.md](decay-ladder.md) | Decay ladder live verification: isolated Obsidian e2e for keeps, the rung-aware card, step, stay, drop, undo, and batch skip |
 | [off-clock-link-chips.md](off-clock-link-chips.md) | Off-clock link chips: the Event Task `off` chip after ledger Task Links whose task resolves off the clock, tagged or inherited |

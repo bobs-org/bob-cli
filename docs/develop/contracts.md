@@ -81,7 +81,7 @@ These pages specify behavior that Bob components and their tests must agree on.
 ## Vault
 
 - [Obsidian Sync folder exclusions (historical)](../obsidian-sync-exclusions.md) — Historical: Obsidian Sync folder-exclusion semantics, kept for reference now that the vault syncs through git only
-- [Bob vault Git sync runbook](../vault-git-sync.md) — Git-only Bob vault sync operations, triggers, conflict copies, Keep receipts, and the Stats review journal
+- [Bob vault Git sync runbook](../vault-git-sync.md) — Git-only Bob vault sync operations, triggers, block merges, the note queue, Keep receipts, and the Stats review journal
 - [Attachment origins](../attachments.md) — Attachment origin journal, resolution states, `bob attachments import` / `origin`, and `%c` recording
 - [Albums and record notes](../records.md) — Albums and record notes: list/check, album create/sync/update, owner catalogs, schemas, record capture/update, and guarded writes
 - [Areas](../areas.md) — `bob areas` list and check, nested `## Areas` catalogs, JSON, and findings

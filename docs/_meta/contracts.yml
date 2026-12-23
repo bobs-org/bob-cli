@@ -220,7 +220,7 @@ groups:
         order: 72
         reader: guides/resolve-vault-conflict-copy.md
       - stem: vault-git-sync
-        summary: "Git-only Bob vault sync operations, triggers, conflict copies, Keep receipts, and the Stats review journal"
+        summary: "Git-only Bob vault sync operations, triggers, block merges, the note queue, Keep receipts, and the Stats review journal"
         order: 43
         reader: guides/sync-vault-across-machines.md
       - stem: attachments

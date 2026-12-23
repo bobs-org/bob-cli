@@ -643,6 +643,38 @@ free-text `bob capture TEXT` is refused here, and a capture draft's leading `:` 
 the task-link picker instead. Not the SASE TUI's command-mode panel. See
 `docs/guides/run-bob-from-obsidian.md`.
 
+### Conflict {#conflict}
+
+*Aliases: sync conflict, set-aside change, set aside.*
+
+One change that somebody made, that is not in the vault, and that nobody has decided about.
+Vault sync **sets a change aside** when two machines changed the same thing in different ways.
+It also opens a conflict when a linked task vanished, when a note was overwritten with another
+note's text, or when a change from the [Note Queue](#note-queue) could not be made (a **held change**).
+It is one task, edit, deletion, or file, not a whole note.
+
+A conflict stays open until Bryan answers it, in the [Conflict Card](#conflict-card) or with
+`bob conflicts resolve`, or until the change itself is in the vault again. While one is open,
+Obsidian and Bob Mac Capture show it in red. A removed task that nothing links to is not a
+conflict; it waits under **Recently removed** for 14 days. Not a hotkey conflict, and not a
+stopped sync, which has its own alarm. See `docs/conflicts.md` and
+[Conflicts Stay Lit Until Answered](../develop/decisions.md#conflicts-stay-lit-until-answered).
+
+### Conflict Card {#conflict-card}
+
+*Aliases: bob-conflicts, conflicts card.*
+
+The Obsidian card of the `bob-conflicts` plugin that shows each open [Conflict](#conflict) and takes
+the answer. `]c` opens it on the first conflict and `[c` on the last, from any note. Enter
+makes the highlighted choice, `x` leaves the note as it is, `a` restores every safe one, `r`
+shows Recently removed, and `u` takes the last answer back, also after the card has closed.
+The red footer chip opens it too, and so does Bob Mac Capture through
+`obsidian://bob-conflicts`.
+
+The card draws what `bob conflicts -f json` reports and sends the answer back to Bob. It never
+edits a note itself. Not a [Property Card](#property-card), and `]c` is not a walk. See
+`docs/reference/plugins/bob-conflicts.md`.
+
 ### Copy Chip {#copy-chip}
 
 *Aliases: chip, copy card fence, bob-copy.*
@@ -1075,6 +1107,22 @@ every other row wears its own mark (checkbox, req diamond, drawer tray, answer A
 log glyphs, the log-row tick). The dot means every Bob writer treats the line as a note, so
 an unrecognized row keeps it. Plugins off, a note bullet is an ordinary Markdown list
 item. See `docs/task-anatomy.md` and [A Task Block Has One Anatomy, And Only Notes Wear The Dot](../develop/decisions.md#task-block-anatomy).
+
+### Note Queue {#note-queue}
+
+*Aliases: queued change, enrolled machine.*
+
+Changes to notes that a server leaves for one other machine to make, so that two machines do
+not edit one note at the same time. Hosts listed in `notes.servers` append them to
+`.bob/note-queue/<host>.jsonl`. `bob vault-sync` on the **enrolled machine**, the Mac, makes
+them in its next cycle. Dispatch anchors, claims, and refusals use it, and so does the
+[Reference Task](#reference-task) of a reference that a server files. Other server commands write directly.
+
+Until a change is in its note, Bob's reads already include it and mark it `queued: true`. One
+that cannot be made safely is held as a [Conflict](#conflict). `bob vault-sync status` shows the
+enrolled machine and what is on its way. Not the review queue, a queued agent, or a
+reference PDF that waits in `xlib/`. See `docs/vault-git-sync.md` and
+[Servers Queue Note Writes](../develop/decisions.md#servers-queue-note-writes).
 
 ### Notebook {#notebook}
 

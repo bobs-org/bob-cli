@@ -58,9 +58,9 @@ bob vault-sync status
 
 A bare `bob vault-sync` runs one cycle. Confirm `last_error: none` and that
 `local_sha` matches `remote_sha` after a successful push. Files at or above
-95 MiB are refused before staging; 50 MiB warns. `_conflicts/` holds
-quarantined conflict copies and is excluded from Bob's vault walkers, so
-those files do not appear on dashboards.
+95 MiB are refused before staging; 50 MiB warns. `open_conflicts` lists what
+sync could not merge. The copies under `_conflicts/` are excluded from Bob's
+vault walkers, so they do not appear on dashboards.
 
 ## 3. Repeat from the other machine
 
@@ -72,15 +72,15 @@ Reload Obsidian so it rereads the updated Markdown.
 ## If it goes wrong
 
 If `last_error` starts with `halted:`, an interrupted merge was already
-aborted and retried once. Stop and follow
-[Resolve a vault-sync conflict copy](resolve-vault-conflict-copy.md) for the
-halted-merge steps. If `conflicts:` lists paths, two machines changed the
-same thing and one version was saved under `_conflicts/`; resolve those copies
-on that same page. Do not run `git reset --hard` or force-push.
+aborted and retried once. Stop and follow the halted-merge steps in
+[Resolve a sync conflict](resolve-vault-conflict-copy.md#halted-merge). If
+`open_conflicts` lists anything, two machines changed the same thing or a
+linked task is gone. Press `]c` in Obsidian, or follow
+[the same guide](resolve-vault-conflict-copy.md). Do not run `git reset --hard` or force-push.
 
 ## Related
 
 - [Bob vault Git sync runbook](../vault-git-sync.md)
 - [bob vault-sync](../reference/cli/vault-sync.md)
 - [Point bob at your vault](point-bob-at-your-vault.md)
-- [Resolve a vault-sync conflict copy](resolve-vault-conflict-copy.md)
+- [Resolve a sync conflict](resolve-vault-conflict-copy.md)

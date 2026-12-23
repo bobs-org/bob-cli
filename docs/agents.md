@@ -766,6 +766,7 @@ same result, with `queued: true`, but put the change in the
 [note queue](vault-git-sync.md#note-queue). The enrolled machine makes it when it
 next syncs. Every other machine writes the note at once, and so does a server
 while the enrolled machine cannot make that type of change.
+[Turning it on](vault-git-sync.md#turning-it-on) has the steps.
 
 ```bash
 bob agents refuse -t garden.md#^water-beds -r 'not open for dispatch' -F 'add Garden to dispatch_ok' -o dispatch

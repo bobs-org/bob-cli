@@ -2535,6 +2535,7 @@ once, and [queues](vault-git-sync.md#note-queue) the reading task in the same co
 enrolled machine adds the task in its next sync. This holds for `bob ref create`, `bob ref
 jobs run`, `bob gkeep pull`, `bob ref meet`, and `scan -i`. A full scan, `bob ref sync`, and
 the [project of a book](#book-project-births) write directly.
+[Turning it on](vault-git-sync.md#turning-it-on) has the steps.
 
 The reference already has its `parent:` and an embed of the block ID that the server reserved,
 so in Obsidian the embed finds nothing until the task arrives. Until then:

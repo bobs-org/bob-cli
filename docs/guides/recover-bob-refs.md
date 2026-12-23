@@ -65,8 +65,8 @@ message and hint, plus **Scan Again** and **Copy Diagnostic**.
 
 - A dirty vault (`refusing to modify dirty vault files`) clears once
   the named notes are committed. Inspect with
-  [Resolve a vault-sync conflict copy](resolve-vault-conflict-copy.md)
-  when a conflict copy exists.
+  [Resolve a sync conflict](resolve-vault-conflict-copy.md)
+  when sync has set something aside.
 - `scan_busy` means another scan held the writer lock past the wait.
   Wait for it to finish, then scan again.
 - `This bob can't report scans yet` means this `bob` predates the JSON
@@ -102,5 +102,5 @@ Highlights while a save sheet is up.
 - [Bob Refs inspector](../reference/mac-capture/refs-inspector.md)
 - [Restore Mac Capture permissions](restore-mac-capture-permissions.md)
 - [Recover a stuck reference job](recover-reference-job.md)
-- [Resolve a vault-sync conflict copy](resolve-vault-conflict-copy.md)
+- [Resolve a sync conflict](resolve-vault-conflict-copy.md)
 - [Mac Capture diagnostics](../reference/mac-capture/diagnostics.md)

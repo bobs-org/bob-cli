@@ -1986,6 +1986,55 @@ Evidence: `research:202610/ref_code_block_copy/ref_code_block_copy.md`; bob-cli
 Capture `d8a828f` (catalog and picker models), `c7a5f37` (Copy card and preview
 well), `7b9bbdd` (Highlights Command-Y entry).
 
+## Conflicts Stay Lit Until Answered {#conflicts-stay-lit-until-answered}
+
+**Status:** Accepted
+
+A change that sync set aside stays red in Obsidian and Mac Capture until Bryan answers it or the change is back; removing an unlinked task stays quiet, and agents cannot answer.
+
+**Applies to.** `bob conflicts` and vault-sync notifications in bob-cli; the `bob-conflicts`
+plugin; the menu-bar badge and idle-panel band in Bob Mac Capture.
+
+**Claim.**
+
+1. **A conflict is one change that sync set aside and that is still missing.** A linked task
+   that vanished and a queued change that could not be made count too.
+2. **It stays lit.** The footer chip, the note's banner, the menu-bar badge, and the
+   idle-panel band stay red, and a notification returns every two hours. With nothing open and
+   sync healthy, no surface shows a mark or a gap.
+3. **Two things close it:** an answer, or the change itself being in the vault again. A block
+   ID that is back proves nothing by itself.
+4. **Defaults never take anything out.** A choice that replaces or deletes needs an explicit
+   selection and a preview.
+5. **Deliberate deletions stay quiet.** An open task that Bryan removed and that nothing links
+   to goes to Recently removed for 14 days. It is never red.
+6. **Agents may list conflicts but not answer or undo them.**
+7. **A stopped sync is lit too,** even with nothing open, and cannot be dismissed.
+
+Bob decides what counts, what each choice does, and what is written. The clients draw it, as
+in [Bob Mac Capture Is A Thin Client Of bob](#mac-capture-is-a-thin-client). `]c` opens a card and is not a walk.
+
+**Why.** Bryan lost tasks without noticing. He asked for automatic flagging, an alarm he cannot
+overlook, and recovery in as few keys as possible. Rejected alternatives:
+
+- **Light every removed task.** The loss guard had logged 31 removed tasks with no links left,
+  and many were deliberate. Red marks for those would teach Bryan to ignore the alarm.
+- **Notify once.** That is easy to miss, and nothing would show what is still lost.
+- **Close a conflict when its block ID is back.** The task can return without its notes or
+  with the lost edit still missing.
+- **Let agents answer.** What sync set aside is Bryan's work, so he decides, as with
+  `bob agents accept`.
+
+**Cost.** A conflict that Bryan does not care about still needs one key. A task that was
+removed by mistake and has no links is only found by looking in Recently removed.
+
+**Reopens when.** Bryan starts to ignore the red marks, unlinked tasks turn out to be lost by
+accident, or he wants agents to settle some kinds of conflict.
+
+Evidence: approved plan `plan:202612/conflict_recovery.md` (epic `bob-cli-13q.1`,
+`conflict_record = yes`); bob-cli `1870c8747` and `d9e410f80`; bob-plugins `aa14b614` and
+`f53bdd0b`; bob-mac-capture `20db131b`; `docs/conflicts.md`.
+
 ## Consumption Keeps Notes And Recorded Time {#consumption-keeps-notes-and-recorded-time}
 
 **Status:** Accepted
@@ -5356,7 +5405,7 @@ Evidence: `research:202610/ref_code_block_copy/ref_code_block_copy.md`; bob-cli
 
 ## References Are Ingested At Birth {#references-are-ingested-at-birth}
 
-**Status:** Accepted
+**Status:** Superseded in part by [Servers Queue Note Writes](#servers-queue-note-writes)
 
 The creating host files each reference under the maintenance and scan locks, queues locally when unsafe, and leaves annotation sync to the Mac.
 
@@ -5366,6 +5415,9 @@ The creating host files each reference under the maintenance and scan locks, que
 `bob_sync.lock → scan.lock`, with a pre-sync and one scoped commit. If it cannot
 ingest safely, the PDF stays in that host's `xlib/` for its local intake drain.
 Annotation sync remains the Mac's full scan.
+[Servers Queue Note Writes](#servers-queue-note-writes) retires this record for the reading task only: a
+server still files the PDF and the reference at birth, but queues the task for the enrolled
+machine to add.
 
 **Why.** The research measured a median 4.6-minute delay, an 11.6-hour maximum,
 and a 24% rate of commits that contained a new library PDF without its note.
@@ -6299,6 +6351,61 @@ interpret capture syntax itself.
 including its accepted reviewer decisions and research baseline
 `research:202612/same_capture_dependencies/same_capture_dependencies__final.md`.
 
+## Servers Queue Note Writes {#servers-queue-note-writes}
+
+**Status:** Accepted
+
+Servers queue dispatch and reading-task changes to notes, and vault-sync on the one enrolled machine makes them; a queued change never turns into a direct write.
+
+**Applies to.** bob-cli on athena, apollo, and the MacBook: `bob agents anchor`, claims, and
+`bob agents refuse`; the reading task that server intake adds; `bob vault-sync`.
+
+**Claim.**
+
+1. **Servers queue, one machine writes.** A host in `notes.servers` appends these changes to
+   its own stream, `.bob/note-queue/<host>.jsonl`. `bob vault-sync` on the one enrolled
+   machine makes them and commits each together with its outcome.
+2. **Enrollment is explicit.** The machine is known by a random installation ID. Being absent
+   from `notes.servers` gives no host the right to make changes. A second machine is refused
+   until it takes over with `--replace`.
+3. **Pending work counts as done for readers.** Dispatch reads, duplicate checks, and scans
+   see the notes with queued changes in them, so nothing is claimed or added twice.
+4. **No fallback by timeout.** A change that cannot be made safely is held as an open conflict.
+   It never becomes a direct write because it took too long.
+5. **Only these two writers move.** `bob capture` and other server commands still write notes
+   directly and rely on [Sync Merges Task Blocks](#sync-merges-task-blocks).
+
+Queueing changes where a claim is written, not which machine may make it. That stays with
+[Machine Owns Agent Request](#machine-owns-agent-request). A server still files the PDF and the reference
+itself; this partly supersedes [References Are Ingested At Birth](#references-are-ingested-at-birth), for the
+reading task only.
+
+**Why.** Bryan suggested one writer after losing tasks to sync conflicts. A replay of all 15
+both-modified conflicts in the sync log found that 8 came from `bob ref create` adding a
+reading task on a server and 4 from a claim on athena or apollo. The older record had turned
+an outbox down as unneeded "unless real cross-host collisions appear". They had. Rejected
+alternatives:
+
+- **Keep direct server writes** and rely on the merge alone. Two writers still race for the
+  same lines, and a real disagreement still needs an answer.
+- **Apply the queue from `bob tick`.** It runs every five minutes and would have to take the
+  lock and fetch by itself. Vault-sync runs every minute on the Mac, already holds the lock,
+  and has the incoming changes.
+- **Name the Mac in the configuration.** Its host label changes with its network
+  (`bob-cli-ew`), so a pinned name would stop matching.
+
+**Cost.** A claim or a reading task reaches its note only when the enrolled machine is awake
+and has synced. That machine needs a Bob that knows each type of change and the same `agents:`
+machines as the servers. Going back to an older Bob means draining the queue first.
+
+**Reopens when.** The Mac stops being the machine where Bryan edits notes, queued changes wait
+so long that they get in his way, or other server writers show up in the conflict journal as
+often as these two did.
+
+Evidence: approved plan `plan:202612/conflict_recovery.md` (epic `bob-cli-13q.1`,
+`queue_record = yes`); bob-cli `c96707448`, `a9c365192`, and `06be4c18d`;
+`docs/vault-git-sync.md` "Note queue"; `tests/cli/conflict_drill.rs`.
+
 ## Settled Events Fill Their Buffers {#settled-events-fill-their-buffers}
 
 **Status:** Accepted
@@ -6629,6 +6736,56 @@ Links [A Task Move Never Advances The Walk](#task-move-never-advances-the-walk) 
 reuses), [Answering A Walk Landing Advances The Walk](#answering-advances-the-walk) (the advance this close
 stays out of), and [Ctrl+Enter Carries The Last PRE Chore Into The Next Group](#ctrl-enter-leaves-pre) (the PRE-exit a
 pinned last-chore close replaces).
+
+## Sync Merges Task Blocks {#sync-merges-task-blocks}
+
+**Status:** Accepted
+
+Vault-sync merges a note both sides changed block by block, audits every merge for missing tasks, and journals each change it cannot keep.
+
+**Applies to.** `bob vault-sync` in bob-cli, for every Markdown note in the Bob vault.
+
+**Claim.**
+
+1. **The unit is a block, not a line or a file.** A block is a task with its children, a list
+   item, a heading, a property, a fence, or a paragraph. Changes to different blocks are all
+   kept, and so are changes to different parts of one task.
+2. **Generated rows never conflict.** Count lines are rebuilt from the merged tasks.
+3. **A real disagreement keeps one version and records the other.** Competing edits or moves,
+   and a deletion against an edit, are set aside one block at a time. The block whose deletion
+   was proposed stays.
+4. **Unclear ownership refuses the whole note.** The merge never guesses between twins. One
+   complete version stays, and each task missing from it is listed.
+5. **Every merge is audited,** also those Git made without a conflict. A task that is nowhere
+   in the result is recorded even if nothing links to it.
+6. **Evidence comes before the commit.** The journal event and the full copy are part of the
+   merge commit.
+
+Canvas, Base, binary, and both-added files are still kept or set aside whole.
+
+**Why.** One conflicting hunk used to set aside the whole local note, so unrelated tasks went
+with it. In 3 of the 15 logged conflicts the generated count line was the only disagreement.
+The old policy dropped 5 task IDs, and lost closes and edits too. The finished merge replayed
+46 two-sided merges from the vault's history. All 15 logged conflicts merged with nothing set
+aside and kept those 5 IDs, and none of 5,652 expected IDs was dropped or doubled. Rejected
+alternatives:
+
+- **`git merge -X theirs`.** It drops conflicting hunks but keeps the rest, which leaves
+  half-applied gestures such as a `merged into` link to a task that is gone.
+- **A vault-wide `merge=union`.** It keeps both the old and the new version of an edited line.
+- **Set aside the whole local note.** This was the old behavior, and what lost the tasks.
+
+**Cost.** Bob owns a merge planner that must follow the task anatomy
+([A Task Block Has One Anatomy, And Only Notes Wear The Dot](#task-block-anatomy)). A new child zone or generated row needs a merge rule and a
+fixture.
+
+**Reopens when.** The journal shows a merge that lost or doubled an authored change, or most
+conflicts come from notes the merge refuses.
+
+Evidence: approved plan `plan:202612/conflict_recovery.md` (epic `bob-cli-13q.1`,
+`conflict_record = yes`); bob-cli `ae59499f8` and `0fc71094b`; the replay counts on bead
+`bob-cli-13q.1.2`; bead `bob-cli-130`; `tests/fixtures/vault_block_merge/`;
+`docs/vault-git-sync.md` "Conflict policy".
 
 ## sync-sorts-event-task-links {#sync-sorts-event-task-links}
 

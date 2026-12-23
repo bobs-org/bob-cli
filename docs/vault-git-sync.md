@@ -349,6 +349,25 @@ the sync after that, once it has seen its enrollment on the remote.
 - The enrolled machine needs the same [`agents:` machines](agents.md#writer-pin) as the servers.
   It checks which of them a request belongs to before it makes a dispatch change.
 
+### Turning it on
+
+Every machine needs a Bob that can read and make queued changes before the first one is
+queued. Go in this order, and stop where a machine is asleep or still has an older Bob. Until
+step 4 everything is written directly, as before.
+
+1. Update Bob on the Mac and on every server, and let each one sync.
+2. On the Mac, run `bob vault-sync enroll`, then `bob vault-sync` twice.
+3. On every server, sync and run `bob vault-sync status`. `note_queue` must name the Mac as
+   the enrolled machine, with `anchor_task`, `claim_task`, `refuse_task`, and
+   `insert_reading` among the changes it can make.
+4. Set `notes.servers: [athena, apollo]` in the configuration of every machine.
+5. Claim a task or file a reference on a server. After the Mac's next sync its change is in
+   the note, in a commit that starts with `queue(`, and `pending` is 0 everywhere.
+
+To turn it off, remove `notes.servers` on every machine. Nothing new is queued then, and the
+enrolled Mac still makes what is on its way. Do that also before
+[going back to an older Bob](#going-back-to-an-older-bob).
+
 ### How a change is made
 
 After each merge with the remote and before each push, vault-sync makes every change whose
@@ -720,13 +739,13 @@ ssh mac 'launchctl bootout gui/$(id -u)/com.bbugyi.bob-vault-sync'
 ssh mac 'tail -n 80 /var/tmp/com.bbugyi.bob-vault-sync.err'
 ```
 
-The LaunchAgent runs `bob vault-sync -q` every 15 seconds and at load.
+The LaunchAgent runs `bob vault-sync -q` every 60 seconds and at load.
 launchd starts that command through `/bin/sh -c`, which `exec`s
 `/Users/bbugyi/.cargo/bin/bob vault-sync -q`. Background Task Management then tracks
 Apple-signed `/bin/sh` instead of the ad-hoc `bob` binary that `cargo install` replaces.
 `launchctl print` shows `program = /bin/sh`.
 
-Bob Mac Capture also runs `bob vault-sync -q` when the Refs panel opens (throttled to one pull per 5 s) and before a ⌘R refresh, so references pushed from athena or apollo show up without waiting for the 15 s LaunchAgent.
+Bob Mac Capture also runs `bob vault-sync -q` when the Refs panel opens (throttled to one pull per 5 s) and before a ⌘R refresh, so references pushed from athena or apollo show up without waiting for the LaunchAgent.
 
 ## Mac scheduled maintenance
 
@@ -759,7 +778,7 @@ projects, and tasks tidy the same rows later in the same pass. The hourly
 gcal/gmail cadence keeps an awake Mac inside
 [Bob Gmail](gmail.md#where-it-runs)'s two-hour `sync` staleness warning, and
 `bob tick -d` shows what is due and why. Since one tick holds no vault lock
-across steps — each child takes it itself — the 15-second `bob-vault-sync`
+across steps — each child takes it itself — the `bob-vault-sync`
 LaunchAgent and an open editor stay responsive; correctness comes from the
 existing lock and guarded-write checks plus each step's retry behavior, not
 from the schedule alone.
@@ -1333,7 +1352,7 @@ A `clobbers` row is either `quarantined` (with a `matched_note`, evidence, and
 conflict copy) or `restored_emptied` (an emptied note restored from `HEAD`, with no
 conflict copy). The halted SHA and clobber rows are shown in red in the human status
 panel. `clobbers` resets each cycle; `recent_clobbers` keeps the latest detections so
-a 15-second follow-up cycle does not hide them.
+the next cycle, a minute or less later, does not hide them.
 
 Both formats also list the open [conflicts](conflicts.md) as `open_conflicts`. It is read
 from the journals when you ask, so it covers every machine and not only the last cycle.
@@ -1359,6 +1378,11 @@ use the filesystem backups from the migration if the vault must be restored. Obs
 Sync was over quota when this channel replaced it, so it is not a reliable rollback
 target. To undo a `bob ref migrate-tasks --write` or `bob ref migrate-zorg --write` commit, follow the rollback runbook in
 `docs/ref.md` (`git revert` of the migration commit, then `bob vault-sync`).
+
+Before you put an older Bob on any machine, [turn the note queue off](#turning-it-on) and
+follow [Going back to an older Bob](#going-back-to-an-older-bob). An older Bob would leave
+queued changes where they are. Open conflicts stay in the journal, and `bob conflicts` lists
+them again once Bob is current.
 
 Keep the disabled `ob-sync-bob.service` and `ob-sync-bob-poll` files through the soak.
 Unlinking Obsidian Sync, logging out of the Sync account, removing the old service

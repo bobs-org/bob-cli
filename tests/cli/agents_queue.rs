@@ -29,7 +29,7 @@ const TWO: &str = "0b9e8d7c-6a5f-4e3d-9c2b-1a0f9e8d7c6b";
 const PENDING: (i32, &str) = (1, "note_queue_pending");
 
 /// Every machine has `garden` and knows whose requests are whose.
-fn share(fleet: &Fleet, garden: &str) {
+pub(crate) fn share(fleet: &Fleet, garden: &str) {
     for host in [&fleet.mac, &fleet.athena, &fleet.apollo] {
         let config = host.root.join("config.yml");
         let text = fs::read_to_string(&config).unwrap();
@@ -160,7 +160,12 @@ fn claim_args<'a>(
     ]
 }
 
-fn claim(host: &Host, locator: &str, bead: &str, request: &str) -> Value {
+pub(crate) fn claim(
+    host: &Host,
+    locator: &str,
+    bead: &str,
+    request: &str,
+) -> Value {
     agents(host, &claim_args(locator, bead, request))
 }
 
