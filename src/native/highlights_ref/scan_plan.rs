@@ -2716,6 +2716,7 @@ mod tests {
             meeting_birth: None,
             book_birth: None,
             birth_minute: None,
+            queues_reading: false,
         }
     }
 
@@ -3452,6 +3453,7 @@ mod tests {
             residence: Some("sase".to_string()),
             closed_on: None,
             in_capture_target: true,
+            queued: None,
         }
     }
 

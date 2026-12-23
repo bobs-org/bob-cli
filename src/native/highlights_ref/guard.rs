@@ -226,9 +226,11 @@ fn display_vault_path(config: &Config, path: &Path) -> String {
         .to_string()
 }
 
-/// Complete path set for a one-PDF write. The exempt set contains the
-/// reading-task and v2-default destinations intentionally excluded from the
-/// dirty-target veto; they remain part of a scoped intake commit.
+/// Complete path set for a one-PDF write. A reading task that is only queued
+/// does not write its destination, though a follow-up may. The exempt set
+/// contains the reading-task and v2-default destinations intentionally
+/// excluded from the dirty-target veto; they remain part of a scoped intake
+/// commit.
 pub(super) struct ScopedWritePathSet {
     pub(super) write_paths: BTreeSet<PathBuf>,
     pub(super) veto_exempt_paths: BTreeSet<PathBuf>,
@@ -278,6 +280,7 @@ pub(super) fn scoped_write_path_set(
     let reading_destination =
         plan.reading_task_plan.as_ref().and_then(|reading| {
             match &reading.action {
+                ReadingTaskAction::Insert { .. } if plan.queues_reading => None,
                 ReadingTaskAction::Insert {
                     destination_route, ..
                 } => {

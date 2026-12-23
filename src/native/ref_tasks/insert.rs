@@ -21,6 +21,7 @@
 //!   (with final ID). Render the embed with
 //!   `line::managed_embed_line(residence, &result.block_id)`.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
@@ -28,6 +29,7 @@ use crate::native::capture::{insert_task_line, Placement, StagedTextFile};
 use crate::native::collect_done::{
     trailing_block_id_in_line, used_block_ids, ArchivePairIndex,
 };
+use crate::native::note_queue::Queue;
 
 use super::line::ReadingIdentity;
 
@@ -75,16 +77,6 @@ pub(crate) fn insert_ref_task_with_preferred_id(
     prefer_block_id: Option<&str>,
     reading: Option<&ReadingIdentity>,
 ) -> Result<InsertedRefTask, String> {
-    let stem = destination
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("reading");
-    // Preview stem for the line's ref target: the trailing ^id's slug hint
-    // is the ref-note stem, but allocation must be unique against the
-    // destination, so derive the base from the line's own preview ID when
-    // present and fall back to the destination stem.
-    let preview_stem_owned = ref_stem_hint_from_line(line);
-    let preview_stem = preview_stem_owned.as_deref().unwrap_or(stem);
     // The pair index is built once per insertion from one vault scan; the
     // destination entry is rebound to freshly read bytes on every attempt
     // so the binding never goes stale inside the retry loop. Unreadable
@@ -92,77 +84,43 @@ pub(crate) fn insert_ref_task_with_preferred_id(
     // they could plausibly affect.
     let base_pairs = ArchivePairIndex::read_vault(bob_dir)
         .map_err(|error| format!("refusing to reserve archive IDs: {error}"))?;
+    // An ID that a queued change has promised to its block is as good as
+    // taken, although no note has it yet.
+    let promised = promised_ids(bob_dir, destination)?;
     let mut attempt = 0usize;
     loop {
         attempt += 1;
-        let dest_contents = match fs::read_to_string(destination) {
-            Ok(contents) => contents,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                // Missing destination (e.g. a never-created inbox): create
-                // it with the task block, mirroring capture's
-                // missing-target behavior.
-                String::new()
-            }
-            Err(e) => {
-                return Err(format!("read {}: {e}", destination.display()));
-            }
-        };
-        // Distinguish real read errors from a missing file: a missing file
-        // yields empty contents above; other errors already returned.
-        let existed = destination.exists();
-        // A bound archive must remain readable so a hidden collision
-        // cannot mint a duplicate ID.
-        let taken =
-            used_block_ids(bob_dir, destination, &dest_contents, &base_pairs)?;
-        let is_taken = |id: &str| taken.contains(id);
-        let block_id = match prefer_block_id {
-            Some(preferred) if !preferred.is_empty() => {
-                super::line::allocate_unique_block_id(preferred, &is_taken)
-            }
-            _ => super::line::allocate_birth_block_id(
-                preview_stem,
-                reading,
-                &is_taken,
-            ),
-        };
-        let task_line = with_final_block_id(line, &block_id);
-        let full_block = if children.is_empty() {
-            task_line.clone()
-        } else {
-            format!("{task_line}\n{}", children.join("\n"))
-        };
-        let (updated, placement) = if existed {
-            insert_task_line(&dest_contents, &full_block)
-        } else {
+        let current = read_destination(destination)?;
+        let block_id = free_block_id(
+            bob_dir,
+            destination,
+            current.as_deref().unwrap_or_default(),
+            &base_pairs,
+            &promised,
+            line,
+            prefer_block_id,
+            reading,
+        )?;
+        let block = reading_block(line, &block_id, children);
+        let task_line = block.lines().next().unwrap_or_default().to_string();
+        if current.is_none() {
             // New file: mirror capture's missing-target write.
             crate::native::capture::validate_target_parent(destination)
                 .map_err(|e| e.message.clone())?;
-            (format!("{full_block}\n"), Placement::Created)
-        };
-        if updated == dest_contents && existed {
+        }
+        let (updated, placement) =
+            with_block(bob_dir, destination, current.as_deref(), &block);
+        if placement == Placement::Unchanged {
             return Ok(InsertedRefTask {
                 block_id,
-                placement: Placement::Unchanged,
+                placement,
                 task_line,
             });
         }
-        // Settle the destination before staging: the reading task lands
-        // grouped with badges and the local future-schedule Blocked rule
-        // applied, so a later reconcile plans nothing note-local.
-        let updated = destination
-            .strip_prefix(bob_dir)
-            .ok()
-            .map(|relative| {
-                crate::native::task_settle::SettleContext::for_vault(bob_dir)
-                    .settle_written_note(relative, &updated)
-            })
-            .filter(|settled| settled.changed)
-            .map(|settled| settled.contents)
-            .unwrap_or(updated);
         let staged = StagedTextFile {
             target: destination.to_path_buf(),
-            target_existed: existed,
-            original_target: dest_contents,
+            target_existed: current.is_some(),
+            original_target: current.unwrap_or_default(),
             updated_target: updated,
         };
         match crate::native::capture::write_staged_files(std::slice::from_ref(
@@ -184,6 +142,115 @@ pub(crate) fn insert_ref_task_with_preferred_id(
             }
         }
     }
+}
+
+/// The destination as it is, or `None` for one that is not there yet, such as
+/// an inbox nobody has used.
+pub(crate) fn read_destination(
+    destination: &Path,
+) -> Result<Option<String>, String> {
+    match fs::read_to_string(destination) {
+        Ok(contents) => Ok(Some(contents)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("read {}: {e}", destination.display())),
+    }
+}
+
+/// The block IDs that queued changes to this note have promised.
+pub(crate) fn promised_ids(
+    bob_dir: &Path,
+    destination: &Path,
+) -> Result<BTreeSet<String>, String> {
+    let Ok(relative) = destination.strip_prefix(bob_dir) else {
+        return Ok(BTreeSet::new());
+    };
+    let relative = relative.to_string_lossy().replace('\\', "/");
+    Ok(Queue::read(bob_dir)
+        .map_err(|error| format!("cannot read the note queue: {error}"))?
+        .promised_ids(&relative, None))
+}
+
+/// The ID a reading task gets in `destination` as given: the preferred one or
+/// one made from its reference, with a suffix when the note, its archive or a
+/// queued change has it.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn free_block_id(
+    bob_dir: &Path,
+    destination: &Path,
+    contents: &str,
+    pairs: &ArchivePairIndex,
+    promised: &BTreeSet<String>,
+    line: &str,
+    prefer_block_id: Option<&str>,
+    reading: Option<&ReadingIdentity>,
+) -> Result<String, String> {
+    let stem = destination
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("reading");
+    // The base of the ID is the stem of the reference that the line links;
+    // the stem of the destination only stands in for a line without a link.
+    let hint = ref_stem_hint_from_line(line);
+    // A bound archive must remain readable so a hidden collision
+    // cannot mint a duplicate ID.
+    let taken = used_block_ids(bob_dir, destination, contents, pairs)?;
+    let is_taken = |id: &str| taken.contains(id) || promised.contains(id);
+    Ok(match prefer_block_id {
+        Some(preferred) if !preferred.is_empty() => {
+            super::line::allocate_unique_block_id(preferred, &is_taken)
+        }
+        _ => super::line::allocate_birth_block_id(
+            hint.as_deref().unwrap_or(stem),
+            reading,
+            &is_taken,
+        ),
+    })
+}
+
+/// The reading task under its final ID, with everything below it.
+pub(crate) fn reading_block(
+    line: &str,
+    block_id: &str,
+    children: &[String],
+) -> String {
+    let mut block = with_final_block_id(line, block_id);
+    for child in children {
+        block.push('\n');
+        block.push_str(child);
+    }
+    block
+}
+
+/// The destination with `block` in its Tasks section, or as its only content
+/// when there is no such note. Nothing is written.
+///
+/// The note is settled too: the reading task lands grouped with badges and the
+/// local future-schedule Blocked rule applied, so a later reconcile plans
+/// nothing note-local.
+pub(crate) fn with_block(
+    bob_dir: &Path,
+    destination: &Path,
+    contents: Option<&str>,
+    block: &str,
+) -> (String, Placement) {
+    let (updated, placement) = match contents {
+        Some(contents) => insert_task_line(contents, block),
+        None => (format!("{block}\n"), Placement::Created),
+    };
+    if contents == Some(updated.as_str()) {
+        return (updated, Placement::Unchanged);
+    }
+    let settled = destination
+        .strip_prefix(bob_dir)
+        .ok()
+        .map(|relative| {
+            crate::native::task_settle::SettleContext::for_vault(bob_dir)
+                .settle_written_note(relative, &updated)
+        })
+        .filter(|settled| settled.changed)
+        .map(|settled| settled.contents)
+        .unwrap_or(updated);
+    (settled, placement)
 }
 
 fn is_preimage_mismatch(msg: &str) -> bool {

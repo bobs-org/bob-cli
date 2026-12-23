@@ -23,6 +23,7 @@ use crate::native::{
         unstage_paths as unstage_scoped_paths, vault_path, DirtyPathError,
         MutationSessionError,
     },
+    note_queue::reading::READING_TASK_QUEUED,
     ob,
     ref_library::{
         build_index,
@@ -1677,6 +1678,16 @@ fn prepare(
         return id_update_plan(
             config, row, show_row, bundle, id, dry_run, offline,
         );
+    }
+
+    if let Some(queued) =
+        row.task.as_ref().and_then(|task| task.queued.as_ref())
+    {
+        return Err(RenameFailure::new(
+            READING_TASK_QUEUED,
+            queued.message(&row.path),
+            Some(queued.hint()),
+        ));
     }
 
     let bundle = build_bundle(config, row, old_stem, &name)?;

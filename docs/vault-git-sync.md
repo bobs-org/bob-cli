@@ -320,9 +320,11 @@ therefore leave a change to a note for the Mac to make: it appends the change to
 `.bob/note-queue/<host>.jsonl`, and vault-sync on the one **enrolled** machine makes it.
 Every machine reads all streams and writes only its own.
 
-On a server, `bob agents anchor`, a claim, and `bob agents refuse` queue what they change in a
-task. [Queued dispatch writes](agents.md#queued) is their side of it. All other commands,
-reference intake too, still write notes directly. The code is `src/native/note_queue/`.
+Two things on a server use it. `bob agents anchor`, a claim, and `bob agents refuse` queue
+what they change in a task; [Queued dispatch writes](agents.md#queued) is their side of it.
+Reference intake queues the [reading task](highlights-ref-sync.md#queued-reading-tasks) of a
+reference that it files. All other commands still write notes directly. The code is
+`src/native/note_queue/`.
 
 ### Enrollment
 
@@ -367,7 +369,10 @@ both are there or neither is.
 | `agents.writer` is not set on this machine, or its `agents:` settings are wrong | Dispatch changes stay queued until that is fixed |
 | The task is gone, closed, or edited in the same words, or its ID is not unique | It is [held](#held-changes) |
 | A dispatch change, and the task asks for something else, went to another machine, got another agent, or looks the same as a different number of tasks than before | It is held |
-| The new block ID is taken, or the agent note is gone or about another request | It is held |
+| The new block ID of a task for an agent is taken, or the agent note is gone or about another request | It is held |
+| The ID of a new reading task is taken | The task gets another one, and its reference says so in the same commit |
+| A reading task was added in the meantime | That one is taken over |
+| The reference of a new reading task is gone, or its note is gone, finished, or no area or project note any more | It is held |
 | The push was rejected, and the merge that followed took the change out | It is held, unless that merge set the same task aside |
 
 Nothing ever turns into a direct write because it took too long.
@@ -383,6 +388,10 @@ Changes that follow it wait, and everything else goes on. Answer it on any machi
 
 Making the edit by hand also settles it. `bob conflicts undo` takes either answer back, until
 the change is in its note.
+
+A reference without its reading task cannot stay on the reading list. `dismiss` therefore
+also sets its `status:` to `abandoned`, or back to `read` when it was to be read again, and
+no scan adds the task after that. When another reading task of it is open, the status stays.
 
 ### When nothing moves
 
@@ -413,8 +422,8 @@ skips it.
 | `target` | `path` of the note, and `block`, the task's `^id` without the caret. `block` is null for a refusal under a task without an ID |
 | `operation` | `type`, `v`, and what that version needs |
 
-Every type is at version 1. All have `before` and `after`: the task with everything under it,
-as it was and as it should be.
+Every type is at version 1. All but `insert_reading` have `before` and `after`: the task with
+everything under it, as it was and as it should be.
 
 | `type` | What it does | Other fields |
 | --- | --- | --- |
@@ -422,8 +431,9 @@ as it was and as it should be.
 | `anchor_task` | Gives the task the block ID in `target` | `intent_digest`, `twin` |
 | `claim_task` | Links the agent, raises the lane, and logs the pickup | `intent_digest`, `request`, `bead`, `agent_note`, `link`, `replaces`, `pickup` |
 | `refuse_task` | Makes `row` the task's only refusal row, or removes the row when `row` is null | `intent_digest`, `twin`, `row` |
+| `insert_reading` | Adds the reading task of a reference under the block ID in `target` | `block`, `reference`, `reading`, `preferred_id`, `is_reopened`, `creates_note` |
 
-The condition of the last three is `intent_digest`, [what the task asks for](agents.md#requests).
+The condition of the three for agents is `intent_digest`, [what the task asks for](agents.md#requests).
 They are the same edit again on the task as it is now, with the ID, the link, and the time
 that the server reported.
 
@@ -433,6 +443,12 @@ that the server reported.
 | `agent_note` | The note about the agent. The server writes it, together with the change |
 | `replaces` | The agent notes the task linked, without `.md`. Their links go |
 | `pickup` | `stamp` and `entry`, the time and text of the Work Log line |
+| `block` | The new task with its ID, its birth time, and everything under it |
+| `reference` | The path of the reference note |
+| `reading` | `root_stem` and `number` when this is a later reading, else null. A new ID says so too |
+| `preferred_id` | The ID the task had when it was last open, or null |
+| `is_reopened` | It is read again, so a finished reading does not count as its task |
+| `creates_note` | There was no such note, as with an unused inbox, so the task starts it |
 
 When the task has moved to another note, the commit that makes a claim also points the agent
 note there.

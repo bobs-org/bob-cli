@@ -16,7 +16,7 @@ use similar::{capture_diff_slices, Algorithm, DiffOp};
 
 use super::{
     dispatch,
-    operation::{self, Plan},
+    operation::{self, Operation, Plan},
     Queue, Queued, State,
 };
 use crate::native::{conflicts::Evidence, ob::ChildEnv};
@@ -159,19 +159,19 @@ impl Projection {
         }
     }
 
-    /// Take over what one change made of a note. `lines` are the lines of its
-    /// task before and after.
+    /// Take over what one change made of a note, which it may have started.
+    /// `lines` are the lines of its task before and after.
     fn follow(
         &mut self,
         path: &str,
         before: Option<&str>,
         after: &[u8],
-        lines: (usize, usize),
+        lines: (Option<usize>, usize),
     ) {
-        let (Some(before), Ok(after)) = (before, std::str::from_utf8(after))
-        else {
+        let Ok(after) = std::str::from_utf8(after) else {
             return;
         };
+        let before = before.unwrap_or_default();
         let from = sources(before, after, lines);
         let known = self.notes.remove(path);
         let origins = from
@@ -265,7 +265,14 @@ impl Projection {
         block: Option<&str>,
         digest: &str,
     ) -> Option<&Stuck> {
-        self.stuck.iter().find(|stuck| {
+        let edits = self.stuck.iter().filter(|stuck| {
+            // A new task cannot be this one, even if both want its ID.
+            !matches!(
+                operation::known(&stuck.change),
+                Some(Operation::InsertReading(_))
+            )
+        });
+        edits.into_iter().find(|stuck| {
             let target = &stuck.change.target;
             let asks_the_same = dispatch::asked_by(&stuck.change)
                 .is_some_and(|asked| asked == digest);
@@ -291,11 +298,11 @@ impl Projection {
 }
 
 /// Per line of `after`, the line of `before` it was. The task itself keeps its
-/// place in this however much of its line changed.
+/// place in this however much of its line changed, and a new one has none.
 fn sources(
     before: &str,
     after: &str,
-    lines: (usize, usize),
+    lines: (Option<usize>, usize),
 ) -> Vec<Option<usize>> {
     let old = before.lines().collect::<Vec<_>>();
     let new = after.lines().collect::<Vec<_>>();
@@ -313,12 +320,12 @@ fn sources(
         }
     }
     for source in &mut from {
-        if *source == Some(lines.0) {
+        if lines.0.is_some() && *source == lines.0 {
             *source = None;
         }
     }
     if let Some(source) = from.get_mut(lines.1) {
-        *source = Some(lines.0);
+        *source = lines.0;
     }
     from
 }
@@ -332,12 +339,21 @@ mod tests {
         // The second of two equal tasks stays the second.
         let before = "- [ ] a\n- [ ] a\n";
         let after = "- [/] a [[x]]\n  - log\n- [ ] a\n";
-        assert_eq!(sources(before, after, (0, 0)), [Some(0), None, Some(1)]);
+        assert_eq!(
+            sources(before, after, (Some(0), 0)),
+            [Some(0), None, Some(1)]
+        );
         let after = "- [ ] a\n- [/] a [[x]]\n  - log\n";
-        assert_eq!(sources(before, after, (1, 1)), [Some(0), Some(1), None]);
+        assert_eq!(
+            sources(before, after, (Some(1), 1)),
+            [Some(0), Some(1), None]
+        );
         // A row under the first, whose own line does not change.
         let after = "- [ ] a\n  - row\n- [ ] a\n";
-        assert_eq!(sources(before, after, (0, 0)), [Some(0), None, Some(1)]);
+        assert_eq!(
+            sources(before, after, (Some(0), 0)),
+            [Some(0), None, Some(1)]
+        );
     }
 
     #[test]
@@ -345,9 +361,9 @@ mod tests {
         let mut projection = Projection::default();
         let file = "one\n- [ ] a\ntwo\n- [ ] b\n";
         let first = "one\n- [/] a\n  - log\ntwo\n- [ ] b\n";
-        projection.follow("n.md", Some(file), first.as_bytes(), (1, 1));
+        projection.follow("n.md", Some(file), first.as_bytes(), (Some(1), 1));
         let second = "one\n- [/] a\n  - log\ntwo\n- [ ] b\n  - row\n";
-        projection.follow("n.md", Some(first), second.as_bytes(), (4, 4));
+        projection.follow("n.md", Some(first), second.as_bytes(), (Some(4), 4));
         let in_file = |line| projection.line_in_file("n.md", line);
         assert_eq!([0, 1, 2, 3, 4, 5].map(in_file), [0, 1, 1, 2, 3, 3]);
         assert_eq!(projection.line_from_file("n.md", 3), Some(4));

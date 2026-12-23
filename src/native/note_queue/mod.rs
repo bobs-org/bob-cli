@@ -8,7 +8,8 @@
 //!
 //! [`event`] has the records and what they say together, [`operation`] what a
 //! change is and what making it would do, [`dispatch`] the changes of `bob
-//! agents`, [`installation`] which machine this is, [`delivery`] the part that
+//! agents`, [`reading`] the task of a new reference, [`installation`] which
+//! machine this is, [`delivery`] the part that
 //! writes, [`enqueue`] the part servers use, [`projection`] the notes as they
 //! will be, and [`overview`] what a person has to know.
 //!
@@ -32,6 +33,7 @@ pub(super) mod installation;
 pub(super) mod operation;
 pub(super) mod overview;
 pub(super) mod projection;
+pub(super) mod reading;
 
 pub(super) use event::{Applier, Queued, Streams, Target};
 
@@ -195,6 +197,23 @@ impl Queue {
         let mut changes = self.changes();
         changes.retain(|(_, state)| state.is_pending());
         changes
+    }
+
+    /// The block IDs that pending changes to a note have or will give out,
+    /// except for one change.
+    pub(super) fn promised_ids(
+        &self,
+        path: &str,
+        except: Option<&str>,
+    ) -> BTreeSet<String> {
+        self.pending()
+            .into_iter()
+            .filter(|(change, _)| {
+                change.target.path == path
+                    && Some(change.event.as_str()) != except
+            })
+            .filter_map(|(change, _)| change.target.block.clone())
+            .collect()
     }
 
     /// How many changes wait for this one, directly or not.

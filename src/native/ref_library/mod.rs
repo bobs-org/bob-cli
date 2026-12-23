@@ -732,6 +732,7 @@ pub(super) fn build_row(
                 archived: located.archived,
                 priority: None,
                 scheduled: None,
+                queued: located.queued.clone(),
             })
         }
         None => {
@@ -749,6 +750,7 @@ pub(super) fn build_row(
                     archived: false,
                     priority: None,
                     scheduled: None,
+                    queued: None,
                 })
             } else {
                 None

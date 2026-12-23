@@ -1027,11 +1027,23 @@ pub(crate) fn commit_paths(
     message: &str,
     paths: &[PathBuf],
 ) -> Result<Option<String>, String> {
-    if paths.is_empty() {
-        return Ok(None);
-    }
+    commit_paths_with(vault, child_env, message, paths, &[])
+}
+
+/// [`commit_paths`] with the journals among `forced` in the same commit. The
+/// vault ignores every kind of file its `.gitignore` does not name, so these
+/// have to be staged by force.
+pub(crate) fn commit_paths_with(
+    vault: &Path,
+    child_env: &ChildEnv,
+    message: &str,
+    paths: &[PathBuf],
+    forced: &[PathBuf],
+) -> Result<Option<String>, String> {
     stage_paths(vault, child_env, paths, false)?;
-    commit_staged_paths(vault, child_env, message, paths)
+    stage_paths(vault, child_env, forced, true)?;
+    let all = [paths, forced].concat();
+    commit_staged_paths(vault, child_env, message, &all)
 }
 
 /// Stage exactly `paths`. `force` also stages paths the vault ignores.

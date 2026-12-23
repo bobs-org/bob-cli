@@ -575,16 +575,21 @@ fn reading_result(
             note,
             task_destination,
             task_block_id,
+            task_queued,
             ..
         } => SnapshotReadingResult {
             state: "filed",
             reference: Some(path_in_vault(config, &note)),
             task: task_destination.zip(task_block_id).map(
                 |(note, block_id)| {
-                    serde_json::json!({
+                    let mut task = serde_json::json!({
                         "note": path_in_vault(config, &note),
                         "block_id": block_id,
-                    })
+                    });
+                    if task_queued {
+                        task["queued"] = true.into();
+                    }
+                    task
                 },
             ),
             error: None,

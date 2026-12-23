@@ -35,7 +35,7 @@ use crate::native::{
     parent_notes::{
         parent_candidates, resolve_parent, ParentError, ResolvedParent,
     },
-    ref_tasks::allocate_ref_block_id,
+    ref_tasks::{allocate_ref_block_id, promised_ids},
     task_dependencies::format::canonical_link,
     task_root::{parse_task_root, TaskRootState},
 };
@@ -923,6 +923,9 @@ fn preview_task_block_id(
     if let Some(archive) = archive {
         taken.extend(block_ids_in_markdown(&archive));
     }
+    taken.extend(promised_ids(&config.bob_dir, &destination_abs).map_err(
+        |error| PrepareError::new("task_destination_unavailable", error, 1),
+    )?);
     Ok(allocate_ref_block_id(stem, &|id| taken.contains(id)))
 }
 

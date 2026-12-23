@@ -10,6 +10,7 @@ use super::report::{
 use crate::native::{
     freshness::placement::stamp_fresh,
     highlights_ref::{split_frontmatter, Config},
+    note_queue::reading::READING_TASK_QUEUED,
     parent_notes::{
         parent_candidates, resolve_parent, ParentCandidate, ParentError,
         ParentMatchKind, ResolvedParent,
@@ -186,6 +187,15 @@ pub(super) fn build(
         }
 
         let candidates = ref_index.ref_tasks.candidates(&row.path);
+        if let Some(queued) =
+            candidates.iter().find_map(|task| task.queued.as_ref())
+        {
+            return Err(Failure::new(
+                READING_TASK_QUEUED,
+                queued.message(&row.path),
+                Some(queued.hint()),
+            ));
+        }
         for candidate in candidates {
             verify_disk_matches_snapshot(
                 &config.bob_dir,

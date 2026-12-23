@@ -284,7 +284,7 @@ pub(super) fn reading_diagnostic_report_lines(
 }
 
 /// One PDF's performed reading-task write as `reading_task_created:` /
-/// `reading_task_updated:` lines naming the actual destination and final ID.
+/// `reading_task_queued:` / `reading_task_updated:` lines naming the actual destination and final ID.
 /// Adoptions, unchanged tasks, and v1 notes print nothing.
 pub(super) fn reading_write_report_lines(
     report: &SyncWriteReport,
@@ -292,8 +292,13 @@ pub(super) fn reading_write_report_lines(
     let mut lines = Vec::new();
     if let Some(created) = report.reading_created.as_ref() {
         lines.push(format!(
-            "reading_task_created: {} ^{}",
-            created.dest, created.id
+            "reading_task_{}: {} ^{}",
+            match created.is_queued {
+                true => "queued",
+                false => "created",
+            },
+            created.dest,
+            created.id
         ));
     }
     if let Some(updated) = report.reading_updated.as_ref() {

@@ -13,7 +13,7 @@ pub(super) const TINY_PNG: &[u8] = &[
     0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
 ];
 
-pub(super) fn create_fixture(
+pub(crate) fn create_fixture(
     temp: &TempDir,
 ) -> (std::path::PathBuf, std::path::PathBuf) {
     let pdf = temp.path().join("rendered.pdf");

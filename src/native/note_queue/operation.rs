@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use super::{
     dispatch::{self, AnchorTask, ClaimTask, RefuseTask},
+    reading::{self, InsertReading},
     Queued,
 };
 use crate::native::{
@@ -29,12 +30,19 @@ const EDIT_TASK: &str = "edit_task";
 const ANCHOR_TASK: &str = "anchor_task";
 const CLAIM_TASK: &str = "claim_task";
 const REFUSE_TASK: &str = "refuse_task";
+const INSERT_READING: &str = "insert_reading";
 
 /// The types of change this Bob can make.
 pub(super) fn supported() -> BTreeMap<String, Vec<u64>> {
-    [EDIT_TASK, ANCHOR_TASK, CLAIM_TASK, REFUSE_TASK]
-        .map(|kind| (kind.to_string(), vec![1]))
-        .into()
+    [
+        EDIT_TASK,
+        ANCHOR_TASK,
+        CLAIM_TASK,
+        REFUSE_TASK,
+        INSERT_READING,
+    ]
+    .map(|kind| (kind.to_string(), vec![1]))
+    .into()
 }
 
 /// Turn one version of a task, with everything under it, into another. The
@@ -53,6 +61,7 @@ pub(in crate::native) enum Operation {
     AnchorTask(AnchorTask),
     ClaimTask(ClaimTask),
     RefuseTask(RefuseTask),
+    InsertReading(InsertReading),
 }
 
 /// The type and version of a change, also of one this Bob cannot make.
@@ -82,6 +91,9 @@ impl Operation {
             Self::RefuseTask(refuse) => {
                 (REFUSE_TASK, serde_json::json!(refuse))
             }
+            Self::InsertReading(insert) => {
+                (INSERT_READING, serde_json::json!(insert))
+            }
         };
         let mut value = serde_json::json!({"type": kind, "v": 1});
         if let (Value::Object(all), Value::Object(body)) = (&mut value, body) {
@@ -110,6 +122,9 @@ impl Operation {
             ANCHOR_TASK => serde_json::from_value(body).map(Self::AnchorTask),
             CLAIM_TASK => serde_json::from_value(body).map(Self::ClaimTask),
             REFUSE_TASK => serde_json::from_value(body).map(Self::RefuseTask),
+            INSERT_READING => {
+                serde_json::from_value(body).map(Self::InsertReading)
+            }
             _ => serde_json::from_value(body).map(Self::EditTask),
         };
         match known {
@@ -118,15 +133,17 @@ impl Operation {
         }
     }
 
-    /// The task before and after the change, as its writer saw it.
-    pub(super) fn versions(&self) -> (&str, &str) {
+    /// The task before and after the change, as its writer saw it. A new task
+    /// has no version before.
+    pub(super) fn versions(&self) -> (Option<&str>, &str) {
         let (before, after) = match self {
             Self::EditTask(edit) => (&edit.before, &edit.after),
             Self::AnchorTask(anchor) => (&anchor.before, &anchor.after),
             Self::ClaimTask(claim) => (&claim.before, &claim.after),
             Self::RefuseTask(refuse) => (&refuse.before, &refuse.after),
+            Self::InsertReading(insert) => return (None, &insert.block),
         };
-        (before, after)
+        (Some(before), after)
     }
 }
 
@@ -143,9 +160,17 @@ pub(super) fn is_known(change: &Queued) -> bool {
     !matches!(Operation::read(&change.operation), Reading::Newer)
 }
 
+/// Whether a path from another machine is one of a note that people write.
+pub(super) fn is_note(path: &str) -> bool {
+    path.ends_with(".md")
+        // The Mac's file system does not tell `_Conflicts` from `_conflicts`.
+        && !path.to_ascii_lowercase().starts_with("_conflicts/")
+        && !path.split('/').any(|part| part.starts_with('.'))
+}
+
 /// What is wrong with a change that no version of any note could take. Its
 /// path and texts come from another machine, so nothing is read before this.
-fn problem(
+pub(super) fn problem(
     vault: &Path,
     change: &Queued,
     settings: &NoteTaskSettings,
@@ -156,11 +181,7 @@ fn problem(
         Reading::Broken(error) => return Some(error),
     };
     let path = change.target.path.as_str();
-    // The Mac's file system does not tell `_Conflicts` from `_conflicts`.
-    let is_note = path.ends_with(".md")
-        && !path.to_ascii_lowercase().starts_with("_conflicts/")
-        && !path.split('/').any(|part| part.starts_with('.'));
-    if !is_note {
+    if !is_note(path) {
         return Some(format!("{path:?} is not a note"));
     }
     if let Err(error) = vault_rewrite::check_path(vault, path) {
@@ -176,11 +197,17 @@ fn problem(
         }
         _ => {}
     }
-    if let Some(problem) = dispatch::problem(vault, change, &operation) {
-        return Some(problem);
+    let problem = match &operation {
+        Operation::InsertReading(insert) => {
+            reading::problem(vault, change, insert)
+        }
+        _ => dispatch::problem(vault, change, &operation),
+    };
+    if problem.is_some() {
+        return problem;
     }
     let (before, after) = operation.versions();
-    if before == after {
+    if before == Some(after) {
         return Some("it changes nothing".to_string());
     }
     (!dispatch::is_one_task(&operation, id, settings)).then(|| match id {
@@ -238,13 +265,17 @@ pub(in crate::native) fn record(
         line: 1,
         text: text.to_string(),
     };
-    let block = versions.and_then(|(before, _)| {
+    let block = versions.and_then(|(before, after)| {
         let id = change.target.block.as_deref().filter(|_| !is_anchor);
-        task(before, id, settings)
+        task(before.unwrap_or(after), id, settings)
     });
+    let is_new = versions.is_some_and(|(before, _)| before.is_none());
     ChangeRecord {
         cause: QUEUE.to_string(),
-        change: Change::Edit,
+        change: match is_new {
+            true => Change::Missing,
+            false => Change::Edit,
+        },
         unit: readable.is_some().then_some(BlockUnit::Task),
         title: block.map_or_else(
             || format!("A change from {}", change.host),
@@ -257,11 +288,11 @@ pub(in crate::native) fn record(
         local: version(None),
         remote: version(Some(&change.host)),
         result: None,
-        before: versions.map(|(before, _)| excerpt(before)),
+        before: versions.and_then(|(before, _)| before.map(excerpt)),
         // Until it has its ID, the task has to be known without.
         current: versions
             .filter(|_| is_anchor)
-            .map(|(before, _)| excerpt(before)),
+            .and_then(|(before, _)| before.map(excerpt)),
         proposed: versions.map(|(_, after)| excerpt(after)),
         anchor: Anchor::default(),
         proposed_anchor: None,
@@ -282,8 +313,9 @@ pub(in crate::native) enum Plan {
         files: Vec<(String, Vec<u8>)>,
         /// The task afterwards.
         block: String,
-        /// The zero-based line of the task before and after.
-        lines: (usize, usize),
+        /// The zero-based line of the task before, unless it is new, and
+        /// after.
+        lines: (Option<usize>, usize),
     },
     /// The note has it already: somebody made it by hand, or it was queued
     /// or delivered twice.
@@ -316,10 +348,16 @@ pub(in crate::native) fn plan(
         ));
     }
     let record = record(vault, change, settings);
-    if let Some(operation) =
-        operation.filter(|it| !matches!(it, Operation::EditTask(_)))
-    {
-        return dispatch::plan(vault, evidence, change, &record, &operation);
+    match operation {
+        Some(Operation::InsertReading(insert)) => {
+            return reading::plan(vault, evidence, change, &record, &insert);
+        }
+        Some(Operation::EditTask(_)) | None => {}
+        Some(operation) => {
+            return dispatch::plan(
+                vault, evidence, change, &record, &operation,
+            );
+        }
     }
     let (path, block) = match find(evidence, &record) {
         Ok(found) => found,
@@ -376,7 +414,7 @@ pub(in crate::native) fn plan(
         files: vec![(path.clone(), note.into_bytes())],
         path,
         block: wanted,
-        lines: (was, line),
+        lines: (Some(was), line),
     }
 }
 

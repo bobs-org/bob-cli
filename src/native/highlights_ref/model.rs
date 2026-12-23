@@ -770,6 +770,9 @@ pub(super) struct PdfSyncPlan {
     /// [`SyncOptions::birth_minute`]: set only for a synchronous
     /// `bob ref create`, whose reading-task birth insert it stamps.
     pub(super) birth_minute: Option<chrono::NaiveDateTime>,
+    /// The reading task this plan adds is queued for the enrolled machine and
+    /// not written. Intake decides that, under its locks.
+    pub(super) queues_reading: bool,
 }
 
 /// A v2 scan that overwrote a present frontmatter parent with residence.
@@ -893,6 +896,9 @@ pub(super) struct ReadingTaskOutcome {
     pub(super) dest: String,
     /// Final block ID (`ref-alpha`), without the caret.
     pub(super) id: String,
+    /// The task is queued for the enrolled machine. Its note does not have it
+    /// yet, and the ID is the one reserved for it.
+    pub(super) is_queued: bool,
 }
 
 #[derive(Debug, Clone)]

@@ -104,10 +104,11 @@ by itself.
 have changed since, and a heading must have nothing under it. `keep` changes no note and
 only records the answer. Links are never redirected.
 
-A [held change](vault-git-sync.md#held-changes) has choices of its own, and they change no
-note. `retry` lets the enrolled machine make the change in its next sync. It is offered only
+A [held change](vault-git-sync.md#held-changes) has choices of its own. `retry` lets the enrolled machine make the change in its next sync. It is offered only
 when that would work, so repair what `reason` names first. `dismiss` drops the change and
-those that wait for it.
+those that wait for it. Neither changes a note, but for one case: without its reading task a
+reference gets the status `abandoned`, or `read` if it was read before. The choice's
+`warning` says which.
 
 ### Where a task goes
 

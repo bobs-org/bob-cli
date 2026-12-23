@@ -13,8 +13,8 @@ use std::{
 use super::{
     event::{Delivered, Enrolled},
     installation,
-    operation::{self, Plan},
-    Applier, Queue, Queued, State, Streams,
+    operation::{self, Operation, Plan},
+    reading, Applier, Queue, Queued, State, Streams,
 };
 use crate::native::{
     config,
@@ -633,7 +633,13 @@ fn split_by_effect(
     if let Some(warning) = evidence.warnings.first() {
         return Err(warning.clone());
     }
-    Ok(all
-        .into_iter()
-        .partition(|made| evidence.is_settled(&records[&made.change.event])))
+    Ok(all.into_iter().partition(|made| {
+        match operation::known(&made.change) {
+            // It may have got another ID, or been there before.
+            Some(Operation::InsertReading(insert)) => {
+                reading::is_made(vault, &insert)
+            }
+            _ => evidence.is_settled(&records[&made.change.event]),
+        }
+    }))
 }

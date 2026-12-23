@@ -97,6 +97,7 @@ mod projection;
 mod publish;
 mod reading_execute;
 mod reading_plan;
+mod reading_queue;
 // The family-planning seam: read-only recapture classification and
 // allocation, consumed by the single-source and collection reread writers.
 pub(crate) mod recapture;

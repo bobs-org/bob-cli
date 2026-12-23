@@ -26,6 +26,7 @@ fn located(
         residence: residence.map(str::to_string),
         closed_on: None,
         in_capture_target: true,
+        queued: None,
     }
 }
 
@@ -44,6 +45,7 @@ fn closed_located(
         residence: Some("sase".to_string()),
         closed_on: closed_on.map(str::to_string),
         in_capture_target: true,
+        queued: None,
     }
 }
 

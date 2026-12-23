@@ -17,7 +17,7 @@ mod diagrams;
 mod doctor_library;
 pub(crate) mod fake_clip;
 mod image_notes;
-mod ingest;
+pub(crate) mod ingest;
 mod jobs;
 mod listen;
 mod marker;

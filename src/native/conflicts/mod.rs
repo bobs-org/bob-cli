@@ -42,6 +42,8 @@ pub(super) struct Standing {
 struct Survey<'a> {
     ledger: Ledger,
     evidence: Evidence<'a>,
+    /// Empty unless a queued change is among the open ones.
+    queue: Queue,
     warnings: Vec<String>,
     /// Open changes the vault does not have, and how each is reported.
     open: Vec<Change>,
@@ -123,6 +125,7 @@ fn survey<'a>(
     Ok(Survey {
         ledger,
         evidence,
+        queue,
         warnings,
         open,
         items,

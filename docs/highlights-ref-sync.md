@@ -114,7 +114,8 @@ never fail the command:
   rows below).
 - `ref tasks` rolls up reading tasks (`N live · M archived · K open v1`,
   plus warn-level per-code counts in code order with up to 3 example
-  paths; `open_v1_tracker` is count-only until migration).
+  paths; `open_v1_tracker` is count-only until migration). `N still queued`
+  counts [queued reading tasks](#queued-reading-tasks).
 - `parents` reports parent notes and aliases, or warns with the
   structural `project_name_aliases` problems.
 - `identity` reports legacy notes superseded by a newer capture, or warns
@@ -1297,7 +1298,7 @@ fixed: `ok`, `schema_version`, `command`, `generated_at`, `mode`,
 | `notes[].section_tags_unknown` | Positional tags that do not match a declared section; omitted when zero |
 | `failures` | One entry per per-PDF failure: `pdf` (vault-relative), `stage` (`"plan"` or `"write"`), and `message` (the same text the human report prints) |
 | `intake_only` | `true` for `scan --intake-only`, otherwise `false` |
-| `queued` | `scan --intake-only` items still waiting in `xlib/` (on a dry run, items that would stay queued) as `{pdf, reason, message}`; `reason` is a stable slug (`lock_busy`, `scan_busy`, `other_vault`, `outside_vault`, `not_a_worktree`, `pre_sync_failed`, `collision`, `too_large`, `refused`, `needs_write_pdfs`). Always `[]` for a normal scan |
+| `queued` | `scan --intake-only` items still waiting in `xlib/` (on a dry run, items that would stay queued) as `{pdf, reason, message}`; `reason` is a stable slug (`lock_busy`, `scan_busy`, `other_vault`, `outside_vault`, `not_a_worktree`, `pre_sync_failed`, `collision`, `too_large`, `refused`, `needs_write_pdfs`, `note_queue_pending`). Always `[]` for a normal scan |
 | `preview_holds` | Present only when a dry-run can diagnose a hold before writes; rows have the same `{pdf, note, title, reason, message}` shape as `held`. `held` and `summary.held` remain empty/zero in dry-run output |
 | `parent_reverts` | Present only when a v2 scan overwrites a different, already-present frontmatter parent with residence: `{note, frontmatter_parent, residence, honor}` with vault-relative `note` and `honor: "bob ref reparent <stem> <frontmatter_parent>"`. Missing `parent:` fills stay off this field. Dry runs include planned reverts; writing scans include only written ones |
 | `held` | PDFs held instead of written, always last and `[]` for dry runs: `{pdf, note, title, reason, message}` with vault-relative `pdf`/`note`, a stable `reason` slug (`editor_active`, `coordination_timeout`, `marker_changed`, `replaced_capture`, `dirty_targets`), and the same message the human `held` line prints. `dirty_targets` lists rejected vault-relative paths and ends with `retrying next scan`. The error envelope has no `held` field |
@@ -2477,6 +2478,9 @@ gains no replacement: sync reports `open_ref_without_task` with
 restore-from-git/set-abandoned guidance, and duplicate live candidates
 refuse status and parent writes. Scan never mutates `done/`.
 
+When `scan -w` finds a status that was set by hand on such a note, it writes
+that status to the PDF marker too, so the marker's old one does not come back.
+
 Each PDF writes in parent-first order: destination reading-task and
 routed annotation insertions first, then the explicitly authorized PDF
 marker write, then the reference note with the actual final ID. The
@@ -2522,6 +2526,37 @@ failures never count. Remaining unmigrated references print as `N open
 v1 ref tasks · run bob ref migrate-tasks`. Verbose, dry-run, and
 single-PDF reports name the destination, preview or final ID, adoptions,
 and planned or performed line edits. The JSON reading-task fields are unchanged.
+
+### Queued reading tasks
+
+On a server whose vault has an [enrolled machine](vault-git-sync.md#enrollment), intake does
+not write to the area, project, or inbox note. It files the PDF and the reference note at
+once, and [queues](vault-git-sync.md#note-queue) the reading task in the same commit. The
+enrolled machine adds the task in its next sync. This holds for `bob ref create`, `bob ref
+jobs run`, `bob gkeep pull`, `bob ref meet`, and `scan -i`. A full scan, `bob ref sync`, and
+the [project of a book](#book-project-births) write directly.
+
+The reference already has its `parent:` and an embed of the block ID that the server reserved,
+so in Obsidian the embed finds nothing until the task arrives. Until then:
+
+- Every machine that has synced knows the task. A second `create` refuses as usual, no scan
+  adds another task, and no other task gets the ID.
+- `bob ref show` prints `queued by <host>`, and the row's `task` has `queued: true`.
+- What needs the task in its note exits 1 with `reading_task_queued`: `bob ref today`,
+  `reparent`, `rename`, and `create -f overwrite`. A scan reports the same when you change the
+  status, and changes nothing.
+
+When the machine adds the task, it looks at the notes again. The task goes to the note that
+both `parent:` and the embed name, so it follows a note that you renamed in Obsidian. If the
+ID is taken by then, or a reading task is there already, the embed and `parent:` change in the
+same commit, and so do the links of its annotation tasks.
+
+A task that cannot be added is a [held change](vault-git-sync.md#held-changes). `bob ref
+doctor` counts it as `reading_task_held`. Answer it in [`bob conflicts`](conflicts.md).
+
+A server that is not in `notes.servers` never queues. While a queued change to the note is on
+its way, its intake leaves the PDF in `xlib/` with the reason `note_queue_pending`, and the
+next `scan -i` tries again.
 
 ## MacBook Setup Guide
 

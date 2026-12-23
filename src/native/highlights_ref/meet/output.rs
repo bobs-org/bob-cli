@@ -104,6 +104,7 @@ pub(crate) fn prepare_report(
                 destination: prepared.parent.route.clone(),
                 block_id: prepared.task_block_id.clone(),
                 status: prepared.status.clone(),
+                queued: false,
             },
             relation: super::model::RelationReport {
                 label: prepared.effective_config.relation_label.clone(),

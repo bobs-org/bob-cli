@@ -129,7 +129,7 @@ pub(in crate::native) struct RefuseTask {
 /// What a request asked for when a dispatch change was queued.
 pub(super) fn asked(operation: &Operation) -> Option<&str> {
     match operation {
-        Operation::EditTask(_) => None,
+        Operation::EditTask(_) | Operation::InsertReading(_) => None,
         Operation::AnchorTask(anchor) => Some(&anchor.intent_digest),
         Operation::ClaimTask(claim) => Some(&claim.intent_digest),
         Operation::RefuseTask(refuse) => Some(&refuse.intent_digest),
@@ -145,7 +145,9 @@ fn counted(operation: &Operation) -> Option<Twin> {
     match operation {
         Operation::AnchorTask(anchor) => Some(anchor.twin),
         Operation::RefuseTask(refuse) => refuse.twin,
-        Operation::EditTask(_) | Operation::ClaimTask(_) => None,
+        Operation::EditTask(_)
+        | Operation::ClaimTask(_)
+        | Operation::InsertReading(_) => None,
     }
 }
 
@@ -179,7 +181,7 @@ pub(super) fn problem(
     }
     let has_id = change.target.block.is_some();
     match operation {
-        Operation::EditTask(_) => None,
+        Operation::EditTask(_) | Operation::InsertReading(_) => None,
         Operation::AnchorTask(_) if !has_id => {
             Some("it names no block ID".to_string())
         }
@@ -282,7 +284,9 @@ pub(super) fn plan(
         Operation::RefuseTask(refuse) => {
             refused(evidence, change, refuse, &path, &text, &scan)
         }
-        Operation::EditTask(_) => return Plan::Newer,
+        Operation::EditTask(_) | Operation::InsertReading(_) => {
+            return Plan::Newer;
+        }
     };
     match made {
         Ok(plan) | Err(plan) => plan,
@@ -593,7 +597,7 @@ fn made(
             .map(|task| task.text)
             .unwrap_or_default(),
         files,
-        lines: (line, line),
+        lines: (Some(line), line),
     })
 }
 
@@ -623,7 +627,7 @@ pub(super) fn is_one_task(
         Operation::AnchorTask(_) => None,
         _ => id,
     };
-    task(before, id_before, settings).is_some()
+    before.is_none_or(|before| task(before, id_before, settings).is_some())
         && task(after, id, settings).is_some()
 }
 

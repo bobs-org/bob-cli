@@ -27,7 +27,11 @@ pub(super) struct Effect {
 }
 
 impl Effect {
-    fn text(path: &str, after: String, block: Option<String>) -> Self {
+    pub(super) fn text(
+        path: &str,
+        after: String,
+        block: Option<String>,
+    ) -> Self {
         Self {
             path: path.to_string(),
             after: Some(after.into_bytes()),

@@ -46,6 +46,7 @@ fn located_task(
         residence: Some("sase".to_string()),
         closed_on: None,
         in_capture_target: true,
+        queued: None,
     }
 }
 

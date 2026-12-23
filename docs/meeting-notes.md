@@ -192,7 +192,8 @@ bob ref meet -c -d 20261124#^cedar-review -b /path/to/synthetic-vault
 Filed and queued receipts use `outcome: "filed"` or `"queued"` with one
 copy of each key. Success overlays the committed note, PDF, task path, and
 block id, plus `commit`, optional `commit_warning` / `sync_status` /
-`push_pending`, `pages`, and warnings. Queued receipts add
+`push_pending`, `pages`, and warnings. `filing.task.queued: true` means that the
+task is [still queued](highlights-ref-sync.md#queued-reading-tasks). Queued receipts add
 `queued: {path, reason, detail}`, clear `filing.reroot`, and warn that
 re-root was skipped. Errors use `error: {code, message, hint?}` with
 `root`, `candidates`, `parent_candidates`, or `existing` where relevant.

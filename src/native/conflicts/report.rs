@@ -20,7 +20,7 @@ use crate::native::{
     kept_versions::sha256_hex,
     note_queue::{
         operation::{self, Plan},
-        Queue,
+        reading, Queue,
     },
     ref_tasks, task_todos,
     vault_block_merge::{self, Anchor, BlockUnit, Side},
@@ -571,7 +571,11 @@ fn held(
     let followers = queue.followers(id);
     let queued = queue.streams.queued.iter().find(|it| it.event == id);
     let plan = queued.map(|it| operation::plan(vault, evidence, it));
-    let current = evidence.current(record);
+    // Another task can have got the ID that a new one was to have.
+    let current = evidence.current(record).filter(|(_, block)| {
+        record.change != conflict_journal::Change::Missing
+            || block.title == record.title
+    });
     let mut draft = Draft {
         kind: Kind::Queue,
         label: "Held change",
@@ -600,6 +604,20 @@ fn held(
         draft.parent = parent(evidence, &block.anchor);
         draft.line = Some(block.excerpt.line);
         draft.current = Some(block.excerpt.text);
+    }
+    match queued.map(|it| reading::settle(vault, evidence, it)) {
+        Some(Ok(Some(settled))) => {
+            draft.choices[0].label = "Do without the reading task".to_string();
+            draft.choices[0].warning = settled.after.map(|_| {
+                format!(
+                    "{} becomes {}, so no scan adds the task again.",
+                    note_name(&settled.reference),
+                    settled.status
+                )
+            });
+        }
+        Some(Err(reason)) => draft.choices[0].warning = Some(reason),
+        Some(Ok(None)) | None => {}
     }
     let now = draft.current.as_deref();
     let after = match &plan {

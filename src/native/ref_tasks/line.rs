@@ -1,5 +1,7 @@
 //! Candidate and follow-up line parsing.
 
+use serde::{Deserialize, Serialize};
+
 use crate::native::task_close_fields::{
     insert_close_at, stamp_close_if_missing, CloseStatus,
 };
@@ -148,7 +150,8 @@ pub(crate) fn sanitize_title_alias(raw: &str) -> String {
 /// newborn note's `earlier:` chain or the existing note's own `earlier:`
 /// list), never parsed from a filename, so a natural version-looking stem
 /// such as `protocol__v2` without lineage carries no reading.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ReadingIdentity {
     pub root_stem: String,
     pub number: u32,

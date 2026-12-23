@@ -3,7 +3,7 @@
 
 use super::intake_status;
 use super::*;
-use crate::native::vault_sync;
+use crate::native::{note_queue::enqueue::Route, vault_sync};
 use std::{
     collections::BTreeSet,
     fs,
@@ -71,6 +71,8 @@ pub(super) enum QueueReason {
     TooLarge,
     Refused,
     NeedsWritePdfs,
+    /// A queued change to the note of the reading task goes first.
+    NoteQueuePending,
 }
 
 impl QueueReason {
@@ -86,6 +88,9 @@ impl QueueReason {
             Self::TooLarge => "too_large",
             Self::Refused => "refused",
             Self::NeedsWritePdfs => "needs_write_pdfs",
+            Self::NoteQueuePending => {
+                crate::native::agents::requests::NOTE_QUEUE_PENDING
+            }
         }
     }
 
@@ -101,6 +106,7 @@ impl QueueReason {
             Self::TooLarge => "file too large",
             Self::Refused => "ingest refused",
             Self::NeedsWritePdfs => "requires --write-pdfs",
+            Self::NoteQueuePending => "queued changes go first",
         }
     }
 }
@@ -193,6 +199,8 @@ pub(super) enum IntakeOutcome {
         note: PathBuf,
         task_destination: Option<PathBuf>,
         task_block_id: Option<String>,
+        /// The task is still queued, so its note does not have it yet.
+        task_queued: bool,
         adopted: bool,
         commit_sha: Option<String>,
         commit_warning: Option<String>,
@@ -387,6 +395,7 @@ fn file_unit(
                 note: ingested.note,
                 task_destination: ingested.task_destination,
                 task_block_id: ingested.task_block_id,
+                task_queued: ingested.task_queued,
                 adopted: ingested.adopted,
                 commit_sha: ingested.commit_sha,
                 commit_warning: ingested.commit_warning,
@@ -443,6 +452,18 @@ impl IntakeSession {
                     ),
                 ));
             }
+        }
+        // A filing that stopped half way is taken back before anything reads
+        // or publishes what there is of it.
+        let recovered = crate::native::vault_rewrite::recover_pending(
+            &config.bob_dir,
+            &child_env,
+        )
+        .map_err(|failure| {
+            QueueFailure::new(QueueReason::Refused, failure.message)
+        })?;
+        if let Some(warning) = recovered {
+            progress(&warning);
         }
         let scan = super::acquire_scan_writer_lock_with_timeout_and_wait(
             scan_wait,
@@ -548,7 +569,7 @@ impl IntakeSession {
         perform_moves(&mut moves).map_err(IngestFailure::Queued)?;
 
         let pdf = unit.library_pdf().to_path_buf();
-        let plan = match plan_single_pdf_sync(
+        let mut plan = match plan_single_pdf_sync(
             config,
             &pdf,
             SyncOptions {
@@ -602,6 +623,20 @@ impl IntakeSession {
                     ),
                 );
             }
+        }
+        let refused = |error: CommandError| {
+            QueueFailure::new(QueueReason::Refused, error.to_string())
+        };
+        match super::reading_queue::route(config, &plan) {
+            Ok(Route::Direct) => {}
+            Ok(Route::Queue) => plan.queues_reading = true,
+            Ok(Route::Wait(reason)) => {
+                return rollback_or_queue(
+                    &mut moves,
+                    QueueFailure::new(QueueReason::NoteQueuePending, reason),
+                );
+            }
+            Err(error) => return rollback_or_queue(&mut moves, refused(error)),
         }
         if let Err(error) = ensure_safe_to_write(config, iter::once(&plan)) {
             return rollback_or_queue(
@@ -754,11 +789,17 @@ impl IntakeSession {
         let (paths, ignored) =
             filter_ignored_paths(&config.bob_dir, &self.child_env, path_set);
         let subject = intake_commit_subject(producer, unit, config);
-        let (commit_sha, commit_warning) = match ob::commit_paths(
+        // The vault may ignore the queue, but the reference is not whole
+        // without the change that adds its task.
+        let stream = plan
+            .queues_reading
+            .then(|| super::reading_queue::stream_path(config));
+        let (commit_sha, commit_warning) = match ob::commit_paths_with(
             &config.bob_dir,
             &self.child_env,
             &subject,
             &paths,
+            stream.as_slice(),
         ) {
             Ok(Some(sha)) => (Some(sha), None),
             Ok(None) => (None, None),
@@ -767,12 +808,19 @@ impl IntakeSession {
         let task = task_destination_and_id(config, &plan, &write);
         let adopted =
             write.reading_created.is_none() && plan.reading_located.is_some();
+        let task_queued = plan.queues_reading
+            || (adopted
+                && plan
+                    .reading_located
+                    .as_ref()
+                    .is_some_and(|task| task.queued.is_some()));
         let _ = super::book_birth::clear_pending_intent(config, &pdf);
         Ok(Ingested {
             pdf,
             note,
             task_destination: task.as_ref().map(|(path, _)| path.clone()),
             task_block_id: task.map(|(_, id)| id),
+            task_queued,
             adopted,
             commit_sha,
             commit_warning,
@@ -795,6 +843,7 @@ pub(super) struct Ingested {
     pub(super) note: PathBuf,
     task_destination: Option<PathBuf>,
     task_block_id: Option<String>,
+    task_queued: bool,
     adopted: bool,
     commit_sha: Option<String>,
     commit_warning: Option<String>,
@@ -2117,8 +2166,13 @@ fn ingested_line_with_label(
         (&ingested.task_destination, &ingested.task_block_id)
     {
         line.push_str(&format!(
-            " · task → {} ^{block_id}",
-            report_path(config, destination)
+            " · task → {} ^{block_id}{}",
+            report_path(config, destination),
+            if ingested.task_queued {
+                " (queued)"
+            } else {
+                ""
+            }
         ));
     }
     if ingested.adopted {
@@ -2235,6 +2289,7 @@ pub(super) fn print_intake_result(
             note,
             task_destination,
             task_block_id,
+            task_queued,
             adopted,
             commit_sha,
             commit_warning,
@@ -2257,6 +2312,11 @@ pub(super) fn print_intake_result(
                 line.push_str(" (adopted)");
             }
             println!("{line}");
+            if task_queued {
+                println!(
+                    "task: queued; its note changes when the enrolled machine syncs"
+                );
+            }
             if let Some(warning) = commit_warning {
                 println!(
                     "sync: commit failed ({warning}); background vault-sync will commit it · {sync_status}"

@@ -1031,6 +1031,7 @@ fn report_written(
                 pdf,
                 task_destination,
                 task_block_id,
+                task_queued,
                 ..
             } => {
                 let mut warnings = result.warnings.clone();
@@ -1053,6 +1054,7 @@ fn report_written(
                     task_block_id.as_deref(),
                     None,
                 );
+                report.filing.task.queued = *task_queued;
                 report_filed(
                     report,
                     warnings,
@@ -1171,10 +1173,15 @@ fn report_filed(
         println!("Filed meeting notes as {}", report.filing.note);
     }
     println!(
-        "task      {}#^{} ({})",
+        "task      {}#^{} ({}{})",
         report.filing.task.destination,
         report.filing.task.block_id,
-        report.filing.task.status
+        report.filing.task.status,
+        if report.filing.task.queued {
+            ", queued"
+        } else {
+            ""
+        }
     );
     println!(
         "relation  {} {}",

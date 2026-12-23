@@ -332,8 +332,8 @@ moves the project instead of a task: Bob rewrites the project note's
 Stable refusal codes include `unknown_reference`, `ambiguous_reference`,
 `unknown_parent`, `ambiguous_parent`, `terminal_project`, `not_a_parent`,
 `open_v1_tracker`, `multiple_open_ref_tasks`, `open_archived_task`,
-`archive_binding_conflict`, `block_id_collision`, `blocked_destination`, and
-`vault_mismatch`. Syntax errors exit 2; operational and safety refusals exit 1.
+`archive_binding_conflict`, `block_id_collision`, `blocked_destination`,
+`reading_task_queued`, and `vault_mismatch`. Syntax errors exit 2; operational and safety refusals exit 1.
 
 ## Identity
 
@@ -1039,6 +1039,7 @@ exit 2 for usage (including `invalid_pomodoro_name`).
 | `ambiguous_reading_task` | Several open reading tasks claim the reference |
 | `v1_reading_task` | The task is an in-note v1 `^ref` tracker |
 | `reading_task_closed` | The task is archived, read, or abandoned |
+| `reading_task_queued` | The task is [still queued](highlights-ref-sync.md#queued-reading-tasks) and not in its note yet |
 | `reading_task_unroutable` | The task's residence is not a vault-root file |
 | `book_blocked` | A book's open chapters are all blocked, or its current chapter cannot be planned |
 | `no_daily_note` | Today's daily note does not exist |
@@ -1104,7 +1105,7 @@ Machine-readable refusal codes are `unknown_reference`,
 `name_taken`, `has_highlights`, `listen_card_link`, `not_in_sync`,
 `dirty_paths`, `not_a_worktree`, `vault_mismatch`, `lock_busy`, `scan_busy`,
 `coordination_timeout`, `coordination_failed`, `marker_changed`,
-`preimage_changed`, `sync_failed`, and `verify_failed`. Coordination and
+`preimage_changed`, `reading_task_queued`, `sync_failed`, and `verify_failed`. Coordination and
 preimage refusals exit nonzero and return the schema-version-1 error envelope;
 they never report a hold as `unchanged`, `id_updated`, or a successful move.
 For a full filename rename, any PDF save while Bob waits is held
@@ -1419,7 +1420,9 @@ the walk reaches no area or project. `task` is always present
 `archived`, `priority`, and `scheduled`; v1 carries the ref note path,
 `block_id: "ref"`, `link: [[ref/…#^ref]]`, `archived: false`, and the
 same `priority`/`scheduled` fields from the tracker line. One
-`(path, block_id)` join works for both eras. `blocked`, `blocked_by`,
+`(path, block_id)` join works for both eras. `queued: true` is there only
+while a server has [queued the task](highlights-ref-sync.md#queued-reading-tasks)
+and its note does not have it yet. `blocked`, `blocked_by`,
 `task`, `marker_id`, `added_at`, `reading`, `earlier`, `later`,
 `parent_chain`, and `video_format` are additive under `schema_version` 1.
 
@@ -1441,7 +1444,9 @@ resolving to no note), `ref_task_outside_area` (live task outside an
 area/project/inbox), `parent_mismatch` (frontmatter parent differs from
 residence: `bob ref reparent <stem> <residence>` repairs the note,
 `bob ref reparent <stem> <frontmatter parent>` moves the task; a missing
-parent names only the repair command), `earlier_dangling` (an `earlier:` entry whose target
+parent names only the repair command), `reading_task_held` (a
+[queued reading task](highlights-ref-sync.md#queued-reading-tasks) needs an
+answer in `bob conflicts`), `earlier_dangling` (an `earlier:` entry whose target
 resolves nowhere), and `open_v1_tracker` (open in-note `^ref`; run `bob ref
 migrate-tasks`).
 

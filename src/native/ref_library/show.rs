@@ -1253,6 +1253,15 @@ fn reading_task_plain(row: &ShowRow) -> Option<String> {
     }
     // Open v2.
     let residence = row.row.parent.as_deref().unwrap_or(&task.path);
+    if let Some(queued) = &task.queued {
+        return Some(if queued.is_held {
+            format!(
+                "📖 Reading task  ⚠ {residence} · could not be added · bob conflicts",
+            )
+        } else {
+            format!("📖 Reading task  {residence} · queued by {}", queued.host)
+        });
+    }
     Some(format!(
         "📖 Reading task  {residence} · {} → {}",
         lane_label(task.mark),

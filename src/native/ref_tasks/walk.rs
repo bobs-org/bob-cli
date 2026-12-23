@@ -8,6 +8,10 @@ use super::facts::{self, RefTaskFileFact};
 use super::line::{OrphanRefTask, RefFollowUp};
 use super::select::{select_for_ref, RefTaskSelection};
 use super::v1::TrackerHit;
+use crate::native::note_queue::{
+    reading::{self, QueuedReading},
+    Queue,
+};
 
 /// One located v2 reading task.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,6 +29,20 @@ pub(crate) struct LocatedRefTask {
     pub residence: Option<String>,
     pub closed_on: Option<String>,
     pub in_capture_target: bool,
+    /// Set for a task that a server has queued and no note has yet. Its path,
+    /// line and ID are where it is meant to go, so nothing may read or edit
+    /// them there.
+    pub queued: Option<QueuedReading>,
+}
+
+impl LocatedRefTask {
+    /// Where to look for the task, for a person.
+    pub(crate) fn place(&self) -> String {
+        match self.queued {
+            Some(_) => format!("{} (still queued)", self.path),
+            None => format!("{}:{}", self.path, self.line_index + 1),
+        }
+    }
 }
 
 /// The built index: candidates and follow-ups keyed by ref-note path.
@@ -48,13 +66,40 @@ pub(crate) fn is_conflict_copy_name(name: &str) -> bool {
 impl RefTaskIndex {
     /// Build the index over `(bob_dir, ref_dir)`. Never errors; problems
     /// yield an empty or partial index.
+    ///
+    /// A reading task that is only queued is in it too, as
+    /// [`LocatedRefTask::queued`], so whoever looks for one finds it.
     pub(crate) fn build(bob_dir: &Path, ref_dir: &Path) -> Self {
-        Self::build_with_cache(bob_dir, ref_dir, false)
+        Self::build_with_cache(bob_dir, ref_dir, false).with_queue(bob_dir)
     }
 
     /// Build a read-only residence index using cached archive-pair facts.
     pub(crate) fn build_read_only(bob_dir: &Path, ref_dir: &Path) -> Self {
+        Self::build_with_cache(bob_dir, ref_dir, true).with_queue(bob_dir)
+    }
+
+    /// Only the reading tasks that are in the notes.
+    pub(crate) fn build_without_queue(bob_dir: &Path, ref_dir: &Path) -> Self {
         Self::build_with_cache(bob_dir, ref_dir, true)
+    }
+
+    /// Add the reading tasks that are only queued. One that would only be
+    /// taken for a task the notes have already is left out.
+    fn with_queue(mut self, bob_dir: &Path) -> Self {
+        // Without a readable queue the reference still embeds its task, and
+        // nobody files another for it.
+        let queue = Queue::read(bob_dir).unwrap_or_default();
+        for (reference, task, is_reopened) in reading::pending(bob_dir, &queue)
+        {
+            let known = self.candidates.entry(reference).or_default();
+            let has_one = known.iter().any(|task| {
+                !is_reopened || super::select::is_open_mark(task.mark)
+            });
+            if !has_one {
+                known.push(task);
+            }
+        }
+        self
     }
 
     fn build_with_cache(
@@ -288,7 +333,9 @@ impl RefTaskIndex {
             tasks
                 .iter()
                 .any(|task| {
-                    task.path == note_path && task.line_index == line_index
+                    task.queued.is_none()
+                        && task.path == note_path
+                        && task.line_index == line_index
                 })
                 .then_some(ref_path.as_str())
         })
@@ -595,6 +642,7 @@ fn push_candidate(
             residence,
             closed_on,
             in_capture_target,
+            queued: None,
         });
 }
 

@@ -758,6 +758,7 @@ pub(super) fn plan_pdf_sync(
         book_birth: None,
         // A v1 note never takes a v2 birth insert.
         birth_minute: None,
+        queues_reading: false,
     })
 }
 
@@ -1136,6 +1137,12 @@ fn plan_pdf_sync_v2(
             } else {
                 (marker.contents.clone(), false)
             }
+        }
+        // Without a task there is no hint to refresh, but the note is about
+        // to say that both have the new status. A marker with the old one
+        // would look like a later change to the next scan.
+        None if semantic_needed && !skip_restore => {
+            (render_marker(&full_for_validation)?, true)
         }
         None => (marker.contents.clone(), false),
     };
@@ -1518,6 +1525,7 @@ fn plan_pdf_sync_v2(
         meeting_birth,
         book_birth,
         birth_minute,
+        queues_reading: false,
     })
 }
 
@@ -1762,7 +1770,8 @@ fn preview_taken_for_destination(
     destination: &Path,
     pairs: &crate::native::collect_done::ArchivePairIndex,
 ) -> Result<BTreeSet<String>> {
-    let mut taken = BTreeSet::new();
+    let mut taken = ref_tasks_mod::promised_ids(bob_dir, destination)
+        .map_err(CommandError::new)?;
     let dest_contents = match fs::read_to_string(destination) {
         Ok(contents) => contents,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -2745,7 +2754,10 @@ fn execute_pdf_sync_v2(
         plan.note.contents().as_deref(),
         &rendered_note,
     );
-    if plan.note.contents().as_deref() != Some(rendered_note.as_str()) {
+    if let Some(change) = reading.queued {
+        ensure_note_unchanged_for_write(plan)?;
+        reading_queue::write_with_note(config, plan, &rendered_note, change)?;
+    } else if plan.note.contents().as_deref() != Some(rendered_note.as_str()) {
         ensure_note_unchanged_for_write(plan)?;
         atomic_write(&plan.note_path, &rendered_note)?;
     }
@@ -2760,9 +2772,11 @@ fn execute_pdf_sync_v2(
         let outcome = ReadingTaskOutcome {
             dest: vault_rel_forward(config, &execution.destination),
             id: execution.block_id.clone(),
+            is_queued: execution.action == ReadingTaskExecutionAction::Queued,
         };
         match execution.action {
-            ReadingTaskExecutionAction::Inserted => {
+            ReadingTaskExecutionAction::Inserted
+            | ReadingTaskExecutionAction::Queued => {
                 reading_created = Some(outcome);
             }
             ReadingTaskExecutionAction::LineEdited => {
@@ -2842,6 +2856,8 @@ struct V2ReadingOutcome {
     execution: Option<ReadingTaskExecution>,
     residence: Option<String>,
     embed: Option<(String, String)>,
+    /// The change that adds the task later, to be written with the note.
+    queued: Option<crate::native::note_queue::Queued>,
 }
 
 /// Execute one PDF's v2 reading-task action. Inserts allocate against fresh
@@ -2857,7 +2873,9 @@ fn execute_v2_reading_action(
     let witnessed_birth = plan
         .birth_minute
         .filter(|_| reading.kind == ReadingTaskKind::Birth);
+    let is_reopened = reading.kind == ReadingTaskKind::Reopen;
     let blank = V2ReadingOutcome {
+        queued: None,
         execution: None,
         residence: plan.v2_residence.clone(),
         embed: plan_embed_pair(plan),
@@ -2875,6 +2893,7 @@ fn execute_v2_reading_action(
             let residence =
                 refreshed.residence.clone().or(plan.v2_residence.clone());
             Ok(V2ReadingOutcome {
+                queued: None,
                 execution: None,
                 residence,
                 embed: embed.or(blank.embed),
@@ -2888,6 +2907,7 @@ fn execute_v2_reading_action(
             };
             let execution = book_birth::execute_book_birth(config, birth)?;
             Ok(V2ReadingOutcome {
+                queued: None,
                 execution: Some(execution),
                 residence: Some(project_route.clone()),
                 embed: Some((project_route.clone(), "prj".to_string())),
@@ -2933,7 +2953,7 @@ fn execute_v2_reading_action(
                         &birth.warnings,
                     )
                 });
-            let execution = execute_reading_insert(ReadingInsertInputs {
+            let inputs = ReadingInsertInputs {
                 bob_dir: &config.bob_dir,
                 destination_route,
                 ref_target: &ref_target,
@@ -2946,7 +2966,17 @@ fn execute_v2_reading_action(
                 warning_child: warning_child.clone(),
                 extra_children,
                 prefer_block_id: prefer_block_id.as_deref(),
-            })?;
+            };
+            let (execution, queued) = if plan.queues_reading {
+                let (execution, change) = reading_queue::queue_reading_insert(
+                    config,
+                    inputs,
+                    is_reopened,
+                )?;
+                (execution, Some(change))
+            } else {
+                (execute_reading_insert(inputs)?, None)
+            };
             let target = execution
                 .destination
                 .strip_prefix(&config.bob_dir)
@@ -2959,6 +2989,7 @@ fn execute_v2_reading_action(
                 .to_string();
             let embed = (target, execution.block_id.clone());
             Ok(V2ReadingOutcome {
+                queued,
                 execution: Some(execution),
                 residence: Some(destination_route.clone()),
                 embed: Some(embed),
@@ -2976,6 +3007,7 @@ fn execute_v2_reading_action(
                 *target_mark,
             )?;
             Ok(V2ReadingOutcome {
+                queued: None,
                 execution: Some(execution),
                 residence: plan.v2_residence.clone(),
                 embed: blank.embed,

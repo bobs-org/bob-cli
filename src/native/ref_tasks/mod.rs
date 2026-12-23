@@ -22,9 +22,12 @@ pub(crate) use dates::close_date;
 pub(crate) use edit::{
     edit_reading_task_checkbox, locate_original_line, READING_TASK_CHANGED,
 };
-pub(crate) use embed::find_managed_embed;
+pub(crate) use embed::{find_managed_embed, ManagedEmbed};
 pub(crate) use facts::parse_task_file_fact;
-pub(crate) use insert::{insert_ref_task, insert_ref_task_with_preferred_id};
+pub(crate) use insert::{
+    free_block_id, insert_ref_task, insert_ref_task_with_preferred_id,
+    promised_ids, read_destination, reading_block, with_block,
+};
 pub(crate) use line::{
     allocate_birth_block_id, allocate_ref_block_id, allocate_unique_block_id,
     birth_preview_id, has_ref_token, is_embed_task_line, managed_embed_line,

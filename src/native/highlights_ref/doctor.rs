@@ -1152,8 +1152,16 @@ fn append_ref_tasks_row(
         .iter()
         .filter(|row| {
             row.task.as_ref().is_some_and(|task| {
-                task.block_id.as_deref() != Some("ref") && !task.archived
+                task.block_id.as_deref() != Some("ref")
+                    && !task.archived
+                    && task.queued.is_none()
             })
+        })
+        .count();
+    let queued = rows
+        .iter()
+        .filter(|row| {
+            row.task.as_ref().is_some_and(|task| task.queued.is_some())
         })
         .count();
     let archived = rows
@@ -1209,7 +1217,11 @@ fn append_ref_tasks_row(
             by_code.push((code, count));
         }
     }
-    let base = format!("{live} live · {archived} archived · {open_v1} open v1");
+    let mut base =
+        format!("{live} live · {archived} archived · {open_v1} open v1");
+    if queued > 0 {
+        base.push_str(&format!(" · {queued} still queued"));
+    }
     if by_code.is_empty() {
         println!("ref tasks: ok ({base})");
         return;

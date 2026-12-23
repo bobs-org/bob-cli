@@ -18,6 +18,7 @@
 
 use super::*;
 use crate::native::collect_done::trailing_block_id_in_line as ref_trailing_block_id;
+use crate::native::note_queue::{reading, Queue};
 use crate::native::ref_tasks::{
     birth_preview_id, edit_reading_task_checkbox, find_managed_embed,
     insert_ref_task_with_preferred_id, locate_original_line,
@@ -30,6 +31,8 @@ use crate::native::ref_tasks::{
 pub(super) enum ReadingTaskExecutionAction {
     /// A fresh line was inserted (birth or reopen).
     Inserted,
+    /// A fresh line was queued for the machine that adds it.
+    Queued,
     /// The located line's checkbox (and maybe its close stamp) was edited.
     LineEdited,
 }
@@ -86,22 +89,7 @@ pub(super) fn execute_reading_insert(
     let destination = inputs
         .bob_dir
         .join(format!("{}.md", inputs.destination_route));
-    let reading_number = inputs.reading.as_ref().map(|reading| reading.number);
-    let preview = render_ref_task_line(
-        inputs.mark,
-        inputs.ref_target,
-        inputs.title_raw,
-        inputs.created,
-        inputs.birth,
-        &birth_preview_id(inputs.ref_stem, inputs.reading.as_ref()),
-        reading_number,
-    );
-    let mut children = inputs
-        .warning_child
-        .map(|warning| format!("  - {warning}"))
-        .into_iter()
-        .collect::<Vec<_>>();
-    children.extend(inputs.extra_children);
+    let (preview, children) = reading_lines(&inputs);
     let inserted = insert_ref_task_with_preferred_id(
         inputs.bob_dir,
         &destination,
@@ -119,6 +107,30 @@ pub(super) fn execute_reading_insert(
     })
 }
 
+/// The task line under a preview ID, and the lines below it.
+pub(super) fn reading_lines(
+    inputs: &ReadingInsertInputs<'_>,
+) -> (String, Vec<String>) {
+    let reading_number = inputs.reading.as_ref().map(|reading| reading.number);
+    let preview = render_ref_task_line(
+        inputs.mark,
+        inputs.ref_target,
+        inputs.title_raw,
+        inputs.created,
+        inputs.birth,
+        &birth_preview_id(inputs.ref_stem, inputs.reading.as_ref()),
+        reading_number,
+    );
+    let mut children = inputs
+        .warning_child
+        .as_ref()
+        .map(|warning| format!("  - {warning}"))
+        .into_iter()
+        .collect::<Vec<_>>();
+    children.extend(inputs.extra_children.iter().cloned());
+    (preview, children)
+}
+
 /// Execute a planned checkbox edit on the located task line.
 ///
 /// Archived tasks are refused: scan never mutates `done/`. A same-mark
@@ -134,6 +146,9 @@ pub(super) fn execute_reading_line_edit(
             "refusing to edit archived reading task {} (scan never mutates done/)",
             task.path
         )));
+    }
+    if task.queued.is_some() {
+        return Err(CommandError::new(READING_TASK_CHANGED));
     }
     let destination = bob_dir.join(&task.path);
     let edited = edit_reading_task_checkbox(
@@ -160,11 +175,22 @@ pub(super) fn execute_reading_line_edit(
 /// checkbox edit is needed. A moved line refreshes its index; a moved block
 /// ID or mark flows into the healed embed and parent. Changed, deleted, or
 /// ambiguous originals fail with the reading-task-changed error so no stale
-/// healed embed or parent is written.
+/// healed embed or parent is written. A task that is only queued is in no
+/// note, so it is still good for as long as the queue says the same of it.
 pub(super) fn revalidate_located_task(
     bob_dir: &Path,
     task: &LocatedRefTask,
 ) -> Result<LocatedRefTask> {
+    if task.queued.is_some() {
+        let queue = Queue::read(bob_dir).map_err(|error| {
+            CommandError::new(format!("cannot read the note queue: {error}"))
+        })?;
+        return reading::pending(bob_dir, &queue)
+            .into_iter()
+            .map(|(_, task, _)| task)
+            .find(|now| now == task)
+            .ok_or_else(|| CommandError::new(READING_TASK_CHANGED));
+    }
     let destination = bob_dir.join(&task.path);
     let contents = match fs::read_to_string(&destination) {
         Ok(contents) => contents,
@@ -197,6 +223,7 @@ pub(super) fn revalidate_located_task(
         residence: task.residence.clone(),
         closed_on: task.closed_on.clone(),
         in_capture_target: task.in_capture_target,
+        queued: None,
     })
 }
 

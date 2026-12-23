@@ -9,6 +9,7 @@
 //! the guarded writes.
 
 use super::*;
+use crate::native::note_queue::reading::READING_TASK_QUEUED;
 use crate::native::parent_notes::{ParentError, ResolvedParent};
 use crate::native::ref_tasks::{
     find_managed_embed, is_open_mark, managed_embed_line, select_for_ref,
@@ -722,6 +723,32 @@ fn plan_existing_task(
     })?;
     let residence = located.residence.clone();
     let embed = embed_for_task(&located);
+    if let Some(queued) = &located.queued
+        && (signal.checkbox_edit.is_some()
+            || signal.drive_status.is_some()
+            || signal.reopen)
+    {
+        // There is no checkbox to change yet, and taking the new status over
+        // without it would make the old one look like the later change.
+        return Ok(ReadingTaskPlan {
+            branch: NoteBranch::V2,
+            kind: ReadingTaskKind::Refused,
+            action: ReadingTaskAction::NoWrite,
+            residence: None,
+            embed: None,
+            status_target: None,
+            task_changed: false,
+            refuse_status_parent_writes: true,
+            diagnostics: vec![RefTaskDiagnostic::new(
+                READING_TASK_QUEUED,
+                format!(
+                    "{}, so its status cannot change; {}",
+                    queued.message(inputs.ref_note_rel),
+                    queued.hint()
+                ),
+            )],
+        });
+    }
     if signal.reopen {
         let parent = plan_reopen_destination(
             located.residence.as_deref(),

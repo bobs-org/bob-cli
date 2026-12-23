@@ -30,7 +30,8 @@ use crate::native::{
     collect_done, markdown,
     ref_tasks::{
         self, find_managed_embed, has_ref_token, is_open_mark,
-        managed_embed_line, select_for_ref, LocatedRefTask, Selected,
+        managed_embed_line, select_for_ref, LocatedRefTask, ManagedEmbed,
+        Selected,
     },
     task_dependencies, vault_links, yaml_spans,
 };
@@ -427,6 +428,79 @@ pub(crate) fn edit_parent_only(
     Ok((yaml_spans::join_lines(&lines), before))
 }
 
+/// Where a reference note says its reading task is.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct StatedResidence {
+    /// The one note `parent:` names, without its brackets.
+    pub parent: Option<String>,
+    pub embed: Option<ManagedEmbed>,
+}
+
+pub(crate) fn stated_residence(contents: &str) -> StatedResidence {
+    let Some(end) = frontmatter_end(contents) else {
+        return StatedResidence::default();
+    };
+    let lines = yaml_spans::split_lines(contents);
+    StatedResidence {
+        parent: top_level_scalar(&lines, end, "parent")
+            .map(|(_, value)| normalize_parent_scalar(&value))
+            .filter(|parent| !parent.is_empty()),
+        embed: find_managed_embed(&body_slice(contents, end)),
+    }
+}
+
+/// The note with this `status:`, or `None` when it has no such line to change.
+/// Everything else keeps its bytes.
+pub(crate) fn with_status(contents: &str, status: &str) -> Option<String> {
+    let end = frontmatter_end(contents)?;
+    let mut lines = yaml_spans::split_lines(contents);
+    let (index, value) = top_level_scalar(&lines, end, "status")?;
+    if unquote_scalar(&value) == status {
+        return Some(contents.to_string());
+    }
+    let line = &lines[index].text;
+    let colon = yaml_spans::mapping_colon(line, 0)?;
+    let after = &line[colon + 1..];
+    let (_, comment) = yaml_spans::split_comment(after);
+    lines[index].text = format!(
+        "{}{}{status}{}{comment}",
+        &line[..=colon],
+        yaml_spans::gap_after_colon(after),
+        yaml_spans::whitespace_before_comment(after),
+    );
+    Some(yaml_spans::join_lines(&lines))
+}
+
+/// The line and value of a key that the frontmatter has once, on one line.
+fn top_level_scalar(
+    lines: &[yaml_spans::Line],
+    end: usize,
+    key: &str,
+) -> Option<(usize, String)> {
+    let mut found = lines
+        .iter()
+        .enumerate()
+        .take(end)
+        .skip(1)
+        .filter(|(_, line)| {
+            yaml_spans::indentation(&line.text) == 0
+                && !yaml_spans::blank_or_comment(&line.text)
+        })
+        .filter_map(|(index, line)| {
+            let colon = yaml_spans::mapping_colon(&line.text, 0)?;
+            (line.text[..colon].trim() == key).then(|| {
+                let after = &line.text[colon + 1..];
+                let (value, _) = yaml_spans::split_comment(after);
+                (index, value.trim().to_string())
+            })
+        });
+    let first = found.next()?;
+    let is_plain = !first.1.is_empty()
+        && !first.1.starts_with(['|', '>', '&', '*', '{'])
+        && (!first.1.starts_with('[') || first.1.starts_with("[["));
+    (is_plain && found.next().is_none()).then_some(first)
+}
+
 /// True when the moved root line is a v2 reading task: the exact `#ref`
 /// token, a trailing `^ref-...` block ID, and a first wikilink target.
 /// Returns that raw target and block ID.
@@ -598,6 +672,7 @@ fn collect_claimants(
                 }),
                 closed_on: None,
                 in_capture_target: false,
+                queued: None,
             });
         }
     }

@@ -4,13 +4,14 @@ use super::v1::TrackerHit;
 use super::walk::LocatedRefTask;
 
 /// Every diagnostic code this plan can emit.
-pub(crate) const REF_TASK_DIAGNOSTIC_CODES: [&str; 7] = [
+pub(crate) const REF_TASK_DIAGNOSTIC_CODES: [&str; 8] = [
     "multiple_open_ref_tasks",
     "open_ref_task_in_done",
     "open_ref_without_task",
     "orphan_ref_task",
     "ref_task_outside_area",
     "parent_mismatch",
+    "reading_task_held",
     "open_v1_tracker",
 ];
 
@@ -81,11 +82,7 @@ pub(crate) fn select_for_ref(
         if candidate.archived && is_open_mark(candidate.mark) {
             diagnostics.push(RefTaskDiagnostic::new(
                 "open_ref_task_in_done",
-                format!(
-                    "open reading task in archive {}:{}",
-                    candidate.path,
-                    candidate.line_index + 1,
-                ),
+                format!("open reading task in archive {}", candidate.place(),),
             ));
         }
     }
@@ -121,6 +118,15 @@ pub(crate) fn select_for_ref(
                 ),
             ));
         }
+        if let Some(queued) = winner.queued.as_ref().filter(|it| it.is_held) {
+            diagnostics.push(RefTaskDiagnostic::new(
+                "reading_task_held",
+                format!(
+                    "the reading task queued by {} could not be added to {}; answer it with bob conflicts",
+                    queued.host, winner.path,
+                ),
+            ));
+        }
         selection.task = Some(Selected::V2(winner));
     } else if open_outside.len() >= 2 {
         // Rule 2: ambiguity; no selection, status falls back to frontmatter.
@@ -130,7 +136,7 @@ pub(crate) fn select_for_ref(
         });
         let locations = listed
             .iter()
-            .map(|c| format!("{}:{}", c.path, c.line_index + 1))
+            .map(|c| c.place())
             .collect::<Vec<_>>()
             .join(", ");
         let mut detail = format!(
@@ -228,6 +234,7 @@ mod tests {
             residence: None,
             closed_on: None,
             in_capture_target: true,
+            queued: None,
         }
     }
 

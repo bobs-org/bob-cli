@@ -6,6 +6,8 @@
 //! `status_sync` is not `ok`); every other `Option` serializes as `null`.
 use serde::{Deserialize, Serialize};
 
+use crate::native::note_queue::reading::QueuedReading;
+
 /// One indexed reference note.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub(crate) struct RefRow {
@@ -194,6 +196,21 @@ pub(crate) struct RefTaskView {
     pub priority: Option<String>,
     /// Strict `[scheduled::]` calendar date, past or future, else `null`.
     pub scheduled: Option<String>,
+    /// Set while a server has only queued the task. `path` and `link` are
+    /// where it is meant to go, and nothing is there yet. Serialized as
+    /// `true`, and left out otherwise.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "as_true"
+    )]
+    pub queued: Option<QueuedReading>,
+}
+
+fn as_true<S: serde::Serializer>(
+    _: &Option<QueuedReading>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_bool(true)
 }
 
 /// Why a reading task is blocked, in `effective_block_reasons` order.

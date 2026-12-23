@@ -271,7 +271,7 @@ fn the_mac_makes_a_change_only_after_its_enrollment_went_round() {
         status["machines"][0]["operations"],
         json!({
             "anchor_task": [1], "claim_task": [1], "edit_task": [1],
-            "refuse_task": [1],
+            "insert_reading": [1], "refuse_task": [1],
         })
     );
 
@@ -958,7 +958,7 @@ fn the_status_panel_names_the_machine_and_what_is_queued() {
     let text = panel(apollo);
     for expected in [
         "note_queue: active\n  enrolled: mac [i-",
-        "can make anchor_task v1, claim_task v1, edit_task v1, refuse_task v1\n  pending: 1, oldest from 2026-12-22T09:00:00-05:00\n",
+        "can make anchor_task v1, claim_task v1, edit_task v1, insert_reading v1, refuse_task v1\n  pending: 1, oldest from 2026-12-22T09:00:00-05:00\n",
         "    - edit_task from apollo to garden: queued [q-1]\n",
     ] {
         assert!(text.contains(expected), "{expected:?} in\n{text}");

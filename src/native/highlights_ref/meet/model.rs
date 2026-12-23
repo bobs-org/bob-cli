@@ -293,6 +293,9 @@ pub(crate) struct TaskPlanReport {
     pub destination: String,
     pub block_id: String,
     pub status: String,
+    /// The task is queued, and the enrolled machine adds it to its note.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub queued: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

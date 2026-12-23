@@ -19,6 +19,7 @@ use crate::native::capture_pomodoros::PomodoroRef;
 use crate::native::capture_task_toggle::PomodoroLinkTarget;
 use crate::native::env as bob_env;
 use crate::native::highlights_ref::{bob_dir_arg, ref_dir_arg, COMMAND_NAME};
+use crate::native::note_queue::reading::READING_TASK_QUEUED;
 use crate::native::note_tasks::{self, BlockIdLookup};
 use crate::native::pomodoro;
 use crate::native::style::Styler;
@@ -385,6 +386,14 @@ fn classify_reading_task(
         });
     }
     let status_name = reading_status_name(task);
+    if let Some(queued) = &task.queued {
+        return Err(TaskRefusal {
+            code: READING_TASK_QUEUED,
+            message: queued.message(&row.path),
+            hint: Some(queued.hint()),
+            task: Some(resolved_from_view(task, &status_name)),
+        });
+    }
     if task.archived || !is_linkable_status(task.mark) {
         let state = if task.archived {
             "archived".to_string()

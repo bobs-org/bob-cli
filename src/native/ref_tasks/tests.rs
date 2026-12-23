@@ -370,6 +370,7 @@ fn selection_rules_cover_open_ambiguity_closed_v1_and_empty() {
         residence: Some("sase".to_string()),
         closed_on: None,
         in_capture_target: true,
+        queued: None,
     };
     let sel = select::select_for_ref(std::slice::from_ref(&live), &[], None);
     assert!(matches!(sel.task, Some(select::Selected::V2(_))));
@@ -432,6 +433,7 @@ fn open_in_done_is_report_only_and_open_v1_always_fires() {
         residence: Some("sase".to_string()),
         closed_on: None,
         in_capture_target: false,
+        queued: None,
     };
     let hit = v1::TrackerHit {
         mark: ' ',
@@ -643,6 +645,7 @@ fn outside_area_fires_for_daily_and_hub_notes() {
         residence: None,
         closed_on: None,
         in_capture_target: false,
+        queued: None,
     };
     let sel = select::select_for_ref(std::slice::from_ref(&daily), &[], None);
     assert!(sel
@@ -660,6 +663,7 @@ fn outside_area_fires_for_daily_and_hub_notes() {
         residence: Some("obsidian_ref".to_string()),
         closed_on: None,
         in_capture_target: false,
+        queued: None,
     };
     let sel = select::select_for_ref(std::slice::from_ref(&hub), &[], None);
     assert!(sel
@@ -690,6 +694,7 @@ fn diagnostic_code_catalog_lists_every_code() {
             "orphan_ref_task",
             "ref_task_outside_area",
             "parent_mismatch",
+            "reading_task_held",
             "open_v1_tracker",
         ]
     );

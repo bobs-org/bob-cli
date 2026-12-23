@@ -23,7 +23,8 @@ use super::{
 use crate::native::{
     agent_signature::{agent_present, resolve_agent_for_records},
     agents::store::lock_vault_for,
-    conflict_journal::{self, Applied, Reply, Splice, Written},
+    conflict_journal::{self, Applied, ChangeRecord, Reply, Splice, Written},
+    note_queue::{reading, Queue},
     ob::{self, ChildEnv},
     pref_journal::{self, CONFLICTS},
     vault_block_merge::{self, MergeInput, MergeOutcome, MergePolicy, Side},
@@ -243,7 +244,7 @@ pub(super) fn resolve(
         _ => {}
     }
 
-    let mut plan = Plan::new(&survey.evidence);
+    let mut plan = Plan::new(vault, &survey);
     for target in &targets {
         plan.make(target)?;
     }
@@ -431,16 +432,20 @@ impl PlannedFile {
 
 /// The answers of one selection, each planned on top of the ones before it.
 struct Plan<'e, 'v> {
+    vault: &'e Path,
     evidence: &'e Evidence<'v>,
+    queue: &'e Queue,
     files: Vec<PlannedFile>,
     /// Per change: the note and what its block should read.
     blocks: BTreeMap<String, Effect>,
 }
 
 impl<'e, 'v> Plan<'e, 'v> {
-    fn new(evidence: &'e Evidence<'v>) -> Self {
+    fn new(vault: &'e Path, survey: &'e Survey<'v>) -> Self {
         Self {
-            evidence,
+            vault,
+            evidence: &survey.evidence,
+            queue: &survey.queue,
             files: Vec::new(),
             blocks: BTreeMap::new(),
         }
@@ -448,15 +453,15 @@ impl<'e, 'v> Plan<'e, 'v> {
 
     fn make(&mut self, target: &Target<'_>) -> Result<(), Failure> {
         let record = &target.change.opened.record;
-        // Sync makes or drops a queued change. The answer only allows it.
-        if [KEEP, RETRY, DISMISS].contains(&target.choice.as_str()) {
-            return Ok(());
-        }
-        // An earlier answer of this selection can bring this one along.
-        if self.evidence.is_settled(record) {
-            return Ok(());
-        }
         let effect = match target.choice.as_str() {
+            // Sync makes a queued change. The answer only allows it.
+            KEEP | RETRY => return Ok(()),
+            DISMISS => match self.dropped(record).transpose() {
+                Some(effect) => effect,
+                None => return Ok(()),
+            },
+            // An earlier answer of this selection can bring this one along.
+            _ if self.evidence.is_settled(record) => return Ok(()),
             RESTORE => apply::restore(self.evidence, record),
             DELETE => apply::delete(self.evidence, record),
             other => Err(format!("This bob does not know \"{other}\".")),
@@ -490,6 +495,24 @@ impl<'e, 'v> Plan<'e, 'v> {
         self.evidence.plan(&effect.path, effect.after.clone());
         self.blocks.insert(target.item.id.clone(), effect);
         Ok(())
+    }
+
+    /// What has to change in a note when a queued change is dropped.
+    fn dropped(&self, record: &ChangeRecord) -> Result<Option<Effect>, String> {
+        let id = record.operation.as_deref();
+        let queued = self
+            .queue
+            .streams
+            .queued
+            .iter()
+            .find(|change| Some(change.event.as_str()) == id);
+        let Some(queued) = queued else {
+            return Ok(None);
+        };
+        let settled = reading::settle(self.vault, self.evidence, queued)?;
+        Ok(settled.and_then(|settled| {
+            Some(Effect::text(&settled.reference, settled.after?, None))
+        }))
     }
 
     /// Notes an answer edits. A whole file was compared byte for byte.

@@ -801,7 +801,8 @@ before this one. `sync` is `committed`, `pending` (the next vault sync commits i
 [Vault Git root](vault-git-sync.md#vault-git-root)), or `none` when nothing was
 published. `reading.state` is `would_file`,
 `filed`, `queued`, `exists`, `elsewhere`, `failed`, `busy`, or `skipped`; `ref` and
-`task` identify outputs when available. A `would_file` preview names the note the task
+`task` identify outputs when available; `task.queued: true` means that the task is
+[still queued](highlights-ref-sync.md#queued-reading-tasks). A `would_file` preview names the note the task
 would go to in `task.note`, with `task.block_id` null. When the newest reading's task
 home can't take another task, `warnings` says which note takes this one. A preview's
 `warnings` also name what the PDF would miss, such as an image that isn't in the vault.

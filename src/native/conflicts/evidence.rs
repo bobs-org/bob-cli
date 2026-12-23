@@ -98,6 +98,22 @@ impl<'a> Evidence<'a> {
         self.planned.borrow_mut().insert(path.to_string(), bytes)
     }
 
+    /// The notes that are planned so far, `None` for one that goes or is not
+    /// text.
+    pub(in crate::native) fn planned_notes(
+        &self,
+    ) -> Vec<(String, Option<String>)> {
+        let planned = self.planned.borrow();
+        planned
+            .iter()
+            .filter(|(path, _)| path.ends_with(".md"))
+            .map(|(path, bytes)| {
+                let text = bytes.clone().map(String::from_utf8);
+                (path.clone(), text.and_then(Result::ok))
+            })
+            .collect()
+    }
+
     /// Whether the change would be there with this file as given.
     pub(in crate::native) fn would_settle(
         &self,

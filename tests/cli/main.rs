@@ -59,6 +59,7 @@ mod question_drafts;
 mod question_filing;
 mod question_type;
 mod questions;
+mod reading_queue;
 mod ready;
 mod records;
 mod records_batch;

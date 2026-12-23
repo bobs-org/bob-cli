@@ -1996,10 +1996,10 @@ ordinary create; when the post-sync cannot publish, bob keeps the commit and
 prints `overwritten; push pending (run bob vault-sync)`. A verification
 failure exits 1 with code `verify_failed` and rolls the bundle back. Other
 refusal codes: `legacy_reference`, `intake_reference`, `not_in_sync`,
-`dirty_paths`, `open_note_tasks`, `intake_unavailable`,
-`annotated_reference`, the incompatible-flag refusals (`-o`, `-k`, a
-differing `-P` or `-t`, an unstampable `-s`, an archived `-s` reopen, a free
-`-N`), and `nothing to overwrite` for a fresh source.
+`dirty_paths`, `open_note_tasks`, `reading_task_queued`,
+`intake_unavailable`, `annotated_reference`, the incompatible-flag refusals
+(`-o`, `-k`, a differing `-P` or `-t`, an unstampable `-s`, an archived `-s`
+reopen, a free `-N`), and `nothing to overwrite` for a fresh source.
 
 An exact-URL-set collection rereads the same way in any URL order. Several
 readings sharing one set count as one family; unrelated duplicate families

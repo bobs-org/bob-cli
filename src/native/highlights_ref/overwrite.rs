@@ -26,7 +26,9 @@ use super::{
     CommandError, Config, MarkerValue,
 };
 use crate::native::{
-    markdown, ob,
+    markdown,
+    note_queue::reading::READING_TASK_QUEUED,
+    ob,
     ref_library::{
         build_index, lineage, LibraryConfig, ParsedFrontmatter, RefRow,
         RefTaskView,
@@ -358,6 +360,14 @@ pub(super) fn prepare(
         ));
     }
     let task_view = row.task.as_ref().ok_or_else(|| task_refusal(row))?;
+    if let Some(queued) = &task_view.queued {
+        return Err(OverwriteRefusal::new(
+            READING_TASK_QUEUED,
+            queued.message(&row.path),
+            Some(queued.hint()),
+            1,
+        ));
+    }
     if let Some(status) = request.explicit_status.as_deref() {
         if !matches!(
             status,
@@ -1375,6 +1385,7 @@ fn ref_task_from_view(task: &RefTaskView) -> ref_tasks::LocatedRefTask {
         residence: None,
         closed_on: None,
         in_capture_target: true,
+        queued: task.queued.clone(),
     }
 }
 

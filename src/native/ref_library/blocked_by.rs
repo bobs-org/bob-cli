@@ -602,6 +602,7 @@ mod tests {
                 archived: false,
                 priority: None,
                 scheduled: None,
+                queued: None,
             }),
             book: None,
             urls: Vec::new(),
