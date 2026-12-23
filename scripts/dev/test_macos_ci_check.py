@@ -885,7 +885,10 @@ class GateTests(unittest.TestCase):
         self.assert_cleanup_delete()
 
     def test_completed_run_waits_for_lagging_job_status(self) -> None:
-        result = self.run_gate(GH_MODE="job-lag", JOB_LAG_COUNT="2")
+        # The settle time is real here, and a busy host needs seconds for two polls.
+        result = self.run_gate(
+            GH_MODE="job-lag", JOB_LAG_COUNT="2", BOB_MACOS_CI_RETRY_SECONDS="1"
+        )
         output = result.stdout + result.stderr
         self.assertEqual(result.returncode, 0, output)
         self.assertIn("waiting for job status", output)
@@ -1344,6 +1347,9 @@ class World:
         # When each call that GitHub charges to the quota was made.
         self.spent: list[float] = []
         self.interrupt_after_push = False
+        # What other checks do, as (elapsed, action) pairs in order of time.
+        self.events: list[tuple[float, Callable[[Any], Any]]] = []
+        self.deleted: dict[str, float] = {}
 
     def spend_quota(self, start: float, end: float, *words: str) -> None:
         """Refuse calls that start with these words until the quota resets."""
@@ -1385,7 +1391,7 @@ class World:
         self.begin(run, None, self.elapsed if began is None else began)
         return run
 
-    def begin(self, run: Run, only: str | None, began: float) -> None:
+    def begin(self, run: Run, only: set[str] | None, began: float) -> None:
         previous = run.attempts[run.current].jobs if run.current >= 0 else []
         run.current += 1
         attempt = run.attempt
@@ -1394,7 +1400,9 @@ class World:
             old = next((job for job in previous if job["name"] == name), None)
             job = {"name": name, "kind": kind, "id": self.new_id()}
             job["began"] = began if kind == MISS else began + attempt.queue
-            if old and (self.stale_copy or (only and name != only and old["kind"] == OK)):
+            if old and (
+                self.stale_copy or (only and name not in only and old["kind"] == OK)
+            ):
                 # A partial rerun copies siblings: new ID, original start time.
                 job.update(kind=old["kind"], began=old["began"])
             self.outcome_of[str(job["id"])] = job["kind"]
@@ -1452,6 +1460,8 @@ class World:
         done = self.elapsed >= attempt.ended
         kinds = {job["kind"] for job in attempt.jobs}
         conclusion = "success" if kinds <= {OK, SKIP} else "failure"
+        if CUT in kinds and FAIL not in kinds:
+            conclusion = "cancelled"
         going = any(job["status"] == "in_progress" for job in self.job_records(run))
         sha = run.identity["sha"]
         return {
@@ -1467,7 +1477,7 @@ class World:
             "created_at": stamp(START + attempt.began),
             "run_started_at": stamp(START + attempt.began),
             "updated_at": stamp(START + (attempt.ended if done else attempt.began)),
-            "head_commit": {"id": sha, "tree_id": TREE},
+            "head_commit": {"id": sha, "tree_id": run.identity.get("tree", TREE)},
             "repository": {"full_name": REPO},
             "head_repository": {"full_name": REPO},
         }
@@ -1476,12 +1486,16 @@ class World:
         self, runner: Any, argv: list[str], **_options: Any
     ) -> subprocess.CompletedProcess[str]:
         self.elapsed += 1
+        while self.events and self.elapsed >= self.events[0][0]:
+            self.events.pop(0)[1](runner)
         self.calls.append(argv)
         args = argv[3:] if argv[0] == "git" else argv[1:]
         result = self.git(args) if argv[0] == "git" else self.gh(args)
         if self.interrupt_after_push and args[0] == "push":
             self.interrupt_after_push = False
             runner.handle_signal(signal.SIGTERM, None)
+        if runner.stop.is_set() and not runner.cleaning:
+            raise GATE.Unrun(GATE._interrupt_message(runner))
         code, out, err = result if isinstance(result, tuple) else (0, result, "")
         text = out if isinstance(out, str) else json.dumps(out)
         return subprocess.CompletedProcess(argv, code, text, err)
@@ -1516,6 +1530,7 @@ class World:
             branch = ref.removeprefix("refs/heads/")
             if not sha:
                 self.refs.pop(branch)
+                self.deleted[branch] = self.elapsed
                 return ""
             self.refs[branch] = sha
             for run in self.plan:
@@ -1587,7 +1602,8 @@ class World:
 
     def rerun(self, args: list[str]) -> Any:
         by_job = args[2] == "--job"
-        if ("job" if by_job else "run") in self.refused:
+        failed = "--failed" in args
+        if ("job" if by_job else "failed" if failed else "run") in self.refused:
             return 1, "", "this workflow run cannot be retried"
         name = None
         for run in self.runs:
@@ -1603,7 +1619,13 @@ class World:
             )
             if name:
                 break
-        self.begin(run, name, self.elapsed)
+        if self.record(run)["status"] != "completed":
+            return 1, "", "This workflow is already running"
+        only = {name} if name else None
+        if failed:
+            jobs = run.attempt.jobs
+            only = {job["name"] for job in jobs if job["kind"] not in (OK, SKIP)}
+        self.begin(run, only, self.elapsed)
         return (1, "", "HTTP 502") if self.lost_reply else ""
 
     def said(self, *words: str) -> list[list[str]]:
@@ -2023,19 +2045,45 @@ class WorldTests(unittest.TestCase):
                 self.assertIn("did not report a missing hosted runner", self.check(2))
                 self.assertEqual(self.reruns(), [])
 
-    def test_several_misses_rerun_only_their_workflow(self) -> None:
-        self.plan_mac(Attempt(macos=MISS, extra=MISS), Attempt(macos=OK, extra=OK))
+    def targets(self) -> list[list[str]]:
+        """What each rerun asked for, without the command and the repository."""
+        return [args[2 : args.index("--repo")] for args in self.reruns()]
+
+    def test_several_misses_keep_the_finished_jobs(self) -> None:
+        # With the green job repeated, the second attempt would miss its Mac.
+        self.plan_mac(
+            Attempt(seconds=900, macos=MISS, extra=MISS, done=OK, after=SKIP),
+            Attempt(macos=OK, extra=OK, done=MISS, after=OK),
+        )
         self.check(0)
+        run = self.world.plan[1]
+        self.assertEqual(self.targets(), [[run.id, "--failed"]])
+        first, second = run.attempts
         self.assertEqual(
-            [args[2] for args in self.reruns()], [self.world.plan[1].id]
+            [new["began"] == old["began"] for old, new in zip(first.jobs, second.jobs)],
+            [False, False, True, False],
         )
 
-    def test_a_refused_job_rerun_falls_back_to_the_workflow(self) -> None:
-        self.plan_mac(Attempt(macos=MISS), Attempt(macos=OK))
-        self.world.refused = ("job",)
-        self.check(0)
-        self.assertEqual([args[2] for args in self.reruns()][0], "--job")
-        self.assertEqual(self.reruns()[1][2], self.world.plan[1].id)
+    def test_a_copied_miss_is_never_accepted(self) -> None:
+        self.plan_mac(Attempt(macos=MISS, extra=MISS), Attempt(macos=OK, extra=OK))
+        self.world.stale_copy = True
+        self.assertIn("no new result for rerun jobs: extra, macos", self.check(2))
+
+    def test_a_refused_partial_rerun_falls_back_to_the_workflow(self) -> None:
+        for refused_kind, missed in (("job", 1), ("failed", 2)):
+            with self.subTest(refused_kind):
+                self.setUp()
+                names = ("macos", "extra")[:missed]
+                self.plan_mac(
+                    Attempt(**dict.fromkeys(names, MISS)),
+                    Attempt(**dict.fromkeys(names, OK)),
+                )
+                self.world.refused = (refused_kind,)
+                self.check(0)
+                run = self.world.plan[1]
+                job = str(run.attempts[0].jobs[0]["id"])
+                partial = ["--job", job] if missed == 1 else [run.id, "--failed"]
+                self.assertEqual(self.targets(), [partial, [run.id]])
 
     def test_a_refused_rerun_is_unverified(self) -> None:
         self.plan_mac(Attempt(macos=MISS), Attempt(macos=OK))
@@ -2137,6 +2185,182 @@ class WorldTests(unittest.TestCase):
                 self.check(0)
                 self.assertEqual(len(self.world.said("git", "push")), pushes)
 
+    # Joining an unfinished run
+
+    def seed_unfinished(
+        self, *mac: Attempt, began: float = -300, branch: str = PRECOMMIT
+    ) -> Run:
+        """Another check's runs of these files; the macOS run is still going."""
+        identity = {"sha": GREEN, "branch": branch}
+        self.world.refs[branch] = GREEN
+        self.world.seed(Run(CI, Attempt(seconds=100, lint=OK), **identity), began)
+        attempts = mac or (Attempt(seconds=1800, macos=OK),)
+        return self.world.seed(Run(MAC, *attempts, **identity), began)
+
+    def owner_leaves(self, at: float) -> None:
+        self.world.events.append((at, lambda _: self.world.refs.pop(PRECOMMIT)))
+
+    def snapshots(self) -> list[list[str]]:
+        return [args for args in self.world.said("git", "push") if SNAP in args[-1]]
+
+    def test_an_unfinished_run_is_joined(self) -> None:
+        for branch in (PRECOMMIT, "master"):
+            with self.subTest(branch):
+                self.setUp()
+                run = self.seed_unfinished(branch=branch)
+                output = self.check(0)
+                self.assertIn(f"at SHA {GREEN} on {branch}", output)
+                self.assertIn(f"/actions/runs/{run.id}", output)
+                self.assertIn("required job macos (success)", output)
+                self.assertEqual(self.snapshots() + self.cancelled(), [])
+                self.assertLess(self.world.elapsed, 1600)
+                # The branch goes only after the run ended, and master never does.
+                gone = [PRECOMMIT] if branch == PRECOMMIT else []
+                self.assertEqual(list(self.world.deleted), gone)
+                self.assertTrue(all(at >= 1500 for at in self.world.deleted.values()))
+
+    def test_the_owner_of_a_joined_run_may_delete_the_branch_first(self) -> None:
+        self.seed_unfinished()
+        self.owner_leaves(1500)
+        self.check(0)
+        self.assertEqual(self.world.said("git", "push"), [])
+
+    def test_a_joined_run_that_fails_is_a_failure(self) -> None:
+        self.seed_unfinished(Attempt(seconds=900, macos=FAIL), began=0)
+        self.check(1)
+        self.assertEqual(self.snapshots(), [])
+        self.assertEqual(list(self.world.deleted), [PRECOMMIT])
+
+    def test_a_joined_branch_stays_while_a_rerun_may_still_start(self) -> None:
+        # The lint job fails after GitHub took a macOS rerun that never shows up.
+        identity = {"sha": GREEN, "branch": PRECOMMIT}
+        self.world.refs[PRECOMMIT] = GREEN
+        lint = Attempt(queue=1100, seconds=200, lint=FAIL)
+        self.world.seed(Run(CI, lint, **identity), -300)
+        attempts = Attempt(seconds=900, macos=MISS), Attempt(lag=9000, macos=OK)
+        self.world.seed(Run(MAC, *attempts, **identity), -300)
+        self.assertIn("attempt 2 never appeared", self.check(1, kept=True))
+        self.assertEqual(self.world.deleted, {})
+
+    def test_a_joined_run_that_its_owner_cancels_is_replaced(self) -> None:
+        for label, kind in (("queued", MISS), ("running", CUT)):
+            with self.subTest(label):
+                self.setUp()
+                self.world.annotations[MISS] = "The run was canceled by @someone."
+                self.seed_unfinished(Attempt(seconds=900, macos=kind))
+                self.owner_leaves(605)
+                output = self.check(0)
+                self.assertIn("the joined run ended without a result", output)
+                self.assertEqual(len(self.snapshots()), 1)
+                self.assertEqual(self.reruns() + self.cancelled(), [])
+
+    def test_the_owner_of_a_joined_run_reruns_a_miss_first(self) -> None:
+        run = self.seed_unfinished(
+            Attempt(seconds=900, macos=MISS),
+            Attempt(seconds=900, macos=MISS),
+            Attempt(lag=20, macos=OK),
+        )
+        request = ["run", "rerun", run.id, "--failed"]
+        for at in (680, 680 + 900 + 80):
+            self.world.events.append((at, lambda _: self.world.rerun(request)))
+        self.assertIn("waiting for its own check to rerun it", self.check(0))
+        self.assertEqual(self.reruns() + self.snapshots(), [])
+
+    def test_a_joined_run_without_an_owner_is_rerun(self) -> None:
+        run = self.seed_unfinished(
+            Attempt(seconds=900, macos=MISS),
+            Attempt(seconds=900, macos=MISS),
+            Attempt(macos=OK),
+        )
+        self.check(0)
+        jobs = [str(attempt.jobs[0]["id"]) for attempt in run.attempts]
+        self.assertEqual(self.targets(), [["--job", jobs[0]], ["--job", jobs[1]]])
+        # Each miss first left its owner two minutes.
+        self.assertGreater(run.attempts[1].began, 600 + 120)
+        self.assertGreater(run.attempts[2].began, run.attempts[1].ended + 120)
+        self.assertEqual(self.snapshots(), [])
+
+    def test_a_joined_miss_on_a_deleted_branch_is_replaced(self) -> None:
+        self.seed_unfinished(Attempt(seconds=900, macos=MISS))
+        self.owner_leaves(1)
+        self.assertIn("no longer points at", self.check(0))
+        self.assertEqual(len(self.snapshots()), 1)
+        self.assertEqual(self.reruns(), [])
+
+    def test_a_joined_run_is_left_as_soon_as_it_cannot_pass(self) -> None:
+        identity = {"sha": GREEN, "branch": "master"}
+        self.world.seed(Run(CI, Attempt(seconds=500, lint=CUT), **identity), -300)
+        self.world.seed(Run(MAC, Attempt(queue=9000, macos=OK), **identity), -300)
+        self.check(0)
+        self.assertEqual(len(self.snapshots()), 1)
+        self.assertLess(self.world.elapsed, 2300)
+
+    def test_a_joined_run_is_never_cancelled(self) -> None:
+        def interrupt(runner: Any) -> None:
+            runner.handle_signal(signal.SIGTERM, None)
+
+        for label, events, limits in (
+            ("interrupt", [(500, interrupt)], {}),
+            ("deadline", [], {"total": 500}),
+            ("queue limit", [], {"queue": 500}),
+        ):
+            with self.subTest(label):
+                self.setUp()
+                self.world.events = events
+                self.seed_unfinished(Attempt(queue=9000, macos=OK))
+                self.check(2, kept=True, **limits)
+                self.assertEqual(self.world.said("git", "push"), [])
+                self.assertEqual(self.cancelled(), [])
+
+    def test_an_interrupt_after_a_joined_run_cancels_only_the_new_runs(self) -> None:
+        self.seed_unfinished(Attempt(seconds=900, macos=CUT))
+        self.owner_leaves(605)
+        self.world.interrupt_after_push = True
+        self.check(2)
+        self.assertEqual(self.cancelled(), [run.id for run in self.world.plan])
+
+    def test_queue_time_in_a_joined_run_counts(self) -> None:
+        self.world.annotations[MISS] = "The run was canceled by @someone."
+        self.seed_unfinished(Attempt(seconds=3 * 3600, macos=MISS))
+        self.owner_leaves(3 * 3600 - 300)
+        self.plan_mac(Attempt(queue=2 * 3600, macos=OK))
+        self.assertIn("the queue limit of 14400s passed", self.check(2))
+        self.assertEqual(len(self.snapshots()), 1)
+        self.assertLess(self.world.elapsed, 14400 + 900)
+
+    def test_unusable_unfinished_runs_are_not_joined(self) -> None:
+        def only_one_workflow() -> None:
+            identity = {"sha": GREEN, "branch": "master"}
+            self.world.seed(Run(MAC, Attempt(macos=OK), **identity), -300)
+
+        def other_files() -> None:
+            identity = {"sha": GREEN, "branch": "master", "tree": "9" * 40}
+            for file, job in ((CI, LINT_JOB), (MAC, MAC_JOB)):
+                self.world.seed(Run(file, Attempt(**{job: OK}), **identity), -300)
+
+        def finished_part_not_green() -> None:
+            identity = {"sha": GREEN, "branch": "master"}
+            self.world.seed(Run(CI, Attempt(seconds=100, lint=MISS), **identity), -300)
+            self.world.seed(Run(MAC, Attempt(macos=OK), **identity), -300)
+
+        def already_red() -> None:
+            self.seed_unfinished(Attempt(macos=FAIL, extra=OK), branch="master")
+
+        for seed, argv in (
+            (only_one_workflow, []),
+            (other_files, []),
+            (finished_part_not_green, []),
+            (already_red, []),
+            (lambda: self.seed_unfinished(branch="ci/full/x"), []),
+            (lambda: self.seed_unfinished(branch="master"), ["--fresh"]),
+        ):
+            with self.subTest(getattr(seed, "__name__", seed), argv=argv):
+                self.setUp()
+                seed()
+                self.world.refs = {"master": LANDED}
+                self.assertNotIn("joining", self.check(0, *argv))
+                self.assertEqual(len(self.snapshots()), 1)
+
     # Landed commits
 
     def seed_landed(self, *mac: Attempt, began: float = -30) -> Run:
@@ -2154,6 +2378,12 @@ class WorldTests(unittest.TestCase):
         self.assertLess(self.world.elapsed, 60)
         for command in ("status", "write-tree", "commit-tree"):
             self.assertEqual(self.world.said("git", command), [])
+
+    def test_landed_does_not_join_a_run_of_the_same_files(self) -> None:
+        other = self.seed_unfinished()
+        self.seed_landed()
+        self.assertNotIn(f"/actions/runs/{other.id}", self.check(0, "--landed"))
+        self.assertEqual(self.world.refs[PRECOMMIT], GREEN)
 
     def test_landed_never_overrides_its_own_failure(self) -> None:
         # Finished, still running, and older than the green run it must outrank.
@@ -2199,6 +2429,280 @@ class WorldTests(unittest.TestCase):
             with self.subTest(argv=argv):
                 self.assertIn("Usage:", self.check(2, *argv))
                 self.assertEqual(self.world.calls, [])
+
+
+class RealGitWorld(World):
+    """The simulated GitHub, with a real checkout behind the local git commands."""
+
+    LOCAL = {
+        "rev-parse", "status", "read-tree", "add", "write-tree", "commit-tree",
+        "show", "merge-base", "merge-tree",
+    }
+
+    def __init__(self, work: Path) -> None:
+        super().__init__()
+        self.work = work
+        self.index: str | None = None
+        self.old_git = False
+
+    def run_command(
+        self, runner: Any, argv: list[str], **options: Any
+    ) -> subprocess.CompletedProcess[str]:
+        self.index = options.get("index_file")
+        return super().run_command(runner, argv, **options)
+
+    def git(self, args: list[str]) -> Any:
+        if args[0] == "push" and not args[-1].startswith(":"):
+            sha = args[-1].partition(":")[0]
+            for run in self.plan:
+                run.identity["tree"] = self.local("rev-parse", f"{sha}^{{tree}}")
+        if args[0] not in self.LOCAL or "--show-toplevel" in args:
+            return super().git(args)
+        if self.old_git and args[0] == "merge-tree":
+            return 129, "", "error: unknown option `merge-base=...'"
+        done = self.real(*args)
+        return done.returncode, done.stdout, done.stderr
+
+    def real(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["git", "-C", str(self.work), *args],
+            env=GATE.child_env(self.index),
+            capture_output=True,
+            text=True,
+        )
+
+    def local(self, *args: str) -> str:
+        """Run git as the person or agent who works in the checkout."""
+        self.index = None
+        done = self.real(*args)
+        if done.returncode:
+            raise AssertionError(f"git {args}: {done.stdout}{done.stderr}")
+        return done.stdout.strip()
+
+
+class CleanRebaseTests(unittest.TestCase):
+    """A green snapshot, then a rebase: the merge itself is done by real git."""
+
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory(prefix="macos-ci-check-rebase-")
+        self.addCleanup(temp.cleanup)
+        self.work = Path(temp.name)
+        self.world = RealGitWorld(self.work)
+        self.git = self.world.local
+        self.git("init", "-b", "work")
+        for key, value in (
+            ("user.email", "test@example.com"),
+            ("user.name", "macos-ci-check"),
+            ("commit.gpgsign", "false"),
+        ):
+            self.git("config", key, value)
+        gate_file = self.work / GATE.GATE_FILE
+        gate_file.parent.mkdir(parents=True)
+        gate_file.write_text(json.dumps(TWO_WORKFLOWS))
+        self.write("shared.txt", *"abcdefghi")
+        self.old_base = self.land()
+        self.write("shared.txt", "mine", *"bcdefghi")
+        self.write("new.txt", "mine")
+
+    def write(self, name: str, *lines: str) -> None:
+        (self.work / name).write_text("".join(f"{line}\n" for line in lines))
+
+    def land(self) -> str:
+        """Commit the files and make that commit the tip of origin's master."""
+        self.git("add", "-A")
+        self.git("commit", "-m", "landed")
+        self.git("update-ref", "refs/remotes/origin/master", "HEAD")
+        return self.git("rev-parse", "HEAD")
+
+    def check(self, code: int, *argv: str, mac: str = OK) -> str:
+        self.world.plan = [
+            Run(CI, Attempt(lint=OK)),
+            Run(MAC, Attempt(seconds=1800, macos=mac)),
+        ]
+        got, output = self.world.check(*argv)
+        self.assertEqual(got, code, output)
+        return output
+
+    def pushes(self) -> int:
+        return len(self.world.said("git", "commit-tree"))
+
+    def move_master(self, *lines: str) -> str:
+        """Land someone else's change and carry the unfinished work over to it."""
+        self.git("stash", "--include-untracked")
+        self.write("shared.txt", *(lines or [*"abcdefgh", "theirs"]))
+        tip = self.land()
+        popped = self.world.real("stash", "pop")
+        self.assertEqual(popped.returncode, 1 if lines else 0, popped.stderr)
+        return tip
+
+    def assert_accepted(self, output: str, old_base: str, new_base: str) -> None:
+        run = self.world.runs[-1]
+        for text in (
+            f"tested SHA {run.identity['sha']} on {run.identity['branch']}",
+            f"/actions/runs/{run.id}",
+            f"tested on base {old_base}",
+            f"rebased onto   {new_base}",
+            "nobody has tested the combined files",
+            "--landed, which must pass",
+            "nothing was pushed",
+        ):
+            self.assertIn(text, output)
+        self.assertEqual(self.pushes(), 1)
+
+    def test_a_clean_rebase_keeps_the_pass(self) -> None:
+        self.check(0)
+        new_base = self.move_master()
+        before = self.git("show-ref"), self.git("status", "--porcelain")
+        self.assert_accepted(self.check(0), self.old_base, new_base)
+        self.assertEqual(
+            (self.git("show-ref"), self.git("status", "--porcelain")), before
+        )
+        # A second rebase still starts from the snapshot that was tested.
+        self.git("stash", "--include-untracked")
+        self.write("other.txt", "theirs")
+        newer_base = self.land()
+        self.git("stash", "pop")
+        self.assert_accepted(self.check(0), self.old_base, newer_base)
+
+    def test_committed_work_may_be_rebased_too(self) -> None:
+        self.git("add", "-A")
+        self.git("commit", "-m", "work")
+        self.check(0)
+        self.git("checkout", "-b", "theirs", self.old_base)
+        self.write("shared.txt", *"abcdefgh", "theirs")
+        new_base = self.land()
+        self.git("checkout", "work")
+        self.git("rebase", new_base)
+        self.assert_accepted(self.check(0), self.old_base, new_base)
+
+    def test_each_missing_condition_runs_the_normal_check(self) -> None:
+        def edit() -> None:
+            self.move_master()
+            self.write("new.txt", "mine", "and more")
+
+        def conflict() -> None:
+            self.move_master("theirs", *"bcdefghi")
+            self.git("reset")
+            self.write("shared.txt", "both", *"bcdefghi")
+
+        def conflict_over_a_deleted_file() -> None:
+            # Keeping the file gives the very tree that the failed merge leaves.
+            self.git("stash", "--include-untracked")
+            (self.work / "shared.txt").unlink()
+            self.land()
+            self.world.real("stash", "pop")
+            self.git("reset")
+            self.write("shared.txt", "mine", *"bcdefghi")
+            self.write("new.txt", "mine")
+            self.write("landed.txt", "theirs")
+            self.git("add", "landed.txt")
+            self.git("commit", "-m", "landed")
+            self.git("update-ref", "refs/remotes/origin/master", "HEAD")
+
+        def older_git() -> None:
+            self.move_master()
+            self.world.old_git = True
+
+        def too_old() -> None:
+            self.move_master()
+            self.world.elapsed += GATE.REUSE_SECONDS
+
+        def other_checkout() -> None:
+            self.move_master()
+            for run in self.world.runs:
+                run.identity["sha"] = GREEN
+
+        def other_branch() -> None:
+            self.move_master()
+            for run in self.world.runs:
+                run.identity["branch"] = "ci/full/x"
+
+        def unknown_master() -> None:
+            self.move_master()
+            self.git("update-ref", "-d", "refs/remotes/origin/master")
+
+        def combined_files_failed() -> None:
+            self.move_master()
+            self.git("add", "-A")
+            tree = self.git("write-tree")
+            self.git("reset")
+            identity = {"sha": "4" * 40, "branch": "master", "tree": tree}
+            self.world.seed(Run(MAC, Attempt(macos=FAIL), **identity), -7200)
+
+        def tested_files_failed_later() -> None:
+            self.move_master()
+            tested = self.world.runs[-1].identity["tree"]
+            identity = {"sha": "4" * 40, "branch": "master", "tree": tested}
+            failed = Run(MAC, Attempt(seconds=60, macos=FAIL), **identity)
+            self.world.seed(failed)
+            self.world.elapsed += 60
+
+        def stricter_gate() -> None:
+            gate = json.loads(json.dumps(TWO_WORKFLOWS))
+            gate["workflows"][1]["jobs"][0]["steps"].insert(0, "Lint")
+            self.git("stash", "--include-untracked")
+            self.world.gate_text = json.dumps(gate)
+            (self.work / GATE.GATE_FILE).write_text(self.world.gate_text)
+            self.land()
+            self.git("stash", "pop")
+            # What the earlier run did does not change with the new gate file.
+            steps = self.world.steps
+            earlier = list(self.world.runs)
+            self.world.steps = lambda run, *rest: (
+                steps(run, *rest)[-2:] if run in earlier else steps(run, *rest)
+            )
+
+        for change in (
+            edit,
+            conflict,
+            conflict_over_a_deleted_file,
+            older_git,
+            too_old,
+            other_checkout,
+            other_branch,
+            unknown_master,
+            combined_files_failed,
+            tested_files_failed_later,
+            stricter_gate,
+        ):
+            with self.subTest(change.__name__):
+                self.setUp()
+                self.check(0)
+                change()
+                self.assertNotIn("conflict-free rebase", self.check(0))
+                self.assertEqual(self.pushes(), 2)
+
+    def test_a_failed_snapshot_or_fresh_runs_the_normal_check(self) -> None:
+        for argv, first in (([], FAIL), (["--fresh"], OK)):
+            with self.subTest(argv=argv):
+                self.setUp()
+                self.check(1 if first == FAIL else 0, mac=first)
+                self.move_master()
+                self.check(0, *argv)
+                self.assertEqual(self.pushes(), 2)
+
+    def test_a_move_back_to_an_older_base_is_not_a_rebase(self) -> None:
+        self.move_master()
+        self.check(0)
+        # Same work on the old base, so an unguarded merge would give these files.
+        self.git("stash", "--include-untracked")
+        self.git("reset", "--hard", self.old_base)
+        self.git("stash", "pop")
+        self.assertNotIn("conflict-free rebase", self.check(0))
+        self.assertEqual(self.pushes(), 2)
+
+    def test_landed_never_accepts_a_rebase(self) -> None:
+        self.check(0)
+        self.move_master()
+        tip = self.land()
+        self.world.refs["master"] = tip
+        tree = self.git("rev-parse", "HEAD^{tree}")
+        for file, job in ((CI, LINT_JOB), (MAC, MAC_JOB)):
+            identity = {"sha": tip, "branch": "master", "tree": tree}
+            self.world.seed(Run(file, Attempt(**{job: OK}), **identity))
+        before = self.world.elapsed
+        self.assertNotIn("conflict-free rebase", self.check(0, "--landed"))
+        self.assertGreater(self.world.elapsed, before + 500)
 
 
 if __name__ == "__main__":

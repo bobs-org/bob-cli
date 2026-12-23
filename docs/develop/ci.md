@@ -258,7 +258,7 @@ submodules are not uploaded; dirty submodules are refused.
 
 | Option | Effect |
 | --- | --- |
-| `-f`, `--fresh` | Never reuse an earlier green run |
+| `-f`, `--fresh` | Never use an earlier run, green or unfinished |
 | `-l`, `--landed [REV]` | Check a commit already on master (default `HEAD`) instead of the working files |
 
 Prerequisites: `python3`, `git`, authenticated `gh`, push access, and a GitHub origin
@@ -319,8 +319,12 @@ the whole run failed. This can take 15 minutes, or more than an hour when runner
 short. The gate treats a cancelled job with no
 steps as unverified. It asks for a rerun only when GitHub's annotation confirms the
 miss, nothing else failed, and the branch still points at the tested SHA. It retries at
-most four times within the queue limit and accepts only results from the new attempt.
-Tests that ran, user cancellations, and superseded runs are never retried.
+most four times within the queue limit. Tests that ran, user cancellations, and
+superseded runs are never retried.
+
+Only the missed jobs run again, and they must report a new result. Finished jobs keep
+theirs, so they do not wait for another Mac. The gate reruns the whole workflow only if
+GitHub refuses the smaller request.
 
 ### Reusing a green run
 
@@ -331,19 +335,53 @@ checks apply as for a new run. A later real failure of the same files rules the 
 out. On a match the gate prints the tested SHA and run URLs and pushes nothing. Use
 `--fresh` when you need a new run.
 
+### Keeping a pass after a rebase
+
+A green check still counts after a conflict-free rebase onto a newer master. The gate
+then exits `0` without a push. It proves the rebase itself, so nobody has to judge it.
+All of these must hold:
+
+- A `ci/precommit/*` snapshot from the last 24 hours passes every rule for reusing a
+  green run.
+- Its commit exists in this checkout. A snapshot made in another checkout does not count.
+- Its base is an ancestor of the new base. A base is the newest commit of the local
+  `origin/master` that the snapshot or the current `HEAD` contains, so committed work
+  can be rebased too.
+- `git merge-tree` moves the snapshot to the new base without a conflict, and the result
+  is exactly the files being checked. This needs git 2.40 or newer.
+- No run of the combined files has really failed in the last 24 hours.
+
+The gate prints the tested SHA and both bases. **Nobody has tested the combined files at
+that point.** The landing check does that, so always run `--landed` after the push. A
+further edit, a conflict, an older git, or `--fresh` leads to a normal check.
+
+### Joining an unfinished run
+
+If a run on master or `ci/precommit/*` is already testing exactly the same files, and
+nothing in it has failed, the gate follows it instead of pushing a second one.
+
+- **It is never cancelled.** An interrupt or a passed limit only stops the watching.
+- **Its own check reruns a missed job first.** The gate asks for the rerun itself after
+  two minutes, in case that check is gone.
+- **Its branch is deleted only after the run has passed or failed.**
+- **A run that ends without a result is replaced.** The gate pushes a snapshot as usual.
+  The time already spent in the queue still counts toward the limit.
+
 ### After landing
 
 `--landed` checks a pushed commit without pushing, deleting, or cancelling anything. It
 works in a dirty checkout. If the same files already passed, the
 match ends the wait. A failure of the landed commit's own run is
 never overridden. Without a match, the gate follows that commit's own master push, with
-the same retry rule and exit codes. Use `--landed --fresh` when the exact SHA itself
+the same retry rule and exit codes. It never joins another run or accepts a rebase,
+because rebased files are new files. Use `--landed --fresh` when the exact SHA itself
 must pass, such as for a release.
 
 ### Results and cleanup
 
-Exit codes: `0` every required workflow, job, and step passed, in this run or a
-verified run of the same files, and any pushed branch was verifiably deleted; `1` a
+Exit codes: `0` every required workflow, job, and step passed, in this run or in a
+verified run of the same files or of the snapshot they were rebased from, and any pushed
+branch was verifiably deleted; `1` a
 required workflow completed with a real CI failure; `2` verification could not finish
 (missing prerequisites, no matching run, a passed limit, cancellation, no hosted runner
 after the reruns, missing coverage, or cleanup failure). Cleanup failure takes precedence and

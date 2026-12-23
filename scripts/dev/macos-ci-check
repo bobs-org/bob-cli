@@ -26,7 +26,7 @@ import tempfile
 import threading
 import time
 import traceback
-from typing import Any, NamedTuple
+from typing import Any, Callable, NamedTuple
 from urllib.parse import unquote, urlparse
 
 
@@ -40,15 +40,20 @@ printed. HEAD, local branches, the caller's index, and working files are left
 unchanged. The remote branch is deleted on every exit path, including failure,
 timeout, and interrupt, unless one of its runs could not be cancelled.
 
-If the same files already passed recently, nothing is pushed: the earlier runs
-are verified again and their SHA and URLs are printed.
+Nothing is pushed when a recent run already answers the question:
+  - The same files passed. The runs are verified again and printed.
+  - This checkout's snapshot passed, and a conflict-free rebase of it onto a newer
+    origin/{landed_branch} gives exactly these files. Nobody has tested the combined
+    files yet, so --landed must still pass after the push.
+  - An unfinished run is testing the same files. That run is followed instead.
 
 This is a developer check, not a bob CLI command. It never pushes master and
 never creates a local branch.
 
 Options
-  -f, --fresh         Never reuse an earlier green run. Use this when a new run
-                      or an exact-SHA result is required, such as for a release.
+  -f, --fresh         Never use an earlier run, green or unfinished. Use this when
+                      a new run or an exact-SHA result is required, such as for a
+                      release.
   -h, --help          Show this help.
   -l, --landed [REV]  Check a commit already pushed to master (default HEAD)
                       instead of the working files. A recent green run of the
@@ -102,12 +107,20 @@ GitHub's rate limit
 Reruns
   GitHub sometimes cancels a job because no hosted runner picked it up. When its
   annotation confirms that, nothing else failed, and the branch still points at
-  the tested SHA, the job is rerun, at most {max_retries} times per check. Tests that
-  ran, user cancellations, and superseded runs are never retried.
+  the tested SHA, the job is rerun, at most {max_retries} times per check. Jobs that
+  finished keep their results. Tests that ran, user cancellations, and superseded
+  runs are never retried.
+
+Following another check's run
+  Such a run is never cancelled. Its own check gets two minutes to rerun a missed
+  job before this one does. Its branch is deleted only after the run has passed or
+  failed. If the run ends without a result, a snapshot is pushed as usual, and the
+  time already spent in the queue still counts.
 
 Result codes
   0  every required workflow, job, and step passed, in this run or in a verified
-     green run of the same files, and any pushed branch was verifiably deleted
+     run of the same files or of the snapshot they were rebased from, and any
+     pushed branch was verifiably deleted
   1  a required workflow completed with a real CI failure (kept even if optional
      failure-log retrieval is unavailable)
   2  verification is incomplete or could not run: missing prerequisites, a
@@ -509,6 +522,7 @@ def help_text(script_path: Path) -> str:
         test_path=test_path,
         gate_file=GATE_FILE,
         max_retries=MAX_RETRIES,
+        landed_branch=LANDED_BRANCH,
     )
 
 
@@ -736,6 +750,12 @@ class Context:
             index_file=index_file,
         )
 
+    def try_git(self, *args: str) -> subprocess.CompletedProcess[str]:
+        """Run a git command whose exit code is part of the answer."""
+        return run_command(
+            self.runner, ["git", "-C", str(self.root), *args], timeout=self.timeout()
+        )
+
     def gh(self, *args: str) -> subprocess.CompletedProcess[str]:
         """Run gh, waiting for the reset whenever GitHub's quota is spent."""
         refusals = 0
@@ -890,11 +910,7 @@ def parse_gate(text: str) -> tuple[Workflow, ...]:
 
 
 def read_gate(ctx: Context, revision: str) -> tuple[Workflow, ...]:
-    result = run_command(
-        ctx.runner,
-        ["git", "-C", str(ctx.root), "show", f"{revision}:{GATE_FILE}"],
-        timeout=ctx.timeout(),
-    )
+    result = ctx.try_git("show", f"{revision}:{GATE_FILE}")
     if result.returncode != 0:
         detail = (result.stderr or "").strip() or f"exit {result.returncode}"
         raise Unrun(f"cannot read {GATE_FILE} from {revision}: {detail}")
@@ -1353,6 +1369,8 @@ class Track:
 
     def update(self, payload: dict[str, Any]) -> None:
         jobs = jobs_of(payload)
+        if attempt_of(payload) > attempt_of(self.payload):
+            self.settle_deadline = None
         if attempt_of(payload) >= self.attempt:
             present = {text_of(job, "name") for job in jobs}
             jobs += [
@@ -1384,21 +1402,36 @@ class Track:
 
 
 class Follow:
-    """Follow every required workflow for one pushed commit to a verdict."""
+    """Follow every required workflow for one pushed commit to a verdict.
+
+    `joined` holds the runs, by workflow path, of another check that this one did
+    not push.
+    """
 
     def __init__(
-        self, ctx: Context, needs: tuple[Workflow, ...], sha: str, branch: str
+        self,
+        ctx: Context,
+        needs: tuple[Workflow, ...],
+        sha: str,
+        branch: str,
+        *,
+        joined: dict[str, dict[str, Any]] | None = None,
+        queued: float = 0.0,
     ) -> None:
         self.ctx = ctx
         self.sha = sha
         self.branch = branch
         self.tracks = [Track(need) for need in needs]
+        self.joined = joined is not None
+        for track in self.tracks if joined else []:
+            track.update(joined[track.need.path])
+            track.run_id = text_of(track.payload, "databaseId")
         self.retries = 0
         self.note = ""
         self.started = self.looked = time.monotonic()
-        self.queued = 0.0
+        self.queued = queued
         self.running = False
-        ctx.limit = self.started + ctx.deadlines["queue"]
+        ctx.limit = self.started + ctx.deadlines["queue"] - queued
         self.discovery_deadline = self.window()
 
     def window(self) -> float:
@@ -1498,7 +1531,8 @@ class Follow:
                     note = self.settle(track) if track.run_id else self.note
                     if note:
                         waiting.append(f"{track.need.file}: {note}")
-            if not waiting:
+            # Without a result, another check's run is no use any more.
+            if not waiting or self.joined and self.code() == 2:
                 return self.code()
             wait_until = min(ctx.deadline, ctx.limit)
             missing = [track.need.file for track in self.tracks if not track.run_id]
@@ -1527,7 +1561,7 @@ class Follow:
 
     def code(self) -> int:
         codes = {track.verdict.code for track in self.tracks if track.verdict}
-        return 1 if 1 in codes else max(codes)
+        return 1 if 1 in codes else max(codes, default=0)
 
     def refresh(self, track: Track) -> None:
         viewed = view_run(
@@ -1569,6 +1603,12 @@ class Follow:
             )
             return ""
         verdict = evaluate_run(track.payload, track.need)
+        if verdict.misses and self.joined:
+            # Two checks must not ask for the same rerun, so its own check goes first.
+            if track.settle_deadline is None:
+                track.settle_deadline = self.settle_window()
+            if remaining(track.settle_deadline) > 0:
+                return f"{verdict.summary}; waiting for its own check to rerun it"
         if verdict.misses:
             blocker = self.retry(track, verdict.misses)
             if not blocker:
@@ -1633,11 +1673,14 @@ class Follow:
         )
 
     def rerun(self, track: Track, missed: tuple[dict[str, Any], ...]) -> str:
-        """Ask for one rerun: the single missed job, else the whole workflow."""
+        """Ask for one rerun: only the missed jobs, else the whole workflow."""
         ctx = self.ctx
-        requests: list[tuple[bool, list[str]]] = [(False, [track.run_id])]
         if len(missed) == 1:
-            requests.insert(0, (True, ["--job", text_of(missed[0], "databaseId")]))
+            partial_target = ["--job", text_of(missed[0], "databaseId")]
+        else:
+            # The rest passed or were skipped, so only the missed jobs count as failed.
+            partial_target = [track.run_id, "--failed"]
+        requests = [(True, partial_target), (False, [track.run_id])]
         self.retries += 1
         detail = ""
         for partial, target in requests:
@@ -1673,19 +1716,25 @@ class Green(NamedTuple):
     urls: tuple[str, ...]
 
 
-def same_tree_runs(ctx: Context, path: str, tree: str) -> list[dict[str, Any]]:
-    """Recent same-repository push runs of one workflow on exactly these files."""
+class Rebased(NamedTuple):
+    green: Green
+    old_base: str
+    new_base: str
+
+
+def recent_runs(ctx: Context, path: str) -> list[dict[str, Any]]:
+    """The last day's same-repository push runs of one workflow, newest first."""
     oldest = time.strftime(
         "%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - REUSE_SECONDS)
     )
-    matches = []
+    recent = []
     for page in range(1, REUSE_PAGES + 1):
         runs = list_runs(ctx, path, page=page) or []
         for run in runs:
             commit = run.get("head_commit")
             if (
                 isinstance(commit, dict)
-                and text_of(commit, "tree_id") == tree
+                and SHA.fullmatch(text_of(commit, "tree_id"))
                 and text_of(commit, "id") == text_of(run, "head_sha")
                 and SHA.fullmatch(text_of(run, "head_sha"))
                 and run_path(run) == path
@@ -1702,78 +1751,209 @@ def same_tree_runs(ctx: Context, path: str, tree: str) -> list[dict[str, Any]]:
                 and text_of(run, "created_at") >= oldest
                 and text_of(run, "updated_at")
             ):
-                matches.append(run)
+                recent.append(run)
         if len(runs) < 100 or text_of(runs[-1], "created_at") < oldest:
             break
-    return matches
+    return recent
 
 
-def find_green_tree(
-    ctx: Context, needs: tuple[Workflow, ...], tree: str
-) -> Green | None:
-    """A recent commit with these exact files that passed every requirement.
+def group_started(group: dict[str, dict[str, Any]]) -> str:
+    return min(text_of(run, "run_started_at") for run in group.values())
 
-    Every required workflow must be green for the same SHA and branch, and no
-    later run of the same files may have a real failure.
-    """
-    by_path = {need.path: need for need in needs}
-    runs = [run for path in by_path for run in same_tree_runs(ctx, path, tree)]
-    greens: dict[tuple[str, str], dict[str, dict[str, Any]]] = {}
-    for run in runs:
-        branch = text_of(run, "head_branch")
-        if text_of(run, "conclusion") == "success" and (
-            branch == LANDED_BRANCH or branch.startswith(SNAPSHOT_PREFIX)
-        ):
-            group = greens.setdefault((text_of(run, "head_sha"), branch), {})
-            group.setdefault(run_path(run), run)
-    complete = [(key, group) for key, group in greens.items() if set(group) == set(by_path)]
-    if not complete:
-        return None
 
-    def started(group: dict[str, dict[str, Any]]) -> str:
-        return min(text_of(run, "run_started_at") for run in group.values())
+class History:
+    """The last day's runs of every required workflow, whatever files they tested."""
 
-    def verdict(run: dict[str, Any]) -> Verdict:
-        viewed = view_run(ctx, text_of(run, "id"))
+    def __init__(self, ctx: Context, needs: tuple[Workflow, ...]) -> None:
+        self.ctx = ctx
+        self.needs = {need.path: need for need in needs}
+        self.runs = [run for path in self.needs for run in recent_runs(ctx, path)]
+
+    def of_tree(self, tree: str) -> list[dict[str, Any]]:
+        return [run for run in self.runs if run["head_commit"]["tree_id"] == tree]
+
+    def groups(
+        self, runs: list[dict[str, Any]]
+    ) -> dict[tuple[str, str], dict[str, dict[str, Any]]]:
+        """Runs by SHA and branch, where every required workflow has one."""
+        found: dict[tuple[str, str], dict[str, dict[str, Any]]] = {}
+        for run in runs:
+            branch = text_of(run, "head_branch")
+            if branch == LANDED_BRANCH or branch.startswith(SNAPSHOT_PREFIX):
+                group = found.setdefault((text_of(run, "head_sha"), branch), {})
+                group.setdefault(run_path(run), run)
+        return {key: group for key, group in found.items() if set(group) == set(self.needs)}
+
+    def view(self, run: dict[str, Any]) -> dict[str, Any]:
+        viewed = view_run(self.ctx, text_of(run, "id"))
         if not identity_matches(
             viewed, text_of(run, "head_sha"), text_of(run, "head_branch")
         ):
             raise Unrun(f"run {text_of(run, 'id')} does not match its listing")
-        return evaluate_run(viewed, by_path[run_path(run)])
+        return viewed
 
-    (sha, branch), newest = max(complete, key=lambda item: started(item[1]))
-    for run in runs:
-        if (
-            text_of(run, "conclusion") != "success"
-            and text_of(run, "updated_at") >= started(newest)
-            and verdict(run).code == 1
-        ):
-            log(f"a later run of the same files failed: {text_of(run, 'html_url')}")
+    def verdict(self, run: dict[str, Any]) -> Verdict:
+        return evaluate_run(self.view(run), self.needs[run_path(run)])
+
+    def failed_since(self, tree: str, start: str) -> bool:
+        """Whether a run of these files really failed at or after this time."""
+        for run in self.of_tree(tree):
+            if (
+                text_of(run, "conclusion") != "success"
+                and text_of(run, "updated_at") >= start
+                and self.verdict(run).code == 1
+            ):
+                log(f"a run of the same files failed: {text_of(run, 'html_url')}")
+                return True
+        return False
+
+    def green(self, tree: str) -> Green | None:
+        """A recent commit with these exact files that passed every requirement.
+
+        Every required workflow must be green for the same SHA and branch, and no
+        later run of the same files may have a real failure.
+        """
+        passed = [r for r in self.of_tree(tree) if text_of(r, "conclusion") == "success"]
+        complete = self.groups(passed)
+        if not complete:
             return None
-    if any(verdict(run).code != 0 for run in newest.values()):
+        (sha, branch), newest = max(
+            complete.items(), key=lambda item: group_started(item[1])
+        )
+        if self.failed_since(tree, group_started(newest)):
+            return None
+        if any(self.verdict(run).code != 0 for run in newest.values()):
+            return None
+        return Green(
+            sha, branch, tuple(text_of(run, "html_url") for run in newest.values())
+        )
+
+    def rebased(self, tree: str, head: str) -> Rebased | None:
+        """A green snapshot that a conflict-free rebase turns into these files."""
+        new_base = landed_base(self.ctx, head)
+        if not new_base:
+            return None
+        passed = [run for run in self.runs if text_of(run, "conclusion") == "success"]
+        for (sha, branch), group in self.groups(passed).items():
+            if branch == LANDED_BRANCH:
+                continue
+            old_base = landed_base(self.ctx, sha)
+            if (
+                not old_base
+                or not is_ancestor(self.ctx, old_base, new_base)
+                or merged_tree(self.ctx, old_base, sha, new_base) != tree
+            ):
+                continue
+            # These files are only untested, so a run of them that failed decides.
+            if self.failed_since(tree, ""):
+                return None
+            tested = next(iter(group.values()))["head_commit"]["tree_id"]
+            green = self.green(tested)
+            if green is not None and green.sha == sha:
+                return Rebased(green, old_base, new_base)
         return None
-    return Green(sha, branch, tuple(text_of(run, "html_url") for run in newest.values()))
+
+    def unfinished(
+        self, tree: str
+    ) -> tuple[str, str, dict[str, dict[str, Any]]] | None:
+        """The oldest commit whose runs of these files are still going, all well."""
+        groups = self.groups(self.of_tree(tree))
+        for (sha, branch), group in sorted(
+            groups.items(), key=lambda item: group_started(item[1])
+        ):
+            if all(text_of(run, "status") == "completed" for run in group.values()):
+                continue
+            viewed = {path: self.view(run) for path, run in group.items()}
+            codes = {
+                evaluate_run(payload, self.needs[path]).code
+                for path, payload in viewed.items()
+                if text_of(payload, "status") == "completed"
+                or real_failures(jobs_of(payload), self.needs[path])
+            }
+            if codes <= {0}:
+                return sha, branch, viewed
+        return None
 
 
-def reuse_green_tree(
-    ctx: Context, needs: tuple[Workflow, ...], tree: str
-) -> Green | None:
-    """find_green_tree, except that a failed lookup is only a miss."""
-    log(f"looking for a recent green run of tree {tree}")
+def landed_base(ctx: Context, commit: str) -> str:
+    """The newest origin/master commit this one is built on, or "" if unknown."""
+    found = ctx.try_git("merge-base", commit, f"refs/remotes/origin/{LANDED_BRANCH}")
+    base = found.stdout.strip()
+    return base if found.returncode == 0 and SHA.fullmatch(base) else ""
+
+
+def is_ancestor(ctx: Context, older: str, newer: str) -> bool:
+    return ctx.try_git("merge-base", "--is-ancestor", older, newer).returncode == 0
+
+
+def merged_tree(ctx: Context, base: str, ours: str, theirs: str) -> str:
+    """The files of a conflict-free merge, or "" for a conflict or a git before 2.40."""
+    merged = ctx.try_git(
+        "merge-tree", "--write-tree", f"--merge-base={base}", ours, theirs
+    )
+    return merged.stdout.strip() if merged.returncode == 0 else ""
+
+
+def lookup(ctx: Context, find: Callable[[], Any]) -> Any:
+    """What find returns, or None: a failed search for earlier runs is only a miss."""
     try:
-        green = find_green_tree(ctx, needs, tree)
+        return find()
     except Unrun as error:
         if ctx.runner.stop.is_set():
             raise
         log(f"cannot reuse an earlier run: {error}")
         return None
-    if green is None:
-        log("no reusable green run")
-        return None
-    log(f"the same files already passed at tested SHA {green.sha} on {green.branch}")
+
+
+def read_history(ctx: Context, needs: tuple[Workflow, ...], tree: str) -> History | None:
+    log(f"looking for a recent green run of tree {tree}")
+    return lookup(ctx, lambda: History(ctx, needs))
+
+
+def print_green(green: Green) -> None:
+    log(f"tested SHA {green.sha} on {green.branch}")
     for url in green.urls:
         log(f"verified run {url}")
-    return green
+
+
+def reuse_green_tree(ctx: Context, history: History | None, tree: str) -> bool:
+    green = lookup(ctx, lambda: history.green(tree)) if history else None
+    if green is None:
+        log("no reusable green run")
+        return False
+    log("the same files already passed")
+    print_green(green)
+    return True
+
+
+def reuse_rebased_snapshot(
+    ctx: Context, history: History | None, tree: str, head: str
+) -> bool:
+    found = lookup(ctx, lambda: history.rebased(tree, head)) if history else None
+    if found is None:
+        return False
+    log("a conflict-free rebase of a green snapshot gives exactly these files")
+    print_green(found.green)
+    log(f"tested on base {found.old_base}")
+    log(f"rebased onto   {found.new_base}")
+    log(
+        "nobody has tested the combined files: push them, then run "
+        f"{REPOS[ctx.repo]['invocation']} --landed, which must pass"
+    )
+    return True
+
+
+def join_unfinished(
+    ctx: Context, needs: tuple[Workflow, ...], history: History | None, tree: str
+) -> Follow | None:
+    found = lookup(ctx, lambda: history.unfinished(tree)) if history else None
+    if found is None:
+        return None
+    sha, branch, runs = found
+    log(f"joining an unfinished run of the same files at SHA {sha} on {branch}")
+    for payload in runs.values():
+        log(f"following run {text_of(payload, 'url')}")
+    return Follow(ctx, needs, sha, branch, joined=runs)
 
 
 def push_snapshot(
@@ -1824,6 +2004,8 @@ class Session:
         self.runner = runner
         self.ctx: Context | None = None
         self.follow: Follow | None = None
+        # Another check's run that this one followed to a pass or a failure.
+        self.joined: Follow | None = None
         self.tempdir: tempfile.TemporaryDirectory[str] | None = None
         self.branch = ""
         self.snapshot = ""
@@ -1893,9 +2075,23 @@ def check_snapshot(session: Session, ctx: Context, fresh: bool) -> int:
         raise Unrun("refusing to put the temporary index inside the checkout")
     tree = snapshot_tree(ctx, head, temp_path / "index")
     needs = read_gate(ctx, tree)
-    if not fresh and reuse_green_tree(ctx, needs, tree):
-        log("nothing was pushed; use --fresh to force a new run")
-        return 0
+    queued = 0.0
+    if not fresh:
+        history = read_history(ctx, needs, tree)
+        if reuse_green_tree(ctx, history, tree) or reuse_rebased_snapshot(
+            ctx, history, tree, head
+        ):
+            log("nothing was pushed; use --fresh to force a new run")
+            return 0
+        joined = join_unfinished(ctx, needs, history, tree)
+        if joined is not None:
+            session.follow = joined
+            code = joined.run()
+            if code != 2:
+                session.joined = joined
+                return code
+            queued = joined.queued
+            log("the joined run ended without a result; pushing a snapshot instead")
     invocation = secrets.token_hex(16)
     session.branch = f"{SNAPSHOT_PREFIX}{invocation}"
     session.snapshot = snapshot_commit(ctx, tree, head, invocation)
@@ -1903,6 +2099,10 @@ def check_snapshot(session: Session, ctx: Context, fresh: bool) -> int:
     log(f"snapshot SHA {session.snapshot}")
     log(f"remote branch {session.branch}")
     log("pushing create-only ref (checkout, HEAD, and index are unchanged)")
+    # Cleanup cancels the runs session.follow finds, even if a signal ends the push.
+    session.follow = Follow(
+        ctx, needs, session.snapshot, session.branch, queued=queued
+    )
     session.pushed = True
     push_snapshot(
         ctx.runner,
@@ -1912,7 +2112,6 @@ def check_snapshot(session: Session, ctx: Context, fresh: bool) -> int:
         ctx.deadlines,
         ctx.deadline,
     )
-    session.follow = Follow(ctx, needs, session.snapshot, session.branch)
     return session.follow.run()
 
 
@@ -1929,7 +2128,11 @@ def check_landed(session: Session, ctx: Context, revision: str, fresh: bool) -> 
     own = [evaluate_run(track.payload, track.need).code for track in follow.tracks]
     if not fresh and 1 in own:
         log("the landed commit already has a real failure; not reusing another run")
-    elif not fresh and any(own) and reuse_green_tree(ctx, needs, tree):
+    elif (
+        not fresh
+        and any(own)
+        and reuse_green_tree(ctx, read_history(ctx, needs, tree), tree)
+    ):
         log(
             "only the files matched: this does not verify the landed commit's bundle "
             f"stamp, which {LANDED_BRANCH} CI still checks"
@@ -1942,20 +2145,7 @@ def on_master(ctx: Context, sha: str) -> bool:
     if remote_sha(ctx.runner, ctx.root, LANDED_BRANCH, ctx.timeout()) == sha:
         return True
     # Master may have moved on. A push also updates the local tracking ref.
-    ancestor = run_command(
-        ctx.runner,
-        [
-            "git",
-            "-C",
-            str(ctx.root),
-            "merge-base",
-            "--is-ancestor",
-            sha,
-            f"refs/remotes/origin/{LANDED_BRANCH}",
-        ],
-        timeout=ctx.timeout(),
-    )
-    return ancestor.returncode == 0
+    return is_ancestor(ctx, sha, f"refs/remotes/origin/{LANDED_BRANCH}")
 
 
 def cancel_unfinished(session: Session, ctx: Context) -> list[Track]:
@@ -1981,11 +2171,35 @@ def cancel_unfinished(session: Session, ctx: Context) -> list[Track]:
     return stuck
 
 
+def delete_joined_branch(ctx: Context, joined: Follow) -> None:
+    """Delete a finished run's branch, in case its own check did not live to do it."""
+    if not joined.branch.startswith(SNAPSHOT_PREFIX) or any(
+        track.unfinished for track in joined.tracks
+    ):
+        return
+    try:
+        delete_remote_ref(
+            ctx.runner,
+            ctx.root,
+            joined.branch,
+            joined.sha,
+            ctx.deadlines,
+            time.monotonic() + ctx.deadlines["cleanup"],
+        )
+        log(f"the joined run's branch {joined.branch} is gone")
+    except Exception as error:  # noqa: BLE001
+        # The branch belongs to the other check, so this does not change the result.
+        log_err(f"left the joined run's branch behind: {error}")
+        log_err(recover_command(joined.branch))
+
+
 def clean_up(session: Session) -> str:
     """Remove what this check created; return an error if that is unverified."""
     ctx = session.ctx
     error_text = ""
     stuck: list[Track] = []
+    if session.joined is not None and ctx is not None:
+        delete_joined_branch(ctx, session.joined)
     if session.pushed and ctx is not None:
         try:
             stuck = cancel_unfinished(session, ctx)
