@@ -7,10 +7,11 @@
 
 use crate::highlights::fake_clip::{failure_response, FakeClip};
 use crate::support::*;
+use fs2::FileExt;
 use sha2::Digest;
 use std::collections::BTreeSet;
 use std::fs;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const NOW: &str = "2026-10-07 13:40:00";
 const ARTICLE_URL: &str = "https://example.com/post";
@@ -68,6 +69,24 @@ fn queued_job_ids(temp: &TempDir) -> BTreeSet<String> {
                 .map(|stem| stem.to_string_lossy().into_owned())
         })
         .collect()
+}
+
+/// Wait until a kicked worker has settled every job and released the lock it
+/// holds for its whole pass. Until then it can write into the test's
+/// directory, even after the test has removed it.
+fn wait_for_worker(temp: &TempDir) {
+    let lock_path = state_dir(temp).join("bob-cli/ref/jobs/worker.lock");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let finished = queued_files(temp).is_empty()
+            && fs::File::open(&lock_path)
+                .is_ok_and(|lock| lock.try_lock_exclusive().is_ok());
+        if finished {
+            return;
+        }
+        assert!(Instant::now() < deadline, "kicked worker never finished");
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 fn capture(
@@ -1556,9 +1575,17 @@ fn capture_with_kick_returns_before_the_clip_finishes() {
     let vault = temp.path().join("vault");
     fs::create_dir_all(&vault).expect("create vault");
     // A slow adapter: if the kick held the call's pipes open, this
-    // capture would take the whole sleep to return.
+    // capture would take the whole wait to return. The test ends the wait
+    // early once it has seen the capture return.
     let slow = temp.path().join("slow-clip.sh");
-    write_executable(&slow, "#!/bin/sh\nsleep 20\n");
+    let release = temp.path().join("release-clip");
+    write_executable(
+        &slow,
+        &format!(
+            "#!/bin/sh\ntries=0\nwhile [ ! -e {} ] && [ $tries -lt 200 ]; do\n  sleep 0.1\n  tries=$((tries + 1))\ndone\n",
+            shell_single_quote(path_str(&release))
+        ),
+    );
     let curl = write_article_curl(temp.path());
 
     let started = Instant::now();
@@ -1585,6 +1612,9 @@ fn capture_with_kick_returns_before_the_clip_finishes() {
         BTreeSet::from([job_id.to_string()]),
         "pending/running jobs must contain exactly the capture's queued id; {json}"
     );
+
+    fs::write(&release, "").expect("release the slow adapter");
+    wait_for_worker(&temp);
 }
 
 #[test]

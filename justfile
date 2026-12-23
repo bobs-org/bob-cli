@@ -78,10 +78,15 @@ test: (_banner "32" "🧪" "TEST")
 
 # Canonical verification gate: formatting, lints, then every test binary
 # (lib, all tests/* binaries, doctests) even when one binary fails.
-check: (_banner "32" "✅" "CHECK")
+# SASE agents run it as `sase tool run check`; see docs/develop/build.md.
+check: (_require-tool-run "check") (_banner "32" "✅" "CHECK")
     cargo fmt --all -- --check
     cargo clippy --workspace --all-targets --all-features -- {{rustc_gate}} {{clippy_gate}}
     RUST_TEST_THREADS={{test_threads}} cargo test --workspace --no-fail-fast
+
+# Refuse a raw recipe run from a SASE agent; everyone else passes through.
+_require-tool-run name:
+    @tools/require_tool_run {{name}}
 
 # Render a themed section banner: blank line, bold colored title + icon, colored rule.
 # Emits ANSI styling on a TTY and clean plain text when output is piped/redirected.

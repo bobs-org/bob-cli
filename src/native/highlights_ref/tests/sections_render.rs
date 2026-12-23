@@ -681,7 +681,7 @@ fn section_tasks_use_section_links_and_keep_processed_ids() {
     assert_eq!(candidates[0].source_block_id, "s-memory");
     // Rendered source link uses the section block.
     let link = annotation_task_source_link(
-        &test_config_for_bob_dir(bob_dir.clone()),
+        &test_config_for_bob_dir(bob_dir.to_path_buf()),
         &candidates[0],
     );
     assert!(link.contains("#^s-memory"), "{link}");

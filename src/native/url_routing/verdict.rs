@@ -215,20 +215,13 @@ fn vault_relative(bob_dir: &Path, path: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, path::PathBuf};
+    use std::fs;
 
     use super::*;
-    use crate::native::url_routing::classify_token;
+    use crate::native::{test_dir::TestDir, url_routing::classify_token};
 
-    fn test_vault(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "bob-verdict-test-{}-{}-{name}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|duration| duration.as_nanos())
-                .unwrap_or(0),
-        ));
+    fn test_vault(name: &str) -> TestDir {
+        let dir = TestDir::new(&format!("bob-verdict-test-{name}-"));
         fs::create_dir_all(dir.join("ref/papers")).expect("ref dir");
         fs::create_dir_all(dir.join("xlib/blogs")).expect("xlib dir");
         dir
@@ -285,15 +278,7 @@ mod tests {
 
     #[test]
     fn missing_ref_dir_counts_as_empty() {
-        let vault = std::env::temp_dir().join(format!(
-            "bob-verdict-test-{}-{}-missing",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|duration| duration.as_nanos())
-                .unwrap_or(0),
-        ));
-        fs::create_dir_all(&vault).expect("vault dir");
+        let vault = TestDir::new("bob-verdict-test-missing-");
         let fresh = intent("https://example.com/fresh");
         let verdicts = library_verdicts(&vault, &[&fresh]);
         assert_eq!(verdicts[0].verdict, Verdict::NotFound);

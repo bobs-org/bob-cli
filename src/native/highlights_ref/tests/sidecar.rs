@@ -77,7 +77,7 @@ Comment: Compare this figure.
         path: sidecar_path,
         annotations,
     };
-    let config = test_config_for_bob_dir(bob_dir.clone());
+    let config = test_config_for_bob_dir(bob_dir.to_path_buf());
     let pdf = bob_dir.join("lib/books/figures.pdf");
     let ref_note = bob_dir.join("ref/books/figures.md");
     let note = super::ParsedNote::empty();
@@ -137,7 +137,7 @@ Comment: Compare this figure.
 #[test]
 fn image_block_id_is_stable_across_asset_renames() {
     let bob_dir = temp_bob_dir("image-id");
-    let config = test_config_for_bob_dir(bob_dir.clone());
+    let config = test_config_for_bob_dir(bob_dir.to_path_buf());
     let pdf = bob_dir.join("lib/books/figures.pdf");
     let ref_note = bob_dir.join("ref/books/figures.md");
     let note = super::ParsedNote::empty();
@@ -198,7 +198,7 @@ fn image_block_id_is_stable_across_asset_renames() {
 #[test]
 fn missing_image_asset_error_points_at_textbundle_export() {
     let bob_dir = temp_bob_dir("image-missing");
-    let config = test_config_for_bob_dir(bob_dir.clone());
+    let config = test_config_for_bob_dir(bob_dir.to_path_buf());
     let pdf = bob_dir.join("lib/books/missing.pdf");
     let ref_note = bob_dir.join("ref/books/missing.md");
     let sidecar = super::SidecarInput {

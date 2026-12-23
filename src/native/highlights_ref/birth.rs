@@ -425,6 +425,7 @@ pub(super) fn reading_from_note_frontmatter(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::native::test_dir::TestDir;
 
     fn test_config(root: &Path) -> Config {
         Config {
@@ -435,15 +436,8 @@ mod tests {
         }
     }
 
-    fn temp_root(case: &str) -> std::path::PathBuf {
-        let root = std::env::temp_dir().join(format!(
-            "bob-birth-{}-{}-{case}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|duration| duration.as_nanos())
-                .unwrap_or(0),
-        ));
+    fn temp_root(case: &str) -> TestDir {
+        let root = TestDir::new(&format!("bob-birth-{case}-"));
         std::fs::create_dir_all(root.join("ref/papers")).expect("ref dir");
         std::fs::create_dir_all(root.join("lib/papers")).expect("lib dir");
         std::fs::create_dir_all(root.join("xlib/papers")).expect("xlib dir");

@@ -1253,6 +1253,8 @@ printf 'race' > "$FAKE_LISTEN_TOUCH"
         .env("FAKE_LISTEN_TOUCH", &race_target)
         .env("PATH", path_with_prefix(&listen_bin));
     collection_env(&mut command, &curl, &curl_root, &log, &fake.path);
+    let tmpdir = short_tmpdir();
+    command.env("TMPDIR", tmpdir.path());
     let output = command.output().expect("run post-listen collision");
     assert_eq!(output.status.code(), Some(1), "{}", format_output(&output));
     let diagnostic = format!("{}{}", stdout(&output), stderr(&output));
@@ -9138,6 +9140,8 @@ rm -f "$FAKE_LISTEN_REMOVE_TARGET"
         .env("FAKE_LISTEN_REMOVE_TARGET", &note)
         .env("PATH", path_with_prefix(&listen_bin));
     collection_env(&mut overwrite, &curl, &curl_root, &log, &fake.path);
+    let tmpdir = short_tmpdir();
+    overwrite.env("TMPDIR", tmpdir.path());
     let output = overwrite.output().expect("overwrite with concurrent edit");
     assert_ne!(
         output.status.code(),

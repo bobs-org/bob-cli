@@ -658,11 +658,9 @@ pub(crate) fn serialize_txn(
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use super::*;
     use crate::native::bank::identity::{sha256_hex, transaction_key};
-    use crate::native::pref_journal;
+    use crate::native::{pref_journal, test_dir::TestDir};
 
     fn ts() -> DateTime<FixedOffset> {
         DateTime::parse_from_rfc3339("2026-11-12T12:00:00-05:00").unwrap()
@@ -672,17 +670,8 @@ mod tests {
         NaiveDate::from_ymd_opt(2026, 11, day).unwrap()
     }
 
-    fn temp_vault(label: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!(
-            "bob-bank-journal-{label}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("clock")
-                .as_nanos()
-        ));
-        fs::create_dir_all(&root).expect("vault");
-        root
+    fn temp_vault(label: &str) -> TestDir {
+        TestDir::new(&format!("bob-bank-journal-{label}-"))
     }
 
     fn append(vault: &Path, host: &str, line: &str) {

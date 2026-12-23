@@ -1,5 +1,6 @@
 //! Shared fixtures for highlights_ref unit tests.
 use super::*;
+use crate::native::test_dir::TestDir;
 
 use std::{
     fs,
@@ -35,12 +36,8 @@ fn test_config_for_bob_dir(bob_dir: PathBuf) -> Config {
     }
 }
 
-fn temp_bob_dir(name: &str) -> PathBuf {
-    tempfile::Builder::new()
-        .prefix(&format!("bob-cli-highlights-ref-{name}-"))
-        .tempdir()
-        .expect("create temp bob dir")
-        .keep()
+fn temp_bob_dir(name: &str) -> TestDir {
+    TestDir::new(&format!("bob-cli-highlights-ref-{name}-"))
 }
 
 fn write_test_file(path: &Path, contents: &str) {

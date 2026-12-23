@@ -24,7 +24,7 @@ fn highlight_identity_survives_insertion_and_underline_absorption() {
     let bob_dir = temp_bob_dir("highlight-identity-insert");
     let pdf = bob_dir.join("lib/papers/example.pdf");
     let ref_note = bob_dir.join("ref/papers/example.md");
-    let config = test_config_for_bob_dir(bob_dir.clone());
+    let config = test_config_for_bob_dir(bob_dir.to_path_buf());
 
     let first_sidecar = SidecarInput {
         path: bob_dir.join("lib/papers/example.md"),
@@ -189,7 +189,7 @@ fn heading_shaped_quote_wrap_remints_highlight_id() {
     let bob_dir = temp_bob_dir("highlight-quote-heading-remint");
     let pdf = bob_dir.join("lib/papers/quote-heading.pdf");
     let ref_note = bob_dir.join("ref/papers/quote-heading.md");
-    let config = test_config_for_bob_dir(bob_dir.clone());
+    let config = test_config_for_bob_dir(bob_dir.to_path_buf());
 
     let truncated_sidecar = SidecarInput {
         path: bob_dir.join("lib/papers/quote-heading.md"),
@@ -296,7 +296,7 @@ fn color_grouped_quote_fix_remints_highlight_id() {
     let bob_dir = temp_bob_dir("highlight-color-grouped-remint");
     let pdf = bob_dir.join("lib/papers/color-grouped.pdf");
     let ref_note = bob_dir.join("ref/papers/color-grouped.md");
-    let config = test_config_for_bob_dir(bob_dir.clone());
+    let config = test_config_for_bob_dir(bob_dir.to_path_buf());
 
     let truncated_sidecar = SidecarInput {
         path: bob_dir.join("lib/papers/color-grouped.md"),
@@ -377,7 +377,7 @@ fn highlight_identity_handles_duplicates_comments_legacy_and_folds() {
     let bob_dir = temp_bob_dir("highlight-identity-vectors");
     let pdf = bob_dir.join("lib/papers/example.pdf");
     let ref_note = bob_dir.join("ref/papers/example.md");
-    let config = test_config_for_bob_dir(bob_dir.clone());
+    let config = test_config_for_bob_dir(bob_dir.to_path_buf());
 
     let dup_sidecar = SidecarInput {
         path: bob_dir.join("lib/papers/example.md"),

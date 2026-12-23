@@ -22,8 +22,25 @@ Run the canonical Rust gate from the repository root:
 just check
 ```
 
-This checks Rust formatting, Clippy, and all Rust tests. For Rust API documentation and
-doctests, also run:
+This checks Rust formatting, Clippy, and all Rust tests.
+
+SASE agents run the same gate through SASE:
+
+```bash
+sase tool run check
+```
+
+SASE limits how many checks run at once on a machine, and it can only count the ones
+started this way. So `just check` refuses a raw run when `SASE_AGENT` is set, before it
+compiles anything, and prints the command to use. People, CI, and SASE monitors are not
+affected. If the tool itself is broken, an agent can name a reason and run the recipe
+directly:
+
+```bash
+SASE_TOOL_BYPASS='<reason>' just check
+```
+
+For Rust API documentation and doctests, also run:
 
 ```bash
 cargo doc --locked --no-deps

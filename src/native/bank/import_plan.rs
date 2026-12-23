@@ -2090,14 +2090,7 @@ mod tests {
         .expect("plan");
         // Record the plan's events through the real journal loader so the
         // replay snapshot carries preimages and masking exactly as written.
-        let root = std::env::temp_dir().join(format!(
-            "bob-bank-replay-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("clock")
-                .as_nanos()
-        ));
+        let root = crate::native::test_dir::TestDir::new("bob-bank-replay-");
         let dir = root.join(".bob/bank");
         fs::create_dir_all(&dir).expect("journal dir");
         let body = first.journal_events.join("");

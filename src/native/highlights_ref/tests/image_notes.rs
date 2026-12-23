@@ -336,7 +336,7 @@ fn render_image_selection_plus_image_note() {
     );
     let shot = bob_dir.join("shot.png");
     write_test_bytes(&shot, b"png-bytes");
-    let config = test_config_for_bob_dir(bob_dir.clone());
+    let config = test_config_for_bob_dir(bob_dir.to_path_buf());
     let pdf = bob_dir.join("lib/papers/example.pdf");
     let ref_note = bob_dir.join("ref/papers/example.md");
     let sidecar = SidecarInput {
@@ -431,7 +431,7 @@ fn block_ids_and_tasks_ignore_image_note_lines() {
         without.block_ids_by_annotation_order,
         with.block_ids_by_annotation_order
     );
-    let config = test_config_for_bob_dir(bob_dir.clone());
+    let config = test_config_for_bob_dir(bob_dir.to_path_buf());
     let pdf = bob_dir.join("lib/papers/example.pdf");
     let ref_note = bob_dir.join("ref/papers/example.md");
     let sidecar_without = SidecarInput {

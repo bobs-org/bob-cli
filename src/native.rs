@@ -221,6 +221,8 @@ pub(crate) mod task_todos;
 mod task_warning_row;
 mod templater;
 #[cfg(test)]
+pub(crate) mod test_dir;
+#[cfg(test)]
 pub(crate) mod test_stub;
 pub(crate) mod url_routing;
 mod vault_block_merge;

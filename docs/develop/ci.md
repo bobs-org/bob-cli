@@ -164,6 +164,10 @@ just check
 `just lint` is Clippy only (the CI lint job also checks formatting). `just check` runs
 format, the shared Clippy gate, and `cargo test --no-fail-fast`.
 
+SASE agents run `sase tool run check` instead of `just check`. A guard in
+`tools/require_tool_run` refuses the raw recipe; [Build the docs](build.md#bob-cli)
+explains it and its bypass. The guard does nothing in CI, where `SASE_AGENT` is not set.
+
 `just test` and `just check` run each test binary with at most 16 test threads
 (fewer on hosts with fewer logical CPUs); export `RUST_TEST_THREADS` to override.
 The shared test spawn helpers also set `BOB_MAX_THREADS=2` on the `bob` children

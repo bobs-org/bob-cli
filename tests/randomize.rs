@@ -6,6 +6,7 @@
 //! this file stays self-contained instead of growing that file.
 
 mod exec_stub;
+mod test_isolation;
 
 use std::{
     ffi::OsStr,
@@ -65,10 +66,7 @@ fn bob_command() -> Command {
     command.env("BOB_CONFIG_FILE", TEST_MISSING_CONFIG_FILE);
     // Cap worker pools: libtest already runs these tests in parallel.
     command.env("BOB_MAX_THREADS", "2");
-    let nonce = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let isolation = std::env::temp_dir()
-        .join(format!("bob-cli-test-iso-{}-{nonce}", std::process::id()));
-    let _ = fs::create_dir_all(&isolation);
+    let isolation = test_isolation::isolation_dir();
     command.env("BOB_VAULT_SYNC_LOCK_FILE", isolation.join("bob_sync.lock"));
     command.env("XDG_STATE_HOME", isolation.join("state"));
     command

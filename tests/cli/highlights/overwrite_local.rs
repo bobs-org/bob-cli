@@ -2029,8 +2029,10 @@ fn local_pdf_overwrite_listen_failure_after_narration_keeps_scratch() {
     let source = source_pdf(&fixture, TITLE);
     let bin = write_fake_sase(fixture.temp.path());
     let log = fixture.temp.path().join("listen.log");
+    let tmpdir = short_tmpdir();
     let output = overwrite_command(&fixture, &source)
         .arg("-L")
+        .env("TMPDIR", tmpdir.path())
         .env("PATH", path_with_prefix(&bin))
         .env(
             "BOB_HIGHLIGHTS_LISTEN_COMMAND",
@@ -2093,8 +2095,10 @@ if [ -n "$pdf_path" ]; then printf 'corrupt' > "$pdf_path"; fi
     );
     let log = fixture.temp.path().join("listen.log");
     let source = source_pdf(&fixture, TITLE);
+    let tmpdir = short_tmpdir();
     let output = overwrite_command(&fixture, &source)
         .arg("-L")
+        .env("TMPDIR", tmpdir.path())
         .env("PATH", path_with_prefix(&bin))
         .env(
             "BOB_HIGHLIGHTS_LISTEN_COMMAND",

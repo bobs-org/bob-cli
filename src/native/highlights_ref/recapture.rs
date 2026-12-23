@@ -1736,14 +1736,10 @@ fn note_highlights(bob_dir: &Path, relative: &str) -> Option<u64> {
 mod tests {
     use super::*;
     use crate::native::highlights_ref::force::ForceMode;
-    use std::path::PathBuf;
+    use crate::native::test_dir::TestDir;
 
-    fn unique_root(case: &str) -> PathBuf {
-        let root = tempfile::Builder::new()
-            .prefix(&format!("bob-recapture-{case}-"))
-            .tempdir()
-            .expect("create recapture test dir")
-            .keep();
+    fn unique_root(case: &str) -> TestDir {
+        let root = TestDir::new(&format!("bob-recapture-{case}-"));
         std::fs::create_dir_all(root.join("ref/papers")).expect("ref dir");
         std::fs::create_dir_all(root.join("ref/blogs")).expect("ref dir");
         std::fs::create_dir_all(root.join("lib/papers")).expect("lib dir");

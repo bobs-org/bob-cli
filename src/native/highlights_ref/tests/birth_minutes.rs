@@ -29,10 +29,11 @@ fn opts(birth_minute: Option<NaiveDateTime>) -> SyncOptions {
     }
 }
 
-fn seed(name: &str) -> Config {
-    let config = test_config_for_bob_dir(temp_bob_dir(name));
+fn seed(name: &str) -> (TestDir, Config) {
+    let bob = temp_bob_dir(name);
+    let config = test_config_for_bob_dir(bob.to_path_buf());
     write_test_file(&config.bob_dir.join("obsidian.md"), AREA_NOTE);
-    config
+    (bob, config)
 }
 
 fn file_pdf(config: &Config, rel: &str, marker: &str, options: SyncOptions) {
@@ -54,7 +55,7 @@ fn task_line(config: &Config, note: &str, block: &str) -> String {
 
 #[test]
 fn create_birth_stamps_the_reading_task_from_the_producer_minute() {
-    let config = seed("birth-minute-open");
+    let (_bob, config) = seed("birth-minute-open");
     file_pdf(&config, "lib/alpha.pdf", WIP_MARKER, opts(Some(minute())));
     assert_eq!(
         task_line(&config, "obsidian.md", "^ref-alpha"),
@@ -64,7 +65,7 @@ fn create_birth_stamps_the_reading_task_from_the_producer_minute() {
 
 #[test]
 fn born_closed_create_births_carry_the_minute_and_no_closed_at() {
-    let config = seed("birth-minute-closed");
+    let (_bob, config) = seed("birth-minute-closed");
     file_pdf(&config, "lib/read.pdf", READ_MARKER, opts(Some(minute())));
     file_pdf(
         &config,
@@ -84,7 +85,7 @@ fn born_closed_create_births_carry_the_minute_and_no_closed_at() {
 
 #[test]
 fn scan_births_without_a_producer_minute_stay_date_only() {
-    let config = seed("birth-minute-scan");
+    let (_bob, config) = seed("birth-minute-scan");
     file_pdf(&config, "lib/alpha.pdf", WIP_MARKER, opts(None));
     let line = task_line(&config, "obsidian.md", "^ref-alpha");
     assert!(!line.contains("created_at"), "{line}");
@@ -93,7 +94,7 @@ fn scan_births_without_a_producer_minute_stay_date_only() {
 
 #[test]
 fn reopen_insert_stays_date_only_even_with_a_producer_minute() {
-    let config = seed("birth-minute-reopen");
+    let (_bob, config) = seed("birth-minute-reopen");
     file_pdf(&config, "lib/again.pdf", READ_MARKER, opts(None));
     // Archive the closed line the way the done archiver does.
     let parent = config.bob_dir.join("obsidian.md");
@@ -128,7 +129,7 @@ fn reopen_insert_stays_date_only_even_with_a_producer_minute() {
 
 #[test]
 fn create_book_birth_stamps_the_owner_and_scan_book_birth_does_not() {
-    let config = seed("birth-minute-book");
+    let (_bob, config) = seed("birth-minute-book");
     let mut stamped = opts(Some(minute()));
     stamped.book_birth = Some(BookBirthRequest::Automatic);
     file_pdf(&config, "lib/books/ideas.pdf", BOOK_MARKER, stamped);
@@ -138,7 +139,7 @@ fn create_book_birth_stamps_the_owner_and_scan_book_birth_does_not() {
         "- [ ] Read [[ref/books/ideas|Ideas]]! #task #prj #ref [type:: READ] [created_at:: 2026-12-14T19:15] [created::2026-12-14] ^prj"
     );
 
-    let config = seed("birth-minute-book-scan");
+    let (_bob, config) = seed("birth-minute-book-scan");
     file_pdf(&config, "lib/books/ideas.pdf", BOOK_MARKER, opts(None));
     let owner = task_line(&config, "book_ideas.md", "^prj");
     assert!(!owner.contains("created_at"), "{owner}");

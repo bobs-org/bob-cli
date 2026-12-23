@@ -374,15 +374,10 @@ fn hard_link_unsupported(error: &io::Error) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::native::test_dir::TestDir;
 
-    fn temp_dir() -> PathBuf {
-        let path = std::env::temp_dir().join(format!(
-            "bob-clip-atomic-{}-{}",
-            std::process::id(),
-            TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(&path).expect("temporary directory");
-        path
+    fn temp_dir() -> TestDir {
+        TestDir::new("bob-clip-atomic-")
     }
 
     #[test]
@@ -401,7 +396,7 @@ mod tests {
             b"concurrent bytes"
         );
         assert_eq!(
-            fs::read_dir(dir).expect("temp directory").count(),
+            fs::read_dir(&dir).expect("temp directory").count(),
             1,
             "temporary file is removed after the refused install"
         );

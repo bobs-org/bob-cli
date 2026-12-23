@@ -476,13 +476,10 @@ pub(super) fn check_dedupe(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::native::test_dir::TestDir;
 
-    fn test_dir(name: &str) -> PathBuf {
-        tempfile::Builder::new()
-            .prefix(&format!("bob-sources-test-{name}-"))
-            .tempdir()
-            .expect("create sources test dir")
-            .keep()
+    fn test_dir(name: &str) -> TestDir {
+        TestDir::new(&format!("bob-sources-test-{name}-"))
     }
 
     fn test_config(root: &Path) -> Config {
@@ -546,7 +543,6 @@ mod tests {
                 error.message
             );
         }
-        fs::remove_dir_all(&root).ok();
     }
 
     #[test]
@@ -584,7 +580,6 @@ mod tests {
             legacy_hits(&recorded, "https://example.com/other").is_empty(),
             "other keys report no legacy hits"
         );
-        fs::remove_dir_all(&root).ok();
     }
 
     #[test]
@@ -611,7 +606,6 @@ mod tests {
             check_dedupe(&config, &recorded, &key, None, false)
                 .expect_err("each list value must refuse as already captured");
         }
-        fs::remove_dir_all(&root).ok();
     }
 
     #[test]
@@ -639,7 +633,6 @@ mod tests {
                 "each block-list value must refuse as already captured",
             );
         }
-        fs::remove_dir_all(&root).ok();
     }
 
     #[test]

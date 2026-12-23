@@ -1283,7 +1283,7 @@ mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
 
-    use crate::native::config::GmailSettings;
+    use crate::native::{config::GmailSettings, test_dir::TestDir};
 
     const BODY_SENTINEL: &str = "PRIVATE_BODY_SENTINEL_7f3a";
 
@@ -1675,7 +1675,7 @@ mod tests {
 
     #[test]
     fn crash_before_dispatch_restart_returns_to_draft() {
-        let vault = tempfile::tempdir().expect("vault").keep();
+        let vault = TestDir::new("bob-gmail-send-");
         let relative = Path::new("mail/2026/crash-before-dispatch.md");
         let body = format!("Hello {BODY_SENTINEL}.\n");
         write_compose_note(
@@ -1735,7 +1735,7 @@ mod tests {
 
     #[test]
     fn timeout_before_gmail_accepts_retains_sending() {
-        let vault = tempfile::tempdir().expect("vault").keep();
+        let vault = TestDir::new("bob-gmail-send-");
         let relative = Path::new("mail/2026/timeout-before-accept.md");
         write_compose_note(
             &vault,
@@ -1793,7 +1793,7 @@ mod tests {
 
     #[test]
     fn accepted_send_with_lost_response_acknowledges_unique_sent() {
-        let vault = tempfile::tempdir().expect("vault").keep();
+        let vault = TestDir::new("bob-gmail-send-");
         let relative = Path::new("mail/2026/lost-response.md");
         write_compose_note(
             &vault,
@@ -1896,7 +1896,7 @@ mod tests {
 
     #[test]
     fn draft_gone_with_unique_sent_acknowledges() {
-        let vault = tempfile::tempdir().expect("vault").keep();
+        let vault = TestDir::new("bob-gmail-send-");
         let relative = Path::new("mail/2026/unique-sent.md");
         write_compose_note(
             &vault,
@@ -1974,7 +1974,7 @@ mod tests {
 
     #[test]
     fn unrelated_old_sent_stays_unknown() {
-        let vault = tempfile::tempdir().expect("vault").keep();
+        let vault = TestDir::new("bob-gmail-send-");
         let relative = Path::new("mail/2026/old-sent.md");
         write_compose_note(
             &vault,
@@ -2053,7 +2053,7 @@ mod tests {
 
     #[test]
     fn ambiguous_sent_matches_stay_unknown() {
-        let vault = tempfile::tempdir().expect("vault").keep();
+        let vault = TestDir::new("bob-gmail-send-");
         let relative = Path::new("mail/2026/ambiguous-sent.md");
         write_compose_note(
             &vault,
@@ -2125,7 +2125,7 @@ mod tests {
 
     #[test]
     fn draft_gone_without_evidence_stays_unknown() {
-        let vault = tempfile::tempdir().expect("vault").keep();
+        let vault = TestDir::new("bob-gmail-send-");
         let relative = Path::new("mail/2026/no-evidence.md");
         write_compose_note(
             &vault,
@@ -2189,7 +2189,7 @@ mod tests {
 
     #[test]
     fn lookup_failure_retains_state_and_reports_typed_error() {
-        let vault = tempfile::tempdir().expect("vault").keep();
+        let vault = TestDir::new("bob-gmail-send-");
         let relative = Path::new("mail/2026/lookup-failure.md");
         write_compose_note(
             &vault,
@@ -2252,7 +2252,7 @@ mod tests {
 
     #[test]
     fn persist_intent_failure_sends_nothing() {
-        let vault = tempfile::tempdir().expect("vault").keep();
+        let vault = TestDir::new("bob-gmail-send-");
         let relative = Path::new("mail/2026/intent-failure.md");
         write_compose_note(
             &vault,
@@ -2287,7 +2287,7 @@ mod tests {
 
     #[test]
     fn malformed_state_is_a_typed_refusal() {
-        let vault = tempfile::tempdir().expect("vault").keep();
+        let vault = TestDir::new("bob-gmail-send-");
         let relative = Path::new("mail/2026/malformed-state.md");
         write_compose_note(
             &vault,
@@ -2314,7 +2314,7 @@ mod tests {
 
     #[test]
     fn acknowledge_persist_failure_stays_sending_without_finalize() {
-        let vault = tempfile::tempdir().expect("vault").keep();
+        let vault = TestDir::new("bob-gmail-send-");
         let relative = Path::new("mail/2026/ack-failure.md");
         write_compose_note(
             &vault,
@@ -2347,7 +2347,7 @@ mod tests {
         });
         // Concurrent source edit during dispatch makes the acknowledgement
         // unpersistable; the send stays `sending` and the finalizer never runs.
-        let vault_path = vault.clone();
+        let vault_path = vault.to_path_buf();
         let relative_path = relative.to_path_buf();
         *transport.on_send.lock().unwrap() = Some(Box::new(move || {
             let path = vault_path.join(&relative_path);
@@ -2379,7 +2379,7 @@ mod tests {
 
     #[test]
     fn race_two_dispatches_sends_once() {
-        let vault = tempfile::tempdir().expect("vault").keep();
+        let vault = TestDir::new("bob-gmail-send-");
         let relative = Path::new("mail/2026/dispatch-race.md");
         write_compose_note(
             &vault,
@@ -2411,7 +2411,7 @@ mod tests {
         });
         let handles: Vec<_> = (0..2)
             .map(|_| {
-                let vault_path = vault.clone();
+                let vault_path = vault.to_path_buf();
                 let transport = Arc::clone(&transport);
                 let approved = approved.clone();
                 let config = test_config();
@@ -2441,7 +2441,7 @@ mod tests {
 
     #[test]
     fn writer_and_scope_refusals_send_nothing() {
-        let vault = tempfile::tempdir().expect("vault").keep();
+        let vault = TestDir::new("bob-gmail-send-");
         let relative = Path::new("mail/2026/refusals.md");
         write_compose_note(
             &vault,
@@ -2488,7 +2488,7 @@ mod tests {
 
     #[test]
     fn stale_digest_sends_nothing() {
-        let vault = tempfile::tempdir().expect("vault").keep();
+        let vault = TestDir::new("bob-gmail-send-");
         let relative = Path::new("mail/2026/stale-digest.md");
         write_compose_note(
             &vault,
@@ -2528,7 +2528,7 @@ mod tests {
 
     #[test]
     fn rfc_lookup_prefers_exact_message_id() {
-        let vault = tempfile::tempdir().expect("vault").keep();
+        let vault = TestDir::new("bob-gmail-send-");
         let relative = Path::new("mail/2026/rfc-lookup.md");
         write_compose_note(
             &vault,
@@ -2616,7 +2616,7 @@ mod tests {
 
     #[test]
     fn journals_and_state_stay_body_free() {
-        let vault = tempfile::tempdir().expect("vault").keep();
+        let vault = TestDir::new("bob-gmail-send-");
         let relative = Path::new("mail/2026/body-free.md");
         write_compose_note(
             &vault,

@@ -28,9 +28,9 @@ fn highlight_annotation(
 fn render_annotations(
     annotations: Vec<SidecarAnnotation>,
     note: &ParsedNote,
-) -> (PathBuf, RenderedHighlights) {
+) -> (TestDir, RenderedHighlights) {
     let bob_dir = temp_bob_dir("region-round-trip");
-    let config = test_config_for_bob_dir(bob_dir.clone());
+    let config = test_config_for_bob_dir(bob_dir.to_path_buf());
     let pdf = bob_dir.join("lib/papers/region.pdf");
     let ref_note = bob_dir.join("ref/papers/region.md");
     let sidecar = SidecarInput {
@@ -176,7 +176,7 @@ fn region_round_trip_image() {
         &bob_dir.join("lib/books/fig.textbundle/assets/figure.png"),
         "synthetic image bytes",
     );
-    let config = test_config_for_bob_dir(bob_dir.clone());
+    let config = test_config_for_bob_dir(bob_dir.to_path_buf());
     let pdf = bob_dir.join("lib/books/fig.pdf");
     let ref_note = bob_dir.join("ref/books/fig.md");
     let sidecar = SidecarInput {
@@ -459,7 +459,7 @@ fn color_grouped_plain_prose_and_titled_notes_survive() {
 #[test]
 fn color_grouped_mirror_with_task_text_yields_no_task() {
     let bob_dir = temp_bob_dir("mirror-task");
-    let config = test_config_for_bob_dir(bob_dir.clone());
+    let config = test_config_for_bob_dir(bob_dir.to_path_buf());
     let pdf = bob_dir.join("lib/papers/mirror.pdf");
     let ref_note = bob_dir.join("ref/papers/mirror.md");
     let sidecar = super::SidecarInput {
@@ -550,7 +550,7 @@ fn region_round_trip_image_notes() {
     let source = bob_dir.join("shot.png");
     write_test_bytes(&source, b"png-bytes");
     let missing = bob_dir.join("missing.png");
-    let config = test_config_for_bob_dir(bob_dir.clone());
+    let config = test_config_for_bob_dir(bob_dir.to_path_buf());
     let pdf = bob_dir.join("lib/papers/region.pdf");
     let ref_note = bob_dir.join("ref/papers/region.md");
     let sidecar = SidecarInput {

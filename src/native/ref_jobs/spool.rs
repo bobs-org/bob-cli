@@ -822,14 +822,10 @@ pub(crate) fn pending_and_stuck_counts(root: &Path) -> (usize, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::native::test_dir::TestDir;
 
-    fn temp_root(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "bob-cli-ref-jobs-test-{name}-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        dir
+    fn temp_root(name: &str) -> TestDir {
+        TestDir::new(&format!("bob-cli-ref-jobs-test-{name}-"))
     }
 
     fn sample_job() -> NewJob {
@@ -852,7 +848,8 @@ mod tests {
 
     #[test]
     fn job_json_round_trips_with_all_fields() {
-        let root = temp_root("round-trip").join("jobs");
+        let temp = temp_root("round-trip");
+        let root = temp.join("jobs");
         let path = enqueue(&root, &sample_job()).expect("enqueue job");
         assert!(path.starts_with(root.join("pending")));
         let job = read_job_file(&path).expect("read job");
@@ -884,7 +881,8 @@ mod tests {
     fn parentless_jobs_read_as_none_and_use_the_source_inbox() {
         // Jobs written by an older `bob` carry no `parent` key: they
         // still parse (schema stays 1) and fall back to the source inbox.
-        let root = temp_root("no-parent").join("jobs");
+        let temp = temp_root("no-parent");
+        let root = temp.join("jobs");
         let pending = root.join("pending");
         fs::create_dir_all(&pending).expect("create pending dir");
         let path = pending.join("20261007T143012-aaaaaa.json");
@@ -910,7 +908,8 @@ mod tests {
 
     #[test]
     fn job_ids_are_unique_and_shaped() {
-        let root = temp_root("ids").join("jobs");
+        let temp = temp_root("ids");
+        let root = temp.join("jobs");
         let first = enqueue(&root, &sample_job()).expect("first");
         let second = enqueue(&root, &sample_job()).expect("second");
         assert_ne!(first, second);
@@ -932,7 +931,8 @@ mod tests {
 
     #[test]
     fn pending_keys_covers_pending_and_running() {
-        let root = temp_root("keys").join("jobs");
+        let temp = temp_root("keys");
+        let root = temp.join("jobs");
         enqueue(&root, &sample_job()).expect("enqueue");
         let mut other = sample_job();
         other.cleaned_url = "https://example.com/other".to_string();
@@ -955,7 +955,8 @@ mod tests {
 
     #[test]
     fn done_log_trims_to_last_thousand() {
-        let root = temp_root("trim").join("jobs");
+        let temp = temp_root("trim");
+        let root = temp.join("jobs");
         fs::create_dir_all(&root).expect("create spool");
         let mut contents = String::new();
         for index in 0..2001 {
@@ -973,7 +974,8 @@ mod tests {
 
     #[test]
     fn corrupt_done_lines_are_skipped() {
-        let root = temp_root("corrupt").join("jobs");
+        let temp = temp_root("corrupt");
+        let root = temp.join("jobs");
         fs::create_dir_all(&root).expect("create spool");
         fs::write(
             root.join("done.jsonl"),
@@ -987,7 +989,9 @@ mod tests {
 
     #[test]
     fn spool_dirs_and_files_use_strict_modes() {
-        let base = temp_root("modes");
+        let temp = temp_root("modes");
+        // Not created yet: the spool must set the mode of new parents too.
+        let base = temp.join("spool");
         let root = base.join("jobs");
         ensure_spool_dirs(&root).expect("ensure spool dirs");
         #[cfg(unix)]
@@ -1037,6 +1041,5 @@ mod tests {
                 & 0o777;
             assert_eq!(mode, 0o600, "stuck file mode");
         }
-        let _ = fs::remove_dir_all(&base);
     }
 }

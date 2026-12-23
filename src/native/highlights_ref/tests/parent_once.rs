@@ -60,13 +60,17 @@ fn seed_archived_ref(config: &Config, stem: &str) -> PathBuf {
     pdf
 }
 
-fn archived_vault(name: &str, stems: &[String]) -> (Config, Vec<PathBuf>) {
-    let config = test_config_for_bob_dir(temp_bob_dir(name));
+fn archived_vault(
+    name: &str,
+    stems: &[String],
+) -> (TestDir, Config, Vec<PathBuf>) {
+    let bob = temp_bob_dir(name);
+    let config = test_config_for_bob_dir(bob.to_path_buf());
     let pdfs = stems
         .iter()
         .map(|stem| seed_archived_ref(&config, stem))
         .collect();
-    (config, pdfs)
+    (bob, config, pdfs)
 }
 
 fn reopen(pdf: &Path) {
@@ -113,7 +117,7 @@ fn plan_all(
 
 #[test]
 fn archived_terminal_without_reopen_never_reads_parents() {
-    let (config, pdfs) =
+    let (_bob, config, pdfs) =
         archived_vault("parent-once-quiet", &["quiet".to_string()]);
     let ctx = ScanContext::build(&config);
     let (plans, scans) = plan_all(&config, &pdfs, &ctx);
@@ -129,7 +133,7 @@ fn archived_terminal_without_reopen_never_reads_parents() {
 
 #[test]
 fn reopen_resolves_an_open_source_parent() {
-    let (config, pdfs) =
+    let (_bob, config, pdfs) =
         archived_vault("parent-once-open", &["again".to_string()]);
     reopen(&pdfs[0]);
     let ctx = ScanContext::build(&config);
@@ -142,7 +146,7 @@ fn reopen_resolves_an_open_source_parent() {
 
 #[test]
 fn reopen_falls_back_to_the_inbox_when_the_source_parent_is_closed() {
-    let (config, pdfs) =
+    let (_bob, config, pdfs) =
         archived_vault("parent-once-closed", &["again".to_string()]);
     write_test_file(
         &config.bob_dir.join("obsidian.md"),
@@ -158,7 +162,7 @@ fn reopen_falls_back_to_the_inbox_when_the_source_parent_is_closed() {
 
 #[test]
 fn reopen_falls_back_to_the_inbox_when_the_source_parent_is_missing() {
-    let (config, pdfs) =
+    let (_bob, config, pdfs) =
         archived_vault("parent-once-missing", &["again".to_string()]);
     fs::remove_file(config.bob_dir.join("obsidian.md")).expect("drop parent");
     reopen(&pdfs[0]);
@@ -183,7 +187,7 @@ fn one_scan_scans_parent_candidates_at_most_once_at_any_size() {
         let stems = (0..count)
             .map(|index| format!("archived-{index}"))
             .collect::<Vec<_>>();
-        let (config, pdfs) =
+        let (_bob, config, pdfs) =
             archived_vault(&format!("parent-once-scale-{count}"), &stems);
         for pdf in pdfs.iter().step_by(2) {
             reopen(pdf);

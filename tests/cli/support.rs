@@ -55,10 +55,7 @@ pub(crate) fn bob_command() -> Command {
     // address replaces real DNS, so fake-curl tests never touch the
     // network to resolve. Tests covering the check itself override this.
     command.env("BOB_HIGHLIGHTS_RESOLVE", "*=203.0.113.1");
-    let nonce = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let isolation = std::env::temp_dir()
-        .join(format!("bob-cli-test-iso-{}-{nonce}", std::process::id()));
-    let _ = fs::create_dir_all(&isolation);
+    let isolation = crate::test_isolation::isolation_dir();
     // A test that supplies only -b must never fall back to the real vault.
     // Online writers must explicitly select the same fixture in BOB_DIR.
     command.env("BOB_DIR", isolation.join("unused-vault"));
@@ -67,6 +64,17 @@ pub(crate) fn bob_command() -> Command {
     command.env("XDG_STATE_HOME", isolation.join("state"));
     command.env("XDG_CACHE_HOME", isolation.join("cache"));
     command
+}
+
+/// A private `TMPDIR` for a `bob` that is expected to leave its work directory
+/// behind, because it keeps a finished narration or is killed. `bob` ignores a
+/// `TMPDIR` longer than 40 bytes and uses `/tmp`, so this one sits directly in
+/// `/tmp`. It is removed on drop.
+pub(crate) fn short_tmpdir() -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .prefix("bob-cli-")
+        .tempdir_in("/tmp")
+        .expect("create short TMPDIR")
 }
 
 /// Probe whether a directory distinguishes two paths that differ only by

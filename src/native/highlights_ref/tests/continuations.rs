@@ -653,7 +653,7 @@ fn legacy_hyphen_seam_migrates_through_legacy_full_text() {
     let bob_dir = temp_bob_dir("continuation-legacy-hyphen");
     let pdf = bob_dir.join("lib/papers/example.pdf");
     let ref_note = bob_dir.join("ref/papers/example.md");
-    let config = test_config_for_bob_dir(bob_dir.clone());
+    let config = test_config_for_bob_dir(bob_dir.to_path_buf());
     let head = highlight(1, "Page 11", Some(11), "The inter-", None);
     let follower = highlight(
         2,
@@ -735,7 +735,7 @@ fn continuation_identity_toggle_is_stable() {
         highlight(2, "Page 12", Some(12), "session startup", None);
     let merged_follower =
         highlight(2, "Page 12", Some(12), "session startup", Some("<"));
-    let config = test_config_for_bob_dir(bob_dir.clone());
+    let config = test_config_for_bob_dir(bob_dir.to_path_buf());
     let head_id = super::annotation_block_id(&config, &pdf, &head);
     let follower_id =
         super::annotation_block_id(&config, &pdf, &plain_follower);
@@ -787,7 +787,7 @@ fn continuation_tasks_keep_piece_identity() {
     let bob_dir = temp_bob_dir("continuation-tasks");
     let pdf = bob_dir.join("lib/papers/example.pdf");
     let ref_note = bob_dir.join("ref/papers/example.md");
-    let config = test_config_for_bob_dir(bob_dir.clone());
+    let config = test_config_for_bob_dir(bob_dir.to_path_buf());
     let head = highlight(1, "Page 11", Some(11), "On every", None);
     let follower = highlight(
         2,

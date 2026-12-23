@@ -33,10 +33,11 @@ fn opts_with(request: BookBirthRequest) -> SyncOptions {
     }
 }
 
-fn seed_book_vault(name: &str) -> Config {
-    let config = test_config_for_bob_dir(temp_bob_dir(name));
+fn seed_book_vault(name: &str) -> (TestDir, Config) {
+    let bob = temp_bob_dir(name);
+    let config = test_config_for_bob_dir(bob.to_path_buf());
     write_test_file(&config.bob_dir.join("obsidian.md"), AREA_NOTE);
-    config
+    (bob, config)
 }
 
 fn write_book_pdf(config: &Config, stem: &str, marker: &str) -> PathBuf {
@@ -60,7 +61,7 @@ fn execute(config: &Config, plan: &PdfSyncPlan) {
 
 #[test]
 fn missing_books_note_births_a_project_and_is_byte_stable() {
-    let config = seed_book_vault("book-birth-full");
+    let (_bob, config) = seed_book_vault("book-birth-full");
     let pdf = write_book_pdf(&config, "ideas", WIP_MARKER);
     let plan =
         plan_single_pdf_sync(&config, &pdf, note_opts()).expect("plan birth");
@@ -141,7 +142,7 @@ fn missing_books_note_births_a_project_and_is_byte_stable() {
 
 #[test]
 fn unique_prj_orphan_recovers_without_resetting_the_project() {
-    let config = seed_book_vault("book-birth-recover");
+    let (_bob, config) = seed_book_vault("book-birth-recover");
     let pdf = write_book_pdf(&config, "ideas", WIP_MARKER);
     write_test_file(
         &config.bob_dir.join("book_ideas.md"),
@@ -171,7 +172,7 @@ fn unique_prj_orphan_recovers_without_resetting_the_project() {
 
 #[test]
 fn unique_classic_orphan_stays_classic() {
-    let config = seed_book_vault("book-birth-classic");
+    let (_bob, config) = seed_book_vault("book-birth-classic");
     let pdf = write_book_pdf(&config, "ideas", WIP_MARKER);
     write_test_file(
         &config.bob_dir.join("obsidian.md"),
@@ -202,7 +203,7 @@ fn unique_classic_orphan_stays_classic() {
 
 #[test]
 fn whole_book_request_keeps_classic_insert() {
-    let config = seed_book_vault("book-birth-whole");
+    let (_bob, config) = seed_book_vault("book-birth-whole");
     let pdf = write_book_pdf(&config, "ideas", WIP_MARKER);
     let plan = plan_single_pdf_sync(
         &config,
@@ -220,7 +221,7 @@ fn whole_book_request_keeps_classic_insert() {
 
 #[test]
 fn invalid_parent_refuses_and_leaves_no_book_state() {
-    let config = seed_book_vault("book-birth-parent");
+    let (_bob, config) = seed_book_vault("book-birth-parent");
     let pdf = write_book_pdf(
         &config,
         "ideas",
@@ -239,7 +240,7 @@ fn invalid_parent_refuses_and_leaves_no_book_state() {
 
 #[test]
 fn occupied_book_path_refuses_as_collision() {
-    let config = seed_book_vault("book-birth-collision");
+    let (_bob, config) = seed_book_vault("book-birth-collision");
     let pdf = write_book_pdf(&config, "ideas", WIP_MARKER);
     write_test_file(
         &config.bob_dir.join("book_ideas.md"),
@@ -260,7 +261,7 @@ fn occupied_book_path_refuses_as_collision() {
 
 #[test]
 fn failpoint_after_chapters_rolls_back_new_store() {
-    let config = seed_book_vault("book-birth-fail-chapters");
+    let (_bob, config) = seed_book_vault("book-birth-fail-chapters");
     let pdf = write_book_pdf(&config, "ideas", WIP_MARKER);
     let plan = plan_single_pdf_sync(&config, &pdf, note_opts()).expect("plan");
     let pointer = plan
@@ -283,7 +284,7 @@ fn failpoint_after_chapters_rolls_back_new_store() {
 
 #[test]
 fn failpoint_after_project_rolls_back_project_and_chapters() {
-    let config = seed_book_vault("book-birth-fail-project");
+    let (_bob, config) = seed_book_vault("book-birth-fail-project");
     let pdf = write_book_pdf(&config, "ideas", WIP_MARKER);
     let plan = plan_single_pdf_sync(&config, &pdf, note_opts()).expect("plan");
     let pointer = plan
@@ -320,7 +321,7 @@ fn authored_pending_intent_selects_chapter_ids() {
         "XDG_STATE_HOME",
         Some(OsStr::new(state.path().to_str().expect("utf8 state"))),
     )]);
-    let config = seed_book_vault("book-birth-pending");
+    let (_bob, config) = seed_book_vault("book-birth-pending");
     let pdf = write_book_pdf(&config, "ideas", WIP_MARKER);
     let request = BookBirthRequest::authored("Chapter 1\nChapter 2\nChapter 3")
         .expect("authored");
@@ -345,7 +346,7 @@ fn pending_intent_survives_project_writes_until_verified_birth() {
         "XDG_STATE_HOME",
         Some(OsStr::new(state.path().to_str().expect("utf8 state"))),
     )]);
-    let config = seed_book_vault("book-birth-pending-survives");
+    let (_bob, config) = seed_book_vault("book-birth-pending-survives");
     let pdf = write_book_pdf(&config, "ideas", WIP_MARKER);
     let request = BookBirthRequest::authored("Chapter 1\nChapter 2\nChapter 3")
         .expect("authored");

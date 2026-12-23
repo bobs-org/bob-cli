@@ -951,6 +951,7 @@ pub(crate) fn assert_gate_clean(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::native::test_dir::TestDir;
     use lopdf::{dictionary, Stream};
     use std::fs;
 
@@ -987,12 +988,8 @@ mod tests {
         }
     }
 
-    fn tempdir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir()
-            .join(format!("bob-link-gate-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("tempdir");
-        dir
+    fn tempdir(name: &str) -> TestDir {
+        TestDir::new(&format!("bob-link-gate-{name}-"))
     }
 
     fn pdf_with_links(

@@ -1500,6 +1500,7 @@ pub(super) fn write_for_create_reporting(
 mod tests {
     use super::super::code_catalog::CodeCatalog;
     use super::*;
+    use crate::native::test_dir::TestDir;
     use std::collections::BTreeMap;
 
     fn catalog_with_langs(langs: &[&str]) -> CatalogOutcome {
@@ -1655,12 +1656,8 @@ mod tests {
         assert_eq!(with_links.blocks, without.blocks);
     }
 
-    fn temp_bob_dir(case: &str) -> PathBuf {
-        tempfile::Builder::new()
-            .prefix(&format!("bob-source-store-{case}-"))
-            .tempdir()
-            .expect("temp dir")
-            .keep()
+    fn temp_bob_dir(case: &str) -> TestDir {
+        TestDir::new(&format!("bob-source-store-{case}-"))
     }
 
     #[test]
@@ -1734,7 +1731,6 @@ mod tests {
             fs::read(bob_dir.join(&first.pointer)).expect("still corrupted"),
             b"# Corrupted\n"
         );
-        let _ = fs::remove_dir_all(&bob_dir);
     }
 
     /// A vault-note print records its non-default options, sorted, beside
@@ -1783,7 +1779,6 @@ mod tests {
             closed["source_note_options"],
             serde_json::json!(["closed", "show_hidden"])
         );
-        let _ = fs::remove_dir_all(&bob_dir);
     }
 
     #[test]
@@ -1838,7 +1833,6 @@ mod tests {
         );
         assert_eq!(vault["files"][0]["kind"], "vault");
         assert_eq!(vault["files"][0]["target"], "hello.md");
-        let _ = fs::remove_dir_all(&bob_dir);
     }
 
     #[test]
@@ -1921,7 +1915,6 @@ mod tests {
             &"00".repeat(32),
         )
         .is_empty());
-        let _ = fs::remove_dir_all(&bob_dir);
     }
 
     #[test]
@@ -1985,7 +1978,6 @@ mod tests {
             fs::read(dir.join("video.json")).expect("video.json kept"),
             snapshot
         );
-        let _ = fs::remove_dir_all(&bob_dir);
     }
 
     fn inspect_row(
@@ -2166,6 +2158,5 @@ mod tests {
             }
             _ => false,
         }));
-        let _ = fs::remove_dir_all(&bob_dir);
     }
 }

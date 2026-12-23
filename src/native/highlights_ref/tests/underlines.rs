@@ -322,12 +322,12 @@ fn absorbed_underline_renders_comment_image_and_task_on_host() {
         )),
     );
     let underline_id = annotation_block_id(
-        &test_config_for_bob_dir(bob_dir.clone()),
+        &test_config_for_bob_dir(bob_dir.to_path_buf()),
         &pdf,
         &underline,
     );
     let sidecar = sidecar(vec![host.clone(), underline.clone()]);
-    let config = test_config_for_bob_dir(bob_dir.clone());
+    let config = test_config_for_bob_dir(bob_dir.to_path_buf());
     let rendered = render_sidecar_highlights(
         &config,
         &pdf,
@@ -384,7 +384,7 @@ fn absorbed_identity_and_link_aware_stub_are_reversible() {
     let bob_dir = temp_bob_dir("underline-identity");
     let pdf = bob_dir.join("lib/papers/example.pdf");
     let ref_note = bob_dir.join("ref/papers/example.md");
-    let config = test_config_for_bob_dir(bob_dir.clone());
+    let config = test_config_for_bob_dir(bob_dir.to_path_buf());
     let host = highlight(1, "Page 1", Some(1), "A unique passage here.", None);
     let underline = highlight(2, "Page 1", Some(1), "**unique passage**", None);
     let host_id = annotation_block_id(&config, &pdf, &host);

@@ -369,8 +369,10 @@ fn two_servers_reserve_one_id_and_both_get_a_task() {
 fn an_interrupted_filing_leaves_no_task_and_no_reference_behind() {
     let library = enrolled("interrupted");
     let (mac, apollo) = (&library.fleet.mac, &library.fleet.apollo);
+    let tmpdir = short_tmpdir();
     let output = library
         .create_command(apollo, &[])
+        .env("TMPDIR", tmpdir.path())
         .env("BOB_VAULT_REWRITE_TEST_DIE_AFTER", "1")
         .output()
         .unwrap();

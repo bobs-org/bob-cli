@@ -18,7 +18,7 @@ fn relative_config_paths_resolve_under_bob_dir() {
 #[test]
 fn plan_xlib_intake_maps_nested_paths_and_companions() {
     let bob_dir = temp_bob_dir("xlib-intake");
-    let config = test_config_for_bob_dir(bob_dir.clone());
+    let config = test_config_for_bob_dir(bob_dir.to_path_buf());
 
     let missing = super::plan_xlib_intake(&config).expect("missing xlib is ok");
     assert!(missing.is_empty());
@@ -48,14 +48,12 @@ fn plan_xlib_intake_maps_nested_paths_and_companions() {
             ),
         ]
     );
-
-    fs::remove_dir_all(bob_dir).expect("remove temp bob dir");
 }
 
 #[test]
 fn plan_xlib_intake_reports_every_destination_conflict() {
     let bob_dir = temp_bob_dir("xlib-intake-conflicts");
-    let config = test_config_for_bob_dir(bob_dir.clone());
+    let config = test_config_for_bob_dir(bob_dir.to_path_buf());
     let source = config.xlib_dir.join("chat/report.pdf");
     write_test_file(&source, "pdf");
     write_test_file(&source.with_extension("md"), "# Sidecar\n");
@@ -93,8 +91,6 @@ fn plan_xlib_intake_reports_every_destination_conflict() {
             && message.contains("lib/chat/report.textbundle"),
         "{message}"
     );
-
-    fs::remove_dir_all(bob_dir).expect("remove temp bob dir");
 }
 
 #[test]
@@ -668,7 +664,6 @@ fn finalize_replaced_hash_render_skips_a_drop_only_note_write() {
         finalize_replaced_hash_render(&note, rendered, None, true);
     assert_eq!(out, note.contents().expect("note contents"));
     assert_eq!(kept.as_deref(), Some("abcdef"));
-    fs::remove_dir_all(bob).expect("remove temp bob dir");
 }
 
 #[test]

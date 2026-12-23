@@ -1990,6 +1990,7 @@ records:
                 "---\nparent: \"[[eat]]\"\ntype: \"[[record]]\"\ntitle: \"Nagi Ramen\"\nstatus: liked\ncategory: \"Coffee\"\nlocation: \"Cranford\"\ncompanions:\n  - \"[[kelly]]\"\ncreated: 2026-11-08T12:41:07-0500\n---\n"
             )
         );
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

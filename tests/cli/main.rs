@@ -88,6 +88,8 @@ mod task_split;
 mod task_status_hooks;
 mod task_tidy;
 mod task_writes_agent_todos;
+#[path = "../test_isolation/mod.rs"]
+mod test_isolation;
 mod themes;
 mod themes_migrate;
 mod themes_rename;

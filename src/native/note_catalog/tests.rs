@@ -46,8 +46,9 @@ fn md(vault: &Path, relative: &str, contents: &str) {
     write(vault, relative, contents.as_bytes());
 }
 
-/// The synthetic tier vault from the phase contract.
-fn tier_vault() -> TempDir {
+/// The synthetic tier vault from the phase contract. The second directory
+/// is the target of its `linked` symlink and returns alive with it.
+fn tier_vault() -> (TempDir, TempDir) {
     let vault = tempfile::tempdir().expect("vault");
     let root = vault.path();
     // Hidden tiers.
@@ -86,7 +87,6 @@ fn tier_vault() -> TempDir {
     md(outside.path(), "z.md", "# z\n");
     std::os::unix::fs::symlink(outside.path(), root.join("linked"))
         .expect("symlink");
-    std::mem::forget(outside);
     // Live files.
     md(root, "projects/done/keep.md", "# keep\n");
     md(root, "done.md", "# done\n");
@@ -178,11 +178,11 @@ fn tier_vault() -> TempDir {
     md(root, "empty.md", "");
     // A `.base` view lists per the `bases` decision.
     md(root, "x.base", "---\ntitle: Base\n---\n");
-    vault
+    (vault, outside)
 }
 
 fn scan_tier(now: &str) -> (TempDir, TempDir, TestEnvGuard, NoteCatalog) {
-    let vault = tier_vault();
+    let (vault, _outside) = tier_vault();
     let (config_dir, guard) = scan_env(now);
     let catalog = scan(vault.path());
     (vault, config_dir, guard, catalog)
@@ -314,7 +314,7 @@ fn golden_listed_set_and_canonical_order() {
 
 #[test]
 fn shared_path_tiers_agree_with_the_living_walk() {
-    let vault = tier_vault();
+    let (vault, _outside) = tier_vault();
     let (_config, _guard) = scan_env("2026-11-14T10:00:00-05:00");
     let tiers = super::TierContext::for_vault(vault.path());
     let catalog = scan(vault.path());
@@ -364,7 +364,7 @@ fn shared_path_tiers_agree_with_the_living_walk() {
 
 #[test]
 fn archive_scan_has_exact_rows_fields_order_and_ranking() {
-    let vault = tier_vault();
+    let (vault, _outside) = tier_vault();
     let (_config, _guard) = scan_env("2026-11-14T10:00:00-05:00");
     let catalog = super::scan_archive(vault.path());
     let paths: Vec<_> = catalog
@@ -637,7 +637,7 @@ fn ranking_cases() {
 
 #[test]
 fn today_absent_without_creation() {
-    let vault = tier_vault();
+    let (vault, _outside) = tier_vault();
     let (_config, _guard) = scan_env("2020-05-05T12:00:00-04:00");
     let catalog = scan(vault.path());
     assert!(catalog
@@ -649,7 +649,7 @@ fn today_absent_without_creation() {
 
 #[test]
 fn warnings_and_byte_identity() {
-    let vault = tier_vault();
+    let (vault, _outside) = tier_vault();
     write(vault.path(), "bad.md", &[0xff, 0xfe, b'\n']);
     write(vault.path(), "locked.md", b"# locked\n");
     let locked = vault.path().join("locked.md");
@@ -682,7 +682,7 @@ fn warnings_and_byte_identity() {
 #[cfg(unix)]
 #[test]
 fn symlinked_vault_root_keeps_library_tiers_hidden() {
-    let vault = tier_vault();
+    let (vault, _outside) = tier_vault();
     let parent = tempfile::tempdir().expect("alias parent");
     let alias = parent.path().join("vault-alias");
     std::os::unix::fs::symlink(vault.path(), &alias).expect("symlink vault");

@@ -96,16 +96,10 @@ fn write_fallback_with_hook(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
+    use crate::native::test_dir::TestDir;
 
-    fn temp_vault(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "bob-cli-ref-jobs-fallback-{name}-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("create vault");
-        dir
+    fn temp_vault(name: &str) -> TestDir {
+        TestDir::new(&format!("bob-cli-ref-jobs-fallback-{name}-"))
     }
 
     #[test]

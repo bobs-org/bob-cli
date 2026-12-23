@@ -113,6 +113,7 @@ fn spawn_detached(exe: &Path, log: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::native::test_dir::TestDir;
 
     /// Run `f` with thread-local test overrides set and `unset` removed,
     /// restoring everything before returning. Overrides never touch process
@@ -194,9 +195,7 @@ mod tests {
 
     #[test]
     fn kicked_child_leaves_session_and_stdio() {
-        let root = std::env::temp_dir()
-            .join(format!("bob-cli-ref-jobs-kick-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
+        let root = TestDir::new("bob-cli-ref-jobs-kick-");
         let state = root.join("state");
 
         // Fake executable: record its session id and stdio situation.
@@ -265,11 +264,7 @@ mod tests {
 
     #[test]
     fn kicked_worker_drains_a_seeded_job() {
-        let root = std::env::temp_dir().join(format!(
-            "bob-cli-ref-jobs-kick-drain-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&root);
+        let root = TestDir::new("bob-cli-ref-jobs-kick-drain-");
         let state = root.join("state");
         let vault = root.join("vault");
         fs::create_dir_all(&vault).expect("create vault");
@@ -378,6 +373,17 @@ mod tests {
             vault.join("xlib/blogs/seeded.pdf").is_file(),
             "intake PDF was clipped"
         );
+        // The worker holds this lock for its whole pass. Wait for it, so the
+        // worker cannot write into the directory after the test removes it.
+        let lock =
+            fs::File::open(jobs.join("worker.lock")).expect("open worker lock");
+        while fs2::FileExt::try_lock_exclusive(&lock).is_err() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "kicked worker never finished"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
     }
 
     /// Minimal one-page PDF, matching the test-suite bare fixture.

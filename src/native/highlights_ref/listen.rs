@@ -1034,6 +1034,7 @@ fn quoted_placeholder(template: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::native::test_dir::TestDir;
 
     fn test_command(template: &str) -> ListenCommand {
         ListenCommand {
@@ -1050,12 +1051,8 @@ mod tests {
         }
     }
 
-    fn scratch_dir(name: &str) -> PathBuf {
-        tempfile::Builder::new()
-            .prefix(&format!("bob-cli-listen-test-{name}-"))
-            .tempdir()
-            .expect("create listen test scratch dir")
-            .keep()
+    fn scratch_dir(name: &str) -> TestDir {
+        TestDir::new(&format!("bob-cli-listen-test-{name}-"))
     }
 
     fn write_executable(dir: &Path, name: &str, body: &str) -> PathBuf {

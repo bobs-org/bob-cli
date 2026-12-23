@@ -880,9 +880,12 @@ fn tool_available(program: &str, version_flag: &str) -> bool {
 fn adapter_discovers_browser() -> bool {
     let adapter = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("scripts/web_clip/web_clip_adapter.py");
+    // `uv` keeps a lock file per script in its temp directory.
+    let temp = TempDir::new("bob-cli-adapter-ping");
     let mut child = match Command::new("uv")
         .args(["run", "--quiet", "--script"])
         .arg(adapter)
+        .env("TMPDIR", temp.path())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -1113,6 +1116,7 @@ fn highlights_create_live_svg_pdf_keeps_foreign_object_label() {
         .env_remove("BOB_WEB_CLIP_ADAPTER")
         .env_remove("BOB_HIGHLIGHTS_DIAGRAMS")
         .env("NO_COLOR", "1")
+        .env("TMPDIR", temp.path())
         .output()
         .expect("run live SVG PDF render");
     assert_success(&output);

@@ -11,7 +11,9 @@ use super::{
     },
     result, write_file, write_settings, TempDir,
 };
-use crate::native::{capture_language::CompletionContext, env::TestEnvGuard};
+use crate::native::{
+    capture_language::CompletionContext, env::TestEnvGuard, test_dir::TestDir,
+};
 
 const TASK_NOTE: &str = concat!(
     "---\ntype: [[area]]\n---\n",
@@ -63,9 +65,12 @@ fn vault(prefix: &str) -> TempDir {
 }
 
 /// Keep the drawer catalog's cache out of the developer's real cache root.
-fn isolate_cache() -> TestEnvGuard {
-    let cache = std::env::temp_dir().join("bob-cli-drawer-menu-cache");
-    TestEnvGuard::set(&[("XDG_CACHE_HOME", Some(cache.as_os_str()))])
+/// The directory returns alive so the cache lasts as long as the override.
+fn isolate_cache() -> (TestEnvGuard, TestDir) {
+    let cache = TestDir::new("bob-cli-drawer-menu-cache-");
+    let guard =
+        TestEnvGuard::set(&[("XDG_CACHE_HOME", Some(cache.as_os_str()))]);
+    (guard, cache)
 }
 
 fn menu(temp: &TempDir, raw: &str) -> CaptureCompleteResult {

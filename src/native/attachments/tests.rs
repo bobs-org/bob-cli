@@ -1,28 +1,21 @@
 //! Unit coverage for the attachment origin journal and resolution
 //! (`docs/attachments.md`).
 
-use std::{ffi::OsStr, fs, path::PathBuf};
+use std::{ffi::OsStr, fs};
 
 use chrono::DateTime;
 
-use crate::native::{capture_clip::plan_explicit_paths, env::TestEnvGuard};
+use crate::native::{
+    capture_clip::plan_explicit_paths, env::TestEnvGuard, test_dir::TestDir,
+};
 
 use super::{
     journal::{self, display_for_source},
     origin::{resolve_origin, OriginError, OriginState},
 };
 
-fn test_root(label: &str) -> PathBuf {
-    let root = std::env::temp_dir().join(format!(
-        "bob-attachments-{label}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("clock")
-            .as_nanos()
-    ));
-    fs::create_dir_all(&root).expect("create test root");
-    root
+fn test_root(label: &str) -> TestDir {
+    TestDir::new(&format!("bob-attachments-{label}-"))
 }
 
 fn write_source(root: &std::path::Path, name: &str, bytes: &[u8]) -> String {

@@ -104,15 +104,7 @@ fn strict(raw: &str) -> Result<ParsedCaptureText, String> {
 
 #[test]
 fn draft_policy_resolves_album_routes_from_the_vault() {
-    let dir = std::env::temp_dir().join(format!(
-        "bob-record-glue-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::native::test_dir::TestDir::new("bob-record-glue-");
     std::fs::write(dir.join("body.md"), "---\ntype: [[area]]\n---\n# Body\n")
         .unwrap();
     std::fs::write(

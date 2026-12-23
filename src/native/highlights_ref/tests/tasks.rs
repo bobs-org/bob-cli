@@ -283,7 +283,7 @@ fn annotation_task_candidate_records_route_and_processed_id() {
         &bob_dir.join("alice.md"),
         "---\nparent: \"[[people]]\"\n---\n",
     );
-    let config = test_config_for_bob_dir(bob_dir.clone());
+    let config = test_config_for_bob_dir(bob_dir.to_path_buf());
     let ref_note = bob_dir.join("ref/books/task-notes.md");
     let candidates = super::annotation_task_candidates_from_text(
         &config,
@@ -371,7 +371,7 @@ fn processed_task_index_scans_states_indents_and_done_notes() {
         &bob_dir.join(".git/ignored.md"),
         "- [x] #task Ignored [[ref/books/task#^ht-ignored|x]] [highlight_task:: ignored-id]\n",
     );
-    let config = test_config_for_bob_dir(bob_dir);
+    let config = test_config_for_bob_dir(bob_dir.to_path_buf());
 
     let index =
         super::processed_task_index(&config).expect("build processed index");
@@ -398,7 +398,7 @@ fn processed_task_index_legacy_identity_blocks_recreation() {
         &bob_dir.join("done/old.md"),
         "- [x] #task Existing follow-up [[ref/books/task#^h-old|x]] [created::2026-06-01]\n",
     );
-    let config = test_config_for_bob_dir(bob_dir.clone());
+    let config = test_config_for_bob_dir(bob_dir.to_path_buf());
     let mut index =
         super::processed_task_index(&config).expect("build processed index");
     let ref_note = bob_dir.join("ref/books/task.md");
@@ -420,7 +420,7 @@ fn processed_task_index_legacy_identity_blocks_recreation() {
 #[test]
 fn processed_task_index_legacy_ht_backlink_blocks_edited_recreation() {
     let bob_dir = temp_bob_dir("legacy-ht-index");
-    let config = test_config_for_bob_dir(bob_dir.clone());
+    let config = test_config_for_bob_dir(bob_dir.to_path_buf());
     let ref_note = bob_dir.join("ref/books/task.md");
     let candidate = super::annotation_task_candidates_from_text(
         &config,
@@ -824,7 +824,7 @@ fn annotation_task_relation_links_line_uses_section_four_slot() {
 #[test]
 fn annotation_relation_link_forms_follow_section_five() {
     let bob_dir = temp_bob_dir("annotation-relation-links");
-    let config = test_config_for_bob_dir(bob_dir.clone());
+    let config = test_config_for_bob_dir(bob_dir.to_path_buf());
     for rel in [
         "obsidian.md",
         "alice.md",

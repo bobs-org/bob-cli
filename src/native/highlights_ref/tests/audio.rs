@@ -28,7 +28,7 @@ fn companion_extensions_prefer_mp3_then_later_types() {
 #[test]
 fn plan_xlib_intake_moves_same_stem_audio_with_pdf() {
     let bob_dir = temp_bob_dir("xlib-audio-companion");
-    let config = test_config_for_bob_dir(bob_dir.clone());
+    let config = test_config_for_bob_dir(bob_dir.to_path_buf());
     let source = config.xlib_dir.join("chat/report.pdf");
     write_test_file(&source, "pdf");
     write_test_file(&source.with_extension("mp3"), "audio");
@@ -42,14 +42,12 @@ fn plan_xlib_intake_moves_same_stem_audio_with_pdf() {
             config.lib_dir.join("chat/report.mp3"),
         )]
     );
-
-    fs::remove_dir_all(bob_dir).expect("remove temp bob dir");
 }
 
 #[test]
 fn plan_xlib_intake_late_pairs_orphan_audio_to_library_pdf() {
     let bob_dir = temp_bob_dir("xlib-audio-late-pair");
-    let config = test_config_for_bob_dir(bob_dir.clone());
+    let config = test_config_for_bob_dir(bob_dir.to_path_buf());
     write_test_file(&config.lib_dir.join("chat/report.pdf"), "pdf");
     write_test_file(&config.xlib_dir.join("chat/report.mp3"), "audio");
 
@@ -58,28 +56,24 @@ fn plan_xlib_intake_late_pairs_orphan_audio_to_library_pdf() {
     assert_eq!(moves[0].source, config.xlib_dir.join("chat/report.mp3"));
     assert_eq!(moves[0].destination, config.lib_dir.join("chat/report.mp3"));
     assert!(moves[0].companions.is_empty());
-
-    fs::remove_dir_all(bob_dir).expect("remove temp bob dir");
 }
 
 #[test]
 fn plan_xlib_intake_leaves_audio_without_any_pdf() {
     let bob_dir = temp_bob_dir("xlib-audio-orphan");
-    let config = test_config_for_bob_dir(bob_dir.clone());
+    let config = test_config_for_bob_dir(bob_dir.to_path_buf());
     write_test_file(&config.xlib_dir.join("chat/report.mp3"), "audio");
 
     let moves = super::plan_xlib_intake(&config).expect("plan orphan");
     assert!(moves.is_empty());
     let orphans = super::collect_orphan_audio(&config).expect("orphans");
     assert_eq!(orphans, vec![config.xlib_dir.join("chat/report.mp3")]);
-
-    fs::remove_dir_all(bob_dir).expect("remove temp bob dir");
 }
 
 #[test]
 fn execute_xlib_intake_counting_reports_pdf_when_companion_fails() {
     let bob_dir = temp_bob_dir("xlib-intake-companion-failure");
-    let config = test_config_for_bob_dir(bob_dir.clone());
+    let config = test_config_for_bob_dir(bob_dir.to_path_buf());
     let source = config.xlib_dir.join("chat/report.pdf");
     let destination = config.lib_dir.join("chat/report.pdf");
     write_test_file(&source, "pdf");
@@ -110,14 +104,12 @@ fn execute_xlib_intake_counting_reports_pdf_when_companion_fails() {
             "to": "lib/chat/report.pdf",
         }])
     );
-
-    fs::remove_dir_all(bob_dir).expect("remove temp bob dir");
 }
 
 #[test]
 fn execute_xlib_intake_counting_omits_failed_main_rename() {
     let bob_dir = temp_bob_dir("xlib-intake-main-failure");
-    let config = test_config_for_bob_dir(bob_dir.clone());
+    let config = test_config_for_bob_dir(bob_dir.to_path_buf());
     let moves = vec![super::IntakeMove {
         source: config.xlib_dir.join("chat/missing.pdf"),
         destination: config.lib_dir.join("chat/missing.pdf"),
@@ -127,14 +119,12 @@ fn execute_xlib_intake_counting_omits_failed_main_rename() {
     let (moved, result) = super::execute_xlib_intake_counting(&moves);
     assert!(result.is_err(), "missing main source must fail");
     assert_eq!(moved, 0, "failed main rename must not count");
-
-    fs::remove_dir_all(bob_dir).expect("remove temp bob dir");
 }
 
 #[test]
 fn plan_xlib_intake_reports_audio_destination_conflicts() {
     let bob_dir = temp_bob_dir("xlib-audio-conflict");
-    let config = test_config_for_bob_dir(bob_dir.clone());
+    let config = test_config_for_bob_dir(bob_dir.to_path_buf());
     let source = config.xlib_dir.join("chat/report.pdf");
     write_test_file(&source, "pdf");
     write_test_file(&source.with_extension("mp3"), "new-audio");
@@ -152,8 +142,6 @@ fn plan_xlib_intake_reports_audio_destination_conflicts() {
             && message.contains("lib/chat/report.mp3"),
         "{message}"
     );
-
-    fs::remove_dir_all(bob_dir).expect("remove temp bob dir");
 }
 
 #[test]
@@ -391,8 +379,6 @@ fn episode_audio_source_resolves_bare_filename_only() {
     let resolved = super::episode_audio_source(&library, "report-a1b2c3")
         .expect("episode audio resolves");
     assert_eq!(resolved, episode_dir.join("edition.mp3"));
-
-    fs::remove_dir_all(bob_dir).expect("remove temp bob dir");
 }
 
 #[test]
@@ -427,8 +413,6 @@ fn episode_audio_source_rejects_traversal_and_missing_files() {
     }
     assert!(super::episode_audio_source(&library, "../escape").is_none());
     assert!(super::episode_audio_source(&library, ".").is_none());
-
-    fs::remove_dir_all(bob_dir).expect("remove temp bob dir");
 }
 
 #[test]
@@ -476,8 +460,6 @@ fn script_hash_lookup_prefers_newest_created_at() {
     let found = super::find_audio_by_script_hash(&library, digest)
         .expect("hash lookup finds newest");
     assert_eq!(found, library.join("new-episode").join("new-episode.mp3"));
-
-    fs::remove_dir_all(bob_dir).expect("remove temp bob dir");
 }
 
 #[test]
@@ -545,6 +527,4 @@ fn explicit_audio_validation_rejects_missing_and_bad_extension() {
     let good = bob_dir.join("edition.MP3");
     write_test_file(&good, "audio");
     assert!(super::validate_explicit_audio(&good).is_ok());
-
-    fs::remove_dir_all(bob_dir).expect("remove temp bob dir");
 }

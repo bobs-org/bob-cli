@@ -438,15 +438,8 @@ mod tests {
 
     #[test]
     fn recovery_token_is_atomically_replaced_with_private_permissions() {
-        let directory = std::env::temp_dir().join(format!(
-            "bob-gkeep-token-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("clock")
-                .as_nanos()
-        ));
-        fs::create_dir_all(&directory).expect("temp directory");
+        let directory =
+            crate::native::test_dir::TestDir::new("bob-gkeep-token-");
         let path = directory.join("master_token.recovered");
         fs::write(&path, "old token\n").expect("old token");
 

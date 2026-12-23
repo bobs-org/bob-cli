@@ -4,7 +4,7 @@ use std::{
     collections::{BTreeSet, HashMap},
     ffi::OsStr,
     fs,
-    path::{Path, PathBuf},
+    path::Path,
 };
 
 use chrono::NaiveDate;
@@ -14,7 +14,7 @@ use super::{
     month::canonical_template,
     scan::scan_bank,
 };
-use crate::native::{env::TestEnvGuard, note_tasks};
+use crate::native::{env::TestEnvGuard, note_tasks, test_dir::TestDir};
 
 #[test]
 fn import_command_help_and_option_aliases_are_complete() {
@@ -87,17 +87,8 @@ fn guard() -> TestEnvGuard {
     ])
 }
 
-fn temp_vault(label: &str) -> PathBuf {
-    let root = std::env::temp_dir().join(format!(
-        "bob-bank-{label}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("clock")
-            .as_nanos()
-    ));
-    fs::create_dir_all(&root).expect("vault");
-    root
+fn temp_vault(label: &str) -> TestDir {
+    TestDir::new(&format!("bob-bank-{label}-"))
 }
 
 fn write(root: &Path, rel: &str, body: &str) {
