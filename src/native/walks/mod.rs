@@ -12,6 +12,9 @@
 //! `a` counts the open tasks whose agent waits on Bryan (see [`agents`]). In
 //! JSON it is the top-level `agent_walk`, for the same reason.
 //!
+//! Obsidian's Gmail envelope rides along as the top-level `gmail_tasks` (see
+//! [`gmail`]). It is not a bracket walk, so it has no family.
+//!
 //! The `s` mark is on exactly when `]s` has a row to land on: attention
 //! iff `walk > 0`, with `tier` set to the first non-empty group in walk
 //! order (PRE → GMAIL → NEW → PROJECTS → PENDING → NEXT → RECURRING →
@@ -19,6 +22,7 @@
 
 mod agents;
 pub(crate) mod cli;
+mod gmail;
 
 use std::{fs, io, path::Path};
 
@@ -38,8 +42,8 @@ use super::{
     config::{self, ConfigError, PlanConfig},
     freshness::{
         scan::{
-            review_counts, review_rows, row_bucket, scan, RowCtx, ScanError,
-            Snapshot,
+            review_counts, review_rows_with, row_bucket, scan, MailLookup,
+            ReviewRows, RowCtx, ScanError, Snapshot,
         },
         state::ByTier,
     },
@@ -101,6 +105,8 @@ pub(crate) struct WalkReport {
     pub(crate) today_walk: FamilyReport,
     /// `a`, reported beside the array as `agent_walk`.
     pub(crate) agent_walk: FamilyReport,
+    /// The Gmail envelope, or why the scan behind it failed.
+    pub(crate) gmail_tasks: Result<gmail::Counts, String>,
 }
 
 pub(crate) enum VaultError {
@@ -128,10 +134,21 @@ pub(crate) fn build_report(bob_dir: &Path) -> Result<WalkReport, VaultError> {
         config::load_plan_config(&config::config_path()).map_err(plan_reason);
     let agents = config::load_agents_config(&config::config_path())
         .map_err(|error| error.to_string());
+    let (review, gmail_tasks) = match &snapshot {
+        Ok(snapshot) => {
+            let mut mail = MailLookup::new(snapshot);
+            let rows = review_rows_with(snapshot, &mut mail);
+            let review = review_family(snapshot, &rows);
+            (review, Ok(gmail::count(snapshot, rows, &mut mail)))
+        }
+        Err(reason) => {
+            (unavailable("s", "review", reason), Err(reason.clone()))
+        }
+    };
     Ok(WalkReport {
         date: today,
         walks: [
-            review_family(snapshot.as_ref()),
+            review,
             lanes_family(snapshot.as_ref(), plan.as_ref()),
             bank_family(bob_dir, today),
         ],
@@ -141,6 +158,7 @@ pub(crate) fn build_report(bob_dir: &Path) -> Result<WalkReport, VaultError> {
             snapshot.as_ref(),
             agents.as_ref().map(|agents| agents.folder.as_str()),
         ),
+        gmail_tasks,
     })
 }
 
@@ -152,12 +170,8 @@ fn plan_reason(error: ConfigError) -> String {
     error.to_string()
 }
 
-fn review_family(snapshot: Result<&Snapshot, &String>) -> FamilyReport {
-    let snapshot = match snapshot {
-        Ok(snapshot) => snapshot,
-        Err(reason) => return unavailable("s", "review", reason),
-    };
-    let counts = review_counts(snapshot, &review_rows(snapshot));
+fn review_family(snapshot: &Snapshot, review: &ReviewRows<'_>) -> FamilyReport {
+    let counts = review_counts(snapshot, review);
     let commitments = commitment_total(&counts.by_tier);
     let tier = if counts.walk > 0 {
         first_walk_tier(&counts.by_tier)
@@ -567,7 +581,33 @@ impl WalkReport {
             "walks": self.walks.iter().map(family_json).collect::<Vec<_>>(),
             "today_walk": family_json(&self.today_walk),
             "agent_walk": family_json(&self.agent_walk),
+            "gmail_tasks": gmail_json(&self.gmail_tasks),
         })
+    }
+}
+
+fn gmail_json(tasks: &Result<gmail::Counts, String>) -> Value {
+    let pill = |pill: &Option<gmail::Pill>| {
+        pill.as_ref().map(|pill| {
+            json!({
+                "count": pill.count,
+                "label": pill.label,
+                "lines": pill.lines,
+            })
+        })
+    };
+    match tasks {
+        Ok(counts) => json!({
+            "available": true,
+            "news": pill(&counts.news),
+            "due": pill(&counts.due),
+        }),
+        Err(reason) => json!({
+            "available": false,
+            "reason": reason,
+            "news": null,
+            "due": null,
+        }),
     }
 }
 

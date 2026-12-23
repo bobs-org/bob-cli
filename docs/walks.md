@@ -14,12 +14,15 @@ mark is on exactly when the family is `available` and has `attention`.
 bob-ledger-tools' selector pushes and Bob Mac Capture's idle-agenda marks
 both follow this page.
 
+The report also carries the counts behind Obsidian's Gmail envelope. They are
+not a walk and have no family letter; see [Gmail tasks](#gmail-tasks).
+
 ## Families
 
 Each family is computed on its own. A failure in one makes only that family
 `available: false` with a `reason`; the others still report. A freshness
-scan failure makes `s`, `w`, and `a` unavailable, because they share one
-snapshot. An invalid plan config makes only `t` and `w` unavailable. An invalid
+scan failure makes `s`, `w`, and `a` unavailable, and the
+[Gmail tasks](#gmail-tasks) with them, because they share one snapshot. An invalid plan config makes only `t` and `w` unavailable. An invalid
 `agents:` config block makes only `a` unavailable. A
 missing or unusable daily ledger makes `t` unavailable, and a freshness scan
 failure alone leaves a valid `t` standing. An invalid
@@ -183,6 +186,28 @@ acknowledged (the rule [Bank](bank.md) already defines). **attention** iff
 label (`weekday month day`, unpadded day). Drop ` · oldest …` when no
 date is known.
 
+## Gmail tasks
+
+`gmail_tasks` holds the two counts Obsidian shows in its status bar, so Bob Mac
+Capture can show the same pills without reading the vault.
+[Gmail task indicator](mail-link-marks.md#gmail-task-indicator) decides which
+tasks count, their order, and the words.
+
+- `news` counts the email tasks that are new or have a reply, and `due` counts
+  the ones that are due again. A list with nothing to count is null.
+- `label` is the first line of Obsidian's tooltip and `lines` is the rest: up to
+  three tasks, then `+N more`.
+- These counts are often larger than the `s` mark's GMAIL group. That group
+  holds only rows `]s` visits, while the envelope also counts a reply on a
+  Blocked, planned, snoozed, or daily-note task.
+- The rows, the mail notes, and the reply rule come from the scan behind `s`. If
+  that scan fails, `gmail_tasks` is `available: false` with a `reason`, and both
+  lists are null.
+
+The order of the **due again** lines can differ from Obsidian's during a walk.
+Obsidian remembers where each note was, so its lines can keep their old order
+after you answer one. The counts do not differ.
+
 ## Labels
 
 bob owns the labels, byte-for-byte equal to the walker footer's push
@@ -193,7 +218,8 @@ hints. Separators are the middle dot ` · ` and the em dash ` — `.
 
 New optional fields keep version 1; only a breaking change bumps it.
 `walks` is always `s`, `w`, `b`. `today_walk` is the `t` family object;
-`agent_walk` is the `a` family object. Older versions of `bob` omit either.
+`agent_walk` is the `a` family object. `gmail_tasks` is the
+[Gmail envelope](#gmail-tasks). Older versions of `bob` omit any of the three.
 `tier` and `label` are non-null exactly
 when `attention` is true. An available `t` carries
 `"counts": {"links": N, "cap": N, "excess": N}`. An available `a` carries
@@ -262,6 +288,15 @@ evaluation used. Unavailable families add `reason` and omit family extras.
     "tier": "needs_you",
     "label": "Agents: 1 needs you · 1 failed · 3 to review",
     "counts": { "tasks": 5, "needs_you": 1, "failed": 1, "review": 3 }
+  },
+  "gmail_tasks": {
+    "available": true,
+    "news": {
+      "count": 4,
+      "label": "4 new or replied email tasks",
+      "lines": ["↩ Ada · 9d — job", "New · Bo — job", "↩ Cy · 2d — job", "+1 more"]
+    },
+    "due": null
   }
 }
 ```
@@ -278,6 +313,7 @@ t ● Today: 12/10 links · 2 over limit
 w ● Lanes over limit: WIP 12/10
 a ● Agents: 1 needs you · 1 failed · 3 to review
 b · Bank clear
+✉ ● 2 new or replied email tasks · 1 email task due again
 ```
 
 The `●` takes the family's tier hue through the existing styler, honoring
@@ -286,6 +322,10 @@ The `●` takes the family's tier hue through the existing styler, honoring
 unavailable family prints
 `? unavailable — <reason>`, dim.
 
+The last line, `✉`, holds the [Gmail tasks](#gmail-tasks). Its `●` is red when
+any task is new or replied, and orange when tasks are only due again. With
+nothing to count it reads `Email clear`.
+
 ## Conformance vectors
 
 Rust tests in `tests/cli/walks.rs` run these verbatim, and bob-ledger-tools' JS
@@ -293,7 +333,8 @@ tests check the walker footer against them. Goldens live in
 `tests/fixtures/walks/`: `walks-clear.json`, `walks-all.json`, and
 `walks-bank-unavailable.json` keep the older three-family shape as
 compatibility inputs, `walks-today-over.json` keeps the four-family shape
-without `agent_walk`, and `walks-agents.json` has all five families lit.
+without `agent_walk`, `walks-agents.json` has all five families lit but no
+`gmail_tasks`, and `walks-gmail.json` adds both envelopes to the five families.
 
 | Id  | Setup                                                               | Expected                                                                                 |
 | --- | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
@@ -366,6 +407,12 @@ through its queue, its live plugin, and its selector push, and checks the
 `queue` rows. bob-mac-capture checks that each step's `a` mark has the same
 tier and label, and a count equal to the length of `queue`.
 
+GI1–GI20, the [Gmail task indicator](mail-link-marks.md#conformance-vectors)
+vectors, live in `tests/fixtures/walks/gmail-tasks.json` as step-by-step vaults
+with the exact expected `gmail_tasks` object. bob-plugins tests against a
+byte-identical copy: it replays every step through its live indicator and
+compares the counts and the whole tooltip.
+
 W `excess` expectations are bob-only, because the walker footer renders no
 `w` count.
 
@@ -376,6 +423,7 @@ W `excess` expectations are bob-only, because the walker footer renders no
 - [Today marks](today-marks.md)
 - [Agent notes](agents.md)
 - [Agent walk keys and toast](reference/plugins/agent-walk.md)
+- [Mail link marks and the Gmail task indicator](mail-link-marks.md)
 - [Bank](bank.md)
 - [`bob walks`](reference/cli/walks.md)
 

@@ -585,7 +585,16 @@ pub(crate) fn direct_children(
 /// The inner text of a bullet that holds exactly one wikilink.
 /// Shared with the mail close guard.
 pub(crate) fn link_only_bullet(line: &str) -> Option<&str> {
-    let content = bullet_content(line)?.trim();
+    link_only_text(bullet_content(line)?)
+}
+
+/// [`link_only_bullet`] for any list item, numbered ones included.
+pub(crate) fn link_only_item(line: &str) -> Option<&str> {
+    link_only_text(bullet_content(line).or_else(|| numbered_content(line))?)
+}
+
+fn link_only_text(content: &str) -> Option<&str> {
+    let content = content.trim();
     let inner = content.strip_prefix("[[")?.strip_suffix("]]")?;
     (!inner.contains("[[") && !inner.contains("]]")).then_some(inner)
 }
@@ -597,15 +606,16 @@ fn bullet_content(line: &str) -> Option<&str> {
     rest.starts_with([' ', '\t']).then_some(rest)
 }
 
-fn is_list_item(line: &str) -> bool {
-    if bullet_content(line).is_some() {
-        return true;
-    }
+/// Text after a `1.` or `1)` marker and its whitespace.
+fn numbered_content(line: &str) -> Option<&str> {
     let trimmed = line.trim_start();
     let digits = trimmed.bytes().take_while(u8::is_ascii_digit).count();
-    digits > 0
-        && trimmed[digits..].starts_with(['.', ')'])
-        && trimmed[digits + 1..].starts_with([' ', '\t'])
+    let rest = trimmed[digits..].strip_prefix(['.', ')'])?;
+    (digits > 0 && rest.starts_with([' ', '\t'])).then_some(rest)
+}
+
+fn is_list_item(line: &str) -> bool {
+    bullet_content(line).is_some() || numbered_content(line).is_some()
 }
 
 /// Leading indentation in columns, with tabs stopping every 4 columns.

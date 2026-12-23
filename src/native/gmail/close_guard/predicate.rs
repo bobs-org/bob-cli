@@ -9,7 +9,7 @@
 //! [`OwnLinks`] says whether a struck link on the task's own line counts.
 
 use std::{
-    cell::RefCell,
+    cell::{OnceCell, RefCell},
     collections::{BTreeSet, HashMap},
     ops::Range,
     path::Path,
@@ -167,8 +167,8 @@ pub(crate) fn direct_link_only_children(
 }
 
 /// Whether the row at `task_index` or a line of its block holds a wikilink:
-/// a cheap first look, before [`NoteLines`] reads the whole note.
-pub(crate) fn block_has_wikilink(lines: &[&str], task_index: usize) -> bool {
+/// a cheap first look, before any link is resolved.
+fn block_has_wikilink(lines: &[&str], task_index: usize) -> bool {
     let Some(row) = lines.get(task_index) else {
         return false;
     };
@@ -182,27 +182,39 @@ pub(crate) fn block_has_wikilink(lines: &[&str], task_index: usize) -> bool {
             .any(|line| line.contains("[["))
 }
 
-/// One note's lines, with its frontmatter and fenced lines found once.
+/// One note's lines, with its frontmatter and fenced lines found once. The
+/// fences wait for the first block that asks, so a note whose tasks link
+/// nothing costs only its lines.
 pub(crate) struct NoteLines<'a> {
     lines: Vec<&'a str>,
     body_start: usize,
-    fenced: BTreeSet<usize>,
+    fenced: OnceCell<BTreeSet<usize>>,
 }
 
 impl<'a> NoteLines<'a> {
     pub(crate) fn new(lines: Vec<&'a str>) -> Self {
         let body_start = markdown::strictly_closed_frontmatter_end(&lines)
             .map_or(0, |end| end + 1);
-        let fenced = watch_scan::fenced_lines(&lines, body_start);
         Self {
             lines,
             body_start,
-            fenced,
+            fenced: OnceCell::new(),
         }
     }
 
+    /// [`block_has_wikilink`] for the row at `task_index`.
+    pub(crate) fn block_has_wikilink(&self, task_index: usize) -> bool {
+        block_has_wikilink(&self.lines, task_index)
+    }
+
     fn is_hidden(&self, index: usize) -> bool {
-        index < self.body_start || self.fenced.contains(&index)
+        index < self.body_start
+            || self
+                .fenced
+                .get_or_init(|| {
+                    watch_scan::fenced_lines(&self.lines, self.body_start)
+                })
+                .contains(&index)
     }
 }
 
@@ -227,7 +239,7 @@ impl<'a> MailNoteReader<'a> {
     }
 
     /// Mail notes the task block at `task_index` links, in source order,
-    /// each once. Empty when the row is not a `#task` row.
+    /// each once. Empty when the row is not a `- [ ] … #task` row.
     pub(crate) fn linked(
         &self,
         note_relative: &Path,
@@ -245,6 +257,41 @@ impl<'a> MailNoteReader<'a> {
             task.width,
             &|index| note.is_hidden(index),
         );
+        self.linked_in_block(note_relative, line, &children, own)
+    }
+
+    /// [`Self::linked`] by the wire rule of `docs/mail-link-marks.md`, for a
+    /// row the caller already knows is a task. The row and its link-only
+    /// children may use any list marker Obsidian accepts, `1.` included.
+    pub(crate) fn wired(
+        &self,
+        note_relative: &Path,
+        note: &NoteLines<'_>,
+        task_index: usize,
+    ) -> Vec<MailNoteFacts> {
+        let Some(line) = note.lines.get(task_index) else {
+            return Vec::new();
+        };
+        let children: Vec<String> = watch_scan::direct_children(
+            &note.lines,
+            task_index,
+            watch_scan::indent_width(line),
+            &|index| note.is_hidden(index),
+        )
+        .into_iter()
+        .filter_map(|index| watch_scan::link_only_item(note.lines[index]))
+        .map(str::to_string)
+        .collect();
+        self.linked_in_block(note_relative, line, &children, OwnLinks::Unstruck)
+    }
+
+    fn linked_in_block(
+        &self,
+        note_relative: &Path,
+        line: &str,
+        children: &[String],
+        own: OwnLinks,
+    ) -> Vec<MailNoteFacts> {
         linked_mail_notes_in_block(
             line,
             &children.iter().map(String::as_str).collect::<Vec<_>>(),

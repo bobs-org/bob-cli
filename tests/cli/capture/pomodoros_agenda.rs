@@ -865,10 +865,11 @@ fn agenda_today_walk_goldens_match_the_walks_report() {
         &[],
         Some(&config),
     );
-    // This golden predates `agent_walk`; see `walks-agents.json`.
+    // This golden predates `agent_walk` and `gmail_tasks`; see
+    // `walks-gmail.json`.
     check_golden_value(
         "walks/walks-today-over.json",
-        &without_key(lit.clone(), "agent_walk"),
+        &without_key(without_key(lit.clone(), "agent_walk"), "gmail_tasks"),
     );
     assert_eq!(vault_bytes(&vault), before, "vault changed");
 

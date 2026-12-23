@@ -1,0 +1,110 @@
+{
+  "agent_walk": {
+    "attention": true,
+    "available": true,
+    "counts": {
+      "failed": 0,
+      "needs_you": 0,
+      "review": 1,
+      "tasks": 1
+    },
+    "family": "a",
+    "label": "Agents: 1 to review",
+    "name": "agents",
+    "tier": "review"
+  },
+  "date": "2026-11-17",
+  "gmail_tasks": {
+    "available": true,
+    "due": {
+      "count": 1,
+      "label": "1 email task due again",
+      "lines": [
+        "Stale 9d · Ada — tasks"
+      ]
+    },
+    "news": {
+      "count": 2,
+      "label": "2 new or replied email tasks",
+      "lines": [
+        "New · Ada — tasks",
+        "↩ Bo · 2d — tasks"
+      ]
+    }
+  },
+  "ok": true,
+  "schema_version": 1,
+  "today_walk": {
+    "attention": true,
+    "available": true,
+    "counts": {
+      "cap": 1,
+      "excess": 1,
+      "links": 2
+    },
+    "family": "t",
+    "label": "Today: 2/1 links · 1 over limit",
+    "name": "today",
+    "tier": "over"
+  },
+  "walks": [
+    {
+      "attention": true,
+      "available": true,
+      "counts": {
+        "commitments": 3,
+        "walk": 3
+      },
+      "family": "s",
+      "label": "Review: 3 due · 3 commitments — GMAIL first",
+      "name": "review",
+      "tier": "gmail"
+    },
+    {
+      "attention": true,
+      "available": true,
+      "counts": {
+        "excess": 1
+      },
+      "family": "w",
+      "label": "Lanes over limit: NEXT 2/1",
+      "lanes": [
+        {
+          "cap": 10,
+          "count": 0,
+          "label": "WIP",
+          "lane": "pending",
+          "over": false
+        },
+        {
+          "cap": 1,
+          "count": 2,
+          "label": "NEXT",
+          "lane": "next",
+          "over": true
+        },
+        {
+          "cap": 100,
+          "count": 0,
+          "label": "READY",
+          "lane": "ready",
+          "over": false
+        }
+      ],
+      "name": "lanes",
+      "tier": "over"
+    },
+    {
+      "attention": true,
+      "available": true,
+      "counts": {
+        "waiting": 1
+      },
+      "family": "b",
+      "label": "Bank: 1 waiting · oldest Tue Nov 17",
+      "name": "bank",
+      "oldest_waiting": "2026-11-17",
+      "tier": "waiting"
+    }
+  ]
+}

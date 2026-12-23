@@ -18,7 +18,7 @@ use super::super::{
     dataview::{self, parse_details, DataviewError, RichTask, TaskFormat},
     env as bob_env,
     gmail::close_guard::predicate::{
-        block_has_wikilink, MailNoteReader, NoteLines, OwnLinks,
+        MailNoteFacts, MailNoteReader, NoteLines, OwnLinks,
     },
     note_tasks,
     plan_budget::today::today_tasks,
@@ -175,6 +175,15 @@ pub(crate) struct ReviewRows<'a> {
 }
 
 pub(crate) fn review_rows(snapshot: &Snapshot) -> ReviewRows<'_> {
+    review_rows_with(snapshot, &mut MailLookup::new(snapshot))
+}
+
+/// [`review_rows`] on the caller's lookup, for a report that asks about more
+/// rows of the same scan.
+pub(crate) fn review_rows_with<'a>(
+    snapshot: &'a Snapshot,
+    mail: &mut MailLookup<'a>,
+) -> ReviewRows<'a> {
     let contexts: Vec<&RowCtx> = snapshot
         .ready
         .iter()
@@ -184,44 +193,78 @@ pub(crate) fn review_rows(snapshot: &Snapshot) -> ReviewRows<'_> {
         .collect();
     let mut rows: Vec<FreshnessRow> =
         contexts.iter().map(|row| row.freshness_row(true)).collect();
-    wire_mail(snapshot, &mut rows);
+    // Only a row that could walk in GMAIL is looked up.
+    for row in &mut rows {
+        if evaluate(row, snapshot.today, &snapshot.config)
+            .tier
+            .is_some_and(Tier::yields_to_gmail)
+        {
+            row.mail = mail.review_wires(&row.path, row.line);
+        }
+    }
     ReviewRows { contexts, rows }
 }
 
-/// Give each row that could walk in GMAIL the mail notes it is wired to.
-/// Only due rows with a link on the row or in its block are looked at, each
-/// note's fences are found once, and each mail note is read once. A mail
-/// note that cannot be read wires nothing, so its row keeps its group.
-fn wire_mail(snapshot: &Snapshot, rows: &mut [FreshnessRow]) {
-    let reader = MailNoteReader::new(&snapshot.bob_dir, &snapshot.resolver);
-    let mut notes: HashMap<&str, NoteLines<'_>> = HashMap::new();
-    for row in rows {
-        let movable = evaluate(row, snapshot.today, &snapshot.config)
-            .tier
-            .is_some_and(Tier::yields_to_gmail);
-        let Some((path, contents)) = snapshot
-            .file_contents
-            .get_key_value(&row.path)
-            .filter(|_| movable)
-        else {
-            continue;
+/// The mail notes that task rows of one scan are wired to. Only a row with a
+/// link on it or in its block is looked at, each note's fences are found
+/// once, and each mail note is read once. A mail note that cannot be read
+/// wires nothing.
+pub(crate) struct MailLookup<'a> {
+    files: &'a HashMap<String, String>,
+    reader: MailNoteReader<'a>,
+    notes: HashMap<&'a str, NoteLines<'a>>,
+}
+
+impl<'a> MailLookup<'a> {
+    pub(crate) fn new(snapshot: &'a Snapshot) -> Self {
+        Self {
+            files: &snapshot.file_contents,
+            reader: MailNoteReader::new(&snapshot.bob_dir, &snapshot.resolver),
+            notes: HashMap::new(),
+        }
+    }
+
+    /// The wires of a review row. Like `bob gmail sync`, the review reads
+    /// `-` rows and unnumbered child bullets.
+    fn review_wires(&mut self, path: &str, line: u32) -> Vec<MailWire> {
+        self.wires(path, line, |reader, note, index| {
+            reader.linked(Path::new(path), note, index, OwnLinks::Unstruck)
+        })
+    }
+
+    /// The wires of an indexed task row, whatever its list marker: what
+    /// Obsidian's Gmail task indicator counts.
+    pub(crate) fn row_wires(&mut self, path: &str, line: u32) -> Vec<MailWire> {
+        self.wires(path, line, |reader, note, index| {
+            reader.wired(Path::new(path), note, index)
+        })
+    }
+
+    fn wires(
+        &mut self,
+        path: &str,
+        line: u32,
+        read: impl Fn(
+            &MailNoteReader<'a>,
+            &NoteLines<'a>,
+            usize,
+        ) -> Vec<MailNoteFacts>,
+    ) -> Vec<MailWire> {
+        let Some((path, contents)) = self.files.get_key_value(path) else {
+            return Vec::new();
         };
-        let index = row.line.saturating_sub(1) as usize;
-        let note = match notes.get(path.as_str()) {
-            Some(note) => note,
-            None => {
-                let lines: Vec<&str> = contents.lines().collect();
-                if !block_has_wikilink(&lines, index) {
-                    continue;
-                }
-                notes.entry(path).or_insert_with(|| NoteLines::new(lines))
-            }
-        };
-        row.mail = reader
-            .linked(Path::new(path), note, index, OwnLinks::Unstruck)
+        let index = line.saturating_sub(1) as usize;
+        let note = self
+            .notes
+            .entry(path)
+            .or_insert_with(|| NoteLines::new(contents.lines().collect()));
+        if !note.block_has_wikilink(index) {
+            return Vec::new();
+        }
+        read(&self.reader, note, index)
             .into_iter()
             .map(MailWire::new)
-            .collect();
+            .collect()
     }
 }
 

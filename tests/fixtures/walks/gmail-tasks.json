@@ -1,0 +1,910 @@
+{
+  "description": "Gmail task indicator vectors GI1-GI20 (docs/mail-link-marks.md). Each vector is one vault: its steps overlay notes (null deletes) on the previous step. gmail_tasks is the exact `bob walks -f json` object; label and lines, joined by newlines, are Obsidian's tooltip.",
+  "defaults": {
+    "now": "2026-11-07T12:00:00",
+    "config": "timezone: UTC\n"
+  },
+  "vectors": [
+    {
+      "id": "GI1",
+      "title": "An unconfirmed Ready task, in either turn",
+      "steps": [
+        {
+          "name": "their turn",
+          "notes": {
+            "job.md": "- [ ] #task Reply [[mail/2026/261107_lease|Lease]]\n",
+            "mail/2026/261107_lease.md": "---\ntype: \"[[mail]]\"\nwho: \"Ada\"\nturn: theirs\nturn_since: \"2026-11-05T09:00:00\"\n---\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": {
+              "count": 1,
+              "label": "1 new or replied email task",
+              "lines": [
+                "New · Ada — job"
+              ]
+            },
+            "due": null
+          }
+        },
+        {
+          "name": "your turn",
+          "notes": {
+            "mail/2026/261107_lease.md": "---\ntype: \"[[mail]]\"\nwho: \"Ada\"\nturn: yours\nturn_since: \"2026-11-05T09:00:00\"\n---\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": {
+              "count": 1,
+              "label": "1 new or replied email task",
+              "lines": [
+                "New · Ada — job"
+              ]
+            },
+            "due": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "GI2",
+      "title": "Replied after the stamp, and stale too",
+      "steps": [
+        {
+          "name": "news, not due",
+          "notes": {
+            "job.md": "- [ ] #task Reply [[mail/2026/261107_lease|Lease]] [fresh:: 2026-10-20]\n",
+            "mail/2026/261107_lease.md": "---\ntype: \"[[mail]]\"\nwho: \"Ada\"\nturn: yours\nturn_since: \"2026-11-05T09:00:00\"\n---\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": {
+              "count": 1,
+              "label": "1 new or replied email task",
+              "lines": [
+                "↩ Ada · 2d — job"
+              ]
+            },
+            "due": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "GI3",
+      "title": "A same-day reply with the unblocked marker",
+      "steps": [
+        {
+          "name": "news",
+          "notes": {
+            "job.md": "- [ ] #task Reply [[mail/2026/261107_lease|Lease]] [fresh:: 2026-11-07] [unblocked:: 2026-11-07]\n",
+            "mail/2026/261107_lease.md": "---\ntype: \"[[mail]]\"\nwho: \"Ada\"\nturn: yours\nturn_since: \"2026-11-07T10:00:00\"\n---\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": {
+              "count": 1,
+              "label": "1 new or replied email task",
+              "lines": [
+                "↩ Ada · 2h — job"
+              ]
+            },
+            "due": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "GI4",
+      "title": "A same-day reply without the marker, the known limit",
+      "steps": [
+        {
+          "name": "dark",
+          "notes": {
+            "job.md": "- [ ] #task Reply [[mail/2026/261107_lease|Lease]] [fresh:: 2026-11-07]\n",
+            "mail/2026/261107_lease.md": "---\ntype: \"[[mail]]\"\nwho: \"Ada\"\nturn: yours\nturn_since: \"2026-11-07T10:00:00\"\n---\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": null,
+            "due": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "GI5",
+      "title": "The marked same-day reply, the next morning",
+      "steps": [
+        {
+          "name": "due",
+          "notes": {
+            "job.md": "- [ ] #task Reply [[mail/2026/261107_lease|Lease]] [fresh:: 2026-11-06] [unblocked:: 2026-11-06]\n",
+            "mail/2026/261107_lease.md": "---\ntype: \"[[mail]]\"\nwho: \"Ada\"\nturn: yours\nturn_since: \"2026-11-06T10:00:00\"\n---\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": null,
+            "due": {
+              "count": 1,
+              "label": "1 email task due again",
+              "lines": [
+                "Returned 1d ago · Ada — job"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "GI6",
+      "title": "Ready again after a hold",
+      "steps": [
+        {
+          "name": "overdue nudge",
+          "notes": {
+            "job.md": "- [ ] #task #awaiting_reply Reply [[mail/2026/261107_lease|Lease]] [fresh:: 2026-11-04] [scheduled:: 2026-11-06]\n",
+            "mail/2026/261107_lease.md": "---\ntype: \"[[mail]]\"\nwho: \"Ada\"\nturn: theirs\nturn_since: \"2026-11-05T09:00:00\"\n---\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": null,
+            "due": {
+              "count": 1,
+              "label": "1 email task due again",
+              "lines": [
+                "Follow-up due · Ada — job"
+              ]
+            }
+          }
+        },
+        {
+          "name": "deferral due today",
+          "notes": {
+            "job.md": "- [ ] #task Reply [[mail/2026/261107_lease|Lease]] [fresh:: 2026-11-04] [scheduled:: 2026-11-07]\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": null,
+            "due": {
+              "count": 1,
+              "label": "1 email task due again",
+              "lines": [
+                "Returned today · Ada — job"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "GI7",
+      "title": "Past its freshness interval",
+      "steps": [
+        {
+          "name": "due",
+          "notes": {
+            "job.md": "- [ ] #task Reply [[mail/2026/261107_lease|Lease]] [fresh:: 2026-10-29]\n",
+            "mail/2026/261107_lease.md": "---\ntype: \"[[mail]]\"\nwho: \"Ada\"\nturn: theirs\nturn_since: \"2026-11-05T09:00:00\"\n---\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": null,
+            "due": {
+              "count": 1,
+              "label": "1 email task due again",
+              "lines": [
+                "Stale 2d · Ada — job"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "GI8",
+      "title": "Blocked, with a newer reply",
+      "steps": [
+        {
+          "name": "news",
+          "notes": {
+            "job.md": "- [?] #task #awaiting_reply Reply [[mail/2026/261107_lease|Lease]] [fresh:: 2026-11-04] [scheduled:: 2026-11-20]\n",
+            "mail/2026/261107_lease.md": "---\ntype: \"[[mail]]\"\nwho: \"Ada\"\nturn: yours\nturn_since: \"2026-11-05T09:00:00\"\n---\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": {
+              "count": 1,
+              "label": "1 new or replied email task",
+              "lines": [
+                "↩ Ada · 2d — job"
+              ]
+            },
+            "due": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "GI9",
+      "title": "Blocked, with nothing new",
+      "steps": [
+        {
+          "name": "future hold",
+          "notes": {
+            "job.md": "- [?] #task #awaiting_reply Reply [[mail/2026/261107_lease|Lease]] [fresh:: 2026-11-04] [scheduled:: 2026-11-20]\n",
+            "mail/2026/261107_lease.md": "---\ntype: \"[[mail]]\"\nwho: \"Ada\"\nturn: theirs\nturn_since: \"2026-11-05T09:00:00\"\n---\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": null,
+            "due": null
+          }
+        },
+        {
+          "name": "no hold date",
+          "notes": {
+            "job.md": "- [?] #task Reply [[mail/2026/261107_lease|Lease]] [fresh:: 2026-10-01]\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": null,
+            "due": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "GI10",
+      "title": "Due only for a daily lane review",
+      "steps": [
+        {
+          "name": "Next",
+          "notes": {
+            "job.md": "- [*] #task Reply [[mail/2026/261107_lease|Lease]] [fresh:: 2026-11-01]\n",
+            "mail/2026/261107_lease.md": "---\ntype: \"[[mail]]\"\nwho: \"Ada\"\nturn: theirs\nturn_since: \"2026-11-05T09:00:00\"\n---\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": null,
+            "due": null
+          }
+        },
+        {
+          "name": "In Progress",
+          "notes": {
+            "job.md": "- [/] #task Reply [[mail/2026/261107_lease|Lease]] [fresh:: 2026-11-01]\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": null,
+            "due": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "GI11",
+      "title": "A direct link-only child, and every list marker",
+      "steps": [
+        {
+          "name": "child",
+          "notes": {
+            "job.md": "- [ ] #task Reply\n  - [[mail/2026/261107_lease]]\n",
+            "mail/2026/261107_lease.md": "---\ntype: \"[[mail]]\"\nwho: \"Ada\"\nturn: theirs\nturn_since: \"2026-11-05T09:00:00\"\n---\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": {
+              "count": 1,
+              "label": "1 new or replied email task",
+              "lines": [
+                "New · Ada — job"
+              ]
+            },
+            "due": null
+          }
+        },
+        {
+          "name": "numbered child",
+          "notes": {
+            "job.md": "- [ ] #task Reply\n  1. [[mail/2026/261107_lease]]\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": {
+              "count": 1,
+              "label": "1 new or replied email task",
+              "lines": [
+                "New · Ada — job"
+              ]
+            },
+            "due": null
+          }
+        },
+        {
+          "name": "star, plus and numbered rows",
+          "notes": {
+            "job.md": "* [ ] #task Star [[mail/2026/261107_lease|Lease]]\n+ [ ] #task Plus [[mail/2026/261107_lease|Lease]]\n1. [ ] #task One [[mail/2026/261107_lease|Lease]]\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": {
+              "count": 3,
+              "label": "3 new or replied email tasks",
+              "lines": [
+                "New · Ada — job",
+                "New · Ada — job",
+                "New · Ada — job"
+              ]
+            },
+            "due": null
+          }
+        },
+        {
+          "name": "star row, numbered child",
+          "notes": {
+            "job.md": "* [ ] #task Reply\n  2) [[mail/2026/261107_lease]]\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": {
+              "count": 1,
+              "label": "1 new or replied email task",
+              "lines": [
+                "New · Ada — job"
+              ]
+            },
+            "due": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "GI12",
+      "title": "Children that never wire",
+      "steps": [
+        {
+          "name": "checkbox child",
+          "notes": {
+            "job.md": "- [ ] #task Reply\n  - [ ] [[mail/2026/261107_lease]]\n",
+            "mail/2026/261107_lease.md": "---\ntype: \"[[mail]]\"\nwho: \"Ada\"\nturn: yours\nturn_since: \"2026-11-05T09:00:00\"\n---\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": null,
+            "due": null
+          }
+        },
+        {
+          "name": "nested bullet",
+          "notes": {
+            "job.md": "- [ ] #task Reply\n  - notes\n    - [[mail/2026/261107_lease]]\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": null,
+            "due": null
+          }
+        },
+        {
+          "name": "prose mention",
+          "notes": {
+            "job.md": "- [ ] #task Reply\n  - see [[mail/2026/261107_lease]] first\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": null,
+            "due": null
+          }
+        },
+        {
+          "name": "numbered prose mention",
+          "notes": {
+            "job.md": "* [ ] #task Reply\n  1. see [[mail/2026/261107_lease]] first\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": null,
+            "due": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "GI13",
+      "title": "One task wired to two threads",
+      "steps": [
+        {
+          "name": "counts once",
+          "notes": {
+            "job.md": "- [ ] #task Reply [[mail/2026/261107_lease|Lease]]\n  - [[mail/2026/261108_oak]]\n",
+            "mail/2026/261107_lease.md": "---\ntype: \"[[mail]]\"\nwho: \"Ada\"\nturn: theirs\nturn_since: \"2026-11-05T09:00:00\"\n---\n",
+            "mail/2026/261108_oak.md": "---\ntype: \"[[mail]]\"\nwho: \"Bo\"\nturn: theirs\nturn_since: \"2026-11-03T09:00:00\"\n---\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": {
+              "count": 1,
+              "label": "1 new or replied email task",
+              "lines": [
+                "New · Ada — job"
+              ]
+            },
+            "due": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "GI14",
+      "title": "Two tasks wired to one thread",
+      "steps": [
+        {
+          "name": "counts twice",
+          "notes": {
+            "job.md": "- [ ] #task Reply [[mail/2026/261107_lease|Lease]]\n- [ ] #task Call\n  - [[mail/2026/261107_lease]]\n",
+            "mail/2026/261107_lease.md": "---\ntype: \"[[mail]]\"\nwho: \"Ada\"\nturn: theirs\nturn_since: \"2026-11-05T09:00:00\"\n---\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": {
+              "count": 2,
+              "label": "2 new or replied email tasks",
+              "lines": [
+                "New · Ada — job",
+                "New · Ada — job"
+              ]
+            },
+            "due": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "GI15",
+      "title": "Rows that never count, even for a reply",
+      "steps": [
+        {
+          "name": "done",
+          "notes": {
+            "job.md": "- [x] #task Reply [[mail/2026/261107_lease|Lease]]\n",
+            "mail/2026/261107_lease.md": "---\ntype: \"[[mail]]\"\nwho: \"Ada\"\nturn: yours\nturn_since: \"2026-11-05T09:00:00\"\n---\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": null,
+            "due": null
+          }
+        },
+        {
+          "name": "cancelled",
+          "notes": {
+            "job.md": "- [-] #task Reply [[mail/2026/261107_lease|Lease]]\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": null,
+            "due": null
+          }
+        },
+        {
+          "name": "#hide",
+          "notes": {
+            "job.md": "- [ ] #task #hide Reply [[mail/2026/261107_lease|Lease]]\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": null,
+            "due": null
+          }
+        },
+        {
+          "name": "nested #hide in mixed case",
+          "notes": {
+            "job.md": "- [ ] #task #HiDe/sub Reply [[mail/2026/261107_lease|Lease]]\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": null,
+            "due": null
+          }
+        },
+        {
+          "name": "near-miss tag",
+          "notes": {
+            "job.md": "- [ ] #tasks Reply [[mail/2026/261107_lease|Lease]]\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": null,
+            "due": null
+          }
+        },
+        {
+          "name": "fenced row",
+          "notes": {
+            "job.md": "```\n- [ ] #task Reply [[mail/2026/261107_lease|Lease]]\n```\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": null,
+            "due": null
+          }
+        },
+        {
+          "name": "fenced child",
+          "notes": {
+            "job.md": "- [ ] #task Reply\n  ```\n  - [[mail/2026/261107_lease]]\n  ```\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": null,
+            "due": null
+          }
+        },
+        {
+          "name": "frontmatter",
+          "notes": {
+            "job.md": "---\nx: 1\n- [ ] #task Reply [[mail/2026/261107_lease|Lease]]\n---\ntext\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": null,
+            "due": null
+          }
+        },
+        {
+          "name": "struck link",
+          "notes": {
+            "job.md": "- [ ] #task Reply ~~[[mail/2026/261107_lease|Lease]]~~\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": null,
+            "due": null
+          }
+        },
+        {
+          "name": "_conflicts",
+          "notes": {
+            "job.md": null,
+            "_conflicts/job.md": "- [ ] #task Reply [[mail/2026/261107_lease|Lease]]\n- [ ] #task Call\n  - [[mail/2026/261107_lease]]\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": null,
+            "due": null
+          }
+        },
+        {
+          "name": "_templates",
+          "notes": {
+            "_conflicts/job.md": null,
+            "notes/_templates/job.md": "- [ ] #task Reply [[mail/2026/261107_lease|Lease]]\n- [ ] #task Call\n  - [[mail/2026/261107_lease]]\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": null,
+            "due": null
+          }
+        },
+        {
+          "name": "mixed-case folder",
+          "notes": {
+            "notes/_templates/job.md": null,
+            "notes/_Templates/job.md": "- [ ] #task Reply [[mail/2026/261107_lease|Lease]]\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": null,
+            "due": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "GI16",
+      "title": "Oldest turn first, then created, then path; an unknown turn is last",
+      "steps": [
+        {
+          "name": "five tasks",
+          "notes": {
+            "home.md": "- [ ] #task Earlier [[mail/2026/261108_oak]] [created:: 2026-11-02]\n- [?] #task Oldest [[mail/2026/261107_lease|Lease]] [fresh:: 2026-10-20]\n",
+            "job.md": "- [ ] #task Unknown turn [[mail/2026/261110_ash]]\n- [/] #task Newer reply [[mail/2026/261109_elm]] [fresh:: 2026-11-01]\n- [ ] #task Later [[mail/2026/261108_oak]] [created:: 2026-11-04]\n",
+            "mail/2026/261107_lease.md": "---\ntype: \"[[mail]]\"\nwho: \"Ada\"\nturn: yours\nturn_since: \"2026-10-29T12:00:00\"\n---\n",
+            "mail/2026/261108_oak.md": "---\ntype: \"[[mail]]\"\nwho: \"Bo\"\nturn: theirs\nturn_since: \"2026-11-03T09:00:00\"\n---\n",
+            "mail/2026/261109_elm.md": "---\ntype: \"[[mail]]\"\nwho: \"Cy\"\nturn: yours\nturn_since: \"2026-11-05T12:00:00\"\n---\n",
+            "mail/2026/261110_ash.md": "---\ntype: \"[[mail]]\"\nwho: \"Di\"\nturn: theirs\n---\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": {
+              "count": 5,
+              "label": "5 new or replied email tasks",
+              "lines": [
+                "↩ Ada · 9d — home",
+                "New · Bo — home",
+                "New · Bo — job",
+                "+2 more"
+              ]
+            },
+            "due": null
+          }
+        },
+        {
+          "name": "four tasks",
+          "notes": {
+            "home.md": "- [ ] #task Earlier [[mail/2026/261108_oak]] [created:: 2026-11-02]\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": {
+              "count": 4,
+              "label": "4 new or replied email tasks",
+              "lines": [
+                "New · Bo — home",
+                "New · Bo — job",
+                "↩ Cy · 2d — job",
+                "+1 more"
+              ]
+            },
+            "due": null
+          }
+        },
+        {
+          "name": "three tasks",
+          "notes": {
+            "home.md": null
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": {
+              "count": 3,
+              "label": "3 new or replied email tasks",
+              "lines": [
+                "New · Bo — job",
+                "↩ Cy · 2d — job",
+                "New · Di — job"
+              ]
+            },
+            "due": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "GI17",
+      "title": "Both lists at once; due again follows the walk, a note at a time",
+      "steps": [
+        {
+          "name": "both",
+          "notes": {
+            "den.md": "- [ ] #task Look again [[mail/2026/261108_oak]] [fresh:: 2026-11-06] [scheduled:: 2026-11-07]\n- [ ] #task Rot too [[mail/2026/261108_oak]] [fresh:: 2026-10-30]\n",
+            "house.md": "- [ ] #task #awaiting_reply Chase [[mail/2026/261107_lease|Lease]] [fresh:: 2026-11-04] [scheduled:: 2026-11-06]\n- [ ] #task Rot [[mail/2026/261108_oak]] [fresh:: 2026-10-29]\n",
+            "job.md": "- [ ] #task Reply [[mail/2026/261109_elm]] [fresh:: 2026-11-01]\n",
+            "mail/2026/261107_lease.md": "---\ntype: \"[[mail]]\"\nwho: \"Ada\"\nturn: yours\nturn_since: \"2026-10-29T12:00:00\"\n---\n",
+            "mail/2026/261108_oak.md": "---\ntype: \"[[mail]]\"\nwho: \"Bo\"\nturn: theirs\nturn_since: \"2026-11-03T09:00:00\"\n---\n",
+            "mail/2026/261109_elm.md": "---\ntype: \"[[mail]]\"\nwho: \"Cy\"\nturn: yours\nturn_since: \"2026-11-05T12:00:00\"\n---\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": {
+              "count": 1,
+              "label": "1 new or replied email task",
+              "lines": [
+                "↩ Cy · 2d — job"
+              ]
+            },
+            "due": {
+              "count": 4,
+              "label": "4 email tasks due again",
+              "lines": [
+                "Follow-up due · Ada — house",
+                "Stale 2d · Bo — house",
+                "Returned today · Bo — den",
+                "+1 more"
+              ]
+            }
+          }
+        },
+        {
+          "name": "a star row keeps its place",
+          "notes": {
+            "house.md": null,
+            "job.md": null,
+            "pine.md": "* [ ] #task Back first [[mail/2026/261108_oak]] [fresh:: 2026-11-04] [scheduled:: 2026-11-05]\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": null,
+            "due": {
+              "count": 3,
+              "label": "3 email tasks due again",
+              "lines": [
+                "Returned 2d ago · Bo — pine",
+                "Returned today · Bo — den",
+                "Stale 1d · Bo — den"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "GI18",
+      "title": "A mail note with no sender",
+      "steps": [
+        {
+          "name": "new, no who",
+          "notes": {
+            "job.md": "- [ ] #task Reply [[mail/2026/261107_lease|Lease]]\n",
+            "mail/2026/261107_lease.md": "---\ntype: \"[[mail]]\"\nturn: theirs\nturn_since: \"2026-11-05T09:00:00\"\n---\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": {
+              "count": 1,
+              "label": "1 new or replied email task",
+              "lines": [
+                "New — job"
+              ]
+            },
+            "due": null
+          }
+        },
+        {
+          "name": "replied, empty who",
+          "notes": {
+            "job.md": "- [ ] #task Reply [[mail/2026/261107_lease|Lease]] [fresh:: 2026-11-04]\n",
+            "mail/2026/261107_lease.md": "---\ntype: \"[[mail]]\"\nwho: \"\"\nturn: yours\nturn_since: \"2026-11-05T09:00:00\"\n---\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": {
+              "count": 1,
+              "label": "1 new or replied email task",
+              "lines": [
+                "↩ 2d — job"
+              ]
+            },
+            "due": null
+          }
+        },
+        {
+          "name": "due again",
+          "notes": {
+            "mail/2026/261107_lease.md": "---\ntype: \"[[mail]]\"\nwho: \"\"\nturn: theirs\nturn_since: \"2026-11-05T09:00:00\"\n---\n",
+            "job.md": "- [ ] #task Reply [[mail/2026/261107_lease|Lease]] [fresh:: 2026-10-29]\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": null,
+            "due": {
+              "count": 1,
+              "label": "1 email task due again",
+              "lines": [
+                "Stale 2d — job"
+              ]
+            }
+          }
+        },
+        {
+          "name": "replied, no who and no turn",
+          "notes": {
+            "job.md": "- [?] #task Reply [[mail/2026/261107_lease|Lease]]\n",
+            "mail/2026/261107_lease.md": "---\ntype: \"[[mail]]\"\nwho: \"\"\nturn: yours\n---\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": {
+              "count": 1,
+              "label": "1 new or replied email task",
+              "lines": [
+                "↩ — job"
+              ]
+            },
+            "due": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "GI19",
+      "title": "A replied lane task, without its lane name",
+      "steps": [
+        {
+          "name": "Next",
+          "notes": {
+            "job.md": "- [*] #task Reply [[mail/2026/261107_lease|Lease]] [fresh:: 2026-11-04]\n",
+            "mail/2026/261107_lease.md": "---\ntype: \"[[mail]]\"\nwho: \"Ada\"\nturn: yours\nturn_since: \"2026-11-05T09:00:00\"\n---\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": {
+              "count": 1,
+              "label": "1 new or replied email task",
+              "lines": [
+                "↩ Ada · 2d — job"
+              ]
+            },
+            "due": null
+          }
+        },
+        {
+          "name": "In Progress",
+          "notes": {
+            "job.md": "- [/] #task Reply [[mail/2026/261107_lease|Lease]] [fresh:: 2026-11-04]\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": {
+              "count": 1,
+              "label": "1 new or replied email task",
+              "lines": [
+                "↩ Ada · 2d — job"
+              ]
+            },
+            "due": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "GI20",
+      "title": "Planned-today, snoozed and daily-note tasks count only for a reply",
+      "steps": [
+        {
+          "name": "their turn",
+          "notes": {
+            "job.md": "- [ ] #task Planned [[mail/2026/261107_lease|Lease]] ^planned\n- [*] #task Asleep [[mail/2026/261107_lease|Lease]] ^asleep\n",
+            "2026/20261107.md": "## Pomodoros\n\n- [ ] (1400-1430) — WORK\n  - [[job#^planned]]\n\n## Snoozed\n\n- **1530** [[job#^asleep]]\n\n## Notes\n\n- [ ] #task Jotted down [[mail/2026/261107_lease|Lease]]\n",
+            "mail/2026/261107_lease.md": "---\ntype: \"[[mail]]\"\nwho: \"Ada\"\nturn: theirs\nturn_since: \"2026-11-05T09:00:00\"\n---\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": null,
+            "due": null
+          }
+        },
+        {
+          "name": "your turn",
+          "notes": {
+            "mail/2026/261107_lease.md": "---\ntype: \"[[mail]]\"\nwho: \"Ada\"\nturn: yours\nturn_since: \"2026-11-05T09:00:00\"\n---\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": {
+              "count": 3,
+              "label": "3 new or replied email tasks",
+              "lines": [
+                "↩ Ada · 2d — 20261107",
+                "↩ Ada · 2d — job",
+                "↩ Ada · 2d — job"
+              ]
+            },
+            "due": null
+          }
+        },
+        {
+          "name": "off the plan",
+          "notes": {
+            "mail/2026/261107_lease.md": "---\ntype: \"[[mail]]\"\nwho: \"Ada\"\nturn: theirs\nturn_since: \"2026-11-05T09:00:00\"\n---\n",
+            "2026/20261107.md": "## Pomodoros\n\n- [ ] (1400-1430) — WORK\n"
+          },
+          "gmail_tasks": {
+            "available": true,
+            "news": {
+              "count": 1,
+              "label": "1 new or replied email task",
+              "lines": [
+                "New · Ada — job"
+              ]
+            },
+            "due": null
+          }
+        }
+      ]
+    }
+  ]
+}

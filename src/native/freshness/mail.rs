@@ -112,8 +112,8 @@ pub(crate) fn classify(
     })
 }
 
-/// The words for a GMAIL row, to be joined by a separator: `↩ Ada`, `9d`,
-/// then `in NEXT` or `in WIP` on a lane row, because Alt+N applies there.
+/// The words for a GMAIL row, to be joined by a separator: [`words`], then
+/// `in NEXT` or `in WIP` on a lane row, because Alt+N applies there.
 pub(crate) fn phrase(
     evaluated: &Evaluated,
     tags: &[String],
@@ -123,6 +123,25 @@ pub(crate) fn phrase(
     let Some(mail) = &evaluated.mail else {
         return Vec::new();
     };
+    let mut parts = words(evaluated, mail, tags, today, now);
+    match evaluated.lane {
+        Some(Lane::Next) => parts.push("in NEXT".to_string()),
+        Some(Lane::Pending) => parts.push("in WIP".to_string()),
+        Some(Lane::Ready) | None => {}
+    }
+    parts
+}
+
+/// Why an email task needs a look: `↩ Ada`, `9d`. `mail` comes from
+/// [`classify`]; `evaluated.mail` stays empty for a reply outside GMAIL,
+/// which the Gmail task indicator still counts.
+pub(crate) fn words(
+    evaluated: &Evaluated,
+    mail: &RowMail,
+    tags: &[String],
+    today: NaiveDate,
+    now: DateTime<Utc>,
+) -> Vec<String> {
     let who = mail.wire.who.as_deref();
     let mut parts = Vec::new();
     match mail.reason {
@@ -142,11 +161,6 @@ pub(crate) fn phrase(
     }
     if mail.reason != MailReason::Replied {
         parts.extend(who.map(str::to_string));
-    }
-    match evaluated.lane {
-        Some(Lane::Next) => parts.push("in NEXT".to_string()),
-        Some(Lane::Pending) => parts.push("in WIP".to_string()),
-        Some(Lane::Ready) | None => {}
     }
     parts
 }

@@ -4,7 +4,7 @@
 //! bob-ledger-tools (`api.freshness.state`, `queue`, `counts`); both
 //! sides run the state conformance vectors in that doc verbatim.
 
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 
 use super::{
     mail::{self, MailReason, MailWire, RowMail},
@@ -1065,23 +1065,32 @@ fn compare_gmail(a: &QueueEntry, b: &QueueEntry) -> std::cmp::Ordering {
             .as_ref()
             .is_some_and(|mail| mail.reason == MailReason::DueAgain)
     };
-    // An unknown turn sorts last, so `None` cannot lead the key.
-    let turn = |entry: &QueueEntry| {
-        let at = entry.mail.as_ref().and_then(|mail| mail.wire.turn_at());
-        (at.is_none(), at)
+    let news = |entry: &QueueEntry| {
+        let turn = entry.mail.as_ref().and_then(|mail| mail.wire.turn_at());
+        (turn, entry.created)
     };
     let by_reason = due_again(a).cmp(&due_again(b));
     let inside = if due_again(a) {
         a.base_tier.cmp(&b.base_tier).then(a.due_on.cmp(&b.due_on))
     } else {
-        turn(a)
-            .cmp(&turn(b))
-            .then(compare_created(a.created, b.created, false))
+        compare_news(news(a), news(b))
     };
     by_reason
         .then(inside)
         .then(a.path.cmp(&b.path))
         .then(a.line.cmp(&b.line))
+}
+
+/// Order of two new or replied email tasks, each as `(turn, created)`:
+/// oldest turn first, then oldest task. A missing date sorts last. Callers
+/// break ties by path and line.
+pub(crate) fn compare_news(
+    a: (Option<DateTime<Utc>>, Option<NaiveDate>),
+    b: (Option<DateTime<Utc>>, Option<NaiveDate>),
+) -> std::cmp::Ordering {
+    (a.0.is_none(), a.0)
+        .cmp(&(b.0.is_none(), b.0))
+        .then(compare_created(a.1, b.1, false))
 }
 
 /// Keep each note's rows together inside its tier (NR1–NR5).

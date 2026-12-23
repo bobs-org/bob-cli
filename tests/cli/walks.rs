@@ -126,6 +126,11 @@ fn json_reports_schema_and_family_order() {
             "counts": {"tasks": 0, "needs_you": 0, "failed": 0, "review": 0}
         })
     );
+    // The Gmail envelope is not a family at all.
+    assert_eq!(
+        value["gmail_tasks"],
+        serde_json::json!({"available": true, "news": null, "due": null})
+    );
 }
 
 #[test]
@@ -691,14 +696,18 @@ fn help_names_the_contract() {
     assert!(help.contains("s (any review row"), "{help}");
     assert!(help.contains("today_walk"), "{help}");
     assert!(help.contains("agent_walk"), "{help}");
+    assert!(help.contains("gmail_tasks"), "{help}");
+    assert!(help.contains("docs/mail-link-marks.md"), "{help}");
     assert!(help.contains("BOB_DAY_FILE"), "{help}");
 }
 
-/// The three-family goldens predate `today_walk` and `agent_walk` and stay as
-/// compatibility inputs: dropping the additive keys must give back their exact
-/// bytes.
+/// The three-family goldens predate `today_walk`, `agent_walk`, and
+/// `gmail_tasks`, and stay as compatibility inputs: dropping the additive keys
+/// must give back their exact bytes.
 fn without_newer_walks(value: Value) -> Value {
-    without_key(without_key(value, "today_walk"), "agent_walk")
+    ["today_walk", "agent_walk", "gmail_tasks"]
+        .into_iter()
+        .fold(value, without_key)
 }
 
 #[test]
@@ -891,7 +900,7 @@ fn human_output_orders_every_family_and_names_each_today_state() {
             .lines()
             .map(|line| line.chars().next().unwrap())
             .collect();
-        assert_eq!(letters, ['s', 't', 'w', 'a', 'b'], "{text}");
+        assert_eq!(letters, ['s', 't', 'w', 'a', 'b', '✉'], "{text}");
         text.lines().nth(1).unwrap().to_string()
     };
     assert_eq!(
@@ -918,8 +927,8 @@ fn today_failures_and_freshness_failures_stay_apart() {
         "## Pomodoros\n- [ ] () — FOCUS\n  - [[a#^one]]\n  - [[a#^two]]\n",
     );
 
-    // A broken freshness config takes s, w, and a, which share its scan, but
-    // not a valid Today meter.
+    // A broken freshness config takes s, w, a, and the envelope, which share
+    // its scan, but not a valid Today meter.
     write_file(
         &config,
         "freshness:\n  interval: soon\nplan:\n  max_links: 1\n",
@@ -936,6 +945,23 @@ fn today_failures_and_freshness_failures_stay_apart() {
         "{walks}"
     );
     assert_eq!(walks["today_walk"]["counts"]["excess"], 1);
+    let reason = family(&walks, "s")["reason"].clone();
+    assert_eq!(
+        walks["gmail_tasks"],
+        serde_json::json!({
+            "available": false,
+            "reason": reason,
+            "news": null,
+            "due": null
+        })
+    );
+    let output = walks_command(&temp, &[])
+        .env("BOB_CONFIG_FILE", &config)
+        .output()
+        .expect("run bob walks");
+    assert_success(&output);
+    let line = format!("✉ ? unavailable — {}", reason.as_str().unwrap());
+    assert_eq!(stdout(&output).lines().last(), Some(line.as_str()));
 
     // A broken plan config takes t and w, and says why.
     write_file(&config, "plan:\n  max_links: many\n");
@@ -945,6 +971,7 @@ fn today_failures_and_freshness_failures_stay_apart() {
         [true, false, false, true, true],
         "{walks}"
     );
+    assert_eq!(walks["gmail_tasks"]["available"], true, "{walks}");
     let reason = walks["today_walk"]["reason"].as_str().unwrap();
     assert!(reason.contains("max_links"), "{reason}");
 
@@ -1071,7 +1098,8 @@ fn golden_agents_lights_all_five_families() {
     for family in walks["walks"].as_array().unwrap() {
         assert_eq!(family["attention"], true, "{family}");
     }
-    check_golden("walks-agents.json", &walks);
+    // This golden predates `gmail_tasks`; see `walks-gmail.json`.
+    check_golden("walks-agents.json", &without_key(walks, "gmail_tasks"));
 
     let label = "Agents: 1 needs you · 1 failed · 3 to review";
     for (color, bullet) in [(false, "●"), (true, "\u{1b}[35;1m●\u{1b}[0m")]
@@ -1087,6 +1115,127 @@ fn golden_agents_lights_all_five_families() {
         let line = format!("a {bullet} {label}");
         assert_eq!(text.lines().nth(3), Some(line.as_str()), "{text}");
     }
+}
+
+fn gmail_vectors() -> Value {
+    serde_json::from_str(
+        &fs::read_to_string(fixture("walks/gmail-tasks.json")).unwrap(),
+    )
+    .unwrap()
+}
+
+/// GI1-GI20, shared with the Obsidian and Mac clients.
+#[test]
+fn gmail_vectors_report_the_exact_object() {
+    let fixture = gmail_vectors();
+    let defaults = &fixture["defaults"];
+    let now = defaults["now"].as_str().unwrap();
+    for vector in fixture["vectors"].as_array().unwrap() {
+        let id = vector["id"].as_str().unwrap();
+        let temp = empty_vault(&format!("bob-cli-walks-gmail-{id}"));
+        let vault = vault_dir(&temp);
+        write_file(
+            &temp.path().join("bob.yml"),
+            defaults["config"].as_str().unwrap(),
+        );
+        for step in vector["steps"].as_array().unwrap() {
+            let at = format!("{id} {}", step["name"].as_str().unwrap());
+            for (path, contents) in step["notes"].as_object().unwrap() {
+                match contents.as_str() {
+                    Some(contents) => write_file(&vault.join(path), contents),
+                    None => fs::remove_file(vault.join(path)).unwrap(),
+                }
+            }
+            let before = vault_bytes(&vault);
+            let (_, walks) = run_today_json(&temp, &["walks"], now, None);
+            assert_eq!(vault_bytes(&vault), before, "{at}: vault changed");
+            assert_eq!(walks["gmail_tasks"], step["gmail_tasks"], "{at}");
+            assert_eq!(walks["schema_version"], 1, "{at}");
+            assert_eq!(walks["walks"].as_array().unwrap().len(), 3, "{at}");
+        }
+    }
+}
+
+/// The client fixture: every family lit, and both envelopes.
+#[test]
+fn golden_gmail_lights_every_mark() {
+    let temp = empty_vault("bob-cli-walks-golden-gmail");
+    let vault = vault_dir(&temp);
+    write_mail(&vault);
+    write_file(
+        &vault.join("mail/oak.md"),
+        "---\ntype: \"[[mail]]\"\nwho: Bo\nturn: yours\n\
+         turn_since: 2026-11-15T09:00:00-05:00\n---\n",
+    );
+    write_file(
+        &vault.join("agents/2026/k1.md"),
+        "---\nagent: k1\nrun: run-k1\nstate: review\nevidence: 1\n---\n",
+    );
+    write_tasks(
+        &vault,
+        "- [*] #task Images [[agents/2026/k1]] [fresh:: 2026-11-17]\n\
+         - [*] #task Reply [[mail/oak]] [fresh:: 2026-11-10]\n\
+         - [ ] #task Quote [[mail/lease]]\n\
+         - [ ] #task Chase [[mail/lease]] [fresh:: 2026-11-01]\n",
+    );
+    write_file(
+        &vault.join("2026/20261117.md"),
+        "## Pomodoros\n- [ ] () — FOCUS\n  - [[a#^one]]\n  - [[a#^two]]\n",
+    );
+    write_file(&vault.join("bank.md"), BANK_HUB);
+    write_bank_month(
+        &vault,
+        "2026-11",
+        "---\nparent: \"[[bank]]\"\ntype: \"[[bank_month]]\"\nmonth: 2026-11\n---\n\n# 🏦 November 2026\n\n## Tue Nov 17\n\n- [ ] $10.00 Groceries [cat:: groceries]\n",
+    );
+    write_file(
+        &temp.path().join("bob.yml"),
+        "timezone: UTC\nplan:\n  max_links: 1\n  max_next: 1\n",
+    );
+    let (_, walks) = run_today_json(&temp, &["walks"], NOW, None);
+    for family in walks["walks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain([&walks["today_walk"], &walks["agent_walk"]])
+    {
+        assert_eq!(family["attention"], true, "{family}");
+    }
+    assert_eq!(walks["gmail_tasks"]["news"]["count"], 2, "{walks}");
+    assert_eq!(walks["gmail_tasks"]["due"]["count"], 1, "{walks}");
+    check_golden("walks-gmail.json", &walks);
+}
+
+#[test]
+fn human_output_words_the_envelope_and_colors_its_first_list() {
+    let temp = empty_vault("bob-cli-walks-human-gmail");
+    let vault = vault_dir(&temp);
+    write_mail(&vault);
+    let run = |tasks: &str, color: bool| {
+        write_tasks(&vault, tasks);
+        let mut command = walks_command(&temp, &[]);
+        if color {
+            command.env_remove("NO_COLOR").env("CLICOLOR_FORCE", "1");
+        }
+        let output = command.output().expect("run bob walks");
+        assert_success(&output);
+        stdout(&output).lines().last().unwrap().to_string()
+    };
+    let new = "- [ ] #task Quote [[mail/lease]]\n";
+    let due = "- [ ] #task Chase [[mail/lease]] [fresh:: 2026-11-01]\n";
+    assert_eq!(run("", false), "✉ · Email clear");
+    assert_eq!(
+        run(&format!("{new}{new}{due}"), false),
+        "✉ ● 2 new or replied email tasks · 1 email task due again"
+    );
+    assert_eq!(
+        run(&format!("{new}{due}"), true),
+        "✉ \u{1b}[31;1m●\u{1b}[0m 1 new or replied email task · 1 email task due again"
+    );
+    assert_eq!(
+        run(&format!("{due}{due}"), true),
+        "✉ \u{1b}[38;5;208;1m●\u{1b}[0m 2 email tasks due again"
+    );
 }
 
 #[test]

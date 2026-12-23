@@ -1,4 +1,5 @@
-//! Read-only `bob walks`: s/t/w/a/b attention as human output or JSON.
+//! Read-only `bob walks`: s/t/w/a/b attention and the Gmail task counts, as
+//! human output or JSON.
 //!
 //! The contract lives in `docs/walks.md`. Exit 0 whenever the report
 //! prints, including unavailable families. Nonzero only for clap
@@ -13,7 +14,7 @@ use clap::{
 use serde_json::json;
 
 use super::super::{env as bob_env, style::Styler};
-use super::{build_report, FamilyReport, VaultError, WalkReport};
+use super::{build_report, gmail, FamilyReport, VaultError, WalkReport};
 
 const COMMAND_NAME: &str = "bob walks";
 
@@ -71,7 +72,7 @@ fn print_vault_error(error: &VaultError, format: OutputFormat) -> i32 {
 
 pub(crate) fn build_cli() -> ClapCommand {
     ClapCommand::new(COMMAND_NAME)
-        .about("Show which bracket walks need attention: s review, t Today, w lanes, a agents, b bank")
+        .about("Show which bracket walks need attention: s review, t Today, w lanes, a agents, b bank; and count Gmail tasks")
         .long_about(
             "Show which bracket walks need attention. The report has one \
             row per family: s (any review row ]s can land on), t (today's \
@@ -85,8 +86,13 @@ pub(crate) fn build_cli() -> ClapCommand {
             a counts tasks, not agents: each open #task whose own line links \
             an agent in needs_you, failed, review, or review_thin counts \
             once. A run you sent back for changes no longer counts.\n\n\
+            The last line, ✉, is not a walk. It counts the email tasks \
+            behind Obsidian's envelope: the ones that are new or have a \
+            reply, and the ones that are due again. See \
+            docs/mail-link-marks.md for what counts.\n\n\
             In JSON, t and a are the top-level today_walk and agent_walk \
-            objects, and the walks array stays s, w, b.\n\n\
+            objects, the envelope is gmail_tasks, and the walks array stays \
+            s, w, b.\n\n\
             The command is read-only: it never stamps a task, never \
             walks a queue, and never writes the vault. See docs/walks.md \
             for the predicates, labels, and JSON schema.",
@@ -162,17 +168,47 @@ pub(crate) fn human_report(report: &WalkReport, styler: &Styler) -> String {
         output.push_str(&human_line(family, styler));
         output.push('\n');
     }
+    output.push_str(&gmail_line(&report.gmail_tasks, styler));
+    output.push('\n');
     output
+}
+
+/// The envelope's line: red when anything is new or replied, orange when
+/// tasks are only due again.
+fn gmail_line(
+    tasks: &Result<gmail::Counts, String>,
+    styler: &Styler,
+) -> String {
+    let counts = match tasks {
+        Ok(counts) => counts,
+        Err(reason) => return unavailable_line("✉", reason, styler),
+    };
+    let tier = match (&counts.news, &counts.due) {
+        (Some(_), _) => "gmail",
+        (None, Some(_)) => "rotten",
+        (None, None) => {
+            return format!("✉ {}", styler.dim("· Email clear"));
+        }
+    };
+    let labels: Vec<&str> = [&counts.news, &counts.due]
+        .into_iter()
+        .flatten()
+        .map(|pill| pill.label.as_str())
+        .collect();
+    let bullet = attention_bullet(styler, tier);
+    format!("✉ {bullet} {}", labels.join(" · "))
+}
+
+fn unavailable_line(letter: &str, reason: &str, styler: &Styler) -> String {
+    let text = styler.dim(&format!("? unavailable — {reason}"));
+    format!("{letter} {text}")
 }
 
 fn human_line(family: &FamilyReport, styler: &Styler) -> String {
     let letter = family.family;
     if !family.available {
         let reason = family.reason.as_deref().unwrap_or("unavailable");
-        return format!(
-            "{letter} {}",
-            styler.dim(&format!("? unavailable — {reason}"))
-        );
+        return unavailable_line(letter, reason, styler);
     }
     if family.attention {
         let bullet = attention_bullet(styler, family.tier.unwrap_or(""));

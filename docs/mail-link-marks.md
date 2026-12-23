@@ -1,7 +1,8 @@
 # Mail link marks
 
 This guide is the authoritative display contract for Gmail receipt chips and
-reply signals on task lines, and for the Gmail task count in the status bar.
+reply signals on task lines, and for the Gmail task count in the status bar and
+in Bob Mac Capture.
 The JavaScript mirror lives in bob-ledger-tools:
 `src/142i-mail-link-marks.js` (pure core),
 `src/142q-gmail-task-wires.js` (which mail notes a row is wired to),
@@ -267,6 +268,10 @@ cached frontmatter, and a small index of child bullets read through the vault's
 cache. Counting makes no Gmail call, starts no process, polls nothing, and
 writes nothing.
 
+**Outside Obsidian.** [`bob walks`](walks.md#gmail-tasks) reports the same two
+counts and the same tooltip from a scan of the vault's files. Bob Mac Capture draws
+them as two read-only pills at the end of its idle agenda's title row.
+
 **Order and copy.** New or replied lists the oldest `turn_since` first, then
 created date, then path and line. Due again follows the `]s` walk. Each pill's
 tooltip has a summary line, up to three tasks, and `+N more`:
@@ -464,18 +469,26 @@ Today is Sat 2026-11-07 and `A` links Ada's thread. "Their turn" is
 | GI8 | `[?]` held to Nov 20 and stamped Nov 4, replied Nov 5                       | new or replied                 |
 | GI9 | `[?]` with a future hold, or with no newer reply                            | dark                           |
 | GI10 | `[*]` or `[/]` due only for its daily review                               | dark                           |
-| GI11 | `A` in a direct link-only child                                            | counted                        |
+| GI11 | `A` in a direct link-only child, numbered or not; a `*`, `+`, or `1.` task row | counted                    |
 | GI12 | `A` in a checkbox child, a nested bullet, or a prose child                 | dark                           |
 | GI13 | One task wired to two threads                                              | 1                              |
 | GI14 | Two tasks wired to one thread                                              | 2                              |
-| GI15 | Closed row, `_conflicts` or `_templates` path, `#hide`, fenced, or frontmatter | dark                        |
+| GI15 | Closed row, `_conflicts` or `_templates` path, `#hide` or `#HiDe/sub`, `#tasks`, a struck link, fenced, or frontmatter | dark |
+| GI16 | Five new or replied tasks                                                  | oldest turn first, then created date, path, and line; three lines and `+2 more` |
+| GI17 | One replied task and four due again                                        | both pills; due again in `]s` order, `+1 more` |
+| GI18 | A mail note with no `who`                                                  | `New — job`, `↩ 2d — job`, `Stale 2d — job`; `↩ — job` with no `turn_since` either |
+| GI19 | `[*]` or `[/]`, replied Nov 5, stamped Nov 4                               | new or replied, with no lane in the line |
+| GI20 | Unstamped tasks planned for today, snoozed, or in a daily note             | dark; new or replied once there is a reply |
 
 Verification: ML, NR, and AP are covered by
 `scripts/test-ledger-tools-mail-link-marks.cjs` and
 `scripts/test-ledger-tools-no-reply-pills.cjs` in bob-plugins, GO by
 `scripts/test-ledger-tools-gmail-open-hint.cjs`, plus the block-marks
-tooltip tests. GI and the shared `P-*` wire vectors are covered by
-`scripts/test-ledger-tools-gmail-tasks.cjs`, and the pill's look by
-`scripts/preview-walker-footer.cjs`. The daily-note Gmail sync trigger is covered by
+tooltip tests. GI lives in `tests/fixtures/walks/gmail-tasks.json`, which
+`tests/cli/walks.rs` runs through `bob walks` and
+`scripts/test-ledger-tools-gmail-tasks.cjs` runs through the live indicator from a
+byte-identical copy. That script also covers the shared `P-*` wire vectors, and
+`scripts/preview-walker-footer.cjs` the pill's look. The daily-note Gmail sync
+trigger is covered by
 `scripts/test-ledger-tools-gcal-events.cjs`; AR and the morning notice are
 covered by the corresponding archive-chip and Gmail-sync Node suites.
