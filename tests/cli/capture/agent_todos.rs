@@ -8,7 +8,7 @@ use crate::support::*;
 use serde_json::Value;
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::{Command, Output},
 };
 
@@ -117,23 +117,7 @@ impl Fixture {
 
     /// Run a printed rerun line in a shell, away from the vault.
     fn paste(&self, line: &str, now: &str) -> Output {
-        let bin = self.temp.path().join("bin");
-        if !bin.exists() {
-            fs::create_dir(&bin).expect("bin dir");
-            std::os::unix::fs::symlink(BOB_BIN, bin.join("bob"))
-                .expect("link bob");
-        }
-        let path = std::env::var("PATH").unwrap_or_default();
-        let mut command = Command::new("sh");
-        command.args(["-c", line]).current_dir(self.temp.path());
-        for (name, value) in bob_command().get_envs() {
-            match value {
-                Some(value) => command.env(name, value),
-                None => command.env_remove(name),
-            };
-        }
-        self.env(&mut command, now)
-            .env("PATH", format!("{}:{path}", bin.display()))
+        self.env(&mut pasted_command(&self.temp, line), now)
             .output()
             .expect("run the printed command")
     }
@@ -143,21 +127,7 @@ impl Fixture {
     }
 
     fn files(&self) -> Vec<(PathBuf, Vec<u8>)> {
-        fn visit(dir: &Path, files: &mut Vec<(PathBuf, Vec<u8>)>) {
-            for entry in fs::read_dir(dir).expect("read dir") {
-                let path = entry.expect("entry").path();
-                if path.is_dir() {
-                    visit(&path, files);
-                } else {
-                    let bytes = fs::read(&path).expect("read file");
-                    files.push((path, bytes));
-                }
-            }
-        }
-        let mut files = Vec::new();
-        visit(&self.vault, &mut files);
-        files.sort();
-        files
+        tree_files(&self.vault)
     }
 }
 

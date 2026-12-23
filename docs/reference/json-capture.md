@@ -375,7 +375,7 @@ See [Album tracks](../records.md#album-tracks).
 | --- | --- | --- | --- | --- |
 | `bob projects list` | `-f json` | Projects, catalogs, findings, `contract_issues`, counts | `schema_version: 1` | [Projects](../projects.md#json-report) |
 | `bob projects sync` | `-f json` | Lifecycle/catalog events, changes, findings, commit, sync, warnings; dry runs add diffs | `schema_version: 1` | [Projects](../projects.md#commands) |
-| `bob projects cancel`, `reopen` | `-f json`; `-d` previews | `project`, `cascade`/`restore`, `pomodoro_links_removed`, `dependents_unblocked`, `write_images`, `commit`, `warnings`, `refusal` | `schema_version: 1` | [Project cancellation](../projects.md#cancelling-a-project) |
+| `bob projects cancel`, `reopen` | `-f json`; `-d` previews | `project`, `cascade`/`restore`, `pomodoro_links_removed`, `dependents_unblocked`, `write_images`, `commit`, `warnings`, `refusal`, `error`, [`agent_todo`](../task-todos.md#confirm) | `schema_version: 1` | [Project cancellation](../projects.md#cancelling-a-project) |
 
 Capture may include `project_note.parent_catalog` (`path`, `action`) when the
 parent catalog changes. Dry runs set `dry_run: true`.

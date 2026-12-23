@@ -5,6 +5,7 @@
 //! the caller has been shown. It never carries `--dry-run`.
 
 use super::*;
+use crate::native::rerun_line::RerunLine;
 
 /// Digests to pass back. Give only one that the caller has already seen.
 #[derive(Debug, Clone, Copy, Default)]
@@ -13,43 +14,14 @@ pub(super) struct Approvals<'a> {
     pub(super) agent_todos: Option<&'a str>,
 }
 
-struct Rerun(Vec<String>);
-
-impl Rerun {
-    fn value(&mut self, flag: &str, value: &str) {
-        self.0.push(format!("{flag} {}", shell_quote(value)));
-    }
-
-    fn option(&mut self, flag: &str, value: Option<&str>) {
-        if let Some(value) = value {
-            self.value(flag, value);
-        }
-    }
-
-    fn values(&mut self, flag: &str, values: &[String]) {
-        for value in values {
-            self.value(flag, value);
-        }
-    }
-
-    fn switch(&mut self, flag: &str, on: bool) {
-        if on {
-            self.0.push(flag.to_string());
-        }
-    }
-}
-
 pub(super) fn confirmation_command(
     request: &CaptureRequest,
     approvals: Approvals<'_>,
 ) -> String {
-    let mut rerun = Rerun(vec!["bob capture".to_string()]);
+    let mut rerun = RerunLine::new("bob capture");
     rerun.option("--agent-todos", approvals.agent_todos);
     rerun.option("--mail-close", approvals.mail_close);
-    // Absolute, so the line works from any directory and with any BOB_DIR.
-    let vault = std::path::absolute(&request.bob_dir)
-        .unwrap_or_else(|_| request.bob_dir.clone());
-    rerun.value("--bob-dir", &vault.to_string_lossy());
+    rerun.vault(&request.bob_dir);
     rerun.option("--route", request.forced_route.as_deref());
     rerun.option("--section", request.forced_section.as_deref());
     match request.forced_sub_bullet_target.as_ref() {
@@ -95,9 +67,8 @@ pub(super) fn confirmation_command(
         request.require_inbox_route_choice,
     );
     rerun.switch("--require-pull-in-choice", request.require_pull_in_choice);
-    rerun.0.push("--".to_string());
-    rerun.0.push(shell_quote(&request.raw_text));
-    rerun.0.join(" ")
+    rerun.text(&request.raw_text);
+    rerun.finish()
 }
 
 fn pull_in_value(picks: &PullInPicks) -> String {
@@ -144,19 +115,10 @@ fn move_in_value(picks: &super::move_choice::MoveInPicks) -> String {
     }
 }
 
-fn shell_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\\''"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn shell_quote_escapes_single_quotes() {
-        assert_eq!(shell_quote("a"), "'a'");
-        assert_eq!(shell_quote("it's"), "'it'\\''s'");
-    }
+    use crate::native::rerun_line::shell_words;
 
     /// Options that a rerun line adds itself or leaves out on purpose.
     const NOT_REPEATED: &[&str] = &[
@@ -178,19 +140,6 @@ mod tests {
             .unwrap_or_else(|error| panic!("{error}"));
         CaptureRequest::from_matches(&matches)
             .unwrap_or_else(|error| panic!("{}", error.message))
-    }
-
-    /// The arguments a POSIX shell makes of `line`.
-    fn shell_words(line: &str) -> Vec<String> {
-        let script =
-            format!("set -- {line}; for a; do printf '%s\\0' \"$a\"; done");
-        let output = std::process::Command::new("sh")
-            .args(["-c", &script])
-            .output()
-            .expect("run sh");
-        assert!(output.status.success(), "{line}");
-        let words = String::from_utf8(output.stdout).expect("UTF-8");
-        words.split_terminator('\0').map(str::to_owned).collect()
     }
 
     #[test]

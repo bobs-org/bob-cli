@@ -1583,12 +1583,18 @@ pub(crate) fn gesture_dry_run(
     }
 }
 
+/// The command's last word on a locked gesture plan. An error writes
+/// nothing. It sees every note the gesture would change.
+pub(crate) type GestureCheck<'a> =
+    &'a dyn Fn(&[ChangedFile]) -> Result<(), TxnFailure>;
+
 fn gesture_planned_txn(
     vault: &Path,
     snapshot: &VaultSnapshot,
     today: NaiveDate,
     now: NaiveDateTime,
     spec: &GestureSpec,
+    check: GestureCheck<'_>,
 ) -> Result<PlannedTxn<SyncContext>, TxnFailure> {
     let disk = all_disk_notes(snapshot, vault);
     match disk.get(&spec.root) {
@@ -1630,6 +1636,7 @@ fn gesture_planned_txn(
             spec.kind,
         ))
     } else {
+        check(&plan.changes)?;
         Ok(planned_txn_with_subject(
             vault,
             snapshot,
@@ -1682,13 +1689,14 @@ fn gesture_subject(spec: &GestureSpec, plan: &PurePlan) -> String {
 /// Locked gesture run: one guarded transaction with one scoped commit.
 ///
 /// `now` is the caller's tick-boundary instant, shared with the reported
-/// stamp.
+/// stamp. `check` runs on the locked plan, just before its first write.
 pub(crate) fn gesture_run(
     vault: &Path,
     json_mode: bool,
     offline: bool,
     spec: &GestureSpec,
     now: NaiveDateTime,
+    check: GestureCheck<'_>,
 ) -> SyncReport {
     let child_env = ob::child_env();
     let today = now.date();
@@ -1705,6 +1713,7 @@ pub(crate) fn gesture_run(
                     today,
                     now,
                     spec,
+                    check,
                 )
             },
         );
@@ -1780,19 +1789,19 @@ pub(crate) fn gesture_run(
             );
         }
     };
-    let planned = match gesture_planned_txn(vault, &snapshot, today, now, spec)
-    {
-        Ok(planned) => planned,
-        Err(failure) => {
-            return SyncReport::failed(
-                false,
-                0,
-                Vec::new(),
-                Vec::new(),
-                failure,
-            );
-        }
-    };
+    let planned =
+        match gesture_planned_txn(vault, &snapshot, today, now, spec, check) {
+            Ok(planned) => planned,
+            Err(failure) => {
+                return SyncReport::failed(
+                    false,
+                    0,
+                    Vec::new(),
+                    Vec::new(),
+                    failure,
+                );
+            }
+        };
     let project_count = planned.context.project_count;
     let issues = planned.context.issues.clone();
     let catalogs = planned.context.catalogs.clone();

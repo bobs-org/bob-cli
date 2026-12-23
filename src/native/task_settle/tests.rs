@@ -278,3 +278,35 @@ fn command_settle_leaves_ref_writes_with_nothing_note_local() {
     let reading_settled = &postimages[&PathBuf::from("projects/thesis.md")];
     assert!(reading_settled.contains("^ref-y"), "{reading_settled}");
 }
+
+#[test]
+fn settled_notes_follow_a_line_that_was_regrouped() {
+    let temp = tempfile::tempdir().expect("settle fixture vault");
+    let area = PathBuf::from("work.md");
+    let planned = BTreeMap::from([
+        (
+            area.clone(),
+            concat!(
+                "---\ntype: [[area]]\n---\n## Tasks\n\n",
+                "- [x] #task Closed [completion:: 2026-12-01] ^closed\n",
+                "- [ ] #task Open ^open\n",
+            )
+            .to_owned(),
+        ),
+        (PathBuf::from("plain.md"), "One\nTwo\n".to_owned()),
+    ]);
+    let settled = settle_plan_notes(temp.path(), &planned);
+
+    let mut same = planned.clone();
+    settle_plan_postimages(temp.path(), &mut same);
+    assert_eq!(settled.notes, same, "both settle the same bytes");
+    assert_ne!(settled.notes[&area], planned[&area], "the fixture regroups");
+    for line in [5, 6] {
+        let landed = settled.line(&area, line).expect("a task survives");
+        assert_eq!(
+            settled.notes[&area].lines().nth(landed),
+            planned[&area].lines().nth(line)
+        );
+    }
+    assert_eq!(settled.line(Path::new("plain.md"), 1), Some(1));
+}

@@ -274,6 +274,50 @@ pub(crate) fn init_vault_sync_pair(
     (vault, remote, peer)
 }
 
+/// Every file under `root` but Git's own, to prove that nothing was written.
+pub(crate) fn tree_files(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    fn visit(dir: &Path, files: &mut Vec<(PathBuf, Vec<u8>)>) {
+        for entry in fs::read_dir(dir).expect("read dir") {
+            let entry = entry.expect("entry");
+            let path = entry.path();
+            if entry.file_name() == ".git" {
+                continue;
+            }
+            if path.is_dir() {
+                visit(&path, files);
+            } else {
+                let bytes = fs::read(&path).expect("read file");
+                files.push((path, bytes));
+            }
+        }
+    }
+    let mut files = Vec::new();
+    visit(root, &mut files);
+    files.sort();
+    files
+}
+
+/// A shell that runs one printed `bob` command line from `temp`, with the
+/// hermetic environment of [`bob_command`].
+#[cfg(unix)]
+pub(crate) fn pasted_command(temp: &TempDir, line: &str) -> Command {
+    let bin = temp.path().join("bin");
+    if !bin.exists() {
+        fs::create_dir(&bin).expect("bin dir");
+        std::os::unix::fs::symlink(BOB_BIN, bin.join("bob")).expect("link bob");
+    }
+    let mut command = Command::new("sh");
+    command.args(["-c", line]).current_dir(temp.path());
+    for (name, value) in bob_command().get_envs() {
+        match value {
+            Some(value) => command.env(name, value),
+            None => command.env_remove(name),
+        };
+    }
+    command.env("PATH", path_with_prefix(&bin));
+    command
+}
+
 /// A wrong-vault write must refuse before locks, sync state, or Git changes.
 pub(crate) fn assert_vault_override_refused(
     command: &mut Command,

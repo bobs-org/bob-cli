@@ -23,10 +23,9 @@ use crate::native::{
     task_todos::{
         card::ArmGesture,
         confirm::{self, AgentTodoReport, ArmedTask, TaskOrigin},
-        is_armed,
     },
 };
-use note_tasks::{NoteTask, NoteTaskScan, NoteTaskSettings};
+use note_tasks::{NoteTaskScan, NoteTaskSettings};
 
 /// One edit that put existing tasks on new lines.
 #[derive(Debug, Clone)]
@@ -212,13 +211,6 @@ fn draft_names(draft: &str, block_id: &str) -> bool {
     })
 }
 
-fn slashes(path: &Path) -> String {
-    path.components()
-        .map(|component| component.as_os_str().to_string_lossy())
-        .collect::<Vec<_>>()
-        .join("/")
-}
-
 /// What `before` was, read from its original note.
 fn origin<'a>(
     before: &Before,
@@ -227,35 +219,9 @@ fn origin<'a>(
     scans: &mut Scans<'a>,
 ) -> Option<TaskOrigin> {
     let text = *originals.get(before.path.as_path())?;
-    let scan = scans.of(text);
-    let task = scan.task_at(before.line)?;
     let relative = before.path.strip_prefix(bob_dir).unwrap_or(&before.path);
-    let filter = &scans.settings.global_filter;
-    let key = |task: &NoteTask, ordinal| {
-        note_tasks::stable_task_key(
-            relative,
-            task.block_id.as_deref(),
-            &task.description,
-            filter,
-            ordinal,
-        )
-    };
-    // Tasks without a block ID share a key when they share a title.
-    let ordinal = if task.block_id.is_some() {
-        1
-    } else {
-        let first = key(task, 1);
-        let same = scan
-            .tasks()
-            .iter()
-            .take_while(|other| other.line_index < task.line_index)
-            .filter(|other| other.block_id.is_none() && key(other, 1) == first);
-        same.count() + 1
-    };
-    Some(TaskOrigin::Existing {
-        key: key(task, ordinal),
-        armed: is_armed(text.lines().nth(before.line)?, task),
-    })
+    let scan = scans.of(text);
+    confirm::existing_task(relative, text, &scan, before.line, scans.settings)
 }
 
 /// The `agent_todo` report of the final staged notes, or `None` when the
@@ -311,7 +277,7 @@ pub(super) fn detect_agent_todos(
         let scan = scans.of(&file.updated_target);
         let relative = path.strip_prefix(bob_dir).unwrap_or(path);
         armed.extend(confirm::newly_armed_tasks(
-            &slashes(relative),
+            &confirm::slashes(relative),
             &file.updated_target,
             &scan,
             settings,
@@ -338,7 +304,7 @@ pub(super) fn detect_agent_todos(
                         .filter(|id| draft_names(&lineage.draft, id))
                         .map(str::to_owned),
                 });
-                (gesture, origin)
+                Some((gesture, origin))
             },
         ));
     }

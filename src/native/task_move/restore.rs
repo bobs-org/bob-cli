@@ -6,14 +6,18 @@
 //! reopen. Planning, guarded apply, lock, sync, commit, and reporting all
 //! run through the shared move pipeline with restore-flavored names.
 
-use std::{ffi::OsString, iter};
+use std::{ffi::OsString, iter, path::Path};
 
-use clap::{Arg, ArgAction, ArgGroup, Command as ClapCommand};
+use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Command as ClapCommand};
 
 use super::command::{
     self, CommandKind, OutputFormat, DEFAULT_RETRY_TIMEOUT_SECS,
 };
 use super::{IdCollisionPolicy, MovePlacement, MoveRequest};
+use crate::native::{
+    rerun_line::RerunLine,
+    task_todos::confirm::{digest_arg, Approval},
+};
 
 pub(crate) const COMMAND_NAME: &str = "bob task restore";
 pub(crate) const TOOL_NAME: &str = "task-restore";
@@ -38,6 +42,12 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
         DEFAULT_RETRY_TIMEOUT_SECS,
     );
     report.kind = CommandKind::Restore;
+    report.ask_with(|vault| {
+        Approval::new(
+            matches.get_one::<String>("agent-todos").cloned(),
+            rerun_line(&matches, vault),
+        )
+    });
     let Some(source) = matches.get_one::<String>("source").cloned() else {
         eprintln!(
             "{COMMAND_NAME}: the following required arguments were not provided:\n  <SOURCE>"
@@ -70,14 +80,34 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
     exit
 }
 
+/// This run's command line without its `--agent-todos` digest.
+fn rerun_line(matches: &ArgMatches, vault: &Path) -> RerunLine {
+    let mut rerun = RerunLine::in_vault(COMMAND_NAME, vault);
+    for (name, flag) in [
+        ("block", "--block"),
+        ("match", "--match"),
+        ("dest", "--dest"),
+    ] {
+        let values = matches.get_many::<String>(name);
+        rerun.values(flag, values.into_iter().flatten());
+    }
+    rerun.switch("--offline", matches.get_flag("offline"));
+    rerun.switch("--reopen", matches.get_flag("reopen"));
+    if let Some(source) = matches.get_one::<String>("source") {
+        rerun.text(source);
+    }
+    rerun
+}
+
 pub(crate) fn build_cli() -> ClapCommand {
     ClapCommand::new(COMMAND_NAME)
         .about("Restore archived tasks to their source notes and repair vault links")
-        .long_about("Move selected closed #task blocks out of a done/ archive back into a live note, repairing block links and dependency identities throughout the vault.\n\nThe destination defaults to the archive's bound source through the shared pairing resolver, so most restores name only the archive. Pass -d/--dest to land in a different area or eligible project note instead. With -r/--reopen the restored root returns open ([ ]) with its [completion::]/[cancelled::] field and any [closed_at::] minute removed; without it the task returns closed. Recurring occurrences, merged-task tombstones, and ^prj lines are refused.\n\nA live run holds the shared maintenance lock, syncs before and after the restore, and commits exactly the changed Markdown files. Use --dry-run to inspect the same plan without locking, syncing, probing Git, or writing. Use --offline to skip both sync cycles while keeping the lock and scoped local commit.")
+        .long_about("Move selected closed #task blocks out of a done/ archive back into a live note, repairing block links and dependency identities throughout the vault.\n\nThe destination defaults to the archive's bound source through the shared pairing resolver, so most restores name only the archive. Pass -d/--dest to land in a different area or eligible project note instead. With -r/--reopen the restored root returns open ([ ]) with its [completion::]/[cancelled::] field and any [closed_at::] minute removed; without it the task returns closed. Recurring occurrences, merged-task tombstones, and ^prj lines are refused.\n\nReopening a task that carries #agent makes its agent request live again. When such a task still has TODOs, a live run writes nothing until --agent-todos gets the digest that --dry-run or the refusal prints.\n\nA live run holds the shared maintenance lock, syncs before and after the restore, and commits exactly the changed Markdown files. Use --dry-run to inspect the same plan without locking, syncing, probing Git, or writing. Use --offline to skip both sync cycles while keeping the lock and scoped local commit.")
         .after_help("Examples:\n  bob task restore --dry-run done/work_done -b old-task\n                                 Preview restoring one archived task home\n  bob task restore done/work_done -m 'Quarterly review'\n                                 Restore a task selected by literal line text\n  bob task restore done/work_done -b old-task -r\n                                 Restore and reopen the task\n  bob task restore -d projects/launch done/work_done -b old-task\n                                 Restore into a different note\n\nSee [Restore archived tasks](docs/task-archive.md#restore) for the bound-source rule, refusals, and reopen behavior.")
         .override_usage("bob task restore [OPTIONS] <SOURCE> (-b ID | -m TEXT)...")
         .disable_help_flag(true)
         .arg(Arg::new("source").value_name("SOURCE").required(false).index(1).help("Archive note stem or vault-relative path under done/"))
+        .arg(digest_arg())
         .arg(Arg::new("block").long("block").short('b').value_name("ID").action(ArgAction::Append).help("Select a task by trailing block id without ^; repeatable"))
         .arg(Arg::new("dest").long("dest").short('d').value_name("NOTE").help("Restore into this area or project note instead of the bound source"))
         .arg(Arg::new("dry-run").long("dry-run").short('n').action(ArgAction::SetTrue).help("Plan and print only; do not lock, sync, probe Git, or write"))
@@ -127,6 +157,52 @@ mod tests {
         );
         assert!(matches.get_flag("reopen"));
         assert_eq!(command::selectors_from_matches(&matches).len(), 2);
+    }
+
+    #[test]
+    fn a_rerun_line_repeats_every_option() {
+        // Options that the line adds itself or leaves out on purpose.
+        const NOT_REPEATED: &[&str] =
+            &["agent-todos", "dry-run", "format", "help", "source"];
+        let flags = [
+            "--block",
+            "a",
+            "--match",
+            "it's $HOME",
+            "--match=-dash",
+            "--dest",
+            "my note",
+            "--offline",
+            "--reopen",
+        ];
+        let matches = |args: &[&str]| {
+            build_cli()
+                .try_get_matches_from(iter::once(&COMMAND_NAME).chain(args))
+                .unwrap_or_else(|error| panic!("{error}"))
+        };
+        let vault = Path::new("/a b's/vault");
+        let args = [&["-n", "-f", "json"], &flags[..], &["done/w d"]].concat();
+        let first = rerun_line(&matches(&args), vault);
+        let words = crate::native::rerun_line::shell_words(
+            &first.approving("--agent-todos", "0a0a"),
+        );
+        assert_eq!(words[0], "BOB_DIR=/a b's/vault");
+        assert_eq!(words[1..4], ["bob", "task", "restore"]);
+        let words: Vec<&str> = words[4..].iter().map(String::as_str).collect();
+        let again = matches(&words);
+        assert_eq!(rerun_line(&again, vault), first);
+        assert!(!again.get_flag("dry-run"));
+        assert_eq!(again.get_one::<String>("agent-todos").unwrap(), "0a0a");
+        assert_eq!(again.get_one::<String>("source").unwrap(), "done/w d");
+        // A new option must join `flags`, or NOT_REPEATED.
+        for option in build_cli().get_arguments() {
+            let name = option.get_id().as_str();
+            let flag = format!("--{name}");
+            assert!(
+                NOT_REPEATED.contains(&name) || flags.contains(&flag.as_str()),
+                "the rerun line drops {flag}"
+            );
+        }
     }
 
     #[test]

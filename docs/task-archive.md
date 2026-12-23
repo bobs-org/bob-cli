@@ -419,6 +419,7 @@ repairs links, and updates the reference `parent:` plus managed embed. See
 
 ```text
 bob task restore [OPTIONS] <SOURCE> (-b ID | -m TEXT)...
+  -A, --agent-todos DIGEST      Confirm an #agent task that still has TODOs
   -b, --block ID               Select by trailing block id without ^; repeatable
   -d, --dest NOTE               Restore into this area or project note instead
   -n, --dry-run                 Plan and print only
@@ -451,6 +452,13 @@ signature resolves, reopening a task that carries `#agent`, `#agent_plan`, or
 `#agent_research` refuses with `agent_request_refused` (dry runs too): it
 would turn the tag back into a live request. Restoring it closed stays
 allowed.
+
+When a reopened task carries a live `#agent` tag and still has a
+[TODO](task-todos.md), restore asks first. A dry run prints the card and adds
+`agent_todo` to its JSON. The real run then writes and commits nothing and exits 1
+with `agent_todo_confirmation_required` unless `-A` gives that digest
+([Asking from a command](task-todos.md#confirm)). Only the selected tasks count:
+their subtasks keep the status they had in the archive.
 
 Restore refuses recurring occurrences (`restore_recurring_task`), merged-task
 tombstones (`restore_merge_tombstone`), and `^prj` lines (`move_project_task`).

@@ -427,6 +427,8 @@ Move selected closed #task blocks out of a done/ archive back into a live note, 
 
 The destination defaults to the archive's bound source through the shared pairing resolver, so most restores name only the archive. Pass -d/--dest to land in a different area or eligible project note instead. With -r/--reopen the restored root returns open ([ ]) with its [completion::]/[cancelled::] field and any [closed_at::] minute removed; without it the task returns closed. Recurring occurrences, merged-task tombstones, and ^prj lines are refused.
 
+Reopening a task that carries #agent makes its agent request live again. When such a task still has TODOs, a live run writes nothing until --agent-todos gets the digest that --dry-run or the refusal prints.
+
 A live run holds the shared maintenance lock, syncs before and after the restore, and commits exactly the changed Markdown files. Use --dry-run to inspect the same plan without locking, syncing, probing Git, or writing. Use --offline to skip both sync cycles while keeping the lock and scoped local commit.
 
 Usage: bob task restore [OPTIONS] <SOURCE> (-b ID | -m TEXT)...
@@ -436,6 +438,9 @@ Arguments:
           Archive note stem or vault-relative path under done/
 
 Options:
+  -A, --agent-todos <DIGEST>
+          Confirm #agent on tasks that still have TODOs; DIGEST is the 12-hex value from a dry-run's agent_todo.digest
+
   -b, --block <ID>
           Select a task by trailing block id without ^; repeatable
 
@@ -483,6 +488,8 @@ Split task notes into linked tasks
 ```text title="bob task split --help"
 Split selected authored bullets from a task into new tasks. The parent keeps an in-place task link to each new task, and the selected bullets' children move with them. A live run uses the task maintenance lock, guarded writes, a scoped commit, and vault sync; --dry-run prints the same plan without changing the vault.
 
+A bullet that carries #agent becomes a live agent request. When such a new task still has TODOs, a live run writes nothing until --agent-todos gets the digest that --dry-run or the refusal prints.
+
 Usage: bob task split [OPTIONS] <TASK|NOTE>
 
 Arguments:
@@ -490,6 +497,9 @@ Arguments:
           Task locator, or note path when --section is given
 
 Options:
+  -A, --agent-todos <DIGEST>
+          Confirm #agent on tasks that still have TODOs; DIGEST is the 12-hex value from a dry-run's agent_todo.digest
+
   -d, --dry-run
           Plan and print only; do not lock, sync, or write
 

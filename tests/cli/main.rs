@@ -79,6 +79,7 @@ mod task_relate;
 mod task_split;
 mod task_status_hooks;
 mod task_tidy;
+mod task_writes_agent_todos;
 mod themes;
 mod themes_migrate;
 mod themes_rename;

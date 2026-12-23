@@ -5,9 +5,17 @@
 //! run, and refuses the real write until the caller passes the report's
 //! digest back ([`refusal`]). Nothing here knows which command asks: the
 //! command supplies where each task came from and its own rerun line.
+//! A command that knows where its few tasks land asks through
+//! [`landed_report`] and [`Approval`].
 //!
 //! `docs/task-todos.md` is the contract.
 
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
+
+use clap::Arg;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -19,6 +27,7 @@ use crate::native::{
     agent_tags::AGENT_TAG,
     agents::{links, requests::snapshot_title},
     note_tasks::{self, NoteTask, NoteTaskScan, NoteTaskSettings},
+    rerun_line::RerunLine,
     style::Styler,
 };
 
@@ -38,8 +47,9 @@ pub(crate) enum TaskOrigin {
     /// It was already in the vault. `key` names it there, whatever note or
     /// block ID it ends up with.
     Existing { key: String, armed: bool },
-    /// The write creates it. `name` is the block ID its author chose, never
-    /// one Bob generated.
+    /// The write creates it. `name` is what its author can point at: the
+    /// block ID they chose, or the text it is split from. It is never an ID
+    /// that Bob generated, which may differ on the next run.
     New { name: Option<String> },
 }
 
@@ -74,16 +84,72 @@ pub(crate) fn mentions_todo(contents: &str) -> bool {
     contents.contains(WORD)
 }
 
+/// The option that carries the digest back, on every command that asks.
+pub(crate) fn digest_arg() -> Arg {
+    Arg::new("agent-todos")
+        .long("agent-todos")
+        .short('A')
+        .value_name("DIGEST")
+        .help(
+            "Confirm #agent on tasks that still have TODOs; DIGEST is the 12-hex value from a dry-run's agent_todo.digest",
+        )
+}
+
+/// A vault-relative path as reports and digests spell it.
+pub(crate) fn slashes(path: &Path) -> String {
+    path.components()
+        .map(|component| component.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// The task at `line_index` of a note as it was before the write. `path` is
+/// relative to the vault, and `scan` is the scan of `contents`.
+pub(crate) fn existing_task(
+    path: &Path,
+    contents: &str,
+    scan: &NoteTaskScan,
+    line_index: usize,
+    settings: &NoteTaskSettings,
+) -> Option<TaskOrigin> {
+    let task = scan.task_at(line_index)?;
+    let key = |task: &NoteTask, ordinal| {
+        note_tasks::stable_task_key(
+            path,
+            task.block_id.as_deref(),
+            &task.description,
+            &settings.global_filter,
+            ordinal,
+        )
+    };
+    // Tasks without a block ID share a key when they share a title.
+    let ordinal = if task.block_id.is_some() {
+        1
+    } else {
+        let first = key(task, 1);
+        let same = scan
+            .tasks()
+            .iter()
+            .take_while(|other| other.line_index < task.line_index)
+            .filter(|other| other.block_id.is_none() && key(other, 1) == first);
+        same.count() + 1
+    };
+    Some(TaskOrigin::Existing {
+        key: key(task, ordinal),
+        armed: is_armed(contents.lines().nth(line_index)?, task),
+    })
+}
+
 /// The tasks of one final note that the write newly arms, in line order.
 /// `scan` is the scan of `contents`.
-/// `origin` says what each armed task was before; it is asked only about
-/// armed tasks.
+/// `origin` says what each armed task was before, or `None` for one that
+/// this write does not answer for; it is asked only about armed tasks.
 pub(crate) fn newly_armed_tasks(
     path: &str,
     contents: &str,
     scan: &NoteTaskScan,
     settings: &NoteTaskSettings,
-    mut origin: impl FnMut(&NoteTask) -> (ArmGesture, TaskOrigin),
+    mut origin: impl FnMut(&NoteTask) -> Option<(ArmGesture, TaskOrigin)>,
 ) -> Vec<ArmedTask> {
     let lines: Vec<&str> = contents.lines().collect();
     let agent_prefix = format!("{}/", links::configured_folder());
@@ -92,7 +158,7 @@ pub(crate) fn newly_armed_tasks(
         .iter()
         .filter(|task| is_armed(lines[task.line_index], task))
         .filter_map(|task| {
-            let (gesture, origin) = origin(task);
+            let (gesture, origin) = origin(task)?;
             let before = match &origin {
                 TaskOrigin::Existing { armed, .. } => Some(*armed),
                 TaskOrigin::New { .. } => None,
@@ -118,6 +184,53 @@ pub(crate) fn newly_armed_tasks(
         }
     }
     armed
+}
+
+/// One task that a command makes or reopens, where the write leaves it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Landed {
+    /// Vault-relative path of the final note.
+    pub(crate) path: PathBuf,
+    /// 0-based line in that note.
+    pub(crate) line_index: usize,
+    pub(crate) gesture: ArmGesture,
+    pub(crate) origin: TaskOrigin,
+}
+
+/// The report for the tasks a command made or reopened. `text` is the final
+/// text of a note. Every other task in those notes is left alone, whatever
+/// else the write does to it.
+pub(crate) fn landed_report<'a>(
+    landed: Vec<Landed>,
+    text: impl Fn(&Path) -> Option<&'a str>,
+    settings: &NoteTaskSettings,
+) -> Option<AgentTodoReport> {
+    let mut notes: BTreeMap<PathBuf, BTreeMap<usize, _>> = BTreeMap::new();
+    for task in landed {
+        notes
+            .entry(task.path)
+            .or_default()
+            .insert(task.line_index, (task.gesture, task.origin));
+    }
+    let notes: Vec<_> = notes
+        .into_iter()
+        .filter_map(|(path, tasks)| Some((text(&path)?, path, tasks)))
+        .filter(|(contents, ..)| mentions_agent(contents))
+        .collect();
+    if !notes.iter().any(|(contents, ..)| mentions_todo(contents)) {
+        return None;
+    }
+    let mut armed = Vec::new();
+    for (contents, path, mut tasks) in notes {
+        armed.extend(newly_armed_tasks(
+            &slashes(&path),
+            contents,
+            &note_tasks::scan(contents, settings),
+            settings,
+            |task| tasks.remove(&task.line_index),
+        ));
+    }
+    report(armed)
 }
 
 /// The `agent_todo` object of a dry run and of a refusal. Absent when there
@@ -315,6 +428,38 @@ pub(crate) fn refusal(
                  the preview digest"
             ),
         }),
+    }
+}
+
+/// What one run of a command brings to the question: the digest it was
+/// given, and the line that runs it again.
+#[derive(Debug, Clone)]
+pub(crate) struct Approval {
+    given: Option<String>,
+    rerun: RerunLine,
+}
+
+impl Approval {
+    pub(crate) fn new(given: Option<String>, rerun: RerunLine) -> Self {
+        Self { given, rerun }
+    }
+
+    /// The report with its rerun line, as a dry run shows it.
+    pub(crate) fn preview(
+        &self,
+        mut report: AgentTodoReport,
+    ) -> AgentTodoReport {
+        report.confirm = self.rerun.approving("--agent-todos", &report.digest);
+        report
+    }
+
+    /// Refuse a real run that was not given this report's digest.
+    pub(crate) fn refuse(
+        &self,
+        report: AgentTodoReport,
+    ) -> Option<(AgentTodoReport, Refusal)> {
+        let refusal = refusal(&report, self.given.as_deref(), "this command")?;
+        Some((self.preview(report), refusal))
     }
 }
 

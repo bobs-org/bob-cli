@@ -6,6 +6,7 @@
 //! plans the identical pipeline and returns it as the authoritative preview.
 
 use std::{
+    cell::RefCell,
     collections::BTreeMap,
     ffi::OsString,
     path::{Path, PathBuf},
@@ -25,15 +26,22 @@ use super::{
     },
 };
 use crate::native::{
+    agent_tags,
     capture_task_toggle::set_task_line_status,
     env as bob_env,
+    note_tasks::{self, BlockIdLookup},
     notebooks::snapshot::VaultSnapshot,
     project_cancel::{plan_membership, CascadeRow, RestoreRow},
+    rerun_line::RerunLine,
     task_cancel::line::edit_source_create_log,
     task_close_fields::clear_close_fields,
     task_instants::{remove_instant, InstantKey},
     task_log_stamp,
     task_status_hooks::{logical_lines, parse_tasks, read_tasks_settings},
+    task_todos::{
+        card::ArmGesture,
+        confirm::{self, AgentTodoReport, Approval, Landed},
+    },
     vault_links::{LinkResolution, NoteIndex},
     vault_rewrite::TxnFailure,
 };
@@ -112,12 +120,159 @@ fn run_gesture(matches: &ArgMatches, action: GestureAction) -> i32 {
         Prepared::Ready(ready) => ready,
     };
 
-    let report = if dry_run {
-        gesture_dry_run(&vault, &plan.spec, now)
-    } else {
-        gesture_run(&vault, json_mode, offline, &plan.spec, now)
+    let (report, agent_todo) = match action {
+        GestureAction::Cancel if dry_run => {
+            (gesture_dry_run(&vault, &plan.spec, now), None)
+        }
+        GestureAction::Cancel => {
+            let allow = |_: &[ChangedFile]| Ok(());
+            let report = gesture_run(
+                &vault, json_mode, offline, &plan.spec, now, &allow,
+            );
+            (report, None)
+        }
+        GestureAction::Reopen => {
+            let approval = Approval::new(
+                matches.get_one::<String>("agent-todos").cloned(),
+                rerun_line(&vault, offline, &target),
+            );
+            if dry_run {
+                preview_reopen(&vault, &plan.spec, now, &approval)
+            } else {
+                reopen(&vault, json_mode, offline, &plan.spec, now, &approval)
+            }
+        }
     };
-    emit_report(action, dry_run, json_mode, &plan, &report, now, &vault)
+    emit_report(
+        action,
+        dry_run,
+        json_mode,
+        &plan,
+        &report,
+        agent_todo.as_ref(),
+        now,
+        &vault,
+    )
+}
+
+/// Preview a reopen, and what a real run would ask.
+fn preview_reopen(
+    vault: &Path,
+    spec: &GestureSpec,
+    now: NaiveDateTime,
+    approval: &Approval,
+) -> (SyncReport, Option<AgentTodoReport>) {
+    let report = gesture_dry_run(vault, spec, now);
+    let root = slash(&spec.root);
+    if report.failure.is_some()
+        || pipeline_refusal(GestureAction::Reopen, &report, &root).is_some()
+    {
+        return (report, None);
+    }
+    match reopened_agent_todos(vault, &spec.root, &report.changes) {
+        Ok(todos) => (report, todos.map(|todos| approval.preview(todos))),
+        Err(failure) => {
+            let failed =
+                SyncReport::failed(true, 0, Vec::new(), Vec::new(), failure);
+            (failed, None)
+        }
+    }
+}
+
+/// Reopen for real, unless the locked plan raises a question that this run
+/// does not answer. The question comes back with the failed report.
+fn reopen(
+    vault: &Path,
+    json_mode: bool,
+    offline: bool,
+    spec: &GestureSpec,
+    now: NaiveDateTime,
+    approval: &Approval,
+) -> (SyncReport, Option<AgentTodoReport>) {
+    let asked = RefCell::new(None);
+    let check = |changes: &[ChangedFile]| {
+        let refused = reopened_agent_todos(vault, &spec.root, changes)?
+            .and_then(|todos| approval.refuse(todos));
+        let Some((todos, refusal)) = refused else {
+            return Ok(());
+        };
+        asked.replace(Some(todos));
+        Err(TxnFailure::new(
+            refusal.code,
+            refusal.message,
+            Some("review the TODOs, then run agent_todo.confirm"),
+        ))
+    };
+    let report = gesture_run(vault, json_mode, offline, spec, now, &check);
+    (report, asked.into_inner())
+}
+
+/// This reopen's command line without its `--agent-todos` digest.
+fn rerun_line(vault: &Path, offline: bool, target: &str) -> RerunLine {
+    let mut rerun = RerunLine::new("bob projects reopen");
+    rerun.vault(vault);
+    rerun.switch("--offline", offline);
+    rerun.text(target);
+    rerun
+}
+
+/// The question about a reopened `^prj` that becomes a live agent request
+/// again and still has TODOs. The tasks that its cascade restores come back
+/// as they were, so they ask nothing.
+///
+/// A signed agent may not reopen a request at all. That refusal covers the
+/// whole write and comes first, in a dry run too.
+fn reopened_agent_todos(
+    vault: &Path,
+    root: &Path,
+    changes: &[ChangedFile],
+) -> Result<Option<AgentTodoReport>, TxnFailure> {
+    let settings = read_tasks_settings(vault);
+    agent_tags::refuse_added_for_agent_with_settings(
+        changes
+            .iter()
+            .map(|change| (change.before.as_str(), change.after.as_str())),
+        &settings,
+    )
+    .map_err(|message| {
+        TxnFailure::new(
+            agent_tags::AGENT_REQUEST_REFUSED,
+            message,
+            None::<String>,
+        )
+    })?;
+    let path = slash(root);
+    let Some(change) = changes.iter().find(|change| change.path == path) else {
+        return Ok(None);
+    };
+    let prj_line =
+        |scan: &note_tasks::NoteTaskScan| match scan.by_block_id("prj") {
+            BlockIdLookup::Found(task) => Some(task.line_index),
+            _ => None,
+        };
+    let before = note_tasks::scan(&change.before, &settings);
+    let after = note_tasks::scan(&change.after, &settings);
+    let landed = prj_line(&before).zip(prj_line(&after)).and_then(
+        |(before_line, line_index)| {
+            Some(Landed {
+                path: root.to_path_buf(),
+                line_index,
+                gesture: ArmGesture::Reopen,
+                origin: confirm::existing_task(
+                    root,
+                    &change.before,
+                    &before,
+                    before_line,
+                    &settings,
+                )?,
+            })
+        },
+    );
+    Ok(confirm::landed_report(
+        landed.into_iter().collect(),
+        |_| Some(change.after.as_str()),
+        &settings,
+    ))
 }
 
 struct Resolved {
@@ -735,32 +890,47 @@ fn emit_report(
     json_mode: bool,
     plan: &Ready,
     report: &SyncReport,
+    agent_todo: Option<&AgentTodoReport>,
     now: NaiveDateTime,
     vault: &Path,
 ) -> i32 {
     let root = slash(&plan.resolved.path);
-    let refusal = pipeline_refusal(action, report, &root);
+    // The TODO question is a refusal of this command, not a broken write.
+    let asked = agent_todo.and(report.failure.as_ref());
+    let refusal = asked
+        .map(|failure| Refusal {
+            code: failure.code.to_string(),
+            message: failure.message.clone(),
+            hint: failure.hint.clone().unwrap_or_default(),
+        })
+        .or_else(|| pipeline_refusal(action, report, &root));
     let cancel = (action == GestureAction::Cancel)
         .then(|| cancel_aggregate(report, &root));
     let restore =
         (action == GestureAction::Reopen).then(|| restore_aggregate(report));
     if json_mode {
-        println!(
-            "{}",
-            gesture_json(
-                action,
-                dry_run,
-                &plan.resolved,
-                &plan.stamp,
-                cancel.as_ref(),
-                restore.as_ref(),
-                refusal.as_ref(),
-                &report.changes,
-                report.commit.as_ref(),
-                &report.warnings,
-                report.failure.is_some(),
-            )
+        let mut payload = gesture_json(
+            action,
+            dry_run,
+            &plan.resolved,
+            &plan.stamp,
+            cancel.as_ref(),
+            restore.as_ref(),
+            refusal.as_ref(),
+            &report.changes,
+            report.commit.as_ref(),
+            &report.warnings,
+            report.failure.is_some(),
         );
+        if let Some(todos) = agent_todo {
+            payload["agent_todo"] = json!(todos);
+        }
+        if let Some(failure) = &report.failure
+            && refusal.is_none()
+        {
+            payload["error"] = failure_json(failure);
+        }
+        println!("{payload}");
         for issue in &report.issues {
             eprintln!("bob projects {}: {}", action.name(), issue.display());
         }
@@ -770,6 +940,12 @@ fn emit_report(
         } else {
             report.exit_code()
         };
+    }
+    if let (Some(todos), Some(refusal)) = (agent_todo, refusal.as_ref()) {
+        let styler = crate::native::style::Styler::detect();
+        eprintln!("{} {}", styler.red("✗"), refusal.message);
+        confirm::print_block(todos, true);
+        return 1;
     }
     print_human(
         action,
@@ -781,6 +957,9 @@ fn emit_report(
         refusal.as_ref(),
         vault,
     );
+    if let Some(todos) = agent_todo {
+        confirm::print_block(todos, false);
+    }
     for issue in &report.issues {
         eprintln!("bob projects {}: {}", action.name(), issue.display());
     }
@@ -1162,4 +1341,43 @@ fn plural(count: usize, one: &str, many: &str) -> String {
 
 fn short_sha(sha: &str) -> String {
     sha.chars().take(7).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::native::rerun_line::shell_words;
+
+    #[test]
+    fn a_reopen_rerun_line_repeats_every_option() {
+        let line = rerun_line(Path::new("/a b's/vault"), true, "sub/It's")
+            .approving("--agent-todos", "0a0a");
+        let words = shell_words(&line);
+        assert_eq!(words[..2], ["bob", "projects"]);
+        let matches = super::super::build_cli()
+            .try_get_matches_from(&words[1..])
+            .unwrap_or_else(|error| panic!("{error}"));
+        let (name, matches) = matches.subcommand().expect("subcommand");
+        assert_eq!(name, "reopen");
+        assert_eq!(matches.get_one::<String>("agent-todos").unwrap(), "0a0a");
+        let text = |id: &str| matches.get_one::<OsString>(id).unwrap();
+        assert_eq!(text("bob-dir"), "/a b's/vault");
+        assert_eq!(text("project"), "sub/It's");
+        assert!(matches.get_flag("offline"));
+        assert!(!matches.get_flag("dry-run"));
+        // A new option must be repeated above, or left out on purpose.
+        let mut ids: Vec<&str> = matches.ids().map(|id| id.as_str()).collect();
+        ids.sort_unstable();
+        assert_eq!(
+            ids,
+            [
+                "agent-todos",
+                "bob-dir",
+                "dry-run",
+                "format",
+                "offline",
+                "project"
+            ]
+        );
+    }
 }

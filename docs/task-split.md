@@ -169,6 +169,7 @@ short alias.
 
 ```text
 bob task split [OPTIONS] <TASK|NOTE> [-m TEXT | -n N]...
+  -A, --agent-todos DIGEST     Confirm an #agent task that still has TODOs
   -d, --dry-run                Plan and print only; never locks, syncs, mints, creates, or writes
   -f, --format human|json      Default: human
   -m, --match TEXT             the splittable bullet containing TEXT; repeatable; unique or refuse
@@ -202,6 +203,15 @@ text.
   commit, and post-syncs. `--dry-run` skips the lock, sync, Git, and writes,
   and its plan equals the live plan. Exit 2 means usage and exit 1 means
   operational. The commit subject is `bob task split db#^upgrade (2 tasks)`.
+- **TODOs in a new agent request.** A bullet that carries a live `#agent` tag
+  keeps it, so its new task is a request. When that task has a
+  [TODO](task-todos.md), split asks first: the real run writes and commits
+  nothing and exits 1 with `agent_todo_confirmation_required` unless `-A`
+  gives the digest of the dry run. A carried requirement asks with "Carry
+  into an #agent task with 1 TODO?". A tagged subtask that only moves along
+  with its bullet was a request already and never asks. While an agent
+  signature resolves, `agent_request_refused` comes first and no digest gets
+  past it.
 - **JSON** uses schema 1, the same envelope as `bob task move`: `ok`,
   `dry_run`, `warnings`, `repaired_files[]`, `git`, `applied_paths[]`,
   `deferred_paths[]`, `recovery_directory`, and
@@ -223,6 +233,9 @@ text.
       moved, `moves[{from, to}]`;
     - `stubs[{path, line, text}]`;
     - `placement{kind: below_owner|tasks_section|root_note|inbox, path}`.
+  - **`agent_todo`**: present only when the split has TODOs to confirm, in a
+    dry run or a refusal. See
+    [Asking from a command](task-todos.md#confirm).
 - **Human output.** Coloured with the capture styler. A dry run says
   _Would …_. Split output looks like this:
 

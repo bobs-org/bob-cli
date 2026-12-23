@@ -20,9 +20,9 @@ change.
 
 > [!NOTE]
 > The detector, the vectors, the TODO fields of `bob agents requests`, and the
-> question that `bob capture` asks are live. [What you see](#display) and
-> [When Bob asks](#asks) are the contract that each other writer and plugin
-> follows as it adopts them.
+> question that each `bob` command asks are live. [What you see](#display) and
+> [When Bob asks](#asks) are the contract that each plugin follows as it adopts
+> them.
 
 ## What is a marker {#marker}
 
@@ -206,7 +206,14 @@ says how many have TODOs: `Both tasks have TODOs`, `All 3 tasks have TODOs`,
 A command cannot show a card, so it asks with a digest. A dry run that would newly
 arm a task with a TODO adds an `agent_todo` object to its JSON and prints the card.
 The real run then changes nothing and exits 1 unless `-A, --agent-todos DIGEST`
-matches. [`bob capture`](capture.md#confirming-agent-todos) asks this way.
+matches. These commands ask this way:
+
+| Command | When it asks |
+| --- | --- |
+| [`bob capture`](capture.md#confirming-agent-todos) | A capture arms a task, or drafts or links an armed one |
+| [`bob task split`](task-split.md#3-command-line) | A tagged bullet or requirement becomes a task |
+| [`bob task restore --reopen`](task-archive.md#restore) | A selected tagged task comes back open |
+| [`bob projects reopen`](projects.md#commands) | The tagged `^prj` task comes back open |
 
 ```json
 {
@@ -238,7 +245,7 @@ matches. [`bob capture`](capture.md#confirming-agent-todos) asks this way.
 | `total` | Markers in all newly armed tasks |
 | `armed_count` | Every newly armed task, including the ones without a TODO |
 | `title`, `subtitle`, `consequence` | The [card wording](#wording). A write that mixes gestures uses the Arm row |
-| `confirm` | The command that repeats the write with every approval it needs |
+| `confirm` | The command that repeats the write with every approval it needs. A command without a vault option starts with `BOB_DIR='…'` |
 | `tasks[]` | The newly armed tasks that have a TODO, by path and line. `line` is one-based, in the note as the write leaves it. `block_id` can be null |
 | `excerpts[]` | One per marker: its header, then its `excerpt` |
 
@@ -250,11 +257,16 @@ The object is absent when there is nothing to ask, and after a successful write.
 | `agent_todo_confirmation_mismatch` | The digest stands for other tasks or markers |
 
 Both errors carry the current `agent_todo` object, so a caller can show what
-changed. A digest with nothing to confirm is ignored.
+changed. A digest with nothing to confirm is ignored. The code is in
+`error.code`, and in `refusal.code` for `bob projects reopen`. An agent signature
+is always checked first: `agent_request_refused` never carries `agent_todo`, and no
+digest gets past it.
 
 The digest covers every newly armed task in order, including the ones without a
-TODO: the gesture, the note it ends up in, which existing task it is or the block ID
-its author gave it, its title, and the kind, header, and whole body of each marker.
+TODO: the gesture, the note it ends up in, which existing task it is, its title,
+and the kind, header, and whole body of each marker. A new task has no earlier
+identity, so its digest covers the block ID its author gave it, or the task it is
+split from.
 It leaves out line numbers, block IDs that Bob generates, statuses, and the fields
 that Bob stamps or rolls. A dry run from an earlier minute therefore still confirms
 the write, and a change past the end of an excerpt does not.

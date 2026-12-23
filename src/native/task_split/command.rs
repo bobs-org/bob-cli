@@ -8,7 +8,10 @@ use std::{
 };
 
 use chrono::NaiveDateTime;
-use clap::{Arg, ArgAction, ArgGroup, Command as ClapCommand};
+use clap::{
+    parser::ValueSource, Arg, ArgAction, ArgGroup, ArgMatches,
+    Command as ClapCommand,
+};
 use serde_json::{json, Value};
 
 use crate::native::{
@@ -17,14 +20,21 @@ use crate::native::{
     config, env as bob_env,
     note_tasks::{self, BlockIdLookup},
     req_instants::req_birth_suffix,
+    rerun_line::RerunLine,
     style::Styler,
     task_command_shell::{self, TaskCommandShell},
     task_fields::parse_strict_local_minute,
     task_move::VaultSnapshot,
     task_reqs,
+    task_settle::{settle_plan_notes, SettledNotes},
     task_status_hooks_write::{
-        apply_plan, capture_required, planned_write, ApplyOutcome,
-        ApplySession, InputKind, InputSnapshot, ReasonCode, WritePlan,
+        apply_plan, capture_required, planned_write, refuse_agent_requests,
+        ApplyOutcome, ApplySession, InputKind, InputSnapshot, ReasonCode,
+        WritePlan,
+    },
+    task_todos::{
+        card::ArmGesture,
+        confirm::{self, AgentTodoReport, Approval, Landed, TaskOrigin},
     },
 };
 
@@ -64,15 +74,30 @@ struct Report {
     post_sync: Option<Value>,
     mode: &'static str,
     error: Option<(String, String, String)>,
+    /// How this run answers for new `#agent` tasks that have TODOs.
+    approval: Approval,
+    /// What a dry run would ask, or what a real run was refused for.
+    agent_todo: Option<AgentTodoReport>,
+}
+
+/// What to split and the one clock it is split by. A real run replans the
+/// same split until its write lands.
+struct Split<'a> {
+    owner: &'a OwnerRef,
+    selection: &'a SplitSelection,
+    now: NaiveDateTime,
+    settings: &'a SplitSettings,
+    task_settings: &'a note_tasks::NoteTaskSettings,
 }
 
 pub(crate) fn build_cli() -> ClapCommand {
     ClapCommand::new(COMMAND_NAME)
         .about("Promote task notes into linked tasks")
-        .long_about("Split selected authored bullets from a task into new tasks. The parent keeps an in-place task link to each new task, and the selected bullets' children move with them. A live run uses the task maintenance lock, guarded writes, a scoped commit, and vault sync; --dry-run prints the same plan without changing the vault.")
+        .long_about("Split selected authored bullets from a task into new tasks. The parent keeps an in-place task link to each new task, and the selected bullets' children move with them. A live run uses the task maintenance lock, guarded writes, a scoped commit, and vault sync; --dry-run prints the same plan without changing the vault.\n\nA bullet that carries #agent becomes a live agent request. When such a new task still has TODOs, a live run writes nothing until --agent-todos gets the digest that --dry-run or the refusal prints.")
         .after_help("Examples:\n  bob task split --dry-run db:upgrade -n 1\n                                 Preview the first splittable note\n  bob task split db:upgrade -m 'rollback runbook'\n                                 Split the unique matching note\n  bob task split dev -s 'Future Work'\n                                 Promote every bullet in a note section\n  bob task split -f json db:upgrade\n                                 List numbered candidates as JSON\n\nA task locator is note:block-id or [[note#^block-id]].")
         .disable_help_flag(true)
         .arg(Arg::new("owner").value_name("TASK|NOTE").required(true).index(1).help("Task locator, or note path when --section is given"))
+        .arg(confirm::digest_arg())
         .arg(Arg::new("dry-run").long("dry-run").short('d').action(ArgAction::SetTrue).help("Plan and print only; do not lock, sync, or write"))
         .arg(Arg::new("format").long("format").short('f').value_name("FORMAT").value_parser(["human", "json"]).default_value("human").help("Output format: human or json"))
         .arg(Arg::new("help").long("help").short('h').action(ArgAction::Help).help("Show help"))
@@ -106,8 +131,13 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
         .get_one::<u64>("retry-timeout")
         .copied()
         .unwrap_or(DEFAULT_RETRY_TIMEOUT_SECS);
+    let vault = bob_env::bob_dir();
+    let approval = Approval::new(
+        matches.get_one::<String>("agent-todos").cloned(),
+        rerun_line(&matches, &vault),
+    );
     let mut report = Report {
-        vault: bob_env::bob_dir(),
+        vault,
         format,
         dry_run,
         offline,
@@ -127,6 +157,8 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
             "sync"
         },
         error: None,
+        approval,
+        agent_todo: None,
     };
     let owner_text = matches.get_one::<String>("owner").unwrap();
     let section = matches.get_one::<String>("section").cloned();
@@ -206,14 +238,17 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
             &task_settings,
         ) {
             Ok(plan) => match build_write_plan(&report.vault, &scan, &plan) {
-                Ok(write_plan) => {
-                    if let Err(error) = crate::native::task_status_hooks_write::refuse_agent_requests(&write_plan) {
+                Ok((write_plan, settled)) => {
+                    if let Err(error) = refuse_agent_requests(&write_plan) {
                         report.error = Some((
                             "plan".into(),
                             error.reason.as_str().into(),
                             error.message,
                         ));
                     } else {
+                        report.agent_todo =
+                            agent_todos(&plan, &settled, &task_settings)
+                                .map(|todos| report.approval.preview(todos));
                         report.plan = Some(plan);
                     }
                 }
@@ -235,12 +270,79 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
     }
     execute_live(
         &mut report,
-        owner_ref,
-        selection,
+        &Split {
+            owner: &owner_ref,
+            selection: &selection,
+            now,
+            settings: &split_settings,
+            task_settings: &task_settings,
+        },
         retry,
-        now,
-        &split_settings,
-        &task_settings,
+    )
+}
+
+/// This run's command line without its `--agent-todos` digest.
+fn rerun_line(matches: &ArgMatches, vault: &Path) -> RerunLine {
+    let mut rerun = RerunLine::in_vault(COMMAND_NAME, vault);
+    let texts = |name: &str| matches.get_many::<String>(name);
+    rerun.values("--match", texts("match").into_iter().flatten());
+    for nth in matches.get_many::<usize>("nth").into_iter().flatten() {
+        rerun.value("--nth", &nth.to_string());
+    }
+    rerun.values("--bullet-ref", texts("bullet-ref").into_iter().flatten());
+    rerun.values("--section", texts("section").into_iter().flatten());
+    rerun.switch("--offline", matches.get_flag("offline"));
+    if matches.value_source("retry-timeout") == Some(ValueSource::CommandLine)
+        && let Some(seconds) = matches.get_one::<u64>("retry-timeout")
+    {
+        rerun.value("--retry-timeout", &seconds.to_string());
+    }
+    if let Some(owner) = matches.get_one::<String>("owner") {
+        rerun.text(owner);
+    }
+    rerun
+}
+
+/// The question about new tasks that are live agent requests and still have
+/// TODOs. Only the tasks this split creates count: one that moves along
+/// inside a bullet is the same request as before.
+fn agent_todos(
+    plan: &SplitPlan,
+    settled: &SettledNotes,
+    task_settings: &note_tasks::NoteTaskSettings,
+) -> Option<AgentTodoReport> {
+    let mut source = confirm::slashes(&plan.owner_path);
+    if let Some(id) = &plan.owner_block_id {
+        source.push_str(&format!("#^{id}"));
+    }
+    let landed = plan
+        .tasks
+        .iter()
+        .filter_map(|task| {
+            let path = PathBuf::from(&task.path);
+            // Another ID may be generated on the next run, but an anchor
+            // the bullet already had is its author's.
+            let name = if task.anchor_reused {
+                format!("{source} ^{}", task.block_id)
+            } else {
+                source.clone()
+            };
+            Some(Landed {
+                line_index: settled.line(&path, task.line.checked_sub(1)?)?,
+                path,
+                gesture: if task.req_depth.is_some() {
+                    ArmGesture::Carry
+                } else {
+                    ArmGesture::Split
+                },
+                origin: TaskOrigin::New { name: Some(name) },
+            })
+        })
+        .collect();
+    confirm::landed_report(
+        landed,
+        |path| settled.notes.get(path).map(String::as_str),
+        task_settings,
     )
 }
 
@@ -379,15 +481,7 @@ fn list_candidates(
     2
 }
 
-fn execute_live(
-    report: &mut Report,
-    owner: OwnerRef,
-    selection: SplitSelection,
-    retry: u64,
-    now: NaiveDateTime,
-    settings: &SplitSettings,
-    task_settings: &note_tasks::NoteTaskSettings,
-) -> i32 {
+fn execute_live(report: &mut Report, split: &Split<'_>, retry: u64) -> i32 {
     let shell = match TaskCommandShell::start(
         &report.vault,
         Duration::from_secs(retry),
@@ -423,7 +517,62 @@ fn execute_live(
             return 1;
         }
     }
-    let timeout = Duration::from_secs(retry);
+    let (applied, partial) = plan_and_apply(
+        report,
+        split,
+        Duration::from_secs(retry),
+        &mut |vault| {
+            let rescan_root = vault.to_path_buf();
+            ApplySession::production(Box::new(move || {
+                link_repair_markdown_files(&rescan_root)
+            }))
+        },
+    );
+    report.applied = display_paths(&report.vault, &applied);
+    if !applied.is_empty() && shell.worktree {
+        let subject = report
+            .plan
+            .as_ref()
+            .map(split_subject)
+            .unwrap_or_else(|| "bob task split".into());
+        match shell.commit(&report.vault, &applied, &subject) {
+            Ok(commit) => report.commit = commit,
+            Err(error) => {
+                report.error =
+                    Some(("commit".into(), "git_commit_failed".into(), error))
+            }
+        }
+    }
+    if shell.worktree && !report.offline && (report.error.is_none() || partial)
+    {
+        let cycle = shell.post_sync();
+        report.post_sync = Some(
+            json!({"ok":cycle.ok,"pushed":cycle.pushed,"conflicts":cycle.conflicts,"error":cycle.error}),
+        );
+        if !cycle.ok && report.error.is_none() {
+            report.error = Some((
+                "post_sync".into(),
+                "vault_sync_failed".into(),
+                cycle.error.unwrap_or_else(|| "post-sync failed".into()),
+            ));
+        }
+    }
+    print_report(report);
+    if report.error.is_some() {
+        1
+    } else {
+        0
+    }
+}
+
+/// Scan, plan, and write, again whenever the vault moves underneath. Returns
+/// the notes written, and whether only part of the plan landed.
+fn plan_and_apply(
+    report: &mut Report,
+    split: &Split<'_>,
+    timeout: Duration,
+    session_factory: &mut impl FnMut(&Path) -> ApplySession,
+) -> (Vec<PathBuf>, bool) {
     let started = Instant::now();
     let mut applied = Vec::new();
     let mut partial = false;
@@ -438,9 +587,9 @@ fn execute_live(
         };
         let request = match resolve_request(
             &scan.snapshot,
-            &owner,
-            selection.clone(),
-            task_settings,
+            split.owner,
+            split.selection.clone(),
+            split.task_settings,
         ) {
             Ok(request) => request,
             Err(error) => {
@@ -452,10 +601,10 @@ fn execute_live(
         let plan = match plan_task_split(
             &scan.snapshot,
             &request,
-            &now.date().to_string(),
-            Some(now),
-            settings,
-            task_settings,
+            &split.now.date().to_string(),
+            Some(split.now),
+            split.settings,
+            split.task_settings,
         ) {
             Ok(plan) => plan,
             Err(error) => {
@@ -464,19 +613,31 @@ fn execute_live(
                 break;
             }
         };
-        let write_plan = match build_write_plan(&report.vault, &scan, &plan) {
-            Ok(plan) => plan,
-            Err(error) => {
-                report.error =
-                    Some(("apply".into(), "write_plan_failed".into(), error));
-                break;
-            }
-        };
-        report.plan = Some(plan.clone());
-        let rescan_root = report.vault.clone();
-        let mut session = ApplySession::production(Box::new(move || {
-            link_repair_markdown_files(&rescan_root)
-        }));
+        let (write_plan, settled) =
+            match build_write_plan(&report.vault, &scan, &plan) {
+                Ok(planned) => planned,
+                Err(error) => {
+                    report.error = Some((
+                        "apply".into(),
+                        "write_plan_failed".into(),
+                        error,
+                    ));
+                    break;
+                }
+            };
+        // Asked about every replan. A signed agent's request is refused by
+        // the apply itself, and no digest gets past that.
+        let refused = agent_todos(&plan, &settled, split.task_settings)
+            .and_then(|todos| report.approval.refuse(todos))
+            .filter(|_| refuse_agent_requests(&write_plan).is_ok());
+        report.plan = Some(plan);
+        if let Some((todos, refusal)) = refused {
+            report.agent_todo = Some(todos);
+            report.error =
+                Some(("apply".into(), refusal.code.into(), refusal.message));
+            break;
+        }
+        let mut session = session_factory(&report.vault);
         session.tool = TOOL_NAME;
         match apply_plan(&write_plan, &session) {
             Ok(ApplyOutcome::NoOp) => break,
@@ -530,54 +691,19 @@ fn execute_live(
             }
         }
     }
-    report.applied = display_paths(&report.vault, &applied);
-    if !applied.is_empty() && shell.worktree {
-        let subject = report
-            .plan
-            .as_ref()
-            .map(split_subject)
-            .unwrap_or_else(|| "bob task split".into());
-        match shell.commit(&report.vault, &applied, &subject) {
-            Ok(commit) => report.commit = commit,
-            Err(error) => {
-                report.error =
-                    Some(("commit".into(), "git_commit_failed".into(), error))
-            }
-        }
-    }
-    if shell.worktree && !report.offline && (report.error.is_none() || partial)
-    {
-        let cycle = shell.post_sync();
-        report.post_sync = Some(
-            json!({"ok":cycle.ok,"pushed":cycle.pushed,"conflicts":cycle.conflicts,"error":cycle.error}),
-        );
-        if !cycle.ok && report.error.is_none() {
-            report.error = Some((
-                "post_sync".into(),
-                "vault_sync_failed".into(),
-                cycle.error.unwrap_or_else(|| "post-sync failed".into()),
-            ));
-        }
-    }
-    print_report(report);
-    if report.error.is_some() {
-        1
-    } else {
-        0
-    }
+    (applied, partial)
 }
 
 fn build_write_plan(
     vault: &Path,
     scan: &Scan,
     plan: &SplitPlan,
-) -> Result<WritePlan, String> {
+) -> Result<(WritePlan, SettledNotes), String> {
     // Settle every staged note before staging so a later reconcile plans
     // nothing note-local.
-    let mut settled = plan.postimages.clone();
-    crate::native::task_settle::settle_plan_postimages(vault, &mut settled);
+    let settled = settle_plan_notes(vault, &plan.postimages);
     let destination = plan.tasks.first().map(|task| PathBuf::from(&task.path));
-    let mut postimages = settled.iter().collect::<Vec<_>>();
+    let mut postimages = settled.notes.iter().collect::<Vec<_>>();
     postimages.sort_by(|(left, _), (right, _)| {
         let rank = |path: &Path| {
             if destination.as_deref() == Some(path) {
@@ -608,7 +734,7 @@ fn build_write_plan(
                 .map_err(|error| error.message())?,
         );
     }
-    Ok(WritePlan {
+    let write_plan = WritePlan {
         vault_path: vault.to_path_buf(),
         vault_canonical: vault
             .canonicalize()
@@ -616,7 +742,8 @@ fn build_write_plan(
         inputs: scan.inputs.clone(),
         scan_paths: scan.scan_paths.clone(),
         outputs,
-    })
+    };
+    Ok((write_plan, settled))
 }
 
 fn scan_vault(vault: &Path) -> Result<Scan, String> {
@@ -688,6 +815,13 @@ fn print_report(report: &Report) {
         return;
     }
     let styler = Styler::detect();
+    if let (Some(todos), Some((stage, _, message))) =
+        (&report.agent_todo, &report.error)
+    {
+        eprintln!("{} {}: {}", styler.red("✗"), stage, message);
+        confirm::print_block(todos, true);
+        return;
+    }
     if !report.candidates.is_empty() {
         // Req birth-minute labels read from the current Bob day.
         let today = bob_env::current_datetime().date();
@@ -771,6 +905,9 @@ fn print_report(report: &Report) {
         let notes = plan.repaired_files.len();
         println!("  ↻ repaired {links} link(s) in {notes} note(s)");
     }
+    if let Some(todos) = &report.agent_todo {
+        confirm::print_block(todos, false);
+    }
     if let Some((stage, _, message)) = &report.error {
         eprintln!("{} {}: {}", styler.red("✗"), stage, message);
     }
@@ -784,11 +921,140 @@ fn json_document(report: &Report) -> Value {
         "clamped":plan.clamped.map(|(requested,split)|json!({"requested":requested,"split":split})),
     })]).unwrap_or_default();
     let repaired: Vec<Value> = report.plan.as_ref().map(|plan|plan.repaired_files.iter().map(|file|json!({"path":file.path,"link_count":file.link_count,"dependency_token_count":file.dependency_token_count})).collect()).unwrap_or_default();
-    json!({"schema_version":1,"ok":report.error.is_none(),"dry_run":report.dry_run,"candidates":report.candidates,"splits":splits,"warnings":[],"repaired_files":repaired,"git":{"mode":report.mode,"pre_sync":report.pre_sync,"commit":report.commit.as_ref().map(|commit|json!({"sha":commit.sha,"subject":commit.subject,"paths":commit.paths})),"post_sync":report.post_sync},"applied_paths":report.applied,"deferred_paths":report.deferred,"recovery_directory":report.recovery,"error":report.error.as_ref().map(|(stage,code,message)|json!({"stage":stage,"code":code,"message":message,"hint":null}))})
+    let mut document = json!({"schema_version":1,"ok":report.error.is_none(),"dry_run":report.dry_run,"candidates":report.candidates,"splits":splits,"warnings":[],"repaired_files":repaired,"git":{"mode":report.mode,"pre_sync":report.pre_sync,"commit":report.commit.as_ref().map(|commit|json!({"sha":commit.sha,"subject":commit.subject,"paths":commit.paths})),"post_sync":report.post_sync},"applied_paths":report.applied,"deferred_paths":report.deferred,"recovery_directory":report.recovery,"error":report.error.as_ref().map(|(stage,code,message)|json!({"stage":stage,"code":code,"message":message,"hint":null}))});
+    if let Some(todos) = &report.agent_todo {
+        document["agent_todo"] = json!(todos);
+    }
+    document
 }
 
 fn print_clap_error(error: clap::Error) -> i32 {
     let code = error.exit_code();
     let _ = error.print();
     code
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::Cell, fs, rc::Rc};
+
+    use super::*;
+    use crate::native::{env::TestEnvGuard, rerun_line::shell_words};
+
+    fn matches(args: &[&str]) -> ArgMatches {
+        build_cli()
+            .try_get_matches_from(iter::once(&COMMAND_NAME).chain(args))
+            .unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    #[test]
+    fn a_rerun_line_repeats_every_option() {
+        // Options that the line adds itself or leaves out on purpose.
+        const NOT_REPEATED: &[&str] =
+            &["agent-todos", "dry-run", "format", "help", "owner"];
+        let sets: [&[&str]; 4] = [
+            &["--match", "it's \"x\" $HOME", "--match=-dash", "--offline"],
+            &["--nth", "2", "--nth", "1", "--retry-timeout", "5"],
+            &["--bullet-ref", "3:0123abcd"],
+            &["--section", "Future Work"],
+        ];
+        for flags in sets {
+            let args = [&["-d", "-f", "json"], flags, &["a b:c"]].concat();
+            let first = rerun_line(&matches(&args), Path::new("/a b's/vault"));
+            let words = shell_words(&first.approving("--agent-todos", "0a0a"));
+            assert_eq!(words[0], "BOB_DIR=/a b's/vault");
+            assert_eq!(words[1..4], ["bob", "task", "split"]);
+            let words: Vec<&str> =
+                words[4..].iter().map(String::as_str).collect();
+            let again = matches(&words);
+            assert_eq!(rerun_line(&again, Path::new("/a b's/vault")), first);
+            assert!(!again.get_flag("dry-run"));
+            assert_eq!(again.get_one::<String>("agent-todos").unwrap(), "0a0a");
+            assert_eq!(again.get_one::<String>("owner").unwrap(), "a b:c");
+        }
+        // A new option must join a set above, or NOT_REPEATED.
+        for option in build_cli().get_arguments() {
+            let name = option.get_id().as_str();
+            let flag = format!("--{name}");
+            assert!(
+                NOT_REPEATED.contains(&name)
+                    || sets.concat().contains(&flag.as_str()),
+                "the rerun line drops {flag}"
+            );
+        }
+    }
+
+    /// A TODO that arrives after the first plan passed quietly must still be
+    /// asked about: the write is planned again, and so is the question.
+    #[test]
+    fn a_replan_asks_about_a_todo_that_arrived_meanwhile() {
+        let temp = tempfile::tempdir().expect("temp directory");
+        let vault = temp.path().join("vault");
+        let note = vault.join("db.md");
+        fs::create_dir_all(&vault).expect("create vault");
+        // No config file, so no ambient agent signature.
+        let config = temp.path().join("none.yml");
+        let _env =
+            TestEnvGuard::set(&[("BOB_CONFIG_FILE", Some(config.as_os_str()))]);
+        let quiet = "- [ ] #task Up ^up\n  - Bench it #agent\n";
+        let marked = format!("{quiet}    - TODO: on which host\n");
+        fs::write(&note, quiet).expect("write note");
+        let args = ["-o", "-n", "1", "db:up"];
+        let args = matches(&args);
+        let mut report = Report {
+            vault: vault.clone(),
+            format: Format::Json,
+            dry_run: false,
+            offline: true,
+            plan: None,
+            candidates: Vec::new(),
+            applied: Vec::new(),
+            deferred: Vec::new(),
+            recovery: None,
+            commit: None,
+            pre_sync: None,
+            post_sync: None,
+            mode: "offline",
+            error: None,
+            approval: Approval::new(None, rerun_line(&args, &vault)),
+            agent_todo: None,
+        };
+        let sessions = Rc::new(Cell::new(0));
+        let mut session_factory = |root: &Path| {
+            sessions.set(sessions.get() + 1);
+            let root = root.to_path_buf();
+            let mut session = ApplySession::production(Box::new(move || {
+                link_repair_markdown_files(&root)
+            }));
+            session.state_home = temp.path().join("state");
+            session.quiet_period = Duration::ZERO;
+            let (note, marked) = (note.clone(), marked.clone());
+            session.before_preflight = Some(Box::new(move || {
+                fs::write(&note, &marked).expect("edit during the write");
+            }));
+            session
+        };
+        let owner = parse_locator("db:up", false).expect("locator");
+        let (applied, partial) = plan_and_apply(
+            &mut report,
+            &Split {
+                owner: &owner,
+                selection: &SplitSelection::Nth(vec![1]),
+                now: bob_env::current_datetime(),
+                settings: &SplitSettings::default(),
+                task_settings: &note_tasks::read_settings(&vault),
+            },
+            Duration::from_secs(5),
+            &mut session_factory,
+        );
+        assert_eq!((applied, partial), (Vec::new(), false));
+        assert_eq!(sessions.get(), 1, "the second plan never reached a write");
+        let (stage, code, _) = report.error.as_ref().expect("refused");
+        assert_eq!(
+            (stage.as_str(), code.as_str()),
+            ("apply", confirm::CONFIRMATION_REQUIRED)
+        );
+        assert_eq!(report.agent_todo.as_ref().expect("asked").total, 1);
+        assert_eq!(fs::read_to_string(&note).expect("read"), marked);
+    }
 }

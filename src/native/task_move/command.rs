@@ -23,12 +23,17 @@ use crate::native::{
     pomodoro_themes::{self, Catalog},
     style::Styler,
     task_command_shell::{self, TaskCommandShell},
+    task_settle::{settle_plan_notes, SettledNotes},
     task_status_hooks_write::{
         apply_plan, capture_required, planned_write, refuse_agent_requests,
         ApplyOutcome, ApplySession, CaptureError, InputKind, InputSnapshot,
         ReasonCode, WritePlan,
     },
     task_theme::parse_task_theme,
+    task_todos::{
+        card::ArmGesture,
+        confirm::{self, AgentTodoReport, Approval, Landed},
+    },
     vault_links::NoteIndex,
     vault_sync::CycleReport,
 };
@@ -310,6 +315,11 @@ pub(crate) struct Report {
     relocated: Vec<RelocatedInfo>,
     many: bool,
     many_dest: Option<String>,
+    /// How this run answers for `#agent` tasks it reopens with TODOs. Only
+    /// `bob task restore` asks.
+    approval: Option<Approval>,
+    /// What a dry run would ask, or what a real run was refused for.
+    agent_todo: Option<AgentTodoReport>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -355,7 +365,18 @@ impl Report {
             relocated: Vec::new(),
             many: false,
             many_dest: None,
+            approval: None,
+            agent_todo: None,
         }
+    }
+
+    /// Ask before this run reopens an `#agent` task that has TODOs.
+    /// `approval` is built for the vault that the run writes.
+    pub(crate) fn ask_with(
+        &mut self,
+        approval: impl FnOnce(&Path) -> Approval,
+    ) {
+        self.approval = Some(approval(&self.vault));
     }
 
     fn fail(
@@ -454,7 +475,20 @@ pub(crate) fn execute(report: &mut Report, request: &MoveRequest) -> i32 {
                     }
                 }
                 if report.error.is_none() {
-                    refuse_agent_requests_in_preview(report, &scan, &plan);
+                    let settled =
+                        refuse_agent_requests_in_preview(report, &scan, &plan);
+                    report.agent_todo = settled
+                        .and_then(|settled| {
+                            reopened_agent_todos(
+                                &report.vault,
+                                request,
+                                &scan.snapshot,
+                                &plan,
+                                &settled,
+                            )
+                        })
+                        .zip(report.approval.as_ref())
+                        .map(|(todos, approval)| approval.preview(todos));
                 }
             }
             Err((code, error)) => report.fail("plan", &code, error, None),
@@ -836,7 +870,7 @@ fn plan_and_apply_many(
         report.plan = Some(plan.clone());
         adopt_plan_warnings(report, &plan);
         let write_plan = match build_write_plan(report, &scan, &plan) {
-            Ok(write_plan) => write_plan,
+            Ok((write_plan, _)) => write_plan,
             Err(error) => {
                 report.fail("apply", "write_plan_failed", error, None);
                 return None;
@@ -939,18 +973,62 @@ fn finish_after_writes(
 
 /// Agents cannot request agents: run the guarded apply's refusal over the
 /// dry-run plan, so a preview of a move or `task restore --reopen` never
-/// shows a write the live run would refuse.
+/// shows a write the live run would refuse. Returns the notes that an
+/// allowed write would leave.
 fn refuse_agent_requests_in_preview(
     report: &mut Report,
     scan: &Scan,
     plan: &MovePlan,
-) {
-    let Ok(write_plan) = build_write_plan(report, scan, plan) else {
-        return;
-    };
+) -> Option<SettledNotes> {
+    let (write_plan, settled) = build_write_plan(report, scan, plan).ok()?;
     if let Err(error) = refuse_agent_requests(&write_plan) {
         report.fail("plan", AGENT_REQUEST_REFUSED, error.message, None);
+        return None;
     }
+    Some(settled)
+}
+
+/// The question about reopened tasks that become live agent requests again
+/// and still have TODOs. A plain move or a closed restore reopens nothing,
+/// so it asks nothing.
+fn reopened_agent_todos(
+    vault: &Path,
+    request: &MoveRequest,
+    snapshot: &VaultSnapshot,
+    plan: &MovePlan,
+    settled: &SettledNotes,
+) -> Option<AgentTodoReport> {
+    if !request.reopen {
+        return None;
+    }
+    let settings = crate::native::note_tasks::read_settings(vault);
+    let source_path = &plan.moves.first()?.source_path;
+    let source = snapshot.notes.get(source_path)?;
+    let scan = crate::native::note_tasks::scan(source, &settings);
+    let landed = plan
+        .moves
+        .iter()
+        .filter_map(|item| {
+            let line = item.dest_line.checked_sub(1)?;
+            Some(Landed {
+                path: item.dest_path.clone(),
+                line_index: settled.line(&item.dest_path, line)?,
+                gesture: ArmGesture::Reopen,
+                origin: confirm::existing_task(
+                    source_path,
+                    source,
+                    &scan,
+                    item.source_line.checked_sub(1)?,
+                    &settings,
+                )?,
+            })
+        })
+        .collect();
+    confirm::landed_report(
+        landed,
+        |path| settled.notes.get(path).map(String::as_str),
+        &settings,
+    )
 }
 
 fn plan_once(
@@ -1096,13 +1174,31 @@ fn plan_and_apply_with_hooks(
         }
         report.plan = Some(plan.clone());
         adopt_plan_warnings(report, &plan);
-        let write_plan = match build_write_plan(report, &scan, &plan) {
-            Ok(write_plan) => write_plan,
+        let (write_plan, settled) = match build_write_plan(report, &scan, &plan)
+        {
+            Ok(planned) => planned,
             Err(error) => {
                 report.fail("apply", "write_plan_failed", error, None);
                 return None;
             }
         };
+        // Asked about every replan. A signed agent's request is refused by
+        // the apply itself, and no digest gets past that.
+        let refused = reopened_agent_todos(
+            &report.vault,
+            request,
+            &scan.snapshot,
+            &plan,
+            &settled,
+        )
+        .zip(report.approval.as_ref())
+        .and_then(|(todos, approval)| approval.refuse(todos))
+        .filter(|_| refuse_agent_requests(&write_plan).is_ok());
+        if let Some((todos, refusal)) = refused {
+            report.agent_todo = Some(todos);
+            report.fail("apply", refusal.code, refusal.message, None);
+            return None;
+        }
         let vault = report.vault.clone();
         let mut session = session_factory(&vault);
         session.tool = report.kind.tool_name();
@@ -1351,19 +1447,15 @@ fn build_write_plan(
     report: &Report,
     scan: &Scan,
     plan: &MovePlan,
-) -> Result<WritePlan, String> {
+) -> Result<(WritePlan, SettledNotes), String> {
     // Settle every staged note before staging: source, destination, and
     // link-repaired notes land grouped with badges and the local
     // future-schedule Blocked rule applied, so a later reconcile plans
     // nothing note-local. Restore shares this pipeline.
-    let mut settled = plan.postimages.clone();
-    crate::native::task_settle::settle_plan_postimages(
-        &report.vault,
-        &mut settled,
-    );
+    let settled = settle_plan_notes(&report.vault, &plan.postimages);
     let source = plan.moves.first().map(|item| item.source_path.as_path());
     let dest = plan.moves.first().map(|item| item.dest_path.as_path());
-    let mut postimages: Vec<_> = settled.iter().collect();
+    let mut postimages: Vec<_> = settled.notes.iter().collect();
     postimages.sort_by(|(left, _), (right, _)| {
         output_rank(left, source, dest)
             .cmp(&output_rank(right, source, dest))
@@ -1396,7 +1488,7 @@ fn build_write_plan(
                 .map_err(|error| error.message())?,
         );
     }
-    Ok(WritePlan {
+    let write_plan = WritePlan {
         vault_path: report.vault.clone(),
         vault_canonical: report
             .vault
@@ -1405,7 +1497,8 @@ fn build_write_plan(
         inputs: scan.inputs.clone(),
         scan_paths: scan.scan_paths.clone(),
         outputs,
-    })
+    };
+    Ok((write_plan, settled))
 }
 
 fn output_rank(path: &Path, source: Option<&Path>, dest: Option<&Path>) -> u8 {
@@ -1648,7 +1741,7 @@ fn json_document(report: &Report) -> Value {
             })
             .collect()
     });
-    json!({
+    let mut document = json!({
         "schema_version": 1,
         "ok": report.error.is_none(),
         "dry_run": report.dry_run,
@@ -1669,11 +1762,23 @@ fn json_document(report: &Report) -> Value {
         "deferred_paths": report.deferred_paths,
         "recovery_directory": report.recovery_directory,
         "error": report.error.as_ref().map(|error| json!({"stage": error.stage, "code": error.code, "message": error.message, "hint": error.hint})),
-    })
+    });
+    if let Some(todos) = &report.agent_todo {
+        document["agent_todo"] = json!(todos);
+    }
+    document
 }
 
 fn print_human(report: &Report) {
     let styler = Styler::detect();
+    if let (Some(todos), Some(error)) = (&report.agent_todo, &report.error) {
+        eprintln!("{} {}: {}", styler.red("✗"), error.stage, error.message);
+        for warning in &report.warnings {
+            eprintln!("{}: {warning}", styler.warning_prefix());
+        }
+        confirm::print_block(todos, true);
+        return;
+    }
     if report.many {
         let count = report
             .plan
@@ -1824,6 +1929,9 @@ fn print_human(report: &Report) {
         && (!report.deferred_paths.is_empty() || report.error.is_some())
     {
         println!("  Recovery: {recovery}");
+    }
+    if let Some(todos) = &report.agent_todo {
+        confirm::print_block(todos, false);
     }
     for warning in &report.warnings {
         eprintln!("{}: {warning}", styler.warning_prefix());
@@ -2496,12 +2604,17 @@ mod tests {
 
 #[cfg(test)]
 mod restore_tests {
-    use std::{fs, path::Path};
+    use std::{fs, path::Path, time::Duration};
 
     use super::super::{
         IdCollisionPolicy, MovePlacement, MoveRequest, MoveSelector,
     };
-    use super::{execute, json_document, CommandKind, OutputFormat, Report};
+    use super::{
+        confirm, execute, json_document, link_repair_markdown_files,
+        plan_and_apply_with_session_factory, ApplySession, Approval,
+        CommandKind, OutputFormat, Report,
+    };
+    use crate::native::{env::TestEnvGuard, rerun_line::RerunLine};
 
     fn write_restore_fixture(root: &Path) {
         fs::create_dir_all(root.join("done")).expect("create done dir");
@@ -2570,6 +2683,62 @@ mod restore_tests {
         assert_eq!(document["dry_run"], true);
         assert_eq!(document["moves"][0]["destination_path"], "work.md");
         assert_eq!(document["moves"][0]["status_symbol"], "x");
+    }
+
+    /// A TODO that arrives after the first plan passed quietly must still be
+    /// asked about: the write is planned again, and so is the question.
+    #[test]
+    fn restore_replan_asks_about_a_todo_that_arrived_meanwhile() {
+        let temp = tempfile::tempdir().expect("temp directory");
+        let root = temp.path().join("vault");
+        write_restore_fixture(&root);
+        let archive = root.join("done/work_done.md");
+        // No config file, so no ambient agent signature.
+        let config = temp.path().join("none.yml");
+        let _env =
+            TestEnvGuard::set(&[("BOB_CONFIG_FILE", Some(config.as_os_str()))]);
+        let quiet = fs::read_to_string(&archive)
+            .unwrap()
+            .replace("Done thing", "Done thing #agent");
+        let marked = format!("{quiet}\t- TODO: find the flake\n");
+        fs::write(&archive, quiet).expect("tag the archived task");
+        let mut report = Report::new(OutputFormat::Json, false, true, 5);
+        report.vault = root.clone();
+        report.kind = CommandKind::Restore;
+        report.ask_with(|vault| {
+            Approval::new(None, RerunLine::in_vault("bob task restore", vault))
+        });
+        let mut sessions = 0;
+        let mut session_factory = |vault: &Path| {
+            sessions += 1;
+            let vault = vault.to_path_buf();
+            let mut session = ApplySession::production(Box::new(move || {
+                link_repair_markdown_files(&vault)
+            }));
+            session.state_home = temp.path().join("state");
+            session.quiet_period = Duration::ZERO;
+            let (archive, marked) = (archive.clone(), marked.clone());
+            session.before_preflight = Some(Box::new(move || {
+                fs::write(&archive, &marked).expect("edit during the write");
+            }));
+            session
+        };
+        let outcome = plan_and_apply_with_session_factory(
+            &mut report,
+            &restore_request(true),
+            &Duration::from_secs(5),
+            &mut session_factory,
+        );
+        assert_eq!(outcome, None);
+        assert_eq!(sessions, 1, "the second plan never reached a write");
+        let document = json_document(&report);
+        let code = &document["error"]["code"];
+        assert_eq!(code, confirm::CONFIRMATION_REQUIRED);
+        assert_eq!(document["agent_todo"]["total"], 1);
+        assert_eq!(fs::read_to_string(&archive).unwrap(), marked);
+        assert!(!fs::read_to_string(root.join("work.md"))
+            .unwrap()
+            .contains("Done thing"));
     }
 
     #[test]

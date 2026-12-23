@@ -53,7 +53,7 @@ For scheduled project syncs after intake steps, see the
 bob projects list [-b|--bob-dir DIR] [-f|--format human|json]
 bob projects sync [-b|--bob-dir DIR] [-d|--dry-run] [-f|--format human|json] [-o|--offline]
 bob projects cancel PROJECT [-b|--bob-dir DIR] [-d|--dry-run] [-f|--format human|json] [-o|--offline] [-r|--reason REASON]
-bob projects reopen PROJECT [-b|--bob-dir DIR] [-d|--dry-run] [-f|--format human|json] [-o|--offline]
+bob projects reopen PROJECT [-A|--agent-todos DIGEST] [-b|--bob-dir DIR] [-d|--dry-run] [-f|--format human|json] [-o|--offline]
 ```
 
 `list` is read-only. It scans project notes, validates project scheduling,
@@ -101,6 +101,18 @@ unusable `^prj`, cancel from Done, or a refused cascade) refuses with an
 actionable message, writes nothing, and exits 1. An already-canceled `^prj`
 (respectively an already-open one) is a no-op with exit 0. `--dry-run` plans
 the identical pipeline and returns the full JSON as the authoritative preview.
+When a planned gesture fails its checks or its write, the JSON also carries
+`error {stage, code, message, hint}`.
+
+`reopen` asks before it makes the project's own task a live request again: when
+the `^prj` line carries a live `#agent` tag and has a [TODO](task-todos.md), a dry
+run prints the card and adds `agent_todo` to its JSON. The real run then writes
+and commits nothing and exits 1 with
+`refusal.code: "agent_todo_confirmation_required"` unless `-A` gives that digest
+([Asking from a command](task-todos.md#confirm)). TODOs elsewhere in the note, and
+tagged tasks that the reopen restores along with the project, never ask. While an
+agent signature resolves, `error.code: "agent_request_refused"` comes first.
+
 See [Cancelling a project](#cancelling-a-project) for the cascade contract.
 
 ## JSON report

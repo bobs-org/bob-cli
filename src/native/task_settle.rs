@@ -103,6 +103,44 @@ pub(crate) fn settle_plan_postimages(
     SettleContext::for_vault(vault).settle_postimages(postimages);
 }
 
+/// Every note a write stages, settled, and where its lines went.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SettledNotes {
+    /// Final text by vault-relative path.
+    pub(crate) notes: BTreeMap<PathBuf, String>,
+    /// [`SettleOutput::line_map`] of each note that settling changed.
+    moved: BTreeMap<PathBuf, BTreeMap<usize, usize>>,
+}
+
+impl SettledNotes {
+    /// Where a zero-based line of the planned note `path` ended up.
+    pub(crate) fn line(&self, path: &Path, line: usize) -> Option<usize> {
+        match self.moved.get(path) {
+            Some(lines) => lines.get(&line).copied(),
+            None => Some(line),
+        }
+    }
+}
+
+/// [`settle_plan_postimages`] for a writer that must follow a planned line
+/// into the final note, because settling may regroup its tasks.
+pub(crate) fn settle_plan_notes(
+    vault: &Path,
+    planned: &BTreeMap<PathBuf, String>,
+) -> SettledNotes {
+    let context = SettleContext::for_vault(vault);
+    let mut notes = planned.clone();
+    let mut moved = BTreeMap::new();
+    for (relative, contents) in &mut notes {
+        let settled = context.settle_written_note(relative, contents);
+        if settled.changed {
+            *contents = settled.contents;
+            moved.insert(relative.clone(), settled.line_map);
+        }
+    }
+    SettledNotes { notes, moved }
+}
+
 /// Settle note-local state without reading the filesystem or clock.
 /// `relative_path` and `daily_path` are vault-relative paths.
 pub(crate) fn settle_note(

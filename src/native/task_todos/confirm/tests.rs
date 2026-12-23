@@ -77,7 +77,7 @@ fn arming_cases_match_the_fixture() {
                         },
                         None => TaskOrigin::New { name: None },
                     };
-                    (ArmGesture::Arm, origin)
+                    Some((ArmGesture::Arm, origin))
                 },
             ));
         }
@@ -120,7 +120,7 @@ fn report_of(
     let settings = settings();
     let scan = note_tasks::scan(contents, &settings);
     let armed = newly_armed_tasks(path, contents, &scan, &settings, |task| {
-        (ArmGesture::Arm, origin(task))
+        Some((ArmGesture::Arm, origin(task)))
     });
     report(armed).expect("a report")
 }
@@ -198,6 +198,81 @@ fn a_new_task_is_bound_by_the_name_its_author_gave_it() {
     assert_ne!(new("^a", Some("a")), new("^b", Some("b")));
     assert_ne!(new("^a", Some("a")), new("^a", None));
     assert_ne!(new("^a", None), existing(SHIP).digest);
+}
+
+#[test]
+fn only_the_tasks_that_landed_are_asked_about() {
+    let settings = settings();
+    let work = format!("- [ ] #task Bystander #agent ^by\n\t- TODO: x\n{SHIP}");
+    let notes = BTreeMap::from([
+        ("job.md", "- [ ] #task Quiet #agent ^q\n".to_owned()),
+        ("work.md", work),
+    ]);
+    let landed = |path: &str, line_index| Landed {
+        path: PathBuf::from(path),
+        line_index,
+        gesture: ArmGesture::Split,
+        origin: TaskOrigin::New { name: None },
+    };
+    let ask = |landed: Vec<Landed>| {
+        let text = |path: &Path| {
+            notes.get(path.to_str().expect("path")).map(String::as_str)
+        };
+        landed_report(landed, text, &settings)
+    };
+    let report =
+        ask(vec![landed("work.md", 2), landed("job.md", 0)]).expect("asks");
+    assert_eq!(report.title, "Split into 2 #agent tasks with 1 TODO?");
+    assert_eq!(report.tasks.len(), 1);
+    assert_eq!(report.tasks[0].block_id.as_deref(), Some("a"));
+    assert_eq!(ask(vec![landed("job.md", 0)]), None);
+    assert_eq!(ask(vec![landed("gone.md", 0)]), None);
+    assert_eq!(ask(Vec::new()), None);
+}
+
+#[test]
+fn an_existing_task_is_named_by_its_id_or_its_place_among_equals() {
+    let settings = settings();
+    let text = concat!(
+        "- [x] #task Same #agent\n",
+        "- [ ] #task Same #agent\n",
+        "- [ ] #task Named #agent ^a\n",
+        "- a note\n",
+    );
+    let scan = note_tasks::scan(text, &settings);
+    let origin =
+        |line| existing_task(Path::new("w/n.md"), text, &scan, line, &settings);
+    let of = |line| match origin(line) {
+        Some(TaskOrigin::Existing { key, armed }) => (key, armed),
+        other => panic!("{other:?}"),
+    };
+    let (first, second) = (of(0), of(1));
+    assert_eq!(second.0, format!("{}~2", first.0));
+    assert_eq!((first.1, second.1), (false, true));
+    assert_eq!(of(2), ("w/n.md#^a".to_owned(), true));
+    assert_eq!(origin(3), None);
+}
+
+#[test]
+fn an_approval_answers_for_one_report() {
+    let report = existing(SHIP);
+    let with = |given: Option<&str>| {
+        let mut rerun = RerunLine::new("bob x");
+        rerun.text("note");
+        Approval::new(given.map(str::to_owned), rerun)
+    };
+    let confirm = format!("bob x --agent-todos '{}' -- 'note'", report.digest);
+    assert_eq!(with(None).preview(report.clone()).confirm, confirm);
+    let refused = |given: &str| {
+        let given = Some(given).filter(|given| !given.is_empty());
+        with(given)
+            .refuse(report.clone())
+            .map(|(asked, refusal)| (asked.confirm, refusal.code))
+    };
+    let required = (confirm.clone(), CONFIRMATION_REQUIRED);
+    assert_eq!(refused(""), Some(required));
+    assert_eq!(refused("0a0a"), Some((confirm, CONFIRMATION_MISMATCH)));
+    assert_eq!(refused(&report.digest), None);
 }
 
 #[test]

@@ -147,6 +147,7 @@ mod relation_labels;
 #[cfg_attr(not(test), allow(dead_code))]
 mod req_instants;
 mod request_scope;
+mod rerun_line;
 mod reserved_tags;
 mod saved_note;
 // Row-model contracts for bob-cli-q5.1.1 (row-model phase). Production

@@ -140,12 +140,17 @@ generated catalogs — as one guarded transaction with one scoped commit \
 with exit 0; reopening from Done is allowed. `--dry-run` plans the \
 identical pipeline and prints the authoritative preview with no writes. \
 `-o/--offline` skips the vault-git pre- and post-sync for plugin settles; \
-it still takes the lock, requires a Git worktree, and commits locally.",
+it still takes the lock, requires a Git worktree, and commits locally.\n\n\
+Reopening a ^prj task that carries #agent makes its agent request live \
+again. When it still has TODOs, a real run writes nothing until \
+`--agent-todos` gets the digest that `--dry-run` or the refusal prints. The \
+tasks it restores are never asked about.",
         )
         .after_help(
             "Examples:\n  bob projects reopen sase_blog_drafts --dry-run\n  bob projects reopen sase_blog_drafts -o -f json",
         )
         .arg(project_arg())
+        .arg(crate::native::task_todos::confirm::digest_arg())
         .arg(bob_dir_arg())
         .arg(dry_run_arg())
         .arg(format_arg())

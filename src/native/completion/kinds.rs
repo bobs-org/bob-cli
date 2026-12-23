@@ -632,6 +632,12 @@ const TABLE: &[Entry] = &[
     },
     // `bob task restore` mirrors the move selector grammar against an
     // archive SOURCE, with an optional destination override.
+    // A digest from a dry run; hex text, never completed.
+    Entry {
+        path: &["task", "restore"],
+        arg: "agent-todos",
+        kind: Kind::FreeText,
+    },
     Entry {
         path: &["task", "restore"],
         arg: "source",
@@ -662,6 +668,12 @@ const TABLE: &[Entry] = &[
     Entry {
         path: &["projects", "cancel"],
         arg: "reason",
+        kind: Kind::FreeText,
+    },
+    // A digest from a dry run; hex text, never completed.
+    Entry {
+        path: &["projects", "reopen"],
+        arg: "agent-todos",
         kind: Kind::FreeText,
     },
     Entry {
@@ -1731,6 +1743,12 @@ const TABLE: &[Entry] = &[
     Entry {
         path: &["task", "move"],
         arg: "extra",
+        kind: Kind::FreeText,
+    },
+    // A digest from a dry run; hex text, never completed.
+    Entry {
+        path: &["task", "split"],
+        arg: "agent-todos",
         kind: Kind::FreeText,
     },
     Entry {

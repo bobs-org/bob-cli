@@ -11,7 +11,7 @@ pub(crate) const MAX_TITLE_CHARS: usize = 60;
 
 /// The gesture that would make a task a live agent request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))] // Capture only arms and carries.
+#[cfg_attr(not(test), allow(dead_code))] // Only the plugins promote.
 pub(crate) enum ArmGesture {
     /// Tag a new or existing task.
     Arm,
