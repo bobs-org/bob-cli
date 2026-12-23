@@ -297,19 +297,22 @@ fn stage_one_candidates(
         )
     });
     let note_target = pomodoro_note_target(request.bob_dir);
-    // Both clip rows read one probe parse of a plain `%c` for their
-    // destination and their refusal: `!` never moves a clip.
-    let clip = CLIP_FILE_TOKEN[1..]
-        .starts_with(query.as_str())
+    // Every clip row reads one probe parse of a plain `%c` for its
+    // destination and its refusal: neither `!` nor `*` moves a clip.
+    let clip = [CLIP_FILE_TOKEN, CLIP_EXPAND_TOKEN]
+        .iter()
+        .any(|token| token[1..].starts_with(query.as_str()))
         .then(|| clip_row_facts(request));
     let mut rows = Vec::with_capacity(8);
 
-    for token in ["%c", CLIP_FILE_TOKEN, "%n", "%t", "%l"] {
+    for token in ["%c", CLIP_FILE_TOKEN, CLIP_EXPAND_TOKEN, "%n", "%t", "%l"] {
         if token == "%l" && !is_reference {
             continue;
         }
         // Bare `%` keeps one Clip row; its modifiers wait for `%c`.
-        if token == CLIP_FILE_TOKEN && query.is_empty() {
+        if matches!(token, CLIP_FILE_TOKEN | CLIP_EXPAND_TOKEN)
+            && query.is_empty()
+        {
             continue;
         }
         if !query.is_empty() && !token[1..].starts_with(query.as_str()) {
@@ -344,6 +347,13 @@ fn stage_one_candidates(
                     .map(|clip| clip.detail(CLIP_FILE_COUNT_HINTS))
                     .unwrap_or_default(),
             ),
+            CLIP_EXPAND_TOKEN => (
+                "Expand now".to_string(),
+                "Put clipboard content in this draft now".to_string(),
+                clip.as_ref()
+                    .map(|clip| clip.detail(CLIP_EXPAND_COUNT_HINTS))
+                    .unwrap_or_default(),
+            ),
             "%t" => (
                 spec.name.to_string(),
                 spec.summary.to_string(),
@@ -363,7 +373,7 @@ fn stage_one_candidates(
             _ => unreachable!(),
         };
         let mut disabled = match token {
-            "%c" | CLIP_FILE_TOKEN => {
+            "%c" | CLIP_FILE_TOKEN | CLIP_EXPAND_TOKEN => {
                 clip.as_ref().and_then(|clip| clip.disabled.clone())
             }
             // The notebook-create parser intentionally carries its own
@@ -405,6 +415,14 @@ fn stage_one_candidates(
         {
             replacement.push(' ');
         }
+        // The star expands only where it ends at the cursor, so the client
+        // stops there, before any separator this row adds.
+        let continuation = (token == CLIP_EXPAND_TOKEN && disabled.is_none())
+            .then(|| CandidateContinuation {
+                cursor: request.field.replacement.0 + token.len(),
+                next_missing_field: false,
+                rewrite: true,
+            });
         rows.push(candidate(
             token,
             name,
@@ -414,7 +432,7 @@ fn stage_one_candidates(
             Some(detail),
             disabled,
             replacement,
-            None,
+            continuation,
             request.field.replacement.0,
         ));
     }
@@ -529,6 +547,7 @@ fn sase_directive_row(
             .then_some(CandidateContinuation {
                 cursor: expansion.cursor_after,
                 next_missing_field: false,
+                rewrite: false,
             }),
         expansion.cursor_after,
     ))
@@ -560,6 +579,7 @@ fn task_tag_stage_one_row(
     let continuation = disabled.is_none().then_some(CandidateContinuation {
         cursor: cursor_after,
         next_missing_field: false,
+        rewrite: false,
     });
     candidate(
         spec.token,
@@ -686,6 +706,7 @@ fn task_stage_one_row(
     let continuation = disabled.is_none().then(|| CandidateContinuation {
         cursor: request.field.replacement.0 + replacement.len(),
         next_missing_field: false,
+        rewrite: false,
     });
     let cursor_after = if replacement.is_empty() {
         request.field.replacement.0
@@ -1182,29 +1203,12 @@ fn probe_refusal_with(
         request.field.replacement.0,
         request.field.replacement.0 + token.len(),
     );
-    item.diagnostics
-        .iter()
-        .filter(|diagnostic| {
-            diagnostic.severity == capture_language::Severity::Error
-        })
-        .find(|diagnostic| {
-            diagnostic
-                .range
-                .is_some_and(|(start, end)| start < target.1 && target.0 < end)
-        })
-        .or_else(|| {
-            item.diagnostics
-                .iter()
-                .filter(|diagnostic| {
-                    diagnostic.severity == capture_language::Severity::Error
-                })
-                .find(|diagnostic| {
-                    diagnostic.range.is_some_and(|(start, end)| {
-                        start < line_end && line.start < end
-                    })
-                })
-        })
-        .map(|diagnostic| diagnostic.message.clone())
+    capture_language::clip_placement::line_error_at(
+        item,
+        target,
+        (line.start, line_end),
+    )
+    .map(|diagnostic| diagnostic.message.clone())
 }
 
 fn task_directive_refusal(
@@ -1414,6 +1418,9 @@ fn has_other_item_directive_on_line(
 /// The clip directive that saves text as a linked file.
 const CLIP_FILE_TOKEN: &str = "%c!";
 
+/// The clip directive an editor expands while the draft is typed.
+const CLIP_EXPAND_TOKEN: &str = "%c*";
+
 /// A clip row's count hint: alone, and after its destination.
 type ClipCountHints = (&'static str, &'static str);
 
@@ -1424,6 +1431,10 @@ const CLIP_COUNT_HINTS: ClipCountHints = (
 const CLIP_FILE_COUNT_HINTS: ClipCountHints = (
     "Add a count before the `!`, such as `%c3!`, to save the last three clips.",
     "`%c3!` for the last three clips",
+);
+const CLIP_EXPAND_COUNT_HINTS: ClipCountHints = (
+    "Add a count before the `*`, such as `%c3*`, to expand the last three clips.",
+    "`%c3*` for the last three clips",
 );
 
 /// What every clip row on the caret's line shares.

@@ -60,6 +60,7 @@ mod blocks_mirror;
 mod budget;
 pub(crate) mod cli;
 mod clip_blocks;
+pub(crate) mod clip_expand;
 mod clip_sites;
 mod commit;
 mod copy_text;

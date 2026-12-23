@@ -172,9 +172,15 @@ LANES = (
 )
 VIDEO_LANE = CaptureLane("dry-run-video", "dry-run", "video")
 ARTICLE_LANE = CaptureLane("dry-run-article", "dry-run", "article")
+CLIP_NOW_LANE = CaptureLane(
+    "rewrite-clip-now", "rewrite-clip", sigil="Fix sink %c*"
+)
 LANE_BY_NAME = {
-    lane.name: lane for lane in (*LANES, ARTICLE_LANE, VIDEO_LANE)
+    lane.name: lane
+    for lane in (*LANES, ARTICLE_LANE, VIDEO_LANE, CLIP_NOW_LANE)
 }
+# What the stub clipboard prints for the lane that reads one.
+CLIP_TEXT = "assertion failed: left == right\nat tests/cli/capture/clip.rs:88\n"
 COMMAND_TIMEOUT_SECONDS = 180
 PLAIN_DRAFT = "buy milk"
 REWRITE_DRAFT = "."
@@ -607,6 +613,24 @@ def rewrite_argv(draft: str) -> Tuple[str, ...]:
     )
 
 
+def rewrite_clip_argv(draft: str) -> Tuple[str, ...]:
+    command, *rest = rewrite_argv(draft)
+    return (command, "--expand-clip", *rest)
+
+
+def use_stub_clipboard(env: Dict[str, str], folder: Path) -> None:
+    """Point `env` at a fake clipboard and a private saved-clip store."""
+    text = folder / "clipboard.txt"
+    text.write_text(CLIP_TEXT, encoding="utf-8")
+    script = folder / "clipboard"
+    script.write_text(
+        f"#!/bin/sh\nexec cat {shlex.quote(str(text))}\n", encoding="utf-8"
+    )
+    script.chmod(0o755)
+    env["BOB_CLIPBOARD_CMD"] = str(script)
+    env["XDG_STATE_HOME"] = str(folder / "state")
+
+
 def parse_argv(draft: str) -> Tuple[str, ...]:
     return ("capture-parse", "--format", "json", "--", draft)
 
@@ -643,6 +667,8 @@ def lane_argv(lane: CaptureLane, drafts: DiscoveredDrafts) -> Tuple[str, ...]:
         return complete_argv(drafts.field_key)
     if lane.kind == "rewrite":
         return rewrite_argv(lane.sigil or draft or REWRITE_DRAFT)
+    if lane.kind == "rewrite-clip":
+        return rewrite_clip_argv(lane.sigil or REWRITE_DRAFT)
     if lane.kind == "parse":
         return parse_argv(draft or PLAIN_DRAFT)
     if lane.kind == "dry-run":
@@ -902,6 +928,9 @@ def build_parser() -> argparse.ArgumentParser:
             "capture-related, capture-targets, parse-after-commit. "
             "Optional URL lanes: dry-run-article (base-compatible) and "
             "dry-run-video (requires YouTube support). "
+            "Optional clipboard lane: rewrite-clip-now expands `%c*` from a "
+            "stub clipboard (requires capture-rewrite --expand-clip); your own "
+            "clipboard is never read. "
             "Vault-specific ids are taken from capture-complete before timing. "
             "--link-draft supplies a controlled draft for parse-link and dry-run-link. "
             "complete-slash times Go To Tasks: `--goto tasks`, or on an older "
@@ -1120,6 +1149,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             ) as cache_home:
                 run_env = base_env.copy()
                 run_env["XDG_CACHE_HOME"] = cache_home
+                clip_env = run_env.copy()
+                use_stub_clipboard(clip_env, Path(cache_home))
                 if not args.cold:
                     try:
                         seed_private_cache(run_env, source_env, vault)
@@ -1164,12 +1195,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                             "binaries selected different capture drafts; benchmark "
                             "stopped before comparing unlike commands"
                         )
+                    lane_env = (
+                        clip_env if lane.kind == "rewrite-clip" else run_env
+                    )
                     for _ in range(args.warmup):
                         invoke(
                             binary,
                             lane_command,
                             vault,
-                            run_env,
+                            lane_env,
                             cold=args.cold,
                             strip_commit=lane.strip_commit_caches,
                             measure=False,
@@ -1180,7 +1214,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                             binary,
                             lane_command,
                             vault,
-                            run_env,
+                            lane_env,
                             cold=args.cold,
                             strip_commit=lane.strip_commit_caches,
                             expected_status=initial_status,

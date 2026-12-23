@@ -133,6 +133,7 @@ pub(super) fn annotate_record_route_continuations(
         row.continuation = Some(CandidateContinuation {
             cursor,
             next_missing_field: !item_leading,
+            rewrite: false,
         });
     }
 }
@@ -153,6 +154,7 @@ pub(super) fn annotate_scoped_route_continuations(
                 row.continuation = Some(CandidateContinuation {
                     cursor: replacement_start + row.replacement.len(),
                     next_missing_field: false,
+                    rewrite: false,
                 });
             }
             _ => row.continuation = None,
@@ -1333,6 +1335,7 @@ pub(super) fn mix_record_section_create(
                 continuation: Some(CandidateContinuation {
                     cursor: cursor_after,
                     next_missing_field: true,
+                    rewrite: false,
                 }),
             }),
         );

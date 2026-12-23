@@ -460,7 +460,18 @@ pub(super) fn classify_clip<'a>(
     })
 }
 
-impl ClassifiedClip<'_> {
+impl<'a> ClassifiedClip<'a> {
+    /// The text of each row, when the value files as rows of its own text.
+    pub(super) fn row_texts(&self) -> Option<Vec<&'a str>> {
+        match self.shape {
+            ClipShape::Inline => Some(vec![self.text]),
+            ClipShape::Lines | ClipShape::List => Some(self.items.clone()),
+            ClipShape::File | ClipShape::Attachments | ClipShape::Snippet => {
+                None
+            }
+        }
+    }
+
     /// Choose the value's vault files and render its rows.
     pub(super) fn plan(
         &self,

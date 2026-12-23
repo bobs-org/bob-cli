@@ -26,7 +26,7 @@ use super::{
     files::{
         attachment_kind, hash_attachment, measure_attachments, AttachmentLimits,
     },
-    model::ClipHistoryEntryOutput,
+    model::{ClipHistoryEntryOutput, FileReservations},
     plan::{
         classify_clip, history_entry_error, history_output,
         with_new_reservations, ClassifiedClip, ClipShape,
@@ -268,7 +268,6 @@ impl PinContents {
     }
 
     /// Take the live clipboard value. `as_file` is the site's `!`.
-    #[cfg_attr(not(test), allow(dead_code))] // `%c*` will save clips.
     pub(crate) fn of_current(
         text: &str,
         as_file: bool,
@@ -277,7 +276,6 @@ impl PinContents {
     }
 
     /// Take a counted site's agreed values.
-    #[cfg_attr(not(test), allow(dead_code))] // `%c*` will save clips.
     pub(crate) fn of_history(
         history: &AgreedClipboardHistory,
         as_file: bool,
@@ -370,6 +368,59 @@ impl PinContents {
             values,
             history: history.filter(|_| counted),
         })
+    }
+
+    /// The name these values are saved under.
+    pub(crate) fn name(&self) -> Result<ClipPinName, ClipPinError> {
+        let (_, sha256) = self.identity()?;
+        Ok(ClipPinName::new(self.kind(), &sha256))
+    }
+
+    /// The saved form of these values and its digest.
+    fn identity(&self) -> Result<(serde_json::Value, String), ClipPinError> {
+        let clip = serde_json::to_value(self).map_err(|error| {
+            ClipPinError::Io(format!("write saved clip: {error}"))
+        })?;
+        let sha256 = digest(&clip);
+        Ok((clip, sha256))
+    }
+
+    /// The clip's lines, newest value first, when each one files as a row of
+    /// its own. `None` when any value becomes a link to a file.
+    pub(crate) fn plain_lines(&self) -> Option<Vec<String>> {
+        let mut lines = Vec::new();
+        for value in &self.values {
+            let clip = value.classify_as_saved().ok()?;
+            lines.extend(clip.row_texts()?.iter().map(ToString::to_string));
+        }
+        Some(lines)
+    }
+
+    /// The rows capture plans for [`Self::plain_lines`], escapes included.
+    pub(crate) fn plain_rows(
+        &self,
+        indent: &str,
+        style: ClipRowStyle,
+    ) -> Option<Vec<String>> {
+        self.plain_lines()?;
+        let mut rows = Vec::new();
+        for value in &self.values {
+            // Rows of plain text use neither the vault nor the clock.
+            let output = value
+                .classify_as_saved()
+                .ok()?
+                .plan(
+                    Path::new(""),
+                    NaiveDateTime::MIN,
+                    indent,
+                    style,
+                    &mut FileReservations::default(),
+                    AttachmentLimits::default(),
+                )
+                .ok()?;
+            rows.extend(output.lines);
+        }
+        Some(rows)
     }
 
     fn kind(&self) -> PinKind {
@@ -517,7 +568,6 @@ impl ClipPinStore {
     /// Save `contents`, or renew the pin that already holds them, then remove
     /// expired pins. `draft` is the text being edited: a pin it names stays,
     /// however old. A failed save changes no pin.
-    #[cfg_attr(not(test), allow(dead_code))] // `%c*` will save clips.
     pub(crate) fn save(
         &self,
         contents: PinContents,
@@ -535,10 +585,7 @@ impl ClipPinStore {
         lock_timeout: Duration,
         before_install: impl FnOnce() -> io::Result<()>,
     ) -> Result<ClipPin, ClipPinError> {
-        let clip = serde_json::to_value(&contents).map_err(|error| {
-            ClipPinError::Io(format!("write saved clip: {error}"))
-        })?;
-        let sha256 = digest(&clip);
+        let (clip, sha256) = contents.identity()?;
         let name = ClipPinName::new(contents.kind(), &sha256);
         let _lock = self.lock(lock_timeout)?;
         let pin = match reusable(self.load(&name), &sha256)? {

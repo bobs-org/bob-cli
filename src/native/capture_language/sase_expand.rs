@@ -142,16 +142,20 @@ fn remainder_is_url_list_line(
     is_url_list_line(remainder.trim())
 }
 
-/// Code spans, wikilinks, quotes, and fenced blocks keep `%sa` literal.
-fn token_site_is_protected(raw: &str, token_start: usize) -> bool {
-    let line_start = raw[..token_start].rfind('\n').map_or(0, |i| i + 1);
+/// What the text before a token on its line leaves unclosed.
+pub(crate) struct OpenBefore {
+    pub(crate) link: bool,
+    pub(crate) code: bool,
+    quote: bool,
+}
+
+pub(crate) fn open_before(raw: &str, token_start: usize) -> OpenBefore {
+    let line_start =
+        raw[..token_start].rfind(['\n', '\r']).map_or(0, |i| i + 1);
     let prefix = raw.get(line_start..token_start).unwrap_or("");
-    if let Some(open) = prefix.rfind("[[") {
-        let after_open = &prefix[open + 2..];
-        if !after_open.contains("]]") {
-            return true;
-        }
-    }
+    let link = prefix
+        .rfind("[[")
+        .is_some_and(|open| !prefix[open + 2..].contains("]]"));
     let mut ticks = 0usize;
     let mut quotes = 0usize;
     let mut escaped = false;
@@ -171,7 +175,17 @@ fn token_site_is_protected(raw: &str, token_start: usize) -> bool {
             quotes += 1;
         }
     }
-    if ticks % 2 == 1 || quotes % 2 == 1 {
+    OpenBefore {
+        link,
+        code: ticks % 2 == 1,
+        quote: quotes % 2 == 1,
+    }
+}
+
+/// Code spans, wikilinks, quotes, and fenced blocks keep `%sa` literal.
+fn token_site_is_protected(raw: &str, token_start: usize) -> bool {
+    let open = open_before(raw, token_start);
+    if open.link || open.code || open.quote {
         return true;
     }
     let mut offset = 0usize;

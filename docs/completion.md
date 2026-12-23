@@ -516,7 +516,8 @@ another thin client of that service (see `docs/capture.md`
   completes task types.
 - **`%` completes capture directives.** A bare `%` opens the Clip (`%c`),
   Pomodoro note (`%n`), and Template (`%t`) rows; a bare-URL reference also
-  offers Listen (`%l`). Typing `%c` adds the As a file row (`%c!`) below Clip.
+  offers Listen (`%l`). Typing `%c` adds the As a file (`%c!`) and Expand now
+  (`%c*`) rows below Clip. Zsh leaves out Expand now, which only an editor can do.
   On an eligible task line it also appends a Task row
   `%sase:` (SASE recipe) after Tag when present. Typing `%sa`, `%sas`, or
   `%sase` offers that same empty-recipe row instead of Schedule. With two or

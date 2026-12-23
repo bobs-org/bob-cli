@@ -12,6 +12,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use super::{
+    capture::clip_expand,
     capture_editor_policies::EditorPolicies,
     capture_flag_guard,
     capture_language::{
@@ -68,7 +69,12 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
         );
     }
 
-    let result = CaptureRewriteResult::new(raw_text, cursor);
+    let result = match cursor {
+        Some(position) if matches.get_flag("expand_clip") => {
+            CaptureRewriteResult::expand_clip(raw_text, position)
+        }
+        _ => CaptureRewriteResult::new(raw_text, cursor),
+    };
     print_success(&result, output_format);
     0
 }
@@ -98,7 +104,8 @@ pub(crate) fn build_cli() -> ClapCommand {
         .long_about(
             "Apply the capture grammar's editor typing assists to TEXT and \
 report the resulting edits, cursor, and a human summary.\n\n\
-The command is read-only and takes no --bob-dir: every rewrite is purely \
+The command takes no --bob-dir, and without -C/--expand-clip it is \
+read-only: every rewrite is purely \
 lexical except bounded route-policy reads. When the byte before --cursor is `/` \
 at a first-level bullet start (`- /`), it reads notebook route frontmatter \
 from the configured vault (BOB_DIR) to decide whether `- /` becomes `- #`. \
@@ -116,8 +123,8 @@ text aliases `+` as `record_ref` and a typed `+` teaches the `record_ref` \
 tip. When an exact `%sa` ends at --cursor where the marker could expand, it \
 reads the config and the notes the draft's routes name, exactly as the \
 `capture-complete` menu does. \
-Every other rewrite never opens the vault, never reads the clipboard, \
-and never touches the filesystem. The rules are described below.\n\n\
+Every other rewrite never opens the vault and never touches the filesystem, \
+and only -C/--expand-clip reads the clipboard. The rules are described below.\n\n\
 Block-ID separator toggle (requires --cursor): typing '^' immediately after \
 a complete plain '@route:id' or '@route+id', ':' after '@route^id' or \
 '@route+id', or '+' after '@route:id' or '@route^id' consumes that character \
@@ -342,6 +349,24 @@ trigger. A whole-item `x[<N>][!<M>]` close item is never rewritten or \
 absorbed, and a `@@` declaration never applies to it. A `>` transfer line \
 never absorbs either: a bare `@@` on the line is left untouched with an \
 `@@ cannot take a capture transfer` notice naming the destination.\n\n\
+Clip expansion (requires --cursor and -C/--expand-clip): a whole '%c*', \
+'%c<N>*', '%c!*', or '%c<N>!*' that ends at --cursor reads the clipboard now, \
+once, instead of at capture. Plain text of up to 2,000 characters becomes \
+ordinary bullets below the line the star is on, or in place of a bullet that \
+holds only the star, when bob proves that they capture exactly what '%c' \
+would. Anything else (a '!', copied files, text the capture grammar would \
+change) is saved on this machine and the token becomes '%c:<name>'. The rule \
+is 'expand_clip': one edit, a summary, and the caret after the last bullet or \
+the name. -C applies no other rewrite. A star that is escaped, mid-line, or in \
+code, a recipe, or a field value is text. A star where '%c' is refused reads \
+nothing. When a star can't be expanded, 'changed' is false, 'notice_code' \
+names the reason, and 'notices' say what to do; retype the star to try again. \
+An editor client should pass -C only when the star is typed or picked from the \
+'%' menu, never on paste or on every keystroke, because it reads the clipboard \
+and can save a clip. To give each item in one draft its own clip, copy and \
+type a star once per item, then capture them all together. An unexpanded star \
+never reads the clipboard later: 'bob capture' and 'bob capture-parse' refuse \
+it as 'clip_not_expanded'.\n\n\
 Typing tips (requires --cursor): when nothing changed, the JSON \
 'sigil_alias_tip' field says whether an unshifted alias key would have typed \
 the sigil that ends at --cursor. bob proves it by swapping each candidate \
@@ -371,10 +396,11 @@ missing TEXT or a bad flag is an error; every other input succeeds with \
 stdin is piped, it reads the complete piped stdin stream.",
         )
         .after_help(
-            "Examples:\n  bob capture-rewrite -c 17 -f json -- 'Do work @file:id^'\n  bob capture-rewrite -c 17 -f json -- 'Do work @file:id.'\n  bob capture-rewrite -c 17 -f json -- 'Do work @file:id+'\n  bob capture-rewrite -c 17 -f json -- 'Do work @file^id+'\n  bob capture-rewrite -c 20 -f json -- 'Fix trip ~work:foo |'\n  bob capture-rewrite -c 9 -f json -- '@errands.'\n  bob capture-rewrite -c 8 -f json -- 'Fix it ='\n  bob capture-rewrite -c 9 -f json -- 'Fix it ~='\n  bob capture-rewrite -c 21 -f json -- 'Fix it ~tasks:target='\n  bob capture-rewrite -c 6 -f json -- '@cash,'\n  bob capture-rewrite -c 16 -f json -- '@cash+goog-exit,'\n  bob capture-rewrite -c 1 -f json -- ';'\n  bob capture-rewrite -c 1 -f json -- '\\'\n  bob capture-rewrite -c 10 -f json -- 'Buy milk \\'\n  printf '@cash^goog-exit@\\n- .' | bob capture-rewrite -c 20 -f json\n  bob capture-rewrite -c 3 -f json -- 'x .'\n  bob capture-rewrite -c 10 -f json -- 'Buy milk /'\n  bob capture-rewrite -c 10 -f json -- 'Buy milk @'\n  bob capture-rewrite -c 16 -f json -- 'Buy milk @dev @@'\n  bob capture-rewrite -- 'Called Morgan Stanley @cash+goog-exit @@'\n  bob capture-rewrite -c 13 -f json -- '@inbox:bench+ > @db'\n  bob capture-rewrite -f json -- '@a+x > @c @@'\n  printf 'Buy milk @dev @@' | bob capture-rewrite -f json\n  printf '@@foo\\nBuy milk @@\\n' | bob capture-rewrite -f json\n  printf 'Buy milk @dev\\n- more detail @@\\n' | bob capture-rewrite -f json",
+            "Examples:\n  bob capture-rewrite -c 17 -f json -- 'Do work @file:id^'\n  bob capture-rewrite -c 17 -f json -- 'Do work @file:id.'\n  bob capture-rewrite -c 17 -f json -- 'Do work @file:id+'\n  bob capture-rewrite -c 17 -f json -- 'Do work @file^id+'\n  bob capture-rewrite -c 20 -f json -- 'Fix trip ~work:foo |'\n  bob capture-rewrite -c 9 -f json -- '@errands.'\n  bob capture-rewrite -c 8 -f json -- 'Fix it ='\n  bob capture-rewrite -c 9 -f json -- 'Fix it ~='\n  bob capture-rewrite -c 21 -f json -- 'Fix it ~tasks:target='\n  bob capture-rewrite -c 6 -f json -- '@cash,'\n  bob capture-rewrite -c 16 -f json -- '@cash+goog-exit,'\n  bob capture-rewrite -c 1 -f json -- ';'\n  bob capture-rewrite -c 1 -f json -- '\\'\n  bob capture-rewrite -c 10 -f json -- 'Buy milk \\'\n  printf '@cash^goog-exit@\\n- .' | bob capture-rewrite -c 20 -f json\n  bob capture-rewrite -c 3 -f json -- 'x .'\n  bob capture-rewrite -c 10 -f json -- 'Buy milk /'\n  bob capture-rewrite -c 10 -f json -- 'Buy milk @'\n  bob capture-rewrite -c 16 -f json -- 'Buy milk @dev @@'\n  bob capture-rewrite -- 'Called Morgan Stanley @cash+goog-exit @@'\n  bob capture-rewrite -C -c 15 -f json -- 'Fix it @dev %c*'\n  bob capture-rewrite -c 13 -f json -- '@inbox:bench+ > @db'\n  bob capture-rewrite -f json -- '@a+x > @c @@'\n  printf 'Buy milk @dev @@' | bob capture-rewrite -f json\n  printf '@@foo\\nBuy milk @@\\n' | bob capture-rewrite -f json\n  printf 'Buy milk @dev\\n- more detail @@\\n' | bob capture-rewrite -f json",
         )
         .disable_help_flag(true)
         .arg(cursor_arg())
+        .arg(expand_clip_arg())
         .arg(format_arg())
         .arg(help_arg())
         .arg(text_arg())
@@ -387,6 +413,18 @@ fn cursor_arg() -> Arg {
         .value_name("N")
         .value_parser(clap::value_parser!(usize))
         .help("UTF-8 byte offset of the editor's insertion point")
+}
+
+fn expand_clip_arg() -> Arg {
+    Arg::new("expand_clip")
+        .long("expand-clip")
+        .short('C')
+        .action(ArgAction::SetTrue)
+        .requires("cursor")
+        .help(
+            "Read the clipboard and expand the '%c*' that ends at --cursor; \
+             apply no other rewrite",
+        )
 }
 
 fn format_arg() -> Arg {
@@ -478,6 +516,9 @@ struct CaptureRewriteResult {
     summary: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     notices: Vec<String>,
+    /// Why `--expand-clip` left a valid `%c*` token as typed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    notice_code: Option<&'static str>,
     /// The forward alias that fired; present exactly on
     /// `rule: "expand_sigil_alias"` responses.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -631,6 +672,25 @@ impl CaptureRewriteResult {
         Self::from_rewrite(input, rewrite, sigil_alias_tip)
     }
 
+    /// Expand the `%c*` that ends at `cursor`, and nothing else.
+    fn expand_clip(input: String, cursor: usize) -> Self {
+        let expansion =
+            clip_expand::expand_clip(&input, cursor, &bob_env::bob_dir());
+        let (notices, notice_code) = match expansion {
+            Ok(Some(rewrite)) => {
+                return Self::from_rewrite(input, rewrite, None);
+            }
+            Ok(None) => (Vec::new(), None),
+            Err(refusal) => (refusal.notices, Some(refusal.code)),
+        };
+        let unchanged =
+            capture_language::unchanged_rewrite(&input, Some(cursor), notices);
+        Self {
+            notice_code,
+            ..Self::from_rewrite(input, unchanged, Some(None))
+        }
+    }
+
     fn from_rewrite(
         input: String,
         rewrite: DraftRewrite,
@@ -648,6 +708,7 @@ impl CaptureRewriteResult {
             edits: rewrite.edits.iter().map(edit_json).collect(),
             summary: rewrite.summary,
             notices: rewrite.notices,
+            notice_code: None,
             alias: rewrite.alias.map(alias_json),
             sigil_alias_tip,
         }
@@ -831,6 +892,36 @@ mod tests {
             .try_get_matches_from(vec![COMMAND_NAME, "-f", "yaml", "@@"])
             .expect_err("unknown format");
         assert_eq!(error.exit_code(), 2);
+    }
+
+    #[test]
+    fn cli_expands_a_clip_only_at_a_cursor() {
+        let error = build_cli()
+            .try_get_matches_from(vec![COMMAND_NAME, "-C", "--", "Fix %c*"])
+            .expect_err("no cursor");
+        assert_eq!(error.exit_code(), 2);
+        let matches = build_cli()
+            .try_get_matches_from(vec![
+                COMMAND_NAME,
+                "-C",
+                "-c",
+                "7",
+                "--",
+                "Fix %c*",
+            ])
+            .expect("parse arguments");
+        assert!(matches.get_flag("expand_clip"));
+    }
+
+    #[test]
+    fn an_ordinary_rewrite_leaves_a_star_as_typed() {
+        for draft in ["Fix %c*", "Fix %c3!*", "- %c*"] {
+            let value = json(draft, Some(draft.len()));
+            assert_eq!(value["changed"], false, "{draft}");
+            assert_eq!(value["text"], draft);
+            assert_eq!(value.get("notice_code"), None, "{draft}");
+            assert_eq!(value.get("rule"), None, "{draft}");
+        }
     }
 
     #[test]

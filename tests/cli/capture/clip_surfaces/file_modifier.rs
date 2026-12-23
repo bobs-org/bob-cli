@@ -447,8 +447,8 @@ fn the_menu_adds_the_file_row_only_once_c_is_typed() {
     assert_eq!(clip_tokens(&fixture.menu("Fix %c3!")), [""; 0]);
 
     let rows = fixture.menu("Fix %c");
-    assert_eq!(clip_tokens(&rows), ["%c", "%c!"]);
-    assert_eq!(rows.len(), 2);
+    assert_eq!(clip_tokens(&rows), ["%c", "%c!", "%c*"]);
+    assert_eq!(rows.len(), 3);
     assert_eq!(rows[1]["name"], "As a file");
     assert_eq!(rows[1]["replacement"], "%c!");
     assert_eq!(rows[1]["group"], rows[0]["group"]);

@@ -24,7 +24,7 @@ mod tests;
 pub(crate) use clipboard::{
     clipboard_status, read_clipboard, read_clipboard_history_with_current,
     read_clipboard_raw, AgreedClipboardHistory, ClipboardHistoryError,
-    ClipboardProviderStatus, ClipboardStatusReport,
+    ClipboardProviderStatus, ClipboardStatusReport, CLIPBOARD_EMPTY,
 };
 pub(crate) use files::{
     attachment_reference, hash_file, sanitize_file_name, sha256_hex,
@@ -40,7 +40,7 @@ pub(crate) use model::{
 pub(crate) use persist::{append_cleanup_message, cleanup_created};
 pub(crate) use pins::{
     plan_pin_with_reservations, ClipPin, ClipPinError, ClipPinName,
-    ClipPinStore,
+    ClipPinStore, PinContents,
 };
 #[cfg(test)]
 pub(crate) use plan::plan_with_limits;

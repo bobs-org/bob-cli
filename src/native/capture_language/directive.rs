@@ -2,7 +2,7 @@
 //!
 //! Directives sit at either edge of any physical line of an item, with only
 //! other markers between the token and that edge. The lexer is the sole
-//! recognizer of `%` spellings: item directives (`%c[N][!]`,
+//! recognizer of `%` spellings: item directives (`%c[N][!][*]`,
 //! `%c:<name>[!]`, `%n`, `%t`, `%l`) and task directives (`%s` / `%s<N>`,
 //! `%p` / `%p<N>`, `%z<when>`, `%f` / `%f0`, `%o:<tag>`). Every other `%…`
 //! token at an edge is unknown, and a bare `%` is incomplete. Task
@@ -313,10 +313,11 @@ pub(crate) fn template_directive_misplaced_error() -> String {
 /// and rewrites.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ClipToken {
-    /// `%c[N][!]`, or a saved clip's `%c:<name>[!]`.
+    /// `%c[N][!][*]`, or a saved clip's `%c:<name>[!]`.
     Complete(ClipRequest),
-    /// Only counts and `!` follow `%c`, but not as one count then one `!`;
-    /// or a `:` does, but not as one saved clip's name then one `!`.
+    /// Only counts, `!`, and `*` follow `%c`, but not as one count, one `!`,
+    /// then one `*`; or a `:` does, but not as one saved clip's name then one
+    /// `!`.
     Invalid {
         message: String,
         rewrite: Option<String>,
@@ -333,17 +334,19 @@ pub(crate) fn parse_clip_token(token: &str) -> Option<ClipToken> {
     }
     if !rest
         .bytes()
-        .all(|byte| byte.is_ascii_digit() || byte == b'!')
+        .all(|byte| byte.is_ascii_digit() || matches!(byte, b'!' | b'*'))
     {
         return None;
     }
     let as_file = rest.contains('!');
-    let mut counts = rest.split('!').filter(|part| !part.is_empty());
+    let starred = rest.contains('*');
+    let mut counts = rest.split(['!', '*']).filter(|part| !part.is_empty());
     let digits = counts.next();
     if counts.next().is_some() {
         // `%c3!4` names two counts; neither is the obvious one to keep.
+        let example = if starred { "%c3*" } else { "%c3!" };
         return Some(ClipToken::Invalid {
-            message: clip_order_error(token, "%c3!"),
+            message: clip_order_error(token, example, starred),
             rewrite: None,
         });
     }
@@ -357,7 +360,9 @@ pub(crate) fn parse_clip_token(token: &str) -> Option<ClipToken> {
                 .filter(|_| !digits.starts_with('0'));
             let Some(count) = count else {
                 return Some(ClipToken::Invalid {
-                    message: invalid_clip_count_error(token, digits, as_file),
+                    message: invalid_clip_count_error(
+                        token, digits, as_file, starred,
+                    ),
                     rewrite: None,
                 });
             };
@@ -365,14 +370,21 @@ pub(crate) fn parse_clip_token(token: &str) -> Option<ClipToken> {
         }
     }
     .with_as_file(as_file);
-    let ordered = match rest.find('!') {
-        None => true,
-        Some(first) => first + 1 == rest.len(),
-    };
+    let request = if starred { request.pending() } else { request };
+    // Accept the canonical order, plus the `%c1` spellings of one value.
+    let ordered = rest
+        == format!("{}{}", digits.unwrap_or(""), {
+            match (as_file, starred) {
+                (true, true) => "!*",
+                (true, false) => "!",
+                (false, true) => "*",
+                (false, false) => "",
+            }
+        });
     if !ordered {
         let replacement = request.token();
         return Some(ClipToken::Invalid {
-            message: clip_order_error(token, &replacement),
+            message: clip_order_error(token, &replacement, starred),
             rewrite: Some(replacement),
         });
     }
@@ -415,25 +427,49 @@ fn parse_pin_token(token: &str, rest: &str) -> ClipToken {
     }
 }
 
-fn clip_order_error(token: &str, replacement: &str) -> String {
-    format!(
-        "`{token}` is invalid: write the count, then one `!` (`{replacement}`)"
+/// Order copy for `token`; `starred` adds where the typed `*` belongs.
+fn clip_order_error(token: &str, replacement: &str, starred: bool) -> String {
+    let order = if starred {
+        "one `!`, then one `*`"
+    } else {
+        "then one `!`"
+    };
+    format!("`{token}` is invalid: write the count, {order} (`{replacement}`)")
+}
+
+/// Whether a whole token is a well-formed `%c[N][!]*`.
+pub(crate) fn is_pending_clip_token(token: &str) -> bool {
+    matches!(
+        parse_clip_token(token),
+        Some(ClipToken::Complete(request)) if request.is_pending()
     )
 }
 
-/// Count copy for `token`, whose digit run is `digits`; `as_file` keeps
-/// the typed `!` in the examples.
+/// Why a complete `%c[N][!]*` can't be captured: the star asked for text
+/// while drafting, so capture never reads a later clipboard for it.
+pub(crate) fn clip_not_expanded_error(token: &str) -> String {
+    format!(
+        "`{token}` isn't expanded yet: retype the star to expand it now, or remove it to read the clipboard at capture"
+    )
+}
+
+pub(crate) const CLIP_NOT_EXPANDED_CODE: &str = "clip_not_expanded";
+
+/// Count copy for `token`, whose digit run is `digits`; `as_file` and
+/// `starred` keep the typed `!` and `*` in the examples.
 fn invalid_clip_count_error(
     token: &str,
     digits: &str,
     as_file: bool,
+    starred: bool,
 ) -> String {
     let file = if as_file { "!" } else { "" };
+    let star = if starred { "*" } else { "" };
     if digits.starts_with('0') && digits.len() > 1 {
         let rest = digits.trim_start_matches('0');
         let example = if rest.is_empty() { "3" } else { rest };
         return format!(
-            "`{token}` is invalid: don't pad the count with zeros (`%c{example}{file}`)"
+            "`{token}` is invalid: don't pad the count with zeros (`%c{example}{file}{star}`)"
         );
     }
     format!(
@@ -1943,9 +1979,10 @@ pub(crate) fn template_tokens_in_line(
         .collect()
 }
 
-/// Every saved clip at an edge of one template definition line, as its byte
-/// range and request.
-pub(crate) fn saved_clips_in_template_line(
+/// Every clip a saved template can't hold at an edge of one of its lines, as
+/// its byte range and request: the shelf outlives a saved clip, and inserting
+/// a template expands no star.
+pub(crate) fn unsaveable_clips_in_template_line(
     line: &RawLine<'_>,
     child_line: bool,
 ) -> Vec<(Range<usize>, ClipRequest)> {
@@ -1953,8 +1990,11 @@ pub(crate) fn saved_clips_in_template_line(
         .into_iter()
         .filter_map(|occurrence| {
             let request = occurrence.clip_request()?;
-            matches!(request.source, ClipSource::Pinned(_))
-                .then(|| (occurrence.span().clone(), request))
+            matches!(
+                request.source,
+                ClipSource::Pinned(_) | ClipSource::Pending { .. }
+            )
+            .then(|| (occurrence.span().clone(), request))
         })
         .collect()
 }
@@ -2657,8 +2697,7 @@ mod registry_tests {
             "%clip",
             "%clip!",
             "%c3x",
-            "%c*",
-            "%c!*",
+            "%cx*",
             "%c3:text-0123456789abcdef",
             "%C!",
             "%C:text-0123456789abcdef",
@@ -2672,6 +2711,52 @@ mod registry_tests {
                 "{token}"
             );
         }
+    }
+
+    #[test]
+    fn a_final_star_asks_for_the_clip_while_drafting() {
+        for (token, canonical, count, as_file) in [
+            ("%c*", "%c*", 1, false),
+            ("%c1*", "%c*", 1, false),
+            ("%c3*", "%c3*", 3, false),
+            ("%c!*", "%c!*", 1, true),
+            ("%c3!*", "%c3!*", 3, true),
+        ] {
+            let occurrence = classify_token(token, 0..token.len());
+            let request = occurrence.clip_request().expect(token);
+            assert!(request.is_pending(), "{token}");
+            assert_eq!(request.count(), Some(count), "{token}");
+            assert_eq!(request.as_file, as_file, "{token}");
+            assert_eq!(display_token(&occurrence), canonical, "{token}");
+            assert!(is_pending_clip_token(token), "{token}");
+            let live = request.without_star();
+            assert_eq!(live.token(), canonical.replace('*', ""), "{token}");
+            assert!(!is_pending_clip_token(&live.token()), "{token}");
+        }
+        for (token, rewrite) in [
+            ("%c**", Some("%c*")),
+            ("%c*!", Some("%c!*")),
+            ("%c*3", Some("%c3*")),
+            ("%c!3*", Some("%c3!*")),
+            ("%c*3!", Some("%c3!*")),
+            ("%c3*4", None),
+            ("%c0*", None),
+            ("%c03*", None),
+        ] {
+            let (message, found, code) = invalid(token);
+            assert_eq!(found.as_deref(), rewrite, "{token}");
+            assert_eq!(code, "unknown_directive", "{token}");
+            assert!(message.contains("*`"), "{message}");
+            assert!(!is_pending_clip_token(token), "{token}");
+        }
+        assert_eq!(
+            invalid("%c*!").0,
+            "`%c*!` is invalid: write the count, one `!`, then one `*` (`%c!*`)"
+        );
+        assert_eq!(
+            invalid("%c03!*").0,
+            "`%c03!*` is invalid: don't pad the count with zeros (`%c3!*`)"
+        );
     }
 
     #[test]

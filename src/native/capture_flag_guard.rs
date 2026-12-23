@@ -145,11 +145,16 @@ pub(crate) fn capture_parse_spec() -> GuardSpec {
 
 /// Declared options of `bob capture-rewrite`.
 pub(crate) fn capture_rewrite_spec() -> GuardSpec {
-    static LONGS: &[LongFlag] = &[long("cursor", true), FORMAT, HELP];
+    static LONGS: &[LongFlag] = &[
+        long("cursor", true),
+        long("expand-clip", false),
+        FORMAT,
+        HELP,
+    ];
     GuardSpec {
         longs: LONGS,
         short_values: "cf",
-        short_flags: "h",
+        short_flags: "Ch",
         equals_only_shorts: "",
     }
 }
@@ -448,6 +453,11 @@ mod tests {
             (capture_complete_spec(), vec!["-a", "hello"]),
             (capture_parse_spec(), vec!["-R", "hello"]),
             (capture_rewrite_spec(), vec!["-c", "1", "hello"]),
+            (capture_rewrite_spec(), vec!["-Cc", "3", "%c*"]),
+            (
+                capture_rewrite_spec(),
+                vec!["--expand-clip", "--cursor", "3", "%c*"],
+            ),
             (capture_templates_save_spec(), vec!["-f", "json", "hello"]),
         ];
         for (spec, argv) in cases {

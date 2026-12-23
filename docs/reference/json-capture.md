@@ -12,7 +12,7 @@ listed in [JSON outputs](json-outputs.md).
 
 ## Capture and protocol helpers
 
-Parse/complete/rewrite never submit drafts. ID/name helpers can write; `-d` previews.
+Parse/complete/rewrite never submit drafts. `capture-rewrite -C` can save a clip. ID/name helpers can write; `-d` previews.
 Template save/delete/clear mutate the shelf. Moving labels expose `moves_dependents`.
 
 
@@ -20,12 +20,12 @@ Template save/delete/clear mutate the shelf. Moving labels expose `moves_depende
 | --- | --- | --- | --- | --- |
 | `bob clipboard` | `-f json` | Read-only selection and provider diagnostics; `would_succeed`, ages, or refusal `code` and message. Clipboard text is omitted | `schema_version: 1` | [Capture](../capture.md#clipboard) |
 | `bob capture` | `-f json` | Item previews, block changes, `copy_text`, optional `clip_sha256` and `gap_note` | Unversioned (`ok`, no `schema_version`) | [Capture JSON](../capture.md#input-stdin-and-json-output), [Gap Notes](../gap-notes.md#capture), [capture snooze](#capture-snooze), [task requirements](../task-requirements.md#5-authoring), [Mail-close results](#mail-close-results) |
-| `bob capture-parse` | `-f json` | Modes, spans, needs, diagnostics; `grammar: 56`, including byte ranges and source mapping for SASE payload spans and configured SASE machine spans. | `schema_version: 1` | [Capture parse](../capture.md#bob-capture-parse) |
-| `bob capture-complete` | `-f json` | `grammar: 56`, contexts, candidates, ranges, effects; `-D` prepends `in_draft` rows to the dependency, relation, and `((` pickers, with optional `draft_edits`, `final_cursor`, and `action_summary`; completion is empty inside opaque SASE payloads; optional `route_scope` (`description`, `broader`, `legend`), `auto_apply`, and row `role`/`accelerator`/[`closed_at`](../task-instants.md#json); `-g tasks` and `-g notes` search the [Go To rows](../capture.md#capture-complete-goto) with a plain query; `-O` adds `omitted_closed_tasks`; `-C` adds row `closed` / `closed_at` on `task_goto`, `relation_to`, `relation_from`, and `wikilink_task` | `schema_version: 1` | [Capture completion](../capture.md#bob-capture-complete) |
+| `bob capture-parse` | `-f json` | Modes, spans, needs, diagnostics; `grammar: 57`, including byte ranges and source mapping for SASE payload spans and configured SASE machine spans. | `schema_version: 1` | [Capture parse](../capture.md#bob-capture-parse) |
+| `bob capture-complete` | `-f json` | `grammar: 57`, contexts, candidates, ranges, effects; `-D` prepends `in_draft` rows to the dependency, relation, and `((` pickers, with optional `draft_edits`, `final_cursor`, and `action_summary`; completion is empty inside opaque SASE payloads; optional `route_scope` (`description`, `broader`, `legend`), `auto_apply`, and row `role`/`accelerator`/[`closed_at`](../task-instants.md#json); `-g tasks` and `-g notes` search the [Go To rows](../capture.md#capture-complete-goto) with a plain query; `-O` adds `omitted_closed_tasks`; `-C` adds row `closed` / `closed_at` on `task_goto`, `relation_to`, `relation_from`, and `wikilink_task` | `schema_version: 1` | [Capture completion](../capture.md#bob-capture-complete) |
 | `bob capture-pomodoro-name` | `-f json` | Name write (or `-d` plan) for one open Pomodoro, plus optional `warnings` | `schema_version: 1` | [Capture](../capture.md) |
 | `bob capture-pomodoros` | `-f json` | Ledger, warnings, `max_task_link_count`, optional `start_token`; `--tasks` adds agendas, `plan_budget`, `day_span` (including `start_now` during today's open gap), and `today_walk` when today's links exceed the cap | `schema_version: 1` | [Discovery](../capture.md#discovery-commands), [Walk attention](../walks.md#t-today), [Gap Time](../gap-time.md), [Snoozed tasks](../snooze.md), [Pomodoro homes](../pomodoro-homes.md) |
 | `bob capture-related` | `-f json` | Similar tasks or same-folder records, UTF-8 draft anchors, actions, already-linked tasks; `--query` ranks titles | `schema_version: 1` | [Capture](../capture.md#bob-capture-related) |
-| `bob capture-rewrite` | `-f json` | `input`, `text`, `changed`, `cursor`, `rule` (including `expand_drawer_marker` and `expand_req_marker`), `edits`, optional `alias`; unchanged cursor requests add `sigil_alias_tip` | `schema_version: 1` | [Capture-rewrite contract](../capture.md#bob-capture-rewrite) |
+| `bob capture-rewrite` | `-f json` | `input`, `text`, `changed`, `cursor`, `rule` (including `expand_clip`, `expand_drawer_marker`, and `expand_req_marker`), `edits`, optional `alias`; unchanged cursor requests add `sigil_alias_tip`; `-C` reads the clipboard and adds `notice_code` when it can't expand a `%c*` | `schema_version: 1` | [Capture-rewrite contract](../capture.md#bob-capture-rewrite) |
 | `bob capture-sections` | `-f json` | `route`, `count`, and non-`Tasks` `sections` | Unversioned (`ok`, no `schema_version`) | [Capture](../capture.md) |
 | `bob capture-targets` | `-f json` | `bob_dir`, `count`, `targets` (`is_inbox` per row); notebook `kind: "notebook"`. Record rows: `kind: "record"`, `type` (album noun), optional `emoji`, `count`. Albums add `title`, `summary`/`owner`, `breadcrumb` | Unversioned (`ok`, no `schema_version`) | [Capture](../capture.md#record-notes) |
 | `bob capture-task-id` | `-f json` | ID write (or `-d` plan) plus `note_path` and picker `*_replacement` strings; notebook notes add `item_kind: "note"` and `parent_replacement: "@nb+ID"` | `schema_version: 1` | [Capture](../capture.md) |
@@ -82,7 +82,7 @@ bob capture-parse -f json -- 'Ramen Nagi @eat/'
 ```
 
 ```text { .no-copy title="Output (selected fields)" }
-{"ok":true,"schema_version":1,"grammar":56,"input":"Ramen Nagi @eat/","body":"Ramen Nagi","mode":"record_note","route":"eat","needs":["record_value"],"record":{"action":"create","type":"restaurant","label":"Restaurant","dir":"eat","path":"eat/ramen_nagi.md","stem":"ramen_nagi","stem_source":"title","title":"Ramen Nagi","missing":["status","category","location"],"notes":0,"assist_version":1,"fields":[{"key":"status","kind":"choices","required":true,"state":"missing"}]}}
+{"ok":true,"schema_version":1,"grammar":57,"input":"Ramen Nagi @eat/","body":"Ramen Nagi","mode":"record_note","route":"eat","needs":["record_value"],"record":{"action":"create","type":"restaurant","label":"Restaurant","dir":"eat","path":"eat/ramen_nagi.md","stem":"ramen_nagi","stem_source":"title","title":"Ramen Nagi","missing":["status","category","location"],"notes":0,"assist_version":1,"fields":[{"key":"status","kind":"choices","required":true,"state":"missing"}]}}
 ```
 
 Existing `@eat/ninja_sushi` is `record_update` (`stem_source: "existing"`). Fields
@@ -126,7 +126,7 @@ bob capture-complete -n -c 16 -f json -- 'Ramen Nagi @eat/'
 ```
 
 ```text { .no-copy title="Output (selected fields)" }
-{"ok":true,"schema_version":1,"grammar":56,"cursor":16,"context":"record_value","record":{"type":"restaurant","dir":"eat","label":"Restaurant","field":"status","assist_version":1},"candidates":[{"replacement":"\n- status:: liked","value":"liked","display":"💚 Liked","kind":"choices","cursor_after":33,"continuation":{"cursor":33,"next_missing_field":true}}]}
+{"ok":true,"schema_version":1,"grammar":57,"cursor":16,"context":"record_value","record":{"type":"restaurant","dir":"eat","label":"Restaurant","field":"status","assist_version":1},"candidates":[{"replacement":"\n- status:: liked","value":"liked","display":"💚 Liked","kind":"choices","cursor_after":33,"continuation":{"cursor":33,"next_missing_field":true}}]}
 ```
 
 Nested choices follow parent-before-children order; child candidates add `depth`
@@ -146,7 +146,7 @@ bob capture-complete -F visited -c 16 -f json -- 'Ramen Nagi @eat/'
 ```
 
 ```text { .no-copy title="Output (selected fields)" }
-{"ok":true,"schema_version":1,"grammar":56,"cursor":16,"context":"record_value","record":{"type":"restaurant","dir":"eat","label":"Restaurant","field":"visited","assist_version":1,"edit":{"replacement_range":{"start":16,"end":16},"replacement":"\n- visited:: ","cursor_after":29,"continuation":{"cursor":29,"next_missing_field":false}}},"candidates":[{"replacement":"\n- visited:: today","value":"today","display":"today","kind":"date","cursor_after":34}]}
+{"ok":true,"schema_version":1,"grammar":57,"cursor":16,"context":"record_value","record":{"type":"restaurant","dir":"eat","label":"Restaurant","field":"visited","assist_version":1,"edit":{"replacement_range":{"start":16,"end":16},"replacement":"\n- visited:: ","cursor_after":29,"continuation":{"cursor":29,"next_missing_field":false}}},"candidates":[{"replacement":"\n- visited:: today","value":"today","display":"today","kind":"date","cursor_after":34}]}
 ```
 
 `@` inserts `eat/` item-first (`continuation.next_missing_field:false`) or
@@ -157,7 +157,7 @@ bob capture-complete -c 5 -f json -- '@eat#'
 ```
 
 ```text { .no-copy title="Output (selected fields)" }
-{"ok":true,"schema_version":1,"grammar":56,"cursor":5,"replacement":{"start":0,"end":5},"context":"section","candidates":[{"kind":"record_create","replacement":"@eat/ ","label":"🍽️ New restaurant · eat/","route":"eat/","type":"restaurant","cursor_after":6,"continuation":{"cursor":6,"next_missing_field":true}},{"replacement":"@eat#Ideas","title":"Ideas","level":1}]}
+{"ok":true,"schema_version":1,"grammar":57,"cursor":5,"replacement":{"start":0,"end":5},"context":"section","candidates":[{"kind":"record_create","replacement":"@eat/ ","label":"🍽️ New restaurant · eat/","route":"eat/","type":"restaurant","cursor_after":6,"continuation":{"cursor":6,"next_missing_field":true}},{"replacement":"@eat#Ideas","title":"Ideas","level":1}]}
 ```
 
 Near-spellings warn `record_value_near` with no rewrite. Parse reports
@@ -191,7 +191,7 @@ bob capture-parse -f json -- '@work+prep %o:off'
 
 ```text { .no-copy title="Output (selected fields)" }
 {"context":"task_tag","query":"of","replacement":{"start":11,"end":16},"auto_apply":{"index":0,"peel":{"text":"%o:o","cursor_after":15},"overtype":"f"},"candidates":[{"tag":"#off","replacement":"%o:off","cursor_after":17}]}
-{"ok":true,"schema_version":1,"grammar":56,"mode":"task_tag","route":"work","block_id":"prep","body":"","needs":[],"diagnostics":[]}
+{"ok":true,"schema_version":1,"grammar":57,"mode":"task_tag","route":"work","block_id":"prep","body":"","needs":[],"diagnostics":[]}
 ```
 
 For an existing task, `bob capture` reports `kind: "task_tag"`, `block_id`,
@@ -210,10 +210,10 @@ bob capture-parse -f json -- 'Review %o:agent #off'
 ```
 
 ```text { .no-copy title="Output (selected fields)" }
-{"ok":true,"schema_version":1,"grammar":56,"input":"Fix it %o:agent","body":"Fix it","mode":"task","needs":[],"spans":[{"start":7,"end":10,"kind":"task_tag_sigil"},{"start":10,"end":15,"kind":"task_tag","hue":"violet","tag":"#agent"}],"diagnostics":[]}
-{"ok":true,"schema_version":1,"grammar":56,"input":"Fix it %o","body":"Fix it","mode":"incomplete","needs":["task_tag"],"spans":[{"start":7,"end":9,"kind":"task_tag_sigil"}],"diagnostics":[{"severity":"info","code":"incomplete_task_tag","message":"`%o` needs a tag now — `%o:off` writes #off","range":[7,9],"rewrite":{"start":7,"end":9,"replacement":"%o:off","label":"use %o:off"}}]}
-{"ok":true,"schema_version":1,"grammar":56,"cursor":9,"replacement":{"start":7,"end":9},"context":"task_tag","initial_selection":"none","candidates":[{"tag":"#agent","name":"agent","origin":"builtin","accelerator":"a","hue":"violet","replacement":"%o:agent","cursor_after":15}]}
-{"ok":true,"schema_version":1,"grammar":56,"input":"Review %o:agent #off","body":"Review %o:agent #off","mode":"task","needs":[],"spans":[],"diagnostics":[{"severity":"error","code":"misplaced_task_tag","message":"`%o:agent` stays task text because `#off` follows it — put the tag directive last","range":[7,15],"rewrite":{"start":7,"end":20,"replacement":"#off %o:agent","label":"put %o:agent last"}}]}
+{"ok":true,"schema_version":1,"grammar":57,"input":"Fix it %o:agent","body":"Fix it","mode":"task","needs":[],"spans":[{"start":7,"end":10,"kind":"task_tag_sigil"},{"start":10,"end":15,"kind":"task_tag","hue":"violet","tag":"#agent"}],"diagnostics":[]}
+{"ok":true,"schema_version":1,"grammar":57,"input":"Fix it %o","body":"Fix it","mode":"incomplete","needs":["task_tag"],"spans":[{"start":7,"end":9,"kind":"task_tag_sigil"}],"diagnostics":[{"severity":"info","code":"incomplete_task_tag","message":"`%o` needs a tag now — `%o:off` writes #off","range":[7,9],"rewrite":{"start":7,"end":9,"replacement":"%o:off","label":"use %o:off"}}]}
+{"ok":true,"schema_version":1,"grammar":57,"cursor":9,"replacement":{"start":7,"end":9},"context":"task_tag","initial_selection":"none","candidates":[{"tag":"#agent","name":"agent","origin":"builtin","accelerator":"a","hue":"violet","replacement":"%o:agent","cursor_after":15}]}
+{"ok":true,"schema_version":1,"grammar":57,"input":"Review %o:agent #off","body":"Review %o:agent #off","mode":"task","needs":[],"spans":[],"diagnostics":[{"severity":"error","code":"misplaced_task_tag","message":"`%o:agent` stays task text because `#off` follows it — put the tag directive last","range":[7,15],"rewrite":{"start":7,"end":20,"replacement":"#off %o:agent","label":"put %o:agent last"}}]}
 ```
 
 The spans are `task_tag_sigil` and `task_tag`. [Tag diagnostics](../capture.md#tags)
@@ -251,7 +251,7 @@ bob capture-parse -f json -- '@work Draft %sase: 🧪 #plan'
 ```json
 {
   "schema_version": 1,
-  "grammar": 56,
+  "grammar": 57,
   "input": "@work Draft %sase: 🧪 #plan",
   "mode": "task",
   "route": "work",
@@ -868,7 +868,7 @@ bob capture-parse -f json -- 'Fix it #hide'
 ```
 
 ```text { .no-copy title="Output (selected fields)" }
-{"ok":true,"schema_version":1,"grammar":56,"input":"Fix it #hide","body":"Fix it","mode":"task","needs":[],"spans":[{"start":7,"end":12,"kind":"task_type"}],"diagnostics":[{"severity":"error","code":"type_not_configured","message":"`#hide` is a tag, not a task type — write `%o:hide`","range":[7,12],"rewrite":{"start":7,"end":12,"replacement":"%o:hide","label":"use %o:hide"}}]}
+{"ok":true,"schema_version":1,"grammar":57,"input":"Fix it #hide","body":"Fix it","mode":"task","needs":[],"spans":[{"start":7,"end":12,"kind":"task_type"}],"diagnostics":[{"severity":"error","code":"type_not_configured","message":"`#hide` is a tag, not a task type — write `%o:hide`","range":[7,12],"rewrite":{"start":7,"end":12,"replacement":"%o:hide","label":"use %o:hide"}}]}
 ```
 
 `bob capture-complete -f json` carries the same teaching on the refused
@@ -884,7 +884,7 @@ bob capture-complete -c 12 -f json -- 'Fix it #hide'
 ```
 
 ```text { .no-copy title="Output (selected fields)" }
-{"ok":true,"schema_version":1,"grammar":56,"cursor":12,"replacement":{"start":7,"end":12},"context":"task_type","subject":"new","candidates":[{"replacement":"#hide","cursor_after":12,"name":"HIDE","key":"hide","effect":"set","refused":"type_not_configured","rewrite":{"replacement":"%o:hide","cursor_after":14,"label":"use %o:hide","message":"`#hide` is a tag, not a task type — write `%o:hide`"}}]}
+{"ok":true,"schema_version":1,"grammar":57,"cursor":12,"replacement":{"start":7,"end":12},"context":"task_type","subject":"new","candidates":[{"replacement":"#hide","cursor_after":12,"name":"HIDE","key":"hide","effect":"set","refused":"type_not_configured","rewrite":{"replacement":"%o:hide","cursor_after":14,"label":"use %o:hide","message":"`#hide` is a tag, not a task type — write `%o:hide`"}}]}
 ```
 
 See [Tags](../capture.md#tags),

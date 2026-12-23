@@ -317,6 +317,7 @@ pub(super) fn agent_lead(
         continuation: CandidateContinuation {
             cursor: expansion.cursor_after,
             next_missing_field: false,
+            rewrite: false,
         },
         footer_hint: format!("⏎ default · ⌫ keep {replacement}"),
         requires: existing.then_some(AutoApplyLeadRequirement {

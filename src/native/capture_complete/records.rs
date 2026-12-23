@@ -519,6 +519,7 @@ impl<'a> Session<'a> {
                     continuation: CandidateContinuation {
                         cursor: cursor_after,
                         next_missing_field: true,
+                        rewrite: false,
                     },
                 },
             ));
@@ -1185,6 +1186,7 @@ impl<'a> Session<'a> {
                 continuation: CandidateContinuation {
                     cursor: cursor_after,
                     next_missing_field: false,
+                    rewrite: false,
                 },
             });
         }
@@ -1945,6 +1947,7 @@ fn record_edit_action(
                     continuation: CandidateContinuation {
                         cursor: cursor_after,
                         next_missing_field: false,
+                        rewrite: false,
                     },
                 });
             };
@@ -1969,6 +1972,7 @@ fn record_edit_action(
                 continuation: CandidateContinuation {
                     cursor: cursor_after,
                     next_missing_field: false,
+                    rewrite: false,
                 },
             });
         }
@@ -2005,6 +2009,7 @@ fn record_edit_action(
             continuation: CandidateContinuation {
                 cursor: cursor_after,
                 next_missing_field: false,
+                rewrite: false,
             },
         });
     }
@@ -2023,6 +2028,7 @@ fn record_edit_action(
         continuation: CandidateContinuation {
             cursor: probe.replace.start,
             next_missing_field: false,
+            rewrite: false,
         },
     })
 }
@@ -2294,6 +2300,7 @@ fn value_continuation(
     remaining_after.then_some(CandidateContinuation {
         cursor,
         next_missing_field: true,
+        rewrite: false,
     })
 }
 

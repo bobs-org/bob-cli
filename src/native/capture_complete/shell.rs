@@ -995,6 +995,11 @@ pub(crate) fn shell_completion(
                 {
                     continue;
                 }
+                // Only an editor can expand a clip; a shell would leave the
+                // star behind for capture to refuse.
+                if item.continuation.as_ref().is_some_and(|next| next.rewrite) {
+                    continue;
+                }
                 rows.push(ShellRow {
                     // The Tag row's `%o:` waits for a tag name.
                     nospace: item.continuation.is_some()

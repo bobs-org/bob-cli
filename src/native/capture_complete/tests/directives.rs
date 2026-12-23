@@ -416,6 +416,59 @@ fn shell_completion_exposes_safe_directive_rows_under_directives_group() {
         assert_eq!(row.nospace, task_token, "{row:?}");
     }
     assert!(shell.rows[0].description.contains("clipboard"));
+
+    // A shell can't expand `%c*`, so it never offers one.
+    for (raw, tokens) in
+        [("Remember %c", &["%c", "%c!"][..]), ("Remember %c*", &[])]
+    {
+        let shell =
+            super::super::shell::shell_completion(temp.path(), raw, raw.len())
+                .expect("shell result")
+                .expect("directive completion");
+        let found = shell.rows.iter().map(|row| row.full.as_str());
+        assert_eq!(found.collect::<Vec<_>>(), tokens, "{raw}");
+    }
+}
+
+#[test]
+fn typing_a_clip_offers_to_expand_it_now() {
+    let temp = TempDir::new("bob-cli-capture-complete-expand-now");
+    let tokens = |raw: &str| {
+        directive_rows(temp.path(), raw)
+            .into_iter()
+            .map(|row| row.token)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(tokens("Fix it %c"), ["%c", "%c!", "%c*"]);
+    assert_eq!(tokens("Fix it %c*"), ["%c*"]);
+    assert!(!tokens("Fix it %").contains(&"%c*".to_string()));
+
+    // The star must end at the cursor, so the separator stays after it.
+    for (raw, replacement) in
+        [("Fix it %c", "%c*"), ("%c", "%c* "), ("- a\n- b %c", "%c*")]
+    {
+        let rows = directive_rows(temp.path(), raw);
+        let row = rows.iter().find(|row| row.token == "%c*").expect("row");
+        assert_eq!(row.name, "Expand now");
+        assert_eq!(row.summary, "Put clipboard content in this draft now");
+        assert_eq!(row.replacement, replacement, "{raw}");
+        let next = row.continuation.as_ref().expect("continuation");
+        assert_eq!(next.cursor, raw.len() + 1, "{raw}");
+        assert!(next.rewrite && !next.next_missing_field, "{raw}");
+        for other in rows.iter().filter(|row| row.token != "%c*") {
+            assert_eq!(other.continuation, None, "{raw}: {}", other.token);
+            assert_eq!(other.disabled_reason, row.disabled_reason, "{raw}");
+        }
+    }
+
+    // A refused site keeps its sentence and has nothing to expand.
+    let rows = directive_rows_at(temp.path(), "Fix it\n- %c\n  - x", 11);
+    let row = rows.iter().find(|row| row.token == "%c*").expect("row");
+    assert!(row
+        .disabled_reason
+        .as_deref()
+        .is_some_and(|reason| reason.contains("no nested children")));
+    assert_eq!((row.replacement.as_str(), &row.continuation), ("", &None));
 }
 
 #[test]

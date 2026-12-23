@@ -319,6 +319,40 @@ class BenchCaptureTests(unittest.TestCase):
             ],
         )
 
+    def test_clip_now_lane_is_opt_in_and_expands_at_the_star(self):
+        self.assertNotIn(
+            "rewrite-clip-now",
+            [lane.name for lane in bench_capture.selected_lanes(None)],
+        )
+        (lane,) = bench_capture.selected_lanes(["rewrite-clip-now"])
+        self.assertEqual(bench_capture.lane_needs(lane), ())
+        self.assertEqual(
+            bench_capture.lane_argv(lane, SimpleNamespace()),
+            (
+                "capture-rewrite",
+                "--expand-clip",
+                "--cursor",
+                "12",
+                "--format",
+                "json",
+                "--",
+                "Fix sink %c*",
+            ),
+        )
+
+    def test_stub_clipboard_prints_its_text_and_keeps_clips_private(self):
+        with tempfile.TemporaryDirectory() as folder:
+            env = {}
+            bench_capture.use_stub_clipboard(env, Path(folder))
+            printed = subprocess.run(
+                [env["BOB_CLIPBOARD_CMD"]],
+                stdout=subprocess.PIPE,
+                text=True,
+                check=True,
+            ).stdout
+            self.assertEqual(printed, bench_capture.CLIP_TEXT)
+            self.assertTrue(env["XDG_STATE_HOME"].startswith(folder))
+
     def test_machine_lanes_send_their_fixed_drafts(self):
         selected = bench_capture.selected_lanes(
             ["rewrite-sase-shortcut,complete-tag-chain,complete-machine-menu"]
@@ -436,6 +470,7 @@ class BenchCaptureTests(unittest.TestCase):
         self.assertIn("complete-field-key", help_text)
         self.assertIn("complete-percent, complete-clip", help_text)
         self.assertIn("rewrite-record-comma", help_text)
+        self.assertIn("rewrite-clip-now expands `%c*`", help_text)
         self.assertIn("complete-record-ref", help_text)
         self.assertIn("complete-record-wikilink-note", help_text)
         self.assertIn("complete-wikilink-note-query", help_text)

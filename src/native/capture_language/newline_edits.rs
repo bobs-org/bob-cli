@@ -153,7 +153,8 @@ fn physical_line_containing<'a>(
         .find(|line| offset >= line.start && offset <= line.end)
 }
 
-fn preferred_eol(input: &str) -> &'static str {
+/// The line ending a multi-line edit of `input` should use.
+pub(crate) fn preferred_eol(input: &str) -> &'static str {
     if input.contains("\r\n") {
         "\r\n"
     } else if input.contains('\r') {

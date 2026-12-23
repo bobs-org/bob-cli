@@ -824,6 +824,34 @@ fn attach_line_owned_clip_site_diagnostics(
     }
 }
 
+/// Say that each `%c[N][!]*` of an otherwise valid item was never expanded.
+/// An item with an error keeps only that error, as capture reports it.
+fn attach_pending_clip_diagnostics(parsed: &mut EditorItemParse, raw: &str) {
+    if parsed
+        .diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.severity == Severity::Error)
+    {
+        return;
+    }
+    let pending = parsed
+        .spans
+        .iter()
+        .filter(|span| span.kind == SpanKind::Directive)
+        .filter_map(|span| {
+            let token = raw.get(span.start..span.end)?;
+            super::directive::is_pending_clip_token(token).then(|| Diagnostic {
+                severity: Severity::Error,
+                code: super::directive::CLIP_NOT_EXPANDED_CODE,
+                message: super::directive::clip_not_expanded_error(token),
+                range: Some((span.start, span.end)),
+                rewrite: None,
+            })
+        })
+        .collect::<Vec<_>>();
+    parsed.diagnostics.extend(pending);
+}
+
 fn apply_editor_parent_close_clip(
     parsed: &mut EditorItemParse,
     parent_clip: Option<super::model::ClipRequest>,
@@ -998,6 +1026,7 @@ pub(crate) fn parse_for_editor_with(
             &mut outcome.item,
             options.sase_blocks,
         );
+        attach_pending_clip_diagnostics(&mut outcome.item, raw_text);
         attach_misplaced_task_tag_diagnostics(
             raw_item,
             &mut outcome.item,

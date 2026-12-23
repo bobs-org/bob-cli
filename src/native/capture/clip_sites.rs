@@ -40,6 +40,28 @@ pub(super) struct PlannedClipSite {
     pub(super) target: String,
 }
 
+impl PlannedClipSite {
+    /// A planned site before [`attach_clip_site_wires`] names its place.
+    fn unwired(site: EffectiveClipSite, plan: capture_clip::ClipPlan) -> Self {
+        Self {
+            site,
+            plan,
+            source: capture_language::ClipSourceIdentity {
+                line: 0,
+                start: 0,
+                end: 0,
+                ordinal: 0,
+            },
+            anchor: capture_language::ClipAnchor {
+                line: 0,
+                kind: capture_language::ClipAnchorKind::Note,
+                text: String::new(),
+            },
+            target: String::new(),
+        }
+    }
+}
+
 /// Stable per-item ordinal of a child bullet: its parsed source ordinal,
 /// or its draft position (the parent line is ordinal 0) when a structured
 /// caller built the bullet without one.
@@ -261,6 +283,25 @@ fn clip_pin_error(
     )
 }
 
+/// The indent and escaping of one site's rows; see [`plan_clip_sites`].
+fn site_row_layout(
+    site: &EffectiveClipSite,
+    parent_indent: &str,
+    indent_unit: &str,
+    child_prefix: &str,
+) -> (String, capture_clip::ClipRowStyle) {
+    match site.owner {
+        ClipSiteOwner::Parent => (
+            parent_indent.to_string(),
+            capture_clip::ClipRowStyle::ParentLine,
+        ),
+        ClipSiteOwner::Child { .. } => (
+            format!("{child_prefix}{}", indent_unit.repeat(site.row_units)),
+            capture_clip::ClipRowStyle::NewAnchor,
+        ),
+    }
+}
+
 /// Plan every effective site of one item in draft order. The parent site
 /// keeps the planner's existing indent; a child site or slot renders at
 /// its own depth below the anchor and escapes a leading checkbox,
@@ -283,16 +324,8 @@ pub(super) fn plan_clip_sites(
 ) -> Result<Vec<PlannedClipSite>, CaptureError> {
     let mut planned = Vec::with_capacity(sites.len());
     for site in sites {
-        let (indent, style) = match site.owner {
-            ClipSiteOwner::Parent => (
-                parent_indent.to_string(),
-                capture_clip::ClipRowStyle::ParentLine,
-            ),
-            ClipSiteOwner::Child { .. } => (
-                format!("{child_prefix}{}", indent_unit.repeat(site.row_units)),
-                capture_clip::ClipRowStyle::NewAnchor,
-            ),
-        };
+        let (indent, style) =
+            site_row_layout(site, parent_indent, indent_unit, child_prefix);
         let plan = plan_one_clip(
             &site.request,
             &indent,
@@ -305,22 +338,7 @@ pub(super) fn plan_clip_sites(
             dry_run,
             warnings,
         )?;
-        planned.push(PlannedClipSite {
-            site: site.clone(),
-            plan,
-            source: capture_language::ClipSourceIdentity {
-                line: 0,
-                start: 0,
-                end: 0,
-                ordinal: 0,
-            },
-            anchor: capture_language::ClipAnchor {
-                line: 0,
-                kind: capture_language::ClipAnchorKind::Note,
-                text: String::new(),
-            },
-            target: String::new(),
-        });
+        planned.push(PlannedClipSite::unwired(site.clone(), plan));
     }
     Ok(planned)
 }
@@ -570,6 +588,50 @@ pub(super) fn assemble_child_rows(
 ) -> Result<Vec<BlockRow>, CaptureError> {
     let sites = sites.iter().collect::<Vec<_>>();
     assemble_rows_with_sites(bullets, &sites, render)
+}
+
+/// The rows a new task or a note bullet with text gets below its own line, as
+/// their writers assemble them, with tabs for indents. `rows_for` supplies
+/// each site's rows, in draft order, for that site's indent and escaping.
+pub(super) fn child_row_texts(
+    parsed: &ParsedCaptureText,
+    mut rows_for: impl FnMut(
+        ClipSiteOwner,
+        &str,
+        capture_clip::ClipRowStyle,
+    ) -> Vec<String>,
+) -> Result<Vec<String>, CaptureError> {
+    const INDENT: &str = "\t";
+    let sites = effective_clip_sites(parsed, None)
+        .into_iter()
+        .map(|site| {
+            let (indent, style) = site_row_layout(&site, INDENT, INDENT, "");
+            let mut plan = capture_clip::ClipPlan::not_read(0);
+            plan.output.lines = rows_for(site.owner, &indent, style);
+            PlannedClipSite::unwired(site, plan)
+        })
+        .collect::<Vec<_>>();
+    let mut rows =
+        assemble_child_rows(&parsed.sub_bullets, &sites, |bullet| {
+            authored_child_row(bullet, INDENT)
+        })?
+        .into_iter()
+        .map(|row| row.text)
+        .collect::<Vec<_>>();
+    rows.extend_from_slice(parent_site_lines(&sites));
+    Ok(rows)
+}
+
+/// One authored bullet of a new task or a note bullet, as written.
+pub(super) fn authored_child_row(
+    bullet: &AuthoredSubBullet,
+    indent_unit: &str,
+) -> String {
+    format!(
+        "{}- {}",
+        indent_unit.repeat(bullet.depth.indent_units()),
+        bullet.body
+    )
 }
 
 /// The child sites owned by `bullets`, by stable source ordinal. Multi-note

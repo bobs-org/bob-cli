@@ -62,7 +62,11 @@ Log Recall.
 time the [MACHINE menu](../capture.md#machine-menu) keystrokes. They do the
 machine work only when the config lists at least two `agents.machines`.
 `complete-percent` opens the directive menu (`Fix sink %`), and `complete-clip`
-adds the letter that shows both clipboard rows (`Fix sink %c`).
+adds the letter that shows every clipboard row (`Fix sink %c`).
+`rewrite-clip-now` times `capture-rewrite --expand-clip` turning `Fix sink %c*`
+into two bullets. A stub prints the text, so the lane never reads your clipboard,
+and any saved clip goes to a private state folder. It runs only with `--only`,
+because an older binary has no `--expand-clip`.
 `complete-record-ref` times `+` on a note in the first record album from
 `capture-complete @`. `rewrite-record-comma` times the comma alias on that
 same note. `parse-after-commit` deletes only the private copy of the drawer and relation
@@ -577,6 +581,34 @@ The rows are identical. The 29 fewer bytes are the envelope, which drops
 `action_continuation_keys`. A separate interleaved run of 30 on the new
 binary measured `//` at 120.1 / 128.1 ms p50 / p95 and `--goto notes` at
 116.7 / 122.0 ms, with identical rows.
+
+### Expand now (bob-cli-13m.1.4)
+
+Athena A/B, 2026-12-22: `local-install` builds of `fe577bdf` and of this
+phase, on a `git clone --depth 1` of the vault so that vault sync could not
+stop a run. DATE and BOB_NOW unset, 15 runs, 1 warmup, warm private per-binary
+cache. No Mac run was made, so these are floors, not acceptance.
+
+| Lane | Before p50 / p95 (ms) | After p50 / p95 (ms) | Rows |
+| --- | ---: | ---: | ---: |
+| `rewrite-alias` | 6.1 / 7.2 | 5.5 / 6.3 | — |
+| `parse-plain` | 8.4 / 9.1 | 8.0 / 10.0 | — |
+| `complete-hash` | 13.5 / 16.8 | 12.9 / 13.5 | 9 → 9 |
+| `complete-percent` | 11.8 / 13.3 | 11.0 / 13.0 | 9 → 9 |
+| `complete-clip` | 10.3 / 12.5 | 10.2 / 11.4 | 2 → 3 |
+| `dry-run-plain` | 13.4 / 16.5 | 13.0 / 14.2 | — |
+| `dry-run-routed` | 17.2 / 18.2 | 16.7 / 21.6 | — |
+| `dry-run-typed` | 27.3 / 31.7 | 26.7 / 31.3 | — |
+| `dry-run-start` | 31.8 / 35.4 | 31.4 / 33.1 | — |
+| `dry-run-link` | 28.4 / 32.7 | 27.8 / 29.5 | — |
+| `rewrite-clip-now` (30 runs) | — | 18.2 / 19.9 | — |
+
+`rewrite-clip-now` is under its 50 ms target, and every dry run is under the
+150 ms settled-preview budget. p95 rose on two lanes, so both ran again with 30
+runs and the new binary first: `parse-plain` measured 10.2 → 8.8 ms and
+`dry-run-routed` 19.9 → 19.7 ms. **The 20% gate passes.** Attachments and
+counted clips are not in the lane: hashing depends on the file, and a counted
+read can wait 1.5 seconds for clipboard history.
 
 ## Related
 

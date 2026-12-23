@@ -667,6 +667,7 @@ fn empty_section_query_prepends_record_create_and_expands_the_token() {
         Some(CandidateContinuation {
             cursor: 6,
             next_missing_field: true,
+            rewrite: false,
         })
     );
     let headings: Vec<&str> = rows

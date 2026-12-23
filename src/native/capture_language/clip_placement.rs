@@ -664,7 +664,7 @@ pub(crate) fn resolve_clip(
     if d.is_template {
         return Err(ClipRefusal::new(
             "template_clipboard",
-            "a template can't capture the clipboard: `%c` would repeat once per row".to_string(),
+            template_clip_error(),
         ));
     }
     // Existing-task snooze takes no clipboard.
@@ -807,6 +807,11 @@ pub(crate) fn resolve_clip(
 }
 
 /// Same-line `%c` duplicate copy for the line-owned parser.
+pub(crate) fn template_clip_error() -> String {
+    "a template can't capture the clipboard: `%c` would repeat once per row"
+        .to_string()
+}
+
 pub(crate) fn same_line_clip_duplicate_error() -> String {
     "`%c` may appear once per line".to_string()
 }
@@ -905,6 +910,25 @@ fn split_clip_token(text: &str) -> (String, &str) {
         .collect::<Vec<_>>()
         .join(" ");
     (rest, &text[span])
+}
+
+/// The error a token at `token` meets on its physical line: one on the token
+/// itself, else the first elsewhere on that line. Errors on the item's other
+/// lines are not about this token.
+pub(crate) fn line_error_at(
+    item: &EditorItemParse,
+    token: (usize, usize),
+    line: (usize, usize),
+) -> Option<&super::editor_model::Diagnostic> {
+    let errors_in = |(start, end): (usize, usize)| {
+        item.diagnostics.iter().find(move |diagnostic| {
+            diagnostic.severity == super::editor_model::Severity::Error
+                && diagnostic
+                    .range
+                    .is_some_and(|(from, to)| from < end && start < to)
+        })
+    };
+    errors_in(token).or_else(|| errors_in(line))
 }
 
 /// Clip request whose token span sits inside `[start, end)`.
@@ -1020,7 +1044,7 @@ pub(crate) fn placeholder_bullet_depth(
     body.trim().is_empty().then_some(depth)
 }
 
-/// True when `token` is a clip directive, `%c[N][!]` or `%c:<name>[!]`, or
+/// True when `token` is a clip directive, `%c[N][!][*]` or `%c:<name>[!]`, or
 /// a malformed spelling of one (`%c03`), whose own diagnostic teaches the
 /// fix.
 pub(crate) fn is_clip_token(token: &str) -> bool {
@@ -1651,7 +1675,7 @@ pub(crate) fn code_for_clip_message(message: &str) -> Option<&'static str> {
         Some("invalid_task_complete")
     } else if message == "project-note capture cannot be combined with %c" {
         Some("invalid_project_note")
-    } else if message == "a template can't capture the clipboard: `%c` would repeat once per row" {
+    } else if message == template_clip_error() {
         Some("template_clipboard")
     } else if message == "record notes do not support task clipboard modifiers; remove `--clip` or `%c`" {
         Some("record_marker_unsupported")

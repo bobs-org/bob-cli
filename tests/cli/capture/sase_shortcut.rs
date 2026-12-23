@@ -175,7 +175,7 @@ fn the_pictured_line_expands_the_same_way_from_the_key_and_the_menu() {
             assert_eq!(rewrite["cursor"], caret, "{context}");
 
             let menu = scratch.complete(&raw, 27);
-            assert_eq!(menu["grammar"], 56, "{context}");
+            assert_eq!(menu["grammar"], 57, "{context}");
             assert_eq!(
                 menu["replacement"],
                 json!({"start": 24, "end": 27}),

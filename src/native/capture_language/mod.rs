@@ -157,7 +157,11 @@ mod type_marker;
 /// clipboard values kept under that name and never reads the clipboard. Clip
 /// spans gain `clip: {source, file, count?}`; `%c:<name>` was an unknown
 /// directive before.
-pub(crate) const GRAMMAR_REVISION: u32 = 56;
+/// Grammar 57 adds a final `*` to `%c[N][!]`: an editor expands that site while
+/// drafting, through `capture-rewrite --expand-clip`. Left in a draft it is
+/// `clip.source: "pending"` and capture refuses it with `clip_not_expanded`;
+/// `%c*` was an unknown directive before.
+pub(crate) const GRAMMAR_REVISION: u32 = 57;
 
 #[cfg(test)]
 mod tests;
@@ -196,6 +200,7 @@ pub(crate) use self::completion::ProjectTaskMoveDetail;
 pub(crate) use self::completion::TransferCompletionRole;
 pub(crate) use self::dependencies::close_blocked_task_error;
 pub(crate) use self::directive::classify_completion_token;
+pub(crate) use self::directive::clip_not_expanded_error;
 pub(crate) use self::directive::clip_not_read_error;
 pub(crate) use self::directive::duplicate_task_family_message;
 pub(crate) use self::directive::fresh_existing_task_error;
@@ -205,6 +210,7 @@ pub(crate) use self::directive::incomplete_directive_error;
 pub(crate) use self::directive::parse_clip_token;
 pub(crate) use self::directive::registry as directive_registry;
 pub(crate) use self::directive::task_directive_family;
+pub(crate) use self::directive::CLIP_NOT_EXPANDED_CODE;
 pub(crate) use self::directive::{
     duplicate_task_tag_message, edge_tag_teaching, malformed_task_tag_teaching,
     other_task_tag_names_on_line, task_tag_token, DirectiveSpec,
@@ -346,6 +352,7 @@ pub(crate) use self::model::TaskTagName;
 pub(crate) use self::model::TaskToggleIntent;
 pub(crate) use self::model::TemplateRowSummary;
 pub(crate) use self::newline_edits::newline_edits;
+pub(crate) use self::newline_edits::preferred_eol;
 pub(crate) use self::newline_edits::NewlineEdit;
 pub(crate) use self::notebook::{
     candidate_notebook_route, candidate_notebook_routes,
@@ -377,6 +384,7 @@ pub(crate) use self::record::RECORD_DISCOVERY_INCOMPLETE_CODE;
 pub(crate) use self::record::ROOT_HOLDS_NO_TASKS_CODE;
 pub(crate) use self::record_ref::record_completion_at;
 pub(crate) use self::record_ref::RecordCompletionClaim;
+pub(crate) use self::rewrite::apply_text_edits;
 pub(crate) use self::rewrite::bullet_sigil_may_need_notebook_policy;
 pub(crate) use self::rewrite::drawer_marker_may_need_notebook_policy;
 pub(crate) use self::rewrite::record_sigil_may_need_album_policy;
@@ -384,6 +392,7 @@ pub(crate) use self::rewrite::req_marker_may_need_notebook_policy;
 pub(crate) use self::rewrite::rewrite_draft;
 pub(crate) use self::rewrite::rewrite_draft_with;
 pub(crate) use self::rewrite::slash_route_may_need_album_policy;
+pub(crate) use self::rewrite::unchanged_rewrite;
 pub(crate) use self::rewrite::DraftRewrite;
 pub(crate) use self::rewrite::RewritePolicies;
 pub(crate) use self::rewrite::RewriteRule;
@@ -395,6 +404,7 @@ pub(crate) use self::sase_block::{
     UNSUPPORTED_SASE_BLOCK_CODE,
 };
 pub(crate) use self::sase_expand::expand_sase_directive;
+pub(crate) use self::sase_expand::open_before;
 pub(crate) use self::sase_expand::prove_sase_directive_expansion;
 pub(crate) use self::sase_expand::sase_shortcut_preflight;
 pub(crate) use self::sase_expand::sase_sigil_preflight;

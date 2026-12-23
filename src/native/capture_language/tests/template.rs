@@ -216,6 +216,26 @@ fn a_definition_with_a_saved_clip_is_not_saved() {
 }
 
 #[test]
+fn a_definition_with_an_unexpanded_star_is_not_saved() {
+    for (raw, token) in [
+        ("Log {0} %c* %t\n", "%c*"),
+        ("Log {0} %t\n- note %c3!*\n", "%c3!*"),
+    ] {
+        let issue = template::definition_issue(raw).expect("refused");
+        assert_eq!(issue.code(), "template_clipboard", "{raw}");
+        assert_eq!(&raw[issue.range()], token, "{raw}");
+        assert!(
+            issue.message().ends_with(&format!(
+                "a template can't capture the clipboard: `{token}` would repeat once per row"
+            )),
+            "{}",
+            issue.message()
+        );
+    }
+    assert_eq!(template::definition_issue("Log {0} \\%c* %t\n"), None);
+}
+
+#[test]
 fn row_lexer_handles_quotes_escapes_and_plain_quotes() {
     let raw = "{0} {1} {2} {3} %t\n\n\"Two Sigma\" “Acme Works” \"say \\\"hi\\\"\" \"a\\\\b\"\n";
     let analysis = template::analyze(raw);

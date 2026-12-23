@@ -343,8 +343,11 @@ filters the rows, and opening the menu never reads the clipboard. The Clip \
 row's detail names where `%c` would land on the caret's line, in the `%n` \
 row's wording (`→ under “Fix parser” · requirement`, `into **Screenshots**`, \
 `notes on ^fix-parser`), or keeps the `%c3` count hint where `%c` would \
-refuse. A typed `%c` adds the As a file row (`%c!`) below Clip, with the same \
-destination and `disabled_reason`; `%c!` keeps only that row. Bare `#` \
+refuse. A typed `%c` adds the As a file row (`%c!`) and the Expand now row \
+(`%c*`) below Clip, with the same destination and `disabled_reason`; `%c!` and \
+`%c*` each keep only their own row. An enabled Expand now row's `continuation` \
+has `rewrite: true`: insert the row, then run `bob capture-rewrite \
+--expand-clip` at `continuation.cursor`, right after the star. Bare `#` \
 opens `task_type` with no row preselected. Record field-name completion covers a fresh first-level `- ` bullet \
 and a partial `- sta` key on a claimed record item (required keys first, \
 schema order within each group). Record value completion covers the caret \
@@ -373,7 +376,7 @@ unclaimed positions inside a claimed record item remain empty successes. \
 Record parse objects and record completion metadata advertise \
 `assist_version: 1` when this named-field contract is present.\n\n\
 Every success response reports \
-`grammar: 56` while `schema_version` stays 1. Completion stays empty inside \
+`grammar: 57` while `schema_version` stays 1. Completion stays empty inside \
 an inline `%sase:` tail or child `sase` fence, where recipe tokens are opaque. \
 An eligible task line's empty `%` menu appends a Task row `%sase:` (SASE recipe) \
 after Tag when present. Typing `%sa`, `%sas`, or `%sase` offers that same \

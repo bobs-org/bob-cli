@@ -223,7 +223,10 @@ value as a file: `%c!` and `%c<N>!` (count first, then one `!`) keep the text, \
 paths and lists included, in a code fence in file/clip-*.md and leave a link. \
 `%c:<name>` files a saved clip instead of the live clipboard, and `%c:<name>!` \
 files one saved as a file; a saved clip that is missing or changed refuses and \
-is never replaced by the live clipboard. Counted history is \
+is never replaced by the live clipboard. A final `*` (`%c*`, `%c<N>!*`) asks \
+an editor to read the clipboard while you type, through `bob capture-rewrite \
+--expand-clip`; capture refuses a star that is still there and reads nothing. \
+Counted history is \
 used only when its newest entry matches the live clipboard within a 1.5-second \
 wait, and otherwise the capture refuses. `%n` files the item as a Pomodoro note (see below) and \
 composes with `%c`. `%l` on a parent-named URL item queues the reference with companion audio \

@@ -216,6 +216,7 @@ anything is written, and any failure rolls the whole batch back.
 | `%c` / `%c<N>` | Capture clipboard content as child bullets (`%c` is one live value; `%c3` is three) |
 | `%c!` / `%c<N>!` | Save each clipboard value's text as a linked file (`%c3!` saves three) |
 | `%c:<name>` / `%c:<name>!` | Use a [saved clip](#saved-clips) instead of the live clipboard |
+| `%c*` / `%c<N>*` / `%c!*` | [Read the clipboard while you type](#expand-a-clip-while-you-type) instead of at capture |
 | `%t` | Mark the draft's first item as a template; its rows follow the first blank line |
 | `%` | Incomplete directive: add `%c`, `%n`, `%t`, `%l`, `%s`, `%z`, `%p`, `%f`, `%o:<tag>` or write `\%` to keep a literal `%` |
 | bare `#` / `%` | Open the task-type or directive menu with no row preselected |
@@ -1636,7 +1637,7 @@ problem in draft order and writes nothing:
 | `template_unterminated_quote` | Quoted field has no closing quote |
 | `template_row_arity` | Template row 3 (line 7) has 4 fields but the template uses `{0}`–`{2}` |
 | `template_global_declaration` | A template draft can't declare `@@` destinations; put the destination in the template line |
-| `template_clipboard` | A template can't capture the clipboard: `%c` would repeat once per row. `capture-templates save` refuses a saved clip in the template with this code too |
+| `template_clipboard` | A template can't capture the clipboard: `%c` would repeat once per row. `capture-templates save` refuses a saved clip or a `%c*` in the template with this code too |
 | `template_session_operator` | A template can't drive the Pomodoro session; capture `=`, `x`, `+N`, and `++N` on their own |
 | `template_too_large` | Expanded template exceeds the 1 MiB limit |
 | `template_row_incomplete` | `capture-parse` reports an incomplete expanded item on its row |
@@ -2110,6 +2111,7 @@ the token and the edge.
 | `%c<N>` (N ≥ 2) | content | Live clipboard plus history, N values in all. `%c1` is `%c` |
 | `%c!` / `%c<N>!` | content | The same values, each saved as [a linked file](#clipboard-as-a-file). `%c1!` is `%c!` |
 | `%c:<name>` / `%c:<name>!` | content | The [saved clip](#saved-clips) with that name. The final `!` belongs to clips saved as files |
+| `%c*` / `%c<N>*` / `%c!*` / `%c<N>!*` | content | An editor [reads the clipboard now](#expand-a-clip-while-you-type). Capture refuses a star that is still there (`clip_not_expanded`) |
 | `%n` | item | Capture the item as a plain-text note on a Pomodoro, or create a notebook on a complete `@parent^id@` caret seal |
 | `%t` | item | Mark this item as the draft's template; see [Bulk templates](#bulk-templates) |
 | `%l` | item | Queue a routed reference with companion audio (`URL %l @route`) |
@@ -2128,9 +2130,9 @@ the token and the edge.
 | `s:<N>`, `z:<when>`, `$<N>`, `p:<N>` | retired | Teaching refusals with rewrites to `%s<N>`, `%z<when>`, `%p<N>` |
 
 `%c0`, a leading zero (`%c01`), and a count that overflows `usize` are
-invalid (`unknown_directive`), with or without `!`. The count comes first,
-then one `!`: `%c!3` refuses with a rewrite to `%c3!`, and `%c!!` with one to
-`%c!`. After `%c:` comes one whole saved clip name, then at most one `!`. A
+invalid (`unknown_directive`), with or without `!` and `*`. The count comes
+first, then one `!`, then one `*`: `%c!3` refuses with a rewrite to `%c3!`,
+`%c!!` with one to `%c!`, and `%c*!` with one to `%c!*`. After `%c:` comes one whole saved clip name, then at most one `!`. A
 missing or malformed name (`%c:`, `%c:text`) refuses and points to `%c*`, and a
 `*` after the name refuses because the clip is already saved. The malformed task forms `%f1`–`%f9`, `%s01`,
 `%p01`, `%s:3`, `%p:2`, `%z:1530`, `%sx`, `%px`, `%p0`, `%o1`, `%ox`, and
@@ -2173,6 +2175,8 @@ content there:
   [Clipboard as a file](#clipboard-as-a-file).
 - `%c:<name>` files a clip saved earlier, whatever is on the clipboard now. See
   [Saved clips](#saved-clips).
+- `%c*`, `%c<N>*`, and `%c!*` read the clipboard while you type. See
+  [Expand a clip while you type](#expand-a-clip-while-you-type).
 
 Capture JSON includes top-level `clip_sha256` when it reads clipboard values or
 saved clips. This is the lowercase SHA-256 of the UTF-8 JSON encoding of the
@@ -2215,9 +2219,10 @@ probe cannot place, the detail stays the count hint
 (`` Add a count, such as `%c3`, to paste the last three clips. ``).
 
 A bare `%` lists one Clip row. Typing `%c` adds the **As a file** row (`%c!`)
-right below it, and typing `%c!` leaves only that row. Its detail names the
-same destination and hints at `%c3!`. Where `%c` would refuse, both rows are
-disabled with the same sentence.
+and the **Expand now** row (`%c*`) below it, and typing `%c!` or `%c*` leaves
+only that row. Each detail names the same destination and hints at `%c3!` or
+`%c3*`. Where `%c` would refuse, every clip row is disabled with the same
+sentence.
 
 Counted history comes from one clipboard manager, newest first, in the
 manager's own most-recently-used order — matching what its viewer shows —
@@ -2409,11 +2414,63 @@ two-line clipboard writes:
 
 See [Clipboard notes](#clipboard-notes).
 
+#### Expand a clip while you type
+
+`%c` reads the clipboard when you capture. Add `*` to read it while you type
+instead, so you can copy something else before you capture. `%c*` reads the
+current value, `%c3*` the last three, and `%c!*` saves the text as a file.
+
+The star needs an editor. When you type it, or pick **Expand now** from the `%`
+menu, the editor runs [`bob capture-rewrite --expand-clip`](#bob-capture-rewrite).
+Bob reads the clipboard once and changes the draft in one of two ways:
+
+- Short plain text becomes ordinary bullets where `%c` would have put them. You
+  can edit them like any others.
+- Anything else becomes a [saved clip](#saved-clips): `%c:<name>` takes the
+  star's place.
+
+For example, copy these two lines:
+
+```text
+assertion failed: left == right
+at tests/cli/capture/clip.rs:88
+```
+
+Then type `Fix flaky test @dev %c*`. The draft becomes:
+
+```text
+Fix flaky test @dev
+- assertion failed: left == right
+- at tests/cli/capture/clip.rs:88
+```
+
+Bob writes bullets only for a new task or note with its own text, for at most
+2,000 characters, and only when the new draft captures exactly what `%c` would
+have. These become a saved clip instead:
+
+- copied files, and every clip with `!`
+- text that means something else once it is typed, such as `ask bob @work`,
+  `[ ] item`, `**Title**`, or two spaces between words
+- a clip anywhere else, such as under an existing task, a requirement, or a
+  drawer, or in a record, notebook, or Work Log
+
+To give each item in one draft its own clip, copy something, type its star, and
+repeat for the next item. Then capture them all together.
+
+If Bob can't expand a star, the draft stays as you typed it, nothing is saved,
+and the editor says why. Fix that, then retype the star to try again. Where `%c`
+is refused, `%c*` is refused for the same reason and reads nothing.
+
+A star that was never expanded doesn't read the clipboard later. `capture-parse`,
+the dry run, and the capture all refuse it with `clip_not_expanded`. Retype the
+star to expand it, or delete the star to use a plain `%c`.
+
 #### Saved clips
 
 A saved clip is one or more clipboard values kept outside the vault, so a draft
-can still use them after you copy something else. No capture spelling saves one
-yet; `%c:<name>` uses one that is already saved.
+can still use them after you copy something else.
+[`%c*`](#expand-a-clip-while-you-type) saves one when the clipboard can't become
+bullets, and `%c:<name>` uses one that is already saved.
 
 `%c:<name>` works wherever `%c` does and writes the same lines, links, and
 files that `%c` or `%c<N>` would have written for those values. For example,
@@ -2433,9 +2490,6 @@ what to do:
 | The saved clip is damaged, or a newer `bob` wrote it | The same |
 | An attachment moved or changed since the clip was saved | The same |
 | The final `!` doesn't match how the clip was saved | Add or remove the `!`, as the message shows |
-
-`%c*` will save the current clipboard and use it, but Bob doesn't accept it yet.
-Until then, copy again and use a plain `%c` (or `%c!`).
 
 `capture-parse` and `capture-complete` never open saved clips, so they accept a
 well-formed name whether or not the clip exists.
@@ -9570,7 +9624,7 @@ merge hand-off offer rows, omitted when empty) and `repaired_files[]`;
 ordinary items omit the empty fields. Merge-only offers get their own Pull-In
 copy (`Link “T” in place of “S”` / `Link “T” in place of N merged tasks`), and
 the CLI's dependent rows print titles from `consequences`.
-`capture-parse` and `capture-complete` report grammar revision 56. Grammar 56 adds [saved clips](#saved-clips): `%c:<name>` and `%c:<name>!`, refused as `unknown_directive` before. Every complete `%c` span also carries `clip: {source, file, count?}`. Grammar 55 adds the `!` file modifier to `%c` and `%c<N>`: `%c!` saves the clipboard text [as a linked file](#clipboard-as-a-file). Its `directive` span covers the whole token, and `count` still reports only N ≥ 2. Earlier grammars refused it as `unknown_directive`. Grammar 54 lets `%sase:<machine>` name a configured machine, reported as a `sase_machine` span, and leaves the recipe after its one separating space. With two or more configured machines, typing `%sa` or picking its CAPTURE AS row stops at the colon, where the [MACHINE menu](#machine-menu) opens. Grammar 53 admits draft-local reference targets: `&`, `*`, `~`, and `~~` accept `-` for the previous task item and `^id` for a named draft task, reported as `draft_ref` with the resolved item, text, and span, and a trailing `^id` on a standalone task item without an inline `@route` names the new task. `bob capture` wires draft refs in both directions before any write exactly like the matching explicit locators (referenced tasks mint their `^id` at birth, JSON reports `in_draft` with the draft item, and human previews read `· this capture`). Grammar 53 also retires `#agent_plan` and `#agent_research` from capture, refuses their `%o:` directives with `retired_agent_tag`, and teaches the recipe replacement without rewriting the draft. It also paints `%sase:`, `%sase!`, and unfinished `%sase` as `directive` spans over the marker bytes, expands typing `%sa` on an eligible task line to an empty `%sase:` recipe, and offers that same row from the CAPTURE AS menu after Tag. Grammar 52 accepts `%sase: <tail>` and standalone child ```` ```sase ```` fences as opaque SASE recipe payloads on new tasks, and set/replace/clear edits on an explicit open `@route+id` target. The writer places recipes in Zone 3; dry-run previews include the prior block state and exact changed task rows. `capture-parse` exposes `sase_block_payload` spans over payload bytes only, with zero-based half-open UTF-8 offsets and a `sase_payload_source` mapping for structural indentation and line endings. Completion and rewrites stay inert inside recipe payloads. Grammar 51 admits marker-only `@route+id %o:<tag>` as mode `task_tag`, a guarded tag-only edit of one open existing task. It preserves task status and all other task data; bare `@route+id` remains Ensure Next. Grammar 50 replaces `%o` and `%a` with one `%o:<tag>` task directive (see [Tags](#tags)), which writes a catalog tag onto the new task its line creates in typed order. Bare `%o` no longer writes `#off`: it and an empty `%o:` are incomplete (`needs: ["task_tag"]`; `incomplete_task_tag`, with a `%o:off` rewrite on bare `%o`). `%a` refuses with `retired_agent_marker` and rewrites to `%o:agent`. The `off_clock` and `agent_request` spans become `task_tag_sigil` plus `task_tag`, and the new codes are `tag_not_configured`, `tag_bob_owned`, `incomplete_task_tag`, `retired_agent_marker`, `retired_agent_tag`, `tag_conflict`, and `misplaced_task_tag`. Grammar 49 adds the `%a` agent request task directive, which writes `#agent` onto the new task its line creates (previously `%a` was an unknown directive), and reserves the exact `#agent`, `#agent_plan`, and `#agent_research` tags at the item edge so they are never task types. Grammar 48 makes an exact `+stem` at the token end open with no row selected and returns record-ref `group` as a label with a separate `group_key`. Grammar 47 claims first-level record `- #selector` section groups, reports their `record_section` spans and needs, and resolves or creates the matching record H2; `/` aliases this menu at the bullet start. Grammar 46 recognizes configured single-digit route scopes at ordinary local route slots, reports `route_scope` spans needing a route, and refuses unresolved scopes before capture writes. Grammar 45 claims `record_ref` for `+` on record note text before `task_parent`, gives `,` its own `record_ref` alias id, and stops the task-type, `/`, and `=` relation menus from opening on record note text. Grammar 44 admits `+stem` record refs in record note text; previously a `+` token there was `record_marker_unsupported`. Grammar 43 restores whole-draft `/query` and `//query` as Go To and makes `\query` and `\\query` ordinary capture text. The item-start alias keys are rewrite-only: an empty task-item start's `\` types `#` and `.` types `@`; `/` is not an alias at an empty task-item start (see the Sigil alias section below). Grammar 42 moved Go To Tasks to a whole-draft `\` and Go To Notes to `\\`, retired slash queries, and made an empty-item-start `/` type `#`. Grammar 41 scopes `%c` to its physical line: every line's clipboard request files beneath its own anchor, and a bullet holding only `%c` is a slot the clipboard rows replace; previously `%c` was item-wide and every child site folded onto the parent line. Grammar 40 admits the inline Work Log star `x * <text>` (and the incomplete `x *`) on close and past lines; previously a leading `*` was a stray-marker error and a lone trailing one opened the Blocks picker. Grammar 39 admits all-link tails (`@route:id` or `^route:id`) on past recording parent lines, with route and block-ID spans in the editor. Link-local session modifiers are refused; Work Log text stays in authored child bullets. Grammar 38 admits four-digit clock pins (`x=~HHMM` / `x=~HHMM+`) on past recordings; three-or-more-digit suffixes were previously reserved. Grammar 37 adds the `%o` off-clock task directive, which writes `#off` onto the new task its line creates; previously `%o` was an unknown directive. Grammar 36 adds the fresh `%f` / `%f0` task directives, which previously were unknown. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives, retiring trailing `s:<N>`, `$<N>`, and `z:<when>` with rewrites. Grammar 34 admits authored child bullets under note-less existing-task links as notes, drawers, and requirements. Grammar 33 adds the terminal `%z<when>` task snooze marker. Grammar 32 retires ALL-CAPS drawer structure: plain uppercase bullets remain ordinary content, while `capture-parse` can report the nonblocking `caps_drawer_retired` warning for a catalog-key match. Grammar 31 claims a whole-draft `@route^id` as mode `task_goto` with an additive `goto` payload. Grammar 30 admits whole-bold container drafts for task drawers, project-note sections, `%n` notebook seeds, and record groups; it adds `drawer_marker` and title-only `drawer_bullet` spans. Grammar 29 admits [requirement bullets](#requirement-bullets) with `req_marker` spans and the `req_in_drawer`, `req_parent`, `req_state`, and `req_depth` refusals. Grammar 28 claims whole-draft `//query` as Go To Notes. Grammar 19
+`capture-parse` and `capture-complete` report grammar revision 57. Grammar 57 adds a final `*` to the live `%c` spellings: `%c*` asks an editor to [read the clipboard now](#expand-a-clip-while-you-type). Its span reports `clip.source: "pending"`, and one that was never expanded is a `clip_not_expanded` error. Earlier grammars refused it as `unknown_directive`. Grammar 56 adds [saved clips](#saved-clips): `%c:<name>` and `%c:<name>!`, refused as `unknown_directive` before. Every complete `%c` span also carries `clip: {source, file, count?}`. Grammar 55 adds the `!` file modifier to `%c` and `%c<N>`: `%c!` saves the clipboard text [as a linked file](#clipboard-as-a-file). Its `directive` span covers the whole token, and `count` still reports only N ≥ 2. Earlier grammars refused it as `unknown_directive`. Grammar 54 lets `%sase:<machine>` name a configured machine, reported as a `sase_machine` span, and leaves the recipe after its one separating space. With two or more configured machines, typing `%sa` or picking its CAPTURE AS row stops at the colon, where the [MACHINE menu](#machine-menu) opens. Grammar 53 admits draft-local reference targets: `&`, `*`, `~`, and `~~` accept `-` for the previous task item and `^id` for a named draft task, reported as `draft_ref` with the resolved item, text, and span, and a trailing `^id` on a standalone task item without an inline `@route` names the new task. `bob capture` wires draft refs in both directions before any write exactly like the matching explicit locators (referenced tasks mint their `^id` at birth, JSON reports `in_draft` with the draft item, and human previews read `· this capture`). Grammar 53 also retires `#agent_plan` and `#agent_research` from capture, refuses their `%o:` directives with `retired_agent_tag`, and teaches the recipe replacement without rewriting the draft. It also paints `%sase:`, `%sase!`, and unfinished `%sase` as `directive` spans over the marker bytes, expands typing `%sa` on an eligible task line to an empty `%sase:` recipe, and offers that same row from the CAPTURE AS menu after Tag. Grammar 52 accepts `%sase: <tail>` and standalone child ```` ```sase ```` fences as opaque SASE recipe payloads on new tasks, and set/replace/clear edits on an explicit open `@route+id` target. The writer places recipes in Zone 3; dry-run previews include the prior block state and exact changed task rows. `capture-parse` exposes `sase_block_payload` spans over payload bytes only, with zero-based half-open UTF-8 offsets and a `sase_payload_source` mapping for structural indentation and line endings. Completion and rewrites stay inert inside recipe payloads. Grammar 51 admits marker-only `@route+id %o:<tag>` as mode `task_tag`, a guarded tag-only edit of one open existing task. It preserves task status and all other task data; bare `@route+id` remains Ensure Next. Grammar 50 replaces `%o` and `%a` with one `%o:<tag>` task directive (see [Tags](#tags)), which writes a catalog tag onto the new task its line creates in typed order. Bare `%o` no longer writes `#off`: it and an empty `%o:` are incomplete (`needs: ["task_tag"]`; `incomplete_task_tag`, with a `%o:off` rewrite on bare `%o`). `%a` refuses with `retired_agent_marker` and rewrites to `%o:agent`. The `off_clock` and `agent_request` spans become `task_tag_sigil` plus `task_tag`, and the new codes are `tag_not_configured`, `tag_bob_owned`, `incomplete_task_tag`, `retired_agent_marker`, `retired_agent_tag`, `tag_conflict`, and `misplaced_task_tag`. Grammar 49 adds the `%a` agent request task directive, which writes `#agent` onto the new task its line creates (previously `%a` was an unknown directive), and reserves the exact `#agent`, `#agent_plan`, and `#agent_research` tags at the item edge so they are never task types. Grammar 48 makes an exact `+stem` at the token end open with no row selected and returns record-ref `group` as a label with a separate `group_key`. Grammar 47 claims first-level record `- #selector` section groups, reports their `record_section` spans and needs, and resolves or creates the matching record H2; `/` aliases this menu at the bullet start. Grammar 46 recognizes configured single-digit route scopes at ordinary local route slots, reports `route_scope` spans needing a route, and refuses unresolved scopes before capture writes. Grammar 45 claims `record_ref` for `+` on record note text before `task_parent`, gives `,` its own `record_ref` alias id, and stops the task-type, `/`, and `=` relation menus from opening on record note text. Grammar 44 admits `+stem` record refs in record note text; previously a `+` token there was `record_marker_unsupported`. Grammar 43 restores whole-draft `/query` and `//query` as Go To and makes `\query` and `\\query` ordinary capture text. The item-start alias keys are rewrite-only: an empty task-item start's `\` types `#` and `.` types `@`; `/` is not an alias at an empty task-item start (see the Sigil alias section below). Grammar 42 moved Go To Tasks to a whole-draft `\` and Go To Notes to `\\`, retired slash queries, and made an empty-item-start `/` type `#`. Grammar 41 scopes `%c` to its physical line: every line's clipboard request files beneath its own anchor, and a bullet holding only `%c` is a slot the clipboard rows replace; previously `%c` was item-wide and every child site folded onto the parent line. Grammar 40 admits the inline Work Log star `x * <text>` (and the incomplete `x *`) on close and past lines; previously a leading `*` was a stray-marker error and a lone trailing one opened the Blocks picker. Grammar 39 admits all-link tails (`@route:id` or `^route:id`) on past recording parent lines, with route and block-ID spans in the editor. Link-local session modifiers are refused; Work Log text stays in authored child bullets. Grammar 38 admits four-digit clock pins (`x=~HHMM` / `x=~HHMM+`) on past recordings; three-or-more-digit suffixes were previously reserved. Grammar 37 adds the `%o` off-clock task directive, which writes `#off` onto the new task its line creates; previously `%o` was an unknown directive. Grammar 36 adds the fresh `%f` / `%f0` task directives, which previously were unknown. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives, retiring trailing `s:<N>`, `$<N>`, and `z:<when>` with rewrites. Grammar 34 admits authored child bullets under note-less existing-task links as notes, drawers, and requirements. Grammar 33 adds the terminal `%z<when>` task snooze marker. Grammar 32 retires ALL-CAPS drawer structure: plain uppercase bullets remain ordinary content, while `capture-parse` can report the nonblocking `caps_drawer_retired` warning for a catalog-key match. Grammar 31 claims a whole-draft `@route^id` as mode `task_goto` with an additive `goto` payload. Grammar 30 admits whole-bold container drafts for task drawers, project-note sections, `%n` notebook seeds, and record groups; it adds `drawer_marker` and title-only `drawer_bullet` spans. Grammar 29 admits [requirement bullets](#requirement-bullets) with `req_marker` spans and the `req_in_drawer`, `req_parent`, `req_state`, and `req_depth` refusals. Grammar 28 claims whole-draft `//query` as Go To Notes. Grammar 19
 refuses an operator-only first-line body after an existing-task link start,
 teaching a glued later-start `+` for a single `++[N]` operator. Grammar 18
 treats trailing `+` after a bare start name as later-start timing (`=fix2+`,
@@ -11244,7 +11298,7 @@ entry's log matches (an unnumbered inline entry becomes a positional bullet
 whose `index` is omitted). The field is omitted when empty, so every other
 draft's JSON stays byte-identical, and the grammar revision is unchanged.
 
-Grammar 56 adds the saved clip tokens `%c:<name>` and `%c:<name>!`, and `clip: {source, file, count?}` on every complete `%c` span. Grammar 55 adds the `!` file modifier to `%c` and `%c<N>`. Grammar 41 scopes `%c` to its physical line: every line's clipboard request files beneath its own anchor, and a bullet holding only `%c` is a slot the clipboard rows replace. Grammar 40 admits the inline Work Log star `x * <text>` (and the incomplete `x *`) on close and past lines. Grammar 39 admits all-link tails (`@route:id` or `^route:id`) on past recording parent lines. Grammar 38 admits four-digit clock pins (`x=~HHMM` / `x=~HHMM+`) on past recordings. Grammar 37 adds the `%o` off-clock task directive. Grammar 36 adds the fresh `%f` / `%f0` task directives. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives. Grammar 34 admits authored child bullets under a note-less existing-task link
+Grammar 57 adds a final `*` to the live `%c` spellings, reported as `clip.source: "pending"` with a `clip_not_expanded` error. Grammar 56 adds the saved clip tokens `%c:<name>` and `%c:<name>!`, and `clip: {source, file, count?}` on every complete `%c` span. Grammar 55 adds the `!` file modifier to `%c` and `%c<N>`. Grammar 41 scopes `%c` to its physical line: every line's clipboard request files beneath its own anchor, and a bullet holding only `%c` is a slot the clipboard rows replace. Grammar 40 admits the inline Work Log star `x * <text>` (and the incomplete `x *`) on close and past lines. Grammar 39 admits all-link tails (`@route:id` or `^route:id`) on past recording parent lines. Grammar 38 admits four-digit clock pins (`x=~HHMM` / `x=~HHMM+`) on past recordings. Grammar 37 adds the `%o` off-clock task directive. Grammar 36 adds the fresh `%f` / `%f0` task directives. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives. Grammar 34 admits authored child bullets under a note-less existing-task link
 (`@route:id` or `^route:id`) as task notes, drawers, and requirements; link
 closes continue to refuse children. Grammar 33 adds the terminal `%z<when>` task snooze marker. A recognized
 marker adds one full-token `spans[]` entry with `kind: "snooze"`; its
@@ -11588,10 +11642,10 @@ reference, exact `URL %l` adds
 `task` so parse and capture always agree. A complete `%c` span, in any spelling,
 has kind `directive` with `directive: "clip"` (and `count` when N > 1) plus an
 additive `anchor: {line, kind, text}` naming the item that owns the site. It also
-carries `clip: {source, file, count?}`. `source` is `"live"`, or `"pinned"` for a
-saved clip, and `file` is true when the token ends in `!`. This `count` is always
-given for a live clip (1 for `%c`) and omitted for a saved one, because parsing
-never opens it. A malformed token has no `clip`.
+carries `clip: {source, file, count?}`. `source` is `"live"`, `"pinned"` for a
+saved clip, or `"pending"` for a `%c*` that no editor expanded, and `file` is
+true when the token has a `!`. This `count` is always given for a live or pending
+clip (1 for `%c`) and omitted for a saved one, because parsing never opens it. A malformed token has no `clip`.
 Grammar 41 anchors each clip span to its owning line: the parent line's anchor for a parent `%c`, and the child bullet's own `{line, kind, text}` anchor for a child-line `%c`. A bare
 `%` span is kind `directive` with need `directive`. A solo `@route:block-id…` item reports
 `pomodoro_link` with the `pomodoro_route` / `pomodoro_block_id` /
@@ -11998,7 +12052,7 @@ usual `{"ok": false, "error": "…"}` envelope.
 ## `bob capture-rewrite`
 
 ```bash
-bob capture-rewrite [-c|--cursor N] [-f|--format human|json] [--] [TEXT]...
+bob capture-rewrite [-c|--cursor N [-C|--expand-clip]] [-f|--format human|json] [--] [TEXT]...
 ```
 
 Applies the capture grammar's automatic draft rewrites -- the
@@ -12006,7 +12060,8 @@ task-tag colon insertion, block-ID separator toggle, relation-label pipe attach,
 sigil aliases, global destination collapse, relation direction toggle,
 requirement marker expansion, drawer marker expansion, and bare `@@` absorption
 -- and reports the
-resulting edits, cursor, and a human summary. It is read-only and takes no `--bob-dir`: rewrites are lexical
+resulting edits, cursor, and a human summary. It takes no `--bob-dir`. Without
+`--expand-clip` it is read-only, and rewrites are lexical
 except for bounded route-policy reads.
 When the byte before `--cursor` is `/` at a first-level bullet start
 (`- /`), it reads notebook route frontmatter from the configured vault
@@ -12025,8 +12080,9 @@ text aliases `+` as `record_ref` and a typed `+` teaches the `record_ref`
 tip. When an exact `%sa` ends at `--cursor` where the marker could expand, it
 reads the config and the notes the draft's routes name, exactly as the
 `capture-complete` menu does. Every other rewrite never opens the vault, never
-reads the clipboard or the
-URL routing config, and never touches the filesystem. `bob capture-parse` reads that config unless
+reads the
+URL routing config, and never touches the filesystem. Only `--expand-clip`, which
+does nothing else, reads the clipboard. `bob capture-parse` reads that config unless
 `--no-ref` is set; see [above](#bob-capture-parse).
 If `TEXT` is omitted and stdin is piped, it reads the complete piped stdin
 stream. Missing `TEXT`, invalid options, or a cursor outside `TEXT` or
@@ -12206,6 +12262,54 @@ typing `#`, `%`, `+`, or `{` right after `%sase:` inserts one space before it:
 `Fix sink %sase:#` becomes `Fix sink %sase: #`, which keeps the default
 machine. The recipe bytes stay as typed. The rule is `space_sase_recipe`.
 Without a choice of machines the glued form is left alone.
+
+**Clip expansion.** With `--cursor` and `-C/--expand-clip`, a whole `%c*`,
+`%c<N>*`, `%c!*`, or `%c<N>!*` that ends at the cursor reads the clipboard once
+and becomes bullets or a saved clip, as
+[Expand a clip while you type](#expand-a-clip-while-you-type) describes. The rule
+is `expand_clip`. It returns one edit and a `summary`, and the cursor lands after
+the last bullet or the saved clip's name:
+
+```bash
+bob capture-rewrite -C -c 15 -f json -- 'Fix it @dev %c*'
+```
+
+```json
+{
+  "ok": true,
+  "schema_version": 1,
+  "input": "Fix it @dev %c*",
+  "text": "Fix it @dev\n- copied line",
+  "changed": true,
+  "cursor": 25,
+  "rule": "expand_clip",
+  "edits": [
+    { "range": { "start": 11, "end": 15 }, "replacement": "\n- copied line" }
+  ],
+  "summary": "Added 1 bullet from the clipboard"
+}
+```
+
+This mode applies no other rewrite, and no other mode expands a star. Pass `-C`
+only when the user types the star or picks a menu row whose
+[`continuation.rewrite`](#bob-capture-complete) is true. Never pass it for pasted
+text or on every keystroke, because it reads the clipboard and can save a clip.
+
+An escaped star (`\%c*`), a mid-line one, and one in code, a recipe, or a record
+field value are text, so the reply is an ordinary `changed: false`. When a star
+can't be expanded, the reply also has a `notice_code`, and `notices` say what
+happened and what to do. The draft is unchanged and nothing is saved:
+
+| `notice_code` | Meaning |
+| --- | --- |
+| `clipboard_empty` | The clipboard holds no text |
+| `clipboard_unavailable` | The clipboard command failed or took too long |
+| `clipboard_history_…` | A counted read failed; see the [history codes](#clipboard) |
+| `clip_unusable`, `attachment_too_large` | Bob can't file the value, such as a copied path that no longer exists |
+| `clip_not_saved` | The saved clip couldn't be written |
+| `clip_not_placed` | A saved clip wouldn't land where `%c` would |
+| `clip_in_open_text` | The star follows an unclosed `[[` or `` ` `` |
+| Any other code | `%c` is refused there with the same code, and nothing was read |
 
 **Sigil alias.** With `--cursor`, typing `.` immediately after `@route`
 becomes `^`, and typing `;` there becomes `:` when the candidate opens the
@@ -12464,7 +12568,7 @@ JSON output is a single versioned object:
 
 `rule` is `insert_task_tag_colon`, `switch_block_id_separator`,
 `attach_relation_label`, `toggle_relation_direction`, `expand_req_marker`,
-`expand_sigil_alias`, `collapse_global_destination`, `absorb_local_marker`, or
+`expand_clip`, `expand_sigil_alias`, `collapse_global_destination`, `absorb_local_marker`, or
 `absorb_declaration`,
 omitted when nothing changed. `cursor` is present only when `--cursor` was
 supplied and is mapped through every edit. The task-tag colon insertion lands
@@ -12479,7 +12583,8 @@ rewritten `@@<payload>` token.
 `edits` index `input`, are sorted by `start`, never overlap, and applying
 them left-to-right yields `text`; `text` always equals `input` when
 `changed` is `false`. `summary` is omitted when nothing changed; `notices`
-is omitted when empty. Human output prints a header naming the rule, the
+is omitted when empty, and `notice_code` appears only when a `%c*` could not be
+expanded. Human output prints a header naming the rule, the
 before/after draft, the summary, and any notices; when nothing changed it
 prints a dim `no rewrite` line plus the notices, then one dim
 `tip  next time . → @ after a word` line when a typing tip is proved.
@@ -13052,7 +13157,12 @@ the Add block ID flow. See
 
 A bare `%` opens the `directive` context. The Item group comes first:
 Clip (`%c`), Pomodoro note (`%n`), Template (`%t`), then Listen (`%l`) only
-on a bare-URL reference item. A Task group follows: Fresh (`%f`), Schedule
+on a bare-URL reference item. Typing `%c` adds As a file (`%c!`) and Expand now
+(`%c*`) after Clip. An enabled Expand now row carries
+`continuation: {cursor, next_missing_field: false, rewrite: true}`: insert the
+row, then run [`capture-rewrite --expand-clip`](#bob-capture-rewrite) at
+`continuation.cursor`, right after the star. `rewrite` is omitted everywhere
+else. A Task group follows: Fresh (`%f`), Schedule
 (`%s`), Snooze (`%z`), Priority (`%p`), Tag (`%o`, row kind `task_tag`), then
 SASE recipe (`%sase:`) when the shared empty-recipe proof accepts the site.
 The SASE row appears after Tag when present, including after `%o:agent` on a

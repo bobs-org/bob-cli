@@ -266,9 +266,11 @@ theme refs; if the catalog is unavailable, parsing still succeeds without \
 those refs. It never writes to the vault or reads the clipboard, and takes no \
 --bob-dir. A '%c' directive still succeeds without reading the clipboard, and \
 '%c:<name>' without opening the saved clip. Each complete '%c' span carries \
-`clip: {source, file, count?}`: `source` is `live` or `pinned` (a saved \
-clip), `file` is true with a final `!`, and `count` is given for live clips only.\n\n\
-Success JSON reports `grammar: 56` for the capture-language revision while \
+`clip: {source, file, count?}`: `source` is `live`, `pinned` (a saved clip), \
+or `pending` (a '%c*' that no editor expanded, also a `clip_not_expanded` \
+error), `file` is true with a `!`, and `count` is given unless the clip is \
+saved.\n\n\
+Success JSON reports `grammar: 57` for the capture-language revision while \
 `schema_version` stays 1. A marker-only `@route+id %o:<tag>` reports \
 `mode: \"task_tag\"` for a tag-only edit of one open existing task; bare \
 `@route+id` remains Ensure Next. A `%o:<tag>` directive reports a `task_tag_sigil` \
@@ -1273,10 +1275,11 @@ fn is_no_parse_project_note(
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct ClipSpanJson {
     /// `"live"` reads the clipboard at capture; `"pinned"` never does.
+    /// `"pending"` is a star no editor has expanded, which capture refuses.
     source: &'static str,
     /// Whether `!` files the text as a linked note.
     file: bool,
-    /// Clipboard values read. Omitted for a saved clip, whose file knows.
+    /// Clipboard values asked for. Omitted for a saved clip, whose file knows.
     #[serde(skip_serializing_if = "Option::is_none")]
     count: Option<usize>,
 }
@@ -1289,6 +1292,7 @@ impl ClipSpanJson {
             source: match request.source {
                 ClipSource::Current | ClipSource::History { .. } => "live",
                 ClipSource::Pinned(_) => "pinned",
+                ClipSource::Pending { .. } => "pending",
             },
             file: request.as_file,
             count: request.count(),
@@ -1341,11 +1345,11 @@ pub(crate) struct CaptureParseSpan {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) section_action: Option<&'static str>,
     /// Named directive (`"clip"`, `"note"`, `"listen"`). Present on a
-    /// complete `%c` / `%c<N>` / `%c:<name>` (with or without `!`), `%n`, or
+    /// complete `%c` / `%c<N>` / `%c:<name>` (with or without `!` and `*`), `%n`, or
     /// `%l` token; omitted for a bare `%` and for unknown tokens.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) directive: Option<&'static str>,
-    /// History count for `%c<N>` / `%c<N>!` when N ≥ 2. Omitted for one
+    /// History count for `%c<N>` in any spelling when N ≥ 2. Omitted for one
     /// live value (`%c`, `%c1`, `%c!`) and for a saved clip.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) count: Option<usize>,
@@ -1360,7 +1364,7 @@ pub(crate) struct CaptureParseSpan {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) depth: Option<u8>,
     /// Owning-line wire anchor on a complete `%c` / `%c<N>` / `%c:<name>`
-    /// span, with or without `!`.
+    /// span, with or without `!` and `*`.
     /// The parent line's anchor for a parent `%c`, and the child bullet's
     /// own anchor for a child-line `%c`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2351,6 +2355,15 @@ impl CaptureParseResult {
         ) && diagnostic.code != "template_clipboard"
         {
             refusal_diagnostics.push(diagnostic);
+        }
+        // A template takes no `%c` at all, so expanding one would not help.
+        if refusal_diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "template_clipboard")
+        {
+            diagnostics.retain(|diagnostic| {
+                diagnostic.code != capture_language::CLIP_NOT_EXPANDED_CODE
+            });
         }
         diagnostics.extend(refusal_diagnostics);
         diagnostics.extend(incomplete_diagnostics);
@@ -5489,8 +5502,37 @@ record:
             assert_eq!(span["count"].is_null(), token != "%c3", "{token}");
             assert_eq!(span["anchor"]["text"], "Fix thing", "{token}");
         }
+        for (token, clip) in [
+            (
+                "%c*",
+                json!({"source": "pending", "file": false, "count": 1}),
+            ),
+            (
+                "%c3!*",
+                json!({"source": "pending", "file": true, "count": 3}),
+            ),
+        ] {
+            let value = json(&format!("Fix thing {token}"));
+            let span = value["spans"]
+                .as_array()
+                .expect("spans")
+                .iter()
+                .find(|span| span["directive"] == "clip")
+                .expect("clip span");
+            assert_eq!(span["clip"], clip, "{token}");
+            assert_eq!(
+                value["diagnostics"],
+                json!([{
+                    "severity": "error",
+                    "code": "clip_not_expanded",
+                    "message": format!("`{token}` isn't expanded yet: retype the star to expand it now, or remove it to read the clipboard at capture"),
+                    "range": [span["start"], span["end"]],
+                }]),
+                "{token}"
+            );
+        }
         // A malformed token is a clip site that takes nothing yet.
-        for token in ["%c03", "%c:image-7f3a"] {
+        for token in ["%c03", "%c*3", "%c:image-7f3a"] {
             let value = json(&format!("Fix thing {token}"));
             let span = value["spans"]
                 .as_array()
@@ -5500,6 +5542,29 @@ record:
                 .expect("clip span");
             assert_eq!(span["clip"], serde_json::Value::Null, "{token}");
             assert_eq!(value["diagnostics"][0]["code"], "unknown_directive");
+        }
+    }
+
+    #[test]
+    fn a_star_reports_only_the_first_reason_it_cannot_be_captured() {
+        for (draft, codes) in [
+            ("Fix %c*\n- child %c*", vec!["clip_not_expanded"; 2]),
+            ("Fix\n- %c*\n  - under", vec!["slot_with_children"]),
+            ("Fix %c* %c", vec!["duplicate_capture_marker"]),
+            ("Log {0} %c* %t\n\nrow", vec!["template_clipboard"]),
+            ("One %c*\n\nTwo\n- %c*\n  - x", {
+                vec!["clip_not_expanded", "slot_with_children"]
+            }),
+        ] {
+            let value = json(draft);
+            let found = value["diagnostics"]
+                .as_array()
+                .expect("diagnostics")
+                .iter()
+                .filter(|diagnostic| diagnostic["severity"] == "error")
+                .map(|diagnostic| diagnostic["code"].as_str().unwrap_or(""))
+                .collect::<Vec<_>>();
+            assert_eq!(found, codes, "{draft}");
         }
     }
 
@@ -6184,7 +6249,7 @@ record:
         let value = json("Call bank @Cash+");
         assert_eq!(value["ok"], true);
         assert_eq!(value["schema_version"], 1);
-        assert_eq!(value["grammar"], 56);
+        assert_eq!(value["grammar"], 57);
         assert_eq!(value["input"], "Call bank @Cash+");
         assert_eq!(value["body"], "Call bank");
         assert_eq!(value["mode"], "incomplete");
@@ -6257,7 +6322,7 @@ record:
         // "start a list" from it.
         let value = json("@sase");
         assert_eq!(value["ok"], true);
-        assert_eq!(value["grammar"], 56);
+        assert_eq!(value["grammar"], 57);
         assert_eq!(value["mode"], "note_pull");
         assert_eq!(value["route"], "sase");
         assert!(value["section"].is_null());
@@ -7116,7 +7181,7 @@ record:
     fn json_reports_merge_in_wire_shape_and_grammar_34() {
         let value = json("New task < @a+x @b+y");
         assert_eq!(value["ok"], true);
-        assert_eq!(value["grammar"], 56);
+        assert_eq!(value["grammar"], 57);
         assert_eq!(value["schema_version"], 1);
         assert_eq!(value["mode"], "task");
         let merge_in = value.get("merge_in").expect("merge_in");

@@ -160,7 +160,7 @@ fn clip_site_anchors(json: &serde_json::Value) -> Vec<ClipAnchor> {
 }
 
 /// Check one close on every surface, then its `%c!` twin against it, then
-/// the saved-clip twin of each against its live spelling.
+/// the saved-clip and starred twins of each against its live spelling.
 fn assert_worklog_surfaces(
     name: &str,
     draft: &str,
@@ -179,6 +179,19 @@ fn assert_worklog_surfaces(
         let pinned =
             worklog_surfaces(&name, draft, expect_ok, super::spelled_as_pins);
         super::assert_pinned_twin(&name, live, &pinned);
+    }
+    for (name, draft, live) in
+        [(name, draft, &plain), (&file_name, &file_draft, &files)]
+    {
+        let name = format!("{name}-star");
+        let (_temp, vault, day_file) =
+            close_worked_vault(&format!("bob-cli-clip-worklog-{name}"));
+        let bench = super::expand_now::Bench {
+            vault: &vault,
+            day_file: Some(&day_file),
+            now: CLOSE_NOW,
+        };
+        super::expand_now::assert_star_twin(&name, draft, live, &bench);
     }
     plain
 }

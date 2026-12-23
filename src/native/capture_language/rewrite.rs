@@ -78,6 +78,7 @@ pub(crate) enum RewriteRule {
     InsertTaskTagColon,
     ExpandSaseDirective,
     SpaceSaseRecipe,
+    ExpandClip,
 }
 
 impl RewriteRule {
@@ -95,6 +96,7 @@ impl RewriteRule {
             Self::InsertTaskTagColon => "insert_task_tag_colon",
             Self::ExpandSaseDirective => "expand_sase_directive",
             Self::SpaceSaseRecipe => "space_sase_recipe",
+            Self::ExpandClip => "expand_clip",
         }
     }
 }
@@ -3520,7 +3522,8 @@ fn candidate_selects_plain_marker(
     false
 }
 
-pub(super) fn unchanged_rewrite(
+/// `raw_text` as typed, with `notices` explaining why.
+pub(crate) fn unchanged_rewrite(
     raw_text: &str,
     cursor: Option<usize>,
     notices: Vec<String>,

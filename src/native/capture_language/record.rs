@@ -335,6 +335,16 @@ pub(crate) struct RecordNoteLine {
     pub(crate) slot: bool,
 }
 
+impl RecordNoteLine {
+    fn clips(&self) -> Box<dyn Iterator<Item = &ClipRequest> + '_> {
+        Box::new(
+            self.clip
+                .iter()
+                .chain(self.children.iter().flat_map(Self::clips)),
+        )
+    }
+}
+
 /// One note group: an optional bold section header plus the ordered
 /// first-level note lines below it (each with nested note lines).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -385,6 +395,18 @@ pub(crate) struct RecordNoteIntent {
     pub(crate) route_range: (usize, usize),
     pub(crate) title_range: Option<(usize, usize)>,
     pub(crate) stem_range: Option<(usize, usize)>,
+}
+
+impl RecordNoteIntent {
+    /// Every clip site of the item, in draft order.
+    pub(crate) fn clips(&self) -> impl Iterator<Item = &ClipRequest> {
+        self.clip.iter().chain(self.notes.iter().flat_map(|group| {
+            group
+                .section_clip
+                .iter()
+                .chain(group.lines.iter().flat_map(RecordNoteLine::clips))
+        }))
+    }
 }
 
 /// The record target needed to offer section completion even when the
@@ -2153,10 +2175,6 @@ fn record_clip_bullets(intent: &RecordNoteIntent) -> Vec<AuthoredSubBullet> {
     bullets
 }
 
-fn record_line_has_clip(line: &RecordNoteLine) -> bool {
-    line.clip.is_some() || line.children.iter().any(record_line_has_clip)
-}
-
 fn record_clip_span(start: usize, end: usize) -> Span {
     Span {
         start,
@@ -2388,11 +2406,7 @@ pub(crate) fn editor_view_for_claim(
                 }
             }
             spans.sort_by_key(|span| (span.start, span.end));
-            let has_clip = intent.clip.is_some()
-                || intent.notes.iter().any(|group| {
-                    group.section_clip.is_some()
-                        || group.lines.iter().any(record_line_has_clip)
-                });
+            let has_clip = intent.clips().next().is_some();
             RecordEditorView {
                 mode: match intent.action {
                     RecordAction::Create => EditorMode::RecordNote,

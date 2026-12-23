@@ -111,7 +111,8 @@ pub(crate) struct TemplateAnalysis {
 /// Rows are deliberately ignored: the shelf stores definitions, and a user
 /// can fill in the rows after inserting one. Unlike capture-parse's ordinary
 /// idle diagnostics, saving also requires at least one placeholder even when
-/// there are no rows yet, and refuses a saved clip: the shelf outlives it.
+/// there are no rows yet, and refuses a saved clip, which the shelf outlives,
+/// and a `%c*` that nothing would expand.
 pub(crate) fn definition_issue(raw: &str) -> Option<TemplateIssue> {
     let analysis = analyze(raw);
     let block = analysis.block.as_ref();
@@ -157,15 +158,18 @@ pub(crate) fn definition_issue(raw: &str) -> Option<TemplateIssue> {
         ));
     }
     if let Some(block) = block {
-        issues.extend(saved_clip_issues(raw, block));
+        issues.extend(unsaveable_clip_issues(raw, block));
     }
 
     issues.sort_by_key(|issue| (issue.range.start, issue.range.end));
     issues.into_iter().next()
 }
 
-/// One issue per saved clip in the definition's own lines.
-fn saved_clip_issues(raw: &str, block: &TemplateBlock) -> Vec<TemplateIssue> {
+/// One issue per saved or unexpanded clip in the definition's own lines.
+fn unsaveable_clip_issues(
+    raw: &str,
+    block: &TemplateBlock,
+) -> Vec<TemplateIssue> {
     let source = super::sase_block::mask_sase_blocks_in_raw(raw);
     split_physical_lines(&source)
         .iter()
@@ -175,16 +179,21 @@ fn saved_clip_issues(raw: &str, block: &TemplateBlock) -> Vec<TemplateIssue> {
         })
         .flat_map(|(index, line)| {
             let line_number = index + 1;
-            super::directive::saved_clips_in_template_line(
+            super::directive::unsaveable_clips_in_template_line(
                 line,
                 line_number > block.line_start,
             )
             .into_iter()
             .map(move |(range, clip)| {
+                let problem = if clip.is_pending() {
+                    "capture the clipboard"
+                } else {
+                    "use a saved clip"
+                };
                 issue(
                     "template_clipboard",
                     format!(
-                        "template line {line_number}: a template can't use a saved clip: `{}` would repeat once per row",
+                        "template line {line_number}: a template can't {problem}: `{}` would repeat once per row",
                         clip.token()
                     ),
                     range,

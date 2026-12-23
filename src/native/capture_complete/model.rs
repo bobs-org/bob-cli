@@ -87,6 +87,10 @@ pub(super) struct CandidateContinuation {
     /// UTF-8 byte offset in the draft after this candidate's replacement.
     pub(super) cursor: usize,
     pub(super) next_missing_field: bool,
+    /// Run `capture-rewrite --expand-clip` at `cursor` after inserting this
+    /// row. Only an enabled `%c*` row sets it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(super) rewrite: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

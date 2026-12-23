@@ -242,7 +242,9 @@ impl ClipSnapshot {
                 .flat_map(|item| effective_clip_requests(&item.parsed, request))
                 .filter_map(|clip| match clip.source {
                     ClipSource::History { count } => Some(count.get()),
-                    ClipSource::Current | ClipSource::Pinned(_) => None,
+                    ClipSource::Current
+                    | ClipSource::Pinned(_)
+                    | ClipSource::Pending { .. } => None,
                 })
                 .max()
         };
@@ -442,7 +444,7 @@ fn plan_capture_batch_inner(
         .extend(task_tags_config.warnings.iter().cloned());
     if parsed_draft.template.is_some() && request.forced_clip.is_some() {
         return Err(CaptureError::usage_code(
-            "a template can't capture the clipboard: `%c` would repeat once per row",
+            capture_language::clip_placement::template_clip_error(),
             "template_clipboard",
         ));
     }
@@ -4636,6 +4638,12 @@ pub(super) fn read_capture_clipboard(
         ClipSource::Pinned(_) => Err(CaptureError::io(
             "clipboard capture invariant failed: a saved clip never reads the clipboard",
         )),
+        // The draft parse refuses these; this keeps a structured caller from
+        // turning one into a later read.
+        ClipSource::Pending { .. } => Err(CaptureError::usage_code(
+            capture_language::clip_not_expanded_error(&request.token()),
+            capture_language::CLIP_NOT_EXPANDED_CODE,
+        )),
         ClipSource::Current => {
             let value = snapshot.live_value().map_err(CaptureError::io)?;
             snapshot.selected_values.push(value.clone());
@@ -7020,11 +7028,7 @@ fn plan_capture_item_inner(
     // anchor's subtree (or in its slot). The parent site follows them all.
     let child_rows =
         assemble_child_rows(&resolved_sub_bullets, &clip_sites, |bullet| {
-            format!(
-                "{}- {}",
-                indent_unit.repeat(bullet.depth.indent_units()),
-                bullet.body
-            )
+            authored_child_row(bullet, &indent_unit)
         })?;
     let parent_clip_rows = rows_with_role(
         parent_site_lines(&clip_sites),

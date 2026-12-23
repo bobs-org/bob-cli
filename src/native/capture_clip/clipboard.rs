@@ -26,6 +26,9 @@ pub(super) const CLIPBOARD_TIMEOUT: Duration = Duration::from_secs(5);
 pub(super) const CLIPBOARD_STDOUT_CAP: usize = 16 * 1024 * 1024;
 pub(super) const CLIPBOARD_STDERR_CAP: usize = 64 * 1024;
 
+/// The one message for a clipboard with no text on it.
+pub(crate) const CLIPBOARD_EMPTY: &str = "clipboard is empty";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ClipboardHistoryError {
     pub(crate) code: Option<&'static str>,
@@ -906,7 +909,7 @@ content"
     }
     let normalized = lines.join("\n");
     if normalized.trim().is_empty() {
-        return Err("clipboard is empty".to_string());
+        return Err(CLIPBOARD_EMPTY.to_string());
     }
     Ok(normalized)
 }

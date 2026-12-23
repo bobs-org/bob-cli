@@ -1120,6 +1120,39 @@ impl ParsedCaptureText {
                 _ => false,
             }
     }
+
+    /// The first `%c[N][!]*` on any line of this item, record notes included.
+    /// Such an item is never captured: its star was a request to an editor.
+    pub(crate) fn pending_clip(&self) -> Option<&ClipRequest> {
+        let of_kind = match &self.kind {
+            CaptureKind::PomodoroClose { spec } => pending_in_log(&spec.log),
+            CaptureKind::PomodoroPast { spec } => {
+                pending_in_log(&spec.close.log)
+            }
+            CaptureKind::RecordNote { intent, .. }
+            | CaptureKind::RecordUpdate { intent, .. } => {
+                intent.clips().find(|clip| clip.is_pending())
+            }
+            _ => None,
+        };
+        self.clip
+            .iter()
+            .chain(self.sub_bullets.iter().filter_map(|b| b.clip.as_ref()))
+            .find(|clip| clip.is_pending())
+            .or(of_kind)
+    }
+}
+
+fn pending_in_log(log: &[CloseLogEntry]) -> Option<&ClipRequest> {
+    log.iter()
+        .flat_map(|entry| {
+            let details = entry
+                .detail_clips
+                .iter()
+                .filter_map(|detail| detail.clip.as_ref());
+            entry.clip.iter().chain(details)
+        })
+        .find(|clip| clip.is_pending())
 }
 
 /// One `<` merge-in clause: the arrow plus ordered sources.
@@ -1589,6 +1622,9 @@ pub(crate) enum ClipSource {
     History { count: NonZeroUsize },
     /// The values saved under this name. The clipboard is never read.
     Pinned(ClipPinName),
+    /// `%c[N][!]*`: an editor was asked to expand this site while drafting
+    /// and hasn't yet. It never becomes a clipboard read at capture.
+    Pending { count: NonZeroUsize },
 }
 
 /// One clip site: what it takes, and whether `!` files each value's text
@@ -1633,25 +1669,65 @@ impl ClipRequest {
         Self { as_file, ..self }
     }
 
-    /// How many clipboard values a live site reads. `None` for a saved clip:
+    /// The same live request with a final `*`. A saved clip stays as it is:
+    /// there is nothing left to expand.
+    pub(crate) fn pending(self) -> Self {
+        let count = match self.source {
+            ClipSource::Current => NonZeroUsize::MIN,
+            ClipSource::History { count } | ClipSource::Pending { count } => {
+                count
+            }
+            ClipSource::Pinned(_) => return self,
+        };
+        Self {
+            source: ClipSource::Pending { count },
+            ..self
+        }
+    }
+
+    pub(crate) fn is_pending(&self) -> bool {
+        matches!(self.source, ClipSource::Pending { .. })
+    }
+
+    /// The live spelling an unexpanded site asks an editor to read now;
+    /// every other request unchanged.
+    pub(crate) fn without_star(self) -> Self {
+        match self.source {
+            ClipSource::Pending { count } => {
+                Self::from_count(count).with_as_file(self.as_file)
+            }
+            _ => self,
+        }
+    }
+
+    /// How many clipboard values the site asks for. `None` for a saved clip:
     /// only its file knows.
     pub(crate) fn count(&self) -> Option<usize> {
         match &self.source {
             ClipSource::Current => Some(1),
-            ClipSource::History { count } => Some(count.get()),
+            ClipSource::History { count } | ClipSource::Pending { count } => {
+                Some(count.get())
+            }
             ClipSource::Pinned(_) => None,
         }
     }
 
-    /// The canonical `%c[N][!]` or `%c:<name>[!]` spelling.
+    /// The canonical `%c[N][!][*]` or `%c:<name>[!]` spelling.
     pub(crate) fn token(&self) -> String {
         let values = match &self.source {
-            ClipSource::Current => String::new(),
-            ClipSource::History { count } => count.to_string(),
+            ClipSource::History { count } | ClipSource::Pending { count }
+                if count.get() > 1 =>
+            {
+                count.to_string()
+            }
+            ClipSource::Current
+            | ClipSource::History { .. }
+            | ClipSource::Pending { .. } => String::new(),
             ClipSource::Pinned(name) => format!(":{name}"),
         };
         let file = if self.as_file { "!" } else { "" };
-        format!("%c{values}{file}")
+        let star = if self.is_pending() { "*" } else { "" };
+        format!("%c{values}{file}{star}")
     }
 }
 

@@ -1812,6 +1812,7 @@ fn parse_ordinary_draft(
             forced_section,
             &options,
         )
+        .and_then(refuse_pending_clip)
         .map_err(|error| capture_item_error_at(item, error))?;
         item_outcomes.extend(outcomes);
     }
@@ -2083,6 +2084,25 @@ fn capture_item_error_at(
         ),
         item: error.span.map(|_| item.index + 1),
         span: error.span,
+    }
+}
+
+/// Refuse an item whose `%c*` no editor expanded. Every capture parses its
+/// whole draft before it plans anything, so no clipboard provider has run
+/// yet. The item's own refusals come first: a star on a line that takes no
+/// `%c` keeps that line's usual sentence.
+fn refuse_pending_clip(
+    outcomes: Vec<ParsedCaptureItemOutcome<'_>>,
+) -> Result<Vec<ParsedCaptureItemOutcome<'_>>, CaptureItemParseError> {
+    match outcomes
+        .iter()
+        .find_map(|outcome| outcome.parsed.pending_clip())
+    {
+        Some(clip) => Err(CaptureItemParseError::coded(
+            super::directive::CLIP_NOT_EXPANDED_CODE,
+            super::directive::clip_not_expanded_error(&clip.token()),
+        )),
+        None => Ok(outcomes),
     }
 }
 
@@ -3236,12 +3256,7 @@ fn template_row_error(row: usize, line: usize, message: String) -> String {
 }
 
 fn template_clipboard_error(row: usize, line: usize) -> String {
-    template_row_error(
-        row,
-        line,
-        "a template can't capture the clipboard: `%c` would repeat once per row"
-            .to_string(),
-    )
+    template_row_error(row, line, super::clip_placement::template_clip_error())
 }
 
 fn template_session_error(row: usize, line: usize) -> String {

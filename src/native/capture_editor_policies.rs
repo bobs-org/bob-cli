@@ -7,11 +7,12 @@
 //! YAML parse on a keystroke, so one that no token in the draft can consult
 //! stays unread.
 
-use std::path::Path;
+use std::{collections::HashSet, path::Path};
 
 use super::{
     capture_language::{
-        EditorParseOptions, NotebookRoutePolicy, RecordRoutePolicy,
+        CaptureParseOptions, EditorParseOptions, NotebookRoutePolicy,
+        RecordRoutePolicy,
     },
     capture_notebooks, capture_record,
     config::{
@@ -58,6 +59,36 @@ impl EditorPolicies {
         }
     }
 
+    /// Whether `edited` names anything that policies loaded for `loaded` may
+    /// not cover.
+    pub(crate) fn may_read_more(edited: &str, loaded: &str) -> bool {
+        let known = policy_words(loaded).collect::<HashSet<_>>();
+        policy_words(edited).any(|word| !known.contains(word))
+    }
+
+    /// The same policies for a strict parse, as an unforced `bob capture` of
+    /// the draft would build them.
+    pub(crate) fn capture_options(&self) -> CaptureParseOptions<'_> {
+        let options = self.options();
+        CaptureParseOptions {
+            url_routing: options.url_routing,
+            record_policy: options.record_policy,
+            notebook_policy: options.notebook_policy,
+            explicit_destination: false,
+            recognize_lists: true,
+            has_global_destination: false,
+            global_route: None,
+            forced_task: None,
+            forced_drawer: None,
+            priority_level_count: options.priority_level_count,
+            route_scopes: options.route_scopes,
+            task_tags: options.task_tags,
+            machines: options.machines,
+            sase_blocks: options.sase_blocks,
+            allow_empty_sase_preload: false,
+        }
+    }
+
     pub(crate) fn options(&self) -> EditorParseOptions<'_> {
         EditorParseOptions {
             url_routing: self.url_routing.as_ref(),
@@ -73,6 +104,13 @@ impl EditorPolicies {
             sase_blocks: true,
         }
     }
+}
+
+/// The parts of a draft that [`EditorPolicies::load`] reads something for.
+fn policy_words(raw_text: &str) -> impl Iterator<Item = &str> {
+    raw_text
+        .split_whitespace()
+        .filter(|word| word.contains(['@', '$']) || may_hold_url(word))
 }
 
 /// URL routing admits only `http` and `https`, in any case.
@@ -98,6 +136,19 @@ mod tests {
         for url in ["https://example.com/a %sa", "HTTP://example.com %sa"] {
             let policies = EditorPolicies::load(vault, url);
             assert!(policies.options().url_routing.is_some(), "{url}");
+        }
+        for (edited, more) in [
+            ("Fix @work:demo\n- see left == right", false),
+            ("Fix @work:demo\n- ask @dana", true),
+            ("Fix @work:demo\n- HTTPS://example.com", true),
+            ("Fix @work:demo\n- costs $3", true),
+        ] {
+            let loaded = "Fix @work:demo %c";
+            assert_eq!(
+                EditorPolicies::may_read_more(edited, loaded),
+                more,
+                "{edited}"
+            );
         }
         let priority = EditorPolicies::load(vault, "Fix $1 %sa");
         assert_eq!(

@@ -20,8 +20,14 @@
 //! Both spellings then run once more with each clip token swapped for a saved
 //! clip of the same text. The saved twin must never read the clipboard, and
 //! must match its live one exactly, bytes and JSON included.
+//!
+//! Last, both spellings run with `*` on each clip token. Capture refuses the
+//! star everywhere without reading. `capture-rewrite --expand-clip` expands it
+//! exactly where the live clip is accepted, and the expanded draft must write
+//! the live one's notes without another read.
 
 mod existing_tasks;
+mod expand_now;
 mod file_modifier;
 mod line_owned;
 mod notebooks;
@@ -802,7 +808,7 @@ fn assert_preview_rows_match_commit_and_bytes(
 }
 
 /// Check one draft on all four surfaces, then its `%c!` twin against it,
-/// then the saved-clip twin of each against its live spelling.
+/// then the saved-clip and starred twins of each against its live spelling.
 ///
 /// Every `%c` site is probed independently on the `%` menu. Accepted
 /// drafts compare parse-span anchors with per-site `clips[]` anchors and
@@ -838,6 +844,21 @@ pub(crate) fn assert_four_surfaces_with(
         let pinned =
             four_surfaces(&name, draft, expect_ok, &setup, spelled_as_pins);
         assert_pinned_twin(&name, live, &pinned);
+    }
+    for (name, draft, live) in
+        [(name, draft, &plain), (&file_name, &file_draft, &files)]
+    {
+        let name = format!("{name}-star");
+        let temp = TempDir::new(&format!("bob-cli-clip-surfaces-{name}"));
+        let vault = temp.path().join("vault");
+        fixture_vault(&vault);
+        setup(&vault);
+        let bench = expand_now::Bench {
+            vault: &vault,
+            day_file: None,
+            now: "2026-07-15 12:00:00",
+        };
+        expand_now::assert_star_twin(&name, draft, live, &bench);
     }
     plain
 }
