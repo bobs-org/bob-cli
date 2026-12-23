@@ -16,16 +16,29 @@
 //! unstaging on failure, and committed-despite-error handling, then
 //! post-sync, with "sync pending" reported separately.
 //!
+//! The write itself, from the intent to the commit, is `guarded`. Callers
+//! that already hold `bob_sync.lock` reach it through [`commit_locked`],
+//! which takes bytes and neither locks nor syncs.
+//!
 //! The caller owns everything domain-specific: planning and validation,
 //! the journal event, verification, the success report, and all output. The
 //! failure codes and message shapes below are the `bob types rename`
 //! contract, kept so that move stays byte-for-byte.
 
+mod guarded;
+// `bob conflicts resolve` and the note queue start calling this next.
+#[cfg_attr(not(test), allow(dead_code))]
+mod locked;
 mod recovery;
 
+#[cfg(test)]
+pub(crate) use guarded::{set_crash_at, FaultPoint};
+#[allow(unused_imports)]
+pub(crate) use locked::{commit_locked, FileChange};
 pub(crate) use recovery::{has_pending, recover_pending};
 
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
@@ -33,11 +46,11 @@ use std::{
     time::Duration,
 };
 
+use guarded::{After, FailureKind, FileWrite};
+
 use crate::native::{
-    collect_done,
     ob::{self, LockWaitError},
     periods,
-    ref_library::migrate_tasks,
     style::Styler,
     vault_sync,
 };
@@ -51,7 +64,8 @@ const LOCK_WAIT: Duration = Duration::from_secs(3);
 /// `dirty_paths`, `verify_failed`, plus `recovery_pending` for an
 /// interrupted rewrite recovery could not roll back, plus `io` for the Git
 /// status read, plus `agent_request_refused` when an agent's rewrite would
-/// add an `#agent` family tag).
+/// add an `#agent` family tag). [`commit_locked`] adds `unsafe_path` and
+/// `git_busy`.
 /// `kind` is an additive machine-readable failure kind (`"network"` when
 /// the vault remote was unreachable); `None` preserves the old untyped
 /// shape.
@@ -322,46 +336,31 @@ pub(crate) fn run<C>(
             })?;
         }
     }
-    refuse_agent_requests(vault, &ready.files)?;
-    let touched_relative: BTreeSet<PathBuf> = ready
+    let files = ready
         .files
-        .iter()
-        .map(|file| PathBuf::from(&file.path))
-        .collect();
+        .into_iter()
+        .map(FileWrite::from)
+        .collect::<Vec<_>>();
+    refuse_agent_requests(vault, &files)?;
+    let touched_relative: BTreeSet<PathBuf> =
+        files.iter().map(|file| PathBuf::from(&file.path)).collect();
 
-    // Snapshot each target and compare again right before writing.
-    let relatives: Vec<String> =
-        ready.files.iter().map(|file| file.path.clone()).collect();
-    let before_images = snapshot_before_images(vault, &relatives);
-    // Re-read to detect a change since planning. Creates must still be
-    // absent; rewrites must still match the planner's before-image.
-    for file in &ready.files {
-        let absolute = vault.join(&file.path);
-        let stale = match &file.before_contents {
-            Some(expected) => {
-                let current = fs::read_to_string(&absolute).unwrap_or_default();
-                current != *expected
-            }
-            None => absolute.exists(),
-        };
-        if stale {
-            let _ = restore_before_images(
-                vault,
-                &before_images,
-                &BTreeMap::new(),
-                &BTreeMap::new(),
-            );
-            return Err(TxnFailure::new(
-                "stale_note",
-                format!(
-                    "{} changed since planning; retry the rename",
-                    file.path
-                ),
-                Some(format!(
-                    "re-run {command_name} to replan from the latest files"
-                )),
-            ));
-        }
+    // Compare every target with the planner's before-image now, so a stale
+    // plan refuses before the first write. Each one is compared again right
+    // before its own write.
+    let stale = |path: &str, rollback: &str| {
+        TxnFailure::new(
+            "stale_note",
+            format!(
+                "{path} changed since planning; retry the rename{rollback}"
+            ),
+            Some(format!(
+                "re-run {command_name} to replan from the latest files"
+            )),
+        )
+    };
+    if let Some(path) = guarded::first_stale(vault, &files) {
+        return Err(stale(path, ""));
     }
 
     // Dirty paths abort an offline rewrite; online they ride the pre-sync.
@@ -382,163 +381,76 @@ pub(crate) fn run<C>(
         ))
     };
 
-    let old_head = git_head(vault, child_env).ok();
     // Snapshot the relation-label journal before the post-write hook so a
     // rename event never survives a rolled-back transaction, including when
     // the host journal did not exist before the append.
     let journal_before = snapshot_journal(vault);
-    // Persist the crash intent before the first write: every path with its
-    // action, before/after hashes, before-image copies, and trash
-    // destinations, all fsynced. Recovery after a crash reads only this.
-    let persisted =
-        persist_txn_intent(vault, &ready, &before_images, old_head.as_deref())?;
-    let trash_dests = trash_destinations(vault, &ready.files, &persisted);
-    // Write each file atomically, then run the post-write hook. A simulated
-    // crash (test-only fault point) returns without any cleanup so the
-    // intent stays for recovery, exactly like a killed process.
-    if let Err(failure) = write_planned_files(
-        vault,
-        &ready.files,
-        &before_images,
-        &trash_dests,
-        &persisted,
-        command_name,
-    ) {
-        if failure.code == CRASH_INJECTED_CODE {
-            return Err(failure);
-        }
-        recovery::clear_intent(&persisted.run_dir);
-        return Err(failure);
-    }
-    let extra_paths = match (ready.post_write)() {
-        Ok(paths) => paths,
-        Err(message) => {
-            let _ = restore_before_images(
-                vault,
-                &before_images,
-                &after_images(vault, &ready.files),
-                &trash_dests,
-            );
-            restore_journal(vault, &journal_before);
-            recovery::clear_intent(&persisted.run_dir);
-            return Err(TxnFailure::new(
+    let committed = guarded::write_and_commit(
+        &guarded::Write {
+            vault,
+            child_env,
+            message: &ready.subject,
+            files: &files,
+            exact: false,
+        },
+        ready.post_write,
+        ready.verify,
+    )
+    .map_err(|failure| {
+        let rollback = guarded::rollback_note(&failure.left);
+        let index = failure
+            .index_problem
+            .map(|problem| {
+                format!("; could not unstage rename paths: {problem}")
+            })
+            .unwrap_or_default();
+        let rolled_back = |message: String| {
+            TxnFailure::new(
                 "verify_failed",
                 message,
                 Some("the rename was rolled back; inspect the listed paths and retry"),
-            ));
-        }
-    };
-
-    // Verify by rescanning; on failure restore the before-images.
-    if let Err(message) = (ready.verify)() {
-        let _ = restore_before_images(
-            vault,
-            &before_images,
-            &after_images(vault, &ready.files),
-            &trash_dests,
-        );
-        restore_journal(vault, &journal_before);
-        recovery::clear_intent(&persisted.run_dir);
-        return Err(TxnFailure::new(
-            "verify_failed",
-            format!("could not apply and verify the rename: {message}"),
-            Some("the rename was rolled back; inspect the listed paths and retry"),
-        ));
-    }
-
-    let mut commit_paths = ready
-        .files
-        .iter()
-        .map(|file| PathBuf::from(&file.path))
-        .collect::<Vec<_>>();
-    commit_paths.extend(extra_paths);
-    commit_paths.sort();
-    commit_paths.dedup();
-    let sha = match ob::commit_paths(
-        vault,
-        child_env,
-        &ready.subject,
-        &commit_paths,
-    ) {
-        Ok(Some(sha)) => sha,
-        Ok(None) => {
-            let unstage = unstage_paths(vault, child_env, &commit_paths);
-            let _ = restore_before_images(
-                vault,
-                &before_images,
-                &after_images(vault, &ready.files),
-                &trash_dests,
-            );
-            restore_journal(vault, &journal_before);
-            recovery::clear_intent(&persisted.run_dir);
-            return Err(TxnFailure::new(
+            )
+        };
+        let check_git = |message: String| {
+            TxnFailure::new(
                 "verify_failed",
-                format!("rename verified but produced no scoped Git commit{unstage}"),
+                message,
                 Some("check the vault Git state and retry"),
-            ));
-        }
-        Err(error) => {
-            if let Some((sha, committed_subject)) = committed_despite_error(
-                vault,
-                child_env,
-                old_head.as_deref(),
-                &ready.subject,
-            ) {
-                if committed_subject == ready.subject {
-                    let _ = error;
-                    sha
-                } else {
-                    let unstage =
-                        unstage_paths(vault, child_env, &commit_paths);
-                    let _ = restore_before_images(
-                        vault,
-                        &before_images,
-                        &after_images(vault, &ready.files),
-                        &trash_dests,
-                    );
-                    restore_journal(vault, &journal_before);
-                    recovery::clear_intent(&persisted.run_dir);
-                    return Err(TxnFailure::new(
-                        "verify_failed",
-                        format!("Git commit failed: {error}{unstage}"),
-                        Some("check the vault Git state and retry"),
-                    ));
-                }
-            } else {
-                let unstage = unstage_paths(vault, child_env, &commit_paths);
-                let _ = restore_before_images(
-                    vault,
-                    &before_images,
-                    &after_images(vault, &ready.files),
-                    &trash_dests,
-                );
-                restore_journal(vault, &journal_before);
-                recovery::clear_intent(&persisted.run_dir);
-                return Err(TxnFailure::new(
-                    "verify_failed",
-                    format!("Git commit failed: {error}{unstage}"),
-                    Some("check the vault Git state and retry"),
-                ));
+            )
+        };
+        match failure.kind {
+            FailureKind::Refused(failure) => failure,
+            FailureKind::Stale(path) => stale(&path, &rollback),
+            FailureKind::Unsafe(message) | FailureKind::Write(message) => {
+                rolled_back(format!("{message}{rollback}"))
             }
+            FailureKind::PostWrite(message) => {
+                restore_journal(vault, &journal_before);
+                rolled_back(message)
+            }
+            FailureKind::Verify(message) => {
+                restore_journal(vault, &journal_before);
+                rolled_back(format!(
+                    "could not apply and verify the rename: {message}"
+                ))
+            }
+            FailureKind::NothingCommitted => {
+                restore_journal(vault, &journal_before);
+                check_git(format!(
+                    "rename verified but produced no scoped Git commit{index}"
+                ))
+            }
+            FailureKind::Commit(error) => {
+                restore_journal(vault, &journal_before);
+                check_git(format!("Git commit failed: {error}{index}"))
+            }
+            #[cfg(test)]
+            FailureKind::Crash => crash_injected(),
         }
-    };
-
-    // Record the commit in the intent so a crash from here until the
-    // removal still proves the commit, then remove the intent. A record
-    // failure never fails a committed transaction: the next run proves
-    // the commit by subject and tree instead.
-    if let Err(failure) = recovery::record_commit(&persisted.run_dir, &sha) {
-        eprintln!("{command_name}: warning: {}", failure.message);
+    })?;
+    if let Some(warning) = &committed.record_warning {
+        eprintln!("{command_name}: warning: {warning}");
     }
-    #[cfg(test)]
-    if take_crash_after_commit() {
-        return Err(TxnFailure::new(
-            CRASH_INJECTED_CODE,
-            "injected crash after the commit",
-            None::<String>,
-        ));
-    }
-    recovery::clear_intent(&persisted.run_dir);
 
     (ready.on_committed)();
 
@@ -567,7 +479,7 @@ pub(crate) fn run<C>(
         }
     };
     Ok(TxnOutcome {
-        sha,
+        sha: committed.sha,
         subject: ready.subject,
         sync_pre,
         sync_post,
@@ -578,37 +490,57 @@ pub(crate) fn run<C>(
     })
 }
 
-/// Crash code for the test-only fault point: it stops mid-write and
-/// skips every cleanup so the intent stays for recovery, exactly like a
-/// killed process.
-const CRASH_INJECTED_CODE: &str = "crash_injected";
+impl From<FileRewrite> for FileWrite {
+    fn from(file: FileRewrite) -> Self {
+        Self {
+            path: file.path,
+            before: file.before_contents.map(String::into_bytes),
+            after: if file.trash {
+                After::Trash
+            } else {
+                After::Bytes(file.after_contents.into_bytes())
+            },
+            force_add: false,
+        }
+    }
+}
 
-/// Build the crash intent for one transaction: every path with its action
-/// and live before/after bytes, plus the recorded base HEAD.
+/// What a test sees when it stops a write mid-way: no cleanup ran, exactly as
+/// in a killed process.
+#[cfg(test)]
+fn crash_injected() -> TxnFailure {
+    TxnFailure::new("crash_injected", "injected crash", None::<String>)
+}
+
 /// Agents cannot request agents: refuse, before any snapshot, intent, or
 /// write, a rewrite whose Markdown files add an `#agent` family tag or
 /// alter a task-owned `sase` block while `agent.name_env` names an agent.
-/// A trash entry writes nothing, so it counts as removing its file; a
+/// A delete or trash entry writes nothing, so it counts as removing its file; a
 /// rename that only moves a tagged task or block adds nothing.
 fn refuse_agent_requests(
     vault: &Path,
-    files: &[FileRewrite],
+    files: &[FileWrite],
 ) -> Result<(), TxnFailure> {
     use crate::native::agent_tags;
     let settings = crate::native::task_status_hooks::read_tasks_settings(vault);
+    let texts = files
+        .iter()
+        .filter(|file| agent_tags::is_markdown_path(Path::new(&file.path)))
+        .map(|file| {
+            let after = match &file.after {
+                After::Bytes(bytes) => bytes.as_slice(),
+                After::Absent | After::Trash => b"",
+            };
+            (
+                String::from_utf8_lossy(file.before.as_deref().unwrap_or(b"")),
+                String::from_utf8_lossy(after),
+            )
+        })
+        .collect::<Vec<(Cow<'_, str>, Cow<'_, str>)>>();
     agent_tags::refuse_added_for_agent_with_settings(
-        files
+        texts
             .iter()
-            .filter(|file| agent_tags::is_markdown_path(Path::new(&file.path)))
-            .map(|file| {
-                let before = file.before_contents.as_deref().unwrap_or("");
-                let after = if file.trash {
-                    ""
-                } else {
-                    file.after_contents.as_str()
-                };
-                (before, after)
-            }),
+            .map(|(before, after)| (before.as_ref(), after.as_ref())),
         &settings,
     )
     .map_err(|message| {
@@ -618,442 +550,6 @@ fn refuse_agent_requests(
             None::<String>,
         )
     })
-}
-
-fn persist_txn_intent<C>(
-    vault: &Path,
-    ready: &ReadyPlan<C>,
-    before_images: &BTreeMap<PathBuf, Option<Vec<u8>>>,
-    base_head: Option<&str>,
-) -> Result<recovery::PersistedIntent, TxnFailure> {
-    let mut pending = Vec::with_capacity(ready.files.len());
-    for file in &ready.files {
-        let absolute = vault.join(&file.path);
-        let before_bytes = before_images
-            .get(&absolute)
-            .and_then(|bytes| bytes.as_deref());
-        if file.trash && before_bytes.is_none() {
-            return Err(TxnFailure::new(
-                "verify_failed",
-                format!("cannot trash {} without a before-image", file.path),
-                Some("replan the rewrite and retry"),
-            ));
-        }
-        let (action, after_bytes) = if file.trash {
-            (recovery::JournalAction::Trash, None)
-        } else if file.before_contents.is_some() {
-            (
-                recovery::JournalAction::Rewrite,
-                Some(file.after_contents.as_bytes()),
-            )
-        } else {
-            (
-                recovery::JournalAction::Create,
-                Some(file.after_contents.as_bytes()),
-            )
-        };
-        pending.push(recovery::PendingJournalFile {
-            path: &file.path,
-            action,
-            before_bytes,
-            after_bytes,
-        });
-    }
-    recovery::persist_intent(vault, &ready.subject, base_head, &pending)
-}
-
-/// Absolute trash destinations keyed by absolute original path, for the
-/// files this transaction trashes.
-fn trash_destinations(
-    vault: &Path,
-    files: &[FileRewrite],
-    persisted: &recovery::PersistedIntent,
-) -> BTreeMap<PathBuf, PathBuf> {
-    let mut map = BTreeMap::new();
-    for (file, journaled) in files.iter().zip(persisted.files.iter()) {
-        if file.trash
-            && let Some(destination) = journaled.trash_destination.as_deref()
-        {
-            map.insert(vault.join(&file.path), vault.join(destination));
-        }
-    }
-    map
-}
-
-/// Write each planned file, re-checking staleness immediately before its
-/// own write. Tracks every installed after-image so a stale file or a write
-/// failure rolls back earlier writes in the same loop. Rewrites install
-/// atomically, creates install through a hard link so a file that appeared
-/// after the stale check is never overwritten, and trash entries move into
-/// `.trash/`.
-fn write_planned_files(
-    vault: &Path,
-    files: &[FileRewrite],
-    before_images: &BTreeMap<PathBuf, Option<Vec<u8>>>,
-    trash_dests: &BTreeMap<PathBuf, PathBuf>,
-    persisted: &recovery::PersistedIntent,
-    command_name: &'static str,
-) -> Result<(), TxnFailure> {
-    let mut written: BTreeMap<PathBuf, Vec<u8>> = BTreeMap::new();
-    let mut installed_trash: BTreeMap<PathBuf, PathBuf> = BTreeMap::new();
-    // Re-compare each file immediately before its own write: a concurrent
-    // Obsidian save landing between the bulk stale check and this file's
-    // write must fail through `stale_note`, not be overwritten.
-    for (index, file) in files.iter().enumerate() {
-        #[cfg(test)]
-        if take_crash_before_write() {
-            return Err(TxnFailure::new(
-                CRASH_INJECTED_CODE,
-                "injected crash mid-write",
-                None::<String>,
-            ));
-        }
-        let absolute = vault.join(&file.path);
-        let stale_now = match &file.before_contents {
-            Some(expected) => {
-                fs::read_to_string(&absolute).unwrap_or_default() != *expected
-            }
-            None => absolute.exists(),
-        };
-        if stale_now {
-            let rollback = restore_before_images(
-                vault,
-                before_images,
-                &written,
-                &installed_trash,
-            );
-            return Err(TxnFailure::new(
-                "stale_note",
-                format!(
-                    "{} changed since planning; retry the rename{rollback}",
-                    file.path
-                ),
-                Some(format!(
-                    "re-run {command_name} to replan from the latest files"
-                )),
-            ));
-        }
-        if file.trash {
-            let installed = install_trash(
-                vault,
-                &absolute,
-                &file.path,
-                index,
-                persisted,
-                trash_dests,
-            )?;
-            installed_trash.insert(absolute, installed);
-        } else if file.before_contents.is_none() {
-            if let Err(error) = install_create(&absolute, &file.after_contents)
-            {
-                let rollback = restore_before_images(
-                    vault,
-                    before_images,
-                    &written,
-                    &installed_trash,
-                );
-                return Err(match error {
-                    CreateError::Appeared => TxnFailure::new(
-                        "stale_note",
-                        format!(
-                            "{} changed since planning; retry the rename{rollback}",
-                            file.path
-                        ),
-                        Some(format!(
-                            "re-run {command_name} to replan from the latest files"
-                        )),
-                    ),
-                    CreateError::Failed(detail) => TxnFailure::new(
-                        "verify_failed",
-                        format!("could not write {}: {detail}{rollback}", file.path),
-                        Some(
-                            "the rename was rolled back; inspect the listed paths and retry",
-                        ),
-                    ),
-                });
-            }
-            written.insert(absolute, file.after_contents.as_bytes().to_vec());
-        } else if let Err(error) =
-            collect_done::atomic_write(&absolute, &file.after_contents)
-        {
-            let rollback = restore_before_images(
-                vault,
-                before_images,
-                &written,
-                &installed_trash,
-            );
-            return Err(TxnFailure::new(
-                "verify_failed",
-                format!("could not write {}: {error}{rollback}", file.path),
-                Some("the rename was rolled back; inspect the listed paths and retry"),
-            ));
-        } else {
-            written.insert(absolute, file.after_contents.as_bytes().to_vec());
-        }
-    }
-    #[cfg(test)]
-    if take_crash_before_write() {
-        return Err(TxnFailure::new(
-            CRASH_INJECTED_CODE,
-            "injected crash after the writes",
-            None::<String>,
-        ));
-    }
-    Ok(())
-}
-
-/// Move one file into the vault trash, using the intent's pre-assigned
-/// destination. On an install-time collision (a file appeared at the
-/// destination after the intent was persisted), the next free Obsidian
-/// suffix wins and the intent records the actual destination.
-fn install_trash(
-    vault: &Path,
-    absolute: &Path,
-    relative: &str,
-    index: usize,
-    persisted: &recovery::PersistedIntent,
-    trash_dests: &BTreeMap<PathBuf, PathBuf>,
-) -> Result<PathBuf, TxnFailure> {
-    let mut destination =
-        trash_dests.get(absolute).cloned().unwrap_or_else(|| {
-            let fallback = vault.join(format!(".trash/{relative}"));
-            if let Some(parent) = fallback.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
-            fallback
-        });
-    if destination.exists() {
-        let file_name = absolute
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("note.md");
-        let (fresh, fresh_relative) =
-            recovery::pick_trash_destination(vault, file_name)?;
-        recovery::record_trash_destination(
-            &persisted.run_dir,
-            index,
-            &fresh_relative,
-        )?;
-        destination = fresh;
-    }
-    fs::rename(absolute, &destination).map_err(|error| {
-        TxnFailure::new(
-            "verify_failed",
-            format!("could not trash {relative}: {error}"),
-            Some("the rename was rolled back; inspect the listed paths and retry"),
-        )
-    })?;
-    Ok(destination)
-}
-
-#[derive(Debug)]
-enum CreateError {
-    /// The target appeared after planning: refuse, never overwrite.
-    Appeared,
-    Failed(String),
-}
-
-/// Install a create without replacing a path that appeared after the
-/// stale check. Prefer `hard_link(temp, target)` then unlink the temp
-/// (the link fails when the target exists); when hard links are
-/// unsupported, fall back to `create_new`. Mirrors
-/// `capture::commit::install_new_file`.
-fn install_create(absolute: &Path, contents: &str) -> Result<(), CreateError> {
-    if let Some(parent) = absolute.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(parent).map_err(|error| {
-            CreateError::Failed(format!(
-                "could not create {}: {error}",
-                parent.display()
-            ))
-        })?;
-    }
-    let file_name = absolute
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("note.md");
-    let temp = absolute
-        .with_file_name(format!("{file_name}.tmp-{}", std::process::id()));
-    let _ = fs::remove_file(&temp);
-    fs::write(&temp, contents).map_err(|error| {
-        CreateError::Failed(format!(
-            "could not stage {}: {error}",
-            temp.display()
-        ))
-    })?;
-    if fs::File::open(&temp)
-        .and_then(|file| file.sync_all())
-        .is_err()
-    {
-        let _ = fs::remove_file(&temp);
-        return Err(CreateError::Failed(format!(
-            "could not sync {}",
-            temp.display()
-        )));
-    }
-    #[cfg(test)]
-    if force_create_new() {
-        let result = install_create_new(absolute, contents);
-        let _ = fs::remove_file(&temp);
-        return result;
-    }
-    match fs::hard_link(&temp, absolute) {
-        Ok(()) => {
-            let _ = fs::remove_file(&temp);
-            Ok(())
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            let _ = fs::remove_file(&temp);
-            Err(CreateError::Appeared)
-        }
-        Err(error) if hard_link_unsupported(&error) => {
-            let result = install_create_new(absolute, contents);
-            let _ = fs::remove_file(&temp);
-            result
-        }
-        Err(error) => {
-            let _ = fs::remove_file(&temp);
-            Err(CreateError::Failed(format!(
-                "could not install {}: {error}",
-                absolute.display()
-            )))
-        }
-    }
-}
-
-fn install_create_new(
-    absolute: &Path,
-    contents: &str,
-) -> Result<(), CreateError> {
-    match fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(absolute)
-    {
-        Ok(mut file) => {
-            use std::io::Write as _;
-            if let Err(error) = file
-                .write_all(contents.as_bytes())
-                .and_then(|()| file.sync_all())
-            {
-                let _ = fs::remove_file(absolute);
-                return Err(CreateError::Failed(format!(
-                    "could not install {}: {error}",
-                    absolute.display()
-                )));
-            }
-            Ok(())
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            Err(CreateError::Appeared)
-        }
-        Err(error) => Err(CreateError::Failed(format!(
-            "could not install {}: {error}",
-            absolute.display()
-        ))),
-    }
-}
-
-fn hard_link_unsupported(error: &std::io::Error) -> bool {
-    use std::io::ErrorKind;
-    match error.kind() {
-        ErrorKind::Unsupported
-        | ErrorKind::PermissionDenied
-        | ErrorKind::CrossesDevices => true,
-        _ => matches!(
-            error.raw_os_error(),
-            Some(code)
-                if code == libc::EPERM
-                    || code == libc::EXDEV
-                    || code == libc::ENOTSUP
-        ),
-    }
-}
-
-#[cfg(test)]
-thread_local! {
-    static CRASH_BEFORE_WRITE: std::cell::Cell<Option<usize>> =
-        const { std::cell::Cell::new(None) };
-    static CRASH_AFTER_COMMIT: std::cell::Cell<bool> =
-        const { std::cell::Cell::new(false) };
-    static FORCE_CREATE_NEW: std::cell::Cell<bool> =
-        const { std::cell::Cell::new(false) };
-}
-
-/// Crash after k writes (test-only): `Some(0)` crashes before the first
-/// write, `Some(n)` after n writes, including one final check after the
-/// last write so `Some(n)` on n writes crashes before the commit.
-#[cfg(test)]
-pub(crate) fn set_crash_before_write(remaining: Option<usize>) {
-    CRASH_BEFORE_WRITE.with(|slot| slot.set(remaining));
-}
-
-/// Crash after the commit is recorded but before the intent is removed
-/// (test-only).
-#[cfg(test)]
-pub(crate) fn set_crash_after_commit(crash: bool) {
-    CRASH_AFTER_COMMIT.with(|slot| slot.set(crash));
-}
-
-/// Force the `create_new` fallback for creates (test-only).
-#[cfg(test)]
-pub(crate) fn set_force_create_new(force: bool) {
-    FORCE_CREATE_NEW.with(|slot| slot.set(force));
-}
-
-#[cfg(test)]
-fn take_crash_before_write() -> bool {
-    CRASH_BEFORE_WRITE.with(|slot| match slot.get() {
-        None => false,
-        Some(0) => true,
-        Some(n) => {
-            slot.set(Some(n - 1));
-            false
-        }
-    })
-}
-
-#[cfg(test)]
-fn take_crash_after_commit() -> bool {
-    CRASH_AFTER_COMMIT.with(|slot| slot.replace(false))
-}
-
-#[cfg(test)]
-fn force_create_new() -> bool {
-    FORCE_CREATE_NEW.with(|slot| slot.get())
-}
-
-fn snapshot_before_images(
-    vault: &Path,
-    relatives: &[String],
-) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
-    let mut map = BTreeMap::new();
-    for relative in relatives {
-        let absolute = vault.join(relative);
-        let bytes = fs::read(&absolute).ok();
-        map.insert(absolute, bytes);
-    }
-    map
-}
-
-fn after_images(
-    vault: &Path,
-    files: &[FileRewrite],
-) -> BTreeMap<PathBuf, Vec<u8>> {
-    let mut map = BTreeMap::new();
-    for file in files {
-        // Trash installs leave absence behind, which the restore helper
-        // reads as "nothing written": trash paths restore from the trash
-        // destination instead.
-        if !file.trash {
-            map.insert(
-                vault.join(&file.path),
-                file.after_contents.as_bytes().to_vec(),
-            );
-        }
-    }
-    map
 }
 
 fn snapshot_journal(vault: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
@@ -1103,97 +599,6 @@ fn restore_journal(vault: &Path, before: &BTreeMap<PathBuf, Option<Vec<u8>>>) {
                 let _ = fs::write(&absolute, previous);
             }
         }
-    }
-}
-
-fn restore_before_images(
-    vault: &Path,
-    before: &BTreeMap<PathBuf, Option<Vec<u8>>>,
-    after: &BTreeMap<PathBuf, Vec<u8>>,
-    trash_dests: &BTreeMap<PathBuf, PathBuf>,
-) -> String {
-    // Trash originals restore from their trash destination; keep them out
-    // of the shared content restore so absence is never read as a rewrite.
-    let plain_before: BTreeMap<PathBuf, Option<Vec<u8>>> = before
-        .iter()
-        .filter(|(absolute, _)| !trash_dests.contains_key(*absolute))
-        .map(|(absolute, bytes)| (absolute.clone(), bytes.clone()))
-        .collect();
-    let rels = plain_before
-        .keys()
-        .filter_map(|absolute| {
-            absolute
-                .strip_prefix(vault)
-                .ok()
-                .map(|relative| relative.to_string_lossy().replace('\\', "/"))
-        })
-        .collect::<Vec<_>>();
-    let before_map = migrate_tasks::snapshot_before_images(vault, &rels);
-    // Reuse the shared restore helper for file contents; it reports
-    // diverged paths that were left in place.
-    let diverged = migrate_tasks::restore_before_images(&before_map, after);
-    // The helper above snapshots current files, so restore the captured
-    // before bytes directly for determinism.
-    let mut failures: Vec<String> = diverged
-        .into_iter()
-        .map(|path| path.display().to_string())
-        .collect();
-    for (absolute, bytes) in &plain_before {
-        let Ok(current) = fs::read(absolute) else {
-            continue;
-        };
-        let wrote = after.get(absolute);
-        if wrote.is_some_and(|wrote| &current == wrote) {
-            let result = match bytes {
-                Some(previous) => fs::write(absolute, previous),
-                None => fs::remove_file(absolute),
-            };
-            if let Err(error) = result {
-                failures.push(format!(
-                    "could not restore {}: {error}",
-                    absolute.display()
-                ));
-            }
-        }
-    }
-    // Move trashed files back while the trash copy still holds the
-    // before-image; anything else is a divergence to report.
-    for (absolute, destination) in trash_dests {
-        let before_bytes =
-            before.get(absolute).and_then(|bytes| bytes.as_ref());
-        match (fs::read(absolute), before_bytes) {
-            (Ok(_), _) => {
-                // The original is back (or was never moved): leave the
-                // trash copy for Obsidian to show.
-            }
-            (Err(_), Some(previous)) => match fs::read(destination) {
-                Ok(trashed) if &trashed == previous => {
-                    if let Err(error) = fs::rename(destination, absolute) {
-                        failures.push(format!(
-                            "could not restore {}: {error}",
-                            absolute.display()
-                        ));
-                    }
-                }
-                _ => {
-                    failures.push(format!(
-                        "could not restore {}: the trash copy changed",
-                        absolute.display()
-                    ));
-                }
-            },
-            (Err(_), None) => {
-                failures.push(format!(
-                    "could not restore {}: no before-image",
-                    absolute.display()
-                ));
-            }
-        }
-    }
-    if failures.is_empty() {
-        String::new()
-    } else {
-        format!("; rollback issues: {}", failures.join("; "))
     }
 }
 
@@ -1865,16 +1270,11 @@ mod tests {
 
     #[test]
     fn per_file_stale_rolls_back_earlier_writes() {
-        let (_temp, vault, _guard) = scratch_vault("txn-per-file-stale");
-        fs::write(vault.join("a.md"), "a before\n").expect("seed a");
-        fs::write(vault.join("b.md"), "b before\n").expect("seed b");
-        let before_images = snapshot_before_images(
-            &vault,
-            &["a.md".to_string(), "b.md".to_string()],
-        );
-        // Concurrent Obsidian save lands on B after the bulk check.
-        fs::write(vault.join("b.md"), "b concurrent\n").expect("concurrent");
-        let files = vec![
+        let (_temp, _state, vault, _guard) =
+            scratch_vault_isolated("txn-per-file-stale");
+        seed_and_commit(&vault, "a.md", "a before\n");
+        seed_and_commit(&vault, "b.md", "b before\n");
+        let plan = rewrite_plan(vec![
             FileRewrite {
                 path: "a.md".to_string(),
                 before_contents: Some("a before\n".to_string()),
@@ -1887,22 +1287,28 @@ mod tests {
                 after_contents: "b after\n".to_string(),
                 trash: false,
             },
-        ];
-        let persisted = recovery::PersistedIntent {
-            run_dir: vault.join(".trash-test-intent"),
-            files: Vec::new(),
-        };
-        let failure = write_planned_files(
+        ]);
+        // Concurrent Obsidian save lands on B after the bulk check.
+        let b = vault.join("b.md");
+        guarded::set_meanwhile(FaultPoint::BeforeWrite(1), move || {
+            fs::write(&b, "b concurrent\n").expect("concurrent");
+        });
+        let failure = run(
             &vault,
-            &files,
-            &before_images,
-            &BTreeMap::new(),
-            &persisted,
+            &ob::ChildEnv::new(),
             COMMAND,
+            SUBJECT,
+            true,
+            false,
+            move || Ok(plan),
         )
         .expect_err("stale B aborts");
+        set_crash_at(None);
         assert_eq!(failure.code, "stale_note");
-        assert!(failure.message.contains("b.md"), "{}", failure.message);
+        assert_eq!(
+            failure.message,
+            "b.md changed since planning; retry the rename"
+        );
         let hint = failure.hint.as_deref().unwrap_or("");
         assert!(hint.contains("bob types rename"), "{hint:?}");
         assert!(!hint.contains('{'), "literal placeholder leaked: {hint:?}");
@@ -1916,6 +1322,46 @@ mod tests {
             "b concurrent\n",
             "concurrent bytes are kept"
         );
+        assert!(!has_pending(&vault).expect("intent state"));
+    }
+
+    #[test]
+    fn a_failed_trash_rolls_back_earlier_writes() {
+        let (_temp, _state, vault, _guard) =
+            scratch_vault_isolated("txn-trash-fails");
+        seed_and_commit(&vault, "old.md", "old\n");
+        let mut plan = trash_plan("old.md", "old\n", "test: trash");
+        plan.files
+            .insert(0, one_file_plan("hello\n", "changed\n").remove(0));
+        // The trash folder is gone by the time the file should move there.
+        let trash = vault.join(".trash");
+        guarded::set_meanwhile(FaultPoint::BeforeWrite(1), move || {
+            fs::remove_dir(&trash).expect("remove the empty trash");
+        });
+        let failure = run(
+            &vault,
+            &ob::ChildEnv::new(),
+            COMMAND,
+            SUBJECT,
+            true,
+            false,
+            move || Ok(plan),
+        )
+        .expect_err("the trash move fails");
+        set_crash_at(None);
+        assert_eq!(failure.code, "verify_failed");
+        assert!(
+            failure.message.starts_with("could not trash old.md"),
+            "{}",
+            failure.message
+        );
+        assert_eq!(
+            fs::read_to_string(vault.join("note.md")).expect("note"),
+            "hello\n",
+            "the earlier write is rolled back"
+        );
+        assert!(vault.join("old.md").exists());
+        assert_eq!(commit_count(&vault), 2);
     }
 
     #[test]
@@ -2297,37 +1743,6 @@ mod tests {
     }
 
     #[test]
-    fn create_never_replaces_a_file_that_appeared() {
-        let temp = tempfile::tempdir().expect("scratch dir");
-        let target = temp.path().join("sub/new.md");
-        install_create(&target, "hello\n").expect("first install wins");
-        assert_eq!(fs::read_to_string(&target).expect("created"), "hello\n");
-        let raced = install_create(&target, "other\n");
-        assert!(
-            matches!(raced, Err(CreateError::Appeared)),
-            "a file that appeared after planning refuses: {raced:?}"
-        );
-        assert_eq!(
-            fs::read_to_string(&target).expect("kept"),
-            "hello\n",
-            "the raced file is never overwritten"
-        );
-        set_force_create_new(true);
-        let fallback = temp.path().join("sub/fallback.md");
-        install_create(&fallback, "fallback\n").expect("create_new installs");
-        assert_eq!(
-            fs::read_to_string(&fallback).expect("fallback"),
-            "fallback\n"
-        );
-        let fallback_raced = install_create(&fallback, "other\n");
-        assert!(
-            matches!(fallback_raced, Err(CreateError::Appeared)),
-            "the fallback also refuses: {fallback_raced:?}"
-        );
-        set_force_create_new(false);
-    }
-
-    #[test]
     fn crash_at_every_write_point_recovers_before_state() {
         for k in 0..=3 {
             let (_temp, _state, vault, _guard) =
@@ -2335,7 +1750,7 @@ mod tests {
             seed_and_commit(&vault, "a.md", "a before\n");
             seed_and_commit(&vault, "c.md", "c before\n");
             let child_env = ob::ChildEnv::new();
-            set_crash_before_write(Some(k));
+            set_crash_at(Some(FaultPoint::BeforeWrite(k)));
             let failure = run(
                 &vault,
                 &child_env,
@@ -2374,7 +1789,7 @@ mod tests {
                 },
             )
             .expect_err("injected crash aborts");
-            set_crash_before_write(None);
+            set_crash_at(None);
             assert_eq!(failure.code, "crash_injected", "k = {k}");
             let notice = recover_pending(&vault, &child_env)
                 .expect("recovery runs")
@@ -2414,7 +1829,7 @@ mod tests {
             scratch_vault_isolated("txn-crash-diverged");
         seed_and_commit(&vault, "a.md", "a before\n");
         let child_env = ob::ChildEnv::new();
-        set_crash_before_write(Some(2));
+        set_crash_at(Some(FaultPoint::BeforeWrite(2)));
         let failure = run(
             &vault,
             &child_env,
@@ -2447,7 +1862,7 @@ mod tests {
             },
         )
         .expect_err("injected crash aborts");
-        set_crash_before_write(None);
+        set_crash_at(None);
         assert_eq!(failure.code, "crash_injected");
         // An editor saves over the crashed after-image: neither image matches.
         fs::write(vault.join("a.md"), "tampered\n").expect("tamper");
@@ -2478,7 +1893,7 @@ mod tests {
         let (_temp, _state, vault, _guard) =
             scratch_vault_isolated("txn-crash-committed");
         let child_env = ob::ChildEnv::new();
-        set_crash_after_commit(true);
+        set_crash_at(Some(FaultPoint::Recorded));
         let failure = run(
             &vault,
             &child_env,
@@ -2492,6 +1907,7 @@ mod tests {
             },
         )
         .expect_err("injected crash aborts");
+        set_crash_at(None);
         assert_eq!(failure.code, "crash_injected");
         assert_eq!(
             fs::read_to_string(vault.join("note.md")).expect("note"),

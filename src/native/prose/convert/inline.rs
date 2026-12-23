@@ -1564,7 +1564,9 @@ mod tests {
         let child = child_note("", "## Detail\n\nRestored prose.\n");
         let root = write_vault(&parent, &child);
         seed_git(root.path());
-        crate::native::vault_rewrite::set_crash_before_write(Some(1));
+        crate::native::vault_rewrite::set_crash_at(Some(
+            crate::native::vault_rewrite::FaultPoint::BeforeWrite(1),
+        ));
 
         assert_eq!(run_inline_cli(root.path()), 2);
         assert!(
@@ -1573,7 +1575,7 @@ mod tests {
         );
         assert!(root.path().join("notes/draft.md").exists());
 
-        crate::native::vault_rewrite::set_crash_before_write(None);
+        crate::native::vault_rewrite::set_crash_at(None);
         assert_eq!(run_inline_cli(root.path()), 0);
         let restored = fs::read_to_string(root.path().join("area.md")).unwrap();
         assert!(restored.contains("### Detail"), "{restored}");

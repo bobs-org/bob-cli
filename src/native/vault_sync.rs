@@ -3796,9 +3796,9 @@ mod tests {
     /// intent pending. Each test runs in its own vault and state dir.
     fn crash_rewrite(vault: &Path) {
         use crate::native::vault_rewrite::{
-            set_crash_before_write, FileRewrite, ReadyPlan,
+            set_crash_at, FaultPoint, FileRewrite, ReadyPlan,
         };
-        set_crash_before_write(Some(1));
+        set_crash_at(Some(FaultPoint::BeforeWrite(1)));
         let child_env: ChildEnv = Vec::new();
         let failure = crate::native::vault_rewrite::run(
             vault,
@@ -3824,7 +3824,7 @@ mod tests {
             },
         )
         .expect_err("injected crash aborts");
-        set_crash_before_write(None);
+        set_crash_at(None);
         assert_eq!(failure.code, "crash_injected");
     }
 

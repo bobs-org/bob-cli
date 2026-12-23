@@ -1030,6 +1030,20 @@ pub(crate) fn commit_paths(
     if paths.is_empty() {
         return Ok(None);
     }
+    stage_paths(vault, child_env, paths, false)?;
+    commit_staged_paths(vault, child_env, message, paths)
+}
+
+/// Stage exactly `paths`. `force` also stages paths the vault ignores.
+pub(crate) fn stage_paths(
+    vault: &Path,
+    child_env: &ChildEnv,
+    paths: &[PathBuf],
+    force: bool,
+) -> Result<(), String> {
+    if paths.is_empty() {
+        return Ok(());
+    }
     match vault_git_root(vault, child_env)
         .map_err(|error| format!("failed to run git rev-parse: {error}"))?
     {
@@ -1043,8 +1057,12 @@ pub(crate) fn commit_paths(
         VaultGitRoot::Nested { .. } => return Err(NOT_OWN_REPOSITORY.into()),
     }
 
-    let add_status = git_command_literal(vault, child_env)
-        .arg("add")
+    let mut add = git_command_literal(vault, child_env);
+    add.arg("add");
+    if force {
+        add.arg("--force");
+    }
+    let add_status = add
         .arg("--")
         .args(paths)
         .status()
@@ -1052,7 +1070,20 @@ pub(crate) fn commit_paths(
     if !add_status.success() {
         return Err(format!("git add -- <{} path(s)> failed", paths.len()));
     }
+    Ok(())
+}
 
+/// Commit exactly `paths`, which [`stage_paths`] staged. `None` means they
+/// already match `HEAD`.
+pub(crate) fn commit_staged_paths(
+    vault: &Path,
+    child_env: &ChildEnv,
+    message: &str,
+    paths: &[PathBuf],
+) -> Result<Option<String>, String> {
+    if paths.is_empty() {
+        return Ok(None);
+    }
     let diff_status = git_command_literal(vault, child_env)
         .arg("diff")
         .arg("--cached")

@@ -14,14 +14,14 @@
 //! * anything else → refuse with `recovery_pending`, naming the manifest
 //!   and every path holding neither image. Never commit half a rewrite.
 //!
-//! Before-image copies live beside `intent.json` as `<index>.before` so
-//! recovery never trusts the planner's memory, only the journal. Trash
-//! destinations are pre-assigned (Obsidian ` 2` suffixes) and recorded in
-//! the intent before the first write.
+//! Both images of every file live beside `intent.json`, as `<index>.before`
+//! and `<index>.after`, so recovery never trusts the planner's memory, only
+//! the journal. So do the index entries of those paths, which a rollback
+//! puts back too. Trash destinations are pre-assigned (Obsidian ` 2`
+//! suffixes) and recorded in the intent before the first write.
 
 use std::{
-    collections::BTreeMap,
-    fs,
+    fs, io,
     path::{Component, Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
@@ -30,38 +30,46 @@ use std::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::TxnFailure;
+use super::{
+    guarded::{self, CreateError, IndexEntries},
+    TxnFailure,
+};
 use crate::native::{env as bob_env, ob};
 
 /// Machine-readable failure code for a vault rewrite blocked by an
 /// interrupted transaction that recovery could not roll back.
 pub(crate) const RECOVERY_PENDING_CODE: &str = "recovery_pending";
 
-/// Intent schema version; bump when the JSON shape changes.
-const SCHEMA_VERSION: u32 = 1;
+/// Intent schema version; bump when the JSON shape changes. Version 1 has no
+/// after-image copies, index entries, or deletes, and is still recovered.
+const SCHEMA_VERSION: u32 = 2;
 
 /// File holding the pending intent inside one run directory.
 const INTENT_FILE: &str = "intent.json";
 
-/// What one journaled path does: rewrite in place, create, or move to
-/// the vault trash.
+/// What one journaled path does: rewrite in place, create, delete, or move
+/// to the vault trash.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum JournalAction {
     Rewrite,
     Create,
+    Delete,
     Trash,
 }
 
 /// One journaled file: vault-relative path, action, before/after SHA-256
-/// (`None` means absence: before for creates, after for trash), and the
-/// vault-relative trash destination for trash actions.
+/// (`None` means absence: before for creates, after for deletes and trash),
+/// the Unix mode of a deleted file, and the vault-relative trash destination
+/// for trash actions.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct JournalFile {
     pub(crate) path: String,
     pub(crate) action: JournalAction,
     pub(crate) before_sha256: Option<String>,
     pub(crate) after_sha256: Option<String>,
+    #[serde(default)]
+    pub(crate) mode: Option<u32>,
     #[serde(default)]
     pub(crate) trash_destination: Option<String>,
 }
@@ -80,12 +88,28 @@ pub(crate) struct VaultRewriteIntent {
     pub(crate) base_head: Option<String>,
     /// Commit SHA the transaction created, recorded after the commit.
     pub(crate) expected_head: Option<String>,
+    /// Never roll back through a symbolic link.
+    #[serde(default)]
+    exact: bool,
+    /// The index entries of `files` before anything was staged.
+    #[serde(default)]
+    index: Option<IndexEntries>,
     pub(crate) files: Vec<JournalFile>,
+}
+
+/// Everything [`persist_intent`] records about a write that is about to start.
+pub(super) struct NewIntent<'a> {
+    pub(super) vault: &'a Path,
+    pub(super) subject: &'a str,
+    pub(super) base_head: Option<&'a str>,
+    pub(super) exact: bool,
+    pub(super) index: &'a IndexEntries,
+    pub(super) files: &'a [PendingJournalFile<'a>],
 }
 
 /// One file handed to the journal: vault-relative path, action, and the
 /// live before/after bytes (`None` before for creates, `None` after for
-/// trash).
+/// deletes and trash).
 pub(crate) struct PendingJournalFile<'a> {
     pub(crate) path: &'a str,
     pub(crate) action: JournalAction,
@@ -97,6 +121,7 @@ pub(crate) struct PendingJournalFile<'a> {
 /// their assigned trash destinations.
 pub(crate) struct PersistedIntent {
     pub(crate) run_dir: PathBuf,
+    pub(crate) run_id: String,
     pub(crate) files: Vec<JournalFile>,
 }
 
@@ -217,21 +242,39 @@ fn validated_relative(path: &str) -> Result<PathBuf, String> {
     Ok(relative)
 }
 
-fn sync_file(file: &fs::File, what: &Path) -> Result<(), TxnFailure> {
-    file.sync_all().map_err(|error| {
+/// Write a new file and flush it to disk.
+pub(super) fn write_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    use io::Write as _;
+
+    let mut file = fs::File::create(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+/// Flush the names in `dir` to disk where the platform supports it.
+pub(super) fn sync_dir(dir: &Path) {
+    if let Ok(handle) = fs::File::open(dir) {
+        let _ = handle.sync_all();
+    }
+}
+
+/// Write one file of a run directory, flushed to disk.
+fn write_record(path: &Path, bytes: &[u8]) -> Result<(), TxnFailure> {
+    write_synced(path, bytes).map_err(|error| {
         TxnFailure::new(
             "verify_failed",
-            format!("could not fsync {}: {error}", what.display()),
+            format!("could not write {}: {error}", path.display()),
             Some("check disk space and retry"),
         )
     })
 }
 
-fn sync_dir(dir: &Path) -> Result<(), TxnFailure> {
-    if let Ok(handle) = fs::File::open(dir) {
-        let _ = handle.sync_all();
-    }
-    Ok(())
+fn before_copy(run_dir: &Path, index: usize) -> PathBuf {
+    run_dir.join(format!("{index:04}.before"))
+}
+
+fn after_copy(run_dir: &Path, index: usize) -> PathBuf {
+    run_dir.join(format!("{index:04}.after"))
 }
 
 /// Pick the trash destination for `file_name`: `.trash/<name>`, using
@@ -293,22 +336,7 @@ fn write_intent_file(
         )
     })?;
     let temporary = run_dir.join(format!("{INTENT_FILE}.tmp"));
-    fs::write(&temporary, text.as_bytes()).map_err(|error| {
-        TxnFailure::new(
-            "verify_failed",
-            format!("could not write {}: {error}", temporary.display()),
-            Some("check disk space and retry"),
-        )
-    })?;
-    let handle = fs::File::open(&temporary).map_err(|error| {
-        TxnFailure::new(
-            "verify_failed",
-            format!("could not fsync {}: {error}", temporary.display()),
-            Some("check disk space and retry"),
-        )
-    })?;
-    sync_file(&handle, &temporary)?;
-    drop(handle);
+    write_record(&temporary, text.as_bytes())?;
     fs::rename(&temporary, run_dir.join(INTENT_FILE)).map_err(|error| {
         TxnFailure::new(
             "verify_failed",
@@ -316,18 +344,24 @@ fn write_intent_file(
             Some("check disk space and retry"),
         )
     })?;
-    sync_dir(run_dir)
+    sync_dir(run_dir);
+    Ok(())
 }
 
-/// Persist the intent before the first write: before-image copies first,
-/// then `intent.json`, everything fsynced. Trash destinations are
+/// Persist the intent before the first write: both images of every file
+/// first, then `intent.json`, everything fsynced. Trash destinations are
 /// pre-assigned so recovery can find trashed files after a crash.
-pub(crate) fn persist_intent(
-    vault: &Path,
-    subject: &str,
-    base_head: Option<&str>,
-    files: &[PendingJournalFile<'_>],
+pub(super) fn persist_intent(
+    new: &NewIntent<'_>,
 ) -> Result<PersistedIntent, TxnFailure> {
+    let NewIntent {
+        vault,
+        subject,
+        base_head,
+        exact,
+        index: index_entries,
+        files,
+    } = *new;
     let canonical = canonical_vault_string(vault)?;
     let canonical_path = PathBuf::from(&canonical);
     let hash = vault_hash(&canonical_path);
@@ -356,28 +390,11 @@ pub(crate) fn persist_intent(
                 Some("replan the rewrite and retry"),
             ));
         }
-        if let Some(before) = file.before_bytes
-            && matches!(
-                file.action,
-                JournalAction::Rewrite | JournalAction::Trash
-            )
-        {
-            let copy = run_dir.join(format!("{index:04}.before"));
-            fs::write(&copy, before).map_err(|error| {
-                TxnFailure::new(
-                    "verify_failed",
-                    format!("could not write {}: {error}", copy.display()),
-                    Some("check disk space and retry"),
-                )
-            })?;
-            let handle = fs::File::open(&copy).map_err(|error| {
-                TxnFailure::new(
-                    "verify_failed",
-                    format!("could not fsync {}: {error}", copy.display()),
-                    Some("check disk space and retry"),
-                )
-            })?;
-            sync_file(&handle, &copy)?;
+        if let Some(before) = file.before_bytes {
+            write_record(&before_copy(&run_dir, index), before)?;
+        }
+        if let Some(after) = file.after_bytes {
+            write_record(&after_copy(&run_dir, index), after)?;
         }
         let trash_destination = if file.action == JournalAction::Trash {
             let file_name = Path::new(file.path)
@@ -393,6 +410,9 @@ pub(crate) fn persist_intent(
             action: file.action,
             before_sha256: file.before_bytes.map(sha256_hex),
             after_sha256: file.after_bytes.map(sha256_hex),
+            mode: (file.action == JournalAction::Delete)
+                .then(|| mode_of(&vault.join(file.path)))
+                .flatten(),
             trash_destination,
         });
     }
@@ -400,17 +420,51 @@ pub(crate) fn persist_intent(
         schema_version: SCHEMA_VERSION,
         vault: canonical,
         vault_hash: hash,
-        run_id,
+        run_id: run_id.clone(),
         subject: subject.to_string(),
         base_head: base_head.map(str::to_string),
         expected_head: None,
+        exact,
+        index: Some(index_entries.clone()),
         files: journaled.clone(),
     };
     write_intent_file(&run_dir, &intent)?;
+    if let Some(parent) = run_dir.parent() {
+        sync_dir(parent);
+    }
     Ok(PersistedIntent {
         run_dir,
+        run_id,
         files: journaled,
     })
+}
+
+fn mode_of(path: &Path) -> Option<u32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::metadata(path)
+            .ok()
+            .map(|metadata| metadata.permissions().mode())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+fn permissions_of(mode: Option<u32>) -> Option<fs::Permissions> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        mode.map(fs::Permissions::from_mode)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = mode;
+        None
+    }
 }
 
 /// Record the commit SHA in the intent after the commit, before removing
@@ -454,8 +508,10 @@ pub(crate) fn record_trash_destination(
     write_intent_file(run_dir, &intent)
 }
 
-/// Remove a completed or rolled-back intent.
+/// Remove a completed or rolled-back intent. The manifest goes first, so a
+/// crash in between never leaves one whose copies are gone.
 pub(crate) fn clear_intent(run_dir: &Path) {
+    let _ = fs::remove_file(run_dir.join(INTENT_FILE));
     let _ = fs::remove_dir_all(run_dir);
 }
 
@@ -521,11 +577,15 @@ pub(crate) fn recover_pending(
             ));
         }
     };
-    let mut run_dirs: Vec<PathBuf> = entries
+    let (mut run_dirs, abandoned): (Vec<PathBuf>, Vec<PathBuf>) = entries
         .filter_map(Result::ok)
         .map(|entry| entry.path())
-        .filter(|path| path.join(INTENT_FILE).exists())
-        .collect();
+        .partition(|path| path.join(INTENT_FILE).exists());
+    // Nothing was written before the manifest existed, and nothing is left to
+    // undo after it is gone. Every writer holds the lock this runs under.
+    for run_dir in abandoned {
+        let _ = fs::remove_dir_all(run_dir);
+    }
     run_dirs.sort();
     let mut notices = Vec::new();
     for run_dir in run_dirs {
@@ -545,47 +605,40 @@ enum FileState {
     Neither,
 }
 
-fn live_state(
-    vault: &Path,
-    file: &JournalFile,
-) -> Result<FileState, TxnFailure> {
-    let absolute = vault.join(&file.path);
-    let live = fs::read(&absolute).ok();
+fn live_state(vault: &Path, file: &JournalFile, exact: bool) -> FileState {
+    if exact && guarded::refuse_links(vault, &file.path).is_err() {
+        return FileState::Neither;
+    }
+    let live = fs::read(vault.join(&file.path)).ok();
     let live_sha = live.as_deref().map(sha256_hex);
     match file.action {
-        JournalAction::Rewrite => {
+        // Absence is one image of a create or delete, and has no hash.
+        JournalAction::Rewrite
+        | JournalAction::Create
+        | JournalAction::Delete => {
             if live_sha == file.before_sha256 {
-                Ok(FileState::Before)
+                FileState::Before
             } else if live_sha == file.after_sha256 {
-                Ok(FileState::After)
+                FileState::After
             } else {
-                Ok(FileState::Neither)
-            }
-        }
-        JournalAction::Create => {
-            if live.is_none() {
-                Ok(FileState::Before)
-            } else if live_sha == file.after_sha256 {
-                Ok(FileState::After)
-            } else {
-                Ok(FileState::Neither)
+                FileState::Neither
             }
         }
         JournalAction::Trash => {
             if live_sha == file.before_sha256 {
-                return Ok(FileState::Before);
+                return FileState::Before;
             }
             if live.is_some() {
-                return Ok(FileState::Neither);
+                return FileState::Neither;
             }
             let Some(destination) = file.trash_destination.as_deref() else {
-                return Ok(FileState::Neither);
+                return FileState::Neither;
             };
             let dest_bytes = fs::read(vault.join(destination)).ok();
             if dest_bytes.as_deref().map(sha256_hex) == file.before_sha256 {
-                Ok(FileState::After)
+                FileState::After
             } else {
-                Ok(FileState::Neither)
+                FileState::Neither
             }
         }
     }
@@ -635,37 +688,73 @@ fn commit_proves(
         && is_ancestor(vault, child_env, expected, head)
 }
 
-/// True when HEAD itself carries the expected subject and its tree holds
-/// every after-image. Covers a crash between the commit and recording
-/// the SHA.
+/// True when HEAD is a new commit that carries the expected subject and its
+/// tree holds every after-image. Covers a crash between the commit and
+/// recording the SHA.
 fn head_tree_proves(
     vault: &Path,
     child_env: &ob::ChildEnv,
     intent: &VaultRewriteIntent,
     head: &str,
+    run_dir: &Path,
 ) -> bool {
-    if commit_subject(vault, child_env, head)
-        .is_none_or(|subject| subject != intent.subject)
+    if intent.base_head.as_deref() == Some(head)
+        || commit_subject(vault, child_env, head)
+            .is_none_or(|subject| subject != intent.subject)
     {
         return false;
     }
-    intent.files.iter().all(|file| {
-        // `git show <head>:<path>` prints the committed bytes; trash
-        // paths must be absent from the tree.
+    intent.files.iter().enumerate().all(|(index, file)| {
+        // `git show <head>:<path>` prints the committed bytes; deleted and
+        // trashed paths must be absent from the tree.
         let committed = ob::git_command(vault, child_env)
             .args(["show", &format!("{head}:{}", file.path)])
             .output();
-        match committed {
-            Ok(result) if result.status.success() => {
-                file.action != JournalAction::Trash
-                    && file
-                        .after_sha256
-                        .as_deref()
-                        .is_some_and(|sha| sha256_hex(&result.stdout) == *sha)
+        match (committed, file.after_sha256.as_deref()) {
+            (Ok(result), Some(sha)) if result.status.success() => {
+                sha256_hex(&result.stdout) == sha
+                    || commits_as(
+                        vault,
+                        child_env,
+                        head,
+                        &file.path,
+                        &after_copy(run_dir, index),
+                    )
             }
-            _ => file.action == JournalAction::Trash,
+            (Ok(result), None) => !result.status.success(),
+            _ => false,
         }
     })
+}
+
+/// Whether `head` holds at `path` what Git makes of the bytes in `copy`. The
+/// two differ when attributes normalize line endings.
+fn commits_as(
+    vault: &Path,
+    child_env: &ob::ChildEnv,
+    head: &str,
+    path: &str,
+    copy: &Path,
+) -> bool {
+    let object = |command: &mut std::process::Command| {
+        command
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .map(|output| output.stdout)
+    };
+    let committed = object(
+        ob::git_command(vault, child_env)
+            .args(["rev-parse", "--verify", "--quiet"])
+            .arg(format!("{head}:{path}")),
+    );
+    let expected = object(
+        ob::git_command(vault, child_env)
+            .arg("hash-object")
+            .arg(format!("--path={path}"))
+            .arg(copy),
+    );
+    committed.is_some() && committed == expected
 }
 
 fn recover_one(
@@ -678,7 +767,7 @@ fn recover_one(
     let intent = read_intent(run_dir).map_err(|message| {
         pending_error(&manifest, format!("{message}; remove it to proceed"))
     })?;
-    if intent.schema_version != SCHEMA_VERSION {
+    if !(1..=SCHEMA_VERSION).contains(&intent.schema_version) {
         return Err(pending_error(
             &manifest,
             format!(
@@ -713,8 +802,9 @@ fn recover_one(
         )
     })?;
     if commit_proves(vault, child_env, &intent, &head)
-        || head_tree_proves(vault, child_env, &intent, &head)
+        || head_tree_proves(vault, child_env, &intent, &head, run_dir)
     {
+        remove_temporaries(vault, &intent);
         clear_intent(run_dir);
         return Ok(None);
     }
@@ -727,15 +817,18 @@ fn recover_one(
             ),
         ));
     }
-    let mut states = BTreeMap::new();
-    let mut neither = Vec::new();
-    for file in &intent.files {
-        let state = live_state(vault, file)?;
-        if state == FileState::Neither {
-            neither.push(file.path.clone());
-        }
-        states.insert(file.path.clone(), state);
-    }
+    let states = intent
+        .files
+        .iter()
+        .map(|file| live_state(vault, file, intent.exact))
+        .collect::<Vec<_>>();
+    let mut neither = intent
+        .files
+        .iter()
+        .zip(&states)
+        .filter(|(_, state)| **state == FileState::Neither)
+        .map(|(file, _)| file.path.clone())
+        .collect::<Vec<_>>();
     if !neither.is_empty() {
         neither.sort();
         return Err(pending_error(
@@ -748,12 +841,17 @@ fn recover_one(
         ));
     }
     let mut failures = Vec::new();
-    for (index, file) in intent.files.iter().enumerate() {
-        let state = states[&file.path];
-        if let Err(message) = rollback_file(vault, run_dir, index, file, state)
+    for (index, (file, state)) in intent.files.iter().zip(states).enumerate() {
+        if let Err(message) =
+            rollback_file(vault, run_dir, &intent.run_id, index, file, state)
         {
             failures.push(format!("{}: {message}", file.path));
         }
+    }
+    if let Some(index) = &intent.index
+        && let Err(message) = index.restore(vault, child_env)
+    {
+        failures.push(format!("the Git index: {message}"));
     }
     if !failures.is_empty() {
         failures.sort();
@@ -762,6 +860,7 @@ fn recover_one(
             format!("rollback failed: {}", failures.join("; ")),
         ));
     }
+    remove_temporaries(vault, &intent);
     clear_intent(run_dir);
     Ok(Some(format!(
         "recovered: rolled back an interrupted vault rewrite '{}' ({} file(s))",
@@ -770,29 +869,53 @@ fn recover_one(
     )))
 }
 
+/// Remove new bytes that a crash left waiting beside the files.
+fn remove_temporaries(vault: &Path, intent: &VaultRewriteIntent) {
+    for (index, file) in intent.files.iter().enumerate() {
+        let _ = fs::remove_file(guarded::temporary_path(
+            &vault.join(&file.path),
+            &intent.run_id,
+            index,
+        ));
+    }
+}
+
 fn rollback_file(
     vault: &Path,
     run_dir: &Path,
+    run_id: &str,
     index: usize,
     file: &JournalFile,
     state: FileState,
 ) -> Result<(), String> {
     let absolute = vault.join(&file.path);
+    let temporary = guarded::temporary_path(&absolute, run_id, index);
+    let before = || {
+        let copy = before_copy(run_dir, index);
+        fs::read(&copy).map_err(|error| {
+            format!("could not read {}: {error}", copy.display())
+        })
+    };
     match (file.action, state) {
         (_, FileState::Before) => Ok(()),
         (JournalAction::Rewrite, FileState::After) => {
-            let copy = run_dir.join(format!("{index:04}.before"));
-            let before = fs::read(&copy).map_err(|error| {
-                format!("could not read {}: {error}", copy.display())
-            })?;
-            // Byte-exact restore (notes are UTF-8, but the journal
-            // keeps bytes so recovery never re-encodes).
-            fs::write(&absolute, &before)
-                .map_err(|error| format!("could not restore: {error}"))?;
-            fs::File::open(&absolute)
-                .and_then(|handle| handle.sync_all())
-                .map_err(|error| format!("could not fsync: {error}"))
+            guarded::restore(&absolute, &temporary, &before()?)
+                .map_err(|error| format!("could not restore: {error}"))
         }
+        (JournalAction::Delete, FileState::After) => guarded::put_deleted_back(
+            &absolute,
+            &temporary,
+            &before()?,
+            permissions_of(file.mode),
+        )
+        .map_err(|error| match error {
+            CreateError::Appeared => {
+                "a new file appeared at the deleted path".to_string()
+            }
+            CreateError::Failed(detail) => {
+                format!("could not restore: {detail}")
+            }
+        }),
         (JournalAction::Create, FileState::After) => fs::remove_file(&absolute)
             .map_err(|error| format!("could not remove: {error}")),
         (JournalAction::Trash, FileState::After) => {
