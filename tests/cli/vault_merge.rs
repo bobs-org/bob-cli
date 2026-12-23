@@ -5,11 +5,12 @@ use std::{fs, path::PathBuf};
 
 use serde_json::Value;
 
+use crate::conflicts::{keys, notified_sync, only, report, run_in};
 use crate::support::*;
 use crate::vault_sync::{
-    assert_no_conflict_markers, conflict_log, make_pending_task_losses_old,
-    quarantined_conflict_files, read_vault_sync_status,
-    seed_vault_sync_conflict, status_strings,
+    conflict_log, files_with_conflict_markers, git_maybe_in,
+    make_pending_task_losses_old, quarantined_conflict_files,
+    read_vault_sync_status, seed_vault_sync_conflict, status_strings,
 };
 
 pub(crate) const BEDS: &str = "- [ ] #task Water the beds [created::2026-12-01] ^water-beds\n\t- Twice a week\n\t- Early\n\t- With the can\n";
@@ -49,9 +50,22 @@ impl Clones {
     pub(crate) fn sync(&self) -> std::process::Output {
         let output = self.command("mac", "").output().expect("run vault-sync");
         assert_success(&output);
-        assert_no_conflict_markers(&self.vault);
+        self.assert_no_conflict_markers();
         self.assert_published();
         output
+    }
+
+    /// Only a copy of text typed between conflict markers has some.
+    fn assert_no_conflict_markers(&self) {
+        let mut marked = files_with_conflict_markers(&self.vault);
+        if marked.is_empty() {
+            return;
+        }
+        for event in self.rescued() {
+            let copy = event["copy"].as_str().expect("a copy");
+            marked.retain(|path| *path != self.vault.join(copy));
+        }
+        assert!(marked.is_empty(), "conflict marker found in {marked:?}");
     }
 
     pub(crate) fn assert_published(&self) {
@@ -99,9 +113,9 @@ impl Clones {
         git_in(&self.peer, ["pull", "-q", "--ff-only", "origin", "master"]);
     }
 
-    /// Put a `git` in front of the real one that runs `after_merge` once, as
-    /// soon as Git has merged: the moment an editor can save a note.
-    fn save_during_merge(&self, after_merge: &str) -> std::ffi::OsString {
+    /// Put a `git` in front of the real one, which `script` calls as `$git`.
+    /// `$once` is the path of a file that does not exist yet.
+    fn stub_git(&self, script: &str) -> std::ffi::OsString {
         let bin = self.temp.path().join("bin");
         fs::create_dir_all(&bin).expect("create stub directory");
         let git = stdout(
@@ -110,20 +124,101 @@ impl Clones {
                 .output()
                 .expect("find git"),
         );
+        let once = self.temp.path().join("once");
+        let _ = fs::remove_file(&once);
         write_executable(
             &bin.join("git"),
             &format!(
-                "#!/bin/sh\n{git} \"$@\"\ncode=$?\ncase \" $* \" in\n  *' --no-commit '*)\n    if [ ! -e '{done}' ]; then\n      : > '{done}'\n      cd '{vault}' || exit 1\n      {after_merge}\n    fi\n    ;;\nesac\nexit $code\n",
-                git = git.trim(),
-                done = self.temp.path().join("saved").display(),
-                vault = self.vault.display(),
+                "#!/bin/sh\ngit='{}'\nonce='{}'\n{script}",
+                git.trim(),
+                once.display()
             ),
         );
-        let mut path = bin.into_os_string();
-        path.push(":");
-        path.push(std::env::var_os("PATH").expect("PATH"));
-        path
+        path_with_prefix(&bin).into()
     }
+
+    /// Run `after_merge` once, as soon as Git has merged: the moment an editor
+    /// can save a note.
+    fn save_during_merge(&self, after_merge: &str) -> std::ffi::OsString {
+        self.stub_git(&format!(
+            "\"$git\" \"$@\"\ncode=$?\ncase \" $* \" in\n  *' --no-commit '*)\n    if [ ! -e \"$once\" ]; then\n      : > \"$once\"\n      cd '{}' || exit 1\n      {after_merge}\n    fi\n    ;;\nesac\nexit $code\n",
+            self.vault.display(),
+        ))
+    }
+
+    /// Kill Bob at its first Git command with these words, before it runs or
+    /// right after.
+    fn crash(&self, moment: Moment, words: &str) {
+        let run = match moment {
+            Moment::Before => "",
+            Moment::After => "\"$git\" \"$@\"\n",
+        };
+        let path = self.stub_git(&format!(
+            "case \" $* \" in\n  *' {words} '*)\n    : > \"$once\"\n    {run}\n    kill -9 $PPID\n    exit 1\n    ;;\nesac\nexec \"$git\" \"$@\"\n"
+        ));
+        // The next cycle has another time, and must not record it once more.
+        let killed = self
+            .command("mac", "")
+            .env("PATH", path)
+            .env("BOB_NOW", "2026-12-22T09:32:09")
+            .output()
+            .expect("run vault-sync");
+        assert_eq!(killed.status.code(), None, "{words}: {killed:?}");
+        assert!(self.temp.path().join("once").exists(), "{words}");
+    }
+
+    /// Make Git ignore `_conflicts/` here.
+    fn ignore_conflicts(&self) {
+        write_file(&self.vault.join(".git/info/exclude"), "_conflicts/\n");
+    }
+
+    /// Commit what is in the vault, and start to combine it with the remote
+    /// in a way that stops at a conflict.
+    pub(crate) fn leave_unfinished(&self, operation: &str) {
+        git_in(&self.vault, ["add", "-A", "."]);
+        git_in(&self.vault, ["commit", "-q", "-m", "local edits"]);
+        git_in(&self.vault, ["fetch", "-q", "origin", "master"]);
+        let stopped = git_maybe_in(&self.vault, [operation, "origin/master"]);
+        assert!(!stopped.status.success(), "{operation}: {stopped:?}");
+    }
+
+    /// The changes that were set aside because somebody typed them into an
+    /// unfinished merge.
+    fn rescued(&self) -> Vec<Value> {
+        let mut events = self.journal("mac");
+        events.retain(|event| event["cause"] == "interrupted");
+        events
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Moment {
+    Before,
+    After,
+}
+
+/// Three tasks and what each side did to them. Only the first one makes Git
+/// stop.
+pub(crate) const FENCE: [&str; 3] = [
+    "- [ ] #task Mend ^mend\n\n- [ ] #task Paint ^paint\n\n- [ ] #task Oil ^oil\n",
+    "- [ ] #task Mend it ^mend\n\n- [ ] #task Paint ^paint\n\n- [ ] #task Oil ^oil\n",
+    "- [/] #task Mend ^mend\n\n- [ ] #task Paint white ^paint\n\n- [ ] #task Oil well ^oil\n",
+];
+const MENDED: &str = "- [/] #task Mend it ^mend\n\n- [ ] #task Paint white ^paint\n\n- [ ] #task Oil well ^oil\n";
+
+/// A vault where a merge will stop at `fence.md`.
+pub(crate) fn fence(name: &str) -> Clones {
+    let clones = Clones::new(name);
+    let [base, local, remote] = FENCE;
+    seed_vault_sync_conflict(
+        &clones.vault,
+        &clones.peer,
+        &[
+            ("fence.md", base, local, remote),
+            ("gate.md", "# Gate\n", "# Gate\n", "# Gate\n\nOpen\n"),
+        ],
+    );
+    clones
 }
 
 fn summary(events: &[Value]) -> Vec<String> {
@@ -632,31 +727,293 @@ fn vault_sync_merges_again_when_a_note_is_saved_during_the_merge() {
 
 #[test]
 fn vault_sync_saves_text_typed_between_conflict_markers() {
-    let clones = Clones::new("marked");
-    let (base, local, remote) = (
-        "- [ ] #task Mend ^mend\n",
-        "- [ ] #task Mend it ^mend\n",
-        "- [/] #task Mend ^mend\n",
-    );
+    for name in ["marked", "marked-ignored"] {
+        let clones = Clones::new(name);
+        if name == "marked-ignored" {
+            clones.share(&[(".gitignore", "_conflicts/\n")]);
+        }
+        let (base, local, remote) = (
+            "- [ ] #task Mend ^mend\n",
+            "- [ ] #task Mend it ^mend\n",
+            "- [/] #task Mend ^mend\n",
+        );
+        seed_vault_sync_conflict(
+            &clones.vault,
+            &clones.peer,
+            &[("fence.md", base, local, remote)],
+        );
+        let path = clones.save_during_merge("echo 'typed later' >> fence.md");
+        let output = clones
+            .command("mac", "")
+            .env("PATH", path)
+            .output()
+            .unwrap();
+        assert_success(&output);
+        clones.assert_published();
+        assert_eq!(clones.read("fence.md"), "- [/] #task Mend it ^mend\n");
+        let copies = quarantined_conflict_files(&clones.vault);
+        assert_eq!(copies.len(), 1, "{copies:?}");
+        assert!(fs::read_to_string(&copies[0])
+            .unwrap()
+            .contains("typed later"));
+
+        // Both clones list the text, and only offer to leave the note alone.
+        let events = clones.journal("mac");
+        let [event] = events.as_slice() else {
+            panic!("{events:#?}");
+        };
+        assert_eq!(event["cause"], "interrupted");
+        assert_eq!(event["local"]["commit"], Value::Null);
+        let blob = |side: &str| {
+            let blob = event[side]["blob"].as_str().expect("a blob");
+            stdout(&git_in(&clones.vault, ["cat-file", "blob", blob]))
+        };
+        assert_eq!((blob("base"), blob("remote")), (base.into(), local.into()));
+        git_in(
+            &clones.peer,
+            ["pull", "-q", "--ff-only", "origin", "master"],
+        );
+        for vault in [&clones.vault, &clones.peer] {
+            let listed = run_in(&clones, vault, &["-f", "json"]);
+            assert_success(&listed);
+            let listed = serde_json::from_slice::<Value>(&listed.stdout)
+                .expect("one JSON document");
+            let item = only(&listed);
+            assert_eq!(item["kind"], "file");
+            assert_eq!(item["label"], "Text saved during a merge");
+            assert_eq!(item["path"], "fence.md");
+            assert_eq!(keys(item), ["keep"]);
+            assert_eq!(item["default"], "keep");
+            let reason = item["reason"].as_str().expect("a reason");
+            assert!(reason.contains("which lines were typed"), "{reason}");
+            let copy = vault.join(item["copy"].as_str().expect("a copy"));
+            assert_eq!(fs::read(copy).unwrap(), fs::read(&copies[0]).unwrap());
+        }
+
+        clones.sync();
+        assert_eq!(report(&clones)["counts"]["files"], 1, "still open");
+        let id = event["id"].as_str().unwrap();
+        for (args, open) in [
+            (&["resolve", "-i", id, "-c", "keep"][..], 0),
+            (&["undo"][..], 1),
+        ] {
+            assert_success(&run_in(&clones, &clones.vault, args));
+            assert_eq!(report(&clones)["counts"]["open"], open, "{args:?}");
+            clones.sync();
+            assert_eq!(report(&clones)["counts"]["open"], open, "{args:?}");
+        }
+        assert_eq!(clones.read("fence.md"), "- [/] #task Mend it ^mend\n");
+    }
+}
+
+/// The other save takes the whole merge back, and this machine's journal is
+/// itself in conflict.
+#[test]
+fn vault_sync_keeps_rescued_text_when_the_merge_is_taken_back() {
+    let clones = Clones::new("taken-back");
+    let journal = "_conflicts/journal/mac.jsonl";
+    let [base, local, remote] = FENCE;
+    let line = |id: &str| format!("{{\"event\":\"{id}\"}}\n");
+    let gate = "# Gate\n\nClosed\n\nPosts\n";
     seed_vault_sync_conflict(
         &clones.vault,
         &clones.peer,
-        &[("fence.md", base, local, remote)],
+        &[
+            ("fence.md", base, local, remote),
+            ("gate.md", gate, gate, &gate.replace("Closed", "Open")),
+            (
+                journal,
+                &line("e-1"),
+                &(line("e-1") + &line("e-2")),
+                &(line("e-1") + &line("e-3")),
+            ),
+        ],
     );
-    let path = clones.save_during_merge("echo 'typed later' >> fence.md");
+    let path = clones.save_during_merge(
+        "echo 'typed later' >> fence.md; echo 'Hinges' >> gate.md",
+    );
     let output = clones
         .command("mac", "")
         .env("PATH", path)
         .output()
         .unwrap();
     assert_success(&output);
+    assert!(
+        stderr(&output).contains("a note was saved during the merge"),
+        "{output:?}"
+    );
     clones.assert_published();
-    assert_eq!(clones.read("fence.md"), "- [/] #task Mend it ^mend\n");
-    let copies = quarantined_conflict_files(&clones.vault);
-    assert_eq!(copies.len(), 1, "{copies:?}");
-    assert!(fs::read_to_string(&copies[0])
-        .unwrap()
-        .contains("typed later"));
+    clones.assert_no_conflict_markers();
+    assert_eq!(clones.read("fence.md"), MENDED);
+    assert_eq!(clones.read("gate.md"), "# Gate\n\nOpen\n\nPosts\nHinges\n");
+    assert_eq!(clones.rescued().len(), 1);
+    assert_eq!(quarantined_conflict_files(&clones.vault).len(), 1);
+    let lines = clones.read(journal);
+    for id in ["e-1", "e-2", "e-3"] {
+        assert_eq!(lines.matches(&line(id)).count(), 1, "{lines}");
+    }
+}
+
+/// Killed at any point, sync finds only what it and Git wrote.
+#[test]
+fn vault_sync_sets_nothing_aside_when_only_sync_died() {
+    for operation in ["merge", "rebase", "cherry-pick"] {
+        let clones = fence(&format!("died-{operation}"));
+        clones.leave_unfinished(operation);
+        assert_eq!(notified_sync(&clones), [""; 0], "{operation}");
+        clones.assert_published();
+        assert_eq!(clones.read("fence.md"), MENDED, "{operation}");
+        assert_eq!(clones.journal("mac"), [Value::Null; 0], "{operation}");
+        assert!(quarantined_conflict_files(&clones.vault).is_empty());
+    }
+
+    // The merged note is staged by then.
+    let clones = fence("died-staged");
+    clones.crash(Moment::Before, "commit --no-edit");
+    assert_eq!(notified_sync(&clones), [""; 0]);
+    assert_eq!(clones.read("fence.md"), MENDED);
+    assert_eq!(clones.journal("mac"), [Value::Null; 0]);
+    assert!(quarantined_conflict_files(&clones.vault).is_empty());
+
+    // It was written and not staged, so sync cannot know its own text. The
+    // merge has it again in the end.
+    let clones = fence("died-written");
+    clones.leave_unfinished("merge");
+    write_file(&clones.vault.join("fence.md"), MENDED);
+    assert_eq!(notified_sync(&clones), [""; 0]);
+    assert_eq!(clones.read("fence.md"), MENDED);
+    assert_eq!(report(&clones)["counts"]["open"], 0);
+}
+
+#[test]
+fn vault_sync_sets_aside_a_note_fixed_by_hand_in_an_unfinished_merge() {
+    // Somebody took both changes to the first task and one other.
+    let less = MENDED.replace("Oil well", "Oil");
+    let more = MENDED.replace("Mend it", "Mend it with wire");
+    let fix = |operation: &str, text: &str, open: usize| {
+        let clones = fence(&format!("by-hand-{operation}-{open}"));
+        clones.leave_unfinished(operation);
+        write_file(&clones.vault.join("fence.md"), text);
+        let sent = notified_sync(&clones);
+        clones.assert_published();
+        let what = format!("{operation} {text}");
+        assert_eq!(clones.read("fence.md"), MENDED, "{what}");
+        assert_eq!(sent.len(), open, "{what} {sent:?}");
+
+        let events = clones.rescued();
+        assert_eq!(events.len(), 1, "{what}");
+        let blob = events[0]["base"]["blob"].as_str().expect("a base");
+        let base = git_in(&clones.vault, ["cat-file", "blob", blob]);
+        assert_eq!(stdout(&base), FENCE[0], "{what}");
+        assert!(events[0]["base"]["commit"].is_string(), "{what}");
+        let copy = events[0]["copy"].as_str().expect("a copy");
+        assert_eq!(clones.read(copy), text, "{what}");
+
+        let listed = report(&clones);
+        assert_eq!(listed["counts"]["open"], open, "{what}");
+        if open == 0 {
+            return;
+        }
+        assert_eq!(keys(only(&listed)), ["keep"]);
+        // Copied over by hand, it is not missing any more.
+        write_file(&clones.vault.join("fence.md"), text);
+        assert_eq!(report(&clones)["counts"]["open"], 0, "{what}");
+    };
+    let fix = &fix;
+    std::thread::scope(|scope| {
+        for operation in ["merge", "rebase", "cherry-pick"] {
+            for (text, open) in [(&less, 0), (&more, 1)] {
+                scope.spawn(move || fix(operation, text, open));
+            }
+        }
+    });
+}
+
+/// Git refuses to take back a merge when such a note was edited, which used to
+/// stop sync until the merge was finished by hand.
+#[test]
+fn vault_sync_sets_aside_an_edit_of_a_note_that_git_had_merged() {
+    let clones = fence("edited-merged");
+    clones.leave_unfinished("merge");
+    write_file(&clones.vault.join("gate.md"), "# Gate\n\nOpen\n\nCreaks\n");
+    clones.sync();
+    assert_eq!(clones.read("gate.md"), "# Gate\n\nOpen\n");
+    let open = report(&clones);
+    assert_eq!(only(&open)["path"], "gate.md");
+    let copy = only(&open)["copy"].as_str().expect("a copy");
+    assert!(clones.read(copy).contains("Creaks"));
+}
+
+#[test]
+fn vault_sync_sets_text_aside_once_whenever_it_dies() {
+    let typed = MENDED.replace("Mend it", "Mend it with wire");
+    let stash = "rev-parse --git-path bob-conflict-journal.jsonl";
+    let crashes = [
+        ("merge", Moment::Before, stash),
+        ("merge", Moment::Before, "merge --abort"),
+        ("merge", Moment::After, "merge --abort"),
+        ("rebase", Moment::Before, "rebase --abort"),
+        ("rebase", Moment::After, "rebase --abort"),
+        ("cherry-pick", Moment::After, "cherry-pick --abort"),
+    ];
+    let check = |clones: &Clones, what: &str| {
+        clones.sync();
+        assert_eq!(clones.read("fence.md"), MENDED, "{what}");
+        assert_eq!(clones.rescued().len(), 1, "{what}");
+        let copies = quarantined_conflict_files(&clones.vault);
+        assert_eq!(copies.len(), 1, "{what} {copies:?}");
+        assert_eq!(report(clones)["counts"]["files"], 1, "{what}");
+        assert!(!clones
+            .vault
+            .join(".git/bob-conflict-journal.jsonl")
+            .exists());
+    };
+    let die = |number: usize, operation: &str, moment: Moment, words: &str| {
+        let what = format!("{moment:?} {words}");
+        let clones = fence(&format!("dies-{number}"));
+        clones.ignore_conflicts();
+        clones.leave_unfinished(operation);
+        write_file(&clones.vault.join("fence.md"), &typed);
+        clones.crash(moment, words);
+        check(&clones, &what);
+    };
+    let die = &die;
+    std::thread::scope(|scope| {
+        for (number, (operation, moment, words)) in
+            crashes.into_iter().enumerate()
+        {
+            scope.spawn(move || die(number, operation, moment, words));
+        }
+    });
+
+    // The copy was written and the event was not.
+    let clones = fence("dies-copied");
+    clones.leave_unfinished("merge");
+    write_file(&clones.vault.join("fence.md"), &typed);
+    write_file(
+        &clones
+            .vault
+            .join("_conflicts/fence.mac-2026-12-22T093209-0500.md"),
+        &typed,
+    );
+    check(&clones, "after the copy");
+
+    // Sync has replaced the text by then, so only the record has it.
+    let clones = fence("dies-merged");
+    let path = clones.save_during_merge("echo 'typed later' >> fence.md");
+    write_executable(
+        &clones.vault.join(".git/hooks/pre-commit"),
+        "#!/bin/sh\nif test -f .git/MERGE_HEAD; then exit 1; fi\nexit 0\n",
+    );
+    let failed = clones
+        .command("mac", "")
+        .env("PATH", path)
+        .output()
+        .unwrap();
+    assert_eq!(failed.status.code(), Some(1), "{failed:?}");
+    assert_eq!(clones.read("fence.md"), MENDED);
+    fs::remove_file(clones.vault.join(".git/hooks/pre-commit")).unwrap();
+    check(&clones, "before the merge commit");
 }
 
 #[test]

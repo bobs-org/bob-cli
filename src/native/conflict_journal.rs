@@ -1,10 +1,11 @@
 //! The per-host journal of changes vault sync set aside.
 //!
 //! `_conflicts/journal/<host>.jsonl` holds one `opened` event per change that
-//! a merge left out, a clobber replaced, or an edit lost, written before the
-//! commit it belongs to and committed with it (`docs/vault-git-sync.md`,
-//! Conflict journal). Each event names the exact blobs of both sides and the
-//! base, so the change can be shown and restored on any host long after.
+//! a merge left out, a clobber replaced, somebody typed into an unfinished
+//! merge, or an edit lost, written before the commit it belongs to and
+//! committed with it (`docs/vault-git-sync.md`, Conflict journal). Each event
+//! names the exact blobs of both sides and the base, so the change can be shown
+//! and restored on any host long after.
 //! A `removed` event has the same shape and records a task taken out on
 //! purpose. `answered` and `reopened` events say what became of a change, and
 //! `applied` and `undone` events what an answer, or taking it back, wrote.
@@ -42,6 +43,8 @@ pub(super) const FIXED: &str = "fixed";
 
 /// The cause of a queued change that could not be made.
 pub(super) const QUEUE: &str = "queue";
+/// The cause of text somebody typed into the notes of an unfinished merge.
+pub(super) const INTERRUPTED: &str = "interrupted";
 
 const ID_LENGTH: usize = 12;
 
@@ -85,7 +88,8 @@ pub(super) struct Place {
 /// Everything about one set-aside change except its IDs and envelope.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct ChangeRecord {
-    /// What set it aside: `merge`, `clobber`, `task_loss`, or `queue`.
+    /// What set it aside: `merge`, `clobber`, `interrupted`, `task_loss`, or
+    /// `queue`.
     pub(super) cause: String,
     /// The note the change belongs in.
     pub(super) path: String,
@@ -704,13 +708,28 @@ pub(super) fn append_to<T: Serialize>(
     host: &str,
     events: &[T],
 ) -> io::Result<()> {
+    let lines = events
+        .iter()
+        .map(serde_json::to_string)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(io::Error::other)?;
+    append_lines(vault, namespace, host, &lines)
+}
+
+/// Append events that are written out already, each on a line of its own.
+pub(super) fn append_lines(
+    vault: &Path,
+    namespace: Namespace,
+    host: &str,
+    lines: &[String],
+) -> io::Result<()> {
     let path = pref_journal::host_journal_path(vault, namespace, host);
     let mut text = String::new();
     if !ends_with_newline(&path)? {
         text.push('\n');
     }
-    for event in events {
-        text.push_str(&serde_json::to_string(event).map_err(io::Error::other)?);
+    for line in lines {
+        text.push_str(line);
         text.push('\n');
     }
     pref_journal::append_line(vault, namespace, host, &text)?;

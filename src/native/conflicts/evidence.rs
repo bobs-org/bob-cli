@@ -14,7 +14,7 @@ use std::{
 };
 
 use crate::native::{
-    conflict_journal::{Change, ChangeRecord, Version},
+    conflict_journal::{Change, ChangeRecord, Version, INTERRUPTED},
     kept_versions::sha256_hex,
     note_tasks::{self, NoteTaskSettings},
     ob::{self, ChildEnv},
@@ -361,12 +361,14 @@ impl<'a> Evidence<'a> {
         if now.bytes == wanted {
             return true;
         }
-        let is_merge = record.cause == "merge";
+        // Both are a version of the note with its own changes since `base`.
+        // The note can have those and more.
+        let has_base = ["merge", INTERRUPTED].contains(&record.cause.as_str());
         let (Some(text), Ok(wanted)) = (&now.text, String::from_utf8(wanted))
         else {
             return false;
         };
-        let base = (is_merge && !now.blocks.is_empty())
+        let base = (has_base && !now.blocks.is_empty())
             .then(|| self.blob(&record.base))
             .flatten()
             .and_then(|base| String::from_utf8(base).ok());

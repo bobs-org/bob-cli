@@ -5,7 +5,7 @@ use std::{fs, path::Path, process::Output};
 use serde_json::{json, Value};
 
 use crate::support::*;
-use crate::vault_merge::{refused_note, Clones, BEDS};
+use crate::vault_merge::{fence, refused_note, Clones, BEDS};
 use crate::vault_sync::{
     clobber_worktree, make_pending_task_losses_old, quarantined_conflict_files,
     read_vault_sync_status, seed_clobber_vault, seed_vault_sync_conflict,
@@ -755,7 +755,7 @@ fn a_halted_sync_shows_without_any_conflict_until_it_recovers() {
 }
 
 /// Put a notifier in front of the real one that writes down what it is told.
-fn notified_sync(clones: &Clones) -> Vec<String> {
+pub(crate) fn notified_sync(clones: &Clones) -> Vec<String> {
     let bin = clones.temp.path().join("notify");
     let log = clones.temp.path().join("notified");
     fs::create_dir_all(&bin).unwrap();
@@ -843,6 +843,27 @@ fn an_open_conflict_notifies_once_and_then_every_two_hours() {
     let dry = clones.command("mac", "").arg("--dry-run").output().unwrap();
     assert_success(&dry);
     assert_eq!(read_vault_sync_status(&clones.temp), status);
+}
+
+#[test]
+fn text_typed_into_an_unfinished_merge_notifies_like_any_conflict() {
+    let clones = fence("conflicts-typed");
+    clones.leave_unfinished("merge");
+    let note = clones.vault.join("fence.md");
+    let marked = fs::read_to_string(&note).unwrap();
+    write_file(&note, &format!("{marked}typed later\n"));
+    let named = "Sync set aside text typed into fence during a merge. Press ]c in Obsidian.";
+    let told = |sent: &[String], text: &str| {
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert!(sent[0].contains(text), "{sent:?}");
+    };
+    let first = notified_sync(&clones);
+    told(&first, named);
+    assert!(!first[0].contains("Still open"), "{first:?}");
+    assert_eq!(notified_sync(&clones), [""; 0], "an idle cycle is quiet");
+    age_reminder(&clones);
+    told(&notified_sync(&clones), &format!("Still open: {named}"));
+    assert_eq!(clones.journal("mac").len(), 1, "it never settles by itself");
 }
 
 #[test]

@@ -18,9 +18,9 @@ snapshot.
 
 The full cycle is:
 
-1. Recover an interrupted merge, rebase, or cherry-pick before doing new work, and
-   complete a fast-forward whose index and worktree were updated before a Git lock
-   prevented `HEAD` from moving.
+1. Recover an interrupted merge, rebase, or cherry-pick before doing new work, without
+   losing [what was typed into it](#text-typed-meanwhile), and complete a fast-forward
+   whose index and worktree were updated before a Git lock prevented `HEAD` from moving.
 2. Read `git status --porcelain`; only stage when there are local changes.
 3. Restore tracked Markdown notes emptied to 0 bytes from `HEAD`
    (see [Emptied notes](#emptied-notes)), then detect displaced-plus-foreign-identity
@@ -173,7 +173,8 @@ the change is in the vault again. Complete merges never notify.
 **Saving during a sync is safe.** If a note is saved while the merge runs, vault-sync undoes
 the merge around the saved text, commits it, and merges again. After three such retries
 in one cycle it stops with an error, and the next cycle tries again. Text saved over
-conflict markers is kept as a copy, because merging it would spread the markers.
+conflict markers cannot be merged without spreading them, so it is set aside as a
+[conflict](conflicts.md) with a complete copy, and the merge goes on.
 
 Rejected alternatives: `git merge -X theirs` keeps local non-conflicting hunks but drops
 the conflicting ones, which leaves half-applied gestures such as a `merged into` link to
@@ -242,11 +243,11 @@ place as history.
 ### Conflict journal
 
 `_conflicts/journal/<host>.jsonl` records every change a merge set aside, every clobbered
-note, every lost task, and what became of each. Each host appends to its own file, and
-readers combine all of them. Vault-sync writes an event before the commit it belongs to
-and commits it with that. A retry after a crash or a rejected push finds the change on
-record and does not add it again. A journal is committed even when `.gitignore` covers it,
-also one that another command wrote.
+note, all text typed into an unfinished merge, every lost task, and what became of each.
+Each host appends to its own file, and readers combine all of them. Vault-sync writes an
+event before the commit it belongs to and commits it with that. A retry after a crash or a
+rejected push finds the change on record and does not add it again. A journal is committed
+even when `.gitignore` covers it, also one that another command wrote.
 
 One line is one event. `opened` records a conflict, and `removed` a task that was taken out
 on purpose. Both have these fields:
@@ -257,7 +258,7 @@ on purpose. Both have these fields:
 | `event` | ID of this event (`e-…`) |
 | `id` | ID of the change (`c-…`). The same change keeps its ID when a merge is retried |
 | `incident` | ID of the merge or the loss (`m-…`), shared by everything recorded with it |
-| `cause` | `merge`, `clobber`, `task_loss`, or `queue` for a [queued change](#held-changes) that could not be made |
+| `cause` | `merge`, `clobber`, `interrupted` for [text typed into an unfinished merge](#text-typed-meanwhile), `task_loss`, or `queue` for a [queued change](#held-changes) that could not be made |
 | `path` | The note the change belongs in |
 | `change` | `edit`, `move`, `deletion`, `addition`, `missing` (a task that is nowhere in the result), `file`, or `file_deletion` |
 | `unit` | `task`, `item`, `heading`, `property`, `fence`, or `text`; null for a whole file |
@@ -275,6 +276,9 @@ on purpose. Both have these fields:
 Read an exact version with `git -C ~/bob cat-file -p <blob>`.
 
 For a clobber, `local` is the text that was on disk and `remote` the restored `HEAD` version.
+The same goes for `interrupted`. Its `base` is the version both sides started from, or the
+one in `HEAD` when Git no longer had it, and `result` is null, because the merge was not
+finished yet.
 For a lost task, `base` and `remote` are the published version that had it, and `local`
 is the note without it.
 
@@ -514,6 +518,24 @@ Never use `reset --hard` or force-push. A successful later vault-sync clears the
 fields. A cycle that fails for another reason first, such as an unreadable Git config,
 leaves `halted_merge_head` set while the merge is still in progress. `bob conflicts` shows
 the halt with this section's address, even when nothing is in conflict.
+
+### Text typed meanwhile
+
+A halted sync touches no note, so what you type stays where it is until you commit it.
+`git merge --abort` throws it away. Copy it out first if you want to keep it.
+
+Before that, when vault-sync itself takes back an unfinished merge, rebase, or cherry-pick,
+it compares every edited note with what Git can have written there: the merged text with its
+markers, either side, their common version, and `HEAD`. Anything else was typed. It is saved
+as a [conflict](conflicts.md) with a complete copy, and only then does Git take the merge
+back. When the finished merge says everything the text does, that conflict closes in the
+same cycle and nobody is notified. Where nothing was typed, no copy is made.
+
+Vault-sync takes a note that you have staged with `git add` for merged, and does not save it.
+Commit a merge that you finish by hand right away.
+
+New journal lines wait in `.git/bob-conflict-journal.jsonl` while Git takes the merge back. If
+sync dies at that moment, the next cycle puts them into the journal.
 
 ## Clobbered notes
 

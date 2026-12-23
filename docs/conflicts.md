@@ -18,6 +18,7 @@ The code is `src/native/conflicts/`.
 | --- | --- | --- |
 | Two machines changed the same thing | `merge` | The change that is not in the note, one row per task, line, or file |
 | A note was overwritten with another note's text | `clobber` | The text that was replaced. Your committed version is back in the note |
+| Somebody typed into a note while a merge was unfinished | `interrupted` | The whole text, conflict markers included. The note has the finished merge |
 | A linked task vanished | `task_loss` | The whole task as it was last published |
 | A change a server [queued](vault-git-sync.md#note-queue) could not be made safely | `queue` | The task as the change would leave it |
 
@@ -44,6 +45,7 @@ Bob looks for the change itself, not for something that resembles it:
 | A move | The block is where the move wanted it |
 | A deletion | The block is gone |
 | A file | The file has the other version's content |
+| Text saved during a merge | The note has the same content, or everything the text had changed. Text with conflict markers in it waits for `keep` |
 | A held change | The task has what the change wanted |
 
 A block ID alone proves nothing. A task that came back without its notes stays open as an
@@ -103,6 +105,10 @@ by itself.
 | An edit | Makes the same edit to the block as it is now, so later edits stay | The same words were edited since, or more than one block could be meant |
 | A move | Moves the block as it is now | The place it moved to is gone |
 | A file, or a note replaced as a whole | Writes the other version, byte for byte | The file has changed since sync kept it |
+
+Text saved during a merge only offers `keep`. Bob cannot tell which of its lines were typed,
+and putting it back whole would undo what the finished merge has from the other machine.
+Compare the note with the `copy` and take over what you want.
 
 `delete` takes out the block or the file that the other side had deleted. A file must not
 have changed since, and a heading must have nothing under it. `keep` changes no note and

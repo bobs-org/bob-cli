@@ -267,9 +267,6 @@ struct StatusRecord {
     /// Emptied notes restored this cycle, for the notification.
     #[serde(skip)]
     refilled: Vec<String>,
-    /// Paths quarantined this cycle, for the end-of-cycle notification.
-    #[serde(skip)]
-    quarantined: Vec<QuarantinedPath>,
     interrupted_merge_recovered: bool,
     #[serde(default)]
     aborted_merge_head: Option<String>,
@@ -368,12 +365,6 @@ pub(crate) fn health(vault: &Path) -> SyncHealth {
         last_attempt_at: status.last_attempt_at,
         last_success_at: status.last_success_at,
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct QuarantinedPath {
-    path: String,
-    conflict_copy: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -477,6 +468,7 @@ fn no_work_precheck(
         "rebase-merge",
         "rebase-apply",
         "CHERRY_PICK_HEAD",
+        records::JOURNAL_STASH,
     ] {
         if git_path_exists(vault, child_env, marker)? {
             return Ok(None);
@@ -591,7 +583,6 @@ fn write_no_work_status_at(
     status.last_error_kind = None;
     status.auto_merged.clear();
     status.refilled.clear();
-    status.quarantined.clear();
     status.conflict_reminder = reminder;
     status.note_queue_error = None;
     status.interrupted_merge_recovered = false;
@@ -792,7 +783,6 @@ fn run_cycle_with_env_report(
     status.conflicts.clear();
     status.auto_merged.clear();
     status.refilled.clear();
-    status.quarantined.clear();
     status.clobbers.clear();
     status.interrupted_merge_recovered = false;
     let halted_before = status.halted_merge_head.take();
@@ -1174,7 +1164,7 @@ fn handle_clobbers(
 
     let timestamp = Local::now().format("%Y-%m-%dT%H%M%S%z").to_string();
     let detected_at = now_rfc3339();
-    let mut events = records::Clobbers::new(vault, child_env)?;
+    let mut rescue = records::Rescue::new(vault, child_env)?;
     let mut force_add = BTreeSet::new();
     let mut note_lines = Vec::new();
     let mut records = Vec::new();
@@ -1195,7 +1185,7 @@ fn handle_clobbers(
 
         let Some((conflict_copy, refreshed)) =
             quarantine_clobber_hit(vault, hit, |bytes| {
-                events.save(hit, bytes, &timestamp)
+                rescue.clobber(hit, bytes, &timestamp)
             })?
         else {
             clobber_warn(
@@ -1230,7 +1220,7 @@ fn handle_clobbers(
         ));
         force_add.insert(hit.path.clone());
         force_add.insert(conflict_copy.clone());
-        force_add.extend(events.journal());
+        force_add.extend(rescue.journal());
         records.push(ClobberRecord {
             path: path_display,
             matched_note: matched,
@@ -1776,16 +1766,23 @@ fn recover_pending_vault_rewrite(
     }
 }
 
-/// Copy the live worktree bytes of every dirty (non-`_conflicts/`) path into
-/// `_conflicts/` before a `merge/rebase/cherry-pick --abort` destroys a
-/// hand-resolution the user made in Obsidian between cycles. Reuses the same
-/// `write_conflict_copy_bytes` mechanism `resolve_conflicts` uses; the copies
-/// are picked up by the `git add -A` later in this cycle.
+/// Take back an unfinished merge, rebase, or cherry-pick. That resets its
+/// notes, so text somebody typed into one meanwhile is set aside first. It is
+/// committed with the other local changes later in this cycle.
+fn abort_operation(
+    vault: &Path,
+    child_env: &ChildEnv,
+    styler: &Styler,
+    operation: &str,
+) -> Result<(), CycleError> {
+    preserve_worktree_before_abort(vault, child_env, styler, operation)?;
+    records::abort(vault, child_env, operation)
+}
+
 fn preserve_worktree_before_abort(
     vault: &Path,
     child_env: &ChildEnv,
     styler: &Styler,
-    status: &mut StatusRecord,
     operation: &str,
 ) -> Result<(), CycleError> {
     let entries = git_status_entries(
@@ -1793,47 +1790,49 @@ fn preserve_worktree_before_abort(
         child_env,
         ["status", "--porcelain=v1", "-z", "--untracked-files=no"],
     )?;
-    let host = hostname_slug();
     let timestamp = Local::now().format("%Y-%m-%dT%H%M%S%z").to_string();
+    let mut rescue = None;
     for entry in entries {
-        if entry.path.starts_with("_conflicts") || entry.code.trim().is_empty()
+        let is_unmerged = is_unmerged_code(&entry.code);
+        // A note that is as it was staged goes back and is merged again.
+        let differs_from_index = entry.code.as_bytes().get(1) != Some(&b' ');
+        if entry.path.starts_with(CONFLICTS_DIR)
+            || !(is_unmerged || differs_from_index)
         {
             continue;
         }
-        // During an interrupted merge, index-only staged changes (`M `/`A `,
-        // worktree equal to the index) hold no hand-resolution: the re-merge
-        // recreates them. Copy only unmerged entries or entries whose
-        // worktree differs from the index (second column is not a space).
-        let worktree_differs = entry.code.as_bytes().get(1) != Some(&b' ');
-        if !is_unmerged_code(&entry.code) && !worktree_differs {
-            continue;
-        }
         let full = vault.join(&entry.path);
-        if !full.is_file() {
+        if !full.symlink_metadata().is_ok_and(|meta| meta.is_file()) {
             continue;
         }
         let Ok(bytes) = fs::read(&full) else {
             continue;
         };
-        let copy = write_conflict_copy_bytes(
-            vault,
-            &entry.path,
-            &host,
-            &timestamp,
-            &bytes,
-        )?;
-        let path_display = display_path(&entry.path);
-        let copy_display = display_path(&copy);
-        warn(
-            styler,
-            &format!(
-                "preserved {path_display} worktree before {operation} abort at {copy_display}"
-            ),
-        );
-        status.quarantined.push(QuarantinedPath {
-            path: path_display,
-            conflict_copy: copy_display,
-        });
+        let path = display_path(&entry.path);
+        if !records::is_from_git(vault, child_env, &path, &bytes)? {
+            let rescue = match &mut rescue {
+                Some(rescue) => rescue,
+                None => rescue.insert(records::Rescue::new(vault, child_env)?),
+            };
+            let copy = rescue.interrupted(&entry.path, &bytes, &timestamp)?;
+            warn(
+                styler,
+                &format!(
+                    "{path} was edited during an unfinished {operation}; that text is at {}",
+                    display_path(&copy)
+                ),
+            );
+        }
+        // Git refuses to take back a note it has merged and staged while the
+        // text on disk is another one.
+        if !is_unmerged && !entry.code.starts_with(' ') {
+            git_success_os(
+                vault,
+                child_env,
+                &["checkout", "-q", "--"].map(OsStr::new),
+                &entry.path,
+            )?;
+        }
     }
     Ok(())
 }
@@ -1847,6 +1846,11 @@ fn recover_interrupted_operation(
 ) -> Result<bool, CycleError> {
     let mut recovered = false;
 
+    if !options.dry_run {
+        // A cycle that died while it took a merge back has left journal lines
+        // in the Git directory. With them, what is on record is found again.
+        records::restore_journal(vault, child_env)?;
+    }
     if git_path_exists(vault, child_env, "MERGE_HEAD")? {
         recovered = true;
         let merge_head = rev_parse(vault, child_env, "MERGE_HEAD")?
@@ -1866,11 +1870,9 @@ fn recover_interrupted_operation(
             warn(styler, "would abort interrupted merge before reconciling");
         } else {
             warn(styler, "aborting interrupted merge before reconciling");
-            preserve_worktree_before_abort(
-                vault, child_env, styler, status, "merge",
-            )?;
+            preserve_worktree_before_abort(vault, child_env, styler, "merge")?;
             status.aborted_merge_head = Some(merge_head);
-            git_success(vault, child_env, ["merge", "--abort"])?;
+            records::abort(vault, child_env, "merge")?;
         }
     }
     if git_path_exists(vault, child_env, "rebase-merge")?
@@ -1881,10 +1883,7 @@ fn recover_interrupted_operation(
             warn(styler, "would abort interrupted rebase before reconciling");
         } else {
             warn(styler, "aborting interrupted rebase before reconciling");
-            preserve_worktree_before_abort(
-                vault, child_env, styler, status, "rebase",
-            )?;
-            git_success(vault, child_env, ["rebase", "--abort"])?;
+            abort_operation(vault, child_env, styler, "rebase")?;
         }
     }
     if git_path_exists(vault, child_env, "CHERRY_PICK_HEAD")? {
@@ -1899,14 +1898,7 @@ fn recover_interrupted_operation(
                 styler,
                 "aborting interrupted cherry-pick before reconciling",
             );
-            preserve_worktree_before_abort(
-                vault,
-                child_env,
-                styler,
-                status,
-                "cherry-pick",
-            )?;
-            git_success(vault, child_env, ["cherry-pick", "--abort"])?;
+            abort_operation(vault, child_env, styler, "cherry-pick")?;
         }
     }
 
@@ -2384,6 +2376,35 @@ fn write_copy_at(
     Ok(())
 }
 
+/// A copy with the same content that an earlier try left behind, whatever its
+/// time. `wanted` is where a new one would go.
+fn same_copy(
+    vault: &Path,
+    wanted: &Path,
+    timestamp: &str,
+    bytes: &[u8],
+) -> Option<PathBuf> {
+    let name = wanted.file_name()?.to_str()?;
+    let at = name.find(timestamp)?;
+    let (start, end) = (&name[..at], &name[at + timestamp.len()..]);
+    let directory = wanted.parent()?;
+    fs::read_dir(vault.join(directory))
+        .ok()?
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry.file_name().to_str().is_some_and(|name| {
+                name.starts_with(start) && name.ends_with(end)
+            })
+        })
+        .find(|entry| {
+            entry
+                .metadata()
+                .is_ok_and(|meta| meta.len() == bytes.len() as u64)
+                && fs::read(entry.path()).is_ok_and(|kept| kept == bytes)
+        })
+        .map(|entry| directory.join(entry.file_name()))
+}
+
 fn conflict_copy_path(original: &Path, host: &str, timestamp: &str) -> PathBuf {
     let mut relative = PathBuf::from("_conflicts");
     if let Some(parent) = original.parent() {
@@ -2751,21 +2772,62 @@ fn is_ancestor(
     }
 }
 
-fn git_path_exists(
+/// Where Git keeps this file of its own, in a linked worktree too.
+fn git_path(
     vault: &Path,
     child_env: &ChildEnv,
     path: &str,
-) -> Result<bool, CycleError> {
+) -> Result<PathBuf, CycleError> {
     let output =
         git_output(vault, child_env, ["rev-parse", "--git-path", path])?;
-    if !output.status.success() {
+    let git_path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if !output.status.success() || git_path.is_empty() {
         return Err(CycleError::from_output(
             "git rev-parse --git-path",
             output,
         ));
     }
-    let git_path = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    Ok(!git_path.is_empty() && vault.join(git_path).exists())
+    Ok(vault.join(git_path))
+}
+
+fn git_path_exists(
+    vault: &Path,
+    child_env: &ChildEnv,
+    path: &str,
+) -> Result<bool, CycleError> {
+    Ok(git_path(vault, child_env, path)?.exists())
+}
+
+/// The blob of these bytes. `args` can store it, or name the path whose
+/// filters `git add` would apply.
+fn hash_object(
+    vault: &Path,
+    child_env: &ChildEnv,
+    args: &[&str],
+    bytes: &[u8],
+) -> Result<String, CycleError> {
+    let failed = |error: io::Error| {
+        CycleError::fatal(format!("failed to run git hash-object: {error}"))
+    };
+    let mut child = ob::git_command(vault, child_env)
+        .args(["hash-object", "--stdin"])
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(failed)?;
+    child
+        .stdin
+        .take()
+        .expect("stdin is piped")
+        .write_all(bytes)
+        .map_err(failed)?;
+    let output = child.wait_with_output().map_err(failed)?;
+    if !output.status.success() {
+        return Err(CycleError::from_output("git hash-object", output));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
 #[derive(Debug, Default)]
@@ -3726,21 +3788,6 @@ mod tests {
     }
 
     #[test]
-    fn quarantined_paths_stay_out_of_the_status_json() {
-        let status = StatusRecord {
-            auto_merged: vec!["bob.md".to_string()],
-            quarantined: vec![QuarantinedPath {
-                path: "sase.md".to_string(),
-                conflict_copy: "_conflicts/sase.athena-x.md".to_string(),
-            }],
-            ..StatusRecord::default()
-        };
-        let json = serde_json::to_value(&status).unwrap();
-        assert_eq!(json["auto_merged"], serde_json::json!(["bob.md"]));
-        assert!(json.get("quarantined").is_none());
-    }
-
-    #[test]
     fn sync_notifications_follow_env_override() {
         use crate::native::desktop_notify;
 
@@ -3824,15 +3871,18 @@ mod tests {
         assert!(leftovers.is_empty(), "leftovers: {leftovers:?}");
     }
 
-    #[test]
-    fn abort_preservation_copies_dirty_worktree() {
+    /// A repository with `files` committed, and the opened events of what
+    /// `preserve_worktree_before_abort` does to it after `change`.
+    fn preserved(
+        files: &[(&str, &str)],
+        change: impl Fn(&Path, &dyn Fn(&[&str])),
+    ) -> (tempfile::TempDir, Vec<serde_json::Value>) {
         let temp = tempfile::tempdir().unwrap();
-        let vault = temp.path().join("vault");
-        fs::create_dir(&vault).unwrap();
+        let vault = temp.path();
         let run = |args: &[&str]| {
             let status = Command::new("git")
                 .arg("-C")
-                .arg(&vault)
+                .arg(vault)
                 .args(args)
                 .status()
                 .expect("git runs");
@@ -3841,69 +3891,62 @@ mod tests {
         run(&["init", "-q"]);
         run(&["config", "user.email", "t@t"]);
         run(&["config", "user.name", "t"]);
-        fs::write(vault.join("note.md"), "committed\n").unwrap();
+        for (path, text) in files {
+            fs::write(vault.join(path), text).unwrap();
+        }
         run(&["add", "-A"]);
         run(&["commit", "-qm", "init"]);
-        // Hand-resolution made after the interrupted merge started.
-        fs::write(vault.join("note.md"), "hand-resolved\n").unwrap();
+        change(vault, &run);
 
         let child_env: ChildEnv = Vec::new();
         let styler = Styler::detect();
-        let mut status = StatusRecord::default();
-        preserve_worktree_before_abort(
-            &vault,
-            &child_env,
-            &styler,
-            &mut status,
-            "merge",
-        )
-        .unwrap();
-        assert_eq!(status.quarantined.len(), 1);
-        assert_eq!(status.quarantined[0].path, "note.md");
-        let copy = vault.join(&status.quarantined[0].conflict_copy);
+        // The second time finds what the first one left behind.
+        for _ in 0..2 {
+            preserve_worktree_before_abort(vault, &child_env, &styler, "merge")
+                .unwrap();
+        }
+        let journal = vault
+            .join("_conflicts/journal")
+            .join(format!("{}.jsonl", hostname_slug()));
+        let events = fs::read_to_string(journal)
+            .unwrap_or_default()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        (temp, events)
+    }
+
+    #[test]
+    fn abort_preservation_copies_dirty_worktree() {
+        let (vault, events) =
+            preserved(&[("note.md", "committed\n")], |vault, _| {
+                fs::write(vault.join("note.md"), "hand-resolved\n").unwrap();
+            });
+        let [event] = events.as_slice() else {
+            panic!("one event, and one copy: {events:#?}");
+        };
+        assert_eq!(event["path"], "note.md");
+        assert_eq!(event["cause"], "interrupted");
+        let copy = vault.path().join(event["copy"].as_str().unwrap());
         assert_eq!(fs::read_to_string(&copy).unwrap(), "hand-resolved\n");
+        let copies = fs::read_dir(copy.parent().unwrap()).unwrap();
+        assert_eq!(copies.count(), 2, "the copy and the journal directory");
     }
 
     #[test]
     fn abort_preservation_skips_index_only_staged() {
-        let temp = tempfile::tempdir().unwrap();
-        let vault = temp.path().join("vault");
-        fs::create_dir(&vault).unwrap();
-        let run = |args: &[&str]| {
-            let status = Command::new("git")
-                .arg("-C")
-                .arg(&vault)
-                .args(args)
-                .status()
-                .expect("git runs");
-            assert!(status.success(), "git {args:?} failed");
-        };
-        run(&["init", "-q"]);
-        run(&["config", "user.email", "t@t"]);
-        run(&["config", "user.name", "t"]);
-        fs::write(vault.join("note.md"), "committed\n").unwrap();
-        fs::write(vault.join("staged.md"), "committed\n").unwrap();
-        run(&["add", "-A"]);
-        run(&["commit", "-qm", "init"]);
-        // Worktree-dirty file holds a hand-resolution.
-        fs::write(vault.join("note.md"), "hand-resolved\n").unwrap();
-        // Index-only staged change: worktree equals the index.
-        fs::write(vault.join("staged.md"), "staged change\n").unwrap();
-        run(&["add", "staged.md"]);
-
-        let child_env: ChildEnv = Vec::new();
-        let styler = Styler::detect();
-        let mut status = StatusRecord::default();
-        preserve_worktree_before_abort(
-            &vault,
-            &child_env,
-            &styler,
-            &mut status,
-            "merge",
-        )
-        .unwrap();
-        assert_eq!(status.quarantined.len(), 1);
-        assert_eq!(status.quarantined[0].path, "note.md");
+        let (_vault, events) = preserved(
+            &[("note.md", "committed\n"), ("staged.md", "committed\n")],
+            |vault, run| {
+                // The worktree equals the index in one note and not in the
+                // other.
+                fs::write(vault.join("note.md"), "hand-resolved\n").unwrap();
+                fs::write(vault.join("staged.md"), "staged change\n").unwrap();
+                run(&["add", "staged.md"]);
+            },
+        );
+        assert_eq!(events.len(), 1, "{events:#?}");
+        assert_eq!(events[0]["path"], "note.md");
     }
 
     #[test]

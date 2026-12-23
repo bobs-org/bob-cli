@@ -11,7 +11,7 @@ use similar::{ChangeTag, TextDiff};
 
 use crate::native::{
     agent_tags,
-    conflict_journal::{self, ChangeRecord},
+    conflict_journal::{self, ChangeRecord, INTERRUPTED},
     conflicts::{
         apply,
         evidence::{is_object_name, Evidence},
@@ -662,6 +662,7 @@ fn whole_file(evidence: &Evidence<'_>, record: &ChangeRecord) -> Draft {
         label: match (is_deletion, record.cause.as_str()) {
             (true, _) => "Proposed file deletion",
             (_, "clobber") => "Overwritten note",
+            (_, INTERRUPTED) => "Text saved during a merge",
             _ => "Other version of a file",
         },
         path: record.path.clone(),
@@ -676,12 +677,23 @@ fn whole_file(evidence: &Evidence<'_>, record: &ChangeRecord) -> Draft {
         reason: None,
         bulk_safe: false,
     };
+    let is_there = evidence.exists(&record.path);
+    if record.cause == INTERRUPTED {
+        // The text can have conflict markers in it, and the note has work of
+        // the other machine that the text never had.
+        let why = "Bob cannot tell which lines were typed. Compare the two and copy what you want.";
+        draft.reason = Some(if is_there {
+            why.to_string()
+        } else {
+            format!("{} no longer exists. {why}", note_name(&record.path))
+        });
+        return draft;
+    }
     let effect = if is_deletion {
         apply::delete(evidence, record)
     } else {
         apply::restore(evidence, record)
     };
-    let is_there = evidence.exists(&record.path);
     match effect {
         Err(reason) => draft.reason = Some(reason),
         Ok(_) if is_deletion => draft.choices.insert(

@@ -2765,7 +2765,7 @@ pub(crate) fn read_vault_sync_status(temp: &TempDir) -> serde_json::Value {
     })
 }
 
-fn git_maybe_in<I, S>(directory: &Path, args: I) -> Output
+pub(crate) fn git_maybe_in<I, S>(directory: &Path, args: I) -> Output
 where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
@@ -2823,19 +2823,20 @@ fn collect_quarantined_conflict_files(
 }
 
 pub(crate) fn assert_no_conflict_markers(vault: &Path) {
+    let marked = files_with_conflict_markers(vault);
+    assert!(marked.is_empty(), "conflict marker found in {marked:?}");
+}
+
+pub(crate) fn files_with_conflict_markers(vault: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     collect_vault_files(vault, vault, &mut files);
-    for path in files {
-        let contents = fs::read(&path)
-            .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
-        assert!(
-            !contents
-                .windows(b"<<<<<<<".len())
-                .any(|window| window == b"<<<<<<<"),
-            "conflict marker found in {}",
-            path.display()
-        );
-    }
+    files.retain(|path| {
+        fs::read(path)
+            .unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
+            .windows(b"<<<<<<<".len())
+            .any(|window| window == b"<<<<<<<")
+    });
+    files
 }
 
 fn collect_vault_files(

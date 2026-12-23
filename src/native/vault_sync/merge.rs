@@ -31,9 +31,9 @@ use chrono::{Local, SecondsFormat};
 use super::{
     append_conflict_log, conflict_copy_path, conflict_entries, conflict_kind,
     display_path, git_add_path, git_cat_file, git_output, git_success,
-    git_success_os, hostname_slug, is_markdown_path, print_log, rev_parse,
-    unique_conflict_path, unmerged_stages, warn, write_copy_at,
-    write_planned_note, CycleError, PathStages, QuarantinedPath, RunOptions,
+    git_success_os, hash_object, hostname_slug, is_markdown_path, print_log,
+    records, same_copy, unique_conflict_path, unmerged_stages, warn,
+    write_copy_at, write_planned_note, CycleError, PathStages, RunOptions,
     StatusEntry, StatusRecord, CONFLICTS_DIR, CONFLICT_LOG,
 };
 use crate::native::{
@@ -91,7 +91,7 @@ pub(super) fn merge_origin_master(
         }
     };
     let merge = Merge::read(vault, child_env, styler, commits, conflicts)?;
-    let finished = merge.plan().and_then(|plan| merge.write(&plan, status));
+    let finished = merge.plan().and_then(|plan| merge.write(&plan));
     match finished {
         Ok(Some(report)) => {
             print_log(options, "committing the merge");
@@ -103,7 +103,7 @@ pub(super) fn merge_origin_master(
         Err(error) => {
             // Nothing is committed, and what was written can be made again.
             let saved = merge.saved_notes(&BTreeSet::new())?;
-            merge.undo(&saved)?;
+            merge.undo(&merge.set_marked_aside(saved)?)?;
             Err(error)
         }
     }
@@ -152,10 +152,6 @@ struct Merge<'a> {
     index: BTreeMap<String, String>,
     conflicts: Vec<StatusEntry>,
     stages: BTreeMap<PathBuf, PathStages>,
-    /// What Git wrote to the working tree for conflicted paths.
-    left_by_git: BTreeMap<String, String>,
-    /// Copies of text saved over conflict markers. Undoing keeps them.
-    marked: RefCell<BTreeSet<String>>,
     blobs: Blobs<'a>,
 }
 
@@ -219,14 +215,6 @@ impl<'a> Merge<'a> {
             return Err(CycleError::from_output("git merge-base", output));
         }
         let base = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        let left_by_git = if conflicts.is_empty() {
-            BTreeMap::new()
-        } else {
-            match rev_parse(vault, child_env, "AUTO_MERGE")? {
-                Some(tree) => tree_blobs(vault, child_env, &tree)?,
-                None => BTreeMap::new(),
-            }
-        };
         Ok(Self {
             vault,
             child_env,
@@ -245,8 +233,6 @@ impl<'a> Merge<'a> {
             index: staged_blobs(vault, child_env)?,
             stages: unmerged_stages(vault, child_env)?,
             conflicts,
-            left_by_git,
-            marked: RefCell::default(),
             blobs: Blobs {
                 vault,
                 child_env,
@@ -930,32 +916,7 @@ impl<'a> Merge<'a> {
 
     /// The blob `git add` makes of these bytes at this path.
     fn hash(&self, path: &str, bytes: &[u8]) -> Result<String, CycleError> {
-        let mut child = ob::git_command(self.vault, self.child_env)
-            .args(["hash-object", "--stdin", "--path", path])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|error| {
-                CycleError::fatal(format!("failed to run git: {error}"))
-            })?;
-        child
-            .stdin
-            .take()
-            .expect("stdin is piped")
-            .write_all(bytes)
-            .map_err(|error| {
-                CycleError::fatal(format!(
-                    "failed to write to git hash-object: {error}"
-                ))
-            })?;
-        let output = child.wait_with_output().map_err(|error| {
-            CycleError::fatal(format!("failed to wait for git: {error}"))
-        })?;
-        if !output.status.success() {
-            return Err(CycleError::from_output("git hash-object", output));
-        }
-        Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+        hash_object(self.vault, self.child_env, &["--path", path], bytes)
     }
 
     /// Reserve the path of a complete copy. A copy with the same content that
@@ -974,7 +935,8 @@ impl<'a> Merge<'a> {
         }
         let wanted = conflict_copy_path(Path::new(path), host, &self.timestamp);
         let bytes = self.blobs.get(blob)?;
-        let copy = match self.same_copy(&wanted, &bytes) {
+        let copy = match same_copy(self.vault, &wanted, &self.timestamp, &bytes)
+        {
             Some(copy) => copy,
             None => {
                 let mut copy = unique_conflict_path(self.vault, wanted.clone());
@@ -992,28 +954,6 @@ impl<'a> Merge<'a> {
         };
         plan.copies.insert(key, copy.clone());
         Ok(copy)
-    }
-
-    fn same_copy(&self, wanted: &Path, bytes: &[u8]) -> Option<PathBuf> {
-        let name = wanted.file_name()?.to_str()?;
-        let at = name.find(&self.timestamp)?;
-        let (start, end) = (&name[..at], &name[at + self.timestamp.len()..]);
-        let directory = wanted.parent()?;
-        fs::read_dir(self.vault.join(directory))
-            .ok()?
-            .filter_map(Result::ok)
-            .filter(|entry| {
-                entry.file_name().to_str().is_some_and(|name| {
-                    name.starts_with(start) && name.ends_with(end)
-                })
-            })
-            .find(|entry| {
-                entry
-                    .metadata()
-                    .is_ok_and(|meta| meta.len() == bytes.len() as u64)
-                    && fs::read(entry.path()).is_ok_and(|kept| kept == bytes)
-            })
-            .map(|entry| directory.join(entry.file_name()))
     }
 
     /// A file that kept one whole version always saves the other.
@@ -1073,26 +1013,24 @@ impl<'a> Merge<'a> {
 
     /// Write and stage the plan. `None` means a note was saved meanwhile and
     /// the merge has been undone.
-    fn write(
-        &self,
-        plan: &Plan,
-        status: &mut StatusRecord,
-    ) -> Result<Option<Report>, CycleError> {
-        let mut saved = self.saved_notes(&BTreeSet::new())?;
-        for path in saved.clone() {
-            if self.keep_marked_copy(&path, status)? {
-                saved.remove(&path);
-            }
+    fn write(&self, plan: &Plan) -> Result<Option<Report>, CycleError> {
+        let saved = self.saved_notes(&BTreeSet::new())?;
+        // Everything below adds to this machine's own journal, so that one is
+        // merged first.
+        let journal =
+            Path::new(CONFLICTS.dir).join(format!("{}.jsonl", self.host));
+        let own = display_path(&journal);
+        if let Some(Outcome::Record(bytes)) = plan.outcomes.get(&own) {
+            write_planned_note(self.vault, &journal, bytes)?;
+            git_add_path(self.vault, self.child_env, &journal)?;
         }
+        let saved = self.set_marked_aside(saved)?;
         if !saved.is_empty() {
             self.undo(&saved)?;
             return Ok(None);
         }
 
         let mut staged = BTreeMap::new();
-        for copy in self.marked.borrow().iter() {
-            git_add_path(self.vault, self.child_env, Path::new(copy))?;
-        }
         for ((path, side), copy) in &plan.copies {
             let blob = self.blob_at(path, *side).ok_or_else(|| {
                 CycleError::fatal(format!("lost the {path} version to copy"))
@@ -1104,6 +1042,9 @@ impl<'a> Merge<'a> {
             git_add_path(self.vault, self.child_env, copy)?;
         }
         for (path, outcome) in &plan.outcomes {
+            if *path == own {
+                continue;
+            }
             let relative = Path::new(path);
             match outcome {
                 Outcome::Note(text) => {
@@ -1136,11 +1077,7 @@ impl<'a> Merge<'a> {
                         "failed to write the conflict journal: {error}"
                     ))
                 })?;
-            git_add_path(
-                self.vault,
-                self.child_env,
-                &Path::new(CONFLICTS.dir).join(format!("{}.jsonl", self.host)),
-            )?;
+            git_add_path(self.vault, self.child_env, &journal)?;
         }
         if !report.log.is_empty() {
             let log = Path::new(CONFLICT_LOG);
@@ -1291,15 +1228,20 @@ impl<'a> Merge<'a> {
                 continue;
             }
             // An unmerged path always differs from the index, so it is
-            // compared with the text Git wrote for it.
+            // compared with everything Git can have written there.
             if unmerged.contains_key(Path::new(&path)) {
                 let full = self.vault.join(&path);
-                let (Some(left), Ok(bytes)) =
-                    (self.left_by_git.get(&path), fs::read(&full))
-                else {
+                let Ok(bytes) = fs::read(&full) else {
                     continue;
                 };
-                if full.is_symlink() || self.hash(&path, &bytes)? == *left {
+                if full.is_symlink()
+                    || records::is_from_git(
+                        self.vault,
+                        self.child_env,
+                        &path,
+                        &bytes,
+                    )?
+                {
                     continue;
                 }
             }
@@ -1319,53 +1261,53 @@ impl<'a> Merge<'a> {
     }
 
     /// Someone typed into a note that was showing Git's conflict markers.
-    /// Merging that text again would spread the markers, so it is saved as a
-    /// copy and the merge goes on.
-    fn keep_marked_copy(
+    /// Merging that text again would spread the markers, so it is set aside
+    /// and the merge goes on. Returns the notes that were saved as usual.
+    fn set_marked_aside(
         &self,
-        path: &str,
-        status: &mut StatusRecord,
-    ) -> Result<bool, CycleError> {
-        if !self.stages.contains_key(Path::new(path)) {
-            return Ok(false);
+        mut saved: BTreeSet<String>,
+    ) -> Result<BTreeSet<String>, CycleError> {
+        for path in saved.clone() {
+            let Ok(bytes) = fs::read(self.vault.join(&path)) else {
+                continue;
+            };
+            let has = |marker: &[u8]| {
+                bytes
+                    .split(|byte| *byte == b'\n')
+                    .any(|line| line.starts_with(marker))
+            };
+            if !self.stages.contains_key(Path::new(&path))
+                || !has(b"<<<<<<< ")
+                || !has(b">>>>>>> ")
+            {
+                continue;
+            }
+            let mut rescue = records::Rescue::new(self.vault, self.child_env)?;
+            let copy = rescue.interrupted(
+                Path::new(&path),
+                &bytes,
+                &self.timestamp,
+            )?;
+            for record in rescue.journal().iter().chain([&copy]) {
+                git_add_path(self.vault, self.child_env, record)?;
+            }
+            warn(
+                self.styler,
+                &format!(
+                    "{path} was saved while it showed conflict markers; that text is at {}",
+                    display_path(&copy)
+                ),
+            );
+            saved.remove(&path);
         }
-        let Ok(bytes) = fs::read(self.vault.join(path)) else {
-            return Ok(false);
-        };
-        let has = |marker: &[u8]| {
-            bytes
-                .split(|byte| *byte == b'\n')
-                .any(|line| line.starts_with(marker))
-        };
-        if !has(b"<<<<<<< ") || !has(b">>>>>>> ") {
-            return Ok(false);
-        }
-        let copy = unique_conflict_path(
-            self.vault,
-            conflict_copy_path(Path::new(path), &self.host, &self.timestamp),
-        );
-        write_copy_at(self.vault, &copy, &bytes)?;
-        let copy = display_path(&copy);
-        self.marked.borrow_mut().insert(copy.clone());
-        warn(
-            self.styler,
-            &format!(
-                "{path} was saved while it showed conflict markers; that text is at {copy}"
-            ),
-        );
-        status.quarantined.push(QuarantinedPath {
-            path: path.to_string(),
-            conflict_copy: copy,
-        });
-        Ok(true)
+        Ok(saved)
     }
 
     /// Take the merge back and leave the `saved` notes as they are on disk.
     /// Until the last command the merge is still open, so a crash on the way
     /// is recovered like any interrupted merge.
     fn undo(&self, saved: &BTreeSet<String>) -> Result<(), CycleError> {
-        let mut saved = saved.clone();
-        saved.extend(self.marked.borrow().iter().cloned());
+        records::stash_journal(self.vault, self.child_env)?;
         let mut touched = self.touched()?;
         touched.extend(saved.iter().cloned());
         touched.extend(
@@ -1411,7 +1353,7 @@ impl<'a> Merge<'a> {
                 }
             }
         }
-        git_success(self.vault, self.child_env, ["merge", "--abort"])
+        records::abort(self.vault, self.child_env, "merge")
     }
 }
 

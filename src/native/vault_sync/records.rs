@@ -1,33 +1,36 @@
 //! What a cycle does with the conflict journal outside a merge.
 //!
 //! The clobber and loss guards write their events here, next to the ones a
-//! merge writes. Each cycle also saves an answer for every open change that
-//! is back in the vault, stages journals Git would ignore, and sends at most
-//! one notification about whatever is still open.
+//! merge writes, and so does whatever takes back an unfinished merge that
+//! somebody has typed into. Each cycle also saves an answer for every open
+//! change that is back in the vault, stages journals Git would ignore, and
+//! sends at most one notification about whatever is still open.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    ffi::OsStr,
     fs, io,
-    io::Write as _,
     path::{Path, PathBuf},
-    process::Stdio,
 };
 
 use chrono::{DateTime, SecondsFormat, TimeDelta};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::{
-    display_path, git_cat_file, git_output, hostname_slug, path_is_tracked,
-    rev_parse, warn, write_conflict_copy_bytes, CycleError, StatusEntry,
-    StatusRecord,
+    conflict_copy_path, display_path, git_cat_file, git_output, git_path,
+    git_success, git_success_os, git_unstage_path, hash_object, hostname_slug,
+    path_is_tracked, rev_parse, same_copy, warn, write_conflict_copy_bytes,
+    write_planned_note, CycleError, StatusEntry, StatusRecord,
 };
 use crate::native::{
     conflict_journal::{
         self, Change, ChangeRecord, Entry, Journal, Reply, Version, FIXED,
+        INTERRUPTED, OPENED,
     },
     conflicts::{self, note_name, Item, Kind},
     desktop_notify, note_tasks,
-    ob::{self, ChildEnv},
+    ob::ChildEnv,
     pref_journal::{self, Namespace, CONFLICTS, NOTE_QUEUE},
     style::Styler,
     vault_block_merge::{census, Anchor, BlockUnit, Excerpt, Side, TaskBlock},
@@ -38,6 +41,9 @@ use crate::native::{
 /// How long an open conflict stays quiet before it is brought up again.
 const REMIND_AFTER: TimeDelta = TimeDelta::hours(2);
 const TITLE_WIDTH: usize = 60;
+/// Where journal lines wait, in the Git directory, while an unfinished merge
+/// is taken back.
+pub(super) const JOURNAL_STASH: &str = "bob-conflict-journal.jsonl";
 
 /// When this machine last spoke up, and about which changes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -123,31 +129,30 @@ pub(super) fn store_blob(
     child_env: &ChildEnv,
     bytes: &[u8],
 ) -> Result<String, CycleError> {
-    let failed = |error: io::Error| {
-        CycleError::fatal(format!("failed to run git hash-object: {error}"))
-    };
-    let mut child = ob::git_command(vault, child_env)
-        .args(["hash-object", "-w", "--stdin"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(failed)?;
-    child
-        .stdin
-        .take()
-        .expect("stdin is piped")
-        .write_all(bytes)
-        .map_err(failed)?;
-    let output = child.wait_with_output().map_err(failed)?;
-    if !output.status.success() {
-        return Err(CycleError::from_output("git hash-object", output));
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    hash_object(vault, child_env, &["-w"], bytes)
 }
 
-/// Writes the events of the clobber guard.
-pub(super) struct Clobbers<'a> {
+/// Whether Git can have put this text in the working tree while an operation
+/// is unfinished: merged, with its conflict markers, or as one of the versions
+/// it has of the note. Then nobody typed it.
+pub(super) fn is_from_git(
+    vault: &Path,
+    child_env: &ChildEnv,
+    path: &str,
+    bytes: &[u8],
+) -> Result<bool, CycleError> {
+    let blob = hash_object(vault, child_env, &["--path", path], bytes)?;
+    for tree in ["AUTO_MERGE", ":0", ":1", ":2", ":3", "HEAD"] {
+        let known = rev_parse(vault, child_env, &format!("{tree}:{path}"))?;
+        if known.as_ref() == Some(&blob) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Sets text aside that sync is about to take out of a note.
+pub(super) struct Rescue<'a> {
     vault: &'a Path,
     child_env: &'a ChildEnv,
     host: String,
@@ -155,7 +160,7 @@ pub(super) struct Clobbers<'a> {
     journal: Journal,
 }
 
-impl<'a> Clobbers<'a> {
+impl<'a> Rescue<'a> {
     pub(super) fn new(
         vault: &'a Path,
         child_env: &'a ChildEnv,
@@ -165,37 +170,54 @@ impl<'a> Clobbers<'a> {
             child_env,
             host: hostname_slug(),
             head: rev_parse(vault, child_env, "HEAD")?.ok_or_else(|| {
-                CycleError::fatal("a clobbered note needs a HEAD commit")
+                CycleError::fatal("a note to set aside needs a HEAD commit")
             })?,
             journal: read_journal(vault, child_env, "HEAD")?,
         })
     }
 
-    /// Save the text that is about to be replaced: a copy, then its event.
-    /// Only after both are on disk may the note be restored, so a crash
-    /// leaves the note alone or leaves a record. The next cycle finds the
-    /// same record and the same copy.
-    pub(super) fn save(
+    /// Text that looks like another note, saved over this one. `HEAD` is both
+    /// what the note was and what stays in it.
+    pub(super) fn clobber(
         &mut self,
         hit: &ClobberHit,
         bytes: &[u8],
         copied_at: &str,
     ) -> Result<PathBuf, CycleError> {
+        let kept = self.at_head(&hit.path)?;
+        let result = kept.blob.clone();
+        self.save("clobber", bytes, [kept.clone(), kept], result, copied_at)
+    }
+
+    /// Text typed into a note of an unfinished merge, rebase, or cherry-pick.
+    /// What the note reads in the end is not known yet.
+    pub(super) fn interrupted(
+        &mut self,
+        path: &Path,
+        bytes: &[u8],
+        copied_at: &str,
+    ) -> Result<PathBuf, CycleError> {
+        let kept = self.at_head(path)?;
+        let base = self.common(path)?.unwrap_or_else(|| kept.clone());
+        self.save(INTERRUPTED, bytes, [base, kept], None, copied_at)
+    }
+
+    /// Save the text before anything replaces it: a copy, then its event.
+    /// Only after both are on disk may the note change, so a crash leaves the
+    /// note alone or leaves a record. The next cycle finds the same record
+    /// and the same copy.
+    fn save(
+        &mut self,
+        cause: &str,
+        bytes: &[u8],
+        [base, kept]: [Version; 2],
+        result: Option<String>,
+        copied_at: &str,
+    ) -> Result<PathBuf, CycleError> {
         let (vault, child_env) = (self.vault, self.child_env);
-        let path = display_path(&hit.path);
-        let version = |commit: Option<String>, blob: String| Version {
-            commit,
-            path: path.clone(),
-            blob: Some(blob),
-            host: Some(self.host.clone()),
-        };
-        // `HEAD` is both what the note was and what stays in it.
-        let kept = version(
-            Some(self.head.clone()),
-            store_blob(vault, child_env, &hit.head_bytes)?,
-        );
+        let path = kept.path.clone();
         let mut record = ChangeRecord {
-            cause: "clobber".to_string(),
+            cause: cause.to_string(),
             path: path.clone(),
             change: Change::File,
             unit: None,
@@ -203,9 +225,14 @@ impl<'a> Clobbers<'a> {
             block_id: None,
             from: Side::Local,
             kept: Side::Remote,
-            base: kept.clone(),
-            local: version(None, store_blob(vault, child_env, bytes)?),
-            result: kept.blob.clone(),
+            base,
+            local: Version {
+                commit: None,
+                path: path.clone(),
+                blob: Some(store_blob(vault, child_env, bytes)?),
+                host: Some(self.host.clone()),
+            },
+            result,
             remote: kept,
             before: None,
             current: None,
@@ -216,19 +243,28 @@ impl<'a> Clobbers<'a> {
             moved_to: None,
             operation: None,
         };
-        let known = self.journal.known_copy(&record).map(PathBuf::from).filter(
-            |copy| fs::read(vault.join(copy)).is_ok_and(|kept| kept == bytes),
-        );
+        let note = Path::new(&path);
+        let known = self
+            .journal
+            .known_copy(&record)
+            .map(PathBuf::from)
+            .filter(|copy| {
+                fs::read(vault.join(copy)).is_ok_and(|kept| kept == bytes)
+            })
+            .or_else(|| {
+                let wanted = conflict_copy_path(note, &self.host, copied_at);
+                same_copy(vault, &wanted, copied_at, bytes)
+            });
         let copy = match known {
             Some(copy) => copy,
             None => write_conflict_copy_bytes(
-                vault, &hit.path, &self.host, copied_at, bytes,
+                vault, note, &self.host, copied_at, bytes,
             )?,
         };
         record.copy = Some(display_path(&copy));
         let events = self.journal.open(
             vec![record],
-            &conflict_journal::incident_id(&self.head, &self.host, "clobber"),
+            &conflict_journal::incident_id(&self.head, &self.host, cause),
             &self.host,
             &timestamp(),
         );
@@ -239,9 +275,177 @@ impl<'a> Clobbers<'a> {
         Ok(copy)
     }
 
+    fn rev(&self, revision: &str) -> Result<Option<String>, CycleError> {
+        rev_parse(self.vault, self.child_env, revision)
+    }
+
+    fn at_head(&self, path: &Path) -> Result<Version, CycleError> {
+        let path = display_path(path);
+        Ok(Version {
+            commit: Some(self.head.clone()),
+            blob: self.rev(&format!("{}:{path}", self.head))?,
+            path,
+            host: Some(self.host.clone()),
+        })
+    }
+
+    /// The version both sides of the conflict in this note started from.
+    fn common(&self, path: &Path) -> Result<Option<Version>, CycleError> {
+        let path = display_path(path);
+        let Some(staged) = self.rev(&format!(":1:{path}"))? else {
+            return Ok(None);
+        };
+        let is_merge = self.rev("MERGE_HEAD")?.is_some();
+        let commit = if is_merge {
+            let output = git_output(
+                self.vault,
+                self.child_env,
+                ["merge-base", "HEAD", "MERGE_HEAD"],
+            )?;
+            // Histories without a common commit have no base either.
+            let commit = String::from_utf8_lossy(&output.stdout);
+            output.status.success().then(|| commit.trim().to_string())
+        } else {
+            match self.rev("CHERRY_PICK_HEAD^")? {
+                Some(commit) => Some(commit),
+                None => self.rev("REBASE_HEAD^")?,
+            }
+        };
+        let committed = match &commit {
+            Some(commit) => self.rev(&format!("{commit}:{path}"))?,
+            None => None,
+        };
+        // Several merge bases make Git invent a version that no commit has
+        // and that is gone after a while, so a real one is used instead.
+        let is_known = committed
+            .as_ref()
+            .is_some_and(|blob| is_merge || *blob == staged);
+        Ok(Some(Version {
+            commit: commit.filter(|_| is_known),
+            path,
+            blob: committed.filter(|_| is_known).or(Some(staged)),
+            host: None,
+        }))
+    }
+
     pub(super) fn journal(&self) -> Option<PathBuf> {
         own_journal(self.vault, &self.host)
     }
+}
+
+/// Take back a merge, rebase, or cherry-pick. Git would take back this
+/// machine's journal with it, and the copies that are staged.
+pub(super) fn abort(
+    vault: &Path,
+    child_env: &ChildEnv,
+    operation: &str,
+) -> Result<(), CycleError> {
+    stash_journal(vault, child_env)?;
+    let aborted = git_success(vault, child_env, [operation, "--abort"]);
+    restore_journal(vault, child_env)?;
+    aborted
+}
+
+/// Take what is new in this machine's journal out of Git's reach, and the
+/// copies it names. [`restore_journal`] brings it back, in the next cycle at
+/// the latest.
+pub(super) fn stash_journal(
+    vault: &Path,
+    child_env: &ChildEnv,
+) -> Result<(), CycleError> {
+    let journal =
+        Path::new(CONFLICTS.dir).join(format!("{}.jsonl", hostname_slug()));
+    let stash = git_path(vault, child_env, JOURNAL_STASH)?;
+    let path = display_path(&journal);
+    let head = committed(vault, child_env, "HEAD", &path)?;
+    // Lines of the other side are there as well, and come with it again.
+    let mut old = lines(&head);
+    for tree in ["AUTO_MERGE", "MERGE_HEAD"] {
+        old.extend(lines(&committed(vault, child_env, tree, &path)?));
+    }
+    // The merge step puts some there before it calls `abort`.
+    let mut kept = lines(&read_or_empty(&stash)?);
+    for line in lines(&read_or_empty(&vault.join(&journal))?) {
+        if !old.contains(&line)
+            && !kept.contains(&line)
+            && outlives_abort(&line)
+        {
+            kept.push(line);
+        }
+    }
+    if kept.is_empty() {
+        return Ok(());
+    }
+    write_planned_note(vault, &stash, (kept.join("\n") + "\n").as_bytes())?;
+    for line in &kept {
+        let event = serde_json::from_str::<Value>(line).unwrap_or_default();
+        if let Some(copy) = event["copy"].as_str()
+            && Path::new(copy).starts_with(super::CONFLICTS_DIR)
+        {
+            git_unstage_path(vault, child_env, Path::new(copy))?;
+        }
+    }
+    if head.is_empty() {
+        git_unstage_path(vault, child_env, &journal)?;
+        match fs::remove_file(vault.join(&journal)) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                Err(journal_error(&error))
+            }
+            _ => Ok(()),
+        }
+    } else {
+        git_success_os(
+            vault,
+            child_env,
+            &["checkout", "-q", "HEAD", "--"].map(OsStr::new),
+            &journal,
+        )
+    }
+}
+
+/// Whether an event has to be kept when a merge is taken back. What the merge
+/// itself set aside is found again when it is made again.
+fn outlives_abort(line: &str) -> bool {
+    serde_json::from_str::<Value>(line).is_ok_and(|event| {
+        event.is_object()
+            && !(event["kind"] == OPENED && event["cause"] == "merge")
+    })
+}
+
+/// Bring back what [`stash_journal`] put away.
+pub(super) fn restore_journal(
+    vault: &Path,
+    child_env: &ChildEnv,
+) -> Result<(), CycleError> {
+    let stash = git_path(vault, child_env, JOURNAL_STASH)?;
+    if !stash.exists() {
+        return Ok(());
+    }
+    let mut missing = lines(&read_or_empty(&stash)?);
+    let host = hostname_slug();
+    let journal = pref_journal::host_journal_path(vault, CONFLICTS, &host);
+    let known = lines(&read_or_empty(&journal)?);
+    missing.retain(|line| !known.contains(line));
+    if !missing.is_empty() {
+        conflict_journal::append_lines(vault, CONFLICTS, &host, &missing)
+            .map_err(|error| journal_error(&error))?;
+    }
+    fs::remove_file(&stash).map_err(|error| journal_error(&error))
+}
+
+fn read_or_empty(path: &Path) -> Result<Vec<u8>, CycleError> {
+    match fs::read(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        read => read.map_err(|error| journal_error(&error)),
+    }
+}
+
+fn lines(bytes: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(bytes)
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 /// Leave out tasks that are a conflict already, or that an answer took out.
@@ -610,6 +814,11 @@ fn sentence(items: &[&Item]) -> String {
                 (Kind::File, "clobber") => {
                     format!("Sync set aside text that overwrote {name}.")
                 }
+                (Kind::File, INTERRUPTED) => {
+                    format!(
+                        "Sync set aside text typed into {name} during a merge."
+                    )
+                }
                 (Kind::File, _) => {
                     format!("Sync set aside one version of {name}.")
                 }
@@ -680,18 +889,6 @@ pub(super) fn cycle_notice(
         }
     };
     let mut parts = notice.body.take().into_iter().collect::<Vec<_>>();
-    match status.quarantined.as_slice() {
-        [] => {}
-        [only] => parts.push(format!(
-            "Sync replaced {} on disk; its text is at {}.",
-            note_name(&only.path),
-            only.conflict_copy
-        )),
-        many => parts.push(format!(
-            "Sync replaced {} files on disk; see _conflicts/.",
-            many.len()
-        )),
-    }
     match status.refilled.as_slice() {
         [] => {}
         [only] => {
@@ -764,8 +961,13 @@ mod tests {
         );
         file.cause = "clobber".to_string();
         assert_eq!(
-            body(&[file]),
+            body(std::slice::from_ref(&file)),
             "Sync set aside text that overwrote board.canvas. Press ]c in Obsidian."
+        );
+        file.cause = INTERRUPTED.to_string();
+        assert_eq!(
+            body(std::slice::from_ref(&file)),
+            "Sync set aside text typed into board.canvas during a merge. Press ]c in Obsidian."
         );
         let mut lost = task.clone();
         lost.cause = "task_loss".to_string();
