@@ -21,6 +21,7 @@ pub(crate) mod gaps;
 pub(crate) mod gcal;
 pub(crate) mod gmail;
 pub(crate) mod meetings;
+pub(crate) mod notes;
 pub(crate) mod plan;
 pub(crate) mod plugins;
 pub(crate) mod questions;
@@ -66,6 +67,7 @@ pub(crate) use gmail::{GmailPullSettings, GmailSyncSettings};
 pub(crate) use meetings::{
     load_meetings_config, parse_meetings_config, MeetingsConfig,
 };
+pub(crate) use notes::{load_notes_config, NotesConfig};
 pub(crate) use plan::{load_plan_config, parse_plan_config, PlanConfig};
 #[allow(unused_imports)]
 pub(crate) use plugins::{

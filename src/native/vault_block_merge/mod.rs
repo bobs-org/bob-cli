@@ -18,8 +18,13 @@
 //! 5. [`proof`] reads the result back and accounts for every authored line of
 //!    both sides. A plan that fails is refused, never written.
 //!
+//! [`census()`] lists a note's tasks so that `vault_merge_audit` can check a
+//! whole merge, across notes, against both parents.
+//!
 //! The module is pure: no Git, no filesystem, no clock. It decides nothing
 //! about files, journals or notifications.
+
+use serde::{Deserialize, Serialize};
 
 use super::{
     note_tasks::NoteTaskSettings,
@@ -28,6 +33,7 @@ use super::{
 };
 
 mod align;
+mod census;
 mod outline;
 mod proof;
 mod render;
@@ -37,17 +43,30 @@ mod weave;
 #[cfg(test)]
 mod tests;
 
+pub(super) use census::{census, Census, TaskBlock};
 use outline::{Kind, Outline, ROOT};
 use weave::{Weave, OTHER, PREFERRED};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
 pub(super) enum Side {
     Local,
     Remote,
 }
 
 impl Side {
-    fn across(self) -> Self {
+    pub(super) fn across(self) -> Self {
         match self {
             Self::Local => Self::Remote,
             Self::Remote => Self::Local,
@@ -110,7 +129,8 @@ pub(super) enum SetAsideKind {
     Addition,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(super) enum BlockUnit {
     Task,
     Item,
@@ -143,7 +163,7 @@ pub(super) struct SetAside {
 
 /// Exact lines of a block and everything under it, joined by `\n`. A heading
 /// stands for its own line only.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Excerpt {
     /// One-based first line in the version it was read from.
     pub(super) line: usize,
@@ -151,7 +171,7 @@ pub(super) struct Excerpt {
 }
 
 /// A block's surroundings, as trimmed first lines.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Anchor {
     /// Headings above the block, outermost first.
     pub(super) headings: Vec<String>,

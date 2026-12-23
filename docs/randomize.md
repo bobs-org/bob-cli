@@ -295,8 +295,10 @@ the background vault-sync publishes it later. If the vault is not a Git
 worktree, the notes are written with a warning and all Git steps are
 skipped.
 
-A post-sync conflict follows vault-sync's policy: the remote copy wins in
-place and randomize's version is kept under `_conflicts/`. The command
+A post-sync conflict follows vault-sync's
+[conflict policy](vault-git-sync.md#conflict-policy): notes merge task by
+task, and a date that both hosts changed keeps one version and sets the
+other aside under `_conflicts/`. When anything was set aside, the command
 prints a loud warning naming the notes, says that re-running re-rolls
 whatever is still due, and exits 1.
 
@@ -474,8 +476,8 @@ position. `schedule_log` is `prepended` or `created`. `git.mode` is `sync`,
 - A lock held past `--retry-timeout` fails with exit 1 and no writes.
 - A failed pre-sync aborts with nothing written (exit 1); re-run with
   `--offline` to commit locally without syncing.
-- A post-sync conflict keeps the remote copy in place, stashes randomize's
-  version under `_conflicts/`, warns loudly, and exits 1; re-running
+- A post-sync conflict that sets a change aside keeps a copy under
+  `_conflicts/`, warns loudly, and exits 1; re-running
   re-rolls whatever is still due and converges.
 - A failed push after a good commit prints the local SHA and exits 1;
   background vault-sync publishes it later.

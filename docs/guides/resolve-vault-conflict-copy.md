@@ -8,11 +8,12 @@ tags:
 
 # Resolve a vault-sync conflict copy
 
-This guide recovers work after `bob vault-sync` auto-resolved a supported
-conflict. Remote content wins in the live note. The previous local bytes are
-saved under `_conflicts/`, and `_conflicts/sync_conflicts.md` logs the
-event. A halted merge is a different failure: the command stopped before
-changing the vault again.
+This guide recovers a change that `bob vault-sync` set aside. Sync merges
+notes task by task, so most edits from two machines are both kept. When both
+changed the same thing, one version stays in the live note. The other is
+saved in a complete copy under `_conflicts/`, and
+`_conflicts/sync_conflicts.md` names the task. A halted merge is a different
+failure: the command stopped before changing the vault again.
 
 ## Before you start
 
@@ -40,9 +41,20 @@ An empty `rg` result is the expected live tree after a supported auto-resolve.
 
 ## 2. Compare the saved copy with the current note
 
-Open the live note and the matching file under `_conflicts/`. The log
-`_conflicts/sync_conflicts.md` names both paths. Copy any local edits you
-still want into the live note. Conflict copies are committed so they reach
+Find the newest lines in `_conflicts/sync_conflicts.md`. Each names the
+note, the task, the copy, and a change ID such as `c-…`. Look up the exact
+text that was set aside:
+
+```bash
+jq 'select(.id == "c-…") | {path, before, current, proposed, moved_to}' \
+  "$BOB_DIR"/_conflicts/journal/*.jsonl
+```
+
+`current` is in the note now, and `proposed` was set aside. Put the parts you
+still want into the live note, or into the `moved_to` note when it is set. Do
+not copy the whole file back: that reverts the other machine's work. Older
+log lines have no change ID, so compare the copy with the note instead.
+Conflict copies are committed so they reach
 the other machines; they stay out of dashboards because `_conflicts/` is
 excluded from Bob's walkers.
 

@@ -32,9 +32,8 @@ The full cycle is:
 5. Commit staged local changes with a generated `vault(<host>): ...` message, unless
    `--message` supplies one.
 6. Check `origin/master`, fetch only when needed, fast-forward or merge, and retry a
-   fast-forward blocked by a Git lock. Auto-resolve supported conflicts: same-point
-   insertions in Markdown notes are unioned in place, and every other supported
-   conflict keeps the remote version and quarantines the local copy in `_conflicts/`
+   fast-forward blocked by a Git lock. Merge notes block by block, audit the result for
+   missing tasks, and record every change that could not be kept in the merge commit
    (see [Conflict policy](#conflict-policy)).
 7. Push, retrying bounded non-fast-forward races.
 8. Write the status record used by `bob vault-sync status`.
@@ -104,53 +103,87 @@ itself.
 
 ## Conflict policy
 
-When two hosts insert different lines at the same point of a Markdown note, vault-sync
-keeps both insertions in place. The usual case is a capture on the MacBook racing a
-`bob ref create` append on a server. For a both-modified `.md` conflict, vault-sync
-re-merges the three index stages with `git merge-file --diff3` and accepts the union only
-when every conflicting hunk:
+When both hosts have commits the other lacks, vault-sync runs `git merge --no-commit` and
+settles the result before it commits. Fast-forwards and histories that are only ahead
+never get a merge commit.
 
-- inserts on both sides and changes no existing line (its base section is empty), and
-  neither side is blank;
-- starts outside the leading YAML frontmatter;
-- has balanced code fences on each side;
-- shares no identical non-blank line between the sides, so a duplicated Task Link,
-  Pomodoro entry, or task falls back to quarantine;
-- has an outline-safe order. Local then remote is tried first, then remote then local.
-  An order is safe when no line of the first side is shallower than the second side's
-  first line. Neither side may hold a line shallower than an indented line that
-  follows the hunk.
+**Notes merge by block.** For a Markdown note both sides changed, vault-sync compares the
+base, local, and remote versions task by task instead of line by line. A block is a task
+with its children, a list item, a heading, a property, a code fence, or a paragraph.
 
-The assembled note must also repeat no `^block-id` more often than the local or remote
-version did. Non-conflicting hunks merge as usual. An accepted union is written and
-staged in place with no conflict copy. `_conflicts/sync_conflicts.md` gets an
-`auto-merged N same-point insertion hunk(s); nothing dropped` line, a non-red
-`auto-merged` warning prints, and the status record lists the path under `auto_merged`.
+- Changes to different blocks are all kept, including two insertions at the same place.
+- Different changes to one task are combined when they touch different fields, words, or
+  children. A task closed on one host and given a child on the other is both.
+- A task that one side moved and the other edited is moved and edited.
+- Generated rows, such as the `⚪ N open` counts line, never conflict. The merge rebuilds them.
+- Two changes to the same words, two different moves, and a deletion against an edit
+  cannot both be kept. One stays in the note and the other is **set aside**. A deletion
+  is always the one set aside, so the task stays.
 
-Every other supported conflict keeps the remote-wins policy. This covers a Markdown
-conflict that fails any check, and the warning names the failed check. Remote content
-wins in place, the whole local file is kept as a conflict copy under `_conflicts/`, and
-`_conflicts/sync_conflicts.md` records the event. A cycle that quarantines any conflict
-fires one best-effort desktop notification: `Sync conflict: kept remote <path>; local copy
-at <copy>`, or a count when several paths were quarantined. `BOB_VAULT_SYNC_NOTIFY=0`
-suppresses it, and auto-merges never notify. Canvas (`.canvas`), Base (`.base`), binary,
-both-added, and delete/modify conflicts never auto-merge. Each conflicted path in one
-merge is decided on its own, and the single merge commit carries every resolution.
+**Whose change stays.** The `notes.servers` key in
+[`config.yml`](reference/configuration.md#notes) lists the server host labels, such as
+`[athena, apollo]`. A label is the short hostname in lowercase, as in the vault's
+`vault(<host>):` commit subjects.
 
-Rejected alternatives: `git merge -X theirs` keeps local non-conflicting hunks but still
-drops the conflicting insertion. That leaves half-applied gestures, such as a
-`merged into` link to a task that no longer exists. A vault-wide `merge=union`
-attribute would also union modify/modify hunks, keeping both the old and new version of
-an edited line. Keeping remote only for the conflicting hunks in the fallback was
-rejected too: the whole-file quarantine keeps each conflict copy a complete, restorable
-local version.
+| `notes.servers` | On a listed host | On any other host |
+| --- | --- | --- |
+| Unset, null, or `[]` (default) | — | The remote version stays; local insertions come first |
+| Set | The remote version stays and comes first | The local version stays and comes first |
 
-A whole-note clobber uses the same conflict copy and log: the working-tree bytes are
+Once it is set, the Mac's work stays on every host, so set the same list everywhere.
+Vault-sync warns about an invalid value and merges as if the key is unset. The remote can
+hold another server's work, so logs say `local` and `remote`, not the name of a machine.
+
+**Whole files.** These conflicts keep one complete version and save the other as a copy
+under `_conflicts/`:
+
+| Conflict | Kept in place |
+| --- | --- |
+| A note the block merge refuses, such as one with twin tasks it cannot tell apart | The preferred version. The warning gives the reason |
+| A file both sides added | The preferred version |
+| A Canvas, Base, binary, or other non-Markdown file | The preferred version |
+| A file one side deleted and the other changed | The changed file, on either side. The deletion is recorded |
+
+**Every merge is audited.** Git can merge a note without a conflict and still lose a task,
+or keep it twice after two moves. Before committing, vault-sync compares the tasks in all
+changed notes with both parents. It looks for a missing task in every other changed note
+first, so moving or archiving a task is not a loss, and a deletion only one side made is
+respected. If Git lost or doubled a task, the note is merged by block instead. What is
+still missing is recorded one task at a time. So is an edit left behind because the other
+side moved the task to another note.
+
+**Nothing is dropped silently.** Each change that is not in the result gets:
+
+- one event in the [conflict journal](#conflict-journal);
+- a complete copy of the version it came from, under `_conflicts/`;
+- one line in `_conflicts/sync_conflicts.md` with the note, the side, the task title, and
+  the change ID.
+
+They are committed in the merge commit itself, force-added even when `.gitignore` covers
+them. A note that merged completely needs no copy. It gets a
+`merged by block; nothing set aside` line, and the status record lists it under
+`auto_merged`.
+
+A cycle that sets anything aside sends one best-effort desktop notification, such as
+`Sync set aside "<task>" in <note>`, or a count for several changes.
+`BOB_VAULT_SYNC_NOTIFY=0` suppresses it. Complete merges never notify.
+
+**Saving during a sync is safe.** If a note is saved while the merge runs, vault-sync undoes
+the merge around the saved text, commits it, and merges again. After three such retries
+in one cycle it stops with an error, and the next cycle tries again. Text saved over
+conflict markers is kept as a copy, because merging it would spread the markers.
+
+Rejected alternatives: `git merge -X theirs` keeps local non-conflicting hunks but drops
+the conflicting ones, which leaves half-applied gestures such as a `merged into` link to
+a task that no longer exists. A vault-wide `merge=union` attribute would keep both the
+old and new version of an edited line. Setting aside the whole local note for one
+conflicting hunk, as earlier versions did, dropped unrelated tasks along with it.
+
+A whole-note clobber uses the same copy directory and log: the working-tree bytes are
 quarantined, `HEAD` is restored in place, and the cycle continues so the restore, copy,
-and log commit together. Conflict copies are force-added, including paths ignored by
-`.gitignore`, so every logged copy is committed and reaches the other hosts.
-The conflict directory is excluded from Bob's vault walkers, the Tasks global query, and
-Dataview's excluded folders, so quarantined copies do not appear in task dashboards.
+and log commit together. The conflict directory is excluded from Bob's vault walkers, the
+Tasks global query, and Dataview's excluded folders, so copies do not appear in task
+dashboards.
 
 After a conflict, verify:
 
@@ -168,22 +201,77 @@ own exit code and output are unchanged.
 
 ### Lost content after a conflict
 
-A quarantined conflict copy is the full local file at merge time, so local-only edits
-(a new task, a cancellation, count bumps) are missing from the note until you re-apply
-them. Diff the copy against the note and re-apply only the local-only hunks. Avoid
-copying the copy back wholesale once remote edits have landed, because that reverts
-them. The MacBook edits the vault live, so keep the window short: sync, edit, then sync
-again right away.
+Start from the log line. It names the note, what was set aside, and the change ID:
+
+```text
+- <ts> <note> set aside local edit of "<title>" ^<block-id> -> _conflicts/<copy> [c-…]
+```
+
+The event holds the exact text: `before` is the block both sides started from, `current`
+is what the note has now, and `proposed` is what was set aside. A null `proposed` means
+that side wanted the block gone.
 
 ```bash
 bob vault-sync
-git -C ~/bob diff --no-index -- <note> _conflicts/<copy>
-# re-apply the local-only lines in <note>, then:
+jq 'select(.id == "c-…") | {path, change, before, current, proposed, moved_to}' \
+  ~/bob/_conflicts/journal/*.jsonl
+# put what you still want into the note, then:
 bob vault-sync
-rg -n '<<<<<<<|>>>>>>>' ~/bob/<note>
 ```
 
-Leave the copy and its `sync_conflicts.md` line in place as history.
+When `moved_to` is set, the task now lives in that note, so make the edit there. To see
+the change in context, compare the note with the copy:
+
+```bash
+git -C ~/bob diff --no-index -- <note> _conflicts/<copy>
+```
+
+Re-apply only the change you want. Copying the whole file back would revert everything
+the other host did since. The MacBook edits the vault live, so keep the window short:
+sync, edit, then sync again right away. Leave the copy, the log line, and the event in
+place as history.
+
+### Conflict journal
+
+`_conflicts/journal/<host>.jsonl` records every change a merge set aside. Each host appends
+to its own file, and readers combine all of them. Vault-sync writes the events before the
+merge commit and commits them with it. A retry after a crash or a rejected push finds
+the change on record and does not add it again.
+
+One line is one `opened` event:
+
+| Field | Meaning |
+| --- | --- |
+| `v`, `ts`, `host`, `kind` | Format version `1`, time, the host that merged, and `opened` |
+| `event` | ID of this event (`e-…`) |
+| `id` | ID of the change (`c-…`). The same change keeps its ID when a merge is retried |
+| `incident` | ID of the merge (`m-…`), shared by everything it set aside |
+| `cause` | `merge` |
+| `path` | The note the change belongs in |
+| `change` | `edit`, `move`, `deletion`, `addition`, `missing` (a task that is nowhere in the result), `file`, or `file_deletion` |
+| `unit` | `task`, `item`, `heading`, `property`, `fence`, or `text`; null for a whole file |
+| `title`, `block_id` | What to call the block, and its `^id` or null |
+| `from`, `kept` | The side set aside and the side in the note: `local` or `remote` |
+| `base`, `local`, `remote` | Each version's `commit`, `path`, `blob`, and `host`. `blob` is null when the file did not exist, and `host` is null when the commits do not name one machine |
+| `result` | The blob the merge commit holds at `path`, or null |
+| `before`, `current`, `proposed` | First `line` and exact `text` of the block in the base, in the merged note, and as set aside. Each can be null |
+| `anchor`, `proposed_anchor` | `headings`, `parent`, `after`, and `before` around the block, in the result and in the set-aside version |
+| `copy` | Vault-relative path of the complete copy, or null when that side deleted the file |
+| `moved_to` | `path` and `line` of the task when it moved to another note, else null |
+| `supersedes` | IDs of earlier, unpublished versions of the same edit that this one replaces |
+
+Read an exact version with `git -C ~/bob cat-file -p <blob>`.
+
+Vault-sync joins two copies of a journal, of a `.bob/note-queue/` stream, or of
+`sync_conflicts.md` itself, so these files need no `.gitattributes` rule and are never
+set aside. When both hosts changed the same file, it joins the events by ID. If a line
+cannot be read, one side changed an event both had, or one ID has two different contents,
+the cycle stops with `refusing to merge <path>: <reason>` and changes neither copy.
+Compare the two, correct the damaged line on the host that has it, and sync again:
+
+```bash
+git -C ~/bob diff HEAD origin/master -- _conflicts/journal
+```
 
 ## Halted sync
 
@@ -341,6 +429,10 @@ record until a later sync at least 30 seconds after first sight confirms the tas
 still absent and, for linked losses, still linked. If the task returns before then,
 the pending candidate is dropped. The guard only reports: it never edits a note or
 blocks the commit.
+
+This guard covers edits made on this host. Tasks a merge leaves out are caught by the
+[merge audit](#conflict-policy) instead. A task that an unpushed merge already recorded in
+the [conflict journal](#conflict-journal) is not reported here a second time.
 
 Confirmed losses appear in `task_losses` for that cycle and in the capped
 `recent_task_losses` history in `bob vault-sync status --json`; the human status panel
@@ -1038,8 +1130,8 @@ ssh mac 'bob vault-sync status --json'
 ```
 
 The record includes attempt and success timestamps, local and remote SHAs, files
-committed, push retries, duration, conflict-copy paths, the `auto_merged` Markdown paths
-whose conflict was resolved by a same-point insertion union, interrupted-merge recovery,
+committed, push retries, duration, conflict-copy paths (`conflicts`), the `auto_merged`
+notes that were merged by block with nothing set aside, interrupted-merge recovery,
 `aborted_merge_head`, `halted_merge_head`, `interrupted_fast_forward_recovered`, this
 cycle's `clobbers` and the persistent `recent_clobbers` (last 10), and the last error.
 A `clobbers` row is either `quarantined` (with a `matched_note`, evidence, and

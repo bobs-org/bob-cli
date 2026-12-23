@@ -74,9 +74,9 @@ Reload Obsidian so it rereads the updated Markdown.
 If `last_error` starts with `halted:`, an interrupted merge was already
 aborted and retried once. Stop and follow
 [Resolve a vault-sync conflict copy](resolve-vault-conflict-copy.md) for the
-halted-merge steps. If `conflicts:` lists paths, remote content won in place
-and a local copy was saved under `_conflicts/`; resolve those copies on that
-same page. Do not run `git reset --hard` or force-push.
+halted-merge steps. If `conflicts:` lists paths, two machines changed the
+same thing and one version was saved under `_conflicts/`; resolve those copies
+on that same page. Do not run `git reset --hard` or force-push.
 
 ## Related
 

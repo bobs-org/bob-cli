@@ -19,14 +19,16 @@ use clap::{
 use serde::{Deserialize, Serialize};
 
 use super::{
-    desktop_notify, env as bob_env,
+    conflict_journal, desktop_notify, env as bob_env,
     human_bytes::human_bytes,
     ob::{self, ChildEnv},
+    pref_journal,
     style::Styler,
     vault_clobber, vault_emptied,
-    vault_merge_union::{self, UnionInput, UnionOutcome},
     vault_task_loss::{self, PendingTaskLoss, TaskLossRecord},
 };
+
+mod merge;
 
 const COMMAND_NAME: &str = "bob vault-sync";
 const REMOTE: &str = "origin";
@@ -34,6 +36,9 @@ const BRANCH: &str = "master";
 pub(crate) const LARGE_FILE_WARNING_BYTES: u64 = 50 * 1024 * 1024;
 pub(crate) const LARGE_FILE_LIMIT_BYTES: u64 = 95 * 1024 * 1024;
 const MAX_PUSH_RETRIES: usize = 3;
+/// Merges one cycle starts over because a note was saved meanwhile.
+const MAX_INTERRUPTED_MERGES: usize = 3;
+const CONFLICT_LOG: &str = "_conflicts/sync_conflicts.md";
 const RECENT_CLOBBER_CAP: usize = 10;
 const RECENT_TASK_LOSS_CAP: usize = 10;
 static STATUS_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -210,10 +215,13 @@ struct StatusRecord {
     /// was unreachable). Additive: absent or null means no typed kind.
     #[serde(default)]
     last_error_kind: Option<String>,
-    /// Markdown paths whose conflict was resolved by a same-point insertion
-    /// union in this cycle (no conflict copy).
+    /// Markdown paths whose conflict was merged by block in this cycle with
+    /// nothing set aside (no conflict copy).
     #[serde(default)]
     auto_merged: Vec<String>,
+    /// Changes this cycle's merges set aside, for the notification.
+    #[serde(skip)]
+    set_aside: Vec<SetAsideNotice>,
     /// Paths quarantined this cycle, for the end-of-cycle notification.
     #[serde(skip)]
     quarantined: Vec<QuarantinedPath>,
@@ -241,6 +249,12 @@ struct StatusRecord {
 struct QuarantinedPath {
     path: String,
     conflict_copy: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SetAsideNotice {
+    path: String,
+    title: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -408,6 +422,7 @@ fn write_no_work_status_at(
     status.conflicts.clear();
     status.last_error_kind = None;
     status.auto_merged.clear();
+    status.set_aside.clear();
     status.quarantined.clear();
     status.interrupted_merge_recovered = false;
     status.aborted_merge_head = None;
@@ -606,6 +621,7 @@ fn run_cycle_with_env_report(
     status.duration_ms = 0;
     status.conflicts.clear();
     status.auto_merged.clear();
+    status.set_aside.clear();
     status.quarantined.clear();
     status.clobbers.clear();
     status.interrupted_merge_recovered = false;
@@ -617,6 +633,7 @@ fn run_cycle_with_env_report(
     let outcome =
         run_cycle_inner(&vault, child_env, &options, &styler, &mut status);
     notify_quarantines(&status.quarantined);
+    notify_set_asides(&status.set_aside);
     status.duration_ms = elapsed_ms(started);
     refresh_status_shas(&vault, child_env, &mut status);
 
@@ -719,6 +736,66 @@ fn run_cycle_inner(
         complete_interrupted_fast_forward(vault, child_env, options, styler)?;
 
     status.task_losses.clear();
+    commit_local_changes(vault, child_env, options, styler, status)?;
+    if options.dry_run {
+        return report_dry_run_remote_plan(vault, child_env, options);
+    }
+
+    let mut interruptions = 0;
+    for attempt in 0..=MAX_PUSH_RETRIES {
+        fetch_if_needed(vault, child_env, options)?;
+        while reconcile_origin_master(
+            vault, child_env, options, styler, status,
+        )? == merge::Merged::Interrupted
+        {
+            interruptions += 1;
+            if interruptions > MAX_INTERRUPTED_MERGES {
+                return Err(CycleError::fatal(
+                    "notes kept being saved while they were merged; every save is kept and the next sync tries again",
+                ));
+            }
+            warn(
+                styler,
+                "a note was saved during the merge; committing it and merging again",
+            );
+            commit_local_changes(vault, child_env, options, styler, status)?;
+        }
+
+        match push_origin_master(vault, child_env) {
+            Ok(()) => {
+                print_log(options, "pushed vault state");
+                return Ok(());
+            }
+            Err(error)
+                if error.is_non_fast_forward()
+                    && attempt < MAX_PUSH_RETRIES =>
+            {
+                status.push_retries += 1;
+                warn(
+                    styler,
+                    &format!(
+                        "push rejected by a newer remote; retrying ({}/{MAX_PUSH_RETRIES})",
+                        attempt + 1
+                    ),
+                );
+                thread::sleep(Duration::from_millis(250));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+
+    Err(CycleError::fatal("push retry limit exceeded"))
+}
+
+/// Guard, stage and commit what changed in the working tree. A dry run only
+/// says what it would stage.
+fn commit_local_changes(
+    vault: &Path,
+    child_env: &ChildEnv,
+    options: &RunOptions,
+    styler: &Styler,
+    status: &mut StatusRecord,
+) -> Result<(), CycleError> {
     let mut changed_paths = working_tree_status(vault, child_env)?;
     let skip_untracked = untracked_skip_paths(
         vault,
@@ -802,14 +879,10 @@ fn run_cycle_inner(
         }
     }
 
-    if !options.dry_run {
-        handle_emptied_backstop(vault, child_env, styler, status)?;
-    }
-
     if options.dry_run {
-        report_dry_run_remote_plan(vault, child_env, options)?;
         return Ok(());
     }
+    handle_emptied_backstop(vault, child_env, styler, status)?;
 
     if git_diff_cached(vault, child_env, None)? {
         let paths = cached_diff_paths(vault, child_env)?;
@@ -823,39 +896,11 @@ fn run_cycle_inner(
             &format!("committing {} staged file(s)", paths.len()),
         );
         git_commit(vault, child_env, &message)?;
-        status.files_committed = paths.len();
+        status.files_committed += paths.len();
     } else {
         print_log(options, "no staged changes to commit");
     }
-
-    for attempt in 0..=MAX_PUSH_RETRIES {
-        fetch_if_needed(vault, child_env, options)?;
-        reconcile_origin_master(vault, child_env, options, styler, status)?;
-
-        match push_origin_master(vault, child_env) {
-            Ok(()) => {
-                print_log(options, "pushed vault state");
-                return Ok(());
-            }
-            Err(error)
-                if error.is_non_fast_forward()
-                    && attempt < MAX_PUSH_RETRIES =>
-            {
-                status.push_retries += 1;
-                warn(
-                    styler,
-                    &format!(
-                        "push rejected by a newer remote; retrying ({}/{MAX_PUSH_RETRIES})",
-                        attempt + 1
-                    ),
-                );
-                thread::sleep(Duration::from_millis(250));
-            }
-            Err(error) => return Err(error),
-        }
-    }
-
-    Err(CycleError::fatal("push retry limit exceeded"))
+    Ok(())
 }
 
 fn handle_clobbers(
@@ -953,7 +998,7 @@ fn handle_clobbers(
         return Ok(Vec::new());
     }
 
-    let conflict_log = PathBuf::from("_conflicts").join("sync_conflicts.md");
+    let conflict_log = PathBuf::from(CONFLICT_LOG);
     append_conflict_log(vault, &conflict_log, &note_lines)?;
     force_add.insert(conflict_log);
     record_clobbers(status, records);
@@ -1086,7 +1131,7 @@ fn handle_emptied(
         return Ok(Vec::new());
     }
 
-    let conflict_log = PathBuf::from("_conflicts").join("sync_conflicts.md");
+    let conflict_log = PathBuf::from(CONFLICT_LOG);
     append_conflict_log(vault, &conflict_log, &note_lines)?;
     record_clobbers(status, records.clone());
     notify_emptied_restores(&records);
@@ -1180,7 +1225,7 @@ fn handle_emptied_backstop(
     if records.is_empty() {
         return Ok(());
     }
-    let conflict_log = PathBuf::from("_conflicts").join("sync_conflicts.md");
+    let conflict_log = PathBuf::from(CONFLICT_LOG);
     append_conflict_log(vault, &conflict_log, &note_lines)?;
     git_add_path(vault, child_env, &conflict_log)?;
     record_clobbers(status, records.clone());
@@ -1260,7 +1305,7 @@ fn handle_task_losses(
     status: &mut StatusRecord,
 ) -> Vec<PathBuf> {
     let now = now_rfc3339();
-    let scan = match vault_task_loss::scan(
+    let mut scan = match vault_task_loss::scan(
         vault,
         child_env,
         &status.pending_task_losses,
@@ -1273,6 +1318,12 @@ fn handle_task_losses(
             return Vec::new();
         }
     };
+    if let Err(error) = drop_journaled_losses(vault, child_env, &mut scan) {
+        warn(
+            styler,
+            &format!("could not read the conflict journal: {}", error.message),
+        );
+    }
 
     if options.dry_run {
         for loss in &scan.confirmed {
@@ -1323,7 +1374,7 @@ fn handle_task_losses(
             )
         })
         .collect::<Vec<_>>();
-    let conflict_log = PathBuf::from("_conflicts").join("sync_conflicts.md");
+    let conflict_log = PathBuf::from(CONFLICT_LOG);
     let log_written = match append_conflict_log(vault, &conflict_log, &lines) {
         Ok(()) => true,
         Err(error) => {
@@ -1358,6 +1409,54 @@ fn handle_task_losses(
     } else {
         Vec::new()
     }
+}
+
+/// A merge that is not pushed yet makes the working tree differ from
+/// `origin/master` by what it set aside. Those tasks are in the conflict
+/// journal already, so they are not lost a second time.
+fn drop_journaled_losses(
+    vault: &Path,
+    child_env: &ChildEnv,
+    scan: &mut vault_task_loss::Scan,
+) -> Result<(), CycleError> {
+    if scan.pending.is_empty() && scan.confirmed.is_empty() {
+        return Ok(());
+    }
+    let directory = pref_journal::CONFLICTS.dir;
+    let entries = match fs::read_dir(vault.join(directory)) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(());
+        }
+        Err(error) => return Err(CycleError::fatal(error.to_string())),
+    };
+    let mut journal = conflict_journal::Journal::default();
+    for entry in entries {
+        let name = entry
+            .map_err(|error| CycleError::fatal(error.to_string()))?
+            .file_name();
+        let path = format!("{directory}/{}", name.to_string_lossy());
+        if !path.ends_with(".jsonl") {
+            continue;
+        }
+        let bytes = fs::read(vault.join(&path))
+            .map_err(|error| CycleError::fatal(format!("{path}: {error}")))?;
+        let published = rev_parse(
+            vault,
+            child_env,
+            &format!("refs/remotes/origin/master:{path}"),
+        )?
+        .map_or(Ok(Vec::new()), |blob| git_cat_file(vault, child_env, &blob))?;
+        // The merge step warns about records it cannot read.
+        journal.read(&path, &bytes, &published);
+    }
+    scan.pending
+        .retain(|loss| !journal.recently_set_aside(&loss.path, &loss.id));
+    scan.would_report
+        .retain(|loss| !journal.recently_set_aside(&loss.path, &loss.id));
+    scan.confirmed
+        .retain(|loss| !journal.recently_set_aside(&loss.path, &loss.id));
+    Ok(())
 }
 
 fn record_task_losses(status: &mut StatusRecord, records: Vec<TaskLossRecord>) {
@@ -1461,8 +1560,8 @@ fn notify_emptied_restores(records: &[ClobberRecord]) {
     send_sync_notification(&body);
 }
 
-/// One notification per cycle when the conflict fallback kept the remote
-/// version and quarantined local copies. Auto-merges never notify.
+/// One notification per cycle when text that was on disk during an unfinished
+/// merge was replaced and saved as a copy.
 fn notify_quarantines(quarantined: &[QuarantinedPath]) {
     if quarantined.is_empty() || !sync_notifications_enabled() {
         return;
@@ -1470,14 +1569,48 @@ fn notify_quarantines(quarantined: &[QuarantinedPath]) {
     send_sync_notification(&quarantine_notification_body(quarantined));
 }
 
+/// One notification per cycle for changes its merges set aside. Notes that
+/// merged completely never notify.
+fn notify_set_asides(notices: &[SetAsideNotice]) {
+    if notices.is_empty() || !sync_notifications_enabled() {
+        return;
+    }
+    send_sync_notification(&set_aside_notification_body(notices));
+}
+
+fn set_aside_notification_body(notices: &[SetAsideNotice]) -> String {
+    match notices {
+        [only] if only.title == only.path => {
+            format!("Sync set aside one version of {}", only.path)
+        }
+        [only] => {
+            format!("Sync set aside \"{}\" in {}", only.title, only.path)
+        }
+        many => {
+            let notes = many
+                .iter()
+                .map(|notice| &notice.path)
+                .collect::<BTreeSet<_>>();
+            format!(
+                "Sync set aside {} changes in {} file(s); see {CONFLICT_LOG}",
+                many.len(),
+                notes.len()
+            )
+        }
+    }
+}
+
 fn quarantine_notification_body(quarantined: &[QuarantinedPath]) -> String {
     match quarantined {
         [only] => format!(
-            "Sync conflict: kept remote {}; local copy at {}",
+            "Sync replaced {} on disk; its text is at {}",
             only.path, only.conflict_copy
         ),
         many => {
-            format!("Sync conflicts: quarantined {} local copies", many.len())
+            format!(
+                "Sync replaced {} files on disk; see _conflicts/",
+                many.len()
+            )
         }
     }
 }
@@ -1935,42 +2068,43 @@ fn reconcile_origin_master(
     options: &RunOptions,
     styler: &Styler,
     status: &mut StatusRecord,
-) -> Result<(), CycleError> {
+) -> Result<merge::Merged, CycleError> {
+    const ORIGIN_MASTER: &str = "refs/remotes/origin/master";
+    let done = Ok(merge::Merged::Committed);
+
     let Some(remote_sha) = cached_origin_master(vault, child_env)? else {
         print_log(options, "no cached origin/master; skipping merge");
-        return Ok(());
+        return done;
     };
     let Some(local_sha) = rev_parse(vault, child_env, "HEAD")? else {
         print_log(options, "local HEAD absent; skipping merge");
-        return Ok(());
+        return done;
     };
 
     if local_sha == remote_sha {
         print_log(options, "local HEAD already matches origin/master");
-        return Ok(());
+        return done;
     }
 
-    if is_ancestor(vault, child_env, "HEAD", "refs/remotes/origin/master")? {
+    if is_ancestor(vault, child_env, "HEAD", ORIGIN_MASTER)? {
         print_log(options, "fast-forwarding to origin/master");
-        return fast_forward_to_origin_master(vault, child_env, styler);
+        fast_forward_to_origin_master(vault, child_env, styler)?;
+        return done;
+    }
+    if is_ancestor(vault, child_env, ORIGIN_MASTER, "HEAD")? {
+        print_log(options, "local HEAD is ahead of origin/master");
+        return done;
     }
 
     print_log(options, "merging origin/master");
-    match git_success(
+    merge::merge_origin_master(
         vault,
         child_env,
-        ["merge", "--no-edit", "refs/remotes/origin/master"],
-    ) {
-        Ok(()) => Ok(()),
-        Err(error) => {
-            if conflict_entries(vault, child_env)?.is_empty() {
-                return Err(error);
-            }
-            resolve_conflicts(vault, child_env, styler, status)?;
-            print_log(options, "committing resolved merge");
-            git_success(vault, child_env, ["commit", "--no-edit"])
-        }
-    }
+        options,
+        styler,
+        status,
+        (&local_sha, &remote_sha),
+    )
 }
 
 fn conflict_entries(
@@ -1989,162 +2123,6 @@ fn conflict_entries(
 
 fn is_unmerged_code(code: &str) -> bool {
     matches!(code, "DD" | "AU" | "UD" | "UA" | "DU" | "AA" | "UU")
-}
-
-fn resolve_conflicts(
-    vault: &Path,
-    child_env: &ChildEnv,
-    styler: &Styler,
-    status: &mut StatusRecord,
-) -> Result<(), CycleError> {
-    let conflicts = conflict_entries(vault, child_env)?;
-    let stages = unmerged_stages(vault, child_env)?;
-    if conflicts.is_empty() {
-        return Err(CycleError::fatal(
-            "merge failed but git reported no conflicted paths",
-        ));
-    }
-
-    let host = hostname_slug();
-    let timestamp = Local::now().format("%Y-%m-%dT%H%M%S%z").to_string();
-    let mut note_lines = Vec::new();
-    let mut paths_to_add = BTreeSet::new();
-
-    for conflict in conflicts {
-        let path_stages = stages.get(&conflict.path).ok_or_else(|| {
-            CycleError::fatal(format!(
-                "missing index stages for conflicted path {}",
-                display_path(&conflict.path)
-            ))
-        })?;
-        let path_display = display_path(&conflict.path);
-
-        match conflict.code.as_str() {
-            "UU" | "AA" => {
-                let mut refusal = None;
-                if conflict.code == "UU" && is_markdown_path(&conflict.path) {
-                    match try_union_merge(vault, child_env, path_stages) {
-                        UnionOutcome::Merged { text, hunks } => {
-                            write_union_merge(vault, &conflict.path, &text)?;
-                            paths_to_add.insert(conflict.path.clone());
-                            status.auto_merged.push(path_display.clone());
-                            note_lines.push(format!(
-                                "- {timestamp} {path_display} auto-merged {hunks} same-point insertion hunk(s); nothing dropped"
-                            ));
-                            warn(
-                                styler,
-                                &format!(
-                                    "auto-merged {path_display}: kept both sides of {hunks} same-point insertion hunk(s)"
-                                ),
-                            );
-                            continue;
-                        }
-                        UnionOutcome::Refused(reason) => refusal = Some(reason),
-                    }
-                }
-                let ours = path_stages.stage(2).ok_or_else(|| {
-                    CycleError::fatal(format!(
-                        "missing local stage for conflicted path {path_display}"
-                    ))
-                })?;
-                let conflict_copy = write_conflict_copy(
-                    vault,
-                    child_env,
-                    &conflict.path,
-                    ours,
-                    &host,
-                    &timestamp,
-                )?;
-                git_success_os(
-                    vault,
-                    child_env,
-                    &[
-                        OsStr::new("checkout"),
-                        OsStr::new("--theirs"),
-                        OsStr::new("--"),
-                    ],
-                    &conflict.path,
-                )?;
-                paths_to_add.insert(conflict.path.clone());
-                paths_to_add.insert(conflict_copy.clone());
-                let copy_display = display_path(&conflict_copy);
-                status.conflicts.push(copy_display.clone());
-                status.quarantined.push(QuarantinedPath {
-                    path: path_display.clone(),
-                    conflict_copy: copy_display.clone(),
-                });
-                note_lines.push(format!(
-                    "- {timestamp} {path_display} -> {copy_display} ({})",
-                    conflict_kind(&conflict)
-                ));
-                let not_merged = refusal
-                    .map(|reason| format!(" (not auto-merged: {reason})"))
-                    .unwrap_or_default();
-                warn(
-                    styler,
-                    &format!(
-                        "resolved {path_display} with remote version; quarantined local copy at {copy_display}{not_merged}"
-                    ),
-                );
-            }
-            "UD" | "AU" => {
-                git_success_os(
-                    vault,
-                    child_env,
-                    &[
-                        OsStr::new("checkout"),
-                        OsStr::new("--ours"),
-                        OsStr::new("--"),
-                    ],
-                    &conflict.path,
-                )?;
-                paths_to_add.insert(conflict.path.clone());
-                note_lines.push(format!(
-                    "- {timestamp} {path_display} kept local file after delete/modify conflict"
-                ));
-                warn(
-                    styler,
-                    &format!("kept local file for delete/modify conflict at {path_display}"),
-                );
-            }
-            "DU" | "UA" => {
-                git_success_os(
-                    vault,
-                    child_env,
-                    &[
-                        OsStr::new("checkout"),
-                        OsStr::new("--theirs"),
-                        OsStr::new("--"),
-                    ],
-                    &conflict.path,
-                )?;
-                paths_to_add.insert(conflict.path.clone());
-                note_lines.push(format!(
-                    "- {timestamp} {path_display} kept remote file after delete/modify conflict"
-                ));
-                warn(
-                    styler,
-                    &format!("kept remote file for delete/modify conflict at {path_display}"),
-                );
-            }
-            other => {
-                let message = format!(
-                    "conflict_state: unhandled conflict {other} at {path_display}"
-                );
-                let _ = git_success(vault, child_env, ["merge", "--abort"]);
-                return Err(CycleError::fatal(message));
-            }
-        }
-    }
-
-    let conflict_log = PathBuf::from("_conflicts").join("sync_conflicts.md");
-    append_conflict_log(vault, &conflict_log, &note_lines)?;
-    paths_to_add.insert(conflict_log);
-
-    for path in paths_to_add {
-        git_add_path(vault, child_env, &path)?;
-    }
-    Ok(())
 }
 
 fn fast_forward_to_origin_master(
@@ -2202,98 +2180,16 @@ fn is_markdown_path(path: &Path) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
 }
 
-/// Try to resolve a both-modified Markdown conflict by keeping both sides of
-/// every same-point insertion. Any Git, decoding, or safety failure becomes
-/// `Refused` so the caller falls back to remote-wins quarantine.
-fn try_union_merge(
-    vault: &Path,
-    child_env: &ChildEnv,
-    path_stages: &PathStages,
-) -> UnionOutcome {
-    match union_merge_inputs(vault, child_env, path_stages) {
-        Ok(outcome) => outcome,
-        Err(reason) => UnionOutcome::Refused(reason),
-    }
-}
-
-fn union_merge_inputs(
-    vault: &Path,
-    child_env: &ChildEnv,
-    path_stages: &PathStages,
-) -> Result<UnionOutcome, String> {
-    let (Some(base), Some(local), Some(remote)) = (
-        path_stages.stage(1),
-        path_stages.stage(2),
-        path_stages.stage(3),
-    ) else {
-        return Err("missing a base, local, or remote index stage".to_string());
-    };
-    let read_blob = |label: &str, object_id: &str| {
-        let bytes = git_cat_file(vault, child_env, object_id)
-            .map_err(|error| error.message)?;
-        String::from_utf8(bytes)
-            .map_err(|_| format!("{label} version is not valid UTF-8"))
-    };
-    let local_text = read_blob("local", local)?;
-    let base_text = read_blob("base", base)?;
-    let remote_text = read_blob("remote", remote)?;
-
-    let marker_size =
-        format!("--marker-size={}", vault_merge_union::MARKER_SIZE);
-    let output = git_output(
-        vault,
-        child_env,
-        [
-            "merge-file",
-            "-p",
-            "--diff3",
-            "--object-id",
-            &marker_size,
-            "-L",
-            "local",
-            "-L",
-            "base",
-            "-L",
-            "remote",
-            local,
-            base,
-            remote,
-        ],
-    )
-    .map_err(|error| error.message)?;
-    // Exit status is the conflict count (capped at 127); Git's negative
-    // error status arrives as 128..=255.
-    let reported_conflicts = match output.status.code() {
-        Some(code @ 0..=127) => code as usize,
-        Some(_) | None => {
-            return Err(
-                CycleError::from_output("git merge-file", output).message
-            );
-        }
-    };
-    let merged = String::from_utf8(output.stdout)
-        .map_err(|_| "git merge-file output is not valid UTF-8".to_string())?;
-    Ok(vault_merge_union::union_same_point_insertions(
-        &UnionInput {
-            local: &local_text,
-            base: &base_text,
-            remote: &remote_text,
-            merged: &merged,
-            reported_conflicts,
-        },
-    ))
-}
-
-fn write_union_merge(
+fn write_planned_note(
     vault: &Path,
     relative_path: &Path,
-    text: &str,
+    text: &[u8],
 ) -> Result<(), CycleError> {
     // Temp-file + fsync + rename (not a truncating `fs::write`) so a power
-    // loss cannot leave a half-written auto-merged note in the vault.
+    // loss cannot leave a half-written merged note in the vault.
     let full_path = vault.join(relative_path);
     let tmp_name = format!(
-        ".{}.bob-union-merge",
+        ".{}.bob-merge",
         relative_path
             .file_name()
             .and_then(OsStr::to_str)
@@ -2302,7 +2198,7 @@ fn write_union_merge(
     let tmp = full_path.with_file_name(tmp_name);
     fs::write(&tmp, text).map_err(|error| {
         CycleError::fatal(format!(
-            "failed to write auto-merge temp {}: {error}",
+            "failed to write merge temp {}: {error}",
             tmp.display()
         ))
     })?;
@@ -2311,14 +2207,14 @@ fn write_union_merge(
         .map_err(|error| {
             let _ = fs::remove_file(&tmp);
             CycleError::fatal(format!(
-                "failed to sync auto-merge temp {}: {error}",
+                "failed to sync merge temp {}: {error}",
                 tmp.display()
             ))
         })?;
     fs::rename(&tmp, &full_path).map_err(|error| {
         let _ = fs::remove_file(&tmp);
         CycleError::fatal(format!(
-            "failed to write auto-merged {}: {error}",
+            "failed to write merged {}: {error}",
             full_path.display()
         ))
     })
@@ -2335,18 +2231,6 @@ fn is_text_conflict_path(path: &Path) -> bool {
         })
 }
 
-fn write_conflict_copy(
-    vault: &Path,
-    child_env: &ChildEnv,
-    original: &Path,
-    object_id: &str,
-    host: &str,
-    timestamp: &str,
-) -> Result<PathBuf, CycleError> {
-    let contents = git_cat_file(vault, child_env, object_id)?;
-    write_conflict_copy_bytes(vault, original, host, timestamp, &contents)
-}
-
 fn write_conflict_copy_bytes(
     vault: &Path,
     original: &Path,
@@ -2354,8 +2238,20 @@ fn write_conflict_copy_bytes(
     timestamp: &str,
     contents: &[u8],
 ) -> Result<PathBuf, CycleError> {
-    let relative = conflict_copy_path(original, host, timestamp);
-    let full_path = vault.join(&relative);
+    let relative = unique_conflict_path(
+        vault,
+        conflict_copy_path(original, host, timestamp),
+    );
+    write_copy_at(vault, &relative, contents)?;
+    Ok(relative)
+}
+
+fn write_copy_at(
+    vault: &Path,
+    relative: &Path,
+    contents: &[u8],
+) -> Result<(), CycleError> {
+    let full_path = vault.join(relative);
     if let Some(parent) = full_path.parent() {
         fs::create_dir_all(parent).map_err(|error| {
             CycleError::fatal(format!(
@@ -2364,27 +2260,26 @@ fn write_conflict_copy_bytes(
             ))
         })?;
     }
-    let final_relative = unique_conflict_path(vault, relative);
-    fs::write(vault.join(&final_relative), contents).map_err(|error| {
+    fs::write(&full_path, contents).map_err(|error| {
         CycleError::fatal(format!(
             "failed to write conflict copy {}: {error}",
-            final_relative.display()
+            relative.display()
         ))
     })?;
     // Best-effort durability for the safety copy itself; a sync failure
     // must not block the quarantine, so only warn.
-    if let Err(error) = fs::File::open(vault.join(&final_relative))
-        .and_then(|file| file.sync_all())
+    if let Err(error) =
+        fs::File::open(&full_path).and_then(|file| file.sync_all())
     {
         warn(
             &Styler::detect(),
             &format!(
                 "could not sync conflict copy {}: {error}",
-                final_relative.display()
+                relative.display()
             ),
         );
     }
-    Ok(final_relative)
+    Ok(())
 }
 
 fn conflict_copy_path(original: &Path, host: &str, timestamp: &str) -> PathBuf {
@@ -3681,12 +3576,12 @@ mod tests {
         };
         assert_eq!(
             quarantine_notification_body(std::slice::from_ref(&one)),
-            "Sync conflict: kept remote bob.md; local copy at _conflicts/bob.mac-2026-11-07T134547-0500.md"
+            "Sync replaced bob.md on disk; its text is at _conflicts/bob.mac-2026-11-07T134547-0500.md"
         );
         let two = vec![one.clone(), one];
         assert_eq!(
             quarantine_notification_body(&two),
-            "Sync conflicts: quarantined 2 local copies"
+            "Sync replaced 2 files on disk; see _conflicts/"
         );
     }
 
@@ -3708,11 +3603,36 @@ mod tests {
     }
 
     #[test]
-    fn union_merge_installs_atomically_with_no_temp_left() {
+    fn a_set_aside_notification_names_the_change_and_its_note() {
+        let notice = |path: &str, title: &str| SetAsideNotice {
+            path: path.to_string(),
+            title: title.to_string(),
+        };
+        let task = notice("garden.md", "Order seed trays");
+        assert_eq!(
+            set_aside_notification_body(std::slice::from_ref(&task)),
+            "Sync set aside \"Order seed trays\" in garden.md"
+        );
+        assert_eq!(
+            set_aside_notification_body(&[notice("a.canvas", "a.canvas")]),
+            "Sync set aside one version of a.canvas"
+        );
+        assert_eq!(
+            set_aside_notification_body(&[
+                task,
+                notice("garden.md", "Water the beds"),
+                notice("shed.md", "Oil the hinges"),
+            ]),
+            "Sync set aside 3 changes in 2 file(s); see _conflicts/sync_conflicts.md"
+        );
+    }
+
+    #[test]
+    fn merged_notes_install_atomically_with_no_temp_left() {
         let temp = tempfile::tempdir().unwrap();
         let vault = temp.path().join("vault");
         fs::create_dir(&vault).unwrap();
-        write_union_merge(&vault, Path::new("note.md"), "merged\n").unwrap();
+        write_planned_note(&vault, Path::new("note.md"), b"merged\n").unwrap();
         assert_eq!(
             fs::read_to_string(vault.join("note.md")).unwrap(),
             "merged\n"
@@ -3721,10 +3641,7 @@ mod tests {
             .unwrap()
             .filter_map(Result::ok)
             .filter(|entry| {
-                entry
-                    .file_name()
-                    .to_string_lossy()
-                    .contains("bob-union-merge")
+                entry.file_name().to_string_lossy().contains("bob-merge")
             })
             .collect();
         assert!(leftovers.is_empty(), "leftovers: {leftovers:?}");

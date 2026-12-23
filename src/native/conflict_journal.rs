@@ -1,0 +1,689 @@
+//! The per-host journal of changes vault sync set aside.
+//!
+//! `_conflicts/journal/<host>.jsonl` holds one `opened` event per change that
+//! a merge left out, written before the merge is committed and committed with
+//! it (`docs/vault-git-sync.md`, Conflict journal). Each event names the exact
+//! blobs of both sides and the base, so the change can be shown and restored
+//! on any host long after the merge.
+//!
+//! This module owns the event shape, its stable IDs, and the merge of two
+//! copies of an append-only record. Deciding what was set aside is up to
+//! `vault_block_merge` and `vault_merge_audit`.
+
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    fs, io,
+    io::{Read as _, Seek as _, SeekFrom},
+    path::Path,
+};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::{
+    kept_versions::sha256_hex,
+    pref_journal::{self, CONFLICTS},
+    vault_block_merge::{Anchor, BlockUnit, Excerpt, Side},
+};
+
+/// Directory of the note queue. Its per-host streams merge like this journal.
+const NOTE_QUEUE_DIR: &str = ".bob/note-queue";
+const ID_LENGTH: usize = 12;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Change {
+    /// Both sides changed the same block; the other wording is in the note.
+    Edit,
+    /// Both sides moved the block, to different places.
+    Move,
+    /// The set-aside side wanted the block gone. It is still there.
+    Deletion,
+    /// Both sides added different content under one name or ID.
+    Addition,
+    /// A task is not in the merged vault at all.
+    Missing,
+    /// A whole version of the file, `before` and `proposed` being absent.
+    File,
+    /// The set-aside side deleted the file. It is still there.
+    FileDeletion,
+}
+
+/// One version of the file a change belongs to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Version {
+    pub(super) commit: String,
+    pub(super) path: String,
+    /// `None` when the file did not exist in `commit`.
+    pub(super) blob: Option<String>,
+    /// The machine that wrote it, when the commits say so.
+    pub(super) host: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Place {
+    pub(super) path: String,
+    pub(super) line: Option<usize>,
+}
+
+/// Everything about one set-aside change except its IDs and envelope.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct ChangeRecord {
+    /// What set it aside. Only `merge` is written today.
+    pub(super) cause: String,
+    /// The note the change belongs in.
+    pub(super) path: String,
+    pub(super) change: Change,
+    /// `None` for a whole file.
+    pub(super) unit: Option<BlockUnit>,
+    pub(super) title: String,
+    pub(super) block_id: Option<String>,
+    /// The side whose change is not in the vault, and the side that is.
+    pub(super) from: Side,
+    pub(super) kept: Side,
+    pub(super) base: Version,
+    pub(super) local: Version,
+    pub(super) remote: Version,
+    /// The blob the merge commit holds at `path`.
+    pub(super) result: Option<String>,
+    /// The block before either change, in the merged note, and as proposed.
+    pub(super) before: Option<Excerpt>,
+    pub(super) current: Option<Excerpt>,
+    pub(super) proposed: Option<Excerpt>,
+    pub(super) anchor: Anchor,
+    pub(super) proposed_anchor: Option<Anchor>,
+    /// A complete copy of the version that was set aside.
+    pub(super) copy: Option<String>,
+    /// Where the other side moved the task this change was made to.
+    pub(super) moved_to: Option<Place>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Opened {
+    pub(super) v: u64,
+    pub(super) ts: String,
+    pub(super) host: String,
+    pub(super) kind: String,
+    /// This event. A later answer refers to it.
+    pub(super) event: String,
+    /// The change. It survives retries of the same merge.
+    pub(super) id: String,
+    /// The merge, shared by everything it set aside.
+    pub(super) incident: String,
+    #[serde(flatten)]
+    pub(super) record: ChangeRecord,
+    /// Changes this one replaces: later versions of the same edit.
+    #[serde(default)]
+    pub(super) supersedes: Vec<String>,
+}
+
+impl ChangeRecord {
+    /// The parts that make this change the same one on a retry. The side
+    /// commits are left out because a retried merge can have new ones.
+    fn identity(&self) -> String {
+        let text = |excerpt: &Option<Excerpt>| {
+            excerpt.as_ref().map(|excerpt| excerpt.text.clone())
+        };
+        serde_json::json!([
+            self.base.commit,
+            self.path,
+            self.change,
+            self.block_id,
+            self.title,
+            self.from,
+            text(&self.before),
+            text(&self.proposed),
+            // A whole file is told apart by the version that was set aside.
+            self.unit
+                .is_none()
+                .then(|| self.side(self.from).blob.clone()),
+        ])
+        .to_string()
+    }
+
+    pub(super) fn side(&self, side: Side) -> &Version {
+        match side {
+            Side::Local => &self.local,
+            Side::Remote => &self.remote,
+        }
+    }
+
+    fn is_same_block(&self, other: &Self) -> bool {
+        self.path == other.path
+            && self.unit == other.unit
+            && match (&self.block_id, &other.block_id) {
+                (Some(left), Some(right)) => left == right,
+                (None, None) => self.title == other.title,
+                _ => false,
+            }
+    }
+}
+
+/// The events of every host, as far as opening new ones needs them.
+#[derive(Debug, Default)]
+pub(super) struct Journal {
+    by_id: HashMap<String, ChangeRecord>,
+    /// Opened since the commit both sides of the merge started from.
+    recent: Vec<Opened>,
+}
+
+impl Journal {
+    /// Read one journal file. `published` is its content in the common base,
+    /// whose events are settled history to this merge. Unreadable lines are
+    /// returned as warnings and stay in the file.
+    pub(super) fn read(
+        &mut self,
+        path: &str,
+        bytes: &[u8],
+        published: &[u8],
+    ) -> Vec<String> {
+        let old = published
+            .split(|byte| *byte == b'\n')
+            .collect::<BTreeSet<_>>();
+        let mut warnings = Vec::new();
+        for (index, line) in bytes.split(|byte| *byte == b'\n').enumerate() {
+            if line.iter().all(u8::is_ascii_whitespace) {
+                continue;
+            }
+            let number = u32::try_from(index + 1).unwrap_or(u32::MAX);
+            let Some(event) = std::str::from_utf8(line).ok().and_then(|line| {
+                pref_journal::parse_envelope(line, path, number)
+            }) else {
+                warnings.push(format!(
+                    "{path}:{number} is not a readable conflict record"
+                ));
+                continue;
+            };
+            if event.kind != "opened" {
+                continue;
+            }
+            match serde_json::from_value::<Opened>(event.value) {
+                Ok(opened) => {
+                    self.by_id.insert(opened.id.clone(), opened.record.clone());
+                    if !old.contains(line) {
+                        self.recent.push(opened);
+                    }
+                }
+                Err(error) => warnings.push(format!(
+                    "{path}:{number} is not a readable conflict record: {error}"
+                )),
+            }
+        }
+        warnings
+    }
+
+    /// Whether an unpublished merge already recorded this task as set aside,
+    /// so its absence is that conflict and not another loss.
+    pub(super) fn recently_set_aside(&self, path: &str, id: &str) -> bool {
+        self.recent.iter().any(|event| {
+            event.record.path == path
+                && event.record.block_id.as_deref() == Some(id)
+        })
+    }
+
+    /// Turn one merge's changes into events. A change that is on record
+    /// already is left out, so a retried merge adds nothing twice.
+    pub(super) fn open(
+        &mut self,
+        records: Vec<ChangeRecord>,
+        incident: &str,
+        host: &str,
+        ts: &str,
+    ) -> Vec<Opened> {
+        let mut opened = Vec::new();
+        for record in records {
+            // The block is gone from one side only because an earlier merge
+            // set it aside there. Nobody asked for it to be deleted, and
+            // keeping it settles the earlier conflict.
+            let set_aside_before = self.recent.iter().any(|event| {
+                event.record.is_same_block(&record)
+                    && event.record.from != record.from
+                    && !matches!(
+                        event.record.change,
+                        Change::Deletion | Change::FileDeletion
+                    )
+            });
+            if record.change == Change::Deletion && set_aside_before {
+                continue;
+            }
+            let Some(id) = self.free_id(&record) else {
+                continue;
+            };
+            let supersedes = self
+                .recent
+                .iter()
+                .filter(|event| {
+                    event.host == host
+                        && event.record.is_same_block(&record)
+                        && event.record.from == record.from
+                        && event.record.change != Change::Deletion
+                        && record.change != Change::Deletion
+                        && record.unit.is_some()
+                })
+                .map(|event| event.id.clone())
+                .collect();
+            self.by_id.insert(id.clone(), record.clone());
+            opened.push(Opened {
+                v: 1,
+                ts: ts.to_string(),
+                host: host.to_string(),
+                kind: "opened".to_string(),
+                event: short_id("e", &format!("opened {incident} {id} {host}")),
+                id,
+                incident: incident.to_string(),
+                record,
+                supersedes,
+            });
+        }
+        self.recent.extend(opened.iter().cloned());
+        opened
+    }
+
+    /// The change's ID, or `None` when it is on record. Two different changes
+    /// that would share an ID, such as edits to identical blocks, are numbered.
+    fn free_id(&self, record: &ChangeRecord) -> Option<String> {
+        let identity = record.identity();
+        (0..).find_map(|copy| {
+            let id = short_id("c", &format!("{identity} {copy}"));
+            match self.by_id.get(&id) {
+                None => Some(Some(id)),
+                Some(known) if known.is_retry_of(record) => Some(None),
+                Some(_) => None,
+            }
+        })?
+    }
+}
+
+impl ChangeRecord {
+    fn is_retry_of(&self, other: &Self) -> bool {
+        let line =
+            |excerpt: &Option<Excerpt>| excerpt.as_ref().map(|at| at.line);
+        self.identity() == other.identity()
+            && line(&self.before) == line(&other.before)
+            && line(&self.proposed) == line(&other.proposed)
+    }
+}
+
+pub(super) fn incident_id(
+    base: &str,
+    local_host: &str,
+    remote: &str,
+) -> String {
+    short_id("m", &format!("{base} {local_host} {remote}"))
+}
+
+fn short_id(prefix: &str, of: &str) -> String {
+    format!("{prefix}-{}", &sha256_hex(of.as_bytes())[..ID_LENGTH])
+}
+
+/// Append events with one write. A line that an earlier crash cut short is
+/// closed first, so it cannot swallow the new ones.
+pub(super) fn append(
+    vault: &Path,
+    host: &str,
+    events: &[Opened],
+) -> io::Result<()> {
+    let path = pref_journal::host_journal_path(vault, CONFLICTS, host);
+    let mut text = String::new();
+    if !ends_with_newline(&path)? {
+        text.push('\n');
+    }
+    for event in events {
+        text.push_str(&serde_json::to_string(event).map_err(io::Error::other)?);
+        text.push('\n');
+    }
+    pref_journal::append_line(vault, CONFLICTS, host, &text)?;
+    fs::File::open(&path)?.sync_all()
+}
+
+fn ends_with_newline(path: &Path) -> io::Result<bool> {
+    let mut file = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(true);
+        }
+        Err(error) => return Err(error),
+    };
+    if file.metadata()?.len() == 0 {
+        return Ok(true);
+    }
+    file.seek(SeekFrom::End(-1))?;
+    let mut last = [0];
+    file.read_exact(&mut last)?;
+    Ok(last == *b"\n")
+}
+
+/// Vault-relative path of a file whose every line is an event with an ID.
+pub(super) fn is_event_log(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension == "jsonl")
+        && path.parent().is_some_and(|parent| {
+            parent == Path::new(CONFLICTS.dir)
+                || parent == Path::new(NOTE_QUEUE_DIR)
+        })
+}
+
+/// Merge two copies of an append-only event log: the shared history, then
+/// what each side appended. A line that cannot be read, a shared record that
+/// one side changed, or one ID with two contents is an error, because
+/// dropping either version would lose an event.
+pub(super) fn merge_event_logs(
+    base: &[u8],
+    local: &[u8],
+    remote: &[u8],
+) -> Result<Vec<u8>, String> {
+    let base = event_lines("base", base)?;
+    let local = event_lines("local", local)?;
+    let remote = event_lines("remote", remote)?;
+    for (label, side) in [("local", &local), ("remote", &remote)] {
+        for (id, line) in &base {
+            if !side.iter().any(|(_, kept)| kept == line) {
+                return Err(format!(
+                    "the {label} copy changed or removed event {id}"
+                ));
+            }
+        }
+    }
+    let mut seen = BTreeMap::new();
+    let mut merged = Vec::new();
+    for (id, line) in base.into_iter().chain(local).chain(remote) {
+        match seen.get(&id) {
+            None => {
+                seen.insert(id, line);
+                merged.extend_from_slice(line.as_bytes());
+                merged.push(b'\n');
+            }
+            Some(known) if *known == line => {}
+            Some(_) => {
+                return Err(format!("event {id} has two different records"));
+            }
+        }
+    }
+    Ok(merged)
+}
+
+fn event_lines<'a>(
+    label: &str,
+    bytes: &'a [u8],
+) -> Result<Vec<(String, &'a str)>, String> {
+    let mut events = Vec::new();
+    for (index, line) in bytes.split(|byte| *byte == b'\n').enumerate() {
+        let unreadable =
+            || format!("line {} of the {label} copy is unreadable", index + 1);
+        let line = std::str::from_utf8(line).map_err(|_| unreadable())?.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let value: Value =
+            serde_json::from_str(line).map_err(|_| unreadable())?;
+        let id = ["event", "id"]
+            .iter()
+            .find_map(|key| value.get(key).and_then(Value::as_str))
+            .ok_or_else(unreadable)?;
+        events.push((id.to_string(), line));
+    }
+    Ok(events)
+}
+
+/// Merge two copies of the readable `sync_conflicts.md` log: everything local
+/// has, then the lines only remote added.
+pub(super) fn merge_text_logs(
+    base: &[u8],
+    local: &[u8],
+    remote: &[u8],
+) -> Vec<u8> {
+    let split = |bytes: &[u8]| {
+        bytes
+            .split(|byte| *byte == b'\n')
+            .filter(|line| !line.is_empty())
+            .map(<[u8]>::to_vec)
+            .collect::<Vec<_>>()
+    };
+    let mut known = split(base).into_iter().collect::<BTreeSet<_>>();
+    known.extend(split(local));
+    let mut merged = local.to_vec();
+    if !merged.is_empty() && !merged.ends_with(b"\n") {
+        merged.push(b'\n');
+    }
+    for line in split(remote) {
+        if !known.contains(&line) {
+            merged.extend_from_slice(&line);
+            merged.push(b'\n');
+        }
+    }
+    merged
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn version(commit: &str) -> Version {
+        Version {
+            commit: commit.to_string(),
+            path: "garden.md".to_string(),
+            blob: Some(format!("{commit}-blob")),
+            host: None,
+        }
+    }
+
+    fn excerpt(text: &str) -> Option<Excerpt> {
+        Some(Excerpt {
+            line: 3,
+            text: text.to_string(),
+        })
+    }
+
+    fn record(change: Change, from: Side, proposed: &str) -> ChangeRecord {
+        ChangeRecord {
+            cause: "merge".to_string(),
+            path: "garden.md".to_string(),
+            change,
+            unit: Some(BlockUnit::Task),
+            title: "Water the beds".to_string(),
+            block_id: Some("water-beds".to_string()),
+            from,
+            kept: from.across(),
+            base: version("base"),
+            local: version("local"),
+            remote: version("remote"),
+            result: None,
+            before: excerpt("- [ ] #task Water the beds ^water-beds"),
+            current: None,
+            proposed: excerpt(proposed),
+            anchor: Anchor::default(),
+            proposed_anchor: None,
+            copy: None,
+            moved_to: None,
+        }
+    }
+
+    fn open(journal: &mut Journal, records: Vec<ChangeRecord>) -> Vec<Opened> {
+        journal.open(records, "m-1", "athena", "2026-12-22T09:32:09-05:00")
+    }
+
+    fn written(events: &[Opened]) -> Vec<u8> {
+        events
+            .iter()
+            .flat_map(|event| {
+                let mut line = serde_json::to_vec(event).unwrap();
+                line.push(b'\n');
+                line
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_event_reads_back_as_it_was_written() {
+        let events = open(
+            &mut Journal::default(),
+            vec![record(Change::Edit, Side::Local, "- [x] mine")],
+        );
+        let value: Value = serde_json::from_slice(&written(&events)).unwrap();
+        assert_eq!(value["v"], 1);
+        assert_eq!(value["kind"], "opened");
+        assert_eq!(value["change"], "edit");
+        assert_eq!(value["unit"], "task");
+        assert_eq!(value["from"], "local");
+        assert_eq!(value["kept"], "remote");
+        assert_eq!(value["proposed"]["text"], "- [x] mine");
+        assert!(value["id"].as_str().unwrap().starts_with("c-"));
+        assert!(value["event"].as_str().unwrap().starts_with("e-"));
+
+        let mut journal = Journal::default();
+        assert!(journal.read("a.jsonl", &written(&events), b"").is_empty());
+        assert_eq!(journal.recent, events);
+        assert!(journal.recently_set_aside("garden.md", "water-beds"));
+        assert!(!journal.recently_set_aside("shed.md", "water-beds"));
+    }
+
+    /// The first try wrote its events and was interrupted. By the retry the
+    /// local commit and the remote have moved on.
+    #[test]
+    fn a_retried_merge_opens_nothing_twice() {
+        let change = record(Change::Edit, Side::Local, "- [x] mine");
+        let first = open(&mut Journal::default(), vec![change.clone()]);
+        let mut journal = Journal::default();
+        journal.read("a.jsonl", &written(&first), b"");
+        let mut again = change.clone();
+        again.local = version("local-2");
+        again.remote = version("remote-2");
+        assert_eq!(open(&mut journal, vec![again.clone()]), []);
+
+        // From another base it is a new disagreement.
+        again.base = version("base-2");
+        assert_eq!(open(&mut journal, vec![again]).len(), 1);
+    }
+
+    #[test]
+    fn the_same_edit_to_two_identical_blocks_opens_two_changes() {
+        let mut first = record(Change::Edit, Side::Local, "- [x] mine");
+        first.block_id = None;
+        let mut second = first.clone();
+        second.before.as_mut().unwrap().line = 9;
+        let events = open(&mut Journal::default(), vec![first, second]);
+        assert_eq!(events.len(), 2);
+        assert_ne!(events[0].id, events[1].id);
+    }
+
+    /// The push was rejected, and the newer remote changed the block again.
+    #[test]
+    fn a_later_version_of_an_unpublished_edit_replaces_it() {
+        let mut journal = Journal::default();
+        let first = open(
+            &mut journal,
+            vec![record(Change::Edit, Side::Remote, "- [x] one")],
+        );
+        let mut later = record(Change::Edit, Side::Remote, "- [x] two");
+        later.base = version("remote");
+        let second = open(&mut journal, vec![later.clone()]);
+        assert_eq!(second[0].supersedes, [first[0].id.clone()]);
+
+        let mut settled = Journal::default();
+        settled.read("a.jsonl", &written(&first), &written(&first));
+        assert_eq!(
+            open(&mut settled, vec![later])[0].supersedes,
+            Vec::<String>::new(),
+            "a published conflict stays its own"
+        );
+    }
+
+    #[test]
+    fn what_a_merge_left_out_is_not_a_proposed_deletion() {
+        let mut journal = Journal::default();
+        open(
+            &mut journal,
+            vec![record(Change::Missing, Side::Remote, "- [ ] theirs")],
+        );
+        let gone = record(Change::Deletion, Side::Local, "");
+        assert_eq!(open(&mut journal, vec![gone.clone()]), []);
+        assert_eq!(open(&mut Journal::default(), vec![gone]).len(), 1);
+    }
+
+    #[test]
+    fn unreadable_records_are_reported_and_skipped() {
+        let mut journal = Journal::default();
+        let good = open(
+            &mut Journal::default(),
+            vec![record(Change::Edit, Side::Local, "- [x] mine")],
+        );
+        let mut bytes = b"{\"v\":1,\"kind\":\"ope\n".to_vec();
+        bytes.extend(written(&good));
+        bytes.extend(b"{\"v\":1,\"ts\":\"2026-12-22T09:32:09-05:00\",\"host\":\"a\",\"kind\":\"opened\"}\n");
+        bytes.extend(b"{\"v\":1,\"ts\":\"2026-12-22T09:32:09-05:00\",\"host\":\"a\",\"kind\":\"answered\"}\n");
+        let warnings = journal.read("a.jsonl", &bytes, b"");
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert!(warnings[0].starts_with("a.jsonl:1 "), "{warnings:?}");
+        assert!(warnings[1].starts_with("a.jsonl:3 "), "{warnings:?}");
+        assert_eq!(journal.recent, good);
+    }
+
+    #[test]
+    fn appending_closes_a_line_a_crash_cut_short() {
+        let vault = tempfile::tempdir().unwrap();
+        let events = open(
+            &mut Journal::default(),
+            vec![record(Change::Edit, Side::Local, "- [x] mine")],
+        );
+        append(vault.path(), "athena", &events).unwrap();
+        let path =
+            pref_journal::host_journal_path(vault.path(), CONFLICTS, "athena");
+        assert_eq!(fs::read(&path).unwrap(), written(&events));
+        fs::write(&path, "{\"v\":1").unwrap();
+        append(vault.path(), "athena", &events).unwrap();
+        let mut expected = b"{\"v\":1\n".to_vec();
+        expected.extend(written(&events));
+        assert_eq!(fs::read(&path).unwrap(), expected);
+    }
+
+    #[test]
+    fn event_logs_join_what_each_side_appended() {
+        let base = b"{\"event\":\"e-1\"}\n";
+        let local =
+            b"{\"event\":\"e-1\"}\n{\"event\":\"e-2\"}\n{\"id\":\"q\"}\n";
+        let remote =
+            b"{\"event\":\"e-1\"}\n{\"id\":\"q\"}\n{\"event\":\"e-3\"}";
+        assert_eq!(
+            merge_event_logs(base, local, remote).unwrap(),
+            b"{\"event\":\"e-1\"}\n{\"event\":\"e-2\"}\n{\"id\":\"q\"}\n{\"event\":\"e-3\"}\n"
+        );
+    }
+
+    #[test]
+    fn event_logs_that_disagree_are_refused() {
+        let one = b"{\"event\":\"e-1\",\"n\":1}\n".as_slice();
+        let two = b"{\"event\":\"e-1\",\"n\":2}\n".as_slice();
+        for (base, local, remote, reason) in [
+            (b"".as_slice(), one, two, "two different records"),
+            (one, one, two, "changed or removed event e-1"),
+            (one, b"", one, "changed or removed event e-1"),
+            (b"", one, b"nonsense\n", "line 1 of the remote copy"),
+            (b"", b"{\"n\":1}\n", one, "line 1 of the local copy"),
+        ] {
+            let error = merge_event_logs(base, local, remote).unwrap_err();
+            assert!(error.contains(reason), "{error}");
+        }
+    }
+
+    #[test]
+    fn text_logs_keep_every_line_once() {
+        assert_eq!(
+            merge_text_logs(b"- a\n", b"- a\n- b", b"- a\n- c\n- b\n"),
+            b"- a\n- b\n- c\n"
+        );
+        assert_eq!(merge_text_logs(b"", b"", b"- c\n"), b"- c\n");
+    }
+
+    #[test]
+    fn event_logs_are_known_by_directory() {
+        for (path, expected) in [
+            ("_conflicts/journal/athena.jsonl", true),
+            (".bob/note-queue/athena.jsonl", true),
+            (".bob/themes/athena.jsonl", false),
+            ("_conflicts/journal/notes.md", false),
+            ("_conflicts/journal/old/athena.jsonl", false),
+        ] {
+            assert_eq!(is_event_log(Path::new(path)), expected, "{path}");
+        }
+    }
+}

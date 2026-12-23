@@ -1102,8 +1102,8 @@ fn commit_applied(
 
 /// The post-sync cycle. On failure the local commit stands: report it
 /// and exit 1, never rolling back good local edits. A conflict counts as
-/// failure even when the sync cycle itself reports success: vault-sync's
-/// policy keeps the remote copy in place, so the reroll is lost locally.
+/// failure even when the sync cycle itself reports success: vault-sync set
+/// part of a change aside, and that part can be the reroll.
 fn post_sync(report: &mut Report, child_env: &ob::ChildEnv) -> i32 {
     let cycle =
         vault_sync::run_cycle_with_existing_lock_report(child_env, true);
@@ -1116,7 +1116,7 @@ fn post_sync(report: &mut Report, child_env: &ob::ChildEnv) -> i32 {
         report.fail(
             "post_sync",
             format!(
-                "post-sync conflict in {names}: the remote copy wins in place and randomize's version is kept under _conflicts/; re-running re-rolls whatever is still due"
+                "post-sync conflict in {names}: sync set aside part of a change and kept both versions; re-running re-rolls whatever is still due"
             ),
             Some("resolve the _conflicts/ copies, then re-run to converge"),
         );

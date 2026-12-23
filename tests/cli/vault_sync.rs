@@ -561,7 +561,7 @@ fn union_merged_note() -> String {
 
 /// Commit `files` as the shared base, then write the local edits into the
 /// vault's working tree and push the remote edits from the peer.
-fn seed_vault_sync_conflict(
+pub(crate) fn seed_vault_sync_conflict(
     vault: &Path,
     peer: &Path,
     files: &[(&str, &str, &str, &str)],
@@ -582,12 +582,15 @@ fn seed_vault_sync_conflict(
     git_in(peer, ["push", "-q", "origin", "master"]);
 }
 
-fn conflict_log(vault: &Path) -> String {
+pub(crate) fn conflict_log(vault: &Path) -> String {
     fs::read_to_string(vault.join("_conflicts/sync_conflicts.md"))
         .expect("read conflict log")
 }
 
-fn status_strings(status: &serde_json::Value, field: &str) -> Vec<String> {
+pub(crate) fn status_strings(
+    status: &serde_json::Value,
+    field: &str,
+) -> Vec<String> {
     status[field]
         .as_array()
         .unwrap_or_else(|| panic!("{field} array in {status}"))
@@ -619,9 +622,8 @@ fn vault_sync_same_point_insertions_auto_merge_without_quarantine() {
 
     assert_success(&output);
     assert!(
-        String::from_utf8_lossy(&output.stderr).contains(
-            "auto-merged bob.md: kept both sides of 1 same-point insertion hunk(s)"
-        ),
+        String::from_utf8_lossy(&output.stderr)
+            .contains("merged bob.md by block; nothing set aside"),
         "{}",
         format_output(&output)
     );
@@ -636,9 +638,7 @@ fn vault_sync_same_point_insertions_auto_merge_without_quarantine() {
     assert_no_conflict_markers(&vault);
     let log = conflict_log(&vault);
     assert!(
-        log.contains(
-            " bob.md auto-merged 1 same-point insertion hunk(s); nothing dropped\n"
-        ),
+        log.contains(" bob.md merged by block; nothing set aside\n"),
         "{log}"
     );
     assert!(!log.contains(" -> _conflicts/"), "{log}");
@@ -683,7 +683,7 @@ fn vault_sync_same_point_insertions_auto_merge_without_quarantine() {
 }
 
 #[test]
-fn vault_sync_insertion_plus_edit_conflict_quarantines_whole_file() {
+fn vault_sync_insertion_plus_edit_conflict_sets_aside_only_the_edit() {
     let temp = TempDir::new("bob-cli-vault-sync-union-mixed");
     let (vault, _remote, peer) = init_vault_sync_pair(&temp);
     let base = "# Note\n\nAlpha paragraph stays put.\nBravo paragraph stays put.\nCharlie paragraph stays put.\nDelta paragraph stays put.\n\n- [ ] #task Edited on both hosts\n";
@@ -703,13 +703,16 @@ fn vault_sync_insertion_plus_edit_conflict_quarantines_whole_file() {
     assert_success(&output);
     assert!(
         String::from_utf8_lossy(&output.stderr)
-            .contains("(not auto-merged: hunk 2 changes existing lines"),
+            .contains("merged note.md by block; set aside 1 change(s)"),
         "{}",
         format_output(&output)
     );
     assert_eq!(
-        fs::read_to_string(vault.join("note.md")).expect("read remote winner"),
-        remote
+        fs::read_to_string(vault.join("note.md")).expect("read merged note"),
+        remote.replace(
+            "- [ ] #task Remote insertion\n",
+            "- [ ] #task Local insertion\n- [ ] #task Remote insertion\n"
+        )
     );
     let copies = quarantined_conflict_files(&vault);
     assert_eq!(copies.len(), 1, "expected one conflict copy: {copies:?}");
@@ -719,7 +722,9 @@ fn vault_sync_insertion_plus_edit_conflict_quarantines_whole_file() {
         "the conflict copy should hold the complete local file"
     );
     assert_no_conflict_markers(&vault);
-    assert!(!conflict_log(&vault).contains("auto-merged"));
+    assert!(conflict_log(&vault).contains(
+        "note.md set aside local edit of \"Edited on both hosts\" -> _conflicts/"
+    ));
 
     let status = read_vault_sync_status(&temp);
     assert!(status_strings(&status, "auto_merged").is_empty());
@@ -799,8 +804,8 @@ fn vault_sync_auto_merge_and_quarantine_share_one_merge_commit() {
         "local\n"
     );
     let log = conflict_log(&vault);
-    assert!(log.contains(" bob.md auto-merged 1 same-point"), "{log}");
-    assert!(log.contains(" note.md -> _conflicts/note.apollo-"), "{log}");
+    assert!(log.contains(" bob.md merged by block"), "{log}");
+    assert!(log.contains(" -> _conflicts/note.apollo-"), "{log}");
 
     let status = read_vault_sync_status(&temp);
     assert_eq!(status_strings(&status, "auto_merged"), ["bob.md"]);
@@ -823,15 +828,20 @@ fn vault_sync_auto_merge_and_quarantine_share_one_merge_commit() {
             .map(str::to_string)
             .collect::<Vec<_>>();
     resolved.sort();
-    assert_eq!(resolved.len(), 3, "{resolved:?}");
+    assert_eq!(resolved.len(), 4, "{resolved:?}");
     assert!(
-        resolved[0].starts_with("_conflicts/note.apollo-"),
+        resolved[1].starts_with("_conflicts/note.apollo-"),
         "{resolved:?}"
     );
+    resolved.remove(1);
     assert_eq!(
-        resolved[1..],
-        ["_conflicts/sync_conflicts.md", "bob.md"],
-        "one merge commit should carry the auto-merge and the quarantine"
+        resolved,
+        [
+            "_conflicts/journal/apollo.jsonl",
+            "_conflicts/sync_conflicts.md",
+            "bob.md"
+        ],
+        "one merge commit should carry the merge, the copy and the journal"
     );
     assert_eq!(
         stdout(&git_in(&vault, ["rev-list", "--count", "HEAD^1..HEAD"])),
@@ -2718,7 +2728,7 @@ fn vault_sync_does_not_report_remote_only_task_removal() {
     );
 }
 
-fn make_pending_task_losses_old(temp: &TempDir) {
+pub(crate) fn make_pending_task_losses_old(temp: &TempDir) {
     let path = vault_sync_state_file(temp);
     let mut status = read_vault_sync_status(temp);
     for pending in status["pending_task_losses"]
@@ -2745,7 +2755,7 @@ fn done_tasks_source(count: usize) -> String {
     text
 }
 
-fn read_vault_sync_status(temp: &TempDir) -> serde_json::Value {
+pub(crate) fn read_vault_sync_status(temp: &TempDir) -> serde_json::Value {
     let path = vault_sync_state_file(temp);
     let contents = fs::read_to_string(&path).unwrap_or_else(|error| {
         panic!("read status {}: {error}", path.display())
@@ -2782,7 +2792,7 @@ fn write_bytes(path: &Path, contents: &[u8]) {
         .unwrap_or_else(|error| panic!("write {}: {error}", path.display()));
 }
 
-fn quarantined_conflict_files(vault: &Path) -> Vec<PathBuf> {
+pub(crate) fn quarantined_conflict_files(vault: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     collect_quarantined_conflict_files(&vault.join("_conflicts"), &mut files);
     files.sort();
@@ -2805,13 +2815,14 @@ fn collect_quarantined_conflict_files(
         } else if file_type.is_file()
             && path.file_name().and_then(OsStr::to_str)
                 != Some("sync_conflicts.md")
+            && directory.file_name() != Some(OsStr::new("journal"))
         {
             files.push(path);
         }
     }
 }
 
-fn assert_no_conflict_markers(vault: &Path) {
+pub(crate) fn assert_no_conflict_markers(vault: &Path) {
     let mut files = Vec::new();
     collect_vault_files(vault, vault, &mut files);
     for path in files {

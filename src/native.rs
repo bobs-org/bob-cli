@@ -65,6 +65,7 @@ mod clock_tags;
 mod collect_done;
 pub(crate) mod completion;
 mod config;
+mod conflict_journal;
 mod copy_template;
 mod daily_headline;
 mod dataview;
@@ -218,15 +219,13 @@ mod templater;
 #[cfg(test)]
 pub(crate) mod test_stub;
 pub(crate) mod url_routing;
-// The conflict resolver in `vault_sync` starts calling this planner next.
-#[cfg_attr(not(test), allow(dead_code))]
 mod vault_block_merge;
 pub(crate) mod vault_cache;
 mod vault_clobber;
 mod vault_emptied;
 pub(crate) mod vault_git;
 mod vault_links;
-mod vault_merge_union;
+mod vault_merge_audit;
 mod vault_rewrite;
 pub(crate) mod vault_root;
 mod vault_sync;

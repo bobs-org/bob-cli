@@ -240,7 +240,7 @@ pub(crate) fn run_migrate_zorg_write(
                 })
             } else {
                 format!(
-                    "post-sync conflict in {}: the remote copy wins in place",
+                    "post-sync conflict in {}: sync set aside part of a change",
                     conflicts.join(", ")
                 )
             };

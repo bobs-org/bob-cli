@@ -425,6 +425,11 @@ Missing `gmail:` uses defaults; unknown keys are ignored. Wrong types exit
 `snooze.notify` is `auto` (default), `desktop`, or `off`. Invalid values
 exit 2 before mutation. See [Snoozed tasks](../snooze.md).
 
+### `notes`
+
+`notes.servers`: [server host labels](../vault-git-sync.md#conflict-policy)
+(default none).
+
 ### `gaps`
 
 `gaps.note_prompt` is `1`–`240` or `off` (default `15`).

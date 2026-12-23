@@ -869,7 +869,7 @@ vault/
 ├── vid/                     # imported MP4, MOV, WebM, and MKV videos
 ├── file/                    # other imported files and clipboard snippets
 ├── _generated/ref-files/    # local files copied for PDF links
-├── _conflicts/              # local copies vault-sync could not merge
+├── _conflicts/              # changes vault-sync set aside: copies, log, journal/
 ├── _templates/              # skipped by lane queries
 ├── .bob/                    # machine data; never scanned as notes
 │   ├── snapshots/           # kept note and album source files

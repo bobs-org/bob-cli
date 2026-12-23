@@ -1494,7 +1494,7 @@ fn post_sync(report: &mut Report, child_env: &ChildEnv) -> i32 {
     if !cycle.conflicts.is_empty() {
         let mut conflicts = cycle.conflicts.clone();
         conflicts.sort();
-        report.fail("post_sync", "post_sync_conflict", format!("post-sync conflict in {}: the remote copy wins in place; inspect _conflicts/ before retrying", conflicts.join(", ")), Some("resolve the _conflicts/ copy and inspect the local move before another attempt"));
+        report.fail("post_sync", "post_sync_conflict", format!("post-sync conflict in {}: sync set aside part of a change; inspect _conflicts/ before retrying", conflicts.join(", ")), Some("resolve the _conflicts/ copy and inspect the local move before another attempt"));
         return 1;
     }
     if cycle.ok {

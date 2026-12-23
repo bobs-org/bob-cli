@@ -19,6 +19,10 @@ The default policy keeps the remote version of a conflict and puts local additio
 Other tests swap the two sides of every fixture, and merge each version against an
 unchanged one, which must come back byte for byte.
 
+`vault_sync_merges_every_block_merge_fixture` in `tests/cli/vault_merge.rs` also runs every
+fixture through one real sync between two clones, and checks the notes, the journal, and
+the log against the same expected sections.
+
 After a deliberate change, rewrite the expected sections and read the diff:
 
 ```bash

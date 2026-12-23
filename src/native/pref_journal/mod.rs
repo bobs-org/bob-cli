@@ -53,6 +53,13 @@ pub(crate) const ATTACHMENTS: Namespace = Namespace {
     noun: "attachment",
 };
 
+/// What vault sync set aside (`docs/vault-git-sync.md`). It sits beside the
+/// saved copies it refers to, outside `.bob/`.
+pub(crate) const CONFLICTS: Namespace = Namespace {
+    dir: "_conflicts/journal",
+    noun: "conflict",
+};
+
 /// One raw journal line with its envelope decoded; each namespace
 /// parses `value` into its own payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
