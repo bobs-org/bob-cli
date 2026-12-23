@@ -4,10 +4,8 @@ A question task holds one answer, and it becomes Done only after that answer is
 filed as a record. This page is the contract. If the code and this page disagree,
 fix this page first, in the same change.
 
-Question tasks are being built in steps. The `bob` commands on this page all work, and
-every one that can finish a task follows [the close rule](#closing). Obsidian does not
-follow it yet: a question you tick there becomes Done without a filed answer, and
-[`bob questions check`](#check) finds it later.
+Every `bob` command that can finish a task follows [the close rule](#closing), and so do
+the closing gestures [in Obsidian](#in-obsidian).
 
 ## The switch
 
@@ -86,10 +84,20 @@ A question that moves to another note takes its type along. When only the old
 note's default made it a question, the move writes `[type:: QUESTION]` on the task.
 
 An open question with an answer shows an `ANSWERED` pill after its title. It is
-ready to [file](#filing), and then to close.
+ready to close.
 
-Obsidian on a phone or tablet can't read Bob's config, so it treats a question as any
-other task.
+Closing a question opens the Answer Card, which shows the [form](#form) and files the
+answer. The task becomes Done after that. Leaving the card keeps the task open and
+changes nothing. A gesture that closes several tasks refuses while one of them is a
+question that is not filed. [Closing a question](https://bobs-org.github.io/reference/plugins/question-tasks/#closing)
+lists the gestures.
+
+Two ways around the rule remain. `bob questions check` [finds these questions](#check)
+later:
+
+- Obsidian on a phone or tablet can't read Bob's config or run `bob`. It treats a
+  question as any other task, and closes it with a notice.
+- A checkbox in Tasks or Dataview results closes a question without asking.
 
 ## The answer
 
@@ -412,7 +420,7 @@ repair, each with the command that repairs it:
 
 | Code | Problem |
 | --- | --- |
-| `missing_record` | The question is Done and its answer was never filed. It was ticked in Obsidian or by hand, or closed before the rule |
+| `missing_record` | The question is Done and its answer was never filed. It was closed on a phone, in query results, or by hand, or before the rule |
 | `broken_record_link` | The answer's record link reaches no record in `questions.album` |
 | `duplicate_answer` | The question has two or more answers. The command opens the note; keep one |
 
