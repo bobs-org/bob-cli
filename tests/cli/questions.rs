@@ -72,6 +72,16 @@ impl Bob {
         fs::read_to_string(self.path(note)).expect("read note")
     }
 
+    /// Put `text` on the clipboard. Before that, reading it is an error.
+    pub(crate) fn copy(&self, text: &str) {
+        let data = self.temp.path().join("clipboard.txt");
+        write_file(&data, text);
+        write_executable(
+            &self.temp.path().join("clipboard"),
+            &format!("#!/bin/sh\ncat '{}'\n", data.display()),
+        );
+    }
+
     /// Every file in the vault with its contents.
     pub(crate) fn notes(&self) -> BTreeMap<PathBuf, String> {
         let mut notes = BTreeMap::new();
@@ -97,6 +107,7 @@ impl Bob {
             .env("BOB_DIR", self.temp.path().join("vault"))
             .env("BOB_CONFIG_FILE", self.temp.path().join("config.yml"))
             .env("XDG_CACHE_HOME", self.temp.path().join("cache"))
+            .env("BOB_CLIPBOARD_CMD", self.temp.path().join("clipboard"))
             .env(
                 "BOB_VAULT_SYNC_LOCK_FILE",
                 self.temp.path().join("vault.lock"),

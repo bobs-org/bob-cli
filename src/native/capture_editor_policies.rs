@@ -11,8 +11,8 @@ use std::{collections::HashSet, path::Path};
 
 use super::{
     capture_language::{
-        CaptureParseOptions, EditorParseOptions, NotebookRoutePolicy,
-        RecordRoutePolicy,
+        question_answer::QuestionPolicy, CaptureParseOptions,
+        EditorParseOptions, NotebookRoutePolicy, RecordRoutePolicy,
     },
     capture_notebooks, capture_record,
     config::{
@@ -26,6 +26,9 @@ pub(crate) struct EditorPolicies {
     pub(crate) url_routing: Option<UrlRoutingPolicy>,
     pub(crate) record: RecordRoutePolicy,
     notebook: NotebookRoutePolicy,
+    /// Empty until [`Self::with_questions`]: telling a question from another
+    /// task opens the vault, and most callers get the same answer without it.
+    questions: QuestionPolicy,
     /// `None` also when the draft holds no `$` token.
     priority_level_count: Option<u32>,
     route_scopes: RouteScopesConfig,
@@ -49,6 +52,7 @@ impl EditorPolicies {
             notebook: capture_notebooks::notebook_policy_for_draft(
                 bob_dir, raw_text,
             ),
+            questions: QuestionPolicy::default(),
             priority_level_count: raw_text
                 .contains('$')
                 .then(config::loaded_priority_level_count)
@@ -57,6 +61,11 @@ impl EditorPolicies {
             task_tags,
             agents: config::load_agents_config(&config_path).ok(),
         }
+    }
+
+    /// The same policies, with these tasks of the draft taken as questions.
+    pub(crate) fn with_questions(self, questions: QuestionPolicy) -> Self {
+        Self { questions, ..self }
     }
 
     /// Whether `edited` names anything that policies loaded for `loaded` may
@@ -73,7 +82,7 @@ impl EditorPolicies {
         CaptureParseOptions {
             url_routing: options.url_routing,
             record_policy: options.record_policy,
-            question_policy: None,
+            question_policy: options.question_policy,
             notebook_policy: options.notebook_policy,
             explicit_destination: false,
             recognize_lists: true,
@@ -95,7 +104,7 @@ impl EditorPolicies {
             url_routing: self.url_routing.as_ref(),
             has_global_destination: false,
             record_policy: Some(&self.record),
-            question_policy: None,
+            question_policy: Some(&self.questions),
             notebook_policy: Some(&self.notebook),
             known_drawer_keys: None,
             global_route: None,

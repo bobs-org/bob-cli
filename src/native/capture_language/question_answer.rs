@@ -198,7 +198,7 @@ pub(crate) fn answer_targets(raw_text: &str) -> Vec<AnswerTarget> {
 /// Whether `at` sits in a bullet beneath a complete `!note:block-id`. Those
 /// bullets are the answer's own words, so no typing assist changes them.
 /// Lexical only: beneath any other task they are refused anyway.
-pub(super) fn in_answer_bullets(raw_text: &str, at: usize) -> bool {
+pub(crate) fn in_answer_bullets(raw_text: &str, at: usize) -> bool {
     let before = raw_text.get(..at).unwrap_or(raw_text);
     if !before.lines().any(|line| line.trim().starts_with('!')) {
         return false;

@@ -14,12 +14,14 @@ use crate::native::capture_clip::{ClipPinStore, ClipPlanError, PinContents};
 use crate::native::capture_editor_policies::EditorPolicies;
 use crate::native::capture_language::{
     clip_placement::{editor_clip_anchor, line_error_at},
+    question_answer::{answer_targets, in_answer_bullets, QuestionPolicy},
     split_physical_lines, AuthoredDepth, ClipAnchor, ClipToken, DraftRewrite,
     EditorItemParse, EditorMode, EditorParse, EditorParseOptions, Need,
     RawLine, RewriteRule, Severity, SpanKind, TextEdit,
 };
 use crate::native::capture_links;
 use crate::native::gmail::ids::find_gmail_urls;
+use crate::native::questions::draft::question_policy_for_draft;
 use std::ops::Range;
 
 /// More clipboard text than this stays out of the draft.
@@ -59,7 +61,9 @@ pub(crate) fn expand_clip(
         return Ok(None);
     };
     let live = star.live_draft(raw);
-    let policies = EditorPolicies::load(bob_dir, &live.text);
+    let questions = questions_for(&star, &live.text, bob_dir);
+    let policies = EditorPolicies::load(bob_dir, &live.text)
+        .with_questions(questions.clone());
     let parse = live.parse(&policies.options());
     let Some(site) = Site::of(&live, &parse, &policies)? else {
         return Ok(None);
@@ -75,6 +79,7 @@ pub(crate) fn expand_clip(
                         let both =
                             format!("{}\n\n{}", live.text, bullets.draft.text);
                         EditorPolicies::load(bob_dir, &both)
+                            .with_questions(questions)
                     });
             let policies = wider.as_ref().unwrap_or(&policies);
             bullets.is_proved(&live, &site, &contents, policies)
@@ -84,6 +89,23 @@ pub(crate) fn expand_clip(
         None => as_pin(raw, &star, &live, &site, contents, &policies)?,
     };
     Ok(Some(expansion.into_rewrite(raw)))
+}
+
+/// Which `!note:block-id` tasks with bullets to take as questions.
+///
+/// Beside an answer that is all of them: under any other task, capture refuses
+/// the live and the expanded draft alike, so the vault need not say which it
+/// is. In the bullets themselves it decides why the star is refused.
+fn questions_for(
+    star: &StarToken,
+    live: &str,
+    bob_dir: &Path,
+) -> QuestionPolicy {
+    if in_answer_bullets(live, star.range.start) {
+        question_policy_for_draft(bob_dir, live)
+    } else {
+        QuestionPolicy::new(answer_targets(live))
+    }
 }
 
 /// A whole `%c[N][!]*` in the typed draft.

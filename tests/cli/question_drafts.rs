@@ -350,6 +350,56 @@ fn a_bullet_that_is_no_answer_is_refused() {
     assert_eq!(parsed["diagnostics"], json!([]));
 }
 
+/// What an editor gets for the `%c*` that was just typed in `draft`.
+fn expand(bob: &Bob, draft: &str) -> Value {
+    let star = draft.find("*").expect("star") + 1;
+    typing(
+        bob,
+        &["capture-rewrite", "-C", "-c", &star.to_string()],
+        draft,
+    )
+}
+
+/// The rest of the draft expands as it does without the answer.
+#[test]
+fn a_clip_beside_an_answer_becomes_bullets() {
+    let [live, expanded] = ["draft-clip-live", "draft-clip-star"].map(bob);
+    live.copy("Two liters\nOat, not soy");
+    expanded.copy("Two liters\nOat, not soy");
+    let report = expand(&expanded, &format!("Buy milk %c*\n\n{PORT}"));
+    let draft = format!("Buy milk\n- Two liters\n- Oat, not soy\n\n{PORT}");
+    assert_eq!(report["text"], json!(draft), "{report}");
+    expanded.copy("something else");
+
+    captured(&live, &format!("Buy milk %c\n\n{PORT}"));
+    captured(&expanded, &draft);
+    assert_eq!(status(&expanded, "dev.md", "port"), 'x');
+    assert_eq!(notes(&live), notes(&expanded));
+}
+
+/// No clipboard is set up, so a read would change the reason.
+#[test]
+fn a_clip_in_an_answer_gives_the_reason_a_plain_one_gets() {
+    let bob = bob("draft-clip-refused");
+    for bullet in ["answer:: ", "", "Only on "] {
+        for star in ["%c*", "%c2!*"] {
+            let draft = format!("!dev:port\n- {bullet}{star}");
+            let report = expand(&bob, &draft);
+            assert_eq!(report["changed"], false, "{report}");
+            assert_eq!(report["text"], json!(draft));
+            assert_eq!(report["notice_code"], "invalid_question_answer");
+            let live = draft.trim_end_matches('*');
+            let parsed = typing(&bob, &["capture-parse"], live);
+            let reason = &parsed["diagnostics"][0]["message"];
+            assert_eq!(report["notices"], json!([reason]), "{draft}");
+        }
+    }
+    // Only the vault knows that this task is no question.
+    let report = expand(&bob, "!dev:plain\n- Only on %c*");
+    assert_eq!(report["changed"], false, "{report}");
+    assert_eq!(report["notice_code"], "invalid_task_complete");
+}
+
 #[test]
 fn the_editor_colors_the_fields() {
     let bob = bob("draft-spans");
