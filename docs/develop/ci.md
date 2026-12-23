@@ -275,7 +275,7 @@ job's time. Override any limit with a positive finite `BOB_MACOS_CI_*_SECONDS` v
 | `BOB_MACOS_CI_TOTAL_SECONDS` | unset | If set, caps the whole check |
 | `BOB_MACOS_CI_DISCOVERY_SECONDS` | 300 | Find every required run after the push, and see a requested rerun start |
 | `BOB_MACOS_CI_COMMAND_SECONDS` | 60 | Each git/gh call, capped by remaining time; leftover below 1s (or the command cap) is the deadline |
-| `BOB_MACOS_CI_CLEANUP_SECONDS` | 120 | Cancel unfinished runs and delete the ref |
+| `BOB_MACOS_CI_CLEANUP_SECONDS` | 120 | Find and cancel unfinished runs, and delete the ref |
 | `BOB_MACOS_CI_POLL_SECONDS` | unset | If set, a fixed interval between status polls; by default about 15 seconds while a job runs and 45 while all wait |
 | `BOB_MACOS_CI_RETRY_SECONDS` | 10 | Pause before trying a failed call again, or rereading a result that GitHub has not finished updating |
 
@@ -392,9 +392,23 @@ only this invocation's ref, and verify it is gone. An already-absent ref is succ
 ref that now points at a different SHA is not deleted. If deletion cannot be verified,
 the printed repository, ref, snapshot SHA, and deletion command are the recovery path.
 
-A failed cancel is tried again until the cleanup time ends. If the run may still be
-going, the gate keeps the branch, prints the run URL and the `gh run cancel` command, and
-exits `2`. Run that command: the run holds a place in the macOS queue until it ends.
+A failed cancel is tried again until the cleanup time ends. GitHub can list a run minutes
+after the push, so the gate also keeps looking for runs it has not seen yet, for at most
+three quarters of that time. It cancels only a run that matches the workflow, the push
+event, the SHA, and the branch.
+
+**While a run may still be going, the gate keeps the branch and exits `2`.** That happens in
+two cases:
+
+- **A known run could not be cancelled.** The gate prints its URL and the exact
+  `gh run cancel` command.
+- **A workflow's run was never seen.** Only GitHub's own empty answers over the full
+  discovery time prove that there is none. An interrupt or a failed search does not. The
+  gate names the workflow and prints the commands to find its run, cancel it, and then
+  delete the branch.
+
+Run the printed commands, because a run holds a place in the macOS queue until it ends. The
+deletion works only while the branch still points at the snapshot.
 
 Offline tests, which never invoke the live gate:
 

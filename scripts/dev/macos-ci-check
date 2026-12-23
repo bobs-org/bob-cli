@@ -38,7 +38,7 @@ throwaway commit to a unique ci/precommit/* branch, every required workflow for
 that exact SHA is followed to the end, and each required job's steps are
 printed. HEAD, local branches, the caller's index, and working files are left
 unchanged. The remote branch is deleted on every exit path, including failure,
-timeout, and interrupt, unless one of its runs could not be cancelled.
+timeout, and interrupt, unless one of its runs may still be going.
 
 Nothing is pushed when a recent run already answers the question:
   - The same files passed. The runs are verified again and printed.
@@ -92,7 +92,8 @@ Limits (positive finite BOB_MACOS_CI_*_SECONDS overrides)
   command    60     seconds per git/gh call, capped by remaining time;
                     leftover below 1s (or the command cap, if smaller)
                     is treated as the deadline
-  cleanup    120    seconds to cancel unfinished runs and delete the ref
+  cleanup    120    seconds to find and cancel unfinished runs and delete the
+                    ref
   poll       unset  if set, a fixed interval between status polls. By default
                     about 15 seconds while a job runs and 45 while all wait
   retry      10     seconds before trying a failed call again or rereading a
@@ -136,11 +137,16 @@ Cleanup and interruption
   the cleanup budget, treats an already-absent ref as success, and refuses to
   delete a ref that now points at a different SHA. On timeout or interrupt it
   first cancels this snapshot's unfinished runs, trying again until the cleanup
-  time ends. If a run may still be going, the branch is kept and the run URL and
-  cancel command are printed. If deletion cannot be verified, the printed
-  repository/ref and the exact deletion command are the recovery path. SIGKILL,
-  network loss, and revoked credentials cannot be made into an absolute
-  remote-deletion guarantee.
+  time ends. GitHub can list a run minutes after the push, so cleanup also keeps
+  looking for runs it has not seen yet, for at most three quarters of that time.
+  Only GitHub's own answers over the full discovery time prove that a workflow
+  has no run.
+  If a run may still be going, the branch is kept. The output gives the URL and
+  cancel command of each known run. For a run nobody has seen, it names the
+  workflow and gives the commands to find it, cancel it, and then delete the
+  branch. If deletion cannot be verified, the printed repository/ref and the exact
+  deletion command are the recovery path. SIGKILL, network loss, and revoked
+  credentials cannot be made into an absolute remote-deletion guarantee.
 
 Offline tests (never invoke this live gate)
   python3 -B {test_path}
@@ -1277,28 +1283,26 @@ def view_run(
     }
 
 
-def cancel_run(ctx: Context, track: Track) -> str:
-    """Cancel a track's run, or say why it may still be going at the deadline."""
-    while True:
-        try:
-            result = ctx.gh("run", "cancel", track.run_id, "--repo", ctx.repo)
-            if result.returncode == 0:
-                return ""
-            detail = error_detail(result)
-            if classify_gh_error(result) == "auth":
-                return detail
-            # GitHub also refuses to cancel a run that has just finished.
-            track.update(view_run(ctx, track.run_id))
-            if not track.unfinished:
-                return ""
-        except CallFailed as error:
-            detail = str(error)
-        except Unrun as error:
-            return str(error)
-        if remaining(ctx.deadline) <= ctx.deadlines["retry"]:
-            return detail
-        log(f"cancelling run {track.run_id} again after an error: {detail}")
-        sleep_for(ctx.runner, ctx.deadlines["retry"], ctx.deadline)
+def try_cancel(ctx: Context, track: Track) -> bool:
+    """Ask once to cancel a track's run; return whether asking again may help."""
+    if track.over:
+        return False
+    try:
+        result = ctx.gh("run", "cancel", track.run_id, "--repo", ctx.repo)
+        if result.returncode == 0:
+            track.cancelled = True
+            return False
+        track.trouble = error_detail(result)
+        if classify_gh_error(result) == "auth":
+            return False
+        # GitHub also refuses to cancel a run that has just finished.
+        track.update(view_run(ctx, track.run_id))
+    except CallFailed as error:
+        track.trouble = str(error)
+    except Unrun as error:
+        track.trouble = str(error)
+        return False
+    return not track.over
 
 
 class Track:
@@ -1310,6 +1314,13 @@ class Track:
         self.payload: dict[str, Any] = {}
         self.verdict: Verdict | None = None
         self.settle_deadline: float | None = None
+        # The run as GitHub listed it, in case its details cannot be read.
+        self.listed: dict[str, Any] | None = None
+        # GitHub still listed no run after the full discovery time.
+        self.absent = False
+        self.cancelled = False
+        # Why cleanup could not find or cancel the run.
+        self.trouble = ""
         # The rest describe the latest accepted rerun, if any.
         self.attempt = 1
         self.attempt_deadline = 0.0
@@ -1323,6 +1334,13 @@ class Track:
             text_of(self.payload, "status") != "completed"
             or attempt_of(self.payload) < self.attempt
         )
+
+    @property
+    def over(self) -> bool:
+        """Whether nothing of this workflow can still be going."""
+        if not self.run_id:
+            return self.absent
+        return self.cancelled or not self.unfinished
 
     @property
     def failed(self) -> bool:
@@ -1377,6 +1395,22 @@ class Track:
                 job for job in self.kept_jobs if text_of(job, "name") not in present
             ]
         self.payload = {**payload, "jobs": jobs}
+
+    def use_listing(self) -> None:
+        """Take the run from its listing, which matched the snapshot, without jobs."""
+        if self.run_id or self.listed is None:
+            return
+        self.run_id = text_of(self.listed, "id")
+        self.update(
+            {
+                "attempt": self.listed.get("run_attempt"),
+                "status": self.listed.get("status"),
+                "conclusion": self.listed.get("conclusion"),
+                "url": self.listed.get("html_url"),
+                "jobs": [],
+            }
+        )
+        log(f"{self.need.file}: found {text_of(self.payload, 'url')} in the run list")
 
     def stale_jobs(self) -> list[str]:
         """Rerun jobs that still show their old result.
@@ -1449,45 +1483,54 @@ class Follow:
     def failed(self) -> bool:
         return any(track.verdict and track.verdict.code == 1 for track in self.tracks)
 
-    def discover(self) -> None:
-        """Look once for the runs that are still missing."""
+    def discover(self, tracks: list[Track] | None = None) -> None:
+        """Look once for the runs that are still missing, or for these tracks' runs."""
         branch_runs: list[dict[str, Any]] | None = None
-        for track in self.tracks:
+        for track in self.tracks if tracks is None else tracks:
             if track.run_id:
                 continue
             try:
-                found = self.match(
+                listed = self.match(
                     track, list_runs(self.ctx, track.need.path, branch=self.branch)
                 )
-                if not found:
+                if listed is None:
                     # A workflow new to this branch may not be registered yet.
                     if branch_runs is None:
                         branch_runs = list_runs(self.ctx, "", branch=self.branch) or []
-                    found = self.match(track, branch_runs)
-                if not found:
+                    listed = self.match(track, branch_runs)
+                if listed is None:
                     self.note = "no matching run yet"
+                    # An earlier empty answer can just mean that GitHub is behind.
+                    if time.monotonic() >= self.started + self.ctx.deadlines["discovery"]:
+                        track.absent = True
                     continue
+                track.listed = listed
+                found = text_of(listed, "id")
                 viewed = view_run(self.ctx, found)
             except CallFailed as error:
                 self.note = str(error)
                 continue
             if not identity_matches(viewed, self.sha, self.branch):
                 self.note = "the run's identity did not match; ignoring"
+                track.listed = None
                 continue
             track.run_id = found
             track.update(viewed)
             log(f"{track.need.file}: found {text_of(viewed, 'url') or found}")
 
-    def match(self, track: Track, runs: list[dict[str, Any]] | None) -> str:
+    def match(
+        self, track: Track, runs: list[dict[str, Any]] | None
+    ) -> dict[str, Any] | None:
         for run in runs or []:
             if (
                 run_path(run) == track.need.path
                 and text_of(run, "head_sha") == self.sha
                 and text_of(run, "head_branch") == self.branch
                 and text_of(run, "event") == "push"
+                and text_of(run, "id")
             ):
-                return text_of(run, "id")
-        return ""
+                return run
+        return None
 
     def measure(self) -> None:
         """Charge the time since the last look, then set the limit that now applies."""
@@ -1989,11 +2032,12 @@ def install_signal_handlers(runner: Runner) -> None:
     signal.signal(signal.SIGTERM, runner.handle_signal)
 
 
-def recover_command(branch: str) -> str:
+def recover_command(branch: str, sha: str) -> str:
+    """Delete the branch by hand, but only while it still points at this SHA."""
     ref = f"refs/heads/{branch}"
     return (
-        f"git ls-remote --heads origin {ref} && git push origin :{ref} && "
-        f"git ls-remote --heads origin {ref}"
+        f"git ls-remote --heads origin {ref} && git push origin :{ref} "
+        f"--force-with-lease={ref}:{sha} && git ls-remote --heads origin {ref}"
     )
 
 
@@ -2009,7 +2053,10 @@ class Session:
         self.tempdir: tempfile.TemporaryDirectory[str] | None = None
         self.branch = ""
         self.snapshot = ""
+        # A push was started; it may have failed or been cut off.
         self.pushed = False
+        # The branch is known to have reached origin, so its runs can exist.
+        self.on_origin = False
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
@@ -2112,6 +2159,7 @@ def check_snapshot(session: Session, ctx: Context, fresh: bool) -> int:
         ctx.deadlines,
         ctx.deadline,
     )
+    session.on_origin = True
     return session.follow.run()
 
 
@@ -2148,27 +2196,83 @@ def on_master(ctx: Context, sha: str) -> bool:
     return is_ancestor(ctx, sha, f"refs/remotes/origin/{LANDED_BRANCH}")
 
 
+def try_find(follow: Follow, track: Track) -> bool:
+    """Look once for a track's run; return whether looking again may help."""
+    try:
+        follow.discover([track])
+        track.trouble = follow.note
+        again = True
+    except Unrun as error:
+        track.trouble = str(error)
+        again = False
+    track.use_listing()
+    return again and not track.run_id and not track.absent
+
+
+def never_pushed(session: Session, ctx: Context) -> bool:
+    """Whether a push that failed or was cut off left nothing on origin."""
+    if session.on_origin:
+        return False
+    try:
+        current = remote_sha(ctx.runner, ctx.root, session.branch, ctx.timeout())
+    except Unrun as error:
+        log_err(f"could not see whether the push landed: {error}")
+        return False
+    session.on_origin = current is not None
+    return not session.on_origin
+
+
 def cancel_unfinished(session: Session, ctx: Context) -> list[Track]:
-    """Cancel the snapshot's unfinished runs; return those that may still be going."""
-    cleanup = ctx.deadlines["cleanup"]
-    end = time.monotonic() + cleanup
+    """Cancel the snapshot's unfinished runs; return those that may still be going.
+
+    GitHub can take minutes to list a run, so a check that was cut off may not have
+    seen its own runs yet. A returned track without a run ID stands for such a run.
+    """
     follow = session.follow
-    if follow is not None and any(not track.run_id for track in follow.tracks):
-        # An interrupt can land between the push and the first sight of its run.
-        ctx.deadline = ctx.limit = time.monotonic() + cleanup / 4
-        try:
-            follow.discover()
-        except Unrun as error:
-            log_err(f"could not look for more runs to cancel: {error}")
-    ctx.deadline = ctx.limit = end
-    stuck = []
-    for track in follow.tracks if follow is not None else []:
-        why = cancel_run(ctx, track) if track.unfinished else ""
-        if why:
-            log_err(f"could not cancel run {track.run_id}: {why}")
+    if follow is None:
+        return []
+    cleanup, retry = ctx.deadlines["cleanup"], ctx.deadlines["retry"]
+    end = time.monotonic() + cleanup
+    # The rest of the time is for cancelling a late find and deleting the branch.
+    search_end = end - cleanup / 4
+    going = [track for track in follow.tracks if track.run_id]
+    unseen = [track for track in follow.tracks if not track.run_id]
+    if going:
+        session.on_origin = True
+    while True:
+        ctx.deadline = ctx.limit = end
+        # Known runs go first. A search can take long, and each of them holds a Mac.
+        going = [track for track in going if try_cancel(ctx, track)]
+        for track in list(unseen):
+            ctx.deadline = ctx.limit = search_end
+            again = try_find(follow, track)
+            ctx.deadline = ctx.limit = end
+            if track.run_id:
+                session.on_origin = True
+                if try_cancel(ctx, track):
+                    going.append(track)
+            if not again:
+                unseen.remove(track)
+        missing = [track for track in follow.tracks if not track.run_id]
+        if any(not track.absent for track in missing) and never_pushed(session, ctx):
+            return []
+        if remaining(search_end) <= retry:
+            unseen = []
+        if not (going or unseen) or remaining(end) <= retry:
+            break
+        for track in going:
+            log(f"cancelling run {track.run_id} again after an error: {track.trouble}")
+        for track in unseen:
+            log(f"{track.need.file}: looking again for its run: {track.trouble}")
+        sleep_for(ctx.runner, retry, end)
+    left = [track for track in follow.tracks if not track.over]
+    for track in left:
+        if track.run_id:
+            log_err(f"could not cancel run {track.run_id}: {track.trouble}")
             log_err(f"run {text_of(track.payload, 'url')}")
-            stuck.append(track)
-    return stuck
+        else:
+            log_err(f"could not rule out a run of {track.need.file}: {track.trouble}")
+    return left
 
 
 def delete_joined_branch(ctx: Context, joined: Follow) -> None:
@@ -2190,7 +2294,7 @@ def delete_joined_branch(ctx: Context, joined: Follow) -> None:
     except Exception as error:  # noqa: BLE001
         # The branch belongs to the other check, so this does not change the result.
         log_err(f"left the joined run's branch behind: {error}")
-        log_err(recover_command(joined.branch))
+        log_err(recover_command(joined.branch, joined.sha))
 
 
 def clean_up(session: Session) -> str:
@@ -2204,7 +2308,10 @@ def clean_up(session: Session) -> str:
         try:
             stuck = cancel_unfinished(session, ctx)
             if stuck:
-                error_text = "kept the remote branch because its run may still be going"
+                error_text = (
+                    "did not delete the remote branch, because a run of it may still "
+                    "be going"
+                )
             else:
                 delete_remote_ref(
                     ctx.runner,
@@ -2230,10 +2337,34 @@ def clean_up(session: Session) -> str:
         log_err(f"remote branch {session.branch}")
         log_err(f"snapshot SHA {session.snapshot}")
         log_err("unverified cleanup; recover with:")
-        for track in stuck:
-            log_err(f"gh run cancel {track.run_id} --repo {ctx.repo}")
-        log_err(recover_command(session.branch))
+        print_recovery(session, ctx, stuck)
     return error_text
+
+
+def print_recovery(session: Session, ctx: Context, stuck: list[Track]) -> None:
+    """How to end the runs that may be left, and only then delete the branch."""
+    for track in stuck:
+        if track.run_id:
+            log_err(f"gh run cancel {track.run_id} --repo {ctx.repo}")
+    unseen = [track.need.file for track in stuck if not track.run_id]
+    if unseen:
+        log_err(
+            f"no run was seen for {', '.join(unseen)}. GitHub can take minutes to list "
+            "one, so look until each has a run, or none has come after "
+            f"{ctx.deadlines['discovery']:.0f}s:"
+        )
+        log_err(
+            f"gh run list --repo {ctx.repo} --branch {session.branch} --event push "
+            "--json databaseId,workflowName,headSha,status,url"
+        )
+        log_err(
+            f"cancel each run whose headSha is {session.snapshot} and whose status is "
+            "not completed:"
+        )
+        log_err(f"gh run cancel <run-id> --repo {ctx.repo}")
+    if stuck:
+        log_err("delete the branch only when none of its runs is going any more:")
+    log_err(recover_command(session.branch, session.snapshot))
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -154,7 +154,9 @@ params = dict(
 endpoint = args[args.index("--method") + 2] if "--method" in args else ""
 # Only discovery names a branch; the green-tree lookup lists every run.
 discovering = endpoint.endswith("/runs") and "branch" in params
-if mode == "stall" and discovering:
+if mode == "stall" and discovering and not state.get("stalled"):
+    state["stalled"] = True
+    state_path.write_text(json.dumps(state))
     time.sleep(float(os.environ.get("STALL_SECONDS", "8")))
 repo = os.environ["GATE_REPO"]
 if endpoint == "repos/" + repo:
@@ -315,7 +317,7 @@ if args[:2] == ["run", "view"] or "/actions/runs/" in endpoint:
             mark = "\ufeff" if index == 0 else ""
             print(f"test (macos-latest)\tRun tests\t{mark}2026-12-22T03:29:01.3050690Z {line}")
         sys.exit(0)
-    if mode == "queued":
+    if mode in ("queued", "stall"):
         payload = run_payload(head_branch=branch, status="in_progress", conclusion="", jobs=[
             macos_job(conclusion="", status="in_progress", steps=[step("Set up job", "", "in_progress")]),
         ])
@@ -756,6 +758,11 @@ class GateTests(unittest.TestCase):
         self.assertTrue(deletes)
         self.assertTrue(any(f"refs/heads/ci/precommit/" in a for a in deletes[0] for a in [a]))
 
+    def assert_branch_kept(self, output: str) -> None:
+        self.assertIn("did not delete the remote branch", output)
+        for args in self.git_args():
+            self.assertFalse(args[0] == "push" and any(a.startswith(":") for a in args))
+
     def test_help(self) -> None:
         help_result = subprocess.run(
             [sys.executable, "-B", str(self.script), "--help"],
@@ -925,9 +932,14 @@ class GateTests(unittest.TestCase):
         self.assert_cleanup_delete()
 
     def test_api_error_does_not_pass(self) -> None:
-        result = self.run_gate(GH_MODE="api-error", BOB_MACOS_CI_DISCOVERY_SECONDS="2")
+        result = self.run_gate(
+            GH_MODE="api-error",
+            BOB_MACOS_CI_DISCOVERY_SECONDS="2",
+            BOB_MACOS_CI_CLEANUP_SECONDS="3",
+        )
         self.assertEqual(result.returncode, 2)
-        self.assert_cleanup_delete()
+        # No answer is not an empty answer: the pushed files may have a run.
+        self.assert_branch_kept(result.stderr)
 
     def test_malformed_json_never_passes(self) -> None:
         result = self.run_gate(GH_MODE="malformed")
@@ -1057,6 +1069,8 @@ class GateTests(unittest.TestCase):
             rest, _ = proc.communicate()
         output += rest
         self.assertEqual(proc.returncode, 2, output)
+        # The signal came before the first sight of the run, which is still going.
+        self.assertTrue((self.root / "cancelled.json").exists(), output)
         self.assert_cleanup_delete()
 
     def test_sigterm_during_push(self) -> None:
@@ -1347,6 +1361,11 @@ class World:
         # When each call that GitHub charges to the quota was made.
         self.spent: list[float] = []
         self.interrupt_after_push = False
+        # Origin turns the snapshot away, so no workflow starts.
+        self.push_fails = False
+        self.stopped: set[str] = set()
+        # Runs that were still going when this check deleted their branch.
+        self.orphans: list[str] = []
         # What other checks do, as (elapsed, action) pairs in order of time.
         self.events: list[tuple[float, Callable[[Any], Any]]] = []
         self.deleted: dict[str, float] = {}
@@ -1531,7 +1550,16 @@ class World:
             if not sha:
                 self.refs.pop(branch)
                 self.deleted[branch] = self.elapsed
+                self.orphans += [
+                    run.id
+                    for run in self.runs
+                    if run.identity["branch"] == branch
+                    and run.id not in self.stopped
+                    and self.elapsed < run.attempt.ended
+                ]
                 return ""
+            if self.push_fails:
+                return 1, "", "! [remote rejected] (declined)"
             self.refs[branch] = sha
             for run in self.plan:
                 run.identity.update(sha=sha, branch=branch)
@@ -1595,6 +1623,7 @@ class World:
         if args[:2] == ["run", "cancel"]:
             if self.record(run)["status"] == "completed":
                 return 1, "", "Cannot cancel a workflow run that is completed"
+            self.stopped.add(run.id)
             return ""
         if "--log-failed" in args:
             return ""
@@ -1675,6 +1704,7 @@ class WorldTests(unittest.TestCase):
     def check(self, code: int, *argv: str, kept: bool = False, **limits: int) -> str:
         got, output = self.world.check(*argv, **limits)
         self.assertEqual(got, code, output)
+        self.assertEqual(self.world.orphans, [], output)
         if "--landed" in argv:
             self.assertEqual(self.world.said("git", "push"), [])
             self.assertEqual(self.world.said("gh", "run", "cancel"), [])
@@ -1955,6 +1985,250 @@ class WorldTests(unittest.TestCase):
         self.world.interrupt_after_push = True
         self.assertIn("interrupted by SIGTERM", self.check(2))
         self.assertEqual(self.cancelled(), [run.id for run in self.world.plan])
+
+    def interrupt(self, workflows: int = 2, code: int = 2, **options: Any) -> str:
+        """A check that gets SIGTERM as soon as its push is done."""
+        self.world.interrupt_after_push = True
+        if workflows == 1:
+            self.world.gate_text = json.dumps({"workflows": TWO_WORKFLOWS["workflows"][1:]})
+            self.world.plan = self.world.plan[1:]
+        return self.check(code, **options)
+
+    def assert_recovery(self, output: str, unseen: tuple[str, ...], *stuck: Run) -> None:
+        """The output says which runs may be left and how to end them safely."""
+        ((branch, sha),) = set(self.world.refs.items()) - {("master", LANDED)}
+        ref = f"refs/heads/{branch}"
+        said = [line.removeprefix("macos-ci-check: ") for line in output.splitlines()]
+        for run in stuck:
+            self.assertIn(f"run https://github.com/{REPO}/actions/runs/{run.id}", said)
+        (start,) = [n for n, line in enumerate(said) if line.startswith("did not delete")]
+        said = said[start:]
+        steps = [
+            f"repository {REPO}",
+            f"remote branch {branch}",
+            f"snapshot SHA {SNAP}",
+            *(f"gh run cancel {run.id} --repo {REPO}" for run in stuck),
+        ]
+        if unseen:
+            steps += [
+                f"gh run list --repo {REPO} --branch {branch} --event push "
+                "--json databaseId,workflowName,headSha,status,url",
+                f"gh run cancel <run-id> --repo {REPO}",
+            ]
+        steps.append(
+            f"git ls-remote --heads origin {ref} && git push origin :{ref} "
+            f"--force-with-lease={ref}:{SNAP} && git ls-remote --heads origin {ref}"
+        )
+        self.assertEqual([line for line in said if line in steps], steps, output)
+        named = [line for line in said if line.startswith("no run was seen for ")]
+        self.assertEqual(len(named), 1 if unseen else 0, output)
+        for file in (CI, MAC) if unseen else ():
+            self.assertEqual(file in named[0], file in unseen, output)
+
+    def test_an_interrupt_before_a_run_is_listed_still_cancels_it(self) -> None:
+        for workflows in (1, 2):
+            for lag in (5, 60):
+                with self.subTest(workflows=workflows, lag=lag):
+                    self.setUp()
+                    self.plan_mac(Attempt(seconds=1800, macos=OK), listed_after=lag)
+                    self.interrupt(workflows)
+                    self.assertEqual(
+                        self.cancelled(), [run.id for run in self.world.plan]
+                    )
+                    self.assertEqual(len(self.world.deleted), 1)
+                    self.assertLess(self.world.elapsed, lag + 45)
+
+    def test_a_known_run_is_cancelled_before_the_search_goes_on(self) -> None:
+        self.plan_mac(Attempt(seconds=1800, macos=OK), listed_after=60)
+        cancels: list[float] = []
+        self.world.refuse = lambda args: (
+            cancels.append(self.world.elapsed) if args[:2] == ["run", "cancel"] else None
+        )
+        self.interrupt()
+        self.assertLess(cancels[0], 30)
+        self.assertGreater(cancels[1], 60)
+
+    def test_an_interrupt_with_a_spent_quota_keeps_the_branch(self) -> None:
+        for workflows in (1, 2):
+            with self.subTest(workflows=workflows):
+                self.setUp()
+                # GitHub says that the quota returns long after the cleanup time.
+                self.world.spend_quota(9, 1200)
+                self.world.refuse = self.after_push(self.world.refuse)
+                output = self.interrupt(workflows, kept=True)
+                unseen = (CI, MAC)[-workflows:]
+                self.assert_recovery(output, unseen)
+                # Asking again before the reset would only be refused again.
+                self.assertLess(self.world.elapsed, 40)
+                refusals = [args for args in self.world.said("gh", "api") if "-f" in args]
+                self.assertLessEqual(len(refusals) - workflows, workflows)
+
+    def after_push(self, refuse: Callable[[list[str]], Any]) -> Callable[[list[str]], Any]:
+        """The same refusals, but none before the snapshot is on origin."""
+        return lambda args: refuse(args) if self.snapshots() else None
+
+    def test_an_interrupt_waits_for_a_quota_that_resets_in_time(self) -> None:
+        self.world.spend_quota(9, 60)
+        self.world.refuse = self.after_push(self.world.refuse)
+        self.interrupt()
+        self.assertEqual(self.cancelled(), [run.id for run in self.world.plan])
+        self.assertGreater(self.world.elapsed, 60)
+        self.assertLess(self.world.elapsed, 130)
+
+    def test_a_search_that_never_answers_ends_with_the_cleanup_time(self) -> None:
+        def outage(args: list[str]) -> Any:
+            lists_mac = endpoint_of(args).endswith("/runs") and MAC in endpoint_of(args)
+            return refused(502, "Server Error") if lists_mac else None
+
+        for label, refuse, lag in (
+            ("outage", outage, 0),
+            ("late listing", lambda _args: None, 9000),
+        ):
+            for total in (None, 100):
+                with self.subTest(label, total=total):
+                    self.setUp()
+                    self.world.refuse = self.after_push(refuse)
+                    self.world.plan[0] = Run(CI, Attempt(seconds=1800, lint=OK))
+                    self.plan_mac(Attempt(seconds=9000, macos=OK), listed_after=lag)
+                    if total:
+                        output = self.check(2, kept=True, total=total)
+                    else:
+                        output = self.interrupt(kept=True)
+                    # The run that GitHub did show is gone, whatever hides the other.
+                    self.assertEqual(self.cancelled(), [self.world.plan[0].id])
+                    self.assert_recovery(output, (MAC,))
+                    self.assertLess(self.world.elapsed, (total or 20) + 125)
+                    searches = [
+                        args
+                        for args in self.world.said("gh", "api")
+                        if endpoint_of(args).endswith(f"/{MAC}/runs")
+                    ]
+                    self.assertGreater(len(searches), 5)
+
+    def test_a_listed_run_without_readable_jobs_is_still_cancelled(self) -> None:
+        spent = {"x_ratelimit_remaining": "0", "x_ratelimit_reset": str(int(START + 9000))}
+        for label, refusal in (
+            ("outage", refused(502, "Server Error")),
+            ("quota", refused(403, "API rate limit exceeded", **spent)),
+        ):
+            for position in (0, 1):
+                for cancel_works in (True, False):
+                    with self.subTest(label, position=position, cancel=cancel_works):
+                        self.setUp()
+                        hidden, other = (
+                            self.world.plan[position],
+                            self.world.plan[1 - position],
+                        )
+
+                        def refuse(args: list[str]) -> Any:
+                            jobs = endpoint_of(args).endswith(f"/{hidden.id}/jobs")
+                            cancel = args[:3] == ["run", "cancel", hidden.id]
+                            unwell = jobs or cancel and not cancel_works
+                            return refusal if unwell and hidden.id else None
+
+                        self.world.refuse = refuse
+                        output = self.interrupt(kept=not cancel_works)
+                        self.assertEqual(
+                            set(self.cancelled()), {hidden.id, other.id}
+                        )
+                        self.assertIn(other.id, self.world.stopped)
+                        self.assertLess(self.world.elapsed, 150)
+                        if cancel_works:
+                            self.assertEqual(len(self.world.deleted), 1)
+                        else:
+                            self.assert_recovery(output, (), hidden)
+
+    def test_a_run_with_another_identity_is_never_cancelled(self) -> None:
+        for listing in (
+            {"head_sha": "9" * 40},
+            {"head_branch": "ci/precommit/other"},
+            {"event": "workflow_dispatch"},
+            {"path": ".github/workflows/other.yml"},
+        ):
+            with self.subTest(listing):
+                self.setUp()
+                self.plan_mac(Attempt(seconds=1800, macos=OK), listing=listing)
+                output = self.interrupt(kept=True)
+                self.assertEqual(self.cancelled(), [self.world.plan[0].id])
+                self.assertNotIn(f"cancel {self.world.plan[1].id}", output)
+                self.assert_recovery(output, (MAC,))
+
+    def test_a_run_that_changes_identity_is_never_cancelled(self) -> None:
+        record = self.world.record
+
+        def viewed(run: Run) -> dict[str, Any]:
+            """The listing matches, but the run itself names another commit."""
+            found = record(run)
+            asked = endpoint_of(self.world.calls[-1][1:])
+            if run is self.world.plan[1] and asked.endswith(f"/runs/{run.id}"):
+                found["head_sha"] = "9" * 40
+            return found
+
+        with mock.patch.object(self.world, "record", viewed):
+            output = self.interrupt(kept=True)
+        self.assertEqual(self.cancelled(), [self.world.plan[0].id])
+        self.assert_recovery(output, (MAC,))
+
+    def test_only_a_full_search_with_clear_answers_rules_a_run_out(self) -> None:
+        def interrupt(runner: Any) -> None:
+            runner.handle_signal(signal.SIGTERM, None)
+
+        def outage(start: float, end: float) -> Callable[[list[str]], Any]:
+            return lambda args: (
+                refused(502, "Server Error")
+                if endpoint_of(args).endswith("/runs") and start < self.world.elapsed < end
+                else None
+            )
+
+        for label, refuse, events, kept in (
+            ("no run in the whole time", outage(0, 0), [], False),
+            ("no answer at the end", outage(200, 9000), [], True),
+            ("an answer during cleanup", outage(200, 350), [], False),
+            ("an earlier outage", outage(100, 200), [], False),
+            ("cut off early", outage(0, 0), [(100, interrupt)], True),
+            ("cut off just before the end", outage(0, 0), [(290, interrupt)], False),
+        ):
+            with self.subTest(label):
+                self.setUp()
+                self.world.plan = [Run(CI, Attempt(seconds=3000, lint=OK))]
+                self.world.refuse = self.after_push(refuse)
+                self.world.events = events
+                output = self.check(2, kept=kept)
+                self.assertEqual(self.cancelled(), [self.world.plan[0].id])
+                self.assertLess(self.world.elapsed, 330 + 125)
+                if kept:
+                    self.assert_recovery(output, (MAC,))
+                else:
+                    self.assertNotIn("recover with", output)
+
+    def test_a_push_that_never_landed_leaves_nothing_to_look_for(self) -> None:
+        for interrupted in (False, True):
+            for quota in (False, True):
+                with self.subTest(interrupted=interrupted, quota=quota):
+                    self.setUp()
+                    self.world.push_fails = True
+                    self.world.interrupt_after_push = interrupted
+                    if quota:
+                        self.world.spend_quota(9, 1200)
+                        self.world.refuse = self.after_push(self.world.refuse)
+                    output = self.check(2)
+                    self.assertNotIn("recover with", output)
+                    self.assertLess(self.world.elapsed, 40)
+
+    def test_a_moved_branch_is_never_deleted(self) -> None:
+        for lag, unseen in ((0, ()), (9000, (MAC,))):
+            with self.subTest(lag=lag):
+                self.setUp()
+                self.plan_mac(Attempt(seconds=1800, macos=OK), listed_after=lag)
+
+                def move(_runner: Any) -> None:
+                    (branch,) = set(self.world.refs) - {"master"}
+                    self.world.refs[branch] = "7" * 40
+
+                self.world.events = [(20, move)]
+                self.interrupt(kept=True)
+                self.assertEqual(self.world.deleted, {})
+                self.assertIn("7" * 40, self.world.refs.values())
 
     def test_missing_jobs_and_steps_are_unverified(self) -> None:
         self.plan_mac(Attempt(other=OK))
