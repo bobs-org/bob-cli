@@ -570,3 +570,46 @@ fn every_other_task_refuses_bullets_as_before() {
     assert!(report["question_filed"].is_null(), "{report}");
     assert_eq!(status(&off, "dev.md", "port"), 'x');
 }
+
+/// What the preview's rows say beside the answer mark, `None` elsewhere.
+fn answer_rows(report: &Value) -> Vec<Option<&str>> {
+    report["task_blocks"][0]["lines"]
+        .as_array()
+        .expect("lines")
+        .iter()
+        .map(|line| line["answer"]["text"].as_str())
+        .collect()
+}
+
+#[test]
+fn the_preview_says_which_row_is_the_answer() {
+    let bob = bob("draft-answer-row");
+    // The answer the task already has, and its detail.
+    assert_eq!(
+        answer_rows(&dry_run(&bob, "!dev:pair")),
+        [
+            None,
+            Some(
+                "**ANSWER:** *2026-12-21 08:00 · 🤖 athena.k3* — Run `bob pair`."
+            ),
+            None,
+        ]
+    );
+    let preview = dry_run(&bob, PORT);
+    assert_eq!(
+        answer_rows(&preview),
+        [
+            None,
+            Some(
+                "**ANSWER:** *2026-12-22 19:30* — Port 8080. · \
+                 [[question/which_port|❓ record]]"
+            ),
+            None,
+        ]
+    );
+    // The real run reports the same rows, and other tasks have no such key.
+    assert_eq!(captured(&bob, PORT)["task_blocks"], preview["task_blocks"]);
+    let plain = dry_run(&bob, "!dev:plain");
+    let lines = plain["task_blocks"][0]["lines"].as_array().expect("lines");
+    assert!(lines.iter().all(|line| line.get("answer").is_none()));
+}

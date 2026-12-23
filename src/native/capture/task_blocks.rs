@@ -845,39 +845,31 @@ impl TaskBlockTracker {
                     final_start,
                     clip_lines.marks_for(&target),
                 );
+                // Marks resolve against the same snapshots: removed rows
+                // read the before note, every other row the final note.
+                // Pomodoro and record previews share this line model but
+                // never mark non-task headings.
                 let before_snapshot = (!created && !before_block.is_empty())
                     .then_some(ReqSnapshot {
                         contents: &before_note,
                         start: before_start,
                         settings: &settings,
                     });
-                annotate_req_lines(
-                    &mut lines,
-                    before_snapshot,
-                    Some(ReqSnapshot {
-                        contents: &final_text,
-                        start: final_start,
-                        settings: &settings,
-                    }),
-                );
-                // Drawer headers resolve against the same snapshots:
-                // removed rows read the before note, every other row the
-                // final note. Pomodoro and record previews share this
-                // line model but never mark non-task headings.
+                let after_snapshot = Some(ReqSnapshot {
+                    contents: &final_text,
+                    start: final_start,
+                    settings: &settings,
+                });
+                annotate_req_lines(&mut lines, before_snapshot, after_snapshot);
                 annotate_drawer_lines(
                     &mut lines,
-                    (!created && !before_block.is_empty()).then_some(
-                        ReqSnapshot {
-                            contents: &before_note,
-                            start: before_start,
-                            settings: &settings,
-                        },
-                    ),
-                    Some(ReqSnapshot {
-                        contents: &final_text,
-                        start: final_start,
-                        settings: &settings,
-                    }),
+                    before_snapshot,
+                    after_snapshot,
+                );
+                annotate_answer_lines(
+                    &mut lines,
+                    before_snapshot,
+                    after_snapshot,
                 );
                 ordered.push((
                     ordinal,

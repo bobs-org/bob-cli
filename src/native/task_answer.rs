@@ -16,7 +16,7 @@
 //!
 //! This module is pure: no filesystem, no clock.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     capture::list_item_body,
@@ -53,6 +53,47 @@ fn marker_range(line: &str) -> Option<std::ops::Range<usize>> {
 /// a task is one; callers that see deeper lines check the parent first.
 pub(crate) fn is_answer_text(line: &str) -> bool {
     marker_range(line).is_some()
+}
+
+/// What an answer bullet says once a mark stands in for its list marker and
+/// emoji: the label and everything after it. `None` for any other line.
+pub(crate) fn answer_row_text(line: &str) -> Option<&str> {
+    let (content, _) = split_line_ending(line);
+    let marker = marker_range(content)?;
+    let label = content[marker.clone()].find(ANSWER_LABEL)?;
+    Some(&content[marker.start + label..])
+}
+
+/// Whether physical line `index` is a task's answer bullet: a live direct
+/// child with the text of one.
+fn is_answer_head(lines: &[&str], scan: &NoteTaskScan, index: usize) -> bool {
+    scan.markdown.lines.get(index).is_some_and(|info| {
+        info.live
+            && scan.task_at(index).is_none()
+            && info
+                .parent
+                .is_some_and(|parent| scan.task_at(parent).is_some())
+            && is_answer_text(lines[index])
+    })
+}
+
+/// Every answer bullet in the note by its zero-based line, with its
+/// [`answer_row_text`]. `lines` are the physical lines `scan` was built from.
+pub(crate) fn answer_heads<'a>(
+    lines: &[&'a str],
+    scan: &NoteTaskScan,
+) -> BTreeMap<usize, &'a str> {
+    lines
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| is_answer_head(lines, scan, *index))
+        .filter_map(|(index, line)| Some((index, answer_row_text(line)?)))
+        .collect()
+}
+
+/// Whether any line could hold an answer, without reading the structure.
+pub(crate) fn may_hold_answer(contents: &str) -> bool {
+    contents.contains(ANSWER_LABEL)
 }
 
 /// Whether a direct child with this text stays above the managed links: the
@@ -109,10 +150,8 @@ pub(crate) fn answer_lines(
         let (inside, head) = match (info.parent, info.fence) {
             _ if scan.task_at(index).is_some() => (false, false),
             (Some(parent), _) if found.contains(&parent) => (true, false),
-            (Some(parent), _) => {
-                let head = info.live
-                    && scan.task_at(parent).is_some()
-                    && is_answer_text(line);
+            (Some(_), _) => {
+                let head = is_answer_head(lines, scan, index);
                 (head, head)
             }
             (None, Some(fence)) => {

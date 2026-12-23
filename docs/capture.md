@@ -11042,6 +11042,10 @@ Field rules:
   appears on `section_blocks[].lines[]` and `note_files[].lines[]` when
   those lines are requirements. Clients draw the diamond from `req` and
   never infer it from `[ ]`.
+- Additive `answer: {text}` marks the row of a `task_blocks` task that holds its
+  [answer](task-anatomy.md#answer), read from the same snapshots as `req`. `text` is
+  the row after its bullet and emoji, from `**ANSWER:**` on. Clients draw the
+  answer's mark in their place and never look for the emoji.
 - The diff is cumulative against the note before the capture. If the same
   draft also rewrites the parent's task line (for example, a task toggle
   of the same task), the task line shows as `changed` with its `before`

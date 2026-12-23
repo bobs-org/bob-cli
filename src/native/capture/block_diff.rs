@@ -47,6 +47,13 @@ pub(super) struct BlockLineJson {
     /// never infer it from `**`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) drawer: Option<DrawerLineJson>,
+    /// Answer annotation from the recognizer
+    /// ([`task_answer`](crate::native::task_answer)). Present only on a
+    /// task's answer bullet, so unrelated output stays byte-identical.
+    /// Clients draw the A mark from this object and never infer it from the
+    /// emoji.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) answer: Option<AnswerLineJson>,
 }
 
 /// Which `%c` site wrote one block row: `item` is the 0-based batch item
@@ -68,6 +75,13 @@ pub(super) struct DrawerLineJson {
     pub(super) empty: bool,
 }
 
+/// One answer bullet in a task preview: what the row says beside the mark
+/// that replaces its list marker and emoji.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct AnswerLineJson {
+    pub(super) text: String,
+}
+
 impl BlockLineJson {
     pub(super) fn new(
         text: String,
@@ -85,6 +99,7 @@ impl BlockLineJson {
             clip: None,
             req: None,
             drawer: None,
+            answer: None,
         }
     }
 }
@@ -408,6 +423,7 @@ pub(super) fn pair_lines(
 
 /// Snapshot the recognizer uses for one side of a block diff: the whole
 /// note text plus the 0-based start of this block inside it.
+#[derive(Clone, Copy)]
 pub(super) struct ReqSnapshot<'a> {
     pub(super) contents: &'a str,
     pub(super) start: usize,
@@ -453,100 +469,98 @@ pub(super) fn drawer_line_map(
     map
 }
 
-/// Fill `drawer` from the recognizer. Unchanged, added, and changed rows
-/// use the after snapshot; removed rows use the before snapshot.
+/// Map of 0-based note line index → answer annotation, built from one
+/// recognizer pass. A note without an answer is not scanned.
+fn answer_line_map(
+    contents: &str,
+    settings: &note_tasks::NoteTaskSettings,
+) -> BTreeMap<usize, AnswerLineJson> {
+    use crate::native::task_answer;
+    if !task_answer::may_hold_answer(contents) {
+        return BTreeMap::new();
+    }
+    let lines: Vec<&str> = contents.lines().collect();
+    task_answer::answer_heads(&lines, &note_tasks::scan(contents, settings))
+        .into_iter()
+        .map(|(line, text)| {
+            let text = text.to_owned();
+            (line, AnswerLineJson { text })
+        })
+        .collect()
+}
+
+/// Give each row the annotation of the note line it shows. Unchanged, added,
+/// and changed rows use the after snapshot; removed rows use the before
+/// snapshot.
+fn annotate_lines<T: Clone>(
+    lines: &mut [BlockLineJson],
+    before: Option<ReqSnapshot<'_>>,
+    after: Option<ReqSnapshot<'_>>,
+    map: impl Fn(&str, &note_tasks::NoteTaskSettings) -> BTreeMap<usize, T>,
+    set: impl Fn(&mut BlockLineJson, Option<T>),
+) {
+    let side = |snapshot: Option<ReqSnapshot<'_>>| {
+        snapshot.map(|snapshot| {
+            (snapshot.start, map(snapshot.contents, snapshot.settings))
+        })
+    };
+    let (before, after) = (side(before), side(after));
+    let mut before_index = 0usize;
+    let mut after_index = 0usize;
+    for row in lines {
+        let removed = row.change == BlockLineChange::Removed;
+        let (side, index) = match removed {
+            true => (&before, before_index),
+            false => (&after, after_index),
+        };
+        if let Some((start, map)) = side {
+            set(row, map.get(&(start + index)).cloned());
+        }
+        if row.change != BlockLineChange::Added {
+            before_index += 1;
+        }
+        if !removed {
+            after_index += 1;
+        }
+    }
+}
+
+/// Fill `drawer` from the recognizer.
 pub(super) fn annotate_drawer_lines(
     lines: &mut [BlockLineJson],
     before: Option<ReqSnapshot<'_>>,
     after: Option<ReqSnapshot<'_>>,
 ) {
-    let before_map = before
-        .as_ref()
-        .map(|snapshot| drawer_line_map(snapshot.contents, snapshot.settings));
-    let after_map = after
-        .as_ref()
-        .map(|snapshot| drawer_line_map(snapshot.contents, snapshot.settings));
-    let before_start =
-        before.as_ref().map(|snapshot| snapshot.start).unwrap_or(0);
-    let after_start =
-        after.as_ref().map(|snapshot| snapshot.start).unwrap_or(0);
-    let mut before_index = 0usize;
-    let mut after_index = 0usize;
-    for row in lines {
-        match row.change {
-            BlockLineChange::Removed => {
-                if let Some(map) = before_map.as_ref() {
-                    row.drawer =
-                        map.get(&(before_start + before_index)).cloned();
-                }
-                before_index += 1;
-            }
-            BlockLineChange::Added => {
-                if let Some(map) = after_map.as_ref() {
-                    row.drawer = map.get(&(after_start + after_index)).cloned();
-                }
-                after_index += 1;
-            }
-            BlockLineChange::Unchanged | BlockLineChange::Changed => {
-                if let Some(map) = after_map.as_ref() {
-                    row.drawer = map.get(&(after_start + after_index)).cloned();
-                }
-                before_index += 1;
-                after_index += 1;
-            }
-        }
-    }
+    annotate_lines(lines, before, after, drawer_line_map, |row, drawer| {
+        row.drawer = drawer;
+    });
 }
 
-/// Fill `req` from the recognizer. Unchanged, added, and changed rows
-/// use the after snapshot; removed rows use the before snapshot. Owner
-/// done → met and owner cancelled → moot follow from those snapshots.
+/// Fill `answer` from the recognizer.
+pub(super) fn annotate_answer_lines(
+    lines: &mut [BlockLineJson],
+    before: Option<ReqSnapshot<'_>>,
+    after: Option<ReqSnapshot<'_>>,
+) {
+    annotate_lines(lines, before, after, answer_line_map, |row, answer| {
+        row.answer = answer;
+    });
+}
+
+/// Fill `req` from the recognizer. Owner done → met and owner cancelled →
+/// moot follow from the snapshots.
 pub(super) fn annotate_req_lines(
     lines: &mut [BlockLineJson],
     before: Option<ReqSnapshot<'_>>,
     after: Option<ReqSnapshot<'_>>,
 ) {
-    let before_map = before.as_ref().map(|snapshot| {
-        crate::native::task_reqs::req_line_map(
-            snapshot.contents,
-            snapshot.settings,
-        )
-    });
-    let after_map = after.as_ref().map(|snapshot| {
-        crate::native::task_reqs::req_line_map(
-            snapshot.contents,
-            snapshot.settings,
-        )
-    });
-    let before_start =
-        before.as_ref().map(|snapshot| snapshot.start).unwrap_or(0);
-    let after_start =
-        after.as_ref().map(|snapshot| snapshot.start).unwrap_or(0);
-    let mut before_index = 0usize;
-    let mut after_index = 0usize;
-    for row in lines {
-        match row.change {
-            BlockLineChange::Removed => {
-                if let Some(map) = before_map.as_ref() {
-                    row.req = map.get(&(before_start + before_index)).cloned();
-                }
-                before_index += 1;
-            }
-            BlockLineChange::Added => {
-                if let Some(map) = after_map.as_ref() {
-                    row.req = map.get(&(after_start + after_index)).cloned();
-                }
-                after_index += 1;
-            }
-            BlockLineChange::Unchanged | BlockLineChange::Changed => {
-                if let Some(map) = after_map.as_ref() {
-                    row.req = map.get(&(after_start + after_index)).cloned();
-                }
-                before_index += 1;
-                after_index += 1;
-            }
-        }
-    }
+    annotate_lines(
+        lines,
+        before,
+        after,
+        crate::native::task_reqs::req_line_map,
+        |row, req| row.req = req,
+    );
 }
 
 #[cfg(test)]
@@ -909,5 +923,63 @@ mod tests {
         let settings = settings();
         let contents = "- [ ] #task Owner ^ex\n- NOTES\n\t- old note\n";
         assert!(drawer_line_map(contents, &settings).is_empty());
+    }
+
+    #[test]
+    fn annotate_answer_lines_marks_only_a_direct_answer() {
+        let settings = settings();
+        let before =
+            concat!("- [ ] #task Owner ^ex\n", "\t- 🅰️ **ANSWER:** Old.\n",);
+        let after = concat!(
+            "- [x] #task Owner ^ex\r\n",
+            "\t- 🅰️ **ANSWER:** *2026-12-22 19:30* — New.\r\n",
+            "\t\t- 🅰️ **ANSWER:** a detail\r\n",
+            "\t- `🅰️ **ANSWER:**` in code\r\n",
+        );
+        let block = |text: &str| -> Vec<String> {
+            text.lines().map(str::to_owned).collect()
+        };
+        let mut lines = pair_lines(
+            &block(before)[..1],
+            &[0],
+            &block(after),
+            &[0, 1, 2, 1],
+            false,
+        );
+        lines.push(BlockLineJson::new(
+            "\t- 🅰️ **ANSWER:** Old.".to_owned(),
+            1,
+            BlockLineChange::Removed,
+            None,
+        ));
+        let snapshot = |contents| {
+            Some(ReqSnapshot {
+                contents,
+                start: 0,
+                settings: &settings,
+            })
+        };
+        annotate_answer_lines(&mut lines, snapshot(before), snapshot(after));
+        let answers: Vec<_> = lines
+            .iter()
+            .map(|row| row.answer.as_ref().map(|answer| answer.text.as_str()))
+            .collect();
+        assert_eq!(
+            answers,
+            [
+                None,
+                Some("**ANSWER:** *2026-12-22 19:30* — New."),
+                None,
+                None,
+                Some("**ANSWER:** Old."),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_note_without_an_answer_is_not_scanned_for_one() {
+        let settings = settings();
+        let contents = "- [ ] #task Owner ^ex\n\t- A note\n";
+        assert!(answer_line_map(contents, &settings).is_empty());
     }
 }
