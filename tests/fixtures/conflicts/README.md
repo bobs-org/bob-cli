@@ -17,14 +17,24 @@ copies of these files. Everything in them is made up; never add text from a real
 | `undo.json`     | nothing open after an answer that can be taken back                 |
 | `error.json`    | a failure, with exit code 1                                         |
 
-`shared_fixtures_are_what_the_command_prints` in `tests/cli/conflicts.rs` makes all but the
-last three with real syncs and compares them, after swapping IDs, times and paths for fixed
-ones. `queue.json` and `undo.json` are written by hand until `bob conflicts` can print
-them. A unit test in `src/native/conflicts/report.rs` reads every file with Bob's own
-types.
+`answers/` has what `bob conflicts resolve` and `bob conflicts undo` print with `-f json`
+([contract](../../../docs/conflicts.md#answer-json)), all about the conflict in `edit.json`:
+
+| File                    | Shows                                                       |
+| ----------------------- | ----------------------------------------------------------- |
+| `answers/preview.json`  | `resolve -c restore -d`: what it would do, nothing written  |
+| `answers/resolved.json` | the same answer given, with the receipt that takes it back  |
+| `answers/stale.json`    | an answer to a list that has changed since, with exit code 3 |
+| `answers/undone.json`   | that answer taken back                                      |
+
+Real syncs and answers make every file but two, and compare it after swapping IDs, times and
+paths for fixed ones: `shared_fixtures_are_what_the_command_prints` in
+`tests/cli/conflicts.rs`, and `shared_fixtures_are_what_the_commands_print` in
+`tests/cli/conflict_answers.rs`. `queue.json` and `error.json` are written by hand. A unit
+test in `src/native/conflicts/report.rs` reads every list with Bob's own types.
 
 After a deliberate change, rewrite the generated files and read the diff:
 
 ```bash
-BOB_UPDATE_GOLDENS=1 cargo test --test cli conflicts::shared_fixtures
+BOB_UPDATE_GOLDENS=1 cargo test --test cli shared_fixtures_are_what_the_command
 ```

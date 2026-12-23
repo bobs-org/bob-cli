@@ -1,10 +1,10 @@
 # Conflicts: what sync set aside
 
 A **conflict** is one change that is not in your vault although somebody made it, and that
-nobody has decided about. `bob conflicts` lists them. The list is read-only: it never
-changes a note, a journal, or the Git index.
+nobody has decided about. `bob conflicts` lists them, `bob conflicts resolve` puts a change
+back or leaves the note as it is, and `bob conflicts undo` takes the last answer back.
 
-This page is the contract for the command, its JSON, and what opens and closes a conflict.
+This page is the contract for the commands, their JSON, and what opens and closes a conflict.
 How sync decides what to keep is in [Conflict policy](vault-git-sync.md#conflict-policy).
 The code is `src/native/conflicts/`.
 
@@ -24,8 +24,9 @@ kept a [journal](vault-git-sync.md#conflict-journal) are not listed.
 
 ## When one closes
 
-A conflict closes by itself when its change is in the vault again, by any route: retyped,
-pasted, undone in the editor, or synced from another machine. It leaves the list at once.
+[An answer](#bob-conflicts-resolve) closes a conflict. It also closes by itself when its
+change is in the vault again, by any route: retyped, pasted, undone in the editor, or
+synced from another machine. It leaves the list at once.
 The next `bob vault-sync` saves that as an answer, so a later edit of the same line does
 not bring it back.
 
@@ -48,7 +49,8 @@ If two machines answered one conflict differently before they synced, it opens a
 
 ## `bob conflicts`
 
-`bob conflicts` is short for `bob conflicts list`.
+`bob conflicts` is short for `bob conflicts list`. It is read-only: it never changes a note,
+a journal, or the Git index.
 
 | Option | Meaning |
 | --- | --- |
@@ -61,6 +63,94 @@ stopped. 1 means that the vault or a journal cannot be read, and 2 is a usage er
 
 A stopped sync comes first, even when nothing is open. With nothing open the command reads
 the journals and the sync status, and no notes.
+
+## `bob conflicts resolve`
+
+```bash
+bob conflicts resolve -i c-4f1a90b2c7d3            # the default choice
+bob conflicts resolve -i c-4f1a90b2c7d3 -c keep    # leave the note as it is
+bob conflicts resolve -A -d                        # preview every safe restore
+bob conflicts resolve -A -R 5b0e7d2c9a1f4e63       # make them
+```
+
+| Option | Meaning |
+| --- | --- |
+| `-A`, `--all` | Restore every lost task marked `bulk_safe`. The rest stays open, and the output says how many are left |
+| `-b`, `--bob-dir DIR` | The vault |
+| `-c`, `--choice CHOICE` | `restore`, `keep`, or `delete`. Without it each conflict gets its `default` |
+| `-d`, `--dry-run` | Show what would change, and the revision to send with the answer. Writes nothing |
+| `-f`, `--format FORMAT` | `human` (default) or `json` |
+| `-i`, `--id ID` | The conflict. Repeat it to answer several with one choice |
+| `-R`, `--revision REVISION` | The list you saw. Needed for several conflicts, for a choice that replaces or deletes something, and with `-f json` |
+
+### What an answer does
+
+Only the `choices` a conflict lists can be made. Bob plans each one while it makes the list,
+so what is offered works. Where it would have to guess, only `keep` is offered and `reason`
+says why. Compare the two versions and edit the note by hand then, and the conflict closes
+by itself.
+
+| Conflict | `restore` | Not offered when |
+| --- | --- | --- |
+| A lost task | Puts the whole task [where it was](#where-a-task-goes) | Its ID is taken, or its place is gone. A lost Google event is [the calendar's](gcal.md#reset-a-day-f) |
+| An incomplete task | Adds what the lost version had and the task does not | What is there was changed in another way |
+| An edit | Makes the same edit to the block as it is now, so later edits stay | The same words were edited since, or more than one block could be meant |
+| A move | Moves the block as it is now | The place it moved to is gone |
+| A file, or a note replaced as a whole | Writes the other version, byte for byte | The file has changed since sync kept it |
+
+`delete` takes out the block or the file that the other side had deleted. A file must not
+have changed since, and a heading must have nothing under it. `keep` changes no note and
+only records the answer. Links are never redirected.
+
+### Where a task goes
+
+A task goes back under its old heading and its old parent task: below the nearest task that
+was above it and is still there, else above the nearest one that was below it, else to the
+top. When an area or project note no longer has that heading, a top-level task goes in with
+the other tasks, as a new one would. `reason` says so, and `-A` leaves it alone. Counts and
+status lanes are brought up to date in the same write.
+
+`-A` also leaves alone what needs a look first: edits and deletions, a task tagged for an
+agent, a task whose title is still in the note, and everything under Recently removed.
+
+### When nothing is written
+
+An answer holds the vault lock and checks everything again. It lands completely or not at
+all: the notes, the answers, and what undo needs are one local commit, and the next
+`bob vault-sync` publishes it. Other edited or staged files stay as they are.
+
+| Exit code | `error.code` | Meaning |
+| --- | --- | --- |
+| 1 | `sync_halted`, `lock_busy` | A merge is unfinished, or a sync is running |
+| 1 | `clobbered_note` | The note has just been overwritten with another note's text. Run `bob vault-sync` first |
+| 1 | `git_busy`, `recovery_pending`, `not_a_worktree`, `unsafe_path`, `verify_failed`, `io`, `io_error` | The commit could not be made. Nothing changed |
+| 1 | `vault_unusable`, `journal_unreadable`, `internal` | As for [the list](#json) |
+| 2 | `agent_refused` | [An agent](#agents) asked |
+| 2 | `revision_required`, `receipt_required` | Say which list or answer this is about |
+| 2 | `choice_unavailable` | The conflict does not offer that choice |
+| 2 | `nothing_safe` | `-A` found nothing that can go back unseen |
+| 2 | `nothing_to_undo`, `unknown_receipt` | No answer was given here, or not that one |
+| 3 | `stale_note` | The list or a note is not what `-R` names. Look again |
+| 3 | `not_open` | The conflict was answered, or closed by itself |
+| 3 | `superseded_receipt` | Another answer came after this one |
+| 3 | `overlapping_edit` | The lines the answer wrote were edited since |
+
+One stale conflict refuses the whole selection.
+
+## `bob conflicts undo`
+
+`bob conflicts undo` takes back the last answer given on this machine, with every conflict it
+was about, and opens them again. `-r`, `--receipt` refuses unless that is the last answer.
+Run it again to take back the one before.
+
+An untouched note reads as it did before, byte for byte, also after a sync or a restart.
+Later edits elsewhere in the note stay. If one is in the same place, or another machine has
+answered since, nothing is written and the message says why. Undoing `keep` changes no note.
+
+## Agents
+
+An agent can run `bob conflicts`, but `resolve` and `undo` refuse it, also with `-d`. What
+sync set aside is the user's work, so the user decides.
 
 ## Notifications
 
@@ -91,13 +181,10 @@ Every field below is always there. "Or null" says which ones can be empty.
 | `counts` | `open`, which is the sum of `tasks`, `edits`, and `files`; and `removed`, counted also without `-r`. `edits` includes deletions and held changes. Without `-r`, `removed` can still count a task that is back but not synced yet |
 | `sync` | Whether [sync is running](#sync-state) |
 | `revision` | A name for exactly this list: its rows, their choices, and the version of each note. Send it back with an answer, so an answer to an older list is noticed |
-| `undo` | The last answer given on this machine that can be taken back, or null: `receipt`, `label`, `at`, and `ids` |
+| `undo` | The last [answer](#bob-conflicts-undo) given on this machine, or null: `receipt`, `label`, `at`, and `ids`. It is null once another machine has answered one of them |
 | `items` | The open [conflicts](#items): lost tasks first, then edits, then files, each newest first |
 | `removed` | Recently removed tasks in the same shape. Empty without `-r` |
 | `warnings` | Journal lines that cannot be read, and other gaps in the evidence |
-
-No command gives an answer yet, so `undo` is always null for now, and `choices` says what
-there will be to choose.
 
 A failure prints `ok: false`, `schema_version`, and `error` with a `code` and a `message`:
 
@@ -137,12 +224,12 @@ A failure prints `ok: false`, `schema_version`, and `error` with a `code` and a 
 | `note_revision` | Names the note's current text, or null when there is no note |
 | `copy` | Vault-relative path of a complete copy, or null |
 | `inspect` | A read-only shell command that prints the version behind the change, or null |
-| `bulk_safe` | Whether restoring it only adds something, so that it can be restored together with others |
+| `bulk_safe` | Whether `resolve -A` restores it: it only adds something, in a place that is certain |
 | `rows` | The lines to draw |
 | `before`, `current`, `set_aside` | The whole block before both changes, in the note now, and as set aside. Each can be null. A null `set_aside` wants the block gone |
 | `set_aside_where` | For a move, the heading it wanted, else null |
 | `linked_from` | Notes that link to the task |
-| `choices` | What can be answered: `key`, `label`, `destructive`, and `warning` or null |
+| `choices` | What [`resolve -c`](#bob-conflicts-resolve) takes: `key`, `label`, `destructive`, and `warning` or null |
 | `default` | The `key` to preselect. It never takes anything out of the vault |
 | `reason` | Why there is less to choose from than usual, or null |
 
@@ -158,3 +245,23 @@ to do a task again.
 Clients must accept new values of `kind`, `change`, `cause`, `label`, and `key`, and draw a
 row they do not know from its `label`, `title`, `rows`, and `choices`. A new field can
 appear within schema 1. Removing one, or changing what it means, needs schema 2.
+
+### Answer JSON
+
+`bob conflicts resolve -f json` needs `-R`, and `bob conflicts undo -f json` needs `-r`. Both
+come from the list the client shows. They print one object:
+
+| Field | Meaning |
+| --- | --- |
+| `ok`, `schema_version` | `true` and `1` |
+| `dry_run` | Whether this is a preview, with nothing written |
+| `label` | What was done, as a sentence without a period, such as `Restored "Order seed trays" in garden` |
+| `receipt` | `r-…`, what `undo -r` takes. Null for a preview and for an undo |
+| `revision` | The list this answered. A preview says what to send with `-R`. Null for an undo |
+| `answered` | One entry per conflict: `id`, `title`, `path`, `choice`, and `line`. `line` is where the block is afterwards, so a client can put the cursor there, or null when it is gone. After an undo `choice` is null |
+| `files` | One entry per changed file: `path`, `action` (`create`, `update`, or `delete`), and `rows` as [above](#items). `rows` is empty for a file that is not text |
+| `remaining` | How many conflicts are open afterwards |
+
+An error has the shape of [the list's](#json), with the codes under
+[When nothing is written](#when-nothing-is-written). After exit code 3 a client reads the
+list again and shows what changed. It never repeats the answer by itself.

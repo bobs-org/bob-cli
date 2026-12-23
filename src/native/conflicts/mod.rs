@@ -4,7 +4,8 @@
 //! `vault_sync` records them in the conflict journal. This module reads the
 //! journals of all hosts back ([`fold`]), checks what the vault says today
 //! ([`evidence`]), and describes what is still open to people and clients
-//! ([`report`], [`cli`]). It never writes.
+//! ([`report`], [`cli`]). [`apply`] works out what making a change would do,
+//! and [`answer`] is the only part that writes.
 
 use std::{collections::BTreeSet, fs, io, path::Path};
 
@@ -14,6 +15,8 @@ use super::{
     vault_sync::{self, SyncHealth},
 };
 
+mod answer;
+mod apply;
 pub(crate) mod cli;
 mod evidence;
 mod fold;
@@ -23,59 +26,117 @@ pub(super) use evidence::Evidence;
 pub(super) use fold::{read, Change, Ledger, State};
 pub(super) use report::{note_name, Item, Kind};
 
-use report::{Counts, Report, SCHEMA_VERSION};
+use report::{Counts, Report, Undo, SCHEMA_VERSION};
 
 /// The journals, with every open change checked against the vault.
 pub(super) struct Standing {
     pub(super) ledger: Ledger,
-    pub(super) warnings: Vec<String>,
     /// Open changes the vault does not have, as they are reported.
     pub(super) items: Vec<Item>,
     /// Open changes the vault has again. Sync answers them for good.
     pub(super) fixed: Vec<Change>,
 }
 
+/// Everything the journals and the vault say about what is open right now.
+struct Survey<'a> {
+    ledger: Ledger,
+    evidence: Evidence<'a>,
+    warnings: Vec<String>,
+    /// Open changes the vault does not have, and how each is reported.
+    open: Vec<Change>,
+    items: Vec<Item>,
+    /// Open changes the vault has again.
+    fixed: Vec<Change>,
+    /// Recently removed tasks, in the same way. Empty unless asked for.
+    taken: Vec<Change>,
+    removed: Vec<Item>,
+}
+
+impl Survey<'_> {
+    fn find(&self, id: &str) -> Option<(&Item, &Change)> {
+        let item = self
+            .items
+            .iter()
+            .chain(&self.removed)
+            .find(|item| item.id == id)?;
+        let change = self
+            .open
+            .iter()
+            .chain(&self.taken)
+            .find(|change| change.opened.id == id)?;
+        Some((item, change))
+    }
+}
+
 /// Read the journals, and look at the vault only when something is open.
-pub(super) fn standing(
-    vault: &Path,
-    child_env: &ChildEnv,
-) -> io::Result<Standing> {
+fn survey<'a>(
+    vault: &'a Path,
+    child_env: &'a ChildEnv,
+    with_removed: bool,
+) -> io::Result<Survey<'a>> {
     let ledger = fold::read(vault)?;
     let mut warnings = ledger.warnings.clone();
     let open = ledger
         .changes
         .iter()
         .filter(|change| change.state != State::Answered)
+        .cloned()
         .collect::<Vec<_>>();
-    let mut items = Vec::new();
-    let mut fixed = Vec::new();
-    if !open.is_empty() {
-        let evidence = Evidence::gather(
-            vault,
-            child_env,
-            open.iter().map(|change| &change.opened.record),
-        );
-        for change in open {
-            // Two people disagreeing is for a person to settle, even when
-            // one of the answers is what the note says.
-            if change.state == State::Open
-                && evidence.is_settled(&change.opened.record)
-            {
-                if evidence.is_merged(&change.opened.record) {
-                    fixed.push(change.clone());
-                }
-            } else {
-                items.push(report::item(vault, &evidence, change));
-            }
-        }
-        warnings.extend(evidence.warnings);
-    }
+    let mut taken = match with_removed {
+        true => recently_removed(&ledger).into_iter().cloned().collect(),
+        false => Vec::new(),
+    };
+    let evidence = Evidence::gather(
+        vault,
+        child_env,
+        open.iter()
+            .chain(&taken)
+            .map(|change| &change.opened.record),
+    );
+    warnings.extend(evidence.warnings.iter().cloned());
+    // Two people disagreeing is for a person to settle, even when one of the
+    // answers is what the note says.
+    let (settled, open) = open.into_iter().partition::<Vec<_>, _>(|change| {
+        change.state == State::Open
+            && evidence.is_settled(&change.opened.record)
+    });
+    let fixed = settled
+        .into_iter()
+        .filter(|change| evidence.is_merged(&change.opened.record))
+        .collect();
+    taken.retain(|change| !evidence.is_settled(&change.opened.record));
+    let mut items = open
+        .iter()
+        .map(|change| report::item(vault, &evidence, change))
+        .collect::<Vec<_>>();
     report::sort(&mut items);
-    Ok(Standing {
+    let mut removed = taken
+        .iter()
+        .map(|change| report::removed_item(vault, &evidence, change))
+        .collect::<Vec<_>>();
+    report::sort(&mut removed);
+    Ok(Survey {
         ledger,
+        evidence,
         warnings,
+        open,
         items,
         fixed,
+        taken,
+        removed,
+    })
+}
+
+/// What sync and its notifications need to know.
+pub(super) fn standing(
+    vault: &Path,
+    child_env: &ChildEnv,
+) -> io::Result<Standing> {
+    let survey = survey(vault, child_env, false)?;
+    Ok(Standing {
+        ledger: survey.ledger,
+        items: survey.items,
+        fixed: survey.fixed,
     })
 }
 
@@ -136,35 +197,39 @@ fn build_report(
     with_removed: bool,
 ) -> io::Result<Report> {
     let sync: SyncHealth = vault_sync::health(vault);
-    let standing = standing(vault, child_env)?;
-    let candidates = recently_removed(&standing.ledger);
-    let mut warnings = standing.warnings;
-    let mut removed = Vec::new();
-    let mut count = candidates.len();
-    if with_removed && !candidates.is_empty() {
-        let evidence = Evidence::gather(
-            vault,
-            child_env,
-            candidates.iter().map(|change| &change.opened.record),
-        );
-        removed = candidates
-            .into_iter()
-            .filter(|change| !evidence.is_settled(&change.opened.record))
-            .map(|change| report::removed_item(vault, &evidence, change))
-            .collect();
-        report::sort(&mut removed);
-        count = removed.len();
-        warnings.extend(evidence.warnings);
-    }
+    let survey = survey(vault, child_env, with_removed)?;
+    let removed = match with_removed {
+        true => survey.removed.len(),
+        false => recently_removed(&survey.ledger).len(),
+    };
     Ok(Report {
         ok: true,
         schema_version: SCHEMA_VERSION,
-        counts: Counts::of(&standing.items, count),
+        counts: Counts::of(&survey.items, removed),
         sync,
-        revision: report::revision(&standing.items, &removed),
-        undo: None,
-        items: standing.items,
-        removed,
-        warnings,
+        revision: report::revision(&survey.items, &survey.removed),
+        undo: undo(&survey.ledger),
+        items: survey.items,
+        removed: survey.removed,
+        warnings: survey.warnings,
+    })
+}
+
+/// The last answer of this machine, unless something was answered over it.
+fn undo(ledger: &Ledger) -> Option<Undo> {
+    if ledger.applied.is_empty() {
+        return None;
+    }
+    let answer = ledger.last_answer(&vault_sync::hostname_slug())?;
+    ledger.answered_by(answer)?;
+    Some(Undo {
+        receipt: answer.id.clone(),
+        label: answer.label.clone(),
+        at: answer.ts.clone(),
+        ids: answer
+            .changes
+            .iter()
+            .map(|settled| settled.id.clone())
+            .collect(),
     })
 }

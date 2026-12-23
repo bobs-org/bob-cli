@@ -2099,6 +2099,16 @@ pub(crate) const EXCLUDED: &[Excluded] = &[
                  keep it in a terminal workflow, not Command Mode",
     },
     Excluded {
+        path: &["conflicts", "resolve"],
+        reason: "Conflict Card answer, tied to the list on screen; never a \
+                 Command Mode gesture",
+    },
+    Excluded {
+        path: &["conflicts", "undo"],
+        reason: "Conflict Card undo of the answer it shows; never a Command \
+                 Mode gesture",
+    },
+    Excluded {
         path: &["agents", "show"],
         reason: "Needs an agent stem; the agent chip and the Agent notes \
                  report cover it, so run it from a terminal",

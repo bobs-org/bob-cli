@@ -1,0 +1,66 @@
+{
+  "answered": [
+    {
+      "choice": "restore",
+      "id": "c-000000000001",
+      "line": 5,
+      "path": "garden.md",
+      "title": "Order peat pots"
+    }
+  ],
+  "dry_run": false,
+  "files": [
+    {
+      "action": "update",
+      "path": "garden.md",
+      "rows": [
+        {
+          "mark": " ",
+          "spans": [],
+          "text": "## Next & In Progress"
+        },
+        {
+          "mark": " ",
+          "spans": [],
+          "text": ""
+        },
+        {
+          "mark": "-",
+          "spans": [
+            {
+              "end": 27,
+              "start": 18
+            }
+          ],
+          "text": "- [ ] #task Order peat pots [priority:: high] ^order-seed-trays"
+        },
+        {
+          "mark": "+",
+          "spans": [
+            {
+              "end": 32,
+              "start": 18
+            }
+          ],
+          "text": "- [ ] #task Order ten seed trays [priority:: high] ^order-seed-trays"
+        },
+        {
+          "mark": " ",
+          "spans": [],
+          "text": "\t- Two sizes"
+        },
+        {
+          "mark": " ",
+          "spans": [],
+          "text": ""
+        }
+      ]
+    }
+  ],
+  "label": "Used the other version of \"Order peat pots\" in garden",
+  "ok": true,
+  "receipt": "r-7c1f04a9d2be",
+  "remaining": 0,
+  "revision": "5b0e7d2c9a1f4e63",
+  "schema_version": 1
+}

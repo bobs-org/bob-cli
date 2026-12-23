@@ -428,22 +428,44 @@ const SNOOZE_MEMBERS: &[Member] = &[
     },
 ];
 
-const CONFLICTS_MEMBERS: &[Member] = &[Member {
-    name: "list",
-    about: "List changes that sync set aside (default)",
-    leaf: Leaf {
-        native_command: NativeCommand::ConflictsList,
-        script_command: None,
+const CONFLICTS_MEMBERS: &[Member] = &[
+    Member {
+        name: "list",
+        about: "List changes that sync set aside (default)",
+        leaf: Leaf {
+            native_command: NativeCommand::ConflictsList,
+            script_command: None,
+        },
     },
-}];
+    Member {
+        name: "resolve",
+        about: "Answer conflicts: put a change back, or keep the note as it is",
+        leaf: Leaf {
+            native_command: NativeCommand::ConflictsResolve,
+            script_command: None,
+        },
+    },
+    Member {
+        name: "undo",
+        about: "Take back the last answer given on this machine",
+        leaf: Leaf {
+            native_command: NativeCommand::ConflictsUndo,
+            script_command: None,
+        },
+    },
+];
 
 const CONFLICTS_AFTER_HELP: &str = "\
 Bare `bob conflicts` runs the read-only `list`.
 
 Examples:
-  bob conflicts                List what is waiting for you
-  bob conflicts -r             Also list tasks removed in the last 14 days
-  bob conflicts -f json        Print the list for a client
+  bob conflicts                          List what is waiting for you
+  bob conflicts -r                       Also list tasks removed in the last 14 days
+  bob conflicts -f json                  Print the list for a client
+  bob conflicts resolve -i ID            Put a lost task back
+  bob conflicts resolve -i ID -c keep    Leave the note as it is
+  bob conflicts resolve -A -d            Preview every safe restore
+  bob conflicts undo                     Take the last answer back
 
 See docs/conflicts.md for what counts as a conflict and the JSON contract.
 Run 'bob conflicts <command> --help' for command options.";
@@ -1742,7 +1764,7 @@ const SUBCOMMANDS: &[Subcommand] = &[
             members: CONFLICTS_MEMBERS,
             default: Some("list"),
             extra_about: Some(
-                "A conflict is one change that sync set aside, or one linked task that got lost, until the vault has it again. Bare `bob conflicts` runs the read-only list.",
+                "A conflict is one change that sync set aside, or one linked task that got lost, until the vault has it again or you answer it. Bare `bob conflicts` runs the read-only list.",
             ),
             after_help: CONFLICTS_AFTER_HELP,
             usage: "bob conflicts [COMMAND]",
@@ -3392,6 +3414,8 @@ mod tests {
             NativeCommand::ClipboardStatus,
             NativeCommand::Completion,
             NativeCommand::ConflictsList,
+            NativeCommand::ConflictsResolve,
+            NativeCommand::ConflictsUndo,
             NativeCommand::Freshness,
             NativeCommand::GapsCheck,
             NativeCommand::GapsList,

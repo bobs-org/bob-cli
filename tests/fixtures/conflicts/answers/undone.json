@@ -1,0 +1,66 @@
+{
+  "answered": [
+    {
+      "choice": null,
+      "id": "c-000000000001",
+      "line": 5,
+      "path": "garden.md",
+      "title": "Order peat pots"
+    }
+  ],
+  "dry_run": false,
+  "files": [
+    {
+      "action": "update",
+      "path": "garden.md",
+      "rows": [
+        {
+          "mark": " ",
+          "spans": [],
+          "text": "## Next & In Progress"
+        },
+        {
+          "mark": " ",
+          "spans": [],
+          "text": ""
+        },
+        {
+          "mark": "-",
+          "spans": [
+            {
+              "end": 32,
+              "start": 18
+            }
+          ],
+          "text": "- [ ] #task Order ten seed trays [priority:: high] ^order-seed-trays"
+        },
+        {
+          "mark": "+",
+          "spans": [
+            {
+              "end": 27,
+              "start": 18
+            }
+          ],
+          "text": "- [ ] #task Order peat pots [priority:: high] ^order-seed-trays"
+        },
+        {
+          "mark": " ",
+          "spans": [],
+          "text": "\t- Two sizes"
+        },
+        {
+          "mark": " ",
+          "spans": [],
+          "text": ""
+        }
+      ]
+    }
+  ],
+  "label": "Undid: Used the other version of \"Order peat pots\" in garden",
+  "ok": true,
+  "receipt": null,
+  "remaining": 1,
+  "revision": null,
+  "schema_version": 1
+}

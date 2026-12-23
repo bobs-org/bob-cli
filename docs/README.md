@@ -103,7 +103,7 @@ queued intake; full scans also synchronize annotations. The
 | [recurring-tasks.md](recurring-tasks.md) | Recurring tasks: the recurrence rules Bob understands, Bob's shorthand, Tasks 8.7.0 golden vectors, Done/Skip/Stop planning, the pristine reopen reversal, and the refusals that name the rule |
 | [task-todos.md](task-todos.md) | Task TODOs: what counts as an unfinished TODO in a task, how it is shown, when Bob asks before arming one, and the shared TT, TC, and TR vectors |
 | [questions.md](questions.md) | Question tasks: the `questions:` switch, what counts as a question, its protected type, its one answer and the record it is filed as, `bob questions`, the filing form, refusals, and JSON |
-| [conflicts.md](conflicts.md) | `bob conflicts`: what counts as a conflict, when one closes, reminders, and the JSON contract |
+| [conflicts.md](conflicts.md) | `bob conflicts`: what counts as a conflict, how to answer one and undo that, reminders, and the JSON contract |
 <!-- END GENERATED: contract table -->
 
 `bob <command> --help` is the concise usage source for that command, and

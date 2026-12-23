@@ -215,7 +215,7 @@ groups:
         order: 19
         historical: true
       - stem: conflicts
-        summary: "`bob conflicts`: what counts as a conflict, when one closes, reminders, and the JSON contract"
+        summary: "`bob conflicts`: what counts as a conflict, how to answer one and undo that, reminders, and the JSON contract"
         order: 72
         reader: guides/resolve-vault-conflict-copy.md
       - stem: vault-git-sync

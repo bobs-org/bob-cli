@@ -13,6 +13,7 @@ use crate::native::{
     agent_tags,
     conflict_journal::{self, ChangeRecord},
     conflicts::{
+        apply,
         evidence::{is_object_name, Evidence},
         fold::{self, Change, State},
     },
@@ -208,9 +209,9 @@ pub(in crate::native) fn note_name(path: &str) -> &str {
     path.strip_suffix(".md").unwrap_or(path)
 }
 
-const RESTORE: &str = "restore";
-const KEEP: &str = "keep";
-const DELETE: &str = "delete";
+pub(in crate::native) const RESTORE: &str = "restore";
+pub(in crate::native) const KEEP: &str = "keep";
+pub(in crate::native) const DELETE: &str = "delete";
 
 fn choice(key: &str, label: &str) -> Choice {
     Choice {
@@ -363,40 +364,52 @@ fn missing(evidence: &Evidence<'_>, record: &ChangeRecord) -> Draft {
     {
         // The task is back, without everything the lost version had.
         let now = block.excerpt.text;
+        let effect = apply::restore(evidence, record);
+        let whole = effect.as_ref().ok().and_then(|it| it.block.clone());
         draft.kind = Kind::Edit;
         draft.label = "Incomplete task";
-        draft.rows = rows(Some(&now), proposed);
+        draft.rows = rows(Some(&now), whole.as_deref().or(proposed));
         draft.place = lane(&block.anchor);
         draft.parent = parent(evidence, &block.anchor);
         draft.line = Some(block.excerpt.line);
         draft.line_role = Some(LineRole::Block);
-        draft.choices = replace_choices(record, Some(&now));
-        draft.current = Some(now);
-        draft.reason = Some(format!(
+        draft.choices = vec![choice(KEEP, "Keep what is there")];
+        let mut reason = format!(
             "The task is in {} again, but not everything it had.",
             note_name(&path)
-        ));
+        );
+        match effect {
+            Ok(_) => draft.choices.insert(
+                0,
+                Choice {
+                    destructive: draft.rows.iter().any(|row| row.mark == "-"),
+                    ..choice(RESTORE, "Add what is missing")
+                },
+            ),
+            Err(why) => {
+                reason.push(' ');
+                reason.push_str(&why);
+            }
+        }
+        draft.reason = Some(reason);
+        draft.current = Some(now);
         draft.path = path;
         return draft;
     }
-    let Some(note) = evidence.note(&record.path) else {
-        draft.reason = Some(format!("{name} no longer exists."));
-        return draft;
+    let effect = match apply::restore(evidence, record) {
+        Ok(effect) => effect,
+        Err(reason) => {
+            draft.reason = Some(reason);
+            return draft;
+        }
     };
-    if let Some(block) = evidence.occupant(record) {
-        draft.reason = Some(format!(
-            "\"{}\" in {name} has its ID ^{} now.",
-            block.title,
-            record.block_id.as_deref().unwrap_or_default()
-        ));
-        return draft;
-    }
-    let Some(text) = &note.text else {
-        draft.reason = Some(format!("{name} is not readable text."));
-        return draft;
-    };
-    draft.line =
-        vault_block_merge::spot(text, &record.anchor, evidence.settings());
+    let text = evidence
+        .note(&record.path)
+        .and_then(|note| note.text.clone())
+        .unwrap_or_default();
+    draft.line = evidence
+        .spot(record, &text, &record.anchor)
+        .map(|spot| spot.line);
     if let Some(below) = draft.line.and_then(|line| text.lines().nth(line - 1))
         && !below.trim().is_empty()
     {
@@ -407,17 +420,25 @@ fn missing(evidence: &Evidence<'_>, record: &ChangeRecord) -> Draft {
         });
     }
     let mut restore = choice(RESTORE, "Restore task");
+    let twin = evidence.current(record).map(|(_, block)| block);
     if proposed.is_some_and(|text| asks_for_agent(evidence, text)) {
         restore.warning = Some("Asks an agent to do it again".to_string());
+    } else if let Some(twin) = twin {
+        draft.reason = Some(format!(
+            "Line {} of {name} has a task with the same title.",
+            twin.excerpt.line
+        ));
     } else {
         draft.default = RESTORE;
-        draft.bulk_safe = draft.line.is_some();
+        draft.bulk_safe = !effect.is_rehomed;
     }
-    if draft.line.is_none() {
-        draft.reason = Some(match &draft.place {
-            Some(place) => format!("{name} has no \"{place}\" section now."),
-            None => format!("Its old place in {name} is gone."),
-        });
+    if effect.is_rehomed {
+        let place = match &draft.place {
+            Some(place) => format!("{name} has no \"{place}\" section now"),
+            None => format!("Its old place in {name} is gone"),
+        };
+        draft.reason =
+            Some(format!("{place}, so it goes in with the other tasks."));
     }
     draft.choices.insert(0, restore);
     draft
@@ -475,19 +496,27 @@ fn in_note(evidence: &Evidence<'_>, record: &ChangeRecord) -> Draft {
     draft.place = lane(&block.anchor);
     draft.parent = parent(evidence, &block.anchor);
     draft.line = Some(block.excerpt.line);
+    let effect = if is_deletion {
+        apply::delete(evidence, record)
+    } else {
+        apply::restore(evidence, record)
+    };
+    let after = effect.as_ref().ok().and_then(|it| it.block.as_deref());
     draft.rows = match record.change {
         Change::Move => rows(Some(&now), Some(&now)),
-        _ => rows(Some(&now), proposed),
+        Change::Deletion => rows(Some(&now), None),
+        _ => rows(Some(&now), after.or(proposed)),
     };
-    match record.change {
-        Change::Deletion => draft.choices.insert(
+    match (record.change, &effect) {
+        (_, Err(reason)) => draft.reason = Some(reason.clone()),
+        (Change::Deletion, _) => draft.choices.insert(
             0,
             Choice {
                 destructive: true,
                 ..choice(DELETE, "Delete it")
             },
         ),
-        Change::Move => draft.choices.insert(
+        (Change::Move, _) => draft.choices.insert(
             0,
             match record.proposed_anchor.as_ref().and_then(lane) {
                 Some(place) if Some(&place) != draft.place.as_ref() => {
@@ -496,39 +525,23 @@ fn in_note(evidence: &Evidence<'_>, record: &ChangeRecord) -> Draft {
                 _ => choice(RESTORE, "Move it back"),
             },
         ),
-        Change::Addition if record.block_id.is_some() => {
-            draft.reason = Some(format!(
-                "Two blocks were given the ID ^{}. Copy the other one in by hand under a new ID.",
-                record.block_id.as_deref().unwrap_or_default()
-            ));
-        }
         _ => {
-            draft.choices = replace_choices(record, Some(&now));
-            if let (Some(warning), Some(proposed)) = (
-                draft.choices.first_mut().map(|choice| &mut choice.warning),
-                proposed,
-            ) && asks_for_agent(evidence, proposed)
+            // Taking the other version undoes whatever the note has instead.
+            let before = record.before.as_ref().map(|at| at.text.as_str());
+            let mut restore = Choice {
+                destructive: Some(now.as_str()) != before,
+                ..choice(RESTORE, "Use the other version")
+            };
+            if after.is_some_and(|after| asks_for_agent(evidence, after))
                 && !asks_for_agent(evidence, &now)
             {
-                *warning = Some("Asks an agent to do it".to_string());
+                restore.warning = Some("Asks an agent to do it".to_string());
             }
+            draft.choices.insert(0, restore);
         }
     }
     draft.current = Some(now);
     draft
-}
-
-fn replace_choices(record: &ChangeRecord, now: Option<&str>) -> Vec<Choice> {
-    // Taking the other version undoes whatever the note has instead.
-    let destructive =
-        now != record.before.as_ref().map(|before| before.text.as_str());
-    vec![
-        Choice {
-            destructive,
-            ..choice(RESTORE, "Use the other version")
-        },
-        choice(KEEP, "Keep what is there"),
-    ]
 }
 
 fn whole_file(evidence: &Evidence<'_>, record: &ChangeRecord) -> Draft {
@@ -552,25 +565,35 @@ fn whole_file(evidence: &Evidence<'_>, record: &ChangeRecord) -> Draft {
         reason: None,
         bulk_safe: false,
     };
+    let effect = if is_deletion {
+        apply::delete(evidence, record)
+    } else {
+        apply::restore(evidence, record)
+    };
     let is_there = evidence.exists(&record.path);
-    if is_deletion {
-        draft.choices.insert(
+    match effect {
+        Err(reason) => draft.reason = Some(reason),
+        Ok(_) if is_deletion => draft.choices.insert(
             0,
             Choice {
                 destructive: true,
                 ..choice(DELETE, "Delete the file")
             },
-        );
-    } else if evidence.set_aside_bytes(record).is_none() {
-        draft.reason = Some("The other version cannot be read.".to_string());
-    } else {
-        draft.choices.insert(
+        ),
+        Ok(_) => draft.choices.insert(
             0,
             Choice {
                 destructive: is_there,
-                ..choice(RESTORE, "Replace the whole file")
+                ..choice(
+                    RESTORE,
+                    if is_there {
+                        "Replace the whole file"
+                    } else {
+                        "Bring the file back"
+                    },
+                )
             },
-        );
+        ),
     }
     if !is_there && draft.reason.is_none() {
         draft.reason =
@@ -607,6 +630,19 @@ fn inspect(vault: &Path, record: &ChangeRecord) -> Option<String> {
             vault.to_string_lossy().replace('\'', "'\\''")
         )
     })
+}
+
+/// What a whole note becomes, with two lines around each change.
+pub(in crate::native) fn note_rows(old: &str, new: &str) -> Vec<Row> {
+    let all = rows(Some(old), Some(new));
+    let is_near = |at: usize| {
+        let near = at.saturating_sub(2)..(at + 3).min(all.len());
+        all[near].iter().any(|row| row.mark != " ")
+    };
+    (0..all.len())
+        .filter(|&at| is_near(at))
+        .map(|at| all[at].clone())
+        .collect()
 }
 
 /// The lines of a block as `proposed` would change them. Both are drawn as

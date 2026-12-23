@@ -3381,6 +3381,15 @@ fn elapsed_ms(started: Instant) -> u64 {
     started.elapsed().as_millis().try_into().unwrap_or(u64::MAX)
 }
 
+/// Store these bytes in the vault's Git and return the blob.
+pub(crate) fn store_blob(
+    vault: &Path,
+    child_env: &ChildEnv,
+    bytes: &[u8],
+) -> Result<String, String> {
+    records::store_blob(vault, child_env, bytes).map_err(|error| error.message)
+}
+
 pub(crate) fn hostname_slug() -> String {
     bob_env::var("HOSTNAME")
         .ok()

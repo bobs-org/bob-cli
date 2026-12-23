@@ -15,7 +15,8 @@ use chrono::{DateTime, FixedOffset};
 
 use crate::native::{
     conflict_journal::{
-        self, Entry, Opened, Reply, FIXED, OPENED, REMOVED, REOPENED,
+        self, Applied, Entry, Opened, Reply, APPLIED, FIXED, OPENED, REMOVED,
+        REOPENED,
     },
     pref_journal::CONFLICTS,
 };
@@ -37,13 +38,56 @@ pub(in crate::native) struct Change {
     pub(in crate::native) heads: Vec<String>,
 }
 
+impl Change {
+    pub(in crate::native) fn is_disputed(&self) -> bool {
+        matches!(self.state, State::Disputed(_))
+    }
+}
+
 #[derive(Debug, Default)]
 pub(in crate::native) struct Ledger {
     /// Set-aside changes and confirmed losses, answered ones included.
     pub(in crate::native) changes: Vec<Change>,
     /// Tasks taken out on purpose, answered ones included.
     pub(in crate::native) removed: Vec<Change>,
+    /// What answers and undos wrote, in the order each host wrote it.
+    pub(in crate::native) applied: Vec<Applied>,
     pub(in crate::native) warnings: Vec<String>,
+}
+
+impl Ledger {
+    /// The last answer given on `host` that was not taken back.
+    pub(in crate::native) fn last_answer(
+        &self,
+        host: &str,
+    ) -> Option<&Applied> {
+        let mut answers = Vec::new();
+        for applied in self.applied.iter().filter(|it| it.host == host) {
+            answers.retain(|answer: &&Applied| answer.id != applied.id);
+            if applied.kind == APPLIED {
+                answers.push(applied);
+            }
+        }
+        answers.pop()
+    }
+
+    /// The changes an answer is about, or `None` when somebody has answered
+    /// or reopened one of them since.
+    pub(in crate::native) fn answered_by(
+        &self,
+        answer: &Applied,
+    ) -> Option<Vec<&Change>> {
+        answer
+            .changes
+            .iter()
+            .map(|settled| {
+                self.changes
+                    .iter()
+                    .chain(&self.removed)
+                    .find(|change| change.heads.contains(&settled.event))
+            })
+            .collect()
+    }
 }
 
 /// Read and fold every journal in the vault. A vault without one has nothing
@@ -86,6 +130,7 @@ fn fold(entries: Vec<Entry>) -> Ledger {
     let mut events = BTreeSet::new();
     let mut opened = Vec::new();
     let mut replies = Vec::new();
+    let mut applied = Vec::new();
     for entry in entries {
         match entry {
             Entry::Change(change) => {
@@ -96,6 +141,11 @@ fn fold(entries: Vec<Entry>) -> Ledger {
             Entry::Reply(reply) => {
                 if events.insert(reply.event.clone()) {
                     replies.push(reply);
+                }
+            }
+            Entry::Applied(answer) => {
+                if events.insert(answer.event.clone()) {
+                    applied.push(*answer);
                 }
             }
         }
@@ -136,7 +186,10 @@ fn fold(entries: Vec<Entry>) -> Ledger {
         .flatten()
         .flat_map(|change| change.supersedes.iter().cloned())
         .collect::<BTreeSet<_>>();
-    let mut ledger = Ledger::default();
+    let mut ledger = Ledger {
+        applied,
+        ..Ledger::default()
+    };
     for group in groups {
         if group.iter().any(|change| superseded.contains(&change.id)) {
             continue;
@@ -399,5 +452,63 @@ mod tests {
         let ledger = fold(vec![Entry::Change(Box::new(removed[0].clone()))]);
         assert!(ledger.changes.is_empty());
         assert_eq!(ledger.removed.len(), 1);
+    }
+    #[test]
+    fn answers_are_taken_back_from_the_last_one() {
+        let opened = open("mac", Side::Remote, &["Water", "Weed"]);
+        let entries = |replies: &[&Reply], applied: &[&Applied]| {
+            opened
+                .iter()
+                .map(|change| Entry::Change(Box::new(change.clone())))
+                .chain(replies.iter().map(|it| Entry::Reply((*it).clone())))
+                .chain(
+                    applied
+                        .iter()
+                        .map(|it| Entry::Applied(Box::new((*it).clone()))),
+                )
+                .collect::<Vec<_>>()
+        };
+        let ts = "2026-12-22T10:00:00-05:00";
+        let applied = |reply: &Reply, host: &str| {
+            let label = reply.id.clone();
+            Applied::new(label, std::slice::from_ref(reply), vec![], host, ts)
+        };
+        let [first, second] = [0, 1].map(|index| {
+            let change: &Opened = &opened[index];
+            answer(&change.id, &[&change.event], "keep", "mac")
+        });
+        let answers = [applied(&first, "mac"), applied(&second, "mac")];
+        let elsewhere = applied(&first, "athena");
+        let id = |ledger: &Ledger| {
+            ledger.last_answer("mac").map(|answer| answer.id.clone())
+        };
+
+        let both = [&first, &second];
+        let ledger =
+            fold(entries(&both, &[&answers[0], &answers[1], &elsewhere]));
+        assert_eq!(id(&ledger).as_ref(), Some(&answers[1].id));
+        let changes = ledger.answered_by(&answers[1]).expect("still answered");
+        assert_eq!(changes[0].opened.id, opened[1].id);
+
+        let reopened = Reply::reopened(
+            &second.id,
+            std::slice::from_ref(&second.event),
+            "mac",
+            ts,
+        );
+        let undone = answers[1].undone(
+            std::slice::from_ref(&reopened),
+            vec![],
+            "mac",
+            ts,
+        );
+        let ledger = fold(entries(
+            &[&first, &second, &reopened],
+            &[&answers[0], &answers[1], &undone],
+        ));
+        assert_eq!(id(&ledger).as_ref(), Some(&answers[0].id));
+        assert_eq!(ledger.answered_by(&answers[1]), None, "taken back");
+        assert_eq!(ledger.changes[1].state, State::Open);
+        assert_eq!(id(&fold(entries(&[], &[]))), None);
     }
 }

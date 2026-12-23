@@ -11,12 +11,14 @@ List changes that vault sync set aside and tasks that got lost
 ```text title="bob conflicts --help"
 List changes that vault sync set aside and tasks that got lost
 
-A conflict is one change that sync set aside, or one linked task that got lost, until the vault has it again. Bare `bob conflicts` runs the read-only list.
+A conflict is one change that sync set aside, or one linked task that got lost, until the vault has it again or you answer it. Bare `bob conflicts` runs the read-only list.
 
 Usage: bob conflicts [COMMAND]
 
 Commands:
-  list  List changes that sync set aside (default)
+  list     List changes that sync set aside (default)
+  resolve  Answer conflicts: put a change back, or keep the note as it is
+  undo     Take back the last answer given on this machine
 
 Options:
   -h, --help  Print help
@@ -24,9 +26,13 @@ Options:
 Bare `bob conflicts` runs the read-only `list`.
 
 Examples:
-  bob conflicts                List what is waiting for you
-  bob conflicts -r             Also list tasks removed in the last 14 days
-  bob conflicts -f json        Print the list for a client
+  bob conflicts                          List what is waiting for you
+  bob conflicts -r                       Also list tasks removed in the last 14 days
+  bob conflicts -f json                  Print the list for a client
+  bob conflicts resolve -i ID            Put a lost task back
+  bob conflicts resolve -i ID -c keep    Leave the note as it is
+  bob conflicts resolve -A -d            Preview every safe restore
+  bob conflicts undo                     Take the last answer back
 
 See docs/conflicts.md for what counts as a conflict and the JSON contract.
 Run 'bob conflicts <command> --help' for command options.
@@ -39,7 +45,7 @@ List changes that sync set aside (default)
 ```text title="bob conflicts list --help"
 List every change that is waiting for you: a change that vault sync set aside when two machines disagreed, a note that was overwritten, and a lost task that something still links to.
 
-A change leaves the list when the vault has it again, by any route. Sync remembers that, so later edits do not bring it back.
+A change leaves the list when you answer it with `bob conflicts resolve`, or when the vault has it again by any route. Sync remembers that, so later edits do not bring it back.
 
 Tasks you took out yourself are not conflicts. --removed also lists the ones from the last 14 days.
 
@@ -74,6 +80,123 @@ Environment:
   NO_COLOR                   Disable colored output
 
 See docs/conflicts.md for what counts as a conflict and the JSON contract.
+```
+
+## bob conflicts resolve
+
+Answer conflicts: put a change back, or keep the note as it is
+
+```text title="bob conflicts resolve --help"
+Answer one or more conflicts from `bob conflicts`. The notes, the answers, and what it takes to undo them land in one local commit, or nothing changes. The next `bob vault-sync` publishes it.
+
+Without --choice each conflict gets its default, which never takes anything out of the vault. The choices are listed with each conflict:
+  restore  Put the change back where it belonged. An edit is applied to the note as it is now, so later edits stay
+  keep     Leave the note as it is
+  delete   Take out what the other side had deleted
+
+Several conflicts at once, and a choice that replaces or deletes something, need the --revision that a preview or the list printed. If anything has changed since, nothing is written.
+
+Agents cannot answer conflicts.
+
+Usage: bob conflicts resolve [OPTIONS] <--all|--id <ID>>
+
+Options:
+  -A, --all
+          Restore every lost task that can go back unseen; what needs a decision stays open
+
+  -b, --bob-dir <DIR>
+          Bob vault root; defaults to BOB_DIR or ~/bob
+
+  -c, --choice <CHOICE>
+          The choice to make: restore, keep, or delete; defaults to each conflict's own
+
+  -d, --dry-run
+          Show what would change and its revision; write nothing
+
+  -f, --format <FORMAT>
+          Output format: human or json
+
+          [default: human]
+          [possible values: human, json]
+
+  -i, --id <ID>
+          The conflict to answer; repeat for more
+
+  -R, --revision <REVISION>
+          The list you saw; needed for several conflicts, for a choice that replaces or deletes, and with -f json
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  bob conflicts resolve -i c-4f1a90b2c7d3
+  bob conflicts resolve -i c-4f1a90b2c7d3 -c keep
+  bob conflicts resolve -A -d                      Preview every safe restore
+  bob conflicts resolve -A -R 5b0e7d2c9a1f4e63     Make them
+
+Environment:
+  BOB_DIR                    Bob vault root when --bob-dir is omitted
+  BOB_VAULT_SYNC_LOCK_FILE   Maintenance lock; defaults to ${XDG_RUNTIME_DIR:-/tmp}/bob_sync.lock
+  BOB_VAULT_SYNC_STATE_FILE  Vault-sync status record; nothing is written while sync is stopped
+  NO_COLOR                   Disable colored output
+
+Exit codes:
+  0  written, or the preview printed
+  1  something is in the way, such as a running sync
+  2  usage error, an agent asked, or that choice is not offered
+  3  the list or a note has changed since
+
+Nothing is written unless the exit code is 0.
+
+See docs/conflicts.md.
+```
+
+## bob conflicts undo
+
+Take back the last answer given on this machine
+
+```text title="bob conflicts undo --help"
+Take back the last answer given on this machine, with every conflict it was about. The notes read as they did before, byte for byte, and the conflicts are open again. Later edits elsewhere in a note stay. If one is in the same place, nothing is written.
+
+Run it again to take back the answer before that. Agents cannot undo answers.
+
+Usage: bob conflicts undo [OPTIONS]
+
+Options:
+  -b, --bob-dir <DIR>
+          Bob vault root; defaults to BOB_DIR or ~/bob
+
+  -f, --format <FORMAT>
+          Output format: human or json
+
+          [default: human]
+          [possible values: human, json]
+
+  -r, --receipt <RECEIPT>
+          Refuse unless this is the last answer; needed with -f json
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  bob conflicts undo
+  bob conflicts undo -r r-7c1f04a9d2be
+
+Environment:
+  BOB_DIR                    Bob vault root when --bob-dir is omitted
+  BOB_VAULT_SYNC_LOCK_FILE   Maintenance lock; defaults to ${XDG_RUNTIME_DIR:-/tmp}/bob_sync.lock
+  BOB_VAULT_SYNC_STATE_FILE  Vault-sync status record; nothing is written while sync is stopped
+  NO_COLOR                   Disable colored output
+
+Exit codes:
+  0  written, or the preview printed
+  1  something is in the way, such as a running sync
+  2  usage error, an agent asked, or that choice is not offered
+  3  the list or a note has changed since
+
+Nothing is written unless the exit code is 0.
+
+See docs/conflicts.md.
 ```
 
 ## Related

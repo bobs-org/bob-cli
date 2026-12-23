@@ -38,25 +38,39 @@ rg -n '<<<<<<<|=======|>>>>>>>' "$BOB_DIR"
 
 An empty `rg` result is the expected live tree after a supported auto-resolve.
 
-## 2. Compare the saved copy with the current note
+## 2. Answer each conflict
 
 `bob conflicts` shows each change with its note, its section, and the lines
 that differ. Lines with `+` were set aside, and lines with `-` are in the note
-instead. `Copy:` names the complete file they came from.
-
-Put the parts you still want into the note. Do not copy the whole file back:
-that reverts the other machine's work. When the note has the whole change, it
-leaves the list:
+instead. Below them are the choices and the command for the default one:
 
 ```bash
-bob conflicts
+bob conflicts resolve -i <id>            # the default, which deletes nothing
+bob conflicts resolve -i <id> -c keep    # leave the note as it is
 ```
 
+`restore` makes the change to the note as it is now, so later edits stay. A
+choice that replaces or deletes something wants to be seen first. Preview it,
+then repeat it with the revision the preview prints:
+
+```bash
+bob conflicts resolve -i <id> -c restore -d
+bob conflicts resolve -i <id> -c restore -R <revision>
+```
+
+After a sync that lost several tasks, preview and restore all the safe ones
+together with `-A` in place of `-i`. `bob conflicts undo` takes the last answer
+back.
+
+When Bob would have to guess, it offers only `keep` and says why. Compare the
+note with the complete file that `Copy:` names, and put the parts you want into
+the note. The conflict leaves the list by itself. Do not copy the whole file
+back, because that reverts the other machine's work.
+
 Changes from before the list existed are only in `_conflicts/sync_conflicts.md`.
-Compare the copy each line names with the note instead.
-Conflict copies are committed so they reach
-the other machines; they stay out of dashboards because `_conflicts/` is
-excluded from Bob's walkers.
+Compare the copy each line names with the note instead. Conflict copies are
+committed so they reach the other machines; they stay out of dashboards because
+`_conflicts/` is excluded from Bob's walkers.
 
 ## 3. Verify and sync
 
@@ -68,7 +82,8 @@ bob vault-sync status
 ```
 
 Confirm no conflict markers remain, the dry run exits 0, and the status says
-`last_error: none` and lists only the `open_conflicts` you left for later. Reload Obsidian on each machine after the push lands.
+`last_error: none` and lists only the `open_conflicts` you left for later.
+Reload Obsidian on each machine after the push lands.
 
 ## Halted merge
 

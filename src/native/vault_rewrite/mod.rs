@@ -26,14 +26,11 @@
 //! contract, kept so that move stays byte-for-byte.
 
 mod guarded;
-// `bob conflicts resolve` and the note queue start calling this next.
-#[cfg_attr(not(test), allow(dead_code))]
 mod locked;
 mod recovery;
 
 #[cfg(test)]
 pub(crate) use guarded::{set_crash_at, FaultPoint};
-#[allow(unused_imports)]
 pub(crate) use locked::{commit_locked, FileChange};
 pub(crate) use recovery::{has_pending, recover_pending};
 

@@ -20,6 +20,7 @@ mod capture_templates;
 mod catalog;
 mod clipboard_status;
 mod completion;
+mod conflict_answers;
 mod conflicts;
 mod dataview;
 mod dataview_oom;

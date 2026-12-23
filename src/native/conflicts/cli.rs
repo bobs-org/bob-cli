@@ -1,10 +1,16 @@
-//! `bob conflicts`: list what sync set aside, read-only.
+//! `bob conflicts`: list what sync set aside, and answer it.
 //!
-//! The contract is `docs/conflicts.md`. Exit 0 whenever the report prints,
-//! also with open conflicts or a stopped sync; 1 when the vault or a journal
-//! cannot be read; 2 for usage errors.
+//! The contract is `docs/conflicts.md`. The list is read-only. It exits 0
+//! whenever the report prints, also with open conflicts or a stopped sync; 1
+//! when the vault or a journal cannot be read; 2 for usage errors. [`answer`]
+//! has the two commands that write.
 
-use std::{ffi::OsString, fmt::Write as _, iter, path::PathBuf};
+use std::{
+    ffi::OsString,
+    fmt::Write as _,
+    iter,
+    path::{Path, PathBuf},
+};
 
 use chrono::{DateTime, FixedOffset, Local};
 use clap::{
@@ -22,6 +28,12 @@ use crate::native::{
     vault_sync::SyncState,
 };
 
+mod answer;
+
+pub(crate) use answer::{
+    build_cli_resolve, build_cli_undo, run_resolve, run_undo,
+};
+
 const COMMAND_NAME: &str = "bob conflicts";
 /// Rows of one change the human list prints.
 const MAX_ROWS: usize = 12;
@@ -33,16 +45,10 @@ pub(crate) fn run_list(args: Vec<OsString>) -> i32 {
         Ok(matches) => matches,
         Err(error) => return print_clap_error(error),
     };
-    let is_json = matches
-        .get_one::<String>("format")
-        .is_some_and(|format| format == "json");
+    let is_json = is_json(&matches);
     let vault = vault_from_matches(&matches);
-    if !vault.is_dir() {
-        return print_error(
-            is_json,
-            "vault_unusable",
-            &format!("vault root is not a directory: {}", vault.display()),
-        );
+    if let Some(problem) = vault_problem(&vault) {
+        return print_error(is_json, "vault_unusable", &problem);
     }
     let with_removed = matches.get_flag("removed");
     match build_report(&vault, &ob::child_env(), with_removed) {
@@ -66,6 +72,17 @@ pub(crate) fn run_list(args: Vec<OsString>) -> i32 {
             &format!("cannot read the conflict journal: {error}"),
         ),
     }
+}
+
+fn is_json(matches: &ArgMatches) -> bool {
+    matches
+        .get_one::<String>("format")
+        .is_some_and(|format| format == "json")
+}
+
+fn vault_problem(vault: &Path) -> Option<String> {
+    (!vault.is_dir())
+        .then(|| format!("vault root is not a directory: {}", vault.display()))
 }
 
 fn print_clap_error(error: clap::Error) -> i32 {
@@ -103,9 +120,9 @@ pub(crate) fn build_cli_list() -> ClapCommand {
             "List every change that is waiting for you: a change that vault \
              sync set aside when two machines disagreed, a note that was \
              overwritten, and a lost task that something still links to.\n\n\
-             A change leaves the list when the vault has it again, by any \
-             route. Sync remembers that, so later edits do not bring it \
-             back.\n\n\
+             A change leaves the list when you answer it with `bob conflicts \
+             resolve`, or when the vault has it again by any route. Sync \
+             remembers that, so later edits do not bring it back.\n\n\
              Tasks you took out yourself are not conflicts. --removed also \
              lists the ones from the last 14 days.\n\n\
              The command is read-only.",
@@ -113,23 +130,8 @@ pub(crate) fn build_cli_list() -> ClapCommand {
         .after_help(
             "Examples:\n  bob conflicts\n  bob conflicts -r\n  bob conflicts -f json\n\nEnvironment:\n  BOB_DIR                    Bob vault root when --bob-dir is omitted\n  BOB_VAULT_SYNC_STATE_FILE  Vault-sync status record; tells whether sync has stopped\n  NO_COLOR                   Disable colored output\n\nSee docs/conflicts.md for what counts as a conflict and the JSON contract.",
         )
-        .arg(
-            Arg::new("bob-dir")
-                .long("bob-dir")
-                .short('b')
-                .value_name("DIR")
-                .value_parser(OsStringValueParser::new())
-                .help("Bob vault root; defaults to BOB_DIR or ~/bob"),
-        )
-        .arg(
-            Arg::new("format")
-                .long("format")
-                .short('f')
-                .value_name("FORMAT")
-                .value_parser(["human", "json"])
-                .default_value("human")
-                .help("Output format: human or json"),
-        )
+        .arg(bob_dir_arg())
+        .arg(format_arg())
         .arg(
             Arg::new("removed")
                 .long("removed")
@@ -137,6 +139,25 @@ pub(crate) fn build_cli_list() -> ClapCommand {
                 .action(ArgAction::SetTrue)
                 .help("Also list tasks removed in the last 14 days"),
         )
+}
+
+fn bob_dir_arg() -> Arg {
+    Arg::new("bob-dir")
+        .long("bob-dir")
+        .short('b')
+        .value_name("DIR")
+        .value_parser(OsStringValueParser::new())
+        .help("Bob vault root; defaults to BOB_DIR or ~/bob")
+}
+
+fn format_arg() -> Arg {
+    Arg::new("format")
+        .long("format")
+        .short('f')
+        .value_name("FORMAT")
+        .value_parser(["human", "json"])
+        .default_value("human")
+        .help("Output format: human or json")
 }
 
 fn vault_from_matches(matches: &ArgMatches) -> PathBuf {
@@ -196,9 +217,19 @@ fn human(report: &Report, with_removed: bool, styler: Styler) -> String {
             let _ = writeln!(
                 out,
                 "\n{}",
-                styler.dim("Each one leaves this list when the vault has the change again.")
+                styler.dim("Answer one: bob conflicts resolve -i ID [-c CHOICE]. Preview it with -d.")
             );
         }
+    }
+    if let Some(undo) = &report.undo {
+        let _ = writeln!(
+            out,
+            "{}",
+            styler.dim(&format!(
+                "Last answer: {}. Take it back: bob conflicts undo",
+                undo.label
+            ))
+        );
     }
     if with_removed {
         let title = match report.removed.len() {
@@ -286,6 +317,16 @@ fn human_item(item: &Item, styler: Styler) -> String {
     for warning in item.choices.iter().filter_map(|c| c.warning.as_ref()) {
         detail(format!("{warning} if you put it back"));
     }
+    let choices = item
+        .choices
+        .iter()
+        .map(|choice| {
+            let is_default = choice.key == item.default;
+            let mark = if is_default { " (default)" } else { "" };
+            format!("{} = {}{mark}", choice.key, choice.label)
+        })
+        .collect::<Vec<_>>();
+    detail(choices.join(" · "));
     match (&item.copy, &item.inspect) {
         (Some(copy), _) => detail(styler.dim(&format!("Copy: {copy}"))),
         (None, Some(command)) => detail(styler.dim(command)),

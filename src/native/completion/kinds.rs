@@ -94,6 +94,26 @@ struct Entry {
 /// Static decisions, most specific entry first per (path, arg).
 const TABLE: &[Entry] = &[
     Entry {
+        path: &["conflicts", "resolve"],
+        arg: "choice",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["conflicts", "resolve"],
+        arg: "id",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["conflicts", "resolve"],
+        arg: "revision",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["conflicts", "undo"],
+        arg: "receipt",
+        kind: Kind::FreeText,
+    },
+    Entry {
         path: &["ref", "reparent"],
         arg: "items",
         kind: Kind::ReferenceNote,

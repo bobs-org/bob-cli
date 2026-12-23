@@ -109,6 +109,8 @@ Every `bob` command, generated from the same help text `bob --help` prints.
 | [`bob attachments origin`](attachments.md#bob-attachments-origin) | Show where a vault attachment came from |
 | [`bob conflicts`](conflicts.md) | List changes that vault sync set aside and tasks that got lost |
 | [`bob conflicts list`](conflicts.md#bob-conflicts-list) | List changes that sync set aside (default) |
+| [`bob conflicts resolve`](conflicts.md#bob-conflicts-resolve) | Answer conflicts: put a change back, or keep the note as it is |
+| [`bob conflicts undo`](conflicts.md#bob-conflicts-undo) | Take back the last answer given on this machine |
 | [`bob nightly`](nightly.md) | Run nightly maintenance: vault-sync, task archive, prose notes, period notes, areas, projects, notebooks, albums, records, vault-sync |
 | [`bob notebooks`](notebooks.md) | Inspect or maintain notebook notes |
 | [`bob notebooks check`](notebooks.md#bob-notebooks-check) | Check notebooks against the contract |

@@ -14,7 +14,7 @@ use crate::vault_sync::{
 const JOURNAL: &str = "_conflicts/journal/mac.jsonl";
 
 /// `bob conflicts` in one vault, with that machine's sync status.
-fn run_in(clones: &Clones, vault: &Path, args: &[&str]) -> Output {
+pub(crate) fn run_in(clones: &Clones, vault: &Path, args: &[&str]) -> Output {
     let mut command = bob_command();
     command
         .arg("conflicts")
@@ -24,12 +24,17 @@ fn run_in(clones: &Clones, vault: &Path, args: &[&str]) -> Output {
             "BOB_VAULT_SYNC_STATE_FILE",
             vault_sync_state_file(&clones.temp),
         )
+        .env(
+            "BOB_VAULT_SYNC_LOCK_FILE",
+            vault_sync_lock_file(&clones.temp),
+        )
         .env("HOME", clones.temp.path().join("home"))
+        .env("HOSTNAME", "mac")
         .env("NO_COLOR", "1");
     command.output().expect("run bob conflicts")
 }
 
-fn report_with(clones: &Clones, args: &[&str]) -> Value {
+pub(crate) fn report_with(clones: &Clones, args: &[&str]) -> Value {
     let before = vault_bytes(&clones.vault);
     let output = run_in(clones, &clones.vault, args);
     assert_success(&output);
@@ -37,22 +42,22 @@ fn report_with(clones: &Clones, args: &[&str]) -> Value {
     serde_json::from_slice(&output.stdout).expect("one JSON document")
 }
 
-fn report(clones: &Clones) -> Value {
+pub(crate) fn report(clones: &Clones) -> Value {
     report_with(clones, &["-f", "json"])
 }
 
-fn items(report: &Value) -> &Vec<Value> {
+pub(crate) fn items(report: &Value) -> &Vec<Value> {
     report["items"].as_array().expect("items")
 }
 
-fn only(report: &Value) -> &Value {
+pub(crate) fn only(report: &Value) -> &Value {
     let [item] = items(report).as_slice() else {
         panic!("one item: {report:#}");
     };
     item
 }
 
-fn keys(item: &Value) -> Vec<&str> {
+pub(crate) fn keys(item: &Value) -> Vec<&str> {
     item["choices"]
         .as_array()
         .expect("choices")
@@ -61,7 +66,7 @@ fn keys(item: &Value) -> Vec<&str> {
         .collect()
 }
 
-fn answers(clones: &Clones, host: &str) -> Vec<(String, String)> {
+pub(crate) fn answers(clones: &Clones, host: &str) -> Vec<(String, String)> {
     let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
     clones
         .journal(host)
@@ -72,7 +77,7 @@ fn answers(clones: &Clones, host: &str) -> Vec<(String, String)> {
 }
 
 /// Both sides reworded one line. The remote version stays.
-fn competing_edit(name: &str) -> (Clones, String) {
+pub(crate) fn competing_edit(name: &str) -> (Clones, String) {
     let clones = Clones::new(name);
     let base = format!("# Garden\n\n{BEDS}");
     let local = base.replace("Early", "Before eight");
@@ -86,11 +91,15 @@ fn competing_edit(name: &str) -> (Clones, String) {
     (clones, remote)
 }
 
-const SHED: &str = "# Shed\n\n## Ready\n\n- [ ] #task Oil the hinges ^oil-hinges\n\t- Both doors\n- [ ] #task Sweep the floor ^sweep-floor\n";
+pub(crate) const SHED: &str = "# Shed\n\n## Ready\n\n- [ ] #task Oil the hinges ^oil-hinges\n\t- Both doors\n- [ ] #task Sweep the floor ^sweep-floor\n";
 
 /// Take tasks out of `shed.md` and let the settling time pass. A note links to
 /// the first one when `is_linked`.
-fn removed_tasks(name: &str, is_linked: bool, after: &str) -> Clones {
+pub(crate) fn removed_tasks(
+    name: &str,
+    is_linked: bool,
+    after: &str,
+) -> Clones {
     let clones = Clones::new(name);
     let link = if is_linked {
         "[[shed#^oil-hinges]]"
@@ -530,7 +539,8 @@ fn a_loss_that_cannot_be_recorded_is_recorded_later() {
 
 #[test]
 fn an_unlinked_removal_is_only_offered_back() {
-    let clones = removed_tasks("conflicts-removed", false, "# Shed\n");
+    let clones =
+        removed_tasks("conflicts-removed", false, "# Shed\n\n## Ready\n");
     let quiet = report(&clones);
     assert_eq!(quiet["counts"]["open"], 0);
     assert_eq!(quiet["counts"]["removed"], 2);
@@ -690,7 +700,7 @@ fn missing_evidence_keeps_the_conflict_with_a_reason() {
 }
 
 /// Stop sync the way it stops itself: one merge fails in two cycles.
-fn halt(clones: &Clones) {
+pub(crate) fn halt(clones: &Clones) {
     seed_vault_sync_conflict(
         &clones.vault,
         &clones.peer,
@@ -907,6 +917,14 @@ fn normalized(clones: &Clones, mut report: Value) -> Value {
             .collect::<Vec<_>>();
         *reason = words.join(" ");
     }
+    if let Some(undo) = report["undo"].as_object_mut() {
+        undo["receipt"] = json!("r-7c1f04a9d2be");
+        undo["at"] = json!("2026-12-22T09:33:02-05:00");
+        let count = undo["ids"].as_array().expect("ids").len();
+        undo["ids"] = (1..=count)
+            .map(|number| json!(format!("c-{number:012}")))
+            .collect();
+    }
     let mut number = 0;
     for list in ["items", "removed"] {
         for item in report[list].as_array_mut().expect("a list") {
@@ -929,9 +947,12 @@ fn normalized(clones: &Clones, mut report: Value) -> Value {
     report
 }
 
-fn check_fixture(name: &str, clones: &Clones, args: &[&str]) {
+pub(crate) fn check_fixture(name: &str, clones: &Clones, args: &[&str]) {
+    check_json(name, normalized(clones, report_with(clones, args)));
+}
+
+pub(crate) fn check_json(name: &str, actual: Value) {
     let path = format!("tests/fixtures/conflicts/{name}.json");
-    let actual = normalized(clones, report_with(clones, args));
     if std::env::var_os("BOB_UPDATE_GOLDENS").is_some() {
         let text = serde_json::to_string_pretty(&actual).unwrap();
         fs::write(&path, format!("{text}\n")).unwrap();
@@ -943,8 +964,8 @@ fn check_fixture(name: &str, clones: &Clones, args: &[&str]) {
 }
 
 /// The files Obsidian and Mac Capture test against are what the command
-/// prints. `queue.json` and `undo.json` are written by hand until the commands
-/// behind them exist; a unit test holds them to the same types.
+/// prints. `queue.json` is written by hand until `bob conflicts` lists held
+/// changes; a unit test holds it to the same types.
 #[test]
 fn shared_fixtures_are_what_the_command_prints() {
     let json = ["-f", "json"];

@@ -1,0 +1,8 @@
+{
+  "error": {
+    "code": "stale_note",
+    "message": "the list has changed since you saw it; look at it again"
+  },
+  "ok": false,
+  "schema_version": 1
+}

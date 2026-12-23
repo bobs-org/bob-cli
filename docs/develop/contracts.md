@@ -90,4 +90,4 @@ These pages specify behavior that Bob components and their tests must agree on.
 - [Note properties](../props.md) — Note properties: ordered frontmatter inventory, ownership roles, guarded `bob props show` / `update`, undo, and JSON
 - [Agent notes](../agents.md) — Agent notes: the `agents/<YYYY>/<stem>.md` species, v1 frontmatter, states, Bob-managed region, inert agent text, the `bob agents bind` task-line writer and dispatch claims, the `bob agents requests` contract, the `agents.writer` pin, the `bob agents anchor` writer, the `bob agents refuse` warning row, and `bob agents` JSON
 - [Note snapshots and reading copies](../snapshots.md) — Keep and print versions with `gs` or `bob snapshots`, compare reading copies with live notes, and recover exact matches from vault Git
-- [Conflicts: what sync set aside](../conflicts.md) — `bob conflicts`: what counts as a conflict, when one closes, reminders, and the JSON contract
+- [Conflicts: what sync set aside](../conflicts.md) — `bob conflicts`: what counts as a conflict, how to answer one and undo that, reminders, and the JSON contract

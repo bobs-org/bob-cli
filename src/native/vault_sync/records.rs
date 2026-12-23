@@ -115,7 +115,7 @@ fn committed(
 }
 
 /// The blob of these exact bytes, stored so it can be read back.
-fn store_blob(
+pub(super) fn store_blob(
     vault: &Path,
     child_env: &ChildEnv,
     bytes: &[u8],
@@ -240,9 +240,10 @@ impl<'a> Clobbers<'a> {
     }
 }
 
-/// Leave out tasks that are a conflict already. What a merge set aside makes
-/// the working tree differ from `origin/master` until it is pushed, and an
-/// open conflict says more about a task than its absence does.
+/// Leave out tasks that are a conflict already, or that an answer took out.
+/// What a merge set aside makes the working tree differ from `origin/master`
+/// until it is pushed, and an open conflict says more about a task than its
+/// absence does.
 pub(super) fn drop_known_losses(
     vault: &Path,
     child_env: &ChildEnv,
@@ -263,7 +264,7 @@ pub(super) fn drop_known_losses(
         })
     };
     let is_new = |path: &str, id: &str| {
-        !journal.recently_set_aside(path, id) && !is_open(path, id)
+        !journal.explains(path, id) && !is_open(path, id)
     };
     scan.pending.retain(|loss| is_new(&loss.path, &loss.id));
     scan.would_report

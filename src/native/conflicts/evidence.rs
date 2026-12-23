@@ -6,8 +6,8 @@
 //! nothing about a lost edit.
 
 use std::{
-    cell::RefCell,
-    collections::{BTreeSet, HashMap},
+    cell::{OnceCell, RefCell},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs,
     path::{Path, PathBuf},
     rc::Rc,
@@ -20,7 +20,7 @@ use crate::native::{
     ob::{self, ChildEnv},
     vault_block_merge::{
         self, Anchor, Block, BlockUnit, MergeInput, MergeOutcome, MergePolicy,
-        Side,
+        Side, Spot,
     },
     vault_task_loss::{self, Whereabouts},
 };
@@ -32,16 +32,21 @@ pub(in crate::native) struct Note {
     pub(in crate::native) revision: String,
     pub(in crate::native) text: Option<String>,
     pub(in crate::native) blocks: Vec<Block>,
-    bytes: Vec<u8>,
+    pub(in crate::native) bytes: Vec<u8>,
 }
+
+/// Something that sets one block, with its note, apart from others.
+type Clue<'c> = &'c dyn Fn(&(String, Block)) -> bool;
 
 pub(in crate::native) struct Evidence<'a> {
     root: &'a Path,
     child_env: &'a ChildEnv,
-    settings: NoteTaskSettings,
+    settings: OnceCell<NoteTaskSettings>,
     whereabouts: Whereabouts,
     pub(in crate::native) warnings: Vec<String>,
     notes: RefCell<HashMap<String, Option<Rc<Note>>>>,
+    /// Files as an answer would leave them, `None` for one that goes.
+    planned: RefCell<BTreeMap<String, Option<Vec<u8>>>>,
 }
 
 impl<'a> Evidence<'a> {
@@ -69,24 +74,62 @@ impl<'a> Evidence<'a> {
         Self {
             root,
             child_env,
-            settings: note_tasks::read_settings(root),
+            settings: OnceCell::new(),
             whereabouts,
             warnings,
             notes: RefCell::default(),
+            planned: RefCell::default(),
         }
     }
 
     pub(in crate::native) fn settings(&self) -> &NoteTaskSettings {
-        &self.settings
+        self.settings
+            .get_or_init(|| note_tasks::read_settings(self.root))
     }
 
-    /// The note as it is on disk, or `None` when there is no such file.
+    /// Look at the vault from now on as if this file had these bytes, or were
+    /// gone. Returns what was planned for it before.
+    pub(in crate::native) fn plan(
+        &self,
+        path: &str,
+        bytes: Option<Vec<u8>>,
+    ) -> Option<Option<Vec<u8>>> {
+        self.notes.borrow_mut().remove(path);
+        self.planned.borrow_mut().insert(path.to_string(), bytes)
+    }
+
+    /// Whether the change would be there with this file as given.
+    pub(in crate::native) fn would_settle(
+        &self,
+        record: &ChangeRecord,
+        path: &str,
+        bytes: Option<Vec<u8>>,
+    ) -> bool {
+        let before = self.plan(path, bytes);
+        let is_settled = self.is_settled(record);
+        match before {
+            Some(planned) => {
+                self.plan(path, planned);
+            }
+            None => {
+                self.planned.borrow_mut().remove(path);
+                self.notes.borrow_mut().remove(path);
+            }
+        }
+        is_settled
+    }
+
+    /// The note as it is on disk, or as planned, or `None` when there is no
+    /// such file.
     pub(in crate::native) fn note(&self, path: &str) -> Option<Rc<Note>> {
         if let Some(note) = self.notes.borrow().get(path) {
             return note.clone();
         }
-        let note = self.resolve(path).and_then(|full| {
-            let bytes = fs::read(full).ok()?;
+        let planned = self.planned.borrow().get(path).cloned();
+        let bytes = planned.unwrap_or_else(|| {
+            self.resolve(path).and_then(|full| fs::read(full).ok())
+        });
+        let note = bytes.map(|bytes| {
             let text = String::from_utf8(bytes.clone()).ok();
             let is_note = Path::new(path)
                 .extension()
@@ -94,14 +137,14 @@ impl<'a> Evidence<'a> {
             let blocks = text
                 .as_deref()
                 .filter(|_| is_note)
-                .map(|text| vault_block_merge::blocks(text, &self.settings))
+                .map(|text| vault_block_merge::blocks(text, self.settings()))
                 .unwrap_or_default();
-            Some(Rc::new(Note {
+            Rc::new(Note {
                 revision: sha256_hex(&bytes)[..REVISION_LENGTH].to_string(),
                 text,
                 blocks,
                 bytes,
-            }))
+            })
         });
         self.notes
             .borrow_mut()
@@ -120,6 +163,9 @@ impl<'a> Evidence<'a> {
     }
 
     pub(in crate::native) fn exists(&self, path: &str) -> bool {
+        if let Some(planned) = self.planned.borrow().get(path) {
+            return planned.is_some();
+        }
         self.resolve(path)
             .is_some_and(|full| full.symlink_metadata().is_ok())
     }
@@ -158,7 +204,7 @@ impl<'a> Evidence<'a> {
         self.cat_file(version.blob.as_deref()?)
     }
 
-    fn cat_file(&self, blob: &str) -> Option<Vec<u8>> {
+    pub(in crate::native) fn cat_file(&self, blob: &str) -> Option<Vec<u8>> {
         // The name comes from a journal, so it must not read as an option.
         if !is_object_name(blob) {
             return None;
@@ -168,6 +214,36 @@ impl<'a> Evidence<'a> {
             .output()
             .ok()?;
         output.status.success().then_some(output.stdout)
+    }
+
+    /// The note as the side that was set aside had it.
+    pub(in crate::native) fn source(
+        &self,
+        record: &ChangeRecord,
+    ) -> Option<String> {
+        String::from_utf8(self.blob(record.side(record.from))?).ok()
+    }
+
+    /// Where a block of the set-aside version belongs in `text`.
+    pub(in crate::native) fn spot(
+        &self,
+        record: &ChangeRecord,
+        text: &str,
+        anchor: &Anchor,
+    ) -> Option<Spot> {
+        let beside = record
+            .proposed
+            .as_ref()
+            .and_then(|proposed| {
+                let source = self.source(record)?;
+                vault_block_merge::neighbors(
+                    &source,
+                    proposed.line,
+                    self.settings(),
+                )
+            })
+            .unwrap_or_default();
+        vault_block_merge::spot(text, anchor, &beside, self.settings())
     }
 
     /// Whether the change is in the vault after all.
@@ -190,7 +266,7 @@ impl<'a> Evidence<'a> {
                             before,
                             proposed,
                             now,
-                            &self.settings,
+                            self.settings(),
                         )
                 }
                 Change::Move => {
@@ -214,7 +290,7 @@ impl<'a> Evidence<'a> {
                     before,
                     proposed,
                     now,
-                    &self.settings,
+                    self.settings(),
                 ),
             }
         };
@@ -287,7 +363,7 @@ impl<'a> Evidence<'a> {
                     prefer: Side::Local,
                     insert_first: Side::Local,
                 },
-                settings: &self.settings,
+                settings: self.settings(),
             });
             matches!(
                 merged,
@@ -303,7 +379,7 @@ impl<'a> Evidence<'a> {
             .as_deref()
             .and_then(|blob| self.cat_file(blob))
             .and_then(|bytes| String::from_utf8(bytes).ok())
-            .map(|text| vault_block_merge::blocks(&text, &self.settings))
+            .map(|text| vault_block_merge::blocks(&text, self.settings()))
             .unwrap_or_default()
     }
 
@@ -324,17 +400,37 @@ impl<'a> Evidence<'a> {
             })
     }
 
-    /// Another block that took the ID of a missing one.
-    pub(in crate::native) fn occupant(
+    /// [`Self::current`], but only when no other block could be meant.
+    /// `Err` counts the ones that could.
+    pub(in crate::native) fn target(
         &self,
         record: &ChangeRecord,
-    ) -> Option<Block> {
-        let id = record.block_id.as_ref()?;
-        self.note(&record.path)?
-            .blocks
-            .iter()
-            .find(|block| block.id.as_ref() == Some(id))
-            .cloned()
+    ) -> Result<Option<(String, Block)>, usize> {
+        let mut found = self.candidates(record);
+        let kept = record.current.as_ref();
+        let clues: [Clue<'_>; 4] = [
+            &|(path, _)| *path == record.path,
+            &|(_, block)| same_list(&block.anchor, &record.anchor),
+            &|(_, block)| {
+                kept.is_some_and(|kept| {
+                    without_id(&kept.text, None)
+                        == without_id(&block.excerpt.text, None)
+                })
+            },
+            &|(_, block)| {
+                (&block.anchor.after, &block.anchor.before)
+                    == (&record.anchor.after, &record.anchor.before)
+            },
+        ];
+        for clue in clues {
+            if found.len() > 1 && found.iter().any(clue) {
+                found.retain(clue);
+            }
+        }
+        match found.len() {
+            0 | 1 => Ok(found.pop()),
+            many => Err(many),
+        }
     }
 
     fn candidates(&self, record: &ChangeRecord) -> Vec<(String, Block)> {
@@ -422,7 +518,7 @@ impl<'a> Evidence<'a> {
         {
             let first = version.text.lines().next().unwrap_or_default();
             titles.extend(
-                vault_block_merge::blocks(first.trim_start(), &self.settings)
+                vault_block_merge::blocks(first.trim_start(), self.settings())
                     .into_iter()
                     .next()
                     .map(|block| block.title),

@@ -162,6 +162,12 @@ impl NativeCommand {
             NativeCommand::ConflictsList => {
                 crate::native::conflicts::cli::build_cli_list()
             }
+            NativeCommand::ConflictsResolve => {
+                crate::native::conflicts::cli::build_cli_resolve()
+            }
+            NativeCommand::ConflictsUndo => {
+                crate::native::conflicts::cli::build_cli_undo()
+            }
             NativeCommand::Freshness => {
                 crate::native::freshness::cli::completion_command()
             }

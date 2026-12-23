@@ -21,7 +21,7 @@
 //! [`census()`] lists a note's tasks so that `vault_merge_audit` can check a
 //! whole merge, across notes, against both parents. [`blocks()`] lists all of
 //! a note's blocks, so that `conflicts` can find what a set-aside change is
-//! about long after the merge.
+//! about long after the merge, and [`edit`] makes that change after all.
 //!
 //! The module is pure: no Git, no filesystem, no clock. It decides nothing
 //! about files, journals or notifications.
@@ -36,6 +36,7 @@ use super::{
 
 mod align;
 mod census;
+mod edit;
 mod find;
 mod outline;
 mod proof;
@@ -47,7 +48,13 @@ mod weave;
 mod tests;
 
 pub(super) use census::{census, Census, TaskBlock};
-pub(super) use find::{blocks, holds, is_back, spot, Block};
+pub(super) use edit::{
+    complete, insert, is_empty_section, is_task_home, reapply, refresh_groups,
+    replace, take_out, Edit,
+};
+pub(super) use find::{
+    blocks, holds, is_back, neighbors, spot, Block, Neighbors, Spot,
+};
 use outline::{Kind, Node, Outline, ROOT};
 use weave::{Weave, OTHER, PREFERRED};
 
@@ -274,13 +281,10 @@ fn regroup(
             .filter(|block| block.kept && block.kind == Kind::Badge)
     };
     badges().next()?;
-    let rebuilt = task_status_groups::transform(text, classification);
-    if !rebuilt.changed {
-        return None;
-    }
-    let grouped = sources.iter().all(|source| {
-        !task_status_groups::transform(&source.text, classification).changed
-    });
+    let rebuilt = regrouping_with(text, classification)?;
+    let grouped = sources
+        .iter()
+        .all(|source| regrouping_with(&source.text, classification).is_none());
     let counts_compete = badges().any(|block| {
         let old = block.base.map(|index| &weave.base.node(index).text);
         let new = [PREFERRED, OTHER].map(|side| {
@@ -289,12 +293,38 @@ fn regroup(
         let deleted = old.is_some() && new.contains(&None);
         new[0] != new[1] && (deleted || (new[0] != old && new[1] != old))
     });
-    let moves_nothing = rebuilt.warnings.is_empty()
-        && rebuilt
-            .grouped_sections
-            .iter()
-            .all(|section| section.moved_blocks.is_empty());
-    (grouped || (counts_compete && moves_nothing)).then_some(rebuilt.contents)
+    (grouped || (counts_compete && rebuilt.moves_nothing))
+        .then_some(rebuilt.text)
+}
+
+/// A note as Bob would group it.
+struct Regrouping {
+    text: String,
+    /// Only the counts differ.
+    moves_nothing: bool,
+}
+
+/// `None` when the note is grouped already, or has nothing to group.
+fn regrouping(text: &str, settings: &NoteTaskSettings) -> Option<Regrouping> {
+    regrouping_with(
+        text,
+        &task_status_hooks::task_group_classification(settings),
+    )
+}
+
+fn regrouping_with(
+    text: &str,
+    classification: &TaskClassification,
+) -> Option<Regrouping> {
+    let rebuilt = task_status_groups::transform(text, classification);
+    rebuilt.changed.then(|| Regrouping {
+        moves_nothing: rebuilt.warnings.is_empty()
+            && rebuilt
+                .grouped_sections
+                .iter()
+                .all(|section| section.moved_blocks.is_empty()),
+        text: rebuilt.contents,
+    })
 }
 
 fn describe(

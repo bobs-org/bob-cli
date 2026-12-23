@@ -201,8 +201,10 @@ own exit code and output are unchanged.
 
 ### Lost content after a conflict
 
-`bob conflicts` lists what is still missing, with the lines that differ. Put what you want
-into the note, and it leaves the list.
+`bob conflicts` lists what is still missing, with the lines that differ.
+[`bob conflicts resolve`](conflicts.md#bob-conflicts-resolve) puts a change back or leaves the
+note as it is, and `bob conflicts undo` takes that back. A change you put into the note by
+hand leaves the list too.
 
 For an older change, start from the log line. It names the note, what was set aside, and
 the change ID:
@@ -285,6 +287,18 @@ they have:
 A change that a crashed merge had only half recorded is never marked `fixed`: vault-sync
 waits until both sides of the merge are in the history.
 
+`applied` says what one run of `bob conflicts resolve` wrote, and `undone` that it was taken
+back. They are in the commit that has the notes and the answers:
+
+| Field | Meaning |
+| --- | --- |
+| `id` | The receipt, `r-…` |
+| `label` | What was done, on `applied` |
+| `changes` | `id` and `event` of each `answered` line that belongs to it, on `applied` |
+| `files` | For each written file its `path`, the blobs `before` and `after`, and what undo needs: `back` has the replaced bytes, or null when the file goes back as a whole. `took_out` lists the block IDs the answer deleted. On `applied` |
+
+A Bob that does not know a kind of event skips it.
+
 Vault-sync joins two copies of a journal, of a `.bob/note-queue/` stream, or of
 `sync_conflicts.md` itself, so these files need no `.gitattributes` rule and are never
 set aside. When both hosts changed the same file, it joins the events by ID. If a line
@@ -360,28 +374,17 @@ and `--json`). Copying the conflict copy back alone does not undo a false positi
 `HEAD` still holds the pre-quarantine note, so the next cycle sees the same
 displaced-plus-foreign-identity signature and quarantines the same bytes again.
 
-To accept the quarantined bytes after review, establish them as `HEAD` in a scoped
-commit while the maintenance lock is held, then let sync resume. Do not run
-`bob vault-sync` between the copy and the commit.
+To accept the quarantined bytes after review, answer the conflict. The answer commits
+them, so they are the new `HEAD` and sync does not quarantine them again:
 
 ```bash
-git -C ~/bob status --short
-git -C ~/bob diff -- <note> _conflicts/<copy>
-bob vault-sync status --json
-cp ~/bob/_conflicts/<copy> ~/bob/<note>
-lock="${BOB_VAULT_SYNC_LOCK_FILE:-${XDG_RUNTIME_DIR:-/tmp}/bob_sync.lock}"
-flock -w 120 "$lock" bash -c 'git -C ~/bob add -- <note> && git -C ~/bob commit -m "vault: accept reviewed <note> after false-positive quarantine" -- <note>'
-bob vault-sync
-bob vault-sync status --json
+bob conflicts                                            # what was replaced, and its ID
+bob conflicts resolve -i <id> -c restore -d              # the whole difference, and a revision
+bob conflicts resolve -i <id> -c restore -R <revision>
 ```
 
-The `git status` preview protects unrelated staged changes: the scoped
-`git add`/`commit -- <note>` touches only the accepted note and leaves every other
-staged or unstaged path alone. Holding `$BOB_VAULT_SYNC_LOCK_FILE`
-(`bob_sync.lock`) with `flock` makes a concurrent background `bob vault-sync -q`
-exit quietly instead of quarantining mid-acceptance; pausing the athena/apollo
-systemd service or the Mac LaunchAgent works too. The follow-up `bob vault-sync`
-should report no new `clobbers` entry because the working tree now matches `HEAD`.
+It is refused when the note has changed since sync restored it. Other edited and staged files
+stay as they are. `bob conflicts undo` brings the restored version back.
 
 If a clobber was already committed:
 
@@ -430,11 +433,14 @@ pass: after staging, vault-sync inspects the index for a staged empty blob whose
 `HEAD` blob is not empty, applies the same settle step, re-stages a refilled note,
 and otherwise restores it and stages the result back to `HEAD`.
 
-To blank a note on purpose, delete it, or establish the empty blob with a scoped
-commit while the maintenance lock is held. Adapt the clobber acceptance block
-above for this: preview with `git status`, copy nothing back, and run
-`git add -- <note> && git commit` under `flock` on `$BOB_VAULT_SYNC_LOCK_FILE`
-(`bob_sync.lock`) without an interleaving `bob vault-sync`.
+To blank a note on purpose, delete it, or commit the empty note while the maintenance lock
+is held, so that no `bob vault-sync` runs in between:
+
+```bash
+git -C ~/bob status --short
+lock="${BOB_VAULT_SYNC_LOCK_FILE:-${XDG_RUNTIME_DIR:-/tmp}/bob_sync.lock}"
+flock -w 120 "$lock" bash -c ': > ~/bob/<note> && git -C ~/bob add -- <note> && git -C ~/bob commit -m "vault: blank <note>" -- <note>'
+```
 
 ## Lost tasks
 
@@ -459,7 +465,8 @@ cycle tries again.
 
 This guard covers edits made on this host. Tasks a merge leaves out are caught by the
 [merge audit](#conflict-policy) instead. A task that is an open [conflict](conflicts.md)
-already, or that an unpushed merge recorded, is not reported here a second time.
+already, that an unpushed merge recorded, or that an answer to a conflict took out, is not
+reported here a second time.
 
 Confirmed losses appear in `task_losses` for that cycle and in the capped
 `recent_task_losses` history in `bob vault-sync status --json`; the human status panel

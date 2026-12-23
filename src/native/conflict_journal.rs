@@ -6,7 +6,8 @@
 //! Conflict journal). Each event names the exact blobs of both sides and the
 //! base, so the change can be shown and restored on any host long after.
 //! A `removed` event has the same shape and records a task taken out on
-//! purpose. `answered` and `reopened` events say what became of a change.
+//! purpose. `answered` and `reopened` events say what became of a change, and
+//! `applied` and `undone` events what an answer, or taking it back, wrote.
 //!
 //! This module owns the event shapes, their stable IDs, and the merge of two
 //! copies of an append-only record. Deciding what was set aside is up to
@@ -33,6 +34,8 @@ pub(super) const OPENED: &str = "opened";
 pub(super) const REMOVED: &str = "removed";
 pub(super) const ANSWERED: &str = "answered";
 pub(super) const REOPENED: &str = "reopened";
+pub(super) const APPLIED: &str = "applied";
+pub(super) const UNDONE: &str = "undone";
 /// The answer sync writes when it finds the change in the vault again.
 /// Every other answer is a choice somebody made.
 pub(super) const FIXED: &str = "fixed";
@@ -172,6 +175,171 @@ impl Reply {
             answer: Some(answer.to_string()),
         }
     }
+
+    pub(super) fn reopened(
+        id: &str,
+        after: &[String],
+        host: &str,
+        ts: &str,
+    ) -> Self {
+        let answered = Self::answered(id, after, "", host, ts);
+        Self {
+            kind: REOPENED.to_string(),
+            event: short_id(
+                "e",
+                &format!("reopened {id} {host} {}", answered.after.join(" ")),
+            ),
+            answer: None,
+            ..answered
+        }
+    }
+}
+
+/// What one answer wrote, a whole batch included, with enough to take it
+/// back. An `undone` event has the receipt of the answer it took back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Applied {
+    pub(super) v: u64,
+    pub(super) ts: String,
+    pub(super) host: String,
+    pub(super) kind: String,
+    pub(super) event: String,
+    /// The receipt, `r-…`.
+    pub(super) id: String,
+    pub(super) label: String,
+    /// The changes this is about, and the reply each one got.
+    pub(super) changes: Vec<Settled>,
+    /// Empty when the answer left every note as it was.
+    pub(super) files: Vec<Written>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Settled {
+    pub(super) id: String,
+    /// The `answered` or `reopened` event.
+    pub(super) event: String,
+}
+
+/// One file an answer wrote. A blob is null when there was no file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Written {
+    pub(super) path: String,
+    pub(super) before: Option<String>,
+    pub(super) after: Option<String>,
+    /// Turns `after` back into `before`. `before` can hold edits that no
+    /// commit has, and Git drops such a blob in time. Null for a whole file,
+    /// whose old version is in the history.
+    pub(super) back: Option<Vec<Splice>>,
+    /// Block IDs of the tasks this took out, so that nobody reports them as
+    /// lost.
+    pub(super) took_out: Vec<String>,
+}
+
+/// Replace `len` bytes at `at` of the text as it is, with `text`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Splice {
+    pub(super) at: usize,
+    pub(super) len: usize,
+    pub(super) text: String,
+}
+
+impl Splice {
+    /// What turns `from` into `to`, line by line and in order.
+    pub(super) fn between(from: &str, to: &str) -> Vec<Self> {
+        let offsets = |text: &str| {
+            let mut at = 0;
+            let mut offsets = vec![0];
+            for line in text.split_inclusive('\n') {
+                at += line.len();
+                offsets.push(at);
+            }
+            offsets
+        };
+        let lines = |text: &str| {
+            text.split_inclusive('\n')
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        };
+        let (old, new) = (offsets(from), offsets(to));
+        similar::capture_diff_slices(
+            similar::Algorithm::Myers,
+            &lines(from),
+            &lines(to),
+        )
+        .iter()
+        .filter(|change| change.tag() != similar::DiffTag::Equal)
+        .map(|change| {
+            let (from, wanted) = (change.old_range(), change.new_range());
+            Self {
+                at: old[from.start],
+                len: old[from.end] - old[from.start],
+                text: to[new[wanted.start]..new[wanted.end]].to_string(),
+            }
+        })
+        .collect()
+    }
+
+    /// `None` when the splices are not about this text.
+    pub(super) fn apply(splices: &[Self], text: &str) -> Option<String> {
+        let mut out = String::with_capacity(text.len());
+        let mut at = 0;
+        for splice in splices {
+            out.push_str(text.get(at..splice.at)?);
+            out.push_str(&splice.text);
+            at = splice.at.checked_add(splice.len)?;
+        }
+        out.push_str(text.get(at..)?);
+        Some(out)
+    }
+}
+
+impl Applied {
+    pub(super) fn new(
+        label: String,
+        replies: &[Reply],
+        files: Vec<Written>,
+        host: &str,
+        ts: &str,
+    ) -> Self {
+        let events = replies
+            .iter()
+            .map(|reply| reply.event.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        Self {
+            v: 1,
+            ts: ts.to_string(),
+            host: host.to_string(),
+            kind: APPLIED.to_string(),
+            event: short_id("e", &format!("applied {events}")),
+            id: short_id("r", &events),
+            label,
+            changes: replies
+                .iter()
+                .map(|reply| Settled {
+                    id: reply.id.clone(),
+                    event: reply.event.clone(),
+                })
+                .collect(),
+            files,
+        }
+    }
+
+    /// The event that takes this answer back.
+    pub(super) fn undone(
+        &self,
+        replies: &[Reply],
+        files: Vec<Written>,
+        host: &str,
+        ts: &str,
+    ) -> Self {
+        Self {
+            kind: UNDONE.to_string(),
+            event: short_id("e", &format!("undone {}", self.id)),
+            id: self.id.clone(),
+            ..Self::new(self.label.clone(), replies, files, host, ts)
+        }
+    }
 }
 
 /// One readable line of a journal.
@@ -180,6 +348,8 @@ pub(super) enum Entry {
     /// An `opened` or `removed` event.
     Change(Box<Opened>),
     Reply(Reply),
+    /// An `applied` or `undone` event.
+    Applied(Box<Applied>),
 }
 
 impl Entry {
@@ -198,6 +368,9 @@ impl Entry {
                 }
                 Self::Reply(reply)
             }
+            APPLIED | UNDONE => Self::Applied(Box::new(
+                serde_json::from_value(event.value).map_err(failed)?,
+            )),
             _ => return Ok(None),
         }))
     }
@@ -291,6 +464,9 @@ pub(super) struct Journal {
     by_id: HashMap<String, ChangeRecord>,
     /// Opened since the commit both sides of the merge started from.
     recent: Vec<Opened>,
+    /// What answers since then took out, by receipt: note and block ID.
+    /// Taking an answer back replaces what it took out.
+    taken_out: BTreeMap<String, BTreeSet<(String, String)>>,
 }
 
 impl Journal {
@@ -308,12 +484,24 @@ impl Journal {
             .collect::<BTreeSet<_>>();
         let (entries, warnings) = read_entries(path, bytes);
         for (entry, line) in entries {
-            let Entry::Change(opened) = entry else {
-                continue;
-            };
-            self.by_id.insert(opened.id.clone(), opened.record.clone());
-            if !old.contains(line) {
-                self.recent.push(*opened);
+            let is_new = !old.contains(line);
+            match entry {
+                Entry::Change(opened) => {
+                    self.by_id.insert(opened.id.clone(), opened.record.clone());
+                    if is_new {
+                        self.recent.push(*opened);
+                    }
+                }
+                Entry::Applied(applied) if is_new => {
+                    let tasks = applied.files.into_iter().flat_map(|file| {
+                        let path = file.path;
+                        file.took_out
+                            .into_iter()
+                            .map(move |id| (path.clone(), id))
+                    });
+                    self.taken_out.insert(applied.id, tasks.collect());
+                }
+                Entry::Applied(_) | Entry::Reply(_) => {}
             }
         }
         warnings
@@ -327,13 +515,17 @@ impl Journal {
             .and_then(|known| known.copy.as_deref())
     }
 
-    /// Whether an unpublished event already recorded this task, so its absence
-    /// is that conflict and not another loss.
-    pub(super) fn recently_set_aside(&self, path: &str, id: &str) -> bool {
+    /// Whether an unpublished event already explains why this task is gone:
+    /// it is a conflict of its own, or an answer took it out.
+    pub(super) fn explains(&self, path: &str, id: &str) -> bool {
         self.recent.iter().any(|event| {
             event.record.path == path
                 && event.record.block_id.as_deref() == Some(id)
-        })
+        }) || self
+            .taken_out
+            .values()
+            .flatten()
+            .any(|(note, task)| note == path && task == id)
     }
 
     /// Turn one merge's changes into events. A change that is on record
@@ -683,8 +875,8 @@ mod tests {
         let mut journal = Journal::default();
         assert!(journal.read("a.jsonl", &written(&events), b"").is_empty());
         assert_eq!(journal.recent, events);
-        assert!(journal.recently_set_aside("garden.md", "water-beds"));
-        assert!(!journal.recently_set_aside("shed.md", "water-beds"));
+        assert!(journal.explains("garden.md", "water-beds"));
+        assert!(!journal.explains("shed.md", "water-beds"));
     }
 
     /// The first try wrote its events and was interrupted. By the retry the
@@ -838,5 +1030,71 @@ mod tests {
         ] {
             assert_eq!(is_event_log(Path::new(path)), expected, "{path}");
         }
+    }
+    #[test]
+    fn splices_turn_a_note_back_byte_for_byte() {
+        for (before, after) in [
+            ("a\nb\nc\n", "a\nx\nc\ny\n"),
+            ("a\r\nb", "a\r\nb\r\nc"),
+            ("", "a\n"),
+            ("über\n\n", "\nüber"),
+            ("same\n", "same\n"),
+        ] {
+            let back = Splice::between(after, before);
+            assert_eq!(Splice::apply(&back, after).as_deref(), Some(before));
+        }
+        assert_eq!(Splice::between("a\nb\n", "a\nb\n"), []);
+        let past_the_end = Splice {
+            at: 9,
+            len: 1,
+            text: String::new(),
+        };
+        assert_eq!(Splice::apply(&[past_the_end], "short"), None);
+    }
+
+    #[test]
+    fn an_answer_explains_what_it_took_out_until_it_is_published() {
+        let ts = "2026-12-22T10:00:00-05:00";
+        let reply =
+            Reply::answered("c-1", &["e-1".to_string()], "delete", "mac", ts);
+        let file = |took_out: &[&str]| Written {
+            path: "garden.md".to_string(),
+            before: None,
+            after: None,
+            back: None,
+            took_out: took_out.iter().map(|id| id.to_string()).collect(),
+        };
+        let applied = Applied::new(
+            "Deleted".to_string(),
+            std::slice::from_ref(&reply),
+            vec![file(&["water-beds"])],
+            "mac",
+            ts,
+        );
+        let line = |event: &Applied| {
+            format!("{}\n", serde_json::to_string(event).unwrap())
+        };
+        let explains = |lines: &str, published: &str| {
+            let mut journal = Journal::default();
+            let warnings =
+                journal.read("a.jsonl", lines.as_bytes(), published.as_bytes());
+            assert_eq!(warnings, [""; 0]);
+            journal.explains("garden.md", "water-beds")
+        };
+        let deleted = line(&applied);
+        assert!(explains(&deleted, ""));
+        assert!(!explains(&deleted, &deleted), "published");
+
+        let reopened = Reply::reopened(
+            "c-1",
+            std::slice::from_ref(&reply.event),
+            "mac",
+            ts,
+        );
+        assert_ne!(reopened.event, reply.event);
+        let undone = applied.undone(&[reopened], vec![file(&[])], "mac", ts);
+        assert_eq!(undone.id, applied.id);
+        assert_ne!(undone.event, applied.event);
+        assert!(!explains(&format!("{deleted}{}", line(&undone)), ""));
     }
 }

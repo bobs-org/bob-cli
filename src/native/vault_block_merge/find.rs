@@ -6,7 +6,7 @@
 
 use super::{
     anchor, census,
-    outline::{Kind, Outline, RAW, ROOT},
+    outline::{Kind, Outline, RAW},
     plan, title, unit, Anchor, BlockUnit, Excerpt, MergeInput, MergeOutcome,
     MergePolicy, NoteTaskSettings, Side,
 };
@@ -123,14 +123,62 @@ pub(in crate::native) fn is_back(
         && (closed(&dedent(now)) || !closed(&dedent(proposed)))
 }
 
-/// The one-based line a missing block belongs on: after its old neighbor
-/// above, else before the one below, else first in its old lane. The line can
-/// be one past the end of the note. `None` when that place is gone.
+/// Where a block goes in a note.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::native) struct Spot {
+    /// One-based line it goes above. It can be one past the end of the note.
+    pub(in crate::native) line: usize,
+    /// The indentation of that place.
+    pub(in crate::native) indent: String,
+}
+
+/// Everything beside a block in the version that had it, nearest first.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(in crate::native) struct Neighbors {
+    above: Vec<String>,
+    below: Vec<String>,
+    /// Its indentation under the item it was nested in.
+    indent: String,
+}
+
+/// The neighbors of the block that starts on this one-based line.
+pub(in crate::native) fn neighbors(
+    text: &str,
+    line: usize,
+    settings: &NoteTaskSettings,
+) -> Option<Neighbors> {
+    let outline = Outline::parse(&readable(text), settings);
+    let (index, node) = outline
+        .written()
+        .find(|(_, node)| node.lines.start + 1 == line)?;
+    let siblings = &outline.node(node.parent).children;
+    let at = siblings.iter().position(|&sibling| sibling == index)?;
+    let lines = |siblings: &mut dyn Iterator<Item = &usize>| {
+        siblings
+            .filter(|&&sibling| {
+                let node = outline.node(sibling);
+                !node.is_blank() && !node.is_generated()
+            })
+            .map(|&sibling| outline.first_line(sibling).to_string())
+            .collect()
+    };
+    Some(Neighbors {
+        above: lines(&mut siblings[..at].iter().rev()),
+        below: lines(&mut siblings[at + 1..].iter()),
+        indent: node.indent.replace(RAW, ""),
+    })
+}
+
+/// Where a missing block belongs: after the nearest neighbor above it that is
+/// still there, else before the nearest one below, else first in its old lane.
+/// `beside` has the neighbors `anchor` does not name. A neighbor that is there
+/// twice shows no place. `None` when the lane is gone or cannot be told apart.
 pub(in crate::native) fn spot(
     text: &str,
     anchor: &Anchor,
+    beside: &Neighbors,
     settings: &NoteTaskSettings,
-) -> Option<usize> {
+) -> Option<Spot> {
     let outline = Outline::parse(&readable(text), settings);
     let is_line = |index: usize, wanted: &str| {
         let line = outline.first_line(index);
@@ -138,54 +186,101 @@ pub(in crate::native) fn spot(
         line == wanted
             || (id.is_some() && outline.node(index).block_id.as_deref() == id)
     };
+    let indent = |index: usize| {
+        let line = &outline.source()[outline.node(index).lines.start];
+        line[..line.len() - line.trim_start().len()].to_string()
+    };
     let find = |wanted: &str, parent: Option<&str>| {
-        outline
-            .written()
-            .map(|(index, _)| index)
-            .filter(|&index| outline.headings(index) == anchor.headings)
-            .filter(|&index| {
-                let above = outline.node(index).parent;
-                let above_is_item = outline.node(above).kind == Kind::Item;
-                parent.is_none_or(|parent| {
-                    above_is_item && is_line(above, parent)
-                }) && (parent.is_some() || !above_is_item)
-            })
-            .find(|&index| is_line(index, wanted))
+        only(
+            outline
+                .written()
+                .map(|(index, _)| index)
+                .filter(|&index| outline.headings(index) == anchor.headings)
+                .filter(|&index| {
+                    let above = outline.node(index).parent;
+                    let above_is_item = outline.node(above).kind == Kind::Item;
+                    parent.is_none_or(|parent| {
+                        above_is_item && is_line(above, parent)
+                    }) && (parent.is_some() || !above_is_item)
+                })
+                .filter(|&index| is_line(index, wanted)),
+        )
     };
     let parent = anchor.parent.as_deref();
-    if let Some(after) = &anchor.after
-        && let Some(index) = find(after, parent)
-    {
-        return Some(outline.node(index).lines.end + 1);
+    let above = anchor.after.iter().chain(&beside.above);
+    let below = anchor.before.iter().chain(&beside.below);
+    if let Some(index) = above.into_iter().find_map(|line| find(line, parent)) {
+        return Some(Spot {
+            line: outline.node(index).lines.end + 1,
+            indent: indent(index),
+        });
     }
-    if let Some(before) = &anchor.before
-        && let Some(index) = find(before, parent)
-    {
-        return Some(outline.node(index).lines.start + 1);
+    if let Some(index) = below.into_iter().find_map(|line| find(line, parent)) {
+        return Some(Spot {
+            line: outline.node(index).lines.start + 1,
+            indent: indent(index),
+        });
     }
     let container = match parent {
         // The parent's own parent is not on record, so any depth will do.
         Some(parent) => {
-            outline.written().map(|(index, _)| index).find(|&index| {
+            only(outline.written().map(|(index, _)| index).filter(|&index| {
                 outline.headings(index) == anchor.headings
                     && is_line(index, parent)
-            })
+            }))
         }
-        None => outline.written().map(|(index, _)| index).find(|&index| {
-            let node = outline.node(index);
-            let mut path = outline.headings(index);
-            path.push(node.title.clone());
-            matches!(node.kind, Kind::Section(_)) && path == anchor.headings
-        }),
+        None if anchor.headings.is_empty() => return None,
+        None => {
+            only(outline.written().map(|(index, _)| index).filter(|&index| {
+                let node = outline.node(index);
+                let mut path = outline.headings(index);
+                path.push(node.title.clone());
+                matches!(node.kind, Kind::Section(_)) && path == anchor.headings
+            }))
+        }
     }?;
-    debug_assert_ne!(container, ROOT);
     let node = outline.node(container);
     let first = node
         .children
         .iter()
-        .find(|&&child| !outline.node(child).is_blank())
-        .map(|&child| outline.node(child).lines.start + 1);
-    Some(first.unwrap_or(node.lines.start + 2))
+        .copied()
+        .find(|&child| {
+            // Bob's counts stay right under their heading.
+            let child = outline.node(child);
+            !child.is_blank() && child.kind != Kind::Badge
+        })
+        // A lane or a subsection below is not part of this one's rows.
+        .filter(|&child| !matches!(outline.node(child).kind, Kind::Section(_)));
+    let last_fixed = node
+        .children
+        .iter()
+        .filter(|&&child| outline.node(child).kind == Kind::Badge)
+        .map(|&child| outline.node(child).lines.end)
+        .max()
+        .unwrap_or(node.lines.start + 1);
+    let default_indent = || match beside.indent.as_str() {
+        "" => "\t",
+        indent => indent,
+    };
+    Some(match (first, parent) {
+        (Some(first), _) => Spot {
+            line: outline.node(first).lines.start + 1,
+            indent: indent(first),
+        },
+        (None, Some(_)) => Spot {
+            line: node.lines.start + 2,
+            indent: format!("{}{}", indent(container), default_indent()),
+        },
+        (None, None) => Spot {
+            line: last_fixed + 1,
+            indent: String::new(),
+        },
+    })
+}
+
+fn only<T>(mut found: impl Iterator<Item = T>) -> Option<T> {
+    let first = found.next()?;
+    found.next().is_none().then_some(first)
 }
 
 /// The text the outline reads. Line numbers stay those of the file.
@@ -318,7 +413,10 @@ mod tests {
 
     #[test]
     fn a_missing_block_belongs_beside_its_old_neighbors() {
-        let spot = |anchor: Anchor| spot(NOTE, &anchor, &settings());
+        let spot = |anchor: Anchor| {
+            spot(NOTE, &anchor, &Neighbors::default(), &settings())
+                .map(|spot| spot.line)
+        };
         let trays = "- [*] #task Order trays ^trays";
         let beds = "- [ ] #task Water the beds ^beds";
         for (anchor, expected) in [
@@ -369,5 +467,45 @@ mod tests {
         ] {
             assert_eq!(spot(anchor.clone()), expected, "{anchor:?}");
         }
+    }
+    #[test]
+    fn a_missing_block_goes_after_the_nearest_neighbor_that_is_left() {
+        let had = "# Garden\n\n## Next\n\n- a\n- b\n- c\n- lost\n- d\n- e\n";
+        let beside = neighbors(had, 8, &settings()).expect("it is there");
+        assert_eq!(beside.above, ["- c", "- b", "- a"]);
+        assert_eq!(beside.below, ["- d", "- e"]);
+        let anchor =
+            anchor_of(&["Garden", "Next"], None, Some("- c"), Some("- d"));
+        let line = |rows: &str| {
+            let now = format!("# Garden\n\n## Next\n\n{rows}\n## Later\n");
+            spot(&now, &anchor, &beside, &settings()).map(|spot| spot.line)
+        };
+        assert_eq!(line("- a\n- b\n- d\n"), Some(7), "after b");
+        assert_eq!(line("- x\n- e\n"), Some(6), "before e");
+        assert_eq!(line("- x\n- y\n"), Some(5), "first in the lane");
+        // Two of the nearest one do not say which.
+        assert_eq!(line("- c\n- b\n- c\n"), Some(7), "after b");
+        let twice = "# Garden\n\n## Next\n\n## Next\n";
+        assert_eq!(spot(twice, &anchor, &beside, &settings()), None);
+    }
+
+    #[test]
+    fn a_nested_block_gets_the_depth_of_its_place() {
+        let trays = "- [*] #task Order trays ^trays";
+        let anchor = anchor_of(&["Garden", "Next"], Some(trays), None, None);
+        let beside = neighbors(NOTE, 11, &settings()).expect("it is there");
+        assert_eq!(beside.indent, "\t");
+        let indent = |rows: &str| {
+            let now = format!("# Garden\n\n## Next\n\n{rows}");
+            spot(&now, &anchor, &beside, &settings()).map(|spot| spot.indent)
+        };
+        assert_eq!(indent(trays).as_deref(), Some("\t"));
+        let own = |text: String| indent(&text);
+        assert_eq!(own(format!("{trays}\n  - Blue\n")).as_deref(), Some("  "));
+        assert_eq!(
+            own(format!("- a\n\t{trays}\n")).as_deref(),
+            Some("\t\t"),
+            "the parent was nested since"
+        );
     }
 }
