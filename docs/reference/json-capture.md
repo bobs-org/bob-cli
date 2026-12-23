@@ -593,7 +593,7 @@ Contract: [Link to a task in the same capture](../capture.md#draft-task-links).
 `schema_version: 1`; [Bank JSON](../bank.md#json) with `day`/`week`/`quarter`/`iso_year`/`all_time` periods, `-s` `days`, `coverage`/`navigation` (including `flagged`)/`balances[]` ([Closing balances](../bank.md#closing-balances)). Bank rows carry `flag_tasks[]`, `subscription`/`bank_recurring`/`subscription_candidate` with charge dates; `suggestion.source` gains `subscription`; `list` supports `-F` (`filter: "flagged"`); `list`/`report` carry at most one bounded `bank_subscription_album_invalid` warning.
 `report -c` adds [`charts`](../bank.md#report-charts) `{version, granularity, buckets[], groups[], categories}` for `week`/`quarter`/`iso_year`/`all_time` periods.
 `subscriptions` adds `album`, `totals`, ledger entries, `issues`, `findings[]`.
-`flag` returns `{ok, schema_version, dry_run, changed, task, rows[], changes[], write_images[]}` (or `error` on refusal).
+`flag` returns `{ok, schema_version, dry_run, changed, task, rows[], changes[], write_images[]}` (or `error`; [`agent_todo`](../task-todos.md#confirm) when asking).
 
 ### Recurring closes
 

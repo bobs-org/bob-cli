@@ -131,6 +131,20 @@ pub(crate) fn note_todos(
     note_todos_in(contents, &scan, settings)
 }
 
+/// How many TODOs the task on the first line of `block` still has. `None`
+/// when no task starts there. `block` is one unindented block of a note.
+pub(crate) fn block_todo_count(
+    block: &str,
+    settings: &NoteTaskSettings,
+) -> Option<usize> {
+    let scan = super::note_tasks::scan(block, settings);
+    scan.task_at(0)?;
+    note_todos_in(block, &scan, settings)
+        .into_iter()
+        .find(|task| task.line_index == 0)
+        .map(|task| task.items.len())
+}
+
 /// [`note_todos`] over a note's existing scan.
 fn note_todos_in(
     contents: &str,

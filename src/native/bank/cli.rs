@@ -5,7 +5,7 @@ use std::{
     ffi::OsString,
     fs,
     io::Read,
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use clap::{
@@ -18,7 +18,11 @@ use super::{
     import_delete, import_run, list, output, report, scan, status,
     subscriptions_report,
 };
-use crate::native::{env as bob_env, host_paths};
+use crate::native::{
+    env as bob_env, host_paths,
+    rerun_line::RerunLine,
+    task_todos::confirm::{self, AgentTodoReport, Approval},
+};
 
 const COMMAND_NAME: &str = "bob bank";
 
@@ -235,13 +239,14 @@ pub(crate) fn build_cli_flag() -> ClapCommand {
     ClapCommand::new("bob bank flag")
         .about("Flag bank rows for a follow-up task")
         .long_about(
-            "Create one ordinary Ready task in a valid task home and link the selected bank rows to it, or append rows to an existing open flag task with -a. Row links are bidirectional and active status is resolved at read time. The write is planned in memory, round-trip checked, and applied atomically under the vault maintenance lock. Refusals exit 2 without writing; runtime failures exit 1. Dry run takes no lock and prints unified diffs.",
+            "Create one ordinary Ready task in a valid task home and link the selected bank rows to it, or append rows to an existing open flag task with -a. Row links are bidirectional and active status is resolved at read time. The write is planned in memory, round-trip checked, and applied atomically under the vault maintenance lock. Refusals exit 2 without writing; runtime failures exit 1. Dry run takes no lock and prints unified diffs.\n\nA title or note that carries #agent can make the task a live agent request. When that task still has TODOs, a live run writes nothing and exits 1 until --agent-todos gets the digest that --dry-run or the refusal prints.",
         )
         .after_help(
-            "Examples:\n  bob bank flag 8f3a2c1d\n  bob bank flag bank/2026-11.md:24 -r kelly\n  bob bank flag 8f3a2c1d 0ca11fee -n \"Ask merchant about both charges\" -d\n  bob bank flag 8f3a2c1d -a cash#^flag-a1b2c3d4\n  cat request.json | bob bank flag -i - -f json\n\nSee docs/bank.md for bank-row selectors and docs/capture.md for task homes.",
+            "Examples:\n  bob bank flag 8f3a2c1d\n  bob bank flag bank/2026-11.md:24 -r kelly\n  bob bank flag 8f3a2c1d 0ca11fee -n \"Ask merchant about both charges\" -d\n  bob bank flag 8f3a2c1d -a cash#^flag-a1b2c3d4\n  cat request.json | bob bank flag -i - -f json\n  bob bank flag 8f3a2c1d -t 'Call the bank #agent TODO: which card?' -d\n                                 See what a live run would ask, and its digest\n\nSee docs/bank.md for bank-row selectors and docs/capture.md for task homes.",
         )
         .disable_help_flag(true)
         .arg(flag_ids_arg())
+        .arg(confirm::digest_arg())
         .arg(flag_append_arg())
         .arg(bob_dir_arg())
         .arg(dry_run_arg())
@@ -1648,19 +1653,55 @@ fn execute_flag(matches: &ArgMatches) -> i32 {
             );
         }
     };
+    let todos = match flag::agent_todos(&plan) {
+        Ok(todos) => todos,
+        Err(error) => {
+            let exit_code = error.exit_code();
+            return flag_error(
+                error.code,
+                error.message,
+                json_output,
+                exit_code,
+            );
+        }
+    };
+    let approval = Approval::new(
+        matches.get_one::<String>("agent-todos").cloned(),
+        flag_rerun_line(matches, &vault, &options),
+    );
+    let mut agent_todo = None;
     let mut diffs = HashMap::new();
     if dry_run {
+        agent_todo = todos.map(|todos| approval.preview(todos));
         for file in &plan.files {
             diffs.insert(
                 file.path.clone(),
                 flag::diff(&file.before, &file.after, &file.path),
             );
         }
-    } else if let Err(message) = flag::execute_apply(&vault, &plan) {
-        return flag_error("write_failed", message, json_output, 1);
+    } else {
+        // The write below is exactly this plan, so the digest is checked
+        // once, here.
+        if let Some((todos, refusal)) =
+            todos.and_then(|todos| approval.refuse(todos))
+        {
+            return flag_failure(
+                refusal.code,
+                refusal.message,
+                Some(&todos),
+                json_output,
+                1,
+            );
+        }
+        if let Err(message) = flag::execute_apply(&vault, &plan) {
+            return flag_error("write_failed", message, json_output, 1);
+        }
     }
     if json_output {
-        println!("{}", flag::to_json(&plan, dry_run, true, &diffs));
+        println!(
+            "{}",
+            flag::to_json(&plan, dry_run, true, &diffs, agent_todo.as_ref())
+        );
     } else {
         if dry_run {
             for file in &plan.files {
@@ -1680,8 +1721,39 @@ fn execute_flag(matches: &ArgMatches) -> i32 {
             plan.task_id,
             if plan.appended { " (appended)" } else { "" },
         );
+        if let Some(todos) = &agent_todo {
+            confirm::print_block(todos, false);
+        }
     }
     0
+}
+
+/// This flag's command line without its `--agent-todos` digest.
+fn flag_rerun_line(
+    matches: &ArgMatches,
+    vault: &Path,
+    options: &flag::Options,
+) -> RerunLine {
+    let mut rerun = RerunLine::new("bob bank flag");
+    rerun.vault(vault);
+    rerun.option("--append", options.append.as_deref());
+    rerun.option("--note", options.note.as_deref());
+    rerun.option("--route", options.route.as_deref());
+    rerun.option("--title", options.title.as_deref());
+    if format_is_json(matches) {
+        rerun.value("--format", "json");
+    }
+    match opt_string(matches, "input") {
+        // Nothing can name what came through the pipe: the caller sends the
+        // same envelope again.
+        Some(input) if input == "-" => rerun.switch("--input -", true),
+        Some(input) => {
+            rerun.path("--input", &bob_env::expand_tilde(Path::new(&input)));
+        }
+        None => {}
+    }
+    rerun.texts(&options.selectors);
+    rerun
 }
 
 fn flag_error(
@@ -1690,13 +1762,28 @@ fn flag_error(
     json_output: bool,
     exit: i32,
 ) -> i32 {
+    flag_failure(code, message, None, json_output, exit)
+}
+
+/// Report a failure, with the question it comes from when there is one.
+fn flag_failure(
+    code: &str,
+    message: String,
+    agent_todo: Option<&AgentTodoReport>,
+    json_output: bool,
+    exit: i32,
+) -> i32 {
     if json_output {
-        println!(
-            "{}",
-            serde_json::json!({"ok":false,"schema_version":1,"error":{"code":code,"message":message}})
-        );
+        let mut output = serde_json::json!({"ok":false,"schema_version":1,"error":{"code":code,"message":message}});
+        if let Some(todos) = agent_todo {
+            output["agent_todo"] = serde_json::json!(todos);
+        }
+        println!("{output}");
     } else {
         eprintln!("bob bank flag: {message} ({code})");
+        if let Some(todos) = agent_todo {
+            confirm::print_block(todos, true);
+        }
     }
     exit
 }

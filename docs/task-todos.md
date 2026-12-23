@@ -168,7 +168,7 @@ armed task has a TODO.
 | Remove the tag, repeat it, change the recipe, or add a TODO on a task that is already armed | No |
 | Move or rename an armed task, even if its ID changes | No. A move that also adds the tag asks |
 | End the gesture closed or untagged, or resolve the last TODO before arming | No |
-| Raw typing, sync, imports, automatic recurrence, or lifecycle repairs | No. The pill and the requests report still show it |
+| Raw typing, sync, [putting back a change that sync set aside](conflicts.md), imports, automatic recurrence, or lifecycle repairs | No. The pill and the requests report still show it |
 
 The question never blocks. Approving keeps the TODOs in the task, and declining
 leaves the edit unapplied. In a batch, the count of tasks being armed includes the
@@ -211,6 +211,7 @@ matches. These commands ask this way:
 | [`bob task split`](task-split.md#3-command-line) | A tagged bullet or requirement becomes a task |
 | [`bob task restore --reopen`](task-archive.md#restore) | A selected tagged task comes back open |
 | [`bob projects reopen`](projects.md#commands) | The tagged `^prj` task comes back open |
+| [`bob bank flag`](bank.md#flag-todos) | The flag task is new and tagged, or an append adds the tag to its title |
 
 ```json
 {

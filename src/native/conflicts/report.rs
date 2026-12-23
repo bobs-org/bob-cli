@@ -22,7 +22,7 @@ use crate::native::{
         operation::{self, Plan},
         Queue,
     },
-    ref_tasks,
+    ref_tasks, task_todos,
     vault_block_merge::{self, Anchor, BlockUnit, Side},
     vault_sync::SyncHealth,
 };
@@ -437,8 +437,11 @@ fn missing(evidence: &Evidence<'_>, record: &ChangeRecord) -> Draft {
     }
     let mut restore = choice(RESTORE, "Restore task");
     let twin = evidence.current(record).map(|(_, block)| block);
-    if proposed.is_some_and(|text| asks_for_agent(evidence, text)) {
-        restore.warning = Some("Asks an agent to do it again".to_string());
+    let warning = proposed.and_then(|text| {
+        agent_warning(evidence, text, "Asks an agent to do it again")
+    });
+    if warning.is_some() {
+        restore.warning = warning;
     } else if let Some(twin) = twin {
         draft.reason = Some(format!(
             "Line {} of {name} has a task with the same title.",
@@ -548,11 +551,7 @@ fn in_note(evidence: &Evidence<'_>, record: &ChangeRecord) -> Draft {
                 destructive: Some(now.as_str()) != before,
                 ..choice(RESTORE, "Use the other version")
             };
-            if after.is_some_and(|after| asks_for_agent(evidence, after))
-                && !asks_for_agent(evidence, &now)
-            {
-                restore.warning = Some("Asks an agent to do it".to_string());
-            }
+            restore.warning = new_agent_warning(evidence, Some(&now), after);
             draft.choices.insert(0, restore);
         }
     }
@@ -615,14 +614,11 @@ fn held(
         }
         Some(Plan::Hold(reason)) => reason.clone(),
         Some(Plan::Make { .. } | Plan::Done { .. }) => {
-            let asks = |text: &str| asks_for_agent(evidence, text);
             draft.default = RETRY;
             draft.choices.insert(
                 0,
                 Choice {
-                    warning: (after.is_some_and(asks)
-                        && !now.is_some_and(asks))
-                    .then(|| "Asks an agent to do it".to_string()),
+                    warning: new_agent_warning(evidence, now, after),
                     ..choice(RETRY, "Try again")
                 },
             );
@@ -698,17 +694,57 @@ fn whole_file(evidence: &Evidence<'_>, record: &ChangeRecord) -> Draft {
     draft
 }
 
-/// Whether the text holds an open task that asks for an agent.
-fn asks_for_agent(evidence: &Evidence<'_>, text: &str) -> bool {
+/// The open tasks in this text that ask for an agent, one block each.
+fn agent_requests(evidence: &Evidence<'_>, text: &str) -> Vec<String> {
     vault_block_merge::census(text, evidence.settings())
         .tasks
-        .iter()
-        .filter_map(|task| task.excerpt.text.lines().next())
-        .any(|line| {
+        .into_iter()
+        .map(|task| task.excerpt.text)
+        .filter(|block| {
+            let line = block.lines().next().unwrap_or_default();
             let is_open = ref_tasks::task_mark(line)
                 .is_some_and(|mark| !matches!(mark, 'x' | 'X' | '-'));
             is_open && agent_tags::request_mode(line).is_some()
         })
+        .collect()
+}
+
+/// The warning on a change that turns `now` into `after`, when only `after`
+/// asks for an agent.
+fn new_agent_warning(
+    evidence: &Evidence<'_>,
+    now: Option<&str>,
+    after: Option<&str>,
+) -> Option<String> {
+    let asks_now =
+        now.is_some_and(|now| !agent_requests(evidence, now).is_empty());
+    after
+        .filter(|_| !asks_now)
+        .and_then(|it| agent_warning(evidence, it, "Asks an agent to do it"))
+}
+
+/// `asks`, and how many TODOs the agent would find in those tasks. `None`
+/// when nothing in this text asks for an agent.
+fn agent_warning(
+    evidence: &Evidence<'_>,
+    text: &str,
+    asks: &str,
+) -> Option<String> {
+    let requests = agent_requests(evidence, text);
+    if requests.is_empty() {
+        return None;
+    }
+    let todos: Option<usize> = requests
+        .iter()
+        .map(|block| {
+            task_todos::block_todo_count(&outdented(block), evidence.settings())
+        })
+        .sum();
+    Some(match todos {
+        None | Some(0) => asks.to_string(),
+        Some(1) => format!("{asks}, with 1 TODO"),
+        Some(count) => format!("{asks}, with {count} TODOs"),
+    })
 }
 
 fn inspect(vault: &Path, record: &ChangeRecord) -> Option<String> {
@@ -741,20 +777,20 @@ pub(in crate::native) fn note_rows(old: &str, new: &str) -> Vec<Row> {
         .collect()
 }
 
+/// A block as if it were not nested.
+fn outdented(block: &str) -> String {
+    let first = block.lines().next().unwrap_or_default();
+    let indent = &first[..first.len() - first.trim_start().len()];
+    block
+        .lines()
+        .map(|line| format!("{}\n", line.strip_prefix(indent).unwrap_or(line)))
+        .collect()
+}
+
 /// The lines of a block as `proposed` would change them. Both are drawn as
 /// if they were not nested.
 fn rows(current: Option<&str>, proposed: Option<&str>) -> Vec<Row> {
-    let read = |text: Option<&str>| {
-        let text = text.unwrap_or_default();
-        let first = text.lines().next().unwrap_or_default();
-        let indent = &first[..first.len() - first.trim_start().len()];
-        text.lines()
-            .map(|line| {
-                let line = line.strip_prefix(indent).unwrap_or(line);
-                format!("{line}\n")
-            })
-            .collect::<String>()
-    };
+    let read = |text: Option<&str>| outdented(text.unwrap_or_default());
     let (old, new) = (read(current), read(proposed));
     let diff = TextDiff::from_lines(&old, &new);
     let mut rows = Vec::new();

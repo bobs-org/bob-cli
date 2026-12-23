@@ -1153,6 +1153,12 @@ const TABLE: &[Entry] = &[
         arg: "ids",
         kind: Kind::FreeText,
     },
+    // A digest from a dry run; hex text, never completed.
+    Entry {
+        path: &["bank", "flag"],
+        arg: "agent-todos",
+        kind: Kind::FreeText,
+    },
     Entry {
         path: &["bank", "flag"],
         arg: "ids",

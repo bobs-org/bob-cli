@@ -197,6 +197,8 @@ Flag bank rows for follow-up
 ```text title="bob bank flag --help"
 Create one ordinary Ready task in a valid task home and link the selected bank rows to it, or append rows to an existing open flag task with -a. Row links are bidirectional and active status is resolved at read time. The write is planned in memory, round-trip checked, and applied atomically under the vault maintenance lock. Refusals exit 2 without writing; runtime failures exit 1. Dry run takes no lock and prints unified diffs.
 
+A title or note that carries #agent can make the task a live agent request. When that task still has TODOs, a live run writes nothing and exits 1 until --agent-todos gets the digest that --dry-run or the refusal prints.
+
 Usage: bob bank flag [OPTIONS] [ID|PATH:LINE]...
 
 Arguments:
@@ -204,6 +206,9 @@ Arguments:
           Bank row IDs or bank/YYYY-MM.md:LINE selectors for typed rows
 
 Options:
+  -A, --agent-todos <DIGEST>
+          Confirm #agent on tasks that still have TODOs; DIGEST is the 12-hex value from a dry-run's agent_todo.digest
+
   -a, --append <TASK>
           Append rows to an open task: HOME#^TASK-ID
 
@@ -240,6 +245,8 @@ Examples:
   bob bank flag 8f3a2c1d 0ca11fee -n "Ask merchant about both charges" -d
   bob bank flag 8f3a2c1d -a cash#^flag-a1b2c3d4
   cat request.json | bob bank flag -i - -f json
+  bob bank flag 8f3a2c1d -t 'Call the bank #agent TODO: which card?' -d
+                                 See what a live run would ask, and its digest
 
 See docs/bank.md for bank-row selectors and docs/capture.md for task homes.
 ```

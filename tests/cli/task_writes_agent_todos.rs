@@ -1,6 +1,7 @@
-//! The question `bob task split`, `bob task restore --reopen` and
-//! `bob projects reopen` ask before they make a live `#agent` request of a
-//! task that still has TODOs (`docs/task-todos.md` §When Bob asks).
+//! The question `bob task split`, `bob task restore --reopen`,
+//! `bob projects reopen` and `bob bank flag` ask before they make a live
+//! `#agent` request of a task that still has TODOs (`docs/task-todos.md`
+//! §When Bob asks).
 //!
 //! A real run refuses unless `--agent-todos DIGEST` matches. A dry run
 //! reports the same `agent_todo` object. Neither writes or commits anything.
@@ -9,8 +10,9 @@ use crate::support::*;
 use serde_json::{json, Value};
 use std::{
     fs,
+    io::Write,
     path::PathBuf,
-    process::{Command, Output},
+    process::{Command, Output, Stdio},
 };
 
 const NOW: &str = "2026-12-23 10:00:00";
@@ -22,8 +24,9 @@ const AGENT_REFUSED: &str = "agent_request_refused";
 const SPLIT: &[&str] = &["task", "split"];
 const RESTORE: &[&str] = &["task", "restore"];
 const REOPEN: &[&str] = &["projects", "reopen"];
+const FLAG: &[&str] = &["bank", "flag"];
 
-/// A vault in Git, with a remote, for one of the three commands.
+/// A vault in Git, with a remote, for one of the four commands.
 struct Fixture {
     temp: TempDir,
     vault: PathBuf,
@@ -134,11 +137,17 @@ impl Fixture {
 
     /// Preview and refuse one write, and return the one report both show.
     fn asks(&self, args: &[&str]) -> Value {
-        let preview = self.preview(args)["agent_todo"].take();
+        let mut preview = self.preview(args)["agent_todo"].take();
         assert!(preview.is_object(), "{args:?} should ask");
         let mut refused = self.refused(args);
         assert_eq!(code(&refused), REQUIRED, "{refused}");
-        assert_eq!(refused["agent_todo"].take(), preview, "{args:?}");
+        let mut report = refused["agent_todo"].take();
+        if self.command == FLAG && preview["tasks"][0]["block_id"] != "old" {
+            // Every run mints another ID for the task it would create.
+            let minted = preview["tasks"][0]["block_id"].take();
+            assert_ne!(report["tasks"][0]["block_id"].take(), minted);
+        }
+        assert_eq!(report, preview, "{args:?}");
         preview
     }
 
@@ -165,7 +174,9 @@ impl Fixture {
             let mut command = self.bob(&args, NOW);
             command.env("BOB_TEST_AGENT_NAME", "worker.7");
             let output = self.untouched(|| command.output().expect("run bob"));
-            let json = json_of(&output, 1);
+            // `bob bank flag` exits 2 on every refusal but the question.
+            let status = if self.command == FLAG { 2 } else { 1 };
+            let json = json_of(&output, status);
             assert_eq!(code(&json), AGENT_REFUSED, "{args:?} {json}");
             assert!(json.get("agent_todo").is_none(), "{json}");
         }
@@ -742,4 +753,271 @@ fn reopen_prints_a_command_that_confirms() {
 fn reopen_refuses_a_signed_agent_first() {
     let fx = reopen_fixture("reopen-agent", "Ship it #agent", OPEN_POINT);
     fx.refuses_agents(&["Launch"]);
+}
+
+// ------------------------------------------------------------ bob bank flag
+
+const CALL: &str = "Call the bank #agent TODO: which card?";
+const RETA: &str = "- [ ] $4.79 Amazon Reta ^bank-a1b2c3d4";
+const CAFE: &str = "- [ ] $8.00 Corner Cafe ^bank-0ca11fee";
+
+fn flag_fixture(name: &str, tasks: &str) -> Fixture {
+    let month = format!(
+        "---\nmonth: 2026-12\n---\n\n# 🏦 December 2026\n\n\
+         ## Tue Dec 22\n{RETA}\n{CAFE}\n"
+    );
+    let cash = format!("---\ntype: \"[[area]]\"\n---\n\n## Tasks\n\n{tasks}");
+    Fixture::new(
+        name,
+        FLAG,
+        &[
+            ("bank.md", "---\nparent: \"[[cash]]\"\n---\n\n# 🏦 Bank\n"),
+            ("bank/2026-12.md", &month),
+            ("cash.md", &cash),
+        ],
+    )
+}
+
+/// What the Bank Flag Card sends, for the first row.
+fn flag_request(title: &str) -> String {
+    json!({
+        "schema_version": 1,
+        "title": title,
+        "route": "cash",
+        "rows": [{
+            "path": "bank/2026-12.md",
+            "line": 8,
+            "line_text": RETA,
+            "bank_id": "a1b2c3d4",
+        }],
+    })
+    .to_string()
+}
+
+/// Run a command that reads `text` from a pipe.
+fn feed(command: &mut Command, text: &str) -> Output {
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn");
+    let mut stdin = child.stdin.take().expect("stdin");
+    stdin.write_all(text.as_bytes()).expect("write stdin");
+    drop(stdin);
+    child.wait_with_output().expect("wait")
+}
+
+#[test]
+fn flag_asks_before_it_creates_a_request() {
+    let fx = flag_fixture("flag", "");
+    let args = ["a1b2c3d4", "-t", CALL];
+    let report = fx.asks(&args);
+    assert_eq!(report["title"], "Arm #agent with 1 TODO?");
+    assert_eq!(report["consequence"], "Arming keeps the TODO in the task.");
+    assert_eq!(report["armed_count"], 1);
+    assert_eq!(report["tasks"][0]["path"], "cash.md");
+    assert_eq!(report["tasks"][0]["excerpts"], json!(["TODO: which card?"]));
+    // The ID differs on every run, and the digest does not.
+    let digest = text(&report, "digest");
+    assert_eq!(fx.asks(&args)["digest"], digest);
+
+    // Another row makes the same task; another marker does not.
+    let other = ["a1b2c3d4", "-t", "Call the bank #agent TODO: which branch?"];
+    let refused = fx.refused(&[&other[..], &["-A", digest]].concat());
+    assert_eq!(code(&refused), MISMATCH);
+    assert_eq!(
+        refused["agent_todo"]["tasks"][0]["excerpts"],
+        json!(["TODO: which branch?"])
+    );
+
+    let written = fx.write(&[&args[..], &["-A", digest]].concat());
+    assert_eq!(written["task"]["created"], true);
+    let line = &named_lines(&fx, &report)[0];
+    assert!(line.starts_with(&format!("- [ ] #task {CALL} ")), "{line}");
+    let id = text(&written["task"], "id");
+    assert!(line.ends_with(&format!("^{id}")), "{line}");
+    assert!(fx
+        .read("bank/2026-12.md")
+        .contains(&format!("[[cash#^{id}|⚑]]")));
+}
+
+#[test]
+fn flag_counts_the_note_and_the_rows_of_the_task() {
+    let fx = flag_fixture("flag-note", "");
+    fx.edit(
+        "bank/2026-12.md",
+        " Corner Cafe ",
+        " Corner Cafe — TODO: whose lunch ",
+    );
+    let report = fx.asks(&[
+        "a1b2c3d4",
+        "0ca11fee",
+        "-t",
+        "Call the bank #agent",
+        "-n",
+        "TODO(bryan): find the receipt",
+    ]);
+    assert_eq!(report["title"], "Arm #agent with 2 TODOs?");
+    assert_eq!(report["subtitle"], "cash.md · Call the bank");
+    assert_eq!(
+        report["tasks"][0]["excerpts"],
+        json!(["TODO(bryan): find the receipt", "TODO: whose lunch"])
+    );
+}
+
+#[test]
+fn flag_stays_quiet_without_a_request_that_has_todos() {
+    for (name, extra) in [
+        (
+            "flag-untagged",
+            &["-t", "Call the bank TODO: which card?"][..],
+        ),
+        ("flag-no-todo", &["-t", "Call the bank #agent"]),
+        ("flag-code", &["-t", "Call the bank #agent about `TODO: x`"]),
+        // A tag in a note under an explicit title arms nothing.
+        ("flag-child", &["-t", "Call", "-n", "TODO: ask #agent"]),
+        // A digest with nothing to confirm is ignored.
+        ("flag-ignored", &["-A", "deadbeefdead"]),
+    ] {
+        flag_fixture(name, "").quiet(&[&["a1b2c3d4"], extra].concat());
+    }
+}
+
+#[test]
+fn flag_asks_when_an_append_retitles_the_task_into_a_request() {
+    let fx = flag_fixture("flag-append", "");
+    let first = fx.quiet(&["a1b2c3d4"]);
+    fx.commit_all();
+    // The title is still the generated one, so the note becomes part of it.
+    let target = format!("cash#^{}", text(&first["task"], "id"));
+    let args = ["0ca11fee", "-a", &target, "-n", CALL];
+    let preview = fx.preview(&args)["agent_todo"].take();
+    assert_eq!(preview["title"], "Arm #agent with 2 TODOs?");
+    let refused = fx.refused(&args);
+    assert_eq!(code(&refused), REQUIRED);
+    assert_eq!(refused["agent_todo"], preview);
+    let digest = text(&preview, "digest");
+    fx.write(&[&args[..], &["-A", digest]].concat());
+    let line = &named_lines(&fx, &preview)[0];
+    assert!(line.contains("2 bank rows"), "{line}");
+    assert!(line.contains(CALL), "{line}");
+}
+
+#[test]
+fn flag_never_asks_about_a_task_that_is_armed_already() {
+    for (name, title) in [
+        ("flag-armed", "Call the bank #agent"),
+        ("flag-armed-todo", CALL),
+    ] {
+        let task = format!("- [ ] #task {title} ^old\n");
+        let fx = flag_fixture(name, &task);
+        fx.quiet(&["a1b2c3d4", "-a", "cash#^old", "-n", "TODO: ask twice"]);
+        assert!(fx.read("cash.md").contains("- TODO: ask twice"));
+    }
+}
+
+#[test]
+fn flag_prints_a_command_that_confirms() {
+    let fx = flag_fixture("flag-paste", "");
+    let args = ["a1b2c3d4", "0ca11fee", "-t", CALL, "-n", "it's both"];
+    let output = fx.untouched(|| fx.bob(&args, NOW).output().expect("run bob"));
+    assert_eq!(output.status.code(), Some(1), "{}", format_output(&output));
+    assert_eq!(
+        stderr(&output).lines().next(),
+        Some(
+            "bob bank flag: this command arms #agent on a task with 1 TODO; \
+             finish it, or pass --agent-todos with the preview digest \
+             (agent_todo_confirmation_required)"
+        )
+    );
+    let card = stdout(&output);
+    assert_text_order(
+        &card,
+        &[
+            "⚠  Arm #agent with 1 TODO?",
+            "TODO: which card?",
+            "Nothing was written.",
+            "Confirm with: bob bank flag --agent-todos '",
+        ],
+    );
+    let (_, line) = card.split_once("Confirm with: ").expect("a command");
+    assert!(!line.contains("--format"), "{line}");
+    assert!(
+        line.trim_end().ends_with(" -- 'a1b2c3d4' '0ca11fee'"),
+        "{line}"
+    );
+
+    // A human dry run shows the diffs, then the card.
+    let dry = [&["-d"], &args[..]].concat();
+    let output = fx.untouched(|| fx.bob(&dry, NOW).output().expect("run bob"));
+    assert_success(&output);
+    assert_text_order(
+        &stdout(&output),
+        &["+++ b/cash.md", "would flag 2 bank rows", "⚠  Arm #agent"],
+    );
+    assert!(!stdout(&output).contains("Nothing was written."));
+
+    // A minute later the same words still confirm it.
+    assert_success(&fx.paste(line.trim(), LATER));
+    let cash = fx.read("cash.md");
+    assert!(
+        cash.contains(CALL) && cash.contains("- it's both"),
+        "{cash}"
+    );
+}
+
+#[test]
+fn flag_asks_about_a_request_from_a_file() {
+    let fx = flag_fixture("flag-file", "");
+    let folder = fx.temp.path().join("it's here");
+    write_file(&folder.join("request.json"), &flag_request(CALL));
+    let args = ["-f", "json", "-i", "request.json"];
+    let mut command = fx.bob(&args, NOW);
+    command.current_dir(&folder);
+    let output = fx.untouched(|| command.output().expect("run bob"));
+    let refused = json_of(&output, 1);
+    assert_eq!(code(&refused), REQUIRED);
+    // The line works from any directory.
+    let line = text(&refused["agent_todo"], "confirm");
+    assert!(line.contains(" --format 'json' --input '/"), "{line}");
+    let written = json_of(&fx.paste(line, LATER), 0);
+    assert_eq!(written["task"]["title"], CALL);
+}
+
+#[test]
+fn flag_asks_about_a_request_from_a_pipe() {
+    let fx = flag_fixture("flag-pipe", "");
+    let request = flag_request(CALL);
+    let args = ["-f", "json", "-i", "-"];
+    let output = fx.untouched(|| feed(&mut fx.bob(&args, NOW), &request));
+    let refused = json_of(&output, 1);
+    assert_eq!(code(&refused), REQUIRED);
+    let line = text(&refused["agent_todo"], "confirm");
+    assert!(line.ends_with(" --format 'json' --input -"), "{line}");
+    // The same JSON goes in again. Another one is another task.
+    let changed = flag_request("Call the bank #agent TODO: which branch?");
+    let mut again = pasted_command(&fx.temp, line);
+    let output = fx.untouched(|| feed(fx.env(&mut again, LATER), &changed));
+    assert_eq!(code(&json_of(&output, 1)), MISMATCH);
+    let mut again = pasted_command(&fx.temp, line);
+    let written = json_of(&feed(fx.env(&mut again, LATER), &request), 0);
+    assert_eq!(written["task"]["title"], CALL);
+}
+
+#[test]
+fn flag_refuses_a_signed_agent_first() {
+    let fx = flag_fixture("flag-agent", "- [ ] #task Old ^old\n");
+    fx.refuses_agents(&["a1b2c3d4", "-t", CALL]);
+    // Without a TODO there is no question, and still no new request.
+    let args = ["-f", "json", "a1b2c3d4", "-t", "Call the bank #agent"];
+    let mut command = fx.bob(&args, NOW);
+    command.env("BOB_TEST_AGENT_NAME", "worker.7");
+    let output = fx.untouched(|| command.output().expect("run bob"));
+    assert_eq!(code(&json_of(&output, 2)), AGENT_REFUSED);
+    // An agent may still flag rows for Bryan.
+    let args = ["-f", "json", "a1b2c3d4", "-t", "Call TODO: which card?"];
+    let mut command = fx.bob(&args, NOW);
+    command.env("BOB_TEST_AGENT_NAME", "worker.7");
+    json_of(&command.output().expect("run bob"), 0);
 }

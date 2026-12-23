@@ -250,7 +250,8 @@ nothing or everything differs. A whole file has no rows.
 
 `destructive` choices take something out of the vault or replace it, so a client shows what
 they would do before it sends one. A `warning` names a side effect, such as asking an agent
-to do a task again.
+to do a task again. When the tasks it would ask for still have [TODOs](task-todos.md), it
+says how many: `Asks an agent to do it again, with 2 TODOs`.
 
 Clients must accept new values of `kind`, `change`, `cause`, `label`, and `key`, and draw a
 row they do not know from its `label`, `title`, `rows`, and `choices`. A new field can

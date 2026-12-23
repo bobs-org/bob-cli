@@ -19,7 +19,7 @@ bob bank check [-b DIR] [-f human|json]
 bob bank config [show] [-b DIR] [-f human|json]
 bob bank config update [-b DIR] [-d] [-f human|json] [-i FILE]
 bob bank ensure [-b DIR] [-D DAY] [-f human|json] [-o]
-bob bank flag [ID|PATH:LINE...] [-a TASK] [-b DIR] [-d] [-f human|json] [-i FILE] [-n NOTE] [-r HOME] [-t TITLE]
+bob bank flag [ID|PATH:LINE...] [-A DIGEST] [-a TASK] [-b DIR] [-d] [-f human|json] [-i FILE] [-n NOTE] [-r HOME] [-t TITLE]
 bob bank import [FILE...] [-a ALIAS] [-b DIR] [-D] [-d] [-F] [-f human|json]
 bob bank report [-b DIR] [-D DAY] [-f human|json] [-m MONTH] [-p PERIOD] [-s] [-w WEEK] [-y YEAR]
 bob bank subscriptions [-a] [-b DIR] [-f human|json]
@@ -37,7 +37,9 @@ bob bank subscriptions [-a] [-b DIR] [-f human|json]
 - `ack` exits 2 when an ID is unknown or isn't a row, and changes nothing
   on a refusal.
 - `flag` exits 2 on refused selectors, stale preimages, invalid task
-  homes, or option conflicts, and 1 on runtime, lock, or write failures.
+  homes, option conflicts, or an agent's own `#agent` request, and 1 on
+  runtime, lock, or write failures. It also exits 1, with nothing
+  written, when it [asks about TODOs](#flag-todos).
 - `ensure` exits 2 on an invalid day or configuration.
 - `import` exits 2 on refused input or an unsafe/ambiguous batch, and 1
   on runtime failures. `import -D` exits 1 when the import succeeded but a
@@ -827,6 +829,18 @@ before writing under a 5s bounded vault maintenance lock; `-d` prints
 unified diffs without locking or writing, and JSON returns `write_images`
 for guarded plugin undo.
 
+<a id="flag-todos"></a>
+A `#agent` tag in the title makes the task a live
+[agent request](agents.md#requests). So does an append whose note puts the tag
+into a generated title. When that task has a [TODO](task-todos.md), `flag` asks
+first: a dry run prints the card and adds `agent_todo` to its JSON, and the real
+run writes nothing and exits 1 with `agent_todo_confirmation_required` unless `-A`
+gives that digest ([Asking from a command](task-todos.md#confirm)). An append to a
+task that is a request already never asks. With `-i -`, the printed command ends in
+`--input -`: pipe the same JSON in again. While an agent signature resolves,
+`agent_request_refused` comes first with exit 2, in a dry run too, and no digest
+gets past it.
+
 `import` plans the whole batch, then writes new rows and the journal in
 one scoped commit (see [Import](#import)). `-d` previews month and
 journal diffs without writing anything. `-F` (or `--force`) deliberately
@@ -1261,7 +1275,10 @@ bank rule. A missing or invalid album forces the whole projection to
   `task {path, line, id, title, target, created, appended, created_at}`,
   `rows[] {path, line, bank_id, date}`, `changes[] {path, diff?}`, and
   `write_images[] {path, before_sha256, after_sha256}` (or `ok: false`,
-  `schema_version: 1`, `error {code, message}` on refusal).
+  `schema_version: 1`, `error {code, message}` on refusal). A dry run that
+  would [ask about TODOs](#flag-todos) adds
+  [`agent_todo`](task-todos.md#confirm), and so does the refusal, beside
+  `error`.
 - `import` prints the envelope `ok`, `today`, `categories`, `accounts`,
   `issues`, `dry_run`, `changed`, `changes[] {path, diff?}`,
   `findings[] {code, path, line, message}`, `commit {sha, subject}`,

@@ -946,6 +946,97 @@ fn a_request_for_an_agent_never_goes_back_unseen() {
     assert!(clones.read("shed.md").contains("hinges #agent ^"));
 }
 
+/// The warning on putting back what `item` set aside.
+fn warning(item: &Value) -> &Value {
+    let choices = item["choices"].as_array().expect("choices");
+    let restore = choices.iter().find(|choice| choice["key"] == "restore");
+    &restore.expect("restore")["warning"]
+}
+
+#[test]
+fn a_request_that_goes_back_says_how_many_todos_it_has() {
+    let lost = |name: &str, block: &str| {
+        let shed = SHED.replace(
+            "- [ ] #task Oil the hinges ^oil-hinges\n\t- Both doors\n",
+            block,
+        );
+        assert_ne!(shed, SHED);
+        let after = "# Shed\n\n## Ready\n";
+        lose(name, "shed.md", &shed, after, "oil-hinges")
+    };
+    for (name, block, expected) in [
+        (
+            "answers-todo",
+            "- [ ] #task Oil the hinges #agent ^oil-hinges\n\t- TODO: which oil\n",
+            "Asks an agent to do it again, with 1 TODO",
+        ),
+        (
+            // Only TODOs that the agent would find: not the ones of a nested
+            // task that asks for nobody, and not the resolved one.
+            "answers-todos",
+            concat!(
+                "- [ ] #task Oil the hinges #agent ^oil-hinges\n",
+                "\t- [ ] TODO(bryan): pick a day\n",
+                "\t- Both doors, TODO: which oil\n",
+                "\t- [-] TODO: ask the neighbor\n",
+                "\t- [ ] #task Buy a brush\n",
+                "\t\t- TODO: how wide\n",
+            ),
+            "Asks an agent to do it again, with 2 TODOs",
+        ),
+        (
+            "answers-nested-todo",
+            concat!(
+                "- [ ] #task Oil the hinges ^oil-hinges\n",
+                "\t- TODO: mine, not the agent's\n",
+                "\t- [ ] #task Buy a brush #agent\n",
+                "\t\t- TODO: how wide\n",
+            ),
+            "Asks an agent to do it again, with 1 TODO",
+        ),
+    ] {
+        let clones = lost(name, block);
+        let list = report(&clones);
+        assert_eq!(warning(only(&list)), expected, "{name}");
+        // It is a warning, not another question.
+        answer(&clones, &[&only(&list)["id"]], "restore");
+        assert!(clones.read("shed.md").contains(block), "{name}");
+    }
+}
+
+#[test]
+fn a_change_that_adds_the_tag_says_how_many_todos_there_are() {
+    for (name, note, expected) in [
+        ("answers-tag", "Early", "Asks an agent to do it"),
+        (
+            "answers-tag-todo",
+            "TODO: how early",
+            "Asks an agent to do it, with 1 TODO",
+        ),
+    ] {
+        let clones = Clones::new(name);
+        // Both sides changed the same word, so the merge keeps the remote one.
+        let garden = |what: &str| {
+            format!(
+                "# Garden\n\n- [ ] #task Water the {what} ^water\n\t- {note}\n"
+            )
+        };
+        seed_vault_sync_conflict(
+            &clones.vault,
+            &clones.peer,
+            &[(
+                "garden.md",
+                &garden("beds"),
+                &garden("#agent"),
+                &garden("trays"),
+            )],
+        );
+        clones.sync();
+        let list = report(&clones);
+        assert_eq!(warning(only(&list)), expected, "{name}");
+    }
+}
+
 #[test]
 fn a_task_whose_id_is_taken_is_not_put_back() {
     let taken = "# Shed\n\n## Ready\n\n- [ ] #task Buy grease\n\t- [ ] #task Look for a can ^oil-hinges\n";

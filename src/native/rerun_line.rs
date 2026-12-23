@@ -26,7 +26,12 @@ impl RerunLine {
 
     /// Name the vault with `--bob-dir`.
     pub(crate) fn vault(&mut self, vault: &Path) {
-        self.value("--bob-dir", &absolute(vault));
+        self.path("--bob-dir", vault);
+    }
+
+    /// A file or directory, by its absolute path.
+    pub(crate) fn path(&mut self, flag: &str, path: &Path) {
+        self.value(flag, &absolute(path));
     }
 
     pub(crate) fn value(&mut self, flag: &str, value: &str) {
@@ -57,8 +62,19 @@ impl RerunLine {
 
     /// The last argument, which may start with a dash.
     pub(crate) fn text(&mut self, text: &str) {
-        self.0.push("--".to_owned());
-        self.0.push(shell_quote(text));
+        self.texts([text]);
+    }
+
+    /// The last arguments, if there are any.
+    pub(crate) fn texts(
+        &mut self,
+        texts: impl IntoIterator<Item = impl AsRef<str>>,
+    ) {
+        let mut texts = texts.into_iter().peekable();
+        if texts.peek().is_some() {
+            self.0.push("--".to_owned());
+        }
+        self.0.extend(texts.map(|text| shell_quote(text.as_ref())));
     }
 
     /// The line with one more option, first where it is easy to see.
@@ -73,9 +89,9 @@ impl RerunLine {
     }
 }
 
-fn absolute(vault: &Path) -> String {
-    std::path::absolute(vault)
-        .unwrap_or_else(|_| vault.to_path_buf())
+fn absolute(path: &Path) -> String {
+    std::path::absolute(path)
+        .unwrap_or_else(|_| path.to_path_buf())
         .to_string_lossy()
         .into_owned()
 }

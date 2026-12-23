@@ -20,6 +20,7 @@ use super::{
     scan::BankScan,
 };
 use crate::native::{
+    agent_tags,
     capture::{self, StagedTextFile},
     env as bob_env,
     freshness::placement,
@@ -27,6 +28,10 @@ use crate::native::{
     ob, parent_notes,
     projects::{self, frontmatter_value, parse_frontmatter},
     task_fields,
+    task_todos::{
+        card::ArmGesture,
+        confirm::{self, AgentTodoReport, Landed, TaskOrigin},
+    },
 };
 
 const SCHEMA_VERSION: u32 = 1;
@@ -86,6 +91,7 @@ pub(crate) struct FlagPlan {
     pub(crate) created: bool,
     pub(crate) appended: bool,
     pub(crate) created_at: String,
+    settings: note_tasks::NoteTaskSettings,
 }
 
 #[derive(Debug, Clone)]
@@ -452,7 +458,58 @@ pub(crate) fn plan(
         created,
         appended,
         created_at,
+        settings,
     })
+}
+
+/// The question this write raises: it makes a live `#agent` request of the
+/// one task it creates or appends to, and that task still has TODOs.
+///
+/// A signed agent may not add a request at all. That refusal covers every
+/// file of the write and comes first, in a dry run too.
+pub(crate) fn agent_todos(
+    plan: &FlagPlan,
+) -> Result<Option<AgentTodoReport>, FlagError> {
+    agent_tags::refuse_added_for_agent_with_settings(
+        plan.files
+            .iter()
+            .map(|file| (file.before.as_str(), file.after.as_str())),
+        &plan.settings,
+    )
+    .map_err(|message| {
+        FlagError::new(agent_tags::AGENT_REQUEST_REFUSED, message)
+    })?;
+    let Some(home) = plan.files.iter().find(|file| file.path == plan.task_path)
+    else {
+        return Ok(None);
+    };
+    let path = Path::new(&plan.task_path);
+    // An append keeps the task on its line, so one index names it before
+    // and after the write.
+    let line_index = plan.task_line - 1;
+    let origin = if plan.created {
+        // Its ID is minted anew on every run, so nothing names it yet.
+        Some(TaskOrigin::New { name: None })
+    } else {
+        confirm::existing_task(
+            path,
+            &home.before,
+            &note_tasks::scan(&home.before, &plan.settings),
+            line_index,
+            &plan.settings,
+        )
+    };
+    let landed = origin.map(|origin| Landed {
+        path: path.to_path_buf(),
+        line_index,
+        gesture: ArmGesture::Arm,
+        origin,
+    });
+    Ok(confirm::landed_report(
+        landed.into_iter().collect(),
+        |_| Some(home.after.as_str()),
+        &plan.settings,
+    ))
 }
 
 fn collect_selected_rows(
@@ -1425,6 +1482,7 @@ pub(crate) fn to_json(
     dry_run: bool,
     changed: bool,
     diffs: &HashMap<String, String>,
+    agent_todo: Option<&AgentTodoReport>,
 ) -> Value {
     let changes = plan.files.iter().map(|file| {
         if dry_run { json!({"path":file.path,"diff":diffs.get(&file.path).cloned().unwrap_or_default()}) }
@@ -1433,12 +1491,16 @@ pub(crate) fn to_json(
     let write_images = plan.files.iter().map(|file| json!({
         "path": file.path, "before_sha256": sha256(file.before.as_bytes()), "after_sha256": sha256(file.after.as_bytes()),
     })).collect::<Vec<_>>();
-    json!({
+    let mut output = json!({
         "ok":true, "schema_version":SCHEMA_VERSION, "dry_run":dry_run, "changed":changed,
         "task":{"path":plan.task_path,"line":plan.task_line,"id":plan.task_id,"title":plan.task_title,"target":plan.task_target,"created":plan.created,"appended":plan.appended,"created_at":plan.created_at},
         "rows":plan.rows.iter().map(|row| json!({"path":row.row.path,"line":row.row.line,"bank_id":row.row.id,"date":row.row.date.format("%Y-%m-%d").to_string()})).collect::<Vec<_>>(),
         "changes":changes,"write_images":write_images,
-    })
+    });
+    if let Some(todos) = agent_todo {
+        output["agent_todo"] = json!(todos);
+    }
+    output
 }
 
 pub(crate) fn diff(before: &str, after: &str, path: &str) -> String {
