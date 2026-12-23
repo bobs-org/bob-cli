@@ -9,10 +9,12 @@ validated origin push URL.
 from __future__ import annotations
 
 import argparse
+from datetime import datetime
 import json
 import math
 import os
 from pathlib import Path
+import random
 import re
 import secrets
 import shlex
@@ -36,7 +38,7 @@ throwaway commit to a unique ci/precommit/* branch, every required workflow for
 that exact SHA is followed to the end, and each required job's steps are
 printed. HEAD, local branches, the caller's index, and working files are left
 unchanged. The remote branch is deleted on every exit path, including failure,
-timeout, and interrupt.
+timeout, and interrupt, unless one of its runs could not be cancelled.
 
 If the same files already passed recently, nothing is pushed: the earlier runs
 are verified again and their SHA and URLs are printed.
@@ -76,15 +78,26 @@ Prerequisites
   The push destination and every gh repository target must name that same
   repository. This command never logs in or prints credentials.
 
-Deadlines (positive finite BOB_MACOS_CI_*_SECONDS overrides)
-  discovery  300   seconds to find every required run after the push, and to see
-                   a requested rerun start
-  total      5400  seconds for the overall check (push, discovery, wait, reruns)
-  command    60    seconds per git/gh call, capped by remaining time;
-                   leftover below 1s (or the command cap, if smaller)
-                   is treated as the deadline
-  cleanup    120   seconds to cancel unfinished runs and delete the ref
-  poll       10    seconds between status polls
+Limits (positive finite BOB_MACOS_CI_*_SECONDS overrides)
+  queue      14400  seconds with no required job running, across all reruns
+  run        5400   seconds since the newest running job started
+  total      unset  if set, seconds for the overall check
+  discovery  300    seconds to find every required run after the push, and to
+                    see a requested rerun start
+  command    60     seconds per git/gh call, capped by remaining time;
+                    leftover below 1s (or the command cap, if smaller)
+                    is treated as the deadline
+  cleanup    120    seconds to cancel unfinished runs and delete the ref
+  poll       unset  if set, a fixed interval between status polls. By default
+                    about 15 seconds while a job runs and 45 while all wait
+  retry      10     seconds before trying a failed call again or rereading a
+                    result that GitHub has not finished updating
+
+GitHub's rate limit
+  Status polls are conditional, so an unchanged answer costs no quota. When
+  GitHub refuses a call because the shared quota is spent, the check waits until
+  the reset time in GitHub's reply and then goes on. A wait that would outlast
+  the total limit or the cleanup time ends the check instead.
 
 Reruns
   GitHub sometimes cancels a job because no hosted runner picked it up. When its
@@ -99,8 +112,8 @@ Result codes
      failure-log retrieval is unavailable)
   2  verification is incomplete or could not run: missing prerequisites, a
      missing or malformed {gate_file}, auth or push errors, no matching
-     run, deadline, cancellation/interruption, no hosted runner after the
-     reruns, missing coverage, or cleanup failure. Cleanup failure takes
+     run, a passed limit, cancellation/interruption, no hosted runner after
+     the reruns, missing coverage, or cleanup failure. Cleanup failure takes
      precedence and returns 2 while still reporting any observed CI failure.
 
 Cleanup and interruption
@@ -109,11 +122,12 @@ Cleanup and interruption
   invocation's refs/heads/ci/precommit/<id>, retries transient errors within
   the cleanup budget, treats an already-absent ref as success, and refuses to
   delete a ref that now points at a different SHA. On timeout or interrupt it
-  also best-effort cancels this snapshot's unfinished runs before deleting the
-  ref. If deletion cannot be verified, the printed repository/ref and the
-  exact deletion command are the recovery path. SIGKILL, network loss, and
-  revoked credentials cannot be made into an absolute remote-deletion
-  guarantee.
+  first cancels this snapshot's unfinished runs, trying again until the cleanup
+  time ends. If a run may still be going, the branch is kept and the run URL and
+  cancel command are printed. If deletion cannot be verified, the printed
+  repository/ref and the exact deletion command are the recovery path. SIGKILL,
+  network loss, and revoked credentials cannot be made into an absolute
+  remote-deletion guarantee.
 
 Offline tests (never invoke this live gate)
   python3 -B {test_path}
@@ -140,7 +154,7 @@ SHA = re.compile(r"[0-9a-f]{40,64}")
 LANDED_BRANCH = "master"
 SNAPSHOT_PREFIX = "ci/precommit/"
 
-MAX_RETRIES = 2
+MAX_RETRIES = 4
 # GitHub's annotation on a job that no hosted runner ever picked up.
 RUNNER_MISS = "not acquired by runner of type hosted"
 # Hosted runner images change often, so only a recent green run can stand in.
@@ -148,9 +162,9 @@ REUSE_SECONDS = 24 * 60 * 60
 REUSE_PAGES = 3
 
 FAILED = frozenset({"failure", "timed_out", "startup_failure"})
-RUN_VIEW_FIELDS = (
-    "attempt,databaseId,headSha,headBranch,event,status,conclusion,url,jobs"
-)
+# Seconds between status polls, unless BOB_MACOS_CI_POLL_SECONDS fixes them.
+RUNNING_POLL = 15
+QUEUED_POLL = 45
 TRANSIENT_MARKERS = (
     "http 5",
     "timeout",
@@ -164,7 +178,6 @@ TRANSIENT_MARKERS = (
     "502",
     "503",
     "504",
-    "429",
 )
 AUTH_MARKERS = (
     "authentication required",
@@ -297,18 +310,21 @@ def env_seconds(name: str, default: float) -> float:
 
 def load_deadlines() -> dict[str, float]:
     return {
+        "queue": env_seconds("BOB_MACOS_CI_QUEUE_SECONDS", 14400),
+        "run": env_seconds("BOB_MACOS_CI_RUN_SECONDS", 5400),
+        "total": env_seconds("BOB_MACOS_CI_TOTAL_SECONDS", math.inf),
         "discovery": env_seconds("BOB_MACOS_CI_DISCOVERY_SECONDS", 300),
-        "total": env_seconds("BOB_MACOS_CI_TOTAL_SECONDS", 5400),
         "command": env_seconds("BOB_MACOS_CI_COMMAND_SECONDS", 60),
         "cleanup": env_seconds("BOB_MACOS_CI_CLEANUP_SECONDS", 120),
-        "poll": env_seconds("BOB_MACOS_CI_POLL_SECONDS", 10),
+        "poll": env_seconds("BOB_MACOS_CI_POLL_SECONDS", 0),
+        "retry": env_seconds("BOB_MACOS_CI_RETRY_SECONDS", 10),
     }
 
 
 MIN_COMMAND_SECONDS = 1.0
-# GitHub can mark a run completed while its jobs still read in_progress; poll
-# this many more times (capped by the total deadline) for them to catch up.
-JOB_SETTLE_POLLS = 12
+# GitHub can mark a run completed while its jobs still read in_progress; wait
+# this many retry intervals for them to catch up.
+JOB_SETTLE_RETRIES = 12
 
 
 def remaining(deadline: float) -> float:
@@ -607,19 +623,6 @@ def snapshot_commit(ctx: Context, tree: str, head: str, invocation: str) -> str:
     return commit
 
 
-def classify_gh_error(result: subprocess.CompletedProcess[str]) -> str:
-    if result.returncode == 0:
-        return "ok"
-    text = f"{result.stderr}\n{result.stdout}".lower()
-    if result.returncode in {4, 127} or any(marker in text for marker in AUTH_MARKERS):
-        return "auth"
-    if "http 404" in text:
-        return "missing"
-    if any(marker in text for marker in TRANSIENT_MARKERS):
-        return "transient"
-    return "error"
-
-
 ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 
@@ -629,6 +632,75 @@ def parse_json(payload: str, what: str) -> Any:
         return json.loads(text)
     except json.JSONDecodeError as error:
         raise Unrun(f"{what} returned invalid JSON: {error}") from error
+
+
+class Reply(NamedTuple):
+    status: int
+    headers: dict[str, str]
+    body: str
+
+
+def parse_reply(output: str) -> Reply:
+    """Split `gh api -i` output. The status is 0 if the output has no headers."""
+    text = ANSI_ESCAPE.sub("", output or "").replace("\r\n", "\n")
+    head, _, body = text.partition("\n\n")
+    first, *rest = head.split("\n")
+    status = re.match(r"HTTP/\S+ (\d{3})\b", first)
+    if not status:
+        return Reply(0, {}, text)
+    pairs = [line.partition(":") for line in rest]
+    headers = {name.strip().lower(): value.strip() for name, _, value in pairs}
+    return Reply(int(status[1]), headers, body)
+
+
+def error_detail(result: subprocess.CompletedProcess[str]) -> str:
+    said = result.stderr.strip() or parse_reply(result.stdout).body.strip()
+    return said or f"exit {result.returncode}"
+
+
+def classify_gh_error(result: subprocess.CompletedProcess[str]) -> str:
+    if result.returncode == 0:
+        return "ok"
+    reply = parse_reply(result.stdout)
+    # Without headers, stdout is data such as a job log, not an error.
+    text = f"{result.stderr}\n{reply.body if reply.status else ''}".lower()
+    # GitHub sends a spent quota as a 403, so this must come before the login check.
+    if (
+        reply.status == 429
+        or "http 429" in text
+        or "rate limit" in text
+        or reply.status == 403
+        and (
+            "retry-after" in reply.headers
+            or reply.headers.get("x-ratelimit-remaining") == "0"
+        )
+    ):
+        return "limited"
+    if result.returncode in {4, 127} or any(marker in text for marker in AUTH_MARKERS):
+        return "auth"
+    if "http 404" in text:
+        return "missing"
+    if any(marker in text for marker in TRANSIENT_MARKERS):
+        return "transient"
+    return "error"
+
+
+def quota_wait(headers: dict[str, str], refusals: int) -> float:
+    """Seconds until GitHub takes calls again, by its own reply.
+
+    Each further refusal in a row waits at least a minute longer. The jitter keeps
+    agents that share the quota from all coming back in the same second.
+    """
+    wait = 60.0
+    try:
+        if "retry-after" in headers:
+            wait = float(headers["retry-after"])
+        elif headers.get("x-ratelimit-remaining") == "0":
+            wait = float(headers["x-ratelimit-reset"]) - time.time()
+    except (KeyError, ValueError):
+        pass
+    # The quota window is one hour, so a longer wait can only be a wrong clock.
+    return min(max(wait, 60.0 * refusals), 3600.0) + random.uniform(2, 15)
 
 
 class Context:
@@ -646,7 +718,11 @@ class Context:
         self.root = root
         self.repo = repo
         self.deadlines = deadlines
+        # No call may start after the deadline. The limit is softer: it moves with
+        # the state of the runs, and one last look may follow it.
         self.deadline = deadline
+        self.limit = time.monotonic() + deadlines["queue"]
+        self.known: dict[tuple[str, ...], tuple[str, Any]] = {}
 
     def timeout(self) -> float:
         return command_timeout(self.deadlines, self.deadline)
@@ -661,43 +737,89 @@ class Context:
         )
 
     def gh(self, *args: str) -> subprocess.CompletedProcess[str]:
-        return run_command(self.runner, ["gh", *args], timeout=self.timeout())
+        """Run gh, waiting for the reset whenever GitHub's quota is spent."""
+        refusals = 0
+        while True:
+            result = run_command(self.runner, ["gh", *args], timeout=self.timeout())
+            if classify_gh_error(result) != "limited":
+                return result
+            wait = quota_wait(
+                parse_reply(result.stdout).headers or self.quota_headers(), refusals
+            )
+            if remaining(self.limit) <= 0 or wait >= remaining(self.deadline):
+                raise Unrun(
+                    "GitHub's API quota is spent, and no time is left to wait for its "
+                    f"reset: {error_detail(result)}"
+                )
+            until = time.strftime("%H:%M:%S", time.gmtime(time.time() + wait))
+            log(f"GitHub's API quota is spent; waiting {wait:.0f}s, until {until} UTC")
+            sleep_for(self.runner, wait, self.deadline)
+            refusals += 1
 
-    def gh_json(
+    def quota_headers(self) -> dict[str, str]:
+        """Rate-limit headers for a refused command that does not show its own.
+
+        `gh api rate_limit` is no use here: it can report thousands of calls left
+        while real calls are being refused.
+        """
+        try:
+            result = run_command(
+                self.runner,
+                ["gh", "api", "-i", f"repos/{self.repo}"],
+                timeout=self.timeout(),
+            )
+        except CallFailed:
+            return {}
+        return parse_reply(result.stdout).headers
+
+    def api(
         self,
-        *args: str,
+        endpoint: str,
+        *fields: str,
         what: str,
         retry_deadline: float | None = None,
         missing_ok: bool = False,
     ) -> Any:
-        """Parsed output, or None for a 404 when missing_ok.
+        """Parsed reply to a GET, or None for a 404 when missing_ok.
 
-        Raises CallFailed on the first error, or after retry_deadline if given.
+        A repeated request sends back the last ETag. An unchanged answer is then a
+        304, which costs no quota; gh exits 1 for it. Raises CallFailed on the first
+        error, or after retry_deadline if given.
         """
+        request = (endpoint, *fields)
+        params = [arg for field in fields for arg in ("-f", field)]
         while True:
+            tag, known = self.known.get(request, ("", None))
+            condition = ["-H", f"If-None-Match: {tag}"] if tag else []
             try:
-                result = self.gh(*args)
+                result = self.gh(
+                    "api", "-i", "--method", "GET", endpoint, *condition, *params
+                )
             except CallFailed as error:
                 last = str(error)
             else:
+                reply = parse_reply(result.stdout)
+                if tag and reply.status == 304:
+                    return known
                 kind = classify_gh_error(result)
                 if kind == "ok":
-                    return parse_json(result.stdout, what)
+                    data = parse_json(reply.body, what)
+                    self.known[request] = (reply.headers.get("etag", ""), data)
+                    return data
+                last = error_detail(result)
                 if kind == "auth":
                     raise Unrun(
-                        "gh is not authenticated for this repository; run gh auth login"
+                        "gh is not authenticated for this repository; run gh auth "
+                        f"login ({last})"
                     )
                 if kind == "missing" and missing_ok:
                     return None
-                last = (
-                    result.stderr or result.stdout
-                ).strip() or f"exit {result.returncode}"
             if retry_deadline is None or remaining(retry_deadline) <= 0:
                 raise CallFailed(f"{what} failed: {last}")
             log(f"retrying {what} after an error")
             sleep_for(
                 self.runner,
-                min(self.deadlines["poll"], remaining(retry_deadline)),
+                min(self.deadlines["retry"], remaining(retry_deadline)),
                 retry_deadline,
             )
 
@@ -789,6 +911,13 @@ def identity_matches(payload: dict[str, Any], sha: str, branch: str) -> bool:
         and text_of(payload, "headBranch") == branch
         and text_of(payload, "event") == "push"
     )
+
+
+def epoch(stamp: str) -> float | None:
+    try:
+        return datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
 
 
 def attempt_of(payload: dict[str, Any]) -> int:
@@ -1044,53 +1173,18 @@ def delete_remote_ref(
                 pass
         if remaining(deadline) <= 0:
             break
-        sleep_for(runner, min(deadlines["poll"], remaining(deadline)), deadline)
+        sleep_for(runner, min(deadlines["retry"], remaining(deadline)), deadline)
     raise Unrun(f"could not verify deletion of {ref}: {last_error}")
 
 
-def cancel_run(
-    runner: Runner,
-    repo: str,
-    run_id: str,
-    deadlines: dict[str, float],
-    deadline: float,
-) -> None:
+def fetch_failed_logs(ctx: Context, run_id: str) -> str | None:
     try:
-        timeout = command_timeout(deadlines, deadline)
-        result = run_command(
-            runner,
-            ["gh", "run", "cancel", str(run_id), "--repo", repo],
-            timeout=timeout,
-        )
-    except Unrun as error:
-        # Deleting the ref matters more; never let this stop cleanup.
-        log_err(f"could not cancel run {run_id}: {error}")
-        return
-    if result.returncode != 0:
-        detail = (result.stderr or result.stdout).strip() or f"exit {result.returncode}"
-        log_err(f"could not cancel run {run_id}: {detail}")
-
-
-def fetch_failed_logs(
-    runner: Runner,
-    repo: str,
-    run_id: str,
-    deadlines: dict[str, float],
-    deadline: float,
-) -> str | None:
-    try:
-        timeout = command_timeout(deadlines, deadline)
-        result = run_command(
-            runner,
-            ["gh", "run", "view", str(run_id), "--repo", repo, "--log-failed"],
-            timeout=timeout,
-        )
+        result = ctx.gh("run", "view", run_id, "--repo", ctx.repo, "--log-failed")
     except Unrun as error:
         log_err(f"failed-job logs unavailable: {error}")
         return None
     if result.returncode != 0:
-        detail = (result.stderr or result.stdout).strip() or f"exit {result.returncode}"
-        log_err(f"failed-job logs unavailable: {detail}")
+        log_err(f"failed-job logs unavailable: {error_detail(result)}")
         return None
     return result.stdout or ""
 
@@ -1104,15 +1198,12 @@ def list_runs(
     GitHub's head_sha filter can lag a run by several minutes.
     """
     scope = f"/workflows/{path.rsplit('/', 1)[-1]}" if path else ""
-    args = ["-f", "per_page=100", "-f", f"page={page}"]
+    fields = ["per_page=100", f"page={page}"]
     if branch:
-        args += ["-f", "event=push", "-f", f"branch={branch}"]
-    data = ctx.gh_json(
-        "api",
-        "--method",
-        "GET",
+        fields += ["event=push", f"branch={branch}"]
+    data = ctx.api(
         f"repos/{ctx.repo}/actions{scope}/runs",
-        *args,
+        *fields,
         what="the Actions run list",
         missing_ok=True,
     )
@@ -1131,20 +1222,67 @@ def run_path(run: dict[str, Any]) -> str:
 def view_run(
     ctx: Context, run_id: str, *, retry_deadline: float | None = None
 ) -> dict[str, Any]:
-    viewed = ctx.gh_json(
-        "run",
-        "view",
-        run_id,
-        "--repo",
-        ctx.repo,
-        "--json",
-        RUN_VIEW_FIELDS,
-        what="gh run view",
+    """One run and its latest attempt's jobs, named as `gh run view --json` does."""
+    path = f"repos/{ctx.repo}/actions/runs/{run_id}"
+    run = ctx.api(path, what="the Actions run", retry_deadline=retry_deadline)
+    listed = ctx.api(
+        f"{path}/jobs",
+        "per_page=100",
+        what="the Actions job list",
         retry_deadline=retry_deadline,
     )
-    if not isinstance(viewed, dict):
-        raise Unrun("gh run view returned JSON that is not an object")
-    return viewed
+    jobs = listed.get("jobs") if isinstance(listed, dict) else None
+    if not isinstance(run, dict) or not isinstance(jobs, list):
+        raise Unrun("the Actions run has an unexpected shape")
+    if len(jobs) >= 100:
+        raise Unrun(f"run {run_id} has more jobs than one page can show")
+    return {
+        "attempt": run.get("run_attempt"),
+        "databaseId": run.get("id"),
+        "headSha": run.get("head_sha"),
+        "headBranch": run.get("head_branch"),
+        "event": run.get("event"),
+        "status": run.get("status"),
+        "conclusion": run.get("conclusion"),
+        "url": run.get("html_url"),
+        "jobs": [
+            {
+                "databaseId": job.get("id"),
+                "name": job.get("name"),
+                "status": job.get("status"),
+                "conclusion": job.get("conclusion"),
+                "startedAt": job.get("started_at"),
+                "completedAt": job.get("completed_at"),
+                "steps": job.get("steps"),
+            }
+            for job in jobs
+            if isinstance(job, dict)
+        ],
+    }
+
+
+def cancel_run(ctx: Context, track: Track) -> str:
+    """Cancel a track's run, or say why it may still be going at the deadline."""
+    while True:
+        try:
+            result = ctx.gh("run", "cancel", track.run_id, "--repo", ctx.repo)
+            if result.returncode == 0:
+                return ""
+            detail = error_detail(result)
+            if classify_gh_error(result) == "auth":
+                return detail
+            # GitHub also refuses to cancel a run that has just finished.
+            track.update(view_run(ctx, track.run_id))
+            if not track.unfinished:
+                return ""
+        except CallFailed as error:
+            detail = str(error)
+        except Unrun as error:
+            return str(error)
+        if remaining(ctx.deadline) <= ctx.deadlines["retry"]:
+            return detail
+        log(f"cancelling run {track.run_id} again after an error: {detail}")
+        sleep_for(ctx.runner, ctx.deadlines["retry"], ctx.deadline)
 
 
 class Track:
@@ -1173,6 +1311,27 @@ class Track:
     @property
     def failed(self) -> bool:
         return bool(real_failures(jobs_of(self.payload), self.need))
+
+    @property
+    def catching_up(self) -> bool:
+        """GitHub should show this run's next state within moments."""
+        return self.verdict is None and (
+            not self.run_id
+            or attempt_of(self.payload) < self.attempt
+            or self.settle_deadline is not None
+        )
+
+    def running_since(self) -> list[float]:
+        """When each required job that is running now started."""
+        if self.verdict is not None:
+            return []
+        names = {job.name for job in self.need.jobs}
+        starts = [
+            epoch(text_of(job, "startedAt"))
+            for job in jobs_of(self.payload)
+            if text_of(job, "name") in names and outcome(job) == "in_progress"
+        ]
+        return [start for start in starts if start is not None]
 
     def expect_attempt(
         self, missed: tuple[dict[str, Any], ...], partial: bool, deadline: float
@@ -1236,12 +1395,21 @@ class Follow:
         self.tracks = [Track(need) for need in needs]
         self.retries = 0
         self.note = ""
-        self.started = time.monotonic()
+        self.started = self.looked = time.monotonic()
+        self.queued = 0.0
+        self.running = False
+        ctx.limit = self.started + ctx.deadlines["queue"]
         self.discovery_deadline = self.window()
 
     def window(self) -> float:
         return min(
             time.monotonic() + self.ctx.deadlines["discovery"], self.ctx.deadline
+        )
+
+    def settle_window(self) -> float:
+        return min(
+            time.monotonic() + JOB_SETTLE_RETRIES * self.ctx.deadlines["retry"],
+            self.ctx.deadline,
         )
 
     @property
@@ -1271,7 +1439,7 @@ class Follow:
                 self.note = str(error)
                 continue
             if not identity_matches(viewed, self.sha, self.branch):
-                self.note = "gh run view identity did not match; ignoring"
+                self.note = "the run's identity did not match; ignoring"
                 continue
             track.run_id = found
             track.update(viewed)
@@ -1288,6 +1456,28 @@ class Follow:
                 return text_of(run, "id")
         return ""
 
+    def measure(self) -> None:
+        """Charge the time since the last look, then set the limit that now applies."""
+        now, clock = time.monotonic(), time.time()
+        starts = [start for track in self.tracks for start in track.running_since()]
+        age = max(0.0, clock - max(starts)) if starts else 0.0
+        if not self.running:
+            # The job may have started long before this look if a quota wait came
+            # between them.
+            self.queued += max(0.0, now - self.looked - age)
+        self.looked = now
+        self.running = bool(starts)
+        limits = self.ctx.deadlines
+        left = limits["run"] - age if starts else limits["queue"] - self.queued
+        self.ctx.limit = now + left
+
+    def interval(self) -> float:
+        limits = self.ctx.deadlines
+        if any(track.catching_up for track in self.tracks):
+            return limits["retry"]
+        usual = RUNNING_POLL if self.running else QUEUED_POLL
+        return limits["poll"] or usual * random.uniform(0.8, 1.2)
+
     def run(self) -> int:
         ctx = self.ctx
         while True:
@@ -1297,6 +1487,11 @@ class Follow:
                 if track.run_id and track.verdict is None:
                     self.refresh(track)
             self.discover()
+            self.measure()
+            # Judge the time by this look. Settling a track can wait out a quota, and
+            # the runs may have moved on by then.
+            limit_passed = remaining(ctx.limit) <= 0
+            discovery_passed = remaining(self.discovery_deadline) <= 0
             waiting = []
             for track in self.tracks:
                 if track.verdict is None:
@@ -1305,24 +1500,30 @@ class Follow:
                         waiting.append(f"{track.need.file}: {note}")
             if not waiting:
                 return self.code()
-            wait_until = ctx.deadline
+            wait_until = min(ctx.deadline, ctx.limit)
             missing = [track.need.file for track in self.tracks if not track.run_id]
             if missing:
-                if remaining(self.discovery_deadline) <= 0:
+                if discovery_passed:
                     raise Unrun(
                         f"no matching push run of {', '.join(missing)} for {self.sha} "
                         f"on {self.branch} within the discovery deadline ({self.note})"
                     )
-                wait_until = self.discovery_deadline
+                wait_until = min(wait_until, self.discovery_deadline)
+            kind = "run" if self.running else "queue"
+            if limit_passed:
+                raise Unrun(
+                    f"the {kind} limit of {ctx.deadlines[kind]:.0f}s passed while "
+                    f"waiting for {'; '.join(waiting)}"
+                )
+            log(
+                f"{'; '.join(waiting)} ({time.monotonic() - self.started:.0f}s elapsed, "
+                f"{remaining(ctx.limit):.0f}s left to {kind})"
+            )
+            sleep_for(ctx.runner, self.interval(), wait_until)
             if remaining(ctx.deadline) <= 0:
                 raise Unrun(
                     "the total deadline passed while waiting for " + "; ".join(waiting)
                 )
-            log(
-                f"{'; '.join(waiting)} ({time.monotonic() - self.started:.0f}s elapsed, "
-                f"{remaining(ctx.deadline):.0f}s left)"
-            )
-            sleep_for(ctx.runner, ctx.deadlines["poll"], wait_until)
 
     def code(self) -> int:
         codes = {track.verdict.code for track in self.tracks if track.verdict}
@@ -1330,7 +1531,9 @@ class Follow:
 
     def refresh(self, track: Track) -> None:
         viewed = view_run(
-            self.ctx, track.run_id, retry_deadline=self.ctx.deadline
+            self.ctx,
+            track.run_id,
+            retry_deadline=min(self.ctx.limit, self.ctx.deadline),
         )
         if not identity_matches(viewed, self.sha, self.branch):
             raise Unrun(
@@ -1357,10 +1560,7 @@ class Follow:
         ]
         if pending:
             if track.settle_deadline is None:
-                track.settle_deadline = min(
-                    time.monotonic() + JOB_SETTLE_POLLS * self.ctx.deadlines["poll"],
-                    self.ctx.deadline,
-                )
+                track.settle_deadline = self.settle_window()
             if remaining(track.settle_deadline) > 0:
                 return "completed; waiting for job status: " + ", ".join(pending)
         if stale:
@@ -1385,9 +1585,7 @@ class Follow:
         if verdict.code != 1:
             return
         ctx = self.ctx
-        logs = fetch_failed_logs(
-            ctx.runner, ctx.repo, track.run_id, ctx.deadlines, ctx.deadline
-        )
+        logs = fetch_failed_logs(ctx, track.run_id)
         if logs is None:
             log_err("preserving the CI failure verdict without failed-job logs")
         elif logs.strip():
@@ -1402,6 +1600,8 @@ class Follow:
             return f"already retried {MAX_RETRIES} times"
         if any(other.failed for other in self.tracks):
             return "another required workflow has a real failure"
+        if remaining(ctx.limit) <= 0:
+            return "the queue limit passed"
         try:
             unconfirmed = [
                 text_of(job, "name") for job in missed if not self.runner_missed(job)
@@ -1421,14 +1621,10 @@ class Follow:
         job_id = text_of(job, "databaseId")
         if not job_id:
             return False
-        annotations = self.ctx.gh_json(
-            "api",
+        annotations = self.ctx.api(
             f"repos/{self.ctx.repo}/check-runs/{job_id}/annotations",
             what="the job annotations",
-            retry_deadline=min(
-                time.monotonic() + JOB_SETTLE_POLLS * self.ctx.deadlines["poll"],
-                self.ctx.deadline,
-            ),
+            retry_deadline=self.settle_window(),
         )
         return isinstance(annotations, list) and any(
             RUNNER_MISS in text_of(item, "message").lower()
@@ -1455,10 +1651,11 @@ class Follow:
             track.expect_attempt(missed, partial, self.window())
             try:
                 result = ctx.gh("run", "rerun", *target, "--repo", ctx.repo)
+                # The request itself may have waited out a spent quota.
+                track.attempt_deadline = self.window()
                 if result.returncode == 0:
                     return ""
-                detail = (result.stderr or result.stdout).strip()
-                detail = detail or f"exit {result.returncode}"
+                detail = error_detail(result)
             except CallFailed as error:
                 detail = str(error)
             # GitHub may have accepted a request whose reply was lost.
@@ -1625,7 +1822,6 @@ class Session:
 
     def __init__(self, runner: Runner) -> None:
         self.runner = runner
-        self.deadlines: dict[str, float] = {}
         self.ctx: Context | None = None
         self.follow: Follow | None = None
         self.tempdir: tempfile.TemporaryDirectory[str] | None = None
@@ -1653,7 +1849,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 def open_context(session: Session, script_path: Path) -> Context:
     """Validate prerequisites and select the repository from the checkout."""
     runner = session.runner
-    session.deadlines = deadlines = load_deadlines()
+    deadlines = load_deadlines()
     deadline = time.monotonic() + deadlines["total"]
     for command in ("python3", "git", "gh"):
         which_or_unrun(command)
@@ -1675,9 +1871,8 @@ def open_context(session: Session, script_path: Path) -> Context:
     expected = root / Path(REPOS[repo]["invocation"])
     if script_path != expected.resolve():
         log(f"warning: running {script_path} for {repo}; expected {expected}")
-    auth = ctx.gh("auth", "status", "--hostname", "github.com")
-    if auth.returncode != 0:
-        raise Unrun("gh is not authenticated for github.com; run gh auth login")
+    # `gh auth status` calls a good login invalid while the quota is spent.
+    ctx.api(f"repos/{repo}", what="the login check")
     log(f"repository {repo}")
     return ctx
 
@@ -1763,26 +1958,49 @@ def on_master(ctx: Context, sha: str) -> bool:
     return ancestor.returncode == 0
 
 
+def cancel_unfinished(session: Session, ctx: Context) -> list[Track]:
+    """Cancel the snapshot's unfinished runs; return those that may still be going."""
+    cleanup = ctx.deadlines["cleanup"]
+    end = time.monotonic() + cleanup
+    follow = session.follow
+    if follow is not None and any(not track.run_id for track in follow.tracks):
+        # An interrupt can land between the push and the first sight of its run.
+        ctx.deadline = ctx.limit = time.monotonic() + cleanup / 4
+        try:
+            follow.discover()
+        except Unrun as error:
+            log_err(f"could not look for more runs to cancel: {error}")
+    ctx.deadline = ctx.limit = end
+    stuck = []
+    for track in follow.tracks if follow is not None else []:
+        why = cancel_run(ctx, track) if track.unfinished else ""
+        if why:
+            log_err(f"could not cancel run {track.run_id}: {why}")
+            log_err(f"run {text_of(track.payload, 'url')}")
+            stuck.append(track)
+    return stuck
+
+
 def clean_up(session: Session) -> str:
     """Remove what this check created; return an error if that is unverified."""
     ctx = session.ctx
     error_text = ""
+    stuck: list[Track] = []
     if session.pushed and ctx is not None:
-        deadlines = session.deadlines
-        deadline = time.monotonic() + deadlines["cleanup"]
         try:
-            for track in session.follow.tracks if session.follow else []:
-                if track.unfinished:
-                    cancel_run(ctx.runner, ctx.repo, track.run_id, deadlines, deadline)
-            delete_remote_ref(
-                ctx.runner,
-                ctx.root,
-                session.branch,
-                session.snapshot,
-                deadlines,
-                deadline,
-            )
-            log(f"deleted remote branch {session.branch}")
+            stuck = cancel_unfinished(session, ctx)
+            if stuck:
+                error_text = "kept the remote branch because its run may still be going"
+            else:
+                delete_remote_ref(
+                    ctx.runner,
+                    ctx.root,
+                    session.branch,
+                    session.snapshot,
+                    ctx.deadlines,
+                    ctx.deadline,
+                )
+                log(f"deleted remote branch {session.branch}")
         except Unrun as error:
             error_text = str(error)
         except Exception as error:  # noqa: BLE001
@@ -1798,6 +2016,8 @@ def clean_up(session: Session) -> str:
         log_err(f"remote branch {session.branch}")
         log_err(f"snapshot SHA {session.snapshot}")
         log_err("unverified cleanup; recover with:")
+        for track in stuck:
+            log_err(f"gh run cancel {track.run_id} --repo {ctx.repo}")
         log_err(recover_command(session.branch))
     return error_text
 

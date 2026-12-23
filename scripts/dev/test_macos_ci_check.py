@@ -4,19 +4,22 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import importlib.machinery
 import importlib.util
 import io
 import json
 import os
 from pathlib import Path
+import random
+import re
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 import time
-from typing import Any
+from typing import Any, Callable
 import unittest
 from unittest import mock
 
@@ -148,17 +151,19 @@ state = json.loads(state_path.read_text()) if state_path.exists() else {}
 params = dict(
     args[index + 1].split("=", 1) for index, arg in enumerate(args) if arg == "-f"
 )
+endpoint = args[args.index("--method") + 2] if "--method" in args else ""
 # Only discovery names a branch; the green-tree lookup lists every run.
-discovering = args[:1] == ["api"] and args[3].endswith("/runs") and "branch" in params
+discovering = endpoint.endswith("/runs") and "branch" in params
 if mode == "stall" and discovering:
     time.sleep(float(os.environ.get("STALL_SECONDS", "8")))
-if args[:2] == ["auth", "status"] or args[:1] == ["auth"]:
+repo = os.environ["GATE_REPO"]
+if endpoint == "repos/" + repo:
     if mode == "auth":
         sys.stderr.write("authentication required\n")
         sys.exit(4)
+    print("HTTP/2.0 200 OK\r\n\r\n{}")
     sys.exit(0)
 
-repo = os.environ["GATE_REPO"]
 profile_job = os.environ["GATE_JOB"]
 required = json.loads(os.environ["GATE_REQUIRED"])
 sha = os.environ.get("SNAP_SHA", "b" * 40)
@@ -170,7 +175,7 @@ def emit_json(value):
         text = "".join(
             ("\x1b[1;37m" + ch + "\x1b[m") if ch in "[]{}" else ch for ch in text
         )
-    print(text)
+    print("HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n" + text)
 
 if discovering:
     state["branch"] = params["branch"]
@@ -235,8 +240,24 @@ def listed(payload):
         "html_url": payload["url"],
     }
 
-if args[:1] == ["api"] and args[3].endswith("/runs"):
-    if discovering and "/workflows/" in args[3]:
+def renamed(record, **names):
+    return {new: record.get(old) for new, old in names.items()}
+
+def rest_run(payload):
+    return renamed(
+        payload, id="databaseId", head_sha="headSha", head_branch="headBranch",
+        event="event", status="status", conclusion="conclusion", html_url="url",
+    )
+
+def rest_jobs(payload):
+    return {"jobs": [
+        renamed(job, id="databaseId", name="name", status="status",
+                conclusion="conclusion", steps="steps")
+        for job in payload["jobs"]
+    ]}
+
+if endpoint.endswith("/runs"):
+    if discovering and "/workflows/" in endpoint:
         state["list_count"] = state.get("list_count", 0) + 1
         state_path.write_text(json.dumps(state))
     branch = params.get("branch", "")
@@ -263,8 +284,9 @@ if args[:1] == ["api"] and args[3].endswith("/runs"):
     emit_json({"workflow_runs": [listed(run) for run in found]})
     sys.exit(0)
 
-if args[:2] == ["run", "view"]:
+if args[:2] == ["run", "view"] or "/actions/runs/" in endpoint:
     branch = state["branch"]
+    wants_jobs = endpoint.endswith("/jobs")
     if "--log-failed" in args:
         if mode == "log-unavailable":
             sys.stderr.write("HTTP 500")
@@ -298,7 +320,7 @@ if args[:2] == ["run", "view"]:
             macos_job(conclusion="", status="in_progress", steps=[step("Set up job", "", "in_progress")]),
         ])
     elif mode in ("job-lag", "job-stuck"):
-        state["view_count"] = state.get("view_count", 0) + 1
+        state["view_count"] = state.get("view_count", 0) + wants_jobs
         state_path.write_text(json.dumps(state))
         if mode == "job-stuck" or state["view_count"] <= int(os.environ.get("JOB_LAG_COUNT", "2")):
             payload = run_payload(head_branch=branch, jobs=[
@@ -356,7 +378,7 @@ if args[:2] == ["run", "view"]:
         ])
     else:
         payload = run_payload(head_branch=branch)
-    emit_json(payload)
+    emit_json(rest_jobs(payload) if wants_jobs else rest_run(payload))
     sys.exit(0)
 
 if args[:2] == ["run", "cancel"]:
@@ -366,6 +388,11 @@ if args[:2] == ["run", "cancel"]:
 sys.stderr.write("unhandled gh " + " ".join(args))
 sys.exit(99)
 '''
+
+
+def endpoint_of(args: list[str]) -> str:
+    """The API path of one logged gh call, or nothing for another gh command."""
+    return args[args.index("--method") + 2] if "--method" in args else ""
 
 
 def json_lines(path: Path) -> list:
@@ -399,6 +426,52 @@ class ParserTests(unittest.TestCase):
         with self.assertRaises(GATE.Unrun) as raised:
             GATE.parse_json("{not json", "gh run list")
         self.assertIn("invalid JSON", str(raised.exception))
+
+    def test_a_spent_quota_is_not_a_login_failure(self) -> None:
+        def kind(status: int, message: str, **headers: str) -> str:
+            code, out, err = refused(status, message, **headers)
+            shown = subprocess.CompletedProcess([], code, out, err)
+            # `gh run` commands print the same refusal without any headers.
+            bare = subprocess.CompletedProcess([], 1, "", f"HTTP {status}: {message}")
+            kinds = GATE.classify_gh_error(shown), GATE.classify_gh_error(bare)
+            return kinds[0] if kinds[0] == kinds[1] else " or ".join(kinds)
+
+        primary = "API rate limit exceeded for user ID 1."
+        secondary = "You have exceeded a secondary rate limit."
+        self.assertEqual(kind(403, primary, x_ratelimit_remaining="0"), "limited")
+        self.assertEqual(kind(403, secondary, retry_after="60"), "limited")
+        self.assertEqual(kind(429, "Too many requests"), "limited")
+        self.assertEqual(kind(403, "Forbidden", retry_after="60"), "limited or auth")
+        plenty = {"x_ratelimit_remaining": "4000"}
+        denied = "Resource not accessible by personal access token"
+        self.assertEqual(kind(403, denied, **plenty), "auth")
+        self.assertEqual(kind(403, "Must have admin rights", **plenty), "auth")
+        self.assertEqual(kind(401, "Bad credentials", **plenty), "auth")
+        self.assertEqual(kind(404, "Not Found", **plenty), "missing")
+        # Numbers in the headers are not error codes.
+        self.assertEqual(kind(422, "Nope", x_github_request_id="502:HTTP 504"), "error")
+        # A failed log download can print a log that talks about rate limits.
+        log = subprocess.CompletedProcess([], 1, "API rate limit exceeded", "HTTP 500")
+        self.assertEqual(GATE.classify_gh_error(log), "transient")
+
+    def test_the_wait_comes_from_the_refused_reply(self) -> None:
+        now = time.time()
+        spent = {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(now + 1200)}
+        for headers, refusals, least in (
+            (spent, 0, 1200),
+            ({**spent, "x-ratelimit-reset": str(now - 30)}, 0, 0),
+            ({**spent, "x-ratelimit-reset": str(now - 30)}, 2, 120),
+            ({**spent, "x-ratelimit-reset": str(now + 90000)}, 0, 3600),
+            ({**spent, "x-ratelimit-reset": "soon"}, 0, 60),
+            ({**spent, "retry-after": "90"}, 0, 90),
+            ({"x-ratelimit-remaining": "4000", "x-ratelimit-reset": "9"}, 0, 60),
+            ({}, 0, 60),
+            ({}, 3, 180),
+        ):
+            with self.subTest(headers=headers, refusals=refusals):
+                wait = GATE.quota_wait(headers, refusals)
+                self.assertGreater(wait, least)
+                self.assertLessEqual(wait, least + 15)
 
     def test_command_timeout_refuses_tiny_leftover(self) -> None:
         deadlines = {"command": 60.0}
@@ -615,6 +688,7 @@ class GateTests(unittest.TestCase):
             BOB_MACOS_CI_COMMAND_SECONDS="20",
             BOB_MACOS_CI_CLEANUP_SECONDS="20",
             BOB_MACOS_CI_POLL_SECONDS="0.05",
+            BOB_MACOS_CI_RETRY_SECONDS="0.05",
         )
 
     def stub(self, name: str, body: str) -> None:
@@ -642,8 +716,7 @@ class GateTests(unittest.TestCase):
         return [
             args
             for args in self.gh_calls()
-            if args[:1] == ["api"]
-            and "/workflows/" in args[3]
+            if "/workflows/" in endpoint_of(args)
             and any(arg.startswith("branch=") for arg in args)
         ]
 
@@ -654,15 +727,16 @@ class GateTests(unittest.TestCase):
         lists = self.discovery_calls()
         self.assertTrue(lists, result.stderr)
         args = lists[0]
-        self.assertEqual(args[3], f"repos/{REPO}/actions/workflows/ci.yml/runs")
+        self.assertEqual(
+            endpoint_of(args), f"repos/{REPO}/actions/workflows/ci.yml/runs"
+        )
         self.assertIn("event=push", args)
         self.assertTrue(any(a.startswith("branch=ci/precommit/") for a in args), args)
         # GitHub's SHA filter lags, so the SHA is matched locally (bob-cli-th).
         self.assertFalse(any(SNAP in a or "commit" in a.split("=")[0] for a in args))
-        views = [call for call in self.gh_calls() if call[:2] == ["run", "view"]]
-        self.assertTrue(views, result.stderr)
-        self.assertEqual(views[0][views[0].index("--repo") + 1], REPO)
-        self.assertEqual(views[0][2], RUN_ID)
+        viewed = {path for path in map(endpoint_of, self.gh_calls()) if RUN_ID in path}
+        run = f"repos/{REPO}/actions/runs/{RUN_ID}"
+        self.assertEqual(viewed, {run, f"{run}/jobs"}, result.stderr)
 
     def assert_no_local_mutation(self) -> None:
         forbidden = {"checkout", "switch", "stash", "reset", "update-ref", "branch", "commit"}
@@ -815,10 +889,7 @@ class GateTests(unittest.TestCase):
         output = result.stdout + result.stderr
         self.assertEqual(result.returncode, 0, output)
         self.assertIn("waiting for job status", output)
-        views = [
-            call for call in self.gh_calls()
-            if call[:2] == ["run", "view"] and "--log-failed" not in call
-        ]
+        views = [c for c in self.gh_calls() if endpoint_of(c).endswith("/jobs")]
         self.assertGreaterEqual(len(views), 3)
         self.assert_cleanup_delete()
 
@@ -885,10 +956,15 @@ class GateTests(unittest.TestCase):
         self.assertIn("unavailable", result.stderr)
 
     def test_invalid_deadlines(self) -> None:
-        for value in ("0", "-1", "inf", "nope"):
-            with self.subTest(value=value):
-                result = self.run_gate(BOB_MACOS_CI_TOTAL_SECONDS=value)
-                self.assertEqual(result.returncode, 2)
+        for name in ("TOTAL", "QUEUE", "RUN", "RETRY"):
+            for value in ("0", "-1", "inf", "nope"):
+                with self.subTest(name=name, value=value):
+                    variable = f"BOB_MACOS_CI_{name}_SECONDS"
+                    with mock.patch.dict(os.environ, {variable: value}):
+                        with self.assertRaises(GATE.Unrun):
+                            GATE.load_deadlines()
+        result = self.run_gate(BOB_MACOS_CI_TOTAL_SECONDS="nope")
+        self.assertEqual(result.returncode, 2)
 
     def test_merge_and_dirty_submodule_refused(self) -> None:
         merged = self.run_gate(GIT_MODE="merge")
@@ -1060,6 +1136,7 @@ class GitFixtureTests(unittest.TestCase):
             BOB_MACOS_CI_COMMAND_SECONDS="20",
             BOB_MACOS_CI_CLEANUP_SECONDS="20",
             BOB_MACOS_CI_POLL_SECONDS="0.05",
+            BOB_MACOS_CI_RETRY_SECONDS="0.05",
         )
 
     def _git(self, cwd: Path, args: list[str], **kwargs) -> subprocess.CompletedProcess[str]:
@@ -1183,20 +1260,46 @@ CONCLUSIONS = {OK: "success", FAIL: "failure", SKIP: "skipped"}
 LANDED, GREEN = "1" * 40, "2" * 40
 PRECOMMIT = "ci/precommit/earlier"
 START = 1_800_000_000.0
+# How the check reads the quota headers when a refused command shows none.
+PROBE = ["api", "-i", f"repos/{REPO}"]
 
 
 def stamp(seconds: float) -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(seconds))
 
 
+def reply(status: int, headers: dict[str, str], body: Any) -> str:
+    """What `gh api -i` prints."""
+    lines = [f"HTTP/2.0 {status} Whatever", *(f"{k}: {v}" for k, v in headers.items())]
+    return "\r\n".join([*lines, "", ""]) + (json.dumps(body) if body is not None else "")
+
+
+def refused(status: int, message: str, **headers: str) -> tuple[int, str, str]:
+    named = {name.replace("_", "-").title(): text for name, text in headers.items()}
+    return (
+        1,
+        reply(status, named, {"message": message}),
+        f"gh: {message} (HTTP {status})",
+    )
+
+
 class Attempt:
-    def __init__(self, seconds: float = 600, lag: float = 0, **jobs: str) -> None:
+    """Jobs that wait `queue` seconds for a runner and then run `seconds`."""
+
+    def __init__(
+        self, seconds: float = 600, lag: float = 0, queue: float = 0, **jobs: str
+    ) -> None:
         self.seconds = seconds
+        self.queue = queue
         # How long GitHub keeps showing the previous attempt.
         self.lag = lag
         self.outcomes = jobs
         self.jobs: list[dict] = []
         self.began = 0.0
+
+    @property
+    def ended(self) -> float:
+        return self.began + self.queue + self.seconds
 
 
 class Run:
@@ -1236,6 +1339,27 @@ class World:
         }
         self.outcome_of: dict[str, str] = {}
         self.ids = 100
+        # Answers a gh call with refused(...), or lets it through with None.
+        self.refuse: Callable[[list[str]], Any] = lambda _args: None
+        # When each call that GitHub charges to the quota was made.
+        self.spent: list[float] = []
+        self.interrupt_after_push = False
+
+    def spend_quota(self, start: float, end: float, *words: str) -> None:
+        """Refuse calls that start with these words until the quota resets."""
+
+        def refuse(args: list[str]) -> Any:
+            named = args[: len(words)] == list(words) or args == PROBE
+            if not named or not start <= self.elapsed < end:
+                return None
+            return refused(
+                403,
+                "API rate limit exceeded for user ID 1.",
+                x_ratelimit_remaining="0",
+                x_ratelimit_reset=str(int(START + end)),
+            )
+
+        self.refuse = refuse
 
     # The clock, in place of the script's time module.
     strftime = staticmethod(time.strftime)
@@ -1268,12 +1392,12 @@ class World:
         attempt.began = began
         for name, kind in attempt.outcomes.items():
             old = next((job for job in previous if job["name"] == name), None)
-            job = {"name": name, "kind": kind, "databaseId": self.new_id()}
-            job["began"] = began
+            job = {"name": name, "kind": kind, "id": self.new_id()}
+            job["began"] = began if kind == MISS else began + attempt.queue
             if old and (self.stale_copy or (only and name != only and old["kind"] == OK)):
                 # A partial rerun copies siblings: new ID, original start time.
                 job.update(kind=old["kind"], began=old["began"])
-            self.outcome_of[str(job["databaseId"])] = job["kind"]
+            self.outcome_of[str(job["id"])] = job["kind"]
             attempt.jobs.append(job)
 
     def steps(self, run: Run, name: str, kind: str) -> list[dict]:
@@ -1291,64 +1415,62 @@ class World:
         last = {OK: "success", FAIL: "failure", CUT: "cancelled"}[kind]
         return [*map(step_record, need[:-1]), step_record(need[-1], last)]
 
-    def shown(self, run: Run) -> dict[str, Any]:
-        """The run as GitHub reports it now, in `gh run view` form."""
-        number = run.current
-        if number and self.elapsed < run.attempt.began + run.attempt.lag:
-            number -= 1
-        attempt = run.attempts[number]
-        ended = attempt.began + attempt.seconds
-        done = self.elapsed >= ended
-        jobs = []
+    def visible(self, run: Run) -> int:
+        """The attempt that GitHub shows now."""
+        lagging = run.current and self.elapsed < run.attempt.began + run.attempt.lag
+        return run.current - 1 if lagging else run.current
+
+    def job_records(self, run: Run) -> list[dict[str, Any]]:
+        attempt = run.attempts[self.visible(run)]
+        records = []
         for job in attempt.jobs:
-            kind = job["kind"]
-            finished = done or kind == FAIL and self.elapsed >= attempt.began + 60
-            jobs.append(
+            kind, began = job["kind"], job["began"]
+            ended = min(attempt.ended, began + 60) if kind == FAIL else attempt.ended
+            finished = self.elapsed >= ended
+            waiting = kind == MISS or self.elapsed < began
+            status = "queued" if waiting else "in_progress"
+            records.append(
                 {
+                    "id": job["id"],
                     "name": job["name"],
-                    "databaseId": job["databaseId"],
-                    "status": "completed" if finished else "in_progress",
-                    "conclusion": CONCLUSIONS.get(kind, "cancelled") if finished else "",
-                    "startedAt": stamp(START + job["began"]),
-                    "completedAt": stamp(START + min(ended, self.elapsed)),
+                    "status": "completed" if finished else status,
+                    "conclusion": CONCLUSIONS.get(kind, "cancelled") if finished else None,
+                    # A job in the queue shows when it joined; a copied job, its old start.
+                    "started_at": stamp(
+                        START + (attempt.began if self.elapsed < began else began)
+                    ),
+                    "completed_at": stamp(START + ended) if finished else None,
                     "steps": self.steps(run, job["name"], kind) if finished else [],
                 }
             )
+        return records
+
+    def record(self, run: Run) -> dict[str, Any]:
+        """The run as GitHub's API reports it now."""
+        number = self.visible(run)
+        attempt = run.attempts[number]
+        done = self.elapsed >= attempt.ended
         kinds = {job["kind"] for job in attempt.jobs}
         conclusion = "success" if kinds <= {OK, SKIP} else "failure"
-        return {
-            "attempt": number + 1,
-            "databaseId": int(run.id),
-            "event": "push",
-            "headBranch": run.identity["branch"],
-            "headSha": run.identity["sha"],
-            "status": "completed" if done else "in_progress",
-            "conclusion": conclusion if done else "",
-            "url": f"https://github.com/{REPO}/actions/runs/{run.id}",
-            "jobs": jobs,
-        }
-
-    def listing(self, run: Run) -> dict[str, Any]:
-        view = self.shown(run)
-        ended = run.attempt.began + run.attempt.seconds
+        going = any(job["status"] == "in_progress" for job in self.job_records(run))
         sha = run.identity["sha"]
-        record = {
-            "id": view["databaseId"],
+        return {
+            "id": int(run.id),
+            "run_attempt": number + 1,
             "path": f".github/workflows/{run.file}",
-            "event": view["event"],
-            "head_branch": view["headBranch"],
+            "event": "push",
+            "head_branch": run.identity["branch"],
             "head_sha": sha,
-            "status": view["status"],
-            "conclusion": view["conclusion"] or None,
-            "html_url": view["url"],
-            "created_at": stamp(START + run.attempt.began),
-            "run_started_at": stamp(START + run.attempt.began),
-            "updated_at": stamp(START + min(ended, self.elapsed)),
+            "status": "completed" if done else "in_progress" if going else "queued",
+            "conclusion": conclusion if done else None,
+            "html_url": f"https://github.com/{REPO}/actions/runs/{run.id}",
+            "created_at": stamp(START + attempt.began),
+            "run_started_at": stamp(START + attempt.began),
+            "updated_at": stamp(START + (attempt.ended if done else attempt.began)),
             "head_commit": {"id": sha, "tree_id": TREE},
             "repository": {"full_name": REPO},
             "head_repository": {"full_name": REPO},
         }
-        return {**record, **run.identity.get("listing", {})}
 
     def run_command(
         self, runner: Any, argv: list[str], **_options: Any
@@ -1357,6 +1479,9 @@ class World:
         self.calls.append(argv)
         args = argv[3:] if argv[0] == "git" else argv[1:]
         result = self.git(args) if argv[0] == "git" else self.gh(args)
+        if self.interrupt_after_push and args[0] == "push":
+            self.interrupt_after_push = False
+            runner.handle_signal(signal.SIGTERM, None)
         code, out, err = result if isinstance(result, tuple) else (0, result, "")
         text = out if isinstance(out, str) else json.dumps(out)
         return subprocess.CompletedProcess(argv, code, text, err)
@@ -1400,34 +1525,65 @@ class World:
         raise AssertionError(f"unhandled git {args}")
 
     def gh(self, args: list[str]) -> Any:
-        if args[0] == "auth":
-            return ""
-        if args[0] == "api":
-            endpoint = args[3] if args[1] == "--method" else args[1]
-            if endpoint.endswith("/annotations"):
-                kind = self.outcome_of[endpoint.split("/")[-2]]
-                message = self.annotations.get(kind)
-                return [{"message": message}] if message else []
-            params = dict(a.split("=", 1) for a in args if "=" in a)
-            file = endpoint.split("/")[-2]
-            named = "/workflows/" in endpoint
-            if named and file in self.unregistered:
-                return 1, "{}", "gh: Not Found (HTTP 404)"
-            found = [
-                self.listing(run)
-                for run in reversed(self.runs)
-                if (not named or run.file == file)
-                and self.elapsed >= run.attempts[0].began + run.listed_after
-                and params.get("branch", run.identity["branch"])
-                == run.identity["branch"]
-            ]
-            return {"workflow_runs": found if params["page"] == "1" else []}
+        denial = self.refuse(args)
+        if args[0] != "api":
+            if denial:
+                # Only `gh api -i` shows headers.
+                return 1, "", denial[2].removeprefix("gh: ")
+            self.spent.append(self.elapsed)
+            return self.run_subcommand(args)
+        if denial:
+            return denial
+        answer = self.answer(args)
+        if answer is None:
+            return refused(404, "Not Found")
+        tag = f'W/"{hashlib.sha256(json.dumps(answer).encode()).hexdigest()}"'
+        if f"If-None-Match: {tag}" in args:
+            return 1, reply(304, {"Etag": tag}, None), "gh: HTTP 304"
+        self.spent.append(self.elapsed)
+        return reply(200, {"Etag": tag, "X-Ratelimit-Remaining": "4000"}, answer)
+
+    def answer(self, args: list[str]) -> Any:
+        endpoint = endpoint_of(args) or args[-1]
+        if endpoint == f"repos/{REPO}":
+            return {"full_name": REPO}
+        if endpoint.endswith("/annotations"):
+            message = self.annotations.get(self.outcome_of[endpoint.split("/")[-2]])
+            return [{"message": message}] if message else []
+        run_id = endpoint.partition("/actions/runs/")[2]
+        if run_id:
+            run = self.run_by_id(run_id.partition("/")[0])
+            if run_id.endswith("/jobs"):
+                return {"jobs": self.job_records(run)}
+            return self.record(run)
+        params = dict(a.split("=", 1) for a in args if "=" in a)
+        file = endpoint.split("/")[-2]
+        named = "/workflows/" in endpoint
+        if named and file in self.unregistered:
+            return None
+        found = [
+            {**self.record(run), **run.identity.get("listing", {})}
+            for run in reversed(self.runs)
+            if (not named or run.file == file)
+            and self.elapsed >= run.attempts[0].began + run.listed_after
+            and params.get("branch", run.identity["branch"]) == run.identity["branch"]
+        ]
+        return {"workflow_runs": found if params["page"] == "1" else []}
+
+    def run_by_id(self, run_id: str) -> Run:
+        return next(run for run in self.runs if run.id == run_id)
+
+    def run_subcommand(self, args: list[str]) -> Any:
         if args[:2] == ["run", "rerun"]:
             return self.rerun(args)
-        run = next(run for run in self.runs if run.id == args[2])
-        if args[:2] == ["run", "cancel"] or "--log-failed" in args:
+        run = self.run_by_id(args[2])
+        if args[:2] == ["run", "cancel"]:
+            if self.record(run)["status"] == "completed":
+                return 1, "", "Cannot cancel a workflow run that is completed"
             return ""
-        return self.shown(run)
+        if "--log-failed" in args:
+            return ""
+        raise AssertionError(f"unhandled gh {args}")
 
     def rerun(self, args: list[str]) -> Any:
         by_job = args[2] == "--job"
@@ -1441,7 +1597,7 @@ class World:
                 (
                     job["name"]
                     for job in run.attempt.jobs
-                    if by_job and str(job["databaseId"]) == args[3]
+                    if by_job and str(job["id"]) == args[3]
                 ),
                 None,
             )
@@ -1459,11 +1615,12 @@ class World:
                 found.append(args)
         return found
 
-    def check(self, *argv: str) -> tuple[int, str]:
+    def check(self, *argv: str, **limits: int) -> tuple[int, str]:
         output = io.StringIO()
         with (
             mock.patch.object(GATE, "run_command", self.run_command),
             mock.patch.object(GATE, "time", self),
+            mock.patch.object(GATE, "random", random.Random(1)),
             mock.patch.object(GATE.Runner, "pause", lambda _, s: self.sleep(s)),
             mock.patch.object(GATE, "which_or_unrun", lambda name: name),
             mock.patch.object(GATE, "install_signal_handlers", lambda _: None),
@@ -1474,6 +1631,8 @@ class World:
             for name in list(os.environ):
                 if name.startswith("BOB_MACOS_CI_"):
                     del os.environ[name]
+            for name, seconds in limits.items():
+                os.environ[f"BOB_MACOS_CI_{name.upper()}_SECONDS"] = str(seconds)
             code = GATE.main(list(argv))
         return code, output.getvalue()
 
@@ -1491,15 +1650,19 @@ class WorldTests(unittest.TestCase):
     def plan_mac(self, *attempts: Attempt, **options: Any) -> None:
         self.world.plan[1] = Run(MAC, *attempts, **options)
 
-    def check(self, code: int, *argv: str) -> str:
-        got, output = self.world.check(*argv)
+    def check(self, code: int, *argv: str, kept: bool = False, **limits: int) -> str:
+        got, output = self.world.check(*argv, **limits)
         self.assertEqual(got, code, output)
         if "--landed" in argv:
             self.assertEqual(self.world.said("git", "push"), [])
             self.assertEqual(self.world.said("gh", "run", "cancel"), [])
         else:
-            self.assertEqual(set(self.world.refs), {"master"}, output)
+            left = set(self.world.refs) - {"master"}
+            self.assertEqual(len(left), 1 if kept else 0, output)
         return output
+
+    def cancelled(self) -> list[str]:
+        return [args[2] for args in self.world.said("gh", "run", "cancel")]
 
     def reruns(self) -> list[list[str]]:
         return self.world.said("gh", "run", "rerun")
@@ -1532,14 +1695,244 @@ class WorldTests(unittest.TestCase):
 
     def test_the_total_deadline_cancels_only_unfinished_runs(self) -> None:
         self.plan_mac(Attempt(seconds=9000, macos=OK))
-        self.check(2)
-        cancelled = [args[2] for args in self.world.said("gh", "run", "cancel")]
-        self.assertEqual(cancelled, [self.world.plan[1].id])
+        self.assertIn("the total deadline passed", self.check(2, total=3000))
+        self.assertLess(self.world.elapsed, 3020)
+        self.assertEqual(self.cancelled(), [self.world.plan[1].id])
 
-    def test_a_real_failure_survives_the_total_deadline(self) -> None:
-        self.world.plan[0] = Run(CI, Attempt(lint=FAIL))
+    def test_a_real_failure_survives_every_limit(self) -> None:
+        for limits in ({"total": 3000}, {}):
+            with self.subTest(limits):
+                self.setUp()
+                self.world.plan[0] = Run(CI, Attempt(lint=FAIL))
+                self.plan_mac(Attempt(seconds=9000, macos=OK))
+                self.check(1, **limits)
+
+    # Queueing and running
+
+    def test_a_job_may_run_after_three_hours_in_the_queue(self) -> None:
+        self.plan_mac(Attempt(queue=3 * 3600, seconds=5000, macos=OK))
+        self.check(0)
+        self.assertGreater(self.world.elapsed, 3 * 3600 + 5000)
+
+    def test_the_queue_limit_counts_every_rerun(self) -> None:
+        self.plan_mac(*(Attempt(seconds=5000, macos=MISS) for _ in range(4)))
+        output = self.check(2)
+        self.assertIn("the queue limit of 14400s passed while waiting for macos.yml", output)
+        self.assertEqual(len(self.reruns()), 2)
+        # The 600 seconds of the lint job are not queue time.
+        self.assertGreater(self.world.elapsed, 15000)
+        self.assertLess(self.world.elapsed, 15100)
+        self.assertEqual(self.cancelled(), [self.world.plan[1].id])
+
+    def test_the_run_limit_starts_with_the_newest_job(self) -> None:
+        self.plan_mac(Attempt(queue=1000, seconds=9000, macos=OK))
+        self.assertIn("the run limit of 5400s passed", self.check(2))
+        self.assertGreater(self.world.elapsed, 1000 + 5400)
+        self.assertLess(self.world.elapsed, 1000 + 5400 + 60)
+        # A second job that starts later gets the full time for itself.
+        self.setUp()
+        self.world.plan = [
+            Run(CI, Attempt(seconds=5000, lint=OK)),
+            Run(MAC, Attempt(queue=4000, seconds=5000, macos=OK)),
+        ]
+        self.check(0)
+
+    def test_an_hour_of_queueing_is_free(self) -> None:
+        self.plan_mac(Attempt(queue=3600, seconds=1800, macos=OK))
+        self.check(0)
+        jobs = f"/actions/runs/{self.world.plan[1].id}/jobs"
+        self.assertGreater(
+            sum(endpoint_of(args).endswith(jobs) for args in self.world.said("gh")), 100
+        )
+        queued = [at for at in self.world.spent if 700 < at < 3600]
+        self.assertEqual(queued, [])
+        self.assertLess(len(self.world.spent), 25)
+
+    def test_polls_are_slow_in_the_queue_and_fast_during_a_job(self) -> None:
+        polls: list[float] = []
+        original = self.world.answer
+
+        def answer(args: list[str]) -> Any:
+            if endpoint_of(args).endswith(f"/{self.world.plan[1].id}/jobs"):
+                polls.append(self.world.elapsed)
+            return original(args)
+
+        def gaps(start: float, end: float) -> list[float]:
+            seen = [at for at in polls if start < at < end]
+            return [later - earlier for earlier, later in zip(seen, seen[1:])]
+
+        for limits, waiting, working in (
+            ({}, (36, 58), (12, 22)),
+            ({"poll": 100}, (100, 104), (100, 104)),
+        ):
+            with self.subTest(limits):
+                self.setUp()
+                polls.clear()
+                original = self.world.answer
+                self.plan_mac(Attempt(queue=3600, seconds=1800, macos=OK))
+                with mock.patch.object(self.world, "answer", answer):
+                    self.check(0, **limits)
+                for (low, high), found in (
+                    (waiting, gaps(700, 3600)),
+                    (working, gaps(3700, 5300)),
+                ):
+                    self.assertGreater(len(found), 10)
+                    self.assertGreaterEqual(min(found), low)
+                    self.assertLessEqual(max(found), high)
+
+    # GitHub's rate limit
+
+    def test_a_spent_quota_pauses_the_check(self) -> None:
+        for label, start, end in (("startup", 0, 1500), ("polling", 900, 3300)):
+            with self.subTest(label):
+                self.setUp()
+                self.world.spend_quota(start, end)
+                output = self.check(0)
+                self.assertIn("GitHub's API quota is spent; waiting", output)
+                self.assertNotIn("gh auth login", output)
+                self.assertGreater(self.world.elapsed, end)
+                self.assertLess(self.world.elapsed, end + 1900)
+                self.assertEqual(self.cancelled(), [])
+
+    def test_a_secondary_limit_waits_as_long_as_github_asks(self) -> None:
+        refusals: list[float] = []
+
+        def refuse(args: list[str]) -> Any:
+            if self.world.elapsed < 300 or refusals:
+                return None
+            refusals.append(self.world.elapsed)
+            return refused(
+                429, "You have exceeded a secondary rate limit.", retry_after="400"
+            )
+
+        self.world.refuse = refuse
+        wait = re.search(r"quota is spent; waiting (\d+)s", self.check(0))
+        self.assertTrue(wait and 400 < int(wait[1]) <= 415, wait)
+        self.assertEqual(len(refusals), 1)
+
+    def test_a_real_permission_error_stops_the_check(self) -> None:
+        denied = refused(
+            403, "Resource not accessible by personal access token",
+            x_ratelimit_remaining="4000",
+        )
+        for label, start, pushes in (("startup", 0, 0), ("polling", 900, 2)):
+            with self.subTest(label):
+                self.setUp()
+                self.world.refuse = lambda args: (
+                    denied if args[0] == "api" and self.world.elapsed >= start else None
+                )
+                self.assertIn("run gh auth login", self.check(2))
+                self.assertLess(self.world.elapsed, start + 80)
+                self.assertEqual(len(self.world.said("git", "push")), pushes)
+
+    def test_a_rerun_waits_out_the_quota(self) -> None:
+        # The wait is longer than the time a rerun normally gets to appear.
+        self.plan_mac(Attempt(seconds=900, macos=MISS), Attempt(lag=60, macos=OK))
+        self.world.spend_quota(900, 2500, "run", "rerun")
+        output = self.check(0)
+        self.assertIn("GitHub's API quota is spent; waiting", output)
+        self.assertEqual(self.world.said("gh", *PROBE), [PROBE])
+        self.assertEqual(len(self.reruns()), 2)
+        self.assertIn("waiting for attempt 2 to appear", output)
+
+    def test_a_limit_is_judged_only_after_a_fresh_look(self) -> None:
+        # The macOS job ends in time, while a rerun of the other run waits.
+        self.world.plan = [
+            Run(CI, Attempt(seconds=2100, lint=MISS), Attempt(lint=OK)),
+            Run(MAC, Attempt(seconds=5000, macos=OK)),
+        ]
+        self.world.spend_quota(2000, 5600, "run", "rerun")
+        self.check(0)
+        self.assertGreater(self.world.elapsed, 5600)
+
+    def test_a_job_that_starts_during_a_quota_wait_gets_its_full_time(self) -> None:
+        self.plan_mac(Attempt(queue=13800, seconds=5000, macos=OK))
+        self.world.spend_quota(13700, 17000)
+        self.check(0)
+        # The hour that the lint job ran unseen is not queue time either.
+        self.setUp()
+        self.world.plan = [
+            Run(CI, Attempt(queue=400, seconds=3500, lint=OK)),
+            Run(MAC, Attempt(queue=17600, macos=OK)),
+        ]
+        self.world.spend_quota(300, 3800)
+        self.check(0)
+
+    def test_a_quota_reset_after_the_total_deadline_is_not_awaited(self) -> None:
+        self.world.spend_quota(900, 4000)
+        output = self.check(2, total=2000, kept=True)
+        self.assertIn("no time is left to wait for its reset", output)
+        self.assertLess(self.world.elapsed, 1100)
+
+    def test_a_quota_that_never_returns_stops_at_the_queue_limit(self) -> None:
+        self.world.refuse = lambda args: refused(429, "Too many requests")
+        self.check(2)
+        self.assertLess(self.world.elapsed, 14400 + 3700)
+        self.assertEqual(self.world.said("git", "push"), [])
+
+    # Cancelling
+
+    def stop_early(self, code: int = 2, **options: Any) -> str:
+        """A check whose macOS run is still going when the total time ends."""
         self.plan_mac(Attempt(seconds=9000, macos=OK))
-        self.check(1)
+        return self.check(code, total=1000, **options)
+
+    def test_cleanup_waits_for_a_quota_that_resets_in_time(self) -> None:
+        self.world.spend_quota(995, 1060)
+        self.stop_early()
+        self.assertEqual(set(self.cancelled()), {self.world.plan[1].id})
+        self.assertEqual(len(self.cancelled()), 2)
+
+    def test_a_run_that_cannot_be_cancelled_keeps_its_branch(self) -> None:
+        for label, refusal, tries in (
+            ("late quota", None, 1),
+            ("permission", refused(403, "Must have admin rights"), 1),
+            ("outage", refused(502, "Server Error"), 5),
+        ):
+            with self.subTest(label):
+                self.setUp()
+                self.world.refuse = lambda args: (
+                    refusal if args[:2] == ["run", "cancel"] else None
+                )
+                if refusal is None:
+                    self.world.spend_quota(995, 3000)
+                output = self.stop_early(kept=True)
+                run_id = self.world.plan[1].id
+                self.assertGreaterEqual(len(self.cancelled()), tries)
+                self.assertIn(f"/actions/runs/{run_id}\n", output)
+                self.assertIn(f"gh run cancel {run_id} --repo {REPO}\n", output)
+                self.assertIn("git push origin :refs/heads/ci/precommit/", output)
+                self.assertLess(self.world.elapsed, 1000 + 130)
+                self.assertEqual(len(self.world.said("git", "push")), 1)
+
+    def test_a_cancel_is_tried_again(self) -> None:
+        self.world.refuse = lambda args: (
+            refused(502, "Server Error")
+            if args[:2] == ["run", "cancel"] and self.world.elapsed < 1030
+            else None
+        )
+        self.stop_early()
+        self.assertGreater(len(self.cancelled()), 1)
+
+    def test_a_run_that_ends_before_its_cancel_is_no_problem(self) -> None:
+        self.plan_mac(Attempt(macos=OK))
+        record = self.world.record
+
+        def late(run: Run) -> dict[str, Any]:
+            """Hide the end of the macOS run until something tries to cancel it."""
+            found = record(run)
+            if run is self.world.plan[1] and not self.cancelled():
+                found.update(status="in_progress", conclusion=None)
+            return found
+
+        with mock.patch.object(self.world, "record", late):
+            self.check(2, total=1000)
+        self.assertEqual(self.cancelled(), [self.world.plan[1].id])
+
+    def test_an_interrupt_right_after_the_push_cancels_the_new_runs(self) -> None:
+        self.world.interrupt_after_push = True
+        self.assertIn("interrupted by SIGTERM", self.check(2))
+        self.assertEqual(self.cancelled(), [run.id for run in self.world.plan])
 
     def test_missing_jobs_and_steps_are_unverified(self) -> None:
         self.plan_mac(Attempt(other=OK))
@@ -1568,10 +1961,10 @@ class WorldTests(unittest.TestCase):
         first, second = self.world.plan[1].attempts
         self.assertEqual(
             [args[2:4] for args in self.reruns()],
-            [["--job", str(first.jobs[0]["databaseId"])]],
+            [["--job", str(first.jobs[0]["id"])]],
         )
         self.assertEqual(second.jobs[1]["began"], first.jobs[1]["began"])
-        self.assertIn("retry 1 of 2", output)
+        self.assertIn("retry 1 of 4", output)
         self.assertIn("waiting for attempt 2 to appear", output)
 
     def test_a_copied_old_result_is_never_accepted(self) -> None:
@@ -1592,14 +1985,16 @@ class WorldTests(unittest.TestCase):
 
     def test_an_attempt_that_never_appears_is_unverified(self) -> None:
         self.plan_mac(Attempt(macos=MISS), Attempt(lag=9000, macos=OK))
-        self.assertIn("attempt 2 never appeared", self.check(2))
-        self.assertEqual(len(self.world.said("gh", "run", "cancel")), 1)
+        # GitHub took the rerun, so it may still start: keep the branch.
+        output = self.check(2, kept=True)
+        self.assertIn("attempt 2 never appeared", output)
+        self.assertIn("gh run cancel", output)
 
-    def test_retries_stop_after_two(self) -> None:
-        self.plan_mac(*(Attempt(seconds=900, macos=MISS) for _ in range(4)))
+    def test_retries_stop_after_four(self) -> None:
+        self.plan_mac(*(Attempt(seconds=900, macos=MISS) for _ in range(6)))
         output = self.check(2)
-        self.assertEqual(len(self.reruns()), 2)
-        self.assertIn("not retried: already retried 2 times", output)
+        self.assertEqual(len(self.reruns()), 4)
+        self.assertIn("not retried: already retried 4 times", output)
 
     def test_real_and_mixed_failures_are_never_retried(self) -> None:
         for label, lint, mac in (

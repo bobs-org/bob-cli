@@ -265,15 +265,36 @@ Prerequisites: `python3`, `git`, authenticated `gh`, push access, and a GitHub o
 that identifies `bobs-org/bob-cli`. The command never prints credentials or logs in
 for you.
 
-Default deadlines, overridable with positive finite `BOB_MACOS_CI_*_SECONDS` values:
+Waiting for a runner and running have separate limits, so a long queue cannot use up a
+job's time. Override any limit with a positive finite `BOB_MACOS_CI_*_SECONDS` value:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
+| `BOB_MACOS_CI_QUEUE_SECONDS` | 14400 | Time when no required job is running, across all reruns |
+| `BOB_MACOS_CI_RUN_SECONDS` | 5400 | Time since the newest running job started |
+| `BOB_MACOS_CI_TOTAL_SECONDS` | unset | If set, caps the whole check |
 | `BOB_MACOS_CI_DISCOVERY_SECONDS` | 300 | Find every required run after the push, and see a requested rerun start |
-| `BOB_MACOS_CI_TOTAL_SECONDS` | 5400 | Overall check, including push, wait, and reruns |
 | `BOB_MACOS_CI_COMMAND_SECONDS` | 60 | Each git/gh call, capped by remaining time; leftover below 1s (or the command cap) is the deadline |
 | `BOB_MACOS_CI_CLEANUP_SECONDS` | 120 | Cancel unfinished runs and delete the ref |
-| `BOB_MACOS_CI_POLL_SECONDS` | 10 | Interval between status polls |
+| `BOB_MACOS_CI_POLL_SECONDS` | unset | If set, a fixed interval between status polls; by default about 15 seconds while a job runs and 45 while all wait |
+| `BOB_MACOS_CI_RETRY_SECONDS` | 10 | Pause before trying a failed call again, or rereading a result that GitHub has not finished updating |
+
+### GitHub's rate limit
+
+Every agent shares one quota of 5,000 GitHub calls an hour. Two rules keep the gate from
+losing a check to it:
+
+- **Polling is free while nothing changes.** Each poll sends back the last `ETag`, and
+  GitHub does not charge for an unchanged answer.
+- **A spent quota is a pause.** The gate waits until the reset time in the refused call's
+  own headers, then goes on. This covers every `gh` call, from the login check at startup
+  to the cancel during cleanup. If the reset comes after the total limit or the cleanup
+  time, the gate stops with exit code `2`. A real login or permission error stops it at
+  once.
+
+Do not check the quota with `gh api rate_limit`. It has reported thousands of calls left
+while GitHub was refusing real ones. `gh api -i repos/bobs-org/bob-cli` shows the true
+`X-RateLimit` headers.
 
 ### Required coverage
 
@@ -298,7 +319,7 @@ the whole run failed. This can take 15 minutes, or more than an hour when runner
 short. The gate treats a cancelled job with no
 steps as unverified. It asks for a rerun only when GitHub's annotation confirms the
 miss, nothing else failed, and the branch still points at the tested SHA. It retries at
-most twice within the total deadline and accepts only results from the new attempt.
+most four times within the queue limit and accepts only results from the new attempt.
 Tests that ran, user cancellations, and superseded runs are never retried.
 
 ### Reusing a green run
@@ -324,15 +345,18 @@ must pass, such as for a release.
 Exit codes: `0` every required workflow, job, and step passed, in this run or a
 verified run of the same files, and any pushed branch was verifiably deleted; `1` a
 required workflow completed with a real CI failure; `2` verification could not finish
-(missing prerequisites, no matching run, deadline, cancellation, no hosted runner after
-the reruns, missing coverage, or cleanup failure). Cleanup failure takes precedence and
+(missing prerequisites, no matching run, a passed limit, cancellation, no hosted runner
+after the reruns, missing coverage, or cleanup failure). Cleanup failure takes precedence and
 returns `2` while still reporting any observed CI failure.
 
-SIGINT and SIGTERM stop child processes, cancel this snapshot's unfinished runs when
-possible, delete only this invocation's ref, and verify it is gone. An already-absent
-ref is success. A ref that now points at a different SHA is not deleted. If deletion
-cannot be verified, the printed repository, ref, snapshot SHA, and deletion command
-are the recovery path.
+SIGINT and SIGTERM stop child processes, cancel this snapshot's unfinished runs, delete
+only this invocation's ref, and verify it is gone. An already-absent ref is success. A
+ref that now points at a different SHA is not deleted. If deletion cannot be verified,
+the printed repository, ref, snapshot SHA, and deletion command are the recovery path.
+
+A failed cancel is tried again until the cleanup time ends. If the run may still be
+going, the gate keeps the branch, prints the run URL and the `gh run cancel` command, and
+exits `2`. Run that command: the run holds a place in the macOS queue until it ends.
 
 Offline tests, which never invoke the live gate:
 
@@ -341,11 +365,10 @@ python3 -B scripts/dev/test_macos_ci_check.py
 ```
 
 From a SASE agent, run the live gate through `sase monitor start` with profile
-`verify` and a timeout longer than 90 minutes plus the two-minute cleanup budget
-(for example `--timeout 95m`). The command snapshots and pushes before waiting, so
-`verify` is the right profile. `--next` should inspect the result, repair if needed,
-record verification evidence, and close the assigned bead. Wait for
-`sase monitor start` itself to exit.
+`verify` and `--timeout 6h`, which covers the queue limit, the run limit, and cleanup.
+The command snapshots and pushes before waiting, so `verify` is the right profile.
+`--next` should inspect the result, repair if needed, record verification evidence, and
+close the assigned bead. Wait for `sase monitor start` itself to exit.
 
 ## Related
 
