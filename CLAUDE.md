@@ -141,7 +141,7 @@ records the reason, ask Bryan rather than infer one. A record is immutable once
 accepted: if course changes, write a new record and mark the old one with
 `metadata.status` plus `superseded_by` and a `[[...]]` back-link, never edited in place.
 
-**Roster on demand.** This web's 150 decisions are not listed here. You MUST read the
+**Roster on demand.** This web's 151 decisions are not listed here. You MUST read the
 DECISIONS roster with `sase memory read roster:decisions -r "<why>"`:
 
 - before writing or revising a SASE plan (any agent using `/sase_plan`); cite each
@@ -198,10 +198,11 @@ Successor Offer; Task Decay (decay, decay ladder, decay card, step down); Task
 Dependency Link (task dep link, dep link); Task Drawer (drawer); Task Freshness
 (freshness); Task Link (task block link); Task Mention (mention, text mention); Task
 Merge; Task Relation (relation, LINKS line, LINKED FROM line); Task Requirement (req,
-task req); Task Split; Task Successor (successor); Task Type (type, theme, pomodoro
-theme, pomodoro-theme); Today Walk (t walk, today bracket walk); Took Panel (Took card);
-Top-Level Project (top project); Track Card (track title card); Walker Footer (walk
-footer, lane footer, links footer, bank footer); Work Log
+task req); Task Split; Task Successor (successor); Task TODO (TODO marker, TODO pill,
+unfinished TODO); Task Type (type, theme, pomodoro theme, pomodoro-theme); Today Walk (t
+walk, today bracket walk); Took Panel (Took card); Top-Level Project (top project);
+Track Card (track title card); Walker Footer (walk footer, lane footer, links footer,
+bank footer); Work Log
 
 ### 3.3 Task Bead Types (task_types)
 

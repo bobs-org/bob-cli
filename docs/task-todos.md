@@ -18,11 +18,8 @@ bob-cli owns the detector (`src/native/task_todos.rs`) and the
 If an implementation disagrees with a vector, fix this page first in the same
 change.
 
-> [!NOTE]
-> The detector, the vectors, the TODO fields of `bob agents requests`, and the
-> question that each `bob` command asks are live. [What you see](#display) and
-> [When Bob asks](#asks) are the contract that each plugin follows as it adopts
-> them.
+To put TODOs to work, start with
+[Finish a task before an agent gets it](guides/finish-a-task-before-an-agent.md).
 
 ## What is a marker {#marker}
 

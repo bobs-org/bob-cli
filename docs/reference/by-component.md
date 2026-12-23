@@ -21,6 +21,7 @@ uses more than one surface appears in each matching group.
 - [Drain Google Keep into tasks](../guides/drain-google-keep.md)
 - [File email from your phone](../guides/file-email-from-your-phone.md)
 - [File meeting notes](../guides/file-meeting-notes.md)
+- [Finish a task before an agent gets it](../guides/finish-a-task-before-an-agent.md)
 - [Fix Mac Capture when bob is not resolved](../guides/fix-mac-capture-bob-resolution.md)
 - [Freshness and the review walk](../concepts/freshness-and-the-review-walk.md)
 - [How Bob fits together](../concepts/how-bob-fits-together.md)
@@ -51,6 +52,7 @@ uses more than one surface appears in each matching group.
 - [Acknowledge bank transactions](../guides/acknowledge-bank-transactions.md)
 - [Audit subscriptions](../guides/audit-subscriptions.md)
 - [Deploy the Obsidian plugins](../guides/deploy-obsidian-plugins.md)
+- [Finish a task before an agent gets it](../guides/finish-a-task-before-an-agent.md)
 - [Freshness and the review walk](../concepts/freshness-and-the-review-walk.md)
 - [How Bob fits together](../concepts/how-bob-fits-together.md)
 - [Install everything with one command](../guides/install-everything.md)
@@ -71,6 +73,7 @@ uses more than one surface appears in each matching group.
 
 - [Add prerequisites while capturing](../guides/add-prerequisites.md)
 - [Capture a task from anywhere on your Mac](../guides/capture-from-your-mac.md)
+- [Finish a task before an agent gets it](../guides/finish-a-task-before-an-agent.md)
 - [Fix Mac Capture when bob is not resolved](../guides/fix-mac-capture-bob-resolution.md)
 - [How Bob fits together](../concepts/how-bob-fits-together.md)
 - [Install everything with one command](../guides/install-everything.md)

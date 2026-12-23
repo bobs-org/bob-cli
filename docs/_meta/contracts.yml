@@ -141,6 +141,7 @@ groups:
       - stem: task-todos
         summary: "Task TODOs: what counts as an unfinished TODO in a task, how it is shown, when Bob asks before arming one, and the shared TT, TC, and TR vectors"
         order: 70
+        reader: guides/finish-a-task-before-an-agent.md
       - stem: recurring-tasks
         summary: "Recurring tasks: the recurrence rules Bob understands, Bob's shorthand, Tasks 8.7.0 golden vectors, Done/Skip/Stop planning, the pristine reopen reversal, and the refusals that name the rule"
         order: 69
