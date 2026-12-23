@@ -144,6 +144,18 @@ pub(crate) struct PomodoroClosePlan {
     /// Pre-close requirement forests for tasks this close moved open →
     /// Done, in close order.
     pub req_owners: Vec<crate::native::task_complete::req_close::ReqCloseOwner>,
+    /// Recurring tasks this close completed, in order.
+    pub recurring_spawns: Vec<RecurringSpawn>,
+}
+
+/// One recurring close in a note. `after` holds the next occurrence on the
+/// 0-based `line` where `before` holds the one being closed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RecurringSpawn {
+    pub(crate) path: PathBuf,
+    pub(crate) before: String,
+    pub(crate) after: String,
+    pub(crate) line: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -280,6 +292,7 @@ struct ClosePlanner<'a, V> {
     tasks: Vec<PomodoroCloseTask>,
     warnings: Vec<String>,
     req_owners: Vec<crate::native::task_complete::req_close::ReqCloseOwner>,
+    recurring_spawns: Vec<RecurringSpawn>,
 }
 
 impl<'a, V: CloseVault> ClosePlanner<'a, V> {
@@ -322,6 +335,7 @@ impl<'a, V: CloseVault> ClosePlanner<'a, V> {
             tasks: Vec::new(),
             warnings: Vec::new(),
             req_owners: Vec::new(),
+            recurring_spawns: Vec::new(),
         }
     }
 
@@ -860,6 +874,12 @@ impl<'a, V: CloseVault> ClosePlanner<'a, V> {
             &self.date,
         )
         .map_err(PomodoroClosePlanError::VaultRead)?;
+        self.recurring_spawns.push(RecurringSpawn {
+            path: path.clone(),
+            before: contents,
+            after: plan.postimage.clone(),
+            line: task.line_index,
+        });
         self.save_file(&path, plan.postimage);
         Ok(Some(key))
     }
@@ -1381,6 +1401,7 @@ pub(crate) fn plan_pomodoro_close_for_entry_at<V: CloseVault>(
         clock_warning: closed_clock.clock_warning,
         clock_diagnostics: closed_clock.diagnostics,
         req_owners: planner.req_owners,
+        recurring_spawns: planner.recurring_spawns,
     })
 }
 

@@ -1,0 +1,396 @@
+//! Last-gate `#agent` TODO confirmation for `bob capture`.
+//!
+//! A capture that turns a task with unfinished TODOs into a live agent
+//! request asks first: a dry run reports `agent_todo`, and a real run
+//! refuses until `--agent-todos DIGEST` matches. The report itself comes
+//! from [`confirm`]; this file only works out which final tasks the capture
+//! newly arms.
+//!
+//! That takes more than comparing each note with itself. A draft can move
+//! tasks between notes, rename their block IDs on the way, and complete a
+//! recurring task, which spawns the next one. So the planner records a
+//! [`LineageStep`] for every such edit, and [`TaskLineage`] follows each
+//! original task through them. A shared title or block ID alone is never
+//! taken as proof that two tasks are the same.
+//!
+//! An ordinary capture pays for one text check per written note.
+
+use std::{collections::HashSet, rc::Rc};
+
+use super::*;
+use crate::native::{
+    agent_tags,
+    task_todos::{
+        card::ArmGesture,
+        confirm::{self, AgentTodoReport, ArmedTask, TaskOrigin},
+        is_armed,
+    },
+};
+use note_tasks::{NoteTask, NoteTaskScan, NoteTaskSettings};
+
+/// One edit that put existing tasks on new lines.
+#[derive(Debug, Clone)]
+pub(super) struct LineageStep {
+    pub(super) source: PathBuf,
+    /// The source note just before the edit.
+    pub(super) source_text: String,
+    pub(super) destination: PathBuf,
+    /// The destination note just after the edit.
+    pub(super) destination_text: String,
+    /// 0-based root lines: in `source_text`, then in `destination_text`.
+    pub(super) roots: Vec<(usize, usize)>,
+    /// The tasks left `source`. A recurring task stays, and its spawn
+    /// continues it.
+    pub(super) moved: bool,
+}
+
+/// What the planner knows about where the final tasks came from.
+#[derive(Debug, Default)]
+pub(super) struct TaskLineage {
+    pub(super) steps: Vec<LineageStep>,
+    /// Original text of each note a step touches. A new note has none.
+    pub(super) originals: BTreeMap<PathBuf, String>,
+    /// Tasks this capture created, by final note and block ID.
+    pub(super) created: HashSet<(PathBuf, String)>,
+    /// The draft, with any template expanded.
+    pub(super) draft: String,
+}
+
+/// A task as it was before the capture.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Before {
+    path: PathBuf,
+    line: usize,
+}
+
+/// Scans of note texts. The same text comes up again and again: as a step's
+/// source, as the next one's start, and as the final note.
+struct Scans<'a> {
+    settings: &'a NoteTaskSettings,
+    by_text: HashMap<&'a str, Rc<NoteTaskScan>>,
+}
+
+impl<'a> Scans<'a> {
+    fn new(settings: &'a NoteTaskSettings) -> Self {
+        Self {
+            settings,
+            by_text: HashMap::new(),
+        }
+    }
+
+    fn of(&mut self, text: &'a str) -> Rc<NoteTaskScan> {
+        let settings = self.settings;
+        let scan = self
+            .by_text
+            .entry(text)
+            .or_insert_with(|| Rc::new(note_tasks::scan(text, settings)));
+        Rc::clone(scan)
+    }
+}
+
+/// One note at some point of the capture, and where its tasks came from.
+/// A task that is not listed is new.
+struct Tracked<'a> {
+    text: &'a str,
+    tasks: BTreeMap<usize, Before>,
+}
+
+impl<'a> Tracked<'a> {
+    fn start(path: &Path, text: &'a str, scans: &mut Scans<'a>) -> Self {
+        let tasks = scans
+            .of(text)
+            .tasks()
+            .iter()
+            .map(|task| {
+                let before = Before {
+                    path: path.to_path_buf(),
+                    line: task.line_index,
+                };
+                (task.line_index, before)
+            })
+            .collect();
+        Self { text, tasks }
+    }
+
+    /// Follow every task through an edit that stayed inside this note.
+    fn advance(&mut self, text: &'a str, scans: &mut Scans<'a>) {
+        if self.text != text && !self.tasks.is_empty() {
+            let pairs = pair_task_lines(
+                self.text,
+                text,
+                &scans.of(self.text),
+                &scans.of(text),
+            );
+            let mut tasks = std::mem::take(&mut self.tasks);
+            self.tasks = pairs
+                .into_iter()
+                .filter_map(|(old, new)| Some((new, tasks.remove(&old)?)))
+                .collect();
+        }
+        self.text = text;
+    }
+}
+
+/// The task at `root` and the ones nested under it, in line order.
+fn block_tasks(text: &str, scan: &NoteTaskScan, root: usize) -> Vec<usize> {
+    let Some(task) = scan.task_at(root) else {
+        return Vec::new();
+    };
+    let end = text
+        .get(..task.block_end)
+        .map_or(root + 1, |block| block.lines().count());
+    scan.tasks()
+        .iter()
+        .map(|task| task.line_index)
+        .filter(|line| *line == root || (root < *line && *line < end))
+        .collect()
+}
+
+impl TaskLineage {
+    /// Every tracked note after the last step.
+    fn follow<'a>(
+        &'a self,
+        scans: &mut Scans<'a>,
+    ) -> BTreeMap<&'a Path, Tracked<'a>> {
+        let mut notes: BTreeMap<&Path, Tracked<'a>> = BTreeMap::new();
+        let start = |path: &Path, scans: &mut Scans<'a>| {
+            let original = self.originals.get(path).map_or("", String::as_str);
+            Tracked::start(path, original, scans)
+        };
+        for step in &self.steps {
+            let source = notes
+                .entry(&step.source)
+                .or_insert_with(|| start(&step.source, scans));
+            source.advance(&step.source_text, scans);
+            let old_scan = scans.of(&step.source_text);
+            let new_scan = scans.of(&step.destination_text);
+            let mut landed = Vec::new();
+            for &(from, to) in &step.roots {
+                let old = block_tasks(&step.source_text, &old_scan, from);
+                let new = block_tasks(&step.destination_text, &new_scan, to);
+                // Without a subtask for every subtask, only the root is sure.
+                let nested = old.len() == new.len();
+                for (index, old_line) in old.iter().enumerate() {
+                    let before = if step.moved {
+                        source.tasks.remove(old_line)
+                    } else {
+                        source.tasks.get(old_line).cloned()
+                    };
+                    let new_line = if index == 0 {
+                        Some(&to)
+                    } else {
+                        new.get(index).filter(|_| nested)
+                    };
+                    landed.extend(
+                        new_line.copied().map(|new_line| (new_line, before)),
+                    );
+                }
+            }
+            let destination = notes
+                .entry(&step.destination)
+                .or_insert_with(|| start(&step.destination, scans));
+            destination.advance(&step.destination_text, scans);
+            for (line, before) in landed {
+                match before {
+                    Some(before) => destination.tasks.insert(line, before),
+                    None => destination.tasks.remove(&line),
+                };
+            }
+        }
+        notes
+    }
+}
+
+/// Whether the draft itself gives a new task this block ID. Bob generates
+/// the other IDs, and may pick another one on the next run.
+fn draft_names(draft: &str, block_id: &str) -> bool {
+    draft.match_indices(block_id).any(|(at, _)| {
+        draft[..at].ends_with(['^', ':', '+'])
+            && !draft[at + block_id.len()..].starts_with(|next: char| {
+                next.is_ascii_alphanumeric() || matches!(next, '-' | '_')
+            })
+    })
+}
+
+fn slashes(path: &Path) -> String {
+    path.components()
+        .map(|component| component.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// What `before` was, read from its original note.
+fn origin<'a>(
+    before: &Before,
+    originals: &BTreeMap<&Path, &'a str>,
+    bob_dir: &Path,
+    scans: &mut Scans<'a>,
+) -> Option<TaskOrigin> {
+    let text = *originals.get(before.path.as_path())?;
+    let scan = scans.of(text);
+    let task = scan.task_at(before.line)?;
+    let relative = before.path.strip_prefix(bob_dir).unwrap_or(&before.path);
+    let filter = &scans.settings.global_filter;
+    let key = |task: &NoteTask, ordinal| {
+        note_tasks::stable_task_key(
+            relative,
+            task.block_id.as_deref(),
+            &task.description,
+            filter,
+            ordinal,
+        )
+    };
+    // Tasks without a block ID share a key when they share a title.
+    let ordinal = if task.block_id.is_some() {
+        1
+    } else {
+        let first = key(task, 1);
+        let same = scan
+            .tasks()
+            .iter()
+            .take_while(|other| other.line_index < task.line_index)
+            .filter(|other| other.block_id.is_none() && key(other, 1) == first);
+        same.count() + 1
+    };
+    Some(TaskOrigin::Existing {
+        key: key(task, ordinal),
+        armed: is_armed(text.lines().nth(before.line)?, task),
+    })
+}
+
+/// The `agent_todo` report of the final staged notes, or `None` when the
+/// capture arms no task that has TODOs. The caller fills in `confirm`.
+pub(super) fn detect_agent_todos(
+    batch: &PlannedCaptureBatch,
+    bob_dir: &Path,
+) -> Option<AgentTodoReport> {
+    let candidates: Vec<&StagedTextFile> = batch
+        .text_files
+        .iter()
+        .filter(|file| {
+            agent_tags::is_markdown_path(&file.target)
+                && confirm::mentions_agent(&file.updated_target)
+        })
+        .collect();
+    if !candidates
+        .iter()
+        .any(|file| confirm::mentions_todo(&file.updated_target))
+    {
+        return None;
+    }
+
+    let settings = &note_tasks::read_settings(bob_dir);
+    let lineage = &batch.task_lineage;
+    let scans = &mut Scans::new(settings);
+    let mut notes = lineage.follow(scans);
+    let mut originals: BTreeMap<&Path, &str> = lineage
+        .originals
+        .iter()
+        .map(|(path, text)| (path.as_path(), text.as_str()))
+        .collect();
+    originals.extend(
+        candidates
+            .iter()
+            .map(|file| (file.target.as_path(), file.original_target.as_str())),
+    );
+    let carried: HashSet<(PathBuf, &str)> = batch
+        .req_write_plan
+        .outcomes
+        .iter()
+        .filter_map(|outcome| outcome.carried.as_ref())
+        .map(|task| (bob_dir.join(&task.path), task.block_id.as_str()))
+        .collect();
+
+    let mut armed: Vec<ArmedTask> = Vec::new();
+    for file in candidates {
+        let path = file.target.as_path();
+        let mut note = notes.remove(path).unwrap_or_else(|| {
+            Tracked::start(path, &file.original_target, scans)
+        });
+        note.advance(&file.updated_target, scans);
+        let scan = scans.of(&file.updated_target);
+        let relative = path.strip_prefix(bob_dir).unwrap_or(path);
+        armed.extend(confirm::newly_armed_tasks(
+            &slashes(relative),
+            &file.updated_target,
+            &scan,
+            settings,
+            |task| {
+                let id = task.block_id.as_deref();
+                let created = id.is_some_and(|id| {
+                    lineage.created.contains(&(path.into(), id.to_owned()))
+                });
+                let existing = note
+                    .tasks
+                    .get(&task.line_index)
+                    .filter(|_| !created)
+                    .and_then(|before| {
+                        origin(before, &originals, bob_dir, scans)
+                    });
+                let gesture = match id {
+                    Some(id) if carried.contains(&(path.into(), id)) => {
+                        ArmGesture::Carry
+                    }
+                    _ => ArmGesture::Arm,
+                };
+                let origin = existing.unwrap_or_else(|| TaskOrigin::New {
+                    name: id
+                        .filter(|id| draft_names(&lineage.draft, id))
+                        .map(str::to_owned),
+                });
+                (gesture, origin)
+            },
+        ));
+    }
+    confirm::report(armed)
+}
+
+/// Ask before the capture arms a task that has TODOs.
+///
+/// Runs last, once nothing else can refuse the draft. A dry run gets the
+/// report, and both approvals in both rerun lines when a mail close needs
+/// one too. A real run is refused until the caller passes the digest of
+/// exactly this report.
+pub(super) fn gate_agent_todos(
+    request: &CaptureRequest,
+    batch: &mut PlannedCaptureBatch,
+) -> Result<Option<AgentTodoReport>, CaptureError> {
+    let Some(mut report) = detect_agent_todos(batch, &request.bob_dir) else {
+        return Ok(None);
+    };
+    report.confirm = confirmation_command(
+        request,
+        Approvals {
+            // A real run gets here only with this digest already accepted.
+            mail_close: batch
+                .mail_close
+                .as_ref()
+                .map(|mail| mail.digest.as_str()),
+            agent_todos: Some(&report.digest),
+        },
+    );
+    if request.dry_run {
+        if let Some(mail) = batch.mail_close.as_mut() {
+            mail.confirm.clone_from(&report.confirm);
+        }
+        return Ok(Some(report));
+    }
+    let Some(refusal) = confirm::refusal(
+        &report,
+        request.agent_todos.as_deref(),
+        "this capture",
+    ) else {
+        return Ok(None);
+    };
+    let mut extra = serde_json::Map::new();
+    extra.insert(
+        "agent_todo".to_owned(),
+        serde_json::to_value(&report).map_err(|error| {
+            CaptureError::io(format!("could not report the TODOs: {error}"))
+        })?,
+    );
+    Err(CaptureError::io_code(refusal.message, refusal.code).with_extra(extra))
+}
+
+#[cfg(test)]
+mod tests;

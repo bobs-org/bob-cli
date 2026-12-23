@@ -84,6 +84,7 @@ fn capture_help_lists_options_alphabetically() {
     assert_text_order(
         &help,
         &[
+            "-A, --agent-todos",
             "-b, --bob-dir",
             "-X, --cancel-offer",
             "-k, --carry",

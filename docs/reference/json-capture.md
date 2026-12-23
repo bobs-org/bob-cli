@@ -19,7 +19,7 @@ Template save/delete/clear mutate the shelf. Moving labels expose `moves_depende
 | Command | Flag | Shape | Version | Contract |
 | --- | --- | --- | --- | --- |
 | `bob clipboard` | `-f json` | Read-only selection and provider diagnostics; `would_succeed`, ages, or refusal `code` and message. Clipboard text is omitted | `schema_version: 1` | [Capture](../capture.md#clipboard) |
-| `bob capture` | `-f json` | Item previews, block changes, `copy_text`, optional `clip_sha256` and `gap_note` | Unversioned (`ok`, no `schema_version`) | [Capture JSON](../capture.md#input-stdin-and-json-output), [Gap Notes](../gap-notes.md#capture), [capture snooze](#capture-snooze), [task requirements](../task-requirements.md#5-authoring), [Mail-close results](#mail-close-results) |
+| `bob capture` | `-f json` | Item previews, block changes, `copy_text`, optional `clip_sha256` and `gap_note` | Unversioned (`ok`, no `schema_version`) | [Capture JSON](../capture.md#input-stdin-and-json-output), [Gap Notes](../gap-notes.md#capture), [capture snooze](#capture-snooze), [task requirements](../task-requirements.md#5-authoring), [Mail-close results](#mail-close-results), [Agent TODO results](#agent-todo-results) |
 | `bob capture-parse` | `-f json` | Modes, spans, needs, diagnostics; `grammar: 57`, including byte ranges and source mapping for SASE payload spans and configured SASE machine spans. | `schema_version: 1` | [Capture parse](../capture.md#bob-capture-parse) |
 | `bob capture-complete` | `-f json` | `grammar: 57`, contexts, candidates, ranges, effects; `-D` prepends `in_draft` rows to the dependency, relation, and `((` pickers, with optional `draft_edits`, `final_cursor`, and `action_summary`; completion is empty inside opaque SASE payloads; optional `route_scope` (`description`, `broader`, `legend`), `auto_apply`, and row `role`/`accelerator`/[`closed_at`](../task-instants.md#json); `-g tasks` and `-g notes` search the [Go To rows](../capture.md#capture-complete-goto) with a plain query; `-O` adds `omitted_closed_tasks`; `-C` adds row `closed` / `closed_at` on `task_goto`, `relation_to`, `relation_from`, and `wikilink_task` | `schema_version: 1` | [Capture completion](../capture.md#bob-capture-complete) |
 | `bob capture-pomodoro-name` | `-f json` | Name write (or `-d` plan) for one open Pomodoro, plus optional `warnings` | `schema_version: 1` | [Capture](../capture.md) |
@@ -832,6 +832,12 @@ Guarded Gmail Task closes add `mail_close` (`digest`, `verb`, card copy,
 `-C, --mail-close DIGEST` matches. See
 [Confirming email-task closes](../capture.md#confirming-email-task-closes).
 
+### Agent TODO results
+
+Arming a task with a TODO adds `agent_todo` to dry runs and to the refusal of
+a real run without a matching `-A, --agent-todos DIGEST`. See
+[Asking from a command](../task-todos.md#confirm).
+
 ### Similar-task draft results
 
 `bob capture-related -f json -- DRAFT` returns `items[]` for task/record-creating
@@ -857,8 +863,8 @@ defines actions, eligibility, and errors.
 ### Task-type tag teaching {#task-type-tag-teaching}
 
 A new-task edge `#<name>` that names a [task tag](../capture.md#tags) is
-refused as a task type, and both JSON interfaces teach the `%o:` directive
-with an inline fix. The marker stays a type marker either way.
+refused as a task type, and both JSON interfaces offer an inline `%o:` fix. The
+marker stays a type marker.
 
 `bob capture-parse -f json` reports the refusal as a `type_not_configured`
 diagnostic whose `rewrite` replaces the whole marker token:
@@ -871,13 +877,11 @@ bob capture-parse -f json -- 'Fix it #hide'
 {"ok":true,"schema_version":1,"grammar":57,"input":"Fix it #hide","body":"Fix it","mode":"task","needs":[],"spans":[{"start":7,"end":12,"kind":"task_type"}],"diagnostics":[{"severity":"error","code":"type_not_configured","message":"`#hide` is a tag, not a task type — write `%o:hide`","range":[7,12],"rewrite":{"start":7,"end":12,"replacement":"%o:hide","label":"use %o:hide"}}]}
 ```
 
-`bob capture-complete -f json` carries the same teaching on the refused
-`task_type` row as an optional `rewrite` object with `replacement`
-(`%o:hide`, plus the row's trailing separator space when one applies),
-absolute `cursor_after`, `label` (`use %o:hide`), and `message` (the same
-teaching copy). The object is present only on a new-task `type_not_configured`
-row whose name is a catalog tag; shell completion never inserts a refused
-row.
+`bob capture-complete -f json` gives the refused `task_type` row an optional
+`rewrite` object with `replacement` (`%o:hide`, plus any trailing separator
+space), absolute `cursor_after`, `label` (`use %o:hide`), and the same `message`.
+Only a new-task `type_not_configured` row that names a catalog tag has it; shell
+completion never inserts a refused row.
 
 ```bash
 bob capture-complete -c 12 -f json -- 'Fix it #hide'

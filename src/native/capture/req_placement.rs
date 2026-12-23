@@ -546,6 +546,7 @@ mod tests {
             req_aware: false,
             req_outcomes: Vec::new(),
             mail_close: None,
+            task_lineage: Default::default(),
             agent: None,
         }
     }

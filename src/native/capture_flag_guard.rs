@@ -65,6 +65,7 @@ const BOB_DIR: LongFlag = long("bob-dir", true);
 /// Declared options of `bob capture`.
 pub(crate) fn capture_spec() -> GuardSpec {
     static LONGS: &[LongFlag] = &[
+        long("agent-todos", true),
         BOB_DIR,
         long("clip", false),
         long("dry-run", false),
@@ -99,7 +100,7 @@ pub(crate) fn capture_spec() -> GuardSpec {
     ];
     GuardSpec {
         longs: LONGS,
-        short_values: "CTbfgijkmprstDxX",
+        short_values: "ACTbfgijkmprstDxX",
         short_flags: "cdEhnRy",
         equals_only_shorts: "",
     }

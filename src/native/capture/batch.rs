@@ -13,6 +13,7 @@ pub(crate) struct CaptureBatchPlanner {
     move_edges: Vec<(PathBuf, PathBuf)>,
     moved_origins: HashMap<(PathBuf, String), MovedOrigin>,
     created_tasks: HashSet<(PathBuf, String)>,
+    lineage_steps: Vec<LineageStep>,
     item_pre_day: Option<Option<String>>,
     /// Like `item_pre_day`, while one [`DayStep`] is planned.
     step_pre_day: Option<Option<String>>,
@@ -564,6 +565,54 @@ impl CaptureBatchPlanner {
     /// Whether this capture created a task with this block ID in any note.
     pub(super) fn created_task_named(&self, block_id: &str) -> bool {
         self.created_tasks.iter().any(|(_, id)| id == block_id)
+    }
+
+    /// Record an edit that put existing tasks on new lines, so the final
+    /// check can still tell them from new ones.
+    pub(super) fn record_lineage(&mut self, step: LineageStep) {
+        self.lineage_steps.push(step);
+    }
+
+    /// Record a recurring close in the note `path`: `after` holds the next
+    /// occurrence on the line where `before` holds the one being closed.
+    pub(super) fn record_recurring_spawn(
+        &mut self,
+        path: &Path,
+        before: &str,
+        after: &str,
+        line: usize,
+    ) {
+        self.record_lineage(LineageStep {
+            source: path.to_path_buf(),
+            source_text: before.to_owned(),
+            destination: path.to_path_buf(),
+            destination_text: after.to_owned(),
+            roots: vec![(line, line)],
+            moved: false,
+        });
+    }
+
+    /// Hand over what is known about where tasks came from. Call it once,
+    /// after the last edit.
+    pub(super) fn take_task_lineage(&mut self, draft: &str) -> TaskLineage {
+        let steps = std::mem::take(&mut self.lineage_steps);
+        let touched: BTreeSet<&Path> = steps
+            .iter()
+            .flat_map(|step| [&step.source, &step.destination])
+            .map(PathBuf::as_path)
+            .collect();
+        let originals = self
+            .files
+            .iter()
+            .filter(|file| touched.contains(file.path.as_path()))
+            .map(|file| (file.path.clone(), file.original.clone()))
+            .collect();
+        TaskLineage {
+            steps,
+            originals,
+            created: std::mem::take(&mut self.created_tasks),
+            draft: draft.to_owned(),
+        }
     }
 
     /// Carry capture birth identity through a task move. Existing tasks do

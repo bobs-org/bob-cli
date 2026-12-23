@@ -341,112 +341,16 @@ pub(super) fn detect_mail_close(
         subtitle: copy.subtitle,
         tone: copy.tone,
         consequence: copy.consequence,
-        confirm: confirmation_command(request, &digest),
+        confirm: confirmation_command(
+            request,
+            Approvals {
+                mail_close: Some(&digest),
+                // The caller has already seen what this one approves.
+                agent_todos: request.agent_todos.as_deref(),
+            },
+        ),
         tasks,
     })
-}
-
-fn shell_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\\''"))
-}
-
-fn confirmation_command(request: &CaptureRequest, digest: &str) -> String {
-    let mut parts = vec!["bob capture".to_string()];
-    parts.push(format!("--mail-close {}", shell_quote(digest)));
-    if let Some(route) = request.forced_route.as_deref() {
-        parts.push(format!("--route {}", shell_quote(route)));
-    }
-    if let Some(section) = request.forced_section.as_deref() {
-        parts.push(format!("--section {}", shell_quote(section)));
-    }
-    if let Some(SubBulletTarget::BlockId(id)) =
-        request.forced_sub_bullet_target.as_ref()
-    {
-        parts.push(format!("--task {}", shell_quote(id)));
-    }
-    if let Some(drawer) = request.forced_drawer.as_deref() {
-        parts.push(format!("--drawer {}", shell_quote(drawer)));
-    }
-    if let Some(picks) = request.pull_in.as_ref() {
-        parts.push(format!("--pull-in {}", shell_quote(&pull_in_value(picks))));
-    }
-    for pick in &request.inbox_routes {
-        parts.push(format!(
-            "--inbox-route {}",
-            shell_quote(&inbox_route_value(pick))
-        ));
-    }
-    if let Some(picks) = request.move_in.as_ref() {
-        parts.push(format!("--move-in {}", shell_quote(&move_in_value(picks))));
-    }
-    for offer in &request.complete_offers {
-        parts.push(format!("--complete-offer {}", shell_quote(offer)));
-    }
-    for offer in &request.cancel_offers {
-        parts.push(format!("--cancel-offer {}", shell_quote(offer)));
-    }
-    if let Some(jump) = request.jump_offer.as_deref() {
-        parts.push(format!("--jump-offer {}", shell_quote(jump)));
-    }
-    for carry in &request.carry {
-        parts.push(format!("--carry {}", shell_quote(carry)));
-    }
-    if request.forced_clip.is_some() {
-        parts.push("--clip".to_string());
-    }
-    if request.no_clip {
-        parts.push("--no-clip".to_string());
-    }
-    if request.no_ref {
-        parts.push("--no-ref".to_string());
-    }
-    parts.push("--".to_string());
-    parts.push(shell_quote(&request.raw_text));
-    parts.join(" ")
-}
-
-fn pull_in_value(picks: &PullInPicks) -> String {
-    match picks {
-        PullInPicks::All => "all".to_string(),
-        PullInPicks::None => "none".to_string(),
-        PullInPicks::Tokens { numbers, keys } => {
-            let mut tokens: Vec<String> =
-                numbers.iter().map(ToString::to_string).collect();
-            tokens.extend(keys.iter().cloned());
-            tokens.join(",")
-        }
-    }
-}
-
-fn inbox_route_value(pick: &InboxRoutePick) -> String {
-    match pick {
-        InboxRoutePick::KeepAll => "keep".to_string(),
-        InboxRoutePick::Answer {
-            selector,
-            destination,
-        } => match destination {
-            Some(note) => format!("{selector}={note}"),
-            None => format!("{selector}="),
-        },
-    }
-}
-
-fn move_in_value(picks: &super::move_choice::MoveInPicks) -> String {
-    match picks {
-        super::move_choice::MoveInPicks::All => "all".to_string(),
-        super::move_choice::MoveInPicks::None => "none".to_string(),
-        super::move_choice::MoveInPicks::Tokens(tokens) => tokens
-            .iter()
-            .map(|pick| {
-                if pick.sigil == ':' {
-                    format!(":{}", pick.selector)
-                } else {
-                    pick.selector.clone()
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(","),
-    }
 }
 
 /// Refuse a real run that would close a Gmail Task without a matching
@@ -568,12 +472,6 @@ pub(super) fn print_mail_close_block(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn shell_quote_escapes_single_quotes() {
-        assert_eq!(shell_quote("a"), "'a'");
-        assert_eq!(shell_quote("it's"), "'it'\\''s'");
-    }
 
     #[test]
     fn open_and_closed_match_the_contract() {

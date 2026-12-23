@@ -1,5 +1,8 @@
 //! Capture result/error types and human/JSON output.
 use super::*;
+use crate::native::task_todos::confirm::{
+    print_block as print_agent_todo_block, AgentTodoReport,
+};
 use std::borrow::Cow;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -613,6 +616,10 @@ pub(super) struct CaptureResult {
     /// Guarded Gmail Task closes. Absent when nothing is guarded.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) mail_close: Option<MailCloseReport>,
+    /// Newly armed `#agent` tasks that still have TODOs. Previews only:
+    /// absent when there are none, and after a write.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) agent_todo: Option<AgentTodoReport>,
     /// Gap Note offer and optional `-g` write. Additive: omitted on dry
     /// runs and when this capture produced neither an offer nor a write.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -761,6 +768,7 @@ impl CaptureResult {
             album_files,
             walk_files,
             mail_close: None,
+            agent_todo: None,
             gap_note: None,
             copy_text: CopyTextJson::supported_only(),
             agent: None,
@@ -3184,6 +3192,9 @@ pub(super) fn print_human_success(result: &CaptureResult) {
         if let Some(report) = result.mail_close.as_ref() {
             print_mail_close_block(report, false);
         }
+        if let Some(report) = result.agent_todo.as_ref() {
+            print_agent_todo_block(report, false);
+        }
         print_project_cascades(&result.project_cascades);
         return;
     }
@@ -3232,6 +3243,9 @@ pub(super) fn print_human_success(result: &CaptureResult) {
     print_jump_receipt(result);
     if let Some(report) = result.mail_close.as_ref() {
         print_mail_close_block(report, false);
+    }
+    if let Some(report) = result.agent_todo.as_ref() {
+        print_agent_todo_block(report, false);
     }
     print_project_cascades(&result.project_cascades);
 }
@@ -8895,6 +8909,12 @@ pub(super) fn print_capture_error(
                         serde_json::from_value::<MailCloseReport>(value.clone())
                 {
                     print_mail_close_block(&report, true);
+                }
+                if let Some(value) = extra.get("agent_todo")
+                    && let Ok(report) =
+                        serde_json::from_value::<AgentTodoReport>(value.clone())
+                {
+                    print_agent_todo_block(&report, true);
                 }
                 if let Some(draft) =
                     extra.get("draft").and_then(|value| value.as_str())

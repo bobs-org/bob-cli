@@ -1247,6 +1247,8 @@ mod tests {
             }],
             move_in: None,
             mail_close: None,
+            agent_todos: None,
+            expect_clip_sha256: None,
             no_clip: true,
             no_ref: false,
             pull_in: None,

@@ -352,6 +352,12 @@ pub(super) fn complete_existing_task(
         )?;
         recurrence = Some(recurrence_json_from_summary(&plan.summary));
         planner.stage(&absolute, plan.postimage.clone())?;
+        planner.record_recurring_spawn(
+            &absolute,
+            &contents,
+            &plan.postimage,
+            task.line_index,
+        );
     }
     let completion_date = date_string(today);
     // No staged preimage recheck here: `contents` above already read the

@@ -51,6 +51,7 @@ pub(crate) use super::capture_language::is_route_token;
 const COMMAND_NAME: &str = "bob capture";
 pub(crate) const INBOX_FILE: &str = "mac_inbox.md";
 
+mod agent_todos;
 mod attachments;
 mod batch;
 mod batch_move;
@@ -63,6 +64,7 @@ mod clip_blocks;
 pub(crate) mod clip_expand;
 mod clip_sites;
 mod commit;
+mod confirm_command;
 mod copy_text;
 
 #[cfg(test)]
@@ -145,6 +147,7 @@ mod transfer;
 mod transfer_pending;
 mod unresolved_links;
 
+use agent_todos::*;
 use batch::*;
 use block_diff::*;
 use blocked_tasks::*;
@@ -153,6 +156,7 @@ use budget::*;
 use cli::*;
 use clip_sites::*;
 use commit::*;
+use confirm_command::*;
 use dependencies::*;
 use dependency_drop::*;
 use ensure_next::*;
@@ -326,9 +330,7 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
     }
 
     let pending_request = request.clone();
-    let expected_clip_sha256 =
-        matches.get_one::<String>("expect-clip-sha256").cloned();
-    match capture(request, expected_clip_sha256.as_deref()) {
+    match capture(request) {
         Ok(result) => {
             print_success(&result, output_format);
             0
@@ -451,10 +453,7 @@ fn load_capture_routing(no_ref: bool) -> Option<UrlRoutingPolicy> {
     }
 }
 
-fn capture(
-    mut request: CaptureRequest,
-    expected_clip_sha256: Option<&str>,
-) -> Result<CaptureResult, CaptureError> {
+fn capture(mut request: CaptureRequest) -> Result<CaptureResult, CaptureError> {
     // Hold the request caches for the whole capture, including the
     // planner and the budget's before/after close vaults. Nested
     // `plan_capture_batch` scopes keep these facts; drop clears them
@@ -462,7 +461,7 @@ fn capture(
     let _request_scope = request_context::RequestScope::enter();
     let routing = load_capture_routing(request.no_ref);
     let (batch, pull_in) = plan_with_pull_in(&mut request, routing.as_ref())?;
-    capture_finish(request, expected_clip_sha256, batch, pull_in)
+    capture_finish(request, batch, pull_in)
 }
 
 #[cfg(test)]
@@ -475,16 +474,15 @@ fn capture_with_sase_blocks(
         pull_in::plan_with_pull_in_using(&mut request, |req| {
             plan_capture_batch_with_sase_blocks(req, routing.as_ref())
         })?;
-    capture_finish(request, None, batch, pull_in)
+    capture_finish(request, batch, pull_in)
 }
 
 fn capture_finish(
     request: CaptureRequest,
-    expected_clip_sha256: Option<&str>,
     mut batch: PlannedCaptureBatch,
     pull_in: PullInJson,
 ) -> Result<CaptureResult, CaptureError> {
-    if let Some(expected) = expected_clip_sha256 {
+    if let Some(expected) = request.expect_clip_sha256.as_deref() {
         let actual = batch.clip_sha256.as_deref();
         if actual.is_none_or(|actual| !expected.eq_ignore_ascii_case(actual)) {
             return Err(CaptureError::usage_code(
@@ -574,6 +572,7 @@ fn capture_finish(
             crate::native::agent_tags::AGENT_REQUEST_REFUSED,
         )
     })?;
+    let agent_todo = gate_agent_todos(&request, &mut batch)?;
     let cancels_project = batch.items.iter().any(|item| {
         item.result.relation_cancels.iter().any(|cancel| {
             cancel.effect == RelationCancelEffect::Cancelled
@@ -697,6 +696,7 @@ fn capture_finish(
         batch.walk_files,
     );
     result.mail_close = batch.mail_close;
+    result.agent_todo = agent_todo;
     result.clip_sha256 = batch.clip_sha256;
     result.agent = batch.agent.map(Into::into);
     result.gap_note = gap_note_json;

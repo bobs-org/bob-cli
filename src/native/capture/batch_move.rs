@@ -61,7 +61,51 @@ pub(super) fn apply_batch_move_from_snapshot(
     .map_err(BatchMoveError::Capture)?;
     stamp_move_roots(planner, bob_dir, settings, today, &plan.moves)
         .map_err(BatchMoveError::Capture)?;
+    if let (Some(source), Some(destination)) = (source, destination) {
+        record_move_lineage(
+            planner,
+            bob_dir,
+            snapshot,
+            source,
+            destination,
+            &plan.moves,
+        );
+    }
     Ok(plan)
+}
+
+/// Remember where each moved task came from. One request moves tasks from
+/// one note to one other.
+fn record_move_lineage(
+    planner: &mut CaptureBatchPlanner,
+    bob_dir: &Path,
+    snapshot: &VaultSnapshot,
+    source: &Path,
+    destination: &Path,
+    moves: &[MoveRecord],
+) {
+    let landing = bob_dir.join(destination);
+    let (Some(source_text), Some(destination_text)) =
+        (snapshot.notes.get(source), planner.peek_text(&landing))
+    else {
+        return;
+    };
+    planner.record_lineage(LineageStep {
+        source: bob_dir.join(source),
+        source_text: source_text.clone(),
+        destination: landing,
+        destination_text,
+        roots: moves
+            .iter()
+            .map(|movement| {
+                (
+                    movement.source_line.saturating_sub(1),
+                    movement.dest_line.saturating_sub(1),
+                )
+            })
+            .collect(),
+        moved: true,
+    });
 }
 
 pub(super) fn destination_snapshot(

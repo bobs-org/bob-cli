@@ -48,6 +48,7 @@ workflow guide.
   - [Completing tasks with '!'](#completing-tasks-with)
     - [Recording a past Pomodoro with -T/--took](#recording-a-past-pomodoro-with-took)
   - [Confirming email-task closes](#confirming-email-task-closes)
+  - [Confirming #agent on tasks with TODOs](#confirming-agent-todos)
   - [Routing inbox tasks out](#routing-inbox-tasks-out)
   - [Plan budget](#plan-budget-and-strict-mode)
   - [Starting the next Pomodoro](#starting-the-next-pomodoro)
@@ -5119,10 +5120,55 @@ minute. Codes:
 
 Both return exit 1, write nothing, and flatten `mail_close` into the
 error JSON (`{ok:false, error, code, mail_close}`). A digest with
-nothing to guard is ignored. `confirm` is the exact rerun command,
-quoted like `bob gmail send`. Human output prints the same card strings,
+nothing to guard is ignored. `confirm` is the exact rerun command for this
+vault, quoted like `bob gmail send`. Human output prints the same card strings,
 then `Nothing was written.` and `Confirm with:`. The shared copy, digest,
 and orphaned-thread rules live in [mail-close-card.md](mail-close-card.md).
+
+### Confirming #agent on tasks with TODOs {#confirming-agent-todos}
+
+Putting `#agent` on a task that still has a [TODO](task-todos.md) asks first. The
+check reads the notes as the whole draft would leave them, so it sees a new
+task, `%o:agent` or a typed `#AGENT`, an expanded template tag, a tag added to a
+stored task, a recipe written with the tag, and a marker that a later item or a
+`%c` clip brings in. Moving a task that is already armed, or completing a
+recurring one, does not ask. See [When Bob asks](task-todos.md#asks).
+
+A dry run reports a top-level [`agent_todo`](task-todos.md#confirm) object and
+writes nothing. A real run refuses unless `-A, --agent-todos DIGEST` equals its
+digest. This is what `@work+ship %o:agent` prints without one:
+
+```text
+bob capture: this capture arms #agent on a task with 2 TODOs; finish them, or pass --agent-todos with the preview digest
+
+⚠  Arm #agent with 2 TODOs?
+      work.md · Ship it
+
+      TODO: pick a host
+      TODO(bryan): name it
+
+      Arming keeps the TODOs in the task.
+
+      Nothing was written.
+
+      Confirm with: bob capture --agent-todos '3f0c5a9be1d7' --bob-dir '/home/me/bob' -- '@work+ship %o:agent'
+```
+
+| Code | Trigger |
+| --- | --- |
+| `agent_todo_confirmation_required` | The plan arms a task with a TODO and no digest was given |
+| `agent_todo_confirmation_mismatch` | `--agent-todos` was given but stands for other tasks or TODOs |
+
+Both return exit 1, write nothing, and flatten `agent_todo` into the error
+JSON. The question comes last: every other refusal, such as the one for
+[signed agents](agents.md), comes first and no digest skips it. When a draft also
+[closes an email task](#confirming-email-task-closes), a real run asks about the
+email first and about the TODOs once that digest is accepted, and each question's
+`confirm` command holds only what you have been shown. A dry run shows both, so
+both of its commands carry both digests.
+
+`confirm` repeats the draft with its vault, choices, and stale-preview checks, and
+leaves out `--dry-run`.
 
 ### Routing inbox tasks out
 
@@ -10172,6 +10218,10 @@ Useful options:
   draft creates no task, the template is unset or invalid, or a needed
   block ID is missing. Bob never writes the clipboard. See
   [Copying new tasks' text with `--copy-text`](#copying-new-tasks-text-with-copy-text)
+- `-A, --agent-todos DIGEST`: confirm `#agent` on tasks that still have TODOs;
+  `DIGEST` is the 12-hex value from a dry-run's `agent_todo.digest`. A real run
+  that would arm such a task refuses without a matching digest. See
+  [Confirming #agent on tasks with TODOs](#confirming-agent-todos)
 - `-C, --mail-close DIGEST`: confirm closing Gmail Tasks; `DIGEST` is the
   12-hex value from a dry-run's `mail_close.digest`. A real run that would
   close a Gmail Task refuses without a matching digest. See
@@ -10235,8 +10285,10 @@ stable fields include `ok`, `dry_run`, `routed`, `route`, `route_label`,
 and [Choosing parent tasks in](#choosing-parent-tasks-in)),
 `copy_text` (`supported: true` on every success; with `-y` also `template`
 and `texts` — see [Copying new tasks' text with `--copy-text`](#copying-new-tasks-text-with-copy-text)),
-and `mail_close` when the plan would close a Gmail Task
-(see [Confirming email-task closes](#confirming-email-task-closes)).
+`mail_close` when the plan would close a Gmail Task
+(see [Confirming email-task closes](#confirming-email-task-closes)),
+and on a dry run `agent_todo` when the plan would arm a task that has a TODO
+(see [Confirming #agent on tasks with TODOs](#confirming-agent-todos)).
 `open_notes` is a batch-level array on every success (dry-run and real run
 alike); see [Open notes](#open-notes). A successful real capture that
 offers or writes a Gap Note also adds additive top-level `gap_note`
@@ -10293,7 +10345,8 @@ refusal errors include their stable `template_*` code. `code` also appears on
 `inbox_route_choice_required`, `inbox_route_stale`, `inbox_route_refused`,
 `ref_parent_required`,
 move-choice refusal codes, `mail_close_confirmation_required`,
-`mail_close_confirmation_mismatch`, `copy_template_unset`,
+`mail_close_confirmation_mismatch`, `agent_todo_confirmation_required`,
+`agent_todo_confirmation_mismatch`, `copy_template_unset`,
 `copy_template_invalid`, `copy_needs_task`, and `copy_needs_block_id`.
 
 A reference item (`kind: "ref"`) uses `placement: "queued"` or

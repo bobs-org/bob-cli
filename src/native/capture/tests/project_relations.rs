@@ -815,7 +815,7 @@ fn one_off_labels_hide_after_the_commit() {
                 *target.borrow_mut() =
                     failing.then(|| fixture.vault.join("home.md"));
             });
-            let result = capture_finish(request, None, batch, pull_in);
+            let result = capture_finish(request, batch, pull_in);
             RENAME_FAIL_TARGET.with(|target| *target.borrow_mut() = None);
             // The second draft never writes `home.md`.
             if failing && !draft.contains("@bob ~") {
@@ -1013,7 +1013,7 @@ fn a_mixed_draft_commits_what_it_previewed_or_nothing() {
         RENAME_FAIL_TARGET.with(|target| {
             *target.borrow_mut() = failing.map(|note| fixture.vault.join(note));
         });
-        let result = capture_finish(request, None, batch, pull_in);
+        let result = capture_finish(request, batch, pull_in);
         RENAME_FAIL_TARGET.with(|target| *target.borrow_mut() = None);
         if let Some(note) = failing {
             assert!(result.is_err(), "{note} must fail to write");

@@ -98,6 +98,9 @@ Arguments:
           Task text; multiple args are joined with spaces; an unknown alphabetic option such as `--flag` or `-z` where TEXT would begin is rejected, later tokens stay literal
 
 Options:
+  -A, --agent-todos <DIGEST>
+          Confirm #agent on tasks that still have TODOs; DIGEST is the 12-hex value from a dry-run's agent_todo.digest
+
   -b, --bob-dir <DIR>
           Bob vault root; defaults to BOB_DIR or ~/bob
 

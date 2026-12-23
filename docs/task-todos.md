@@ -19,9 +19,10 @@ If an implementation disagrees with a vector, fix this page first in the same
 change.
 
 > [!NOTE]
-> The detector, the vectors, and the TODO fields of `bob agents requests` are
-> live. [What you see](#display) and [When Bob asks](#asks) are the contract that
-> each writer and plugin follows as it adopts them.
+> The detector, the vectors, the TODO fields of `bob agents requests`, and the
+> question that `bob capture` asks are live. [What you see](#display) and
+> [When Bob asks](#asks) are the contract that each other writer and plugin
+> follows as it adopts them.
 
 ## What is a marker {#marker}
 
@@ -199,6 +200,64 @@ The subtitle for one task is its note path and title, such as
 `work.md · Pick a host`, with the title cut to 60 characters. For several tasks it
 says how many have TODOs: `Both tasks have TODOs`, `All 3 tasks have TODOs`,
 `2 of 5 tasks have TODOs`, or `1 of 4 tasks has a TODO`.
+
+### Asking from a command {#confirm}
+
+A command cannot show a card, so it asks with a digest. A dry run that would newly
+arm a task with a TODO adds an `agent_todo` object to its JSON and prints the card.
+The real run then changes nothing and exits 1 unless `-A, --agent-todos DIGEST`
+matches. [`bob capture`](capture.md#confirming-agent-todos) asks this way.
+
+```json
+{
+  "agent_todo": {
+    "digest": "3f0c5a9be1d7",
+    "total": 2,
+    "armed_count": 1,
+    "title": "Arm #agent with 2 TODOs?",
+    "subtitle": "work.md · Ship it",
+    "consequence": "Arming keeps the TODOs in the task.",
+    "confirm": "bob capture --agent-todos '3f0c5a9be1d7' --bob-dir '/home/me/bob' -- '@work+ship %o:agent'",
+    "tasks": [
+      {
+        "path": "work.md",
+        "line": 12,
+        "block_id": "ship",
+        "title": "Ship it",
+        "count": 2,
+        "excerpts": ["TODO: pick a host", "TODO(bryan): name it"]
+      }
+    ]
+  }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `digest` | 12 hex characters that stand for exactly these tasks and markers |
+| `total` | Markers in all newly armed tasks |
+| `armed_count` | Every newly armed task, including the ones without a TODO |
+| `title`, `subtitle`, `consequence` | The [card wording](#wording). A write that mixes gestures uses the Arm row |
+| `confirm` | The command that repeats the write with every approval it needs |
+| `tasks[]` | The newly armed tasks that have a TODO, by path and line. `line` is one-based, in the note as the write leaves it. `block_id` can be null |
+| `excerpts[]` | One per marker: its header, then its `excerpt` |
+
+The object is absent when there is nothing to ask, and after a successful write.
+
+| Code | Meaning |
+| --- | --- |
+| `agent_todo_confirmation_required` | No digest was given |
+| `agent_todo_confirmation_mismatch` | The digest stands for other tasks or markers |
+
+Both errors carry the current `agent_todo` object, so a caller can show what
+changed. A digest with nothing to confirm is ignored.
+
+The digest covers every newly armed task in order, including the ones without a
+TODO: the gesture, the note it ends up in, which existing task it is or the block ID
+its author gave it, its title, and the kind, header, and whole body of each marker.
+It leaves out line numbers, block IDs that Bob generates, statuses, and the fields
+that Bob stamps or rolls. A dry run from an earlier minute therefore still confirms
+the write, and a change past the end of an excerpt does not.
 
 ## Requests JSON {#json}
 

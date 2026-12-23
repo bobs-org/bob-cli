@@ -1208,6 +1208,8 @@ mod disk_guard_tests {
             inbox_routes: Vec::new(),
             move_in: None,
             mail_close: None,
+            agent_todos: None,
+            expect_clip_sha256: None,
             no_clip: true,
             no_ref: true,
             pull_in: None,

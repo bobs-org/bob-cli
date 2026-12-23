@@ -2,7 +2,7 @@
 //!
 //! `docs/task-todos.md` is the contract: what a marker is, which text of a
 //! task counts, and when Bob asks before arming one. This module composes
-//! the note's existing readers ([`note_tasks::scan`], the
+//! the note's existing readers ([`super::note_tasks::scan`], the
 //! [`task_reqs`] forest, and [`task_anatomy::anatomy_for_note`]) and returns
 //! one record per task. Counts are derived from the text every time; nothing
 //! is stored, and a TODO never changes a lane, status, or digest.
@@ -12,6 +12,7 @@
 //! byte.
 
 pub(crate) mod card;
+pub(crate) mod confirm;
 mod mask;
 
 use std::{collections::HashMap, ops::Range};
@@ -24,7 +25,7 @@ use super::{
     markdown::{strictly_closed_frontmatter_end, MarkdownIndex},
     note_stamp::strip_note_stamp,
     note_tasks::{
-        self, sase_blocks::SaseBlock, NoteTask, NoteTaskScan, NoteTaskSettings,
+        sase_blocks::SaseBlock, NoteTask, NoteTaskScan, NoteTaskSettings,
     },
     task_anatomy::{self, AnatomyRole, AnatomyRow},
     task_reqs::{self, EffectiveReqState, ReqMark, ReqNode},
@@ -78,7 +79,6 @@ pub(crate) struct TodoItem {
     /// fields, comments, or struck text.
     pub(crate) paint_spans: Vec<Range<usize>>,
     /// The body as written. Compare this, never the excerpt.
-    #[cfg_attr(not(test), allow(dead_code))] // The capture gate hashes it.
     pub(crate) body: String,
     /// The body as plain text, at most [`MAX_EXCERPT_CHARS`] characters.
     pub(crate) excerpt: String,
@@ -86,7 +86,6 @@ pub(crate) struct TodoItem {
 
 impl TodoItem {
     /// The marker and its excerpt, as a card or an error lists it.
-    #[cfg_attr(not(test), allow(dead_code))] // The capture gate prints it.
     pub(crate) fn excerpt_line(&self) -> String {
         format!("{} {}", self.header, self.excerpt)
             .trim_end()
@@ -116,28 +115,36 @@ impl TaskTodos {
         }
     }
 
-    #[cfg_attr(not(test), allow(dead_code))] // The capture gate reports it.
+    #[cfg(test)]
     pub(crate) fn count(&self) -> usize {
         self.items.len()
     }
 }
 
 /// Find the TODOs of every task in `contents`.
-#[cfg_attr(not(test), allow(dead_code))] // The capture gate reads whole notes.
+#[cfg(test)]
 pub(crate) fn note_todos(
     contents: &str,
     settings: &NoteTaskSettings,
 ) -> Vec<TaskTodos> {
-    let scan = note_tasks::scan(contents, settings);
+    let scan = super::note_tasks::scan(contents, settings);
+    note_todos_in(contents, &scan, settings)
+}
+
+/// [`note_todos`] over a note's existing scan.
+fn note_todos_in(
+    contents: &str,
+    scan: &NoteTaskScan,
+    settings: &NoteTaskSettings,
+) -> Vec<TaskTodos> {
     if !contents.contains(WORD) {
         return scan.tasks().iter().map(TaskTodos::none).collect();
     }
     let spans = line_spans(contents);
-    let reqs = task_reqs::forest_for_note(&spans, &scan, settings);
-    let anatomy =
-        task_anatomy::anatomy_for_note(&spans, &scan, &reqs, settings);
+    let reqs = task_reqs::forest_for_note(&spans, scan, settings);
+    let anatomy = task_anatomy::anatomy_for_note(&spans, scan, &reqs, settings);
     let lines: Vec<&str> = spans.iter().map(|line| line.text).collect();
-    todos_for_note(&lines, &scan, &reqs, &anatomy)
+    todos_for_note(&lines, scan, &reqs, &anatomy)
 }
 
 /// [`note_todos`] over a note's existing lines, scan, requirements, and
@@ -229,7 +236,6 @@ fn is_closed(task: &NoteTask) -> bool {
 /// Whether `task` is an open task whose own `line` carries a live `#agent`
 /// tag, so that it is a live agent request. Blocked tasks are included;
 /// near misses and retired spellings are not.
-#[cfg_attr(not(test), allow(dead_code))] // The capture gate compares it.
 pub(crate) fn is_armed(line: &str, task: &NoteTask) -> bool {
     !is_closed(task)
         && agent_tags::line_tags(line)
@@ -239,7 +245,6 @@ pub(crate) fn is_armed(line: &str, task: &NoteTask) -> bool {
 
 /// Whether a write newly arms a task: it is armed afterwards, and before
 /// the write it was absent (`None`), closed, or untagged.
-#[cfg_attr(not(test), allow(dead_code))] // The capture gate compares it.
 pub(crate) fn newly_arms(before: Option<bool>, after: bool) -> bool {
     after && before != Some(true)
 }

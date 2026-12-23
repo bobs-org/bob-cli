@@ -6,7 +6,9 @@ use super::{
     card::{card_copy, ArmGesture, CardTask},
     *,
 };
-use crate::native::{gmail::config::DEFAULT_FOLDER, task_status_hooks};
+use crate::native::{
+    gmail::config::DEFAULT_FOLDER, note_tasks, task_status_hooks,
+};
 
 const VECTORS: &str =
     include_str!("../../../tests/fixtures/task_todos/vectors.json");

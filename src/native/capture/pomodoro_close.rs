@@ -775,6 +775,14 @@ pub(super) fn stage_close_plan(
     for (path, contents) in &plan.changed_files {
         planner.stage(path, contents.clone())?;
     }
+    for spawn in &plan.recurring_spawns {
+        planner.record_recurring_spawn(
+            &spawn.path,
+            &spawn.before,
+            &spawn.after,
+            spawn.line,
+        );
+    }
     Ok(())
 }
 

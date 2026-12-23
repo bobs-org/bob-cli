@@ -145,6 +145,8 @@ pub(super) struct PlannedCaptureBatch {
     /// Guarded Gmail Task closes in the final plan. Absent when nothing
     /// is guarded.
     pub(super) mail_close: Option<MailCloseReport>,
+    /// Where the tasks of `text_files` came from.
+    pub(super) task_lineage: TaskLineage,
     /// The agent that signed at least one record-note bullet in this
     /// batch. `None` when no signer resolved or nothing was signed.
     pub(super) agent: Option<crate::native::agent_signature::AgentSignature>,
@@ -1869,6 +1871,9 @@ fn plan_capture_batch_inner(
     Ok(PlannedCaptureBatch {
         clip_sha256: clip_snapshot.digest(),
         items,
+        task_lineage: planner.take_task_lineage(
+            expanded_text.as_deref().unwrap_or(&request.raw_text),
+        ),
         read_guards: std::mem::take(&mut planner.read_guards),
         text_files: planner.into_staged_files()?,
         #[cfg(test)]

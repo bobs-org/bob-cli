@@ -3,7 +3,6 @@
 //! Every surface prints these strings unchanged: the CLI refusal and dry
 //! run, the Obsidian card, and Mac Capture. `docs/task-todos.md` has the
 //! table and `tests/fixtures/task_todos/card.json` pins it.
-#![cfg_attr(not(test), allow(dead_code))] // The capture gate prints it.
 
 use super::clip;
 
@@ -12,6 +11,7 @@ pub(crate) const MAX_TITLE_CHARS: usize = 60;
 
 /// The gesture that would make a task a live agent request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))] // Capture only arms and carries.
 pub(crate) enum ArmGesture {
     /// Tag a new or existing task.
     Arm,
@@ -53,8 +53,10 @@ pub(crate) struct CardCopy {
     pub(crate) subtitle: String,
     pub(crate) consequence: String,
     /// Label of the safe choice, which leaves the edit unapplied.
+    #[cfg_attr(not(test), allow(dead_code))] // Only a card has buttons.
     pub(crate) keep: &'static str,
     /// Label of the affirmative choice.
+    #[cfg_attr(not(test), allow(dead_code))] // Only a card has buttons.
     pub(crate) confirm: &'static str,
 }
 

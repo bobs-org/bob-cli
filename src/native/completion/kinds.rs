@@ -1371,6 +1371,12 @@ const TABLE: &[Entry] = &[
         arg: "took",
         kind: Kind::FreeText,
     },
+    // A digest from a dry run; hex text, never completed.
+    Entry {
+        path: &["capture"],
+        arg: "agent-todos",
+        kind: Kind::FreeText,
+    },
     // Internal clipboard digest guard; hex text, never completed.
     Entry {
         path: &["capture"],

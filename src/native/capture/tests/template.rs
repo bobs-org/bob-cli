@@ -18,6 +18,8 @@ fn template_request(vault: &Path, raw_text: &str) -> CaptureRequest {
         inbox_routes: Vec::new(),
         move_in: None,
         mail_close: None,
+        agent_todos: None,
+        expect_clip_sha256: None,
         no_clip: false,
         no_ref: false,
         pull_in: None,

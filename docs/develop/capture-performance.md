@@ -288,6 +288,7 @@ compare paired relative runs.
 | Nested or re-entrant capture batches keep the outer scope's facts | dry-run | Added by bob-repair (`nested_request_scope_keeps_the_outer_resolver_index`) |
 | A resolver, settings read, or theme catalog built after a finished capture batch does not reuse that batch's values | dry-run | Added by bob-repair |
 | Cold relation-label and drawer catalog loads persist even for a vault with zero notes | cache sweeps | Added by bob-repair |
+| A draft that leaves no note with both `TODO` and `#agent` pays one text check per written note; the TODO check never reads another note | dry-run, commit | Holds by construction (`capture/agent_todos.rs`); numbers under [Agent TODO question](#agent-todo-question-bob-cli-13p2) |
 | Plain new-task preview opens no more files than before (no snapshot reads, no catalog walk) | dry-run-plain | Added by the preview phase |
 | Zero record, notebook, or `done/` body opens on the `+`/`:`/`/` lanes | complete-plus/colon/slash | Added by the link-lanes phase |
 | Warm `+`/`:`/`/` opens zero note bodies (`LINK_TASK_FALLBACK_READS`) | complete-plus/colon/slash | Added by the link-lanes phase |
@@ -609,6 +610,39 @@ runs and the new binary first: `parse-plain` measured 10.2 → 8.8 ms and
 `dry-run-routed` 19.9 → 19.7 ms. **The 20% gate passes.** Attachments and
 counted clips are not in the lane: hashing depends on the file, and a counted
 read can wait 1.5 seconds for clipboard history.
+
+### Agent TODO question (bob-cli-13p.2)
+
+Apollo release A/B, 2026-12-23: a build of `d28bf06f2` versus this phase's
+release binary, 100 measured runs and 3 warmups per lane, on a clean clone of the
+vault. The host was also running other work, so the runs were interleaved in random
+order, with a second copy of the baseline as a control. No Mac run was made, so
+these are floors, not acceptance.
+
+| Lane | Baseline p50 / p95 (ms) | Control p95 (ms) | This phase p50 / p95 (ms) | stdout bytes |
+| --- | ---: | ---: | ---: | ---: |
+| `parse-plain` | 14.5 / 23.0 | 17.8 | 14.3 / 18.9 | 178 |
+| `complete-hash` | 24.3 / 31.1 | 31.0 | 23.1 / 30.9 | 3277 |
+| `dry-run-plain` | 23.7 / 31.3 | 33.4 | 23.1 / 31.8 | 1169 |
+| `dry-run-routed` | 31.2 / 41.8 | 38.3 | 32.2 / 40.8 | 1183 |
+| `dry-run-typed` | 41.7 / 55.3 | 53.0 | 42.6 / 52.9 | 1573 |
+| `dry-run-start` | 49.7 / 67.0 | 62.9 | 46.7 / 64.9 | 2701 |
+| `dry-run-link` | 45.8 / 61.3 | 60.5 | 46.6 / 62.5 | 2430 |
+
+The largest p95 rise is 2%, and every payload keeps its size: **the 20% gate
+passes**. A block-by-block `bench_capture` run on the same host moved lanes that
+never reach the new code by up to 34%, so use an interleaved run when the host is
+busy.
+
+None of those drafts arms a task. These dry runs do, on a scratch vault with an
+11 KB note of 100 tasks, 100 interleaved runs each:
+
+| Draft | Baseline p50 / p95 (ms) | This phase p50 / p95 (ms) | stdout bytes |
+| --- | ---: | ---: | ---: |
+| Arms a task with two TODOs, so it asks | 33.8 / 40.2 | 36.1 / 41.1 | 1664 → 2184 |
+| Arms a task without a TODO in the same note, so it only checks | 32.8 / 39.7 | 35.3 / 41.7 | 1584 |
+
+The question costs about 2.5 ms and 520 bytes there, well under the 150 ms budget.
 
 ## Related
 
