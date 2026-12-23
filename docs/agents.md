@@ -343,7 +343,8 @@ byte-identical. Binding a run to a second task exits 2 (`agent_run_bound`).
 `bob agents bind -t LOCATOR -a BEAD -s claimed -o dispatch -q REQUEST -B BEAD`
 is the dispatch bridge's bind. The four flags are only valid together, and
 the write is [owner-checked](#writer-pin) against task bytes read under the
-vault lock. The task-line write is the same as a bind's, but the note differs:
+vault lock. The task-line write is the same as a bind's, though a server
+[queues](#queued) it. The note differs:
 
 - It is written with `state: claimed`, `origin: dispatch`, `request`, and
   `bead`, and with `run` set to the request ID (`-r`, when given, must equal
@@ -371,6 +372,7 @@ A claim is keyed by its request:
   write never landed, the adopting bind writes it once.
 - **Conflict.** Another request for the same task and agent, or the same
   request with another bead, exits 2 (`request_conflict`) and writes nothing.
+  So does any other claim while [the first is still queued](#queued-waits).
 - **Supersede.** `-U STEM` (`--supersedes`) names the generation on the
   task line to replace. It is claim-only and [owner-checked](#writer-pin).
   Bind swaps that one agent link for the new stem, stamps one Work Log
@@ -417,6 +419,9 @@ Bob checks these restrictions **before** skipping a Done task.
 A [question](questions.md#closing) whose answer is not filed returns
 `question_answer_required`, and nothing changes. This covers the bound task and the
 subtasks that would close with it. File the answer, then accept again.
+
+While a [queued change](#queued) to the bound task is on its way, accept exits 1
+(`note_queue_pending`). Accept again after the next sync.
 
 ## Drop {#drop}
 
@@ -518,6 +523,9 @@ completed either):
 Other open symbols report lane `other` and are not eligible. Tags in child
 bullets, code spans, and near misses such as `#agents` do not count.
 
+Changes that a server [queued](#queued) count as made, so a claimed task is not
+listed again while its note waits for them.
+
 `-t LOCATOR` reports exactly one task, tagged or not and in any lane:
 `note:block-id`, `[[note#^block-id]]`, or a stable key (`path#^block-id`,
 `path@hex8[~N]`). `-n PATH -l N` (`--note`, `--line`) reports the task on
@@ -534,6 +542,7 @@ Each record carries:
 | `locator` | Stable task key: `path#^block-id`, or `path@hex8[~N]` without a block ID |
 | `block_id` | The trailing block ID, or null |
 | `residence`, `line` | Vault-relative note path and one-based line |
+| `queued` | `true` when a [queued change](#queued) to this task is not in its note yet; otherwise absent |
 | `digest` | 12 hex of SHA-256 over the task line and child subtree; ordinary lines drop trailing whitespace, while direct SASE fence source bytes are framed and protected exactly |
 | `occurrence` | Zero-based index of this task among the note's identical task lines (compared as `intent_digest` reads the task line), in document order |
 | `note_revision` | 16 hex of SHA-256 over the residence note's bytes; any edit to the note changes it |
@@ -706,7 +715,9 @@ accept's task-complete write and the agent-note write), and
 `BOB_AGENTS_TEST_FAIL_BEFORE_TASK_WRITE`. Set to `1`, each stops the
 writer there with exit 1 (`fault_injected`) and skips its cleanup, as a
 crash would; rerunning the same command converges. Release builds compile
-them out.
+them out. A fifth, `BOB_VAULT_REWRITE_TEST_DIE_AFTER=N`, ends a
+[queued write](#queued) after `N` files, with exit 70. The next command that
+uses the vault finishes or undoes it.
 
 ## Refuse {#refuse}
 
@@ -746,13 +757,65 @@ reported with `changed: false`. If the note changed after it was read,
 refuse exits 1 (`stale_note`) and writes nothing. It never commits or
 syncs.
 
+## Queued dispatch writes {#queued}
+
+Two machines that edit one note between syncs cause conflicts. On a machine in
+`notes.servers`, an [anchor](#anchor), a [claim](#claim), and a [refuse](#refuse)
+therefore leave the task's note alone. They check the same things and report the
+same result, with `queued: true`, but put the change in the
+[note queue](vault-git-sync.md#note-queue). The enrolled machine makes it when it
+next syncs. Every other machine writes the note at once, and so does a server
+while the enrolled machine cannot make that type of change.
+
+```bash
+bob agents refuse -t garden.md#^water-beds -r 'not open for dispatch' -F 'add Garden to dispatch_ok' -o dispatch
+```
+
+- **One write.** A claim writes its agent note, the `next` of a superseded one,
+  and the queued change together. After a crash all of them are there or none is.
+  `dispatch_host` is the server.
+- **Anchor, then claim.** A claim of a task without a block ID queues an anchor
+  first.
+- **Retries.** The same command again queues nothing new, before and after the
+  change is made. A claim logs one pickup, with the time of the first try.
+- **By hand.** A bind without `-s claimed` is never queued. It writes the note.
+
+### Reading what is queued {#queued-reads}
+
+On every machine, `requests`, `anchor`, `bind`, and `refuse` see the notes with all
+queued changes already in them. Locators, lanes, agent links, digests, and
+`note_revision` are the ones the note will have, so the output of one command is
+the input of the next. A record that is ahead of its note has `queued: true`.
+
+Line numbers are the exception. Those in reports, and the one in `requests -l`,
+always count the lines of the file as it is now.
+
+### When a change has to wait {#queued-waits}
+
+A queued change can be [held](vault-git-sync.md#held-changes) for an answer, for
+example because somebody edited the task first. Its effect is then not in what the
+commands see.
+
+| Situation | What happens |
+| --- | --- |
+| An anchor or claim is held or cannot be made yet | `requests` leaves its request out and says why in `warnings[]`. A targeted read still finds the task by any locator its note has |
+| You run `anchor`, `refuse`, or `bind` on such a task | Exit 1 (`note_queue_pending`). Answer it in [`bob conflicts`](conflicts.md) |
+| A bind by hand names a task with a queued change | Exit 1 (`note_queue_pending`), unless it [adopts](#claim) the queued claim |
+| Another claim of the task is still queued | Exit 2 (`request_conflict`), unless `-U` names its agent |
+| The claim was dismissed | `requests` leaves the request out, and the same claim exits 2 (`request_conflict`) |
+
+Once somebody edits what the task asks for, it is a new request and is listed again.
+When a claimed task has moved to another note, its agent note follows it.
+
 ## JSON {#json}
 
 Every `-f json` payload carries `ok` and `schema_version`. Agent commands use
 schema 1 except `bob agents requests`, which uses schema 3 for list, targeted,
 attachment, image, and error envelopes. Every requests envelope includes the
 top-level `machines` object with `current_host`, `default`, and `configured`.
-Other agent commands remain on schema 1.
+Other agent commands remain on schema 1. `anchor`, `bind`, `refuse`, and each
+request add `queued: true` when the change is [not in the note yet](#queued), and
+have no such key otherwise.
 
 | Command | Shape |
 | --- | --- |
@@ -842,7 +905,8 @@ Refusals from requests use `{"ok":false,"schema_version":3,"machines":{...},"err
 | `invalid_digest`, `attachment_*`, `image_*` | 2 | The [guarded file read](#guarded-task-image-reads) has an invalid index, format, or digest, or the file is unsupported, unsafe, missing, ambiguous, non-regular, too large, or changed |
 | `task_closed` | 2 | `bind`, `anchor`, or `refuse` names a Done or Cancelled task |
 | `agent_run_bound` | 2 | `bind` names a run already bound to another task |
-| `request_conflict` | 2 | A [claim](#claim) names another request for the same task and agent, or its request with another bead |
+| `request_conflict` | 2 | A [claim](#claim) names another request for the same task and agent, or its request with another bead. Or another claim of the task is [still queued](#queued-waits), or this one was dismissed |
+| `note_queue_pending` | 1 | A [queued change](#queued-waits) to the task is still on its way or needs an answer first |
 | `stale_note` | 1 | The task note changed while `bind`, `anchor`, or `refuse` was planning |
 | `fault_injected` | 1 | A debug-build [fault point](#anchor) stopped the write |
 | `invalid_locator` | 2 | `-t` is not a task locator, or `-n` is not a clean vault-relative note path |

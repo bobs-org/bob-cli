@@ -18,7 +18,8 @@
 //!
 //! The write itself, from the intent to the commit, is `guarded`. Callers
 //! that already hold `bob_sync.lock` reach it through [`commit_locked`],
-//! which takes bytes and neither locks nor syncs.
+//! which takes bytes and neither locks nor syncs, or through
+//! [`write_locked`], which does not commit either.
 //!
 //! The caller owns everything domain-specific: planning and validation,
 //! the journal event, verification, the success report, and all output. The
@@ -31,7 +32,7 @@ mod recovery;
 
 #[cfg(test)]
 pub(crate) use guarded::{set_crash_at, FaultPoint};
-pub(crate) use locked::{check_path, commit_locked, FileChange};
+pub(crate) use locked::{check_path, commit_locked, write_locked, FileChange};
 pub(crate) use recovery::{has_pending, recover_pending};
 
 use std::{

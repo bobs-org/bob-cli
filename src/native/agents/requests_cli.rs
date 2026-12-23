@@ -11,15 +11,15 @@ use serde_json::{json, Value};
 
 use super::{
     cli::{
-        bob_dir_arg, format_arg, help_arg, open_vault, output_format, parse,
-        OutputFormat, ENVIRONMENT_HELP,
+        bob_dir_arg, format_arg, help_arg, open_for_reading, open_for_writing,
+        output_format, parse, OutputFormat, ENVIRONMENT_HELP,
     },
     ownership::MachineRouting,
     requests::{
         request_for_note_line, request_for_task, scan_requests, ChainEntry,
         ExportKind, Request, RequestError, RequestScan,
     },
-    store::{lock_vault, AgentsError},
+    store::AgentsError,
 };
 use crate::native::{
     questions::lookup::{QuestionState, RequestQuestion},
@@ -48,7 +48,8 @@ pub(crate) fn requests_command() -> ClapCommand {
              question task, how far its answer has come. Ready, \
              Next, and In Progress tasks are eligible. Blocked tasks \
              include a reason. The list excludes Done and Cancelled \
-             tasks.\n\n\
+             tasks. Changes that a server has queued count as made, and \
+             such a record says queued.\n\n\
              Use --task or --note with --line to report one task, even if \
              untagged or closed. On the request owner machine, combine \
              --task, --format json, and --expect with either --attachment-index \
@@ -74,7 +75,7 @@ pub(crate) fn requests_command() -> ClapCommand {
              {ENVIRONMENT_HELP}\n\n\
              Exit codes:\n  \
              0  listed (possibly empty), found the task, or read the file\n  \
-             1  vault I/O failure\n  \
+             1  vault I/O failure, or a queued change is in the way\n  \
              2  usage or configuration error, invalid locator, or refused file read\n  \
              3  --expect does not match the current task block digest\n\n\
              See docs/agents.md."
@@ -181,10 +182,6 @@ fn execute(matches: &ArgMatches) -> i32 {
         Err(error) => return report_request_error(format, &error),
     };
     let machines = routing.record.clone();
-    let vault = match open_vault(matches) {
-        Ok(vault) => vault,
-        Err(error) => return report_request_error(format, &error),
-    };
     let selection = matches
         .get_one::<usize>("attachment-index")
         .map(|index| (ExportKind::Attachment, *index))
@@ -206,8 +203,8 @@ fn execute(matches: &ArgMatches) -> i32 {
                 ),
             );
         }
-        let _lock = match lock_vault() {
-            Ok(lock) => lock,
+        let (vault, _lock) = match open_for_writing(matches) {
+            Ok(opened) => opened,
             Err(error) => return report_request_error(format, &error),
         };
         let locator = matches
@@ -217,7 +214,7 @@ fn execute(matches: &ArgMatches) -> i32 {
             .get_one::<String>("expect")
             .expect("clap requires --expect with a file index");
         let (request, warnings, payload) = match export.read(
-            &vault.root,
+            vault.notes(),
             &vault.folder,
             locator,
             expect,
@@ -241,9 +238,13 @@ fn execute(matches: &ArgMatches) -> i32 {
         );
         return 0;
     }
+    let vault = match open_for_reading(matches) {
+        Ok(vault) => vault,
+        Err(error) => return report_request_error(format, &error),
+    };
     if let Some(locator) = matches.get_one::<String>("task") {
         let (request, warnings) =
-            match request_for_task(&vault.root, &vault.folder, locator) {
+            match request_for_task(vault.notes(), &vault.folder, locator) {
                 Ok(found) => found,
                 Err(error) => {
                     return report_request_error(format, &agents_error(error));
@@ -270,7 +271,7 @@ fn execute(matches: &ArgMatches) -> i32 {
         matches.get_one::<usize>("line"),
     ) {
         let (request, warnings) = match request_for_note_line(
-            &vault.root,
+            vault.notes(),
             &vault.folder,
             note,
             *line,
@@ -296,7 +297,7 @@ fn execute(matches: &ArgMatches) -> i32 {
         }
         return 0;
     }
-    let scan = match scan_requests(&vault.root, &vault.folder) {
+    let scan = match scan_requests(vault.notes(), &vault.folder) {
         Ok(scan) => scan,
         Err(error) => {
             return report_request_error(format, &agents_error(error));
@@ -391,6 +392,9 @@ fn todo_word(request: &Request) -> Option<String> {
 fn extras(request: &Request) -> Vec<String> {
     let mut extras = flag_words(request);
     extras.extend(agent_words(request));
+    if request.queued {
+        extras.push("queued".to_owned());
+    }
     extras
 }
 
@@ -541,6 +545,12 @@ fn detail_text(
         ("flags", (!flags.is_empty()).then(|| flags.join(" · "))),
         ("agents", (!agents.is_empty()).then(|| agents.join(" · "))),
         ("question", request.question.as_ref().map(question_text)),
+        (
+            "queued",
+            request.queued.then(|| {
+                "the note changes when the enrolled machine syncs".to_owned()
+            }),
+        ),
     ];
     for (label, value) in rows {
         if let Some(value) = value {

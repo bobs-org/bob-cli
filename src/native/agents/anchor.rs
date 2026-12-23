@@ -24,7 +24,7 @@ use std::path::PathBuf;
 use crate::native::note_tasks::{self, NoteTaskSettings};
 
 use super::{
-    bind::{logical_lines, mint_id, replace_line, request_error, slash_path},
+    bind::{add_block_id, mint_id, request_error, slash_path},
     requests::{
         self, block_digest, intent_digest, note_revision, TaskGuard,
         DIGEST_LEN, REVISION_LEN,
@@ -85,7 +85,7 @@ pub(crate) fn plan_anchor(
         occurrence: input.occurrence,
     };
     let resolved = requests::resolve_guarded_task(
-        &vault.root,
+        vault.notes(),
         settings,
         &vault.folder,
         &input.locator,
@@ -97,12 +97,7 @@ pub(crate) fn plan_anchor(
         Some(id) => (id.clone(), resolved.contents.clone()),
         None => {
             let id = mint_id(&resolved, settings, vault)?;
-            let line = logical_lines(&resolved.contents)
-                .get(index)
-                .copied()
-                .unwrap_or_default();
-            let anchored = format!("{} ^{id}", line.trim_end());
-            let after = replace_line(&resolved.contents, index, &anchored);
+            let after = add_block_id(&resolved.contents, index, &id);
             (id, after)
         }
     };

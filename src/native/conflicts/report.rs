@@ -613,6 +613,7 @@ fn held(
             "It takes a newer Bob than this one to make it.".to_string()
         }
         Some(Plan::Hold(reason)) => reason.clone(),
+        Some(Plan::Blocked(reason)) => format!("{reason}."),
         Some(Plan::Make { .. } | Plan::Done { .. }) => {
             draft.default = RETRY;
             draft.choices.insert(

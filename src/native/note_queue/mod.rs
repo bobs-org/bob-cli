@@ -7,9 +7,10 @@
 //! inside its vault sync, where it holds the lock and has everybody's work.
 //!
 //! [`event`] has the records and what they say together, [`operation`] what a
-//! change is and what making it would do, [`installation`] which machine this
-//! is, [`delivery`] the part that writes, [`enqueue`] the part servers use,
-//! and [`overview`] what a person has to know.
+//! change is and what making it would do, [`dispatch`] the changes of `bob
+//! agents`, [`installation`] which machine this is, [`delivery`] the part that
+//! writes, [`enqueue`] the part servers use, [`projection`] the notes as they
+//! will be, and [`overview`] what a person has to know.
 //!
 //! A change that cannot be made safely is a conflict with the change's ID, in
 //! the conflict journal. There is no second record of it: whether it is held,
@@ -24,13 +25,15 @@ use std::{
 use super::conflicts::{self, Change};
 
 pub(super) mod delivery;
+pub(super) mod dispatch;
 pub(super) mod enqueue;
 mod event;
 pub(super) mod installation;
 pub(super) mod operation;
 pub(super) mod overview;
+pub(super) mod projection;
 
-pub(super) use event::{Applier, Queued, Streams};
+pub(super) use event::{Applier, Queued, Streams, Target};
 
 /// The answers to a held change.
 pub(super) const RETRY: &str = "retry";

@@ -320,8 +320,9 @@ therefore leave a change to a note for the Mac to make: it appends the change to
 `.bob/note-queue/<host>.jsonl`, and vault-sync on the one **enrolled** machine makes it.
 Every machine reads all streams and writes only its own.
 
-No command queues changes yet. `bob agents` and reference intake still write notes directly.
-The code is `src/native/note_queue/`.
+On a server, `bob agents anchor`, a claim, and `bob agents refuse` queue what they change in a
+task. [Queued dispatch writes](agents.md#queued) is their side of it. All other commands,
+reference intake too, still write notes directly. The code is `src/native/note_queue/`.
 
 ### Enrollment
 
@@ -337,10 +338,14 @@ the sync after that, once it has seen its enrollment on the remote.
 - `notes.servers` in the [configuration](reference/configuration.md) names the machines that
   queue. A listed machine cannot enroll, and a machine that is not on the list has no right
   to make changes because of that.
+- A server starts to queue a type of change once an enrolled machine has said that it can make
+  it. Until then it writes the note itself.
 - A second machine is refused. `--replace` takes over. When two machines enrolled without
   knowing of each other, neither makes changes until one of them runs `enroll --replace`.
 - A new host name or an updated Bob is published by the next sync. Changes pause for that
   one cycle.
+- The enrolled machine needs the same [`agents:` machines](agents.md#writer-pin) as the servers.
+  It checks which of them a request belongs to before it makes a dispatch change.
 
 ### How a change is made
 
@@ -359,7 +364,10 @@ both are there or neither is.
 | The note already has the change | It counts as delivered |
 | The note was saved a moment ago, or the commit failed | The next sync tries again |
 | The type or version is new to this Bob | It stays queued until Bob is updated there |
+| `agents.writer` is not set on this machine, or its `agents:` settings are wrong | Dispatch changes stay queued until that is fixed |
 | The task is gone, closed, or edited in the same words, or its ID is not unique | It is [held](#held-changes) |
+| A dispatch change, and the task asks for something else, went to another machine, got another agent, or looks the same as a different number of tasks than before | It is held |
+| The new block ID is taken, or the agent note is gone or about another request | It is held |
 | The push was rejected, and the merge that followed took the change out | It is held, unless that merge set the same task aside |
 
 Nothing ever turns into a direct write because it took too long.
@@ -401,13 +409,33 @@ skips it.
 | --- | --- |
 | `event` | The change, `q-…`. A server that queues the same change again gets the same ID |
 | `seq` | Counts the changes of this host |
-| `after` | IDs of changes that have to be in the notes first. Every pending change to the same task is one |
-| `target` | `path` of the note, and `block`, the task's `^id` without the caret |
+| `after` | IDs of changes that have to be in the notes first. Every pending change to the same task is one. Among equal tasks without an ID, so is every pending change to any of them |
+| `target` | `path` of the note, and `block`, the task's `^id` without the caret. `block` is null for a refusal under a task without an ID |
 | `operation` | `type`, `v`, and what that version needs |
 
-`edit_task` version 1 has `before` and `after`: the task with everything under it, as it was
-and as it should be. `before` is also the condition, because an edit to the same words holds
-the change.
+Every type is at version 1. All have `before` and `after`: the task with everything under it,
+as it was and as it should be.
+
+| `type` | What it does | Other fields |
+| --- | --- | --- |
+| `edit_task` | Turns the task into `after`. `before` is also the condition, because an edit to the same words holds the change | |
+| `anchor_task` | Gives the task the block ID in `target` | `intent_digest`, `twin` |
+| `claim_task` | Links the agent, raises the lane, and logs the pickup | `intent_digest`, `request`, `bead`, `agent_note`, `link`, `replaces`, `pickup` |
+| `refuse_task` | Makes `row` the task's only refusal row, or removes the row when `row` is null | `intent_digest`, `twin`, `row` |
+
+The condition of the last three is `intent_digest`, [what the task asks for](agents.md#requests).
+They are the same edit again on the task as it is now, with the ID, the link, and the time
+that the server reported.
+
+| Field | Meaning |
+| --- | --- |
+| `twin` | `occurrence` and `of`: which one is meant, counted from 0, and how many tasks without an ID ask for the same. In `refuse_task` it is null when `target` has a block |
+| `agent_note` | The note about the agent. The server writes it, together with the change |
+| `replaces` | The agent notes the task linked, without `.md`. Their links go |
+| `pickup` | `stamp` and `entry`, the time and text of the Work Log line |
+
+When the task has moved to another note, the commit that makes a claim also points the agent
+note there.
 
 | Kind | Fields |
 | --- | --- |

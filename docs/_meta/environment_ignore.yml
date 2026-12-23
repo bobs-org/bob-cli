@@ -24,3 +24,4 @@ BOB_TEST_FIXTURE_PDF: "Fake-pandoc fixture marker in create tests; source-store 
 BOB_TICK_NOW: "Hidden RFC 3339 scheduler-clock override for hermetic tick tests; does not use the children's BOB_NOW."
 BOB_TICK_STEP_EXE: "Hidden fake-child executable override for tick supervision and scheduling integration tests."
 BOB_TICK_STEP_TIMEOUT_SECS: "Hidden ceiling override for tick timeout integration tests; production ceilings come from the fixed catalog."
+BOB_VAULT_REWRITE_TEST_DIE_AFTER: "Debug-build fault-injection hook used by vault rewrite and agents tests to end the process after that many files."

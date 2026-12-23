@@ -203,39 +203,7 @@ pub(super) fn write_and_commit(
     post_write: impl FnOnce() -> Result<Vec<PathBuf>, String>,
     verify: impl FnOnce() -> Result<(), String>,
 ) -> Result<Committed, Failure> {
-    let base_head = git_head(write.vault, write.child_env).ok();
-    let paths = write
-        .files
-        .iter()
-        .map(|file| PathBuf::from(&file.path))
-        .collect::<Vec<_>>();
-    let index = IndexEntries::read(write.vault, write.child_env, &paths)
-        .map_err(|detail| {
-            FailureKind::Refused(TxnFailure::new(
-                "io",
-                format!("could not read the vault index: {detail}"),
-                Some("check the vault Git state and retry"),
-            ))
-        })?;
-    let intent = recovery::persist_intent(&recovery::NewIntent {
-        vault: write.vault,
-        subject: subject_of(write.message),
-        base_head: base_head.as_deref(),
-        exact: write.exact,
-        index: &index,
-        files: &write
-            .files
-            .iter()
-            .map(|file| recovery::PendingJournalFile {
-                path: &file.path,
-                action: file.action(),
-                before_bytes: file.before.as_deref(),
-                after_bytes: file.after_bytes(),
-            })
-            .collect::<Vec<_>>(),
-    })
-    .map_err(FailureKind::Refused)?;
-
+    let (intent, base_head, index) = begin(write)?;
     let mut progress = Progress {
         applied: Vec::new(),
         index,
@@ -284,6 +252,77 @@ pub(super) fn write_and_commit(
     }
 }
 
+/// Persist the crash intent of a write that is about to start.
+fn begin(
+    write: &Write<'_>,
+) -> Result<(PersistedIntent, Option<String>, IndexEntries), FailureKind> {
+    let base_head = git_head(write.vault, write.child_env).ok();
+    let paths = write
+        .files
+        .iter()
+        .map(|file| PathBuf::from(&file.path))
+        .collect::<Vec<_>>();
+    let index = IndexEntries::read(write.vault, write.child_env, &paths)
+        .map_err(|detail| {
+            FailureKind::Refused(TxnFailure::new(
+                "io",
+                format!("could not read the vault index: {detail}"),
+                Some("check the vault Git state and retry"),
+            ))
+        })?;
+    let intent = recovery::persist_intent(&recovery::NewIntent {
+        vault: write.vault,
+        subject: subject_of(write.message),
+        base_head: base_head.as_deref(),
+        exact: write.exact,
+        index: &index,
+        files: &write
+            .files
+            .iter()
+            .map(|file| recovery::PendingJournalFile {
+                path: &file.path,
+                action: file.action(),
+                before_bytes: file.before.as_deref(),
+                after_bytes: file.after_bytes(),
+            })
+            .collect::<Vec<_>>(),
+    })
+    .map_err(FailureKind::Refused)?;
+    Ok((intent, base_head, index))
+}
+
+/// Write every file and commit nothing. The next sync does that.
+///
+/// The write is done once the intent is gone, so a crash at any point before
+/// makes `recover_pending` put every file back.
+pub(super) fn write_only(write: &Write<'_>) -> Result<(), Failure> {
+    let (intent, _, index) = begin(write)?;
+    let mut progress = Progress {
+        applied: Vec::new(),
+        index,
+        staging: false,
+    };
+    match change_files(write, &intent, &mut progress) {
+        Ok(()) => {
+            recovery::clear_intent(&intent.run_dir);
+            Ok(())
+        }
+        #[cfg(test)]
+        Err(FailureKind::Crash) => Err(FailureKind::Crash.into()),
+        Err(kind) => {
+            let (left, retry) = roll_back(write, &intent, &progress.applied);
+            if !retry {
+                recovery::clear_intent(&intent.run_dir);
+            }
+            Err(Failure {
+                kind,
+                left,
+                index_problem: None,
+            })
+        }
+    }
+}
+
 /// How far a write got, which is what a rollback has to undo.
 struct Progress {
     applied: Vec<Applied>,
@@ -314,27 +353,12 @@ fn proceed(
         child_env,
         message,
         files,
-        exact,
+        ..
     } = *write;
-    for index in 0..files.len() {
-        #[cfg(test)]
-        reach(FaultPoint::BeforeWrite(index))?;
-        let applied = apply(write, intent, index)?;
-        progress.applied.push(applied);
-    }
-    #[cfg(test)]
-    reach(FaultPoint::BeforeWrite(files.len()))?;
+    change_files(write, intent, progress)?;
     let extra_paths = post_write().map_err(FailureKind::PostWrite)?;
     verify().map_err(FailureKind::Verify)?;
-
-    if exact {
-        for file in files {
-            refuse_links(vault, &file.path).map_err(FailureKind::Unsafe)?;
-            if !holds(&vault.join(&file.path), file.after_bytes()) {
-                return Err(FailureKind::Stale(file.path.clone()));
-            }
-        }
-    }
+    check_exact(write)?;
 
     let (mut plain, mut forced) = (extra_paths.clone(), Vec::new());
     for file in files {
@@ -379,6 +403,51 @@ fn proceed(
     #[cfg(test)]
     reach(FaultPoint::Committed)?;
     Ok(sha)
+}
+
+fn change_files(
+    write: &Write<'_>,
+    intent: &PersistedIntent,
+    progress: &mut Progress,
+) -> Result<(), FailureKind> {
+    for index in 0..write.files.len() {
+        #[cfg(test)]
+        reach(FaultPoint::BeforeWrite(index))?;
+        let applied = apply(write, intent, index)?;
+        progress.applied.push(applied);
+        die_after(index + 1);
+    }
+    #[cfg(test)]
+    reach(FaultPoint::BeforeWrite(write.files.len()))?;
+    Ok(())
+}
+
+/// Debug builds end here, as a killed process would, once
+/// `BOB_VAULT_REWRITE_TEST_DIE_AFTER` files are written. Tests of whole
+/// commands use it. Release builds compile it out.
+fn die_after(written: usize) {
+    #[cfg(debug_assertions)]
+    if crate::native::env::var("BOB_VAULT_REWRITE_TEST_DIE_AFTER")
+        .is_ok_and(|count| count == written.to_string())
+    {
+        std::process::exit(70);
+    }
+    #[cfg(not(debug_assertions))]
+    let _ = written;
+}
+
+/// Refuse to commit a file that somebody changed right after it was written.
+fn check_exact(write: &Write<'_>) -> Result<(), FailureKind> {
+    if !write.exact {
+        return Ok(());
+    }
+    for file in write.files {
+        refuse_links(write.vault, &file.path).map_err(FailureKind::Unsafe)?;
+        if !holds(&write.vault.join(&file.path), file.after_bytes()) {
+            return Err(FailureKind::Stale(file.path.clone()));
+        }
+    }
+    Ok(())
 }
 
 /// Change one file, unless it no longer matches its before-image.

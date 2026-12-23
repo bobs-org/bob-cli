@@ -5,8 +5,9 @@
 //! gets `not_writer`. The planner
 //! ([`super::anchor`]) runs under the vault lock against bytes read under
 //! it; the residence note is rewritten atomically only when it still holds
-//! those bytes. Like the other `bob agents` writers it never runs
-//! vault-sync or commits.
+//! those bytes. On a server the edit may be queued for the enrolled machine
+//! instead ([`super::queued`]). Like the other `bob agents` writers it never
+//! runs vault-sync or commits.
 
 use std::{ffi::OsString, fs};
 
@@ -19,14 +20,19 @@ use serde_json::json;
 use super::{
     anchor::{plan_anchor, AnchorInput, AnchorPlan, AnchorReport},
     cli::{
-        bob_dir_arg, format_arg, help_arg, open_vault, output_format, parse,
-        report_error, OutputFormat,
+        bob_dir_arg, format_arg, help_arg, open_for_writing, output_format,
+        parse, report_error, OutputFormat,
     },
     model::SCHEMA_VERSION,
     ownership::{require_task_owner, MachineRouting},
-    store::{atomic_write, fault_point, lock_vault, AgentsError},
+    queued::{mark_queued, queued_text, Edit},
+    store::{atomic_write, fault_point, AgentsError, AgentsVault},
 };
-use crate::native::{note_tasks, style::Styler};
+use crate::native::{
+    env as bob_env,
+    note_tasks::{self, NoteTaskSettings},
+    style::Styler,
+};
 
 pub(crate) const COMMAND_ANCHOR: &str = "bob agents anchor";
 
@@ -46,8 +52,8 @@ pub(crate) fn anchor_command() -> ClapCommand {
              block ID is reported unchanged, so a replay is a byte-identical \
              no-op. Only the task line's trailing block ID is written. \
              Dispatch writes require the request owner and an agents.writer \
-             default. See \
-             docs/agents.md.",
+             default. A machine in notes.servers queues the write for the \
+             enrolled machine. See docs/agents.md.",
         )
         .after_help(
             "Examples:\n  \
@@ -62,7 +68,8 @@ pub(crate) fn anchor_command() -> ClapCommand {
              NO_COLOR         Disable colored output\n\n\
              Exit codes:\n  \
              0  anchored, or already anchored\n  \
-             1  vault I/O failure, lock busy, or the note changed mid-write\n  \
+             1  vault I/O failure, lock busy, the note changed \
+             mid-write, or a queued change is in the way\n  \
              2  usage or configuration error, not a configured machine or owner, \
              bad locator, or a missing or closed task\n  \
              3  the task's intent digest or occurrence no longer matches\n\n\
@@ -149,16 +156,12 @@ fn execute(matches: &ArgMatches) -> i32 {
     let input = anchor_input(matches);
     let fail =
         |error: &AgentsError| report_error(COMMAND_ANCHOR, format, None, error);
-    let vault = match open_vault(matches) {
-        Ok(vault) => vault,
-        Err(error) => return fail(&error),
-    };
-    let _lock = match lock_vault() {
-        Ok(lock) => lock,
+    let (vault, _lock) = match open_for_writing(matches) {
+        Ok(opened) => opened,
         Err(error) => return fail(&error),
     };
     let task_settings = note_tasks::read_settings(&vault.root);
-    let plan = match plan_anchor(&vault, &task_settings, &input) {
+    let mut plan = match plan_anchor(&vault, &task_settings, &input) {
         Ok(plan) => plan,
         Err(error) => return fail(&error),
     };
@@ -174,20 +177,58 @@ fn execute(matches: &ArgMatches) -> i32 {
     ) {
         return fail(&error);
     }
-    if let Err(error) = install(&plan) {
-        return report_error(
-            COMMAND_ANCHOR,
-            format,
-            Some(&plan.report.residence),
-            &error,
-        );
-    }
+    let queued = match carry_out(&vault, &task_settings, &plan) {
+        Ok(queued) => queued,
+        Err(error) => {
+            return report_error(
+                COMMAND_ANCHOR,
+                format,
+                Some(&plan.report.residence),
+                &error,
+            )
+        }
+    };
+    plan.report.line =
+        vault.file_line(&plan.report.residence, plan.report.line);
     if format == OutputFormat::Json {
-        println!("{}", report_json(&plan.report));
+        println!("{}", report_json(&plan.report, queued));
     } else {
-        print!("{}", report_text(&plan.report, &Styler::detect()));
+        print!("{}", report_text(&plan.report, queued, &Styler::detect()));
     }
     0
+}
+
+/// Get the planned ID onto the task, and say whether it is only queued.
+fn carry_out(
+    vault: &AgentsVault,
+    settings: &NoteTaskSettings,
+    plan: &AnchorPlan,
+) -> Result<bool, AgentsError> {
+    let report = &plan.report;
+    let (path, before, after) = &plan.residence;
+    let edit = Edit {
+        path: &report.residence,
+        line: report.line - 1,
+        before,
+        after,
+    };
+    if before == after {
+        return Ok(vault.is_queued(edit.path, edit.line));
+    }
+    let step = edit.anchor(settings, &vault.folder, &report.block_id)?;
+    vault.carry_out(
+        settings,
+        &edit,
+        vec![step],
+        Vec::new(),
+        bob_env::current_datetime(),
+        |before, after| {
+            install(&AnchorPlan {
+                residence: (path.clone(), before, after),
+                report: report.clone(),
+            })
+        },
+    )
 }
 
 /// Write the residence note when the plan changed it and the note still
@@ -223,8 +264,8 @@ pub(super) fn install(plan: &AnchorPlan) -> Result<(), AgentsError> {
     fault_point("BOB_AGENTS_TEST_FAIL_AFTER_ANCHOR_WRITE")
 }
 
-fn report_json(report: &AnchorReport) -> serde_json::Value {
-    json!({
+fn report_json(report: &AnchorReport, queued: bool) -> serde_json::Value {
+    let mut value = json!({
         "ok": true,
         "schema_version": SCHEMA_VERSION,
         "changed": report.changed,
@@ -236,24 +277,28 @@ fn report_json(report: &AnchorReport) -> serde_json::Value {
         "digest": report.digest,
         "intent_digest": report.intent_digest,
         "note_revision": report.note_revision,
-    })
+    });
+    mark_queued(&mut value, queued);
+    value
 }
 
-fn report_text(report: &AnchorReport, styler: &Styler) -> String {
-    if !report.changed {
-        return format!(
+fn report_text(report: &AnchorReport, queued: bool, styler: &Styler) -> String {
+    let said = if report.changed {
+        format!(
+            "{} Anchored {} {}\n",
+            styler.success_prefix(false),
+            styler.bold(&report.locator),
+            styler.dim(&format!(
+                "(line {}, minted ^{})",
+                report.line, report.block_id
+            ))
+        )
+    } else {
+        format!(
             "{} {} is already anchored; nothing to do\n",
             styler.success_prefix(false),
             report.locator
-        );
-    }
-    format!(
-        "{} Anchored {} {}\n",
-        styler.success_prefix(false),
-        styler.bold(&report.locator),
-        styler.dim(&format!(
-            "(line {}, minted ^{})",
-            report.line, report.block_id
-        ))
-    )
+        )
+    };
+    said + &queued_text(queued, styler)
 }

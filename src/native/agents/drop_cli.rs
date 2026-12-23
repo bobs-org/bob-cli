@@ -16,7 +16,7 @@ use super::{
     },
     model::{AgentState, SCHEMA_VERSION},
     note::{apply_drop, parse_note},
-    store::{atomic_write, clock_now, lock_vault, read_note, AgentsError},
+    store::{atomic_write, clock_now, read_note, AgentsError},
 };
 use crate::native::style::Styler;
 
@@ -77,7 +77,7 @@ fn execute(matches: &ArgMatches) -> i32 {
         Ok(vault) => vault,
         Err(error) => return fail(&error),
     };
-    let _lock = match lock_vault() {
+    let _lock = match vault.lock() {
         Ok(lock) => lock,
         Err(error) => return fail(&error),
     };

@@ -20,21 +20,21 @@ const SERVERS: &str = "[athena, apollo]";
 const LONG_AGO: &str = "2026-01-05T09:00:00-05:00";
 
 /// One machine: its own clone, home, lock and status record.
-struct Host {
-    name: &'static str,
-    root: PathBuf,
-    vault: PathBuf,
+pub(crate) struct Host {
+    pub(crate) name: &'static str,
+    pub(crate) root: PathBuf,
+    pub(crate) vault: PathBuf,
 }
 
-struct Fleet {
+pub(crate) struct Fleet {
     temp: TempDir,
-    mac: Host,
-    athena: Host,
-    apollo: Host,
+    pub(crate) mac: Host,
+    pub(crate) athena: Host,
+    pub(crate) apollo: Host,
 }
 
 impl Fleet {
-    fn new(name: &str) -> Self {
+    pub(crate) fn new(name: &str) -> Self {
         let temp = TempDir::new(&format!("bob-cli-note-queue-{name}"));
         let (vault, remote, _) = init_vault_sync_pair(&temp);
         // As in the real vault, only what this names is synced.
@@ -73,7 +73,7 @@ impl Fleet {
     }
 
     /// The Mac is enrolled, and every clone knows.
-    fn enrolled(name: &str) -> Self {
+    pub(crate) fn enrolled(name: &str) -> Self {
         let fleet = Self::new(name);
         assert_success(&fleet.mac.enroll(&[]));
         fleet.mac.sync();
@@ -84,7 +84,7 @@ impl Fleet {
 }
 
 impl Host {
-    fn bob(&self, args: &[&str]) -> Command {
+    pub(crate) fn bob(&self, args: &[&str]) -> Command {
         let mut command = bob_command();
         command
             .args(args)
@@ -101,22 +101,22 @@ impl Host {
         command
     }
 
-    fn run(&self, args: &[&str]) -> Output {
+    pub(crate) fn run(&self, args: &[&str]) -> Output {
         self.bob(args).output().expect("run bob")
     }
 
-    fn sync(&self) -> Output {
+    pub(crate) fn sync(&self) -> Output {
         let output = self.run(&["vault-sync"]);
         assert_success(&output);
         assert_eq!(stdout(&git_in(&self.vault, ["status", "--porcelain"])), "");
         output
     }
 
-    fn enroll(&self, args: &[&str]) -> Output {
+    pub(crate) fn enroll(&self, args: &[&str]) -> Output {
         self.run(&[&["vault-sync", "enroll"], args].concat())
     }
 
-    fn status(&self) -> Value {
+    pub(crate) fn status(&self) -> Value {
         let output = self.run(&["vault-sync", "status", "--json"]);
         assert_success(&output);
         let status: Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -133,21 +133,21 @@ impl Host {
             .join("\n")
     }
 
-    fn conflicts(&self) -> Value {
+    pub(crate) fn conflicts(&self) -> Value {
         let output = self.run(&["conflicts", "-f", "json"]);
         assert_success(&output);
         serde_json::from_slice(&output.stdout).unwrap()
     }
 
-    fn read(&self, path: &str) -> String {
+    pub(crate) fn read(&self, path: &str) -> String {
         fs::read_to_string(self.vault.join(path)).unwrap()
     }
 
-    fn write(&self, path: &str, text: &str) {
+    pub(crate) fn write(&self, path: &str, text: &str) {
         write_file(&self.vault.join(path), text);
     }
 
-    fn stream(&self, host: &str) -> Vec<Value> {
+    pub(crate) fn stream(&self, host: &str) -> Vec<Value> {
         let path = self.vault.join(format!(".bob/note-queue/{host}.jsonl"));
         fs::read_to_string(path)
             .unwrap_or_default()
@@ -156,7 +156,7 @@ impl Host {
             .collect()
     }
 
-    fn delivered(&self) -> Vec<String> {
+    pub(crate) fn delivered(&self) -> Vec<String> {
         self.stream("mac")
             .iter()
             .filter(|event| event["kind"] == "delivered")
@@ -191,13 +191,13 @@ impl Host {
         })
     }
 
-    fn head(&self) -> String {
+    pub(crate) fn head(&self) -> String {
         stdout(&git_in(&self.vault, ["rev-parse", "HEAD"]))
     }
 
     /// Put a `git` in front of the real one that runs `script` once, before
     /// the first command whose arguments match `pattern`.
-    fn before_git(&self, pattern: &str, script: &str) -> String {
+    pub(crate) fn before_git(&self, pattern: &str, script: &str) -> String {
         let bin = self.root.join("bin");
         fs::create_dir_all(&bin).unwrap();
         let find = Command::new("sh")
@@ -269,7 +269,10 @@ fn the_mac_makes_a_change_only_after_its_enrollment_went_round() {
     assert_eq!(status["enrollment"], "active");
     assert_eq!(
         status["machines"][0]["operations"],
-        json!({"edit_task": [1]})
+        json!({
+            "anchor_task": [1], "claim_task": [1], "edit_task": [1],
+            "refuse_task": [1],
+        })
     );
 
     // Equal tips and a clean tree, and still there is something to do.
@@ -662,9 +665,11 @@ fn an_updated_bob_publishes_what_it_can_do_now() {
     let mac = &fleet.mac;
     let path = ".bob/note-queue/mac.jsonl";
     // What an older bob would have written.
-    let old = mac.read(path).replace("\"edit_task\":[1]", "");
-    assert_ne!(old, mac.read(path));
-    mac.write(path, &old);
+    let mut old = mac.stream("mac").remove(0);
+    let now = old["operations"].clone();
+    old["operations"] = json!({"edit_task": [1]});
+    assert_ne!(old["operations"], now);
+    mac.write(path, &format!("{old}\n"));
     git_in(&mac.vault, ["commit", "-q", "-am", "an older bob"]);
     git_in(&mac.vault, ["push", "-q", "origin", "master"]);
     mac.sync();
@@ -672,7 +677,7 @@ fn an_updated_bob_publishes_what_it_can_do_now() {
     assert_eq!(enrolled.len(), 2);
     assert_eq!(enrolled[1]["after"], json!([enrolled[0]["event"]]));
     assert_eq!(enrolled[1]["installation"], enrolled[0]["installation"]);
-    assert_eq!(enrolled[1]["operations"], json!({"edit_task": [1]}));
+    assert_eq!(enrolled[1]["operations"], now);
     assert_eq!(mac.status()["enrollment"], "active");
 
     // The host name follows the network. The machine stays the same.
@@ -953,7 +958,7 @@ fn the_status_panel_names_the_machine_and_what_is_queued() {
     let text = panel(apollo);
     for expected in [
         "note_queue: active\n  enrolled: mac [i-",
-        "can make edit_task v1\n  pending: 1, oldest from 2026-12-22T09:00:00-05:00\n",
+        "can make anchor_task v1, claim_task v1, edit_task v1, refuse_task v1\n  pending: 1, oldest from 2026-12-22T09:00:00-05:00\n",
         "    - edit_task from apollo to garden: queued [q-1]\n",
     ] {
         assert!(text.contains(expected), "{expected:?} in\n{text}");

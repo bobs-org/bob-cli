@@ -316,6 +316,50 @@ fn an_earlier_commit_with_the_same_subject_proves_nothing() {
     assert_eq!(vault.state(), before);
 }
 
+/// [`write_locked`] leaves the commit to the next sync.
+#[test]
+fn a_write_without_a_commit_is_whole_or_nothing() {
+    let write = |vault: &Vault| {
+        write_locked(&vault.root, &vault.env, "claim", answer(vault))
+    };
+    let index = |vault: &Vault| vault.git(&["ls-files", "--stage"]);
+    let files = answer(&vault()).len();
+    for point in (0..=files).map(FaultPoint::BeforeWrite) {
+        let vault = vault();
+        let before = vault.state();
+        set_crash_at(Some(point));
+        let failure = write(&vault).expect_err("crashes");
+        set_crash_at(None);
+        assert_eq!(failure.code, "crash_injected", "{point:?}");
+        let refused = write(&vault).expect_err("pending");
+        assert_eq!(refused.code, "recovery_pending", "{point:?}");
+        vault.recover().expect("recovers").expect("rolls back");
+        assert_eq!(vault.state(), before, "{point:?}");
+
+        let (head, staged) = (vault.git(&["rev-parse", "HEAD"]), index(&vault));
+        write(&vault).expect("the retry writes");
+        assert_eq!(vault.intents(), 0);
+        assert_eq!(
+            vault.read("garden.md").unwrap(),
+            b"# Garden\n- [ ] #task Sow\n"
+        );
+        assert_eq!(vault.read("art/seed.png").unwrap(), NEW_IMAGE);
+        assert_eq!(vault.read("beds/new.md").unwrap(), b"new bed\n");
+        assert_eq!(vault.read("old.sh"), None);
+        assert_eq!(vault.read(JOURNAL).unwrap(), b"{\"event\":\"e-1\"}\n");
+        assert_eq!(vault.git(&["rev-parse", "HEAD"]), head);
+        assert_eq!(index(&vault), staged, "nothing is staged");
+    }
+
+    // A file that cannot be written takes the others back with it.
+    let vault = vault();
+    vault.put("beds", b"a file where a folder has to be\n");
+    let before = vault.state();
+    write(&vault).expect_err("fails");
+    assert_eq!(vault.state(), before);
+    assert_eq!(vault.intents(), 0);
+}
+
 #[test]
 fn a_stale_file_refuses_before_any_write() {
     for (path, disk) in [

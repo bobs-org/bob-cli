@@ -342,17 +342,28 @@ pub(in crate::native) fn drain(writer: Writer<'_>) -> Result<Drained, String> {
         };
         let plan = operation::plan(vault, &evidence, &change);
         let looked_at = match &plan {
-            Plan::Make { path, .. } | Plan::Done { path } => path,
-            _ => &record.path,
+            Plan::Make { path, files, .. } => {
+                let files = files.iter().map(|(file, _)| file);
+                files.chain([path]).collect::<BTreeSet<_>>()
+            }
+            Plan::Done { path } => BTreeSet::from([path]),
+            _ => BTreeSet::from([&record.path]),
         };
         // An edit saved since this sync looked has to pass its guards first,
         // and may not be finished.
-        if let Err(error) = check_committed(writer, looked_at) {
+        if let Some(error) = looked_at
+            .into_iter()
+            .find_map(|path| check_committed(writer, path).err())
+        {
             drained.failed.push(failure(error));
             continue;
         }
-        let (path, note) = match plan {
+        let (path, files) = match plan {
             Plan::Newer => continue,
+            Plan::Blocked(reason) => {
+                drained.failed.push(failure(reason));
+                continue;
+            }
             Plan::Hold(reason) => {
                 match hold(writer, &queue, &change) {
                     Ok(files) => {
@@ -365,8 +376,8 @@ pub(in crate::native) fn drain(writer: Writer<'_>) -> Result<Drained, String> {
                 }
                 continue;
             }
-            Plan::Done { path } => (path, None),
-            Plan::Make { path, note, .. } => (path, Some(note)),
+            Plan::Done { path } => (path, Vec::new()),
+            Plan::Make { path, files, .. } => (path, files),
         };
         let seen = queue
             .hold(&change.event)
@@ -380,8 +391,8 @@ pub(in crate::native) fn drain(writer: Writer<'_>) -> Result<Drained, String> {
             writer.host,
             writer.ts,
         );
-        let is_new = note.is_some();
-        match deliver(writer, &evidence, &path, note, &delivered) {
+        let is_new = !files.is_empty();
+        match deliver(writer, &evidence, &path, files, &delivered) {
             Ok(files) => {
                 drained.files_committed += files;
                 drained.made.push(format!(
@@ -401,28 +412,28 @@ fn deliver(
     writer: Writer<'_>,
     evidence: &Evidence<'_>,
     path: &str,
-    note: Option<Vec<u8>>,
+    files: Vec<(String, Vec<u8>)>,
     delivered: &Delivered,
 ) -> Result<usize, String> {
-    let mut files = Vec::new();
-    if let Some(after) = &note {
-        files.push(FileChange {
-            path: path.to_string(),
+    let changes = files
+        .iter()
+        .map(|(path, after)| FileChange {
+            path: path.clone(),
             before: evidence.note(path).map(|note| note.bytes.clone()),
             after: Some(after.clone()),
             force_add: false,
-        });
-    }
-    let verb = if note.is_some() { "change" } else { "note" };
+        })
+        .collect();
+    let verb = if files.is_empty() { "note" } else { "change" };
     let count = commit(
         writer,
         NOTE_QUEUE,
         std::slice::from_ref(delivered),
-        files,
+        changes,
         &format!("{verb} {} for {}", note_name(path), delivered.id),
     )?;
-    if note.is_some() {
-        evidence.plan(path, note);
+    for (path, after) in files {
+        evidence.plan(&path, Some(after));
     }
     Ok(count)
 }

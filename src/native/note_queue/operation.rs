@@ -10,7 +10,10 @@ use std::{collections::BTreeMap, path::Path};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::Queued;
+use super::{
+    dispatch::{self, AnchorTask, ClaimTask, RefuseTask},
+    Queued,
+};
 use crate::native::{
     capture_block_ids::is_valid_block_id,
     conflict_journal::{Change, ChangeRecord, Version, QUEUE},
@@ -23,10 +26,15 @@ use crate::native::{
 };
 
 const EDIT_TASK: &str = "edit_task";
+const ANCHOR_TASK: &str = "anchor_task";
+const CLAIM_TASK: &str = "claim_task";
+const REFUSE_TASK: &str = "refuse_task";
 
 /// The types of change this Bob can make.
 pub(super) fn supported() -> BTreeMap<String, Vec<u64>> {
-    BTreeMap::from([(EDIT_TASK.to_string(), vec![1])])
+    [EDIT_TASK, ANCHOR_TASK, CLAIM_TASK, REFUSE_TASK]
+        .map(|kind| (kind.to_string(), vec![1]))
+        .into()
 }
 
 /// Turn one version of a task, with everything under it, into another. The
@@ -42,6 +50,9 @@ pub(in crate::native) struct EditTask {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::native) enum Operation {
     EditTask(EditTask),
+    AnchorTask(AnchorTask),
+    ClaimTask(ClaimTask),
+    RefuseTask(RefuseTask),
 }
 
 /// The type and version of a change, also of one this Bob cannot make.
@@ -64,6 +75,13 @@ impl Operation {
     pub(super) fn to_value(&self) -> Value {
         let (kind, body) = match self {
             Self::EditTask(edit) => (EDIT_TASK, serde_json::json!(edit)),
+            Self::AnchorTask(anchor) => {
+                (ANCHOR_TASK, serde_json::json!(anchor))
+            }
+            Self::ClaimTask(claim) => (CLAIM_TASK, serde_json::json!(claim)),
+            Self::RefuseTask(refuse) => {
+                (REFUSE_TASK, serde_json::json!(refuse))
+            }
         };
         let mut value = serde_json::json!({"type": kind, "v": 1});
         if let (Value::Object(all), Value::Object(body)) = (&mut value, body) {
@@ -88,10 +106,35 @@ impl Operation {
             body.remove("type");
             body.remove("v");
         }
-        match serde_json::from_value(body) {
-            Ok(edit) => Reading::Known(Self::EditTask(edit)),
+        let known = match name {
+            ANCHOR_TASK => serde_json::from_value(body).map(Self::AnchorTask),
+            CLAIM_TASK => serde_json::from_value(body).map(Self::ClaimTask),
+            REFUSE_TASK => serde_json::from_value(body).map(Self::RefuseTask),
+            _ => serde_json::from_value(body).map(Self::EditTask),
+        };
+        match known {
+            Ok(operation) => Reading::Known(operation),
             Err(error) => Reading::Broken(error.to_string()),
         }
+    }
+
+    /// The task before and after the change, as its writer saw it.
+    pub(super) fn versions(&self) -> (&str, &str) {
+        let (before, after) = match self {
+            Self::EditTask(edit) => (&edit.before, &edit.after),
+            Self::AnchorTask(anchor) => (&anchor.before, &anchor.after),
+            Self::ClaimTask(claim) => (&claim.before, &claim.after),
+            Self::RefuseTask(refuse) => (&refuse.before, &refuse.after),
+        };
+        (before, after)
+    }
+}
+
+/// The change as this Bob understands it.
+pub(in crate::native) fn known(change: &Queued) -> Option<Operation> {
+    match Operation::read(&change.operation) {
+        Reading::Known(operation) => Some(operation),
+        Reading::Newer | Reading::Broken(_) => None,
     }
 }
 
@@ -107,8 +150,8 @@ fn problem(
     change: &Queued,
     settings: &NoteTaskSettings,
 ) -> Option<String> {
-    let edit = match Operation::read(&change.operation) {
-        Reading::Known(Operation::EditTask(edit)) => edit,
+    let operation = match Operation::read(&change.operation) {
+        Reading::Known(operation) => operation,
         Reading::Newer => return None,
         Reading::Broken(error) => return Some(error),
     };
@@ -123,23 +166,36 @@ fn problem(
     if let Err(error) = vault_rewrite::check_path(vault, path) {
         return Some(error);
     }
-    let Some(id) = &change.target.block else {
-        return Some("it names no task".to_string());
-    };
-    if !is_valid_block_id('^', id) {
-        return Some(format!("{id:?} is not a block ID"));
+    let id = change.target.block.as_deref();
+    match (id, &operation) {
+        (Some(id), _) if !is_valid_block_id('^', id) => {
+            return Some(format!("{id:?} is not a block ID"));
+        }
+        (None, Operation::EditTask(_)) => {
+            return Some("it names no task".to_string());
+        }
+        _ => {}
     }
-    if edit.before == edit.after {
+    if let Some(problem) = dispatch::problem(vault, change, &operation) {
+        return Some(problem);
+    }
+    let (before, after) = operation.versions();
+    if before == after {
         return Some("it changes nothing".to_string());
     }
-    [&edit.before, &edit.after]
-        .iter()
-        .any(|text| task(text, id, settings).is_none())
-        .then(|| format!("it is not about one task with the ID ^{id}"))
+    (!dispatch::is_one_task(&operation, id, settings)).then(|| match id {
+        Some(id) => format!("it is not about one task with the ID ^{id}"),
+        None => "it is not about one task".to_string(),
+    })
 }
 
-/// The task `text` consists of, when it is one task with this ID.
-fn task(text: &str, id: &str, settings: &NoteTaskSettings) -> Option<Block> {
+/// The task `text` consists of, when it is one task with this ID, or without
+/// any for `None`.
+pub(super) fn task(
+    text: &str,
+    id: Option<&str>,
+    settings: &NoteTaskSettings,
+) -> Option<Block> {
     let indent = text.len() - text.trim_start_matches([' ', '\t']).len();
     let prefix = &text[..indent];
     let flat = text
@@ -151,7 +207,7 @@ fn task(text: &str, id: &str, settings: &NoteTaskSettings) -> Option<Block> {
         .into_iter()
         .next()?;
     (block.unit == BlockUnit::Task
-        && block.id.as_deref() == Some(id)
+        && block.id.as_deref() == id
         && block.excerpt.line == 1
         && block.excerpt.text.trim_end() == flat.trim_end())
     .then_some(block)
@@ -163,14 +219,10 @@ pub(in crate::native) fn record(
     change: &Queued,
     settings: &NoteTaskSettings,
 ) -> ChangeRecord {
-    let readable = match Operation::read(&change.operation) {
-        Reading::Known(Operation::EditTask(edit))
-            if problem(vault, change, settings).is_none() =>
-        {
-            Some(edit)
-        }
-        _ => None,
-    };
+    let readable =
+        known(change).filter(|_| problem(vault, change, settings).is_none());
+    let is_anchor = matches!(readable, Some(Operation::AnchorTask(_)));
+    let versions = readable.as_ref().map(Operation::versions);
     // Nothing in a change that makes no sense is used as a path.
     let path = match readable {
         Some(_) => change.target.path.clone(),
@@ -186,8 +238,9 @@ pub(in crate::native) fn record(
         line: 1,
         text: text.to_string(),
     };
-    let block = readable.as_ref().and_then(|edit| {
-        task(&edit.before, change.target.block.as_deref()?, settings)
+    let block = versions.and_then(|(before, _)| {
+        let id = change.target.block.as_deref().filter(|_| !is_anchor);
+        task(before, id, settings)
     });
     ChangeRecord {
         cause: QUEUE.to_string(),
@@ -197,16 +250,19 @@ pub(in crate::native) fn record(
             || format!("A change from {}", change.host),
             |block| block.title,
         ),
-        block_id: readable.as_ref().and(change.target.block.clone()),
+        block_id: readable.as_ref().and_then(|_| change.target.block.clone()),
         from: Side::Remote,
         kept: Side::Local,
         base: version(None),
         local: version(None),
         remote: version(Some(&change.host)),
         result: None,
-        before: readable.as_ref().map(|edit| excerpt(&edit.before)),
-        current: None,
-        proposed: readable.as_ref().map(|edit| excerpt(&edit.after)),
+        before: versions.map(|(before, _)| excerpt(before)),
+        // Until it has its ID, the task has to be known without.
+        current: versions
+            .filter(|_| is_anchor)
+            .map(|(before, _)| excerpt(before)),
+        proposed: versions.map(|(_, after)| excerpt(after)),
         anchor: Anchor::default(),
         proposed_anchor: None,
         copy: None,
@@ -220,10 +276,14 @@ pub(in crate::native) fn record(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::native) enum Plan {
     Make {
+        /// The note with the task.
         path: String,
-        note: Vec<u8>,
+        /// Every file that changes, as it is afterwards.
+        files: Vec<(String, Vec<u8>)>,
         /// The task afterwards.
         block: String,
+        /// The zero-based line of the task before and after.
+        lines: (usize, usize),
     },
     /// The note has it already: somebody made it by hand, or it was queued
     /// or delivered twice.
@@ -232,6 +292,9 @@ pub(in crate::native) enum Plan {
     },
     /// Only a later Bob can make it.
     Newer,
+    /// Something here has to be put right first, and it is no question for
+    /// whoever asked for the change. It stays queued.
+    Blocked(String),
     Hold(String),
 }
 
@@ -241,9 +304,11 @@ pub(in crate::native) fn plan(
     change: &Queued,
 ) -> Plan {
     let settings = evidence.settings();
-    if !is_known(change) {
-        return Plan::Newer;
-    }
+    let operation = match Operation::read(&change.operation) {
+        Reading::Newer => return Plan::Newer,
+        Reading::Known(operation) => Some(operation),
+        Reading::Broken(_) => None,
+    };
     if let Some(problem) = problem(vault, change, settings) {
         return Plan::Hold(format!(
             "Bob cannot use this change from {}: {problem}.",
@@ -251,18 +316,14 @@ pub(in crate::native) fn plan(
         ));
     }
     let record = record(vault, change, settings);
-    let name = note_name(&record.path);
-    let (path, block) = match evidence.target(&record) {
-        Ok(Some(found)) => found,
-        Ok(None) if !evidence.exists(&record.path) => {
-            return Plan::Hold(format!("{name} no longer exists."));
-        }
-        Ok(None) => {
-            return Plan::Hold(format!("The task is no longer in {name}."));
-        }
-        Err(count) => {
-            return Plan::Hold(format!("{count} tasks in {name} have its ID."));
-        }
+    if let Some(operation) =
+        operation.filter(|it| !matches!(it, Operation::EditTask(_)))
+    {
+        return dispatch::plan(vault, evidence, change, &record, &operation);
+    }
+    let (path, block) = match find(evidence, &record) {
+        Ok(found) => found,
+        Err(plan) => return plan,
     };
     if evidence.is_settled(&record) {
         return Plan::Done { path };
@@ -306,11 +367,33 @@ pub(in crate::native) fn plan(
     if note == text {
         return Plan::Done { path };
     }
+    let was = block.excerpt.line - 1;
+    let line = vault_block_merge::blocks(&note, settings)
+        .iter()
+        .find(|after| after.unit == block.unit && after.id == block.id)
+        .map_or(was, |after| after.excerpt.line - 1);
     Plan::Make {
+        files: vec![(path.clone(), note.into_bytes())],
         path,
-        note: note.into_bytes(),
         block: wanted,
+        lines: (was, line),
     }
+}
+
+/// The block with the ID of a change, wherever it is now.
+pub(super) fn find(
+    evidence: &Evidence<'_>,
+    record: &ChangeRecord,
+) -> Result<(String, Block), Plan> {
+    let name = note_name(&record.path);
+    Err(Plan::Hold(match evidence.target(record) {
+        Ok(Some(found)) => return Ok(found),
+        Ok(None) if !evidence.exists(&record.path) => {
+            format!("{name} no longer exists.")
+        }
+        Ok(None) => format!("The task is no longer in {name}."),
+        Err(count) => format!("{count} tasks in {name} have its ID."),
+    }))
 }
 
 fn is_open(task: &str) -> bool {

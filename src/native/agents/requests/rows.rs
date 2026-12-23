@@ -17,7 +17,7 @@ use crate::native::{capture_drawers::drawer_body_title, markdown};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct Row {
     #[serde(skip)]
-    line: usize,
+    pub(super) line: usize,
     id: String,
     parent: Option<String>,
     depth: usize,

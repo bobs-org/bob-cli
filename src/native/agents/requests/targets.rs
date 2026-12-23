@@ -1,6 +1,6 @@
 //! Vault-local link facts shared by inline parts and managed relations.
 
-use std::{fs, path::Path};
+use std::path::Path;
 
 use serde::Serialize;
 
@@ -170,7 +170,7 @@ impl Vault<'_> {
         // even if the underlying note changes while reporting it.
         let external = block
             .filter(|_| path != relative)
-            .and_then(|_| fs::read_to_string(self.root.join(&path)).ok());
+            .and_then(|_| self.notes.read(&path).ok());
         target.chain_stems = self
             .parent_chain(&path, external.as_deref())
             .into_iter()

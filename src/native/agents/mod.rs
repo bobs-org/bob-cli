@@ -26,6 +26,7 @@ pub(crate) mod links;
 pub(crate) mod model;
 pub(crate) mod note;
 pub(crate) mod ownership;
+mod queued;
 pub(crate) mod redo_cli;
 pub(crate) mod refuse;
 pub(crate) mod refuse_cli;

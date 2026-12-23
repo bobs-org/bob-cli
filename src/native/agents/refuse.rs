@@ -112,6 +112,8 @@ pub(crate) struct RefuseReport {
 #[derive(Debug, Clone)]
 pub(crate) struct RefusePlan {
     pub(crate) residence: (PathBuf, String, String),
+    /// What the row says after its marker, when there is to be one.
+    pub(crate) shown: Option<String>,
     pub(crate) report: RefuseReport,
 }
 
@@ -123,7 +125,7 @@ pub(crate) fn plan_refuse(
 ) -> Result<RefusePlan, AgentsError> {
     let row = input.refusal.as_ref().map(refusal_row).transpose()?;
     let resolved =
-        requests::resolve_task(&vault.root, settings, &input.locator)
+        requests::resolve_task(vault.notes(), settings, &input.locator)
             .map_err(request_error)?;
     let residence = slash_path(&resolved.relative);
     let task = &resolved.task;
@@ -140,24 +142,7 @@ pub(crate) fn plan_refuse(
         ));
     }
     let contents = &resolved.contents;
-    let rows = refusal_rows(contents, task, settings);
-    let wanted = row.as_deref().map(|row| {
-        let indent = match rows.first() {
-            Some(&at) => {
-                let line = logical_lines(contents)[at];
-                line[..leading_indent_len(line)].to_owned()
-            }
-            None => child_indent(&line_spans(contents), task),
-        };
-        task_warning_row::warning_child(&indent, AGENT_REFUSAL_MARKER, row)
-    });
-    let after = task_warning_row::edit_rows(
-        contents,
-        task.line_index,
-        &rows,
-        wanted.as_deref(),
-    )
-    .unwrap_or_else(|| contents.clone());
+    let after = show_row(contents, task, settings, row.as_deref());
     let changed = after != *contents;
     if changed
         && let Err(message) =
@@ -171,10 +156,11 @@ pub(crate) fn plan_refuse(
             message,
         ));
     }
-    let action = match (changed, wanted.is_some(), rows.is_empty()) {
+    let had_row = !refusal_rows(contents, task, settings).is_empty();
+    let action = match (changed, row.is_some(), had_row) {
         (false, _, _) => RefuseAction::Unchanged,
-        (true, true, true) => RefuseAction::Added,
-        (true, true, false) => RefuseAction::Replaced,
+        (true, true, false) => RefuseAction::Added,
+        (true, true, true) => RefuseAction::Replaced,
         (true, false, _) => RefuseAction::Cleared,
     };
     let rescanned = note_tasks::scan(&after, settings);
@@ -188,7 +174,9 @@ pub(crate) fn plan_refuse(
         action,
         locator,
         line: task.line_index + 1,
-        row: row.map(|row| format!("{AGENT_REFUSAL_MARKER} {row}")),
+        row: row
+            .as_ref()
+            .map(|row| format!("{AGENT_REFUSAL_MARKER} {row}")),
         digest: block_digest(&after, task_after, &rescanned),
         intent_digest: intent_digest(
             &after,
@@ -205,8 +193,36 @@ pub(crate) fn plan_refuse(
             resolved.contents,
             after,
         ),
+        shown: row,
         report,
     })
+}
+
+/// `contents` with `row` as the only refusal row of `task`, or with none.
+pub(crate) fn show_row(
+    contents: &str,
+    task: &NoteTask,
+    settings: &NoteTaskSettings,
+    row: Option<&str>,
+) -> String {
+    let rows = refusal_rows(contents, task, settings);
+    let wanted = row.map(|row| {
+        let indent = match rows.first() {
+            Some(&at) => {
+                let line = logical_lines(contents)[at];
+                line[..leading_indent_len(line)].to_owned()
+            }
+            None => child_indent(&line_spans(contents), task),
+        };
+        task_warning_row::warning_child(&indent, AGENT_REFUSAL_MARKER, row)
+    });
+    task_warning_row::edit_rows(
+        contents,
+        task.line_index,
+        &rows,
+        wanted.as_deref(),
+    )
+    .unwrap_or_else(|| contents.to_owned())
 }
 
 /// The row body after the marker, `<reason> · <fix>`, both inert. Either

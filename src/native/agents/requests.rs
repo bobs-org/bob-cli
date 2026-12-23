@@ -18,6 +18,7 @@
 
 mod attachments;
 mod export;
+mod notes;
 mod parts;
 mod rows;
 mod targets;
@@ -31,6 +32,7 @@ use std::{
 };
 
 pub(crate) use export::ExportKind;
+pub(crate) use notes::{waiting, Notes, NOTE_QUEUE_PENDING};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -154,6 +156,10 @@ pub(crate) struct Request {
     /// How far a question task's answer has come; null for any other task.
     /// Never the answer's text.
     pub(crate) question: Option<RequestQuestion>,
+    /// Something in this record is only queued for the note so far. Every
+    /// line number is then where the line is, or will be, in the file.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) queued: bool,
 }
 
 /// One TODO still in the task, in document order.
@@ -432,7 +438,7 @@ impl Lane {
 }
 
 /// Lane of a scanned task.
-fn task_lane(task: &NoteTask) -> Lane {
+pub(crate) fn task_lane(task: &NoteTask) -> Lane {
     Lane::of(task.status_symbol, task.status_type)
 }
 
@@ -615,7 +621,10 @@ pub(crate) fn twin_occurrence(
 
 /// The task line and every line of its block, in order, trailing blank
 /// lines dropped.
-fn block_lines<'a>(contents: &'a str, task: &NoteTask) -> Vec<&'a str> {
+pub(crate) fn block_lines<'a>(
+    contents: &'a str,
+    task: &NoteTask,
+) -> Vec<&'a str> {
     let mut lines = Vec::new();
     let mut start = 0;
     for (index, segment) in contents.split_inclusive('\n').enumerate() {
@@ -650,6 +659,7 @@ struct NoteFacts {
 /// Vault-wide inputs shared by every record.
 struct Vault<'a> {
     root: &'a Path,
+    notes: Notes<'a>,
     settings: &'a NoteTaskSettings,
     agents_folder: &'a str,
     machine_routing: MachineRouting,
@@ -697,14 +707,16 @@ pub(crate) fn slash_path(path: &Path) -> String {
 
 impl<'a> Vault<'a> {
     fn new(
-        root: &'a Path,
+        notes: Notes<'a>,
         settings: &'a NoteTaskSettings,
         agents_folder: &'a str,
         paths: &[PathBuf],
         machine_routing: MachineRouting,
     ) -> Self {
+        let root = notes.root();
         Self {
             root,
+            notes,
             settings,
             agents_folder,
             machine_routing,
@@ -779,10 +791,16 @@ impl<'a> Vault<'a> {
             self.warnings.push(format!("{relative}: {}", error.error));
         }
         let mut ids = HashMap::<String, bool>::new();
-        let facts: BTreeMap<String, NoteFacts> = facts
+        let mut facts: BTreeMap<String, NoteFacts> = facts
             .into_iter()
             .filter_map(|(path, mut list)| list.pop().map(|fact| (path, fact)))
             .collect();
+        // The cache knows the files. What is queued never gets into it.
+        for (path, contents) in self.notes.changed() {
+            if let Some(fact) = facts.get_mut(path) {
+                *fact = note_facts(contents, settings);
+            }
+        }
         for fact in facts.values() {
             for (id, open) in &fact.ids {
                 *ids.entry(id.clone()).or_default() |= *open;
@@ -849,16 +867,19 @@ fn note_lines(contents: &str) -> Vec<&str> {
         .collect()
 }
 
-/// Scan the vault at `root` for every live tagged task.
-pub(crate) fn scan_requests(
-    root: &Path,
+/// Scan the vault for every live tagged task that nobody has claimed.
+pub(crate) fn scan_requests<'a>(
+    notes: impl Into<Notes<'a>>,
     agents_folder: &str,
 ) -> Result<RequestScan, RequestError> {
+    let notes = notes.into();
+    let root = notes.root();
     let settings = note_tasks::read_settings(root);
     let paths = live_notes(root)?;
     let routing = MachineRouting::load()
         .map_err(|error| RequestError::refused(error.code, error.message))?;
-    let mut vault = Vault::new(root, &settings, agents_folder, &paths, routing);
+    let mut vault =
+        Vault::new(notes, &settings, agents_folder, &paths, routing);
     let facts = vault.load_facts(&paths);
     let mut requests = Vec::new();
     for (relative, fact) in &facts {
@@ -866,7 +887,7 @@ pub(crate) fn scan_requests(
             continue;
         }
         let relative = PathBuf::from(relative);
-        let contents = match fs::read_to_string(root.join(&relative)) {
+        let contents = match notes.read(&relative) {
             Ok(contents) => contents,
             Err(error) => {
                 vault
@@ -887,28 +908,32 @@ pub(crate) fn scan_requests(
             .cmp(&right.residence)
             .then(left.line.cmp(&right.line))
     });
-    Ok(RequestScan {
-        requests,
-        warnings: vault.warnings,
-    })
+    let mut warnings = vault.warnings;
+    notes.leave_out_answered(&mut requests, &mut warnings);
+    Ok(RequestScan { requests, warnings })
 }
 
 /// The record for exactly one task named by `locator`, tagged or not.
-pub(crate) fn request_for_task(
-    root: &Path,
+pub(crate) fn request_for_task<'a>(
+    notes: impl Into<Notes<'a>>,
     agents_folder: &str,
     locator: &str,
 ) -> Result<(Request, Vec<String>), RequestError> {
+    let notes = notes.into();
+    let root = notes.root();
     let parsed = ParsedLocator::parse(locator)?;
     let settings = note_tasks::read_settings(root);
     let paths = live_notes(root)?;
     let routing = MachineRouting::load()
         .map_err(|error| RequestError::refused(error.code, error.message))?;
-    let mut vault = Vault::new(root, &settings, agents_folder, &paths, routing);
+    let mut vault =
+        Vault::new(notes, &settings, agents_folder, &paths, routing);
     let (relative, contents) =
-        read_located_note(root, &vault.note_index, &parsed)?;
+        read_located_note(notes, &vault.note_index, &parsed)?;
     let note = NoteView::new(&contents, &settings);
-    let task = parsed.find(&relative, &note, &settings)?;
+    let task = parsed
+        .find(&relative, &note, &settings)
+        .map_err(|error| notes.explain(&parsed, error))?;
     if task_lane(task) == Lane::Blocked
         && !blocked_inputs(note.line(task.line_index), task)
             .0
@@ -928,16 +953,16 @@ struct TaskImageCandidate {
 }
 
 fn task_image_candidates(
-    root: &Path,
+    notes: Notes<'_>,
     agents_folder: &str,
     request: &Request,
     resolved: &ResolvedTask,
 ) -> Vec<TaskImageCandidate> {
-    let settings = note_tasks::read_settings(root);
+    let settings = note_tasks::read_settings(notes.root());
     let note = NoteView::new(&resolved.contents, &settings);
     let owned = note.request_rows(resolved.task.line_index);
     let mut vault = Vault::new(
-        root,
+        notes,
         &settings,
         agents_folder,
         &[],
@@ -970,7 +995,7 @@ fn task_image_candidates(
                 owner_kind: kind,
                 owner_position: position,
                 embed_position: embed_position + 1,
-                line: source_line,
+                line: notes.file_line(&resolved.relative, source_line) + 1,
             });
         }
     };
@@ -978,7 +1003,7 @@ fn task_image_candidates(
         note.line(resolved.task.line_index),
         "title",
         1,
-        resolved.task.line_index + 1,
+        resolved.task.line_index,
     );
 
     let mut note_position = 0;
@@ -1006,7 +1031,7 @@ fn task_image_candidates(
             }
             _ => continue,
         };
-        add_line(line, kind, position, row.line_index + 1);
+        add_line(line, kind, position, row.line_index);
     }
 
     // Keep the collector tied to the established public snapshot ordering.
@@ -1239,18 +1264,24 @@ fn normalize_note_arg(raw: &str) -> Result<String, RequestError> {
 }
 
 /// The record for the task on line `line` (1-based) of `note`, tagged or not.
-pub(crate) fn request_for_note_line(
-    root: &Path,
+///
+/// The line is one of the file. Whoever names it is looking at that, not at
+/// what is queued.
+pub(crate) fn request_for_note_line<'a>(
+    notes: impl Into<Notes<'a>>,
     agents_folder: &str,
     note_raw: &str,
     line: usize,
 ) -> Result<(Request, Vec<String>), RequestError> {
+    let notes = notes.into();
+    let root = notes.root();
     let normalized = normalize_note_arg(note_raw)?;
     let settings = note_tasks::read_settings(root);
     let paths = live_notes(root)?;
     let routing = MachineRouting::load()
         .map_err(|error| RequestError::refused(error.code, error.message))?;
-    let mut vault = Vault::new(root, &settings, agents_folder, &paths, routing);
+    let mut vault =
+        Vault::new(notes, &settings, agents_folder, &paths, routing);
     let requested_path = root.join(&normalized);
     let root_canon = root.canonicalize().map_err(|error| {
         RequestError::io(format!(
@@ -1293,7 +1324,7 @@ pub(crate) fn request_for_note_line(
                 format!("no live note matches `{normalized}`"),
             )
         })?;
-    let contents = match fs::read_to_string(&target_canon) {
+    let contents = match notes.read_at(&relative, &target_canon) {
         Ok(contents) => contents,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             return Err(RequestError::refused(
@@ -1310,6 +1341,7 @@ pub(crate) fn request_for_note_line(
     let note = NoteView::new(&contents, &settings);
     let task = match line
         .checked_sub(1)
+        .and_then(|index| notes.line_from_file(&relative, index))
         .and_then(|index| note.scan.task_at(index))
     {
         Some(task) => task,
@@ -1353,28 +1385,34 @@ impl ResolvedTask {
 }
 
 /// Resolve `locator` (every form `--task` accepts) to its live task.
-pub(crate) fn resolve_task(
-    root: &Path,
+pub(crate) fn resolve_task<'a>(
+    notes: impl Into<Notes<'a>>,
     settings: &NoteTaskSettings,
     locator: &str,
 ) -> Result<ResolvedTask, RequestError> {
-    resolve_task_among(root, settings, locator, &live_notes(root)?)
+    let notes = notes.into();
+    resolve_task_among(notes, settings, locator, &live_notes(notes.root())?)
 }
 
 /// [`resolve_task`] among the notes at the absolute `paths` only.
-pub(crate) fn resolve_task_among(
-    root: &Path,
+pub(crate) fn resolve_task_among<'a>(
+    notes: impl Into<Notes<'a>>,
     settings: &NoteTaskSettings,
     locator: &str,
     paths: &[PathBuf],
 ) -> Result<ResolvedTask, RequestError> {
+    let notes = notes.into();
+    let root = notes.root();
     let parsed = ParsedLocator::parse(locator)?;
     let note_index =
         NoteIndex::from_paths(paths.iter().map(|path| relative_of(root, path)));
-    let (relative, contents) = read_located_note(root, &note_index, &parsed)?;
+    let (relative, contents) = read_located_note(notes, &note_index, &parsed)?;
     let (task, scan) = {
         let note = NoteView::new(&contents, settings);
-        (parsed.find(&relative, &note, settings)?.clone(), note.scan)
+        let task = parsed
+            .find(&relative, &note, settings)
+            .map_err(|error| notes.explain(&parsed, error))?;
+        (task.clone(), note.scan)
     };
     Ok(ResolvedTask {
         relative,
@@ -1409,18 +1447,20 @@ pub(crate) struct TaskGuard {
 /// the task must be open (exit 2, `task_closed`) and its intent digest,
 /// and for an id-less key its occurrence, must still match (exit 3,
 /// `digest_mismatch`).
-pub(crate) fn resolve_guarded_task(
-    root: &Path,
+pub(crate) fn resolve_guarded_task<'a>(
+    notes: impl Into<Notes<'a>>,
     settings: &NoteTaskSettings,
     agents_folder: &str,
     locator: &str,
     guard: &TaskGuard,
 ) -> Result<ResolvedTask, RequestError> {
+    let notes = notes.into();
+    let root = notes.root();
     let parsed = ParsedLocator::parse(locator)?;
     let paths = live_notes(root)?;
     let note_index =
         NoteIndex::from_paths(paths.iter().map(|path| relative_of(root, path)));
-    let (relative, contents) = read_located_note(root, &note_index, &parsed)?;
+    let (relative, contents) = read_located_note(notes, &note_index, &parsed)?;
     let path = slash_path(&relative);
     let keyed = matches!(parsed, ParsedLocator::Keyed { .. });
     let stale = |detail: String| RequestError {
@@ -1457,7 +1497,9 @@ pub(crate) fn resolve_guarded_task(
                 }
             }
         } else {
-            parsed.find(&relative, &note, settings)?
+            parsed
+                .find(&relative, &note, settings)
+                .map_err(|error| notes.explain(&parsed, error))?
         };
         if task_lane(task).is_closed() {
             return Err(closed_task(&path, task));
@@ -1503,7 +1545,7 @@ fn closed_task(path: &str, task: &NoteTask) -> RequestError {
 
 /// Resolve the locator's note through `note_index` and read it.
 fn read_located_note(
-    root: &Path,
+    notes: Notes<'_>,
     note_index: &NoteIndex,
     parsed: &ParsedLocator,
 ) -> Result<(PathBuf, String), RequestError> {
@@ -1519,16 +1561,16 @@ fn read_located_note(
             ));
         }
         LinkResolution::Missing => {
-            return Err(RequestError::refused(
+            let error = RequestError::refused(
                 "task_not_found",
                 format!("no live note matches `{}`", parsed.note()),
-            ));
+            );
+            return Err(notes.explain(parsed, error));
         }
     };
-    let contents =
-        fs::read_to_string(root.join(&relative)).map_err(|error| {
-            RequestError::io(format!("read {}: {error}", slash_path(&relative)))
-        })?;
+    let contents = notes.read(&relative).map_err(|error| {
+        RequestError::io(format!("read {}: {error}", slash_path(&relative)))
+    })?;
     Ok((relative, contents))
 }
 
@@ -1813,7 +1855,7 @@ impl Vault<'_> {
         let blocked_reason =
             (lane == Lane::Blocked).then(|| self.blocked_reason(task, line));
         let todos = note.todos(task);
-        Request {
+        let mut request = Request {
             locator: stable_key(relative, &note.scan, task, self.settings),
             block_id: task.block_id.clone(),
             residence: slash_path(relative),
@@ -1850,7 +1892,10 @@ impl Vault<'_> {
             flags,
             agent_links,
             question: self.question(relative, note, task),
-        }
+            queued: false,
+        };
+        self.notes.locate_in_file(relative, &mut request);
+        request
     }
 
     /// The blocked-marks reason key (`docs/blocked-marks.md`), in winner
@@ -1947,7 +1992,8 @@ impl Vault<'_> {
         let entry = contents
             .map(|text| chain_entry_of(relative, text))
             .or_else(|| {
-                fs::read_to_string(self.root.join(relative))
+                self.notes
+                    .read(relative)
                     .ok()
                     .map(|text| chain_entry_of(relative, &text))
             });

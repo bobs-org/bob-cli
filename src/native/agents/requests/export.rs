@@ -13,7 +13,7 @@ use super::super::ownership::MachineRouting;
 use super::{
     attachments::Attachment, block_digest, image_target, note_tasks,
     request_for_task, resolve_export_image, resolve_task,
-    task_image_candidates, Request, RequestError, RequestExport,
+    task_image_candidates, Notes, Request, RequestError, RequestExport,
     TaskImageCandidate, DIGEST_LEN, EXIT_STALE_INTENT,
     MAX_REQUEST_ATTACHMENT_BYTES,
 };
@@ -42,14 +42,16 @@ impl ExportKind {
         )
     }
 
-    pub(crate) fn read(
+    pub(crate) fn read<'a>(
         self,
-        root: &Path,
+        notes: impl Into<Notes<'a>>,
         agents_folder: &str,
         locator: &str,
         expect: &str,
         index: usize,
     ) -> Result<(Request, Vec<String>, RequestExport), RequestError> {
+        let notes = notes.into();
+        let root = notes.root();
         if expect.len() != DIGEST_LEN
             || !expect.bytes().all(|byte| byte.is_ascii_hexdigit())
         {
@@ -61,7 +63,7 @@ impl ExportKind {
             ));
         }
         let (request, warnings) =
-            request_for_task(root, agents_folder, locator)?;
+            request_for_task(notes, agents_folder, locator)?;
         let routing = MachineRouting::load().map_err(|error| {
             RequestError::refused(error.code, error.message)
         })?;
@@ -77,7 +79,7 @@ impl ExportKind {
 
         let source = match self {
             Self::Image => Source::Image(select_image(
-                root,
+                notes,
                 agents_folder,
                 locator,
                 &request,
@@ -104,7 +106,7 @@ impl ExportKind {
 
         // A fresh snapshot repeats resolution of every authored spelling,
         // including basename lookups and extensionless Markdown clips.
-        let (after, _) = request_for_task(root, agents_folder, locator)?;
+        let (after, _) = request_for_task(notes, agents_folder, locator)?;
         if after.digest != current {
             return Err(stale_request(&after, &current));
         }
@@ -188,7 +190,7 @@ impl Source<'_> {
 }
 
 fn select_image(
-    root: &Path,
+    notes: Notes<'_>,
     agents_folder: &str,
     locator: &str,
     request: &Request,
@@ -205,14 +207,14 @@ fn select_image(
     }
 
     let resolved =
-        resolve_task(root, &note_tasks::read_settings(root), locator)?;
+        resolve_task(notes, &note_tasks::read_settings(notes.root()), locator)?;
     if block_digest(&resolved.contents, &resolved.task, &resolved.scan)
         != request.digest
     {
         return Err(stale_request(request, &request.digest));
     }
     let candidates =
-        task_image_candidates(root, agents_folder, request, &resolved);
+        task_image_candidates(notes, agents_folder, request, &resolved);
     let selected_path = &request.snapshot.images[index - 1];
     candidates
         .into_iter()

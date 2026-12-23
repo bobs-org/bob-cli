@@ -7,6 +7,10 @@
 //! failed bind leaves no trace. Like the other `bob agents` writers it never
 //! runs vault-sync or commits.
 //!
+//! On a server the task line of a claim may be queued for the enrolled
+//! machine ([`super::queued`]). The agent notes are the server's own, and are
+//! written together with the queue or not at all.
+//!
 //! Claim mode (`--state claimed --origin dispatch --request --bead`, only
 //! valid together) is a dispatch-origin write: it checks the owner from the
 //! task bytes read under the vault lock.
@@ -19,9 +23,11 @@ use clap::{
 use serde_json::json;
 
 use super::{
-    bind::{plan_bind, BindInput, BindPlan, BindReport, ClaimInput},
+    bind::{
+        plan_bind, slash_path, BindInput, BindPlan, BindReport, ClaimInput,
+    },
     cli::{
-        bob_dir_arg, format_arg, help_arg, note_json, open_vault,
+        bob_dir_arg, format_arg, help_arg, note_json, open_for_writing,
         output_format, parse, report_error, OutputFormat, ENVIRONMENT_HELP,
     },
     model::{
@@ -30,12 +36,18 @@ use super::{
     },
     note::parse_note,
     ownership::{require_task_owner, MachineRouting},
+    queued::{mark_queued, queued_text, Edit},
     store::{
-        atomic_write, fault_point, lock_vault, read_note, AgentsError, Located,
+        atomic_write, fault_point, read_note, AgentsError, AgentsVault, Located,
     },
 };
 use crate::native::{
-    env as bob_env, note_tasks, style::Styler, vault_sync::hostname_slug,
+    env as bob_env,
+    gmail::body::inert_single_line,
+    note_tasks::{self, NoteTaskSettings},
+    style::Styler,
+    vault_rewrite::FileChange,
+    vault_sync::hostname_slug,
 };
 
 pub(crate) const COMMAND_BIND: &str = "bob agents bind";
@@ -79,7 +91,8 @@ pub(crate) fn bind_command() -> ClapCommand {
              request for the same task and agent refuses unless \
              --supersedes names the prior stem, which swaps the one agent \
              link, stamps one Work Log line, and sets next: on the prior \
-             note. See docs/agents.md.",
+             note. A machine in notes.servers queues the task-line write of \
+             a claim for the enrolled machine. See docs/agents.md.",
         )
         .after_help(format!(
             "Examples:\n  \
@@ -94,7 +107,8 @@ pub(crate) fn bind_command() -> ClapCommand {
              HOSTNAME         Claiming machine, compared with agents.machines\n\n\
              Exit codes:\n  \
              0  bound, already bound, or claimed\n  \
-             1  vault I/O failure, lock busy, or the note changed mid-write\n  \
+             1  vault I/O failure, lock busy, the note changed \
+             mid-write, or a queued change is in the way\n  \
              2  usage or configuration error, not a configured machine or owner, \
              bad locator, missing or closed task, a retired request tag, \
              invalid agent, damaged note, a run already bound to another \
@@ -271,23 +285,28 @@ fn bind_input(matches: &ArgMatches) -> BindInput {
         visibility: text("visibility").map(|word| {
             AgentVisibility::parse(&word).expect("clap-validated visibility")
         }),
+        pickup: None,
     }
 }
 
 fn execute_bind(matches: &ArgMatches) -> i32 {
     let format = output_format(matches);
-    let input = bind_input(matches);
-    let vault = match open_vault(matches) {
-        Ok(vault) => vault,
+    let mut input = bind_input(matches);
+    let (vault, _lock) = match open_for_writing(matches) {
+        Ok(opened) => opened,
         Err(error) => return report_error(COMMAND_BIND, format, None, &error),
     };
-    let _lock = match lock_vault() {
-        Ok(lock) => lock,
-        Err(error) => return report_error(COMMAND_BIND, format, None, &error),
-    };
+    if let Some(claim) = &input.claim {
+        input.pickup = match vault.earlier_pickup(&claim.request) {
+            Ok(pickup) => pickup,
+            Err(error) => {
+                return report_error(COMMAND_BIND, format, None, &error)
+            }
+        };
+    }
     let settings = note_tasks::read_settings(&vault.root);
     let now = bob_env::current_datetime();
-    let plan = match plan_bind(&vault, &settings, &input, now) {
+    let mut plan = match plan_bind(&vault, &settings, &input, now) {
         Ok(plan) => plan,
         Err(error) => return report_error(COMMAND_BIND, format, None, &error),
     };
@@ -307,21 +326,86 @@ fn execute_bind(matches: &ArgMatches) -> i32 {
             return report_error(COMMAND_BIND, format, None, &error);
         }
     }
-    if let Err(error) = install(&plan) {
-        return report_error(
-            COMMAND_BIND,
-            format,
-            Some(&plan.report.residence),
-            &error,
-        );
-    }
+    let queued = match carry_out(&vault, &settings, &plan, &input, now) {
+        Ok(queued) => queued,
+        Err(error) => {
+            return report_error(
+                COMMAND_BIND,
+                format,
+                Some(&plan.report.residence),
+                &error,
+            )
+        }
+    };
+    plan.report.line =
+        vault.file_line(&plan.report.residence, plan.report.line);
     if format == OutputFormat::Json {
         let agent_note = bound_note_json(&vault.root, &plan.report);
-        println!("{}", report_json(&plan.report, agent_note));
+        println!("{}", report_json(&plan.report, agent_note, queued));
     } else {
-        print!("{}", report_text(&plan.report, &Styler::detect()));
+        let styler = Styler::detect();
+        print!(
+            "{}{}",
+            report_text(&plan.report, &styler),
+            queued_text(queued, &styler)
+        );
     }
     0
+}
+
+/// Get the agent onto its task's line and write its note, and say whether
+/// the line is only queued.
+fn carry_out(
+    vault: &AgentsVault,
+    settings: &NoteTaskSettings,
+    plan: &BindPlan,
+    input: &BindInput,
+    now: chrono::NaiveDateTime,
+) -> Result<bool, AgentsError> {
+    let report = &plan.report;
+    let (path, before, after) = &plan.residence;
+    let edit = Edit {
+        path: &report.residence,
+        line: report.line - 1,
+        before,
+        after,
+    };
+    if before == after {
+        install(plan)?;
+        return Ok(vault.is_queued(edit.path, edit.line));
+    }
+    let mut steps = Vec::new();
+    let mut files = Vec::new();
+    if let Some(claim) = &input.claim {
+        vault.check_rival(&report.replaced, input.supersedes.as_deref())?;
+        steps = edit.claim(
+            settings,
+            &vault.folder,
+            plan,
+            &inert_single_line(claim.request.trim()),
+            &inert_single_line(claim.bead.trim()),
+        )?;
+        let file =
+            |path: String, before: Option<&str>, after: &str| FileChange {
+                path,
+                before: before.map(|text| text.as_bytes().to_vec()),
+                after: Some(after.as_bytes().to_vec()),
+                force_add: false,
+            };
+        if let Some((_, text)) = &plan.note {
+            files.push(file(report.note_path.clone(), None, text));
+        }
+        if let Some((path, before, after)) = &plan.prior {
+            let path = path.strip_prefix(&vault.root).unwrap_or(path);
+            files.push(file(slash_path(path), Some(before), after));
+        }
+    }
+    vault.carry_out(settings, &edit, steps, files, now, |before, after| {
+        install(&BindPlan {
+            residence: (path.clone(), before, after),
+            ..plan.clone()
+        })
+    })
 }
 
 /// Write the planned files: the new agent note, then the residence note.
@@ -381,7 +465,7 @@ pub(super) fn install(plan: &BindPlan) -> Result<(), AgentsError> {
             io(path, error)
         })?;
     }
-    if let Some((path, text)) = &plan.prior {
+    if let Some((path, _, text)) = &plan.prior {
         atomic_write(path, text).map_err(|error| io(path, error))?;
     }
     Ok(())
@@ -392,8 +476,9 @@ pub(super) fn install(plan: &BindPlan) -> Result<(), AgentsError> {
 fn report_json(
     report: &BindReport,
     agent_note: Option<serde_json::Value>,
+    queued: bool,
 ) -> serde_json::Value {
-    json!({
+    let mut value = json!({
         "ok": true,
         "schema_version": SCHEMA_VERSION,
         "changed": report.changed,
@@ -415,7 +500,9 @@ fn report_json(
         "note_created": report.note_created,
         "adopted": report.adopted,
         "agent_note": agent_note,
-    })
+    });
+    mark_queued(&mut value, queued);
+    value
 }
 
 /// Read the bound agent note back for the JSON payload.

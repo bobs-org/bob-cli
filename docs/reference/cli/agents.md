@@ -93,7 +93,7 @@ Environment:
 
 Exit codes:
   0  accepted, or already accepted
-  1  vault I/O failure or lock busy
+  1  vault I/O failure, lock busy, or a queued change is in the way
   2  usage error, an agent signature, a missing or damaged note, a state conflict, a Gmail-bound or recurring task, or a question whose answer is not filed
 
 See docs/agents.md.
@@ -104,7 +104,7 @@ See docs/agents.md.
 Anchor a requested task with a block ID for dispatch
 
 ```text title="bob agents anchor --help"
-Give one requested task a block ID in one guarded write under the vault lock, so later dispatch writes name it as path#^block-id. Pass the --expect, --revision, and --occurrence values from the task's bob agents requests record. When the note changed since that read, an id-less locator is re-resolved by intent digest plus occurrence, so identical twin lines are never confused; a task whose intent changed writes nothing and exits 3. A task that already has a block ID is reported unchanged, so a replay is a byte-identical no-op. Only the task line's trailing block ID is written. Dispatch writes require the request owner and an agents.writer default. See docs/agents.md.
+Give one requested task a block ID in one guarded write under the vault lock, so later dispatch writes name it as path#^block-id. Pass the --expect, --revision, and --occurrence values from the task's bob agents requests record. When the note changed since that read, an id-less locator is re-resolved by intent digest plus occurrence, so identical twin lines are never confused; a task whose intent changed writes nothing and exits 3. A task that already has a block ID is reported unchanged, so a replay is a byte-identical no-op. Only the task line's trailing block ID is written. Dispatch writes require the request owner and an agents.writer default. A machine in notes.servers queues the write for the enrolled machine. See docs/agents.md.
 
 Usage: bob agents anchor [OPTIONS] --expect <DIGEST> --occurrence <N> --origin <ORIGIN> --revision <REVISION> --task <LOCATOR>
 
@@ -151,7 +151,7 @@ Environment:
 
 Exit codes:
   0  anchored, or already anchored
-  1  vault I/O failure, lock busy, or the note changed mid-write
+  1  vault I/O failure, lock busy, the note changed mid-write, or a queued change is in the way
   2  usage or configuration error, not a configured machine or owner, bad locator, or a missing or closed task
   3  the task's intent digest or occurrence no longer matches
 
@@ -163,7 +163,7 @@ See docs/agents.md.
 Bind an agent run to its task: one guarded task-line write
 
 ```text title="bob agents bind --help"
-Bind one agent run to a Bob task in one guarded write under the vault lock. bind creates the agent note (<agents.folder>/<YYYY>/<stem>.md, state running), then rewrites the task line once: it consumes #agent, puts [[<folder>/<YYYY>/<stem>|🤖 <name>]] before the trailing fields and block ID (replacing a link to a different agent note), mints a block ID when the task has none, raises Ready [ ] or Next [*] to In Progress [/] (Blocked [?] keeps its checkbox), and stamps one Work Log entry. A retired #agent_plan or #agent_research tag, even beside #agent, refuses (retired_agent_tag) and writes nothing. A stale --expect digest or a closed task also writes nothing. Rebinding the same agent and run is a no-op. Later state changes go to the agent note through bob agents update. Claim mode (--state claimed --origin dispatch --request ID --bead ID, only valid together) is the dispatch bridge's bind: it checks the task owner, stamps dispatch_host, and writes a claimed note with the request and bead, run set to the request, and no worker host; the same request replays byte-identically, a later manual bind of that agent to the same task adopts the claimed note, and another request for the same task and agent refuses unless --supersedes names the prior stem, which swaps the one agent link, stamps one Work Log line, and sets next: on the prior note. See docs/agents.md.
+Bind one agent run to a Bob task in one guarded write under the vault lock. bind creates the agent note (<agents.folder>/<YYYY>/<stem>.md, state running), then rewrites the task line once: it consumes #agent, puts [[<folder>/<YYYY>/<stem>|🤖 <name>]] before the trailing fields and block ID (replacing a link to a different agent note), mints a block ID when the task has none, raises Ready [ ] or Next [*] to In Progress [/] (Blocked [?] keeps its checkbox), and stamps one Work Log entry. A retired #agent_plan or #agent_research tag, even beside #agent, refuses (retired_agent_tag) and writes nothing. A stale --expect digest or a closed task also writes nothing. Rebinding the same agent and run is a no-op. Later state changes go to the agent note through bob agents update. Claim mode (--state claimed --origin dispatch --request ID --bead ID, only valid together) is the dispatch bridge's bind: it checks the task owner, stamps dispatch_host, and writes a claimed note with the request and bead, run set to the request, and no worker host; the same request replays byte-identically, a later manual bind of that agent to the same task adopts the claimed note, and another request for the same task and agent refuses unless --supersedes names the prior stem, which swaps the one agent link, stamps one Work Log line, and sets next: on the prior note. A machine in notes.servers queues the task-line write of a claim for the enrolled machine. See docs/agents.md.
 
 Usage: bob agents bind [OPTIONS] --agent <NAME> --task <LOCATOR>
 
@@ -251,7 +251,7 @@ Environment:
 
 Exit codes:
   0  bound, already bound, or claimed
-  1  vault I/O failure, lock busy, or the note changed mid-write
+  1  vault I/O failure, lock busy, the note changed mid-write, or a queued change is in the way
   2  usage or configuration error, not a configured machine or owner, bad locator, missing or closed task, a retired request tag, invalid agent, damaged note, a run already bound to another task, or a conflicting request
   3  --expect does not match the task block's digest
 
@@ -404,7 +404,7 @@ See docs/agents.md.
 Show or clear why dispatch refused a requested task
 
 ```text title="bob agents refuse --help"
-Write one managed refusal row, '- ⚠️ AGENT: <reason> · <fix>', as a direct child of a requested task, in one guarded write under the vault lock. A new row goes directly under the task line; an existing row is replaced in place and any duplicate is deleted, so exactly one remains. --clear deletes it. A replay is a byte-identical no-op. The task line, its tags, its lane, and every other row never change, so the task's intent_digest stays the same; a row under a nested subtask belongs to that subtask. Reason and fix text is rendered inert: tags, links, fields, and Templater openers stay plain text. A Done or Cancelled task refuses. Dispatch writes are checked against the request owner, and an unset agents.writer default refuses. See docs/agents.md.
+Write one managed refusal row, '- ⚠️ AGENT: <reason> · <fix>', as a direct child of a requested task, in one guarded write under the vault lock. A new row goes directly under the task line; an existing row is replaced in place and any duplicate is deleted, so exactly one remains. --clear deletes it. A replay is a byte-identical no-op. The task line, its tags, its lane, and every other row never change, so the task's intent_digest stays the same; a row under a nested subtask belongs to that subtask. Reason and fix text is rendered inert: tags, links, fields, and Templater openers stay plain text. A Done or Cancelled task refuses. Dispatch writes are checked against the request owner, and an unset agents.writer default refuses. A machine in notes.servers queues the write for the enrolled machine. See docs/agents.md.
 
 Usage: bob agents refuse [OPTIONS] --origin <ORIGIN> --task <LOCATOR>
 
@@ -451,7 +451,7 @@ Environment:
 
 Exit codes:
   0  the row was written, cleared, or already right
-  1  vault I/O failure, lock busy, or the note changed mid-write
+  1  vault I/O failure, lock busy, the note changed mid-write, or a queued change is in the way
   2  usage or configuration error, not a configured machine or owner, bad locator, empty text, or a missing or closed task
 
 See docs/agents.md.
@@ -510,7 +510,7 @@ See docs/agents.md.
 List live agent requests or read one task attachment
 
 ```text title="bob agents requests --help"
-List live tasks tagged #agent, or a retired #agent_plan or #agent_research tag. Retired tags stay listed so the dispatch bridge can refuse them; mode reports the retired spelling even when #agent comes first. Each record includes a locator, task block digest, lane, mode, residence and parent chain, ordered task content, attachments, relations, metadata, opaque SASE recipe state, remaining TODOs, flags, agent links, and, for a question task, how far its answer has come. Ready, Next, and In Progress tasks are eligible. Blocked tasks include a reason. The list excludes Done and Cancelled tasks.
+List live tasks tagged #agent, or a retired #agent_plan or #agent_research tag. Retired tags stay listed so the dispatch bridge can refuse them; mode reports the retired spelling even when #agent comes first. Each record includes a locator, task block digest, lane, mode, residence and parent chain, ordered task content, attachments, relations, metadata, opaque SASE recipe state, remaining TODOs, flags, agent links, and, for a question task, how far its answer has come. Ready, Next, and In Progress tasks are eligible. Blocked tasks include a reason. The list excludes Done and Cancelled tasks. Changes that a server has queued count as made, and such a record says queued.
 
 Use --task or --note with --line to report one task, even if untagged or closed. On the request owner machine, combine --task, --format json, and --expect with either --attachment-index or --image-index to read one file up to 16 MiB. This command never writes to the vault or executes a SASE recipe.
 
@@ -572,7 +572,7 @@ Environment:
 
 Exit codes:
   0  listed (possibly empty), found the task, or read the file
-  1  vault I/O failure
+  1  vault I/O failure, or a queued change is in the way
   2  usage or configuration error, invalid locator, or refused file read
   3  --expect does not match the current task block digest
 

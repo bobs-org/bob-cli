@@ -4,12 +4,10 @@
 //! and [`enqueue`] makes the line that queues it. A caller holds
 //! `bob_sync.lock` for both, so nothing can come between them.
 
-// `bob agents` and reference intake still write directly.
-#![cfg_attr(not(test), allow(dead_code))]
-
 use std::path::Path;
 
 use super::{
+    dispatch,
     event::{self, Target},
     installation,
     operation::{self, Operation},
@@ -93,7 +91,7 @@ pub(in crate::native) struct Draft<'a> {
     pub(in crate::native) key: &'a str,
     pub(in crate::native) target: Target,
     /// Changes that have to be in the notes first. Pending changes to the
-    /// same task are added.
+    /// same task are added, and to one that could be taken for it.
     pub(in crate::native) after: Vec<String>,
     pub(in crate::native) operation: Operation,
 }
@@ -125,7 +123,12 @@ pub(in crate::native) fn enqueue(
         queue
             .pending()
             .into_iter()
-            .filter(|(change, _)| change.target == draft.target)
+            .filter(|(change, _)| {
+                change.target.path == draft.target.path
+                    && ((change.target.block.is_some()
+                        && change.target.block == draft.target.block)
+                        || dispatch::are_alike(change, &draft.operation))
+            })
             .map(|(change, _)| change.event.clone()),
     );
     after.sort();
@@ -148,16 +151,23 @@ pub(in crate::native) fn enqueue(
     })
 }
 
-/// The stream with this change at its end, to be written in one step with
-/// whatever else belongs to it.
+/// The stream of a host with these changes at its end, to be written in one
+/// step with whatever else belongs to them.
 pub(in crate::native) fn file_change(
     vault: &Path,
-    change: &Queued,
+    host: &str,
+    changes: &[Queued],
 ) -> std::io::Result<FileChange> {
-    let line = serde_json::to_string(change).map_err(std::io::Error::other)?;
+    let mut lines = String::new();
+    for change in changes {
+        lines.push_str(
+            &serde_json::to_string(change).map_err(std::io::Error::other)?,
+        );
+        lines.push('\n');
+    }
     FileChange::append(
         vault,
-        &format!("{}/{}.jsonl", NOTE_QUEUE.dir, change.host),
-        &format!("{line}\n"),
+        &format!("{}/{host}.jsonl", NOTE_QUEUE.dir),
+        &lines,
     )
 }

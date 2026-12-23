@@ -10,11 +10,11 @@ use super::{
     actor::refuse_agent_actor,
     cli::{
         agent_arg, agent_stem, bob_dir_arg, expect_state_arg, format_arg,
-        help_arg, note_json, open_vault, output_format, parse, report_error,
-        OutputFormat, ENVIRONMENT_HELP,
+        help_arg, note_json, open_for_writing, output_format, parse,
+        report_error, OutputFormat, ENVIRONMENT_HELP,
     },
     model::{AgentState, SCHEMA_VERSION},
-    store::{clock_now, lock_vault, AgentsError},
+    store::{clock_now, AgentsError},
 };
 use crate::native::style::Styler;
 
@@ -45,7 +45,8 @@ pub(crate) fn accept_command() -> ClapCommand {
              ${{XDG_RUNTIME_DIR:-/tmp}}/bob_sync.lock\n\n\
              Exit codes:\n  \
              0  accepted, or already accepted\n  \
-             1  vault I/O failure or lock busy\n  \
+             1  vault I/O failure, lock busy, or a queued change is in the \
+             way\n  \
              2  usage error, an agent signature, a missing or damaged \
              note, a state conflict, a Gmail-bound or recurring task, or a \
              question whose answer is not filed\n\n\
@@ -76,12 +77,8 @@ fn execute(matches: &ArgMatches) -> i32 {
     }
     let stem = agent_stem(matches);
     let expect = expect_state(matches);
-    let vault = match open_vault(matches) {
-        Ok(vault) => vault,
-        Err(error) => return fail(&error),
-    };
-    let _lock = match lock_vault() {
-        Ok(lock) => lock,
+    let (vault, _lock) = match open_for_writing(matches) {
+        Ok(opened) => opened,
         Err(error) => return fail(&error),
     };
     let report = match accept(&vault, &stem, expect, &clock_now()) {

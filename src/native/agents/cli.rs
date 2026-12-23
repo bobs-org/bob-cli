@@ -32,12 +32,12 @@ use super::{
     },
     ownership::MachineRouting,
     store::{
-        atomic_write, clock_now, lock_vault, read_note, AgentsError,
-        AgentsVault, Located,
+        atomic_write, clock_now, read_note, AgentsError, AgentsVault, Located,
     },
 };
 use crate::native::{
     env as bob_env,
+    ob::MaintenanceLock,
     style::{pad_right, terminal_width, truncate, Styler},
 };
 
@@ -556,6 +556,30 @@ pub(super) fn open_vault(
     AgentsVault::open(root)
 }
 
+/// The vault without a write that was cut short, for a reader of agent notes.
+fn open_settled(matches: &ArgMatches) -> Result<AgentsVault, AgentsError> {
+    let vault = open_vault(matches)?;
+    vault.settle()?;
+    Ok(vault)
+}
+
+/// The same with everything queued already in its notes, for a reader of
+/// tasks.
+pub(super) fn open_for_reading(
+    matches: &ArgMatches,
+) -> Result<AgentsVault, AgentsError> {
+    open_settled(matches)?.with_queue()
+}
+
+/// The same for a writer, who keeps the lock until the write is done.
+pub(super) fn open_for_writing(
+    matches: &ArgMatches,
+) -> Result<(AgentsVault, MaintenanceLock), AgentsError> {
+    let vault = open_vault(matches)?;
+    let lock = vault.lock()?;
+    Ok((vault.with_queue()?, lock))
+}
+
 pub(super) fn agent_stem(matches: &ArgMatches) -> String {
     let stem = matches
         .get_one::<String>("agent")
@@ -615,7 +639,7 @@ struct ListRow {
 
 fn execute_list(matches: &ArgMatches) -> i32 {
     let format = output_format(matches);
-    let vault = match open_vault(matches) {
+    let vault = match open_settled(matches) {
         Ok(vault) => vault,
         Err(error) => return report_error(COMMAND_LIST, format, None, &error),
     };
@@ -766,7 +790,7 @@ fn list_text(
 fn execute_show(matches: &ArgMatches) -> i32 {
     let format = output_format(matches);
     let stem = agent_stem(matches);
-    let located = match open_vault(matches)
+    let located = match open_settled(matches)
         .and_then(|vault| vault.locate(&stem))
     {
         Ok(located) => located,
@@ -1021,7 +1045,7 @@ fn execute_update(matches: &ArgMatches) -> i32 {
         }
     };
     let path = located.relative.clone();
-    let _lock = match lock_vault() {
+    let _lock = match vault.lock() {
         Ok(lock) => lock,
         Err(error) => {
             return report_error(COMMAND_UPDATE, format, Some(&path), &error);
@@ -1155,7 +1179,7 @@ fn execute_relink(matches: &ArgMatches) -> i32 {
         }
     };
     let path = located.relative.clone();
-    let _lock = match lock_vault() {
+    let _lock = match vault.lock() {
         Ok(lock) => lock,
         Err(error) => {
             return report_error(COMMAND_RELINK, format, Some(&path), &error);

@@ -35,12 +35,14 @@ use std::{
 };
 
 use chrono::{Datelike, NaiveDateTime};
+use serde::{Deserialize, Serialize};
 
 use crate::native::{
-    capture_block_ids, capture_work_log,
+    agent_tags, capture_block_ids, capture_work_log,
     gmail::body::inert_single_line,
-    note_tasks::{self, NoteTaskSettings},
+    note_tasks::{self, NoteTask, NoteTaskSettings},
     task_fields, task_status_hooks,
+    vault_links::NoteIndex,
 };
 
 use super::{
@@ -74,6 +76,17 @@ pub(crate) struct BindInput {
     pub(crate) supersedes: Option<String>,
     pub(crate) size: Option<AgentSize>,
     pub(crate) visibility: Option<AgentVisibility>,
+    /// Claim-only: how the Work Log told of this request when it was claimed
+    /// before. Claiming it once more is not a second pickup.
+    pub(crate) pickup: Option<Pickup>,
+}
+
+/// A Work Log entry that says who picked a task up, and when.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Pickup {
+    pub(crate) stamp: String,
+    pub(crate) entry: String,
 }
 
 /// The dispatch identity of a claim-mode bind, raw.
@@ -118,6 +131,8 @@ pub(crate) struct BindReport {
     pub(crate) replaced: Vec<String>,
     /// The stamped Work Log entry body, when one was written.
     pub(crate) work_log: Option<String>,
+    /// The same entry before it is stamped.
+    pub(crate) pickup: Option<Pickup>,
 }
 
 /// A planned bind: the writes to install, in order, and the report.
@@ -125,8 +140,9 @@ pub(crate) struct BindReport {
 pub(crate) struct BindPlan {
     /// The agent note to create, when it does not exist yet.
     pub(crate) note: Option<(PathBuf, String)>,
-    /// The superseded note rewritten with `next:`, when `--supersedes`.
-    pub(crate) prior: Option<(PathBuf, String)>,
+    /// The superseded note, when `--supersedes`: its path, bytes as read, and
+    /// bytes with `next:`.
+    pub(crate) prior: Option<(PathBuf, String, String)>,
     /// The residence note: absolute path, bytes as read, bytes to write.
     pub(crate) residence: (PathBuf, String, String),
     pub(crate) report: BindReport,
@@ -169,7 +185,7 @@ pub(crate) fn plan_bind(
     };
     let expect = input.expect.as_deref().map(parse_expect).transpose()?;
     let resolved =
-        requests::resolve_task(&vault.root, settings, &input.locator)
+        requests::resolve_task(vault.notes(), settings, &input.locator)
             .map_err(request_error)?;
     let residence = slash_path(&resolved.relative);
     let digest_before =
@@ -212,7 +228,7 @@ pub(crate) fn plan_bind(
         None => mint_id(&resolved, settings, vault)?,
     };
     let block_id_minted = resolved.task.block_id.is_none();
-    let target = link_target(&resolved);
+    let target = link_target(&resolved.relative, &resolved.note_index);
     let task_link = format!("[[{target}#^{block_id}]]");
     let raw_agent = inert_single_line(input.agent.trim());
     let stored_run = inert_single_line(&run);
@@ -312,92 +328,67 @@ pub(crate) fn plan_bind(
         }
     }
 
-    let consumed: Vec<&'static str>;
-    let replaced: Vec<String>;
     let mode;
-    let mut after = resolved.contents.clone();
-    let mut work_log = None;
-    let mut lane = lane_before;
+    let mut linked = Linked::unchanged(&resolved.contents, lane_before);
+    let mut pickup = None;
     if already_linked {
-        consumed = Vec::new();
-        replaced = Vec::new();
         mode = input.mode.unwrap_or(AgentMode::Manual);
         if block_id_minted {
-            let new_line = format!("{} ^{block_id}", line.trim_end());
-            after = replace_line(&after, resolved.task.line_index, &new_line);
+            linked.contents = add_block_id(
+                &resolved.contents,
+                resolved.task.line_index,
+                &block_id,
+            );
         }
     } else {
-        if let Some(retired) =
-            crate::native::agent_tags::first_retired_tag(line)
-        {
+        if let Some(retired) = agent_tags::first_retired_tag(line) {
             return Err(AgentsError::refused(
-                crate::native::agent_tags::RETIRED_AGENT_TAG,
-                crate::native::agent_tags::retired_bind_message(retired),
+                agent_tags::RETIRED_AGENT_TAG,
+                agent_tags::retired_bind_message(retired),
             ));
         }
-        let tags = crate::native::agent_tags::line_tag_spans(line);
-        consumed = tags.iter().map(|(_, _, entry)| entry.tag).collect();
-        mode = input.mode.unwrap_or(if consumed.is_empty() {
-            AgentMode::Manual
-        } else {
-            AgentMode::Direct
-        });
-        replaced = existing_links
-            .iter()
-            .map(|span| span.stem().to_owned())
-            .collect();
-        let previous = existing_links
-            .first()
-            .map(|span| span.display_name().to_owned());
-        let raise = matches!(lane_before, Lane::Ready | Lane::Next);
-        let new_line = rewrite_line(
-            line,
-            &LineEdit {
-                tags: tags
-                    .iter()
-                    .map(|(start, end, _)| (*start, *end))
-                    .collect(),
-                links: existing_links
-                    .iter()
-                    .map(|span| (span.start, span.end))
-                    .collect(),
-                link: &link,
-                block_id: resolved.task.block_id.as_deref(),
-                mint: block_id_minted.then_some(block_id.as_str()),
-                raise,
+        mode = input.mode.unwrap_or(
+            if agent_tags::line_tag_spans(line).is_empty() {
+                AgentMode::Manual
+            } else {
+                AgentMode::Direct
             },
         );
-        if raise {
-            lane = Lane::InProgress;
-        }
-        after = replace_line(&after, resolved.task.line_index, &new_line);
-        let host = host.map(inert_single_line);
-        let mut entry = format!("🤖 {name} picked up");
-        if let Some(host) = host.as_deref().filter(|host| !host.is_empty()) {
-            entry.push_str(&format!(" on {host}"));
-        }
-        if let Some(previous) = &previous {
-            entry
-                .push_str(&format!(" (after {})", inert_single_line(previous)));
-        }
-        let stamp = capture_work_log::work_log_stamp(now);
-        let node = capture_work_log::WorkLogNode {
-            marker: "-".to_owned(),
-            body_text: entry,
-            children: Vec::new(),
-            source_line: None,
-        };
-        if let Some(write) = capture_work_log::write_work_log_group(
-            &after,
-            resolved.task.line_index,
-            std::slice::from_ref(&node),
-            &stamp,
-            None,
-        ) {
-            after = write.contents;
-            work_log = write.entries.into_iter().next();
-        }
+        let picked_up = input.pickup.clone().unwrap_or_else(|| {
+            let host = host.map(inert_single_line);
+            let mut entry = format!("🤖 {name} picked up");
+            if let Some(host) = host.as_deref().filter(|host| !host.is_empty())
+            {
+                entry.push_str(&format!(" on {host}"));
+            }
+            if let Some(previous) = existing_links.first() {
+                entry.push_str(&format!(
+                    " (after {})",
+                    inert_single_line(previous.display_name())
+                ));
+            }
+            Pickup {
+                stamp: capture_work_log::work_log_stamp(now),
+                entry,
+            }
+        });
+        linked = link_agent(
+            &resolved.contents,
+            &resolved.task,
+            &vault.folder,
+            &link,
+            block_id_minted.then_some(block_id.as_str()),
+            &picked_up,
+        );
+        pickup = Some(picked_up);
     }
+    let Linked {
+        contents: after,
+        lane,
+        consumed,
+        replaced,
+        work_log,
+    } = linked;
 
     let note = if existing {
         None
@@ -453,7 +444,7 @@ pub(crate) fn plan_bind(
         let located = vault.locate(prior_stem)?;
         let text = read_note(&located)?;
         match set_next(&text, &stem) {
-            Ok(Some(updated)) => Some((located.absolute, updated)),
+            Ok(Some(updated)) => Some((located.absolute, text, updated)),
             Ok(None) => None,
             Err(damage) => {
                 return Err(AgentsError::refused(
@@ -471,7 +462,7 @@ pub(crate) fn plan_bind(
 
     if after != resolved.contents
         && let Err(message) =
-            crate::native::agent_tags::check_sase_block_preservation_with_anchor(
+            agent_tags::check_sase_block_preservation_with_anchor(
                 &resolved.contents,
                 &after,
                 (already_linked && block_id_minted)
@@ -480,7 +471,7 @@ pub(crate) fn plan_bind(
             )
     {
         return Err(AgentsError::refused(
-            crate::native::agent_tags::AGENT_REQUEST_REFUSED,
+            agent_tags::AGENT_REQUEST_REFUSED,
             message,
         ));
     }
@@ -517,6 +508,7 @@ pub(crate) fn plan_bind(
         consumed_tags: consumed,
         replaced,
         work_log,
+        pickup,
     };
     Ok(BindPlan {
         note,
@@ -528,6 +520,100 @@ pub(crate) fn plan_bind(
         ),
         report,
     })
+}
+
+/// A note after one more agent was linked on a task's line.
+pub(crate) struct Linked {
+    pub(crate) contents: String,
+    lane: Lane,
+    consumed: Vec<&'static str>,
+    /// Stems of the agent notes whose links went.
+    replaced: Vec<String>,
+    /// The stamped Work Log entry, when one was written.
+    work_log: Option<String>,
+}
+
+impl Linked {
+    fn unchanged(contents: &str, lane: Lane) -> Self {
+        Self {
+            contents: contents.to_owned(),
+            lane,
+            consumed: Vec::new(),
+            replaced: Vec::new(),
+            work_log: None,
+        }
+    }
+}
+
+/// Rewrite the line of `task` for the agent in `link` and log the pickup, as
+/// step 3 and 4 of a bind say. An entry the task already has is not written
+/// again. The new contents come from these arguments alone, so making the same
+/// edit on another machine gives the same line.
+pub(crate) fn link_agent(
+    contents: &str,
+    task: &NoteTask,
+    folder: &str,
+    link: &str,
+    mint: Option<&str>,
+    pickup: &Pickup,
+) -> Linked {
+    let lines = logical_lines(contents);
+    let line = lines.get(task.line_index).copied().unwrap_or_default();
+    let links = agent_link_spans(line, folder);
+    let tags = agent_tags::line_tag_spans(line);
+    let lane = requests::task_lane(task);
+    let raise = matches!(lane, Lane::Ready | Lane::Next);
+    let new_line = rewrite_line(
+        line,
+        &LineEdit {
+            tags: tags.iter().map(|(start, end, _)| (*start, *end)).collect(),
+            links: links.iter().map(|span| (span.start, span.end)).collect(),
+            link,
+            block_id: task.block_id.as_deref(),
+            mint,
+            raise,
+        },
+    );
+    let mut linked = Linked {
+        contents: replace_line(contents, task.line_index, &new_line),
+        lane: if raise { Lane::InProgress } else { lane },
+        consumed: tags.iter().map(|(_, _, entry)| entry.tag).collect(),
+        replaced: links.iter().map(|span| span.stem().to_owned()).collect(),
+        work_log: None,
+    };
+    let is_logged = requests::block_lines(contents, task).iter().any(|line| {
+        line.contains(pickup.stamp.as_str())
+            && line.trim_end().ends_with(pickup.entry.as_str())
+    });
+    if is_logged {
+        return linked;
+    }
+    let node = capture_work_log::WorkLogNode {
+        marker: "-".to_owned(),
+        body_text: pickup.entry.clone(),
+        children: Vec::new(),
+        source_line: None,
+    };
+    if let Some(write) = capture_work_log::write_work_log_group(
+        &linked.contents,
+        task.line_index,
+        std::slice::from_ref(&node),
+        &pickup.stamp,
+        None,
+    ) {
+        linked.contents = write.contents;
+        linked.work_log = write.entries.into_iter().next();
+    }
+    linked
+}
+
+/// `contents` with `^id` at the end of a task's line.
+pub(crate) fn add_block_id(contents: &str, index: usize, id: &str) -> String {
+    let line = logical_lines(contents)
+        .get(index)
+        .copied()
+        .unwrap_or_default();
+    replace_line(contents, index, &format!("{} ^{id}", line.trim_end()))
 }
 
 fn validate_supersedes_stem(stem: &str) -> Result<(), AgentsError> {
@@ -766,15 +852,14 @@ fn link_for(folder: &str, note_path: &str, name: &str) -> String {
 
 /// The shortest link target for the residence note: its basename when no
 /// other live note shares it, else its vault-relative path.
-fn link_target(resolved: &ResolvedTask) -> String {
-    let path = slash_path(&resolved.relative);
+pub(crate) fn link_target(relative: &Path, notes: &NoteIndex) -> String {
+    let path = slash_path(relative);
     let without_md = path.strip_suffix(".md").unwrap_or(&path).to_owned();
-    let stem = resolved
-        .relative
+    let stem = relative
         .file_stem()
         .and_then(|stem| stem.to_str())
         .unwrap_or_default();
-    if resolved.note_index.basename_candidates(stem).len() == 1 {
+    if notes.basename_candidates(stem).len() == 1 {
         stem.to_owned()
     } else {
         without_md
@@ -790,12 +875,16 @@ pub(crate) fn mint_id(
 ) -> Result<String, AgentsError> {
     let folder = &vault.folder;
     let used = capture_block_ids::collect_used(&resolved.contents, settings);
-    let used: HashSet<&str> =
-        used.iter().map(|entry| entry.id.as_str()).collect();
+    let queued = vault.queued_ids(&slash_path(&resolved.relative));
+    let used: HashSet<&str> = used
+        .iter()
+        .map(|entry| entry.id.as_str())
+        .chain(queued.iter().map(String::as_str))
+        .collect();
     let description = strip_agent_links_in(&resolved.task.description, folder);
     let without_tags = remove_spans(
         &description,
-        &crate::native::agent_tags::line_tag_spans(&description)
+        &agent_tags::line_tag_spans(&description)
             .into_iter()
             .map(|(start, end, _)| (start, end))
             .collect::<Vec<_>>(),

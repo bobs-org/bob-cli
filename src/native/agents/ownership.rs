@@ -122,6 +122,19 @@ impl MachineRouting {
         }
     }
 
+    /// The machine a request belongs to, or why this one cannot tell.
+    pub(crate) fn owner_of(&self, block: &SaseBlock) -> Result<String, String> {
+        if let Some(message) = &self.config_error {
+            return Err(message.clone());
+        }
+        self.for_block(block).owner.ok_or_else(|| {
+            format!(
+                "agents.writer is not set on {}, so Bob cannot tell whose request it is",
+                self.record.current_host
+            )
+        })
+    }
+
     pub(crate) fn require_current_machine(&self) -> Result<(), AgentsError> {
         if let Some(message) = &self.config_error {
             return Err(AgentsError::refused(

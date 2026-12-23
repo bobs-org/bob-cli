@@ -152,6 +152,12 @@ fn settle_bound_task(
             format!("read {}: {error}", absolute.display()),
         )
     })?;
+    let relative = absolute
+        .strip_prefix(&vault.root)
+        .unwrap_or(absolute.as_path());
+    let residence = slash_path(relative);
+    // A claim that comes after the task is closed would only be held.
+    vault.check_nothing_queued(&residence, &block_id)?;
     let settings = note_tasks::read_settings(&vault.root);
     let scan = note_tasks::scan(&contents, &settings);
     let task_row = match scan.by_block_id(&block_id) {
@@ -175,10 +181,6 @@ fn settle_bound_task(
             ));
         }
     };
-    let relative = absolute
-        .strip_prefix(&vault.root)
-        .unwrap_or(absolute.as_path());
-    let residence = slash_path(relative);
     let line = contents
         .lines()
         .nth(task_row.line_index)

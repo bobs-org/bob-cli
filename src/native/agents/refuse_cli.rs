@@ -5,8 +5,9 @@
 //! gets `not_writer`. The planner
 //! ([`super::refuse`]) runs under the vault lock against bytes read under
 //! it; the residence note is rewritten atomically only when it still holds
-//! those bytes. Like the other `bob agents` writers it never runs
-//! vault-sync or commits.
+//! those bytes. On a server the edit may be queued for the enrolled machine
+//! instead ([`super::queued`]). Like the other `bob agents` writers it never
+//! runs vault-sync or commits.
 
 use std::{ffi::OsString, fs};
 
@@ -18,18 +19,23 @@ use serde_json::json;
 
 use super::{
     cli::{
-        bob_dir_arg, format_arg, help_arg, open_vault, output_format, parse,
-        report_error, OutputFormat,
+        bob_dir_arg, format_arg, help_arg, open_for_writing, output_format,
+        parse, report_error, OutputFormat,
     },
     model::SCHEMA_VERSION,
     ownership::{require_task_owner, MachineRouting},
+    queued::{mark_queued, queued_text, Edit},
     refuse::{
         plan_refuse, Refusal, RefuseAction, RefuseInput, RefusePlan,
         RefuseReport,
     },
-    store::{atomic_write, lock_vault, AgentsError},
+    store::{atomic_write, AgentsError, AgentsVault},
 };
-use crate::native::{note_tasks, style::Styler};
+use crate::native::{
+    env as bob_env,
+    note_tasks::{self, NoteTaskSettings},
+    style::Styler,
+};
 
 pub(crate) const COMMAND_REFUSE: &str = "bob agents refuse";
 
@@ -50,7 +56,8 @@ pub(crate) fn refuse_command() -> ClapCommand {
              inert: tags, links, fields, and Templater openers stay plain \
              text. A Done or Cancelled task refuses. Dispatch writes are \
              checked against the request owner, and an unset agents.writer \
-             default refuses. See docs/agents.md.",
+             default refuses. A machine in notes.servers queues the write \
+             for the enrolled machine. See docs/agents.md.",
         )
         .after_help(
             "Examples:\n  \
@@ -65,7 +72,8 @@ pub(crate) fn refuse_command() -> ClapCommand {
              NO_COLOR         Disable colored output\n\n\
              Exit codes:\n  \
              0  the row was written, cleared, or already right\n  \
-             1  vault I/O failure, lock busy, or the note changed mid-write\n  \
+             1  vault I/O failure, lock busy, the note changed \
+             mid-write, or a queued change is in the way\n  \
              2  usage or configuration error, not a configured machine or owner, \
              bad locator, empty text, or a missing or closed task\n\n\
              See docs/agents.md.",
@@ -147,16 +155,12 @@ fn execute(matches: &ArgMatches) -> i32 {
     let input = refuse_input(matches);
     let fail =
         |error: &AgentsError| report_error(COMMAND_REFUSE, format, None, error);
-    let vault = match open_vault(matches) {
-        Ok(vault) => vault,
-        Err(error) => return fail(&error),
-    };
-    let _lock = match lock_vault() {
-        Ok(lock) => lock,
+    let (vault, _lock) = match open_for_writing(matches) {
+        Ok(opened) => opened,
         Err(error) => return fail(&error),
     };
     let task_settings = note_tasks::read_settings(&vault.root);
-    let plan = match plan_refuse(&vault, &task_settings, &input) {
+    let mut plan = match plan_refuse(&vault, &task_settings, &input) {
         Ok(plan) => plan,
         Err(error) => return fail(&error),
     };
@@ -172,20 +176,63 @@ fn execute(matches: &ArgMatches) -> i32 {
     ) {
         return fail(&error);
     }
-    if let Err(error) = install(&plan) {
-        return report_error(
-            COMMAND_REFUSE,
-            format,
-            Some(&plan.report.residence),
-            &error,
+    let queued = match carry_out(&vault, &task_settings, &plan) {
+        Ok(queued) => queued,
+        Err(error) => {
+            return report_error(
+                COMMAND_REFUSE,
+                format,
+                Some(&plan.report.residence),
+                &error,
+            )
+        }
+    };
+    plan.report.line =
+        vault.file_line(&plan.report.residence, plan.report.line);
+    if format == OutputFormat::Json {
+        println!("{}", report_json(&plan.report, queued));
+    } else {
+        let styler = Styler::detect();
+        print!(
+            "{}{}",
+            report_text(&plan.report, &styler),
+            queued_text(queued, &styler)
         );
     }
-    if format == OutputFormat::Json {
-        println!("{}", report_json(&plan.report));
-    } else {
-        print!("{}", report_text(&plan.report, &Styler::detect()));
-    }
     0
+}
+
+/// Get the planned row under the task, and say whether it is only queued.
+fn carry_out(
+    vault: &AgentsVault,
+    settings: &NoteTaskSettings,
+    plan: &RefusePlan,
+) -> Result<bool, AgentsError> {
+    let report = &plan.report;
+    let (path, before, after) = &plan.residence;
+    let edit = Edit {
+        path: &report.residence,
+        line: report.line - 1,
+        before,
+        after,
+    };
+    if before == after {
+        return Ok(vault.is_queued(edit.path, edit.line));
+    }
+    let step = edit.refuse(settings, &vault.folder, plan)?;
+    vault.carry_out(
+        settings,
+        &edit,
+        vec![step],
+        Vec::new(),
+        bob_env::current_datetime(),
+        |before, after| {
+            install(&RefusePlan {
+                residence: (path.clone(), before, after),
+                ..plan.clone()
+            })
+        },
+    )
 }
 
 /// Write the residence note when the plan changed it and the note still
@@ -216,8 +263,8 @@ pub(super) fn install(plan: &RefusePlan) -> Result<(), AgentsError> {
     })
 }
 
-fn report_json(report: &RefuseReport) -> serde_json::Value {
-    json!({
+fn report_json(report: &RefuseReport, queued: bool) -> serde_json::Value {
+    let mut value = json!({
         "ok": true,
         "schema_version": SCHEMA_VERSION,
         "changed": report.changed,
@@ -229,7 +276,9 @@ fn report_json(report: &RefuseReport) -> serde_json::Value {
         "digest": report.digest,
         "intent_digest": report.intent_digest,
         "note_revision": report.note_revision,
-    })
+    });
+    mark_queued(&mut value, queued);
+    value
 }
 
 fn report_text(report: &RefuseReport, styler: &Styler) -> String {

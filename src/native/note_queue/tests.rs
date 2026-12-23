@@ -30,14 +30,14 @@ fn noon() -> DateTime<FixedOffset> {
 }
 
 /// A vault with a remote branch, seen from one machine.
-struct Vault {
-    temp: tempfile::TempDir,
-    root: PathBuf,
-    env: ChildEnv,
+pub(super) struct Vault {
+    pub(super) temp: tempfile::TempDir,
+    pub(super) root: PathBuf,
+    pub(super) env: ChildEnv,
     _guard: TestEnvGuard,
 }
 
-fn vault() -> Vault {
+pub(super) fn vault() -> Vault {
     let temp = tempfile::tempdir().expect("scratch dir");
     let root = temp.path().join("vault");
     fs::create_dir_all(&root).unwrap();
@@ -75,17 +75,17 @@ impl Vault {
         assert!(output.status.success(), "git {args:?}: {output:?}");
     }
 
-    fn put(&self, path: &str, text: &str) {
+    pub(super) fn put(&self, path: &str, text: &str) {
         let full = self.root.join(path);
         fs::create_dir_all(full.parent().unwrap()).unwrap();
         fs::write(full, text).unwrap();
     }
 
-    fn read(&self, path: &str) -> String {
+    pub(super) fn read(&self, path: &str) -> String {
         fs::read_to_string(self.root.join(path)).unwrap()
     }
 
-    fn commit(&self) {
+    pub(super) fn commit(&self) {
         self.git(&["add", "-A", "-f", "."]);
         self.git(&["commit", "-qm", "work", "--allow-empty"]);
     }
@@ -95,7 +95,7 @@ impl Vault {
         self.git(&["update-ref", "refs/remotes/origin/master", "HEAD"]);
     }
 
-    fn writer(&self) -> Writer<'_> {
+    pub(super) fn writer(&self) -> Writer<'_> {
         Writer {
             vault: &self.root,
             child_env: &self.env,
@@ -105,7 +105,7 @@ impl Vault {
     }
 
     /// Enroll this machine, and let everybody know.
-    fn enroll(&self) {
+    pub(super) fn enroll(&self) {
         delivery::enroll(self.writer(), false).unwrap().unwrap();
         self.publish();
     }
@@ -114,14 +114,14 @@ impl Vault {
         Queue::read(&self.root).unwrap()
     }
 
-    fn append(&self, changes: &[Queued]) {
+    pub(super) fn append(&self, changes: &[Queued]) {
         conflict_journal::append_to(&self.root, NOTE_QUEUE, "apollo", changes)
             .unwrap();
         self.commit();
         self.publish();
     }
 
-    fn plan(&self, change: &Queued) -> Plan {
+    pub(super) fn plan(&self, change: &Queued) -> Plan {
         let settings = crate::native::note_tasks::read_settings(&self.root);
         let record = operation::record(&self.root, change, &settings);
         let evidence =
@@ -154,7 +154,7 @@ fn target(block: &str) -> Target {
     }
 }
 
-fn queued(id: &str, seq: u64, after: &[&str]) -> Queued {
+pub(super) fn queued(id: &str, seq: u64, after: &[&str]) -> Queued {
     Queued {
         v: 1,
         ts: NOON.to_string(),
@@ -331,9 +331,10 @@ fn a_change_is_made_on_top_of_what_was_edited_since() {
     let make = |note: &str, before: &str, after: &str| {
         vault.put("garden.md", note);
         match vault.plan(&change(before, after)) {
-            Plan::Make { path, note, .. } => {
+            Plan::Make { path, files, .. } => {
                 assert_eq!(path, "garden.md");
-                String::from_utf8(note).unwrap()
+                assert_eq!(files.len(), 1);
+                String::from_utf8(files[0].1.clone()).unwrap()
             }
             other => panic!("{other:?}"),
         }
@@ -536,7 +537,12 @@ fn queueing_twice_gives_the_same_change() {
     assert_eq!((first.seq, first.after.len()), (1, 0));
 
     // It lands in one commit with whatever else belongs to it.
-    let file = enqueue::file_change(&vault.root, &first).unwrap();
+    let file = enqueue::file_change(
+        &vault.root,
+        "apollo",
+        std::slice::from_ref(&first),
+    )
+    .unwrap();
     vault_rewrite::commit_locked(&vault.root, &vault.env, "claim", vec![file])
         .unwrap();
     assert_eq!(vault.queue().streams.queued, [first.clone()]);

@@ -193,6 +193,9 @@ accept `-f json` and return `ok`; all use `schema_version: 1` except
 | `bob agents bind`, `update` | `changed` and `agent_note`. Binding reports the task link and lane. Updates report state, `stale_run`, `events_added`, and link-policy `warnings[]`. |
 | `bob agents accept`, `drop`, `redo` | Human-only actions return `changed`, `state`, and `agent_note`. `accept` adds `task_changed`, `redo` adds `change_request`. |
 
+Requests, `anchor`, `bind`, and `refuse` add `queued: true` while a
+[queued change](../agents.md#queued) is not in the task's note yet.
+
 In either form of `requests`, each task has an `eligible` boolean.
 `snapshot.reqs[].created_at` appears only for a valid requirement birth minute.
 

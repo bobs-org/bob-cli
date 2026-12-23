@@ -8,14 +8,20 @@ use std::{
     ffi::OsString,
     fs, io,
     path::{Path, PathBuf},
+    rc::Rc,
     time::Duration,
 };
 
 use chrono::{NaiveDateTime, TimeZone};
 
-use crate::native::{config, env as bob_env, ob};
+use crate::native::{
+    config, env as bob_env,
+    note_queue::projection::Projection,
+    ob,
+    vault_rewrite::{self, TxnFailure},
+};
 
-use super::note::Clock;
+use super::{note::Clock, requests::Notes};
 
 /// How long a write waits for the shared vault-maintenance lock.
 const LOCK_WAIT: Duration = Duration::from_secs(10);
@@ -92,6 +98,9 @@ pub(crate) struct AgentsVault {
     pub(crate) root: PathBuf,
     pub(crate) folder: String,
     pub(crate) evidence_link_hosts: Vec<String>,
+    /// What is queued for the notes, once [`AgentsVault::with_queue`] has
+    /// read it.
+    pub(super) queued: Option<Rc<Projection>>,
 }
 
 impl AgentsVault {
@@ -105,7 +114,44 @@ impl AgentsVault {
             root: bob_dir,
             folder: settings.folder,
             evidence_link_hosts: settings.evidence_link_hosts,
+            queued: None,
         })
+    }
+
+    /// The same vault with everything queued already in its notes.
+    pub(crate) fn with_queue(mut self) -> Result<Self, AgentsError> {
+        let queued = Projection::read(&self.root, &ob::child_env())
+            .map_err(|message| AgentsError::io("io_error", message))?;
+        self.queued = Some(Rc::new(queued));
+        Ok(self)
+    }
+
+    /// The notes to read tasks from.
+    pub(crate) fn notes(&self) -> Notes<'_> {
+        Notes::with(&self.root, self.queued.as_deref())
+    }
+
+    /// Hold the shared vault-maintenance lock for one write. A write that a
+    /// crash cut short is undone first, so nobody builds on half of it.
+    pub(crate) fn lock(&self) -> Result<ob::MaintenanceLock, AgentsError> {
+        let lock = lock_vault_for("bob agents")?;
+        if vault_rewrite::has_pending(&self.root).map_err(write_failed)?
+            && let Some(notice) =
+                vault_rewrite::recover_pending(&self.root, &ob::child_env())
+                    .map_err(write_failed)?
+        {
+            eprintln!("bob agents: {notice}");
+        }
+        Ok(lock)
+    }
+
+    /// See to it that a reader does not meet half of a write either. Without
+    /// one under way this takes no lock.
+    pub(crate) fn settle(&self) -> Result<(), AgentsError> {
+        if vault_rewrite::has_pending(&self.root).map_err(write_failed)? {
+            drop(self.lock()?);
+        }
+        Ok(())
     }
 
     #[cfg(test)]
@@ -118,6 +164,7 @@ impl AgentsVault {
                     .iter()
                     .map(|host| (*host).to_owned())
                     .collect(),
+            queued: None,
         }
     }
 
@@ -274,9 +321,14 @@ pub(crate) fn read_note(located: &Located) -> Result<String, AgentsError> {
     })
 }
 
-/// Hold the shared vault-maintenance lock for one `bob agents` write.
-pub(crate) fn lock_vault() -> Result<ob::MaintenanceLock, AgentsError> {
-    lock_vault_for("bob agents")
+/// A write of several files that failed as a whole. Trying again can help
+/// with every reason there is for that.
+pub(super) fn write_failed(failure: TxnFailure) -> AgentsError {
+    let hint = failure.hint.map(|hint| format!("; {hint}"));
+    AgentsError::io(
+        failure.code,
+        format!("{}{}", failure.message, hint.unwrap_or_default()),
+    )
 }
 
 /// Hold the shared vault-maintenance lock for one write by `command`.

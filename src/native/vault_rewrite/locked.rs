@@ -98,6 +98,51 @@ pub(crate) fn commit_locked(
     message: &str,
     files: Vec<FileChange>,
 ) -> Result<String, TxnFailure> {
+    let files = checked(vault, child_env, files)?;
+    guarded::write_and_commit(
+        &guarded::Write {
+            vault,
+            child_env,
+            message,
+            files: &files,
+            exact: true,
+        },
+        || Ok(Vec::new()),
+        || Ok(()),
+    )
+    .map(|committed| committed.sha)
+    .map_err(describe)
+}
+
+/// Write `files` as one change and leave it to the next sync to commit it.
+///
+/// The files, the lock and the failures are as in [`commit_locked`]. A crash
+/// before this returns means that nothing was written, once the next
+/// `recover_pending` has put everything back. So whoever reads one of these
+/// files as part of the whole recovers first.
+pub(crate) fn write_locked(
+    vault: &Path,
+    child_env: &ob::ChildEnv,
+    name: &str,
+    files: Vec<FileChange>,
+) -> Result<(), TxnFailure> {
+    let files = checked(vault, child_env, files)?;
+    guarded::write_only(&guarded::Write {
+        vault,
+        child_env,
+        message: name,
+        files: &files,
+        exact: true,
+    })
+    .map_err(describe)
+}
+
+/// The files that change, once nothing speaks against writing them.
+fn checked(
+    vault: &Path,
+    child_env: &ob::ChildEnv,
+    files: Vec<FileChange>,
+) -> Result<Vec<FileWrite>, TxnFailure> {
     let mut seen = BTreeSet::new();
     for file in &files {
         check_path(vault, &file.path).map_err(unsafe_path)?;
@@ -131,20 +176,7 @@ pub(crate) fn commit_locked(
         ));
     }
     refuse_agent_requests(vault, &files)?;
-
-    guarded::write_and_commit(
-        &guarded::Write {
-            vault,
-            child_env,
-            message,
-            files: &files,
-            exact: true,
-        },
-        || Ok(Vec::new()),
-        || Ok(()),
-    )
-    .map(|committed| committed.sha)
-    .map_err(describe)
+    Ok(files)
 }
 
 fn describe(failure: guarded::Failure) -> TxnFailure {
