@@ -4762,13 +4762,14 @@ earlier or later in the same draft, to a new project's `^prj`, or to a task the
 draft moves first is fine. Any block ID counts, not only a task's.
 
 Bob suggests a link only when exactly one task created by this capture has the
-ID. It never guesses from a title or from tasks already in the vault. Each note
-and ID is reported once, in draft order.
+ID, and no other block in that task's note does. It never guesses from a title
+or from tasks already in the vault. Each note and ID is reported once, in draft
+order.
 
 Bob stays quiet when it cannot be sure: a note name shared by several notes, a
 note it cannot read, or an attachment. It also skips `[[#^id]]` and heading
-links, links inside code, comments, or a SASE recipe, links that came from the
-clipboard, and broken links that were already in the note. The check does not
+links, links inside code, comments, math, or a SASE recipe, links that came from
+the clipboard, and broken links that were already in the note. The check does not
 depend on the [text mention](task-relations.md#19-text-mentions) setting.
 
 ### Completing tasks with '!'
@@ -13610,7 +13611,8 @@ bob capture-complete -D -c 23 -f json -- $'Call bank @home\n\nAsk (( about fees'
   task and one inserts the link. This includes the previous task, because a
   link has no `-` form. The suggested ID avoids the destination note's IDs and
   every ID the draft already names, so it never completes a link that was
-  pointing at nothing.
+  pointing at nothing. Obsidian ignores case in these links and also opens
+  quoted lines, so `^BUY` and `> Existing ^buy` both count as `^buy`.
 - **Notes the draft creates.** A new root note takes over the bare name of a
   nested one. While the draft creates `home_trip.md`, a vault task in
   `old/home_trip.md` is linked as `[[old/home_trip#^prj]]`. A vault task there
@@ -13619,8 +13621,10 @@ bob capture-complete -D -c 23 -f json -- $'Call bank @home\n\nAsk (( about fees'
   (`@home+call > @work`), the link points at the note it ends up in.
 - **Disabled rows.** Bob checks each pick against the edited draft. A row stays
   visible with a reason when its link could not hold, for example
-  `^ship is already used in bob`. Tasks in an unexpanded `%t` template are
-  disabled, because a template makes one copy per row.
+  `^ship is already used in bob`. The same goes for a caret inside a comment or
+  math, where Obsidian follows no link, and for a note whose unclosed code block
+  may hide the ID. Tasks in an unexpanded `%t` template are disabled, because a
+  template makes one copy per row.
 
 `((^query` narrows the list to this draft's tasks. `-O` leaves out project
 bullets typed as finished (`- [x]`). With `-C`, or without `-D`, the picker

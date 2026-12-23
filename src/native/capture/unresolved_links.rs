@@ -9,10 +9,11 @@
 //! than a missed one.
 
 use std::{
-    cell::{LazyCell, OnceCell},
+    cell::{LazyCell, OnceCell, RefCell},
     collections::{BTreeMap, BTreeSet},
     fs, io,
     path::{Path, PathBuf},
+    rc::Rc,
 };
 
 use super::{
@@ -22,14 +23,13 @@ use super::{
     output::{CaptureWarning, StructuredCaptureWarning},
 };
 use crate::native::{
+    block_links::{same_block_id, LiveProse, NoteBlocks},
     capture_language::sase_block::mask_sase_blocks_in_raw,
-    collect_done::trailing_block_id_in_line,
-    markdown::{multiline_comment_lines, split_line_ending, MarkdownIndex},
-    note_tasks::{self, BlockIdLookup},
-    prose::{inline_mask, is_escaped, InlineMaskMode},
+    markdown::split_line_ending,
+    note_tasks::{self, BlockIdLookup, NoteTaskScan},
+    prose::is_escaped,
     task_dependencies::{
-        block_link_spans, format::cross_note_link, inline_code_spans,
-        is_managed_link_line,
+        block_link_spans, format::cross_note_link, is_managed_link_line,
     },
     vault_links::{target_to_markdown_path, LinkResolution, NoteIndex},
 };
@@ -70,6 +70,7 @@ pub(super) fn unresolved_block_link_warnings(
         planner,
         bob_dir,
         index: OnceCell::new(),
+        notes: RefCell::default(),
     };
     let created = LazyCell::new(|| {
         created()
@@ -77,7 +78,6 @@ pub(super) fn unresolved_block_link_warnings(
             .map(|task| follow_routed_move(task, routed))
             .collect::<BTreeSet<_>>()
     });
-    let mut block_ids = BTreeMap::new();
     let mut reported = BTreeSet::new();
     let mut warnings = Vec::new();
     for link in &links {
@@ -88,10 +88,7 @@ pub(super) fn unresolved_block_link_warnings(
                 format!("There is no {} note.", link.target),
             ),
             Resolved::Note(path) => {
-                let ids = block_ids
-                    .entry(path.clone())
-                    .or_insert_with(|| vault.block_ids(&path));
-                if ids.may_hold(&link.block_id) {
+                if vault.note(&path).blocks.count(&link.block_id) != Some(0) {
                     continue;
                 }
                 (path, format!("{} has no ^{}.", link.target, link.block_id))
@@ -157,47 +154,21 @@ fn live_block_links(contents: &str) -> Vec<TypedLink> {
     if !contents.contains("#^") {
         return Vec::new();
     }
-    let lines: Vec<&str> = contents
-        .split_inclusive('\n')
-        .map(|line| split_line_ending(line).0)
-        .collect();
-    let index = MarkdownIndex::parse(contents);
-    let fenced = index.fenced_lines();
-    // A comment marker inside a fence or inline code opens nothing.
-    let prose: Vec<String> = lines
-        .iter()
-        .enumerate()
-        .map(|(number, line)| {
-            let mut prose = if fenced.contains(&number) {
-                String::new()
-            } else {
-                (*line).to_string()
-            };
-            for span in inline_code_spans(&prose).into_iter().rev() {
-                prose.replace_range(span.clone(), &" ".repeat(span.len()));
-            }
-            prose
-        })
-        .collect();
-    let prose: Vec<&str> = prose.iter().map(String::as_str).collect();
-    let commented = multiline_comment_lines(&prose);
-    let body = crate::native::markdown::strictly_closed_frontmatter_end(&lines)
-        .map_or(0, |end| end + 1);
+    let prose = LiveProse::read(contents);
     let mut links = Vec::new();
-    for (number, line) in lines.iter().enumerate().skip(body) {
-        if !line.contains("#^")
-            || fenced.contains(&number)
-            || commented.contains(&number)
-            || is_managed_link_line(line)
-        {
+    let mut next = 0;
+    for raw in contents.split_inclusive('\n') {
+        let start = next;
+        next += raw.len();
+        let line = split_line_ending(raw).0;
+        if !line.contains("#^") || is_managed_link_line(line) {
             continue;
         }
-        let masked = inline_mask(line, InlineMaskMode::Marker);
         links.extend(
             block_link_spans(line)
                 .into_iter()
                 .filter(|span| {
-                    !masked[span.open]
+                    prose.holds(start + span.open)
                         && !is_escaped(line.as_bytes(), span.open)
                 })
                 .map(|span| TypedLink {
@@ -257,6 +228,16 @@ struct SettledVault<'a> {
     planner: &'a CaptureBatchPlanner,
     bob_dir: &'a Path,
     index: OnceCell<Option<NoteIndex>>,
+    /// Every note asked about so far.
+    notes: RefCell<BTreeMap<PathBuf, Rc<SettledNote>>>,
+}
+
+/// One note as this capture leaves it.
+struct SettledNote {
+    text: Option<String>,
+    blocks: NoteBlocks,
+    /// Its tasks, which only a suggestion needs.
+    tasks: OnceCell<NoteTaskScan>,
 }
 
 impl SettledVault<'_> {
@@ -327,28 +308,46 @@ impl SettledVault<'_> {
         fs::read_to_string(path).ok()
     }
 
-    fn block_ids(&self, relative: &Path) -> NoteBlockIds {
-        self.text(relative)
-            .map_or(NoteBlockIds::Unknown, |text| NoteBlockIds::read(&text))
+    fn note(&self, relative: &Path) -> Rc<SettledNote> {
+        if let Some(note) = self.notes.borrow().get(relative) {
+            return Rc::clone(note);
+        }
+        let text = self.text(relative);
+        let note = Rc::new(SettledNote {
+            blocks: text
+                .as_deref()
+                .map_or(NoteBlocks::Unknown, NoteBlocks::read),
+            text,
+            tasks: OnceCell::new(),
+        });
+        self.notes
+            .borrow_mut()
+            .insert(relative.to_path_buf(), Rc::clone(&note));
+        note
     }
 
     /// The link to the one task this capture created with `block_id`, spelled
-    /// as the `((` picker would. `None` unless that task still owns the ID in
-    /// its final note and the spelling leads back to it.
+    /// as the `((` picker would. `None` unless that task is the only block
+    /// with the ID in its final note and the spelling leads back to it.
     fn moved_task_link(
         &self,
         created: &BTreeSet<(PathBuf, String)>,
         block_id: &str,
     ) -> Option<String> {
-        let mut matches = created
-            .iter()
-            .filter(|(_, id)| id.eq_ignore_ascii_case(block_id));
+        let mut matches =
+            created.iter().filter(|(_, id)| same_block_id(id, block_id));
         let ((note, id), None) = (matches.next()?, matches.next()) else {
             return None;
         };
-        let text = self.text(note)?;
-        let scan = note_tasks::scan(&text, self.ctx.settings());
-        if !matches!(scan.by_block_id(id), BlockIdLookup::Found(_)) {
+        let settled = self.note(note);
+        if settled.blocks.count(id) != Some(1) {
+            return None;
+        }
+        let text = settled.text.as_deref()?;
+        let tasks = settled
+            .tasks
+            .get_or_init(|| note_tasks::scan(text, self.ctx.settings()));
+        if !matches!(tasks.by_block_id(id), BlockIdLookup::Found(_)) {
             return None;
         }
         // A root note's name is its exact path, which always wins, so only a
@@ -363,40 +362,6 @@ impl SettledVault<'_> {
         let link = cross_note_link(note, id, index);
         let target = link.strip_prefix("[[")?.split_once("#^")?.0;
         (index.resolve(None, target).as_ref() == Some(note)).then_some(link)
-    }
-}
-
-/// Every block ID a note offers, lowercased as Obsidian matches them.
-enum NoteBlockIds {
-    Known(BTreeSet<String>),
-    /// Unreadable, or an unclosed fence hides part of the note.
-    Unknown,
-}
-
-impl NoteBlockIds {
-    /// Unlike `block_ids_in_markdown`, this counts IDs on quote lines, which
-    /// a link reaches as well.
-    fn read(contents: &str) -> Self {
-        let index = MarkdownIndex::parse(contents);
-        if index.fences.iter().any(|fence| fence.close_line.is_none()) {
-            return Self::Unknown;
-        }
-        Self::Known(
-            contents
-                .split_inclusive('\n')
-                .zip(&index.lines)
-                .filter(|(_, info)| info.fence.is_none())
-                .filter_map(|(line, _)| trailing_block_id_in_line(line))
-                .map(|id| id.to_ascii_lowercase())
-                .collect(),
-        )
-    }
-
-    fn may_hold(&self, block_id: &str) -> bool {
-        match self {
-            Self::Known(ids) => ids.contains(&block_id.to_ascii_lowercase()),
-            Self::Unknown => true,
-        }
     }
 }
 

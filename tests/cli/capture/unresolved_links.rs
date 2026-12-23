@@ -83,6 +83,35 @@ fn a_dry_run_and_a_capture_agree_with_mentions_on_or_off() {
 }
 
 #[test]
+fn a_suggestion_that_would_open_two_blocks_is_left_out() {
+    for (existing, advice) in [
+        ("\n> Existing ^buy\n", "mac_inbox has no ^buy."),
+        ("- Existing ^BUY\n", "mac_inbox has no ^buy."),
+        ("\n> Existing ^pay\n", "Did you mean [[sase_bob#^buy]]?"),
+    ] {
+        for args in [&["-f", "json", "--dry-run"][..], &["-f", "json"][..]] {
+            let (_temp, vault) = fixture("bob-cli-unresolved-twin");
+            write_file(
+                &vault.join("sase_bob.md"),
+                &format!("## Tasks\n- [ ] #task Ship ^ship\n{existing}"),
+            );
+            let draft = "See [[mac_inbox#^buy]]\n\nBuy @sase_bob^buy";
+            let result = json(&mut capture(&vault, draft, args));
+            assert_eq!(
+                result["warnings"],
+                serde_json::json!([{
+                    "code": "unresolved_block_link",
+                    "message": format!(
+                        "[[mac_inbox#^buy]] finds nothing. {advice}"
+                    ),
+                }]),
+                "{existing} {args:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn terminal_output_prints_the_warning_and_succeeds() {
     let (_temp, vault) = fixture("bob-cli-unresolved-human");
     let output = capture(&vault, "Plan [[sase_bob#^nope]]", &[])

@@ -10,6 +10,11 @@ use std::path::{Path, PathBuf};
 const NOW: &str = "2026-12-21 10:05:00";
 
 fn setup() -> (TempDir, PathBuf) {
+    setup_with(&[])
+}
+
+/// The vault, with `extra` text at the end of some of its notes.
+fn setup_with(extra: &[(&str, &str)]) -> (TempDir, PathBuf) {
     let temp = TempDir::new("bob-cli-capture-draft-links");
     let vault = temp.path().join("vault");
     write_blocked_tasks_settings(&vault);
@@ -35,6 +40,11 @@ fn setup() -> (TempDir, PathBuf) {
         &vault.join("2026/20261221.md"),
         "## Pomodoros\n- [ ] (1000-1030) Work\n",
     );
+    for (note, text) in extra {
+        let path = vault.join(note);
+        let before = fs::read_to_string(&path).unwrap_or_default();
+        write_file(&path, &format!("{before}{text}"));
+    }
     (temp, vault)
 }
 
@@ -166,9 +176,13 @@ fn opened(vault: &Path, link: &str) -> String {
     };
     let text = fs::read_to_string(&note).expect("read note");
     let lines: Vec<&str> = text.lines().collect();
-    let anchor = format!(" ^{id}");
+    let anchor = format!(" ^{id}").to_lowercase();
+    let mut fenced = false;
     let owners: Vec<usize> = (0..lines.len())
-        .filter(|line| lines[*line].ends_with(&anchor))
+        .filter(|line| {
+            fenced ^= lines[*line].trim_start().starts_with("```");
+            !fenced && lines[*line].to_lowercase().ends_with(&anchor)
+        })
         .collect();
     assert_eq!(owners.len(), 1, "{link} in {text}");
     let start = owners[0];
@@ -184,7 +198,11 @@ fn opened(vault: &Path, link: &str) -> String {
 type Row<'a> = (&'a str, &'a str, Result<(&'a str, &'a str), &'a str>);
 
 fn check(draft: &str, expected: &[Row<'_>]) {
-    let (_temp, vault) = setup();
+    check_in(&[], draft, expected);
+}
+
+fn check_in(extra: &[(&str, &str)], draft: &str, expected: &[Row<'_>]) {
+    let (_temp, vault) = setup_with(extra);
     let completion = complete(&vault, draft, &["-D"]);
     assert_eq!(completion["context"], "wikilink_task", "{draft:?}");
     let (rows, _) = split(&completion);
@@ -223,7 +241,7 @@ fn check(draft: &str, expected: &[Row<'_>]) {
             continue;
         };
         let edited = apply(draft, &completion, row);
-        let (_temp, vault) = setup();
+        let (_temp, vault) = setup_with(extra);
         capture(&vault, &edited);
         let block = opened(&vault, link);
         let title = block.lines().next().unwrap_or_default();
@@ -457,6 +475,198 @@ fn a_link_that_would_not_hold_is_off_with_its_reason() {
     );
 }
 
+/// A block that answers to `^buy` in some way other than a plain `^buy`.
+const TWINS: [&str; 4] = [
+    "\n> Existing ^buy\n",
+    "- Existing ^BUY\n",
+    "\n> [!note] Shop\n> - Existing ^Buy\n",
+    "\nExisting\n^BUY\n",
+];
+
+const BUY_IN_HOME: &str = "^buy is already used in home";
+
+#[test]
+fn any_block_a_link_would_open_claims_its_id() {
+    for twin in TWINS {
+        let vault = [("home.md", twin)];
+        for query in ["", "^"] {
+            check_in(
+                &vault,
+                &format!("Buy @home^buy\n\nSee (({query}|"),
+                &[("draft:1", "previous", Err(BUY_IN_HOME))],
+            );
+            check_in(
+                &vault,
+                &format!("Buy @home\n\nSee (({query}|"),
+                &[("draft:1", "previous", Ok(("[[home#^buy-2]]", "Buy")))],
+            );
+        }
+        // The same ID in another note is another address.
+        check_in(
+            &vault,
+            "Buy @work^buy\n\nSee ((|",
+            &[("draft:1", "previous", Ok(("[[work#^buy]]", "Buy")))],
+        );
+    }
+    // Code is not a block, and a quote elsewhere claims nothing here.
+    for free in [
+        ("home.md", "\n```\nExisting ^buy\n```\n"),
+        ("work.md", "\n> Existing ^buy\n"),
+    ] {
+        for draft in ["Buy @home\n\nSee ((|", "Buy @home^buy\n\nSee ((|"] {
+            check_in(
+                &[free],
+                draft,
+                &[("draft:1", "previous", Ok(("[[home#^buy]]", "Buy")))],
+            );
+        }
+    }
+    // The rest of this note could hold anything.
+    let hides = "an unclosed code block in home may hide another ^buy";
+    for draft in ["Buy @home\n\nSee ((|", "Buy @home^buy\n\nSee ((|"] {
+        check_in(
+            &[("home.md", "\n```\ncode\n")],
+            draft,
+            &[("draft:1", "previous", Err(hides))],
+        );
+    }
+}
+
+#[test]
+fn ids_that_differ_only_in_case_collide_across_the_draft() {
+    let call = ("[[home#^call]]", "Call");
+    check(
+        "Buy @home^buy\n\nCall @home^call\n- Note ^BUY\n\nSee ((|",
+        &[
+            ("draft:2", "previous", Ok(call)),
+            ("draft:1", "above", Err(BUY_IN_HOME)),
+        ],
+    );
+    // Each reason keeps the spelling of its own task.
+    check(
+        "Buy @home^buy\n\nBuy more @home^BUY\n\nSee ((|",
+        &[
+            ("draft:2", "previous", Err("^BUY is already used in home")),
+            ("draft:1", "above", Err(BUY_IN_HOME)),
+        ],
+    );
+    // A moved task brings its own ID and those of its notes and quotes.
+    let taken = "^buy is already used in work";
+    for child in ["  - Child ^BUY\n", "  > Child ^buy\n"] {
+        let home = format!("- [ ] #task Sort ^sort\n{child}");
+        let vault = [("home.md", home.as_str())];
+        for (task, pick) in [
+            ("Buy @work^buy", Err(taken)),
+            ("Buy @work", Ok(("[[work#^buy-2]]", "Buy"))),
+        ] {
+            check_in(
+                &vault,
+                &format!("@home+sort > @work\n\n{task}\n\nSee ((|"),
+                &[("draft:2", "previous", pick)],
+            );
+        }
+    }
+    check(
+        "@home+pack > @work\n\nPay @work^PACK\n\nSee ((|",
+        &[("draft:2", "previous", Err("^PACK is already used in work"))],
+    );
+    check(
+        "Call @home^call\n- Note ^BUY\n\n@home+call > @work\n\nBuy @work^buy\n\nSee ((|",
+        &[
+            ("draft:3", "previous", Err(taken)),
+            ("draft:1", "above", Ok(("[[work#^call]]", "Call"))),
+        ],
+    );
+}
+
+#[test]
+fn a_link_that_would_not_be_live_is_off() {
+    let off = "a link inside a comment or math does not work";
+    for text in [
+        "See <!-- example ((| here -->",
+        "See %%example ((| here%%",
+        "See $example ((| here$",
+        "See $$example ((| here$$",
+        "See %%one two\n- three ((|\n- four%%",
+        "See <!-- one\n- two\n- three ((| -->",
+        // The same link elsewhere in the text proves nothing about this one.
+        "See [[home#^buy]] and <!-- ((| -->",
+    ] {
+        for task in ["Buy @home", "Buy @home^buy"] {
+            check(
+                &format!("{text}\n\n{task}"),
+                &[("draft:2", "below", Err(off))],
+            );
+        }
+    }
+    let live = Ok(("[[home#^buy]]", "Buy"));
+    for text in [
+        "See %%example%% and ((|",
+        "See ((| and <!-- example -->",
+        "See <!-- [[home#^buy]] --> and ((|",
+        "See `%%` and ((|",
+        "See %%one two\n- three%% and ((|",
+        r"See \$5 ((| \$",
+        "Pay $5 for ((| or $6 each",
+    ] {
+        check(
+            &format!("{text}\n\nBuy @home^buy"),
+            &[("draft:2", "below", live)],
+        );
+    }
+    // A comment marker inside a SASE recipe hides nothing after it.
+    check(
+        "Buy @home^buy %sase:run %% it\n\nSee ((|",
+        &[("draft:1", "previous", live)],
+    );
+}
+
+#[test]
+fn a_warm_cache_gives_the_same_rows() {
+    let twins = TWINS.concat();
+    let (temp, vault) = setup_with(&[
+        ("home.md", twins.as_str()),
+        ("work.md", "\n```\nopen\n"),
+    ]);
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+    for note in notes(&vault) {
+        fs::File::open(note)
+            .and_then(|note| {
+                note.set_times(fs::FileTimes::new().set_modified(old))
+            })
+            .expect("age note");
+    }
+    let (text, cursor) =
+        caret("Buy @home\n\nBuy @home^buy\n\nBuy @work\n\nSee ((|");
+    let run = |cached: bool| {
+        let mut command = command(&vault, "capture-complete");
+        command.env("XDG_CACHE_HOME", temp.path().join("cache"));
+        if cached {
+            command.env_remove("BOB_NO_CACHE");
+        } else {
+            command.env("BOB_NO_CACHE", "1");
+        }
+        let output = command
+            .args(["-D", "-O", "-f", "json", "-c", &cursor.to_string(), "--"])
+            .arg(&text)
+            .output()
+            .expect("run capture-complete");
+        assert_success(&output);
+        stdout(&output)
+    };
+    let uncached = run(false);
+    assert!(uncached.contains("[[home#^buy-2]]"), "{uncached}");
+    assert!(uncached.contains(BUY_IN_HOME), "{uncached}");
+    assert!(
+        uncached.contains("unclosed code block in work"),
+        "{uncached}"
+    );
+    // The first run fills the cache and the next one reads it.
+    for _ in 0..2 {
+        assert_eq!(run(true), uncached);
+    }
+}
+
 #[test]
 fn a_link_follows_the_moves_later_items_make() {
     for draft in [
@@ -497,6 +707,9 @@ fn suggested_ids_stay_clear_of_every_id_the_draft_names() {
             "tickets-2",
         ),
         ("Ship it @home\n\nSee ((| and [[ship]]", "ship"),
+        // A link ignores case, so these name `^ship` as well.
+        ("Ship it @home\n\nSee ((| and [[home#^SHIP]]", "ship-2"),
+        ("Ship it @home\n- note ^Ship\n\nSee ((|", "ship-2"),
     ] {
         let (_temp, vault) = setup();
         let completion = complete(&vault, draft, &["-D"]);

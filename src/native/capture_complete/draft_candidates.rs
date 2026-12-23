@@ -27,6 +27,7 @@ use super::{
     relationship_owner::{starts_closed, PickerDraft},
 };
 use crate::native::{
+    block_links::LiveProse,
     capture, capture_block_ids,
     capture_language::{
         self,
@@ -49,6 +50,7 @@ const NO_ID_IN_TITLE: &str =
     "Bob found no ID in that title; give the task an ID first";
 const TEMPLATE_TASK: &str =
     "a template makes this task once per row, so no one link can name it";
+const NOT_PROSE: &str = "a link inside a comment or math does not work";
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct PickerKind {
@@ -742,6 +744,9 @@ impl Picker<'_> {
                 if !capture_links::is_block_link_at(&visible, start, end) {
                     return Err(because("a link cannot go here"));
                 }
+                if !LiveProse::read(&visible).holds(start) {
+                    return Err(because(NOT_PROSE));
+                }
                 scope
                     .unclaimed(
                         target,
@@ -853,6 +858,10 @@ impl Picker<'_> {
                 Some(DraftRef::Anchor { block_id }) => Some(block_id.clone()),
                 _ => None,
             }));
+        }
+        if let Aim::Link(_) = &self.aim {
+            // A link ignores case, and every suggestion is lowercase.
+            used = used.iter().map(|id| id.to_ascii_lowercase()).collect();
         }
         let used = used.iter().map(String::as_str).collect();
         capture_block_ids::suggest_ids_with_used(target.text, '^', &used)

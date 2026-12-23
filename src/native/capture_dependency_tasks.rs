@@ -26,7 +26,8 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::{
-    capture_block_ids, capture_tasks, is_always_excluded_note_directory_name,
+    block_links, capture_block_ids, capture_tasks,
+    is_always_excluded_note_directory_name,
     note_tasks::{self, TaskStatusType},
     task_complete, task_dependencies, task_fields, task_instants,
     task_relations, vault_cache,
@@ -34,8 +35,8 @@ use super::{
 };
 
 pub(crate) const DEPENDENCY_TASK_NAMESPACE: &str = "dependency-task-facts";
-const DEPENDENCY_TASK_SCHEMA: u32 = 2;
-const DEPENDENCY_TASK_INPUT: &[u8] = b"dependency-task-facts-v2";
+const DEPENDENCY_TASK_SCHEMA: u32 = 3;
+const DEPENDENCY_TASK_INPUT: &[u8] = b"dependency-task-facts-v3";
 
 #[cfg(test)]
 thread_local! {
@@ -132,6 +133,10 @@ pub(crate) struct DependencyTaskResult {
     pub(crate) settings: note_tasks::NoteTaskSettings,
     /// All source block IDs per note, including non-task anchors.
     pub(crate) used_block_ids: HashMap<String, Vec<String>>,
+    /// The IDs a block link opens besides `used_block_ids`, those on quoted
+    /// lines, for the notes that have any. `None` marks a note whose IDs an
+    /// unclosed fence may hide.
+    pub(crate) quoted_block_ids: HashMap<String, Option<Vec<String>>>,
 }
 
 /// Exact task identity used by dependency completion: vault-relative note
@@ -143,6 +148,8 @@ struct DependencyTaskFileFact {
     /// Every block ID in the note, including non-task anchors, so an
     /// ID-less task receives the same suggestions on a cache hit.
     used_block_ids: Vec<String>,
+    /// See [`block_links::quoted_block_ids`].
+    quoted_block_ids: Option<Vec<String>>,
     tasks: Vec<DependencyTaskFact>,
 }
 
@@ -262,6 +269,7 @@ fn discover_with_archive_policy(
 
     let mut tasks = Vec::new();
     let mut used_block_ids = HashMap::new();
+    let mut quoted_block_ids = HashMap::new();
     for (relative, mut fact_vec) in facts_by_path {
         let Some(file_fact) = fact_vec.pop() else {
             continue;
@@ -270,6 +278,10 @@ fn discover_with_archive_policy(
         let note_path = display_path(&relative);
         let locator = locator_for(&index, &relative);
         used_block_ids.insert(note_path.clone(), file_fact.used_block_ids);
+        if file_fact.quoted_block_ids != Some(Vec::new()) {
+            quoted_block_ids
+                .insert(note_path.clone(), file_fact.quoted_block_ids);
+        }
         tasks.extend(file_fact.tasks.into_iter().map(|task| DependencyTask {
             note_path: note_path.clone(),
             locator: locator.clone(),
@@ -315,6 +327,7 @@ fn discover_with_archive_policy(
         basenames,
         settings,
         used_block_ids,
+        quoted_block_ids,
     }
 }
 
@@ -443,6 +456,10 @@ fn parse_dependency_task_file(
         })
         .collect();
     Ok(DependencyTaskFileFact {
+        quoted_block_ids: block_links::quoted_block_ids(
+            contents,
+            &scan.markdown,
+        ),
         used_block_ids,
         tasks,
     })
@@ -1227,7 +1244,7 @@ mod tests {
         let temp = vault_fixture();
         write_file(
             &temp.path().join("work.md"),
-            "- [ ] #task Work ^work\n  - ⛓️ **DEPENDS ON:** [[#^base]]\n  - 🪢 **LINKS:** [[#^base|follow-up of]]\n- [ ] #task Base ^base\n",
+            "- [ ] #task Work ^work\n  - ⛓️ **DEPENDS ON:** [[#^base]]\n  - 🪢 **LINKS:** [[#^base|follow-up of]]\n- [ ] #task Base ^base\n\n> Quote ^quote\n",
         );
         age_file(&temp.path().join("work.md"));
         let cache_home = temp.path().join("cache");
@@ -1242,6 +1259,11 @@ mod tests {
         assert_eq!(
             cold.used_block_ids["work.md"],
             vec![String::from("work"), String::from("base")]
+        );
+        assert_eq!(
+            cold.quoted_block_ids["work.md"],
+            Some(vec![String::from("quote")]),
+            "only a link reaches a quoted line"
         );
         let work = cold
             .tasks

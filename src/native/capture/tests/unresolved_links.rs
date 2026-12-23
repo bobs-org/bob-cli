@@ -153,9 +153,23 @@ fn protected_text_is_not_a_link() {
         "See <!-- [[bob#^nope]] --> here",
         "Fix it @bob\n```sase\nread [[bob#^nope]] first\n```",
         "Fix it @bob %sase:read [[bob#^nope]] first",
+        "See $[[bob#^nope]]$ here",
+        "See %%one two\n- [[bob#^nope]]\n- three%%",
     ] {
         let fixture = vault();
         assert_eq!(warned(&fixture, draft), [""; 0], "{draft}");
+    }
+    // Next to protected text, or between two prices, a link is live.
+    for draft in [
+        "See %%one%% [[bob#^nope]]",
+        "See %%one two\n- three%% [[bob#^nope]]",
+        "Pay $5 for [[bob#^nope]] or $6 each",
+    ] {
+        assert_eq!(
+            warned(&vault(), draft),
+            ["[[bob#^nope]] finds nothing. bob has no ^nope."],
+            "{draft}"
+        );
     }
 }
 
@@ -221,6 +235,37 @@ fn a_suggestion_needs_exactly_one_new_task() {
         ),
     ] {
         assert_eq!(warned(&vault(), draft), [message], "{draft}");
+    }
+}
+
+#[test]
+fn a_suggestion_must_open_the_new_task_alone() {
+    for (note_text, unique) in [
+        ("\n> Existing ^card\n", false),
+        ("- Existing ^CARD\n", false),
+        ("\n> Existing ^other\n", true),
+        ("\n```\nExisting ^card\n```\n", true),
+    ] {
+        let fixture = vault();
+        note(
+            &fixture,
+            "sase_bob.md",
+            &format!("## Tasks\n- [ ] #task Ship ^ship\n{note_text}"),
+        );
+        let batch = planned(
+            &fixture,
+            "Plan [[bob#^card]]\n\nThen [[bob#^CARD]] [[home#^card]]\n\nAdd @sase_bob^card",
+        );
+        let expected = ["bob", "home"].map(|typed| {
+            let advice = if unique {
+                "Did you mean [[sase_bob#^card]]?".to_string()
+            } else {
+                format!("{typed} has no ^card.")
+            };
+            format!("[[{typed}#^card]] finds nothing. {advice}")
+        });
+        assert_eq!(messages(&batch), expected, "{note_text}");
+        assert_eq!(batch.catalog_walks, 0, "{note_text}");
     }
 }
 

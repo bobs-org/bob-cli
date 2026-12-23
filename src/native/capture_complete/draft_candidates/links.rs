@@ -4,8 +4,12 @@
 //! up on that one task: the note is spelled for the notes this capture
 //! creates, nothing else in the vault or the draft claims the ID, and a later
 //! move in the draft is followed to where it leaves the task.
+//!
+//! Capture selects the task to move by its exact ID. A link ignores case, so
+//! only address checks use [`same_block_id`].
 
 use std::{
+    cell::OnceCell,
     collections::HashSet,
     fs,
     path::{Path, PathBuf},
@@ -13,6 +17,7 @@ use std::{
 
 use super::{super::relationship_owner::PickerDraft, DraftTask, Reach};
 use crate::native::{
+    block_links::{same_block_id, NoteBlocks},
     capture,
     capture_dependency_tasks::DependencyTaskResult,
     capture_language::{
@@ -22,8 +27,7 @@ use crate::native::{
     capture_project_note::project_note_basename,
     capture_task_wikilinks::LinkNotes,
     collect_done::{
-        block_ids_in_markdown, leading_indent_len, task_block_end,
-        trailing_block_id_in_line,
+        leading_indent_len, task_block_end, trailing_block_id_in_line,
     },
     records::stem::record_stem,
     task_dependencies::block_link_spans,
@@ -36,6 +40,8 @@ struct KnownMove {
     id: String,
     from: String,
     to: String,
+    /// The IDs in the block of a vault task it takes along, once asked for.
+    carried: OnceCell<NoteBlocks>,
 }
 
 /// Where a link to a draft task points.
@@ -162,22 +168,34 @@ impl<'a> LinkScope<'a> {
     }
 
     fn free_in_vault(&self, note: &str, id: &str) -> Result<(), String> {
-        match self.discovered.used_block_ids.get(note) {
-            Some(used) if used.iter().any(|used| used == id) => {
-                Err(already_used(id, note))
-            }
-            Some(_) => Ok(()),
-            // No inventory: either the note is new, or it could not be read
-            // and nothing can be said about its IDs.
-            None if !self.discovered.index.contains(Path::new(note))
-                && self.bob_dir.join(note).symlink_metadata().is_err() =>
-            {
-                Ok(())
-            }
-            None => {
-                Err(format!("Bob could not read {note} to check ^{id} there"))
-            }
+        if self.vault_ids(note).any(|used| same_block_id(used, id)) {
+            return Err(already_used(id, note));
         }
+        if self.discovered.used_block_ids.contains_key(note) {
+            return match self.discovered.quoted_block_ids.get(note) {
+                Some(None) => Err(format!(
+                    "an unclosed code block in {} may hide another ^{id}",
+                    stem(note)
+                )),
+                _ => Ok(()),
+            };
+        }
+        // No inventory: either the note is new, or it could not be read and
+        // nothing can be said about its IDs.
+        let new = !self.discovered.index.contains(Path::new(note))
+            && self.bob_dir.join(note).symlink_metadata().is_err();
+        new.then_some(()).ok_or_else(|| unread(id, note))
+    }
+
+    /// Every ID the vault scan found in `note` that a link opens.
+    fn vault_ids(&self, note: &str) -> impl Iterator<Item = &String> {
+        let quoted = self.discovered.quoted_block_ids.get(note);
+        self.discovered
+            .used_block_ids
+            .get(note)
+            .into_iter()
+            .chain(quoted.and_then(Option::as_ref))
+            .flatten()
     }
 
     /// Check that no other block of the edited draft, and none it moves in,
@@ -191,7 +209,8 @@ impl<'a> LinkScope<'a> {
         tasks: &[DraftTask<'_>],
     ) -> Result<(), String> {
         let here = |item: usize, home: String, id: &str| {
-            id == address.id && self.settle(item, home, id).0 == address.note
+            same_block_id(id, &address.id)
+                && self.settle(item, home, id).0 == address.note
         };
         let another_task = tasks.iter().any(|task| {
             task.at != target.at
@@ -210,58 +229,76 @@ impl<'a> LinkScope<'a> {
                     None => home,
                 };
                 home == address.note
-                    && authored_anchors(item).any(|id| id == address.id)
+                    && authored_anchors(item)
+                        .any(|id| same_block_id(&id, &address.id))
             });
-        let moved_in = self.moves.iter().enumerate().any(|(index, step)| {
-            step.to == address.note
-                && !address.through.contains(&index)
-                && (step.id == address.id || self.carries(index, &address.id))
-        });
-        if another_task || another_block || moved_in {
+        let mut taken = another_task || another_block;
+        for (index, step) in self.moves.iter().enumerate() {
+            if step.to == address.note && !address.through.contains(&index) {
+                taken = taken
+                    || same_block_id(&step.id, &address.id)
+                    || self.carries(index, &address.id)?;
+            }
+        }
+        if taken {
             return Err(already_used(&address.id, &address.note));
         }
         Ok(())
     }
 
-    /// Whether the vault task a move takes along has `^id` below it.
-    fn carries(&self, index: usize, id: &str) -> bool {
+    /// Whether the vault task a move takes along has `^id` in its block, or
+    /// why Bob cannot tell.
+    fn carries(&self, index: usize, id: &str) -> Result<bool, String> {
         let mut origin = &self.moves[index];
         for earlier in self.moves[..index].iter().rev() {
             if earlier.to == origin.from && earlier.id == origin.id {
                 origin = earlier;
             }
         }
-        let listed = self
-            .discovered
-            .used_block_ids
-            .get(&origin.from)
-            .is_some_and(|used| used.iter().any(|used| used == id));
+        // Most notes do not hold the ID at all, so few are read again.
+        let hidden = matches!(
+            self.discovered.quoted_block_ids.get(&origin.from),
+            Some(None)
+        );
+        if !hidden
+            && !self
+                .vault_ids(&origin.from)
+                .any(|used| same_block_id(used, id))
+        {
+            return Ok(false);
+        }
         let task = self.discovered.tasks.iter().find(|task| {
             task.note_path == origin.from
                 && task.block_id.as_deref() == Some(&origin.id)
         });
-        let Some(task) = task.filter(|_| listed) else {
-            return false;
+        let Some(task) = task else {
+            return Ok(false);
         };
-        // The inventory is per note, so only the note says what is nested.
-        let Ok(contents) =
-            fs::read_to_string(self.bob_dir.join(&task.note_path))
-        else {
-            return true;
+        origin
+            .carried
+            .get_or_init(|| self.block_of(&task.note_path, task.line))
+            .count(id)
+            .map(|count| count > 0)
+            .ok_or_else(|| unread(id, &origin.from))
+    }
+
+    /// The IDs in the block that starts at the one-based `line`. The
+    /// inventory is per note, so only the note says what is nested.
+    fn block_of(&self, note: &str, line: usize) -> NoteBlocks {
+        let Ok(contents) = fs::read_to_string(self.bob_dir.join(note)) else {
+            return NoteBlocks::Unknown;
         };
         let lines: Vec<&str> = contents.split_inclusive('\n').collect();
-        let start = task.line - 1;
-        let Some(line) = lines.get(start) else {
-            return true;
+        let start = line - 1;
+        let Some(first) = lines.get(start) else {
+            return NoteBlocks::Unknown;
         };
-        let end = task_block_end(&lines, start, leading_indent_len(line));
-        block_ids_in_markdown(&lines[start..end].concat())
-            .iter()
-            .any(|found| found == id)
+        let end = task_block_end(&lines, start, leading_indent_len(first));
+        NoteBlocks::read(&lines[start..end].concat())
     }
 
     /// IDs a suggestion for a task in `note` must keep clear of, beyond the
-    /// ones every picker avoids.
+    /// ones every picker avoids. A link to any of them ignores case.
     pub(super) fn avoided(
         &self,
         note: &str,
@@ -269,9 +306,9 @@ impl<'a> LinkScope<'a> {
     ) -> HashSet<String> {
         let mut avoided = self.named.clone();
         avoided.extend(parsed.items.iter().flat_map(authored_anchors));
+        avoided.extend(self.vault_ids(note).cloned());
         for step in self.moves.iter().filter(|step| step.to == note) {
-            let used = self.discovered.used_block_ids.get(&step.from);
-            avoided.extend(used.into_iter().flatten().cloned());
+            avoided.extend(self.vault_ids(&step.from).cloned());
         }
         avoided
     }
@@ -283,6 +320,10 @@ fn stem(note: &str) -> &str {
 
 fn already_used(id: &str, note: &str) -> String {
     format!("^{id} is already used in {}", stem(note))
+}
+
+fn unread(id: &str, note: &str) -> String {
+    format!("Bob could not read {note} to check ^{id} there")
 }
 
 /// Moves whose source and destination the draft spells out, in the order
@@ -303,6 +344,7 @@ fn known_moves(draft: &PickerDraft) -> Vec<KnownMove> {
                 id: source.block_id.clone(),
                 from: capture::route_label(&source.route),
                 to: to.clone(),
+                carried: OnceCell::new(),
             })
         })
         .collect();
@@ -323,6 +365,7 @@ fn known_moves(draft: &PickerDraft) -> Vec<KnownMove> {
             id,
             from: capture::route_label(from),
             to: capture::route_label(to),
+            carried: OnceCell::new(),
         }));
     }
     moves.sort_by_key(|step| step.item);
