@@ -142,7 +142,8 @@ pub(super) struct Form {
 
 /// A form and the write behind it.
 pub(super) struct Filing {
-    pub(super) found: ResolvedTask,
+    /// The question as `vault` finds it.
+    pub(super) asked: ResolvedTask,
     pub(super) form: Form,
     /// Names the question after the write, which may give it a block ID.
     locator: String,
@@ -206,6 +207,7 @@ pub(super) fn file_answer(
 ) -> Result<Filed, AgentsError> {
     let mut changed = String::new();
     for _ in 0..MAX_ATTEMPTS {
+        let vault = &vault.with_queue()?;
         let filing = plan_filing(vault, questions, input, now)?;
         refuse_incomplete(&filing, input)?;
         before_write();
@@ -296,7 +298,9 @@ pub(super) fn plan_filing(
     input: &FileInput,
     now: NaiveDateTime,
 ) -> Result<Filing, AgentsError> {
-    let found = vault.resolve_question_anywhere(questions, &input.locator)?;
+    let asked = vault.resolve_question_anywhere(questions, &input.locator)?;
+    let found = vault.in_its_file(&asked)?;
+    vault.agents().check_no_id_queued(&asked, &found)?;
     let held = held_answer(&found)?;
     let block_id = match &found.task.block_id {
         Some(id) => id.clone(),
@@ -396,7 +400,7 @@ pub(super) fn plan_filing(
         (form.ready, &form.topic, place.path())
     else {
         return Ok(Filing {
-            found,
+            asked,
             form,
             locator,
             staged: Vec::new(),
@@ -476,7 +480,7 @@ pub(super) fn plan_filing(
         })
         .collect();
     Ok(Filing {
-        found,
+        asked,
         form,
         locator,
         staged,

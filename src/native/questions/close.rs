@@ -272,7 +272,7 @@ pub(crate) fn unfiled_draft_answer(
     let (form, form_error) = split_form(&typed.form);
     Ok(UnfiledCloses {
         questions: vec![UnfiledQuestion {
-            fix: Some(repair_command(root, &question, &answer)),
+            fix: Some(repair_command(&vault, &question, &answer)),
             question,
         }],
         form,
@@ -526,7 +526,7 @@ impl Close<'_, '_> {
             fix: self
                 .before
                 .is_some()
-                .then(|| repair_command(vault.root(), &question, &answer)),
+                .then(|| repair_command(vault, &question, &answer)),
             question,
         }
     }

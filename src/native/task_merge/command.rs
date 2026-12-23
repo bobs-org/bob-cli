@@ -1,6 +1,7 @@
 //! CLI shell for the pure task-merge planner.
 
 use std::{
+    cell::OnceCell,
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,
     iter,
@@ -15,7 +16,8 @@ use crate::native::{
     capture_drawers,
     capture_language::DrawerSelector,
     collect_done::link_repair_markdown_files,
-    config, env as bob_env, note_tasks, pomodoro,
+    config::{self, PlanConfig},
+    env as bob_env, note_tasks, pomodoro,
     style::Styler,
     task_command_shell::{self, TaskCommandShell},
     task_complete::SuccessorSelection,
@@ -30,6 +32,7 @@ use crate::native::{
 
 use super::{
     plan::plan_task_merge,
+    question::target_is_question,
     types::{
         DailyNoteReadState, MergeContainer, MergeContext, MergeError,
         MergeGesture, MergeOutcome, MergePlan, MergeRelationPolicy,
@@ -403,6 +406,7 @@ fn finalize_selection(
     Ok(SuccessorSelection::Keys(mapped.into_iter().collect()))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn merge_context<'a>(
     snapshot: &'a VaultSnapshot,
     vault: &Path,
@@ -411,6 +415,8 @@ fn merge_context<'a>(
     drawer_catalog: &'a BTreeMap<String, capture_drawers::DrawerCatalogRecord>,
     relation_policy: &'a MergeRelationPolicy,
     successor_labels: &'a [config::relations::CancelLabel],
+    (sources, target): (&[TaskLocator], &MergeContainer),
+    plan_config: &OnceCell<PlanConfig>,
 ) -> (MergeContext<'a>, PathBuf) {
     let daily_abs = pomodoro::day_file_for(vault);
     let daily_rel = daily_abs
@@ -424,7 +430,19 @@ fn merge_context<'a>(
         stamp: crate::native::task_log_stamp::task_log_stamp(now),
         close_minute: Some(now),
         target_born_in_gesture: false,
-        target_is_question: false,
+        target_is_question: target_is_question(
+            snapshot,
+            note_index,
+            task_settings,
+            sources,
+            target,
+            || {
+                plan_config.get_or_init(|| {
+                    config::load_plan_config(&config::config_path())
+                        .unwrap_or_default()
+                })
+            },
+        ),
         daily_path: daily_rel.clone(),
         daily_read: DailyNoteReadState::NotRead,
         task_settings,
@@ -433,7 +451,6 @@ fn merge_context<'a>(
         relation_policy: *relation_policy,
         successor_labels,
     };
-    let _ = snapshot;
     (context, daily_rel)
 }
 
@@ -474,6 +491,8 @@ fn plan_once(
         &drawer_catalog,
         &relation_policy,
         &relation_settings.successor_labels,
+        (&sources, &container),
+        &OnceCell::new(),
     );
     let request = MergeRequest {
         sources,
@@ -585,6 +604,7 @@ fn execute_live(
     let started = Instant::now();
     let mut applied = Vec::new();
     let mut partial = false;
+    let plan_config = OnceCell::new();
     loop {
         let scan = match scan_vault(&report.vault) {
             Ok(scan) => scan,
@@ -632,6 +652,8 @@ fn execute_live(
             &drawer_catalog,
             &relation_policy,
             &relation_settings.successor_labels,
+            (&sources, &container),
+            &plan_config,
         );
         let initial = MergeRequest {
             sources,

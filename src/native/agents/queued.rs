@@ -18,7 +18,7 @@ use super::{
     bind::{add_block_id, BindPlan, Pickup},
     links::agent_link_spans,
     refuse::RefusePlan,
-    requests::{self, waiting, NOTE_QUEUE_PENDING},
+    requests::{self, waiting, ResolvedTask, NOTE_QUEUE_PENDING},
     store::{clock_at, write_failed, AgentsError, AgentsVault},
 };
 use crate::native::{
@@ -280,9 +280,72 @@ impl AgentsVault {
             .is_some_and(|queued| queued.changes(path, line))
     }
 
+    /// A task found among the notes with everything queued in them, as its
+    /// file has it. A write must start from the file, or it would put queued
+    /// changes in the note.
+    pub(in crate::native) fn in_its_file(
+        &self,
+        found: &ResolvedTask,
+        settings: &NoteTaskSettings,
+    ) -> Result<ResolvedTask, AgentsError> {
+        let path = requests::slash_path(&found.relative);
+        let Some((file, line)) = self
+            .queued
+            .as_deref()
+            .and_then(|queued| queued.in_file(&path, found.task.line_index))
+        else {
+            return Ok(found.clone());
+        };
+        let scan = note_tasks::scan(file, settings);
+        let task = line
+            .and_then(|line| scan.task_at(line).cloned())
+            .ok_or_else(on_its_way)?;
+        Ok(ResolvedTask {
+            relative: found.relative.clone(),
+            contents: file.to_owned(),
+            task,
+            scan,
+            note_index: found.note_index.clone(),
+        })
+    }
+
+    /// Refuse to give a task a block ID of its own while something queued is
+    /// to give it one. `found` is the task with everything queued in its
+    /// note, `in_file` the same task as its file has it.
+    pub(in crate::native) fn check_no_id_queued(
+        &self,
+        found: &ResolvedTask,
+        in_file: &ResolvedTask,
+    ) -> Result<(), AgentsError> {
+        let Some(queued) = self.queued.as_deref() else {
+            return Ok(());
+        };
+        if in_file.task.block_id.is_some() {
+            return Ok(());
+        }
+        if found.task.block_id.is_some() {
+            return Err(on_its_way());
+        }
+        let digest = requests::intent_digest(
+            &found.contents,
+            &found.task,
+            &self.folder,
+            &found.scan,
+        );
+        let path = requests::slash_path(&found.relative);
+        match queued.stuck_on(&path, None, &digest) {
+            Some(stuck) => Err(pending(waiting(&stuck.reason, stuck.is_held))),
+            None => Ok(()),
+        }
+    }
+
     /// The one-based line of the file for one of the notes with everything
     /// queued in them.
-    pub(super) fn file_line(&self, path: &str, line: usize) -> usize {
+    pub(in crate::native) fn file_line(
+        &self,
+        path: &str,
+        line: usize,
+    ) -> usize {
         self.queued.as_deref().map_or(line, |queued| {
             queued.line_in_file(path, line.saturating_sub(1)) + 1
         })

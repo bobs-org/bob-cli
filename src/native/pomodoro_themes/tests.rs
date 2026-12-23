@@ -583,7 +583,7 @@ fn shared_vectors_cover_suggest_and_task_field() {
             }
             cfg.exempt = config.exempt.clone();
         }
-        let mut resolver = HomeResolver::new(IndexedHomeSource::new(
+        let mut resolver = HomeResolver::new(IndexedHomeSource::from_notes(
             &note_index,
             &vectors.suggest.notes,
         ));

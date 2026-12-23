@@ -714,12 +714,8 @@ fn check_lists_what_filing_can_repair() {
             )
         })
         .collect();
-    let editor = format!(
-        "${{EDITOR:-vi}} +6 '{}'",
-        fs::canonicalize(bob.path("asks.md"))
-            .expect("path")
-            .display()
-    );
+    let editor =
+        format!("${{EDITOR:-vi}} +6 '{}'", bob.path("asks.md").display());
     assert_eq!(
         facts,
         [

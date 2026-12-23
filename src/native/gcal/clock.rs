@@ -105,7 +105,7 @@ mod tests {
         notes.insert(PathBuf::from("2026/20261030.md"), "# Day\n".to_string());
         let index = NoteIndex::from_paths(notes.keys().cloned());
         let mut resolver =
-            HomeResolver::new(IndexedHomeSource::new(&index, &notes));
+            HomeResolver::new(IndexedHomeSource::from_notes(&index, &notes));
         let daily = Path::new("2026/20261030.md");
 
         let (inherited, root_only) = resolve_listed_clock(
@@ -160,7 +160,7 @@ mod tests {
         notes.insert(PathBuf::from("2026/20261030.md"), "# Day\n".to_string());
         let index = NoteIndex::from_paths(notes.keys().cloned());
         let mut resolver =
-            HomeResolver::new(IndexedHomeSource::new(&index, &notes));
+            HomeResolver::new(IndexedHomeSource::from_notes(&index, &notes));
         // A list hit resolves type rules; inject them so the test never
         // reads the developer's real config.
         resolver.set_type_rules(TypeRules::default());

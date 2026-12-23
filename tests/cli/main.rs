@@ -58,6 +58,8 @@ mod prose_snapshot;
 mod question_closing;
 mod question_drafts;
 mod question_filing;
+mod question_merge;
+mod question_queue;
 mod question_type;
 mod questions;
 mod reading_queue;

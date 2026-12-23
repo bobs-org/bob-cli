@@ -804,6 +804,10 @@ the input of the next. A record that is ahead of its note has `queued: true`.
 Line numbers are the exception. Those in reports, and the one in `requests -l`,
 always count the lines of the file as it is now.
 
+[`bob questions`](questions.md#list) reads the notes the same way. Its writes are never
+queued: an agent that claimed a question can [answer it](questions.md#answering) by the
+block ID it was given, and the answer goes straight into the note.
+
 ### When a change has to wait {#queued-waits}
 
 A queued change can be [held](vault-git-sync.md#held-changes) for an answer, for
@@ -814,6 +818,8 @@ commands see.
 | --- | --- |
 | An anchor or claim is held or cannot be made yet | `requests` leaves its request out and says why in `warnings[]`. A targeted read still finds the task by any locator its note has |
 | You run `anchor`, `refuse`, or `bind` on such a task | Exit 1 (`note_queue_pending`). Answer it in [`bob conflicts`](conflicts.md) |
+| You answer, show, or file a question by a block ID that is held or cannot be made yet | Exit 1 (`note_queue_pending`) |
+| You [file](questions.md#filing) a question that is still to get its queued block ID | Exit 1 (`note_queue_pending`). Try again after the next sync |
 | A bind by hand names a task with a queued change | Exit 1 (`note_queue_pending`), unless it [adopts](#claim) the queued claim |
 | Another claim of the task is still queued | Exit 2 (`request_conflict`), unless `-U` names its agent |
 | The claim was dismissed | `requests` leaves the request out, and the same claim exits 2 (`request_conflict`) |

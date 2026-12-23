@@ -1492,7 +1492,7 @@ fn is_theme_name_span(span: &CaptureParseSpan) -> bool {
 /// Decode one `task_type` span's marker token with the shared lexer: the
 /// returned marker carries the decoded name for identity plus the authored
 /// byte ranges for highlighting, or `None` for incomplete/invalid tokens.
-fn task_type_marker(
+pub(crate) fn task_type_marker(
     raw: &str,
     span_start: usize,
 ) -> Option<capture_language::TypeMarker> {

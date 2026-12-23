@@ -610,7 +610,7 @@ mod tests {
             })
             .collect::<BTreeMap<_, _>>();
         let index = NoteIndex::from_paths(notes.keys().cloned());
-        let source = IndexedHomeSource::new(&index, &notes);
+        let source = IndexedHomeSource::from_notes(&index, &notes);
         let mut resolver = HomeResolver::new(source);
         plan_coalesce(
             contents,

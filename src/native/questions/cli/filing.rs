@@ -20,7 +20,7 @@ use super::{
 };
 use crate::native::{
     agent_signature::{agent_present, resolve_agent_for_records},
-    agents::store::{lock_vault_for, AgentsError},
+    agents::store::AgentsError,
     env as bob_env,
     style::{pad_right, terminal_width, truncate, Styler},
 };
@@ -93,7 +93,8 @@ pub(crate) fn file_command() -> ClapCommand {
              ${{XDG_RUNTIME_DIR:-/tmp}}/bob_sync.lock\n\n\
              Exit codes:\n  \
              0  filed, updated, or nothing to change; or showed the form\n  \
-             1  vault I/O failure, lock busy, or a note kept changing\n  \
+             1  vault I/O failure, lock busy, a note kept changing, or a \
+             queued change is in the way\n  \
              2  usage or configuration error, not a question, or something \
              is still missing\n  \
              3  --expect does not match the current answer\n\n\
@@ -165,7 +166,7 @@ fn execute_check(matches: &ArgMatches) -> Result<Output, AgentsError> {
     let enabled = questions.is_some();
     let report = match questions {
         Some(mut questions) => check_questions(
-            &vault,
+            &vault.for_reading()?,
             &mut questions,
             bob_env::current_datetime().date(),
         )?,
@@ -209,9 +210,10 @@ fn execute_file(matches: &ArgMatches) -> Result<Output, AgentsError> {
     refuse_agent()?;
     let styler = Styler::detect();
     if matches.get_flag("dry-run") {
+        let vault = vault.for_reading()?;
         let now = bob_env::current_datetime();
         let filing = plan_filing(&vault, &mut questions, &input, now)?;
-        let question = vault.describe(&questions, &filing.found, now.date());
+        let question = vault.describe(&questions, &filing.asked, now.date());
         let human = form_text(&filing.form, &question, &styler);
         return Ok(Output::done(
             json!({
@@ -224,9 +226,10 @@ fn execute_file(matches: &ArgMatches) -> Result<Output, AgentsError> {
             human,
         ));
     }
-    let _lock = lock_vault_for("bob questions")?;
+    let _lock = vault.lock()?;
     let now = bob_env::current_datetime();
     let filed = file_answer(&vault, &mut questions, &input, now, || {})?;
+    let vault = vault.with_queue()?;
     let found =
         vault.resolve_question_anywhere(&mut questions, &filed.locator)?;
     let question = vault.describe(&questions, &found, now.date());

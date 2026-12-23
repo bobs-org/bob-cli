@@ -95,7 +95,7 @@ Environment:
 
 Exit codes:
   0  answered, replaced, or already the same
-  1  vault I/O failure, lock busy, or the note kept changing
+  1  vault I/O failure, lock busy, the note kept changing, or a queued change is in the way
   2  usage or configuration error, not an open question, or an answer that may not be replaced
   3  --replace does not match the current answer
 
@@ -209,7 +209,7 @@ Environment:
 
 Exit codes:
   0  filed, updated, or nothing to change; or showed the form
-  1  vault I/O failure, lock busy, or a note kept changing
+  1  vault I/O failure, lock busy, a note kept changing, or a queued change is in the way
   2  usage or configuration error, not a question, or something is still missing
   3  --expect does not match the current answer
 
@@ -221,7 +221,7 @@ See docs/questions.md.
 List open questions, answered ones first (default)
 
 ```text title="bob questions list --help"
-List every open question task: answered ones first, then the longest waiting. Each row shows the question's age, its note, and its answer. --task shows one question in any lane, with its full answer and the digest that --replace needs. The command is read-only. Bare `bob questions` runs it.
+List every open question task: answered ones first, then the longest waiting. Each row shows the question's age, its note, and its answer. --task shows one question in any lane, archived ones included, with its full answer and the digest that --replace needs. The command is read-only. Bare `bob questions` runs it.
 
 Usage: bob questions list [OPTIONS]
 
@@ -257,7 +257,7 @@ Environment:
 
 Exit codes:
   0  listed (possibly empty), or found the question
-  1  vault I/O failure
+  1  vault I/O failure, or a queued change is in the way
   2  usage or configuration error, or --task is not a question
 
 See docs/questions.md.

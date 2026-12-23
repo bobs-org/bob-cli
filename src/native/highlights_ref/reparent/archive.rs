@@ -502,6 +502,7 @@ fn transplant_between_archives(
         new_dependency_id: new_dep,
         destination_section: Some(month),
         status_symbol: located.mark,
+        written_type: None,
     }];
 
     Ok(ArchivePlan {

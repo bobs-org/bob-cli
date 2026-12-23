@@ -1587,6 +1587,7 @@ fn build_result_inner(
             bob_dir,
             &field,
             role,
+            editor_item.as_ref().map(|item| (raw_text, item)),
             &mut candidates,
         )?;
     }

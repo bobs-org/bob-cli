@@ -410,6 +410,132 @@ fn moving_a_question_first_does_not_free_it() {
     assert_eq!(status(&bob, "home.md", "ask"), 'x');
 }
 
+/// `^ask` with a subtask that is a question too, and one that is not.
+const MOVABLE: &str = "\
+---
+type: \"[[area]]\"
+task_type: QUESTION
+---
+## Tasks
+
+- [ ] #task What is next [created:: 2026-12-22] ^ask
+  - [ ] #task Which one? ^which
+  - [ ] #task Buy it [type:: BUILD] ^buy
+";
+
+/// Both commands that move a task from `asks.md` to `note`.
+fn moves(note: &str) -> [(&'static str, Vec<String>); 2] {
+    let owned =
+        |args: &[&str]| args.iter().map(|arg| arg.to_string()).collect();
+    let draft = format!("@asks+ask > @{note}");
+    [
+        (
+            "task-move",
+            owned(&[
+                "task", "move", "asks", note, "-b", "ask", "-o", "-f", "json",
+            ]),
+        ),
+        ("capture", owned(&capture(&[], &draft))),
+    ]
+}
+
+fn run_move(bob: &Bob, args: &[String]) {
+    let args = args.iter().map(String::as_str).collect::<Vec<_>>();
+    assert_success(&bob.run_as(None, &args));
+}
+
+/// The `#task` lines in `note`, without the review date a capture adds.
+fn task_lines(bob: &Bob, note: &str) -> Vec<String> {
+    bob.read(note)
+        .replace(" [fresh:: 2026-12-22]", "")
+        .lines()
+        .filter(|line| line.contains("#task"))
+        .map(|line| line.trim_start().to_string())
+        .collect()
+}
+
+#[test]
+fn a_question_moved_in_an_earlier_run_stays_a_question() {
+    for (name, args) in moves("home") {
+        let bob = bob(&format!("moved-{name}"));
+        bob.write("asks.md", MOVABLE);
+        run_move(&bob, &args);
+        assert_eq!(
+            task_lines(&bob, "home.md"),
+            [
+                "- [ ] #task What is next [type:: QUESTION] [created:: 2026-12-22] ^ask",
+                "- [ ] #task Which one? [type:: QUESTION] ^which",
+                "- [ ] #task Buy it [type:: BUILD] ^buy",
+            ],
+            "{name}"
+        );
+        // The task with its own type was never a question.
+        captured(&bob, "!home:buy");
+        for id in ["which", "ask"] {
+            let close = format!("!home:{id}");
+            let report = refused(&bob, &capture(&[], &close), 1);
+            assert_eq!(report["code"], REQUIRED, "{name}: {report}");
+            let question = &report["question_close"]["questions"][0];
+            assert_eq!(question["note"], "home.md", "{name}");
+            file(&bob, &format!("home:{id}"));
+            captured(&bob, &close);
+            assert_eq!(status(&bob, "home.md", id), 'x', "{name}");
+        }
+        assert_eq!(bob.ok(&["questions", "check"])["count"], 0, "{name}");
+    }
+}
+
+#[test]
+fn a_move_writes_no_type_the_new_note_already_gives() {
+    for (name, args) in moves("more") {
+        let bob = bob(&format!("moved-same-{name}"));
+        bob.write("asks.md", MOVABLE);
+        bob.write(
+            "more.md",
+            "---\ntype: \"[[area]]\"\ntask_type: QUESTION\n---\n## Tasks\n",
+        );
+        let before = task_lines(&bob, "asks.md");
+        run_move(&bob, &args);
+        assert_eq!(task_lines(&bob, "more.md"), before, "{name}");
+        refused(&bob, &capture(&[], "!more:ask"), 1);
+    }
+}
+
+#[test]
+fn a_moved_question_keeps_its_place_in_todays_pomodoros() {
+    const DAY: &str = "\
+## Pomodoros
+- [ ] () — QUESTION
+\t- [[asks#^ask]]
+- [ ] () — BUILD
+";
+    let config = format!("{QUESTIONS}{AGENT}{CONFIG}");
+    for (config, name, kept) in
+        [(config.as_str(), "on", true), (CONFIG, "off", false)]
+    {
+        for (way, args) in moves("work") {
+            let bob = bob_with(&format!("place-{name}-{way}"), config);
+            bob.write("asks.md", MOVABLE);
+            bob.write(
+                "work.md",
+                "---\ntype: \"[[area]]\"\ntask_type: BUILD\n---\n## Tasks\n",
+            );
+            bob.write("2026/20261222.md", DAY);
+            run_move(&bob, &args);
+            let day = bob.read("2026/20261222.md");
+            assert!(day.contains("[[work#^ask"), "{way}: {day}");
+            assert_eq!(
+                day.replace("[[work#^ask]]", "[[asks#^ask]]") == DAY,
+                kept,
+                "{way} with questions {name}: {day}"
+            );
+            // Without a `questions:` block the task takes the new note's type.
+            let task = task_lines(&bob, "work.md")[0].clone();
+            assert_eq!(task.contains("[type:: QUESTION]"), kept, "{task}");
+        }
+    }
+}
+
 #[test]
 fn a_question_that_is_not_saved_yet_cannot_be_finished() {
     let bob = bob("new");

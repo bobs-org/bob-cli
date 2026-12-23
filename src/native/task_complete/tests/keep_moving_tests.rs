@@ -316,7 +316,8 @@ fn assert_leaf(
     vector: &str,
 ) {
     let index = lp_index(notes);
-    let mut resolver = HomeResolver::new(IndexedHomeSource::new(&index, notes));
+    let mut resolver =
+        HomeResolver::new(IndexedHomeSource::from_notes(&index, notes));
     let contents = notes
         .get(Path::new(path))
         .unwrap_or_else(|| panic!("{vector}: missing {path}"));
@@ -387,7 +388,7 @@ fn lp16_generated_tag_page_does_not_change_leafness() {
     let notes = lp_notes();
     let index = NoteIndex::from_paths(notes.keys().cloned());
     let mut resolver =
-        HomeResolver::new(IndexedHomeSource::new(&index, &notes));
+        HomeResolver::new(IndexedHomeSource::from_notes(&index, &notes));
     assert!(
         is_leaf_project(
             &mut resolver,

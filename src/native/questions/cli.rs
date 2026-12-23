@@ -22,7 +22,7 @@ use crate::native::{
     agent_signature::{
         resolve_agent_for_records, AgentSignature, AgentWarning,
     },
-    agents::store::{lock_vault_for, AgentsError},
+    agents::store::AgentsError,
     env as bob_env,
     style::{pad_right, terminal_width, truncate, Styler},
     task_log_stamp::task_log_stamp,
@@ -52,9 +52,10 @@ pub(crate) fn list_command() -> ClapCommand {
         .long_about(
             "List every open question task: answered ones first, then the \
              longest waiting. Each row shows the question's age, its note, \
-             and its answer. --task shows one question in any lane, with its \
-             full answer and the digest that --replace needs. The command is \
-             read-only. Bare `bob questions` runs it.",
+             and its answer. --task shows one question in any lane, archived \
+             ones included, with its full answer and the digest that \
+             --replace needs. The command is read-only. Bare `bob questions` \
+             runs it.",
         )
         .after_help(format!(
             "Examples:\n  \
@@ -67,7 +68,7 @@ pub(crate) fn list_command() -> ClapCommand {
              {ENVIRONMENT_HELP}\n\n\
              Exit codes:\n  \
              0  listed (possibly empty), or found the question\n  \
-             1  vault I/O failure\n  \
+             1  vault I/O failure, or a queued change is in the way\n  \
              2  usage or configuration error, or --task is not a question\n\n\
              See docs/questions.md."
         ))
@@ -113,7 +114,8 @@ pub(crate) fn answer_command() -> ClapCommand {
              ${{XDG_RUNTIME_DIR:-/tmp}}/bob_sync.lock\n\n\
              Exit codes:\n  \
              0  answered, replaced, or already the same\n  \
-             1  vault I/O failure, lock busy, or the note kept changing\n  \
+             1  vault I/O failure, lock busy, the note kept changing, or a \
+             queued change is in the way\n  \
              2  usage or configuration error, not an open question, or an \
              answer that may not be replaced\n  \
              3  --replace does not match the current answer\n\n\
@@ -291,7 +293,8 @@ fn execute_list(matches: &ArgMatches) -> Result<Output, AgentsError> {
     let today = bob_env::current_datetime().date();
     if let Some(locator) = matches.get_one::<String>("task") {
         let mut questions = questions.ok_or_else(questions_off)?;
-        let found = vault.resolve_question(&mut questions, locator)?;
+        let vault = vault.for_reading()?;
+        let found = vault.resolve_question_anywhere(&mut questions, locator)?;
         let question = vault.describe(&questions, &found, today);
         return Ok(Output::done(
             json!({
@@ -304,7 +307,9 @@ fn execute_list(matches: &ArgMatches) -> Result<Output, AgentsError> {
     }
     let enabled = questions.is_some();
     let scan = match questions {
-        Some(mut questions) => vault.open_questions(&mut questions, today)?,
+        Some(mut questions) => {
+            vault.for_reading()?.open_questions(&mut questions, today)?
+        }
         None => QuestionScan::default(),
     };
     let human = if enabled {
@@ -340,13 +345,14 @@ fn execute_answer(matches: &ArgMatches) -> Result<Output, AgentsError> {
     let vault = open_vault(matches)?;
     let mut questions = load_questions(&vault)?.ok_or_else(questions_off)?;
     let agent = answering_agent()?;
-    let _lock = lock_vault_for("bob questions")?;
+    let _lock = vault.lock()?;
     let now = bob_env::current_datetime();
     let author = Author {
         minute: &task_log_stamp(now),
         signer: agent.as_ref().map(|agent| agent.name.as_str()),
     };
     let action = write_answer(&vault, &mut questions, &input, author, || {})?;
+    let vault = vault.with_queue()?;
     let found = vault.resolve_question(&mut questions, &input.locator)?;
     let question = vault.describe(&questions, &found, now.date());
     let human = answer_text(action, &question, &Styler::detect());

@@ -19,6 +19,13 @@ field keeps its type, so no relocation happens. Frontmatter `parent:`,
 covers them. Type creations are never refused: the relocation always
 applies and the whole edit is written.
 
+A [question](questions.md#what-counts-as-a-question-task) keeps its type. When only
+the source note's chain makes a task a question, and the destination's would not,
+the move writes that type on the task line (`[type:: QUESTION]`). Its subtasks get
+the same treatment, and no other line changes. The task then has an explicit type,
+so its Task Link stays where it is. Without a `questions:` block no move writes a
+type.
+
 ## Command
 
 ```text

@@ -14,9 +14,9 @@ use crate::native::{
     task_complete::is_recurring_task_line,
     task_locator::TaskLocator,
     task_merge::{
-        plan_task_merge, DailyNoteReadState, MergeContainer, MergeContext,
-        MergeGesture, MergeOffer, MergeOutcome, MergeRecord,
-        MergeRelationPolicy, MergeRequest,
+        plan_task_merge, target_is_question, DailyNoteReadState,
+        MergeContainer, MergeContext, MergeGesture, MergeOffer, MergeOutcome,
+        MergeRecord, MergeRelationPolicy, MergeRequest,
     },
     task_move::VaultSnapshot,
     vault_links::NoteIndex,
@@ -129,9 +129,19 @@ pub(super) fn plan_relation_merges(
             ));
         }
         let label = group[0].label.clone();
+        let sources = vec![source_locator];
+        let target = MergeContainer::Task(target_locator);
+        let target_is_question = target_is_question(
+            &snapshot,
+            &note_index,
+            &settings,
+            &sources,
+            &target,
+            || ctx.plan_config(),
+        );
         let merge_request = MergeRequest {
-            sources: vec![source_locator],
-            target: MergeContainer::Task(target_locator),
+            sources,
+            target,
             label,
             gesture: MergeGesture::Label,
             selection: request.selection.clone(),
@@ -153,7 +163,7 @@ pub(super) fn plan_relation_merges(
             stamp: ctx.stamp.clone(),
             close_minute: Some(ctx.now),
             target_born_in_gesture,
-            target_is_question: false,
+            target_is_question,
             daily_path: daily_path.clone(),
             daily_read: day_read,
             task_settings: &settings,

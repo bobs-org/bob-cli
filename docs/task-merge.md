@@ -28,8 +28,9 @@ omit them from copied prose.
 
 T keeps its own [answer](task-anatomy.md#answer). When T is a question task with
 none, it adopts the first one a source holds. Any other answer is copied as an
-ordinary note. No merge gesture recognizes question tasks yet, so today every
-answer is copied as a note.
+ordinary note. `bob task merge`, capture's `>` and `<`, and merge labels all
+follow this. In a draft, T counts as the draft leaves it: a task that the same
+draft creates as a question, or gives that type, is one.
 
 > Merging S into a task T writes T first. S becomes one depth-1 req at the
 > end of T's reqs zone, and S's authored children are **copied** beneath it.

@@ -248,7 +248,10 @@ impl HomeFixture {
     }
 
     fn resolver(&self) -> HomeResolver<IndexedHomeSource<'_>> {
-        HomeResolver::new(IndexedHomeSource::new(&self.index, &self.notes))
+        HomeResolver::new(IndexedHomeSource::from_notes(
+            &self.index,
+            &self.notes,
+        ))
     }
 }
 

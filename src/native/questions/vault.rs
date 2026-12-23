@@ -1,10 +1,7 @@
 //! The vault a `bob questions` command works in, and one question in it as
 //! every form of the command reports it.
 
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use chrono::NaiveDate;
 use serde::Serialize;
@@ -18,6 +15,7 @@ use crate::native::{
     },
     collect_done::has_task_tag,
     note_tasks::{self, NoteTask, NoteTaskScan, NoteTaskSettings},
+    ob::MaintenanceLock,
     ref_tasks::task_mark,
     task_answer::content::{read_answer, AnswerDetail, TaskAnswer},
     task_instants::task_instants,
@@ -25,7 +23,16 @@ use crate::native::{
     vault_links::NoteIndex,
 };
 
+/// The command name in what waiting and recovering print.
+const COMMAND: &str = "bob questions";
+
 /// An open vault and its task settings.
+///
+/// On a server a claim, and the block ID it gives its task, can wait in the
+/// note queue for days. A vault opened [`Self::with_queue`] finds every
+/// question as it will be once the queue is empty, so the ID an agent was
+/// told works at once. Only finding is done there: a write starts from
+/// [`Self::in_its_file`], and every line number counts the lines of the file.
 pub(super) struct QuestionVault {
     agents: AgentsVault,
     settings: NoteTaskSettings,
@@ -99,6 +106,34 @@ impl QuestionVault {
         Ok(Self { agents, settings })
     }
 
+    /// The same vault with everything queued by now already in its notes.
+    pub(super) fn with_queue(&self) -> Result<Self, AgentsError> {
+        Ok(Self {
+            agents: self.agents.clone().with_queue()?,
+            settings: self.settings.clone(),
+        })
+    }
+
+    /// [`Self::with_queue`] for a command that only reads, which must not
+    /// meet half of a write.
+    pub(super) fn for_reading(&self) -> Result<Self, AgentsError> {
+        self.agents.settle_for(COMMAND)?;
+        self.with_queue()
+    }
+
+    /// Hold the vault lock for one write, and undo one that was cut short.
+    pub(super) fn lock(&self) -> Result<MaintenanceLock, AgentsError> {
+        self.agents.lock_for(COMMAND)
+    }
+
+    /// `found` as its file has it.
+    pub(super) fn in_its_file(
+        &self,
+        found: &ResolvedTask,
+    ) -> Result<ResolvedTask, AgentsError> {
+        self.agents.in_its_file(found, &self.settings)
+    }
+
     pub(super) fn root(&self) -> &Path {
         &self.agents.root
     }
@@ -125,9 +160,12 @@ impl QuestionVault {
         questions: &mut QuestionLookup,
         locator: &str,
     ) -> Result<ResolvedTask, AgentsError> {
-        let found =
-            requests::resolve_task(self.root(), &self.settings, locator)
-                .map_err(request_error)?;
+        let found = requests::resolve_task(
+            self.agents.notes(),
+            &self.settings,
+            locator,
+        )
+        .map_err(request_error)?;
         self.require_question(questions, found)
     }
 
@@ -138,11 +176,12 @@ impl QuestionVault {
         questions: &mut QuestionLookup,
         locator: &str,
     ) -> Result<ResolvedTask, AgentsError> {
-        let root = self.root();
+        let notes = self.agents.notes();
         let resolve = |paths: &[PathBuf]| {
-            requests::resolve_task_among(root, &self.settings, locator, paths)
+            requests::resolve_task_among(notes, &self.settings, locator, paths)
         };
-        let mut paths = requests::live_notes(root).map_err(request_error)?;
+        let mut paths =
+            requests::live_notes(self.root()).map_err(request_error)?;
         let found = match resolve(&paths) {
             Err(error) if error.code == "task_not_found" => {
                 paths.extend(self.archived_notes()?);
@@ -172,13 +211,13 @@ impl QuestionVault {
         if questions.is_question(&found.relative, line) {
             return Ok(found);
         }
+        let note = requests::slash_path(&found.relative);
         Err(AgentsError::refused(
             "not_a_question",
             format!(
-                "the task at {} line {} is not a question; only a task of \
-                 type {} can be answered",
-                requests::slash_path(&found.relative),
-                found.task.line_index + 1,
+                "the task at {note} line {} is not a question; only a task \
+                 of type {} can be answered",
+                self.agents.file_line(&note, found.task.line_index + 1),
                 questions.task_type()
             ),
         ))
@@ -267,7 +306,7 @@ impl QuestionVault {
         let index = NoteIndex::from_paths(relatives.iter().cloned());
         let mut warnings = Vec::new();
         for (path, relative) in paths.iter().zip(&relatives) {
-            let contents = match fs::read_to_string(path) {
+            let contents = match self.agents.notes().read_at(relative, path) {
                 Ok(contents) => contents,
                 Err(error) => {
                     warnings.push(format!(
@@ -335,12 +374,13 @@ impl QuestionVault {
             }
             _ => None,
         };
+        let note = requests::slash_path(relative);
         Question {
             locator: requests::stable_key(relative, scan, task, &self.settings),
             block_id: task.block_id.clone(),
             title: self.title(task),
-            note: requests::slash_path(relative),
-            line: task.line_index + 1,
+            line: self.agents.file_line(&note, task.line_index + 1),
+            note,
             lane: Lane::of(task.status_symbol, task.status_type).as_str(),
             created: created.as_ref().map(|created| match created.minute {
                 Some(minute) => minute.format("%Y-%m-%dT%H:%M").to_string(),

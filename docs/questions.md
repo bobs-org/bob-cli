@@ -75,6 +75,11 @@ under `BUILD + QUESTION`, `bob task reconcile` may
 [drop BUILD](task-types.md#routing-agreement-landing-placement-relocation) from the
 name. The question keeps its type.
 
+Moving a question to another note keeps it a question. When only the old note's default
+made it one, and the new note would not, the move writes `[type:: QUESTION]` on the task.
+That covers its subtasks too, and every way to move a task: `bob task move`, capture, and
+Obsidian. A task with a type of its own keeps it, and nothing else on the line changes.
+
 Only an explicit change ends a question: `#fix` on the task, or the Task Card.
 `bob types rename` refuses to rename the question type (`config_reference`). Change
 `questions.type` first.
@@ -84,9 +89,6 @@ Only an explicit change ends a question: `#fix` on the task, or the Task Card.
 The protection covers every gesture that names a Pomodoro: linking a task, moving
 or splitting bullets, renaming, and retargeting a successor. The picker shows the
 grown name before you press Enter.
-
-A question that moves to another note takes its type along. When only the old
-note's default made it a question, the move writes `[type:: QUESTION]` on the task.
 
 An open question with an answer shows an `ANSWERED` pill after its title. It is
 ready to close.
@@ -156,8 +158,12 @@ since its `created` date. A note Bob cannot read becomes a warning, not a failur
 
 `-t LOCATOR` shows one question in any lane, with its full answer and digest. Locators
 are the ones [`bob agents requests -t`](agents.md#requests) takes: `note:block-id`,
-`[[note#^block-id]]`, or a stable key (`path#^block-id`, `path@hex8[~N]`). It doesn't look
-in the `done/` archive; for an archived question, use `bob questions file LOCATOR -d`.
+`[[note#^block-id]]`, or a stable key (`path#^block-id`, `path@hex8[~N]`). A question
+that is not in a live note is looked up in the `done/` archive.
+
+Like [`bob agents`](agents.md#queued-reads), all `bob questions` commands see the notes
+with every queued change already in them. Line numbers count the lines of the file as it
+is now.
 
 ## Writing an answer {#answering}
 
@@ -186,6 +192,11 @@ bob questions answer sase_bob:pair 'Run `bob pair` on athena.' -n 'Pairing is pe
 - **No text is lost.** Bob holds the vault lock, checks that the note has not changed,
   and replaces the file in one step. If the note was saved in between, Bob starts again
   from the new text. The command never syncs or commits.
+- **An answer never waits in the note queue.** On a [server](agents.md#queued), the claim
+  of a question and its new block ID can wait there while the Mac sleeps. The answer goes
+  straight into the note, without the queued ID, and joins the claim when the Mac syncs.
+  An agent can use the ID it was given at once, and the same call still says `unchanged`
+  afterwards.
 
 ### What stays as typed
 
@@ -220,6 +231,7 @@ A refusal writes nothing and says what to do next. With `-f json` it prints
 | `duplicate_answer` | 2 | The question has more than one answer |
 | `agent_name_invalid`, `agent_config_invalid` | 2 | Bob cannot tell which agent is answering |
 | `digest_mismatch` | 3 | The answer changed, or was removed, after it was read |
+| `note_queue_pending` | 1 | The queued change that gives the task this block ID is [held or cannot be made yet](agents.md#queued-waits). See `bob conflicts` |
 | `stale_note` | 1 | The note kept changing while Bob was writing |
 | `lock_busy` | 1 | The vault lock stayed held |
 | `vault_missing` | 2 | The vault directory does not exist |
@@ -259,7 +271,9 @@ refreshes them as usual.
 - **Agents cannot file** (`agent_refused`). Filing means Bryan accepts the answer.
 - **Filing twice leaves one record.** The second call reports `unchanged`, or updates
   the record when something is new.
-- A question without a block ID gets one, so that its record can link to it.
+- A question without a block ID gets one, so that its record can link to it. While a
+  [queued change](agents.md#queued) is to give it one, filing refuses with
+  `note_queue_pending`; file it after the next sync.
 - The command holds the vault lock and never syncs or commits. If a note was saved in
   between, Bob starts again from the new text.
 
@@ -364,9 +378,8 @@ File the answer and run the same command again, or [answer it in the draft](#dra
 - A subtask that closes with its parent is checked too.
 - A record written in the same run counts as filed.
 - A question that was already Done is not checked again.
-- Moving a question in the same draft does not free it, even when only its old note made
-  it a question. A move in an earlier run does: `bob task move` and capture do not write
-  that type on the task yet, so it stops being a question.
+- Moving a question does not free it, in the same draft or in an earlier run. It
+  [takes its type along](#what-counts-as-a-question-task).
 - A question the draft creates cannot be finished in that draft.
 - When `questions.type` can be read but the rest of the block is broken, Bob cannot tell
   what is filed. It refuses every question until the config is fixed.
@@ -473,6 +486,7 @@ These also write Done, or move tasks that are Done, and cannot finish a question
 | Gmail and Google Keep syncs, and new captured tasks | They only create or reopen tasks |
 | `bob questions file` | It never touches the checkbox |
 | `bob vault-sync` | It only brings in a close made on another device. `bob questions check` finds one that was never filed |
+| `bob conflicts` | It only puts back a version that was already saved on another device, as `bob vault-sync` does, and `bob questions check` finds a close that was never filed |
 
 A new command that can finish a task calls `unfiled_closes` in
 `src/native/questions/close.rs` before it writes, and gets a row here.
@@ -508,6 +522,7 @@ command is read-only. It exits 1 when it finds a problem and 0 when it finds non
 | --- | --- | --- |
 | `agent_refused` | 2 | An agent ran it, with or without `-d` |
 | `form_incomplete` | 2 | An answer, a topic, or a new topic's sentence is missing |
+| `note_queue_pending` | 1 | The question gets its block ID from a change that is still queued or held. A dry run refuses too |
 | `answer_differs` | 2 | The task and its record give different answers |
 | `title_taken` | 2 | An unrelated note has the record's filename |
 | `title_fixed` | 2 | `--title` differs from the title of the record that is already filed |

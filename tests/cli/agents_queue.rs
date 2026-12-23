@@ -24,7 +24,7 @@ const AGENTS: &str = "agents:
     - {name: athena, label: home, color: blue}
     - {name: apollo, label: rendezvous, color: orange}
 ";
-const ONE: &str = "6f1c2d3e-4b5a-4c6d-8e9f-0a1b2c3d4e5f";
+pub(crate) const ONE: &str = "6f1c2d3e-4b5a-4c6d-8e9f-0a1b2c3d4e5f";
 const TWO: &str = "0b9e8d7c-6a5f-4e3d-9c2b-1a0f9e8d7c6b";
 const PENDING: (i32, &str) = (1, "note_queue_pending");
 
@@ -83,7 +83,7 @@ fn is(error: (i32, &str)) -> (i32, String) {
     (error.0, error.1.to_string())
 }
 
-fn requests(host: &Host) -> Vec<Value> {
+pub(crate) fn requests(host: &Host) -> Vec<Value> {
     agents(host, &["requests"])["requests"]
         .as_array()
         .unwrap()
@@ -97,7 +97,7 @@ fn titles(host: &Host) -> Vec<String> {
         .collect()
 }
 
-fn request(host: &Host, title: &str) -> Value {
+pub(crate) fn request(host: &Host, title: &str) -> Value {
     requests(host)
         .into_iter()
         .find(|request| request["snapshot"]["title"] == title)
@@ -108,7 +108,7 @@ fn task(host: &Host, locator: &str) -> Value {
     agents(host, &["requests", "--task", locator])["request"].clone()
 }
 
-fn text(value: &Value, key: &str) -> String {
+pub(crate) fn text(value: &Value, key: &str) -> String {
     value[key].as_str().unwrap_or_default().to_string()
 }
 
@@ -130,7 +130,7 @@ fn strs(args: &[String]) -> Vec<&str> {
     args.iter().map(String::as_str).collect()
 }
 
-fn anchor(host: &Host, record: &Value) -> Value {
+pub(crate) fn anchor(host: &Host, record: &Value) -> Value {
     agents(host, &strs(&anchor_args(record)))
 }
 
@@ -167,6 +167,20 @@ pub(crate) fn claim(
     request: &str,
 ) -> Value {
     agents(host, &claim_args(locator, bead, request))
+}
+
+/// A claim that dies once it wrote `files` files.
+pub(crate) fn claim_dies_after(
+    host: &Host,
+    files: &str,
+    locator: &str,
+    bead: &str,
+    request: &str,
+) {
+    let args = claim_args(locator, bead, request);
+    let output =
+        run(host, &args, &[("BOB_VAULT_REWRITE_TEST_DIE_AFTER", files)]);
+    assert_eq!(output.status.code(), Some(70), "{}", format_output(&output));
 }
 
 fn refusal<'a>(locator: &'a str, reason: &'a str) -> Vec<&'a str> {
@@ -813,19 +827,9 @@ fn a_crash_leaves_no_half_of_a_claim() {
     let (mac, athena) = (&fleet.mac, &fleet.athena);
     let trays = text(&request(athena, "Order seed trays"), "locator");
     let args = claim_args(&trays, "bob-7", ONE);
-    let die = |after: &str| {
-        let after = [("BOB_VAULT_REWRITE_TEST_DIE_AFTER", after)];
-        let output = run(athena, &args, &after);
-        assert_eq!(
-            output.status.code(),
-            Some(70),
-            "{}",
-            format_output(&output)
-        );
-    };
     // The agent note, then the stream with the ID and the claim.
     for (files, then_sync) in [("1", false), ("2", false), ("1", true)] {
-        die(files);
+        claim_dies_after(athena, files, &trays, "bob-7", ONE);
         assert_eq!(agent_notes(athena), ["bob-7.md"]);
         if then_sync {
             athena.sync();

@@ -317,7 +317,10 @@ reconcile` retires them, and Blocked dependents recover the way Ctrl+Enter \
 recovers them. A fully unblocked dependent is offered; a successor Task Link \
 is created only for a `--pull-in` pick (docs/task-dependencies.md §12; \
 `plan.link_unblocked: false` turns linking off). The token must be the entire item: no body text, children, \
-`%`, `s:`, `$`, `#name`, `=`, `@@`, or forced destination flags. The note \
+`%`, `s:`, `$`, `#name`, `=`, `@@`, or forced destination flags. One \
+exception: a question task takes its answer as bullets below the token, \
+`- answer:: TEXT`, `- topic:: NAME`, `- title:: TEXT`, and plain `- TEXT` \
+details (docs/questions.md). The note \
 locator works vault-wide exactly like `&note:block-id` \
 (`!projects/foo:bar`, `!\"Shopping List\":milk`). A bare `!` or partial \
 token fails with a teaching error so an unfinished query cannot create a \

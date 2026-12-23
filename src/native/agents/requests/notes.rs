@@ -72,7 +72,7 @@ impl<'a> Notes<'a> {
     }
 
     /// Read a note whose file the caller has already found and checked.
-    pub(super) fn read_at(
+    pub(in crate::native) fn read_at(
         self,
         relative: &Path,
         file: &Path,

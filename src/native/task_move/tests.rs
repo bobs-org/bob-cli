@@ -7,9 +7,18 @@ use std::{
 
 use super::{
     list_task_move_destinations, load_vault_snapshot, movable_roots,
-    plan_task_move, IdCollisionPolicy, MovePlacement, MoveRequest,
+    plan_task_move_with, IdCollisionPolicy, MovePlacement, MoveRequest,
     MoveSelector, PlanError, VaultSnapshot,
 };
+use crate::native::config::{parse_plan_config, PlanConfig};
+
+/// Plan without any config, so no test reads the developer's own.
+fn plan_with_defaults(
+    snapshot: &VaultSnapshot,
+    request: &MoveRequest,
+) -> Result<super::MovePlan, PlanError> {
+    plan_task_move_with(snapshot, request, &PlanConfig::default())
+}
 
 fn snap(notes: &[(&str, &str)]) -> VaultSnapshot {
     VaultSnapshot::from_notes(
@@ -54,7 +63,7 @@ fn plan(
     dest: &str,
     selectors: Vec<MoveSelector>,
 ) -> super::MovePlan {
-    plan_task_move(&snap(notes), &request(source, dest, selectors))
+    plan_with_defaults(&snap(notes), &request(source, dest, selectors))
         .unwrap_or_else(|error| panic!("plan failed: {error}"))
 }
 
@@ -64,7 +73,7 @@ fn plan_err(
     dest: &str,
     selectors: Vec<MoveSelector>,
 ) -> PlanError {
-    plan_task_move(&snap(notes), &request(source, dest, selectors))
+    plan_with_defaults(&snap(notes), &request(source, dest, selectors))
         .expect_err("plan should fail")
 }
 
@@ -102,7 +111,7 @@ fn restore_plan(
     dest: &str,
     selectors: Vec<MoveSelector>,
 ) -> super::MovePlan {
-    plan_task_move(&snap(notes), &restore_request(source, dest, selectors))
+    plan_with_defaults(&snap(notes), &restore_request(source, dest, selectors))
         .unwrap_or_else(|error| panic!("restore plan failed: {error}"))
 }
 
@@ -112,7 +121,7 @@ fn restore_plan_err(
     dest: &str,
     selectors: Vec<MoveSelector>,
 ) -> PlanError {
-    plan_task_move(&snap(notes), &restore_request(source, dest, selectors))
+    plan_with_defaults(&snap(notes), &restore_request(source, dest, selectors))
         .expect_err("restore plan should fail")
 }
 
@@ -1515,7 +1524,7 @@ fn closed_selection_refused_without_option_and_moves_with_it() {
     ));
     let mut routed = request("src", "dest", vec![block("done")]);
     routed.allow_closed = true;
-    let result = plan_task_move(&snap(&notes), &routed)
+    let result = plan_with_defaults(&snap(&notes), &routed)
         .unwrap_or_else(|error| panic!("closed plan failed: {error}"));
     assert!(post(&result, "dest.md").contains("- [x] #task Done ^done"));
     assert!(!post(&result, "src.md").contains("^done"));
@@ -1722,7 +1731,7 @@ fn capture_slots_place_moves_in_draft_order_and_report_exact_landings() {
     let mut request = request("source", "dest", vec![block("x"), block("y")]);
     request.placement = MovePlacement::CaptureSlots(vec![2, 0]);
     request.id_collision = IdCollisionPolicy::Refuse;
-    let result = plan_task_move(
+    let result = plan_with_defaults(
         &snap(&[("source.md", &source), ("dest.md", &dest)]),
         &request,
     )
@@ -1754,7 +1763,7 @@ fn capture_move_refuses_destination_block_id_collisions() {
     let dest = project("wip", "\n## Tasks\n- [ ] #task Existing ^same\n");
     let mut request = request("source", "dest", vec![block("same")]);
     request.id_collision = IdCollisionPolicy::Refuse;
-    let error = plan_task_move(
+    let error = plan_with_defaults(
         &snap(&[("source.md", &source), ("dest.md", &dest)]),
         &request,
     )
@@ -1986,7 +1995,7 @@ fn restore_reopen_returns_open_without_close_fields() {
     let mut request =
         restore_request("done/work_done", "", vec![block("a"), block("d")]);
     request.reopen = true;
-    let result = plan_task_move(&snap(&notes), &request)
+    let result = plan_with_defaults(&snap(&notes), &request)
         .unwrap_or_else(|error| panic!("restore plan failed: {error}"));
     assert_eq!(result.moves.len(), 2);
     assert!(result.moves.iter().all(|item| item.status_symbol == ' '));
@@ -2011,7 +2020,7 @@ fn restore_reopen_strips_the_close_minute_with_its_date() {
     let mut request =
         restore_request("done/work_done", "", vec![block("a"), block("d")]);
     request.reopen = true;
-    let result = plan_task_move(&snap(&notes), &request)
+    let result = plan_with_defaults(&snap(&notes), &request)
         .unwrap_or_else(|error| panic!("restore plan failed: {error}"));
     let dest = post(&result, "work.md");
     assert!(dest.contains("- [ ] #task Done thing ^a\n"), "{dest}");
@@ -2598,4 +2607,78 @@ fn command_settle_leaves_restore_with_nothing_note_local() {
         .get(Path::new("work.md"))
         .expect("dest postimage");
     assert!(settled_dest.contains("Done thing"), "{settled_dest}");
+}
+
+/// A question note, a plain note, and a note that also defaults to QUESTION.
+fn question_vault(block: &str) -> VaultSnapshot {
+    let note = |default: &str, body: &str| {
+        format!("---\ntype: [[area]]\n{default}---\n## Tasks\n\n{body}")
+    };
+    snap(&[
+        ("asks.md", &note("task_type: QUESTION\n", block)),
+        ("home.md", &note("", "")),
+        ("more.md", &note("task_type: question\n", "")),
+    ])
+}
+
+fn move_question(
+    block: &str,
+    dest: &str,
+    config: &str,
+) -> (String, Option<String>) {
+    let cfg = parse_plan_config(config, Path::new("/config.yml"))
+        .expect("plan config");
+    let plan = plan_task_move_with(
+        &question_vault(block),
+        &request("asks", dest, vec![MoveSelector::Line(6)]),
+        &cfg,
+    )
+    .unwrap_or_else(|error| panic!("plan failed: {error}"));
+    let moved = post(&plan, &format!("{dest}.md"))
+        .split_once("## Tasks\n")
+        .expect("task section")
+        .1
+        .trim_start_matches('\n')
+        .to_string();
+    (moved, plan.moves[0].written_type.clone())
+}
+
+const QUESTIONS_ON: &str = "questions:\n  type: QUESTION\n  album: question\n";
+
+#[test]
+fn moving_a_question_writes_the_type_only_its_note_gave_it() {
+    let block = "- [ ] #task Pair it? [created:: 2026-12-01] ^pair\n  - **ANSWER:** Yes\n  - [ ] #task Which one? ^which\n  - [ ] #task Buy it [type:: BUILD] ^buy\n  - [ ] a plain checkbox\n";
+    let (moved, written) = move_question(block, "home", QUESTIONS_ON);
+    assert_eq!(
+        moved,
+        "- [ ] #task Pair it? [type:: QUESTION] [created:: 2026-12-01] ^pair\n  - **ANSWER:** Yes\n  - [ ] #task Which one? [type:: QUESTION] ^which\n  - [ ] #task Buy it [type:: BUILD] ^buy\n  - [ ] a plain checkbox\n"
+    );
+    assert_eq!(written.as_deref(), Some("QUESTION"));
+}
+
+#[test]
+fn a_move_writes_no_type_when_nothing_would_be_lost() {
+    let block = "- [ ] #task Pair it? ^pair\n";
+    let own_type = "- [ ] #task Pair it? [type:: QUESTION] ^pair\n";
+    let fenced = "- [ ] #task Pair it [type:: BUILD] ^pair\n  ```\n  - [ ] #task Sample ^sample\n  ```\n";
+    for (block, dest, config) in [
+        // The destination makes it a question too.
+        (block, "more", QUESTIONS_ON),
+        // So does a vault-wide default.
+        (
+            block,
+            "home",
+            "plan:\n  default_type: QUESTION\nquestions:\n  type: QUESTION\n  album: question\n",
+        ),
+        (own_type, "home", QUESTIONS_ON),
+        (fenced, "home", QUESTIONS_ON),
+        // Without a `questions:` block nothing changes.
+        (block, "home", ""),
+    ] {
+        assert_eq!(
+            move_question(block, dest, config),
+            (block.to_string(), None),
+            "{dest} with {config:?}"
+        );
+    }
 }

@@ -1751,11 +1751,14 @@ pub(crate) enum TransferCompletionRole {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MergeInCompletionRole {
     pub(crate) exclude: Vec<(String, String)>,
+    /// How many of the `exclude` sources are typed before the caret's.
+    pub(crate) earlier: usize,
 }
 
 struct MergeInCompletionSlot<'a> {
     token: Option<Token<'a>>,
     exclude: Vec<(String, String)>,
+    earlier: usize,
 }
 
 /// The merge-in role at `cursor`, when it sits in an `<` source slot.
@@ -1775,6 +1778,7 @@ pub(crate) fn merge_in_completion_role(
     let slot = merge_in_completion_slot(item, parent, cursor)?;
     slot.token.map(|_| MergeInCompletionRole {
         exclude: slot.exclude,
+        earlier: slot.earlier,
     })
 }
 
@@ -1832,14 +1836,9 @@ fn merge_in_completion_slot<'i, 's>(
             (arrow_span.0, arrow_span.1, Vec::new())
         }
         super::merge_in::MergeInScan::Incomplete { sources, arrow, .. }
-        | super::merge_in::MergeInScan::Valid { sources, arrow } => (
-            arrow.start,
-            arrow.end,
-            sources
-                .into_iter()
-                .map(|source| (source.route, source.block_id))
-                .collect(),
-        ),
+        | super::merge_in::MergeInScan::Valid { sources, arrow } => {
+            (arrow.start, arrow.end, sources)
+        }
         super::merge_in::MergeInScan::Invalid { .. } => {
             let arrow = tokenize_line_with_spans(&line)
                 .into_iter()
@@ -1862,9 +1861,19 @@ fn merge_in_completion_slot<'i, 's>(
                 token.end,
             )
     });
+    let earlier = token.as_ref().map_or(0, |token| {
+        sources
+            .iter()
+            .filter(|source| source.start < token.start)
+            .count()
+    });
     Some(MergeInCompletionSlot {
         token,
-        exclude: sources,
+        exclude: sources
+            .into_iter()
+            .map(|source| (source.route, source.block_id))
+            .collect(),
+        earlier,
     })
 }
 

@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs,
     path::{Path, PathBuf},
 };
@@ -36,22 +36,19 @@ enum IndexedContents<'a> {
     /// Headers borrowed lazily from an already-loaded vault snapshot, so a
     /// caller that walks a few parent chains never copies every header.
     Snapshot(&'a VaultSnapshot),
+    /// Whole notes borrowed from a planner's snapshot.
+    Notes(&'a BTreeMap<PathBuf, String>),
 }
 
 impl<'a> IndexedHomeSource<'a> {
-    #[cfg(test)]
-    pub(crate) fn new(
+    /// Read whole notes from a planner's snapshot on demand.
+    pub(crate) fn from_notes(
         note_index: &'a NoteIndex,
-        contents: &'a std::collections::BTreeMap<PathBuf, String>,
+        notes: &'a BTreeMap<PathBuf, String>,
     ) -> Self {
         Self {
             note_index,
-            contents: IndexedContents::Buffers(
-                contents
-                    .iter()
-                    .map(|(path, contents)| (path.clone(), contents.as_str()))
-                    .collect(),
-            ),
+            contents: IndexedContents::Notes(notes),
         }
     }
 
@@ -99,6 +96,9 @@ impl HomeSource for IndexedHomeSource<'_> {
             IndexedContents::Buffers(buffers) => buffers.get(path).copied(),
             IndexedContents::Snapshot(snapshot) => {
                 snapshot.files.get(path).map(|file| file.header.as_str())
+            }
+            IndexedContents::Notes(notes) => {
+                notes.get(path).map(String::as_str)
             }
         };
         contents.map(NoteFacts::parse)

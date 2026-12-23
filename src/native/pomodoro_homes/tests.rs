@@ -77,7 +77,7 @@ fn shared_vectors_match_indexed_and_disk_sources() {
         );
         let daily = format!("## Pomodoros\n{}", case.pomodoros);
         let indexed = evaluate_case(
-            IndexedHomeSource::new(&note_index, &vectors.notes),
+            IndexedHomeSource::from_notes(&note_index, &vectors.notes),
             case,
             &daily,
         );
@@ -113,7 +113,7 @@ fn closed_session_task_credit_uses_stats_split_and_link_identity() {
         ),
     ]);
     let index = NoteIndex::from_paths(notes.keys().cloned());
-    let source = IndexedHomeSource::new(&index, &notes);
+    let source = IndexedHomeSource::from_notes(&index, &notes);
     let resolver = HomeResolver::new(source);
     let links = vec![link("bob", "first"), link("area", "second")];
 
@@ -150,7 +150,7 @@ fn closed_session_task_credit_deduplicates_aliases_and_handles_unlinked_rows() {
         "- [ ] First ^first\n".to_string(),
     )]);
     let index = NoteIndex::from_paths(notes.keys().cloned());
-    let source = IndexedHomeSource::new(&index, &notes);
+    let source = IndexedHomeSource::from_notes(&index, &notes);
     let resolver = HomeResolver::new(source);
     let duplicate = vec![link("bob", "first"), link("bob.md", "first")];
 
@@ -181,7 +181,7 @@ fn closed_session_task_credit_refuses_missing_and_ambiguous_links() {
         (PathBuf::from("two/foo.md"), "- [ ] Two ^two\n".to_string()),
     ]);
     let index = NoteIndex::from_paths(notes.keys().cloned());
-    let source = IndexedHomeSource::new(&index, &notes);
+    let source = IndexedHomeSource::from_notes(&index, &notes);
     let resolver = HomeResolver::new(source);
 
     assert_eq!(
@@ -398,7 +398,7 @@ fn effective_clock_uses_tags_and_the_shared_root_note_walk() {
     notes.insert(PathBuf::from("2026/20261102.md"), daily.to_string());
     let note_index = NoteIndex::from_paths(notes.keys().cloned());
     let mut resolver =
-        HomeResolver::new(IndexedHomeSource::new(&note_index, &notes));
+        HomeResolver::new(IndexedHomeSource::from_notes(&note_index, &notes));
 
     let inherited_event = effective_clock(
         &mut resolver,
@@ -540,7 +540,7 @@ fn home_for_task_uses_set_root_as_if_residence() {
     );
     let note_index = NoteIndex::from_paths(notes.keys().cloned());
     let mut resolver =
-        HomeResolver::new(IndexedHomeSource::new(&note_index, &notes));
+        HomeResolver::new(IndexedHomeSource::from_notes(&note_index, &notes));
     let rooted = resolver.home_for_task(
         Path::new("inbox.md"),
         7,
@@ -594,7 +594,7 @@ fn home_for_link_uses_spaced_root_key_on_the_block() {
     );
     let note_index = NoteIndex::from_paths(notes.keys().cloned());
     let mut resolver =
-        HomeResolver::new(IndexedHomeSource::new(&note_index, &notes));
+        HomeResolver::new(IndexedHomeSource::from_notes(&note_index, &notes));
     let home = resolver.home_for_link(
         Path::new("2026/20261029.md"),
         LinkResolution::Found(PathBuf::from("inbox.md")),
@@ -623,7 +623,7 @@ fn leftover_rollup_key_neither_regroups_nor_warns() {
     );
     let note_index = NoteIndex::from_paths(notes.keys().cloned());
     let mut resolver =
-        HomeResolver::new(IndexedHomeSource::new(&note_index, &notes));
+        HomeResolver::new(IndexedHomeSource::from_notes(&note_index, &notes));
     let home = resolver.resolve_note(Path::new("sase_blog.md"));
     assert_eq!(home.key, "sase_blog.md");
     assert_eq!(resolver.health().area_color_invalid.len(), 0);
@@ -697,7 +697,7 @@ fn root_parent_follows_the_examples_table() {
     // Plain project chain: leaf lives in a project under a plain note.
     let note_index = NoteIndex::from_paths(notes.keys().cloned());
     let mut resolver =
-        HomeResolver::new(IndexedHomeSource::new(&note_index, &notes));
+        HomeResolver::new(IndexedHomeSource::from_notes(&note_index, &notes));
     // Top-level projects are their own root.
     assert_eq!(
         resolver.resolve_note(Path::new("sase.md")).root_parent,
@@ -786,7 +786,7 @@ fn daily_notes_walk_like_any_other_note() {
     );
     let note_index = NoteIndex::from_paths(notes.keys().cloned());
     let mut resolver =
-        HomeResolver::new(IndexedHomeSource::new(&note_index, &notes));
+        HomeResolver::new(IndexedHomeSource::from_notes(&note_index, &notes));
 
     // A canonical daily path is not a bucket: an area frontmatter still
     // makes the note its own area home.
@@ -881,7 +881,7 @@ fn root_flag_makes_a_project_its_own_root_parent() {
     );
     let note_index = NoteIndex::from_paths(notes.keys().cloned());
     let mut resolver =
-        HomeResolver::new(IndexedHomeSource::new(&note_index, &notes));
+        HomeResolver::new(IndexedHomeSource::from_notes(&note_index, &notes));
     // A flagged sub-project is its own root.
     assert_eq!(
         resolver.resolve_note(Path::new("sase_blog.md")).root_parent,
@@ -977,8 +977,10 @@ fn root_flag_makes_a_project_its_own_root_parent() {
     let mut plain_notes = notes.clone();
     plain_notes.insert(PathBuf::from("sase_blog.md"), project("sase"));
     let plain_index = NoteIndex::from_paths(plain_notes.keys().cloned());
-    let mut plain =
-        HomeResolver::new(IndexedHomeSource::new(&plain_index, &plain_notes));
+    let mut plain = HomeResolver::new(IndexedHomeSource::from_notes(
+        &plain_index,
+        &plain_notes,
+    ));
     let flagged = resolver.resolve_note(Path::new("sase_blog.md"));
     let plain_home = plain.resolve_note(Path::new("sase_blog.md"));
     assert_eq!(flagged.key, plain_home.key);
@@ -1002,8 +1004,10 @@ fn resolved_home_keeps_the_residence_note_chain() {
     ))
     .expect("homes vectors parse");
     let note_index = NoteIndex::from_paths(vectors.notes.keys().cloned());
-    let mut resolver =
-        HomeResolver::new(IndexedHomeSource::new(&note_index, &vectors.notes));
+    let mut resolver = HomeResolver::new(IndexedHomeSource::from_notes(
+        &note_index,
+        &vectors.notes,
+    ));
     let home = resolver.resolve_note(Path::new("sase_blog_notes.md"));
     assert_eq!(home.key, "sase_blog_notes.md");
     assert_eq!(
@@ -1082,7 +1086,7 @@ fn resolver_with_rules<'a>(
     rules: TypeRules,
 ) -> HomeResolver<IndexedHomeSource<'a>> {
     let mut resolver =
-        HomeResolver::new(IndexedHomeSource::new(note_index, notes));
+        HomeResolver::new(IndexedHomeSource::from_notes(note_index, notes));
     resolver.set_type_rules(rules);
     resolver
 }

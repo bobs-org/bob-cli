@@ -9,7 +9,7 @@ scope: project
 ---
 
 A task-owned fenced code block with info string `sase`, sitting as a direct child of a
-`#task` in Zone 3 (after managed links, before any [[task-requirement]]). It
+`#task` in Zone 4 (after managed links, before any [[task-requirement]]). It
 holds the reusable SASE launch recipe for that task: an optional leading project
 override (`+project`), directives (`%m:`, `%e:`, `%q:`), macros and macro swarms
 (`#plan`, `#research_swarm`, `#commit`, `#pr:`), `{{ bead_id }}` Jinja

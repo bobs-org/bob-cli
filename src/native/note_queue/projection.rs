@@ -24,6 +24,8 @@ use crate::native::{conflicts::Evidence, ob::ChildEnv};
 /// A note with queued changes in it.
 #[derive(Debug)]
 struct Projected {
+    /// The file, as it was read.
+    file: String,
     text: String,
     /// Per line, the line of the file it comes from. Both count from zero.
     origins: Vec<Option<usize>>,
@@ -174,6 +176,10 @@ impl Projection {
         let before = before.unwrap_or_default();
         let from = sources(before, after, lines);
         let known = self.notes.remove(path);
+        let file = match &known {
+            Some(known) => known.file.clone(),
+            None => before.to_string(),
+        };
         let origins = from
             .iter()
             .map(|&line| match &known {
@@ -197,6 +203,7 @@ impl Projection {
         self.notes.insert(
             path.to_string(),
             Projected {
+                file,
                 text: after.to_string(),
                 origins,
                 changed,
@@ -207,6 +214,19 @@ impl Projection {
     /// The note with everything queued, if anything queued changes it.
     pub(in crate::native) fn text(&self, path: &str) -> Option<&str> {
         self.notes.get(path).map(|note| note.text.as_str())
+    }
+
+    /// The file behind a note that something queued changes, and where one of
+    /// the note's lines is in it, if it is there yet. Only the file's own
+    /// text may be written back.
+    pub(in crate::native) fn in_file(
+        &self,
+        path: &str,
+        line: usize,
+    ) -> Option<(&str, Option<usize>)> {
+        let note = self.notes.get(path)?;
+        let line = note.origins.get(line).copied().flatten();
+        Some((&note.file, line))
     }
 
     /// The notes something queued changes.

@@ -1552,6 +1552,7 @@ fn merge_in_source_slots_reuse_route_task_and_parent_contexts() {
         merge_in_completion_role(complete, complete.len()),
         Some(MergeInCompletionRole {
             exclude: vec![("work".to_string(), "old".to_string())],
+            earlier: 1,
         })
     );
 }

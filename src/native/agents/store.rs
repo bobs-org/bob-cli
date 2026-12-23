@@ -134,13 +134,21 @@ impl AgentsVault {
     /// Hold the shared vault-maintenance lock for one write. A write that a
     /// crash cut short is undone first, so nobody builds on half of it.
     pub(crate) fn lock(&self) -> Result<ob::MaintenanceLock, AgentsError> {
-        let lock = lock_vault_for("bob agents")?;
+        self.lock_for("bob agents")
+    }
+
+    /// [`Self::lock`] for a `command` that says its own name.
+    pub(crate) fn lock_for(
+        &self,
+        command: &str,
+    ) -> Result<ob::MaintenanceLock, AgentsError> {
+        let lock = lock_vault_for(command)?;
         if vault_rewrite::has_pending(&self.root).map_err(write_failed)?
             && let Some(notice) =
                 vault_rewrite::recover_pending(&self.root, &ob::child_env())
                     .map_err(write_failed)?
         {
-            eprintln!("bob agents: {notice}");
+            eprintln!("{command}: {notice}");
         }
         Ok(lock)
     }
@@ -148,8 +156,13 @@ impl AgentsVault {
     /// See to it that a reader does not meet half of a write either. Without
     /// one under way this takes no lock.
     pub(crate) fn settle(&self) -> Result<(), AgentsError> {
+        self.settle_for("bob agents")
+    }
+
+    /// [`Self::settle`] for a `command` that says its own name.
+    pub(crate) fn settle_for(&self, command: &str) -> Result<(), AgentsError> {
         if vault_rewrite::has_pending(&self.root).map_err(write_failed)? {
-            drop(self.lock()?);
+            drop(self.lock_for(command)?);
         }
         Ok(())
     }

@@ -1,8 +1,6 @@
 //! What is wrong with the vault's questions: `bob questions check`. The
 //! rules are `docs/questions.md` §Checking questions. Nothing here writes.
 
-use std::path::Path;
-
 use chrono::NaiveDate;
 use serde::Serialize;
 
@@ -11,10 +9,7 @@ use super::{
     vault::{Question, QuestionVault},
 };
 use crate::native::{
-    agents::{
-        requests::Lane,
-        store::{AgentsError, AgentsVault},
-    },
+    agents::{requests::Lane, store::AgentsError},
     task_answer::content::{read_answer, TaskAnswer},
     vault_task_loss::shell_quote,
 };
@@ -79,7 +74,7 @@ pub(super) fn check_questions(
             };
             let question = vault.question(questions, note, task, today);
             problems.extend(problem(
-                vault.agents(),
+                vault,
                 &answer,
                 broken_link,
                 question,
@@ -95,7 +90,7 @@ pub(super) fn check_questions(
 /// The one thing to fix first on `question`, if anything is wrong.
 /// `broken_link` is the target of a record link that reaches no record.
 fn problem(
-    vault: &AgentsVault,
+    vault: &QuestionVault,
     answer: &TaskAnswer,
     broken_link: Option<&str>,
     question: Question,
@@ -107,8 +102,15 @@ fn problem(
             let TaskAnswer::Duplicate(rows) = answer else {
                 return None;
             };
-            let lines: Vec<String> =
-                rows.iter().map(|row| (row + 1).to_string()).collect();
+            let lines: Vec<String> = rows
+                .iter()
+                .map(|row| {
+                    vault
+                        .agents()
+                        .file_line(&question.note, row + 1)
+                        .to_string()
+                })
+                .collect();
             (
                 ProblemCode::DuplicateAnswer,
                 format!(
@@ -132,7 +134,7 @@ fn problem(
         ),
         (_, None) => return None,
     };
-    let fix = repair_command(&vault.root, &question, answer);
+    let fix = repair_command(vault, &question, answer);
     Some(Problem {
         code,
         message,
@@ -149,15 +151,17 @@ fn problem(
 /// The shell command that gets a question's `answer` filed. Words in capitals
 /// are for the caller to fill in.
 pub(super) fn repair_command(
-    root: &Path,
+    vault: &QuestionVault,
     question: &Question,
     answer: &TaskAnswer,
 ) -> String {
     if let TaskAnswer::Duplicate(rows) = answer {
-        let path = root.join(&question.note);
+        let path = vault.root().join(&question.note);
         return format!(
             "${{EDITOR:-vi}} +{} {}",
-            rows.last().map_or(question.line, |row| row + 1),
+            rows.last().map_or(question.line, |row| {
+                vault.agents().file_line(&question.note, row + 1)
+            }),
             shell_quote(&path.to_string_lossy())
         );
     }

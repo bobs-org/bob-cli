@@ -1311,6 +1311,10 @@ pub(crate) fn compute_move_relocation(
         else {
             continue;
         };
+        // A question that took its type along keeps its place.
+        if mv.written_type.is_some() {
+            continue;
+        }
         let field = parse_task_theme(&task_line);
         if !matches!(field, crate::native::task_theme::TaskThemeState::None) {
             continue;

@@ -23,6 +23,7 @@ use super::super::{
         split_line_ending, task_block_end, trailing_block_id_in_line,
         vault_relative_link_target, MovedBlockTarget, MovedBlockTargets,
     },
+    config::{self, PlanConfig},
     intentions::{
         fields::canonical_subject, repair::rewrite_owned_moved_links,
     },
@@ -35,6 +36,7 @@ use super::super::{
         frontmatter_is_project, frontmatter_value, parse_frontmatter,
         trim_yaml_scalar, ProjectStatus,
     },
+    questions::is_question_task,
     ref_residence::MovedReadingTask,
     relation_labels::relation_label_key,
     task_close_fields::clear_close,
@@ -45,6 +47,7 @@ use super::super::{
     },
     task_fields::inline_fields,
     task_relations, task_status_groups,
+    task_theme::{parse_task_theme, set_task_theme, TaskThemeState},
     vault_links::{self, NoteIndex},
 };
 
@@ -261,6 +264,9 @@ pub(crate) struct MoveRecord {
     pub(crate) new_dependency_id: Option<String>,
     pub(crate) destination_section: Option<String>,
     pub(crate) status_symbol: char,
+    /// The type this move wrote on the task, for a question that would have
+    /// lost its inherited one.
+    pub(crate) written_type: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -808,6 +814,18 @@ pub(crate) fn plan_task_move(
     snapshot: &VaultSnapshot,
     request: &MoveRequest,
 ) -> Result<MovePlan, PlanError> {
+    // Without a readable config no task is a question, as everywhere else.
+    let cfg =
+        config::load_plan_config(&config::config_path()).unwrap_or_default();
+    plan_task_move_with(snapshot, request, &cfg)
+}
+
+/// [`plan_task_move`] for a caller that already loaded the plan config.
+pub(crate) fn plan_task_move_with(
+    snapshot: &VaultSnapshot,
+    request: &MoveRequest,
+    cfg: &PlanConfig,
+) -> Result<MovePlan, PlanError> {
     if request.selectors.is_empty() {
         return Err(PlanError::NoSelectors);
     }
@@ -974,6 +992,14 @@ pub(crate) fn plan_task_move(
             fragment,
         });
     }
+    let kept_questions = write_question_types(
+        snapshot,
+        &note_index,
+        cfg,
+        (&source_path, &dest_path),
+        &source_tasks,
+        &mut blocks,
+    );
 
     let raw_fragments: Vec<String> =
         blocks.iter().map(|block| block.fragment.clone()).collect();
@@ -1193,6 +1219,10 @@ pub(crate) fn plan_task_move(
             new_dependency_id,
             destination_section,
             status_symbol: if request.reopen { ' ' } else { task.symbol },
+            written_type: kept_questions
+                .contains(&task.line_index)
+                .then(|| cfg.question_type().map(str::to_string))
+                .flatten(),
         });
     }
 
@@ -2138,6 +2168,63 @@ struct SelectedBlock {
     task: ScannedTask,
     end: usize,
     fragment: String,
+}
+
+/// Write the question type on every question in `blocks` that only its note
+/// makes a question, when the destination would not. A move must never turn a
+/// question into a task that closes without its answer. Subtasks count too;
+/// every other line keeps its bytes. Returns the source line indexes written.
+///
+/// Obsidian's move writes the same bytes (`noteMoveQuestionTypePin`).
+fn write_question_types(
+    snapshot: &VaultSnapshot,
+    note_index: &NoteIndex,
+    cfg: &PlanConfig,
+    (source_path, dest_path): (&Path, &Path),
+    source_tasks: &[ScannedTask],
+    blocks: &mut [SelectedBlock],
+) -> BTreeSet<usize> {
+    let mut written = BTreeSet::new();
+    let Some(question_type) = cfg.question_type() else {
+        return written;
+    };
+    let mut resolver = HomeResolver::new(IndexedHomeSource::from_notes(
+        note_index,
+        &snapshot.notes,
+    ));
+    for block in blocks {
+        let start = block.task.line_index;
+        let lost: BTreeSet<usize> = source_tasks
+            .iter()
+            .filter(|task| (start..block.end).contains(&task.line_index))
+            .filter(|task| !task.in_fence_or_frontmatter)
+            .filter(|task| parse_task_theme(&task.line) == TaskThemeState::None)
+            .filter(|task| {
+                let mut is_question = |path: &Path| {
+                    is_question_task(&mut resolver, cfg, path, &task.line)
+                };
+                is_question(source_path) && !is_question(dest_path)
+            })
+            .map(|task| task.line_index)
+            .collect();
+        if lost.is_empty() {
+            continue;
+        }
+        block.fragment = block
+            .fragment
+            .split_inclusive('\n')
+            .enumerate()
+            .map(|(offset, line)| {
+                if lost.contains(&(start + offset)) {
+                    set_task_theme(line, question_type)
+                } else {
+                    line.to_string()
+                }
+            })
+            .collect();
+        written.extend(lost);
+    }
+    written
 }
 
 fn insert_into_dest(

@@ -7,6 +7,7 @@ mod command;
 mod containers;
 mod payload;
 mod plan;
+mod question;
 mod retirement;
 mod types;
 
@@ -27,6 +28,7 @@ pub(crate) use payload::{
 pub(crate) use plan::{
     plan_task_merge, plan_task_merge_with_selected_freshness,
 };
+pub(crate) use question::target_is_question;
 // Later planner phases consume these crate-internal preparation records.
 #[allow(unused_imports)]
 pub(crate) use retirement::{

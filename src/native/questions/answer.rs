@@ -5,6 +5,10 @@
 //! again, and then replaces the file in one rename. When an editor saves in
 //! between, the plan is made again from the new bytes, so neither side's
 //! text is lost. The caller holds the vault lock.
+//!
+//! The question is looked up with the note queue in the notes, so a task
+//! whose claim is still queued has its new block ID here. The answer itself
+//! goes straight into the file, and nothing queued goes in with it.
 
 use std::{fs, io, path::PathBuf};
 
@@ -86,7 +90,8 @@ pub(super) fn write_answer(
     let prepared = prepare(input)?;
     let mut residence = String::new();
     for _ in 0..MAX_ATTEMPTS {
-        let plan = plan(vault, questions, &input.locator, &prepared, author)?;
+        let vault = vault.with_queue()?;
+        let plan = plan(&vault, questions, &input.locator, &prepared, author)?;
         let Some(after) = plan.after else {
             return Ok(plan.action);
         };
@@ -194,6 +199,7 @@ fn plan(
     author: Author<'_>,
 ) -> Result<AnswerPlan, AgentsError> {
     let found = vault.resolve_question(questions, locator)?;
+    let found = vault.in_its_file(&found)?;
     let residence = requests::slash_path(&found.relative);
     if found.lane().is_closed() {
         return Err(AgentsError::refused(

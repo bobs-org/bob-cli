@@ -9,13 +9,21 @@
 //! gain a creation row plus the §3.4 near-duplicate refusal. Everything
 //! else reuses the ordinary rows unchanged.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use super::model::{Candidates, CompleteError};
 use crate::native::{
-    capture, capture_drawers, capture_language, note_tasks, task_children,
-    task_merge, task_move, task_move::VaultSnapshot, vault_links::NoteIndex,
+    capture, capture_drawers, capture_language, capture_parse, config,
+    note_tasks,
+    pomodoro_homes::{DiskHomeSource, HomeResolver},
+    questions, task_answer,
+    task_children::{self, TaskChildKind},
+    task_merge, task_move,
+    task_move::VaultSnapshot,
+    task_theme::set_task_theme,
+    vault_links::NoteIndex,
 };
 
 /// Narrow `candidates` (and extend `warnings`) for `role` on a `>`
@@ -71,9 +79,18 @@ pub(super) fn apply_merge_in(
     bob_dir: &Path,
     field: &capture_language::CompletionField,
     role: capture_language::MergeInCompletionRole,
+    target: Option<(&str, &capture_language::EditorItemParse)>,
     candidates: &mut Candidates,
 ) -> Result<(), CompleteError> {
     use capture_language::CompletionContext;
+    let route_paths = route_alias_paths(bob_dir);
+    let adopts = AnswerAdoption {
+        bob_dir,
+        target,
+        earlier: &role.exclude[..role.earlier],
+        route_paths: &route_paths,
+        result: OnceCell::new(),
+    };
     match field.context {
         CompletionContext::Task => {
             if let Some(route) = field.route.as_deref() {
@@ -81,22 +98,130 @@ pub(super) fn apply_merge_in(
                     bob_dir,
                     route,
                     &role.exclude,
+                    &adopts,
                     candidates,
                 )?;
             }
         }
         CompletionContext::TaskParent => {
-            scope_vault_merge_in_sources(bob_dir, &role.exclude, candidates);
+            scope_vault_merge_in_sources(
+                bob_dir,
+                &role.exclude,
+                &adopts,
+                candidates,
+            );
         }
         _ => {}
     }
     Ok(())
 }
 
+/// Whether the draft's new task would take a picked row's answer as its own
+/// instead of copying it as a note: it is a question, and no source typed
+/// before the row holds an answer. Worked out once, for the first row with
+/// an answer.
+struct AnswerAdoption<'a> {
+    bob_dir: &'a Path,
+    /// The draft and the item the caret is in.
+    target: Option<(&'a str, &'a capture_language::EditorItemParse)>,
+    earlier: &'a [(String, String)],
+    route_paths: &'a HashMap<String, String>,
+    result: OnceCell<bool>,
+}
+
+impl AnswerAdoption<'_> {
+    fn moved_notes(&self, source: MergeableSource) -> usize {
+        match source.notes_beside_answer {
+            Some(notes)
+                if *self.result.get_or_init(|| {
+                    self.target_is_question() && !self.already_answered()
+                }) =>
+            {
+                notes
+            }
+            _ => source.notes,
+        }
+    }
+
+    /// The new task as capture would write it, asked the one question rule.
+    fn target_is_question(&self) -> bool {
+        let Some((draft, item)) = self.target else {
+            return false;
+        };
+        let cfg = config::load_plan_config(&config::config_path())
+            .unwrap_or_default();
+        let Some(question) = cfg.question_type() else {
+            return false;
+        };
+        let mut line = format!("- [ ] #task {}", item.body);
+        let typed = item
+            .spans
+            .iter()
+            .filter(|span| span.kind == capture_language::SpanKind::TaskType)
+            .find_map(|span| {
+                let raw = draft.get(span.start..span.end)?;
+                capture_parse::task_type_marker(raw, span.start)
+            });
+        if let Some(marker) = typed {
+            let key = crate::native::plan_budget::normalize_component(question);
+            let named = capture_language::resolve_exact_type_name(
+                None,
+                &|name| (name == key).then(|| question.to_string()),
+                &marker.name,
+                marker.literal,
+            );
+            let Some(named) = named else {
+                return false;
+            };
+            line = set_task_theme(&line, &named.name);
+        }
+        let route = item.route.as_deref().unwrap_or(capture::inbox_route());
+        questions::is_question_task(
+            &mut HomeResolver::new(DiskHomeSource::new(self.bob_dir)),
+            &cfg,
+            Path::new(&route_path(route, self.route_paths)),
+            &line,
+        )
+    }
+
+    fn already_answered(&self) -> bool {
+        let settings = note_tasks::read_settings(self.bob_dir);
+        self.earlier.iter().any(|(route, block_id)| {
+            let path = self.bob_dir.join(route_path(route, self.route_paths));
+            std::fs::read_to_string(path).is_ok_and(|contents| {
+                let scan = note_tasks::scan(&contents, &settings);
+                let note_tasks::BlockIdLookup::Found(task) =
+                    scan.by_block_id(block_id)
+                else {
+                    return false;
+                };
+                scan.open_tasks()
+                    .any(|open| open.line_index == task.line_index)
+                    && answer_count(&contents, task, &settings) > 0
+            })
+        })
+    }
+}
+
+fn answer_count(
+    contents: &str,
+    task: &note_tasks::NoteTask,
+    settings: &note_tasks::NoteTaskSettings,
+) -> usize {
+    if !task_answer::may_hold_answer(contents) {
+        return 0;
+    }
+    task_children::classify_direct_children(contents, task, settings)
+        .iter()
+        .filter(|child| child.kind == TaskChildKind::Answer)
+        .count()
+}
+
 fn scope_note_merge_in_sources(
     bob_dir: &Path,
     route: &str,
     exclude: &[(String, String)],
+    adopts: &AnswerAdoption<'_>,
     candidates: &mut Candidates,
 ) -> Result<(), CompleteError> {
     let Candidates::Task(items) = candidates else {
@@ -104,7 +229,7 @@ fn scope_note_merge_in_sources(
     };
     let relative = capture::route_label(route);
     let contents = super::candidates::read_target(bob_dir, route)?;
-    let route_paths = route_alias_paths(bob_dir);
+    let route_paths = adopts.route_paths;
     let candidate_path = route_paths
         .get(&route.to_ascii_lowercase())
         .cloned()
@@ -117,20 +242,20 @@ fn scope_note_merge_in_sources(
         snapshot.as_ref(),
     );
     items.retain_mut(|item| {
-        let Some(moved_notes) = details.get(&item.line).copied() else {
+        let Some(source) = details.get(&item.line).copied() else {
             return false;
         };
         let excluded = item.block_id.as_deref().is_some_and(|id| {
             exclude.iter().any(|(source_route, source_id)| {
                 id == source_id
-                    && route_path(source_route, &route_paths)
+                    && route_path(source_route, route_paths)
                         .eq_ignore_ascii_case(&candidate_path)
             })
         });
         if excluded {
             return false;
         }
-        item.detail = Some(merge_in_detail(moved_notes));
+        item.detail = Some(merge_in_detail(adopts.moved_notes(source)));
         true
     });
     Ok(())
@@ -139,14 +264,16 @@ fn scope_note_merge_in_sources(
 fn scope_vault_merge_in_sources(
     bob_dir: &Path,
     exclude: &[(String, String)],
+    adopts: &AnswerAdoption<'_>,
     candidates: &mut Candidates,
 ) {
     let Candidates::TaskParent(items) = candidates else {
         return;
     };
-    let route_paths = route_alias_paths(bob_dir);
+    let route_paths = adopts.route_paths;
     let snapshot = load_merge_snapshot(bob_dir);
-    let mut note_details = HashMap::<String, HashMap<usize, usize>>::new();
+    let mut note_details =
+        HashMap::<String, HashMap<usize, MergeableSource>>::new();
     let mut seen = HashSet::<(String, usize)>::new();
     items.retain_mut(|item| {
         let normalized_path = item.note_path.to_ascii_lowercase();
@@ -165,7 +292,7 @@ fn scope_vault_merge_in_sources(
                     })
                     .unwrap_or_default()
             });
-        let Some(moved_notes) = details.get(&item.line).copied() else {
+        let Some(source) = details.get(&item.line).copied() else {
             return false;
         };
         if !seen.insert((normalized_path.clone(), item.line)) {
@@ -174,14 +301,14 @@ fn scope_vault_merge_in_sources(
         let excluded = item.block_id.as_deref().is_some_and(|id| {
             exclude.iter().any(|(source_route, source_id)| {
                 id == source_id
-                    && route_path(source_route, &route_paths)
+                    && route_path(source_route, route_paths)
                         .eq_ignore_ascii_case(&normalized_path)
             })
         });
         if excluded {
             return false;
         }
-        item.detail = Some(merge_in_detail(moved_notes));
+        item.detail = Some(merge_in_detail(adopts.moved_notes(source)));
         true
     });
 }
@@ -268,6 +395,14 @@ fn filter_source_tasks(
     Ok(())
 }
 
+/// What merging one row would move.
+#[derive(Clone, Copy)]
+struct MergeableSource {
+    notes: usize,
+    /// The notes left to move when the target adopts this row's one answer.
+    notes_beside_answer: Option<usize>,
+}
+
 /// Mergeable task lines and the number of notes each merge would move.
 /// Open rows pass the task-merge planner's own recurring/project/subtask
 /// source refusals; the payload count stages no writes.
@@ -276,7 +411,7 @@ fn mergeable_source_details(
     source_path: &Path,
     bob_dir: &Path,
     snapshot: Option<&VaultSnapshot>,
-) -> HashMap<usize, usize> {
+) -> HashMap<usize, MergeableSource> {
     let settings = note_tasks::read_settings(bob_dir);
     let scan = note_tasks::scan(contents, &settings);
     let open: Vec<&note_tasks::NoteTask> = scan.open_tasks().collect();
@@ -328,8 +463,12 @@ fn mergeable_source_details(
         {
             continue;
         }
-        let moved_notes = moved_note_count(contents, task, &settings);
-        details.insert(task.line_index + 1, moved_notes);
+        let source = MergeableSource {
+            notes: moved_note_count(contents, task, &settings, false),
+            notes_beside_answer: (answer_count(contents, task, &settings) == 1)
+                .then(|| moved_note_count(contents, task, &settings, true)),
+        };
+        details.insert(task.line_index + 1, source);
     }
     details
 }
@@ -351,18 +490,20 @@ fn load_merge_snapshot(bob_dir: &Path) -> Option<VaultSnapshot> {
 
 /// Count the authored groups the merge payload planner would append after
 /// the source title. Managed links/logs are pruned; body text left outside
-/// those groups moves as one note fragment.
+/// those groups moves as one note fragment. An `adopted` answer is no note.
 fn moved_note_count(
     contents: &str,
     task: &note_tasks::NoteTask,
     settings: &note_tasks::NoteTaskSettings,
+    adopted: bool,
 ) -> usize {
     let children =
         task_children::classify_direct_children(contents, task, settings);
-    let authored = children
-        .iter()
-        .filter(|child| !child.kind.is_managed())
-        .count();
+    let is_note = |child: &task_children::ClassifiedTaskChild| {
+        !child.kind.is_managed()
+            && !(adopted && child.kind == TaskChildKind::Answer)
+    };
+    let authored = children.iter().filter(|child| is_note(child)).count();
     if authored > 0 {
         return authored;
     }
@@ -374,7 +515,7 @@ fn moved_note_count(
         .unwrap_or(lines.len());
     let mut cursor = task.line_index + 1;
     for (offset, child) in children.iter().enumerate() {
-        if !child.kind.is_managed() {
+        if is_note(child) {
             continue;
         }
         let end = children

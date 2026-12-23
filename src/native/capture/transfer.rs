@@ -792,8 +792,9 @@ pub(super) fn plan_explicit_merge(
     use crate::native::{
         task_locator::TaskLocator,
         task_merge::{
-            plan_task_merge_with_selected_freshness, DailyNoteReadState,
-            MergeContext, MergeGesture, MergeRelationPolicy, MergeRequest,
+            plan_task_merge_with_selected_freshness, target_is_question,
+            DailyNoteReadState, MergeContext, MergeGesture,
+            MergeRelationPolicy, MergeRequest,
         },
     };
     let locator = |path: &Path, id: &str| TaskLocator {
@@ -818,12 +819,24 @@ pub(super) fn plan_explicit_merge(
             ),
         _ => false,
     };
+    let sources = sources
+        .iter()
+        .map(|(source, path)| locator(path, &source.block_id))
+        .collect::<Vec<_>>();
+    let target_is_question = target_is_question(
+        snapshot,
+        &note_index,
+        ctx.settings(),
+        &sources,
+        &target,
+        || ctx.plan_config(),
+    );
     let context = MergeContext {
         today: ctx.today,
         stamp: ctx.stamp.clone(),
         close_minute: Some(ctx.now),
         target_born_in_gesture,
-        target_is_question: false,
+        target_is_question,
         daily_read: snapshot
             .notes
             .get(&daily_path)
@@ -841,10 +854,7 @@ pub(super) fn plan_explicit_merge(
         successor_labels: ctx.successor_labels(),
     };
     let merge_request = MergeRequest {
-        sources: sources
-            .iter()
-            .map(|(source, path)| locator(path, &source.block_id))
-            .collect(),
+        sources,
         target,
         label: ctx
             .merge_labels()

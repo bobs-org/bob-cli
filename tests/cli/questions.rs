@@ -556,6 +556,38 @@ Answer
 }
 
 #[test]
+fn an_archived_question_is_shown_and_takes_no_answer() {
+    let bob = Bob::new("show-archived");
+    bob.write(
+        "done/dev_done.md",
+        "\
+- [x] #task Which arch does it use? [type:: QUESTION] [created:: 2026-11-01] [completion:: 2026-11-02] ^arch
+\t- 🅰️ **ANSWER:** *2026-11-02 08:00* — ARM.
+- [x] #task Build it [type:: BUILD] [created:: 2026-11-01] [completion:: 2026-11-02] ^built
+",
+    );
+    let question = bob.question("done/dev_done:arch");
+    assert_eq!(question["note"], "done/dev_done.md");
+    assert_eq!(question["line"], 1);
+    assert_eq!(question["lane"], "done");
+    assert_eq!(question["answer"]["text"], "ARM.");
+
+    let show = |locator: &str, code: &str| {
+        bob.refuse(None, &["questions", "-t", locator], code, 2);
+    };
+    show("done/dev_done:built", "not_a_question");
+    show("done/dev_done:gone", "task_not_found");
+    // The list and an answer keep to the live notes.
+    assert_eq!(bob.ok(&["questions"])["count"], 3);
+    bob.refuse(
+        Some("k3"),
+        &["questions", "answer", "done/dev_done:arch", "x86."],
+        "task_not_found",
+        2,
+    );
+}
+
+#[test]
 fn filed_means_a_record_in_the_album() {
     let bob = Bob::new("filed");
     let link = |target: &str| {

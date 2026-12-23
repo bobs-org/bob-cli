@@ -139,7 +139,7 @@ impl<'a> CountingHomeSource<'a> {
         contents: &'a BTreeMap<PathBuf, String>,
     ) -> Self {
         Self {
-            inner: super::super::pomodoro_homes::IndexedHomeSource::new(
+            inner: super::super::pomodoro_homes::IndexedHomeSource::from_notes(
                 note_index, contents,
             ),
             reads: std::cell::Cell::new(0),

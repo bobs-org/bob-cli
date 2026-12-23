@@ -71,8 +71,7 @@ pub(super) struct DependencyContext {
     /// byte pass so relation workers retain only notes that can match.
     /// Unset keeps the broad LINKS prefilter (tests and non-event paths).
     relation_event_tokens: OnceLock<Vec<Vec<u8>>>,
-    link_unblocked: OnceLock<bool>,
-    keep_moving: OnceLock<bool>,
+    plan_config: OnceLock<config::PlanConfig>,
     blocks_lines: OnceLock<(bool, Option<String>)>,
     linked_from_lines: OnceLock<(bool, Option<String>)>,
     linked_from_mentions: OnceLock<(bool, Option<String>)>,
@@ -132,8 +131,7 @@ impl DependencyContext {
             note_bytes: OnceLock::new(),
             graph_facts: NoteGraphCache::default(),
             relation_event_tokens: OnceLock::new(),
-            link_unblocked: OnceLock::new(),
-            keep_moving: OnceLock::new(),
+            plan_config: OnceLock::new(),
             blocks_lines: OnceLock::new(),
             linked_from_lines: OnceLock::new(),
             linked_from_mentions: OnceLock::new(),
@@ -264,11 +262,7 @@ impl DependencyContext {
     /// `true`. An invalid plan config falls back to `true` through the
     /// existing plan-budget warning paths.
     pub(super) fn link_unblocked(&self) -> bool {
-        *self.link_unblocked.get_or_init(|| {
-            config::load_plan_config(&config::config_path())
-                .map(|loaded| loaded.link_unblocked())
-                .unwrap_or(true)
-        })
+        self.plan_config().link_unblocked()
     }
 
     /// Keep-moving kill switch (`docs/task-dependencies.md` §12.15), read
@@ -276,10 +270,14 @@ impl DependencyContext {
     /// invalid plan config falls back to `true` through the existing
     /// plan-budget warning paths.
     pub(super) fn keep_moving(&self) -> bool {
-        *self.keep_moving.get_or_init(|| {
-            config::load_plan_config(&config::config_path())
-                .map(|loaded| loaded.keep_moving())
-                .unwrap_or(true)
+        self.plan_config().keep_moving()
+    }
+
+    /// The plan config, read once per batch on first use. An invalid one
+    /// gives the defaults, under which no task is a question.
+    pub(super) fn plan_config(&self) -> &config::PlanConfig {
+        self.plan_config.get_or_init(|| {
+            config::load_plan_config(&config::config_path()).unwrap_or_default()
         })
     }
 
@@ -489,7 +487,10 @@ impl DependencyContext {
 
     #[cfg(test)]
     pub(super) fn set_link_unblocked_for_test(&self, enabled: bool) {
-        let _ = self.link_unblocked.set(enabled);
+        let _ = self.plan_config.set(config::PlanConfig {
+            link_unblocked: enabled,
+            ..config::PlanConfig::default()
+        });
     }
 }
 
