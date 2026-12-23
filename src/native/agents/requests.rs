@@ -18,6 +18,7 @@
 
 mod attachments;
 mod export;
+mod mail;
 mod notes;
 mod parts;
 mod rows;
@@ -32,6 +33,7 @@ use std::{
 };
 
 pub(crate) use export::ExportKind;
+pub(crate) use mail::MailEntry;
 pub(crate) use notes::{waiting, Notes, NOTE_QUEUE_PENDING};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -58,7 +60,7 @@ use crate::native::{
     task_status_hooks::{self, TaskStatusType},
     task_todos::{self, TaskTodos, TodoItem},
     vault_cache::{self, CacheError},
-    vault_links::{LinkResolution, NoteIndex},
+    vault_links::{LinkResolution, NoteIndex, VaultLinkResolver},
 };
 
 use super::ownership::{MachineOwnership, MachineRouting};
@@ -85,8 +87,8 @@ const UNTITLED: &str = "(untitled)";
 pub(crate) const MAX_REQUEST_ATTACHMENT_BYTES: u64 = 16 * 1024 * 1024;
 
 const FACTS_NAMESPACE: &str = "agent_requests";
-const FACTS_SCHEMA: u32 = 3;
-const FACTS_INPUT: &[u8] = b"agent-requests-v3";
+const FACTS_SCHEMA: u32 = 4;
+const FACTS_INPUT: &[u8] = b"agent-requests-v4";
 
 const IMAGE_EXTENSIONS: &[&str] = &[
     "apng", "avif", "bmp", "gif", "heic", "jpeg", "jpg", "png", "svg", "tif",
@@ -299,8 +301,8 @@ pub(crate) struct SnapshotNote {
 /// Facts that make a request a poor fit for unattended dispatch.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub(crate) struct Flags {
-    /// The task is a Gmail Task: its line or a direct wire bullet links a
-    /// saved mail note.
+    /// The task is a Gmail Task: its line or a direct link-only bullet links
+    /// a saved mail note, or could ([`Vault::mail_link`]).
     pub(crate) gmail: bool,
     /// The line carries a `repeat` recurrence field.
     pub(crate) recurring: bool,
@@ -664,6 +666,11 @@ struct Vault<'a> {
     agents_folder: &'a str,
     machine_routing: MachineRouting,
     note_index: NoteIndex,
+    /// Resolves mail links the way the Gmail watch does: over every note,
+    /// not only the live ones.
+    mail_resolver: VaultLinkResolver,
+    /// Vault-relative path → whether the note counts as a saved email.
+    mail_notes: HashMap<PathBuf, bool>,
     today: chrono::NaiveDate,
     /// Tasks id → whether any task with that id is open. Built lazily.
     ids: Option<HashMap<String, bool>>,
@@ -723,6 +730,8 @@ impl<'a> Vault<'a> {
             note_index: NoteIndex::from_paths(
                 paths.iter().map(|path| relative_of(root, path)),
             ),
+            mail_resolver: VaultLinkResolver::new(root),
+            mail_notes: HashMap::new(),
             today: bob_env::current_datetime().date(),
             ids: None,
             chain_cache: HashMap::new(),
@@ -919,7 +928,26 @@ pub(crate) fn request_for_task<'a>(
     agents_folder: &str,
     locator: &str,
 ) -> Result<(Request, Vec<String>), RequestError> {
-    let notes = notes.into();
+    located_request(notes.into(), agents_folder, locator, false)
+        .map(|(request, _, warnings)| (request, warnings))
+}
+
+/// [`request_for_task`] plus every email the task links, read from the same
+/// text as the record.
+pub(crate) fn request_with_mail<'a>(
+    notes: impl Into<Notes<'a>>,
+    agents_folder: &str,
+    locator: &str,
+) -> Result<(Request, Vec<MailEntry>, Vec<String>), RequestError> {
+    located_request(notes.into(), agents_folder, locator, true)
+}
+
+fn located_request(
+    notes: Notes<'_>,
+    agents_folder: &str,
+    locator: &str,
+    with_mail: bool,
+) -> Result<(Request, Vec<MailEntry>, Vec<String>), RequestError> {
     let root = notes.root();
     let parsed = ParsedLocator::parse(locator)?;
     let settings = note_tasks::read_settings(root);
@@ -942,7 +970,17 @@ pub(crate) fn request_for_task<'a>(
         vault.load_facts(&paths);
     }
     let record = vault.record(&relative, &note, task);
-    Ok((record, vault.warnings))
+    let mail = if with_mail {
+        let owned = note.request_rows(task.line_index);
+        vault
+            .mail_links(&relative, &note, task, &owned)
+            .into_iter()
+            .map(|link| vault.mail_entry(link))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    Ok((record, mail, vault.warnings))
 }
 
 #[derive(Debug, Clone)]
@@ -1822,7 +1860,6 @@ impl Vault<'_> {
         let owned = note.request_rows(task.line_index);
         let links = line_links(line);
         let agent_prefix = format!("{}/", self.agents_folder);
-        let gmail_prefix = format!("{}/", self.settings.gmail_folder);
         let agent_links = links
             .iter()
             .filter(|link| {
@@ -1840,15 +1877,8 @@ impl Vault<'_> {
                 alias: link.alias.clone(),
             })
             .collect();
-        let gmail = (!self.settings.gmail_folder.is_empty()
-            && links.iter().any(|link| {
-                !link.embed && link.target.starts_with(&gmail_prefix)
-            }))
-            || owned
-                .iter()
-                .any(|row| row.role == AnatomyRole::Wire && row.depth == 1);
         let flags = Flags {
-            gmail,
+            gmail: !self.mail_links(relative, note, task, &owned).is_empty(),
             recurring: REPEAT_FIELD_RE.is_match(line),
             prj_line: task.block_id.as_deref() == Some("prj"),
         };

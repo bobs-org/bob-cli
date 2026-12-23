@@ -185,6 +185,7 @@ accept `-f json` and return `ok`; all use `schema_version: 1` except
 | --- | --- |
 | `bob agents requests` | Schema 3: open tasks tagged `#agent`, or a retired `#agent_plan` / `#agent_research` tag, in `requests[]`, plus `warnings[]`. `mode` reports a retired spelling even when `#agent` comes first. Each request includes its `machine`, structured `sase_block` state, the [TODOs](../task-todos.md#json) still in the task as `todo_count` and `todos[]`, and `question`: a [question task's](../questions.md#requests) answer state without its text, or null. `count` includes Blocked tasks. `eligible` counts only Ready, Next, and In Progress tasks. |
 | `bob agents requests -t LOCATOR` or `bob agents requests -n PATH -l N` | Schema 3: one `request` and `warnings[]`. [Targeted lookups](../agents.md#requests) also accept untagged or closed tasks; a closed task has `todo_count` 0. `PATH` is vault-relative and lines start at 1. |
+| `bob agents requests -t LOCATOR -f json -m` | Schema 3: one `request`, `warnings[]`, and the saved emails the task links in [`mail[]`](#agent-request-mail). |
 | `bob agents requests -t LOCATOR -f json -a N -e DIGEST` | Schema 3 with one `request`, one bounded `attachment`, and `warnings[]`. Errors also use schema 3. |
 | `bob agents requests -t LOCATOR -f json -i N -e DIGEST` | Schema 3: one `request`, one bounded `image`, and `warnings[]`; errors also use schema 3. |
 | `bob agents relink` | `changed`, `path`, `skipped[]`, and `warnings[]`; rewrites evidence suffixes only. |
@@ -247,7 +248,8 @@ literal.
 
 A link target has `kind` (`task`, `note`, `missing`, or `ambiguous`),
 `chain_stems` starting with the linked note, `agent_stems`, and a `mail`
-boolean. A resolved note supplies vault-relative `path` and `stem`.
+boolean, true for a link into the mail folder or to a saved email anywhere
+else. A resolved note supplies vault-relative `path` and `stem`.
 A fragment adds `fragment_kind` (`heading` or `block`). A block that resolves
 to a task adds `locator`, `title`, and `lane`. Its `agent_stems` come from
 the agent links on that task line. Each `relations[].targets[]` item
@@ -287,6 +289,25 @@ count all embed parts in source order, including repeated references.
 These refusals exit 2. Both indexes require the configured writer
 (`not_writer`) and the current task block digest (`invalid_digest` for bad
 syntax, `digest_mismatch` with exit 3 for a stale digest).
+
+### Agent request mail
+
+With `--mail`, a targeted request adds `mail[]` beside `request`, one entry per
+email the task [links](../agents.md#email-reads). Every entry has the same keys:
+
+| Key | Value |
+| --- | --- |
+| `path` | Vault-relative path of the mail note. A link that leads to no single note keeps its target as written. |
+| `title`, `sender` | The thread's subject, and who sent its first message. |
+| `thread_id` | The Gmail thread ID. |
+| `updated` | When the thread's last saved message was sent, as an RFC 3339 time. |
+| `text` | The note below its frontmatter: the title, your notes, and every saved message. |
+| `error` | Null, or `{code, message}` when the email could not be read. |
+
+A key the note does not have is null. An entry with an `error` has only `path`
+besides it. Its `code` is `mail_note_missing`, `mail_note_ambiguous` (several
+notes share the name), `mail_note_unreadable`, or `mail_note_invalid` (not a
+saved email, or damaged frontmatter).
 
 ## References, jobs, Keep, plugins, and status
 

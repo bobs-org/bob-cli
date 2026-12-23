@@ -106,6 +106,29 @@ pub(crate) fn raw_wikilink_spans(line: &str) -> Vec<WikilinkSpan> {
     spans
 }
 
+/// Every `[[…]]` span that opens outside inline code. [`raw_wikilink_spans`]
+/// also drops a link with code in its label, such as ``[[note|Fix `x`]]``.
+/// Obsidian still shows that as a link, so guards must not overlook it.
+pub(crate) fn opened_wikilink_spans(line: &str) -> Vec<WikilinkSpan> {
+    let code_spans = inline_code_spans(line);
+    let mut spans = Vec::new();
+    let mut from = 0;
+    while let Some(open) = line[from..].find("[[").map(|at| from + at) {
+        let inside = open + 2;
+        if code_spans.iter().any(|span| span.contains(&open)) {
+            from = inside;
+            continue;
+        }
+        let Some(close) = line[inside..].find("]]") else {
+            break;
+        };
+        let end = inside + close + 2;
+        spans.push(WikilinkSpan { open, end });
+        from = end;
+    }
+    spans
+}
+
 /// Split a raw wikilink `inside` (`[[inside]]`) into its `(target,
 /// block-id)` when it names a `#^block-id` with valid block-id bytes.
 ///

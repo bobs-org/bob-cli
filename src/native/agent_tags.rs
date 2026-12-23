@@ -35,6 +35,7 @@ use crate::native::{
     markdown::{self, split_line_ending, strictly_closed_frontmatter_end},
     note_tasks::{self, NoteTaskScan, NoteTaskSettings},
     task_close_fields::clear_close_fields,
+    task_dependencies::opened_wikilink_spans,
     task_status_hooks::parse_tasks_settings,
 };
 
@@ -136,7 +137,8 @@ fn tag_at_token_start(token: &str) -> Option<&'static AgentRequestTag> {
 /// Every live family tag on one line, in line order. Matching follows the
 /// vault read for clock tags: ASCII case-insensitive, whitespace on the left,
 /// whitespace or closing punctuation on the right, and code spans and
-/// Markdown links ignored.
+/// Markdown links ignored. Wikilinks are ignored too: a saved email's subject
+/// is a link label, and a stranger's words must never start an agent.
 pub(crate) fn line_tags(line: &str) -> Vec<&'static AgentRequestTag> {
     line_tag_spans(line)
         .into_iter()
@@ -150,8 +152,14 @@ pub(crate) fn line_tags(line: &str) -> Vec<&'static AgentRequestTag> {
 pub(crate) fn line_tag_spans(
     line: &str,
 ) -> Vec<(usize, usize, &'static AgentRequestTag)> {
+    let links = opened_wikilink_spans(line);
     live_hash_tokens(line)
         .into_iter()
+        .filter(|(start, _)| {
+            !links
+                .iter()
+                .any(|link| (link.open..link.end).contains(start))
+        })
         .filter_map(|(start, end)| {
             tag_at_token_start(&line[start..end])
                 .map(|entry| (start, start + entry.tag.len(), entry))

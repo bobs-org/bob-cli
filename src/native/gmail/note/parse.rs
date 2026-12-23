@@ -309,6 +309,13 @@ pub(crate) fn parse_frontmatter_only(contents: &str) -> Option<Value> {
     parse_frontmatter_lines(&lines).map(|(_, _, value)| value)
 }
 
+/// The frontmatter, and the text below it.
+pub(crate) fn split_frontmatter(contents: &str) -> Option<(Value, &str)> {
+    let lines = lines(contents);
+    let (close, _, value) = parse_frontmatter_lines(&lines)?;
+    Some((value, &contents[lines[close].end..]))
+}
+
 fn parse_frontmatter_lines(
     lines: &[Line],
 ) -> Option<(usize, Range<usize>, Value)> {

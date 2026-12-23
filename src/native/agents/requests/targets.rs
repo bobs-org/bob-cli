@@ -129,10 +129,9 @@ impl Vault<'_> {
             .split_once('#')
             .map_or((destination, None), |(name, id)| (name, Some(id)));
         let block = fragment.and_then(|s| s.strip_prefix('^'));
-        let is_mail = |path: &Path| {
-            !self.settings.gmail_folder.is_empty()
-                && path.starts_with(&self.settings.gmail_folder)
-        };
+        let mail = (!self.settings.gmail_folder.is_empty()
+            && Path::new(name).starts_with(&self.settings.gmail_folder))
+            || self.mail_link(relative, name).is_some();
         let mut target = Target {
             kind: "missing",
             path: None,
@@ -149,7 +148,7 @@ impl Vault<'_> {
             lane: None,
             chain_stems: Vec::new(),
             agent_stems: Vec::new(),
-            mail: is_mail(Path::new(name)),
+            mail,
         };
         let path = match self.note_index.resolve_detailed(Some(relative), name)
         {
@@ -160,7 +159,7 @@ impl Vault<'_> {
             }
             LinkResolution::Missing => return target,
         };
-        target.mail |= is_mail(&path);
+        target.mail |= self.is_mail(&path);
         target.path = Some(slash_path(&path));
         target.stem = path
             .file_stem()

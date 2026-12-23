@@ -1117,9 +1117,10 @@ the tag to a task in the note.
   already has `#hide`, or the same tag typed twice, refuses with
   `duplicate_capture_marker`.
 
-Line tags inside code spans and Markdown links do not count. While the agent
-signature resolves (`agent.name_env`), a capture that would add an agent tag
-refuses with `agent_request_refused`: agents cannot request agents.
+Line tags inside code spans and Markdown links do not count, and neither do
+agent tags inside wikilinks. While the agent signature resolves
+(`agent.name_env`), a capture that would add an agent tag refuses with
+`agent_request_refused`: agents cannot request agents.
 
 **Put the tag directive last.** A `%o:<tag>` that stays task text only
 because raw reserved tags follow it at the trailing edge, as in

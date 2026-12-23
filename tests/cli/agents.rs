@@ -735,6 +735,103 @@ fn requests_vault(tag: &str) -> TempDir {
 }
 
 #[test]
+fn requests_reads_the_linked_email_only_when_asked() {
+    let vault = TempDir::new("bob-cli-agents-requests-mail");
+    write_note(
+        vault.path(),
+        "work.md",
+        "- [ ] #task Answer [[lantern-quote]] [[mail/2026/gone]] #agent ^mail\n\
+         - [ ] #task Plain #agent ^plain\n",
+    );
+    write_note(
+        vault.path(),
+        "mail/2026/lantern-quote.md",
+        "---\ntype: \"[[mail]]\"\ntitle: Lantern quote\nwho: Pat Example\n\
+         updated: '2026-12-14T08:30:00+00:00'\n\
+         gmail_thread_id: 00aa11bb22cc33dd\n---\n\n\
+         Made-up \u{1b}[31mbody\n",
+    );
+    let ask = ["requests", "-t", "work:mail", "-f", "json"];
+    let output = agents(vault.path(), &ask);
+    assert_success(&output);
+    assert!(!stdout(&output).contains("Made-up"));
+    let plain = json(&output);
+    assert_eq!(plain.get("mail"), None);
+    assert_eq!(plain["request"]["flags"]["gmail"], true);
+
+    let output = agents(vault.path(), &[&ask[..], &["--mail"]].concat());
+    assert_success(&output);
+    let mut report = json(&output);
+    let mail = report.as_object_mut().expect("object").remove("mail");
+    assert_eq!(report, plain, "--mail only adds a key");
+    assert_eq!(
+        mail,
+        Some(serde_json::json!([
+            {
+                "path": "mail/2026/lantern-quote.md",
+                "title": "Lantern quote",
+                "sender": "Pat Example",
+                "thread_id": "00aa11bb22cc33dd",
+                "updated": "2026-12-14T08:30:00+00:00",
+                "text": "Made-up \u{1b}[31mbody",
+                "error": null,
+            },
+            {
+                "path": "mail/2026/gone",
+                "title": null,
+                "sender": null,
+                "thread_id": null,
+                "updated": null,
+                "text": null,
+                "error": {
+                    "code": "mail_note_missing",
+                    "message": "mail/2026/gone matches no note",
+                },
+            },
+        ]))
+    );
+
+    let output = agents(vault.path(), &["requests", "-t", "work:mail", "-m"]);
+    assert_success(&output);
+    let text = stdout(&output);
+    assert!(
+        text.ends_with(
+            "Email 1 of 2\n  \
+               title     Lantern quote\n  \
+               sender    Pat Example\n  \
+               updated   2026-12-14T08:30:00+00:00\n  \
+               thread    00aa11bb22cc33dd\n  \
+               note      mail/2026/lantern-quote.md\n  \
+               │ Made-up [31mbody\n\
+             Email 2 of 2\n  \
+               note      mail/2026/gone\n  \
+               error     mail/2026/gone matches no note\n"
+        ),
+        "{text}"
+    );
+    let output = agents(vault.path(), &["requests", "-t", "work:plain", "-m"]);
+    assert!(stdout(&output).ends_with("This task links no email.\n"));
+
+    for args in [
+        &["requests", "--mail"][..],
+        &["requests", "--mail", "-n", "work.md", "-l", "1"],
+        &[
+            "requests",
+            "--mail",
+            "-t",
+            "work:mail",
+            "-a",
+            "1",
+            "-e",
+            "1a2b3c4d5e6f",
+        ],
+    ] {
+        let output = agents(vault.path(), args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+    }
+}
+
+#[test]
 fn requests_lists_live_tagged_tasks_and_writes_nothing() {
     let vault = requests_vault("list");
     let before =
@@ -1277,6 +1374,7 @@ fn requests_help_lists_options_alphabetically_with_short_aliases() {
             "help",
             "image-index",
             "line",
+            "mail",
             "note",
             "task"
         ],

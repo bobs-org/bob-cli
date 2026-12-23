@@ -7,8 +7,9 @@ use std::{ffi::OsStr, fs};
 use serde_json::json;
 
 use super::requests::{
-    request_for_note_line, request_for_task, scan_requests, snapshot_title,
-    ExportKind, Request, MAX_REQUEST_ATTACHMENT_BYTES,
+    request_for_note_line, request_for_task, request_with_mail, scan_requests,
+    snapshot_title, ExportKind, MailEntry, Request,
+    MAX_REQUEST_ATTACHMENT_BYTES,
 };
 use crate::native::env::TestEnvGuard;
 
@@ -64,6 +65,37 @@ impl Fixture {
             .expect("one task")
             .0
     }
+
+    /// The emails one task links, after checking that asking for them changes
+    /// nothing else in its record.
+    fn mail(&self, locator: &str) -> Vec<MailEntry> {
+        let (request, mail, _) = request_with_mail(
+            &self.dir.path().join("vault"),
+            "agents",
+            locator,
+        )
+        .expect("one task with mail");
+        assert_eq!(request, self.one(locator), "{locator}");
+        assert_eq!(request.flags.gmail, !mail.is_empty(), "{locator}");
+        mail
+    }
+
+    /// Path and error code of each email one task links.
+    fn mail_paths(&self, locator: &str) -> Vec<(String, Option<&'static str>)> {
+        self.mail(locator)
+            .into_iter()
+            .map(|entry| (entry.path, entry.error.map(|error| error.code)))
+            .collect()
+    }
+}
+
+/// A made-up saved email.
+fn saved_mail(title: &str, who: &str, thread: &str, body: &str) -> String {
+    format!(
+        "---\ntype: \"[[mail]]\"\ntitle: {title}\nwho: {who}\n\
+         updated: '2026-12-14T08:30:00+00:00'\ngmail_thread_id: {thread}\n\
+         content: untrusted-email\n---\n\n{body}\n"
+    )
 }
 
 fn find<'a>(requests: &'a [Request], title: &str) -> &'a Request {
@@ -558,6 +590,187 @@ fn flags_report_gmail_recurring_and_prj_lines() {
     assert_eq!(flags("Mention only"), (false, false, false));
     assert_eq!(flags("Daily chore"), (false, true, false));
     assert_eq!(flags("Project done"), (false, false, true));
+}
+
+#[test]
+fn every_way_to_link_an_email_is_flagged_and_returns_that_email() {
+    let vault = Fixture::new();
+    let lantern = saved_mail(
+        "Lantern quote",
+        "Pat Example",
+        "00aa11bb22cc33dd",
+        "# Lantern quote\n\nMade-up body #agent",
+    );
+    vault.write("mail/2026/lantern-quote.md", &lantern);
+    // Saved mail that moved out of the mail folder is still mail.
+    vault.write(
+        "keep/kite-order.md",
+        &saved_mail("Kite order", "Sam Example", "00ee", "Second body"),
+    );
+    vault.write("plan.md", "---\ntype: \"[[project]]\"\n---\nNot mail\n");
+    vault.write(
+        "work.md",
+        "- [ ] #task By path #agent [[mail/2026/lantern-quote|Lantern]] ^path\n\
+         - [ ] #task In a bullet #agent ^bullet\n\
+         \t- a note\n\
+         \t- [[lantern-quote]]\n\
+         - [ ] #task By name [[Lantern-Quote#^m-1|Fix `it`]] #agent ^name\n\
+         - [ ] #task In a numbered item #agent ^numbered\n\
+         \t1. [[lantern-quote]]\n\
+         - [ ] #task Moved [[kite-order]] #agent ^moved\n\
+         - [ ] #task Many [[kite-order]] [[lantern-quote]] [[kite-order|K]] #agent ^many\n\
+         \t- [[mail/2026/lantern-quote]]\n\
+         - [ ] #task Struck ~~[[kite-order]]~~ #agent ^struck\n",
+    );
+    let entry = MailEntry {
+        path: "mail/2026/lantern-quote.md".to_owned(),
+        title: Some("Lantern quote".to_owned()),
+        sender: Some("Pat Example".to_owned()),
+        thread_id: Some("00aa11bb22cc33dd".to_owned()),
+        updated: Some("2026-12-14T08:30:00+00:00".to_owned()),
+        text: Some("# Lantern quote\n\nMade-up body #agent".to_owned()),
+        error: None,
+    };
+    for id in ["path", "bullet", "name", "numbered"] {
+        assert_eq!(vault.mail(&format!("work:{id}")), [entry.clone()], "{id}");
+    }
+    let kite = ("keep/kite-order.md".to_owned(), None);
+    assert_eq!(vault.mail_paths("work:moved"), [kite.clone()]);
+    assert_eq!(vault.mail_paths("work:struck"), [kite.clone()]);
+    assert_eq!(
+        vault.mail_paths("work:many"),
+        [kite, ("mail/2026/lantern-quote.md".to_owned(), None)],
+        "each email once, in source order"
+    );
+    let requests = vault.scan();
+    assert_eq!(requests.len(), 7);
+    assert!(requests.iter().all(|request| request.flags.gmail));
+}
+
+#[test]
+fn a_mention_of_an_email_does_not_make_a_gmail_task() {
+    let vault = Fixture::new();
+    let mail = saved_mail("Lantern quote", "Pat Example", "00aa", "Body");
+    vault.write("mail/2026/lantern-quote.md", &mail);
+    vault.write("mail.md", "The hub note\n");
+    vault.write("plan.md", "---\ntitle: Lantern quote\n---\nNot mail\n");
+    vault.write(
+        "work.md",
+        "- [ ] #task Prose #agent ^prose\n\
+         \t- see [[lantern-quote]] for context\n\
+         - [ ] #task Nested #agent ^nested\n\
+         \t- a note\n\
+         \t\t- [[lantern-quote]]\n\
+         - [ ] #task Embed ![[lantern-quote]] #agent ^embed\n\
+         \t- ![[lantern-quote]]\n\
+         - [ ] #task Code `[[lantern-quote]]` #agent ^code\n\
+         \t```\n\
+         \t- [[lantern-quote]]\n\
+         \t```\n\
+         - [ ] #task Struck bullet #agent ^struck\n\
+         \t- ~~[[lantern-quote]]~~\n\
+         - [ ] #task Not mail [[plan]] [[mail]] [[absent]] #agent ^other\n",
+    );
+    for id in ["prose", "nested", "embed", "code", "struck", "other"] {
+        assert_eq!(vault.mail(&format!("work:{id}")), [], "{id}");
+    }
+}
+
+#[test]
+fn an_email_that_cannot_be_read_is_an_entry_with_an_error() {
+    let vault = Fixture::new();
+    vault.write("mail/2026/damaged.md", "---\ntitle: [oops\n---\nBody\n");
+    vault.write("mail/2026/twin.md", &saved_mail("One", "Pat", "00aa", "A"));
+    vault.write("twin.d/twin.md", "Not mail\n");
+    for path in ["mail/2026/garbled.md", "keep/garbled-too.md"] {
+        vault.write(path, "");
+        fs::write(vault.dir.path().join("vault").join(path), b"\xff\xfe")
+            .expect("write bytes");
+    }
+    vault.write(
+        "work.md",
+        "- [ ] #task Gone [[mail/2026/gone|Pay me]] #agent ^gone\n\
+         - [ ] #task Damaged [[damaged]] #agent ^damaged\n\
+         - [ ] #task Twin [[twin]] #agent ^twin\n\
+         - [ ] #task Garbled [[garbled]] [[garbled-too]] #agent ^garbled\n",
+    );
+    let bad = |path: &str, code| (path.to_owned(), Some(code));
+    assert_eq!(
+        vault.mail_paths("work:gone"),
+        [bad("mail/2026/gone", "mail_note_missing")]
+    );
+    assert_eq!(
+        vault.mail_paths("work:damaged"),
+        [bad("mail/2026/damaged.md", "mail_note_invalid")]
+    );
+    assert_eq!(
+        vault.mail_paths("work:twin"),
+        [bad("twin", "mail_note_ambiguous")]
+    );
+    assert_eq!(
+        vault.mail_paths("work:garbled"),
+        [
+            bad("mail/2026/garbled.md", "mail_note_unreadable"),
+            bad("keep/garbled-too.md", "mail_note_unreadable"),
+        ]
+    );
+    let gone = &vault.mail("work:gone")[0];
+    assert_eq!((&gone.title, &gone.text), (&None, &None));
+}
+
+#[test]
+fn link_targets_count_as_mail_wherever_the_email_is_saved() {
+    let vault = Fixture::new();
+    let mail = saved_mail("Lantern quote", "Pat Example", "00aa", "Body");
+    vault.write("mail/2026/lantern-quote.md", &mail);
+    vault.write("keep/kite-order.md", &mail);
+    vault.write("plan.md", "Not mail\n");
+    vault.write(
+        "work.md",
+        "- [ ] #task Look into it #agent ^look\n\
+         \t- see [[lantern-quote|One]] [[kite-order|Two]] \
+         [Three](keep/kite-order.md) [[mail/2026/gone|Four]] [[plan|Five]]\n",
+    );
+    let request = vault.one("work:look");
+    assert!(!request.flags.gmail, "a mention is not a Gmail Task");
+    let snapshot = serde_json::to_value(request.snapshot).unwrap();
+    let mail: Vec<(&str, bool)> = snapshot["rows"][0]["parts"]
+        .as_array()
+        .expect("parts")
+        .iter()
+        .filter(|part| part["t"] == "link")
+        .map(|part| {
+            (
+                part["display"].as_str().expect("display"),
+                part["target"]["mail"].as_bool().expect("mail"),
+            )
+        })
+        .collect();
+    assert_eq!(
+        mail,
+        [
+            ("One", true),
+            ("Two", true),
+            ("Three", true),
+            ("Four", true),
+            ("Five", false),
+        ]
+    );
+}
+
+#[test]
+fn a_request_tag_in_a_link_label_starts_nothing() {
+    let vault = Fixture::new();
+    vault.write(
+        "work.md",
+        "- [ ] #task Read [[mail/2026/a|Ask #agent to pay]] ^label\n\
+         - [ ] #task Read [[mail/2026/a|Ask #agent_plan to pay]] #agent ^real\n",
+    );
+    let requests = vault.scan();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].block_id.as_deref(), Some("real"));
+    assert_eq!(requests[0].mode, Some("agent"));
+    assert_eq!(vault.one("work:label").mode, None);
 }
 
 #[test]

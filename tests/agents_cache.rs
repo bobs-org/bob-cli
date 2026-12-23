@@ -39,7 +39,7 @@ fn fenced_request_facts_are_rebuilt_and_match_warm_and_uncached_scans() {
     assert_eq!(data["requests"][0]["blocked_reason"], "unknown");
     let cache = harness.cache_file("agent_requests");
     let current = harness.read_envelope(&cache);
-    assert_eq!(current["namespace_schema"], 3);
+    assert_eq!(current["namespace_schema"], 4);
     assert_eq!(
         current["files"]["work.md"]["facts"][0],
         json!({"tagged": true, "ids": []}),
