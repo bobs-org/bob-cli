@@ -1,0 +1,97 @@
+{
+  "counts": {
+    "edits": 1,
+    "files": 0,
+    "open": 1,
+    "removed": 0,
+    "tasks": 0
+  },
+  "items": [
+    {
+      "at": "2026-12-22T09:32:09-05:00",
+      "before": "- [ ] #task Order seed trays ^order-seed-trays",
+      "bulk_safe": false,
+      "cause": "queue",
+      "change": "edit",
+      "choices": [
+        {
+          "destructive": false,
+          "key": "retry",
+          "label": "Try again",
+          "warning": null
+        },
+        {
+          "destructive": false,
+          "key": "dismiss",
+          "label": "Drop this change",
+          "warning": null
+        }
+      ],
+      "copy": null,
+      "current": "- [x] #task Order seed trays [completion:: 2026-12-22] ^order-seed-trays",
+      "default": "retry",
+      "from": "remote",
+      "host": "apollo",
+      "id": "c-000000000001",
+      "inspect": null,
+      "kept": "local",
+      "kind": "queue",
+      "label": "Held change",
+      "line": 5,
+      "line_role": "block",
+      "linked_from": [],
+      "note_revision": "0c2d9a4be1f35768",
+      "parent": null,
+      "path": "garden.md",
+      "reason": "The task was completed before apollo's change arrived.",
+      "rows": [
+        {
+          "mark": "-",
+          "spans": [
+            {
+              "end": 4,
+              "start": 3
+            },
+            {
+              "end": 54,
+              "start": 29
+            }
+          ],
+          "text": "- [x] #task Order seed trays [completion:: 2026-12-22] ^order-seed-trays"
+        },
+        {
+          "mark": "+",
+          "spans": [
+            {
+              "end": 4,
+              "start": 3
+            },
+            {
+              "end": 67,
+              "start": 29
+            }
+          ],
+          "text": "- [/] #task Order seed trays [[agents/2026/garden-3|🤖 garden-3]] ^order-seed-trays"
+        }
+      ],
+      "set_aside": "- [/] #task Order seed trays [[agents/2026/garden-3|🤖 garden-3]] ^order-seed-trays",
+      "set_aside_where": null,
+      "title": "Order seed trays",
+      "unit": "task",
+      "where": "Next & In Progress"
+    }
+  ],
+  "ok": true,
+  "removed": [],
+  "revision": "5b0e7d2c9a1f4e63",
+  "schema_version": 1,
+  "sync": {
+    "last_attempt_at": "2026-12-22T09:33:10-05:00",
+    "last_success_at": "2026-12-22T09:33:10-05:00",
+    "reason": null,
+    "runbook": null,
+    "state": "ok"
+  },
+  "undo": null,
+  "warnings": []
+}

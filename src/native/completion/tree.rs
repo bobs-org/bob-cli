@@ -159,6 +159,9 @@ impl NativeCommand {
             NativeCommand::Completion => {
                 crate::native::completion::cli::completion_command()
             }
+            NativeCommand::ConflictsList => {
+                crate::native::conflicts::cli::build_cli_list()
+            }
             NativeCommand::Freshness => {
                 crate::native::freshness::cli::completion_command()
             }

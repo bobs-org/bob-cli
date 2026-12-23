@@ -24,12 +24,11 @@ Set `BOB_DIR` to the vault. Have `git` and a pager or diff tool. Do not run
 
 ```bash
 export BOB_DIR=/path/to/vault
-bob vault-sync status
+bob conflicts
 ```
 
-If `conflicts:` lists vault-relative paths, continue below. If `last_error`
-starts with `halted:` and `halted_merge_head` is a SHA, skip to
-[Halted merge](#halted-merge). Confirm there are no leftover conflict
+If it lists conflicts, continue below. If it starts with `Sync stopped until
+you finish a merge by hand`, skip to [Halted merge](#halted-merge). Confirm there are no leftover conflict
 markers in the live tree:
 
 ```bash
@@ -41,19 +40,20 @@ An empty `rg` result is the expected live tree after a supported auto-resolve.
 
 ## 2. Compare the saved copy with the current note
 
-Find the newest lines in `_conflicts/sync_conflicts.md`. Each names the
-note, the task, the copy, and a change ID such as `c-…`. Look up the exact
-text that was set aside:
+`bob conflicts` shows each change with its note, its section, and the lines
+that differ. Lines with `+` were set aside, and lines with `-` are in the note
+instead. `Copy:` names the complete file they came from.
+
+Put the parts you still want into the note. Do not copy the whole file back:
+that reverts the other machine's work. When the note has the whole change, it
+leaves the list:
 
 ```bash
-jq 'select(.id == "c-…") | {path, before, current, proposed, moved_to}' \
-  "$BOB_DIR"/_conflicts/journal/*.jsonl
+bob conflicts
 ```
 
-`current` is in the note now, and `proposed` was set aside. Put the parts you
-still want into the live note, or into the `moved_to` note when it is set. Do
-not copy the whole file back: that reverts the other machine's work. Older
-log lines have no change ID, so compare the copy with the note instead.
+Changes from before the list existed are only in `_conflicts/sync_conflicts.md`.
+Compare the copy each line names with the note instead.
 Conflict copies are committed so they reach
 the other machines; they stay out of dashboards because `_conflicts/` is
 excluded from Bob's walkers.
@@ -67,8 +67,8 @@ bob vault-sync
 bob vault-sync status
 ```
 
-Confirm no conflict markers remain, the dry run exits 0, and
-`last_error: none`. Reload Obsidian on each machine after the push lands.
+Confirm no conflict markers remain, the dry run exits 0, and the status says
+`last_error: none` and lists only the `open_conflicts` you left for later. Reload Obsidian on each machine after the push lands.
 
 ## Halted merge
 
@@ -94,6 +94,7 @@ the vault.
 
 ## Related
 
+- [Conflicts](../conflicts.md)
 - [Bob vault Git sync runbook](../vault-git-sync.md)
 - [Sync the vault across machines](sync-vault-across-machines.md)
 - [bob vault-sync](../reference/cli/vault-sync.md)

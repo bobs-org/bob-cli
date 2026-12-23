@@ -19,16 +19,17 @@ use clap::{
 use serde::{Deserialize, Serialize};
 
 use super::{
-    conflict_journal, desktop_notify, env as bob_env,
+    conflicts::{self, note_name, Item},
+    env as bob_env,
     human_bytes::human_bytes,
     ob::{self, ChildEnv},
-    pref_journal,
     style::Styler,
     vault_clobber, vault_emptied,
     vault_task_loss::{self, PendingTaskLoss, TaskLossRecord},
 };
 
 mod merge;
+mod records;
 
 const COMMAND_NAME: &str = "bob vault-sync";
 const REMOTE: &str = "origin";
@@ -38,7 +39,10 @@ pub(crate) const LARGE_FILE_LIMIT_BYTES: u64 = 95 * 1024 * 1024;
 const MAX_PUSH_RETRIES: usize = 3;
 /// Merges one cycle starts over because a note was saved meanwhile.
 const MAX_INTERRUPTED_MERGES: usize = 3;
+const CONFLICTS_DIR: &str = "_conflicts";
 const CONFLICT_LOG: &str = "_conflicts/sync_conflicts.md";
+const HALT_RUNBOOK: &str =
+    "https://bobs-org.github.io/vault-git-sync/#halted-sync";
 const RECENT_CLOBBER_CAP: usize = 10;
 const RECENT_TASK_LOSS_CAP: usize = 10;
 static STATUS_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -219,9 +223,9 @@ struct StatusRecord {
     /// nothing set aside (no conflict copy).
     #[serde(default)]
     auto_merged: Vec<String>,
-    /// Changes this cycle's merges set aside, for the notification.
+    /// Emptied notes restored this cycle, for the notification.
     #[serde(skip)]
-    set_aside: Vec<SetAsideNotice>,
+    refilled: Vec<String>,
     /// Paths quarantined this cycle, for the end-of-cycle notification.
     #[serde(skip)]
     quarantined: Vec<QuarantinedPath>,
@@ -243,18 +247,88 @@ struct StatusRecord {
     task_losses: Vec<TaskLossRecord>,
     #[serde(default)]
     recent_task_losses: Vec<TaskLossRecord>,
+    /// The last notification about open conflicts. Each machine keeps its
+    /// own clock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    conflict_reminder: Option<records::Reminder>,
+}
+
+/// Whether vault-sync is keeping this vault up to date, for clients that show
+/// conflicts. A stopped sync matters even when nothing is in conflict.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum SyncState {
+    Ok,
+    /// Stopped until a merge is finished by hand. Nothing syncs.
+    Halted,
+    /// The remote could not be reached. The next cycle tries again.
+    Offline,
+    /// The last cycle failed for another reason. The next one tries again.
+    Failed,
+    /// No cycle has run here, or the record is about another vault.
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SyncHealth {
+    pub(crate) state: SyncState,
+    pub(crate) reason: Option<String>,
+    pub(crate) runbook: Option<String>,
+    pub(crate) last_attempt_at: Option<String>,
+    pub(crate) last_success_at: Option<String>,
+}
+
+pub(crate) fn health(vault: &Path) -> SyncHealth {
+    let unknown = |reason: Option<String>| SyncHealth {
+        state: SyncState::Unknown,
+        reason,
+        runbook: None,
+        last_attempt_at: None,
+        last_success_at: None,
+    };
+    if vault_identity_problem(vault).is_some() {
+        return unknown(None);
+    }
+    let status = match read_status_record(&state_file_path()) {
+        Ok(Some(status)) => status,
+        Ok(None) => return unknown(None),
+        Err(error) => {
+            return unknown(Some(format!(
+                "The vault-sync status record cannot be read: {error}"
+            )));
+        }
+    };
+    let (state, reason, runbook) = if let Some(sha) = &status.halted_merge_head
+    {
+        (
+            SyncState::Halted,
+            Some(format!(
+                "The merge of origin/master {} was interrupted twice. Finish or abort it by hand; nothing syncs until then.",
+                short_sha(sha)
+            )),
+            Some(HALT_RUNBOOK.to_string()),
+        )
+    } else if status.last_error_kind.as_deref() == Some("network") {
+        (SyncState::Offline, status.last_error, None)
+    } else if status.last_error.is_some() {
+        (SyncState::Failed, status.last_error, None)
+    } else {
+        (SyncState::Ok, None, None)
+    };
+    SyncHealth {
+        state,
+        reason,
+        runbook,
+        last_attempt_at: status.last_attempt_at,
+        last_success_at: status.last_success_at,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct QuarantinedPath {
     path: String,
     conflict_copy: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct SetAsideNotice {
-    path: String,
-    title: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -279,12 +353,15 @@ fn run_cycle(options: RunOptions) -> i32 {
     if !options.dry_run
         && let Ok(Some(precheck)) = no_work_precheck(&vault, &precheck_env)
     {
+        let notice = precheck.notice();
         match write_no_work_status(
             &precheck.status_snapshot,
             &precheck.sha,
             precheck_started,
+            notice.reminder.clone(),
         ) {
             Ok(true) => {
+                records::send(&notice);
                 print_log(&options, "vault is current; skipped bob_sync.lock");
                 return 0;
             }
@@ -309,6 +386,22 @@ fn run_cycle(options: RunOptions) -> i32 {
 struct NoWorkPrecheck {
     sha: String,
     status_snapshot: Option<Vec<u8>>,
+    /// Conflicts that are still open. An idle vault reminds of them too.
+    open: Vec<Item>,
+    reminder: Option<records::Reminder>,
+}
+
+impl NoWorkPrecheck {
+    fn notice(&self) -> records::Notice {
+        if records::can_notify() {
+            records::notice(&self.open, self.reminder.as_ref(), &now_rfc3339())
+        } else {
+            records::Notice {
+                body: None,
+                reminder: self.reminder.clone(),
+            }
+        }
+    }
 }
 
 fn no_work_precheck(
@@ -381,9 +474,22 @@ fn no_work_precheck(
     if git_tuning_needed(vault, child_env)? {
         return Ok(None);
     }
+
+    // `git status` says nothing about a journal the vault ignores, and a
+    // change that is back in the vault still needs its answer written.
+    if records::has_untracked_journal(vault, child_env)? {
+        return Ok(None);
+    }
+    let standing = conflicts::standing(vault, child_env)
+        .map_err(|error| CycleError::fatal(error.to_string()))?;
+    if !standing.fixed.is_empty() {
+        return Ok(None);
+    }
     Ok(Some(NoWorkPrecheck {
         sha: remote_sha,
         status_snapshot,
+        open: standing.items,
+        reminder: status.conflict_reminder,
     }))
 }
 
@@ -391,8 +497,15 @@ fn write_no_work_status(
     expected_snapshot: &Option<Vec<u8>>,
     sha: &str,
     started: Instant,
+    reminder: Option<records::Reminder>,
 ) -> io::Result<bool> {
-    write_no_work_status_at(&state_file_path(), expected_snapshot, sha, started)
+    write_no_work_status_at(
+        &state_file_path(),
+        expected_snapshot,
+        sha,
+        started,
+        reminder,
+    )
 }
 
 fn write_no_work_status_at(
@@ -400,6 +513,7 @@ fn write_no_work_status_at(
     expected_snapshot: &Option<Vec<u8>>,
     sha: &str,
     started: Instant,
+    reminder: Option<records::Reminder>,
 ) -> io::Result<bool> {
     let current_snapshot = read_status_bytes(state_file)?;
     if &current_snapshot != expected_snapshot {
@@ -422,8 +536,9 @@ fn write_no_work_status_at(
     status.conflicts.clear();
     status.last_error_kind = None;
     status.auto_merged.clear();
-    status.set_aside.clear();
+    status.refilled.clear();
     status.quarantined.clear();
+    status.conflict_reminder = reminder;
     status.interrupted_merge_recovered = false;
     status.aborted_merge_head = None;
     status.halted_merge_head = None;
@@ -621,19 +736,31 @@ fn run_cycle_with_env_report(
     status.duration_ms = 0;
     status.conflicts.clear();
     status.auto_merged.clear();
-    status.set_aside.clear();
+    status.refilled.clear();
     status.quarantined.clear();
     status.clobbers.clear();
     status.interrupted_merge_recovered = false;
-    status.halted_merge_head = None;
+    let halted_before = status.halted_merge_head.take();
     status.interrupted_fast_forward_recovered = false;
     status.last_error = None;
     status.last_error_kind = None;
 
     let outcome =
         run_cycle_inner(&vault, child_env, &options, &styler, &mut status);
-    notify_quarantines(&status.quarantined);
-    notify_set_asides(&status.set_aside);
+    // A cycle that failed before it looked at the merge proves nothing about
+    // it, so the alarm stays on.
+    if outcome.is_err()
+        && status.halted_merge_head.is_none()
+        && let Some(sha) = halted_before
+        && is_still_merging(&vault, child_env, &sha)
+    {
+        status.halted_merge_head = Some(sha);
+    }
+    if !options.dry_run {
+        let notice = records::cycle_notice(&vault, child_env, &styler, &status);
+        records::send(&notice);
+        status.conflict_reminder = notice.reminder;
+    }
     status.duration_ms = elapsed_ms(started);
     refresh_status_shas(&vault, child_env, &mut status);
 
@@ -707,6 +834,19 @@ fn run_cycle_with_env_report(
             let message = error.message;
             (code, report_of(false, code, Some(message), error_kind))
         }
+    }
+}
+
+/// Whether the merge that halted sync is still waiting to be finished. When
+/// Git cannot tell, it is.
+fn is_still_merging(vault: &Path, child_env: &ChildEnv, sha: &str) -> bool {
+    match git_path_exists(vault, child_env, "MERGE_HEAD") {
+        Ok(false) => false,
+        Ok(true) => rev_parse(vault, child_env, "MERGE_HEAD")
+            .ok()
+            .flatten()
+            .is_none_or(|head| head == sha),
+        Err(_) => true,
     }
 }
 
@@ -833,9 +973,15 @@ fn commit_local_changes(
     if !task_loss_force_add.is_empty() {
         changed_paths = working_tree_status(vault, child_env)?;
     }
+    let record_force_add =
+        handle_open_changes(vault, child_env, options, styler, &changed_paths);
+    if !record_force_add.is_empty() {
+        changed_paths = working_tree_status(vault, child_env)?;
+    }
     let mut force_add = emptied_force_add;
     force_add.extend(clobber_force_add);
     force_add.extend(task_loss_force_add);
+    force_add.extend(record_force_add);
     force_add.sort();
     force_add.dedup();
     if changed_paths.is_empty() && force_add.is_empty() {
@@ -903,6 +1049,43 @@ fn commit_local_changes(
     Ok(())
 }
 
+/// Keep the conflict journal up to date with the notes this cycle commits,
+/// and return the records Git needs to be told about. Like the loss guard,
+/// this never stops a commit.
+fn handle_open_changes(
+    vault: &Path,
+    child_env: &ChildEnv,
+    options: &RunOptions,
+    styler: &Styler,
+    changed_paths: &[StatusEntry],
+) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    match records::save_fixes(
+        vault,
+        child_env,
+        options.dry_run,
+        styler,
+        changed_paths,
+    ) {
+        Ok(journal) => paths.extend(journal),
+        Err(error) => warn(
+            styler,
+            &format!("could not update the conflicts: {}", error.message),
+        ),
+    }
+    if options.dry_run {
+        return Vec::new();
+    }
+    match records::unstaged_records(vault, child_env) {
+        Ok(records) => paths.extend(records),
+        Err(error) => warn(
+            styler,
+            &format!("could not stage conflict records: {}", error.message),
+        ),
+    }
+    paths
+}
+
 fn handle_clobbers(
     vault: &Path,
     child_env: &ChildEnv,
@@ -928,9 +1111,9 @@ fn handle_clobbers(
         return Ok(Vec::new());
     }
 
-    let host = hostname_slug();
     let timestamp = Local::now().format("%Y-%m-%dT%H%M%S%z").to_string();
     let detected_at = now_rfc3339();
+    let mut events = records::Clobbers::new(vault, child_env)?;
     let mut force_add = BTreeSet::new();
     let mut note_lines = Vec::new();
     let mut records = Vec::new();
@@ -950,7 +1133,9 @@ fn handle_clobbers(
         }
 
         let Some((conflict_copy, refreshed)) =
-            quarantine_clobber_hit(vault, hit, &host, &timestamp)?
+            quarantine_clobber_hit(vault, hit, |bytes| {
+                events.save(hit, bytes, &timestamp)
+            })?
         else {
             clobber_warn(
                 styler,
@@ -984,6 +1169,7 @@ fn handle_clobbers(
         ));
         force_add.insert(hit.path.clone());
         force_add.insert(conflict_copy.clone());
+        force_add.extend(events.journal());
         records.push(ClobberRecord {
             path: path_display,
             matched_note: matched,
@@ -1002,22 +1188,21 @@ fn handle_clobbers(
     append_conflict_log(vault, &conflict_log, &note_lines)?;
     force_add.insert(conflict_log);
     record_clobbers(status, records);
-    notify_clobbers(&hits);
     Ok(force_add.into_iter().collect())
 }
 
 /// Quarantine one clobber hit from the freshest on-disk bytes.
 ///
-/// Re-reads the live file: when it differs from `hit.work_bytes` the conflict
-/// copy is written from the fresh bytes first, then the note is restored to
-/// `head_bytes` as normal. Returns the conflict copy and whether the bytes
-/// were refreshed, or `None` when the file disappeared before the restore
-/// (a deletion that gets committed stays recoverable from history).
+/// Re-reads the live file: when it differs from `hit.work_bytes` the fresh
+/// bytes are what `save` gets. It puts them away and returns their conflict
+/// copy; only then is the note restored to `head_bytes`. Returns the conflict
+/// copy and whether the bytes were refreshed, or `None` when the file
+/// disappeared before the restore (a deletion that gets committed stays
+/// recoverable from history).
 fn quarantine_clobber_hit(
     vault: &Path,
     hit: &vault_clobber::ClobberHit,
-    host: &str,
-    timestamp: &str,
+    save: impl FnOnce(&[u8]) -> Result<PathBuf, CycleError>,
 ) -> Result<Option<(PathBuf, bool)>, CycleError> {
     // The quarantine decision was made from `hit.work_bytes`, but
     // `detect_clobbers` spent time in `git grep` + candidate reads since
@@ -1036,18 +1221,7 @@ fn quarantine_clobber_hit(
         }
     };
     let refreshed = live != hit.work_bytes;
-    let quarantine_bytes = if refreshed {
-        live
-    } else {
-        hit.work_bytes.clone()
-    };
-    let conflict_copy = write_conflict_copy_bytes(
-        vault,
-        &hit.path,
-        host,
-        timestamp,
-        &quarantine_bytes,
-    )?;
+    let conflict_copy = save(&live)?;
     restore_head_bytes(vault, &hit.path, &hit.head_bytes)?;
     Ok(Some((conflict_copy, refreshed)))
 }
@@ -1133,8 +1307,10 @@ fn handle_emptied(
 
     let conflict_log = PathBuf::from(CONFLICT_LOG);
     append_conflict_log(vault, &conflict_log, &note_lines)?;
-    record_clobbers(status, records.clone());
-    notify_emptied_restores(&records);
+    status
+        .refilled
+        .extend(records.iter().map(|record| record.path.clone()));
+    record_clobbers(status, records);
     Ok(vec![conflict_log])
 }
 
@@ -1228,8 +1404,10 @@ fn handle_emptied_backstop(
     let conflict_log = PathBuf::from(CONFLICT_LOG);
     append_conflict_log(vault, &conflict_log, &note_lines)?;
     git_add_path(vault, child_env, &conflict_log)?;
-    record_clobbers(status, records.clone());
-    notify_emptied_restores(&records);
+    status
+        .refilled
+        .extend(records.iter().map(|record| record.path.clone()));
+    record_clobbers(status, records);
     Ok(())
 }
 
@@ -1318,7 +1496,8 @@ fn handle_task_losses(
             return Vec::new();
         }
     };
-    if let Err(error) = drop_journaled_losses(vault, child_env, &mut scan) {
+    if let Err(error) = records::drop_known_losses(vault, child_env, &mut scan)
+    {
         warn(
             styler,
             &format!("could not read the conflict journal: {}", error.message),
@@ -1353,10 +1532,35 @@ fn handle_task_losses(
         return Vec::new();
     }
 
-    status.pending_task_losses = scan.pending;
+    let pending =
+        std::mem::replace(&mut status.pending_task_losses, scan.pending);
     if scan.confirmed.is_empty() {
         return Vec::new();
     }
+    let journal =
+        match records::record_losses(vault, child_env, &scan.confirmed) {
+            Ok(journal) => journal,
+            Err(error) => {
+                warn(
+                    styler,
+                    &format!(
+                        "could not record lost tasks, will try again: {}",
+                        error.message
+                    ),
+                );
+                // A pending loss knows its base commit, so the next cycle can
+                // still confirm it after the note is committed.
+                status
+                    .pending_task_losses
+                    .extend(pending.into_iter().filter(|loss| {
+                        scan.confirmed.iter().any(|confirmed| {
+                            confirmed.id == loss.id
+                                && confirmed.path == loss.path
+                        })
+                    }));
+                return Vec::new();
+            }
+        };
 
     let timestamp = Local::now().format("%Y-%m-%dT%H%M%S%z").to_string();
     let lines = scan
@@ -1402,61 +1606,12 @@ fn handle_task_losses(
             ),
         );
     }
-    record_task_losses(status, scan.confirmed.clone());
-    notify_task_losses(&status.task_losses);
+    let mut force_add = journal.into_iter().collect::<Vec<_>>();
+    record_task_losses(status, scan.confirmed);
     if log_written {
-        vec![conflict_log]
-    } else {
-        Vec::new()
+        force_add.push(conflict_log);
     }
-}
-
-/// A merge that is not pushed yet makes the working tree differ from
-/// `origin/master` by what it set aside. Those tasks are in the conflict
-/// journal already, so they are not lost a second time.
-fn drop_journaled_losses(
-    vault: &Path,
-    child_env: &ChildEnv,
-    scan: &mut vault_task_loss::Scan,
-) -> Result<(), CycleError> {
-    if scan.pending.is_empty() && scan.confirmed.is_empty() {
-        return Ok(());
-    }
-    let directory = pref_journal::CONFLICTS.dir;
-    let entries = match fs::read_dir(vault.join(directory)) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return Ok(());
-        }
-        Err(error) => return Err(CycleError::fatal(error.to_string())),
-    };
-    let mut journal = conflict_journal::Journal::default();
-    for entry in entries {
-        let name = entry
-            .map_err(|error| CycleError::fatal(error.to_string()))?
-            .file_name();
-        let path = format!("{directory}/{}", name.to_string_lossy());
-        if !path.ends_with(".jsonl") {
-            continue;
-        }
-        let bytes = fs::read(vault.join(&path))
-            .map_err(|error| CycleError::fatal(format!("{path}: {error}")))?;
-        let published = rev_parse(
-            vault,
-            child_env,
-            &format!("refs/remotes/origin/master:{path}"),
-        )?
-        .map_or(Ok(Vec::new()), |blob| git_cat_file(vault, child_env, &blob))?;
-        // The merge step warns about records it cannot read.
-        journal.read(&path, &bytes, &published);
-    }
-    scan.pending
-        .retain(|loss| !journal.recently_set_aside(&loss.path, &loss.id));
-    scan.would_report
-        .retain(|loss| !journal.recently_set_aside(&loss.path, &loss.id));
-    scan.confirmed
-        .retain(|loss| !journal.recently_set_aside(&loss.path, &loss.id));
-    Ok(())
+    force_add
 }
 
 fn record_task_losses(status: &mut StatusRecord, records: Vec<TaskLossRecord>) {
@@ -1469,29 +1624,6 @@ fn record_task_losses(status: &mut StatusRecord, records: Vec<TaskLossRecord>) {
 
 fn task_loss_warn(styler: &Styler, message: &str) {
     eprintln!("[{}] {}: {message}", log_timestamp(), styler.red("warning"));
-}
-
-fn notify_task_losses(records: &[TaskLossRecord]) {
-    if !sync_notifications_enabled() {
-        return;
-    }
-    let linked = records
-        .iter()
-        .filter(|record| record.kind == "linked")
-        .collect::<Vec<_>>();
-    if linked.is_empty() {
-        return;
-    }
-    let body = match linked.as_slice() {
-        [loss] => format!(
-            "Lost task? ^{} left {}; {} link(s) dangle",
-            loss.id,
-            loss.path,
-            loss.inbound_links.len()
-        ),
-        _ => format!("Lost {} linked tasks", linked.len()),
-    };
-    send_sync_notification(&body);
 }
 
 fn restore_head_bytes(
@@ -1530,97 +1662,6 @@ fn restore_head_bytes(
 
 fn clobber_warn(styler: &Styler, message: &str) {
     eprintln!("[{}] {}: {message}", log_timestamp(), styler.red("warning"));
-}
-
-fn notify_clobbers(hits: &[vault_clobber::ClobberHit]) {
-    if !sync_notifications_enabled() || hits.is_empty() {
-        return;
-    }
-    let body = if hits.len() == 1 {
-        format!(
-            "Quarantined clobber of {} (matches {})",
-            display_path(&hits[0].path),
-            display_path(&hits[0].matched_note)
-        )
-    } else {
-        format!("Quarantined {} clobbered notes", hits.len())
-    };
-    send_sync_notification(&body);
-}
-
-fn notify_emptied_restores(records: &[ClobberRecord]) {
-    if !sync_notifications_enabled() || records.is_empty() {
-        return;
-    }
-    let body = if records.len() == 1 {
-        format!("Restored emptied {}", records[0].path)
-    } else {
-        format!("Restored {} emptied notes", records.len())
-    };
-    send_sync_notification(&body);
-}
-
-/// One notification per cycle when text that was on disk during an unfinished
-/// merge was replaced and saved as a copy.
-fn notify_quarantines(quarantined: &[QuarantinedPath]) {
-    if quarantined.is_empty() || !sync_notifications_enabled() {
-        return;
-    }
-    send_sync_notification(&quarantine_notification_body(quarantined));
-}
-
-/// One notification per cycle for changes its merges set aside. Notes that
-/// merged completely never notify.
-fn notify_set_asides(notices: &[SetAsideNotice]) {
-    if notices.is_empty() || !sync_notifications_enabled() {
-        return;
-    }
-    send_sync_notification(&set_aside_notification_body(notices));
-}
-
-fn set_aside_notification_body(notices: &[SetAsideNotice]) -> String {
-    match notices {
-        [only] if only.title == only.path => {
-            format!("Sync set aside one version of {}", only.path)
-        }
-        [only] => {
-            format!("Sync set aside \"{}\" in {}", only.title, only.path)
-        }
-        many => {
-            let notes = many
-                .iter()
-                .map(|notice| &notice.path)
-                .collect::<BTreeSet<_>>();
-            format!(
-                "Sync set aside {} changes in {} file(s); see {CONFLICT_LOG}",
-                many.len(),
-                notes.len()
-            )
-        }
-    }
-}
-
-fn quarantine_notification_body(quarantined: &[QuarantinedPath]) -> String {
-    match quarantined {
-        [only] => format!(
-            "Sync replaced {} on disk; its text is at {}",
-            only.path, only.conflict_copy
-        ),
-        many => {
-            format!(
-                "Sync replaced {} files on disk; see _conflicts/",
-                many.len()
-            )
-        }
-    }
-}
-
-fn sync_notifications_enabled() -> bool {
-    desktop_notify::notifications_enabled()
-}
-
-fn send_sync_notification(body: &str) {
-    desktop_notify::send_notification(desktop_notify::VAULT_SYNC_TITLE, body);
 }
 
 fn gate_pending_overwrite_intent(
@@ -2807,8 +2848,29 @@ fn run_status(matches: &ArgMatches) -> i32 {
         }
     };
 
+    let standing = conflicts::standing(&bob_env::bob_dir(), &ob::child_env())
+        .map(|standing| standing.items)
+        .map_err(|error| error.to_string());
     if matches.get_flag("json") {
-        match serde_json::to_string_pretty(&status) {
+        let open = standing.as_ref().map(|items| {
+            items
+                .iter()
+                .map(|item| {
+                    serde_json::json!({
+                        "id": item.id,
+                        "kind": item.kind,
+                        "path": item.path,
+                        "title": item.title,
+                    })
+                })
+                .collect::<Vec<_>>()
+        });
+        let json = serde_json::to_value(&status).map(|mut value| {
+            // Null when the journal cannot be read: not known to be none.
+            value["open_conflicts"] = serde_json::json!(open.ok());
+            value
+        });
+        match json.and_then(|value| serde_json::to_string_pretty(&value)) {
             Ok(json) => println!("{json}"),
             Err(error) => {
                 eprintln!(
@@ -2820,14 +2882,44 @@ fn run_status(matches: &ArgMatches) -> i32 {
         return 0;
     }
 
-    print_status_panel(&state_file, &status);
+    print_status_panel(&state_file, &status, &standing);
     0
 }
 
-fn print_status_panel(state_file: &Path, status: &StatusRecord) {
+fn print_open_conflicts(styler: Styler, open: &Result<Vec<Item>, String>) {
+    match open {
+        Ok(items) if items.is_empty() => println!("open_conflicts: none"),
+        Ok(items) => {
+            println!("open_conflicts: {} (see bob conflicts)", items.len());
+            for item in items {
+                println!(
+                    "{}",
+                    styler.red(&format!(
+                        "  - {} \"{}\" in {} [{}]",
+                        item.label,
+                        item.title,
+                        note_name(&item.path),
+                        item.id
+                    ))
+                );
+            }
+        }
+        Err(error) => println!(
+            "open_conflicts: {}",
+            styler.red(&format!("unknown; {error}"))
+        ),
+    }
+}
+
+fn print_status_panel(
+    state_file: &Path,
+    status: &StatusRecord,
+    open: &Result<Vec<Item>, String>,
+) {
     let styler = Styler::detect();
     println!("{}", styler.cyan("bob vault-sync status"));
     println!("state_file: {}", state_file.display());
+    print_open_conflicts(styler, open);
     println!(
         "last_attempt_at: {}",
         status.last_attempt_at.as_deref().unwrap_or("-")
@@ -3543,6 +3635,7 @@ mod tests {
             &precheck_snapshot,
             "deadbeef",
             Instant::now(),
+            None,
         )
         .unwrap();
 
@@ -3568,63 +3661,67 @@ mod tests {
     }
 
     #[test]
-    fn quarantine_notification_names_one_path_or_counts_several() {
-        let one = QuarantinedPath {
-            path: "bob.md".to_string(),
-            conflict_copy: "_conflicts/bob.mac-2026-11-07T134547-0500.md"
-                .to_string(),
-        };
-        assert_eq!(
-            quarantine_notification_body(std::slice::from_ref(&one)),
-            "Sync replaced bob.md on disk; its text is at _conflicts/bob.mac-2026-11-07T134547-0500.md"
-        );
-        let two = vec![one.clone(), one];
-        assert_eq!(
-            quarantine_notification_body(&two),
-            "Sync replaced 2 files on disk; see _conflicts/"
-        );
-    }
-
-    #[test]
     fn sync_notifications_follow_env_override() {
+        use crate::native::desktop_notify;
+
         let suppress = bob_env::TestEnvGuard::set(&[(
             "BOB_VAULT_SYNC_NOTIFY",
             Some(OsStr::new("0")),
         )]);
-        assert!(!sync_notifications_enabled());
+        assert!(!desktop_notify::notifications_enabled());
         drop(suppress);
         let enable = bob_env::TestEnvGuard::set(&[(
             "BOB_VAULT_SYNC_NOTIFY",
             Some(OsStr::new("1")),
         )]);
-        assert!(sync_notifications_enabled());
+        assert!(desktop_notify::notifications_enabled());
         drop(enable);
-        assert!(!sync_notifications_enabled());
+        assert!(!desktop_notify::notifications_enabled());
     }
 
     #[test]
-    fn a_set_aside_notification_names_the_change_and_its_note() {
-        let notice = |path: &str, title: &str| SetAsideNotice {
-            path: path.to_string(),
-            title: title.to_string(),
+    fn health_puts_a_halt_before_any_other_failure() {
+        let temp = tempfile::tempdir().unwrap();
+        let vault = temp.path().join("vault");
+        fs::create_dir(&vault).unwrap();
+        let state = temp.path().join("vault-sync.json");
+        let _guard = bob_env::TestEnvGuard::set(&[
+            ("BOB_DIR", Some(vault.as_os_str())),
+            ("BOB_VAULT_SYNC_STATE_FILE", Some(state.as_os_str())),
+        ]);
+        assert_eq!(health(&vault).state, SyncState::Unknown);
+
+        let mut status = StatusRecord {
+            last_success_at: Some("2026-12-22T09:00:00-05:00".to_string()),
+            ..StatusRecord::default()
         };
-        let task = notice("garden.md", "Order seed trays");
-        assert_eq!(
-            set_aside_notification_body(std::slice::from_ref(&task)),
-            "Sync set aside \"Order seed trays\" in garden.md"
-        );
-        assert_eq!(
-            set_aside_notification_body(&[notice("a.canvas", "a.canvas")]),
-            "Sync set aside one version of a.canvas"
-        );
-        assert_eq!(
-            set_aside_notification_body(&[
-                task,
-                notice("garden.md", "Water the beds"),
-                notice("shed.md", "Oil the hinges"),
-            ]),
-            "Sync set aside 3 changes in 2 file(s); see _conflicts/sync_conflicts.md"
-        );
+        let mut check = |change: &dyn Fn(&mut StatusRecord)| {
+            change(&mut status);
+            write_status_record(&state, &status).unwrap();
+            health(&vault)
+        };
+        assert_eq!(check(&|_| {}).state, SyncState::Ok);
+        let failed = check(&|status| {
+            status.last_error = Some("git push failed".to_string());
+        });
+        assert_eq!(failed.state, SyncState::Failed);
+        assert_eq!(failed.reason.as_deref(), Some("git push failed"));
+        let offline = check(&|status| {
+            status.last_error_kind = Some("network".to_string());
+        });
+        assert_eq!(offline.state, SyncState::Offline);
+        assert_eq!(offline.runbook, None, "it mends itself");
+        let halted = check(&|status| {
+            status.halted_merge_head = Some("deadbeefcafe".to_string());
+        });
+        assert_eq!(halted.state, SyncState::Halted);
+        assert!(halted.reason.unwrap().contains("deadbee"));
+        assert_eq!(halted.runbook.as_deref(), Some(HALT_RUNBOOK));
+
+        fs::write(&state, "not json").unwrap();
+        let unreadable = health(&vault);
+        assert_eq!(unreadable.state, SyncState::Unknown);
+        assert!(unreadable.reason.is_some());
     }
 
     #[test]
@@ -3742,12 +3839,20 @@ mod tests {
             head_bytes: b"head\n".to_vec(),
             work_bytes: b"stale\n".to_vec(),
         };
-        let (copy, refreshed) = quarantine_clobber_hit(
-            &vault,
-            &hit,
-            "testhost",
-            "20261111T000000+0000",
-        )
+        let (copy, refreshed) = quarantine_clobber_hit(&vault, &hit, |bytes| {
+            assert_eq!(
+                fs::read(vault.join("note.md")).unwrap(),
+                b"newer\n",
+                "the note stays until its text is safe"
+            );
+            write_conflict_copy_bytes(
+                &vault,
+                &hit.path,
+                "testhost",
+                "20261111T000000+0000",
+                bytes,
+            )
+        })
         .expect("quarantine runs")
         .expect("file exists");
         assert!(refreshed, "newer bytes should refresh the quarantine");

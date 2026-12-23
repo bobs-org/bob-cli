@@ -1,0 +1,8 @@
+{
+  "ok": false,
+  "schema_version": 1,
+  "error": {
+    "code": "journal_unreadable",
+    "message": "cannot read the conflict journal: _conflicts/journal/mac.jsonl: Is a directory (os error 21)"
+  }
+}

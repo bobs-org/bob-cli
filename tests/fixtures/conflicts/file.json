@@ -1,0 +1,68 @@
+{
+  "counts": {
+    "edits": 0,
+    "files": 1,
+    "open": 1,
+    "removed": 0,
+    "tasks": 0
+  },
+  "items": [
+    {
+      "at": "2026-12-22T09:32:09-05:00",
+      "before": null,
+      "bulk_safe": false,
+      "cause": "merge",
+      "change": "file",
+      "choices": [
+        {
+          "destructive": true,
+          "key": "restore",
+          "label": "Replace the whole file",
+          "warning": null
+        },
+        {
+          "destructive": false,
+          "key": "keep",
+          "label": "Keep the file as it is",
+          "warning": null
+        }
+      ],
+      "copy": "_conflicts/beds.mac-2026-12-22T093209-0500.canvas",
+      "current": null,
+      "default": "keep",
+      "from": "local",
+      "host": "mac",
+      "id": "c-000000000001",
+      "inspect": "git -C '/home/you/bob' cat-file blob a6c08fa2283d6ef450f3a6b87fa584eec175d003",
+      "kept": "remote",
+      "kind": "file",
+      "label": "Other version of a file",
+      "line": null,
+      "line_role": null,
+      "linked_from": [],
+      "note_revision": "ea04fa4f5ed09dcf",
+      "parent": null,
+      "path": "beds.canvas",
+      "reason": null,
+      "rows": [],
+      "set_aside": null,
+      "set_aside_where": null,
+      "title": "beds.canvas",
+      "unit": null,
+      "where": null
+    }
+  ],
+  "ok": true,
+  "removed": [],
+  "revision": "5b0e7d2c9a1f4e63",
+  "schema_version": 1,
+  "sync": {
+    "last_attempt_at": "2026-12-22T09:33:10-05:00",
+    "last_success_at": "2026-12-22T09:33:10-05:00",
+    "reason": null,
+    "runbook": null,
+    "state": "ok"
+  },
+  "undo": null,
+  "warnings": []
+}

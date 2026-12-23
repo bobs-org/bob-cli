@@ -107,6 +107,8 @@ Every `bob` command, generated from the same help text `bob --help` prints.
 | [`bob attachments`](attachments.md) | Copy files into the vault and show where copies came from |
 | [`bob attachments import`](attachments.md#bob-attachments-import) | Copy image, video, and file paths into the vault |
 | [`bob attachments origin`](attachments.md#bob-attachments-origin) | Show where a vault attachment came from |
+| [`bob conflicts`](conflicts.md) | List changes that vault sync set aside and tasks that got lost |
+| [`bob conflicts list`](conflicts.md#bob-conflicts-list) | List changes that sync set aside (default) |
 | [`bob nightly`](nightly.md) | Run nightly maintenance: vault-sync, task archive, prose notes, period notes, areas, projects, notebooks, albums, records, vault-sync |
 | [`bob notebooks`](notebooks.md) | Inspect or maintain notebook notes |
 | [`bob notebooks check`](notebooks.md#bob-notebooks-check) | Check notebooks against the contract |
@@ -235,6 +237,7 @@ Vault:
   albums       Inspect album notes
   areas        Inspect or maintain area notes
   attachments  Copy files into the vault and show where copies came from
+  conflicts    List changes that vault sync set aside and tasks that got lost
   nightly      Run nightly maintenance: vault-sync, task archive, prose notes,
                period notes, areas, projects, notebooks, albums, records,
                vault-sync

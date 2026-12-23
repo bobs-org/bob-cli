@@ -1643,6 +1643,14 @@ pub(crate) const ENTRIES: &[Row] = &[
             60,
         )
     },
+    reads(
+        "conflicts",
+        &["conflicts", "list"],
+        "Sync conflicts",
+        &["conflicts", "sync", "lost", "merge", "vault", "removed"],
+        Presentation::Report,
+        30,
+    ),
     Row {
         adapter: Some("vault-sync"),
         ..syncs(

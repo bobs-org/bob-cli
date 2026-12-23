@@ -1,0 +1,79 @@
+{
+  "counts": {
+    "edits": 1,
+    "files": 0,
+    "open": 1,
+    "removed": 0,
+    "tasks": 0
+  },
+  "items": [
+    {
+      "at": "2026-12-22T09:32:09-05:00",
+      "before": "- [ ] #task Order seed trays [priority:: high] ^order-seed-trays\n\t- Two sizes",
+      "bulk_safe": false,
+      "cause": "merge",
+      "change": "deletion",
+      "choices": [
+        {
+          "destructive": true,
+          "key": "delete",
+          "label": "Delete it",
+          "warning": null
+        },
+        {
+          "destructive": false,
+          "key": "keep",
+          "label": "Keep it",
+          "warning": null
+        }
+      ],
+      "copy": "_conflicts/garden.remote-2026-12-22T093209-0500.md",
+      "current": "- [ ] #task Order seed trays [priority:: high] ^order-seed-trays\n\t- Three sizes",
+      "default": "keep",
+      "from": "remote",
+      "host": "mac",
+      "id": "c-000000000001",
+      "inspect": "git -C '/home/you/bob' cat-file blob 0d17aacad18c54652a13a0b3c77924d41ece043f",
+      "kept": "local",
+      "kind": "deletion",
+      "label": "Proposed deletion",
+      "line": 4,
+      "line_role": "block",
+      "linked_from": [],
+      "note_revision": "56ef50e296625344",
+      "parent": null,
+      "path": "garden.md",
+      "reason": null,
+      "rows": [
+        {
+          "mark": "-",
+          "spans": [],
+          "text": "- [ ] #task Order seed trays [priority:: high] ^order-seed-trays"
+        },
+        {
+          "mark": "-",
+          "spans": [],
+          "text": "\t- Three sizes"
+        }
+      ],
+      "set_aside": null,
+      "set_aside_where": null,
+      "title": "Order seed trays",
+      "unit": "task",
+      "where": "Next & In Progress"
+    }
+  ],
+  "ok": true,
+  "removed": [],
+  "revision": "5b0e7d2c9a1f4e63",
+  "schema_version": 1,
+  "sync": {
+    "last_attempt_at": "2026-12-22T09:33:10-05:00",
+    "last_success_at": "2026-12-22T09:33:10-05:00",
+    "reason": null,
+    "runbook": null,
+    "state": "ok"
+  },
+  "undo": null,
+  "warnings": []
+}

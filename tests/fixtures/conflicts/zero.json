@@ -1,0 +1,23 @@
+{
+  "counts": {
+    "edits": 0,
+    "files": 0,
+    "open": 0,
+    "removed": 0,
+    "tasks": 0
+  },
+  "items": [],
+  "ok": true,
+  "removed": [],
+  "revision": "5b0e7d2c9a1f4e63",
+  "schema_version": 1,
+  "sync": {
+    "last_attempt_at": "2026-12-22T09:33:10-05:00",
+    "last_success_at": "2026-12-22T09:33:10-05:00",
+    "reason": null,
+    "runbook": null,
+    "state": "ok"
+  },
+  "undo": null,
+  "warnings": []
+}

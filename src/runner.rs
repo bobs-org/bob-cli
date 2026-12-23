@@ -428,6 +428,26 @@ const SNOOZE_MEMBERS: &[Member] = &[
     },
 ];
 
+const CONFLICTS_MEMBERS: &[Member] = &[Member {
+    name: "list",
+    about: "List changes that sync set aside (default)",
+    leaf: Leaf {
+        native_command: NativeCommand::ConflictsList,
+        script_command: None,
+    },
+}];
+
+const CONFLICTS_AFTER_HELP: &str = "\
+Bare `bob conflicts` runs the read-only `list`.
+
+Examples:
+  bob conflicts                List what is waiting for you
+  bob conflicts -r             Also list tasks removed in the last 14 days
+  bob conflicts -f json        Print the list for a client
+
+See docs/conflicts.md for what counts as a conflict and the JSON contract.
+Run 'bob conflicts <command> --help' for command options.";
+
 const SNOOZE_AFTER_HELP: &str = r"Bare `bob snooze` runs the read-only `list`.
 
 Examples:
@@ -1712,6 +1732,20 @@ const SUBCOMMANDS: &[Subcommand] = &[
             ),
             after_help: ATTACHMENTS_AFTER_HELP,
             usage: "bob attachments <COMMAND>",
+        }),
+    },
+    Subcommand {
+        name: "conflicts",
+        about: "List changes that vault sync set aside and tasks that got lost",
+        section: Section::Vault,
+        target: Target::Group(Group {
+            members: CONFLICTS_MEMBERS,
+            default: Some("list"),
+            extra_about: Some(
+                "A conflict is one change that sync set aside, or one linked task that got lost, until the vault has it again. Bare `bob conflicts` runs the read-only list.",
+            ),
+            after_help: CONFLICTS_AFTER_HELP,
+            usage: "bob conflicts [COMMAND]",
         }),
     },
     Subcommand {
@@ -3357,6 +3391,7 @@ mod tests {
             NativeCommand::CaptureTemplatesShow,
             NativeCommand::ClipboardStatus,
             NativeCommand::Completion,
+            NativeCommand::ConflictsList,
             NativeCommand::Freshness,
             NativeCommand::GapsCheck,
             NativeCommand::GapsList,

@@ -214,6 +214,10 @@ groups:
         summary: "Historical: Obsidian Sync folder-exclusion semantics, kept for reference now that the vault syncs through git only"
         order: 19
         historical: true
+      - stem: conflicts
+        summary: "`bob conflicts`: what counts as a conflict, when one closes, reminders, and the JSON contract"
+        order: 72
+        reader: guides/resolve-vault-conflict-copy.md
       - stem: vault-git-sync
         summary: "Git-only Bob vault sync operations, triggers, conflict copies, Keep receipts, and the Stats review journal"
         order: 43

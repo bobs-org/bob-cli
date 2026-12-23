@@ -1,14 +1,17 @@
 //! The per-host journal of changes vault sync set aside.
 //!
 //! `_conflicts/journal/<host>.jsonl` holds one `opened` event per change that
-//! a merge left out, written before the merge is committed and committed with
-//! it (`docs/vault-git-sync.md`, Conflict journal). Each event names the exact
-//! blobs of both sides and the base, so the change can be shown and restored
-//! on any host long after the merge.
+//! a merge left out, a clobber replaced, or an edit lost, written before the
+//! commit it belongs to and committed with it (`docs/vault-git-sync.md`,
+//! Conflict journal). Each event names the exact blobs of both sides and the
+//! base, so the change can be shown and restored on any host long after.
+//! A `removed` event has the same shape and records a task taken out on
+//! purpose. `answered` and `reopened` events say what became of a change.
 //!
-//! This module owns the event shape, its stable IDs, and the merge of two
+//! This module owns the event shapes, their stable IDs, and the merge of two
 //! copies of an append-only record. Deciding what was set aside is up to
-//! `vault_block_merge` and `vault_merge_audit`.
+//! `vault_block_merge`, `vault_merge_audit` and `vault_task_loss`; what is
+//! still open is up to `conflicts`.
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -25,6 +28,14 @@ use super::{
     pref_journal::{self, CONFLICTS},
     vault_block_merge::{Anchor, BlockUnit, Excerpt, Side},
 };
+
+pub(super) const OPENED: &str = "opened";
+pub(super) const REMOVED: &str = "removed";
+pub(super) const ANSWERED: &str = "answered";
+pub(super) const REOPENED: &str = "reopened";
+/// The answer sync writes when it finds the change in the vault again.
+/// Every other answer is a choice somebody made.
+pub(super) const FIXED: &str = "fixed";
 
 /// Directory of the note queue. Its per-host streams merge like this journal.
 const NOTE_QUEUE_DIR: &str = ".bob/note-queue";
@@ -52,7 +63,8 @@ pub(super) enum Change {
 /// One version of the file a change belongs to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Version {
-    pub(super) commit: String,
+    /// `None` for text that was on disk and never committed.
+    pub(super) commit: Option<String>,
     pub(super) path: String,
     /// `None` when the file did not exist in `commit`.
     pub(super) blob: Option<String>,
@@ -69,7 +81,7 @@ pub(super) struct Place {
 /// Everything about one set-aside change except its IDs and envelope.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct ChangeRecord {
-    /// What set it aside. Only `merge` is written today.
+    /// What set it aside: `merge`, `clobber`, or `task_loss`.
     pub(super) cause: String,
     /// The note the change belongs in.
     pub(super) path: String,
@@ -117,6 +129,108 @@ pub(super) struct Opened {
     pub(super) supersedes: Vec<String>,
 }
 
+/// What became of a change: `answered` closes it, `reopened` takes an answer
+/// back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Reply {
+    pub(super) v: u64,
+    pub(super) ts: String,
+    pub(super) host: String,
+    pub(super) kind: String,
+    pub(super) event: String,
+    /// The change this is about.
+    pub(super) id: String,
+    /// The events the writer had seen last. Two replies that do not name each
+    /// other were written without knowing of each other.
+    pub(super) after: Vec<String>,
+    /// [`FIXED`] or the key of the choice. Always there on `answered`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) answer: Option<String>,
+}
+
+impl Reply {
+    pub(super) fn answered(
+        id: &str,
+        after: &[String],
+        answer: &str,
+        host: &str,
+        ts: &str,
+    ) -> Self {
+        let mut after = after.to_vec();
+        after.sort();
+        Self {
+            v: 1,
+            ts: ts.to_string(),
+            host: host.to_string(),
+            kind: ANSWERED.to_string(),
+            event: short_id(
+                "e",
+                &format!("answered {id} {answer} {host} {}", after.join(" ")),
+            ),
+            id: id.to_string(),
+            after,
+            answer: Some(answer.to_string()),
+        }
+    }
+}
+
+/// One readable line of a journal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Entry {
+    /// An `opened` or `removed` event.
+    Change(Box<Opened>),
+    Reply(Reply),
+}
+
+impl Entry {
+    /// `None` for a kind this version of Bob does not know.
+    fn read(event: pref_journal::StoredEvent) -> Result<Option<Self>, String> {
+        let failed = |error: serde_json::Error| error.to_string();
+        Ok(Some(match event.kind.as_str() {
+            OPENED | REMOVED => Self::Change(Box::new(
+                serde_json::from_value(event.value).map_err(failed)?,
+            )),
+            ANSWERED | REOPENED => {
+                let reply: Reply =
+                    serde_json::from_value(event.value).map_err(failed)?;
+                if reply.kind == ANSWERED && reply.answer.is_none() {
+                    return Err("missing field `answer`".to_string());
+                }
+                Self::Reply(reply)
+            }
+            _ => return Ok(None),
+        }))
+    }
+}
+
+/// Read one journal file, each entry with its exact line. Unreadable lines are
+/// returned as warnings and stay in the file.
+pub(super) fn read_entries<'a>(
+    path: &str,
+    bytes: &'a [u8],
+) -> (Vec<(Entry, &'a [u8])>, Vec<String>) {
+    let mut entries = Vec::new();
+    let mut warnings = Vec::new();
+    for (index, line) in bytes.split(|byte| *byte == b'\n').enumerate() {
+        if line.iter().all(u8::is_ascii_whitespace) {
+            continue;
+        }
+        let number = u32::try_from(index + 1).unwrap_or(u32::MAX);
+        let unreadable =
+            format!("{path}:{number} is not a readable conflict record");
+        let event = std::str::from_utf8(line)
+            .ok()
+            .and_then(|line| pref_journal::parse_envelope(line, path, number));
+        match event.map(Entry::read) {
+            Some(Ok(Some(entry))) => entries.push((entry, line)),
+            Some(Ok(None)) => {}
+            Some(Err(error)) => warnings.push(format!("{unreadable}: {error}")),
+            None => warnings.push(unreadable),
+        }
+    }
+    (entries, warnings)
+}
+
 impl ChangeRecord {
     /// The parts that make this change the same one on a retry. The side
     /// commits are left out because a retried merge can have new ones.
@@ -139,6 +253,18 @@ impl ChangeRecord {
                 .then(|| self.side(self.from).blob.clone()),
         ])
         .to_string()
+    }
+
+    /// The same change as another host records it. When two hosts merge the
+    /// same commits before either has pushed, what is local to one is remote
+    /// to the other.
+    pub(super) fn seen_from_anywhere(&self) -> String {
+        Self {
+            from: Side::Local,
+            local: self.side(self.from).clone(),
+            ..self.clone()
+        }
+        .identity()
     }
 
     pub(super) fn side(&self, side: Side) -> &Version {
@@ -180,40 +306,29 @@ impl Journal {
         let old = published
             .split(|byte| *byte == b'\n')
             .collect::<BTreeSet<_>>();
-        let mut warnings = Vec::new();
-        for (index, line) in bytes.split(|byte| *byte == b'\n').enumerate() {
-            if line.iter().all(u8::is_ascii_whitespace) {
-                continue;
-            }
-            let number = u32::try_from(index + 1).unwrap_or(u32::MAX);
-            let Some(event) = std::str::from_utf8(line).ok().and_then(|line| {
-                pref_journal::parse_envelope(line, path, number)
-            }) else {
-                warnings.push(format!(
-                    "{path}:{number} is not a readable conflict record"
-                ));
+        let (entries, warnings) = read_entries(path, bytes);
+        for (entry, line) in entries {
+            let Entry::Change(opened) = entry else {
                 continue;
             };
-            if event.kind != "opened" {
-                continue;
-            }
-            match serde_json::from_value::<Opened>(event.value) {
-                Ok(opened) => {
-                    self.by_id.insert(opened.id.clone(), opened.record.clone());
-                    if !old.contains(line) {
-                        self.recent.push(opened);
-                    }
-                }
-                Err(error) => warnings.push(format!(
-                    "{path}:{number} is not a readable conflict record: {error}"
-                )),
+            self.by_id.insert(opened.id.clone(), opened.record.clone());
+            if !old.contains(line) {
+                self.recent.push(*opened);
             }
         }
         warnings
     }
 
-    /// Whether an unpublished merge already recorded this task as set aside,
-    /// so its absence is that conflict and not another loss.
+    /// The copy a change on record was saved to, if this one is that change.
+    pub(super) fn known_copy(&self, record: &ChangeRecord) -> Option<&str> {
+        self.by_id
+            .values()
+            .find(|known| known.is_retry_of(record))
+            .and_then(|known| known.copy.as_deref())
+    }
+
+    /// Whether an unpublished event already recorded this task, so its absence
+    /// is that conflict and not another loss.
     pub(super) fn recently_set_aside(&self, path: &str, id: &str) -> bool {
         self.recent.iter().any(|event| {
             event.record.path == path
@@ -236,7 +351,8 @@ impl Journal {
             // set it aside there. Nobody asked for it to be deleted, and
             // keeping it settles the earlier conflict.
             let set_aside_before = self.recent.iter().any(|event| {
-                event.record.is_same_block(&record)
+                event.kind == OPENED
+                    && event.record.is_same_block(&record)
                     && event.record.from != record.from
                     && !matches!(
                         event.record.change,
@@ -253,7 +369,8 @@ impl Journal {
                 .recent
                 .iter()
                 .filter(|event| {
-                    event.host == host
+                    event.kind == OPENED
+                        && event.host == host
                         && event.record.is_same_block(&record)
                         && event.record.from == record.from
                         && event.record.change != Change::Deletion
@@ -267,7 +384,7 @@ impl Journal {
                 v: 1,
                 ts: ts.to_string(),
                 host: host.to_string(),
-                kind: "opened".to_string(),
+                kind: OPENED.to_string(),
                 event: short_id("e", &format!("opened {incident} {id} {host}")),
                 id,
                 incident: incident.to_string(),
@@ -277,6 +394,39 @@ impl Journal {
         }
         self.recent.extend(opened.iter().cloned());
         opened
+    }
+
+    /// Events for tasks that were taken out on purpose.
+    pub(super) fn remove(
+        &mut self,
+        records: Vec<ChangeRecord>,
+        incident: &str,
+        host: &str,
+        ts: &str,
+    ) -> Vec<Opened> {
+        let mut removed = Vec::new();
+        for record in records {
+            let Some(id) = self.free_id(&record) else {
+                continue;
+            };
+            self.by_id.insert(id.clone(), record.clone());
+            removed.push(Opened {
+                v: 1,
+                ts: ts.to_string(),
+                host: host.to_string(),
+                kind: REMOVED.to_string(),
+                event: short_id(
+                    "e",
+                    &format!("removed {incident} {id} {host}"),
+                ),
+                id,
+                incident: incident.to_string(),
+                record,
+                supersedes: Vec::new(),
+            });
+        }
+        self.recent.extend(removed.iter().cloned());
+        removed
     }
 
     /// The change's ID, or `None` when it is on record. Two different changes
@@ -318,10 +468,10 @@ fn short_id(prefix: &str, of: &str) -> String {
 
 /// Append events with one write. A line that an earlier crash cut short is
 /// closed first, so it cannot swallow the new ones.
-pub(super) fn append(
+pub(super) fn append<T: Serialize>(
     vault: &Path,
     host: &str,
-    events: &[Opened],
+    events: &[T],
 ) -> io::Result<()> {
     let path = pref_journal::host_journal_path(vault, CONFLICTS, host);
     let mut text = String::new();
@@ -460,7 +610,7 @@ mod tests {
 
     fn version(commit: &str) -> Version {
         Version {
-            commit: commit.to_string(),
+            commit: Some(commit.to_string()),
             path: "garden.md".to_string(),
             blob: Some(format!("{commit}-blob")),
             host: None,
@@ -610,11 +760,14 @@ mod tests {
         let mut bytes = b"{\"v\":1,\"kind\":\"ope\n".to_vec();
         bytes.extend(written(&good));
         bytes.extend(b"{\"v\":1,\"ts\":\"2026-12-22T09:32:09-05:00\",\"host\":\"a\",\"kind\":\"opened\"}\n");
+        // A kind of a later version, and an answer to nothing in particular.
+        bytes.extend(b"{\"v\":1,\"ts\":\"2026-12-22T09:32:09-05:00\",\"host\":\"a\",\"kind\":\"merged\"}\n");
         bytes.extend(b"{\"v\":1,\"ts\":\"2026-12-22T09:32:09-05:00\",\"host\":\"a\",\"kind\":\"answered\"}\n");
         let warnings = journal.read("a.jsonl", &bytes, b"");
-        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert_eq!(warnings.len(), 3, "{warnings:?}");
         assert!(warnings[0].starts_with("a.jsonl:1 "), "{warnings:?}");
         assert!(warnings[1].starts_with("a.jsonl:3 "), "{warnings:?}");
+        assert!(warnings[2].starts_with("a.jsonl:5 "), "{warnings:?}");
         assert_eq!(journal.recent, good);
     }
 

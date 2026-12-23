@@ -19,7 +19,9 @@
 //!    both sides. A plan that fails is refused, never written.
 //!
 //! [`census()`] lists a note's tasks so that `vault_merge_audit` can check a
-//! whole merge, across notes, against both parents.
+//! whole merge, across notes, against both parents. [`blocks()`] lists all of
+//! a note's blocks, so that `conflicts` can find what a set-aside change is
+//! about long after the merge.
 //!
 //! The module is pure: no Git, no filesystem, no clock. It decides nothing
 //! about files, journals or notifications.
@@ -34,6 +36,7 @@ use super::{
 
 mod align;
 mod census;
+mod find;
 mod outline;
 mod proof;
 mod render;
@@ -44,7 +47,8 @@ mod weave;
 mod tests;
 
 pub(super) use census::{census, Census, TaskBlock};
-use outline::{Kind, Outline, ROOT};
+pub(super) use find::{blocks, holds, is_back, spot, Block};
+use outline::{Kind, Node, Outline, ROOT};
 use weave::{Weave, OTHER, PREFERRED};
 
 #[derive(
@@ -335,18 +339,8 @@ fn describe(
         } else {
             prefer.across()
         },
-        unit: match (&node.kind, node.is_task()) {
-            (_, true) => BlockUnit::Task,
-            (Kind::Item, _) => BlockUnit::Item,
-            (Kind::Section(_), _) => BlockUnit::Heading,
-            (Kind::Property(_) | Kind::Frontmatter, _) => BlockUnit::Property,
-            (Kind::Fence, _) => BlockUnit::Fence,
-            _ => BlockUnit::Text,
-        },
-        title: match &node.kind {
-            Kind::Property(key) => key.clone(),
-            _ => node.title.clone(),
-        },
+        unit: unit(node),
+        title: title(node),
         block_id,
         base: block.base.map(|index| excerpt(weave.base, index)),
         kept: kept.map(|index| excerpt(merged, index)),
@@ -356,6 +350,24 @@ fn describe(
             .or_else(|| proposed_anchor.clone())
             .unwrap_or_default(),
         proposed_anchor,
+    }
+}
+
+fn unit(node: &Node) -> BlockUnit {
+    match (&node.kind, node.is_task()) {
+        (_, true) => BlockUnit::Task,
+        (Kind::Item, _) => BlockUnit::Item,
+        (Kind::Section(_), _) => BlockUnit::Heading,
+        (Kind::Property(_) | Kind::Frontmatter, _) => BlockUnit::Property,
+        (Kind::Fence, _) => BlockUnit::Fence,
+        _ => BlockUnit::Text,
+    }
+}
+
+fn title(node: &Node) -> String {
+    match &node.kind {
+        Kind::Property(key) => key.clone(),
+        _ => node.title.clone(),
     }
 }
 

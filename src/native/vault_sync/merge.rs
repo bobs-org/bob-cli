@@ -34,7 +34,7 @@ use super::{
     git_success_os, hostname_slug, is_markdown_path, print_log, rev_parse,
     unique_conflict_path, unmerged_stages, warn, write_copy_at,
     write_planned_note, CycleError, PathStages, QuarantinedPath, RunOptions,
-    SetAsideNotice, StatusEntry, StatusRecord, CONFLICT_LOG,
+    StatusEntry, StatusRecord, CONFLICTS_DIR, CONFLICT_LOG,
 };
 use crate::native::{
     config::{self, NotesConfig},
@@ -53,7 +53,6 @@ use crate::native::{
 };
 
 const ORIGIN_MASTER: &str = "refs/remotes/origin/master";
-const CONFLICTS_DIR: &str = "_conflicts";
 /// Paths per Git command line.
 const PATH_CHUNK: usize = 200;
 
@@ -185,7 +184,6 @@ struct Report {
     warnings: Vec<String>,
     merged: Vec<String>,
     copies: Vec<String>,
-    notices: Vec<SetAsideNotice>,
 }
 
 impl Report {
@@ -195,7 +193,6 @@ impl Report {
         }
         status.auto_merged.extend(self.merged);
         status.conflicts.extend(self.copies);
-        status.set_aside.extend(self.notices);
     }
 }
 
@@ -709,10 +706,10 @@ impl<'a> Merge<'a> {
         let path = blob
             .map_or(path.to_string(), |blob| self.path_of(blob, side, path));
         Ok(Version {
-            commit: match side {
+            commit: Some(match side {
                 Side::Local => self.local.clone(),
                 Side::Remote => self.remote.clone(),
-            },
+            }),
             blob: blob.map(str::to_string),
             host: match side {
                 Side::Local => Some(self.host.clone()),
@@ -787,7 +784,7 @@ impl<'a> Merge<'a> {
             from: set_aside.from,
             kept: set_aside.from.across(),
             base: Version {
-                commit: self.base.clone(),
+                commit: Some(self.base.clone()),
                 path: base_path,
                 blob: base,
                 host: None,
@@ -1176,7 +1173,6 @@ impl<'a> Merge<'a> {
                 .values()
                 .map(|copy| display_path(copy))
                 .collect(),
-            notices: Vec::new(),
         };
         let ts = &self.timestamp;
         let copy_of = |path: &str, side: Side| {
@@ -1272,10 +1268,6 @@ impl<'a> Merge<'a> {
                 record.title,
                 event.id
             ));
-            report.notices.push(SetAsideNotice {
-                path: record.path.clone(),
-                title: record.title.clone(),
-            });
         }
         report
     }

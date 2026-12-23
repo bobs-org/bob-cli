@@ -31,6 +31,7 @@ Vault:
   albums       Inspect album notes
   areas        Inspect or maintain area notes
   attachments  Copy files into the vault and show where copies came from
+  conflicts    List changes that vault sync set aside and tasks that got lost
   nightly      Run nightly maintenance: vault-sync, task archive, prose notes,
                period notes, areas, projects, notebooks, albums, records,
                vault-sync

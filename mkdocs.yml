@@ -156,6 +156,7 @@ plugins:
           - ref-jobs.md
           - obsidian-sync-exclusions.md
           - vault-git-sync.md
+          - conflicts.md
           - attachments.md
           - records.md
           - areas.md
@@ -280,6 +281,7 @@ nav:
               - "bob albums": reference/cli/albums.md
               - "bob areas": reference/cli/areas.md
               - "bob attachments": reference/cli/attachments.md
+              - "bob conflicts": reference/cli/conflicts.md
               - "bob nightly": reference/cli/nightly.md
               - "bob notebooks": reference/cli/notebooks.md
               - "bob periods": reference/cli/periods.md
@@ -430,4 +432,5 @@ nav:
               - "Note properties": props.md
               - "Agent notes": agents.md
               - "Note snapshots and reading copies": snapshots.md
+              - "Conflicts: what sync set aside": conflicts.md
           # END GENERATED: contracts nav

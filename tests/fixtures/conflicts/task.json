@@ -1,0 +1,86 @@
+{
+  "counts": {
+    "edits": 0,
+    "files": 0,
+    "open": 1,
+    "removed": 1,
+    "tasks": 1
+  },
+  "items": [
+    {
+      "at": "2026-12-22T09:32:09-05:00",
+      "before": "- [ ] #task Oil the hinges ^oil-hinges\n\t- Both doors",
+      "bulk_safe": true,
+      "cause": "task_loss",
+      "change": "missing",
+      "choices": [
+        {
+          "destructive": false,
+          "key": "restore",
+          "label": "Restore task",
+          "warning": null
+        },
+        {
+          "destructive": false,
+          "key": "keep",
+          "label": "Leave it out",
+          "warning": null
+        }
+      ],
+      "copy": null,
+      "current": null,
+      "default": "restore",
+      "from": "remote",
+      "host": "mac",
+      "id": "c-000000000001",
+      "inspect": "git -C '/home/you/bob' cat-file blob 63a6f273e763fddf40ce9985667956a8d49b4ed2",
+      "kept": "local",
+      "kind": "task",
+      "label": "Lost task",
+      "line": 5,
+      "line_role": "insert",
+      "linked_from": [
+        "today.md"
+      ],
+      "note_revision": "048f914f620e8aea",
+      "parent": null,
+      "path": "shed.md",
+      "reason": null,
+      "rows": [
+        {
+          "mark": "+",
+          "spans": [],
+          "text": "- [ ] #task Oil the hinges ^oil-hinges"
+        },
+        {
+          "mark": "+",
+          "spans": [],
+          "text": "\t- Both doors"
+        },
+        {
+          "mark": " ",
+          "spans": [],
+          "text": "- [ ] #task Paint the door ^paint-door"
+        }
+      ],
+      "set_aside": "- [ ] #task Oil the hinges ^oil-hinges\n\t- Both doors",
+      "set_aside_where": null,
+      "title": "Oil the hinges",
+      "unit": "task",
+      "where": "Ready"
+    }
+  ],
+  "ok": true,
+  "removed": [],
+  "revision": "5b0e7d2c9a1f4e63",
+  "schema_version": 1,
+  "sync": {
+    "last_attempt_at": "2026-12-22T09:33:10-05:00",
+    "last_success_at": "2026-12-22T09:33:10-05:00",
+    "reason": null,
+    "runbook": null,
+    "state": "ok"
+  },
+  "undo": null,
+  "warnings": []
+}

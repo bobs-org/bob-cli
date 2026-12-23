@@ -1836,7 +1836,7 @@ fn clobber_sase_note() -> String {
     )
 }
 
-fn clobber_worktree(sase: &str) -> String {
+pub(crate) fn clobber_worktree(sase: &str) -> String {
     sase.replace(
         "- [ ] #task Task alpha ^alpha\n",
         "- [?] #task Task alpha [scheduled:: 2026-11-19] ^alpha\n\
@@ -1844,7 +1844,7 @@ fn clobber_worktree(sase: &str) -> String {
     )
 }
 
-fn seed_clobber_vault(vault: &Path) -> (String, String) {
+pub(crate) fn seed_clobber_vault(vault: &Path) -> (String, String) {
     let recovery = clobber_recovery_note();
     let sase = clobber_sase_note();
     write_file(&vault.join("sase.md"), &sase);

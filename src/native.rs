@@ -66,6 +66,7 @@ mod collect_done;
 pub(crate) mod completion;
 mod config;
 mod conflict_journal;
+pub(crate) mod conflicts;
 mod copy_template;
 mod daily_headline;
 mod dataview;
@@ -294,6 +295,7 @@ pub(crate) enum NativeCommand {
     CaptureTemplatesShow,
     ClipboardStatus,
     Completion,
+    ConflictsList,
     Freshness,
     GapsCheck,
     GapsList,
@@ -457,6 +459,7 @@ pub(crate) fn run(command: NativeCommand, args: Vec<OsString>) -> i32 {
         }
         NativeCommand::ClipboardStatus => clipboard_status::run(args),
         NativeCommand::Completion => completion::run(args),
+        NativeCommand::ConflictsList => conflicts::cli::run_list(args),
         NativeCommand::Freshness => freshness::cli::run(args),
         NativeCommand::GapsCheck => gap_notes::cli::run_check(args),
         NativeCommand::GapsList => gap_notes::cli::run_list(args),

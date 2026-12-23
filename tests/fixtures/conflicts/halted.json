@@ -1,0 +1,23 @@
+{
+  "counts": {
+    "edits": 0,
+    "files": 0,
+    "open": 0,
+    "removed": 0,
+    "tasks": 0
+  },
+  "items": [],
+  "ok": true,
+  "removed": [],
+  "revision": "5b0e7d2c9a1f4e63",
+  "schema_version": 1,
+  "sync": {
+    "last_attempt_at": "2026-12-22T09:33:10-05:00",
+    "last_success_at": "2026-12-22T09:33:10-05:00",
+    "reason": "The merge of origin/master 4f1a90b2c7d3 was interrupted twice. Finish or abort it by hand; nothing syncs until then.",
+    "runbook": "https://bobs-org.github.io/vault-git-sync/#halted-sync",
+    "state": "halted"
+  },
+  "undo": null,
+  "warnings": []
+}

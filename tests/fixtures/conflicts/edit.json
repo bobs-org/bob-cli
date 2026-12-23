@@ -1,0 +1,94 @@
+{
+  "counts": {
+    "edits": 1,
+    "files": 0,
+    "open": 1,
+    "removed": 0,
+    "tasks": 0
+  },
+  "items": [
+    {
+      "at": "2026-12-22T09:32:09-05:00",
+      "before": "- [ ] #task Order seed trays [priority:: high] ^order-seed-trays\n\t- Two sizes",
+      "bulk_safe": false,
+      "cause": "merge",
+      "change": "edit",
+      "choices": [
+        {
+          "destructive": true,
+          "key": "restore",
+          "label": "Use the other version",
+          "warning": null
+        },
+        {
+          "destructive": false,
+          "key": "keep",
+          "label": "Keep what is there",
+          "warning": null
+        }
+      ],
+      "copy": "_conflicts/garden.mac-2026-12-22T093209-0500.md",
+      "current": "- [ ] #task Order peat pots [priority:: high] ^order-seed-trays\n\t- Two sizes",
+      "default": "keep",
+      "from": "local",
+      "host": "mac",
+      "id": "c-000000000001",
+      "inspect": "git -C '/home/you/bob' cat-file blob 5c5e47e293c99674a86be8d16b5533ca82475c36",
+      "kept": "remote",
+      "kind": "edit",
+      "label": "Competing edit",
+      "line": 5,
+      "line_role": "block",
+      "linked_from": [],
+      "note_revision": "437c153689619ffa",
+      "parent": null,
+      "path": "garden.md",
+      "reason": null,
+      "rows": [
+        {
+          "mark": "-",
+          "spans": [
+            {
+              "end": 27,
+              "start": 18
+            }
+          ],
+          "text": "- [ ] #task Order peat pots [priority:: high] ^order-seed-trays"
+        },
+        {
+          "mark": "+",
+          "spans": [
+            {
+              "end": 32,
+              "start": 18
+            }
+          ],
+          "text": "- [ ] #task Order ten seed trays [priority:: high] ^order-seed-trays"
+        },
+        {
+          "mark": " ",
+          "spans": [],
+          "text": "\t- Two sizes"
+        }
+      ],
+      "set_aside": "- [ ] #task Order ten seed trays [priority:: high] ^order-seed-trays\n\t- Two sizes",
+      "set_aside_where": null,
+      "title": "Order peat pots",
+      "unit": "task",
+      "where": "Next & In Progress"
+    }
+  ],
+  "ok": true,
+  "removed": [],
+  "revision": "5b0e7d2c9a1f4e63",
+  "schema_version": 1,
+  "sync": {
+    "last_attempt_at": "2026-12-22T09:33:10-05:00",
+    "last_success_at": "2026-12-22T09:33:10-05:00",
+    "reason": null,
+    "runbook": null,
+    "state": "ok"
+  },
+  "undo": null,
+  "warnings": []
+}

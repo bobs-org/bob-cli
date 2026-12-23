@@ -12,17 +12,17 @@ use crate::vault_sync::{
     seed_vault_sync_conflict, status_strings,
 };
 
-const BEDS: &str = "- [ ] #task Water the beds [created::2026-12-01] ^water-beds\n\t- Twice a week\n\t- Early\n\t- With the can\n";
+pub(crate) const BEDS: &str = "- [ ] #task Water the beds [created::2026-12-01] ^water-beds\n\t- Twice a week\n\t- Early\n\t- With the can\n";
 
-struct Clones {
-    temp: TempDir,
-    vault: PathBuf,
+pub(crate) struct Clones {
+    pub(crate) temp: TempDir,
+    pub(crate) vault: PathBuf,
     remote: PathBuf,
-    peer: PathBuf,
+    pub(crate) peer: PathBuf,
 }
 
 impl Clones {
-    fn new(name: &str) -> Self {
+    pub(crate) fn new(name: &str) -> Self {
         let temp = TempDir::new(&format!("bob-cli-vault-merge-{name}"));
         let (vault, remote, peer) = init_vault_sync_pair(&temp);
         Self {
@@ -34,7 +34,11 @@ impl Clones {
     }
 
     /// Sync the vault as one host. `servers` is the value of `notes.servers`.
-    fn command(&self, host: &str, servers: &str) -> std::process::Command {
+    pub(crate) fn command(
+        &self,
+        host: &str,
+        servers: &str,
+    ) -> std::process::Command {
         let config = self.temp.path().join("config.yml");
         write_file(&config, &format!("notes:\n  servers: {servers}\n"));
         let mut command = vault_sync_command(&self.vault, &self.temp);
@@ -42,7 +46,7 @@ impl Clones {
         command
     }
 
-    fn sync(&self) -> std::process::Output {
+    pub(crate) fn sync(&self) -> std::process::Output {
         let output = self.command("mac", "").output().expect("run vault-sync");
         assert_success(&output);
         assert_no_conflict_markers(&self.vault);
@@ -50,7 +54,7 @@ impl Clones {
         output
     }
 
-    fn assert_published(&self) {
+    pub(crate) fn assert_published(&self) {
         let head = stdout(&git_in(&self.vault, ["rev-parse", "HEAD"]));
         let published = stdout(&git([
             "--git-dir",
@@ -62,12 +66,12 @@ impl Clones {
         assert_eq!(stdout(&git_in(&self.vault, ["status", "--porcelain"])), "");
     }
 
-    fn read(&self, path: &str) -> String {
+    pub(crate) fn read(&self, path: &str) -> String {
         fs::read_to_string(self.vault.join(path))
             .unwrap_or_else(|error| panic!("read {path}: {error}"))
     }
 
-    fn journal(&self, host: &str) -> Vec<Value> {
+    pub(crate) fn journal(&self, host: &str) -> Vec<Value> {
         let path = format!("_conflicts/journal/{host}.jsonl");
         match fs::read_to_string(self.vault.join(path)) {
             Ok(text) => text
@@ -78,14 +82,14 @@ impl Clones {
         }
     }
 
-    fn push_from_peer(&self, message: &str) {
+    pub(crate) fn push_from_peer(&self, message: &str) {
         git_in(&self.peer, ["add", "-A", "."]);
         git_in(&self.peer, ["commit", "-q", "-m", message]);
         git_in(&self.peer, ["push", "-q", "origin", "master"]);
     }
 
     /// Commit shared notes and give both clones the same history.
-    fn share(&self, files: &[(&str, &str)]) {
+    pub(crate) fn share(&self, files: &[(&str, &str)]) {
         for (path, text) in files {
             write_file(&self.vault.join(path), text);
         }
@@ -417,7 +421,7 @@ fn vault_sync_flags_an_edit_stranded_by_a_move_to_another_note() {
 
 /// Two identical tasks, one changed on each side, cannot be told apart. The
 /// other side also adds a task (`twins_one_claimed_other_edited.txt`).
-fn refused_note() -> (String, String, String) {
+pub(crate) fn refused_note() -> (String, String, String) {
     let rake = "- [ ] #task Rake the leaves\n";
     let base = format!("# Garden\n\n{rake}{rake}\n## Later\n");
     let local = base.replacen("leaves\n", "leaves [priority:: high]\n", 1)

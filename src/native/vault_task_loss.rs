@@ -153,6 +153,56 @@ pub(crate) fn scan(
     Ok(result)
 }
 
+/// Where the tasks behind open conflicts are in the working tree now.
+#[derive(Debug, Default)]
+pub(crate) struct Whereabouts {
+    /// Per block ID, the notes whose text mentions `^id` as an anchor or link.
+    pub mentions: BTreeMap<String, BTreeSet<String>>,
+    /// Per block ID and note, the notes that link to that task.
+    pub links: BTreeMap<(String, String), BTreeSet<String>>,
+}
+
+/// Look up block IDs in every note, archives included. `wanted` pairs an ID
+/// with the note it belongs in, which may be gone.
+pub(crate) fn whereabouts(
+    vault: &Path,
+    child_env: &ChildEnv,
+    wanted: &BTreeSet<(String, String)>,
+) -> Result<Whereabouts, String> {
+    let mut found = Whereabouts::default();
+    if wanted.is_empty() {
+        return Ok(found);
+    }
+    let ids = wanted
+        .iter()
+        .map(|(id, _)| id.clone())
+        .collect::<BTreeSet<_>>();
+    let terms = ids.iter().map(|id| format!("{ID_PREFIX}{id}")).collect();
+    let notes = markdown_note_index(
+        vault,
+        child_env,
+        wanted.iter().map(|(_, path)| path.as_str()),
+    )?;
+    for (path, contents) in
+        current_files_with_needles(vault, child_env, &terms)?
+    {
+        let display = display_path(&path);
+        for id in &ids {
+            if contents.contains(&format!("{ID_PREFIX}{id}")) {
+                found
+                    .mentions
+                    .entry(id.clone())
+                    .or_default()
+                    .insert(display.clone());
+            }
+        }
+        for link in task_links(&contents, &display, &ids, &notes) {
+            found.links.entry(link).or_default().insert(display.clone());
+        }
+    }
+    Ok(found)
+}
+
 fn sync_base(vault: &Path, child_env: &ChildEnv) -> Result<String, String> {
     for revision in ["refs/remotes/origin/master", "HEAD"] {
         let output = ob::git_command(vault, child_env)

@@ -164,9 +164,9 @@ them. A note that merged completely needs no copy. It gets a
 `merged by block; nothing set aside` line, and the status record lists it under
 `auto_merged`.
 
-A cycle that sets anything aside sends one best-effort desktop notification, such as
-`Sync set aside "<task>" in <note>`, or a count for several changes.
-`BOB_VAULT_SYNC_NOTIFY=0` suppresses it. Complete merges never notify.
+Each one is then an open [conflict](conflicts.md): `bob conflicts` lists it, and a
+[notification](conflicts.md#notifications) names it and comes back every two hours until
+the change is in the vault again. Complete merges never notify.
 
 **Saving during a sync is safe.** If a note is saved while the merge runs, vault-sync undoes
 the merge around the saved text, commits it, and merges again. After three such retries
@@ -179,9 +179,9 @@ a task that no longer exists. A vault-wide `merge=union` attribute would keep bo
 old and new version of an edited line. Setting aside the whole local note for one
 conflicting hunk, as earlier versions did, dropped unrelated tasks along with it.
 
-A whole-note clobber uses the same copy directory and log: the working-tree bytes are
-quarantined, `HEAD` is restored in place, and the cycle continues so the restore, copy,
-and log commit together. The conflict directory is excluded from Bob's vault walkers, the
+A whole-note clobber uses the same copy directory, log, and journal: the working-tree bytes
+are quarantined and recorded, `HEAD` is restored in place, and the cycle continues so
+the restore, copy, log, and event commit together. The conflict directory is excluded from Bob's vault walkers, the
 Tasks global query, and Dataview's excluded folders, so copies do not appear in task
 dashboards.
 
@@ -201,7 +201,11 @@ own exit code and output are unchanged.
 
 ### Lost content after a conflict
 
-Start from the log line. It names the note, what was set aside, and the change ID:
+`bob conflicts` lists what is still missing, with the lines that differ. Put what you want
+into the note, and it leaves the list.
+
+For an older change, start from the log line. It names the note, what was set aside, and
+the change ID:
 
 ```text
 - <ts> <note> set aside local edit of "<title>" ^<block-id> -> _conflicts/<copy> [c-…]
@@ -233,27 +237,30 @@ place as history.
 
 ### Conflict journal
 
-`_conflicts/journal/<host>.jsonl` records every change a merge set aside. Each host appends
-to its own file, and readers combine all of them. Vault-sync writes the events before the
-merge commit and commits them with it. A retry after a crash or a rejected push finds
-the change on record and does not add it again.
+`_conflicts/journal/<host>.jsonl` records every change a merge set aside, every clobbered
+note, every lost task, and what became of each. Each host appends to its own file, and
+readers combine all of them. Vault-sync writes an event before the commit it belongs to
+and commits it with that. A retry after a crash or a rejected push finds the change on
+record and does not add it again. A journal is committed even when `.gitignore` covers it,
+also one that another command wrote.
 
-One line is one `opened` event:
+One line is one event. `opened` records a conflict, and `removed` a task that was taken out
+on purpose. Both have these fields:
 
 | Field | Meaning |
 | --- | --- |
-| `v`, `ts`, `host`, `kind` | Format version `1`, time, the host that merged, and `opened` |
+| `v`, `ts`, `host`, `kind` | Format version `1`, time, the host that recorded it, and `opened` or `removed` |
 | `event` | ID of this event (`e-…`) |
 | `id` | ID of the change (`c-…`). The same change keeps its ID when a merge is retried |
-| `incident` | ID of the merge (`m-…`), shared by everything it set aside |
-| `cause` | `merge` |
+| `incident` | ID of the merge or the loss (`m-…`), shared by everything recorded with it |
+| `cause` | `merge`, `clobber`, or `task_loss` |
 | `path` | The note the change belongs in |
 | `change` | `edit`, `move`, `deletion`, `addition`, `missing` (a task that is nowhere in the result), `file`, or `file_deletion` |
 | `unit` | `task`, `item`, `heading`, `property`, `fence`, or `text`; null for a whole file |
 | `title`, `block_id` | What to call the block, and its `^id` or null |
 | `from`, `kept` | The side set aside and the side in the note: `local` or `remote` |
-| `base`, `local`, `remote` | Each version's `commit`, `path`, `blob`, and `host`. `blob` is null when the file did not exist, and `host` is null when the commits do not name one machine |
-| `result` | The blob the merge commit holds at `path`, or null |
+| `base`, `local`, `remote` | Each version's `commit`, `path`, `blob`, and `host`. `blob` is null when the file did not exist, `commit` is null for text that was only on disk, and `host` is null when the commits do not name one machine |
+| `result` | The blob at `path` afterwards, or null |
 | `before`, `current`, `proposed` | First `line` and exact `text` of the block in the base, in the merged note, and as set aside. Each can be null |
 | `anchor`, `proposed_anchor` | `headings`, `parent`, `after`, and `before` around the block, in the result and in the set-aside version |
 | `copy` | Vault-relative path of the complete copy, or null when that side deleted the file |
@@ -261,6 +268,22 @@ One line is one `opened` event:
 | `supersedes` | IDs of earlier, unpublished versions of the same edit that this one replaces |
 
 Read an exact version with `git -C ~/bob cat-file -p <blob>`.
+
+For a clobber, `local` is the text that was on disk and `remote` the restored `HEAD` version.
+For a lost task, `base` and `remote` are the published version that had it, and `local`
+is the note without it.
+
+`answered` closes a change, and `reopened` takes an answer back. Beside the first six fields
+they have:
+
+| Field | Meaning |
+| --- | --- |
+| `id` | The change this is about |
+| `after` | The last events the writer had seen about it. Two answers that do not name each other were given independently. If they differ, the conflict is open again |
+| `answer` | The chosen `key` of [`choices`](conflicts.md#items), or `fixed` when vault-sync found the change in the vault again. Always there on `answered` |
+
+A change that a crashed merge had only half recorded is never marked `fixed`: vault-sync
+waits until both sides of the merge are in the history.
 
 Vault-sync joins two copies of a journal, of a `.bob/note-queue/` stream, or of
 `sync_conflicts.md` itself, so these files need no `.gitattributes` rule and are never
@@ -296,7 +319,9 @@ git -C ~/bob merge --abort
 ```
 
 Never use `reset --hard` or force-push. A successful later vault-sync clears the breaker
-fields.
+fields. A cycle that fails for another reason first, such as an unreadable Git config,
+leaves `halted_merge_head` set while the merge is still in progress. `bob conflicts` shows
+the halt with this section's address, even when nothing is in conflict.
 
 ## Clobbered notes
 
@@ -322,11 +347,12 @@ no foreign identity, a new-note copy is added rather than modified, and a single
 duplicated task is one ID.
 
 On a match, vault-sync writes the working-tree bytes to a conflict copy under
-`_conflicts/`, restores the `HEAD` blob into A, appends `_conflicts/sync_conflicts.md`
-with the matched note and evidence, prints a red warning on stderr even under `-q`,
-records `clobbers` for this cycle plus a capped `recent_clobbers` (last 10) on the
-status record, and fires a best-effort desktop notification (`osascript` on macOS,
-`notify-send` on Linux). Set `BOB_VAULT_SYNC_NOTIFY=0` to suppress the notification.
+`_conflicts/`, records them in the [conflict journal](#conflict-journal), and only then
+restores the `HEAD` blob into A. It appends `_conflicts/sync_conflicts.md` with the matched
+note and evidence, prints a red warning on stderr even under `-q`, and records `clobbers`
+for this cycle plus a capped `recent_clobbers` (last 10) on the status record. The
+replaced text is an open [conflict](conflicts.md), and is
+[notified](conflicts.md#notifications) like any other.
 Dry runs print `would quarantine A (matches B: evidence)` and change nothing.
 
 Look at `_conflicts/sync_conflicts.md` and `bob vault-sync status` (human panel in red,
@@ -428,19 +454,22 @@ already dangled at the base are not reported. Candidates remain pending in the s
 record until a later sync at least 30 seconds after first sight confirms the task is
 still absent and, for linked losses, still linked. If the task returns before then,
 the pending candidate is dropped. The guard only reports: it never edits a note or
-blocks the commit.
+blocks the commit. If a confirmed loss cannot be recorded, it stays pending and the next
+cycle tries again.
 
 This guard covers edits made on this host. Tasks a merge leaves out are caught by the
-[merge audit](#conflict-policy) instead. A task that an unpushed merge already recorded in
-the [conflict journal](#conflict-journal) is not reported here a second time.
+[merge audit](#conflict-policy) instead. A task that is an open [conflict](conflicts.md)
+already, or that an unpushed merge recorded, is not reported here a second time.
 
 Confirmed losses appear in `task_losses` for that cycle and in the capped
 `recent_task_losses` history in `bob vault-sync status --json`; the human status panel
 lists recent losses too. Each is appended to `_conflicts/sync_conflicts.md` with its
-base commit, task line, inbound-link paths, and a `restore_hint`. Linked losses send a
-best-effort desktop notification; unlinked losses are recorded without a notification
-(`BOB_VAULT_SYNC_NOTIFY=0` suppresses notifications). Dry runs print would-report
-lines without changing the status record, notes, or conflict log.
+base commit, task line, inbound-link paths, and a `restore_hint`. The
+[conflict journal](#conflict-journal) gets the whole block. A linked loss is an open
+[conflict](conflicts.md) and is notified like one. An unlinked loss is only listed under
+Recently removed, by `bob conflicts --removed`, and never notifies. A lost child of a
+lost task is part of its parent's block, not a second event. Dry runs print would-report
+lines without changing the status record, notes, journal, or conflict log.
 
 To restore a reported task, use its `restore_hint` to inspect the exact source line,
 then re-apply that task in its original note and position. Review the current note and
@@ -1139,6 +1168,10 @@ conflict copy) or `restored_emptied` (an emptied note restored from `HEAD`, with
 conflict copy). The halted SHA and clobber rows are shown in red in the human status
 panel. `clobbers` resets each cycle; `recent_clobbers` keeps the latest detections so
 a 15-second follow-up cycle does not hide them.
+
+Both formats also list the open [conflicts](conflicts.md) as `open_conflicts`. It is read
+from the journals when you ask, so it covers every machine and not only the last cycle.
+In JSON it is null when a journal cannot be read.
 
 ## Rollback
 
