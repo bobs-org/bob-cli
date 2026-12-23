@@ -470,68 +470,72 @@ place.
      ROTTEN buckets) with TODAY → NEW → PENDING → NEXT → READY sections and
      NEW/PENDING/NEXT/READY/BLOCKED/ROTTEN/TODAY chips; review clears NEW then ROTTEN;
      no tags, fields, or status changes store review state.
-104. **Record Section Bullets Select Record H2s**
+104. **Recipe Completion Has One Contract** (`recipe-completion-has-one-contract`)
+     - Obsidian and Bob Mac Capture follow the same ten rules for `sase lsp` completion
+       inside a recipe, held together by one byte-identical fixture: a bare `#` waits
+       for a letter, `%` opens at once, and no visible rows means no keys taken.
+105. **Record Section Bullets Select Record H2s**
      (`record-section-bullets-select-record-h2s`) - Record section bullets select or
      create matching H2s and share one resolver across capture surfaces.
-105. **Recurring Occurrences Walk When Due** (`recurring-occurrences-walk-when-due`)
+106. **Recurring Occurrences Walk When Due** (`recurring-occurrences-walk-when-due`)
      - _[partly superseded by `decisions:bob-owns-recurring-occurrence-spawn`,
        `decisions:gmail-tasks-walk-in-their-own-group`]_ The ]s walk is PRE → NEW →
        PROJECTS → PENDING → NEXT → RECURRING → TICKLER → ROTTEN → POST; due recurring
        occurrences walk in RECURRING (never stamped); schema 13 retired REFERENCES so
        refs use ordinary groups; a ^prj walks in PROJECTS only when it lacks #hide.
-106. **Ref Rename Keeps Identity** (`ref-rename-keeps-identity`)
+107. **Ref Rename Keeps Identity** (`ref-rename-keeps-identity`)
      - _[superseded by `decisions:reference-renames-keep-identity`]_ Ref renames change
        bundle paths while preserving reference and task identity.
-107. **Reference Ids Follow File Stems** (`reference-ids-follow-file-stems`)
+108. **Reference Ids Follow File Stems** (`reference-ids-follow-file-stems`)
      - A reference id follows its note stem, with a numbered suffix only to avoid
        duplicate ids across ref/.
-108. **Reference Renames Keep Identity** (`reference-renames-keep-identity`)
+109. **Reference Renames Keep Identity** (`reference-renames-keep-identity`)
      - _[partly superseded by `decisions:reference-ids-follow-file-stems`]_ Renaming
        eligible references moves their bundle paths and inbound links while preserving
        reference and reading-task identity.
-109. **Reference Sources Are Preserved Write-Once**
+110. **Reference Sources Are Preserved Write-Once**
      (`reference-sources-are-preserved-write-once`) - bob preserves render-input
      Markdown and its derived code catalog in a hidden, content-addressed .bob store;
      source bytes are write-once and reference notes carry a note-local source_markdown
      pointer.
-110. **References Are Ingested At Birth** (`references-are-ingested-at-birth`)
+111. **References Are Ingested At Birth** (`references-are-ingested-at-birth`)
      - The creating host files each reference under the maintenance and scan locks,
        queues locally when unsafe, and leaves annotation sync to the Mac.
-111. **Relation Card Tab Accepts Ctrl-D Hides**
+112. **Relation Card Tab Accepts Ctrl-D Hides**
      (`relation-card-tab-accepts-ctrl-d-hides`) - _[partly superseded by
      `decisions:relation-equals-alias-and-flips`]_ Ctrl+N/P navigate the relation card
      without touching the query, Tab accepts or completes the top match, selection is by
      key, and Ctrl+D hides what Return would insert.
-112. **Relation Equals Alias And Flips** (`relation-equals-alias-and-flips`)
+113. **Relation Equals Alias And Flips** (`relation-equals-alias-and-flips`)
      - `=` is the only relation alias for `~` under Bob's Links To gate; a glued `~`/`=`
        flips a complete relation token; `~`/`=` flip direction in the editor, picker,
        and label card; a fast `==` types one literal `=`.
-113. **Relation Label Hide Is Suggestions-Only**
+114. **Relation Label Hide Is Suggestions-Only**
      (`relation-label-hide-is-suggestions-only`) - Hiding a relation label removes it
      from suggestions only; LINKS text, mirrors, chips, counts, and typed use stay
      unchanged, and using it never unhides it.
-114. **Relation Label Prefs Live In A Per-Host Journal**
+115. **Relation Label Prefs Live In A Per-Host Journal**
      (`relation-label-prefs-live-in-per-host-journal`) - Relation label hide, unhide,
      and rename events live in vault-synced .bob/relations/<host>.jsonl; fold is
      last-writer-wins and bob is the only writer.
-115. **Relation Label Rename Rewrites History**
+116. **Relation Label Rename Rewrites History**
      (`relation-label-rename-rewrites-history`) - bob relations rename rewrites matching
      label spans everywhere, including done/ and the previous daily note, in one
      previewed transaction and one revertable commit.
-116. **Release Bumps Merge Back** (`release-bumps-merge-back`)
+117. **Release Bumps Merge Back** (`release-bumps-merge-back`)
      - The train tags the bump commit on the exact CI-tested SHA and merges it into a
        moved master; fast-forward when master did not move; conflicts fail closed.
-117. **Requirements Carry Their Birth Minute Only When It Is News**
+118. **Requirements Carry Their Birth Minute Only When It Is News**
      (`requirements-carry-their-birth-minute`) - A req added after its task's creation
      session carries one trailing [created_at::] minute, written only through one
      witness gate and shown as a quiet + date mark; reqs born with their task stay
      plain, and the field never enters titles, row keys, or JSON text.
-118. **Review Attention Follows The ]s Walk** (`review-attention-follows-the-walk`)
+119. **Review Attention Follows The ]s Walk** (`review-attention-follows-the-walk`)
      - _[partly superseded by `decisions:gmail-tasks-walk-in-their-own-group`]_ The `s`
        mark is on exactly when `]s` has a row to land on, wearing the hue of the group
        `]s` enters first; PRE and POST share cyan as bookends and the Mac `s` count
        reads the walk total.
-119. **Review Walk Is Tiered With Daily Lane Review** (`review-walk-is-tiered`)
+120. **Review Walk Is Tiered With Daily Lane Review** (`review-walk-is-tiered`)
      - _[partly superseded by `recurring-occurrences-walk-when-due`]_ The ]s walk visits
        one shared queue in explicit tiers PRE → NEW → PROJECTS → PENDING → NEXT →
        TICKLER → REFERENCES → ROTTEN → POST; #gtd #pre/#post checklist rows resolve only
@@ -539,151 +543,151 @@ place.
        next_interval (default 1, false walks that lane off); tiers never feed buckets or
        chips; upkeep outside the lanes counts the budget; stamps stay and the seed never
        re-runs.
-120. **Root Albums Hang From Vault Root** (`root-albums-hang-from-vault-root`)
+121. **Root Albums Hang From Vault Root** (`root-albums-hang-from-vault-root`)
      - A vault-root album parent requires a scalar area field; Area Cards paint slices
        at render time, and an omitted walk_by groups by area.
-121. **Rotten Keeps Are Logged** (`rotten-keeps-are-logged`)
+122. **Rotten Keeps Are Logged** (`rotten-keeps-are-logged`)
      - _[partly superseded by `next-keeps-ask-an-optional-rotten-reason`,
        `task-decay-is-one-ladder`, `task-log-entries-are-stamped-at-write`]_ Every
        counted keep — Alt+F/Ctrl+Alt+F on an exact due Ready ROTTEN or scheduled TICKLER
        row, or the decay card's Keep — asks an optional reason and writes one dated 🥀
        ROTTEN LOG entry with the stamp; the entry count is display-only history, never a
        field or a decay input.
-122. **Rotten Keeps Decay Through The Priority Ladder**
+123. **Rotten Keeps Decay Through The Priority Ladder**
      (`rotten-keeps-use-priority-decay`) - _[partly superseded by
      `decay-decisions-are-available-immediately`,
      `unblocked-tasks-resurface-as-ticklers`, `rotten-keeps-are-logged`,
      `task-decay-is-one-ladder`]_ Repeated due-Ready keeps earn an explicit approved
      decision that enters the existing priority ladder; nothing decays silently and
      freshness itself still never changes priority or schedule.
-123. **Route Scopes Cover Task Homes** (`route-scopes-cover-task-homes`)
+124. **Route Scopes Cover Task Homes** (`route-scopes-cover-task-homes`)
      - Route-scope kinds leaf, root, project, and area filter capture's task homes by
        HomeResolver role (4|5) or note type (6|7), with row detail; every scoped row
        without a continuation overtypes after a prefix or segment match.
-124. **Route Scopes Expand Unique Word-Boundary Matches**
+125. **Route Scopes Expand Unique Word-Boundary Matches**
      (`route-scopes-expand-unique-word-boundary-matches`) - _[partly superseded by
      `decisions:route-scopes-cover-task-homes`]_ With route_scope_expand unique, a
      configured @<digit> scope query auto-applies only when it word-boundary matches
      exactly one stem of the scope's full domain and Bob's reparse proves the
      destination; no lead, notebook-only overtype.
-125. **Same Capture Dependencies** (`same-capture-dependencies`)
+126. **Same Capture Dependencies** (`same-capture-dependencies`)
      - Same-capture dependencies use draft-local previous or named task references, a
        draft-aware picker, settled previews, and one vault graph snapshot per capture.
-126. **Settled Events Fill Their Buffers** (`settled-events-fill-their-buffers`)
+127. **Settled Events Fill Their Buffers** (`settled-events-fill-their-buffers`)
      - Reconcile settles ended off-clock Event Tasks over their buffered spans.
-127. **Similar Tasks Are A Settled Heads-Up** (`similar-tasks-are-a-settled-heads-up`)
+128. **Similar Tasks Are A Settled Heads-Up** (`similar-tasks-are-a-settled-heads-up`)
      - Capture shows a "Similar tasks" band only after typing settles and only when a
        match clears bob's calibrated bars; every row action is an explicit draft edit
        and Return never changes.
-128. **Snapshots Top the Cabinet Stack** (`snapshots-top-the-cabinet-stack`)
+129. **Snapshots Top the Cabinet Stack** (`snapshots-top-the-cabinet-stack`)
      - Snapshots sits first on every eligible card with history so adding it preserves
        existing bottom-up cabinet keys.
-129. **Start Now Shows The Gap It Brackets** (`start-now-shows-the-gap-it-brackets`)
+130. **Start Now Shows The Gap It Brackets** (`start-now-shows-the-gap-it-brackets`)
      - While a gap is open, the day ribbon shows exactly how much Gap Time a bare =
        started right now would add, computed by bob with the start writer's own
        resolution.
-130. **Subprojects Inherit Project Blocking** (`subprojects-inherit-project-blocking`)
+131. **Subprojects Inherit Project Blocking** (`subprojects-inherit-project-blocking`)
      - _[partly superseded by `decisions:unblocked-tasks-are-offered`]_ A blocked
        project passes its dependency or schedule reason through its project descendants,
        with reconcile as the authority and the ^prj tag as the proxy for other engines.
-131. **sync-sorts-event-task-links** (`sync-sorts-event-task-links`)
+132. **sync-sorts-event-task-links** (`sync-sorts-event-task-links`)
      - Every bob gcal sync run reorders each Pomodoro entry's same-note Event Task links
        by meeting span; other children keep their slots.
-132. **Synced Meetings Are Linked By Phase At Birth** (`synced-meetings-link-by-phase`)
+133. **Synced Meetings Are Linked By Phase At Birth** (`synced-meetings-link-by-phase`)
      - _[partly superseded by `decisions:untracked-sessions-omit-t-field`,
        `decisions:event-buffers-widen-the-span`, `decisions:sync-sorts-event-task-links`
        , `decisions:ended-synced-meetings-are-born-done`,
        `decisions:meet-filing-follows-google-until-edited`]_ A new Event Task is filed
        under a past, running, or planned MEET at birth: closed clusters for ended
        meetings, one open MEET for current and future.
-133. **Task Card Tags Toggle Catalog** (`task-card-tags-toggle-catalog`)
+134. **Task Card Tags Toggle Catalog** (`task-card-tags-toggle-catalog`)
      - The Task Card toggles the capture `%o` catalog on existing tasks with `g`,
        batches, and a tristate mixed-row cycle.
-134. **Task Decay Is One Ladder** (`task-decay-is-one-ladder`)
+135. **Task Decay Is One Ladder** (`task-decay-is-one-ladder`)
      - Repeated freshness keeps on WIP, Next, Ready, and P-level tasks follow one
        consent-based decay ladder (WIP → Next → Ready → P1 → … → P4): each rung allows a
        configured number of due keeps, then the next due keep opens one rung-aware card
        whose Enter steps exactly one rung down and whose Alt+F stays and restarts the
        count.
-135. **Task Dependencies Are Links On One Depends-On Line**
+136. **Task Dependencies Are Links On One Depends-On Line**
      (`task-deps-are-depends-on-links`) - _[partly superseded by
      `decisions:capture-link-drops-blocking-deps`]_ A task's prerequisites live as plain
      task dependency links on one managed Depends-On first-child line; that line is the
      source of truth and the [dependsOn::] / [id::] fields are derived from it.
-136. **Task Lines Carry Their Birth And Close Minutes**
+137. **Task Lines Carry Their Birth And Close Minutes**
      (`task-lines-carry-birth-and-close-minutes`) - _[partly superseded by
      `decisions:requirements-carry-their-birth-minute`]_ A #task line records its birth
      and close minute in optional Bob-owned [created_at::] / [closed_at::] companions
      beside Tasks' date-only fields; Bob writes a minute only when it witnesses the
      moment, and a plain note filed in the recorded birth minute is unstamped.
-137. **Task Log Entries Are Stamped At Write** (`task-log-entries-are-stamped-at-write`)
+138. **Task Log Entries Are Stamped At Write** (`task-log-entries-are-stamped-at-write`)
      - Every new Work, Schedule, Rotten, Cancel, and Reopen Log entry leads with a
        YYYY-MM-DD HH:MM stamp of the minute it was written; one gesture shares one stamp
        across all of its logs, and legacy date-only entries stay valid.
-138. **Task Pickers Toggle Closed With Cmd X** (`task-pickers-toggle-closed-with-cmd-x`)
+139. **Task Pickers Toggle Closed With Cmd X** (`task-pickers-toggle-closed-with-cmd-x`)
      - Eligible task pickers start Open and toggle Closed with exact Mod+X; Depends On
        stays open-only.
-139. **Task Requirements Are Met With Their Task** (`task-reqs-are-met-with-their-task`)
+140. **Task Requirements Are Met With Their Task** (`task-reqs-are-met-with-their-task`)
      - _[partly superseded by `decisions:requirements-carry-their-birth-minute`]_ A req
        is a non-#task checkbox child of a task or of another req; it is met or moot with
        its owner and never written as completed; only drop and carry write to it.
-140. **Task Tags Expand Unique Matches** (`task-tags-expand-unique-matches`)
+141. **Task Tags Expand Unique Matches** (`task-tags-expand-unique-matches`)
      - _[partly superseded by `decisions:capture-tags-existing-tasks`]_ In the
        `task_tag` context a typed `%o:` name auto-applies once it proves one tag over
        the full catalog (claimed letter, else unique name prefix, else unique `_`
        /`-`/`/` segment) and Bob's reparse proves the edit; no trailing space, overtype
        absorbs.
-141. **Task TODOs Ask But Never Block** (`task-todos-ask-but-never-block`)
+142. **Task TODOs Ask But Never Block** (`task-todos-ask-but-never-block`)
      - `TODO:` with a colon, or a row that is only `TODO`, is an unfinished point; Bob
        derives the count from the text and asks before newly arming #agent, but a TODO
        never blocks, holds or changes a task.
-142. **The Mac `w` Mark Counts Lane Excess** (`w-count-reads-lane-excess`)
+143. **The Mac `w` Mark Counts Lane Excess** (`w-count-reads-lane-excess`)
      - The Mac `w` mark shows Bob's summed WIP/NEXT/READY lane excess.
-143. **Theme Hue Is Config Then Pin Then Exempt Then Unconfigured Then Area Then Hash**
+144. **Theme Hue Is Config Then Pin Then Exempt Then Unconfigured Then Area Then Hash**
      (`theme-hue-is-config-pin-exempt-area-hash`) - _[partly superseded by
      `decisions:areas-hang-from-the-vault-root`]_ A theme's hue is configured themes
      color, then journal pin, then plan.exempt mute, then the unconfigured mute, then
      top-level area stem, then name hash; clients render the hue Bob reports.
-144. **Theme Hue Is Pin Then Exempt Then Area Then Hash**
+145. **Theme Hue Is Pin Then Exempt Then Area Then Hash**
      (`theme-hue-is-pin-exempt-area-hash`) - _[superseded by
      `decisions:theme-hue-is-config-pin-exempt-area-hash`]_ A theme's hue is journal
      pin, then plan.exempt mute, then top-level area stem, then name hash; clients
      render the hue Bob reports.
-145. **Theme Preferences Live In A Per-Host Journal**
+146. **Theme Preferences Live In A Per-Host Journal**
      (`theme-prefs-live-in-per-host-journal`) - Hide, unhide, color, and rename events
      live in vault-synced `.bob/themes/<host>.jsonl`; fold is last-writer-wins and bob
      is the only writer.
-146. **Today Is Read From The Ledger, Never Written To Tasks**
+147. **Today Is Read From The Ledger, Never Written To Tasks**
      (`today-is-read-from-the-ledger`) - _[partly superseded by
      `ready-is-freshness-gated`]_ Today is the open tasks with a dedicated Task Link
      under today's open Pomodoros, computed at read time by bob plan and
      bob-ledger-tools; never a tag, task-line field, or file-path filter; #now is
      retired.
-147. **Today Walk Follows The Badge** (`today-walk-follows-the-badge`)
+148. **Today Walk Follows The Badge** (`today-walk-follows-the-badge`)
      - The `t` mark is lit exactly while the TODAY badge is red; its count is the
        counted links over the cap, and Mac Capture reads it from the saved agenda.
-148. **Tree Notes Walk Sibling Rings And Tour Their Parents**
+149. **Tree Notes Walk Sibling Rings And Tour Their Parents**
      (`tree-notes-walk-sibling-rings`) - Area, project, notebook, and prose notes walk
      derived same-type sibling rings that wrap, with project lanes and occupied parents
      toured in outline order; nothing is written, authored nav lines win, and the rail
      is the card's floor.
-149. **Type Accelerators Claim One Letter** (`type-accelerators-claim-one-letter`)
+150. **Type Accelerators Claim One Letter** (`type-accelerators-claim-one-letter`)
      - A configured type accelerator claims its one-letter capture query for that type
        and reports the letter to clients for display.
-150. **Unblocked Tasks Are Offered, Never Auto-Linked** (`unblocked-tasks-are-offered`)
+151. **Unblocked Tasks Are Offered, Never Auto-Linked** (`unblocked-tasks-are-offered`)
      - Every would-be successor link from a managed Done gesture is offered for explicit
        selection; recovery remains automatic.
-151. **Unblocked Tasks Resurface As Ticklers** (`unblocked-tasks-resurface-as-ticklers`)
+152. **Unblocked Tasks Resurface As Ticklers** (`unblocked-tasks-resurface-as-ticklers`)
      - _[partly superseded by `decisions:unblocked-tasks-are-offered`,
        `decisions:gmail-reply-wait-is-a-tagged-hold`]_ Every automatic Blocked-to-Ready
        recovery records [unblocked:: today] unless a WRITE skip applies, so the task is
        TICKLER in the next morning review; a keep on that row leaves the streak
        unchanged.
-152. **Untracked Sessions Omit T Field** (`untracked-sessions-omit-t-field`)
+153. **Untracked Sessions Omit T Field** (`untracked-sessions-omit-t-field`)
      - _[superseded by `decisions:off-clock-pomodoros-count-apart`]_ A timed ledger row
        without [t::] is an untracked session; writers decide trackedness when they write
        a span and readers only look at the row.
-153. **Vault Root Is Path Canonical** (`vault-root-is-path-canonical`)
+154. **Vault Root Is Path Canonical** (`vault-root-is-path-canonical`)
      - The untyped, parentless, taskless root.md hub is identified by its exact path,
        with one Root Card owner, and @root refuses tasks.
 

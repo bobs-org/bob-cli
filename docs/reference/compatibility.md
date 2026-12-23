@@ -272,6 +272,11 @@ The documented workflows use these external-tool integrations:
   on first run (override the whole spawn with `BOB_GKEEP_ADAPTER`)
 - `gog` ≥0.44.0 for `bob gcal`, with a Google Desktop-app OAuth client and
   a read-only Calendar grant established through `bob gcal login`
+- `sase` for completion, colors, and diagnostics inside a SASE recipe, in
+  Obsidian and Mac Capture. Both apps start `sase lsp` themselves and work
+  without it. A SASE build from before 2026-12-22 offers no macros after a
+  finished directive, as in `%m:opal #p`, and lists files after plain text
+  such as `note:`. Update SASE to fix both
 - `pass` for the default `bob gkeep` token store (`token_command` and
   `token_store_command` in the `gkeep:` config section)
 
