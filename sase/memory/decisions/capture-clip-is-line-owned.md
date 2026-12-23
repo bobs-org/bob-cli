@@ -10,8 +10,10 @@ summary:
   `%c` is a slot the clip lines replace, and lines that write nothing refuse alike on
   every surface."
 metadata:
-  status: accepted
+  status: superseded-in-part
   decided: 2026-12-01
+  superseded_by:
+    - decisions:capture-clip-modifiers-say-file-and-now
 ---
 
 **Applies to.** bob-cli capture and Bob Mac Capture (thin client: Bob computes every
@@ -68,3 +70,7 @@ bullet), names a home for a project draft's parent-line `%c`, or restores item s
 Supersedes in part [[decisions:capture-bullets-mirror-the-task-block]] (multi-note items
 no longer refuse `%c`) and [[decisions:capture-sigils-say-where-what-how]] (`%c` is no
 longer an item-edge item directive).
+
+Superseded in part: only live `%c` sites share one live read and one history read; a
+saved clip (`%c:<name>`) files the values it was saved with — see
+[[decisions:capture-clip-modifiers-say-file-and-now]].
