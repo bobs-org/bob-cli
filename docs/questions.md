@@ -74,3 +74,18 @@ name. The question keeps its type.
 Only an explicit change ends a question: `#fix` on the task, or the Task Card.
 `bob types rename` refuses to rename the question type (`config_reference`). Change
 `questions.type` first.
+
+## In Obsidian
+
+The protection covers every gesture that names a Pomodoro: linking a task, moving
+or splitting bullets, renaming, and retargeting a successor. The picker shows the
+grown name before you press Enter.
+
+A question that moves to another note takes its type along. When only the old
+note's default made it a question, the move writes `[type:: QUESTION]` on the task.
+
+An open question with an answer shows an `ANSWERED` pill after its title. It is
+ready to close.
+
+Obsidian on a phone or tablet can't read Bob's config, so it treats a question as any
+other task.
