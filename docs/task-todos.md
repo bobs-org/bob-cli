@@ -138,7 +138,9 @@ To compare two versions of a marker, compare the header and the whole body.
 - **In a task.** The header gets a bold navy-on-gold marker, and the painted parts
   of its body turn warm italic. The task line ends with a pill such as `TODO 2`.
   The pill always includes the word and stays visible when the task is folded.
-- **On a link to the task.** The same pill follows the link.
+- **On a link to the task.** The same pill
+  [follows the link](task-link-marks.md#after-the-link), or sits in its chip.
+- **In a Tasks query.** The task's row shows the task line's pill.
 - **On an armed task.** The task line's own pill becomes `⚠ TODO 2`.
 - **In `bob agents requests`.** `TODO 2` follows the task's title.
 

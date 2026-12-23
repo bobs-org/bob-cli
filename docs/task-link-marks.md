@@ -31,7 +31,8 @@ after:  Blocked on ⊖ bob > ^gcal-projects, see also dev_tools > ^z-241023-0r
 This contract owns only the ring. Link text, link color, underline, hover preview, and
 click behavior stay Obsidian's own. An active agent on the target task adds a robot
 mark after the link
-([Task link agent marks](reference/plugins/agent-chips.md#task-link-agent-marks)).
+([Task link agent marks](reference/plugins/agent-chips.md#task-link-agent-marks)),
+and unfinished TODOs in it add a [TODO pill](#after-the-link).
 Nothing is written to the vault. Without the plugin, the vault looks exactly as it does
 today.
 
@@ -109,13 +110,43 @@ A link gets a ring only when **all** of these hold:
    `ledger_rows = show`, a ledger row whose task has an active agent also wears the
    robot mark after the link
    ([Task link agent marks](reference/plugins/agent-chips.md#task-link-agent-marks)),
-   before the off-clock chip.
+   before the off-clock chip. A TODO pill [follows the link](#after-the-link) here too.
 6. **The target is a task.** The link resolves to a file
    (`getFirstLinkpathDest(linkpath, sourcePath)`; an empty linkpath means the source
    note). The block id names exactly one line in that file. That line is a list item
    with a checkbox **and** an exact `#task` tag token outside inline code. A plain
    checklist row without `#task` is not a Bob task.
 7. **The session toggle is on.**
+
+## Marks after the link {#after-the-link}
+
+Other marks about the target follow the link, in this order:
+
+1. The [agent robot](reference/plugins/agent-chips.md#task-link-agent-marks).
+2. The [TODO pill](reference/plugins/task-todo-marks.md#links), such as `TODO 2`: how
+   many unfinished [TODOs](task-todos.md) the task has.
+3. The [off-clock chip](off-clock-link-chips.md).
+
+The TODO pill uses the ring's resolver and rules 1 to 3 and 6 above. It differs from
+the ring in these ways:
+
+| Case | Ring | TODO pill |
+| --- | --- | --- |
+| Pomodoro Task Link row in a daily note | None | After the link |
+| Depends On, BLOCKS, MOVED, LINKS, and LINKED FROM rows drawn as chips | None | Inside each chip, before its `×` |
+| The same rows as raw text: chips off, or the cursor on the row | None | None |
+| Legacy Sub-projects row | None | After the link |
+| Row in the results of a Tasks query | None for the row's own task | At the end of the title, as on the task line |
+| Closed task | Done or Cancelled ring | None |
+| Task without TODOs, or a count Bob doesn't know yet | Ring by status | None |
+
+The pill is independent of the toggles for rings and agent marks. It has its own:
+**Toggle task TODO marks**. The count comes from the target note's open editor, saved
+or not, and otherwise from its saved text. An ID that is missing or repeated in that
+text shows no pill; Bob never guesses from a line number.
+
+Each target note is read at most once per saved version, outside rendering. When a
+count changes, visible pills change in place, including when the last TODO is gone.
 
 ## Target data: one resolver, three sources, in this order
 
