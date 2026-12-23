@@ -17,7 +17,7 @@ use serde::Serialize;
 use super::{
     apply::{self, Effect},
     note_name,
-    report::{self, Item, Kind, Row, DELETE, KEEP, RESTORE},
+    report::{self, Item, Kind, Row, DELETE, DISMISS, KEEP, RESTORE, RETRY},
     survey, Change, Evidence, Ledger, Survey,
 };
 use crate::native::{
@@ -448,8 +448,12 @@ impl<'e, 'v> Plan<'e, 'v> {
 
     fn make(&mut self, target: &Target<'_>) -> Result<(), Failure> {
         let record = &target.change.opened.record;
+        // Sync makes or drops a queued change. The answer only allows it.
+        if [KEEP, RETRY, DISMISS].contains(&target.choice.as_str()) {
+            return Ok(());
+        }
         // An earlier answer of this selection can bring this one along.
-        if target.choice == KEEP || self.evidence.is_settled(record) {
+        if self.evidence.is_settled(record) {
             return Ok(());
         }
         let effect = match target.choice.as_str() {
@@ -502,7 +506,9 @@ impl<'e, 'v> Plan<'e, 'v> {
         let effect = self.blocks.get(&item.id);
         let path = effect.map_or(&item.path, |effect| &effect.path);
         let line = match (target.choice.as_str(), effect) {
-            (KEEP, _) if item.line_role == Some(report::LineRole::Block) => {
+            (KEEP | RETRY | DISMISS, _)
+                if item.line_role == Some(report::LineRole::Block) =>
+            {
                 self.line_of(target, path)
             }
             (_, Some(effect)) if effect.block.is_some() => {
@@ -736,6 +742,17 @@ pub(super) fn undo(
     let survey =
         survey(vault, child_env, false).map_err(|error| unreadable(&error))?;
     let (answer, changes) = last_answer(&survey.ledger, &writer.host, receipt)?;
+    if super::is_made(vault, &survey.ledger, &changes)
+        .map_err(|error| unreadable(&error))?
+    {
+        return Err(Failure::stale(
+            "superseded_receipt",
+            format!(
+                "sync has made the change since \"{}\"; change the note by hand",
+                answer.label
+            ),
+        ));
+    }
 
     let evidence = &survey.evidence;
     let mut files = Vec::new();
@@ -950,6 +967,11 @@ fn label(targets: &[Target<'_>]) -> String {
         (Kind::File, KEEP) => format!("Kept {name} as it is"),
         (Kind::File, DELETE) => format!("Deleted {name}"),
         (Kind::File, _) => format!("Replaced {name} with its other version"),
+        (_, RETRY) => format!("Retrying the change to {title} in {name}"),
+        (Kind::Queue, DISMISS) if record.unit.is_none() => {
+            format!("Dropped {}", item.title.to_lowercase())
+        }
+        (_, DISMISS) => format!("Dropped the change to {title} in {name}"),
         (Kind::Task, KEEP) => format!("Left {title} out of {name}"),
         (_, KEEP) => format!("Kept {title} in {name} as it is"),
         (_, DELETE) => format!("Deleted {title} from {name}"),

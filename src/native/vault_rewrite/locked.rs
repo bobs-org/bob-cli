@@ -100,9 +100,7 @@ pub(crate) fn commit_locked(
 ) -> Result<String, TxnFailure> {
     let mut seen = BTreeSet::new();
     for file in &files {
-        refuse_escape(&file.path)
-            .and_then(|()| guarded::refuse_links(vault, &file.path))
-            .map_err(unsafe_path)?;
+        check_path(vault, &file.path).map_err(unsafe_path)?;
         if !seen.insert(file.path.as_str()) {
             return Err(unsafe_path(format!("{} is listed twice", file.path)));
         }
@@ -192,6 +190,12 @@ fn stale(path: &str, rollback: &str) -> TxnFailure {
 
 fn unsafe_path(message: String) -> TxnFailure {
     TxnFailure::new("unsafe_path", message, None::<String>)
+}
+
+/// Whether [`commit_locked`] would write to this path at all. Ask before
+/// reading a path that came from another machine.
+pub(crate) fn check_path(vault: &Path, path: &str) -> Result<(), String> {
+    refuse_escape(path).and_then(|()| guarded::refuse_links(vault, path))
 }
 
 /// Accept only a plain `folder/note.md` path that stays inside the vault and

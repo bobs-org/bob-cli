@@ -34,6 +34,8 @@ pub(in crate::native) struct Change {
     /// The first event that recorded it.
     pub(in crate::native) opened: Opened,
     pub(in crate::native) state: State,
+    /// The answer that closed it. [`FIXED`] only when nobody chose one.
+    pub(in crate::native) answer: Option<String>,
     /// What a new reply has to name as the events it follows.
     pub(in crate::native) heads: Vec<String>,
 }
@@ -202,7 +204,7 @@ fn fold(entries: Vec<Entry>) -> Ledger {
             .iter()
             .flat_map(|id| about.get(id).into_iter().flatten().copied())
             .collect::<Vec<_>>();
-        let state = state(&replies);
+        let (state, answer) = state(&replies);
         let followed = replies
             .iter()
             .flat_map(|reply| reply.after.iter().map(String::as_str))
@@ -226,6 +228,7 @@ fn fold(entries: Vec<Entry>) -> Ledger {
         list.push(Change {
             opened,
             state,
+            answer,
             heads,
         });
     }
@@ -240,7 +243,7 @@ pub(in crate::native) fn time_of(
     DateTime::parse_from_rfc3339(&change.ts).ok()
 }
 
-fn state(replies: &[&Reply]) -> State {
+fn state(replies: &[&Reply]) -> (State, Option<String>) {
     let followed = replies
         .iter()
         .flat_map(|reply| reply.after.iter().map(String::as_str))
@@ -250,7 +253,7 @@ fn state(replies: &[&Reply]) -> State {
         .filter(|reply| !followed.contains(reply.event.as_str()))
         .collect::<Vec<_>>();
     if last.is_empty() || last.iter().any(|reply| reply.kind == REOPENED) {
-        return State::Open;
+        return (State::Open, None);
     }
     // Sync finding the change again is an observation. It agrees with
     // whatever a person chose.
@@ -270,9 +273,10 @@ fn state(replies: &[&Reply]) -> State {
             .collect::<Vec<_>>();
         answers.sort();
         answers.dedup();
-        return State::Disputed(answers);
+        return (State::Disputed(answers), None);
     }
-    State::Answered
+    let answer = different.into_iter().next().map(|answer| answer.as_str());
+    (State::Answered, Some(answer.unwrap_or(FIXED).to_string()))
 }
 
 #[cfg(test)]
@@ -313,6 +317,7 @@ mod tests {
             proposed_anchor: None,
             copy: None,
             moved_to: None,
+            operation: None,
         }
     }
 

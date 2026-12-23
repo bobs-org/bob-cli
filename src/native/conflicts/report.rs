@@ -18,6 +18,10 @@ use crate::native::{
         fold::{self, Change, State},
     },
     kept_versions::sha256_hex,
+    note_queue::{
+        operation::{self, Plan},
+        Queue,
+    },
     ref_tasks,
     vault_block_merge::{self, Anchor, BlockUnit, Side},
     vault_sync::SyncHealth,
@@ -212,6 +216,7 @@ pub(in crate::native) fn note_name(path: &str) -> &str {
 pub(in crate::native) const RESTORE: &str = "restore";
 pub(in crate::native) const KEEP: &str = "keep";
 pub(in crate::native) const DELETE: &str = "delete";
+pub(in crate::native) use crate::native::note_queue::{DISMISS, RETRY};
 
 fn choice(key: &str, label: &str) -> Choice {
     Choice {
@@ -239,13 +244,16 @@ struct Draft {
     bulk_safe: bool,
 }
 
+/// `queue` is needed for a queued change that could not be made.
 pub(in crate::native) fn item(
     vault: &Path,
     evidence: &Evidence<'_>,
+    queue: &Queue,
     change: &Change,
 ) -> Item {
     let record = &change.opened.record;
     let mut draft = match record.change {
+        _ if record.operation.is_some() => held(vault, evidence, queue, record),
         conflict_journal::Change::Missing => missing(evidence, record),
         conflict_journal::Change::File
         | conflict_journal::Change::FileDeletion => {
@@ -259,7 +267,10 @@ pub(in crate::native) fn item(
             .map(|(host, answer)| format!("{answer} on {host}"))
             .collect::<Vec<_>>()
             .join(", ");
-        draft.default = KEEP;
+        draft.default = match draft.kind {
+            Kind::Queue => DISMISS,
+            _ => KEEP,
+        };
         draft.bulk_safe = false;
         draft.reason = Some(format!("Answered differently: {answers}."));
     }
@@ -286,7 +297,12 @@ pub(in crate::native) fn item(
         line: draft.line,
         line_role: draft.line.and(draft.line_role),
         at: change.opened.ts.clone(),
-        host: change.opened.host.clone(),
+        // Who recorded a held change is always the enrolled machine.
+        host: match draft.kind {
+            Kind::Queue => record.side(record.from).host.clone(),
+            _ => None,
+        }
+        .unwrap_or_else(|| change.opened.host.clone()),
         from: record.from,
         kept: record.kept,
         copy: record.copy.clone().filter(|copy| evidence.exists(copy)),
@@ -312,7 +328,7 @@ pub(in crate::native) fn removed_item(
     evidence: &Evidence<'_>,
     change: &Change,
 ) -> Item {
-    let mut item = item(vault, evidence, change);
+    let mut item = item(vault, evidence, &Queue::default(), change);
     item.label = "Removed task".to_string();
     item.bulk_safe = false;
     item.choices.retain(|choice| choice.key == RESTORE);
@@ -541,6 +557,86 @@ fn in_note(evidence: &Evidence<'_>, record: &ChangeRecord) -> Draft {
         }
     }
     draft.current = Some(now);
+    draft
+}
+
+/// A queued change that could not be made. The note is as if nobody had asked
+/// for it, so there is nothing to put back or to keep.
+fn held(
+    vault: &Path,
+    evidence: &Evidence<'_>,
+    queue: &Queue,
+    record: &ChangeRecord,
+) -> Draft {
+    let id = record.operation.as_deref().unwrap_or_default();
+    let followers = queue.followers(id);
+    let queued = queue.streams.queued.iter().find(|it| it.event == id);
+    let plan = queued.map(|it| operation::plan(vault, evidence, it));
+    let current = evidence.current(record);
+    let mut draft = Draft {
+        kind: Kind::Queue,
+        label: "Held change",
+        path: record.path.clone(),
+        place: None,
+        parent: None,
+        line: None,
+        line_role: Some(LineRole::Block),
+        current: None,
+        rows: Vec::new(),
+        choices: vec![choice(
+            DISMISS,
+            &match followers {
+                0 => "Drop this change".to_string(),
+                1 => "Drop it and the change after it".to_string(),
+                many => format!("Drop it and the {many} changes after it"),
+            },
+        )],
+        default: DISMISS,
+        reason: None,
+        bulk_safe: false,
+    };
+    if let Some((path, block)) = current {
+        draft.path = path;
+        draft.place = lane(&block.anchor);
+        draft.parent = parent(evidence, &block.anchor);
+        draft.line = Some(block.excerpt.line);
+        draft.current = Some(block.excerpt.text);
+    }
+    let now = draft.current.as_deref();
+    let after = match &plan {
+        Some(Plan::Make { block, .. }) => Some(block.as_str()),
+        _ => record.proposed.as_ref().map(|at| at.text.as_str()),
+    };
+    draft.rows = rows(now, after);
+    let mut reason = match &plan {
+        None => "The change itself has not arrived here yet.".to_string(),
+        Some(Plan::Newer) => {
+            "It takes a newer Bob than this one to make it.".to_string()
+        }
+        Some(Plan::Hold(reason)) => reason.clone(),
+        Some(Plan::Make { .. } | Plan::Done { .. }) => {
+            let asks = |text: &str| asks_for_agent(evidence, text);
+            draft.default = RETRY;
+            draft.choices.insert(
+                0,
+                Choice {
+                    warning: (after.is_some_and(asks)
+                        && !now.is_some_and(asks))
+                    .then(|| "Asks an agent to do it".to_string()),
+                    ..choice(RETRY, "Try again")
+                },
+            );
+            "The change can be made now.".to_string()
+        }
+    };
+    match followers {
+        0 => {}
+        1 => reason.push_str(" 1 later change waits for it."),
+        many => {
+            reason.push_str(&format!(" {many} later changes wait for it."));
+        }
+    }
+    draft.reason = Some(reason);
     draft
 }
 

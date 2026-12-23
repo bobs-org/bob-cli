@@ -7,8 +7,8 @@ the MacBook. Obsidian Sync is no longer the automation path for `~/bob`.
 
 `bob vault-sync` runs one lock-protected reconcile cycle against `BOB_DIR` (`~/bob` by
 default). A normal run first checks recovery markers, the worktree (including
-untracked files), task-loss candidates, and the remote, cached, and local `master`
-SHAs. When those checks prove the vault is current and its Git settings are in place,
+untracked files), task-loss candidates, the [note queue](#note-queue), and the remote,
+cached, and local `master` SHAs. When those checks prove the vault is current and its Git settings are in place,
 vault-sync skips `bob_sync.lock` and atomically updates the status record's attempt and
 success timestamps. If it finds work or cannot prove the vault is current, it takes
 the lock and runs the full cycle below, which rechecks the vault under the lock. Dry
@@ -35,8 +35,10 @@ The full cycle is:
    fast-forward blocked by a Git lock. Merge notes block by block, audit the result for
    missing tasks, and record every change that could not be kept in the merge commit
    (see [Conflict policy](#conflict-policy)).
-7. Push, retrying bounded non-fast-forward races.
-8. Write the status record used by `bob vault-sync status`.
+7. On the enrolled machine, make the changes servers have queued
+   (see [Note queue](#note-queue)).
+8. Push, retrying bounded non-fast-forward races. Every retry repeats steps 6 and 7.
+9. Write the status record used by `bob vault-sync status`.
 
 The command shares the `bob_sync.lock` maintenance lock with `bob nightly`, live
 `bob task reconcile` and `bob task tidy -a` runs, `bob task reroll`,
@@ -255,7 +257,7 @@ on purpose. Both have these fields:
 | `event` | ID of this event (`e-…`) |
 | `id` | ID of the change (`c-…`). The same change keeps its ID when a merge is retried |
 | `incident` | ID of the merge or the loss (`m-…`), shared by everything recorded with it |
-| `cause` | `merge`, `clobber`, or `task_loss` |
+| `cause` | `merge`, `clobber`, `task_loss`, or `queue` for a [queued change](#held-changes) that could not be made |
 | `path` | The note the change belongs in |
 | `change` | `edit`, `move`, `deletion`, `addition`, `missing` (a task that is nowhere in the result), `file`, or `file_deletion` |
 | `unit` | `task`, `item`, `heading`, `property`, `fence`, or `text`; null for a whole file |
@@ -268,6 +270,7 @@ on purpose. Both have these fields:
 | `copy` | Vault-relative path of the complete copy, or null when that side deleted the file |
 | `moved_to` | `path` and `line` of the task when it moved to another note, else null |
 | `supersedes` | IDs of earlier, unpublished versions of the same edit that this one replaces |
+| `operation` | The queued change this is about, `q-…`. Only with cause `queue` |
 
 Read an exact version with `git -C ~/bob cat-file -p <blob>`.
 
@@ -309,6 +312,118 @@ Compare the two, correct the damaged line on the host that has it, and sync agai
 ```bash
 git -C ~/bob diff HEAD origin/master -- _conflicts/journal
 ```
+
+## Note queue
+
+Two machines that edit one note between syncs are what conflicts are made of. A server can
+therefore leave a change to a note for the Mac to make: it appends the change to
+`.bob/note-queue/<host>.jsonl`, and vault-sync on the one **enrolled** machine makes it.
+Every machine reads all streams and writes only its own.
+
+No command queues changes yet. `bob agents` and reference intake still write notes directly.
+The code is `src/native/note_queue/`.
+
+### Enrollment
+
+```bash
+bob vault-sync enroll      # once per vault, on the Mac
+```
+
+This gives the machine a random ID, because the Mac's host name changes with its network.
+The ID stays in `${XDG_STATE_HOME:-~/.local/state}/bob-cli/note-queue/`, one per vault. The
+next sync publishes it with the types of change this Bob can make. The machine starts with
+the sync after that, once it has seen its enrollment on the remote.
+
+- `notes.servers` in the [configuration](reference/configuration.md) names the machines that
+  queue. A listed machine cannot enroll, and a machine that is not on the list has no right
+  to make changes because of that.
+- A second machine is refused. `--replace` takes over. When two machines enrolled without
+  knowing of each other, neither makes changes until one of them runs `enroll --replace`.
+- A new host name or an updated Bob is published by the next sync. Changes pause for that
+  one cycle.
+
+### How a change is made
+
+After each merge with the remote and before each push, vault-sync makes every change whose
+turn it is. This also happens when there was nothing to merge, and an idle vault is not
+skipped while a change is waiting.
+
+A change waits for the ones in its `after`. Beyond that, changes from one server are made in
+the order of `seq`, whatever its clock said. Each is made on top of the task as it is now, so
+edits to its other lines and to other tasks stay. It follows a task that has moved to another
+note. The note and a `delivered` line land in one commit, `queue(<host>): …`. After a crash
+both are there or neither is.
+
+| What is in the way | What happens |
+| --- | --- |
+| The note already has the change | It counts as delivered |
+| The note was saved a moment ago, or the commit failed | The next sync tries again |
+| The type or version is new to this Bob | It stays queued until Bob is updated there |
+| The task is gone, closed, or edited in the same words, or its ID is not unique | It is [held](#held-changes) |
+| The push was rejected, and the merge that followed took the change out | It is held, unless that merge set the same task aside |
+
+Nothing ever turns into a direct write because it took too long.
+
+### Held changes
+
+A change that cannot be made safely is an open [conflict](conflicts.md) with cause `queue`.
+Changes that follow it wait, and everything else goes on. Answer it on any machine:
+
+- `retry` lets the next sync of the enrolled machine make it. It is offered once the change
+  can be made, for example after you reopened the task.
+- `dismiss` drops the change and the ones that follow it, also one that arrives later.
+
+Making the edit by hand also settles it. `bob conflicts undo` takes either answer back, until
+the change is in its note.
+
+### When nothing moves
+
+`bob vault-sync status` shows the enrolled machine, what it can make, and each change that is
+still on its way. It warns, with what to do, when:
+
+- changes are queued and no machine is enrolled, or several are
+- Bob on the enrolled machine is too old for a change
+- that machine has synced since a change was queued, half an hour or longer ago, but did not
+  make it. Bob there may have been downgraded
+- that machine has not picked up a change for a day
+- `notes.servers` lists the enrolled machine
+
+The enrolled machine also sends a [notification](conflicts.md#notifications) when it competes
+with another one, when its Bob is too old, or when an error has kept it from making a change
+for half an hour.
+
+### Queue records
+
+Each line has `v`, `ts`, `host`, `kind`, and `event`, an ID. A Bob that does not know a kind
+skips it.
+
+| Field of `queued` | Meaning |
+| --- | --- |
+| `event` | The change, `q-…`. A server that queues the same change again gets the same ID |
+| `seq` | Counts the changes of this host |
+| `after` | IDs of changes that have to be in the notes first. Every pending change to the same task is one |
+| `target` | `path` of the note, and `block`, the task's `^id` without the caret |
+| `operation` | `type`, `v`, and what that version needs |
+
+`edit_task` version 1 has `before` and `after`: the task with everything under it, as it was
+and as it should be. `before` is also the condition, because an edit to the same words holds
+the change.
+
+| Kind | Fields |
+| --- | --- |
+| `delivered` | `id` of the change, `after` with the last events about its conflict, the `installation` that made it, and the `path` of the note |
+| `enrolled` | `installation`, `operations` with the versions of each type it can make, and `after` with the enrollments this one replaces |
+
+### Going back to an older Bob
+
+An older Bob keeps the streams and syncs them, but makes no queued changes. Before you
+downgrade any machine:
+
+1. Take the servers off `notes.servers`, on every machine. They stop queueing. A direct write
+   to a note with a change still on its way is refused.
+2. Sync the enrolled machine until `bob vault-sync status` shows `pending: 0`. Answer what is
+   held.
+3. Sync every machine, so each has the outcomes.
 
 ## Halted sync
 
@@ -1179,6 +1294,19 @@ a 15-second follow-up cycle does not hide them.
 Both formats also list the open [conflicts](conflicts.md) as `open_conflicts`. It is read
 from the journals when you ask, so it covers every machine and not only the last cycle.
 In JSON it is null when a journal cannot be read.
+
+The [note queue](#note-queue) is read in the same way. In JSON `note_queue` is null when it
+cannot be read, and otherwise has:
+
+| Field | Meaning |
+| --- | --- |
+| `enrollment` | `none`, `publishing` (this machine, not on the remote yet), `active`, or `competing` |
+| `machines` | The enrolled machine, or all that compete: `host`, `installation`, `enrolled_at`, `operations`, and `is_this_machine` |
+| `pending`, `held` | How many changes are not in their note yet, and how many of those need an answer |
+| `oldest_at`, `last_delivered_at` | Times or null |
+| `last_error` | On the enrolled machine, why a change could not be made (`message`) and `since` when, or null |
+| `changes` | Each pending change: `id`, `host`, `at`, `path`, `block`, `operation`, `version`, and `stage` (`queued`, `waiting`, `held`, or `unsupported`) |
+| `warnings` | [What is wrong](#when-nothing-moves), with what to do about it |
 
 ## Rollback
 

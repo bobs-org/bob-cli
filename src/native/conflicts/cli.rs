@@ -119,7 +119,8 @@ pub(crate) fn build_cli_list() -> ClapCommand {
         .long_about(
             "List every change that is waiting for you: a change that vault \
              sync set aside when two machines disagreed, a note that was \
-             overwritten, and a lost task that something still links to.\n\n\
+             overwritten, a lost task that something still links to, and a \
+             change a server queued that could not be made safely.\n\n\
              A change leaves the list when you answer it with `bob conflicts \
              resolve`, or when the vault has it again by any route. Sync \
              remembers that, so later edits do not bring it back.\n\n\

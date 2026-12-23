@@ -52,9 +52,7 @@ pub(super) use edit::{
     complete, insert, is_empty_section, is_task_home, reapply, refresh_groups,
     replace, take_out, Edit,
 };
-pub(super) use find::{
-    blocks, holds, is_back, neighbors, spot, Block, Neighbors, Spot,
-};
+pub(super) use find::{blocks, holds, is_back, neighbors, spot, Block, Spot};
 use outline::{Kind, Node, Outline, ROOT};
 use weave::{Weave, OTHER, PREFERRED};
 

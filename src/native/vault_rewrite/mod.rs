@@ -31,7 +31,7 @@ mod recovery;
 
 #[cfg(test)]
 pub(crate) use guarded::{set_crash_at, FaultPoint};
-pub(crate) use locked::{commit_locked, FileChange};
+pub(crate) use locked::{check_path, commit_locked, FileChange};
 pub(crate) use recovery::{has_pending, recover_pending};
 
 use std::{

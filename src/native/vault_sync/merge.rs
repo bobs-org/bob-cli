@@ -799,6 +799,7 @@ impl<'a> Merge<'a> {
             proposed_anchor: set_aside.proposed_anchor.clone(),
             copy: None,
             moved_to: None,
+            operation: None,
         })
     }
 

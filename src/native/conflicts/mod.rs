@@ -10,6 +10,7 @@
 use std::{collections::BTreeSet, fs, io, path::Path};
 
 use super::{
+    note_queue::{Queue, Streams},
     ob::ChildEnv,
     pref_journal,
     vault_sync::{self, SyncHealth},
@@ -105,9 +106,13 @@ fn survey<'a>(
         .filter(|change| evidence.is_merged(&change.opened.record))
         .collect();
     taken.retain(|change| !evidence.is_settled(&change.opened.record));
+    let queue = match open.iter().any(is_queued) {
+        true => read_queue(vault, &ledger)?,
+        false => Queue::default(),
+    };
     let mut items = open
         .iter()
-        .map(|change| report::item(vault, &evidence, change))
+        .map(|change| report::item(vault, &evidence, &queue, change))
         .collect::<Vec<_>>();
     report::sort(&mut items);
     let mut removed = taken
@@ -125,6 +130,32 @@ fn survey<'a>(
         taken,
         removed,
     })
+}
+
+fn is_queued(change: &Change) -> bool {
+    change.opened.record.operation.is_some()
+}
+
+fn read_queue(vault: &Path, ledger: &Ledger) -> io::Result<Queue> {
+    Ok(Queue::new(Streams::read(vault)?, ledger.changes.clone()))
+}
+
+/// Whether one of these was to be tried again and is in its note by now. The
+/// answer that allowed it cannot be taken back any more.
+fn is_made(
+    vault: &Path,
+    ledger: &Ledger,
+    changes: &[&Change],
+) -> io::Result<bool> {
+    let mut queued = changes
+        .iter()
+        .filter_map(|change| change.opened.record.operation.as_deref())
+        .peekable();
+    if queued.peek().is_none() {
+        return Ok(false);
+    }
+    let queue = read_queue(vault, ledger)?;
+    Ok(queued.any(|id| queue.is_delivered(id)))
 }
 
 /// What sync and its notifications need to know.
@@ -208,7 +239,7 @@ fn build_report(
         counts: Counts::of(&survey.items, removed),
         sync,
         revision: report::revision(&survey.items, &survey.removed),
-        undo: undo(&survey.ledger),
+        undo: undo(vault, &survey.ledger)?,
         items: survey.items,
         removed: survey.removed,
         warnings: survey.warnings,
@@ -216,13 +247,18 @@ fn build_report(
 }
 
 /// The last answer of this machine, unless something was answered over it.
-fn undo(ledger: &Ledger) -> Option<Undo> {
+fn undo(vault: &Path, ledger: &Ledger) -> io::Result<Option<Undo>> {
     if ledger.applied.is_empty() {
-        return None;
+        return Ok(None);
     }
-    let answer = ledger.last_answer(&vault_sync::hostname_slug())?;
-    ledger.answered_by(answer)?;
-    Some(Undo {
+    let Some(answer) = ledger.last_answer(&vault_sync::hostname_slug()) else {
+        return Ok(None);
+    };
+    match ledger.answered_by(answer) {
+        Some(changes) if !is_made(vault, ledger, &changes)? => {}
+        _ => return Ok(None),
+    }
+    Ok(Some(Undo {
         receipt: answer.id.clone(),
         label: answer.label.clone(),
         at: answer.ts.clone(),
@@ -231,5 +267,5 @@ fn undo(ledger: &Ledger) -> Option<Undo> {
             .iter()
             .map(|settled| settled.id.clone())
             .collect(),
-    })
+    }))
 }

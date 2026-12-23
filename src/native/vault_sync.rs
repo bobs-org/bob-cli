@@ -22,6 +22,7 @@ use super::{
     conflicts::{self, note_name, Item},
     env as bob_env,
     human_bytes::human_bytes,
+    note_queue::overview::{Overview, Trouble},
     ob::{self, ChildEnv},
     style::Styler,
     vault_clobber, vault_emptied,
@@ -29,7 +30,10 @@ use super::{
 };
 
 mod merge;
+mod queue;
 mod records;
+
+use queue::NoteQueue;
 
 const COMMAND_NAME: &str = "bob vault-sync";
 const REMOTE: &str = "origin";
@@ -73,6 +77,9 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
         Some(("run", sub_matches)) => {
             run_cycle(RunOptions::from_matches(sub_matches))
         }
+        Some(("enroll", sub_matches)) => {
+            queue::run_enroll(sub_matches.get_flag("replace"))
+        }
         Some(("status", sub_matches)) => run_status(sub_matches),
         Some((name, _)) => {
             eprintln!("{COMMAND_NAME}: unknown subcommand: {name}");
@@ -88,6 +95,7 @@ fn default_run_args(args: Vec<OsString>) -> Vec<OsString> {
     };
     if first == OsStr::new("-h")
         || first == OsStr::new("--help")
+        || first == OsStr::new("enroll")
         || first == OsStr::new("run")
         || first == OsStr::new("status")
     {
@@ -103,13 +111,15 @@ pub(crate) fn build_cli() -> ClapCommand {
     ClapCommand::new(COMMAND_NAME)
         .about("Reconcile the Bob vault through Git")
         .long_about(
-            "Run one lock-protected Git reconcile cycle for the Bob vault, or \
-             report the last recorded cycle status.",
+            "Run one lock-protected Git reconcile cycle for the Bob vault, \
+             report the last recorded cycle status, or enroll this machine \
+             to make the note changes that servers queue.",
         )
+        .subcommand(enroll_command())
         .subcommand(run_command())
         .subcommand(status_command())
         .after_help(
-            "Examples:\n  bob vault-sync\n  bob vault-sync run --dry-run\n  bob vault-sync status --json\n\n\
+            "Examples:\n  bob vault-sync\n  bob vault-sync enroll\n  bob vault-sync run --dry-run\n  bob vault-sync status --json\n\n\
 Environment:\n  BOB_DIR                    Bob vault root; defaults to ~/bob\n  \
 BOB_VAULT_SYNC_LOCK_FILE   lock file; defaults to ${XDG_RUNTIME_DIR:-/tmp}/bob_sync.lock\n  \
 BOB_VAULT_SYNC_NOTIFY      set to 0 to suppress desktop notifications (vault-sync clobber/conflict and Gmail archive receipts)\n  \
@@ -125,6 +135,37 @@ fn run_command() -> ClapCommand {
         .arg(dry_run_arg())
         .arg(message_arg())
         .arg(quiet_arg())
+}
+
+fn enroll_command() -> ClapCommand {
+    ClapCommand::new("enroll")
+        .about("Have this machine make the note changes servers queue")
+        .long_about(
+            "Make this machine the one that makes queued changes to notes.\n\n\
+             A server does not edit notes that somebody may have open. It \
+             queues the change in the vault, and the vault sync of the one \
+             enrolled machine, the Mac, makes it. Run this there once per \
+             vault.\n\n\
+             The next vault sync publishes the enrollment. The sync after \
+             that starts making changes, once it has seen the enrollment on \
+             the remote. A machine listed in notes.servers cannot enroll, \
+             and neither can a second machine unless it takes over with \
+             --replace. `bob vault-sync status` shows who is enrolled, what \
+             is still queued, and what to do when nothing moves.",
+        )
+        .after_help(
+            "Examples:\n  bob vault-sync enroll\n  bob vault-sync enroll --replace\n\n\
+Files:\n  <vault>/.bob/note-queue/<host>.jsonl                  what this machine publishes\n  \
+${XDG_STATE_HOME:-~/.local/state}/bob-cli/note-queue/  the ID of this machine, one per vault\n\n\
+See docs/vault-git-sync.md for how queued changes are made.",
+        )
+        .arg(
+            Arg::new("replace")
+                .long("replace")
+                .short('r')
+                .action(ArgAction::SetTrue)
+                .help("Take over from every machine enrolled before"),
+        )
 }
 
 fn status_command() -> ClapCommand {
@@ -251,6 +292,10 @@ struct StatusRecord {
     /// own clock.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     conflict_reminder: Option<records::Reminder>,
+    /// Why this machine could not make a queued change, and since when.
+    /// `status` reports it under `note_queue`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    note_queue_error: Option<Trouble>,
 }
 
 /// Whether vault-sync is keeping this vault up to date, for clients that show
@@ -353,7 +398,7 @@ fn run_cycle(options: RunOptions) -> i32 {
     if !options.dry_run
         && let Ok(Some(precheck)) = no_work_precheck(&vault, &precheck_env)
     {
-        let notice = precheck.notice();
+        let notice = precheck.notice(&vault, &precheck_env);
         match write_no_work_status(
             &precheck.status_snapshot,
             &precheck.sha,
@@ -392,9 +437,16 @@ struct NoWorkPrecheck {
 }
 
 impl NoWorkPrecheck {
-    fn notice(&self) -> records::Notice {
+    fn notice(&self, vault: &Path, child_env: &ChildEnv) -> records::Notice {
         if records::can_notify() {
-            records::notice(&self.open, self.reminder.as_ref(), &now_rfc3339())
+            // An error of the queue needs a locked cycle, which clears it.
+            let stall = queue::stall(vault, child_env, None);
+            records::notice(
+                &self.open,
+                stall,
+                self.reminder.as_ref(),
+                &now_rfc3339(),
+            )
         } else {
             records::Notice {
                 body: None,
@@ -477,7 +529,9 @@ fn no_work_precheck(
 
     // `git status` says nothing about a journal the vault ignores, and a
     // change that is back in the vault still needs its answer written.
-    if records::has_untracked_journal(vault, child_env)? {
+    if records::has_untracked_journal(vault, child_env)?
+        || queue::needs_cycle(vault, child_env)
+    {
         return Ok(None);
     }
     let standing = conflicts::standing(vault, child_env)
@@ -539,6 +593,7 @@ fn write_no_work_status_at(
     status.refilled.clear();
     status.quarantined.clear();
     status.conflict_reminder = reminder;
+    status.note_queue_error = None;
     status.interrupted_merge_recovered = false;
     status.aborted_merge_head = None;
     status.halted_merge_head = None;
@@ -876,14 +931,18 @@ fn run_cycle_inner(
         complete_interrupted_fast_forward(vault, child_env, options, styler)?;
 
     status.task_losses.clear();
+    let mut queue = NoteQueue::new(vault, child_env, options, styler);
+    queue.publish();
     commit_local_changes(vault, child_env, options, styler, status)?;
     if options.dry_run {
+        queue.describe_dry_run();
         return report_dry_run_remote_plan(vault, child_env, options);
     }
 
     let mut interruptions = 0;
     for attempt in 0..=MAX_PUSH_RETRIES {
         fetch_if_needed(vault, child_env, options)?;
+        let mut made = queue.before_merge();
         while reconcile_origin_master(
             vault, child_env, options, styler, status,
         )? == merge::Merged::Interrupted
@@ -899,7 +958,9 @@ fn run_cycle_inner(
                 "a note was saved during the merge; committing it and merging again",
             );
             commit_local_changes(vault, child_env, options, styler, status)?;
+            made = queue.before_merge();
         }
+        queue.after_merge(made, status);
 
         match push_origin_master(vault, child_env) {
             Ok(()) => {
@@ -2848,9 +2909,12 @@ fn run_status(matches: &ArgMatches) -> i32 {
         }
     };
 
-    let standing = conflicts::standing(&bob_env::bob_dir(), &ob::child_env())
+    let vault = bob_env::bob_dir();
+    let child_env = ob::child_env();
+    let standing = conflicts::standing(&vault, &child_env)
         .map(|standing| standing.items)
         .map_err(|error| error.to_string());
+    let note_queue = queue::overview(&vault, &child_env, &status);
     if matches.get_flag("json") {
         let open = standing.as_ref().map(|items| {
             items
@@ -2868,6 +2932,11 @@ fn run_status(matches: &ArgMatches) -> i32 {
         let json = serde_json::to_value(&status).map(|mut value| {
             // Null when the journal cannot be read: not known to be none.
             value["open_conflicts"] = serde_json::json!(open.ok());
+            if let Some(value) = value.as_object_mut() {
+                value.remove("note_queue_error");
+            }
+            // Null when the queue cannot be read, for the same reason.
+            value["note_queue"] = serde_json::json!(note_queue.ok());
             value
         });
         match json.and_then(|value| serde_json::to_string_pretty(&value)) {
@@ -2882,7 +2951,7 @@ fn run_status(matches: &ArgMatches) -> i32 {
         return 0;
     }
 
-    print_status_panel(&state_file, &status, &standing);
+    print_status_panel(&state_file, &status, &standing, &note_queue);
     0
 }
 
@@ -2915,11 +2984,13 @@ fn print_status_panel(
     state_file: &Path,
     status: &StatusRecord,
     open: &Result<Vec<Item>, String>,
+    note_queue: &Result<Overview, String>,
 ) {
     let styler = Styler::detect();
     println!("{}", styler.cyan("bob vault-sync status"));
     println!("state_file: {}", state_file.display());
     print_open_conflicts(styler, open);
+    queue::print(styler, note_queue);
     println!(
         "last_attempt_at: {}",
         status.last_attempt_at.as_deref().unwrap_or("-")

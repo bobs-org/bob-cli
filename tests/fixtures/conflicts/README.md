@@ -13,7 +13,7 @@ copies of these files. Everything in them is made up; never add text from a real
 | `deletion.json` | one side deleted a task that the other side changed                 |
 | `file.json`     | two versions of a file that Bob does not merge                      |
 | `removed.json`  | `task.json` with `-r`, so with Recently removed                     |
-| `queue.json`    | a queued change that Bob could not safely apply                     |
+| `queue.json`    | a queued change that could not be made, and now can be tried again  |
 | `undo.json`     | nothing open after an answer that can be taken back                 |
 | `error.json`    | a failure, with exit code 1                                         |
 
@@ -27,11 +27,12 @@ copies of these files. Everything in them is made up; never add text from a real
 | `answers/stale.json`    | an answer to a list that has changed since, with exit code 3 |
 | `answers/undone.json`   | that answer taken back                                      |
 
-Real syncs and answers make every file but two, and compare it after swapping IDs, times and
+Real syncs and answers make every file but one, and compare it after swapping IDs, times and
 paths for fixed ones: `shared_fixtures_are_what_the_command_prints` in
-`tests/cli/conflicts.rs`, and `shared_fixtures_are_what_the_commands_print` in
-`tests/cli/conflict_answers.rs`. `queue.json` and `error.json` are written by hand. A unit
-test in `src/native/conflicts/report.rs` reads every list with Bob's own types.
+`tests/cli/conflicts.rs`, `shared_fixtures_are_what_the_commands_print` in
+`tests/cli/conflict_answers.rs`, and `shared_fixtures_are_what_the_command_lists` in
+`tests/cli/note_queue.rs`. `error.json` is written by hand. A unit test in
+`src/native/conflicts/report.rs` reads every list with Bob's own types.
 
 After a deliberate change, rewrite the generated files and read the diff:
 

@@ -43,7 +43,7 @@ Run 'bob conflicts <command> --help' for command options.
 List changes that sync set aside (default)
 
 ```text title="bob conflicts list --help"
-List every change that is waiting for you: a change that vault sync set aside when two machines disagreed, a note that was overwritten, and a lost task that something still links to.
+List every change that is waiting for you: a change that vault sync set aside when two machines disagreed, a note that was overwritten, a lost task that something still links to, and a change a server queued that could not be made safely.
 
 A change leaves the list when you answer it with `bob conflicts resolve`, or when the vault has it again by any route. Sync remembers that, so later edits do not bring it back.
 
@@ -93,6 +93,8 @@ Without --choice each conflict gets its default, which never takes anything out 
   restore  Put the change back where it belonged. An edit is applied to the note as it is now, so later edits stay
   keep     Leave the note as it is
   delete   Take out what the other side had deleted
+  retry    Let the next sync make a queued change that can be made now
+  dismiss  Drop a queued change, and the ones that wait for it
 
 Several conflicts at once, and a choice that replaces or deletes something, need the --revision that a preview or the list printed. If anything has changed since, nothing is written.
 
@@ -108,7 +110,7 @@ Options:
           Bob vault root; defaults to BOB_DIR or ~/bob
 
   -c, --choice <CHOICE>
-          The choice to make: restore, keep, or delete; defaults to each conflict's own
+          The choice to make: restore, keep, delete, retry, or dismiss; defaults to each conflict's own
 
   -d, --dry-run
           Show what would change and its revision; write nothing

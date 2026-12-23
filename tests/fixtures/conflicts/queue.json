@@ -28,7 +28,7 @@
         }
       ],
       "copy": null,
-      "current": "- [x] #task Order seed trays [completion:: 2026-12-22] ^order-seed-trays",
+      "current": "- [ ] #task Order seed trays ^order-seed-trays",
       "default": "retry",
       "from": "remote",
       "host": "apollo",
@@ -40,34 +40,30 @@
       "line": 5,
       "line_role": "block",
       "linked_from": [],
-      "note_revision": "0c2d9a4be1f35768",
+      "note_revision": "a823f12d1a24cc8d",
       "parent": null,
       "path": "garden.md",
-      "reason": "The task was completed before apollo's change arrived.",
+      "reason": "The change can be made now.",
       "rows": [
         {
           "mark": "-",
           "spans": [
             {
-              "end": 4,
-              "start": 3
-            },
-            {
-              "end": 54,
-              "start": 29
+              "end": 5,
+              "start": 2
             }
           ],
-          "text": "- [x] #task Order seed trays [completion:: 2026-12-22] ^order-seed-trays"
+          "text": "- [ ] #task Order seed trays ^order-seed-trays"
         },
         {
           "mark": "+",
           "spans": [
             {
-              "end": 4,
-              "start": 3
+              "end": 5,
+              "start": 2
             },
             {
-              "end": 67,
+              "end": 68,
               "start": 29
             }
           ],

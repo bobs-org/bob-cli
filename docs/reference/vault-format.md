@@ -878,6 +878,7 @@ vault/
 │   ├── themes/              # synced per-host theme preference journals
 │   ├── relations/           # synced per-host relation-label preference journals
 │   ├── gmail/               # synced per-host Gmail receipts, without message bodies
+│   ├── note-queue/          # synced per-host changes to notes that wait for the Mac
 │   └── attachments/         # synced per-host attachment origin journals
 └── .obsidian/plugins/       # installed community plugins, including Bob's
 ```

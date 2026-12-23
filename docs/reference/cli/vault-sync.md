@@ -9,11 +9,12 @@ description: "Reconcile the vault through Git (default: run) or show status"
 Reconcile the vault through Git (default: run) or show status
 
 ```text title="bob vault-sync --help"
-Run one lock-protected Git reconcile cycle for the Bob vault, or report the last recorded cycle status.
+Run one lock-protected Git reconcile cycle for the Bob vault, report the last recorded cycle status, or enroll this machine to make the note changes that servers queue.
 
 Usage: bob vault-sync [COMMAND]
 
 Commands:
+  enroll  Have this machine make the note changes servers queue
   run     Run one reconcile cycle (default)
   status  Report the last reconcile cycle
   help    Print this message or the help of the given subcommand(s)
@@ -24,6 +25,7 @@ Options:
 
 Examples:
   bob vault-sync
+  bob vault-sync enroll
   bob vault-sync run --dry-run
   bob vault-sync status --json
 

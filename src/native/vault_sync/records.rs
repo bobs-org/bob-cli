@@ -28,7 +28,7 @@ use crate::native::{
     conflicts::{self, note_name, Item, Kind},
     desktop_notify, note_tasks,
     ob::{self, ChildEnv},
-    pref_journal::{self, CONFLICTS},
+    pref_journal::{self, Namespace, CONFLICTS, NOTE_QUEUE},
     style::Styler,
     vault_block_merge::{census, Anchor, BlockUnit, Excerpt, Side, TaskBlock},
     vault_clobber::ClobberHit,
@@ -63,12 +63,15 @@ fn own_journal(vault: &Path, host: &str) -> Option<PathBuf> {
     vault.join(&path).is_file().then_some(path)
 }
 
-fn timestamp() -> String {
+pub(super) fn timestamp() -> String {
     pref_journal::event_timestamp().to_rfc3339_opts(SecondsFormat::Secs, false)
 }
 
-fn journal_files(vault: &Path) -> Result<Vec<String>, CycleError> {
-    let entries = match fs::read_dir(vault.join(CONFLICTS.dir)) {
+fn journal_files(
+    vault: &Path,
+    namespace: Namespace,
+) -> Result<Vec<String>, CycleError> {
+    let entries = match fs::read_dir(vault.join(namespace.dir)) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             return Ok(Vec::new());
@@ -78,7 +81,7 @@ fn journal_files(vault: &Path) -> Result<Vec<String>, CycleError> {
     let mut paths = Vec::new();
     for entry in entries {
         let name = entry.map_err(|error| journal_error(&error))?.file_name();
-        let path = format!("{}/{}", CONFLICTS.dir, name.to_string_lossy());
+        let path = format!("{}/{}", namespace.dir, name.to_string_lossy());
         if path.ends_with(".jsonl") {
             paths.push(path);
         }
@@ -94,7 +97,7 @@ fn read_journal(
     revision: &str,
 ) -> Result<Journal, CycleError> {
     let mut journal = Journal::default();
-    for path in journal_files(vault)? {
+    for path in journal_files(vault, CONFLICTS)? {
         let bytes = fs::read(vault.join(&path))
             .map_err(|error| CycleError::fatal(format!("{path}: {error}")))?;
         let published = committed(vault, child_env, revision, &path)?;
@@ -211,6 +214,7 @@ impl<'a> Clobbers<'a> {
             proposed_anchor: None,
             copy: None,
             moved_to: None,
+            operation: None,
         };
         let known = self.journal.known_copy(&record).map(PathBuf::from).filter(
             |copy| fs::read(vault.join(copy)).is_ok_and(|kept| kept == bytes),
@@ -259,6 +263,7 @@ pub(super) fn drop_known_losses(
         ledger.changes.iter().any(|change| {
             let record = &change.opened.record;
             change.state != conflicts::State::Answered
+                && record.operation.is_none()
                 && record.path == path
                 && record.block_id.as_deref() == Some(id)
         })
@@ -359,6 +364,7 @@ pub(super) fn record_losses(
                 anchor: block.anchor,
                 copy: None,
                 moved_to: None,
+                operation: None,
             };
             if is_linked(loss) {
                 linked.push(record);
@@ -444,8 +450,8 @@ pub(super) fn save_fixes(
     Ok(own_journal(vault, &host))
 }
 
-/// Whether Git does not know a journal, which `git status` never says about
-/// an ignored one.
+/// Whether Git does not know a journal or a stream of the note queue, which
+/// `git status` never says about an ignored one.
 pub(super) fn has_untracked_journal(
     vault: &Path,
     child_env: &ChildEnv,
@@ -457,12 +463,16 @@ fn untracked_journals(
     vault: &Path,
     child_env: &ChildEnv,
 ) -> Result<Vec<String>, CycleError> {
-    let mut files = journal_files(vault)?;
+    let mut files = journal_files(vault, CONFLICTS)?;
+    files.extend(journal_files(vault, NOTE_QUEUE)?);
     if files.is_empty() {
         return Ok(files);
     }
-    let output =
-        git_output(vault, child_env, ["ls-files", "-z", "--", CONFLICTS.dir])?;
+    let output = git_output(
+        vault,
+        child_env,
+        ["ls-files", "-z", "--", CONFLICTS.dir, NOTE_QUEUE.dir],
+    )?;
     if !output.status.success() {
         return Err(CycleError::from_output("git ls-files", output));
     }
@@ -486,7 +496,7 @@ pub(super) fn unstaged_records(
         .into_iter()
         .map(PathBuf::from)
         .collect::<Vec<_>>();
-    for journal in journal_files(vault)? {
+    for journal in journal_files(vault, CONFLICTS)? {
         let bytes = fs::read(vault.join(&journal)).map_err(|error| {
             CycleError::fatal(format!("{journal}: {error}"))
         })?;
@@ -517,12 +527,15 @@ pub(super) fn unstaged_records(
 
 /// What to say about open changes now. A change this machine has not named
 /// yet is named at once; after that, everything open every two hours.
+/// `stall` is what keeps queued changes from being made here, with a key that
+/// stands for it in the reminder.
 pub(super) fn notice(
     items: &[Item],
+    stall: Option<(&str, String)>,
     last: Option<&Reminder>,
     now: &str,
 ) -> Notice {
-    if items.is_empty() {
+    if items.is_empty() && stall.is_none() {
         return Notice {
             body: None,
             reminder: None,
@@ -541,14 +554,22 @@ pub(super) fn notice(
             _ => true,
         }
     });
-    let body = if !new.is_empty() {
-        Some(sentence(&new))
-    } else if is_due {
+    let is_stall_new = stall
+        .as_ref()
+        .is_some_and(|(key, _)| !known.iter().any(|known| known == key));
+    let mut parts = Vec::new();
+    if !new.is_empty() {
+        parts.push(sentence(&new));
+    } else if is_due && !is_stall_new && !items.is_empty() {
         let all = items.iter().collect::<Vec<_>>();
-        Some(format!("Still open: {}", sentence(&all)))
-    } else {
-        None
-    };
+        parts.push(format!("Still open: {}", sentence(&all)));
+    }
+    if let Some((_, problem)) = &stall
+        && (is_stall_new || (is_due && new.is_empty()))
+    {
+        parts.push(format!("Queued changes are not being made: {problem}."));
+    }
+    let body = (!parts.is_empty()).then(|| parts.join(" "));
     let sent_at = match (&body, last) {
         (None, Some(last)) => last.sent_at.clone(),
         _ => now.to_string(),
@@ -557,7 +578,11 @@ pub(super) fn notice(
         body,
         reminder: Some(Reminder {
             sent_at,
-            ids: items.iter().map(|item| item.id.clone()).collect(),
+            ids: items
+                .iter()
+                .map(|item| item.id.clone())
+                .chain(stall.map(|(key, _)| key.to_string()))
+                .collect(),
         }),
     }
 }
@@ -576,6 +601,12 @@ fn sentence(items: &[&Item]) -> String {
                 _ => format!("to {title}"),
             };
             match (item.kind, item.cause.as_str()) {
+                (Kind::Queue, _) if item.unit.is_none() => {
+                    format!("{} could not be made.", item.title)
+                }
+                (Kind::Queue, _) => {
+                    format!("A queued change {of} in {name} could not be made.")
+                }
                 (Kind::File, "clobber") => {
                     format!("Sync set aside text that overwrote {name}.")
                 }
@@ -632,6 +663,11 @@ pub(super) fn cycle_notice(
     let mut notice = match conflicts::standing(vault, child_env) {
         Ok(standing) => notice(
             &standing.items,
+            super::queue::stall(
+                vault,
+                child_env,
+                status.note_queue_error.as_ref(),
+            ),
             status.conflict_reminder.as_ref(),
             &super::now_rfc3339(),
         ),
@@ -710,7 +746,7 @@ mod tests {
     }
 
     fn body(items: &[Item]) -> String {
-        notice(items, None, NOON).body.expect("something new")
+        notice(items, None, None, NOON).body.expect("something new")
     }
 
     #[test]
@@ -763,8 +799,46 @@ mod tests {
             body(&[task, water, item("cf-4", "shed.md", "Oil hinges")]),
             "3 changes are set aside in 2 notes. Press ]c in Obsidian."
         );
+        let mut held = item("cf-7", "garden.md", "Water the beds");
+        held.kind = Kind::Queue;
+        held.cause = "queue".to_string();
+        assert_eq!(
+            body(std::slice::from_ref(&held)),
+            "A queued change to \"Water the beds\" in garden could not be made. Press ]c in Obsidian."
+        );
+        held.unit = None;
+        held.title = "A change from apollo".to_string();
+        assert_eq!(
+            body(&[held]),
+            "A change from apollo could not be made. Press ]c in Obsidian."
+        );
         let long = item("cf-5", "garden.md", &"é".repeat(80));
         assert!(body(&[long]).contains(&format!("\"{}…\"", "é".repeat(59))));
+    }
+
+    #[test]
+    fn a_queue_that_stands_still_is_brought_up_like_a_conflict() {
+        let stall = || Some(("note-queue-error", "the disk is full".into()));
+        let first = notice(&[], stall(), None, NOON);
+        let said = "Queued changes are not being made: the disk is full.";
+        assert_eq!(first.body.as_deref(), Some(said));
+        let sent = first.reminder.expect("it goes on");
+        assert_eq!(sent.ids, ["note-queue-error"]);
+        let later = "2026-12-22T12:10:00-05:00";
+        assert_eq!(notice(&[], stall(), Some(&sent), later).body, None);
+
+        // A conflict that opens meanwhile is named by itself.
+        let open = [item("cf-1", "garden.md", "Order seed trays")];
+        let both = notice(&open, stall(), Some(&sent), later);
+        assert_eq!(both.body, Some(sentence(&[&open[0]])));
+        let sent = both.reminder.expect("two are open");
+        let due =
+            notice(&open, stall(), Some(&sent), "2026-12-22T15:00:00-05:00");
+        assert_eq!(
+            due.body,
+            Some(format!("Still open: {} {said}", sentence(&[&open[0]])))
+        );
+        assert!(notice(&[], None, Some(&sent), later).reminder.is_none());
     }
 
     #[test]
@@ -782,15 +856,18 @@ mod tests {
         let first = item("cf-1", "garden.md", "Order seed trays");
         let second = item("cf-2", "shed.md", "Oil hinges");
         let open = [first.clone()];
-        let sent = notice(&open, None, NOON).reminder.expect("one is open");
+        let sent = notice(&open, None, None, NOON)
+            .reminder
+            .expect("one is open");
         assert_eq!(sent.sent_at, NOON);
 
-        let early = notice(&open, Some(&sent), "2026-12-22T13:59:59-05:00");
+        let early =
+            notice(&open, None, Some(&sent), "2026-12-22T13:59:59-05:00");
         assert_eq!(early.body, None);
         assert_eq!(early.reminder.as_ref(), Some(&sent), "the clock runs on");
 
         // The same moment as 14:00 in New York.
-        let due = notice(&open, Some(&sent), "2026-12-22T19:00:00Z");
+        let due = notice(&open, None, Some(&sent), "2026-12-22T19:00:00Z");
         assert_eq!(
             due.body.as_deref(),
             Some("Still open: Sync set aside \"Order seed trays\" in garden. Press ]c in Obsidian.")
@@ -798,7 +875,7 @@ mod tests {
 
         // A new one is named by itself and starts the clock again.
         let both = [first, second];
-        let new = notice(&both, Some(&sent), "2026-12-22T12:05:00-05:00");
+        let new = notice(&both, None, Some(&sent), "2026-12-22T12:05:00-05:00");
         assert_eq!(
             new.body.as_deref(),
             Some(
@@ -809,10 +886,10 @@ mod tests {
         assert_eq!(new.sent_at, "2026-12-22T12:05:00-05:00");
         assert_eq!(new.ids, ["cf-1", "cf-2"]);
 
-        let back = notice(&both, Some(&new), "2026-12-21T09:00:00-05:00");
+        let back = notice(&both, None, Some(&new), "2026-12-21T09:00:00-05:00");
         assert!(back.body.is_some(), "a clock set back is not silence");
 
-        let none = notice(&[], Some(&new), NOON);
+        let none = notice(&[], None, Some(&new), NOON);
         assert_eq!((none.body, none.reminder), (None, None));
     }
 }

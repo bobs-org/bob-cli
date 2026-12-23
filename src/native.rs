@@ -113,6 +113,7 @@ mod task_log_stamp;
 pub(crate) mod meetings;
 mod nightly;
 pub(crate) mod note_catalog;
+mod note_queue;
 mod note_ready;
 mod note_tasks;
 pub(crate) mod notebooks;

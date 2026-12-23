@@ -26,7 +26,7 @@ use serde_json::Value;
 
 use super::{
     kept_versions::sha256_hex,
-    pref_journal::{self, CONFLICTS},
+    pref_journal::{self, Namespace, CONFLICTS, NOTE_QUEUE},
     vault_block_merge::{Anchor, BlockUnit, Excerpt, Side},
 };
 
@@ -40,8 +40,9 @@ pub(super) const UNDONE: &str = "undone";
 /// Every other answer is a choice somebody made.
 pub(super) const FIXED: &str = "fixed";
 
-/// Directory of the note queue. Its per-host streams merge like this journal.
-const NOTE_QUEUE_DIR: &str = ".bob/note-queue";
+/// The cause of a queued change that could not be made.
+pub(super) const QUEUE: &str = "queue";
+
 const ID_LENGTH: usize = 12;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,7 +85,7 @@ pub(super) struct Place {
 /// Everything about one set-aside change except its IDs and envelope.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct ChangeRecord {
-    /// What set it aside: `merge`, `clobber`, or `task_loss`.
+    /// What set it aside: `merge`, `clobber`, `task_loss`, or `queue`.
     pub(super) cause: String,
     /// The note the change belongs in.
     pub(super) path: String,
@@ -111,6 +112,9 @@ pub(super) struct ChangeRecord {
     pub(super) copy: Option<String>,
     /// Where the other side moved the task this change was made to.
     pub(super) moved_to: Option<Place>,
+    /// The queued change this is about, `q-…`. Only a `queue` cause has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) operation: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -408,6 +412,10 @@ impl ChangeRecord {
     /// The parts that make this change the same one on a retry. The side
     /// commits are left out because a retried merge can have new ones.
     fn identity(&self) -> String {
+        // A queued change has a name of its own, on every host.
+        if let Some(operation) = &self.operation {
+            return format!("operation {operation}");
+        }
         let text = |excerpt: &Option<Excerpt>| {
             excerpt.as_ref().map(|excerpt| excerpt.text.clone())
         };
@@ -519,7 +527,8 @@ impl Journal {
     /// it is a conflict of its own, or an answer took it out.
     pub(super) fn explains(&self, path: &str, id: &str) -> bool {
         self.recent.iter().any(|event| {
-            event.record.path == path
+            event.record.operation.is_none()
+                && event.record.path == path
                 && event.record.block_id.as_deref() == Some(id)
         }) || self
             .taken_out
@@ -544,6 +553,7 @@ impl Journal {
             // keeping it settles the earlier conflict.
             let set_aside_before = self.recent.iter().any(|event| {
                 event.kind == OPENED
+                    && event.record.operation.is_none()
                     && event.record.is_same_block(&record)
                     && event.record.from != record.from
                     && !matches!(
@@ -562,6 +572,7 @@ impl Journal {
                 .iter()
                 .filter(|event| {
                     event.kind == OPENED
+                        && event.record.operation.is_none()
                         && event.host == host
                         && event.record.is_same_block(&record)
                         && event.record.from == record.from
@@ -646,6 +657,24 @@ impl ChangeRecord {
     }
 }
 
+/// The event for a queued change that could not be made. Its ID follows from
+/// the change alone, so a second try finds the first one's conflict.
+pub(super) fn held(record: ChangeRecord, host: &str, ts: &str) -> Opened {
+    let identity = record.identity();
+    let id = short_id("c", &identity);
+    Opened {
+        v: 1,
+        ts: ts.to_string(),
+        host: host.to_string(),
+        kind: OPENED.to_string(),
+        event: short_id("e", &format!("opened {id} {host}")),
+        incident: short_id("m", &identity),
+        id,
+        record,
+        supersedes: Vec::new(),
+    }
+}
+
 pub(super) fn incident_id(
     base: &str,
     local_host: &str,
@@ -654,18 +683,28 @@ pub(super) fn incident_id(
     short_id("m", &format!("{base} {local_host} {remote}"))
 }
 
-fn short_id(prefix: &str, of: &str) -> String {
+pub(super) fn short_id(prefix: &str, of: &str) -> String {
     format!("{prefix}-{}", &sha256_hex(of.as_bytes())[..ID_LENGTH])
 }
 
-/// Append events with one write. A line that an earlier crash cut short is
-/// closed first, so it cannot swallow the new ones.
+/// Append events to this journal.
 pub(super) fn append<T: Serialize>(
     vault: &Path,
     host: &str,
     events: &[T],
 ) -> io::Result<()> {
-    let path = pref_journal::host_journal_path(vault, CONFLICTS, host);
+    append_to(vault, CONFLICTS, host, events)
+}
+
+/// Append events with one write. A line that an earlier crash cut short is
+/// closed first, so it cannot swallow the new ones.
+pub(super) fn append_to<T: Serialize>(
+    vault: &Path,
+    namespace: Namespace,
+    host: &str,
+    events: &[T],
+) -> io::Result<()> {
+    let path = pref_journal::host_journal_path(vault, namespace, host);
     let mut text = String::new();
     if !ends_with_newline(&path)? {
         text.push('\n');
@@ -674,7 +713,7 @@ pub(super) fn append<T: Serialize>(
         text.push_str(&serde_json::to_string(event).map_err(io::Error::other)?);
         text.push('\n');
     }
-    pref_journal::append_line(vault, CONFLICTS, host, &text)?;
+    pref_journal::append_line(vault, namespace, host, &text)?;
     fs::File::open(&path)?.sync_all()
 }
 
@@ -700,8 +739,9 @@ pub(super) fn is_event_log(path: &Path) -> bool {
     path.extension()
         .is_some_and(|extension| extension == "jsonl")
         && path.parent().is_some_and(|parent| {
-            parent == Path::new(CONFLICTS.dir)
-                || parent == Path::new(NOTE_QUEUE_DIR)
+            [CONFLICTS, NOTE_QUEUE]
+                .iter()
+                .any(|journal| parent == Path::new(journal.dir))
         })
 }
 
@@ -837,6 +877,7 @@ mod tests {
             proposed_anchor: None,
             copy: None,
             moved_to: None,
+            operation: None,
         }
     }
 

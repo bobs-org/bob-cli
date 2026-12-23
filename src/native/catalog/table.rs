@@ -2109,6 +2109,11 @@ pub(crate) const EXCLUDED: &[Excluded] = &[
                  Mode gesture",
     },
     Excluded {
+        path: &["vault-sync", "enroll"],
+        reason: "One-time setup of the machine that makes queued note \
+                 changes; run it there in a terminal",
+    },
+    Excluded {
         path: &["agents", "show"],
         reason: "Needs an agent stem; the agent chip and the Agent notes \
                  report cover it, so run it from a terminal",

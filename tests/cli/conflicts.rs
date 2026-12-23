@@ -964,8 +964,7 @@ pub(crate) fn check_json(name: &str, actual: Value) {
 }
 
 /// The files Obsidian and Mac Capture test against are what the command
-/// prints. `queue.json` is written by hand until `bob conflicts` lists held
-/// changes; a unit test holds it to the same types.
+/// prints. `queue.json` is made in `note_queue.rs`.
 #[test]
 fn shared_fixtures_are_what_the_command_prints() {
     let json = ["-f", "json"];

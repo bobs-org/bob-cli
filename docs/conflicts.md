@@ -15,6 +15,7 @@ The code is `src/native/conflicts/`.
 | Two machines changed the same thing | `merge` | The change that is not in the note, one row per task, line, or file |
 | A note was overwritten with another note's text | `clobber` | The text that was replaced. Your committed version is back in the note |
 | A linked task vanished | `task_loss` | The whole task as it was last published |
+| A change a server [queued](vault-git-sync.md#note-queue) could not be made safely | `queue` | The task as the change would leave it |
 
 A task that you took out yourself and that nothing links to is not a conflict. It is listed
 under **Recently removed** for 14 days, in case it was a mistake. That needs `--removed`.
@@ -39,6 +40,7 @@ Bob looks for the change itself, not for something that resembles it:
 | A move | The block is where the move wanted it |
 | A deletion | The block is gone |
 | A file | The file has the other version's content |
+| A held change | The task has what the change wanted |
 
 A block ID alone proves nothing. A task that came back without its notes stays open as an
 **incomplete task**. When the note, the block, or the saved version is gone, the conflict
@@ -77,7 +79,7 @@ bob conflicts resolve -A -R 5b0e7d2c9a1f4e63       # make them
 | --- | --- |
 | `-A`, `--all` | Restore every lost task marked `bulk_safe`. The rest stays open, and the output says how many are left |
 | `-b`, `--bob-dir DIR` | The vault |
-| `-c`, `--choice CHOICE` | `restore`, `keep`, or `delete`. Without it each conflict gets its `default` |
+| `-c`, `--choice CHOICE` | `restore`, `keep`, or `delete`; for a held change `retry` or `dismiss`. Without it each conflict gets its `default` |
 | `-d`, `--dry-run` | Show what would change, and the revision to send with the answer. Writes nothing |
 | `-f`, `--format FORMAT` | `human` (default) or `json` |
 | `-i`, `--id ID` | The conflict. Repeat it to answer several with one choice |
@@ -86,8 +88,8 @@ bob conflicts resolve -A -R 5b0e7d2c9a1f4e63       # make them
 ### What an answer does
 
 Only the `choices` a conflict lists can be made. Bob plans each one while it makes the list,
-so what is offered works. Where it would have to guess, only `keep` is offered and `reason`
-says why. Compare the two versions and edit the note by hand then, and the conflict closes
+so what is offered works. Where it would have to guess, only `keep` (or `dismiss`) is offered
+and `reason` says why. Compare the two versions and edit the note by hand then, and the conflict closes
 by itself.
 
 | Conflict | `restore` | Not offered when |
@@ -101,6 +103,11 @@ by itself.
 `delete` takes out the block or the file that the other side had deleted. A file must not
 have changed since, and a heading must have nothing under it. `keep` changes no note and
 only records the answer. Links are never redirected.
+
+A [held change](vault-git-sync.md#held-changes) has choices of its own, and they change no
+note. `retry` lets the enrolled machine make the change in its next sync. It is offered only
+when that would work, so repair what `reason` names first. `dismiss` drops the change and
+those that wait for it.
 
 ### Where a task goes
 
@@ -132,7 +139,7 @@ all: the notes, the answers, and what undo needs are one local commit, and the n
 | 2 | `nothing_to_undo`, `unknown_receipt` | No answer was given here, or not that one |
 | 3 | `stale_note` | The list or a note is not what `-R` names. Look again |
 | 3 | `not_open` | The conflict was answered, or closed by itself |
-| 3 | `superseded_receipt` | Another answer came after this one |
+| 3 | `superseded_receipt` | Another answer came after this one, or sync has made the change it allowed |
 | 3 | `overlapping_edit` | The lines the answer wrote were edited since |
 
 One stale conflict refuses the whole selection.
@@ -146,6 +153,7 @@ Run it again to take back the one before.
 An untouched note reads as it did before, byte for byte, also after a sync or a restart.
 Later edits elsewhere in the note stay. If one is in the same place, or another machine has
 answered since, nothing is written and the message says why. Undoing `keep` changes no note.
+A `retry` can be taken back until sync has made the change.
 
 ## Agents
 
@@ -165,6 +173,8 @@ While anything stays open it repeats every two hours, starting with `Still open:
 that another machine recorded is named here too, when it arrives. A cycle sends one
 notification at most, whatever it found. Each machine keeps its own clock, as
 `conflict_reminder` in the [status record](vault-git-sync.md#status-checks).
+The machine that makes [queued changes](vault-git-sync.md#note-queue) uses the same clock to
+say that it cannot.
 `BOB_VAULT_SYNC_NOTIFY=0` and dry runs send nothing and leave the clock alone.
 
 ## JSON
@@ -181,7 +191,7 @@ Every field below is always there. "Or null" says which ones can be empty.
 | `counts` | `open`, which is the sum of `tasks`, `edits`, and `files`; and `removed`, counted also without `-r`. `edits` includes deletions and held changes. Without `-r`, `removed` can still count a task that is back but not synced yet |
 | `sync` | Whether [sync is running](#sync-state) |
 | `revision` | A name for exactly this list: its rows, their choices, and the version of each note. Send it back with an answer, so an answer to an older list is noticed |
-| `undo` | The last [answer](#bob-conflicts-undo) given on this machine, or null: `receipt`, `label`, `at`, and `ids`. It is null once another machine has answered one of them |
+| `undo` | The last [answer](#bob-conflicts-undo) given on this machine, or null: `receipt`, `label`, `at`, and `ids`. It is null once another machine has answered one of them, or sync has made the change it allowed |
 | `items` | The open [conflicts](#items): lost tasks first, then edits, then files, each newest first |
 | `removed` | Recently removed tasks in the same shape. Empty without `-r` |
 | `warnings` | Journal lines that cannot be read, and other gaps in the evidence |
@@ -219,8 +229,8 @@ A failure prints `ok: false`, `schema_version`, and `error` with a `code` and a 
 | `title` | The first line of the block without its marks, or the path of a file |
 | `where`, `parent` | The heading above the block, and the task or bullet it is nested under, or null |
 | `line`, `line_role` | One-based line, and what is there: `block` is the block itself, and `insert` means the missing block belongs above that line. Both are null when the place is gone |
-| `at`, `host` | When it was recorded, and on which machine |
-| `from`, `kept` | The side that was set aside and the side in the note, `local` or `remote` as seen from `host`. For a `task_loss`, `remote` is the published version that still had the task |
+| `at`, `host` | When it was recorded, and on which machine. For a held change, `host` is the server that queued it |
+| `from`, `kept` | The side that was set aside and the side in the note, `local` or `remote` as seen from the machine that recorded it. A held change is always `remote`. For a `task_loss`, `remote` is the published version that still had the task |
 | `note_revision` | Names the note's current text, or null when there is no note |
 | `copy` | Vault-relative path of a complete copy, or null |
 | `inspect` | A read-only shell command that prints the version behind the change, or null |

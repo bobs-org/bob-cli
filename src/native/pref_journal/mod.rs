@@ -60,6 +60,13 @@ pub(crate) const CONFLICTS: Namespace = Namespace {
     noun: "conflict",
 };
 
+/// Changes to notes that servers leave for the Mac to make
+/// (`docs/vault-git-sync.md`, Note queue).
+pub(crate) const NOTE_QUEUE: Namespace = Namespace {
+    dir: ".bob/note-queue",
+    noun: "note queue",
+};
+
 /// One raw journal line with its envelope decoded; each namespace
 /// parses `value` into its own payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
