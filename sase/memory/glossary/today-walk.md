@@ -10,7 +10,7 @@ The `t` bracket walk over open `#task` definitions linked under today's open
 [[pomodoro]]s: `[t` / `]t` step through walked tasks in first-occurrence ledger
 order (wrapping), `[T` / `]T` jump to the first walked task of the previous / next
 occupied open Pomodoro (cycling), and `[[` / `]]` and `[{` / `]}` repeat them while
-`t` is the selected family in `[[ s t w n b ]]`. Membership mirrors
+`t` is the selected family in `[[ s t w a n b ]]`. Membership mirrors
 [[decisions:today-is-read-from-the-ledger]]: dedicated first-child [[task-link]]s
 under open Pomodoros resolving to a unique open `#task`, deduplicated by task
 identity while keeping pure ledger order (`running_behavior = running_entry`).

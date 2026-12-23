@@ -8,6 +8,7 @@ metadata:
     - decisions:w-count-reads-lane-excess
     - decisions:hidden-walk-marks-refresh-on-show
     - decisions:today-walk-follows-the-badge
+    - decisions:agent-walk-counts-waiting-tasks
 ---
 *Accepted · project*
 
@@ -89,3 +90,9 @@ three-family restriction in claim 2; the title row also shows a `t` mark, in
 `s`, `t`, `w`, `b` order. `t` arrives as `today_walk` inside the saved
 `bob capture-pomodoros --tasks` agenda, never from the `bob walks` report. The
 other marks keep the refresh lane here.
+
+Superseded in part: [[decisions:agent-walk-counts-waiting-tasks]] retires the
+mark list and order in claim 2 once more; the title row also shows an `a` mark
+with its task count, in `s`, `t`, `w`, `a`, `b` order. `a` arrives as
+`agent_walk` beside the `walks` array in the same `bob walks` report, so the
+refresh lane here governs it.

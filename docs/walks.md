@@ -164,6 +164,13 @@ state. An unreadable link is skipped on its own and never hides a good one.
 - The walk itself is ordered by group, then newest `state_since` (unknown last),
   then task path and line.
 
+`]a` stops at exactly the tasks counted here, in that order, and then wraps. It
+only moves the cursor; [Agent walk](reference/plugins/agent-walk.md) covers the
+keys and the landing toast. Accepting the first task's agent in the example
+above takes the count from 5 to 4, and the next `]a` lands on the failed task.
+Obsidian updates as soon as it indexes the change. Mac Capture updates on its
+next `bob walks` refresh.
+
 A missing agents folder is available at 0.
 
 ### b — bank
@@ -354,6 +361,10 @@ A1–A16 live in `tests/fixtures/walks/agent-attention.json` as step-by-step
 vaults with the exact expected `agent_walk` object. Each step also lists the
 `queue`: every waiting task in walk order, with the link that won it, so equal
 totals cannot hide a wrong landing. `walks-agents.json` uses the A2 example.
+Both clients test against byte-identical copies. bob-plugins replays every step
+through its queue, its live plugin, and its selector push, and checks the
+`queue` rows. bob-mac-capture checks that each step's `a` mark has the same
+tier and label, and a count equal to the length of `queue`.
 
 W `excess` expectations are bob-only, because the walker footer renders no
 `w` count.
@@ -364,6 +375,7 @@ W `excess` expectations are bob-only, because the walker footer renders no
 - [Plan budget, Today, and lanes](plan.md)
 - [Today marks](today-marks.md)
 - [Agent notes](agents.md)
+- [Agent walk keys and toast](reference/plugins/agent-walk.md)
 - [Bank](bank.md)
 - [`bob walks`](reference/cli/walks.md)
 
