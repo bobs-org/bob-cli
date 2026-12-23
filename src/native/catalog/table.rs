@@ -643,6 +643,30 @@ pub(crate) const ENTRIES: &[Row] = &[
             60,
         )
     },
+    Row {
+        fixed: JSON,
+        ..reads(
+            "questions-check",
+            &["questions", "check"],
+            "Check filed answers",
+            &["questions", "check", "answers", "records", "repair"],
+            Presentation::Report,
+            60,
+        )
+    },
+    Row {
+        slots: &[("LOCATOR", "task"), ("locator", "task")],
+        invalidates: &["tasks"],
+        ..writes(
+            "questions-file",
+            &["questions", "file"],
+            "File an answer",
+            &["questions", "file", "answer", "record", "topic"],
+            Policy::PreviewFirst,
+            Some(DRY_RUN),
+            60,
+        )
+    },
     reads(
         "relations-list",
         &["relations", "list"],

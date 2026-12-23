@@ -760,7 +760,8 @@ fn read_date_shape(chars: &[char]) -> Option<usize> {
     Some(10)
 }
 
-fn reduce_links(text: &str) -> String {
+/// `text` with every link replaced by the words a person reads.
+pub(crate) fn reduce_links(text: &str) -> String {
     let without_markdown = reduce_markdown_links(text);
     reduce_wikilinks(&without_markdown)
 }
@@ -805,6 +806,7 @@ fn reduce_markdown_links(text: &str) -> String {
             rest = &rest[close + 1..];
             continue;
         }
+        out.push_str(&rest[..open]);
         out.push_str(label);
         rest = &after[paren + 1..];
     }
@@ -1036,6 +1038,11 @@ mod tests {
                 "#task Ship 📅 2026-12-01 now",
                 "ship",
                 Some("Ship now"),
+            ),
+            (
+                "#task Read [the docs](https://x.y/z) and [more](https://x.y)",
+                "docs",
+                Some("Read the docs and more"),
             ),
             (
                 "#task Fix [[beta|Beta UI]] bug",

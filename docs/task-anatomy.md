@@ -115,7 +115,8 @@ One managed bullet holds a task's answer, with optional details beneath it:
 Bob recognizes these bytes on every task, whatever its type. The lead is a
 [task-note stamp](capture.md#task-note-stamps); a lead with no signer means
 Bryan wrote it.
-[`bob questions answer`](questions.md#answering) writes it on a question task.
+[`bob questions answer`](questions.md#answering) writes it on a question task, and
+[`bob questions file`](questions.md#filing) files it as a record and adds the link.
 
 A task holds at most one answer. A second one is reported as
 `duplicate_answer`. Tidy keeps both, and a writer that needs the answer

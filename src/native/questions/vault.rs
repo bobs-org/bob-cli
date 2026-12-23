@@ -21,6 +21,7 @@ use crate::native::{
     ref_tasks::task_mark,
     task_answer::content::{read_answer, AnswerDetail, TaskAnswer},
     task_instants::task_instants,
+    task_status_hooks::archived_markdown_files,
     vault_links::NoteIndex,
 };
 
@@ -62,11 +63,33 @@ pub(super) struct QuestionAnswer {
     pub(super) record: Option<String>,
 }
 
+impl Question {
+    /// The locator a person types: `note:block-id` when the task has an ID.
+    pub(super) fn short_locator(&self) -> String {
+        match &self.block_id {
+            Some(id) => format!(
+                "{}:{id}",
+                self.note.strip_suffix(".md").unwrap_or(&self.note)
+            ),
+            None => self.locator.clone(),
+        }
+    }
+}
+
 /// Every open question, plus the notes that could not be read.
 #[derive(Debug, Default)]
 pub(super) struct QuestionScan {
     pub(super) questions: Vec<Question>,
     pub(super) warnings: Vec<String>,
+}
+
+/// A note that holds questions, as one scan read it.
+pub(super) struct QuestionNote<'a> {
+    /// Every note of the scan, for resolving links.
+    pub(super) index: &'a NoteIndex,
+    pub(super) relative: &'a Path,
+    pub(super) lines: &'a [&'a str],
+    pub(super) scan: &'a NoteTaskScan,
 }
 
 impl QuestionVault {
@@ -84,6 +107,18 @@ impl QuestionVault {
         &self.settings
     }
 
+    pub(super) fn agents(&self) -> &AgentsVault {
+        &self.agents
+    }
+
+    /// The task's title without tags, fields, and agent links.
+    pub(super) fn title(&self, task: &NoteTask) -> String {
+        requests::snapshot_title(
+            &task.description,
+            &format!("{}/", self.agents.folder),
+        )
+    }
+
     /// The question `locator` names, in any lane.
     pub(super) fn resolve_question(
         &self,
@@ -93,6 +128,42 @@ impl QuestionVault {
         let found =
             requests::resolve_task(self.root(), &self.settings, locator)
                 .map_err(request_error)?;
+        self.require_question(questions, found)
+    }
+
+    /// [`Self::resolve_question`] that also finds questions in the `done/`
+    /// archive, where `bob nightly` moves closed tasks.
+    pub(super) fn resolve_question_anywhere(
+        &self,
+        questions: &mut QuestionLookup,
+        locator: &str,
+    ) -> Result<ResolvedTask, AgentsError> {
+        let root = self.root();
+        let resolve = |paths: &[PathBuf]| {
+            requests::resolve_task_among(root, &self.settings, locator, paths)
+        };
+        let mut paths = requests::live_notes(root).map_err(request_error)?;
+        let found = match resolve(&paths) {
+            Err(error) if error.code == "task_not_found" => {
+                paths.extend(self.archived_notes()?);
+                resolve(&paths).map_err(|_| error)
+            }
+            found => found,
+        };
+        self.require_question(questions, found.map_err(request_error)?)
+    }
+
+    fn archived_notes(&self) -> Result<Vec<PathBuf>, AgentsError> {
+        archived_markdown_files(self.root()).map_err(|error| {
+            AgentsError::io("io_error", format!("read done/: {error}"))
+        })
+    }
+
+    fn require_question(
+        &self,
+        questions: &mut QuestionLookup,
+        found: ResolvedTask,
+    ) -> Result<ResolvedTask, AgentsError> {
         let line = found
             .contents
             .lines()
@@ -121,14 +192,13 @@ impl QuestionVault {
         today: NaiveDate,
     ) -> Question {
         let lines: Vec<&str> = found.contents.lines().collect();
-        self.question(
-            questions,
-            &found.note_index,
-            &found.relative,
-            (&lines, &found.scan),
-            &found.task,
-            today,
-        )
+        let note = QuestionNote {
+            index: &found.note_index,
+            relative: &found.relative,
+            lines: &lines,
+            scan: &found.scan,
+        };
+        self.question(questions, &note, &found.task, today)
     }
 
     /// Every open question in the vault: answered ones first, then the
@@ -138,50 +208,19 @@ impl QuestionVault {
         questions: &mut QuestionLookup,
         today: NaiveDate,
     ) -> Result<QuestionScan, AgentsError> {
-        let root = self.root();
-        let paths = requests::live_notes(root).map_err(request_error)?;
-        let relatives: Vec<PathBuf> = paths
-            .iter()
-            .map(|path| path.strip_prefix(root).unwrap_or(path).to_path_buf())
-            .collect();
-        let notes = NoteIndex::from_paths(relatives.iter().cloned());
+        let paths = requests::live_notes(self.root()).map_err(request_error)?;
         let mut found = QuestionScan::default();
-        for (path, relative) in paths.iter().zip(&relatives) {
-            let contents = match fs::read_to_string(path) {
-                Ok(contents) => contents,
-                Err(error) => {
-                    found.warnings.push(format!(
-                        "{}: {error}",
-                        requests::slash_path(relative)
-                    ));
-                    continue;
+        found.warnings = self.visit_questions(
+            questions,
+            &paths,
+            is_open_task_text,
+            |questions, note, task| {
+                if !Lane::of(task.status_symbol, task.status_type).is_closed() {
+                    let question = self.question(questions, note, task, today);
+                    found.questions.push(question);
                 }
-            };
-            // Parse only the notes that hold an open question.
-            if !contents.lines().any(|line| {
-                is_open_task_text(line) && questions.is_question(relative, line)
-            }) {
-                continue;
-            }
-            let lines: Vec<&str> = contents.lines().collect();
-            let scan = note_tasks::scan(&contents, &self.settings);
-            for task in scan.tasks() {
-                if !Lane::of(task.status_symbol, task.status_type).is_closed()
-                    && lines.get(task.line_index).is_some_and(|line| {
-                        questions.is_question(relative, line)
-                    })
-                {
-                    found.questions.push(self.question(
-                        questions,
-                        &notes,
-                        relative,
-                        (&lines, &scan),
-                        task,
-                        today,
-                    ));
-                }
-            }
-        }
+            },
+        );
         found.questions.sort_by(|left, right| {
             let unanswered = |question: &Question| {
                 question.state == QuestionState::Unanswered
@@ -196,15 +235,87 @@ impl QuestionVault {
         Ok(found)
     }
 
-    fn question(
+    /// Every closed and open question, archived ones included. Returns a
+    /// warning for each note that could not be read.
+    pub(super) fn visit_all_questions(
+        &self,
+        questions: &mut QuestionLookup,
+        visit: impl FnMut(&QuestionLookup, &QuestionNote<'_>, &NoteTask),
+    ) -> Result<Vec<String>, AgentsError> {
+        let mut paths =
+            requests::live_notes(self.root()).map_err(request_error)?;
+        paths.extend(self.archived_notes()?);
+        let is_task =
+            |line: &str| task_mark(line).is_some() && has_task_tag(line);
+        Ok(self.visit_questions(questions, &paths, is_task, visit))
+    }
+
+    /// Visit every question in the notes at the absolute `paths`. A note is
+    /// parsed only when it has a question on a line that `may_match`.
+    fn visit_questions(
+        &self,
+        questions: &mut QuestionLookup,
+        paths: &[PathBuf],
+        may_match: impl Fn(&str) -> bool,
+        mut visit: impl FnMut(&QuestionLookup, &QuestionNote<'_>, &NoteTask),
+    ) -> Vec<String> {
+        let root = self.root();
+        let relatives: Vec<PathBuf> = paths
+            .iter()
+            .map(|path| path.strip_prefix(root).unwrap_or(path).to_path_buf())
+            .collect();
+        let index = NoteIndex::from_paths(relatives.iter().cloned());
+        let mut warnings = Vec::new();
+        for (path, relative) in paths.iter().zip(&relatives) {
+            let contents = match fs::read_to_string(path) {
+                Ok(contents) => contents,
+                Err(error) => {
+                    warnings.push(format!(
+                        "{}: {error}",
+                        requests::slash_path(relative)
+                    ));
+                    continue;
+                }
+            };
+            if !contents.lines().any(|line| {
+                may_match(line) && questions.is_question(relative, line)
+            }) {
+                continue;
+            }
+            let lines: Vec<&str> = contents.lines().collect();
+            let scan = note_tasks::scan(&contents, &self.settings);
+            let note = QuestionNote {
+                index: &index,
+                relative,
+                lines: &lines,
+                scan: &scan,
+            };
+            for task in scan.tasks() {
+                if lines
+                    .get(task.line_index)
+                    .is_some_and(|line| questions.is_question(relative, line))
+                {
+                    visit(questions, &note, task);
+                }
+            }
+        }
+        warnings
+    }
+
+    /// Everything reported about the question `task` in `note`.
+    pub(super) fn question(
         &self,
         questions: &QuestionLookup,
-        notes: &NoteIndex,
-        relative: &Path,
-        (lines, scan): (&[&str], &NoteTaskScan),
+        note: &QuestionNote<'_>,
         task: &NoteTask,
         today: NaiveDate,
     ) -> Question {
+        let QuestionNote {
+            index: notes,
+            relative,
+            lines,
+            scan,
+        } = *note;
         let line = lines.get(task.line_index).copied().unwrap_or_default();
         let created = task_instants(line).created;
         let answer = read_answer(lines, scan, task.line_index);
@@ -227,10 +338,7 @@ impl QuestionVault {
         Question {
             locator: requests::stable_key(relative, scan, task, &self.settings),
             block_id: task.block_id.clone(),
-            title: requests::snapshot_title(
-                &task.description,
-                &format!("{}/", self.agents.folder),
-            ),
+            title: self.title(task),
             note: requests::slash_path(relative),
             line: task.line_index + 1,
             lane: Lane::of(task.status_symbol, task.status_type).as_str(),

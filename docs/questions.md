@@ -5,8 +5,9 @@ filed as a record. This page is the contract. If the code and this page disagree
 fix this page first, in the same change.
 
 Question tasks are being built in steps. Today Bob can tell which tasks are
-questions, protect their type, list them, and write their answers. Filing an answer
-as a record and the close rule are not available yet.
+questions, protect their type, list them, write their answers, and file those answers
+as records. The close rule is not available yet: Bob still lets you close a question
+whose answer was never filed, and [`bob questions check`](#check) finds it later.
 
 ## The switch
 
@@ -211,10 +212,163 @@ A refusal writes nothing and says what to do next. With `-f json` it prints
 `answer_exists` does not print the digest. Whoever replaces an answer must read it
 first.
 
-### Without the block
+## Filing an answer {#filing}
 
-`bob questions` says that questions are off and exits 0, with `"enabled": false` in
-JSON. `bob questions list -t` and `bob questions answer` refuse with `questions_off`.
+```bash
+bob questions file sase_bob:pair -d                  # show the form, write nothing
+bob questions file sase_bob:pair -t gateway          # file the answer that is there
+bob questions file sase_bob:port -a 'Port 8080.' -t gateway -n 'Only on the tailnet.'
+```
+
+Filing turns a question's answer into a record in `questions.album` and links the two
+both ways. One write changes all of it: the record, the album's index and topic list,
+the walk lines of the neighbouring records, and the answer bullet. **If any file cannot
+be written, every file stays as it was.** The album's
+[track pages](records.md#album-tracks) are not part of the write; `bob albums sync`
+refreshes them as usual.
+
+| Option | Meaning |
+| --- | --- |
+| `-a`/`--answer` | The answer, in one line. Without it, Bob files the answer on the task |
+| `-n`/`--note` | One more detail; repeat it for more. [Inert text](#what-stays-as-typed), like any answer |
+| `-t`/`--topic` | A [topic](#topics), by key or label. A new record needs one |
+| `-D`/`--topic-description` | The sentence that says what a new topic covers |
+| `-T`/`--title` | The new record's title. The default is the question |
+| `-e`/`--expect` | Refuse unless the task's answer has this [digest](#digest). `none` means the task has no answer |
+| `-d`/`--dry-run` | Return [the form](#form) and write nothing |
+
+- **The checkbox stays as it is.** Filing never closes or reopens a task. It works on a
+  Done question, in the `done/` archive too, because that is how a missing record is
+  repaired. It refuses a cancelled one.
+- **Agents cannot file** (`agent_refused`). Filing means Bryan accepts the answer.
+- **Filing twice leaves one record.** The second call reports `unchanged`, or updates
+  the record when something is new.
+- A question without a block ID gets one, so that its record can link to it.
+- The command holds the vault lock and never syncs or commits. If a note was saved in
+  between, Bob starts again from the new text.
+
+### The record
+
+```markdown
+---
+title: "How do I pair the gateway?"
+topic: gateway
+area: "[[dev]]"
+ask: "How do I pair the gateway?"
+answer: "Run `bob pair` on athena."
+---
+
+## Notes
+
+- *2026-12-22 19:30* — Answers [[sase_bob#^pair]].
+- *2026-12-22 08:15 · 🤖 athena.k3* — Pairing is per device.
+```
+
+The album needs all four fields: `topic` (a list of choices), `area` (an area), `ask`,
+and `answer` (text). If one is missing or has another kind, filing refuses with
+`question_album_invalid` and names it. `title` and `ask` are the question without its
+tags, fields, links, and block ID. The topic decides `area`.
+
+Under `## Notes`, one bullet links back to the task and each detail gets a bullet of its
+own. A detail keeps the time and the name of whoever wrote it.
+
+On the task, the answer gains a `· [[question/how_do_i_pair_the_gateway|❓ record]]`
+link and keeps its time and name. A new `--answer` replaces the text and is Bryan's,
+with the current time. A detail added beneath an answer that stays carries its own time.
+
+### Filing again {#updates}
+
+The link on the answer says which record belongs to a question. If that link was lost,
+Bob looks for the record in the album whose notes say `Answers [[…]]` for this task. A
+matching title is never enough.
+
+- **The record is the living copy.** If its answer and the task's differ, the form
+  starts from the record's and reports both. A real run refuses with `answer_differs`
+  until `--answer` says which text to keep.
+- An `ask`, title, or note you edited in the record stays. Only the answer, a topic you
+  name, and details the record does not have yet are written.
+- Another `--topic` moves the record to that topic's area.
+- If an unrelated note already has the filename, Bob names it and asks for `--title`.
+
+## Topics {#topics}
+
+The topics are the choices of the album's `topic` field. The form lists the ones in the
+question's own area first, then the most recently used. The first topic in that area is
+the default; when there is none, nothing is preselected. A default is only a
+suggestion: a real run of a new record always needs `--topic`.
+
+A name that no topic has creates one, in the same write as the record. It needs one
+sentence in `--topic-description`, and it gets a
+[rule](records.md#choice-field-rules) that sets its records' `area` to the area the question's note
+belongs to. A note in an [inbox](projects.md#inbox-routing) or in no area cannot create a topic
+(`no_new_topic`); use a topic that exists, or move the question first.
+
+## The form {#form}
+
+`bob questions file LOCATOR -d -f json` returns a `form`. Obsidian and capture show the
+same one. It takes every option of a real run, so a client sends what was typed so far
+and gets back what is still missing. A form with something missing exits 0.
+
+| Key | Meaning |
+| --- | --- |
+| `ready` | Nothing is missing: the same call without `-d` files the answer |
+| `missing[]` | `answer`, `topic`, `topic_description`, `title` |
+| `answer` | Null, or `text`, `source`, `stamp`, `signer`, and `details[]` as this filing would leave them. `source` is `input`, `task`, or `record`. `stamp` is null for text that is new on the task |
+| `difference` | Null, or the two texts: `task` and `record` |
+| `topic` | The topic this call uses, or null: `key`, `label`, `description`, `area`, and `new` |
+| `topics[]` | Every topic in order: `key`, `label`, `description`, `area`, `own_area`, `records` (how many), `last_used` (a date or null), and `default` |
+| `new_topic` | `allowed`, the `area` a new topic would get, and the `reason` when none can be created |
+| `record` | `action` (`create` or `update`), `title`, `path`, `taken_by`, and `markdown`. `path` is null and `taken_by` names the note while the filename is taken. `markdown` is the whole record once the form is ready |
+| `files[]` | `path` and `action` of every file the write changes. Empty while something is missing, and when nothing would change |
+
+An area is `link`, `note`, and `title`. To protect an answer that arrives while the form
+is open, send the digest of the question's answer back with `--expect`.
+
+## Checking questions {#check}
+
+`bob questions check` reads every question, archived ones included, and lists what needs
+repair, each with the command that repairs it:
+
+```text
+1 problem
+  ! How do I pair the gateway?
+    it is done, but its answer was never filed
+    dev.md:12
+    fix bob questions file 'dev:pair' -t TOPIC
+```
+
+| Code | Problem |
+| --- | --- |
+| `missing_record` | The question is Done and its answer was never filed |
+| `broken_record_link` | The answer's record link reaches no record in `questions.album` |
+| `duplicate_answer` | The question has two or more answers. The command opens the note; keep one |
+
+Words in capitals are yours to fill in. A cancelled question needs no record. The
+command is read-only. It exits 1 when it finds a problem and 0 when it finds none.
+
+## Filing refusals {#filing-refusals}
+
+`bob questions file` uses the [codes above](#refusals), with `--expect` in place of
+`--replace`, and these:
+
+| Code | Exit | Cause |
+| --- | --- | --- |
+| `agent_refused` | 2 | An agent ran it, with or without `-d` |
+| `form_incomplete` | 2 | An answer, a topic, or a new topic's sentence is missing |
+| `answer_differs` | 2 | The task and its record give different answers |
+| `title_taken` | 2 | An unrelated note has the record's filename |
+| `title_fixed` | 2 | `--title` differs from the title of the record that is already filed |
+| `invalid_title` | 2 | `--title` is empty or has more than one line |
+| `invalid_topic` | 2 | The album refuses the new topic's name or sentence |
+| `no_new_topic` | 2 | The topic does not exist and this question cannot create one |
+| `question_album_invalid` | 2 | `questions.album` is not an album that can hold an answer |
+| `task_in_album` | 2 | The question sits in a record whose walk line this filing also rewrites |
+
+## Without the block
+
+`bob questions` and `bob questions check` say that questions are off and exit 0, with
+`"enabled": false` in JSON. `bob questions list -t`, `bob questions answer`, and
+`bob questions file` refuse with `questions_off`.
 
 ## JSON {#json}
 
@@ -225,6 +379,9 @@ All of these use `schema_version: 1`.
 | `bob questions list -f json` | `enabled`, `count`, `answered`, `questions[]`, `warnings[]` |
 | `bob questions list -t LOCATOR -f json` | `question` |
 | `bob questions answer … -f json` | `changed`, `action` (`answered`, `replaced`, or `unchanged`), `question` |
+| `bob questions file … -d -f json` | `dry_run: true`, `question`, [`form`](#form) |
+| `bob questions file … -f json` | `dry_run: false`, `changed`, `action` (`filed`, `updated`, or `unchanged`), `question` as it is now, and the `form` that was filed |
+| `bob questions check -f json` | `enabled`, `count`, `problems[]`, `warnings[]` |
 
 Each question has:
 
@@ -238,6 +395,9 @@ Each question has:
 | `age_days` | Whole days since `created`, or null |
 | `state` | [The question's state](#the-answer) |
 | `answer` | Null for `unanswered` and `duplicate_answer`. Otherwise `text`, `details[]` (`{depth, text}`), `stamp`, `signer` (null means Bryan), `digest`, and `record` (the filed record's path, or null) |
+
+Each problem has a `code`, a `message`, a `fix`, and the question's `locator`,
+`block_id`, `title`, `note`, `line`, and `lane`.
 
 ### In agent requests {#requests}
 

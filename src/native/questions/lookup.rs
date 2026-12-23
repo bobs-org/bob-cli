@@ -10,6 +10,7 @@ use serde::Serialize;
 
 use super::is_question_task;
 use crate::native::{
+    areas::report::nearest_area,
     config::{self, load_questions_config, PlanConfig},
     note_tasks::NoteTaskScan,
     pomodoro_homes::{DiskHomeSource, HomeResolver},
@@ -72,6 +73,16 @@ impl QuestionLookup {
     /// The configured type name, such as `QUESTION`.
     pub(crate) fn task_type(&self) -> &str {
         self.config.question_type().unwrap_or_default()
+    }
+
+    /// The stem of the album that keeps answers.
+    pub(super) fn album(&self) -> &str {
+        &self.album
+    }
+
+    /// The area a task in `residence` belongs to.
+    pub(super) fn nearest_area(&mut self, residence: &Path) -> Option<PathBuf> {
+        nearest_area(&self.homes.resolve_note(residence))
     }
 
     pub(crate) fn is_question(&mut self, residence: &Path, line: &str) -> bool {

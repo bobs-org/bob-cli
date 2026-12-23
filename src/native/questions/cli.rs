@@ -1,8 +1,9 @@
-//! `bob questions list` and `bob questions answer`.
+//! The `bob questions` commands.
 //!
-//! `list` is read-only. `answer` writes one answer bullet under the vault
-//! lock, and like the `bob agents` writers it never syncs or commits. The
-//! contract is `docs/questions.md`.
+//! `list` and `check` are read-only. `answer` writes one answer bullet and
+//! `file` an answer with its record, both under the vault lock, and like the
+//! `bob agents` writers they never sync or commit. The contract is
+//! `docs/questions.md`.
 
 use std::{ffi::OsString, io, path::Path};
 
@@ -18,12 +19,18 @@ use super::{
     vault::{Question, QuestionAnswer, QuestionScan, QuestionVault},
 };
 use crate::native::{
-    agent_signature::{resolve_agent_for_records, AgentSignature},
+    agent_signature::{
+        resolve_agent_for_records, AgentSignature, AgentWarning,
+    },
     agents::store::{lock_vault_for, AgentsError},
     env as bob_env,
     style::{pad_right, terminal_width, truncate, Styler},
     task_log_stamp::task_log_stamp,
 };
+
+mod filing;
+
+pub(crate) use filing::{check_command, file_command, run_check, run_file};
 
 const COMMAND_LIST: &str = "bob questions list";
 const COMMAND_ANSWER: &str = "bob questions answer";
@@ -189,6 +196,18 @@ pub(crate) fn run_answer(args: Vec<OsString>) -> i32 {
 struct Output {
     json: Value,
     human: String,
+    exit_code: i32,
+}
+
+impl Output {
+    /// A command that did what it was asked.
+    fn done(json: Value, human: String) -> Self {
+        Self {
+            json,
+            human,
+            exit_code: 0,
+        }
+    }
 }
 
 fn run(
@@ -218,11 +237,11 @@ fn run(
     match execute(&matches) {
         Ok(output) if as_json => {
             println!("{}", output.json);
-            0
+            output.exit_code
         }
         Ok(output) => {
             print!("{}", output.human);
-            0
+            output.exit_code
         }
         Err(error) => {
             if as_json {
@@ -273,14 +292,14 @@ fn execute_list(matches: &ArgMatches) -> Result<Output, AgentsError> {
         let mut questions = questions.ok_or_else(questions_off)?;
         let found = vault.resolve_question(&mut questions, locator)?;
         let question = vault.describe(&questions, &found, today);
-        return Ok(Output {
-            json: json!({
+        return Ok(Output::done(
+            json!({
                 "ok": true,
                 "schema_version": SCHEMA_VERSION,
                 "question": question,
             }),
-            human: detail_text(&question, &styler),
-        });
+            detail_text(&question, &styler),
+        ));
     }
     let enabled = questions.is_some();
     let scan = match questions {
@@ -292,8 +311,8 @@ fn execute_list(matches: &ArgMatches) -> Result<Output, AgentsError> {
     } else {
         format!("No questions: {OFF_MESSAGE}.\n")
     };
-    Ok(Output {
-        json: json!({
+    Ok(Output::done(
+        json!({
             "ok": true,
             "schema_version": SCHEMA_VERSION,
             "enabled": enabled,
@@ -303,7 +322,7 @@ fn execute_list(matches: &ArgMatches) -> Result<Output, AgentsError> {
             "warnings": scan.warnings,
         }),
         human,
-    })
+    ))
 }
 
 fn execute_answer(matches: &ArgMatches) -> Result<Output, AgentsError> {
@@ -330,8 +349,8 @@ fn execute_answer(matches: &ArgMatches) -> Result<Output, AgentsError> {
     let found = vault.resolve_question(&mut questions, &input.locator)?;
     let question = vault.describe(&questions, &found, now.date());
     let human = answer_text(action, &question, &Styler::detect());
-    Ok(Output {
-        json: json!({
+    Ok(Output::done(
+        json!({
             "ok": true,
             "schema_version": SCHEMA_VERSION,
             "changed": action != AnswerAction::Unchanged,
@@ -339,7 +358,7 @@ fn execute_answer(matches: &ArgMatches) -> Result<Output, AgentsError> {
             "question": question,
         }),
         human,
-    })
+    ))
 }
 
 /// The agent running this command, or `None` for Bryan. An unsigned answer
@@ -348,16 +367,20 @@ fn execute_answer(matches: &ArgMatches) -> Result<Output, AgentsError> {
 fn answering_agent() -> Result<Option<AgentSignature>, AgentsError> {
     let (agent, warnings) = resolve_agent_for_records();
     match warnings.into_iter().next() {
-        Some(warning) => Err(AgentsError::refused(
-            warning.code,
-            format!(
-                "Bob cannot tell who is answering ({}); fix the agent's name \
-                 or agent.name_env in Bob's config, then run this again",
-                warning.message.trim_end_matches("; writing unattributed")
-            ),
-        )),
+        Some(warning) => Err(unknown_author(&warning)),
         None => Ok(agent),
     }
+}
+
+fn unknown_author(warning: &AgentWarning) -> AgentsError {
+    AgentsError::refused(
+        warning.code,
+        format!(
+            "Bob cannot tell who is answering ({}); fix the agent's name or \
+             agent.name_env in Bob's config, then run this again",
+            warning.message.trim_end_matches("; writing unattributed")
+        ),
+    )
 }
 
 // ------------------------------------------------------------------ text
@@ -403,17 +426,6 @@ fn age_text(question: &Question) -> String {
         Some(0) => "today".to_owned(),
         Some(days) => format!("{days}d"),
         None => "age unknown".to_owned(),
-    }
-}
-
-/// The locator a person types: `note:block-id` when the task has an ID.
-fn short_locator(question: &Question) -> String {
-    match &question.block_id {
-        Some(id) => format!(
-            "{}:{id}",
-            question.note.strip_suffix(".md").unwrap_or(&question.note)
-        ),
-        None => question.locator.clone(),
     }
 }
 
@@ -466,7 +478,7 @@ fn list_text(scan: &QuestionScan, styler: &Styler) -> String {
                 "{gutter}{}\n",
                 styler.dim(&format!(
                     "{} · {}",
-                    short_locator(question),
+                    question.short_locator(),
                     age_text(question)
                 ))
             ));
@@ -486,7 +498,7 @@ fn detail_text(question: &Question, styler: &Styler) -> String {
             styler.dim(&pad_right(label, 8))
         ));
     };
-    row("task", &short_locator(question));
+    row("task", &question.short_locator());
     row("line", &format!("{}:{}", question.note, question.line));
     row("lane", &question.lane.replace('_', " "));
     row(
@@ -524,7 +536,7 @@ fn answer_text(
     question: &Question,
     styler: &Styler,
 ) -> String {
-    let task = short_locator(question);
+    let task = question.short_locator();
     let mut out = match action {
         AnswerAction::Answered => {
             format!("{} answered {task}\n", styler.success_prefix(false))

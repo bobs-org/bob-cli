@@ -46,7 +46,7 @@ use crate::native::{
     },
     capture::{write_staged_files_guarded, StagedTextFile},
     env as bob_env,
-    host_catalog::ReadDependencies,
+    host_catalog::{FileEdit, ReadDependencies},
     style::Styler,
     vault_links::VaultLinkResolver,
 };
@@ -3219,7 +3219,7 @@ pub(super) struct PlannedAlbumWrite {
     edit: Option<PlannedAlbumEdit>,
     state: IndexState,
     walk_enabled: bool,
-    walk_edits: Vec<crate::native::host_catalog::FileEdit>,
+    walk_edits: Vec<FileEdit>,
     walk_files: Vec<PlannedWalkFile>,
     walk_warnings: Vec<WalkWarning>,
     folder_directory: String,
@@ -3254,6 +3254,33 @@ pub(super) fn plan_album_write_for_record(
     created_path: Option<&Path>,
     preimages: &[(PathBuf, String)],
 ) -> Result<Option<PlannedAlbumWrite>, String> {
+    plan_album_write_with_edit(
+        vault,
+        catalog,
+        context,
+        kind,
+        None,
+        overlays,
+        created_path,
+        preimages,
+    )
+}
+
+/// [`plan_album_write_for_record`] for a write that also edits the album
+/// note itself. `album_edit` is that edit, and `context` and `kind` come
+/// from its `after`. The planned index edit starts from the bytes on disk
+/// and carries both changes.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn plan_album_write_with_edit(
+    vault: &Path,
+    catalog: &mut RecordCatalog,
+    context: &RecordContext,
+    kind: &ResolvedRecordKind,
+    album_edit: Option<&FileEdit>,
+    overlays: &[(PathBuf, String)],
+    created_path: Option<&Path>,
+    preimages: &[(PathBuf, String)],
+) -> Result<Option<PlannedAlbumWrite>, String> {
     let RecordTypeSource::Album { path } = &kind.sourced.source;
     let record_type = kind.record_type();
     let album_relative = PathBuf::from(path);
@@ -3265,7 +3292,14 @@ pub(super) fn plan_album_write_for_record(
             ));
         }
     };
-    let declaration = match parse_album_declaration(&album_relative, &before) {
+    if album_edit.is_some_and(|edit| edit.before != before) {
+        return Err(format!(
+            "refusing to update records index in {path}: album changed on disk after planning"
+        ));
+    }
+    let album_text = album_edit.map_or(before.as_str(), |edit| &edit.after);
+    let declaration = match parse_album_declaration(&album_relative, album_text)
+    {
         Some(declaration) => declaration,
         None => {
             return Err(format!(
@@ -3291,7 +3325,7 @@ pub(super) fn plan_album_write_for_record(
     let folder = catalog.folder(&record_type.dir);
     let planned = album_write::plan_album_write(
         &declaration,
-        &before,
+        album_text,
         folder,
         overlays,
         context.prose_ready(kind),
@@ -3368,13 +3402,17 @@ pub(super) fn plan_album_write_for_record(
         .iter()
         .map(|note| (note.relative_path.clone(), note.frontmatter.clone()))
         .collect();
+    let album_after = planned
+        .edit
+        .map(|edit| edit.after)
+        .or_else(|| album_edit.map(|edit| edit.after.clone()));
     Ok(Some(PlannedAlbumWrite {
         relative: album_relative,
-        before,
-        edit: planned.edit.map(|edit| PlannedAlbumEdit {
-            before: edit.before,
-            after: edit.after,
+        edit: album_after.map(|after| PlannedAlbumEdit {
+            before: before.clone(),
+            after,
         }),
+        before,
         state: planned.state,
         walk_enabled: album_walk::walk_field(&declaration).is_some(),
         walk_edits,

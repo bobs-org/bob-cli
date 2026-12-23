@@ -311,7 +311,9 @@ pub(crate) use compose::{
 };
 pub(crate) use model::{TaskStatusDefinition, TaskStatusType, TasksSettings};
 pub(crate) use output::SyncError;
-pub(crate) use parse::{markdown_files, task_metadata, trailing_block_id};
+pub(crate) use parse::{
+    archived_markdown_files, markdown_files, task_metadata, trailing_block_id,
+};
 pub(crate) use pomodoro::logical_lines;
 pub(crate) use reconcile::{
     is_cancel_log_line, rebuild_child_line, set_task_fields,

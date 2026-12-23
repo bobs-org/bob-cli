@@ -676,7 +676,8 @@ fn restore_hint(vault: &Path, commit: &str, path: &str, line: usize) -> String {
     )
 }
 
-fn shell_quote(value: &str) -> String {
+/// `value` as one word of a POSIX shell command.
+pub(crate) fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 

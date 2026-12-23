@@ -977,6 +977,22 @@ const QUESTIONS_MEMBERS: &[Member] = &[
         },
     },
     Member {
+        name: "check",
+        about: "Find questions whose answers were not filed properly",
+        leaf: Leaf {
+            native_command: NativeCommand::QuestionsCheck,
+            script_command: None,
+        },
+    },
+    Member {
+        name: "file",
+        about: "File the answer of one question as a record",
+        leaf: Leaf {
+            native_command: NativeCommand::QuestionsFile,
+            script_command: None,
+        },
+    },
+    Member {
         name: "list",
         about: "List open questions, answered ones first (default)",
         leaf: Leaf {
@@ -995,6 +1011,9 @@ Examples:
   bob questions list -f json                 Open questions as JSON
   bob questions answer sase_bob:pair-gateway 'Run the pair command.'
   bob questions answer sase_bob:pair-gateway 'Use the app.' -r 1a2b3c4d5e6f
+  bob questions file sase_bob:pair-gateway -d          Show the filing form
+  bob questions file sase_bob:pair-gateway -t gateway  File the answer
+  bob questions check                        Find answers that need repair
 
 See docs/questions.md for what counts as a question and how answers work.
 Run 'bob questions <command> --help' for more information on a command.";
@@ -1601,13 +1620,13 @@ const SUBCOMMANDS: &[Subcommand] = &[
     },
     Subcommand {
         name: "questions",
-        about: "List question tasks and write their answers",
+        about: "List questions, write their answers, and file them",
         section: Section::TasksAndProjects,
         target: Target::Group(Group {
             members: QUESTIONS_MEMBERS,
             default: Some("list"),
             extra_about: Some(
-                "Every `bob questions` command works on question tasks and their answers. Bare `bob questions` runs the read-only list. `answer` writes one answer bullet and leaves the task open.",
+                "Every `bob questions` command works on question tasks and their answers. Bare `bob questions` runs the read-only list. `answer` writes one answer bullet, and `file` files the answer as a record. Neither closes the task.",
             ),
             after_help: QUESTIONS_AFTER_HELP,
             usage: "bob questions [COMMAND]",
@@ -3378,6 +3397,8 @@ mod tests {
             NativeCommand::Pomodoro,
             NativeCommand::Projects,
             NativeCommand::QuestionsAnswer,
+            NativeCommand::QuestionsCheck,
+            NativeCommand::QuestionsFile,
             NativeCommand::QuestionsList,
             NativeCommand::PropsShow,
             NativeCommand::PropsUpdate,

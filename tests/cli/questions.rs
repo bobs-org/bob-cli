@@ -3,10 +3,12 @@
 
 use crate::support::*;
 use serde_json::{json, Value};
-use std::{fs, path::PathBuf, process::Output};
+use std::{collections::BTreeMap, fs, path::PathBuf, process::Output};
 
-const QUESTIONS: &str = "questions:\n  type: QUESTION\n  album: question\n";
-const AGENT: &str = "agent:\n  name_env:\n    - BOB_TEST_AGENT_NAME\n";
+pub(crate) const QUESTIONS: &str =
+    "questions:\n  type: QUESTION\n  album: question\n";
+pub(crate) const AGENT: &str =
+    "agent:\n  name_env:\n    - BOB_TEST_AGENT_NAME\n";
 
 const DEV: &str = "\
 ---
@@ -39,7 +41,7 @@ task_type: QUESTION
 const RECORD: &str =
     "---\ntype:\n  - \"[[record]]\"\n  - \"[[question]]\"\n---\n# Pair\n";
 
-struct Bob {
+pub(crate) struct Bob {
     temp: TempDir,
 }
 
@@ -48,7 +50,7 @@ impl Bob {
         Self::with_config(name, &format!("{QUESTIONS}{AGENT}"))
     }
 
-    fn with_config(name: &str, config: &str) -> Self {
+    pub(crate) fn with_config(name: &str, config: &str) -> Self {
         let bob = Self {
             temp: TempDir::new(&format!("bob-cli-questions-{name}")),
         };
@@ -58,19 +60,37 @@ impl Bob {
         bob
     }
 
-    fn path(&self, note: &str) -> PathBuf {
+    pub(crate) fn path(&self, note: &str) -> PathBuf {
         self.temp.path().join("vault").join(note)
     }
 
-    fn write(&self, note: &str, contents: &str) {
+    pub(crate) fn write(&self, note: &str, contents: &str) {
         write_file(&self.path(note), contents);
     }
 
-    fn read(&self, note: &str) -> String {
+    pub(crate) fn read(&self, note: &str) -> String {
         fs::read_to_string(self.path(note)).expect("read note")
     }
 
-    fn run_as(&self, agent: Option<&str>, args: &[&str]) -> Output {
+    /// Every file in the vault with its contents.
+    pub(crate) fn notes(&self) -> BTreeMap<PathBuf, String> {
+        let mut notes = BTreeMap::new();
+        let mut folders = vec![self.path("")];
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(folder).expect("read folder") {
+                let path = entry.expect("entry").path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else {
+                    let text = fs::read_to_string(&path).expect("read note");
+                    notes.insert(path, text);
+                }
+            }
+        }
+        notes
+    }
+
+    pub(crate) fn run_as(&self, agent: Option<&str>, args: &[&str]) -> Output {
         let mut command = bob_command();
         command
             .args(args)
@@ -93,11 +113,11 @@ impl Bob {
     }
 
     /// A run by Bryan that must succeed.
-    fn ok(&self, args: &[&str]) -> Value {
+    pub(crate) fn ok(&self, args: &[&str]) -> Value {
         self.ok_as(None, args)
     }
 
-    fn ok_as(&self, agent: Option<&str>, args: &[&str]) -> Value {
+    pub(crate) fn ok_as(&self, agent: Option<&str>, args: &[&str]) -> Value {
         let mut args = args.to_vec();
         args.extend(["-f", "json"]);
         let output = self.run_as(agent, &args);
@@ -106,14 +126,14 @@ impl Bob {
     }
 
     /// A run that must refuse, say why, and leave every note alone.
-    fn refuse(
+    pub(crate) fn refuse(
         &self,
         agent: Option<&str>,
         args: &[&str],
         code: &str,
         exit: i32,
     ) -> String {
-        let before = (self.read("dev.md"), self.read("asks.md"));
+        let before = self.notes();
         let mut args = args.to_vec();
         args.extend(["-f", "json"]);
         let output = self.run_as(agent, &args);
@@ -126,18 +146,18 @@ impl Bob {
         let report = parse(&output);
         assert_eq!(report["ok"], false);
         assert_eq!(report["error"]["code"], code, "{report}");
-        assert_eq!(before, (self.read("dev.md"), self.read("asks.md")));
+        assert_eq!(before, self.notes());
         report["error"]["message"]
             .as_str()
             .expect("message")
             .to_owned()
     }
 
-    fn question(&self, locator: &str) -> Value {
+    pub(crate) fn question(&self, locator: &str) -> Value {
         self.ok(&["questions", "-t", locator])["question"].clone()
     }
 
-    fn digest(&self, locator: &str) -> String {
+    pub(crate) fn digest(&self, locator: &str) -> String {
         self.question(locator)["answer"]["digest"]
             .as_str()
             .expect("digest")
@@ -149,7 +169,7 @@ impl Bob {
     }
 }
 
-fn parse(output: &Output) -> Value {
+pub(crate) fn parse(output: &Output) -> Value {
     serde_json::from_str(stdout(output).trim()).unwrap_or_else(|error| {
         panic!("parse JSON: {error}\n{}", format_output(output))
     })

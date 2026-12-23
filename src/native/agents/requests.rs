@@ -1340,7 +1340,8 @@ pub(crate) struct ResolvedTask {
     pub(crate) contents: String,
     pub(crate) task: NoteTask,
     pub(crate) scan: NoteTaskScan,
-    /// Index of every live note, for building links to the residence.
+    /// Index of the notes that were searched, for building links to the
+    /// residence.
     pub(crate) note_index: NoteIndex,
 }
 
@@ -1357,8 +1358,17 @@ pub(crate) fn resolve_task(
     settings: &NoteTaskSettings,
     locator: &str,
 ) -> Result<ResolvedTask, RequestError> {
+    resolve_task_among(root, settings, locator, &live_notes(root)?)
+}
+
+/// [`resolve_task`] among the notes at the absolute `paths` only.
+pub(crate) fn resolve_task_among(
+    root: &Path,
+    settings: &NoteTaskSettings,
+    locator: &str,
+    paths: &[PathBuf],
+) -> Result<ResolvedTask, RequestError> {
     let parsed = ParsedLocator::parse(locator)?;
-    let paths = live_notes(root)?;
     let note_index =
         NoteIndex::from_paths(paths.iter().map(|path| relative_of(root, path)));
     let (relative, contents) = read_located_note(root, &note_index, &parsed)?;

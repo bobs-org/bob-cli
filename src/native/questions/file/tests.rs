@@ -1,0 +1,325 @@
+//! Failures and edits that land while an answer is being filed. The CLI
+//! rules are covered end to end in `tests/cli/question_filing.rs`.
+
+use std::{
+    cell::Cell,
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+};
+
+use super::*;
+use crate::native::{capture::test_fail_rename_at, env::TestEnvGuard};
+
+const DEV: &str = "\
+---
+type: \"[[area]]\"
+---
+- [ ] #task Which port? [type:: QUESTION] ^port
+- [/] #task How do I pair it? [type:: QUESTION] ^pair
+\t- 🅰️ **ANSWER:** *2026-12-21 08:00 · 🤖 athena.k3* — Run it.
+- [ ] #task No ID yet? [type:: QUESTION]
+";
+
+const ALBUM: &str = "\
+---
+parent: \"[[root]]\"
+type: \"[[album]]\"
+title: Questions
+record:
+  noun: question
+  label: Question
+  dated_notes: true
+  fields:
+    topic:
+      label: Topic
+      always_sets: [area]
+      values:
+        gateway:
+          label: Gateway
+          description: How devices reach Bob.
+          rules:
+            set:
+              area: \"[[dev]]\"
+      required: true
+    area:
+      label: Area
+      values: area
+      required: true
+    ask:
+      label: Ask
+      required: true
+    answer:
+      label: Answer
+walk_by: topic
+---
+
+## Records
+
+> [!records] 0 questions
+";
+
+struct Fixture {
+    temp: tempfile::TempDir,
+    _env: TestEnvGuard,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let temp = tempfile::tempdir().expect("temp vault");
+        let config = temp.path().join("config.yml");
+        fs::write(&config, "questions:\n  type: QUESTION\n  album: question\n")
+            .expect("write config");
+        let env =
+            TestEnvGuard::set(&[("BOB_CONFIG_FILE", Some(config.as_os_str()))]);
+        let fixture = Self { temp, _env: env };
+        fs::create_dir(fixture.root()).expect("vault");
+        fixture.write("root.md", "---\ntype: \"[[root]]\"\n---\n");
+        fixture.write("dev.md", DEV);
+        fixture.write("question.md", ALBUM);
+        fixture
+    }
+
+    fn root(&self) -> PathBuf {
+        self.temp.path().join("vault")
+    }
+
+    fn write(&self, note: &str, contents: &str) {
+        fs::write(self.root().join(note), contents).expect("write note");
+    }
+
+    fn read(&self, note: &str) -> String {
+        fs::read_to_string(self.root().join(note)).expect("read note")
+    }
+
+    /// Every file and folder in the vault. A folder has no text.
+    fn vault(&self) -> BTreeMap<PathBuf, Option<String>> {
+        fn walk(folder: &Path, seen: &mut BTreeMap<PathBuf, Option<String>>) {
+            for entry in fs::read_dir(folder).expect("read folder") {
+                let path = entry.expect("entry").path();
+                if path.is_dir() {
+                    walk(&path, seen);
+                    seen.insert(path, None);
+                } else {
+                    let text = fs::read_to_string(&path).expect("read note");
+                    seen.insert(path, Some(text));
+                }
+            }
+        }
+        let mut seen = BTreeMap::new();
+        walk(&self.root(), &mut seen);
+        seen
+    }
+
+    fn records(&self) -> usize {
+        fs::read_dir(self.root().join("question"))
+            .map_or(0, |entries| entries.count())
+    }
+
+    fn file(
+        &self,
+        input: &FileInput,
+        before_write: impl FnMut(),
+    ) -> Result<Filed, AgentsError> {
+        let vault = QuestionVault::open(self.root()).expect("open vault");
+        let mut questions = QuestionLookup::load(&self.root())
+            .expect("config")
+            .expect("questions are on");
+        file_answer(&vault, &mut questions, input, now(), before_write)
+    }
+}
+
+fn now() -> NaiveDateTime {
+    "2026-12-22T19:30:00".parse().expect("time")
+}
+
+fn input(locator: &str, answer: Option<&str>, topic: &str) -> FileInput {
+    FileInput {
+        locator: locator.to_owned(),
+        answer: answer.map(str::to_owned),
+        topic: Some(topic.to_owned()),
+        ..FileInput::default()
+    }
+}
+
+#[test]
+fn a_failure_at_any_file_leaves_every_file_unchanged() {
+    let fixture = Fixture::new();
+    let new_topic = FileInput {
+        details: vec!["A detail.".to_owned()],
+        topic_description: Some("Getting Bob to work on a phone.".to_owned()),
+        ..input("dev:port", Some("8080."), "Phone setup")
+    };
+    // The first record also creates the album's folder. The second changes
+    // its neighbour's walk line, and it adds a topic.
+    for (input, written) in [
+        (
+            input("dev:pair", None, "gateway"),
+            vec!["question/how_do_i_pair_it.md", "question.md", "dev.md"],
+        ),
+        (
+            new_topic,
+            vec![
+                "question/which_port.md",
+                "question.md",
+                "question/how_do_i_pair_it.md",
+                "dev.md",
+            ],
+        ),
+    ] {
+        let before = fixture.vault();
+        for target in &written {
+            test_fail_rename_at(Some(&fixture.root().join(target)));
+            let error =
+                fixture.file(&input, || {}).expect_err("the write fails");
+            assert_eq!((error.code, error.exit_code), ("io_error", 1));
+            assert_eq!(fixture.vault(), before, "failed at {target}");
+        }
+        test_fail_rename_at(None);
+        let filed = fixture.file(&input, || {}).expect("filed");
+        let paths: Vec<&str> = filed
+            .form
+            .files
+            .iter()
+            .map(|file| file.path.as_str())
+            .collect();
+        assert_eq!(paths, written, "every written file was tried");
+    }
+    assert_eq!(fixture.records(), 2);
+}
+
+#[test]
+fn an_edit_during_the_write_is_kept() {
+    // Whichever file changes, Bob plans again from its new bytes.
+    for (note, old, new) in [
+        ("dev.md", "Which port?", "Which port now?"),
+        ("question.md", "title: Questions", "title: My questions"),
+    ] {
+        let fixture = Fixture::new();
+        let edits = Cell::new(0);
+        let filed = fixture
+            .file(&input("dev:pair", None, "gateway"), || {
+                if edits.replace(edits.get() + 1) == 0 {
+                    fixture.write(note, &fixture.read(note).replace(old, new));
+                }
+            })
+            .expect("filed");
+        assert_eq!(filed.action, FileAction::Filed);
+        assert_eq!(edits.get(), 2, "{note}");
+        assert!(fixture.read(note).contains(new), "{note}");
+        assert!(fixture.read("dev.md").contains("❓ record"));
+        assert_eq!(fixture.records(), 1);
+    }
+}
+
+#[test]
+fn an_answer_filed_during_the_write_is_not_filed_again() {
+    let fixture = Fixture::new();
+    let input = input("dev:pair", None, "gateway");
+    let runs = Cell::new(0);
+    let filed = fixture
+        .file(&input, || {
+            if runs.replace(runs.get() + 1) == 0 {
+                fixture.file(&input, || {}).expect("the other run files it");
+            }
+        })
+        .expect("filed");
+    assert_eq!(filed.action, FileAction::Unchanged);
+    assert_eq!(fixture.records(), 1);
+}
+
+#[test]
+fn a_vault_that_never_settles_is_left_alone() {
+    let fixture = Fixture::new();
+    let edits = Cell::new(0);
+    let error = fixture
+        .file(&input("dev:pair", None, "gateway"), || {
+            edits.set(edits.get() + 1);
+            fixture.write("dev.md", &format!("{DEV}- line {}\n", edits.get()));
+        })
+        .expect_err("the note keeps changing");
+    assert_eq!((error.code, error.exit_code), ("stale_note", 1));
+    assert_eq!(fixture.read("dev.md"), format!("{DEV}- line 5\n"));
+    assert_eq!(fixture.read("question.md"), ALBUM);
+    assert_eq!(fixture.records(), 0);
+}
+
+#[test]
+fn filing_gives_a_question_the_block_id_its_record_links_to() {
+    let fixture = Fixture::new();
+    let vault = QuestionVault::open(fixture.root()).expect("open vault");
+    let mut questions = QuestionLookup::load(&fixture.root())
+        .expect("config")
+        .expect("questions are on");
+    let today = now().date();
+    let open = vault.open_questions(&mut questions, today).expect("open");
+    let key = open
+        .questions
+        .iter()
+        .find(|question| question.block_id.is_none())
+        .map(|question| question.locator.clone())
+        .expect("a question without an ID");
+    let filed = fixture
+        .file(&input(&key, Some("Yes."), "gateway"), || {})
+        .expect("filed");
+    let (_, id) = filed.locator.split_once("#^").expect("block ID");
+    let note = fixture.read("dev.md");
+    assert!(
+        note.contains(&format!("No ID yet? [type:: QUESTION] ^{id}\n")),
+        "{note}"
+    );
+    let path = filed.form.record.path.expect("record");
+    assert!(fixture.read(&path).contains(&format!("[[dev#^{id}]]")));
+}
+
+#[test]
+fn a_note_keeps_its_own_style() {
+    let fixture = Fixture::new();
+    // Windows line ends, two-space indents, no lead, a live tag, and no
+    // final line end.
+    let note = "---\r\ntype: \"[[area]]\"\r\n---\r\n\
+                - [ ] #task Which port? [type:: QUESTION] ^port\r\n  \
+                - 🅰️ **ANSWER:** Ask #athena.\r\n    \
+                - Or #home.";
+    fixture.write("dev.md", note);
+    // The form sends the text back as it showed it, and that is no edit.
+    let filed = FileInput {
+        details: vec!["Or #home.".to_owned(), "Or me.".to_owned()],
+        ..input("dev:port", Some("Ask #athena."), "gateway")
+    };
+    let first = fixture.file(&filed, || {}).expect("filed");
+    assert_eq!(first.action, FileAction::Filed);
+    assert_eq!(
+        fixture.read("dev.md"),
+        note.replace(
+            "Ask #athena.",
+            "Ask #athena. · [[question/which_port|❓ record]]"
+        ) + "\r\n    - *2026-12-22 19:30* — Or me."
+    );
+    let record = fixture.read("question/which_port.md");
+    assert!(record.contains("answer: \"Ask #athena.\"\n"), "{record}");
+    assert!(
+        record.ends_with(
+            "- *2026-12-22 19:30* — Or \\#home.\n\
+             - *2026-12-22 19:30* — Or me.\n"
+        ),
+        "{record}"
+    );
+    let again = fixture.file(&filed, || {}).expect("filed again");
+    assert_eq!(again.action, FileAction::Unchanged);
+}
+
+#[test]
+fn a_question_reads_as_plain_text() {
+    for (title, expected) in [
+        ("How do I pair the #gateway?", "How do I pair the gateway?"),
+        ("Is [[sase_bob|SASE Bob]] done?", "Is SASE Bob done?"),
+        ("Read [the docs](https://x.y/z)?", "Read the docs?"),
+        ("Is \\#1 a tag?", "Is #1 a tag?"),
+        ("Why `#[test]`?", "Why `#[test]`?"),
+        ("What is C# for?", "What is C# for?"),
+        ("Fix #123?", "Fix #123?"),
+    ] {
+        assert_eq!(question_text(title), expected, "{title}");
+    }
+}

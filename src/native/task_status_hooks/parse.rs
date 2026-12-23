@@ -8,6 +8,19 @@ pub(crate) fn markdown_files(vault: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(files)
 }
 
+/// Every note in the vault's `done/` archive, which [`markdown_files`]
+/// skips. A vault without one has none.
+pub(crate) fn archived_markdown_files(
+    vault: &Path,
+) -> io::Result<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    let archive = vault.join("done");
+    if archive.is_dir() {
+        collect_markdown_files(vault, &archive, &mut files)?;
+    }
+    Ok(files)
+}
+
 pub(super) fn collect_markdown_files(
     vault: &Path,
     directory: &Path,

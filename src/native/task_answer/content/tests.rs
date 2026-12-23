@@ -265,6 +265,46 @@ fn blank_and_multi_line_text_is_refused() {
     assert_eq!(inert_answer_text(" one \n").as_deref(), Ok("one"));
 }
 
+#[test]
+fn a_record_link_changes_nothing_else_on_the_bullet() {
+    let link = render_record_link("question/pair");
+    assert_eq!(link, "[[question/pair|❓ record]]");
+    for (line, linked) in [
+        (
+            "\t- 🅰️ **ANSWER:** *2026-12-22 19:30 · 🤖 a.b* — Run it.",
+            "\t- 🅰️ **ANSWER:** *2026-12-22 19:30 · 🤖 a.b* — Run it. · [[question/pair|❓ record]]",
+        ),
+        (
+            "  * 🅰  **ANSWER:**  By hand, see [[x]]. ",
+            "  * 🅰  **ANSWER:**  By hand, see [[x]]. · [[question/pair|❓ record]]",
+        ),
+        (
+            "- 🅰️ **ANSWER:** Yes. · [[question/gone|❓ record]]",
+            "- 🅰️ **ANSWER:** Yes. · [[question/pair|❓ record]]",
+        ),
+        ("- An ordinary note.", "- An ordinary note."),
+    ] {
+        assert_eq!(with_record_link(line, &link), linked);
+        assert_eq!(with_record_link(linked, &link), linked);
+    }
+}
+
+#[test]
+fn readable_text_undoes_what_makes_an_answer_inert() {
+    for raw in [
+        "Ask #athena first.",
+        "Set [due:: 2027-01-01] ^x",
+        "Use `a\\#b` and [[note#Part|part]].",
+        "A <!-- comment --> and %% this %%.",
+        "See https://x.y/a_b#c_d.",
+        "Plain words, 100% sure.",
+    ] {
+        let inert = inert_answer_text(raw).expect("one line");
+        assert_eq!(readable_text(&inert), raw, "{inert}");
+    }
+    assert_eq!(readable_text("\\#1 \\\\ end\\"), "#1 \\ end\\");
+}
+
 proptest! {
     #[test]
     fn any_answer_survives_a_round_trip(

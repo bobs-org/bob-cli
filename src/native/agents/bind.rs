@@ -783,7 +783,7 @@ fn link_target(resolved: &ResolvedTask) -> String {
 
 /// Mint a block ID from the task's title (agent links and family tags
 /// excluded) that no anchor in the note uses yet.
-pub(super) fn mint_id(
+pub(crate) fn mint_id(
     resolved: &ResolvedTask,
     settings: &NoteTaskSettings,
     vault: &AgentsVault,

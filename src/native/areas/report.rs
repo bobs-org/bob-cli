@@ -480,7 +480,8 @@ fn today_directs(
     counts
 }
 
-fn nearest_area(home: &Home) -> Option<PathBuf> {
+/// The area a home sits in: its sub-area, else its top-level area.
+pub(crate) fn nearest_area(home: &Home) -> Option<PathBuf> {
     if let Some(subarea) = &home.subarea {
         return Some(PathBuf::from(subarea));
     }

@@ -312,6 +312,12 @@ impl NativeCommand {
             NativeCommand::QuestionsAnswer => {
                 crate::native::questions::cli::answer_command()
             }
+            NativeCommand::QuestionsCheck => {
+                crate::native::questions::cli::check_command()
+            }
+            NativeCommand::QuestionsFile => {
+                crate::native::questions::cli::file_command()
+            }
             NativeCommand::QuestionsList => {
                 crate::native::questions::cli::list_command()
             }

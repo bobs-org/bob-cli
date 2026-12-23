@@ -299,6 +299,49 @@ pub(crate) fn render_answer(
     block
 }
 
+/// The link from an answer to the record at `target`, such as
+/// `question/pair`.
+pub(crate) fn render_record_link(target: &str) -> String {
+    format!("[[{target}|{RECORD_LINK_ALIAS}]]")
+}
+
+/// The answer bullet `line` with `link` as its only record link. The lead
+/// and the text keep their bytes. Any other line comes back unchanged.
+pub(crate) fn with_record_link(line: &str, link: &str) -> String {
+    let Some(marker) = marker_range(line) else {
+        return line.to_owned();
+    };
+    let (text, _) = split_record_link(line[marker.end..].trim());
+    format!("{}{text} · {link}", &line[..marker.end])
+}
+
+/// An answer or detail as a person reads it, for places that are not
+/// Markdown: the escapes that keep it inert in a note are gone, and code
+/// spans and links stay as written.
+pub(crate) fn readable_text(inert: &str) -> String {
+    let mut out = String::with_capacity(inert.len());
+    let mut rest = 0;
+    let plain = |text: &str, out: &mut String| {
+        let mut chars = text.chars().peekable();
+        while let Some(current) = chars.next() {
+            let escapes = current == '\\'
+                && chars.peek().is_some_and(char::is_ascii_punctuation);
+            out.push(if escapes {
+                chars.next().expect("peeked")
+            } else {
+                current
+            });
+        }
+    };
+    for span in VERBATIM_RE.find_iter(inert) {
+        plain(&inert[rest..span.start()], &mut out);
+        out.push_str(span.as_str());
+        rest = span.end();
+    }
+    plain(&inert[rest..], &mut out);
+    out.replace("&lt;!--", "<!--").replace("%&#37;", "%%")
+}
+
 /// Why a caller's line cannot be an answer or a detail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LineProblem {

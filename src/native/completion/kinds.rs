@@ -845,7 +845,7 @@ const TABLE: &[Entry] = &[
         kind: Kind::FreeText,
     },
     // Agents and Bryan copy a locator or a digest from `bob questions`, and
-    // an answer is prose.
+    // answers, titles, and topics are prose.
     Entry {
         path: &["questions", "answer"],
         arg: "locator",
@@ -864,6 +864,41 @@ const TABLE: &[Entry] = &[
     Entry {
         path: &["questions", "answer"],
         arg: "text",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["questions", "file"],
+        arg: "answer",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["questions", "file"],
+        arg: "expect",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["questions", "file"],
+        arg: "locator",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["questions", "file"],
+        arg: "note",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["questions", "file"],
+        arg: "title",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["questions", "file"],
+        arg: "topic",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["questions", "file"],
+        arg: "topic-description",
         kind: Kind::FreeText,
     },
     Entry {

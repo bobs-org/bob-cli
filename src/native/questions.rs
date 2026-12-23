@@ -6,8 +6,11 @@
 //! they cannot disagree about which tasks are protected. The contract is
 //! `docs/questions.md`.
 
+mod album;
 mod answer;
+mod check;
 pub(crate) mod cli;
+mod file;
 pub(crate) mod lookup;
 mod vault;
 

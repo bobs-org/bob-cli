@@ -119,48 +119,61 @@ fn io_error(verb: &str, path: &str, error: &io::Error) -> AgentsError {
 }
 
 fn prepare(input: &AnswerInput) -> Result<Prepared, AgentsError> {
-    let refuse = |what: &str, problem: LineProblem| {
-        AgentsError::refused(
-            "invalid_answer",
-            match problem {
-                LineProblem::Blank => format!("{what} is empty"),
-                LineProblem::SeveralLines => format!(
-                    "{what} has more than one line; answer in one line and \
-                     pass each further line with its own --note"
-                ),
-            },
-        )
-    };
-    let text = inert_answer_text(&input.text)
-        .map_err(|problem| refuse("the answer", problem))?;
-    let details = input
-        .details
-        .iter()
-        .map(|detail| {
-            inert_detail_text(detail)
-                .map_err(|problem| refuse("a --note", problem))
-        })
-        .collect::<Result<_, _>>()?;
-    let replace = input
-        .replace
-        .as_deref()
-        .map(|digest| {
-            parse_answer_digest(digest).ok_or_else(|| {
-                AgentsError::refused(
-                    "invalid_digest",
-                    format!(
-                        "`{digest}` is not an answer digest; copy it from \
-                         `{}`",
-                        read_command(&input.locator)
-                    ),
-                )
-            })
-        })
-        .transpose()?;
     Ok(Prepared {
-        text,
-        details,
-        replace,
+        text: prepare_text(&input.text)?,
+        details: input
+            .details
+            .iter()
+            .map(|detail| prepare_detail(detail))
+            .collect::<Result<_, _>>()?,
+        replace: input
+            .replace
+            .as_deref()
+            .map(|digest| check_digest("--replace", digest, &input.locator))
+            .transpose()?,
+    })
+}
+
+/// A caller's answer as inert text.
+pub(super) fn prepare_text(text: &str) -> Result<String, AgentsError> {
+    inert_answer_text(text)
+        .map_err(|problem| invalid_answer("the answer", problem))
+}
+
+/// A caller's detail as inert text.
+pub(super) fn prepare_detail(detail: &str) -> Result<String, AgentsError> {
+    inert_detail_text(detail)
+        .map_err(|problem| invalid_answer("a --note", problem))
+}
+
+fn invalid_answer(what: &str, problem: LineProblem) -> AgentsError {
+    AgentsError::refused(
+        "invalid_answer",
+        match problem {
+            LineProblem::Blank => format!("{what} is empty"),
+            LineProblem::SeveralLines => format!(
+                "{what} has more than one line; answer in one line and pass \
+                 each further line with its own --note"
+            ),
+        },
+    )
+}
+
+/// The digest a caller passed with `option`, ready to compare.
+pub(super) fn check_digest(
+    option: &str,
+    digest: &str,
+    locator: &str,
+) -> Result<String, AgentsError> {
+    parse_answer_digest(digest).ok_or_else(|| {
+        AgentsError::refused(
+            "invalid_digest",
+            format!(
+                "`{digest}` is not an answer digest; copy the one for \
+                 {option} from `{}`",
+                read_command(locator)
+            ),
+        )
     })
 }
 
@@ -331,7 +344,7 @@ fn read_command(locator: &str) -> String {
     format!("bob questions list -t '{}'", locator.trim())
 }
 
-fn stale_answer(problem: &str, fix: &str) -> AgentsError {
+pub(super) fn stale_answer(problem: &str, fix: &str) -> AgentsError {
     AgentsError {
         code: "digest_mismatch",
         message: format!("{problem}; {fix}"),
@@ -339,7 +352,7 @@ fn stale_answer(problem: &str, fix: &str) -> AgentsError {
     }
 }
 
-fn duplicate_answer(residence: &str, rows: &[usize]) -> AgentsError {
+pub(super) fn duplicate_answer(residence: &str, rows: &[usize]) -> AgentsError {
     let lines: Vec<String> =
         rows.iter().map(|row| (row + 1).to_string()).collect();
     AgentsError::refused(
