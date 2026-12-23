@@ -8,7 +8,7 @@ and these fixtures together. Add new cases at the end; IDs never renumber.
 Each file has `schema_version` (currently `1`), `contract`, and `cases[]`. Every
 case has an `id`.
 
-## `vectors.json` (`TT1`–`TT39`)
+## `vectors.json` (`TT1`–`TT40`)
 
 - `source_lines`: joined with `\n` plus a trailing newline. `{"repeat": text,
   "times": n}` stands for `n` copies of one line. Optional `eol: "crlf"` joins
@@ -29,7 +29,7 @@ case has an `id`.
 - `expect`: `title`, `subtitle`, `consequence`, and the `keep` and `confirm`
   labels, or `null` when there is nothing to ask.
 
-## `arming.json` (`TR1`–`TR27`)
+## `arming.json` (`TR1`–`TR28`)
 
 - `before` and `after`: whole notes by path, as source lines.
 - `targets[]`: which task is which across the write, as `{before, after}` pairs of

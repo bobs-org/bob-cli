@@ -533,7 +533,7 @@ Each record carries:
 | `digest` | 12 hex of SHA-256 over the task line and child subtree; ordinary lines drop trailing whitespace, while direct SASE fence source bytes are framed and protected exactly |
 | `occurrence` | Zero-based index of this task among the note's identical task lines (compared as `intent_digest` reads the task line), in document order |
 | `note_revision` | 16 hex of SHA-256 over the residence note's bytes; any edit to the note changes it |
-| `intent_digest` | `digest` computed without managed `⚠️ AGENT:` child rows, the task line's own trailing block ID, and agent links; equals `digest` when the block has none of them |
+| `intent_digest` | `digest` computed without managed `⚠️ AGENT:` child rows, the task's [answer](task-anatomy.md#answer) and its details, the task line's own trailing block ID, and agent links; equals `digest` when the block has none of them |
 | `lane`, `status_symbol` | Lane word and the raw checkbox symbol |
 | `blocked_reason` | For `blocked` only, the [blocked-marks](blocked-marks.md) key: `dep`, `prj`, `awaiting`, `repeat`, `priority`, `date`; `stale` when no reason holds; `unknown` when a `dependsOn` id matches no task |
 | `eligible` | The lane allows dispatch |
@@ -548,15 +548,15 @@ Each record carries:
 
 A `parent` that matches no note, or more than one, ends the chain with a
 warning. Note bullets exclude subtasks, requirements, wires, managed links,
-and logs.
+answers, and logs.
 
 Read `snapshot.title_parts` followed by `snapshot.rows` to reconstruct the
 task in source order. Each row points to its parent, so a note on a
 requirement stays with that requirement. Drawers keep their spelling,
 checklists keep their check marks, and code and continuations stay with
 their owner. A subtask contributes a stub. The ordered rows exclude managed
-links, mail wires, logs, refusal rows, and the task's own SASE fence,
-including their contents.
+links, mail wires, logs, refusal rows, the task's answer, and its own SASE
+fence, including their contents.
 
 Read `snapshot.relations` for the task's Depends On, Blocks, Links, and
 Linked From lines. Each line carries its authored or generated origin and
@@ -625,7 +625,8 @@ refuses the read without returning partial bytes.
 `intent_digest` is what the task asks for. Anchoring a block ID, binding an
 agent link, and writing, replacing, or clearing a managed
 `- ⚠️ AGENT: <reason> · <fix>` refusal row never change it, so the dispatch
-bridge never mistakes its own writes for new intent; any other edit inside
+bridge never mistakes its own writes for new intent. Writing, editing, or
+removing the task's answer never changes it either. Any other edit inside
 the block does. `occurrence` tells identical twin lines apart: two task
 lines are twins when they read the same once agent links and the trailing
 block ID are dropped, so anchoring one twin never renumbers the other.

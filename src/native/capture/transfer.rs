@@ -823,6 +823,7 @@ pub(super) fn plan_explicit_merge(
         stamp: ctx.stamp.clone(),
         close_minute: Some(ctx.now),
         target_born_in_gesture,
+        target_is_question: false,
         daily_read: snapshot
             .notes
             .get(&daily_path)

@@ -1,0 +1,28 @@
+Each side answers one question. The task keeps one answer, and the other is set aside.
+@@ base
+## Tasks
+
+- [ ] #task Which trays fit? [created::2026-12-01] ^which-trays
+	- [ ] Two sizes
+@@ local
+## Tasks
+
+- [ ] #task Which trays fit? [created::2026-12-01] ^which-trays
+	- 🅰️ **ANSWER:** *2026-12-22 09:10* — The shallow ones.
+	- [ ] Two sizes
+@@ remote
+## Tasks
+
+- [ ] #task Which trays fit? [created::2026-12-01] ^which-trays
+	- 🅰️ **ANSWER:** *2026-12-22 09:32 · 🤖 athena.k3* — Only the deep ones.
+		- Measured the shelf
+	- [ ] Two sizes
+@@ merged
+## Tasks
+
+- [ ] #task Which trays fit? [created::2026-12-01] ^which-trays
+	- 🅰️ **ANSWER:** *2026-12-22 09:32 · 🤖 athena.k3* — Only the deep ones.
+		- Measured the shelf
+	- [ ] Two sizes
+@@ set aside
+local Addition Item "🅰\u{fe0f} **ANSWER:** *2026-12-22 09:10* — The shallow ones."

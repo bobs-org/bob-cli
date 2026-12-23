@@ -107,7 +107,8 @@ A closed `#task` line moves with its indented block only when:
 - the newest Cancel Log entry is not still Bob's untouched project-cancel
   cascade row.
 
-Untagged checklist items and prose under that root travel with it.
+Untagged checklist items, prose, and the task's [answer](task-anatomy.md#answer)
+under that root travel with it.
 
 A closed root with an open `#task` descendant is **held**. The run names it as
 `path:line` with reason `open_subtask` and leaves the whole block in the

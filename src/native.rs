@@ -173,6 +173,7 @@ pub(crate) mod task_block_layout;
 // production yet (Mac parity is the follow-up); tests are the only caller.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod task_anatomy;
+mod task_answer;
 mod task_children;
 mod task_close_fields;
 pub(crate) mod task_command_shell;

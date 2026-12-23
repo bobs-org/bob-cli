@@ -1084,6 +1084,48 @@
           }
         ]
       }
+    },
+    {
+      "id": "TR28",
+      "title": "a TODO in the answer never asks",
+      "before": {
+        "work.md": [
+          "- [ ] #task How do I pair? ^a",
+          "\t- 🅰️ **ANSWER:** TODO: check this on the laptop",
+          "\t\t- TODO: a detail"
+        ]
+      },
+      "after": {
+        "work.md": [
+          "- [ ] #task How do I pair? #agent ^a",
+          "\t- 🅰️ **ANSWER:** TODO: check this on the laptop",
+          "\t\t- TODO: a detail"
+        ]
+      },
+      "targets": [
+        {
+          "before": {
+            "path": "work.md",
+            "line": 1
+          },
+          "after": {
+            "path": "work.md",
+            "line": 1
+          }
+        }
+      ],
+      "expect": {
+        "ask": false,
+        "armed_count": 1,
+        "total": 0,
+        "tasks": [
+          {
+            "path": "work.md",
+            "line": 1,
+            "count": 0
+          }
+        ]
+      }
     }
   ]
 }

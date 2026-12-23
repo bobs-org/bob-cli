@@ -90,6 +90,9 @@ pub(crate) struct MergeContext<'a> {
     /// that wrote it), so a requirement merged into it is born with it and
     /// its head stays plain.
     pub(crate) target_born_in_gesture: bool,
+    /// The task target is a question task. Only a question with no answer
+    /// adopts a source's answer; `false` copies every answer as a note.
+    pub(crate) target_is_question: bool,
     pub(crate) daily_path: PathBuf,
     pub(crate) daily_read: DailyNoteReadState,
     pub(crate) task_settings: &'a NoteTaskSettings,

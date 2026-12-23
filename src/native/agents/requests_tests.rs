@@ -477,6 +477,62 @@ fn refusal_digest_exclusion_applies_only_to_real_direct_rows() {
 }
 
 #[test]
+fn an_answer_never_changes_what_a_request_asks_for() {
+    let vault = Fixture::new();
+    let task = "- [ ] #task How do I pair? #agent ^pair\n";
+    let rest = "\t- [ ] Works on the laptop\n\t- A note. TODO: check it\n";
+    vault.write("work.md", &format!("{task}{rest}"));
+    let base = vault.one("work:pair");
+
+    for answer in [
+        "\t- 🅰️ **ANSWER:** *2026-12-22 19:30* — Yes.\n",
+        "\t- 🅰️ **ANSWER:** *2026-12-22 19:30 · 🤖 athena.k3* — Yes, see [[work]]. TODO: more · [[question/pair|❓ record]]\n\
+         \t\t- A detail with ![[shot.png]].\n\
+         \t\t- [ ] TODO: a step\n\
+         \n\
+         \t\t```sh\n\
+         \t\tbob pair\n\
+         \t\t```\n",
+        "\t- 🅰️ **ANSWER:** One.\n\t- 🅰️ **ANSWER:** Two.\n",
+    ] {
+        for note in [
+            format!("{task}{answer}{rest}"),
+            format!("{task}{rest}{answer}"),
+        ] {
+            vault.write("work.md", &note);
+            let answered = vault.one("work:pair");
+            assert_eq!(answered.intent_digest, base.intent_digest, "{note}");
+            assert_ne!(answered.digest, base.digest, "{note}");
+            assert_eq!(answered.todo_count, base.todo_count, "{note}");
+            assert_eq!(
+                json!(answered.snapshot),
+                json!(base.snapshot),
+                "{note}"
+            );
+        }
+    }
+
+    // The same words anywhere else are part of what the task asks for.
+    for (note, why) in [
+        (
+            format!("{task}\t- See:\n\t\t- 🅰️ **ANSWER:** Yes.\n{rest}"),
+            "under a note",
+        ),
+        (
+            format!("{task}\t- **ANSWER:** Yes.\n{rest}"),
+            "without the emoji",
+        ),
+    ] {
+        vault.write("work.md", &note);
+        assert_ne!(
+            vault.one("work:pair").intent_digest,
+            base.intent_digest,
+            "{why}"
+        );
+    }
+}
+
+#[test]
 fn flags_report_gmail_recurring_and_prj_lines() {
     let vault = Fixture::new();
     vault.write(

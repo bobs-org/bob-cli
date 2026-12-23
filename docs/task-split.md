@@ -48,6 +48,7 @@ These are never splittable, and each gets a teaching notice or code:
 | a stub (a bullet whose only content is one task link) | `split_stub` |
 | a drawer title | it opens the picker instead |
 | a task-owned `sase` fence, including any line inside it | `split_managed_line` |
+| a task's [answer](task-anatomy.md#answer) | `split_managed_line` |
 | any managed line (Depends-On, BLOCKS, LINKS, LINKED FROM, any log, a Gmail wire) | `split_managed_line` |
 | a Pomodoro line | `split_managed_line` |
 | a checked checkbox, including a hand-ticked `[x]` requirement | `split_not_splittable` |
@@ -60,6 +61,9 @@ A direct task-owned `sase` fence is not a candidate, even when its payload looks
 list items, requirements, links, or block IDs. Splitting a nearby note or requirement
 leaves the recipe on its original task. Deeper fences remain ordinary content of the
 note or requirement that contains them.
+
+The answer is not a candidate either, and a count split skips it. It stays with its
+details on the original task.
 
 ## 2. What it writes
 
@@ -272,6 +276,7 @@ fields, and clients render them.
 | --- | --- |
 | split notice | `✂ Split N note(s) into tasks · ◯ A… · ◯ B…`; `requirement(s)` when every pick is a requirement, `bullets` when notes and requirements mix |
 | split_managed_line | `Managed line — Bob writes it; split a note or drawer entry instead` |
+| split_managed_line (answer) | `The answer stays with its question — split a note or drawer entry instead` |
 | split_not_splittable (dropped) | `Dropped — restore it first` |
 | split_not_splittable (carried) | `Carried — open the linked task` |
 | split_not_splittable (checked) | `Checked box — split an unchecked note instead` |
@@ -288,7 +293,7 @@ link, ↻ repair, and ⚠ warning.
 Each case carries `{id, title, input, expect}` where `input` holds
 `{files, owner, selection, today, settings}` plus an optional
 `now: "YYYY-MM-DDTHH:MM"`, the gesture's birth minute (absent means no
-minute, so SP1–SP69, SP76, and SP77 are date-only), and `expect` holds either
+minute, so SP1–SP69 and SP76–SP79 are date-only), and `expect` holds either
 `{ok: true, files, tasks, cursor, notice}` or `{ok: false, code, message}`.
 A carried requirement's task adds `req_depth` and `moves`, and cases from
 SP32 on also pin `stubs` and `placement`.
@@ -373,3 +378,5 @@ bob-plugins copies the file byte-for-byte; bob-cli is authoritative.
 | SP75 | A carried requirement's `[>]` stub keeps its valid `[created_at::]` birth minute, and its moved descendant reqs keep theirs |
 | SP76 | A nested carried requirement's stub keeps its birth minute while its `^anchor` becomes the task ID |
 | SP77 | An invalid requirement birth minute stays off both the stub and the new task |
+| SP78 | The answer refused as `split_managed_line` |
+| SP79 | A count split skips the answer and leaves it, with its details, on the original task |

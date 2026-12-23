@@ -9252,7 +9252,7 @@ The same child-note placement applies when `@<route>:<block-id>` or
 authored bullets; see [Linking and starting existing tasks](#linking-and-starting-existing-tasks).
 
 For a zero-req task, an implicit note uses the authored slot: after a leading
-Cancel Log, managed links, requirements, and authored children, before the
+Cancel Log, answer, managed links, requirements, and authored children, before the
 first drawer or trailing log. The slot keeps the note and its complete
 subtree together. It stops at the first drawer even when a drifted note or
 pinned Gmail wire appears later. A loose note with a child therefore stays
@@ -9547,7 +9547,7 @@ places the same notes beneath each task. A long identical value reuses one
 snippet file across the run.
 
 Clipboard lines land in the authored slot in clipboard order, using the
-task's child indentation. The slot follows a leading Cancel Log, managed
+task's child indentation. The slot follows a leading Cancel Log, answer, managed
 links, requirements, and authored children, before the first drawer or
 trailing log. A counted `%c<N>` flattens every entry in order.
 With `@route+id#drawer`, every line files inside that drawer: an existing

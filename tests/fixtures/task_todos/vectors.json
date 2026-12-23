@@ -1768,6 +1768,29 @@
           }
         ]
       }
+    },
+    {
+      "id": "TT40",
+      "title": "an answer and its details never count",
+      "source_lines": [
+        "- [/] #task How do I pair the gateway? [type:: QUESTION] ^pair",
+        "\t- 🅰️ **ANSWER:** TODO: check this on the laptop",
+        "\t\t- TODO: a detail",
+        "\t\t- [ ] TODO: a step",
+        "\t\t- **Notes**",
+        "\t\t\t- TODO: deeper"
+      ],
+      "expect": {
+        "tasks": [
+          {
+            "line": 1,
+            "block_id": "pair",
+            "count": 0,
+            "items": [],
+            "faded": []
+          }
+        ]
+      }
     }
   ]
 }

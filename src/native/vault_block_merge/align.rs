@@ -597,7 +597,14 @@ fn group_by<'a, K: std::hash::Hash + Eq>(
 
 fn roles_agree(old: &Node, new: &Node) -> bool {
     let fixed = |role: &Role| {
-        matches!(role, Role::Sase | Role::Log(_) | Role::Link(_) | Role::Lane)
+        matches!(
+            role,
+            Role::Answer
+                | Role::Sase
+                | Role::Log(_)
+                | Role::Link(_)
+                | Role::Lane
+        )
     };
     old.role == new.role || !(fixed(&old.role) || fixed(&new.role))
 }

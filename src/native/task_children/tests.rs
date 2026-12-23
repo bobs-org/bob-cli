@@ -54,6 +54,12 @@ fn classifies_managed_links_logs_drawers_and_nested_tasks() {
             TaskChildKind::ManagedLog(ManagedLogKind::Cancel),
         ),
         (
+            "\t- 🅰️ **ANSWER:** *2026-12-22 19:30* — Yes.",
+            TaskChildKind::Answer,
+        ),
+        ("\t- \u{1F170} **ANSWER:**", TaskChildKind::Answer),
+        ("\t- **ANSWER:** Yes.", TaskChildKind::Authored),
+        (
             "\t- [[mail/2026/thread.md|✉️ Reply thread]]",
             TaskChildKind::Wire,
         ),

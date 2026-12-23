@@ -860,13 +860,14 @@ fn zone(block: &Block) -> usize {
     match (&block.kind, &block.role) {
         (Kind::Section(level), _) => 20 - level,
         (_, Role::Log(ManagedLogKind::Cancel)) => 0,
-        (_, Role::Link(ManagedLinkKind::DependsOn)) => 1,
-        (_, Role::Link(_)) => 2,
-        (_, Role::Sase) => 3,
-        (_, Role::Requirement) => 4,
-        (_, Role::Drawer(_)) => 6,
-        (_, Role::Log(_)) => 7,
-        _ => 5,
+        (_, Role::Answer) => 1,
+        (_, Role::Link(ManagedLinkKind::DependsOn)) => 2,
+        (_, Role::Link(_)) => 3,
+        (_, Role::Sase) => 4,
+        (_, Role::Requirement) => 5,
+        (_, Role::Drawer(_)) => 7,
+        (_, Role::Log(_)) => 8,
+        _ => 6,
     }
 }
 

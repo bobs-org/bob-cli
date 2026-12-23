@@ -30,6 +30,7 @@ role. The vector strings are `role` / `kind`:
 | `subtask` | `- [ ] … #task` | native checkbox (unchanged) | lane styling |
 | `req` | `- [ ] text` (task or req child) | diamond family (unchanged) | owner hue |
 | `drawer` | `- **Notes**` | tray, dashed when empty (unchanged) | owner hue, muted |
+| `answer` | `🅰️ **ANSWER:** …` ([the answer](#answer)) | the letter A | answer |
 | `sase-block` | ` ```sase … ``` ` or ` ```sase @machine … ``` ` (direct recipe fence) | paired angle brackets `< >` | sase-block |
 | `note` | `- prose`, `- [[#^id\|stub]]`, `1. item` | **native dot (or number); the only dot** | native, untinted |
 | `checklist` | a checkbox under a note or inside a drawer | native checkbox | native |
@@ -78,6 +79,10 @@ Classification rules:
   `note`.
 - A child of a managed link line or of a wire is classified as if it sat
   under a note.
+- An `answer` is a direct child of a task whose text starts with 🅰, with or
+  without its variation selector, and then `**ANSWER:**`. The same text
+  anywhere deeper is a `note`. Rows beneath an answer are `note` or
+  `checklist` rows, as they are under a note.
 - A direct `sase` fence opener is a `sase-block` row at depth 1 with the
   owner's state; its body and closer lines get no row. Bullet and bare
   openers are equivalent, including empty fences, named machines
@@ -97,28 +102,63 @@ A note added after its task exists leads with `*YYYY-MM-DD HH:MM* — `. The lea
 is note text: it changes neither the row's `note` role nor its dot. See
 [Task-note stamps](capture.md#task-note-stamps) for which notes get one.
 
+### The answer {#answer}
+
+One managed bullet holds a task's answer, with optional details beneath it:
+
+```markdown
+- [/] #task How do I pair the gateway? [type:: QUESTION] ^pair
+	- 🅰️ **ANSWER:** *2026-12-22 19:30 · 🤖 athena.k3* — Run the pair command. · [[question/pair|❓ record]]
+		- Pairing is per device.
+```
+
+Bob recognizes these bytes on every task, whatever its type. The lead is a
+[task-note stamp](capture.md#task-note-stamps); a lead with no signer means
+Bryan wrote it.
+
+A task holds at most one answer. A second one is reported as
+`duplicate_answer`. Tidy keeps both, and a writer that needs the answer
+refuses until one is removed.
+
+The answer belongs to its task, not to its notes:
+
+| Operation | The answer |
+| --- | --- |
+| [First requirement, `bob task tidy`](task-requirements.md#3-task-block-layout-and-the-notes-drawer) | Stays in its own zone and is never filed into Notes |
+| [Move](task-move.md), [archive, and restore](task-archive.md) | Travels byte for byte, and links to the task are repaired |
+| [Split](task-split.md) | Is never offered and stays on the original task |
+| [Merge](task-merge.md) | The target keeps its own; a source's answer is adopted or becomes a note |
+| [Promotion to a project](projects.md) | Becomes a `## Notes` bullet |
+| [A repeating task's next occurrence](recurring-tasks.md) | Stays with the closed occurrence |
+| [Agent requests](agents.md) | Is left out of the snapshot and of `intent_digest` |
+| [TODO counts](task-todos.md) | Never counts |
+
+Where an answer becomes a note, only the `🅰️ **ANSWER:**` marker goes. The
+stamp, text, record link, and details stay.
+
 The registry is closed. A row the classifier does not recognize is a note,
 so its dot stays honest. A new managed row needs a registry entry, shared
 vectors, and a mark before any writer emits it.
 
 ## Zones and note homes
 
-Direct children sit in seven writer zones. Zone order is a writer rule plus
+Direct children sit in eight writer zones. Zone order is a writer rule plus
 `bob task tidy`, never a validity rule; authored order inside a zone
 survives. The layout contract in [task requirements §3](task-requirements.md#3-task-block-layout-and-the-notes-drawer)
 is authoritative. Summarized:
 
 1. **Cancel Log.** First wherever a Cancel Log exists.
-2. **Managed links.** DEPENDS ON, BLOCKS, MOVED, LINKS, LINKED FROM, legacy
+2. **Answer.** The answer bullet, if any, with its details.
+3. **Managed links.** DEPENDS ON, BLOCKS, MOVED, LINKS, LINKED FROM, legacy
    Sub-projects.
-3. **SASE block.** The single direct `sase` recipe fence, if any, with its
+4. **SASE block.** The single direct `sase` recipe fence, if any, with its
    exact fence extent.
-4. **Requirements.** Each req moves with its whole subtree.
-5. **Authored.** Loose notes, nested `#task` subtasks, and direct Gmail
+5. **Requirements.** Each req moves with its whole subtree.
+6. **Authored.** Loose notes, nested `#task` subtasks, and direct Gmail
    wires, in authored order.
-6. **Drawers.** Notes first on every task, then the other drawers in
+7. **Drawers.** Notes first on every task, then the other drawers in
    authored order.
-7. **Logs.** SCHEDULE, WORK, ROTTEN, REOPEN, in their existing relative
+8. **Logs.** SCHEDULE, WORK, ROTTEN, REOPEN, in their existing relative
    order.
 
 Notes have one home per task shape ([task requirements §3](task-requirements.md#3-task-block-layout-and-the-notes-drawer)):
@@ -154,10 +194,12 @@ the classified kind, never from the line's bytes, so emoji-less legacy
 headers still get their glyph.
 
 **Hierarchy = actionability.** Loudness follows this order, asserted through
-computed ink contrast: note dot ≈ req diamond > drawer tray > link-authored
-> sase-block > log-header > link-generated > link-frozen > log-entry. Log-entry now covers
+computed ink contrast: note dot ≈ req diamond ≈ answer > drawer tray >
+link-authored > sase-block > log-header > link-generated > link-frozen >
+log-entry. Log-entry now covers
 the row text as well as its tick; links, inline code, and emoji keep their own
-color. New glyphs use
+color. The answer uses `--text-normal` at full opacity, because it is what the
+reader came for. Every other new glyph uses
 `--text-muted` or `--text-faint` plus an opacity tier, defined once as CSS
 custom properties (`--bob-anatomy-ink-*`). They are never owner-hued: hue
 stays reserved for structure (reqs, drawers).
@@ -167,6 +209,7 @@ suppressed at rest once the slot glyph shows it:
 
 - Log headers: hide the leading emoji, its VS16, and the following space.
 - Wire bullets: hide the alias's leading `✉️ `.
+- Answers: hide the leading 🅰, its VS16, and the following space.
 - Chip widgets on link lines: hide the label emoji (`🪢 linked from`
   becomes `linked from`). Live Preview and Reading view draw the same
   quiet label.
@@ -201,8 +244,8 @@ the row text already names the row, so screen readers hear it once. Wrapped
 text hangs under the text column, not under the glyph.
 
 **One marker owner per row.** Req marks keep reqs and drawer marks keep
-drawers. Anatomy marks own only `link`, `wire`, `sase-block`, `log-header`,
-and `log-entry` rows, and never paint `note`, `checklist`, `subtask`,
+drawers. Anatomy marks own only `answer`, `link`, `wire`, `sase-block`,
+`log-header`, and `log-entry` rows, and never paint `note`, `checklist`, `subtask`,
 `req`, or `drawer` rows.
 
 **Toggle.** `Toggle task anatomy marks` (body class
@@ -219,6 +262,7 @@ the shipped SVG `d` values (a circle is a `<circle>` element).
 | Mark | Path |
 | --- | --- |
 | Log-entry tick | `M8 4.6v6.8` |
+| Answer A | `M3.5 13 8 3l4.5 10 M5.1 9.5h5.8` |
 | SASE code brackets `< >` | `M6 3.5 1.5 8l4.5 4.5 M10 3.5l4.5 4.5L10 12.5` |
 | LINKS ↗ | `M4 12 12 4 M6.2 4H12v5.8` |
 | LINKED FROM ↙ | `M12 4 4 12 M4 6.2V12h5.8` |
@@ -250,6 +294,7 @@ computed ink contrast against the pane, in light and dark themes:
 
 | Tier | Rows | Ink | Opacity |
 | --- | --- | --- | --- |
+| answer | the answer bullet | `--text-normal` | `1` |
 | link-authored | DEPENDS ON, LINKS, wire | `--text-muted` | `1` |
 | sase-block | SASE recipe fence | `--text-muted` | `0.95` |
 | log-header | every log header | `--text-muted` | `0.9` |
@@ -280,10 +325,10 @@ The edges of that guarantee:
 
 ## Vectors
 
-`tests/fixtures/task_anatomy/vectors.json` (`TA1`–`TA33`) is the
+`tests/fixtures/task_anatomy/vectors.json` (`TA1`–`TA40`) is the
 authoritative role-model contract. bob-cli owns the file; plugins copy it
 byte for byte. A Rust test runs every case. Cases cover the screenshot
 task, every role in the table above, nested `#task` boundaries, fences,
 quotes, frontmatter, CRLF, mixed indentation, done and cancelled owners,
-and the note-home edges (`^prj` `## Notes`, drifted top-level notes, Event
+answers and their near misses, and the note-home edges (`^prj` `## Notes`, drifted top-level notes, Event
 Task description bullets).

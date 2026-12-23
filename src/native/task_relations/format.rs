@@ -3,13 +3,16 @@
 
 use std::collections::BTreeSet;
 
-use super::super::task_dependencies::{
-    blocks::{
-        cmp_blocks_links, direct_child_lines, is_blocks_line, is_cancel_log,
-        leading_whitespace, subtree_end,
+use super::super::{
+    task_answer::leads_managed_links,
+    task_dependencies::{
+        blocks::{
+            cmp_blocks_links, direct_child_lines, is_blocks_line,
+            leading_whitespace, subtree_end,
+        },
+        moved::is_moved_line,
+        parse::is_dependency_line,
     },
-    moved::is_moved_line,
-    parse::is_dependency_line,
 };
 use super::parse::{is_subprojects_line, links_children_of};
 use super::{KNOT_EMOJI, LINKED_FROM_LABEL, LINKS_LABEL, RELATION_SEPARATOR};
@@ -98,7 +101,7 @@ pub(crate) fn relation_insert_slot(
     let mut last_anchor = None;
     for &index in &children {
         let line = lines[index];
-        if is_cancel_log(line)
+        if leads_managed_links(line)
             || is_dependency_line(line)
             || is_blocks_line(line)
             || is_moved_line(line)

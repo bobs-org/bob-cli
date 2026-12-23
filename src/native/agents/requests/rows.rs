@@ -175,6 +175,9 @@ impl Vault<'_> {
         let mut parents = HashMap::<usize, usize>::new();
         let end = note.contents[..task.block_end].lines().count();
         for index in task.line_index + 1..end {
+            if note.answers.contains(&index) {
+                continue;
+            }
             let info = &note.scan.markdown.lines[index];
             let (parent, depth) = match info.parent {
                 Some(p) if p == task.line_index => (None, 1),

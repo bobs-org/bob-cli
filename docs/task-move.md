@@ -98,8 +98,8 @@ gets `## Tasks` appended. Moved tasks are inserted at the end of the unfenced
 `## Tasks` intake, after existing tasks, trailing prose, and the badge strip,
 and before the first real `###` status-group heading or the next `##` section.
 Fenced example tasks and headings do not count as intake. Deeper-indented
-children, nested tasks, managed child blocks, and child anchors travel with the
-selected task.
+children, nested tasks, managed child blocks, the task's
+[answer](task-anatomy.md#answer), and child anchors travel with the selected task.
 
 A task's direct `sase` fence travels with that task, including when the moved task
 contains nested task owners. Bob copies the fence bytes as authored; list-like examples,

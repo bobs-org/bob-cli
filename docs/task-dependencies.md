@@ -118,11 +118,11 @@ is a tree-close or strike/restore target.
 | Line | Owner | Writer | Slot | Recognisers that reject it |
 | --- | --- | --- | --- | --- |
 | `❌ **CANCEL LOG**` | any `#task` with a cancel history | nav cancel / decay cancel / `bob gcal sync` lifecycle cancel | first direct child | Task Link and Pomodoro scanners; section titles; Depends-On, BLOCKS, MOVED, legacy Sub-projects, Schedule Log, Work Log, and Rotten Log parsers |
-| `⛓️ **DEPENDS ON:**` | any `#task` with prerequisites | nav Depends on stage and Blocks stage (§15), capture `&` / `*` and §13.5.1 drops, reconcile R1–R10 | first direct child, or second after a first-child Cancel Log | Task Link and Pomodoro scanners; section titles; BLOCKS, MOVED, legacy Sub-projects, Schedule Log, Work Log, Rotten Log, and Cancel Log parsers; tree-close and strike/restore |
+| `⛓️ **DEPENDS ON:**` | any `#task` with prerequisites | nav Depends on stage and Blocks stage (§15), capture `&` / `*` and §13.5.1 drops, reconcile R1–R10 | first direct child, or after a leading Cancel Log and [answer](task-anatomy.md#answer) | Task Link and Pomodoro scanners; section titles; BLOCKS, MOVED, legacy Sub-projects, Schedule Log, Work Log, Rotten Log, and Cancel Log parsers; tree-close and strike/restore |
 | `🧱 **BLOCKS:**` | any open `#task` that other open tasks depend on (§14) | reconcile (authority); nav Depends-On writers; capture `&` / `*` and §13.5.1 drops | after the Depends-On subtree, else the Depends-On slot | same as Depends-On, plus the Depends-On parser (BK20) |
 | `🧱 **MOVED:**` | a closed `#task` whose closing label moved dependents ([§14.17](#1417-moved-lines)) | moving closing-label commits (capture, `bob task relate`, nav delegation); written once | after the last BLOCKS subtree, else after Depends-On, else the Depends-On slot; a later line goes after the last existing MOVED line | same as BLOCKS, plus the BLOCKS parser; mentions M2; drawer detection (managed line, not a reserved title) |
 | `🧩 **Sub-projects:**` | an active project's `^prj` | none (legacy; sync retires it into the host's `## Projects` catalog) | legacy-only; never repositioned | Task Link and Pomodoro scanners; section titles; Depends-On, BLOCKS, MOVED, Schedule Log, Work Log, Rotten Log, and Cancel Log parsers |
-| `🪢 **LINKS:**` | any `#task` with outgoing relations | nav Links stage, capture `~` / `~~` ([task-relations.md](task-relations.md) §8) | after the last direct-child subtree of Cancel Log, Depends-On, BLOCKS, MOVED, or a legacy Sub-projects row, else first | Task Link and Pomodoro scanners; section titles; Depends-On, BLOCKS, MOVED, legacy Sub-projects, Schedule Log, Work Log, Rotten Log, and Cancel Log parsers; tree-close and strike/restore |
+| `🪢 **LINKS:**` | any `#task` with outgoing relations | nav Links stage, capture `~` / `~~` ([task-relations.md](task-relations.md) §8) | after the last direct-child subtree of Cancel Log, answer, Depends-On, BLOCKS, MOVED, or a legacy Sub-projects row, else first | Task Link and Pomodoro scanners; section titles; Depends-On, BLOCKS, MOVED, legacy Sub-projects, Schedule Log, Work Log, Rotten Log, and Cancel Log parsers; tree-close and strike/restore |
 | `🪢 **LINKED FROM:**` | any writable `#task` that other tasks relate to | reconcile (authority); nav and capture courtesy writes ([task-relations.md](task-relations.md) §6–§8) | after the LINKS subtree, else in the LINKS slot | same as LINKS, plus the LINKS parser |
 | `🗓️ **SCHEDULE LOG**` | any `#task` with a schedule history | nav Task Card / Schedule, capture `%p<N>` / `%s`, `bob task reroll` | after managed-dependency lines and any legacy Sub-projects child | Task Link and Pomodoro scanners; section titles; Depends-On, BLOCKS, MOVED, legacy Sub-projects, Cancel Log, Work Log, and Rotten Log parsers |
 | `🛠️ **WORK LOG**` and its dated entries | any `#task` with work history | capture `x`, Alt+N, Ctrl+Shift+Enter unlink | after managed-dependency lines and any legacy Sub-projects child | Task Link and Pomodoro scanners; section titles; Depends-On, BLOCKS, MOVED, legacy Sub-projects, Cancel Log, Schedule Log, and Rotten Log parsers |
@@ -5765,8 +5765,8 @@ display.
 **Slot**
 
 - After the last BLOCKS subtree; else after the Depends-On subtree;
-  else the Depends-On slot (first child, or second after a
-  first-child Cancel Log).
+  else the Depends-On slot (first child, or after a leading
+  Cancel Log and answer).
 - A later line, from a fan-out or a reopen-and-re-close, goes after
   the last existing MOVED line.
 - Reuse the task's existing child indent; otherwise use the parent

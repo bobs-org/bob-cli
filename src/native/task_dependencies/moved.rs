@@ -16,7 +16,7 @@ use super::super::task_status_hooks::{
 };
 use super::block_link_spans;
 use super::blocks::{
-    direct_child_lines, is_cancel_log, leading_whitespace, sort_blocks_links,
+    direct_child_lines, first_link_line, leading_whitespace, sort_blocks_links,
     subtree_end,
 };
 
@@ -358,7 +358,7 @@ pub(crate) struct MovedInsertSlot {
 /// subtree (a fan-out or reopen-and-re-close writes one line per
 /// target), else after the last BLOCKS subtree, else after the
 /// Depends-On subtree, else the Depends-On slot (first child, or
-/// second after a first-child Cancel Log). Existing MOVED lines are
+/// after a leading Cancel Log and answer). Existing MOVED lines are
 /// never relocated. The indent reuses an existing direct child's
 /// whitespace when possible, falling back to one tab below the owner.
 pub(crate) fn moved_insert_slot(
@@ -369,11 +369,10 @@ pub(crate) fn moved_insert_slot(
     let owner = lines.get(task_line).copied().unwrap_or("");
     let parent_indent = leading_whitespace(owner).to_string();
     let fallback_indent = format!("{parent_indent}\t");
-    let first_child = direct_child_lines(lines, fenced, task_line)
-        .into_iter()
-        .next();
-    let child_indent = first_child
-        .map(|index| leading_whitespace(lines[index]).to_string())
+    let children = direct_child_lines(lines, fenced, task_line);
+    let child_indent = children
+        .first()
+        .map(|index| leading_whitespace(lines[*index]).to_string())
         .unwrap_or(fallback_indent);
 
     if let Some(last) = moved_children_of(lines, fenced, task_line).last() {
@@ -401,21 +400,8 @@ pub(crate) fn moved_insert_slot(
         };
     }
 
-    if let Some(first) = first_child {
-        if is_cancel_log(lines[first]) {
-            return MovedInsertSlot {
-                line_index: subtree_end(lines, first),
-                indent: child_indent,
-            };
-        }
-        return MovedInsertSlot {
-            line_index: first,
-            indent: child_indent,
-        };
-    }
-
     MovedInsertSlot {
-        line_index: task_line + 1,
+        line_index: first_link_line(lines, &children, task_line),
         indent: child_indent,
     }
 }

@@ -968,6 +968,13 @@ fn collect_candidates(
             {
                 child_kind = TaskChildKind::Authored;
             }
+            // Only a direct child is the answer; it stays with its question.
+            if child_kind == TaskChildKind::Answer {
+                if is_direct {
+                    continue;
+                }
+                child_kind = TaskChildKind::Authored;
+            }
             let drawer_title = drawer_header.map(|header| header.title);
             if drawer_title.is_some()
                 || matches!(
@@ -1145,6 +1152,9 @@ fn select_candidates(
                         &task_settings.global_filter,
                         &task_settings.gmail_folder,
                     );
+                if kind == TaskChildKind::Answer {
+                    return Err(error("split_managed_line", "The answer stays with its question — split a note or drawer entry instead"));
+                }
                 if matches!(
                     kind,
                     TaskChildKind::ManagedLink(_)

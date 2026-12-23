@@ -3791,6 +3791,85 @@
           "path": "db.md"
         }
       }
+    },
+    {
+      "id": "SP78",
+      "title": "the answer is not splittable",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task How do I pair? ^pair\n  - 🅰️ **ANSWER:** *2026-12-22 19:30* — Run the pair command. · [[question/pair|❓ record]]\n    - Pairing is per device.\n"
+        },
+        "owner": {
+          "line": 1,
+          "path": "db.md"
+        },
+        "selection": {
+          "kind": "cursor",
+          "line": 2
+        },
+        "today": "2026-12-22",
+        "settings": {
+          "inbox_route": "inbox.md",
+          "linked_from_lines": true,
+          "linked_from_mentions": true
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "split_managed_line",
+        "message": "The answer stays with its question — split a note or drawer entry instead"
+      }
+    },
+    {
+      "id": "SP79",
+      "title": "a count split skips the answer and leaves it on the original task",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task How do I pair? ^pair\n  - Document the flags ^flags\n  - 🅰️ **ANSWER:** *2026-12-22 19:30* — Run the pair command. · [[question/pair|❓ record]]\n    - Pairing is per device.\n  - Try the laptop ^laptop\n"
+        },
+        "owner": {
+          "line": 1,
+          "path": "db.md"
+        },
+        "selection": {
+          "kind": "count",
+          "line": 2,
+          "count": 2
+        },
+        "today": "2026-12-22",
+        "settings": {
+          "inbox_route": "inbox.md",
+          "linked_from_lines": true,
+          "linked_from_mentions": true
+        }
+      },
+      "expect": {
+        "ok": true,
+        "files": {
+          "db.md": "- [ ] #task How do I pair? ^pair\n  - [[#^flags|Document the flags]]\n  - 🅰️ **ANSWER:** *2026-12-22 19:30* — Run the pair command. · [[question/pair|❓ record]]\n    - Pairing is per device.\n  - [[#^laptop|Try the laptop]]\n- [ ] #task Document the flags [created:: 2026-12-22] ^flags\n  - 🪢 **LINKED FROM:** [[#^pair]] (💬 mentions)\n- [ ] #task Try the laptop [created:: 2026-12-22] ^laptop\n  - 🪢 **LINKED FROM:** [[#^pair]] (💬 mentions)\n"
+        },
+        "tasks": [
+          {
+            "path": "db.md",
+            "block_id": "flags",
+            "title": "Document the flags",
+            "anchor_reused": true,
+            "child_lines": 0
+          },
+          {
+            "path": "db.md",
+            "block_id": "laptop",
+            "title": "Try the laptop",
+            "anchor_reused": true,
+            "child_lines": 0
+          }
+        ],
+        "cursor": {
+          "path": "db.md",
+          "line": 6
+        },
+        "notice": "✂ Split 2 notes into tasks · ◯ Document the flags · ◯ Try the laptop"
+      }
     }
   ]
 }

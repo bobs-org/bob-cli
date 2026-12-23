@@ -14,8 +14,10 @@ use super::{
         note_tasks::NoteTaskSettings,
         project_dependencies, projects,
         req_instants::OwnerReqGate,
-        task_block_layout::{self, ReqTarget},
-        task_children, task_complete,
+        task_answer,
+        task_block_layout::{self, ReqTarget, TaskBlock},
+        task_children::{self, TaskChildKind},
+        task_complete,
         task_dependencies::inline_code_spans,
         task_locator::{self, LocatedTask},
         task_move::{
@@ -35,8 +37,20 @@ struct SourceWork {
     prepared: PreparedSource,
     located: LocatedTask,
     start_offset: usize,
-    child_ranges: Vec<LineRange>,
-    child_fragments: Vec<(String, String)>,
+    payload: SourcePayload,
+}
+
+/// What one source hands to the destination.
+#[derive(Default)]
+struct SourcePayload {
+    /// Copied line ranges of the source note, the answer excluded when the
+    /// target adopts it.
+    ranges: Vec<LineRange>,
+    /// The text of each range, with the source's indent unit.
+    fragments: Vec<(String, String)>,
+    /// The answer the target adopts, with the source's indent unit.
+    answer: Option<(String, String)>,
+    moved_notes: usize,
 }
 
 struct RawPayload {
@@ -256,6 +270,54 @@ fn task_merge_sase_recipe(
     Ok((target_recipe, selected.map(|(recipe, _)| recipe)))
 }
 
+/// The source whose answer the target task adopts, as an index into
+/// `sources`: the first open source that holds one, when the target is a
+/// question with no answer of its own. Refuses when that source holds two.
+fn adopted_answer_source(
+    snapshot: &VaultSnapshot,
+    target: &LocatedTask,
+    sources: &[SourceWork],
+    context: &MergeContext<'_>,
+) -> Result<Option<usize>, MergeError> {
+    if !context.target_is_question {
+        return Ok(None);
+    }
+    let block_of = |located: &LocatedTask| {
+        Ok::<_, MergeError>(TaskBlock::read(
+            note_contents(snapshot, &located.path)?,
+            &located.task,
+            &context.task_settings.global_filter,
+            &context.task_settings.gmail_folder,
+        ))
+    };
+    if block_of(target)?
+        .children
+        .iter()
+        .any(|child| child.kind == TaskChildKind::Answer)
+    {
+        return Ok(None);
+    }
+    for (index, source) in sources.iter().enumerate() {
+        if source.prepared.disposition == SourceDisposition::Closed {
+            continue;
+        }
+        let block = block_of(&source.located)?;
+        let answer = block.answer().map_err(|refusal| {
+            MergeError::new(
+                refusal.code,
+                format!(
+                    "^{} has two answers; remove one before merging it into a question",
+                    source.prepared.block_id
+                ),
+            )
+        })?;
+        if answer.is_some() {
+            return Ok(Some(index));
+        }
+    }
+    Ok(None)
+}
+
 /// Validate source identities and structural relationships for the complete
 /// request, including sources that are already closed. This deliberately does
 /// not resolve or create the destination container, so an unchanged retry can
@@ -340,8 +402,7 @@ pub(crate) fn validate_merge_request(
             },
             start_offset: line_start_offset(&lines, located.task.line_index),
             located,
-            child_ranges: Vec::new(),
-            child_fragments: Vec::new(),
+            payload: SourcePayload::default(),
         });
     }
 
@@ -378,11 +439,13 @@ pub(crate) fn validate_merge_request(
         && let Some(target) = target_task.as_ref()
     {
         task_merge_sase_recipe(snapshot, target, &sources, context)?;
+        adopted_answer_source(snapshot, target, &sources, context)?;
     }
     for source in &sources {
         source_payload(
             note_contents(snapshot, &source.located.path)?,
             &source.located,
+            false,
             context,
         )?;
     }
@@ -478,8 +541,7 @@ pub(crate) fn prepare_task_merge(
             prepared,
             located,
             start_offset,
-            child_ranges: Vec::new(),
-            child_fragments: Vec::new(),
+            payload: SourcePayload::default(),
         });
     }
 
@@ -517,32 +579,43 @@ pub(crate) fn prepare_task_merge(
     // Resolve destination relationships before inspecting source children so a
     // target nested in a source gets its specific refusal rather than the
     // broader open-subtasks refusal.
-    for source in &mut sources {
-        if source.prepared.disposition == SourceDisposition::Closed {
-            continue;
-        }
-        let (child_ranges, child_fragments, moved_notes) = source_payload(
-            note_contents(snapshot, &source.located.path)?,
-            &source.located,
-            context,
-        )?;
-        source.prepared.moved_lines = child_ranges
-            .iter()
-            .map(|range| range.end.saturating_sub(range.start))
-            .sum();
-        source.prepared.moved_notes = moved_notes;
-        source.child_ranges = child_ranges;
-        source.child_fragments = child_fragments;
-    }
-
     let mut destination = initial_destination;
-    let note_index = context
-        .note_index
-        .with_additional(snapshot.notes.keys().cloned());
     let task_destination = matches!(
         &destination.container.kind,
         super::types::PreparedContainerKind::Task
     );
+    let adopted = match target_task.as_ref() {
+        Some(target) if task_destination => {
+            adopted_answer_source(snapshot, target, &sources, context)?
+        }
+        _ => None,
+    };
+    for (index, source) in sources.iter_mut().enumerate() {
+        if source.prepared.disposition == SourceDisposition::Closed {
+            continue;
+        }
+        let payload = source_payload(
+            note_contents(snapshot, &source.located.path)?,
+            &source.located,
+            adopted == Some(index),
+            context,
+        )?;
+        source.prepared.moved_lines = payload
+            .ranges
+            .iter()
+            .map(|range| range.end.saturating_sub(range.start))
+            .sum::<usize>()
+            + payload
+                .answer
+                .as_ref()
+                .map_or(0, |(answer, _)| answer.lines().count());
+        source.prepared.moved_notes = payload.moved_notes;
+        source.payload = payload;
+    }
+
+    let note_index = context
+        .note_index
+        .with_additional(snapshot.notes.keys().cloned());
     if task_destination {
         let target = target_task.as_ref().ok_or_else(|| {
             MergeError::new("merge_container_failed", "task target is missing")
@@ -578,8 +651,7 @@ pub(crate) fn prepare_task_merge(
     let mut prepared_payloads = Vec::with_capacity(raw_payloads.len());
     let mut payload_link_count = 0;
     let mut payload_dependency_count = 0;
-    for raw in &raw_payloads {
-        let source = &sources[raw.source_index];
+    let mut copy_text = |source: &SourceWork, text: &str| {
         let source_target =
             vault_relative_link_target(&source.prepared.path, "merge source")
                 .map_err(|error| {
@@ -594,8 +666,7 @@ pub(crate) fn prepare_task_merge(
                     .collect::<BTreeSet<_>>()
             })
             .unwrap_or_default();
-        let sanitized =
-            sanitize_copied_payload(&raw.contents, context.task_settings);
+        let sanitized = sanitize_copied_payload(text, context.task_settings);
         let repaired = transplant::repair_moved_fragment(
             &sanitized,
             &source.prepared.path,
@@ -607,12 +678,24 @@ pub(crate) fn prepare_task_merge(
         );
         payload_link_count += repaired.link_count;
         payload_dependency_count += repaired.dependency_count;
+        Ok::<_, MergeError>(repaired.contents)
+    };
+    for raw in &raw_payloads {
         prepared_payloads.push(PreparedPayload {
             source_index: raw.source_index,
             source_path: raw.source_path.clone(),
-            contents: repaired.contents,
+            contents: copy_text(&sources[raw.source_index], &raw.contents)?,
         });
     }
+    let adopted_answer = sources
+        .iter()
+        .find_map(|source| {
+            let (answer, source_unit) = source.payload.answer.as_ref()?;
+            let block =
+                relative_answer(answer, source_unit, &destination.child_unit);
+            Some(copy_text(source, &block).map(|block| (source, block)))
+        })
+        .transpose()?;
 
     let (destination_postimage, insertion_origins) = if task_destination {
         let target = target_task.as_ref().ok_or_else(|| {
@@ -674,7 +757,31 @@ pub(crate) fn prepare_task_merge(
             });
             offset += line_count;
         }
-        (write.updated, origins)
+        let mut updated = write.updated;
+        if let Some((source, answer)) = &adopted_answer {
+            let write = task_block_layout::insert_answer(
+                &updated,
+                target.task.line_index,
+                answer,
+                context.task_settings,
+            )
+            .map_err(|refusal| {
+                MergeError::new(refusal.code, refusal.message)
+            })?;
+            for origin in &mut origins {
+                if origin.start_line >= write.first_line {
+                    origin.start_line += write.line_count;
+                }
+            }
+            origins.push(super::types::PayloadInsertion {
+                source_path: source.prepared.path.clone(),
+                source_block_id: source.prepared.block_id.clone(),
+                start_line: write.first_line,
+                line_count: write.line_count,
+            });
+            updated = write.updated;
+        }
+        (updated, origins)
     } else {
         let fragments: Vec<String> = prepared_payloads
             .iter()
@@ -760,11 +867,15 @@ pub(crate) fn prepare_task_merge(
     })
 }
 
+/// Read what `source` hands over. With `adopt_answer` its answer bullet is
+/// set apart for the target; otherwise the answer is copied as an ordinary
+/// note.
 fn source_payload(
     contents: &str,
     source: &LocatedTask,
+    adopt_answer: bool,
     context: &MergeContext<'_>,
-) -> Result<(Vec<LineRange>, Vec<(String, String)>, usize), MergeError> {
+) -> Result<SourcePayload, MergeError> {
     let lines = capture::line_spans(contents);
     let tasks = note_tasks::scan(contents, context.task_settings);
     if let Some(refusal) = open_subtasks_refusal(
@@ -806,14 +917,16 @@ fn source_payload(
     // Direct list roots define the boundaries of managed child blocks, but
     // authored bytes also include continuations before the first root and
     // paragraphs, tables, or fences with no wrapper bullet. Copy the whole
-    // task body, skipping direct managed roots and owned SASE fence ranges.
+    // task body, skipping direct managed roots, owned SASE fence ranges, and
+    // an answer the target adopts.
     let body_start = source.task.line_index + 1;
     let mut ranges = Vec::new();
     let mut cursor = body_start;
+    let mut answer_range = None;
     for (offset, child) in children.iter().enumerate() {
-        let is_sase_block =
-            matches!(child.kind, task_children::TaskChildKind::SaseBlock);
-        if !child.kind.is_managed() && !is_sase_block {
+        let is_sase_block = matches!(child.kind, TaskChildKind::SaseBlock);
+        let is_adopted = adopt_answer && child.kind == TaskChildKind::Answer;
+        if !child.kind.is_managed() && !is_sase_block && !is_adopted {
             continue;
         }
         let end = if is_sase_block {
@@ -836,6 +949,12 @@ fn source_payload(
             });
         }
         cursor = cursor.max(end);
+        if is_adopted {
+            answer_range = Some(LineRange {
+                start: child.line_index,
+                end,
+            });
+        }
     }
     if cursor < end_line {
         ranges.push(LineRange {
@@ -844,28 +963,57 @@ fn source_payload(
         });
     }
 
+    let cut = |range: &LineRange| {
+        transplant::cut_line_range(contents, range).ok_or_else(|| {
+            MergeError::new(
+                "merge_source_structure",
+                format!(
+                    "could not read child block of ^{}",
+                    source.task.block_id.as_deref().unwrap_or("?")
+                ),
+            )
+        })
+    };
+    let answer = answer_range
+        .as_ref()
+        .map(|range| {
+            // Blank lines under the answer separate it from the next row.
+            let text = cut(range)?;
+            Ok::<_, MergeError>((
+                text.trim_end().to_string(),
+                source_unit.clone(),
+            ))
+        })
+        .transpose()?;
+    let answer_heads: BTreeSet<usize> = children
+        .iter()
+        .filter(|child| child.kind == TaskChildKind::Answer)
+        .map(|child| child.line_index)
+        .collect();
     let mut fragments = Vec::new();
     for range in &ranges {
-        let fragment =
-            transplant::cut_line_range(contents, range).ok_or_else(|| {
-                MergeError::new(
-                    "merge_source_structure",
-                    format!(
-                        "could not read child block of ^{}",
-                        source.task.block_id.as_deref().unwrap_or("?")
-                    ),
-                )
-            })?;
+        let mut fragment = cut(range)?;
+        if answer_heads.range(range.start..range.end).next().is_some() {
+            fragment = fragment
+                .split_inclusive('\n')
+                .enumerate()
+                .map(|(offset, line)| {
+                    if answer_heads.contains(&(range.start + offset)) {
+                        task_answer::answer_as_note(line)
+                    } else {
+                        line.to_string()
+                    }
+                })
+                .collect();
+        }
         fragments.push((fragment, source_unit.clone()));
     }
     let authored_roots = children
         .iter()
         .filter(|child| {
             !child.kind.is_managed()
-                && !matches!(
-                    child.kind,
-                    task_children::TaskChildKind::SaseBlock
-                )
+                && !matches!(child.kind, TaskChildKind::SaseBlock)
+                && !(adopt_answer && child.kind == TaskChildKind::Answer)
         })
         .count();
     let moved_notes = if authored_roots > 0 {
@@ -878,7 +1026,30 @@ fn source_payload(
     } else {
         0
     };
-    Ok((ranges, fragments, moved_notes))
+    Ok(SourcePayload {
+        ranges,
+        fragments,
+        answer,
+        moved_notes,
+    })
+}
+
+/// The adopted answer as one relative block: no indent on its first line,
+/// and `child_unit` for each level beneath it.
+fn relative_answer(
+    answer: &str,
+    source_unit: &str,
+    child_unit: &str,
+) -> String {
+    let indent = first_fragment_indent(answer).unwrap_or_default();
+    transplant::rebase_fragment(
+        answer,
+        &indent,
+        "",
+        source_unit,
+        child_unit,
+        true,
+    )
 }
 
 fn build_payloads(
@@ -895,7 +1066,7 @@ fn build_payloads(
             "{}- {}{ending}",
             destination.title_indent, source.prepared.title
         );
-        for (fragment, source_unit) in &source.child_fragments {
+        for (fragment, source_unit) in &source.payload.fragments {
             let child_indent = first_fragment_indent(fragment)
                 .unwrap_or_else(|| source_unit.clone());
             let rebased = transplant::rebase_fragment(
@@ -934,7 +1105,7 @@ fn build_req_payloads(
             continue;
         }
         let mut group = format!("- [ ] {}", source.prepared.title);
-        for (fragment, source_unit) in &source.child_fragments {
+        for (fragment, source_unit) in &source.payload.fragments {
             let source_indent = first_fragment_indent(fragment)
                 .unwrap_or_else(|| source_unit.clone());
             let rebased = transplant::rebase_fragment(

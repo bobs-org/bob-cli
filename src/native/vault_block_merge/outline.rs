@@ -58,6 +58,8 @@ pub(super) enum Role {
     Task(char),
     Requirement,
     Wire,
+    /// The task's one answer bullet.
+    Answer,
     /// The task's own SASE recipe fence.
     Sase,
     Drawer(String),
@@ -123,6 +125,7 @@ impl Node {
             (Kind::Section(level), _) => {
                 Some(format!("section {level} {}", self.title))
             }
+            (_, Role::Answer) => Some("answer".to_string()),
             (_, Role::Sase) => Some("sase".to_string()),
             (_, Role::Drawer(key)) => Some(format!("drawer {key}")),
             (_, Role::Log(kind)) => Some(format!("log {kind:?}")),
@@ -465,7 +468,12 @@ impl Builder<'_> {
                 TaskChildKind::Drawer { title } => Role::Drawer(
                     crate::native::capture_drawers::drawer_key(&title),
                 ),
-                TaskChildKind::Authored
+                // Answer text deeper in a task is an ordinary note.
+                TaskChildKind::Answer if self.nodes[parent].is_task() => {
+                    Role::Answer
+                }
+                TaskChildKind::Answer
+                | TaskChildKind::Authored
                 | TaskChildKind::SaseBlock
                 | TaskChildKind::NestedTask { .. } => Role::Plain,
             };

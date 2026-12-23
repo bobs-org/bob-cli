@@ -1,6 +1,6 @@
 //! Pure requirement line writers: drop, restore, the Ctrl+] note/req toggle,
 //! and first-requirement insertion (`docs/task-requirements.md` §2, §3, §5).
-//! Zone 3 SASE set/replace/clear lives in [`super::sase`] and is re-exported
+//! Zone 4 SASE set/replace/clear lives in [`super::sase`] and is re-exported
 //! here so later writers share one refusal type.
 //!
 //! Each writer takes the whole note, a [`ReqTarget`] naming the line and the
@@ -63,7 +63,7 @@ impl WriteRefusal {
     }
 }
 
-type Written<T> = Result<T, WriteRefusal>;
+pub(super) type Written<T> = Result<T, WriteRefusal>;
 
 /// A line a writer acts on, with the exact text it expects to find there. A
 /// moved or edited line refuses as `req_stale` instead of writing elsewhere.
@@ -500,6 +500,7 @@ fn req_to_note(
                     let label = match other {
                         TaskChildKind::Drawer { .. } => "drawer",
                         TaskChildKind::Wire => "Gmail wire",
+                        TaskChildKind::Answer => "answer",
                         TaskChildKind::NestedTask { .. } => {
                             "nested task"
                         }
@@ -573,6 +574,15 @@ fn note_to_req(
     };
     match kind {
         TaskChildKind::Authored => {}
+        // Answer text below a requirement or in a drawer is a plain note.
+        TaskChildKind::Answer
+            if nearest_shallower_list_item_parent(
+                &lines,
+                target.line_index,
+            )
+            .is_some_and(|parent| {
+                find_task(contents, parent, settings).is_none()
+            }) => {}
         // A checkbox that is no req by structure is an ordinary checklist.
         TaskChildKind::Requirement { .. } => return Err(refuse_parent()),
         _ => {

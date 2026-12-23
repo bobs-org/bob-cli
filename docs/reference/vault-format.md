@@ -160,6 +160,7 @@ Relations never block or count as Pomodoro Task Links. Committing configured
 labels cancels or completes their source, or merges it into the target.
 
 Other recognized managed direct children (closed registry): `❌ **CANCEL LOG**`,
+`🅰️ **ANSWER:**` ([the answer](../task-anatomy.md#answer)),
 `🧱 **BLOCKS:**`, frozen `🧱 **MOVED:**`, legacy `🧩 **Sub-projects:**` on `^prj` (retired),
 `🪢 **LINKS:**`, `🪢 **LINKED FROM:**`, `🗓️ **SCHEDULE LOG**`,
 `🛠️ **WORK LOG**`, `🥀 **ROTTEN LOG**`, `📬 **REOPEN LOG**`.

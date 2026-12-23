@@ -545,7 +545,8 @@ an `[x]` row, and a carried `[>]` stub becomes a `## Notes` line verbatim.
 A requirement's [task-note stamp](capture.md#task-note-stamps) is dropped from
 its new title.
 Loose notes and the Notes drawer merge into one `## Notes` section, even on
-requirement-less tasks. A bold drawer becomes a `##` section that keeps its
+requirement-less tasks. The task's [answer](task-anatomy.md#answer) becomes a
+`## Notes` bullet without its marker. A bold drawer becomes a `##` section that keeps its
 authored title byte for byte (`API Design`, `C++ Notes`, `Q1: Goals`, `Café`),
 including an eligible empty drawer. Plain uppercase bullets remain tasks or
 notes and do not create sections. Unmarked children — images and Gmail

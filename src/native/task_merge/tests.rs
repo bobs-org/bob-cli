@@ -52,6 +52,30 @@ fn prepare_at(
     close_minute: Option<chrono::NaiveDateTime>,
     target_born_in_gesture: bool,
 ) -> Result<PreparedMerge, MergeError> {
+    prepare_with(
+        snapshot,
+        request,
+        close_minute,
+        target_born_in_gesture,
+        false,
+    )
+}
+
+/// [`prepare`] into a target the caller knows is a question task.
+fn prepare_into_question(
+    snapshot: &VaultSnapshot,
+    request: &MergeRequest,
+) -> Result<PreparedMerge, MergeError> {
+    prepare_with(snapshot, request, None, false, true)
+}
+
+fn prepare_with(
+    snapshot: &VaultSnapshot,
+    request: &MergeRequest,
+    close_minute: Option<chrono::NaiveDateTime>,
+    target_born_in_gesture: bool,
+    target_is_question: bool,
+) -> Result<PreparedMerge, MergeError> {
     let settings = note_tasks::read_settings(Path::new("/no-bob-vault"));
     let note_index = NoteIndex::from_paths(snapshot.notes.keys().cloned());
     let catalog = BTreeMap::new();
@@ -60,6 +84,7 @@ fn prepare_at(
         stamp: "2026-11-03 14:32".to_string(),
         close_minute,
         target_born_in_gesture,
+        target_is_question,
         daily_path: PathBuf::from("daily/2026-11-03.md"),
         daily_read: DailyNoteReadState::NotRead,
         task_settings: &settings,
@@ -92,6 +117,7 @@ fn plan_with_policy(
         stamp: "2026-11-03 14:32".to_string(),
         close_minute: None,
         target_born_in_gesture: false,
+        target_is_question: false,
         daily_path: PathBuf::from("daily/2026-11-03.md"),
         daily_read: DailyNoteReadState::NotRead,
         task_settings: &settings,
@@ -211,6 +237,7 @@ fn assert_planner_invariants(
         stamp: "2026-11-03 14:32".to_string(),
         close_minute: None,
         target_born_in_gesture: false,
+        target_is_question: false,
         daily_path: PathBuf::from("daily/2026-11-03.md"),
         daily_read: DailyNoteReadState::NotRead,
         task_settings: &settings,
@@ -505,7 +532,7 @@ fn mg1_title_only_source_lands_as_one_requirement() {
 }
 
 #[test]
-fn merge_sase_recipe_adopts_once_in_zone_three_and_stays_out_of_req_copy() {
+fn merge_sase_recipe_adopts_once_in_its_zone_and_stays_out_of_req_copy() {
     let snapshot = snapshot(&[
         (
             "src.md",
@@ -2011,6 +2038,7 @@ fn retire_with_policies(
         stamp: "2026-11-03 14:32".to_string(),
         close_minute: None,
         target_born_in_gesture: false,
+        target_is_question: false,
         daily_path: PathBuf::from("daily/2026-11-03.md"),
         daily_read: DailyNoteReadState::NotRead,
         task_settings: &settings,
@@ -2057,6 +2085,7 @@ fn classify(
         stamp: "2026-11-03 14:32".to_string(),
         close_minute: None,
         target_born_in_gesture: false,
+        target_is_question: false,
         daily_path: PathBuf::from("daily/2026-11-03.md"),
         daily_read: DailyNoteReadState::NotRead,
         task_settings: &settings,
@@ -4236,5 +4265,208 @@ fn dependent_move_extract_preserves_merge_bytes_and_refusals() {
     assert_eq!(
         section_error.message,
         "“Dependent” waits on ^dep; merge into a task so it can wait there"
+    );
+}
+
+// --- answers ---------------------------------------------------------------
+
+const ANSWERED: &str = concat!(
+    "- [ ] #task How do I pair? ^src\n",
+    "  - Loose note\n",
+    "  - 🅰️ **ANSWER:** *2026-12-22 19:30* — Run [[#^other]]. · [[question/pair|❓ record]] ^ans\n",
+    "    - Pairing is per device.\n",
+    "\n",
+    "  - Later note\n",
+    "- [ ] #task Other ^other\n",
+);
+
+fn into_task(sources: &[&str]) -> MergeRequest {
+    request(sources, MergeContainer::Task(locator("dest:dest")))
+}
+
+#[test]
+fn mg30_a_question_with_no_answer_adopts_the_sources_answer() {
+    let before = snapshot(&[
+        ("src.md", ANSWERED),
+        (
+            "dest.md",
+            concat!(
+                "- [ ] #task Pairing? [type:: QUESTION] ^dest\n",
+                "\t- Existing note\n",
+                "\t- ❌ **CANCEL LOG**\n",
+                "\t\t- *2026-11-01* — earlier\n",
+            ),
+        ),
+    ]);
+    let merged = prepare_into_question(&before, &into_task(&["src:src"]))
+        .expect("adopt the answer");
+    let destination = post(&merged, "dest.md");
+    assert_eq!(
+        destination,
+        concat!(
+            "- [ ] #task Pairing? [type:: QUESTION] ^dest\n",
+            "\t- ❌ **CANCEL LOG**\n",
+            "\t\t- *2026-11-01* — earlier\n",
+            "\t- 🅰️ **ANSWER:** *2026-12-22 19:30* — Run [[src#^other]]. · [[question/pair|❓ record]]\n",
+            "\t\t- Pairing is per device.\n",
+            "\t- [ ] How do I pair?\n",
+            "\t\t- Loose note\n",
+            "\t\t- Later note\n",
+            "\t- **Notes**\n",
+            "\t\t- Existing note\n",
+        )
+    );
+    // Every inserted line keeps its source, and the answer is no moved note.
+    let owned: Vec<&str> = merged
+        .insertion_origins
+        .iter()
+        .flat_map(|origin| {
+            destination
+                .lines()
+                .skip(origin.start_line)
+                .take(origin.line_count)
+        })
+        .collect();
+    assert_eq!(
+        owned,
+        vec![
+            "\t- [ ] How do I pair?",
+            "\t\t- Loose note",
+            "\t\t- Later note",
+            "\t- 🅰️ **ANSWER:** *2026-12-22 19:30* — Run [[src#^other]]. · [[question/pair|❓ record]]",
+            "\t\t- Pairing is per device.",
+        ]
+    );
+    assert_eq!(merged.sources[0].moved_notes, 2);
+    assert_eq!(
+        before.notes[Path::new("src.md")],
+        ANSWERED,
+        "the source keeps its own answer"
+    );
+}
+
+#[test]
+fn mg31_a_question_keeps_its_own_answer() {
+    let before = snapshot(&[
+        ("src.md", ANSWERED),
+        (
+            "dest.md",
+            "- [ ] #task Pairing? ^dest\n\t- 🅰️ **ANSWER:** Mine.\n\t\t- My detail.\n",
+        ),
+    ]);
+    let merged = prepare_into_question(&before, &into_task(&["src:src"]))
+        .expect("keep the target's answer");
+    assert_eq!(
+        post(&merged, "dest.md"),
+        concat!(
+            "- [ ] #task Pairing? ^dest\n",
+            "\t- 🅰️ **ANSWER:** Mine.\n",
+            "\t\t- My detail.\n",
+            "\t- [ ] How do I pair?\n",
+            "\t\t- Loose note\n",
+            "\t\t- *2026-12-22 19:30* — Run [[src#^other]]. · [[question/pair|❓ record]]\n",
+            "\t\t\t- Pairing is per device.\n",
+            "\n",
+            "\t\t- Later note\n",
+        )
+    );
+}
+
+#[test]
+fn mg32_a_target_that_is_no_question_gets_the_answer_as_a_note() {
+    let note = "*2026-12-22 19:30* — Run [[src#^other]]. · [[question/pair|❓ record]]\n";
+    let before = snapshot(&[
+        ("src.md", ANSWERED),
+        ("dest.md", "- [ ] #task Target ^dest\n"),
+        (
+            "areas/work.md",
+            "---\ntype: [[area]]\n---\n## Future Work\n",
+        ),
+    ]);
+    let drawer = |text: &str| DrawerSelector {
+        text: text.to_string(),
+        exact: true,
+    };
+    for (path, target) in [
+        ("dest.md", MergeContainer::Task(locator("dest:dest"))),
+        (
+            "dest.md",
+            MergeContainer::Drawer(locator("dest:dest"), drawer("Notes")),
+        ),
+        (
+            "areas/work.md",
+            MergeContainer::Section {
+                note: "areas/work".to_string(),
+                selector: drawer("Future Work"),
+            },
+        ),
+    ] {
+        let merged = prepare(&before, &request(&["src:src"], target.clone()))
+            .expect("copy the answer as a note");
+        let destination = post(&merged, path);
+        assert!(!destination.contains("**ANSWER:**"), "{destination}");
+        assert!(destination.contains(&format!("- {note}")), "{destination}");
+        assert!(destination.contains("- Pairing is per device."));
+        assert_eq!(merged.sources[0].moved_notes, 3);
+
+        // Only a task target can hold an answer, whatever the caller knows.
+        if !matches!(target, MergeContainer::Task(_)) {
+            let question =
+                prepare_into_question(&before, &request(&["src:src"], target))
+                    .expect("drawers and sections never adopt");
+            assert_eq!(post(&question, path), destination);
+        }
+    }
+}
+
+#[test]
+fn mg33_a_source_with_two_answers_refuses_only_when_one_would_be_adopted() {
+    let twice = "- [ ] #task How? ^src\n\t- 🅰️ **ANSWER:** One.\n\t- 🅰️ **ANSWER:** Two.\n";
+    let before = snapshot(&[
+        ("src.md", twice),
+        ("dest.md", "- [ ] #task Pairing? ^dest\n"),
+    ]);
+    let refusal = prepare_into_question(&before, &into_task(&["src:src"]))
+        .expect_err("two answers cannot be adopted");
+    assert_eq!(refusal.code, "duplicate_answer");
+    assert!(refusal.message.contains("^src"), "{}", refusal.message);
+
+    let merged =
+        prepare(&before, &into_task(&["src:src"])).expect("both become notes");
+    assert_eq!(
+        post(&merged, "dest.md"),
+        "- [ ] #task Pairing? ^dest\n\t- [ ] How?\n\t\t- One.\n\t\t- Two.\n"
+    );
+}
+
+#[test]
+fn mg34_the_first_answered_source_wins_and_the_rest_become_notes() {
+    let before = snapshot(&[
+        ("none.md", "- [ ] #task Zero ^none\n"),
+        (
+            "one.md",
+            "- [ ] #task One ^one\n\t- 🅰️ **ANSWER:** First.\n",
+        ),
+        (
+            "two.md",
+            "- [ ] #task Two ^two\n\t- 🅰️ **ANSWER:** Second.\n",
+        ),
+        ("dest.md", "- [ ] #task Pairing? ^dest\n"),
+    ]);
+    let merged = prepare_into_question(
+        &before,
+        &into_task(&["none:none", "one:one", "two:two"]),
+    )
+    .expect("adopt the first answer");
+    assert_eq!(
+        post(&merged, "dest.md"),
+        concat!(
+            "- [ ] #task Pairing? ^dest\n",
+            "\t- 🅰️ **ANSWER:** First.\n",
+            "\t- [ ] Zero\n",
+            "\t- [ ] One\n",
+            "\t- [ ] Two\n",
+            "\t\t- Second.\n",
+        )
     );
 }

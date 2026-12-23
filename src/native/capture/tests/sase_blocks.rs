@@ -1,4 +1,4 @@
-//! Planner and commit tests for `capture-edits` (Zone 3 `sase` block edits).
+//! Planner and commit tests for `capture-edits` (Zone 4 `sase` block edits).
 use super::*;
 use crate::native::env::TestEnvGuard;
 use std::ffi::OsStr;
@@ -310,7 +310,7 @@ fn new_task_inserts_recipe_once_in_zone3_after_reqs_notes_links_and_fences() {
     let notes_pos = ship_block
         .find("- **Notes**")
         .unwrap_or_else(|| panic!("missing Notes in:\n{ship_block}"));
-    // Canonical order: Zone 2 ManagedLinks < Zone 3 SaseBlock < Zone 4 Reqs < Zone 5 Authored Notes.
+    // Canonical order: Zone 3 ManagedLinks < Zone 4 SaseBlock < Zone 5 Reqs < Zone 6 Authored Notes.
     assert!(depends_pos < sase_pos, "{ship_block}");
     assert!(blocks_pos < sase_pos, "{ship_block}");
     assert!(links_pos < sase_pos, "{ship_block}");
@@ -902,7 +902,7 @@ fn new_pomodoro_and_crlf_existing_edits_preserve_zone3_and_endings() {
         setup_vault(&dir, &[("work.md", initial_work), (day_rel, initial_day)]);
     let _env = base_env(&cfg, None);
 
-    // New Pomodoro task with %sase: links today's Pomodoro and places recipe in Zone 3.
+    // New Pomodoro task with %sase: links today's Pomodoro and places recipe in Zone 4.
     let (_p, _c, after_pomo) = preview_matches_commit(
         &vault,
         "work.md",

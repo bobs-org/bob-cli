@@ -240,8 +240,8 @@ not-a-line for the others' lines (LK19, MC15).
 ```
 
 - **Slots.** LINKS goes after the last direct-child subtree of Cancel
-  Log, Depends-On, BLOCKS, MOVED, or a legacy Sub-projects row. Otherwise it is the first
-  direct child (the second after a first-child Cancel Log). LINKED
+  Log, answer, Depends-On, BLOCKS, MOVED, or a legacy Sub-projects row. Otherwise it is the first
+  direct child. LINKED
   FROM goes after the LINKS subtree when one exists, otherwise in the
   LINKS slot.
   - Reuse the task's existing child indent, otherwise use the parent
@@ -3122,11 +3122,11 @@ S's BLOCKS line is removed by the move itself and only MOVED remains.
   links. A malformed line is still a managed line for exclusion
   purposes; every verdict except not-a-line counts.
 - **Slot:** after the last BLOCKS subtree; else after the Depends-On
-  subtree; else the Depends-On slot (first child, or second after a
-  first-child Cancel Log). A later line, from a fan-out or a
+  subtree; else the Depends-On slot (first child, or after a leading
+  Cancel Log and [answer](task-anatomy.md#answer)). A later line, from a fan-out or a
   reopen-and-re-close, goes after the last existing MOVED line. The
   LINKS slot rule ([§4](#4-slot-and-order)) extends to "after the
-  last subtree of Cancel Log, Depends-On, BLOCKS, MOVED, or legacy
+  last subtree of Cancel Log, answer, Depends-On, BLOCKS, MOVED, or legacy
   Sub-projects". Existing lines are never moved.
 - **Frozen:** written once by the closing commit. Reconcile and every
   writer leave it alone. `bob task archive`, `bob task move`, and

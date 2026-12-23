@@ -55,6 +55,7 @@ pub(crate) enum AnatomyRole {
     Req,
     SaseBlock,
     Drawer,
+    Answer,
     Note,
     Checklist,
     Link,
@@ -70,6 +71,7 @@ impl AnatomyRole {
             Self::Req => "req",
             Self::SaseBlock => "sase-block",
             Self::Drawer => "drawer",
+            Self::Answer => "answer",
             Self::Note => "note",
             Self::Checklist => "checklist",
             Self::Link => "link",
@@ -296,6 +298,7 @@ fn row_from_direct_child(
         TaskChildKind::Requirement { .. } => make(AnatomyRole::Req, None, None),
         TaskChildKind::SaseBlock => make(AnatomyRole::SaseBlock, None, None),
         TaskChildKind::Drawer { .. } => make(AnatomyRole::Drawer, None, None),
+        TaskChildKind::Answer => make(AnatomyRole::Answer, None, None),
         TaskChildKind::Wire => make(AnatomyRole::Wire, None, None),
         TaskChildKind::ManagedLink(link) => make(
             AnatomyRole::Link,

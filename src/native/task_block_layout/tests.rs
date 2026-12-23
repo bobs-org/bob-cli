@@ -331,9 +331,12 @@ fn a_tidied_block_has_no_violations_and_tidies_to_none() {
         };
         let task = find_task(&plan.updated, task.line_index, &settings)
             .expect("task survives tidy");
+        // Tidy never drops a row, so a second answer stays reported.
         assert!(
-            layout_violations(&plan.updated, &task, &settings).is_empty(),
-            "{} leaves no violations",
+            layout_violations(&plan.updated, &task, &settings)
+                .iter()
+                .all(|left| left.kind == ViolationKind::DuplicateAnswer),
+            "{} leaves nothing out of place",
             case["id"]
         );
         assert!(
@@ -356,6 +359,7 @@ fn zones_name_every_task_child_kind() {
     use crate::native::task_children::classify_task_child_with_filter;
     for (line, zone) in [
         ("\t- ❌ **CANCEL LOG**", Zone::CancelLog),
+        ("\t- 🅰️ **ANSWER:** Yes.", Zone::Answer),
         ("\t- ⛓️ **DEPENDS ON:** [[#^a]]", Zone::ManagedLinks),
         ("\t- 🧱 **MOVED:** [[#^d]] → [[#^t]]", Zone::ManagedLinks),
         ("\t- ```sase", Zone::SaseBlock),
@@ -377,7 +381,8 @@ fn zones_name_every_task_child_kind() {
         let kind = classify_task_child_with_filter(line, Some(true), "#task");
         assert_eq!(zone_of(&kind), zone, "{line}");
     }
-    assert!(Zone::CancelLog < Zone::ManagedLinks);
+    assert!(Zone::CancelLog < Zone::Answer);
+    assert!(Zone::Answer < Zone::ManagedLinks);
     assert!(Zone::ManagedLinks < Zone::SaseBlock);
     assert!(Zone::SaseBlock < Zone::Reqs);
     assert!(Zone::Drawers < Zone::Logs);
@@ -444,6 +449,74 @@ fn managed_link_writers_land_inside_the_managed_zone() {
         1
     );
     assert_eq!(blocks_insert_slot(&lines, &fenced, 0).line_index, 1);
+}
+
+#[test]
+fn every_link_writer_lands_below_the_cancel_log_and_the_answer() {
+    use crate::native::{
+        task_dependencies::{
+            blocks::blocks_insert_slot, moved::moved_insert_slot,
+        },
+        task_relations::format::{relation_insert_slot, RelationSlotKind},
+        task_status_hooks::{fenced_lines, logical_lines},
+    };
+    let settings = settings();
+    let answer = "\t- 🅰️ **ANSWER:** Yes.\n\t\t- A detail.\n\t\t```sh\n\t\tbob pair\n\t\t```\n";
+    let log = "\t- ❌ **CANCEL LOG**\n\t\t- *2026-11-01* — earlier\n";
+    for (block, expected) in [
+        (format!("- [ ] #task A ^a\n{answer}"), 6),
+        (format!("- [ ] #task A ^a\n{answer}\t- [ ] req\n"), 6),
+        (format!("- [ ] #task A ^a\n{log}{answer}"), 8),
+        (format!("- [ ] #task A ^a\n{log}{answer}\t- note\n"), 8),
+    ] {
+        let task = find_task(&block, 0, &settings).expect("task");
+        let layout =
+            insertion_offset(&block, &task, ChildKind::ManagedLink, &settings);
+        assert_eq!(layout.line_index, expected, "{block}");
+        let lines = logical_lines(&block);
+        let fenced = fenced_lines(&lines, 0..lines.len());
+        assert_eq!(
+            blocks_insert_slot(&lines, &fenced, 0).line_index,
+            expected,
+            "BLOCKS: {block}"
+        );
+        assert_eq!(
+            moved_insert_slot(&lines, &fenced, 0).line_index,
+            expected,
+            "MOVED: {block}"
+        );
+        for kind in [RelationSlotKind::Links, RelationSlotKind::LinkedFrom] {
+            assert_eq!(
+                relation_insert_slot(&lines, &fenced, 0, kind).line_index,
+                expected,
+                "{kind:?}: {block}"
+            );
+        }
+    }
+}
+
+#[test]
+fn insert_answer_fills_the_answer_slot_once() {
+    let settings = settings();
+    let answer = "- 🅰️ **ANSWER:** Yes.\n\t- A detail.";
+    let note = "- [ ] #task A ^a\r\n\t- ❌ **CANCEL LOG**\r\n\t- [ ] req";
+    let write = insert_answer(note, 0, answer, &settings).expect("insert");
+    assert_eq!(
+        write.updated,
+        "- [ ] #task A ^a\r\n\t- ❌ **CANCEL LOG**\r\n\t- 🅰️ **ANSWER:** Yes.\r\n\t\t- A detail.\r\n\t- [ ] req"
+    );
+    assert_eq!((write.first_line, write.line_count), (2, 2));
+
+    // One answer or two, another is refused until the task holds none.
+    let twice = format!("{}\n\t- 🅰️ **ANSWER:** Again.\n", write.updated);
+    for held in [write.updated.as_str(), twice.as_str()] {
+        let refusal = insert_answer(held, 0, answer, &settings)
+            .expect_err("a second answer");
+        assert_eq!(refusal.code, "duplicate_answer");
+    }
+    let refusal = insert_answer("- note\n", 0, answer, &settings)
+        .expect_err("not a task");
+    assert_eq!(refusal.code, "not_a_task");
 }
 
 #[test]

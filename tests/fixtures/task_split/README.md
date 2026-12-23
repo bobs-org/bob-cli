@@ -1,7 +1,7 @@
 # Task-split vectors
 
 `vectors.json` is the single source of truth for split-bullet planners in
-bob-cli and bob-plugins (`docs/task-split.md` §6). Its cases are `SP1`–`SP77`,
+bob-cli and bob-plugins (`docs/task-split.md` §6). Its cases are `SP1`–`SP79`,
 covering cursor, count, clamped count, line-range, non-contiguous `nth`, and
 `match` selection; anchor reuse; silent owner mint; alias flattening (`|`,
 `]]`, `#`, links, emphasis); 80-character truncation; bold drawers;
@@ -58,6 +58,7 @@ minute, so every case without it is date-only.
 | `SP62`–`SP69` | bracketed inline fields are dropped from the title, alias, and minted ID for a loose note (date, spaced datetime, `created_at` companion with children), a drawer entry with mid-text fields and a trailing `^anchor`, an `^anchor` before fields, a carried requirement, and a section bullet; a fields-only bullet refuses as `split_not_splittable` |
 | `SP70`–`SP74` | the optional `now` birth minute: a cursor split, a count split sharing one minute, a carried requirement branch (stub, NOTES, and `moves` unchanged), section bullets routed to `## Tasks`, and a `now` on another day than `today` (no companion) |
 | `SP75`–`SP77` | a carried requirement's `[>]` stub keeps its valid `[created_at::]` birth minute (depth 1 with moved descendants that keep theirs, and a nested req whose `^anchor` becomes the ID); an invalid field stays off both the stub and the new task |
+| `SP78`–`SP79` | the answer refused as `split_managed_line`, and skipped by a count split that leaves it with its details on the original task |
 
 ## Selection kinds
 

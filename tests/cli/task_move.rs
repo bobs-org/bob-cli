@@ -1362,3 +1362,93 @@ fn move_and_restore_preserve_sase_blocks_for_agents() {
         "{work_after}"
     );
 }
+
+/// A question's answer and its record point at each other. Moving,
+/// archiving, and restoring the task keeps the answer's bytes and leaves
+/// both links working.
+#[test]
+fn the_answer_and_its_record_survive_move_archive_and_restore() {
+    let temp = TempDir::new("bob-task-answer-round-trip");
+    let vault = temp.path().join("vault");
+    let area =
+        "---\ntype: [[area]]\ndone_tasks: \"[[done/work_done]]\"\n---\n## Tasks\n";
+    let answer = concat!(
+        "\t- 🅰️ **ANSWER:** *2026-12-22 19:30 · 🤖 athena.k3* — Run the pair command. · [[question/pair|❓ record]]\n",
+        "\t\t- Pairing is per device.  \n",
+        "\t\t```sh\n",
+        "\t\tbob  pair\n",
+        "\t\t```\n",
+    );
+    let record = |target: &str| {
+        format!(
+            "---\ntype: \"[[record]]\"\nparent: \"[[questions]]\"\n---\n\n## Notes\n\n- *2026-12-22 19:30* — Answers [[{target}#^pair]].\n"
+        )
+    };
+    write_file(
+        &vault.join("home.md"),
+        &format!("{area}- [ ] #task How do I pair? ^pair\n{answer}")
+            .replace("done/work_done", "done/home_done"),
+    );
+    write_file(&vault.join("work.md"), area);
+    write_file(
+        &vault.join("done/work_done.md"),
+        "---\nparent: \"[[work]]\"\ntype: \"[[done]]\"\n---\n",
+    );
+    write_file(&vault.join("question/pair.md"), &record("home"));
+    write_blocked_tasks_settings(&vault);
+    let run = |args: &[&str]| {
+        let home = temp.path().join("home");
+        fs::create_dir_all(&home).expect("create isolated home");
+        let output = bob_command()
+            .arg("task")
+            .args(args)
+            .env("BOB_DIR", &vault)
+            .env("HOME", home)
+            .env(
+                "BOB_VAULT_SYNC_LOCK_FILE",
+                temp.path().join("bob_sync.lock"),
+            )
+            .env(
+                "BOB_VAULT_SYNC_STATE_FILE",
+                temp.path().join("vault-sync.json"),
+            )
+            .env("XDG_CACHE_HOME", temp.path().join("cache"))
+            .env("XDG_STATE_HOME", temp.path().join("state"))
+            .env("BOB_NOW", "2026-12-23 08:00:00")
+            .env("NO_COLOR", "1")
+            .output()
+            .expect("run bob task command");
+        assert_success(&output);
+    };
+    let read = |path: &str| fs::read_to_string(vault.join(path)).unwrap();
+    // The answer sits right under its task in `holder`, and the record
+    // links to the task there.
+    let assert_linked = |holder: &str, others: &[&str]| {
+        let note = read(&format!("{holder}.md"));
+        let (_, below) = note.split_once("^pair\n").expect("the task");
+        assert!(below.starts_with(answer), "{holder}: {note}");
+        assert_eq!(note.matches("**ANSWER:**").count(), 1, "{note}");
+        for other in others {
+            assert!(!read(&format!("{other}.md")).contains("^pair"));
+        }
+        let filed = read("question/pair.md");
+        let link = format!("Answers [[{holder}#^pair]].");
+        assert!(filed.contains(&link), "want {link}: {filed}");
+    };
+    assert_linked("home", &["work"]);
+
+    run(&[
+        "move", "-o", "-f", "json", "home.md", "work.md", "-b", "pair",
+    ]);
+    assert_linked("work", &["home"]);
+
+    let closed = read("work.md")
+        .replace("- [ ] #task How do I pair?", "- [x] #task How do I pair?")
+        .replace("^pair\n", "[completion:: 2026-10-01] ^pair\n");
+    write_file(&vault.join("work.md"), &closed);
+    run(&["archive", "-f", "json", "-t", "1"]);
+    assert_linked("done/work_done", &["work"]);
+
+    run(&["restore", "-f", "json", "done/work_done", "-b", "pair"]);
+    assert_linked("work", &["done/work_done"]);
+}

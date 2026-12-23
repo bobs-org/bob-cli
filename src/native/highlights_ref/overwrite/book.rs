@@ -52,6 +52,7 @@ use crate::native::ref_tasks::{
     strip_blockquote_prefix, task_mark,
 };
 use crate::native::task_anatomy::{task_anatomy, AnatomyRole};
+use crate::native::task_answer::answer_as_note;
 use crate::native::task_block_layout::{
     canonicalize_new_task_block, NOTES_KEY, NOTES_SECTION_TITLE,
 };
@@ -3065,6 +3066,10 @@ fn map_promoted_anatomy(
                     &settings,
                 ));
             }
+            Some(AnatomyRole::Answer) => {
+                let note = answer_as_note(span);
+                push_notes(&mut sections, rebase_to_column_zero(&note));
+            }
             Some(AnatomyRole::Drawer) => {
                 map_drawer_span(span, spans[start].text, &mut sections)?;
             }
@@ -3097,6 +3102,7 @@ fn refuse_drawer_attempts(
             AnatomyRole::Link
             | AnatomyRole::LogHeader
             | AnatomyRole::LogEntry
+            | AnatomyRole::Answer
             | AnatomyRole::Req
             | AnatomyRole::Subtask => continue,
             _ => {}
@@ -5543,6 +5549,36 @@ mod tests {
                 && row("loose note") == "- *2026-12-13 15:07* — loose note",
             "nested rows and loose notes keep their stamps: {dest}"
         );
+    }
+
+    #[test]
+    fn classic_promotion_turns_the_answer_into_a_note() {
+        let (_temp, config) = temp_vault("answer");
+        let parent = gtd_parent(
+            "\t- 🅰️ **ANSWER:** *2026-12-22 19:30* — Read it twice. · [[question/twice|❓ record]]\n\
+             \t\t- Skim first.\n\
+             \t- [ ] outer requirement ^req-1\n",
+            "",
+        );
+        seed_classic(&config, &parent);
+        let overlay = plan_for(&config, authored())
+            .expect("plan")
+            .expect("classic overlay");
+        let dest = overlay
+            .postimages
+            .get(Path::new("book_ideas.md"))
+            .expect("dest postimage");
+        let notes = dest
+            .split_once("## Notes")
+            .map(|(_, rest)| rest.split("## ").next().unwrap_or(rest))
+            .unwrap_or("");
+        assert!(
+            notes.contains(
+                "\n- *2026-12-22 19:30* — Read it twice. · [[question/twice|❓ record]]\n\t- Skim first.\n"
+            ),
+            "the answer lands in ## Notes with its details: {dest}"
+        );
+        assert!(!dest.contains("**ANSWER:**"), "no marker is left: {dest}");
     }
 
     #[test]

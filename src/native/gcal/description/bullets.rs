@@ -6,7 +6,8 @@
 
 use crate::native::{
     capture::parse_managed_task_log_marker, capture_drawers,
-    event_task::BufferPart, gcal::journal, task_dependencies, task_text_escape,
+    event_task::BufferPart, gcal::journal, task_answer, task_dependencies,
+    task_text_escape,
 };
 
 use super::super::render::{
@@ -150,7 +151,7 @@ fn render_line(line: &super::DescriptionLine) -> Bullet {
 fn is_managed_line(rendered: &str, plain: &str) -> bool {
     parse_managed_task_log_marker(rendered).is_some()
         || task_dependencies::is_managed_link_line(rendered)
-        || task_dependencies::blocks::is_cancel_log(rendered)
+        || task_answer::leads_managed_links(rendered)
         || capture_drawers::is_reserved_drawer_key(
             &capture_drawers::drawer_key(plain.trim()),
         )
@@ -507,6 +508,7 @@ mod tests {
             "**WORK LOG**",
             "<b>Work log</b>",
             "❌ **CANCEL LOG**",
+            "🅰️ **ANSWER:** yes",
             "DEPENDS ON",
             "LINKS",
             "AGENDA",
@@ -528,6 +530,12 @@ mod tests {
             assert!(
                 bullets.iter().any(|line| line.contains("\\[ ]")),
                 "bullet-start checkbox must be escaped: {bullets:?}"
+            );
+            assert!(
+                bullets
+                    .iter()
+                    .all(|line| !task_answer::is_answer_text(line)),
+                "a copied line must not become the answer: {bullets:?}"
             );
             assert!(
                 bullets.iter().all(|line| {

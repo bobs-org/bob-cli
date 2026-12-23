@@ -24,7 +24,7 @@ mod targets;
 
 use std::{
     cell::OnceCell,
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
     sync::LazyLock,
@@ -50,6 +50,7 @@ use crate::native::{
         wikilink_path_target,
     },
     task_anatomy::{self, AnatomyRole, AnatomyRow},
+    task_answer::answer_lines,
     task_reqs::{self, ReqNode},
     task_status_hooks::{self, TaskStatusType},
     task_todos::{self, TaskTodos, TodoItem},
@@ -457,10 +458,11 @@ pub(crate) fn block_digest(
 /// The digest of what the task asks for: [`block_digest`] computed after
 /// dropping managed refusal rows ([`AGENT_REFUSAL_MARKER`]) from the
 /// subtree and reading the task line as its [`intent_line`] (its own
-/// trailing block ID and its agent links removed). Anchoring a block ID,
-/// binding a link, or writing, replacing, or clearing a refusal row never
-/// changes it; any other edit inside the block does. A block with none of
-/// those has `intent_digest == digest`.
+/// trailing block ID and its agent links removed). Answers and everything
+/// beneath them are dropped too. Anchoring a block ID, binding a link, or
+/// writing, replacing, or clearing a refusal row or an answer never changes
+/// it; any other edit inside the block does. A block with none of those has
+/// `intent_digest == digest`.
 pub(crate) fn intent_digest(
     contents: &str,
     task: &NoteTask,
@@ -469,6 +471,7 @@ pub(crate) fn intent_digest(
 ) -> String {
     let task_lines: HashSet<usize> =
         scan.tasks().iter().map(|task| task.line_index).collect();
+    let answers = answer_lines(&contents.lines().collect::<Vec<_>>(), scan);
     let mut lines: Vec<String> = Vec::new();
     for (index, line) in block_lines(contents, task).into_iter().enumerate() {
         if index == 0 {
@@ -477,12 +480,14 @@ pub(crate) fn intent_digest(
                 task.block_id.as_deref(),
                 agents_folder,
             ));
-        } else if !is_managed_refusal_row(
-            line,
-            task.line_index + index,
-            scan,
-            &task_lines,
-        ) {
+        } else if !answers.contains(&(task.line_index + index))
+            && !is_managed_refusal_row(
+                line,
+                task.line_index + index,
+                scan,
+                &task_lines,
+            )
+        {
             lines.push(line.trim_end().to_owned());
         }
     }
@@ -895,11 +900,7 @@ fn task_image_candidates(
 ) -> Vec<TaskImageCandidate> {
     let settings = note_tasks::read_settings(root);
     let note = NoteView::new(&resolved.contents, &settings);
-    let owned: Vec<&AnatomyRow> = note
-        .anatomy
-        .iter()
-        .filter(|row| row.owner_line == resolved.task.line_index)
-        .collect();
+    let owned = note.request_rows(resolved.task.line_index);
     let mut vault = Vault::new(
         root,
         &settings,
@@ -1666,6 +1667,8 @@ struct NoteView<'c> {
     anatomy: Vec<AnatomyRow>,
     reqs: Vec<ReqNode>,
     todos: OnceCell<Vec<TaskTodos>>,
+    /// Lines of every answer: never part of what a request asks for.
+    answers: BTreeSet<usize>,
 }
 
 impl<'c> NoteView<'c> {
@@ -1675,9 +1678,11 @@ impl<'c> NoteView<'c> {
         let reqs = task_reqs::forest_for_note(&lines, &scan, settings);
         let anatomy =
             task_anatomy::anatomy_for_note(&lines, &scan, &reqs, settings);
+        let lines: Vec<&str> = lines.iter().map(|line| line.text).collect();
         Self {
             contents,
-            lines: lines.iter().map(|line| line.text).collect(),
+            answers: answer_lines(&lines, &scan),
+            lines,
             scan,
             anatomy,
             reqs,
@@ -1704,6 +1709,18 @@ impl<'c> NoteView<'c> {
     fn line(&self, index: usize) -> &'c str {
         self.lines.get(index).copied().unwrap_or("")
     }
+
+    /// The rows a request on the task at `task_line` carries: everything it
+    /// owns except its answer.
+    fn request_rows(&self, task_line: usize) -> Vec<&AnatomyRow> {
+        self.anatomy
+            .iter()
+            .filter(|row| {
+                row.owner_line == task_line
+                    && !self.answers.contains(&row.line_index)
+            })
+            .collect()
+    }
 }
 
 impl Vault<'_> {
@@ -1715,11 +1732,7 @@ impl Vault<'_> {
     ) -> Request {
         let line = note.line(task.line_index);
         let lane = task_lane(task);
-        let owned: Vec<&AnatomyRow> = note
-            .anatomy
-            .iter()
-            .filter(|row| row.owner_line == task.line_index)
-            .collect();
+        let owned = note.request_rows(task.line_index);
         let links = line_links(line);
         let agent_prefix = format!("{}/", self.agents_folder);
         let gmail_prefix = format!("{}/", self.settings.gmail_folder);

@@ -604,6 +604,100 @@
         "indent": "\t",
         "line": 6
       }
+    },
+    {
+      "id": "RL89",
+      "title": "an answer takes the first slot without a cancel log",
+      "kind": "answer",
+      "source_lines": [
+        "- [/] #task How do I pair the gateway? [type:: QUESTION] ^pair",
+        "\t- ⛓️ **DEPENDS ON:** [[#^parser]]",
+        "\t- [ ] First requirement"
+      ],
+      "task": 1,
+      "expect": {
+        "indent": "\t",
+        "line": 2
+      }
+    },
+    {
+      "id": "RL90",
+      "title": "an answer lands after the whole cancel log",
+      "kind": "answer",
+      "source_lines": [
+        "- [/] #task How do I pair the gateway? [type:: QUESTION] ^pair",
+        "\t- ❌ **CANCEL LOG**",
+        "\t\t- *2026-12-20* — not now",
+        "\t- ⛓️ **DEPENDS ON:** [[#^parser]]",
+        "\t- [ ] First requirement"
+      ],
+      "task": 1,
+      "expect": {
+        "indent": "\t",
+        "line": 4
+      }
+    },
+    {
+      "id": "RL91",
+      "title": "an answer lands under a childless task",
+      "kind": "answer",
+      "source_lines": [
+        "- [/] #task How do I pair the gateway? [type:: QUESTION] ^pair"
+      ],
+      "task": 1,
+      "expect": {
+        "indent": "\t",
+        "line": 2
+      }
+    },
+    {
+      "id": "RL92",
+      "title": "a managed link lands after the answer and its details",
+      "kind": "managed-link",
+      "source_lines": [
+        "- [/] #task How do I pair the gateway? [type:: QUESTION] ^pair",
+        "\t- 🅰️ **ANSWER:** *2026-12-22 19:30 · 🤖 athena.k3* — Run the pair command. · [[question/pair|❓ record]]",
+        "\t\t- Pairing is per device.",
+        "\t- [ ] First requirement"
+      ],
+      "task": 1,
+      "expect": {
+        "indent": "\t",
+        "line": 4
+      }
+    },
+    {
+      "id": "RL93",
+      "title": "the first req lands after the answer when there are no links",
+      "kind": "req",
+      "source_lines": [
+        "- [/] #task How do I pair the gateway? [type:: QUESTION] ^pair",
+        "\t- 🅰️ **ANSWER:** *2026-12-22 19:30 · 🤖 athena.k3* — Run the pair command. · [[question/pair|❓ record]]",
+        "\t\t- Pairing is per device.",
+        "\t- loose note"
+      ],
+      "task": 1,
+      "expect": {
+        "indent": "\t",
+        "line": 4
+      }
+    },
+    {
+      "id": "RL94",
+      "title": "a sase block lands after the answer when there are no links",
+      "kind": "sase-block",
+      "source_lines": [
+        "- [/] #task How do I pair the gateway? [type:: QUESTION] ^pair",
+        "\t- ❌ **CANCEL LOG**",
+        "\t- 🅰️ **ANSWER:** *2026-12-22 19:30 · 🤖 athena.k3* — Run the pair command. · [[question/pair|❓ record]]",
+        "\t\t- Pairing is per device.",
+        "\t- loose note"
+      ],
+      "task": 1,
+      "expect": {
+        "indent": "\t",
+        "line": 5
+      }
     }
   ],
   "violations": [
@@ -839,6 +933,68 @@
           "kind": "out-of-zone"
         }
       ]
+    },
+    {
+      "id": "RL95",
+      "title": "an answer after a managed link is out of zone",
+      "source_lines": [
+        "- [/] #task How do I pair the gateway? [type:: QUESTION] ^pair",
+        "\t- ⛓️ **DEPENDS ON:** [[#^parser]]",
+        "\t- 🅰️ **ANSWER:** *2026-12-22 19:30 · 🤖 athena.k3* — Run the pair command. · [[question/pair|❓ record]]"
+      ],
+      "task": 1,
+      "expect": [
+        {
+          "line": 3,
+          "kind": "out-of-zone"
+        }
+      ]
+    },
+    {
+      "id": "RL96",
+      "title": "an answer above the cancel log puts the log out of zone",
+      "source_lines": [
+        "- [/] #task How do I pair the gateway? [type:: QUESTION] ^pair",
+        "\t- 🅰️ **ANSWER:** *2026-12-22 19:30 · 🤖 athena.k3* — Run the pair command. · [[question/pair|❓ record]]",
+        "\t- ❌ **CANCEL LOG**",
+        "\t\t- *2026-12-20* — not now"
+      ],
+      "task": 1,
+      "expect": [
+        {
+          "line": 3,
+          "kind": "out-of-zone"
+        }
+      ]
+    },
+    {
+      "id": "RL97",
+      "title": "a second answer is a duplicate",
+      "source_lines": [
+        "- [/] #task How do I pair the gateway? [type:: QUESTION] ^pair",
+        "\t- 🅰️ **ANSWER:** *2026-12-22 19:30 · 🤖 athena.k3* — Run the pair command. · [[question/pair|❓ record]]",
+        "\t\t- Pairing is per device.",
+        "\t- 🅰️ **ANSWER:** Another one."
+      ],
+      "task": 1,
+      "expect": [
+        {
+          "line": 4,
+          "kind": "duplicate_answer"
+        }
+      ]
+    },
+    {
+      "id": "RL98",
+      "title": "a req-owning task keeps its answer outside notes",
+      "source_lines": [
+        "- [/] #task How do I pair the gateway? [type:: QUESTION] ^pair",
+        "\t- 🅰️ **ANSWER:** *2026-12-22 19:30 · 🤖 athena.k3* — Run the pair command. · [[question/pair|❓ record]]",
+        "\t\t- Pairing is per device.",
+        "\t- [ ] First requirement"
+      ],
+      "task": 1,
+      "expect": []
     }
   ],
   "tidy": [
@@ -1578,6 +1734,125 @@
       ],
       "task": 1,
       "expect": null
+    },
+    {
+      "id": "RL99",
+      "title": "a drifted answer moves with its details to the slot after the cancel log",
+      "source_lines": [
+        "- [/] #task How do I pair the gateway? [type:: QUESTION] ^pair",
+        "\t- ❌ **CANCEL LOG**",
+        "\t\t- *2026-12-20* — not now",
+        "\t- ⛓️ **DEPENDS ON:** [[#^parser]]",
+        "\t- [ ] First requirement",
+        "\t- **Notes**",
+        "\t\t- filed",
+        "\t- 🅰️ **ANSWER:** *2026-12-22 19:30 · 🤖 athena.k3* — Run the pair command. · [[question/pair|❓ record]]",
+        "\t\t- Pairing is per device."
+      ],
+      "task": 1,
+      "expect": {
+        "lines": [
+          "- [/] #task How do I pair the gateway? [type:: QUESTION] ^pair",
+          "\t- ❌ **CANCEL LOG**",
+          "\t\t- *2026-12-20* — not now",
+          "\t- 🅰️ **ANSWER:** *2026-12-22 19:30 · 🤖 athena.k3* — Run the pair command. · [[question/pair|❓ record]]",
+          "\t\t- Pairing is per device.",
+          "\t- ⛓️ **DEPENDS ON:** [[#^parser]]",
+          "\t- [ ] First requirement",
+          "\t- **Notes**",
+          "\t\t- filed"
+        ],
+        "moves": 1,
+        "notes_filed": 0,
+        "notes_created": false
+      }
+    },
+    {
+      "id": "RL100",
+      "title": "loose notes are filed and the answer is not",
+      "source_lines": [
+        "- [/] #task How do I pair the gateway? [type:: QUESTION] ^pair",
+        "\t- loose note",
+        "\t- 🅰️ **ANSWER:** *2026-12-22 19:30 · 🤖 athena.k3* — Run the pair command. · [[question/pair|❓ record]]",
+        "\t\t- Pairing is per device.",
+        "\t- [ ] First requirement"
+      ],
+      "task": 1,
+      "expect": {
+        "lines": [
+          "- [/] #task How do I pair the gateway? [type:: QUESTION] ^pair",
+          "\t- 🅰️ **ANSWER:** *2026-12-22 19:30 · 🤖 athena.k3* — Run the pair command. · [[question/pair|❓ record]]",
+          "\t\t- Pairing is per device.",
+          "\t- [ ] First requirement",
+          "\t- **Notes**",
+          "\t\t- loose note"
+        ],
+        "moves": 0,
+        "notes_filed": 1,
+        "notes_created": true
+      }
+    },
+    {
+      "id": "RL101",
+      "title": "two answers both reach their zone and neither is dropped",
+      "source_lines": [
+        "- [/] #task How do I pair the gateway? [type:: QUESTION] ^pair",
+        "\t- [ ] First requirement",
+        "\t- 🅰️ **ANSWER:** *2026-12-22 19:30 · 🤖 athena.k3* — Run the pair command. · [[question/pair|❓ record]]",
+        "\t\t- Pairing is per device.",
+        "\t- 🅰️ **ANSWER:** Another one."
+      ],
+      "task": 1,
+      "expect": {
+        "lines": [
+          "- [/] #task How do I pair the gateway? [type:: QUESTION] ^pair",
+          "\t- 🅰️ **ANSWER:** *2026-12-22 19:30 · 🤖 athena.k3* — Run the pair command. · [[question/pair|❓ record]]",
+          "\t\t- Pairing is per device.",
+          "\t- 🅰️ **ANSWER:** Another one.",
+          "\t- [ ] First requirement"
+        ],
+        "moves": 1,
+        "notes_filed": 0,
+        "notes_created": false
+      }
+    },
+    {
+      "id": "RL102",
+      "title": "an answer in place is already canonical",
+      "source_lines": [
+        "- [/] #task How do I pair the gateway? [type:: QUESTION] ^pair",
+        "\t- ❌ **CANCEL LOG**",
+        "\t\t- *2026-12-20* — not now",
+        "\t- 🅰️ **ANSWER:** *2026-12-22 19:30 · 🤖 athena.k3* — Run the pair command. · [[question/pair|❓ record]]",
+        "\t\t- Pairing is per device.",
+        "\t- ⛓️ **DEPENDS ON:** [[#^parser]]",
+        "\t- [ ] First requirement"
+      ],
+      "task": 1,
+      "expect": null
+    },
+    {
+      "id": "RL103",
+      "title": "an answer lookalike under a note is filed with its note",
+      "source_lines": [
+        "- [/] #task How do I pair the gateway? [type:: QUESTION] ^pair",
+        "\t- a note",
+        "\t\t- 🅰️ **ANSWER:** Not the answer.",
+        "\t- [ ] First requirement"
+      ],
+      "task": 1,
+      "expect": {
+        "lines": [
+          "- [/] #task How do I pair the gateway? [type:: QUESTION] ^pair",
+          "\t- [ ] First requirement",
+          "\t- **Notes**",
+          "\t\t- a note",
+          "\t\t\t- 🅰️ **ANSWER:** Not the answer."
+        ],
+        "moves": 0,
+        "notes_filed": 1,
+        "notes_created": true
+      }
     }
   ],
   "note_homes": [
@@ -1808,6 +2083,23 @@
       "expect": {
         "home": "loose",
         "line": 5,
+        "indent": "\t"
+      }
+    },
+    {
+      "id": "RL104",
+      "title": "a new loose note lands after the answer",
+      "source_lines": [
+        "- [/] #task How do I pair the gateway? [type:: QUESTION] ^pair",
+        "\t- 🅰️ **ANSWER:** *2026-12-22 19:30 · 🤖 athena.k3* — Run the pair command. · [[question/pair|❓ record]]",
+        "\t\t- Pairing is per device.",
+        "\t- **Future Work**",
+        "\t\t- later"
+      ],
+      "task": 1,
+      "expect": {
+        "home": "loose",
+        "line": 4,
         "indent": "\t"
       }
     }

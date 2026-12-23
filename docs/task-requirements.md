@@ -137,19 +137,21 @@ The zones, in order:
 
 1. **Cancel Log.** It stays first wherever a Cancel Log exists. This is the
    existing contract.
-2. **Managed links.** DEPENDS ON, BLOCKS, SUB-PROJECTS, LINKS, LINKED FROM.
-3. **SASE block.** The single direct `sase` recipe fence, if any. The child
+2. **Answer.** The one [answer bullet](task-anatomy.md#answer), if any, with
+   its details. It is never a loose note.
+3. **Managed links.** DEPENDS ON, BLOCKS, SUB-PROJECTS, LINKS, LINKED FROM.
+4. **SASE block.** The single direct `sase` recipe fence, if any. The child
    owns its exact fence extent (bounded end), not the generic
    through-next-sibling extent, so guards and writers copy byte-preserving
    ranges. It never counts as authored prose, a note home, or scoopable
    content.
-4. **Reqs.** Each req moves with its whole subtree.
-5. **Authored.** Loose notes and nested `#task` subtasks, in authored order.
+5. **Reqs.** Each req moves with its whole subtree.
+6. **Authored.** Loose notes and nested `#task` subtasks, in authored order.
    A direct Gmail wire is managed and pinned in its existing direct-child slot.
-6. **Drawers.** `NOTES` comes first on every task (writers create
+7. **Drawers.** `NOTES` comes first on every task (writers create
    `- **Notes**`; an existing bold Notes header is reused as-is), then the
    other drawers in authored order.
-7. **Logs.** SCHEDULE, WORK, ROTTEN, REOPEN, in their existing relative
+8. **Logs.** SCHEDULE, WORK, ROTTEN, REOPEN, in their existing relative
    order.
 
 **Zone rules:**
@@ -182,8 +184,8 @@ keeps its notes in a `NOTES` drawer:
 
 - The gesture that gives a task its **first** req files that task's loose
   direct notes into `NOTES` in the same write. Only the task's own notes
-  move, never notes attached to reqs or Gmail wires, and nested `#task`
-  subtasks stay where they are. The write is previewed in capture and is one undo step in
+  move, never the answer or notes attached to reqs or Gmail wires, and nested
+  `#task` subtasks stay where they are. The write is previewed in capture and is one undo step in
   Obsidian. This is the "first-req scoop".
 - Later Bob-written notes to a req-owning task file into `NOTES`. A capture
   note, a carry, and a promotion row all go through `note_home`.
@@ -231,7 +233,8 @@ trailing blank lines.
 | Kind           | Slot                                                                                                                               |
 | -------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | `cancel-log`   | The task's first child, directly after the task line.                                                                              |
-| `managed-link` | After the last Cancel Log or managed-link subtree; else before the first child. Finer ordering inside the zone is the link writers'. |
+| `answer`       | After the last answer; else after the Cancel Log; else before the first child, or at the block end when empty.                     |
+| `managed-link` | After the last Cancel Log, answer, or managed-link subtree; else before the first child. Finer ordering inside the zone is the link writers'. |
 | `sase-block`   | After the last SASE block; else the managed-link slot.                                                                             |
 | `req`          | After the last req's subtree; else the SASE-block slot (after the SASE block, else managed links).                                 |
 | `authored`     | After the last leading child through the authored zone; if there is no such child, before the first child, or at the block end when empty. Stops before the first drawer or trailing log. |
@@ -249,14 +252,16 @@ the drawers and every other created drawer keeps its place before the logs.
 The link and log writers already agree with the zones, and a test pins that:
 `blocks_insert_slot` and `relation_insert_slot` place BLOCKS, LINKS, and
 LINKED FROM inside the managed zone, the Depends-On line is the first child
-except after a Cancel Log, and a new managed log appends as the last child.
+except after a Cancel Log and an answer, and a new managed log appends as the
+last child.
 
 ### 3.2 Violations and tidy
 
 `layout_violations` reports each child that sits after a child of a later
 zone (`out-of-zone`), a `NOTES` drawer that is not first among the drawers
-(`notes-not-first`) on any task, and, on a req-owning task, a loose note
-outside `NOTES` (`note-outside-notes`).
+(`notes-not-first`) on any task, each answer after a task's first
+(`duplicate_answer`), and, on a req-owning task, a loose note outside `NOTES`
+(`note-outside-notes`).
 
 `plan_tidy(contents, task, policy)` is a pure plan for one **open** task
 block; a done or cancelled task is never tidied, because history is never
@@ -286,7 +291,7 @@ lines below it, so a caller applies one task at a time and rescans.
 `canonicalize_new_task_block` uses the same plan.
 
 `set_sase_block(contents, task, machine, payload)` and `clear_sase_block`
-are the shared Zone 3 writers later capture and transfer paths call. They
+are the shared Zone 4 writers later capture and transfer paths call. They
 insert or replace exactly the owned fence at the `sase-block` slot, indent
 every line structurally, and preserve the payload's logical bytes (blank
 lines, tabs, trailing spaces, internal endings). `machine` and `payload` are
@@ -294,6 +299,9 @@ independent: an empty hostless payload omits the fence; an empty payload
 that names a machine keeps a machine-only fence. Clearing an absent fence
 is a no-op. A conflicting or malformed structure refuses as `sase_invalid`
 and writes nothing.
+
+`insert_answer(contents, task, block)` writes an answer and its details at the
+`answer` slot. A task that already holds one refuses as `duplicate_answer`.
 
 ### 3.3 Requirement line writers
 
@@ -848,7 +856,9 @@ Ctrl+Shift+Alt+N seeds the new project note from the task's direct
 children: outer Pending reqs become `## Tasks` rows (their descendant reqs
 stay reqs), dropped roots become `[-]` rows, legacy `[x]` rows keep their
 mark, `[>]` stubs become `## Notes` lines verbatim, and loose notes plus
-`NOTES` merge into one `## Notes` section — even on tasks with no reqs.
+`NOTES` merge into one `## Notes` section — even on tasks with no reqs. An
+[answer](task-anatomy.md#answer) becomes a `## Notes` bullet too, without its
+marker.
 A req's [task-note stamp](capture.md#task-note-stamps) is dropped from the new
 row's title, and so is its `[created_at::]`
 [birth minute](task-instants.md#requirements), with or without
@@ -879,7 +889,8 @@ and `vault-migration` phases.)
   violations, tidy before/after, and note homes (§3.1–§3.2): Cancel Log,
   nested tasks, mixed indentation, drawers, fenced lookalikes, and a
   req-owning `^prj` task's `## Notes` home (`RL53`–`RL61`), including bold
-  `**Notes**` drawer reuse (`RL61`), and SASE zone-3 tidy
+  `**Notes**` drawer reuse (`RL61`), the answer's slot, drift, duplicate, and
+  tidy (`RL89`–`RL104`), and SASE zone tidy
   (`RL76`–`RL88`): bullet and mixed-case canonicalization, empty hostless
   omission, empty named-machine keep, invalid extra-info identity, unclosed
   pinning, first-req and `^prj` scoops that leave the recipe, and
@@ -894,9 +905,10 @@ and `vault-migration` phases.)
   new note at the tail, with the existing-drawer and `^prj` exceptions; and the
   drawer-lift boundary rules (`RW35`, `RW58`–`RW68`, `RW94`–`RW99`), including
   headings, column-0 prose/rules, same-indent non-list lines, internal blank
-  lines in nested subtrees, and CRLF zero-req scoops. Zone 3 SASE set, replace,
+  lines in nested subtrees, and CRLF zero-req scoops. Zone 4 SASE set, replace,
   clear, empty omission, `sase_invalid`, first-req insert around a recipe, and
   a bullet-opener toggle refusal, and named-machine set are `RW100`–`RW110`.
+  First-req insert, toggle, and SASE set beside an answer are `RW111`–`RW115`.
 - **SP32–SP50, SP75–SP77** (`tests/fixtures/task_split/vectors.json`):
   carry — `[>]` stubs (keeping a valid req birth minute), whole-branch moves
   with rebased depth, the NOTES rule on the new task, move maps, daily-note

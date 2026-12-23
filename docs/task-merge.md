@@ -26,6 +26,11 @@ adopts one source recipe when T has none. Every other nonempty source recipe
 must match it byte for byte. Drawer and section merges leave recipes on S and
 omit them from copied prose.
 
+T keeps its own [answer](task-anatomy.md#answer). When T is a question task with
+none, it adopts the first one a source holds. Any other answer is copied as an
+ordinary note. No merge gesture recognizes question tasks yet, so today every
+answer is copied as a note.
+
 > Merging S into a task T writes T first. S becomes one depth-1 req at the
 > end of T's reqs zone, and S's authored children are **copied** beneath it.
 > Merging S into a drawer or section keeps one plain title bullet in that
@@ -62,7 +67,8 @@ stay in the parent).
 | S's task line | `[-]` with `[cancelled:: today]` and the merge's `[closed_at::]` minute, the run's one clock (a Cancel Log provenance entry carries the same minute). `^id`, fields, and the creation date are kept, so every link to S still resolves. |
 | S's description | Task T gets a direct requirement `- [ ] <description>`. Its [birth minute](task-instants.md#write-gate) matches S's `closed_at`. Bob omits the minute if T's valid `created_at` matches it or the same draft created T (`<`). A drawer or section gets a plain bullet `- <description>`. The copy has no link back to S. T's _merged from_ chip identifies the source. The copy and reported titles omit S's [agent link](agents.md#bind), which stays on S's cancelled line. |
 | S's authored body (continuation paragraphs, tables, ordinary fences, and authored children) | Copied under the new requirement or title bullet with relative structure kept, including bytes before the first child and body text without a list wrapper. Under a task, S's reqs become depth-2 reqs, keep their bytes (a `created_at` they carry included, and none is added), and bold drawers remain notes; under a drawer or section the existing plain-title shape is kept. S keeps the originals. Copies strip only live `^id` anchors and live `[id::]` fields outside inline and fenced code; inline-code and fenced-code bytes (including literal `[id:: ...]`, `^id`, wiki links, and Markdown links) are preserved byte-for-byte, and ordinary non-task prose containing `#task` is never treated as a task row. Same-note block links in the copy (`[[#^x]]`, `(#^x)`) name S's note. Same-named drawers are **not** flattened into T's drawers. |
-| S's direct `sase` recipe fence | Never copied as authored prose. Into a task, T keeps its recipe; when T has no nonempty recipe, the first source recipe is written in T's Zone 3 and every other nonempty source recipe must have identical payload bytes. A whitespace difference is a conflict. S retains its original fence on the cancelled tombstone. Into a drawer or section, the recipe stays only on S. Duplicate, unclosed, or ambiguously indented direct blocks refuse a task merge. Capture's signed-write guard refuses recipe adoption while an agent signer is active. |
+| S's direct `sase` recipe fence | Never copied as authored prose. Into a task, T keeps its recipe; when T has no nonempty recipe, the first source recipe is written in T's Zone 4 and every other nonempty source recipe must have identical payload bytes. A whitespace difference is a conflict. S retains its original fence on the cancelled tombstone. Into a drawer or section, the recipe stays only on S. Duplicate, unclosed, or ambiguously indented direct blocks refuse a task merge. Capture's signed-write guard refuses recipe adoption while an agent signer is active. |
+| S's answer | T keeps its own answer. A question task with none adopts the first source's answer, details included, in T's answer zone instead of under the new requirement. Otherwise the answer is copied with S's body as an ordinary note: only its `🅰️ **ANSWER:**` marker goes. A drawer or section never adopts. S keeps the original. |
 | S's open nested tasks | The merge is refused (`merge_source_open_subtasks`). |
 | S's managed children: Depends-On, BLOCKS, LINKS, LINKED FROM, and the Schedule, Work, Rotten, and Cancel logs | Stay on S as history. An existing Cancel Log gets `*YYYY-MM-DD HH:MM* — 🪢 merged into [[T]]` prepended, as relation cancels do today. |
 | Open tasks that depend on S (other than T) | The production dependency graph finds direct and inherited project dependents. Resolved Depends-On links to any source are replaced with T and deduplicated; unresolved or ambiguous links stay byte-for-byte and are reported, with their field IDs retained as breadcrumbs. When repointing joins a dependent and T, plain LINKS entries between them are removed in both directions in the same staged merge; labelled relations stay. A dependent without a block ID refuses the merge because it cannot be safely rewritten. BLOCKS mirrors follow the configured relation policy. A resulting cycle refuses the whole operation (`merge_dependency_cycle`). Re-pointing happens before the cancel, so cancel recovery never releases them. |
@@ -158,6 +164,7 @@ Every refusal refuses the whole operation, before any write. The codes are:
 | `merge_section_reserved` | the section name is reserved or structural |
 | `merge_sase_block_invalid` | A task destination or an open source participating in a task-destination merge has duplicate, unclosed, extra-info, or ambiguously indented direct SASE recipe ownership |
 | `merge_sase_block_conflict` | A task destination and its open sources contain different SASE recipes (machine and payload); make both identical or clear one |
+| `duplicate_answer` | T would adopt an answer from a source that holds two; remove one first |
 | `ambiguous_drawer`, `reserved_drawer`, `drawer_near_duplicate` | the existing drawer-resolver codes |
 
 S **may** be nested (its tombstone stays in place) and may live in the same
@@ -376,9 +383,14 @@ expectation. The implementation tests live in
 | MG24 | Project task target | A `^prj` req lands under the project task and loose notes move to `## Notes` |
 | MG25 | Nested req depth | Source reqs become depth-2 reqs; adding a head beyond depth 16 refuses `req_depth` before writes |
 | MG26 | Drawer and section containers | Both retain the plain title-bullet bytes |
-| MG27 | SASE recipe ownership | A task target keeps its recipe or adopts one identical source recipe in Zone 3; source recipes stay on tombstones and never enter copied req prose |
+| MG27 | SASE recipe ownership | A task target keeps its recipe or adopts one identical source recipe in Zone 4; source recipes stay on tombstones and never enter copied req prose |
 | MG28 | SASE recipe conflicts | Distinct payload bytes, duplicate direct blocks, and unclosed direct blocks refuse before writes |
 | MG29 | Non-task SASE history | Drawer and section merges leave each source recipe on its tombstone and out of destination prose |
+| MG30 | Answer adopted | A question task with no answer gets the source's answer and details after its Cancel Log, with links repaired and anchors stripped; it is not copied under the req and counts as no moved note |
+| MG31 | Answer kept | A question task's own answer stays; the source's becomes a note under the req |
+| MG32 | Answer as a note | A task that is not a question, a drawer, and a section each get the answer as an ordinary note |
+| MG33 | Two source answers | Adopting refuses `duplicate_answer` before writes; a merge that copies notes takes both |
+| MG34 | Several answered sources | The first in typed order is adopted; the rest become notes |
 
 The current test names for those vectors are:
 
@@ -410,14 +422,20 @@ The current test names for those vectors are:
 | MG24 | `mg24_prj_task_scoops_loose_notes_into_project_notes_section` |
 | MG25 | `mg25_source_req_chain_depth_is_enforced_after_wrapping` |
 | MG26 | `mg26_drawer_and_section_destinations_keep_plain_title_bullets` |
-| MG27 | `merge_sase_recipe_adopts_once_in_zone_three_and_stays_out_of_req_copy`, `merge_sase_recipe_keeps_target_and_coalesces_identical_sources` |
+| MG27 | `merge_sase_recipe_adopts_once_in_its_zone_and_stays_out_of_req_copy`, `merge_sase_recipe_keeps_target_and_coalesces_identical_sources` |
 | MG28 | `merge_sase_recipe_conflicts_and_invalid_ownership_refuse`, `merge_sase_recipe_conflicts_when_machines_differ` |
 | MG29 | `merge_sase_recipe_stays_on_source_for_drawer_destination` |
+| MG30 | `mg30_a_question_with_no_answer_adopts_the_sources_answer` |
+| MG31 | `mg31_a_question_keeps_its_own_answer` |
+| MG32 | `mg32_a_target_that_is_no_question_gets_the_answer_as_a_note` |
+| MG33 | `mg33_a_source_with_two_answers_refuses_only_when_one_would_be_adopted` |
+| MG34 | `mg34_the_first_answered_source_wins_and_the_rest_become_notes` |
 
 Merge-line origin coverage is pinned by
 `merge_origins_mark_only_inserted_req_blocks_after_notes_scoop` for one and two
 sources. It records only the inserted req blocks, including their copied child lines,
-after the first-req scoop moves existing notes.
+after the first-req scoop moves existing notes. MG30 pins the origin of an
+adopted answer.
 
 The JSON wire shape is pinned by
 `merge_record_and_offer_json_use_snake_case_and_omit_absent_fields`.

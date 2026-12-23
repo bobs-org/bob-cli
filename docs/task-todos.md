@@ -65,7 +65,7 @@ Bob counts markers in the live, authored text of a task. Roles come from
 | Open requirements at any depth, and their notes | Dropped `[-]` or carried `[>]` requirements, with everything under them |
 | Notes, whether loose, under a requirement, or in a drawer | The drawer's own title |
 | Unchecked checklist rows | Checked or cancelled checklist rows, with everything under them |
-| Continuation lines of any row that counts | Logs, managed link lines, Gmail wires, and Bob's `⚠️ AGENT:` and `⚠️ **GMAIL ROUTE:**` rows, with everything under them |
+| Continuation lines of any row that counts | The task's [answer](task-anatomy.md#answer), logs, managed link lines, Gmail wires, and Bob's `⚠️ AGENT:` and `⚠️ **GMAIL ROUTE:**` rows, with everything under them |
 | The payload of the task's one valid direct `sase` fence | Any other code fence, including one inside the recipe; quoted lines |
 
 - A legacy tick `[x]` on a requirement meets only that requirement. Its own text
@@ -294,6 +294,6 @@ Three older names have nothing to do with this feature:
 The fixtures in `tests/fixtures/task_todos/` are authoritative, and a Rust test
 runs every case:
 
-- `vectors.json` (`TT1`–`TT39`) pins markers, scope, exclusions, spans, and counts.
+- `vectors.json` (`TT1`–`TT40`) pins markers, scope, exclusions, spans, and counts.
 - `card.json` (`TC1`–`TC25`) pins the [card wording](#wording).
-- `arming.json` (`TR1`–`TR27`) pins which writes newly arm a task.
+- `arming.json` (`TR1`–`TR28`) pins which writes newly arm a task.

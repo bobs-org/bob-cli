@@ -351,7 +351,8 @@ impl<'a> Scopes<'a> {
                     parent.scope.beneath(TodoKind::Checklist)
                 }
             }
-            // Managed links, wires, and logs, with everything under them.
+            // Answers, managed links, wires, and logs, with everything under
+            // them.
             Some(_) => Scope::Dead,
             // A quote is somebody else's words.
             None if !self.scan.markdown.lines[index].live => Scope::Dead,

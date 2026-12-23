@@ -7,7 +7,7 @@ use super::{
     },
     markdown,
     note_tasks::{self, NoteTask, NoteTaskSettings},
-    sase_opener, task_dependencies, task_relations, task_reqs,
+    sase_opener, task_answer, task_dependencies, task_relations, task_reqs,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,6 +32,10 @@ pub(crate) enum ManagedLogKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TaskChildKind {
     Authored,
+    /// The `🅰️ **ANSWER:**` bullet ([`task_answer`]). This is a single-line
+    /// check: only a direct child of a task is an answer, so a caller that
+    /// classifies deeper lines treats this kind as [`Self::Authored`] there.
+    Answer,
     /// One direct SASE recipe fence opener. Body and closer lines belong to
     /// the fence and never appear as separate children; the opener carries
     /// the whole bounded extent through the layout module.
@@ -57,6 +61,8 @@ pub(crate) enum TaskChildKind {
 }
 
 impl TaskChildKind {
+    /// Rows that stay with their task in every transfer. The answer and the
+    /// SASE block have their own transfer rules, so neither is one.
     pub(crate) fn is_managed(&self) -> bool {
         matches!(
             self,
@@ -137,6 +143,10 @@ pub(crate) fn classify_task_child_with_filter_and_gmail_folder(
             ManagedTaskLogKind::Rotten => ManagedLogKind::Rotten,
             ManagedTaskLogKind::Reopen => ManagedLogKind::Reopen,
         });
+    }
+
+    if task_answer::is_answer_text(line) {
+        return TaskChildKind::Answer;
     }
 
     if is_gmail_wire_bullet_in_folder(line, gmail_folder) {

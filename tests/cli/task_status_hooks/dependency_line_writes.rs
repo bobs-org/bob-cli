@@ -122,6 +122,51 @@ fn reconcile_dw2_inserts_adopted_line_after_cancel_log() {
 }
 
 #[test]
+fn reconcile_lands_an_adopted_line_after_the_answer() {
+    let temp = TempDir::new("bob-cli-task-status-hooks-reconcile-answer");
+    let vault = temp.path().join("vault");
+    let daily = write_daily(&vault);
+    let tasks = vault.join("tasks.md");
+    let answers = [
+        ("a", "  - prose child\n"),
+        // Nothing follows this answer, and it ends in a fence.
+        ("b", ""),
+    ];
+    let note = |mark: &str, line: &str| {
+        let mut note = String::new();
+        for (id, rest) in answers {
+            note.push_str(&format!(
+                "- [{mark}] #task Adopter {id} [dependsOn:: tasks__one] ^{id}\n  \
+                 - ❌ **CANCEL LOG**\n    - *2026-11-01* — earlier\n  \
+                 - 🅰️ **ANSWER:** Yes.\n    - A detail.\n    \
+                 ```sh\n    bob pair\n    ```\n{line}{rest}"
+            ));
+        }
+        note
+    };
+    write_file(
+        &tasks,
+        &format!("{}- [ ] #task One [id:: tasks__one] ^one\n", note(" ", "")),
+    );
+    write_blocked_tasks_settings(&vault);
+
+    let applied = bob_command()
+        .args(["task", "reconcile"])
+        .arg("--bob-dir")
+        .arg(&vault)
+        .env("BOB_DAY_FILE", &daily)
+        .output()
+        .expect("adopt below the answer");
+    assert_success(&applied);
+    let written = fs::read_to_string(&tasks).unwrap();
+    assert!(
+        written.starts_with(&note("?", "  - ⛓️ **DEPENDS ON:** [[#^one]]\n")),
+        "{written}"
+    );
+    assert_reconciled_clean(&dry_run_json(&vault, &daily));
+}
+
+#[test]
 fn reconcile_dw2_lands_after_the_whole_cancel_log_subtree() {
     // A Cancel Log keeps its dated entries under the marker, so the adopted
     // line lands after that subtree (the managed-link zone of the task block

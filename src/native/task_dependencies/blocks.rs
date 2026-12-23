@@ -8,8 +8,11 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::task_status_hooks::{
-    after_list_marker, leading_indentation_width, nearest_parent_list_item,
+use super::super::{
+    task_answer,
+    task_status_hooks::{
+        after_list_marker, leading_indentation_width, nearest_parent_list_item,
+    },
 };
 use super::block_link_spans;
 
@@ -304,8 +307,8 @@ pub(crate) struct BlocksInsertSlot {
 }
 
 /// Position for a missing BLOCKS child: after the Depends-On subtree,
-/// otherwise in the first-child slot (second after a first-child Cancel
-/// Log). The indent reuses an existing direct child's whitespace when
+/// otherwise in the first-child slot (after a leading Cancel Log and
+/// answer). The indent reuses an existing direct child's whitespace when
 /// possible, falling back to one tab below the owner.
 pub(crate) fn blocks_insert_slot(
     lines: &[&str],
@@ -315,11 +318,10 @@ pub(crate) fn blocks_insert_slot(
     let owner = lines.get(task_line).copied().unwrap_or("");
     let parent_indent = leading_whitespace(owner).to_string();
     let fallback_indent = format!("{parent_indent}\t");
-    let first_child = direct_child_lines(lines, fenced, task_line)
-        .into_iter()
-        .next();
-    let child_indent = first_child
-        .map(|index| leading_whitespace(lines[index]).to_string())
+    let children = direct_child_lines(lines, fenced, task_line);
+    let child_indent = children
+        .first()
+        .map(|index| leading_whitespace(lines[*index]).to_string())
         .unwrap_or(fallback_indent);
 
     if let Some(dep) =
@@ -331,22 +333,28 @@ pub(crate) fn blocks_insert_slot(
         };
     }
 
-    if let Some(first) = first_child {
-        if is_cancel_log(lines[first]) {
-            return BlocksInsertSlot {
-                line_index: subtree_end(lines, first),
-                indent: child_indent,
-            };
-        }
-        return BlocksInsertSlot {
-            line_index: first,
-            indent: child_indent,
-        };
-    }
-
     BlocksInsertSlot {
-        line_index: task_line + 1,
+        line_index: first_link_line(lines, &children, task_line),
         indent: child_indent,
+    }
+}
+
+/// Where the first managed link of a task goes: after the leading Cancel Log
+/// and answer, else before the first of its direct `children`, else right
+/// after the task line.
+pub(crate) fn first_link_line(
+    lines: &[&str],
+    children: &[usize],
+    task_line: usize,
+) -> usize {
+    let lead = children
+        .iter()
+        .take_while(|index| task_answer::leads_managed_links(lines[**index]))
+        .last();
+    match (lead, children.first()) {
+        (Some(&lead), _) => subtree_end(lines, lead),
+        (None, Some(&first)) => first,
+        (None, None) => task_line + 1,
     }
 }
 

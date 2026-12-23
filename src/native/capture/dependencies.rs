@@ -28,8 +28,10 @@ use crate::native::{
         ParsedCaptureText, ParsedDependency, ParsedDependencyTarget,
     },
     freshness::placement::stamp_fresh,
+    task_answer::leads_managed_links,
     task_dependencies::{
-        self, format as dependency_format, parse as dependency_parse,
+        self, blocks::subtree_end, format as dependency_format,
+        parse as dependency_parse,
     },
     task_relations::{
         parse as relation_parse,
@@ -1213,17 +1215,17 @@ fn first_child_indent(note: &EditableNote, task_at: usize) -> String {
     )
 }
 
-/// Insertion slot for a new managed child: first except after an
-/// existing Cancel Log, which keeps the first slot together with its dated
-/// entries (the managed-link zone of `task_block_layout`).
-fn cancel_log_aware_slot(note: &EditableNote, task_at: usize) -> usize {
+/// Insertion slot for a new managed child: first except after a leading
+/// Cancel Log and answer, which keep the first slots together with
+/// everything beneath them (the managed-link zone of `task_block_layout`).
+fn managed_link_slot(note: &EditableNote, task_at: usize) -> usize {
     let view: Vec<&str> = note.lines.iter().map(String::as_str).collect();
     let Some(first) = view.get(task_at) else {
         return task_at + 1;
     };
     let fenced = task_status_hooks::fenced_lines(&view, 0..view.len());
     let source_indent = task_status_hooks::leading_indentation_width(first);
-    let mut cancel_log = false;
+    let mut lead = None;
     let mut block_tail = task_at;
     for line_index in task_at + 1..view.len() {
         let line = view[line_index];
@@ -1240,20 +1242,22 @@ fn cancel_log_aware_slot(note: &EditableNote, task_at: usize) -> usize {
         {
             continue;
         }
-        if cancel_log {
-            // The second direct child: the line lands before it.
-            return line_index;
+        if leads_managed_links(line) {
+            lead = Some(line_index);
+            continue;
         }
-        if !task_status_hooks::is_cancel_log_line(line) {
-            return task_at + 1;
-        }
-        cancel_log = true;
+        // The first other direct child: the line lands before it when a
+        // leading row holds the first slot.
+        return if lead.is_some() {
+            line_index
+        } else {
+            task_at + 1
+        };
     }
-    if cancel_log {
-        block_tail + 1
-    } else {
-        task_at + 1
-    }
+    // An answer can end in a fence, which `block_tail` skips.
+    lead.map_or(task_at + 1, |lead| {
+        (block_tail + 1).max(subtree_end(&view, lead))
+    })
 }
 
 /// Replace one task line's status box (`- [X]`) with `replacement`.
@@ -3108,7 +3112,7 @@ pub(super) fn plan_existing_task_dependencies(
             note.lines[managed_idx] = rebuilt;
         }
     } else {
-        let slot = cancel_log_aware_slot(&note, fresh_at);
+        let slot = managed_link_slot(&note, fresh_at);
         let indent = first_child_indent(&note, fresh_at);
         let new_child =
             dependency_format::format_dependency_line(&indent, &link_texts);
@@ -4422,7 +4426,7 @@ mod cancel_log_slot_tests {
     use super::*;
 
     fn slot(contents: &str) -> usize {
-        cancel_log_aware_slot(&EditableNote::new(contents), 0)
+        managed_link_slot(&EditableNote::new(contents), 0)
     }
 
     #[test]
@@ -4445,5 +4449,27 @@ mod cancel_log_slot_tests {
         assert_eq!(slot(at_eof), 3);
         // A header-only log still takes the first slot.
         assert_eq!(slot("- [ ] #task A\n\t- ❌ **CANCEL LOG**\n\t- note\n"), 2);
+    }
+
+    #[test]
+    fn a_managed_child_lands_after_the_answer() {
+        let answer = "\t- 🅰️ **ANSWER:** Yes.\n\t\t- detail\n";
+        assert_eq!(slot(&format!("- [ ] #task A\n{answer}\t- note\n")), 3);
+        assert_eq!(slot(&format!("- [ ] #task A\n{answer}- [ ] #task B\n")), 3);
+        assert_eq!(
+            slot(&format!(
+                "- [ ] #task A\n\t- ❌ **CANCEL LOG**\n\t\t- *2026-11-01* — a\n{answer}"
+            )),
+            5
+        );
+        // A fence that ends the answer is never split.
+        assert_eq!(
+            slot(&format!(
+                "- [ ] #task A\n{answer}\t\t```sh\n\t\tbob pair\n\t\t```\n- [ ] #task B\n"
+            )),
+            6
+        );
+        // An answer below another child is left for tidy.
+        assert_eq!(slot(&format!("- [ ] #task A\n\t- note\n{answer}")), 1);
     }
 }

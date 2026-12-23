@@ -1,15 +1,18 @@
 //! Task block layout: the one place that answers "where does a new child of
 //! kind K go?" (`docs/task-requirements.md` §3).
 //!
-//! A task's direct children sit in seven zones, in order:
+//! A task's direct children sit in eight zones, in order:
 //!
 //! 1. **Cancel Log** — first wherever a Cancel Log exists.
-//! 2. **Managed links** — DEPENDS ON, BLOCKS, SUB-PROJECTS, LINKS, LINKED FROM.
-//! 3. **SASE block** — the single direct `sase` recipe fence, if any.
-//! 4. **Reqs** — each req moves with its whole subtree.
-//! 5. **Authored** — loose notes and nested `#task` subtasks, authored order.
-//! 6. **Drawers** — `NOTES` first, then the others in authored order.
-//! 7. **Logs** — SCHEDULE, WORK, ROTTEN, REOPEN, in their existing relative order.
+//! 2. **Answer** — the one `🅰️ **ANSWER:**` bullet, if any, with its details.
+//! 3. **Managed links** — DEPENDS ON, BLOCKS, SUB-PROJECTS, LINKS, LINKED FROM.
+//! 4. **SASE block** — the single direct `sase` recipe fence, if any.
+//! 5. **Reqs** — each req moves with its whole subtree.
+//! 6. **Authored** — loose notes and nested `#task` subtasks, authored order.
+//! 7. **Drawers** — `NOTES` first, then the others in authored order.
+//! 8. **Logs** — SCHEDULE, WORK, ROTTEN, REOPEN, in their existing relative order.
+//!
+//! The answer is never a loose note: the first-req scoop leaves it in place.
 //!
 //! Gmail's direct link-only wire is a managed child pinned to its authored
 //! slot. Tidy and first-req scoops leave it in place; merge keeps it with the
@@ -50,9 +53,11 @@ use super::{
     capture_drawers::{self, Drawer, DrawerResolveOutcome, DrawerResolved},
     markdown::MarkdownIndex,
     note_tasks::{self, NoteTask, NoteTaskSettings},
+    task_answer::DUPLICATE_ANSWER,
     task_children::{self, ManagedLogKind, TaskChildKind},
 };
 
+mod answer;
 mod edit;
 mod sase;
 mod tidy;
@@ -61,6 +66,7 @@ mod writers;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use answer::insert_answer;
 // The public surface later epic phases import; nothing outside the module
 // names every type yet.
 #[allow(unused_imports)]
@@ -94,6 +100,7 @@ const DEFAULT_FILTER: &str = "#task";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Zone {
     CancelLog,
+    Answer,
     ManagedLinks,
     SaseBlock,
     Reqs,
@@ -107,6 +114,9 @@ pub(crate) enum Zone {
 pub(crate) enum ChildKind {
     /// The `❌ **CANCEL LOG**` marker: the task's first child.
     CancelLog,
+    /// The answer bullet: after an existing answer, else after the Cancel
+    /// Log, else before the first child.
+    Answer,
     /// A managed link line: the end of the managed-link zone (the per-kind
     /// writers keep their finer order inside the zone).
     ManagedLink,
@@ -131,6 +141,7 @@ impl ChildKind {
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::CancelLog => "cancel-log",
+            Self::Answer => "answer",
             Self::ManagedLink => "managed-link",
             Self::SaseBlock => "sase-block",
             Self::Req => "req",
@@ -146,6 +157,7 @@ impl ChildKind {
     pub(crate) fn parse(name: &str) -> Option<Self> {
         [
             Self::CancelLog,
+            Self::Answer,
             Self::ManagedLink,
             Self::SaseBlock,
             Self::Req,
@@ -305,6 +317,7 @@ impl TaskBlock {
 pub(crate) fn zone_of(kind: &TaskChildKind) -> Zone {
     match kind {
         TaskChildKind::ManagedLog(ManagedLogKind::Cancel) => Zone::CancelLog,
+        TaskChildKind::Answer => Zone::Answer,
         TaskChildKind::ManagedLink(_) => Zone::ManagedLinks,
         TaskChildKind::SaseBlock => Zone::SaseBlock,
         TaskChildKind::Requirement { .. } => Zone::Reqs,
@@ -392,9 +405,9 @@ fn slot_line(
             child.content_end(lines) + 1
         }
     };
-    let managed_end = || {
+    let end_through = |last: Zone| {
         block
-            .last_in(|zone| zone <= Zone::ManagedLinks)
+            .last_in(|zone| zone <= last)
             .map(after)
             .or_else(|| block.children.first().map(|child| child.line))
             .unwrap_or(block.last_line + 1)
@@ -403,7 +416,7 @@ fn slot_line(
         block
             .last_in(|zone| zone == Zone::SaseBlock)
             .map(after)
-            .unwrap_or_else(managed_end)
+            .unwrap_or_else(|| end_through(Zone::ManagedLinks))
     };
     let tail = || {
         block
@@ -412,7 +425,8 @@ fn slot_line(
     };
     match kind {
         ChildKind::CancelLog => block.task_line + 1,
-        ChildKind::ManagedLink => managed_end(),
+        ChildKind::Answer => end_through(Zone::Answer),
+        ChildKind::ManagedLink => end_through(Zone::ManagedLinks),
         ChildKind::SaseBlock => sase_end(),
         ChildKind::Req => block
             .last_in(|zone| zone == Zone::Reqs)
@@ -589,6 +603,8 @@ pub(crate) enum ViolationKind {
     NotesNotFirst,
     /// A req-owning task keeps a loose note outside `NOTES`.
     NoteOutsideNotes,
+    /// The task already has an answer above this one.
+    DuplicateAnswer,
 }
 
 impl ViolationKind {
@@ -598,6 +614,7 @@ impl ViolationKind {
             Self::OutOfZone { .. } => "out-of-zone",
             Self::NotesNotFirst => "notes-not-first",
             Self::NoteOutsideNotes => "note-outside-notes",
+            Self::DuplicateAnswer => DUPLICATE_ANSWER,
         }
     }
 }
@@ -614,12 +631,13 @@ pub(crate) struct Violation {
 fn sort_key(child: &BlockChild) -> (u8, u8) {
     let rank = match child.zone {
         Zone::CancelLog => 0,
-        Zone::ManagedLinks => 1,
-        Zone::SaseBlock => 2,
-        Zone::Reqs => 3,
-        Zone::Authored => 4,
-        Zone::Drawers => 5,
-        Zone::Logs => 6,
+        Zone::Answer => 1,
+        Zone::ManagedLinks => 2,
+        Zone::SaseBlock => 3,
+        Zone::Reqs => 4,
+        Zone::Authored => 5,
+        Zone::Drawers => 6,
+        Zone::Logs => 7,
     };
     let sub = u8::from(child.zone == Zone::Drawers && !child.is_notes_drawer());
     (rank, sub)
@@ -681,6 +699,7 @@ pub(crate) fn layout_violations(
     let owns_reqs = block.owns_reqs();
     let mut violations = Vec::new();
     let mut highest: Option<(u8, u8)> = None;
+    let mut answered = false;
     for child in &block.children {
         // Wires are Bob-managed, but their authored direct-child slot is
         // pinned. They do not participate in ordering violations.
@@ -701,6 +720,13 @@ pub(crate) fn layout_violations(
             });
         }
         highest = Some(highest.map_or(key, |highest| highest.max(key)));
+        if child.zone == Zone::Answer && std::mem::replace(&mut answered, true)
+        {
+            violations.push(Violation {
+                line_index: child.line,
+                kind: ViolationKind::DuplicateAnswer,
+            });
+        }
         if owns_reqs && child.zone == Zone::Authored && child.is_loose_note() {
             violations.push(Violation {
                 line_index: child.line,

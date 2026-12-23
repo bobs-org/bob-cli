@@ -2552,6 +2552,100 @@
           "\t- [ ] First requirement"
         ]
       }
+    },
+    {
+      "id": "RW111",
+      "title": "insert first req files the loose note and leaves the answer",
+      "op": "insert",
+      "blocks": [
+        "- [ ] First requirement"
+      ],
+      "source_lines": [
+        "- [/] #task How do I pair the gateway? [type:: QUESTION] ^pair",
+        "\t- 🅰️ **ANSWER:** *2026-12-22 19:30 · 🤖 athena.k3* — Run the pair command. · [[question/pair|❓ record]]",
+        "\t\t- Pairing is per device.",
+        "\t- loose note"
+      ],
+      "task": 1,
+      "expect": {
+        "first_line": 4,
+        "line_count": 1,
+        "lines": [
+          "- [/] #task How do I pair the gateway? [type:: QUESTION] ^pair",
+          "\t- 🅰️ **ANSWER:** *2026-12-22 19:30 · 🤖 athena.k3* — Run the pair command. · [[question/pair|❓ record]]",
+          "\t\t- Pairing is per device.",
+          "\t- [ ] First requirement",
+          "\t- **Notes**",
+          "\t\t- loose note"
+        ],
+        "notes_created": true,
+        "scooped": 1
+      }
+    },
+    {
+      "id": "RW112",
+      "title": "toggle refuses the answer as not a note",
+      "op": "toggle",
+      "line": 2,
+      "source_lines": [
+        "- [/] #task How do I pair the gateway? [type:: QUESTION] ^pair",
+        "\t- 🅰️ **ANSWER:** *2026-12-22 19:30 · 🤖 athena.k3* — Run the pair command. · [[question/pair|❓ record]]",
+        "\t\t- Pairing is per device."
+      ],
+      "expect": {
+        "refused": "not_a_note"
+      }
+    },
+    {
+      "id": "RW113",
+      "title": "toggle refuses a detail under the answer",
+      "op": "toggle",
+      "line": 3,
+      "source_lines": [
+        "- [/] #task How do I pair the gateway? [type:: QUESTION] ^pair",
+        "\t- 🅰️ **ANSWER:** *2026-12-22 19:30 · 🤖 athena.k3* — Run the pair command. · [[question/pair|❓ record]]",
+        "\t\t- Pairing is per device."
+      ],
+      "expect": {
+        "refused": "req_parent"
+      }
+    },
+    {
+      "id": "RW114",
+      "title": "toggle refuses a requirement that would become the answer",
+      "op": "toggle",
+      "line": 2,
+      "source_lines": [
+        "- [/] #task How do I pair the gateway? [type:: QUESTION] ^pair",
+        "\t- [ ] 🅰️ **ANSWER:** Yes."
+      ],
+      "expect": {
+        "refused": "not_a_note"
+      }
+    },
+    {
+      "id": "RW115",
+      "title": "set writes the sase block after the answer",
+      "op": "set-sase",
+      "payload": "recipe",
+      "source_lines": [
+        "- [/] #task How do I pair the gateway? [type:: QUESTION] ^pair",
+        "\t- 🅰️ **ANSWER:** *2026-12-22 19:30 · 🤖 athena.k3* — Run the pair command. · [[question/pair|❓ record]]",
+        "\t\t- Pairing is per device.",
+        "\t- loose note"
+      ],
+      "task": 1,
+      "expect": {
+        "lines": [
+          "- [/] #task How do I pair the gateway? [type:: QUESTION] ^pair",
+          "\t- 🅰️ **ANSWER:** *2026-12-22 19:30 · 🤖 athena.k3* — Run the pair command. · [[question/pair|❓ record]]",
+          "\t\t- Pairing is per device.",
+          "\t```sase",
+          "\trecipe",
+          "\t```",
+          "\t- loose note"
+        ]
+      }
     }
   ],
   "stamp": "2026-11-21 14:32"

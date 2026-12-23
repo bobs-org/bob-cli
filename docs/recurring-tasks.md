@@ -117,7 +117,7 @@ Recipe rows move to the spawn in task-block zone order:
 | A named drawer other than Notes | Moves intact. Put standing instructions in a named drawer. |
 | Notes drawer and loose notes | Stay with the closed occurrence. |
 | Open nested task | Moves with its task block. |
-| Closed nested task, Gmail wire, managed links, or logs | Stays with the closed occurrence. |
+| Closed nested task, Gmail wire, managed links, logs, or an [answer](task-anatomy.md#answer) | Stays with the closed occurrence. |
 
 ### Occurrence chain
 

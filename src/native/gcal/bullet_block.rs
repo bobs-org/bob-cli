@@ -13,7 +13,7 @@ use crate::native::{
         LineSpan,
     },
     capture_task_toggle::child_block_end_line,
-    task_children,
+    task_children::{self, TaskChildKind},
 };
 
 use super::description::bullets::bullets_hash;
@@ -65,7 +65,7 @@ pub(crate) fn find_block(
 
 /// Line index at which a new empty block inserts: after the leading
 /// run of managed direct-child subtrees (Depends-On, BLOCKS, LINKS /
-/// LINKED FROM, CANCEL LOG, Schedule / Work / Rotten logs).
+/// LINKED FROM, CANCEL LOG, the answer, Schedule / Work / Rotten logs).
 pub(crate) fn insertion_index(lines: &[String], row_index: usize) -> usize {
     let contents = join_lines(lines);
     let spans = line_spans(&contents);
@@ -78,9 +78,9 @@ pub(crate) fn insertion_index(lines: &[String], row_index: usize) -> usize {
         if lines[cursor].trim().is_empty() {
             break;
         }
+        let kind = task_children::classify_task_child(&lines[cursor], None);
         if structural_depth(&spans, row_index, cursor) == Some(1)
-            && task_children::classify_task_child(&lines[cursor], None)
-                .is_managed()
+            && (kind.is_managed() || kind == TaskChildKind::Answer)
         {
             cursor = child_block_end_line(&spans, cursor) + 1;
             continue;
@@ -218,6 +218,18 @@ mod tests {
             find_block(&lines, 0, &expected, 1),
             Some(BulletWindow { start: 1, end: 2 })
         );
+    }
+
+    #[test]
+    fn a_new_block_lands_below_the_answer() {
+        let lines = note(concat!(
+            "- [*] #task **0800-0815** Swings? ^swings\n",
+            "\t- 🅰️ **ANSWER:** Yes.\n",
+            "\t\t- A detail.\n",
+            "\t- ⛓️ **DEPENDS ON:** [[#^a]]\n",
+            "\t- My note\n",
+        ));
+        assert_eq!(insertion_index(&lines, 0), 4);
     }
 
     #[test]

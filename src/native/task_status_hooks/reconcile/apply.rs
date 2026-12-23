@@ -1,6 +1,9 @@
 use super::super::*;
-use super::fields::{is_cancel_log_line, leading_bytes};
+use super::fields::leading_bytes;
 use super::*;
+use crate::native::{
+    task_answer::leads_managed_links, task_dependencies::blocks::subtree_end,
+};
 
 impl ReconcileWorker<'_> {
     /// Record a task-line rewrite, merging with any pending stamp
@@ -108,8 +111,8 @@ impl ReconcileWorker<'_> {
     }
 
     /// Insertion slot for an adopted line: before the first direct
-    /// child — or before the second (after the whole subtree of the log)
-    /// when a `❌ **CANCEL LOG**` child holds the first slot — with the
+    /// child — or after the whole subtree of a leading `❌ **CANCEL LOG**`
+    /// and `🅰️ **ANSWER:**` when they hold the first slots — with the
     /// existing child indent, else the parent indent plus one tab. This is
     /// the managed-link zone of `task_block_layout`. `reuse` names a label-only
     /// line whose own indent is reused.
@@ -127,7 +130,9 @@ impl ReconcileWorker<'_> {
         let parent_indent = leading_bytes(refs[view.task.line_index]);
         let parent_width =
             leading_indentation_width(refs[view.task.line_index]);
-        let mut first_child: Option<(usize, String, bool)> = None;
+        let mut first_child: Option<(usize, String)> = None;
+        // The last leading Cancel Log or answer, which stays above the line.
+        let mut lead = None;
         // The last content line of the task block: a lone Cancel Log keeps
         // its dated entries, so the slot after it is past that subtree.
         let mut block_tail = view.task.line_index;
@@ -145,30 +150,35 @@ impl ReconcileWorker<'_> {
             {
                 continue;
             }
-            let cancel = is_cancel_log_line(line);
+            let leads = leads_managed_links(line);
             if first_child.is_none() {
                 first_child =
-                    Some((line_index, leading_bytes(line).to_string(), cancel));
-                if !cancel {
+                    Some((line_index, leading_bytes(line).to_string()));
+                if !leads {
                     break;
                 }
+            }
+            if leads {
+                lead = Some(line_index);
                 continue;
             }
-            // A second direct child after the Cancel Log: insert here.
+            // The first other child after the leading rows: insert here.
             return (line_index, leading_bytes(line).to_string());
         }
         // The shared writer indent: the existing child indent when
         // the task has one, else the parent indent plus one tab.
-        let existing =
-            first_child.as_ref().map(|(_, indent, _)| indent.as_str());
+        let existing = first_child.as_ref().map(|(_, indent)| indent.as_str());
         let indent = task_dependencies::format::child_indent_for_parent(
             parent_indent,
             existing,
         );
-        match first_child {
-            Some((_, _, true)) => (block_tail + 1, indent),
-            Some((line_index, _, false)) => (line_index, indent),
-            None => (view.task.line_index + 1, indent),
+        match (lead, first_child) {
+            // An answer can end in a fence, which `block_tail` skips.
+            (Some(lead), _) => {
+                ((block_tail + 1).max(subtree_end(&refs, lead)), indent)
+            }
+            (None, Some((line_index, _))) => (line_index, indent),
+            (None, None) => (view.task.line_index + 1, indent),
         }
     }
 

@@ -153,6 +153,7 @@ pub(super) fn plan_relation_merges(
             stamp: ctx.stamp.clone(),
             close_minute: Some(ctx.now),
             target_born_in_gesture,
+            target_is_question: false,
             daily_path: daily_path.clone(),
             daily_read: day_read,
             task_settings: &settings,

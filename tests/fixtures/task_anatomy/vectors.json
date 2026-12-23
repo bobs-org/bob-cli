@@ -1601,6 +1601,376 @@
           }
         ]
       }
+    },
+    {
+      "id": "TA34",
+      "title": "an answer and its details sit after the cancel log",
+      "source_lines": [
+        "- [/] #task How do I pair the gateway? [type:: QUESTION] ^pair",
+        "\t- ❌ **CANCEL LOG**",
+        "\t\t- *2026-12-20* — not now",
+        "\t- 🅰️ **ANSWER:** *2026-12-22 19:30 · 🤖 athena.k3* — Run the pair command. · [[question/pair|❓ record]]",
+        "\t\t- Pairing is per device.",
+        "\t\t\t- Deeper",
+        "\t- 🪢 **LINKS:** [[work#^other]]",
+        "\t- [ ] First requirement"
+      ],
+      "expect": {
+        "rows": [
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "log-header",
+            "kind": "cancel",
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 3,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "log-entry",
+            "kind": "cancel",
+            "origin": null,
+            "depth": 2
+          },
+          {
+            "line": 4,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "answer",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 5,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 2
+          },
+          {
+            "line": 6,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 3
+          },
+          {
+            "line": 7,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "link",
+            "kind": "links",
+            "origin": "authored",
+            "depth": 1
+          },
+          {
+            "line": 8,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "req",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "TA35",
+      "title": "an answer needs no question type and no variation selector",
+      "source_lines": [
+        "- [ ] #task Ship it ^ship",
+        "\t- 🅰 **ANSWER:** Yes.",
+        "\t* 🅰️**ANSWER:**"
+      ],
+      "expect": {
+        "rows": [
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "answer",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 3,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "answer",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "TA36",
+      "title": "only a direct child is an answer",
+      "source_lines": [
+        "- [/] #task How do I pair the gateway? [type:: QUESTION] ^pair",
+        "\t- [ ] First requirement",
+        "\t\t- 🅰️ **ANSWER:** Under a requirement.",
+        "\t- a note",
+        "\t\t- 🅰️ **ANSWER:** Under a note.",
+        "\t- **Notes**",
+        "\t\t- 🅰️ **ANSWER:** In a drawer.",
+        "\t- 🅰️ **ANSWER:** *2026-12-22 19:30 · 🤖 athena.k3* — Run the pair command. · [[question/pair|❓ record]]",
+        "\t\t- 🅰️ **ANSWER:** Under the answer."
+      ],
+      "expect": {
+        "rows": [
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "req",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 3,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 2
+          },
+          {
+            "line": 4,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 5,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 2
+          },
+          {
+            "line": 6,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "drawer",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 7,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 2
+          },
+          {
+            "line": 8,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "answer",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 9,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 2
+          }
+        ]
+      }
+    },
+    {
+      "id": "TA37",
+      "title": "near misses stay notes",
+      "source_lines": [
+        "- [/] #task How do I pair the gateway? [type:: QUESTION] ^pair",
+        "\t- **ANSWER:** No emoji.",
+        "\t- 🅰️ ANSWER: Not bold.",
+        "\t- 🅰️ **Answer:** Mixed case.",
+        "\t- 🅱️ **ANSWER:** Wrong letter.",
+        "\t- See 🅰️ **ANSWER:** later."
+      ],
+      "expect": {
+        "rows": [
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 3,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 4,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 5,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 6,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "TA38",
+      "title": "a second answer is still an answer row",
+      "source_lines": [
+        "- [/] #task How do I pair the gateway? [type:: QUESTION] ^pair",
+        "\t- 🅰️ **ANSWER:** *2026-12-22 19:30 · 🤖 athena.k3* — Run the pair command. · [[question/pair|❓ record]]",
+        "\t- 🅰️ **ANSWER:** Another one."
+      ],
+      "expect": {
+        "rows": [
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "answer",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 3,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "answer",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "TA39",
+      "title": "a nested task owns its own answer",
+      "source_lines": [
+        "- [/] #task How do I pair the gateway? [type:: QUESTION] ^pair",
+        "\t- [x] #task Try the other gateway ^other",
+        "\t\t- 🅰️ **ANSWER:** It pairs too.",
+        "\t\t\t- With a detail."
+      ],
+      "expect": {
+        "rows": [
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "subtask",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 3,
+            "owner": 2,
+            "owner_state": "done",
+            "role": "answer",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 4,
+            "owner": 2,
+            "owner_state": "done",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 2
+          }
+        ]
+      }
+    },
+    {
+      "id": "TA40",
+      "title": "a checkbox under an answer is a checklist row, and a fenced example is inert",
+      "source_lines": [
+        "- [/] #task How do I pair the gateway? [type:: QUESTION] ^pair",
+        "\t- 🅰️ **ANSWER:** *2026-12-22 19:30 · 🤖 athena.k3* — Run the pair command. · [[question/pair|❓ record]]",
+        "\t\t- [ ] Try it on the laptop",
+        "\t\t```md",
+        "\t\t- 🅰️ **ANSWER:** Example.",
+        "\t\t```"
+      ],
+      "expect": {
+        "rows": [
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "answer",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 3,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "checklist",
+            "kind": null,
+            "origin": null,
+            "depth": 2
+          }
+        ]
+      }
     }
   ]
 }

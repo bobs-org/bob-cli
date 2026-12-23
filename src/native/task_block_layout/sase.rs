@@ -1,4 +1,4 @@
-//! Range-based Zone 3 writer: set, replace, or clear one owned SASE fence.
+//! Range-based Zone 4 writer: set, replace, or clear one owned SASE fence.
 //!
 //! Canonical form is a bare child-indented backtick fence (default one tab)
 //! with lowercase `sase` or `sase @machine` and a run of at least three
@@ -103,7 +103,7 @@ fn canonical_machine(
     }
 }
 
-/// Canonical Zone 3 SASE fence lines without trailing line terminators.
+/// Canonical Zone 4 SASE fence lines without trailing line terminators.
 /// An empty hostless payload omits the fence; a named machine keeps an
 /// empty body.
 pub(crate) fn render_sase_fence_lines(

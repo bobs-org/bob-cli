@@ -885,7 +885,7 @@ impl CaptureBatchPlanner {
         })
     }
 
-    /// Apply optional `%o:agent` tag edit and Zone 3 SASE block edit in order
+    /// Apply optional `%o:agent` tag edit and Zone 4 SASE block edit in order
     /// against `read_existing`, re-resolving current offsets after the tag edit
     /// and rolling back staged tag changes if the SASE write refuses.
     #[allow(clippy::too_many_arguments)]
