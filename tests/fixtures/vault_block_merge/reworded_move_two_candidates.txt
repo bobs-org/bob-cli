@@ -1,0 +1,48 @@
+The same, but two new tasks could be the reworded one.
+@@ base
+# Garden
+
+## Spring
+
+- [ ] #task Fix the leaking tap [created::2026-12-08]
+
+## Summer
+
+- [*] #task Water the beds [created::2026-12-02] ^water-beds
+
+## Autumn
+
+- [ ] #task Rake leaves ^rake
+@@ local
+# Garden
+
+## Spring
+
+- [ ] #task Buy string ^string
+
+## Summer
+
+- [*] #task Water the beds [created::2026-12-02] ^water-beds
+- [ ] #task Fix the leaking kitchen tap [created::2026-12-08]
+
+## Autumn
+
+- [ ] #task Rake leaves ^rake
+- [ ] #task Fix the leaking garden tap [created::2026-12-08]
+@@ remote
+# Garden
+
+## Spring
+
+- [ ] #task Fix the leaking tap [created::2026-12-08]
+	- Washer is worn
+
+## Summer
+
+- [*] #task Water the beds [created::2026-12-02] ^water-beds
+
+## Autumn
+
+- [ ] #task Rake leaves ^rake
+@@ refused
+more than one block could be the one at base line 5, so it is unclear which one changed

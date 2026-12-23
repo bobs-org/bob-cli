@@ -1,0 +1,35 @@
+Both sides rewrite one sentence; the other paragraph still merges.
+@@ base
+# Soil
+
+Clay holds water well but drains slowly after a storm.
+
+Sand drains fast and warms early in the spring.
+
+Loam is the mix most plants like.
+@@ local
+# Soil
+
+Clay is slow to drain.
+
+Sand drains fast and warms early in the spring.
+
+Loam is the mix most plants like.
+@@ remote
+# Soil
+
+Clay stays wet for days.
+
+Sand drains quickly and warms early in the spring.
+
+Loam is the mix most plants like.
+@@ merged
+# Soil
+
+Clay stays wet for days.
+
+Sand drains quickly and warms early in the spring.
+
+Loam is the mix most plants like.
+@@ set aside
+local Edit Text "Clay stays wet for days."

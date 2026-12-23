@@ -1,0 +1,60 @@
+A close moves its block to Done while the task beside it is picked up.
+@@ base
+## Tasks
+[`⚪ 0 open`](#Tasks) · [`🔵 3 next/wip`](#Tasks#Next%20&%20In%20Progress) · `🔴 0 blocked` · `🟢 0 done/canceled`
+
+### Next & In Progress
+
+- [*] #task Mend the fence #agent [created::2026-12-03] ^mend-fence
+- [/] #task Paint the gate [created::2026-12-04] ^paint-gate
+	- Two coats
+	- 🛠️ **WORK LOG**
+		- *2026-12-10 09:00* — First coat
+- [*] #task Water the beds [created::2026-12-02] ^water-beds
+@@ local
+## Tasks
+[`⚪ 0 open`](#Tasks) · [`🔵 2 next/wip`](#Tasks#Next%20&%20In%20Progress) · `🔴 0 blocked` · [`🟢 1 done/canceled`](#Tasks#Done%20&%20Canceled)
+
+### Next & In Progress
+
+- [*] #task Mend the fence #agent [created::2026-12-03] ^mend-fence
+- [*] #task Water the beds [created::2026-12-02] ^water-beds
+
+### Done & Canceled
+
+- [x] #task Paint the gate [created::2026-12-04]  [completion:: 2026-12-20] ^paint-gate
+	- Two coats
+	- 🛠️ **WORK LOG**
+		- *2026-12-10 09:00* — First coat
+@@ remote
+## Tasks
+[`⚪ 0 open`](#Tasks) · [`🔵 3 next/wip`](#Tasks#Next%20&%20In%20Progress) · `🔴 0 blocked` · `🟢 0 done/canceled`
+
+### Next & In Progress
+
+- [/] #task Mend the fence [[agents/2026/garden-1|🤖 garden-1]] [created::2026-12-03] ^mend-fence
+	- 🛠️ **WORK LOG**
+		- *2026-12-20 10:00* — 🤖 garden-1 picked up
+- [/] #task Paint the gate [created::2026-12-04] ^paint-gate
+	- Two coats
+	- 🛠️ **WORK LOG**
+		- *2026-12-10 09:00* — First coat
+- [*] #task Water the beds [created::2026-12-02] ^water-beds
+@@ merged
+## Tasks
+[`⚪ 0 open`](#Tasks) · [`🔵 2 next/wip`](#Tasks#Next%20&%20In%20Progress) · `🔴 0 blocked` · [`🟢 1 done/canceled`](#Tasks#Done%20&%20Canceled)
+
+### Next & In Progress
+
+- [/] #task Mend the fence [[agents/2026/garden-1|🤖 garden-1]] [created::2026-12-03] ^mend-fence
+	- 🛠️ **WORK LOG**
+		- *2026-12-20 10:00* — 🤖 garden-1 picked up
+- [*] #task Water the beds [created::2026-12-02] ^water-beds
+
+### Done & Canceled
+
+- [x] #task Paint the gate [created::2026-12-04]  [completion:: 2026-12-20] ^paint-gate
+	- Two coats
+	- 🛠️ **WORK LOG**
+		- *2026-12-10 09:00* — First coat
+@@ set aside

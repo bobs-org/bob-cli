@@ -1,0 +1,13 @@
+A side renames an ID and links to the new name, but its rename loses. The note is refused.
+@@ base
+- [ ] #task Order seed trays ^trays
+- [ ] #task Buy string ^string
+@@ local
+- [ ] #task Order seed trays ^seed-trays
+- [ ] #task Buy string ^string
+	- After [[#^seed-trays]]
+@@ remote
+- [ ] #task Order seed trays ^order-trays
+- [ ] #task Buy string ^string
+@@ refused
+the merged note would link to ^seed-trays, which it lacks

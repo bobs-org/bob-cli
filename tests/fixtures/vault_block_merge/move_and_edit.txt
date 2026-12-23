@@ -1,0 +1,68 @@
+One side moves a task to another heading; the other edits it and its children.
+@@ base
+# Garden
+
+## Spring
+
+- [ ] #task Order seed trays [created::2026-12-01] ^order-seed-trays
+	- Two sizes
+- [ ] #task Buy string ^string
+
+## Summer
+
+- [*] #task Water the beds [created::2026-12-02] ^water-beds
+
+## Autumn
+
+- [ ] #task Rake leaves ^rake
+@@ local
+# Garden
+
+## Spring
+
+- [ ] #task Buy string ^string
+
+## Summer
+
+- [*] #task Water the beds [created::2026-12-02] ^water-beds
+- [ ] #task Order seed trays [created::2026-12-01] ^order-seed-trays
+	- Two sizes
+
+## Autumn
+
+- [ ] #task Rake leaves ^rake
+@@ remote
+# Garden
+
+## Spring
+
+- [ ] #task Order deep seed trays [created::2026-12-01] ^order-seed-trays
+	- Two sizes, 72 cells
+	- Ask about lids
+- [ ] #task Buy string ^string
+
+## Summer
+
+- [*] #task Water the beds [created::2026-12-02] ^water-beds
+
+## Autumn
+
+- [ ] #task Rake leaves ^rake
+@@ merged
+# Garden
+
+## Spring
+
+- [ ] #task Buy string ^string
+
+## Summer
+
+- [*] #task Water the beds [created::2026-12-02] ^water-beds
+- [ ] #task Order deep seed trays [created::2026-12-01] ^order-seed-trays
+	- Two sizes, 72 cells
+	- Ask about lids
+
+## Autumn
+
+- [ ] #task Rake leaves ^rake
+@@ set aside

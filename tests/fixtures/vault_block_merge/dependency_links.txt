@@ -1,0 +1,38 @@
+Each side adds a prerequisite. The link line and the field that mirrors it both keep all three.
+@@ base
+## Tasks
+[`⚪ 0 open`](#Tasks) · `🔵 0 next/wip` · [`🔴 1 blocked`](#Tasks#Blocked) · `🟢 0 done/canceled`
+
+### Blocked
+
+- [?] #task Plant tomatoes [created::2026-12-06] [dependsOn:: garden__water-beds] ^plant-tomatoes
+	- ⛓️ **DEPENDS ON:** [[#^water-beds]]
+	- After the last frost
+@@ local
+## Tasks
+[`⚪ 0 open`](#Tasks) · `🔵 0 next/wip` · [`🔴 1 blocked`](#Tasks#Blocked) · `🟢 0 done/canceled`
+
+### Blocked
+
+- [?] #task Plant tomatoes [created::2026-12-06] [dependsOn:: garden__water-beds, shed__clear-bench] ^plant-tomatoes
+	- ⛓️ **DEPENDS ON:** [[#^water-beds]] • [[shed#^clear-bench]]
+	- After the last frost
+@@ remote
+## Tasks
+[`⚪ 0 open`](#Tasks) · `🔵 0 next/wip` · [`🔴 1 blocked`](#Tasks#Blocked) · `🟢 0 done/canceled`
+
+### Blocked
+
+- [?] #task Plant tomatoes [created::2026-12-06] [dependsOn:: garden__water-beds, tools__find-trowel] ^plant-tomatoes
+	- ⛓️ **DEPENDS ON:** [[#^water-beds]] • [[tools#^find-trowel]]
+	- After the last frost
+@@ merged
+## Tasks
+[`⚪ 0 open`](#Tasks) · `🔵 0 next/wip` · [`🔴 1 blocked`](#Tasks#Blocked) · `🟢 0 done/canceled`
+
+### Blocked
+
+- [?] #task Plant tomatoes [created::2026-12-06] [dependsOn:: garden__water-beds, tools__find-trowel, shed__clear-bench] ^plant-tomatoes
+	- ⛓️ **DEPENDS ON:** [[#^water-beds]] • [[tools#^find-trowel]] • [[shed#^clear-bench]]
+	- After the last frost
+@@ set aside

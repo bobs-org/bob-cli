@@ -1,0 +1,42 @@
+Different properties merge; each value is one unit.
+@@ base
+---
+parent: "[[area]]"
+status: wip
+tags:
+  - garden
+---
+
+Notes on the garden.
+@@ local
+---
+parent: "[[area]]"
+status: done
+tags:
+  - garden
+---
+
+Notes on the garden.
+@@ remote
+---
+parent: "[[area]]"
+status: wip
+theme: GROW
+tags:
+  - garden
+  - outdoors
+---
+
+Notes on the garden.
+@@ merged
+---
+parent: "[[area]]"
+status: done
+theme: GROW
+tags:
+  - garden
+  - outdoors
+---
+
+Notes on the garden.
+@@ set aside

@@ -216,6 +216,9 @@ mod templater;
 #[cfg(test)]
 pub(crate) mod test_stub;
 pub(crate) mod url_routing;
+// The conflict resolver in `vault_sync` starts calling this planner next.
+#[cfg_attr(not(test), allow(dead_code))]
+mod vault_block_merge;
 pub(crate) mod vault_cache;
 mod vault_clobber;
 mod vault_emptied;

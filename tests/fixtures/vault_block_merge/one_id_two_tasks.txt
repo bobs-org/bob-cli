@@ -1,0 +1,22 @@
+Both sides add a different task under the same ID.
+@@ base
+## Tasks
+
+- [ ] #task Order seed trays [created::2026-12-01] ^order-seed-trays
+@@ local
+## Tasks
+
+- [ ] #task Order seed trays [created::2026-12-01] ^order-seed-trays
+- [ ] #task Clean the tools [created::2026-12-20] ^clean-up
+@@ remote
+## Tasks
+
+- [ ] #task Order seed trays [created::2026-12-01] ^order-seed-trays
+- [ ] #task Sweep the path [created::2026-12-20] ^clean-up
+@@ merged
+## Tasks
+
+- [ ] #task Order seed trays [created::2026-12-01] ^order-seed-trays
+- [ ] #task Sweep the path [created::2026-12-20] ^clean-up
+@@ set aside
+local Addition Task "Clean the tools" ^clean-up

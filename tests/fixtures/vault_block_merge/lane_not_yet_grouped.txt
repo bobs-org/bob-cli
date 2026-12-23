@@ -1,0 +1,53 @@
+Both sides add one blocked task; only one side had been grouped. The lane follows the status.
+@@ base
+## Tasks
+[`⚪ 0 open`](#Tasks) · [`🔵 1 next/wip`](#Tasks#Next%20&%20In%20Progress) · [`🔴 1 blocked`](#Tasks#Blocked) · `🟢 0 done/canceled`
+
+### Next & In Progress
+
+- [*] #task Water the beds [created::2026-12-02] ^water-beds
+
+### Blocked
+
+- [?] #task Plant tomatoes ^plant-tomatoes
+@@ local
+## Tasks
+[`⚪ 0 open`](#Tasks) · [`🔵 1 next/wip`](#Tasks#Next%20&%20In%20Progress) · [`🔴 1 blocked`](#Tasks#Blocked) · `🟢 0 done/canceled`
+
+- [?] #task Prune the roses [created::2026-12-07] [dependsOn:: tools__find-shears] ^prune-roses
+	- ⛓️ **DEPENDS ON:** [[tools#^find-shears]]
+
+### Next & In Progress
+
+- [*] #task Water the beds [created::2026-12-02] ^water-beds
+
+### Blocked
+
+- [?] #task Plant tomatoes ^plant-tomatoes
+@@ remote
+## Tasks
+[`⚪ 0 open`](#Tasks) · [`🔵 1 next/wip`](#Tasks#Next%20&%20In%20Progress) · [`🔴 2 blocked`](#Tasks#Blocked) · `🟢 0 done/canceled`
+
+### Next & In Progress
+
+- [*] #task Water the beds [created::2026-12-02] ^water-beds
+
+### Blocked
+
+- [?] #task Plant tomatoes ^plant-tomatoes
+- [?] #task Prune the roses [created::2026-12-07] [dependsOn:: tools__find-shears] ^prune-roses
+	- ⛓️ **DEPENDS ON:** [[tools#^find-shears]]
+@@ merged
+## Tasks
+[`⚪ 0 open`](#Tasks) · [`🔵 1 next/wip`](#Tasks#Next%20&%20In%20Progress) · [`🔴 2 blocked`](#Tasks#Blocked) · `🟢 0 done/canceled`
+
+### Next & In Progress
+
+- [*] #task Water the beds [created::2026-12-02] ^water-beds
+
+### Blocked
+
+- [?] #task Plant tomatoes ^plant-tomatoes
+- [?] #task Prune the roses [created::2026-12-07] [dependsOn:: tools__find-shears] ^prune-roses
+	- ⛓️ **DEPENDS ON:** [[tools#^find-shears]]
+@@ set aside

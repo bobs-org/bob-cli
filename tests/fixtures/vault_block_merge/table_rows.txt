@@ -1,0 +1,34 @@
+A table merges by row.
+@@ base
+# Beds
+
+| Bed | Crop |
+| --- | --- |
+| North | Peas |
+| East | Leeks |
+| South | Beans |
+@@ local
+# Beds
+
+| Bed | Crop |
+| --- | --- |
+| North | Sweet peas |
+| East | Leeks |
+| South | Beans |
+@@ remote
+# Beds
+
+| Bed | Crop |
+| --- | --- |
+| North | Peas |
+| East | Leeks |
+| South | Runner beans |
+@@ merged
+# Beds
+
+| Bed | Crop |
+| --- | --- |
+| North | Sweet peas |
+| East | Leeks |
+| South | Runner beans |
+@@ set aside

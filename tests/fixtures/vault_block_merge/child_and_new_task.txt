@@ -1,0 +1,18 @@
+One side adds a child to the last task; the other adds a task after it. Both parents hold.
+@@ base
+- [ ] #task Buy string ^string
+@@ local
+- [ ] #task Buy string ^string
+- [ ] #task Rake leaves ^rake
+	- Front only
+@@ remote
+- [ ] #task Buy string ^string
+	- The green kind
+- [ ] #task Oil the hinges ^hinges
+@@ merged
+- [ ] #task Buy string ^string
+	- The green kind
+- [ ] #task Rake leaves ^rake
+	- Front only
+- [ ] #task Oil the hinges ^hinges
+@@ set aside

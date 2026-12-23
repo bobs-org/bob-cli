@@ -1,0 +1,36 @@
+Three identical tasks: one side claims the last, the other edits the middle one.
+@@ base
+## Tasks
+[`⚪ 3 open`](#Tasks) · [`🔵 1 next/wip`](#Tasks#Next%20&%20In%20Progress) · `🔴 0 blocked` · `🟢 0 done/canceled`
+
+- [ ] #task Turn the compost
+- [ ] #task Turn the compost
+- [ ] #task Turn the compost
+
+### Next & In Progress
+
+- [*] #task Water the beds [created::2026-12-02] ^water-beds
+@@ local
+## Tasks
+[`⚪ 3 open`](#Tasks) · [`🔵 1 next/wip`](#Tasks#Next%20&%20In%20Progress) · `🔴 0 blocked` · `🟢 0 done/canceled`
+
+- [ ] #task Turn the compost
+- [ ] #task Turn the compost [priority:: high]
+- [ ] #task Turn the compost
+
+### Next & In Progress
+
+- [*] #task Water the beds [created::2026-12-02] ^water-beds
+@@ remote
+## Tasks
+[`⚪ 2 open`](#Tasks) · [`🔵 2 next/wip`](#Tasks#Next%20&%20In%20Progress) · `🔴 0 blocked` · `🟢 0 done/canceled`
+
+- [ ] #task Turn the compost
+- [ ] #task Turn the compost
+
+### Next & In Progress
+
+- [/] #task Turn the compost [[agents/2026/garden-3|🤖 garden-3]] ^turn-compost
+- [*] #task Water the beds [created::2026-12-02] ^water-beds
+@@ refused
+more than one block could be the one at base line 6, so it is unclear which one changed

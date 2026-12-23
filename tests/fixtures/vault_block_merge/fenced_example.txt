@@ -1,0 +1,46 @@
+Task lines inside a fence are text. They share an ID with a real task and are never matched to it.
+@@ base
+# How to file a task
+
+Copy this:
+
+```markdown
+- [ ] #task Order seed trays ^order-seed-trays
+```
+
+- [ ] #task Order seed trays [created::2026-12-01] ^order-seed-trays
+@@ local
+# How to file a task
+
+Copy this:
+
+```markdown
+- [ ] #task Order seed trays ^order-seed-trays
+	- A note
+```
+
+- [ ] #task Order seed trays [created::2026-12-01] ^order-seed-trays
+@@ remote
+# How to file a task
+
+Copy this:
+
+```markdown
+- [ ] #task Order seed trays ^order-seed-trays
+```
+
+- [x] #task Order seed trays [created::2026-12-01] ^order-seed-trays
+- [ ] #task Buy string ^string
+@@ merged
+# How to file a task
+
+Copy this:
+
+```markdown
+- [ ] #task Order seed trays ^order-seed-trays
+	- A note
+```
+
+- [x] #task Order seed trays [created::2026-12-01] ^order-seed-trays
+- [ ] #task Buy string ^string
+@@ set aside

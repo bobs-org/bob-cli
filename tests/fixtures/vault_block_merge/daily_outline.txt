@@ -1,0 +1,66 @@
+A daily note: one side finishes a session, the other plans two more.
+@@ base
+# Tuesday
+
+## Pomodoros
+
+- [x] (09:00 - 09:25) — GARDEN
+	- ~~[[garden#^water-beds]]~~
+- [ ] () — GARDEN
+	- [[garden#^mend-fence]]
+- [ ] () — WRITE
+
+## Log
+
+- Rain until noon
+@@ local
+# Tuesday
+
+## Pomodoros
+
+- [x] (09:00 - 09:25) — GARDEN
+	- ~~[[garden#^water-beds]]~~
+- [x] (10:00 - 10:25) — GARDEN
+	- ~~[[garden#^mend-fence]]~~
+	- Post was rotten
+- [ ] () — WRITE
+
+## Log
+
+- Rain until noon
+@@ remote
+# Tuesday
+
+## Pomodoros
+
+- [x] (09:00 - 09:25) — GARDEN
+	- ~~[[garden#^water-beds]]~~
+- [ ] () — GARDEN
+	- [[garden#^mend-fence]]
+- [ ] () — READ
+	- [[garden#^ref-compost]]
+- [ ] () — WRITE
+- [ ] () — WALK
+
+## Log
+
+- Rain until noon
+@@ merged
+# Tuesday
+
+## Pomodoros
+
+- [x] (09:00 - 09:25) — GARDEN
+	- ~~[[garden#^water-beds]]~~
+- [x] (10:00 - 10:25) — GARDEN
+	- ~~[[garden#^mend-fence]]~~
+	- Post was rotten
+- [ ] () — READ
+	- [[garden#^ref-compost]]
+- [ ] () — WRITE
+- [ ] () — WALK
+
+## Log
+
+- Rain until noon
+@@ set aside

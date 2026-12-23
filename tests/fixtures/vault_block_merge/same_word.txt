@@ -1,0 +1,19 @@
+Both sides change the same word of a title.
+@@ base
+## Tasks
+
+- [ ] #task Order seed trays [created::2026-12-01] ^order-seed-trays
+@@ local
+## Tasks
+
+- [ ] #task Order seed pots [created::2026-12-01] ^order-seed-trays
+@@ remote
+## Tasks
+
+- [ ] #task Order seed packets [created::2026-12-01] ^order-seed-trays
+@@ merged
+## Tasks
+
+- [ ] #task Order seed packets [created::2026-12-01] ^order-seed-trays
+@@ set aside
+local Edit Task "Order seed packets" ^order-seed-trays

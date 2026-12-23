@@ -1,0 +1,63 @@
+Each side moves the same task under a different heading.
+@@ base
+# Garden
+
+## Spring
+
+- [ ] #task Order seed trays [created::2026-12-01] ^order-seed-trays
+- [ ] #task Buy string ^string
+
+## Summer
+
+- [*] #task Water the beds [created::2026-12-02] ^water-beds
+
+## Autumn
+
+- [ ] #task Rake leaves ^rake
+@@ local
+# Garden
+
+## Spring
+
+- [ ] #task Buy string ^string
+
+## Summer
+
+- [*] #task Water the beds [created::2026-12-02] ^water-beds
+- [ ] #task Order seed trays [created::2026-12-01] ^order-seed-trays
+
+## Autumn
+
+- [ ] #task Rake leaves ^rake
+@@ remote
+# Garden
+
+## Spring
+
+- [ ] #task Buy string ^string
+
+## Summer
+
+- [*] #task Water the beds [created::2026-12-02] ^water-beds
+
+## Autumn
+
+- [ ] #task Rake leaves ^rake
+- [ ] #task Order seed trays [created::2026-12-01] ^order-seed-trays
+@@ merged
+# Garden
+
+## Spring
+
+- [ ] #task Buy string ^string
+
+## Summer
+
+- [*] #task Water the beds [created::2026-12-02] ^water-beds
+
+## Autumn
+
+- [ ] #task Rake leaves ^rake
+- [ ] #task Order seed trays [created::2026-12-01] ^order-seed-trays
+@@ set aside
+local Move Task "Order seed trays" ^order-seed-trays

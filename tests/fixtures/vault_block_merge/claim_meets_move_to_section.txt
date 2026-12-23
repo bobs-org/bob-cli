@@ -1,0 +1,62 @@
+One side files a task without an ID under another heading; the other claims it, which only changes its lane.
+@@ base
+## Tasks
+[`⚪ 2 open`](#Tasks) · [`🔵 1 next/wip`](#Tasks#Next%20&%20In%20Progress) · `🔴 0 blocked` · `🟢 0 done/canceled`
+
+- [ ] #task Order seed trays [created::2026-12-01] ^order-seed-trays
+- [ ] #task Report the shed's humidity. #agent
+
+### Next & In Progress
+
+- [*] #task Stack the pots [created::2026-12-05] ^stack-pots
+
+## Later
+
+- [ ] #task Rake leaves ^rake
+@@ local
+## Tasks
+[`⚪ 1 open`](#Tasks) · [`🔵 1 next/wip`](#Tasks#Next%20&%20In%20Progress) · `🔴 0 blocked` · `🟢 0 done/canceled`
+
+- [ ] #task Order seed trays [created::2026-12-01] ^order-seed-trays
+
+### Next & In Progress
+
+- [*] #task Stack the pots [created::2026-12-05] ^stack-pots
+
+## Later
+
+- [ ] #task Rake leaves ^rake
+- [ ] #task Report the shed's humidity. #agent
+@@ remote
+## Tasks
+[`⚪ 1 open`](#Tasks) · [`🔵 2 next/wip`](#Tasks#Next%20&%20In%20Progress) · `🔴 0 blocked` · `🟢 0 done/canceled`
+
+- [ ] #task Order seed trays [created::2026-12-01] ^order-seed-trays
+
+### Next & In Progress
+
+- [/] #task Report the shed's humidity. [[agents/2026/garden-2|🤖 garden-2]] ^report-shed
+	- 🛠️ **WORK LOG**
+		- *2026-12-21 21:20* — 🤖 garden-2 picked up
+- [*] #task Stack the pots [created::2026-12-05] ^stack-pots
+
+## Later
+
+- [ ] #task Rake leaves ^rake
+@@ merged
+## Tasks
+[`⚪ 1 open`](#Tasks) · [`🔵 1 next/wip`](#Tasks#Next%20&%20In%20Progress) · `🔴 0 blocked` · `🟢 0 done/canceled`
+
+- [ ] #task Order seed trays [created::2026-12-01] ^order-seed-trays
+
+### Next & In Progress
+
+- [*] #task Stack the pots [created::2026-12-05] ^stack-pots
+
+## Later
+
+- [ ] #task Rake leaves ^rake
+- [/] #task Report the shed's humidity. [[agents/2026/garden-2|🤖 garden-2]] ^report-shed
+	- 🛠️ **WORK LOG**
+		- *2026-12-21 21:20* — 🤖 garden-2 picked up
+@@ set aside

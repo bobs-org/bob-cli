@@ -1,0 +1,38 @@
+Two paragraphs change on two sides, one paragraph changes in two places, and one is added.
+@@ base
+# Soil
+
+Clay holds water well but drains slowly after a storm.
+
+Sand drains fast and warms early in the spring.
+
+Loam is the mix most plants like.
+@@ local
+# Soil
+
+Heavy clay holds water well but drains slowly after a storm.
+
+Sand drains fast and warms early in the spring.
+
+Loam is the mix most plants like.
+
+Peat is acidic.
+@@ remote
+# Soil
+
+Clay holds water well but drains slowly after heavy rain.
+
+Sand drains quickly and warms early in the spring.
+
+Loam is the mix most plants like.
+@@ merged
+# Soil
+
+Heavy clay holds water well but drains slowly after heavy rain.
+
+Sand drains quickly and warms early in the spring.
+
+Loam is the mix most plants like.
+
+Peat is acidic.
+@@ set aside

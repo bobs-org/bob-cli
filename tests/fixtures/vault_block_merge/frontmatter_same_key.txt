@@ -1,0 +1,41 @@
+Both sides change one property.
+@@ base
+---
+parent: "[[area]]"
+status: wip
+tags:
+  - garden
+---
+
+Notes on the garden.
+@@ local
+---
+parent: "[[area]]"
+status: done
+tags:
+  - garden
+---
+
+Notes on the garden.
+@@ remote
+---
+parent: "[[area]]"
+status: hold
+theme: GROW
+tags:
+  - garden
+---
+
+Notes on the garden.
+@@ merged
+---
+parent: "[[area]]"
+status: hold
+theme: GROW
+tags:
+  - garden
+---
+
+Notes on the garden.
+@@ set aside
+local Edit Property "status"

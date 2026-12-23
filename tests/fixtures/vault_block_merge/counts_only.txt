@@ -1,0 +1,62 @@
+Each side files one task in its own lane; only the generated counts collide (bob-cli-130, first trigger).
+@@ base
+---
+parent: "[[area]]"
+type: "[[project]]"
+---
+
+## Tasks
+[`⚪ 1 open`](#Tasks) · [`🔵 1 next/wip`](#Tasks#Next%20&%20In%20Progress) · `🔴 0 blocked` · `🟢 0 done/canceled`
+
+- [ ] #task Order seed trays [created::2026-12-01] ^order-seed-trays
+
+### Next & In Progress
+
+- [*] #task Water the beds [created::2026-12-02] ^water-beds
+@@ local
+---
+parent: "[[area]]"
+type: "[[project]]"
+---
+
+## Tasks
+[`⚪ 1 open`](#Tasks) · [`🔵 2 next/wip`](#Tasks#Next%20&%20In%20Progress) · `🔴 0 blocked` · `🟢 0 done/canceled`
+
+- [ ] #task Order seed trays [created::2026-12-01] ^order-seed-trays
+
+### Next & In Progress
+
+- [*] #task Sharpen the shears [created::2026-12-20] ^sharpen-shears
+- [*] #task Water the beds [created::2026-12-02] ^water-beds
+@@ remote
+---
+parent: "[[area]]"
+type: "[[project]]"
+---
+
+## Tasks
+[`⚪ 2 open`](#Tasks) · [`🔵 1 next/wip`](#Tasks#Next%20&%20In%20Progress) · `🔴 0 blocked` · `🟢 0 done/canceled`
+
+- [ ] #task Order seed trays [created::2026-12-01] ^order-seed-trays
+- [ ] #task #ref [[ref/chat/compost|How compost works]] [created::2026-12-20] ^ref-compost
+
+### Next & In Progress
+
+- [*] #task Water the beds [created::2026-12-02] ^water-beds
+@@ merged
+---
+parent: "[[area]]"
+type: "[[project]]"
+---
+
+## Tasks
+[`⚪ 2 open`](#Tasks) · [`🔵 2 next/wip`](#Tasks#Next%20&%20In%20Progress) · `🔴 0 blocked` · `🟢 0 done/canceled`
+
+- [ ] #task Order seed trays [created::2026-12-01] ^order-seed-trays
+- [ ] #task #ref [[ref/chat/compost|How compost works]] [created::2026-12-20] ^ref-compost
+
+### Next & In Progress
+
+- [*] #task Sharpen the shears [created::2026-12-20] ^sharpen-shears
+- [*] #task Water the beds [created::2026-12-02] ^water-beds
+@@ set aside

@@ -1,0 +1,62 @@
+One side rewords and moves a task that has no ID; the other adds a note to it. The creation date confirms the match.
+@@ base
+# Garden
+
+## Spring
+
+- [ ] #task Fix the leaking tap [created::2026-12-08]
+
+## Summer
+
+- [*] #task Water the beds [created::2026-12-02] ^water-beds
+
+## Autumn
+
+- [ ] #task Rake leaves ^rake
+@@ local
+# Garden
+
+## Spring
+
+- [ ] #task Buy string ^string
+
+## Summer
+
+- [*] #task Water the beds [created::2026-12-02] ^water-beds
+
+## Autumn
+
+- [ ] #task Rake leaves ^rake
+- [ ] #task Fix the leaking garden tap [created::2026-12-08]
+@@ remote
+# Garden
+
+## Spring
+
+- [ ] #task Fix the leaking tap [created::2026-12-08]
+	- Washer is worn
+
+## Summer
+
+- [*] #task Water the beds [created::2026-12-02] ^water-beds
+
+## Autumn
+
+- [ ] #task Rake leaves ^rake
+@@ merged
+# Garden
+
+## Spring
+
+- [ ] #task Buy string ^string
+
+## Summer
+
+- [*] #task Water the beds [created::2026-12-02] ^water-beds
+
+## Autumn
+
+- [ ] #task Rake leaves ^rake
+- [ ] #task Fix the leaking garden tap [created::2026-12-08]
+	- Washer is worn
+@@ set aside

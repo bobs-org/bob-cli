@@ -1,0 +1,34 @@
+Identical tasks are no obstacle while only one side touches them.
+@@ base
+## Tasks
+
+- [ ] #task Turn the compost
+- [ ] #task Turn the compost
+- [ ] #task Order seed trays [created::2026-12-01] ^order-seed-trays
+@@ local
+## Tasks
+
+- [ ] #task Turn the compost
+- [ ] #task Turn the compost
+- [ ] #task Order deep seed trays [created::2026-12-01] ^order-seed-trays
+@@ remote
+## Tasks
+[`⚪ 2 open`](#Tasks) · [`🔵 1 next/wip`](#Tasks#Next%20&%20In%20Progress) · `🔴 0 blocked` · `🟢 0 done/canceled`
+
+- [ ] #task Turn the compost
+- [ ] #task Order seed trays [created::2026-12-01] ^order-seed-trays
+
+### Next & In Progress
+
+- [/] #task Turn the compost [[agents/2026/garden-3|🤖 garden-3]] ^turn-compost
+@@ merged
+## Tasks
+[`⚪ 2 open`](#Tasks) · [`🔵 1 next/wip`](#Tasks#Next%20&%20In%20Progress) · `🔴 0 blocked` · `🟢 0 done/canceled`
+
+- [ ] #task Turn the compost
+- [ ] #task Order deep seed trays [created::2026-12-01] ^order-seed-trays
+
+### Next & In Progress
+
+- [/] #task Turn the compost [[agents/2026/garden-3|🤖 garden-3]] ^turn-compost
+@@ set aside

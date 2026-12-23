@@ -1,0 +1,35 @@
+A close and a claim are two answers about one task.
+@@ base
+## Tasks
+[`⚪ 0 open`](#Tasks) · [`🔵 1 next/wip`](#Tasks#Next%20&%20In%20Progress) · `🔴 0 blocked` · `🟢 0 done/canceled`
+
+### Next & In Progress
+
+- [*] #task Mend the fence #agent [created::2026-12-03] ^mend-fence
+@@ local
+## Tasks
+[`⚪ 0 open`](#Tasks) · `🔵 0 next/wip` · `🔴 0 blocked` · [`🟢 1 done/canceled`](#Tasks#Done%20&%20Canceled)
+
+### Done & Canceled
+
+- [x] #task Mend the fence [created::2026-12-03]  [completion:: 2026-12-20] ^mend-fence
+@@ remote
+## Tasks
+[`⚪ 0 open`](#Tasks) · [`🔵 1 next/wip`](#Tasks#Next%20&%20In%20Progress) · `🔴 0 blocked` · `🟢 0 done/canceled`
+
+### Next & In Progress
+
+- [/] #task Mend the fence [[agents/2026/garden-1|🤖 garden-1]] [created::2026-12-03] ^mend-fence
+	- 🛠️ **WORK LOG**
+		- *2026-12-20 10:00* — 🤖 garden-1 picked up
+@@ merged
+## Tasks
+[`⚪ 0 open`](#Tasks) · [`🔵 1 next/wip`](#Tasks#Next%20&%20In%20Progress) · `🔴 0 blocked` · `🟢 0 done/canceled`
+
+### Next & In Progress
+
+- [/] #task Mend the fence [[agents/2026/garden-1|🤖 garden-1]] [created::2026-12-03] ^mend-fence
+	- 🛠️ **WORK LOG**
+		- *2026-12-20 10:00* — 🤖 garden-1 picked up
+@@ set aside
+local Edit Task "Mend the fence" ^mend-fence

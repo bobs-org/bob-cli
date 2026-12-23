@@ -1,0 +1,42 @@
+One side deletes the whole Tasks section; the other claims one task in it. The claim keeps its lane and correct counts.
+@@ base
+North side.
+
+## Tasks
+[`⚪ 1 open`](#Tasks) · [`🔵 2 next/wip`](#Tasks#Next%20&%20In%20Progress) · `🔴 0 blocked` · `🟢 0 done/canceled`
+
+- [ ] #task Order seed trays [created::2026-12-01] ^order-seed-trays
+
+### Next & In Progress
+
+- [*] #task Mend the fence #agent [created::2026-12-03] ^mend-fence
+- [*] #task Water the beds [created::2026-12-02] ^water-beds
+@@ local
+North side.
+@@ remote
+North side.
+
+## Tasks
+[`⚪ 1 open`](#Tasks) · [`🔵 2 next/wip`](#Tasks#Next%20&%20In%20Progress) · `🔴 0 blocked` · `🟢 0 done/canceled`
+
+- [ ] #task Order seed trays [created::2026-12-01] ^order-seed-trays
+
+### Next & In Progress
+
+- [/] #task Mend the fence [[agents/2026/garden-1|🤖 garden-1]] [created::2026-12-03] ^mend-fence
+	- 🛠️ **WORK LOG**
+		- *2026-12-20 10:00* — 🤖 garden-1 picked up
+- [*] #task Water the beds [created::2026-12-02] ^water-beds
+@@ merged
+North side.
+
+## Tasks
+[`⚪ 0 open`](#Tasks) · [`🔵 1 next/wip`](#Tasks#Next%20&%20In%20Progress) · `🔴 0 blocked` · `🟢 0 done/canceled`
+
+### Next & In Progress
+
+- [/] #task Mend the fence [[agents/2026/garden-1|🤖 garden-1]] [created::2026-12-03] ^mend-fence
+	- 🛠️ **WORK LOG**
+		- *2026-12-20 10:00* — 🤖 garden-1 picked up
+@@ set aside
+local Deletion Task "Mend the fence" ^mend-fence

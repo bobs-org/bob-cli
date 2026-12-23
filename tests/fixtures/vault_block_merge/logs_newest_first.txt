@@ -1,0 +1,57 @@
+Both sides open a Work Log on one task and write to an existing one on another.
+@@ base
+## Tasks
+[`⚪ 0 open`](#Tasks) · [`🔵 2 next/wip`](#Tasks#Next%20&%20In%20Progress) · `🔴 0 blocked` · `🟢 0 done/canceled`
+
+### Next & In Progress
+
+- [*] #task Water the beds [created::2026-12-02] ^water-beds
+- [/] #task Paint the gate [created::2026-12-04] ^paint-gate
+	- Two coats
+	- 🛠️ **WORK LOG**
+		- *2026-12-10 09:00* — First coat
+@@ local
+## Tasks
+[`⚪ 0 open`](#Tasks) · [`🔵 2 next/wip`](#Tasks#Next%20&%20In%20Progress) · `🔴 0 blocked` · `🟢 0 done/canceled`
+
+### Next & In Progress
+
+- [*] #task Water the beds [created::2026-12-02] ^water-beds
+	- 🛠️ **WORK LOG**
+		- *2026-12-20 08:00* — North bed
+- [/] #task Paint the gate [created::2026-12-04] ^paint-gate
+	- Two coats
+	- 🛠️ **WORK LOG**
+		- *2026-12-19 07:30* — Sanded
+		- *2026-12-10 09:00* — First coat
+@@ remote
+## Tasks
+[`⚪ 0 open`](#Tasks) · [`🔵 2 next/wip`](#Tasks#Next%20&%20In%20Progress) · `🔴 0 blocked` · `🟢 0 done/canceled`
+
+### Next & In Progress
+
+- [*] #task Water the beds [created::2026-12-02] ^water-beds
+	- 🛠️ **WORK LOG**
+		- *2026-12-20 09:15* — South bed
+- [/] #task Paint the gate [created::2026-12-04] ^paint-gate
+	- Two coats
+	- 🛠️ **WORK LOG**
+		- *2026-12-20 16:00* — Second coat
+		- *2026-12-10 09:00* — First coat
+@@ merged
+## Tasks
+[`⚪ 0 open`](#Tasks) · [`🔵 2 next/wip`](#Tasks#Next%20&%20In%20Progress) · `🔴 0 blocked` · `🟢 0 done/canceled`
+
+### Next & In Progress
+
+- [*] #task Water the beds [created::2026-12-02] ^water-beds
+	- 🛠️ **WORK LOG**
+		- *2026-12-20 09:15* — South bed
+		- *2026-12-20 08:00* — North bed
+- [/] #task Paint the gate [created::2026-12-04] ^paint-gate
+	- Two coats
+	- 🛠️ **WORK LOG**
+		- *2026-12-20 16:00* — Second coat
+		- *2026-12-19 07:30* — Sanded
+		- *2026-12-10 09:00* — First coat
+@@ set aside

@@ -1,0 +1,25 @@
+Both sides add the same task and each adds one of its own.
+@@ base
+## Tasks
+
+- [ ] #task Order seed trays [created::2026-12-01] ^order-seed-trays
+@@ local
+## Tasks
+
+- [ ] #task Order seed trays [created::2026-12-01] ^order-seed-trays
+- [ ] #task Clean the tools ^clean-tools
+- [ ] #task Sharpen the shears [created::2026-12-20] ^sharpen-shears
+@@ remote
+## Tasks
+
+- [ ] #task Order seed trays [created::2026-12-01] ^order-seed-trays
+- [ ] #task Clean the tools ^clean-tools
+- [ ] #task #ref [[ref/chat/compost|How compost works]] [created::2026-12-20] ^ref-compost
+@@ merged
+## Tasks
+
+- [ ] #task Order seed trays [created::2026-12-01] ^order-seed-trays
+- [ ] #task Clean the tools ^clean-tools
+- [ ] #task Sharpen the shears [created::2026-12-20] ^sharpen-shears
+- [ ] #task #ref [[ref/chat/compost|How compost works]] [created::2026-12-20] ^ref-compost
+@@ set aside

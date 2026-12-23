@@ -1,0 +1,41 @@
+Two machines claim one task. One claim stays whole; no part of the other leaks in.
+@@ base
+## Tasks
+[`⚪ 0 open`](#Tasks) · [`🔵 1 next/wip`](#Tasks#Next%20&%20In%20Progress) · `🔴 0 blocked` · `🟢 0 done/canceled`
+
+### Next & In Progress
+
+- [*] #task Mend the fence #agent [created::2026-12-03] ^mend-fence
+	- Use the long nails
+@@ local
+## Tasks
+[`⚪ 0 open`](#Tasks) · [`🔵 1 next/wip`](#Tasks#Next%20&%20In%20Progress) · `🔴 0 blocked` · `🟢 0 done/canceled`
+
+### Next & In Progress
+
+- [/] #task Mend the fence [[agents/2026/garden-4|🤖 garden-4]] [created::2026-12-03] ^mend-fence
+	- Use the long nails
+	- 🛠️ **WORK LOG**
+		- *2026-12-20 10:00* — 🤖 garden-4 picked up
+@@ remote
+## Tasks
+[`⚪ 0 open`](#Tasks) · [`🔵 1 next/wip`](#Tasks#Next%20&%20In%20Progress) · `🔴 0 blocked` · `🟢 0 done/canceled`
+
+### Next & In Progress
+
+- [/] #task Mend the fence [[agents/2026/garden-5|🤖 garden-5]] [created::2026-12-03] ^mend-fence
+	- Use the long nails
+	- 🛠️ **WORK LOG**
+		- *2026-12-20 10:01* — 🤖 garden-5 picked up
+@@ merged
+## Tasks
+[`⚪ 0 open`](#Tasks) · [`🔵 1 next/wip`](#Tasks#Next%20&%20In%20Progress) · `🔴 0 blocked` · `🟢 0 done/canceled`
+
+### Next & In Progress
+
+- [/] #task Mend the fence [[agents/2026/garden-5|🤖 garden-5]] [created::2026-12-03] ^mend-fence
+	- Use the long nails
+	- 🛠️ **WORK LOG**
+		- *2026-12-20 10:01* — 🤖 garden-5 picked up
+@@ set aside
+local Edit Task "Mend the fence" ^mend-fence

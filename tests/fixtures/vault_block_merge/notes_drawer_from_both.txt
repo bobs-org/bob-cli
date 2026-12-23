@@ -1,0 +1,31 @@
+Both sides open a Notes drawer on one task. It stays one drawer.
+@@ base
+## Tasks
+
+- [ ] #task Order seed trays [created::2026-12-01] ^order-seed-trays
+	- [ ] Two sizes
+@@ local
+## Tasks
+
+- [ ] #task Order seed trays [created::2026-12-01] ^order-seed-trays
+	- [ ] Two sizes
+	- **Notes**
+		- The usual shop is closed
+@@ remote
+## Tasks
+
+- [ ] #task Order seed trays [created::2026-12-01] ^order-seed-trays
+	- [ ] Two sizes
+	- [ ] With lids
+	- **Notes**
+		- Try the market
+@@ merged
+## Tasks
+
+- [ ] #task Order seed trays [created::2026-12-01] ^order-seed-trays
+	- [ ] Two sizes
+	- [ ] With lids
+	- **Notes**
+		- The usual shop is closed
+		- Try the market
+@@ set aside

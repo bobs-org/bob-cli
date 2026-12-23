@@ -1,0 +1,57 @@
+One side deletes a section; the other edits one task in it. That task and its heading stay.
+@@ base
+# Garden
+
+## Spring
+
+- [ ] #task Order seed trays [created::2026-12-01] ^order-seed-trays
+
+## Summer
+
+- [*] #task Water the beds [created::2026-12-02] ^water-beds
+- [ ] #task Buy string ^string
+
+## Autumn
+
+- [ ] #task Rake leaves ^rake
+@@ local
+# Garden
+
+## Spring
+
+- [ ] #task Order seed trays [created::2026-12-01] ^order-seed-trays
+
+## Autumn
+
+- [ ] #task Rake leaves ^rake
+@@ remote
+# Garden
+
+## Spring
+
+- [ ] #task Order seed trays [created::2026-12-01] ^order-seed-trays
+
+## Summer
+
+- [*] #task Water the raised beds [created::2026-12-02] ^water-beds
+- [ ] #task Buy string ^string
+
+## Autumn
+
+- [ ] #task Rake leaves ^rake
+@@ merged
+# Garden
+
+## Spring
+
+- [ ] #task Order seed trays [created::2026-12-01] ^order-seed-trays
+
+## Summer
+
+- [*] #task Water the raised beds [created::2026-12-02] ^water-beds
+
+## Autumn
+
+- [ ] #task Rake leaves ^rake
+@@ set aside
+local Deletion Task "Water the raised beds" ^water-beds

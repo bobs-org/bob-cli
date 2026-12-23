@@ -1,0 +1,36 @@
+A nested task becomes a top-level one while the other side edits it.
+@@ base
+# Garden
+
+- [ ] #task Rebuild the shed ^shed
+	- [ ] #task Clear the floor ^clear-floor
+		- Mind the paint
+	- Keep the door
+- [ ] #task Buy string ^string
+@@ local
+# Garden
+
+- [ ] #task Rebuild the shed ^shed
+	- Keep the door
+- [ ] #task Clear the floor ^clear-floor
+	- Mind the paint
+- [ ] #task Buy string ^string
+@@ remote
+# Garden
+
+- [ ] #task Rebuild the shed ^shed
+	- [ ] #task Clear the shed floor ^clear-floor
+		- Mind the paint
+		- And the glass
+	- Keep the door
+- [ ] #task Buy string ^string
+@@ merged
+# Garden
+
+- [ ] #task Rebuild the shed ^shed
+	- Keep the door
+- [ ] #task Clear the shed floor ^clear-floor
+	- Mind the paint
+	- And the glass
+- [ ] #task Buy string ^string
+@@ set aside

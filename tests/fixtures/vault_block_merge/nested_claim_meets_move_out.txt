@@ -1,0 +1,30 @@
+A nested task without an ID is claimed on one side and becomes a top-level task on the other.
+@@ base
+# Garden
+
+- [ ] #task Rebuild the shed ^shed
+	- [ ] #task Clear the floor #agent
+	- Keep the door
+@@ local
+# Garden
+
+- [ ] #task Rebuild the shed ^shed
+	- Keep the door
+- [ ] #task Clear the floor #agent
+@@ remote
+# Garden
+
+- [ ] #task Rebuild the shed ^shed
+	- [/] #task Clear the floor [[agents/2026/garden-6|🤖 garden-6]] ^clear-floor
+		- 🛠️ **WORK LOG**
+			- *2026-12-21 21:20* — 🤖 garden-6 picked up
+	- Keep the door
+@@ merged
+# Garden
+
+- [ ] #task Rebuild the shed ^shed
+	- Keep the door
+- [/] #task Clear the floor [[agents/2026/garden-6|🤖 garden-6]] ^clear-floor
+	- 🛠️ **WORK LOG**
+		- *2026-12-21 21:20* — 🤖 garden-6 picked up
+@@ set aside

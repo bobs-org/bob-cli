@@ -1,0 +1,18 @@
+Edits to different words and different fields of one line combine.
+@@ base
+## Tasks
+
+- [ ] #task Order seed trays for the greenhouse [priority:: low] [created::2026-12-01] ^trays
+@@ local
+## Tasks
+
+- [ ] #task Order deep seed trays for the greenhouse [priority:: low] [scheduled:: 2026-12-28] [created::2026-12-01] ^trays
+@@ remote
+## Tasks
+
+- [ ] #task Order seed trays for the new greenhouse [priority:: high] [created::2026-12-01] ^trays
+@@ merged
+## Tasks
+
+- [ ] #task Order deep seed trays for the new greenhouse [priority:: high] [scheduled:: 2026-12-28] [created::2026-12-01] ^trays
+@@ set aside

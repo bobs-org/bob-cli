@@ -1,0 +1,22 @@
+Two identical tasks: one side claims one, the other edits one. Nothing says whether they are the same.
+@@ base
+## Tasks
+
+- [ ] #task Turn the compost
+- [ ] #task Turn the compost
+@@ local
+## Tasks
+
+- [ ] #task Turn the compost [priority:: high]
+- [ ] #task Turn the compost
+@@ remote
+## Tasks
+[`⚪ 1 open`](#Tasks) · [`🔵 1 next/wip`](#Tasks#Next%20&%20In%20Progress) · `🔴 0 blocked` · `🟢 0 done/canceled`
+
+- [ ] #task Turn the compost
+
+### Next & In Progress
+
+- [/] #task Turn the compost [[agents/2026/garden-3|🤖 garden-3]] ^turn-compost
+@@ refused
+more than one block could be the one at base line 4, so it is unclear which one changed

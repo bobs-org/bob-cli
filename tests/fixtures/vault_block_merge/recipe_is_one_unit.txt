@@ -1,0 +1,37 @@
+A SASE recipe is never spliced, and a note added beside it still merges.
+@@ base
+## Tasks
+
+- [ ] #task Mend the fence #agent [created::2026-12-03] ^mend-fence
+	```sase
+	%m:opus #plan
+	```
+	- Use the long nails
+@@ local
+## Tasks
+
+- [ ] #task Mend the fence #agent [created::2026-12-03] ^mend-fence
+	```sase
+	%m:opus #plan #grill
+	```
+	- Use the long nails
+@@ remote
+## Tasks
+
+- [ ] #task Mend the fence #agent [created::2026-12-03] ^mend-fence
+	```sase
+	%m:sonnet #plan
+	```
+	- Use the long nails
+	- Check the corner post
+@@ merged
+## Tasks
+
+- [ ] #task Mend the fence #agent [created::2026-12-03] ^mend-fence
+	```sase
+	%m:sonnet #plan
+	```
+	- Use the long nails
+	- Check the corner post
+@@ set aside
+local Edit Fence "```sase"
