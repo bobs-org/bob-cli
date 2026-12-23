@@ -22,6 +22,7 @@ use super::super::{
 use super::{
     containers,
     payload::{prepare_task_merge, validate_merge_request},
+    reading::reading_link,
     retirement::{
         self, classify_source, normalize_merge_label, RetirementReports,
         SourceOutcome,
@@ -39,6 +40,8 @@ use super::{
 struct SourceState {
     located: LocatedTask,
     outcome: SourceOutcome,
+    /// Set for a source that this merge links, or that is linked already.
+    reading_title: Option<String>,
 }
 
 /// Compose payload, dependency retirement, cancellation recovery, and a
@@ -71,9 +74,10 @@ pub(crate) fn plan_task_merge_with_selected_freshness(
     let target_identity = target_identity(snapshot, &request.target, context)?;
 
     let mut sources = Vec::with_capacity(request.sources.len());
+    let mut linked_references = BTreeSet::new();
     for locator in &request.sources {
         let located = containers::resolve_task(snapshot, locator, context)?;
-        let (outcome, _) = classify_source(
+        let (mut outcome, _) = classify_source(
             snapshot,
             locator,
             &request.target,
@@ -102,17 +106,34 @@ pub(crate) fn plan_task_merge_with_selected_freshness(
                 format!("^{} cannot be merged into itself", locator.block_id),
             ));
         }
-        sources.push(SourceState { located, outcome });
+        let mut reading_title = None;
+        if matches!(outcome, SourceOutcome::Link | SourceOutcome::AlreadyLinked)
+            && let Some(reading) =
+                reading_link(snapshot, &located, &request.target)
+        {
+            // Two readings of one reference share one link.
+            if !linked_references.insert(reading.reference) {
+                outcome = SourceOutcome::AlreadyLinked;
+            }
+            reading_title = Some(reading.title);
+        }
+        sources.push(SourceState {
+            located,
+            outcome,
+            reading_title,
+        });
     }
 
-    // The public planner never copies an unchanged or label-only closed source.
+    // The public planner never writes for an unchanged or label-only closed
+    // source.
     let new_locators = request
         .sources
         .iter()
         .zip(&sources)
-        .filter_map(|(locator, source)| {
-            (source.outcome == SourceOutcome::New).then_some(locator.clone())
+        .filter(|(_, source)| {
+            matches!(source.outcome, SourceOutcome::New | SourceOutcome::Link)
         })
+        .map(|(locator, _)| locator.clone())
         .collect::<Vec<_>>();
     let new_request = MergeRequest {
         sources: new_locators,
@@ -690,9 +711,13 @@ fn build_records(
                 .and_then(|index| reports.get(index))
                 .cloned()
                 .unwrap_or_default();
+            let is_reading = source.reading_title.is_some();
             let outcome = match source.outcome {
                 SourceOutcome::New => MergeOutcome::Merged,
-                SourceOutcome::Unchanged => MergeOutcome::Unchanged,
+                SourceOutcome::Link => MergeOutcome::Linked,
+                SourceOutcome::Unchanged | SourceOutcome::AlreadyLinked => {
+                    MergeOutcome::Unchanged
+                }
                 SourceOutcome::AlreadyClosed => MergeOutcome::AlreadyClosed,
             };
             let moved_lines = prepared_source
@@ -702,11 +727,14 @@ fn build_records(
                 .map(|source| source.moved_notes)
                 .unwrap_or_default();
             let target_title = target_display(target);
-            let source_title = note_tasks::clean_title(
-                &source.located.task.description,
-                &context.task_settings.global_filter,
-                source.located.task.block_id.as_deref(),
-            );
+            let source_title =
+                source.reading_title.clone().unwrap_or_else(|| {
+                    note_tasks::clean_title(
+                        &source.located.task.description,
+                        &context.task_settings.global_filter,
+                        source.located.task.block_id.as_deref(),
+                    )
+                });
             let message = match outcome {
                 MergeOutcome::Merged => {
                     let moved = if moved_notes == 0 {
@@ -723,6 +751,15 @@ fn build_records(
                         source.located.task.status_name,
                     )
                 }
+                MergeOutcome::Linked => format!(
+                    "🔗 {source_title}  {}:{} · stays {}",
+                    source.located.path.display(),
+                    source.located.line,
+                    source.located.task.status_name,
+                ),
+                MergeOutcome::Unchanged if is_reading => {
+                    format!("Already linked in “{target_title}”")
+                }
                 MergeOutcome::Unchanged => {
                     format!("Already merged into “{target_title}”")
                 }
@@ -730,15 +767,26 @@ fn build_records(
                     "Recorded merge relation to “{target_title}”; source was already closed"
                 ),
             };
-            let consequences = build_consequences(
+            let mut consequences = build_consequences(
                 &source_title,
                 &target_title,
                 &report,
                 staged,
                 context,
             );
-            let cancelled_name =
-                vault_status_name(context.task_settings, '-');
+            let kept_notes =
+                prepared_source.map_or(0, |source| source.kept_notes);
+            if kept_notes > 0 {
+                consequences.push(notes_kept(&source_title, kept_notes));
+            }
+            let (status_symbol, status_name) = if is_reading {
+                (
+                    source.located.task.status_symbol,
+                    source.located.task.status_name.clone(),
+                )
+            } else {
+                ('-', vault_status_name(context.task_settings, '-'))
+            };
             MergeRecord {
                 source: MergeTaskDescriptor {
                     path: source.located.path.clone(),
@@ -753,8 +801,8 @@ fn build_records(
                 previous_status_name: Some(
                     source.located.task.status_name.clone(),
                 ),
-                status_symbol: Some('-'),
-                status_name: Some(cancelled_name),
+                status_symbol: Some(status_symbol),
+                status_name: Some(status_name),
                 moved_lines,
                 moved_notes,
                 dependents_repointed: report.dependents_repointed,
@@ -765,6 +813,7 @@ fn build_records(
                 consequences,
                 offers: Vec::new(),
                 message,
+                is_reading,
             }
         })
         .collect()
@@ -923,6 +972,20 @@ fn build_consequences(
         });
     }
     out
+}
+
+fn notes_kept(source_title: &str, count: usize) -> MergeConsequence {
+    let notes = if count == 1 {
+        "1 note stays".to_string()
+    } else {
+        format!("{count} notes stay")
+    };
+    MergeConsequence {
+        kind: "notes_kept".to_string(),
+        tone: "info".to_string(),
+        text: format!("{notes} with “{source_title}”"),
+        keys: Vec::new(),
+    }
 }
 
 fn target_display(target: &MergeTargetDescriptor) -> String {

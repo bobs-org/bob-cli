@@ -30,10 +30,10 @@ pub(crate) use insert::{
 };
 pub(crate) use line::{
     allocate_birth_block_id, allocate_ref_block_id, allocate_unique_block_id,
-    birth_preview_id, has_ref_token, is_embed_task_line, managed_embed_line,
-    overwrite_task_alias, reading_task_alias, render_ref_task_line,
-    sanitize_title_alias, slug_ref_stem, strip_blockquote_prefix, task_mark,
-    ReadingIdentity,
+    birth_preview_id, has_caret_ref, has_ref_token, is_embed_task_line,
+    managed_embed_line, overwrite_task_alias, reading_task_alias,
+    render_ref_task_line, sanitize_title_alias, slug_ref_stem,
+    strip_blockquote_prefix, task_mark, ReadingIdentity,
 };
 pub(crate) use select::{
     is_open_mark, select_for_ref, RefTaskDiagnostic, RefTaskSelection,

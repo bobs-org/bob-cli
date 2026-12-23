@@ -1017,3 +1017,80 @@ fn merge_stamps_the_retired_source_with_the_run_minute() {
         before
     );
 }
+
+#[test]
+fn merge_links_a_reading_in_a_section_and_leaves_its_task_alone() {
+    let temp = TempDir::new("bob-task-merge-reading");
+    let vault = merge_vault(&temp);
+    let day = vault.join("day.md");
+    let inbox = concat!(
+        "---\ntype: [[area]]\n---\n\n## Tasks\n\n",
+        "- [ ] #task #ref [[ref/papers/harbor|Harbor cranes]] ^ref-harbor\n",
+        "\t- Skim part two\n",
+        "- [ ] #task Bench task ^bench\n",
+    );
+    write_file(&vault.join("inbox.md"), inbox);
+    write_file(
+        &vault.join("ref/papers/harbor.md"),
+        "---\ntype: [[ref]]\ntitle: Harbor cranes\n---\n# Harbor cranes\n",
+    );
+    let day_text =
+        "## Pomodoros\n\n- [ ] READ (0900-0930)\n\t- [[inbox#^ref-harbor]]\n";
+    write_file(&day, day_text);
+    let into = ["-o", "-i", "dev", "-s", "Future Work"];
+    let run = |extra: &[&str]| {
+        let args = [&into[..], extra].concat();
+        let output = run_merge(&temp, &vault, &args, Some(&day));
+        assert_exit(&output, 0);
+        output
+    };
+    let text =
+        |output: &Output| String::from_utf8_lossy(&output.stdout).into_owned();
+
+    let preview = text(&run(&["-d", "inbox:ref-harbor"]));
+    assert!(
+        preview.contains("⤵ Would link 1 reading in “Future Work” · dev.md"),
+        "{preview}"
+    );
+    assert!(
+        preview.contains("🔗 Harbor cranes   inbox.md:7 · stays "),
+        "{preview}"
+    );
+    assert!(
+        preview.contains("ℹ 1 note stays with “Harbor cranes”"),
+        "{preview}"
+    );
+    assert!(!preview.contains("Cancelled"), "{preview}");
+
+    let json = parse_json(&run(&["-f", "json", "inbox:ref-harbor"]));
+    let record = &json["merges"][0];
+    assert_eq!(record["outcome"], "linked", "{json}");
+    assert_eq!(record["previous_status"], record["status_symbol"]);
+    assert_eq!(json["applied_paths"], serde_json::json!(["dev.md"]));
+    let dev = fs::read_to_string(vault.join("dev.md")).expect("read dev");
+    assert!(
+        dev.contains(
+            "- existing note\n- [[ref/papers/harbor|Harbor cranes]]\n\n## Tasks"
+        ),
+        "{dev}"
+    );
+    let read = |name: &str| {
+        fs::read_to_string(vault.join(name)).expect("read vault note")
+    };
+    assert_eq!(read("inbox.md"), inbox);
+    assert_eq!(read("day.md"), day_text);
+    assert_reconcile_no_changes(&reconcile_dry(&vault, &day));
+
+    let again = text(&run(&["inbox:ref-harbor"]));
+    assert!(
+        again.contains("⤵ Already linked in “Future Work” · dev.md"),
+        "{again}"
+    );
+    assert_eq!(read("dev.md"), dev);
+
+    let mixed = text(&run(&["-d", "inbox:bench", "inbox:ref-harbor"]));
+    assert!(
+        mixed.contains("⤵ Would merge 1 task and link 1 reading into “"),
+        "{mixed}"
+    );
+}

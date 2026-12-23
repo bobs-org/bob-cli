@@ -8,7 +8,9 @@ mod containers;
 mod payload;
 mod plan;
 mod question;
+mod reading;
 mod retirement;
+mod summary;
 mod types;
 
 #[cfg(test)]
@@ -36,6 +38,8 @@ pub(crate) use retirement::{
     normalize_merge_label, overlapping_effect_keys, section_provenance_reason,
     RetirementReports, SourceOutcome,
 };
+// One headline for `bob task merge` and capture's human output.
+pub(crate) use summary::headline;
 #[allow(unused_imports)]
 pub(crate) use types::{
     format_merge_origin, DailyNoteReadState, MergeConsequence, MergeContainer,

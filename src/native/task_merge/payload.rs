@@ -27,6 +27,7 @@ use super::{
         task_status_hooks::after_list_marker,
     },
     containers::{self, ResolvedDestination},
+    reading::{reading_link, ReadingLink},
     types::{
         locator_text, MergeContext, MergeError, MergeRequest, PreparedMerge,
         PreparedPayload, PreparedSource, SourceDisposition,
@@ -38,6 +39,8 @@ struct SourceWork {
     located: LocatedTask,
     start_offset: usize,
     payload: SourcePayload,
+    /// Set when the destination links this source instead of copying it.
+    reading: Option<ReadingLink>,
 }
 
 /// What one source hands to the destination.
@@ -72,6 +75,27 @@ pub(crate) fn source_identity_refusal(
         ));
     }
     None
+}
+
+/// The refusal for a source that a merge could not cancel.
+fn retirement_refusal(
+    snapshot: &VaultSnapshot,
+    located: &LocatedTask,
+    contents: &str,
+    line: &str,
+    block_id: &str,
+    context: &MergeContext<'_>,
+) -> Option<MergeError> {
+    source_identity_refusal(line, &located.task, block_id).or_else(|| {
+        project_open_work_refusal(
+            snapshot,
+            &located.path,
+            contents,
+            &located.task,
+            context.task_settings,
+            context.note_index,
+        )
+    })
 }
 
 /// An open project anchor cannot be merged while its project still owns open
@@ -371,21 +395,17 @@ pub(crate) fn validate_merge_request(
                     ),
                 )
             })?;
-        if let Some(refusal) = source_identity_refusal(
-            source_line,
-            &located.task,
-            &locator.block_id,
-        ) {
-            return Err(refusal);
-        }
-        if let Some(refusal) = project_open_work_refusal(
-            snapshot,
-            &located.path,
-            source_contents,
-            &located.task,
-            context.task_settings,
-            context.note_index,
-        ) {
+        let reading = reading_link(snapshot, &located, &request.target);
+        if reading.is_none()
+            && let Some(refusal) = retirement_refusal(
+                snapshot,
+                &located,
+                source_contents,
+                source_line,
+                &locator.block_id,
+                context,
+            )
+        {
             return Err(refusal);
         }
         sources.push(SourceWork {
@@ -396,13 +416,15 @@ pub(crate) fn validate_merge_request(
                 block_id: located.task.block_id.clone().unwrap_or_default(),
                 title: String::new(),
                 previous_status: located.task.status_symbol,
-                disposition: SourceDisposition::from(&located),
+                disposition: source_disposition(&located, reading.as_ref()),
                 moved_lines: 0,
                 moved_notes: 0,
+                kept_notes: 0,
             },
             start_offset: line_start_offset(&lines, located.task.line_index),
             located,
             payload: SourcePayload::default(),
+            reading,
         });
     }
 
@@ -444,7 +466,7 @@ pub(crate) fn validate_merge_request(
     for source in &sources {
         source_payload(
             note_contents(snapshot, &source.located.path)?,
-            &source.located,
+            source,
             false,
             context,
         )?;
@@ -500,24 +522,20 @@ pub(crate) fn prepare_task_merge(
                     ),
                 )
             })?;
-        if let Some(refusal) = source_identity_refusal(
-            source_line,
-            &located.task,
-            &locator.block_id,
-        ) {
+        let reading = reading_link(snapshot, &located, &request.target);
+        if reading.is_none()
+            && let Some(refusal) = retirement_refusal(
+                snapshot,
+                &located,
+                source_contents,
+                source_line,
+                &locator.block_id,
+                context,
+            )
+        {
             return Err(refusal);
         }
-        if let Some(refusal) = project_open_work_refusal(
-            snapshot,
-            &located.path,
-            source_contents,
-            &located.task,
-            context.task_settings,
-            context.note_index,
-        ) {
-            return Err(refusal);
-        }
-        let disposition = SourceDisposition::from(&located);
+        let disposition = source_disposition(&located, reading.as_ref());
         let prepared = PreparedSource {
             locator: locator.clone(),
             path: located.path.clone(),
@@ -534,6 +552,7 @@ pub(crate) fn prepare_task_merge(
             disposition,
             moved_lines: 0,
             moved_notes: 0,
+            kept_notes: 0,
         };
         let start_offset =
             line_start_offset(&source_lines, located.task.line_index);
@@ -542,6 +561,7 @@ pub(crate) fn prepare_task_merge(
             located,
             start_offset,
             payload: SourcePayload::default(),
+            reading,
         });
     }
 
@@ -596,10 +616,14 @@ pub(crate) fn prepare_task_merge(
         }
         let payload = source_payload(
             note_contents(snapshot, &source.located.path)?,
-            &source.located,
+            source,
             adopted == Some(index),
             context,
         )?;
+        if source.reading.is_some() {
+            source.prepared.kept_notes = payload.moved_notes;
+            continue;
+        }
         source.prepared.moved_lines = payload
             .ranges
             .iter()
@@ -681,10 +705,15 @@ pub(crate) fn prepare_task_merge(
         Ok::<_, MergeError>(repaired.contents)
     };
     for raw in &raw_payloads {
+        let source = &sources[raw.source_index];
         prepared_payloads.push(PreparedPayload {
             source_index: raw.source_index,
             source_path: raw.source_path.clone(),
-            contents: copy_text(&sources[raw.source_index], &raw.contents)?,
+            contents: if source.reading.is_some() {
+                raw.contents.clone()
+            } else {
+                copy_text(source, &raw.contents)?
+            },
         });
     }
     let adopted_answer = sources
@@ -867,21 +896,35 @@ pub(crate) fn prepare_task_merge(
     })
 }
 
-/// Read what `source` hands over. With `adopt_answer` its answer bullet is
+fn source_disposition(
+    located: &LocatedTask,
+    reading: Option<&ReadingLink>,
+) -> SourceDisposition {
+    if reading.is_some() {
+        SourceDisposition::Linked
+    } else {
+        SourceDisposition::from(located)
+    }
+}
+
+/// Read what `work` hands over. With `adopt_answer` its answer bullet is
 /// set apart for the target; otherwise the answer is copied as an ordinary
 /// note.
 fn source_payload(
     contents: &str,
-    source: &LocatedTask,
+    work: &SourceWork,
     adopt_answer: bool,
     context: &MergeContext<'_>,
 ) -> Result<SourcePayload, MergeError> {
+    let source = &work.located;
     let lines = capture::line_spans(contents);
     let tasks = note_tasks::scan(contents, context.task_settings);
-    if let Some(refusal) = open_subtasks_refusal(
-        &source.task,
-        open_subtask_count(tasks.tasks(), &lines, &source.task),
-    ) {
+    if work.reading.is_none()
+        && let Some(refusal) = open_subtasks_refusal(
+            &source.task,
+            open_subtask_count(tasks.tasks(), &lines, &source.task),
+        )
+    {
         return Err(refusal);
     }
 
@@ -1062,10 +1105,11 @@ fn build_payloads(
         if source.prepared.disposition == SourceDisposition::Closed {
             continue;
         }
-        let mut group = format!(
-            "{}- {}{ending}",
-            destination.title_indent, source.prepared.title
-        );
+        let head = source
+            .reading
+            .as_ref()
+            .map_or(source.prepared.title.as_str(), |reading| &reading.link);
+        let mut group = format!("{}- {head}{ending}", destination.title_indent);
         for (fragment, source_unit) in &source.payload.fragments {
             let child_indent = first_fragment_indent(fragment)
                 .unwrap_or_else(|| source_unit.clone());

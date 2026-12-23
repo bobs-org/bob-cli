@@ -33,10 +33,11 @@ use crate::native::{
 use super::{
     plan::plan_task_merge,
     question::target_is_question,
+    summary::{headline, source_counts},
     types::{
         DailyNoteReadState, MergeContainer, MergeContext, MergeError,
-        MergeGesture, MergeOutcome, MergePlan, MergeRelationPolicy,
-        MergeRequest,
+        MergeGesture, MergeOutcome, MergePlan, MergeRecord,
+        MergeRelationPolicy, MergeRequest,
     },
 };
 
@@ -87,7 +88,7 @@ struct Report {
 pub(crate) fn build_cli() -> ClapCommand {
     ClapCommand::new(COMMAND_NAME)
         .about("Fold tasks into a task, drawer, or note section")
-        .long_about("Merge one or more source tasks into a destination-shaped container: another task, one of its drawers, or a note's H2 section. Sources retire as cancelled tombstones with a merged-into link and keep their notes; the destination receives a copy. A live run uses the task maintenance lock, guarded writes, a scoped commit, and vault sync; --dry-run prints the same plan without changing the vault.")
+        .long_about("Merge one or more source tasks into a destination-shaped container: another task, one of its drawers, or a note's H2 section. Sources retire as cancelled tombstones with a merged-into link and keep their notes; the destination receives a copy. A reading task sent to a section is linked there instead: the section gets one link to the reference, and the task stays as it is. A live run uses the task maintenance lock, guarded writes, a scoped commit, and vault sync; --dry-run prints the same plan without changing the vault.")
         .after_help("Examples:\n  bob task merge -i db:upgrade inbox:bench\n                                 Fold one task into ^upgrade\n  bob task merge -i db:upgrade -D 'future work' inbox:bench\n                                 Fold into ^upgrade's FUTURE WORK drawer\n  bob task merge -i dev -s 'Future Work' mac_inbox:ws-proto\n                                 Fold into dev.md's ## Future Work\n  bob task merge -d -f json -i db:upgrade inbox:bench\n                                 Preview the same merge as JSON\n\nA task locator is note:block-id or [[note#^block-id]]. Quote capture drafts that use >: bob capture '@a+x > @c'.")
         .disable_help_flag(true)
         .arg(Arg::new("into").long("into").short('i').value_name("TASK|NOTE").required(true).help("A task, or a note when --section is given"))
@@ -907,10 +908,9 @@ fn merge_subject(plan: &MergePlan) -> String {
             }
         })
         .unwrap_or_else(|| "merge".to_string());
-    let count = plan.records.len();
     format!(
-        "bob task merge -> {target} ({count} {})",
-        if count == 1 { "task" } else { "tasks" }
+        "bob task merge -> {target} ({})",
+        source_counts(&plan.records)
     )
 }
 
@@ -971,11 +971,6 @@ fn print_report(report: &Report) {
         println!("No merge planned.");
         return;
     };
-    let action = if report.dry_run {
-        "Would merge"
-    } else {
-        "Merged"
-    };
     let target_label = plan
         .records
         .first()
@@ -1013,17 +1008,21 @@ fn print_report(report: &Report) {
             }
         })
         .unwrap_or_default();
-    let count = plan.records.len();
+    let headline = headline(&plan.records, report.dry_run);
     println!(
         "{}",
         styler.bold(&format!(
-            "⤵ {action} {count} {} into “{target_label}” · {target_path}{container_suffix}",
-            if count == 1 { "task" } else { "tasks" }
+            "⤵ {} “{target_label}” · {target_path}{container_suffix}",
+            capitalize_first(&headline)
         ))
     );
     for record in &plan.records {
+        if record.is_reading {
+            println!("  {}", reading_row(record));
+            continue;
+        }
         let outcome = match record.outcome {
-            MergeOutcome::Merged => {
+            MergeOutcome::Merged | MergeOutcome::Linked => {
                 status_name(record.previous_status.unwrap_or(' '))
             }
             MergeOutcome::Unchanged => "Unchanged",
@@ -1105,6 +1104,32 @@ fn print_report(report: &Report) {
     if let Some((stage, _, message)) = &report.error {
         eprintln!("{} {stage}: {message}", styler.red("✗"));
     }
+}
+
+/// A reading's row, with a second line for the notes that stay on its task.
+fn reading_row(record: &MergeRecord) -> String {
+    let fate = if record.outcome == MergeOutcome::Linked {
+        format!("stays {}", record.status_name.as_deref().unwrap_or("open"))
+    } else {
+        "already linked".to_string()
+    };
+    let mut row = format!(
+        "🔗 {}   {}:{} · {fate}",
+        record.source.title,
+        display_relative(&record.source.path),
+        record.source.line
+    );
+    for consequence in &record.consequences {
+        row.push_str(&format!("\n  ℹ {}", consequence.text));
+    }
+    row
+}
+
+fn capitalize_first(text: &str) -> String {
+    let mut characters = text.chars();
+    characters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(characters).collect()
+    })
 }
 
 fn print_git_footer(report: &Report, styler: &Styler) {

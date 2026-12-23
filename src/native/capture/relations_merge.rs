@@ -240,7 +240,10 @@ pub(super) fn plan_relation_merges(
         for record in &plan.records {
             let effect = match record.outcome {
                 MergeOutcome::Merged => RelationMergeEffect::Merged,
-                MergeOutcome::Unchanged | MergeOutcome::AlreadyClosed => {
+                // A label merges into a task, which never links a reading.
+                MergeOutcome::Linked
+                | MergeOutcome::Unchanged
+                | MergeOutcome::AlreadyClosed => {
                     RelationMergeEffect::AlreadyClosed
                 }
             };

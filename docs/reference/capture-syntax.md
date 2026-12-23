@@ -1401,7 +1401,7 @@ bob capture '@mac_inbox+ws-proto > @dev#future-work'
 @a+x @b+y > @c        move into a note
 @a+x @b+y > @c+id     merge into a task
 @a+x > @c+id#drawer   merge into a drawer
-@a+x > @c#section     merge into a section
+@a+x > @c#section     merge into a section (a reading task is linked and stays open)
 ```
 
 Contract: [Moving and merging tasks with `>`](../capture.md#moving-and-merging-tasks-with).

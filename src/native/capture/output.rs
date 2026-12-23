@@ -5525,15 +5525,9 @@ fn print_human_transfer_merges(result: &CaptureItemResult) {
             display_relative(&first.target.path)
         );
     } else {
-        let action = if result.dry_run {
-            "would merge"
-        } else {
-            "merged"
-        };
         println!(
-            "⤵ {action} {} {} into “{target}” · {}{suffix}",
-            records.len(),
-            if records.len() == 1 { "task" } else { "tasks" },
+            "⤵ {} “{target}” · {}{suffix}",
+            crate::native::task_merge::headline(records, result.dry_run),
             display_relative(&first.target.path)
         );
     }
@@ -5557,6 +5551,7 @@ fn print_human_transfer_merges(result: &CaptureItemResult) {
                 "prerequisite_left" | "successor_orphaned" => {
                     println!("  ⚠ {}", consequence.text);
                 }
+                "notes_kept" => println!("  ℹ {}", consequence.text),
                 _ => {}
             }
         }

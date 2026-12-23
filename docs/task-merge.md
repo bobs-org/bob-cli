@@ -6,7 +6,9 @@ decides the shape: a bare note holds tasks, so `>` to a bare note moves them
 (see [Move open tasks between notes](task-move.md)); `>` to a task, drawer,
 or section merges the sources into it. Capture `<` merges sources into the
 task its own line creates (see
-[Capture syntax](reference/capture-syntax.md#merge-in)). Split is the
+[Capture syntax](reference/capture-syntax.md#merge-in)). A
+[reading task](#readings) sent to a section is linked there instead and stays
+open. Split is the
 inverse: it turns notes back into tasks (see [Split bullets out into
 tasks](task-split.md)). Merge labels committed through capture `~` / `~~`
 or the Obsidian Links stage run this same engine (see [Task
@@ -46,6 +48,31 @@ draft creates as a question, or gives that type, is one.
 > cancelled, carrying `🪢 LINKS: merged into [[T]]`, and keeps its original
 > notes.
 
+### Reading tasks are linked {#readings}
+
+> Sending a reading task to a section writes one bullet there, holding the
+> reading's own link to its reference. Nothing else changes: the task keeps
+> its status, notes, dependents, and Pomodoro links.
+
+Filing a reading next to a question should not end the reading, and
+[reference sync](highlights-ref-sync.md) takes a cancelled reading task for an
+abandoned reference. So whatever that sync reads as a reference's task is a
+reading here:
+
+- a `#ref` task whose first wikilink resolves to a note under `ref/`,
+  including a book project's `^prj`;
+- a legacy `^ref` tracker inside a reference note. Its own link names the PDF,
+  so the bullet links the note, by path and title.
+
+A task that only mentions a reference is an ordinary task. So is every reading
+sent to a task or drawer, or into a new task with `<`: those merge and cancel
+it as described below.
+
+If a bullet in the section already links the reference, or one of its headings
+or highlights, the outcome is `unchanged` and nothing is written. Two readings
+of one reference on the same line share one bullet. One line can merge
+ordinary tasks and link readings; the bullets land in typed order.
+
 Vocabulary used below:
 
 - **S** is a source task.
@@ -62,6 +89,9 @@ turns notes back into tasks (new tasks are born, live `[[#^id|Title]]` stubs
 stay in the parent).
 
 ## 2. The fate of everything a merge touches
+
+This table describes merged sources. A [linked reading](#readings) changes
+nothing but the section.
 
 | Thing | Fate |
 | --- | --- |
@@ -146,7 +176,11 @@ A different named drawer moves to the next occurrence.
 
 ## 5. Refusals
 
-Every refusal refuses the whole operation, before any write. The codes are:
+Every refusal refuses the whole operation, before any write. Refusals that
+protect a source from being cancelled do not apply to a
+[linked reading](#readings): it may be closed, recurring, a book with open
+chapters, or hold open subtasks, and open tasks may depend on it. The codes
+are:
 
 | Code | Refused when |
 | --- | --- |
@@ -177,6 +211,9 @@ note as T.
   merge label to this T (or, for a section, its Cancel Log already holds
   this entry), that source's outcome is `unchanged`. It costs zero writes
   and exits 0. A whole-`unchanged` run makes no commit.
+- **Linked readings.** A reading is `unchanged` when the section already links
+  its reference. A reading that an earlier Bob cancelled into the same section
+  stays `unchanged` too, by its Cancel Log.
 - **Label gestures** (capture `~` / `~~` and the Links stage with a
   configured merge label) with an already-closed S write the relation only,
   with outcome `already_closed`. The explicit forms (`>`, `bob task merge`)
@@ -238,7 +275,8 @@ bob task merge [OPTIONS] -i <TASK|NOTE> [-D TITLE | -s TITLE] <TASK>...
   commit, and post-syncs. `--dry-run` skips the lock, sync, Git, and writes,
   and its plan equals the live plan. Exit 2 means usage and exit 1 means
   operational. The commit subject is
-  `bob task merge -> db#^upgrade (2 tasks)`.
+  `bob task merge -> db#^upgrade (2 tasks)`, or
+  `bob task merge -> dev#Notes (1 task, 1 reading)` with a linked reading.
 - **JSON** uses schema 1, the same envelope as `bob task move`: `ok`,
   `dry_run`, `warnings`, `repaired_files[]`, `git`, `applied_paths[]`,
   `deferred_paths[]`, `recovery_directory`, and
@@ -253,9 +291,11 @@ bob task merge [OPTIONS] -i <TASK|NOTE> [-D TITLE | -s TITLE] <TASK>...
       equivalent reports it too), and
       `status_symbol`/`status_name` report the target's final status for
       `task` and `drawer` kinds;
-    - `label`, `outcome` (`merged`, `unchanged`, or `already_closed`),
+    - `label`, `outcome` (`merged`, `linked`, `unchanged`, or `already_closed`),
       `previous_status`, `previous_status_name`, `status_symbol`, `status_name`
-      (the source's status after the merge: `-`, Cancelled, using the vault's names);
+      (the source's status after the merge: `-`, Cancelled, using the vault's names).
+      `linked` is a [reading](#readings) that got its bullet; its two statuses
+      are equal;
     - `moved_lines`, `moved_notes` (copied line and note counts; field names stay);
     - `dependents_repointed[]`, `prerequisites_left[]`,
       `successors_orphaned[]`, and `absorbed_plain_links[]` (the same
@@ -263,7 +303,8 @@ bob task merge [OPTIONS] -i <TASK|NOTE> [-D TITLE | -s TITLE] <TASK>...
       each removed LINKS entry is attributed to its authored source and
       reports which endpoint waits on the other);
     - `links_pruned`, `consequences[]` (`{kind, tone, text, keys}` with titled
-      Bob-authored sentences, never keys), `offers[]`;
+      Bob-authored sentences, never keys), `offers[]`. The kind `notes_kept`
+      says that a linked reading's own notes stay with its task;
     - `message` (Bob-authored, byte-identical).
   - The top level adds `pull_in` (capture's shape).
 - **Human output.** Coloured with the capture styler. A dry run says
@@ -276,6 +317,14 @@ bob task merge [OPTIONS] -i <TASK|NOTE> [-D TITLE | -s TITLE] <TASK>...
   ◌ BUILD link removed              offer 1: link “Upgrade Postgres to 17” under BUILD (-p 1)
   ↻ repaired 1 link in 1 note
 git  committed 1a2b3c4 · synced
+```
+
+A linked reading looks like this:
+
+```text
+⤵ Linked 1 reading in “Notes” · dev.md › Notes
+  🔗 How long until the root disk fails?   inbox.md:7 · stays Ready
+  ℹ 2 notes stay with “How long until the root disk fails?”
 ```
 
 When a live run leaves offers unpicked, it prints one hint naming the
@@ -293,6 +342,10 @@ clients render them.
 | merge header | `⤵ Merged N task(s) into “T” · c.md[ › CONTAINER]` / `Would merge …` |
 | merge header (new target) | `⤵ Merged N tasks into new “T” · c.md` / `⤵ Would merge N tasks into new “T” · c.md` |
 | source row | `⊘ S  path:line · Prev → Cancelled · N notes copied` (or `· title only`; singular `1 note copied`) |
+| link header | `⤵ Linked N reading(s) in “T” · c.md › CONTAINER` / `Would link …`; with tasks on the same line, `Merged N task(s) and linked N reading(s) into …`; with nothing to write, `Already linked in …` |
+| reading row | `🔗 S  path:line · stays Status` |
+| reading `message`, unchanged | `Already linked in “T”` |
+| kept notes row | `ℹ N notes stay with “S”` (singular `1 note stays`) |
 | dependent row | `⛓ “D” now waits on “T”` (from `consequences[]`, titles never keys) |
 | prune/offer row | `◌ ENTRY link removed  offer N: link “T” under ENTRY` |
 | link leaves row | `“S” leaves ENTRY` (one per open Pomodoro entry that lost S's link) |
@@ -321,7 +374,7 @@ clients render them.
 | nav merge strip | `⤵ Merges “S” into “T” · copies N notes · cancels “S” · N dependent(s) now wait on “T” · offers “T” under ENTRY` |
 | nav mobile | `⤵ merging needs the desktop app` |
 
-Glyphs: ↪ move, ⤵ merge, ✂ split, ⊘ cancelled, ⛓ dependency, ◌ removed
+Glyphs: ↪ move, ⤵ merge, 🔗 linked reading, ✂ split, ⊘ cancelled, ⛓ dependency, ◌ removed
 link, ↻ repair, and ⚠ warning.
 
 ## 11. Reliability guarantees and invariants
@@ -392,6 +445,12 @@ expectation. The implementation tests live in
 | MG32 | Answer as a note | A task that is not a question, a drawer, and a section each get the answer as an ordinary note |
 | MG33 | Two source answers | Adopting refuses `duplicate_answer` before writes; a merge that copies notes takes both |
 | MG34 | Several answered sources | The first in typed order is adopted; the rest become notes |
+| MG35 | Reading into a section | One bullet holding the reading's own link, in an existing or created section; the task, its Pomodoro link, and every other note keep their bytes; a re-run is `unchanged` |
+| MG36 | Refusals a reading skips | A reading that is closed, recurring, a book with open chapters, waited on, or holding an open subtask is still linked, and dependents are not repointed |
+| MG37 | Already linked | A bullet at any depth in the section counts, including a link to a heading or highlight; prose, code, and other sections do not |
+| MG38 | Mixed line | Tasks merge and readings link in typed order; two readings of one reference share a bullet; kept notes are reported |
+| MG39 | What a reading is | A legacy `^ref` tracker is linked by path and title; a task that only mentions a reference, or whose reference is missing, merges |
+| MG40 | Readings elsewhere | Task and drawer targets merge and cancel a reading; a reading already merged into the section by an earlier Bob stays `unchanged` |
 
 The current test names for those vectors are:
 
@@ -431,6 +490,12 @@ The current test names for those vectors are:
 | MG32 | `mg32_a_target_that_is_no_question_gets_the_answer_as_a_note` |
 | MG33 | `mg33_a_source_with_two_answers_refuses_only_when_one_would_be_adopted` |
 | MG34 | `mg34_the_first_answered_source_wins_and_the_rest_become_notes` |
+| MG35 | `mg35_a_reading_sent_to_a_section_is_linked_and_stays_open`, `merge_links_a_reading_in_a_section_and_leaves_its_task_alone`, `transfer_links_a_reading_in_a_section_and_shows_only_that_section` |
+| MG36 | `mg36_refusals_that_protect_a_cancelled_source_skip_a_reading` |
+| MG37 | `mg37_only_a_bullet_in_that_section_counts_as_already_linked` |
+| MG38 | `mg38_one_line_merges_tasks_and_links_readings_in_typed_order` |
+| MG39 | `mg39_what_reference_sync_reads_decides_what_is_a_reading` |
+| MG40 | `mg40_tasks_drawers_and_earlier_section_merges_treat_a_reading_as_a_task` |
 
 Merge-line origin coverage is pinned by
 `merge_origins_mark_only_inserted_req_blocks_after_notes_scoop` for one and two

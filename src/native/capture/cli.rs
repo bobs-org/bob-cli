@@ -97,13 +97,14 @@ One or more `@route+id` sources precede a standalone `>` and one destination \
 follows it: a bare `@route` moves the tasks into that note keeping their IDs, \
 `@route+id` merges them into that task, `@route+id#drawer` merges into its \
 drawer (an H2 section on `^prj`), and `@route#section` merges into that note \
-section. The line carries nothing else: no body text, child bullets, schedule, \
+section, where a reading task is linked instead and stays open. The line carries nothing else: no body text, child bullets, schedule, \
 priority, type, clipboard, dependency, relation, or completion markers. A glued \
 arrow, extra text, children, or any other destination shape fails with a \
 teaching error before anything is written. Later items see the staged move or \
 merge, dry-run plans identically, and any failure rolls the whole batch back. \
 Human output prints `↪ Moved N tasks into <note> › Tasks` for moves and \
-`⤵ merged N tasks into “<target>”` for merges; JSON adds `moves[]` or \
+`⤵ merged N tasks into “<target>”` for merges (`linked N readings in` for \
+readings); JSON adds `moves[]` or \
 `merges[]` plus `repaired_files[]`. When stdout is a regular file whose name \
 starts with `@`, capture refuses with `shell_ate_transfer_arrow`: the shell \
 ate an unquoted `>`. When draft arguments are present and stdin is a regular \

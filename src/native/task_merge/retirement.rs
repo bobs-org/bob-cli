@@ -32,7 +32,7 @@ use super::{
             blocks as blocks_mod, format as dependency_format,
             parse as dependency_parse,
         },
-        task_locator::TaskLocator,
+        task_locator::{LocatedTask, TaskLocator},
         task_move::VaultSnapshot,
         task_relations::{
             self as task_relations, format as relation_format,
@@ -42,6 +42,7 @@ use super::{
         task_status_hooks::{self, scan_pomodoros},
         vault_links::{LinkResolution, NoteIndex},
     },
+    reading,
     types::{
         MergeContainer, MergeContext, MergeError, MergeGesture, MergeRequest,
         PreparedMerge, SourceDisposition,
@@ -61,8 +62,13 @@ fn move_context<'a>(context: &MergeContext<'a>) -> MoveContext<'a> {
 pub(crate) enum SourceOutcome {
     /// Fresh work: repoint, provenance, and cancel.
     New,
+    /// A reading task bound for a note section: write its link there and
+    /// leave the task alone.
+    Link,
     /// Cancelled with a matching merge edge (or section log entry).
     Unchanged,
+    /// A reading task whose reference the section already links.
+    AlreadyLinked,
     /// Closed without a matching edge; Label gestures repair the
     /// relation only.
     AlreadyClosed,
@@ -284,6 +290,8 @@ fn pruned_entry_names(
 /// idempotency and closed-source handling.
 ///
 /// * `New` — open, or closed but explicit merges must refuse.
+/// * `Link` / `AlreadyLinked` — a reading task bound for a section, open or
+///   closed: nothing is cancelled, so a closed one can be linked too.
 /// * `Unchanged` — cancelled with a matching merge edge (task) or
 ///   section log entry (section).
 /// * `AlreadyClosed` — any other closed source; Label gestures repair
@@ -296,37 +304,58 @@ pub(crate) fn classify_source(
     context: &MergeContext<'_>,
 ) -> Result<(SourceOutcome, SourceDisposition), MergeError> {
     let located = super::containers::resolve_task(snapshot, source, context)?;
-    let open = located.task.status_type.is_open();
-    if open {
+    let is_cancelled =
+        located.task.status_type == note_tasks::TaskStatusType::Cancelled;
+    if is_cancelled
+        && matches_merge_edge(snapshot, &located, target, label, context)?
+    {
+        return Ok((SourceOutcome::Unchanged, SourceDisposition::Closed));
+    }
+    if let MergeContainer::Section { note, selector } = target
+        && let Some(reading) = reading::reading_link(snapshot, &located, target)
+    {
+        let outcome = if reading::is_linked_in_section(
+            snapshot, note, selector, &reading, context,
+        ) {
+            SourceOutcome::AlreadyLinked
+        } else {
+            SourceOutcome::Link
+        };
+        return Ok((outcome, SourceDisposition::Linked));
+    }
+    if located.task.status_type.is_open() {
         return Ok((SourceOutcome::New, SourceDisposition::Open));
     }
-    // Closed: look for a matching merge edge before refusing.
-    let label_key = relation_label_key(label);
-    let matches_task_edge = match target {
+    Ok((SourceOutcome::AlreadyClosed, SourceDisposition::Closed))
+}
+
+/// Whether a retired source already records this merge into this target.
+fn matches_merge_edge(
+    snapshot: &VaultSnapshot,
+    located: &LocatedTask,
+    target: &MergeContainer,
+    label: &str,
+    context: &MergeContext<'_>,
+) -> Result<bool, MergeError> {
+    match target {
         MergeContainer::Task(target_locator)
         | MergeContainer::Drawer(target_locator, _) => source_links_match(
             snapshot,
             &located.path,
             &located.task.line_index,
             target_locator,
-            &label_key,
+            &relation_label_key(label),
             context,
-        )?,
-        MergeContainer::Section { note, selector } => section_log_matches(
+        ),
+        MergeContainer::Section { note, selector } => Ok(section_log_matches(
             snapshot,
             &located.path,
             &located.task.line_index,
             note,
             selector,
             context,
-        ),
-    };
-    if matches_task_edge
-        && located.task.status_type == note_tasks::TaskStatusType::Cancelled
-    {
-        return Ok((SourceOutcome::Unchanged, SourceDisposition::Closed));
+        )),
     }
-    Ok((SourceOutcome::AlreadyClosed, SourceDisposition::Closed))
 }
 
 /// The `merge_source_closed` refusal for an explicit merge of a closed
@@ -1338,7 +1367,7 @@ pub(crate) fn apply_retirement(
     // without a matching edge before reaching this function.
     if request.gesture == MergeGesture::Explicit {
         for source in &prepared.sources {
-            if source.disposition != SourceDisposition::Open {
+            if source.disposition == SourceDisposition::Closed {
                 return Err(closed_source_refusal(
                     snapshot,
                     &source.path,

@@ -515,19 +515,18 @@ fn parse_reading_task_line(line: &str) -> Option<(String, String)> {
     let span = task_dependencies::raw_wikilink_spans(line)
         .into_iter()
         .next()?;
-    let inside = line.get(span.open + 2..span.end - 2)?;
-    let target = inside
-        .split('|')
-        .next()
-        .unwrap_or("")
-        .split('#')
-        .next()
-        .unwrap_or("")
-        .trim();
-    if target.is_empty() {
-        return None;
-    }
+    let target = wikilink_note(line, &span)?;
     Some((target.to_string(), block_id))
+}
+
+/// The note a wikilink names, without its heading, block, or alias.
+pub(crate) fn wikilink_note<'a>(
+    line: &'a str,
+    span: &task_dependencies::WikilinkSpan,
+) -> Option<&'a str> {
+    let inside = line.get(span.open + 2..span.end - 2)?;
+    let target = inside.split(['|', '#']).next()?.trim();
+    (!target.is_empty()).then_some(target)
 }
 
 fn task_is_closed(moved_line: &str) -> bool {
@@ -566,7 +565,7 @@ fn ref_note_stem(
 }
 
 /// Resolve a reading-task link target to its `ref/` note path.
-fn resolve_ref_link(
+pub(crate) fn resolve_ref_link(
     target: &str,
     snapshot_notes: &BTreeMap<PathBuf, String>,
     postimages: &BTreeMap<PathBuf, String>,
@@ -684,7 +683,7 @@ fn collect_claimants(
     claimants
 }
 
-fn ref_note_title(current: &str, fallback: &str) -> String {
+pub(crate) fn ref_note_title(current: &str, fallback: &str) -> String {
     let title = markdown::strictly_closed_frontmatter_end(
         &current.lines().collect::<Vec<_>>(),
     )

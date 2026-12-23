@@ -207,12 +207,12 @@ fn drawer_container(
     })
 }
 
-fn section_container(
-    snapshot: &VaultSnapshot,
+/// The area or project note that a section destination names.
+fn section_note<'a>(
+    snapshot: &'a VaultSnapshot,
     note: &str,
-    selector: &capture_language::DrawerSelector,
     context: &MergeContext<'_>,
-) -> Result<ResolvedDestination, MergeError> {
+) -> Result<(PathBuf, &'a str), MergeError> {
     let index = context
         .note_index
         .with_additional(snapshot.notes.keys().cloned());
@@ -247,7 +247,30 @@ fn section_container(
             "sections can only be merged into area or project notes",
         ));
     }
+    Ok((path, original))
+}
 
+/// The section a destination names, with its note's text, unless the merge
+/// would have to create or refuse it.
+pub(super) fn existing_section<'a>(
+    snapshot: &'a VaultSnapshot,
+    note: &str,
+    selector: &capture_language::DrawerSelector,
+    context: &MergeContext<'_>,
+) -> Option<(&'a str, capture_drawers::Drawer)> {
+    let (_, contents) = section_note(snapshot, note, context).ok()?;
+    let drawers = capture_drawers::project_h2_drawers(contents);
+    let section = resolve_section_title(&drawers, selector).ok()?.existing?;
+    Some((contents, section))
+}
+
+fn section_container(
+    snapshot: &VaultSnapshot,
+    note: &str,
+    selector: &capture_language::DrawerSelector,
+    context: &MergeContext<'_>,
+) -> Result<ResolvedDestination, MergeError> {
+    let (path, original) = section_note(snapshot, note, context)?;
     let drawers = capture_drawers::project_h2_drawers(original);
     let title = resolve_section_title(&drawers, selector)?;
     let mut contents = original.to_string();

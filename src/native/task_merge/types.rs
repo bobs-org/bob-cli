@@ -122,6 +122,8 @@ impl MergeError {
 pub(crate) enum SourceDisposition {
     Open,
     Closed,
+    /// A reading task bound for a note section: linked there, never retired.
+    Linked,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,6 +139,8 @@ pub(crate) struct PreparedSource {
     pub(crate) disposition: SourceDisposition,
     pub(crate) moved_lines: usize,
     pub(crate) moved_notes: usize,
+    /// Notes that stay with a linked reading.
+    pub(crate) kept_notes: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -235,6 +239,8 @@ pub(crate) struct MergePlan {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum MergeOutcome {
     Merged,
+    /// A reading task was linked in a note section and stays as it was.
+    Linked,
     Unchanged,
     AlreadyClosed,
 }
@@ -316,6 +322,10 @@ pub(crate) struct MergeRecord {
     pub(crate) consequences: Vec<MergeConsequence>,
     pub(crate) offers: Vec<MergeOffer>,
     pub(crate) message: String,
+    /// The source is a reading task that this merge links instead of
+    /// retiring. The outcome alone cannot say so once it is `unchanged`.
+    #[serde(skip)]
+    pub(crate) is_reading: bool,
 }
 
 impl From<&LocatedTask> for SourceDisposition {

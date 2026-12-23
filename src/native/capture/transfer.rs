@@ -517,7 +517,8 @@ fn transfer_task_block_refs(
 }
 
 /// Build final-state tracker refs for a task merge, usable by both capture
-/// `>` and capture `<` adapters.
+/// `>` and capture `<` adapters. A linked reading has none: its task did not
+/// change.
 pub(super) fn merge_task_block_refs(
     planner: &CaptureBatchPlanner,
     bob_dir: &Path,

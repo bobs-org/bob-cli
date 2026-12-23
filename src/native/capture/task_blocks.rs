@@ -1086,18 +1086,22 @@ impl SectionBlockTracker {
         }
     }
 
-    /// Record section targets only for transfer sources that actually merged.
+    /// Record section targets only for transfer sources that wrote to them.
     pub(super) fn track_item(
         &mut self,
         result: &CaptureItemResult,
         bob_dir: &Path,
     ) {
+        use crate::native::task_merge::MergeOutcome;
+
         if result.kind != "task_merge" {
             return;
         }
         for record in &result.relation_merge_output.merges {
-            if record.outcome != crate::native::task_merge::MergeOutcome::Merged
-                || record.target.kind != "section"
+            if !matches!(
+                record.outcome,
+                MergeOutcome::Merged | MergeOutcome::Linked
+            ) || record.target.kind != "section"
             {
                 continue;
             }

@@ -9698,7 +9698,7 @@ section merges (see [Merging tasks](task-merge.md)).
 | `@c` | Move | Each source moves into `c.md`'s Tasks area through the move engine, keeping its `^id` with repaired links, relocated Task Links, and freshness stamps. A source already in `c.md` is refused (`move_same_note`). |
 | `@c+id` | Merge into task | Each source becomes a requirement at the end of `^id`'s reqs zone, in typed order, with its notes copied beneath it. The source retires as a cancelled tombstone with `merged into [[T]]` provenance. |
 | `@c+id#drawer` | Merge into drawer | Each source merges into that task's drawer by normalized key (`#future-work` matches `FUTURE WORK`; quoted `#”...”` selectors allow spaces). Stored task drawers use whole-bold headers. On a `^prj` task the drawer is an `##` section. Missing drawers are created; near-duplicates are refused. |
-| `@c#section` | Merge into section | Each source merges into that note's `##` section, created in Title Case when missing. Works on area and project notes. |
+| `@c#section` | Merge into section | Each source merges into that note's `##` section, created in Title Case when missing. Works on area and project notes. A [reading task](task-merge.md#readings) is linked instead: the section gets one link to its reference, and the task stays open and unchanged. |
 
 A transfer is recognized before target-run fan-out, so it never fans out and
 never runs Ensure Next. One source is enough. Once claimed, a malformed or
@@ -9754,7 +9754,8 @@ existing shape.
 
 Human output prints `↪ Moved N tasks into <note> › Tasks` for moves and
 `⤵ merged N tasks into “<target>”` for merges (with `Would move` / `would
-merge` under `--dry-run`), plus per-task lines, dependent repoints,
+merge` under `--dry-run`; `linked N readings in “<target>”` for readings sent
+to a section), plus per-task lines, dependent repoints,
 prerequisite warnings, and offer rows. `capture-parse -f json` reports mode
 `task_move` or `task_merge` with an additive `transfer` object (`sources[]`
 with `start`, `end`, `marker`, `route`, `block_id`; `arrow` with `start`,
@@ -11160,7 +11161,8 @@ Field rules:
 A successful section transfer merge adds one batch-level `section_blocks`
 entry for its destination section. The key is omitted when there was no
 section merge. The payload uses the task-block line schema and follows
-first-touch order:
+first-touch order. A linked reading adds this entry but no `task_blocks` entry,
+because its task does not change:
 
 ```json
 "section_blocks": [

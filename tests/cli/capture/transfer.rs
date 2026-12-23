@@ -1074,6 +1074,80 @@ fn transfer_merge_drawers_and_sections_preserve_selector_intent() {
 }
 
 #[test]
+fn transfer_links_a_reading_in_a_section_and_shows_only_that_section() {
+    let (_temp, vault, day) = setup_merge_vault("transfer-link-reading");
+    write_file(
+        &vault.join("inbox.md"),
+        &area_with_tasks(concat!(
+            "- [ ] #task #ref [[ref/papers/harbor|Harbor cranes]] ^ref-harbor\n",
+            "- [ ] #task Cut over prod ^cutover\n",
+        )),
+    );
+    write_file(
+        &vault.join("ref/papers/harbor.md"),
+        "---\ntype: \"[[ref]]\"\ntitle: Harbor cranes\n---\n# Harbor cranes\n",
+    );
+    write_file(
+        &day,
+        "## Pomodoros\n\n- [ ] READ (0900-0930)\n\t- [[inbox#^ref-harbor]]\n",
+    );
+    let draft = "@inbox+ref-harbor > @db#future-work";
+    let mut expected = markdown_snapshot(&vault);
+    let dry = capture_json(&vault, &day, draft, true);
+    assert_success(&dry);
+    assert_eq!(markdown_snapshot(&vault), expected);
+    let real = capture_json(&vault, &day, draft, false);
+    assert_success(&real);
+    let mut preview = json_body(&dry);
+    preview["dry_run"] = false.into();
+    let json = json_body(&real);
+    assert_eq!(preview, json);
+
+    assert_eq!(json["kind"], "task_merge");
+    let record = &json["merges"][0];
+    assert_eq!(record["outcome"], "linked", "{json}");
+    assert_eq!(record["previous_status"], record["status_symbol"]);
+    assert!(record.get("is_reading").is_none(), "{json}");
+    assert!(json.get("task_blocks").is_none(), "{json}");
+    let sections = json["section_blocks"].as_array().expect("section card");
+    assert_eq!(sections.len(), 1, "{json}");
+    assert_eq!(sections[0]["heading"], "Future Work");
+    let link = "- [[ref/papers/harbor|Harbor cranes]]";
+    assert!(
+        sections[0]["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|line| line["text"] == link && line["change"] == "added"),
+        "{json}"
+    );
+    // The section's note is the only one that changed.
+    let linked = markdown_snapshot(&vault);
+    let db = String::from_utf8(linked["db.md"].clone()).unwrap();
+    assert!(db.ends_with(&format!("## Future Work\n\n{link}\n")), "{db}");
+    expected.insert("db.md".to_string(), linked["db.md"].clone());
+    assert_eq!(linked, expected);
+
+    let again = json_body(&capture_json(&vault, &day, draft, false));
+    assert_eq!(again["merges"][0]["outcome"], "unchanged");
+    assert!(again.get("section_blocks").is_none(), "{again}");
+    assert_eq!(markdown_snapshot(&vault), linked);
+
+    let mixed = capture_human(
+        &vault,
+        &day,
+        "@inbox+cutover @inbox+ref-harbor > @db#evidence",
+    );
+    assert_success(&mixed);
+    let text = stdout(&mixed);
+    assert!(
+        text.contains("⤵ merged 1 task and linked 1 reading into “Evidence”"),
+        "{text}"
+    );
+    assert!(text.contains("🔗 Harbor cranes"), "{text}");
+}
+
+#[test]
 fn transfer_merge_refusals_are_atomic_and_coded() {
     for (source, destination, code) in [
         (

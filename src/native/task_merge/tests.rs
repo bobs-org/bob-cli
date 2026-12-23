@@ -4470,3 +4470,308 @@ fn mg34_the_first_answered_source_wins_and_the_rest_become_notes() {
         )
     );
 }
+
+const HARBOR: &str = "ref/papers/harbor.md";
+const HARBOR_NOTE: &str =
+    "---\ntype: [[ref]]\ntitle: Harbor cranes\n---\n# Harbor cranes\n";
+const HARBOR_TASK: &str =
+    "- [ ] #task #ref [[ref/papers/harbor|Harbor cranes]] ^ref-harbor\n";
+const HARBOR_BULLET: &str = "- [[ref/papers/harbor|Harbor cranes]]\n";
+const WORK: &str = "---\ntype: [[area]]\n---\n## Notes\n- Existing\n";
+
+fn into_section(sources: &[&str], section: &str) -> MergeRequest {
+    request(
+        sources,
+        MergeContainer::Section {
+            note: "work".to_string(),
+            selector: DrawerSelector {
+                text: section.to_string(),
+                exact: false,
+            },
+        },
+    )
+}
+
+fn after_merge(before: &VaultSnapshot, plan: &MergePlan) -> VaultSnapshot {
+    let mut notes = before.notes.clone();
+    notes.extend(plan.postimages.clone());
+    VaultSnapshot::from_notes(notes)
+}
+
+fn outcomes(plan: &MergePlan) -> Vec<MergeOutcome> {
+    plan.records.iter().map(|record| record.outcome).collect()
+}
+
+#[test]
+fn mg35_a_reading_sent_to_a_section_is_linked_and_stays_open() {
+    let daily = "daily/2026-11-03.md";
+    let day =
+        "## Pomodoros\n\n- [ ] READ (0900-0930)\n\t- [[dev#^ref-harbor]]\n";
+    for (section, expected) in [
+        ("notes", format!("{WORK}{HARBOR_BULLET}")),
+        (
+            "evidence",
+            format!("{WORK}\n## Evidence\n\n{HARBOR_BULLET}"),
+        ),
+    ] {
+        let before = snapshot(&[
+            ("dev.md", HARBOR_TASK),
+            (HARBOR, HARBOR_NOTE),
+            ("work.md", WORK),
+            (daily, day),
+        ]);
+        let request = into_section(&["dev:ref-harbor"], section);
+        let first = plan(&before, &request).expect("link a reading");
+        assert_eq!(first.write_order, [PathBuf::from("work.md")]);
+        assert_eq!(first.postimages[Path::new("work.md")], expected);
+        let record = &first.records[0];
+        assert_eq!(record.outcome, MergeOutcome::Linked);
+        assert_eq!(record.previous_status, record.status_symbol);
+        assert_eq!(record.previous_status_name, record.status_name);
+        assert_eq!((record.moved_lines, record.moved_notes), (0, 0));
+        assert_eq!(record.links_pruned, 0);
+        assert!(record.offers.is_empty() && record.consequences.is_empty());
+        assert!(
+            record
+                .message
+                .starts_with("🔗 Harbor cranes  dev.md:1 · stays "),
+            "{}",
+            record.message
+        );
+
+        let again = plan(&after_merge(&before, &first), &request)
+            .expect("link the same reading again");
+        assert!(again.postimages.is_empty(), "{:?}", again.postimages);
+        assert_eq!(outcomes(&again), [MergeOutcome::Unchanged]);
+        assert!(again.records[0].message.starts_with("Already linked in “"));
+        assert_eq!(again.records[0].source.title, "Harbor cranes");
+        assert_eq!(again.records[0].status_symbol, Some(' '));
+    }
+}
+
+#[test]
+fn mg36_refusals_that_protect_a_cancelled_source_skip_a_reading() {
+    let book = concat!(
+        "---\ntype: [[project]]\nparent: [[dev]]\n---\n",
+        "- [ ] Read [[ref/papers/harbor|Harbor cranes]]! #task #prj #ref ^prj\n",
+        "\n## Tasks\n\n- [ ] #task #chapter One ^ch-01\n",
+    );
+    for (case, path, source, contents) in [
+        (
+            "an open task waits on it",
+            "dev.md",
+            "dev:ref-harbor",
+            format!("{HARBOR_TASK}- [ ] #task Next ^next\n\t- ⛓️ **DEPENDS ON:** [[#^ref-harbor]]\n"),
+        ),
+        (
+            "it holds an open subtask",
+            "dev.md",
+            "dev:ref-harbor",
+            format!("{HARBOR_TASK}\t- [ ] #task Nested ^nested\n"),
+        ),
+        (
+            "it repeats",
+            "dev.md",
+            "dev:ref-harbor",
+            HARBOR_TASK.replace(" ^ref", " 🔁 every week ^ref"),
+        ),
+        (
+            "it is already read",
+            "dev.md",
+            "dev:ref-harbor",
+            HARBOR_TASK.replace("- [ ]", "- [x]"),
+        ),
+        (
+            "it is a book with open chapters",
+            "book_harbor.md",
+            "book_harbor:prj",
+            book.to_string(),
+        ),
+    ] {
+        let before = snapshot(&[
+            (path, &contents),
+            (HARBOR, HARBOR_NOTE),
+            ("work.md", WORK),
+        ]);
+        let linked = plan(&before, &into_section(&[source], "notes"))
+            .unwrap_or_else(|error| panic!("{case}: {error:?}"));
+        assert_eq!(outcomes(&linked), [MergeOutcome::Linked], "{case}");
+        assert_eq!(linked.write_order, [PathBuf::from("work.md")], "{case}");
+        assert_eq!(
+            linked.postimages[Path::new("work.md")],
+            format!("{WORK}{HARBOR_BULLET}"),
+            "{case}"
+        );
+        assert!(linked.records[0].dependents_repointed.is_empty(), "{case}");
+    }
+}
+
+#[test]
+fn mg37_only_a_bullet_in_that_section_counts_as_already_linked() {
+    let note = |body: &str| format!("---\ntype: [[area]]\n---\n{body}");
+    for (body, expected) in [
+        ("## Notes\n- see [[harbor]]\n", MergeOutcome::Unchanged),
+        (
+            "## Notes\n### Sub\n1. a\n\t* [[ref/papers/harbor#^h-1|quote]]\n",
+            MergeOutcome::Unchanged,
+        ),
+        ("## Notes\n[[harbor]] in prose\n", MergeOutcome::Linked),
+        (
+            "## Notes\n```text\n- [[harbor]]\n```\n",
+            MergeOutcome::Linked,
+        ),
+        ("## Notes\n- `[[harbor]]`\n", MergeOutcome::Linked),
+        (
+            "## Notes\n- a\n\n## Other\n- [[harbor]]\n",
+            MergeOutcome::Linked,
+        ),
+    ] {
+        let before = snapshot(&[
+            ("dev.md", HARBOR_TASK),
+            (HARBOR, HARBOR_NOTE),
+            ("work.md", &note(body)),
+        ]);
+        let planned =
+            plan(&before, &into_section(&["dev:ref-harbor"], "notes"))
+                .expect("link a reading");
+        assert_eq!(outcomes(&planned), [expected], "{body}");
+        assert_eq!(
+            planned.postimages.is_empty(),
+            expected == MergeOutcome::Unchanged,
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn mg38_one_line_merges_tasks_and_links_readings_in_typed_order() {
+    let dev = concat!(
+        "- [ ] #task #ref [[ref/papers/harbor|Harbor cranes]] ^ref-harbor\n",
+        "\t- Skim part two\n",
+        "- [ ] #task Try it ^try\n",
+        "\t- With pgbench\n",
+        "- [ ] #task #ref [[harbor|Harbor cranes (v2)]] ^ref-harbor-v2\n",
+    );
+    let before =
+        snapshot(&[("dev.md", dev), (HARBOR, HARBOR_NOTE), ("work.md", WORK)]);
+    let request = into_section(
+        &["dev:ref-harbor", "dev:try", "dev:ref-harbor-v2"],
+        "notes",
+    );
+    let first = plan(&before, &request).expect("mixed line");
+    // The second reading of one reference finds the first one's link.
+    assert_eq!(
+        outcomes(&first),
+        [
+            MergeOutcome::Linked,
+            MergeOutcome::Merged,
+            MergeOutcome::Unchanged
+        ]
+    );
+    assert_eq!(
+        first.postimages[Path::new("work.md")],
+        format!("{WORK}{HARBOR_BULLET}- Try it\n\t- With pgbench\n")
+    );
+    let consequence = &first.records[0].consequences[0];
+    assert_eq!(consequence.kind, "notes_kept");
+    assert_eq!(consequence.text, "1 note stays with “Harbor cranes”");
+
+    let source = &first.postimages[Path::new("dev.md")];
+    for reading in dev.lines().filter(|line| line.contains("#ref")) {
+        assert!(source.contains(reading), "{source}");
+    }
+    assert_eq!(source.matches("- [-]").count(), 1, "{source}");
+    assert_eq!(source.matches("📥 merged into").count(), 1, "{source}");
+
+    assert_eq!(
+        super::summary::headline(&first.records, true),
+        "would merge 1 task and link 2 readings into"
+    );
+    assert_eq!(
+        super::summary::source_counts(&first.records),
+        "1 task, 2 readings"
+    );
+    let again =
+        plan(&after_merge(&before, &first), &request).expect("second run");
+    assert!(again.postimages.is_empty(), "{:?}", again.postimages);
+    assert_eq!(outcomes(&again), [MergeOutcome::Unchanged; 3]);
+}
+
+#[test]
+fn mg39_what_reference_sync_reads_decides_what_is_a_reading() {
+    let tracker = "---\ntype: [[ref]]\ntitle: Old [draft]\n---\n\n- [ ] #task #ref [[lib/old.pdf]] #hide ^ref\n";
+    let before = snapshot(&[
+        ("ref/old.md", tracker),
+        (HARBOR, HARBOR_NOTE),
+        (
+            "dev.md",
+            concat!(
+                "- [ ] #task Discuss [[ref/papers/harbor]] ^discuss\n",
+                "- [ ] #task #ref [[ref/papers/harbor]] ^ref-harbor\n",
+                "- [ ] #task #ref [[ref/papers/missing|Gone]] ^ref-gone\n",
+            ),
+        ),
+        ("work.md", WORK),
+    ]);
+    let linked = plan(&before, &into_section(&["ref/old:ref"], "notes"))
+        .expect("legacy tracker");
+    assert_eq!(outcomes(&linked), [MergeOutcome::Linked]);
+    assert_eq!(
+        linked.postimages[Path::new("work.md")],
+        format!("{WORK}- [[ref/old|Old draft]]\n")
+    );
+    assert_eq!(linked.records[0].source.title, "Old [draft]");
+    // A link without an alias goes by the reference's title.
+    let bare = plan(&before, &into_section(&["dev:ref-harbor"], "notes"))
+        .expect("bare link");
+    assert_eq!(bare.records[0].source.title, "Harbor cranes");
+    // A task that only mentions a reference, or whose reference is gone, is
+    // an ordinary task.
+    for source in ["dev:discuss", "dev:ref-gone"] {
+        let merged = plan(&before, &into_section(&[source], "notes"))
+            .expect("ordinary merge");
+        assert_eq!(outcomes(&merged), [MergeOutcome::Merged], "{source}");
+    }
+}
+
+#[test]
+fn mg40_tasks_drawers_and_earlier_section_merges_treat_a_reading_as_a_task() {
+    let before = snapshot(&[
+        ("dev.md", HARBOR_TASK),
+        (HARBOR, HARBOR_NOTE),
+        (
+            "work.md",
+            "---\ntype: [[area]]\n---\n## Tasks\n- [ ] #task Target ^dst\n",
+        ),
+    ]);
+    for target in [
+        MergeContainer::Task(locator("work:dst")),
+        MergeContainer::Drawer(
+            locator("work:dst"),
+            DrawerSelector {
+                text: "Reading".to_string(),
+                exact: true,
+            },
+        ),
+    ] {
+        let merged = plan(&before, &request(&["dev:ref-harbor"], target))
+            .expect("merge a reading into a task");
+        assert_eq!(outcomes(&merged), [MergeOutcome::Merged]);
+        assert!(merged.postimages[Path::new("dev.md")].starts_with("- [-]"));
+    }
+
+    // Bob used to cancel a reading merged into a section. Running that line
+    // again must not add a link beside its title.
+    let retired = HARBOR_TASK.replace("- [ ]", "- [-]")
+        + "\t- ❌ **CANCEL LOG**\n\t\t- *2026-11-02 09:00* — 📥 merged into [[work#Notes]]\n";
+    let before = snapshot(&[
+        ("dev.md", &retired),
+        (HARBOR, HARBOR_NOTE),
+        ("work.md", WORK),
+    ]);
+    let again = plan(&before, &into_section(&["dev:ref-harbor"], "notes"))
+        .expect("retry an earlier merge");
+    assert!(again.postimages.is_empty(), "{:?}", again.postimages);
+    assert_eq!(outcomes(&again), [MergeOutcome::Unchanged]);
+    assert!(again.records[0].message.starts_with("Already merged into"));
+}
