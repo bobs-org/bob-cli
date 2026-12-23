@@ -27,9 +27,13 @@ pub(crate) fn escape_task_text(text: &str) -> String {
 /// leading-marker and bullet-start checkbox rules, since a child starts a
 /// fresh list item. It also defuses whole-line bold drawer lookalikes.
 pub(crate) fn escape_child_text(text: &str) -> String {
-    let escaped = escape_leading_marker(&escape_bullet_start_checkbox(
-        &escape_task_text(text),
-    ));
+    escape_bullet_start(&escape_task_text(text))
+}
+
+/// The bullet-start half of [`escape_child_text`]: a checkbox, block marker,
+/// or whole-line bold title that opens `text` stays plain text.
+pub(crate) fn escape_bullet_start(text: &str) -> String {
+    let escaped = escape_leading_marker(&escape_bullet_start_checkbox(text));
     defuse_drawer_header(&escaped)
 }
 

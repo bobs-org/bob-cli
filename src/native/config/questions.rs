@@ -21,7 +21,6 @@ pub(crate) struct QuestionsConfig {
 
 /// Read the `questions:` block. `Ok(None)` is the off state; a broken block
 /// is an error, so a caller that must refuse can refuse.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn load_questions_config(
     path: &Path,
 ) -> Result<Option<QuestionsConfig>, ConfigError> {

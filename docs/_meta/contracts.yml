@@ -92,7 +92,7 @@ groups:
         order: 24
         reader: concepts/today-and-the-pomodoro-ledger.md
       - stem: questions
-        summary: "Question tasks: the `questions:` switch, what counts as a question, and why naming a Pomodoro never changes its type"
+        summary: "Question tasks: the `questions:` switch, what counts as a question, its protected type and its one answer, `bob questions`, refusals, and JSON"
         order: 71
         reader: concepts/today-and-the-pomodoro-ledger.md
       - stem: randomize

@@ -66,7 +66,7 @@ mod writers;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use answer::insert_answer;
+pub(crate) use answer::{insert_answer, replace_answer};
 // The public surface later epic phases import; nothing outside the module
 // names every type yet.
 #[allow(unused_imports)]

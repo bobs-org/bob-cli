@@ -65,6 +65,9 @@ Every `bob` command, generated from the same help text `bob --help` prints.
 | [`bob logs`](logs.md) | List and search phrase history from task logs and Gap Notes |
 | [`bob logs list`](logs.md#bob-logs-list) | List reusable phrases from task logs and Gap Notes (default) |
 | [`bob projects`](projects.md) | List and sync project notes via their ^prj tasks |
+| [`bob questions`](questions.md) | List question tasks and write their answers |
+| [`bob questions answer`](questions.md#bob-questions-answer) | Write the answer of one open question |
+| [`bob questions list`](questions.md#bob-questions-list) | List open questions, answered ones first (default) |
 | [`bob relations`](relations.md) | List, hide, unhide, and rename relation labels |
 | [`bob relations hide`](relations.md#bob-relations-hide) | Hide relation labels from suggestions |
 | [`bob relations list`](relations.md#bob-relations-list) | List relation labels in the vault (default) |
@@ -220,6 +223,7 @@ Tasks and projects:
   agents       Bind agents; list requests; list, show, and update agent notes
   logs         List and search phrase history from task logs and Gap Notes
   projects     List and sync project notes via their ^prj tasks
+  questions    List question tasks and write their answers
   relations    List, hide, unhide, and rename relation labels
   tags         List the task tags `%o:` and the Task Card can write
   task         Task maintenance: archive, merge, move, reconcile, reroll, split,

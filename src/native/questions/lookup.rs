@@ -1,0 +1,154 @@
+//! Whether a task is a question, and how far its answer has come. Reads the
+//! config once, so one command sees one set of rules.
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+use serde::Serialize;
+
+use super::is_question_task;
+use crate::native::{
+    config::{self, load_questions_config, PlanConfig},
+    note_tasks::NoteTaskScan,
+    pomodoro_homes::{DiskHomeSource, HomeResolver},
+    projects::{frontmatter_is_record, parse_frontmatter},
+    task_answer::content::{read_answer, Answer, TaskAnswer},
+    vault_links::NoteIndex,
+};
+
+/// How far a question's answer has come.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum QuestionState {
+    Unanswered,
+    Answered,
+    /// The answer links to an existing record in `questions.album`.
+    Filed,
+    /// Two or more answer bullets: nobody can say which one counts.
+    DuplicateAnswer,
+}
+
+/// What a request on a question says about its answer. Bead pages can be
+/// public, so the answer's text never goes in here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct RequestQuestion {
+    pub(crate) state: QuestionState,
+    /// The agent that signed the answer; null when Bryan wrote it.
+    pub(crate) signer: Option<String>,
+    /// `YYYY-MM-DD HH:MM` from the answer's lead.
+    pub(crate) stamp: Option<String>,
+    pub(crate) digest: Option<String>,
+}
+
+/// The `questions:` rules for one vault.
+pub(crate) struct QuestionLookup {
+    root: PathBuf,
+    config: PlanConfig,
+    album: String,
+    homes: HomeResolver<DiskHomeSource>,
+}
+
+impl QuestionLookup {
+    /// `Ok(None)` when question tasks are off. A broken block is an error.
+    pub(crate) fn load(root: &Path) -> Result<Option<Self>, String> {
+        let path = config::config_path();
+        let Some(questions) =
+            load_questions_config(&path).map_err(|error| error.to_string())?
+        else {
+            return Ok(None);
+        };
+        let config = config::load_plan_config(&path)
+            .map_err(|error| error.to_string())?;
+        Ok(Some(Self {
+            root: root.to_path_buf(),
+            config,
+            album: questions.album,
+            homes: HomeResolver::new(DiskHomeSource::new(root)),
+        }))
+    }
+
+    /// The configured type name, such as `QUESTION`.
+    pub(crate) fn task_type(&self) -> &str {
+        self.config.question_type().unwrap_or_default()
+    }
+
+    pub(crate) fn is_question(&mut self, residence: &Path, line: &str) -> bool {
+        is_question_task(&mut self.homes, &self.config, residence, line)
+    }
+
+    /// The record `answer` is filed as: its link must reach an existing
+    /// record in the album. A matching title never counts.
+    pub(crate) fn record_path(
+        &self,
+        notes: &NoteIndex,
+        residence: &Path,
+        answer: &Answer,
+    ) -> Option<PathBuf> {
+        let target = answer.record_target()?;
+        let target = target.split('#').next().unwrap_or(target);
+        let path = notes
+            .resolve_detailed(Some(residence), target)
+            .path()?
+            .to_path_buf();
+        if path.parent() != Some(Path::new(&self.album)) {
+            return None;
+        }
+        let contents = fs::read_to_string(self.root.join(&path)).ok()?;
+        parse_frontmatter(&contents)
+            .is_some_and(|frontmatter| frontmatter_is_record(&frontmatter))
+            .then_some(path)
+    }
+
+    pub(crate) fn state(
+        &self,
+        notes: &NoteIndex,
+        residence: &Path,
+        answer: &TaskAnswer,
+    ) -> QuestionState {
+        match answer {
+            TaskAnswer::None => QuestionState::Unanswered,
+            TaskAnswer::Duplicate(_) => QuestionState::DuplicateAnswer,
+            TaskAnswer::One(answer) if answer.is_blank() => {
+                QuestionState::Unanswered
+            }
+            TaskAnswer::One(answer) => {
+                if self.record_path(notes, residence, answer).is_some() {
+                    QuestionState::Filed
+                } else {
+                    QuestionState::Answered
+                }
+            }
+        }
+    }
+
+    /// The `question` object of a request, or `None` for any other task.
+    pub(crate) fn request_question(
+        &mut self,
+        notes: &NoteIndex,
+        residence: &Path,
+        lines: &[&str],
+        scan: &NoteTaskScan,
+        task_line: usize,
+    ) -> Option<RequestQuestion> {
+        if !self.is_question(residence, lines.get(task_line)?) {
+            return None;
+        }
+        let answer = read_answer(lines, scan, task_line);
+        let state = self.state(notes, residence, &answer);
+        let written = match answer {
+            TaskAnswer::One(answer) if !answer.is_blank() => Some(answer),
+            _ => None,
+        };
+        let (signer, stamp, digest) = written
+            .map(|answer| (answer.signer, answer.stamp, Some(answer.digest)))
+            .unwrap_or_default();
+        Some(RequestQuestion {
+            state,
+            signer,
+            stamp,
+            digest,
+        })
+    }
+}

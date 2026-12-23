@@ -614,6 +614,35 @@ pub(crate) const ENTRIES: &[Row] = &[
             180,
         )
     },
+    Row {
+        fixed: JSON,
+        ..reads(
+            "questions-list",
+            &["questions", "list"],
+            "Open questions",
+            &["questions", "list", "answers", "ask", "open"],
+            Presentation::Report,
+            60,
+        )
+    },
+    Row {
+        slots: &[
+            ("LOCATOR", "task"),
+            ("locator", "task"),
+            ("TEXT", "text"),
+            ("text", "text"),
+        ],
+        invalidates: &["tasks"],
+        ..writes(
+            "questions-answer",
+            &["questions", "answer"],
+            "Answer a question",
+            &["questions", "answer", "reply"],
+            Policy::Run,
+            None,
+            60,
+        )
+    },
     reads(
         "relations-list",
         &["relations", "list"],

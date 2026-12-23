@@ -510,7 +510,7 @@ See docs/agents.md.
 List live agent requests or read one task attachment
 
 ```text title="bob agents requests --help"
-List live tasks tagged #agent, or a retired #agent_plan or #agent_research tag. Retired tags stay listed so the dispatch bridge can refuse them; mode reports the retired spelling even when #agent comes first. Each record includes a locator, task block digest, lane, mode, residence and parent chain, ordered task content, attachments, relations, metadata, opaque SASE recipe state, remaining TODOs, flags, and agent links. Ready, Next, and In Progress tasks are eligible. Blocked tasks include a reason. The list excludes Done and Cancelled tasks.
+List live tasks tagged #agent, or a retired #agent_plan or #agent_research tag. Retired tags stay listed so the dispatch bridge can refuse them; mode reports the retired spelling even when #agent comes first. Each record includes a locator, task block digest, lane, mode, residence and parent chain, ordered task content, attachments, relations, metadata, opaque SASE recipe state, remaining TODOs, flags, agent links, and, for a question task, how far its answer has come. Ready, Next, and In Progress tasks are eligible. Blocked tasks include a reason. The list excludes Done and Cancelled tasks.
 
 Use --task or --note with --line to report one task, even if untagged or closed. On the request owner machine, combine --task, --format json, and --expect with either --attachment-index or --image-index to read one file up to 16 MiB. This command never writes to the vault or executes a SASE recipe.
 

@@ -274,10 +274,17 @@ pub(crate) fn read_note(located: &Located) -> Result<String, AgentsError> {
     })
 }
 
-/// Hold the shared vault-maintenance lock for one write.
+/// Hold the shared vault-maintenance lock for one `bob agents` write.
 pub(crate) fn lock_vault() -> Result<ob::MaintenanceLock, AgentsError> {
+    lock_vault_for("bob agents")
+}
+
+/// Hold the shared vault-maintenance lock for one write by `command`.
+pub(crate) fn lock_vault_for(
+    command: &str,
+) -> Result<ob::MaintenanceLock, AgentsError> {
     ob::acquire_lock_waiting(LOCK_WAIT, || {
-        eprintln!("bob agents: waiting for the vault maintenance lock…");
+        eprintln!("{command}: waiting for the vault maintenance lock…");
     })
     .map_err(|error| match error {
         ob::LockWaitError::Timeout { path } => AgentsError::io(

@@ -22,6 +22,7 @@ use super::{
     store::{lock_vault, AgentsError},
 };
 use crate::native::{
+    questions::lookup::{QuestionState, RequestQuestion},
     req_instants::req_birth_suffix,
     style::{pad_right, terminal_width, truncate, Styler},
     task_fields::parse_strict_local_minute,
@@ -43,7 +44,8 @@ pub(crate) fn requests_command() -> ClapCommand {
              when #agent comes first. Each record includes a locator, task \
              block digest, lane, mode, residence and parent chain, ordered \
              task content, attachments, relations, metadata, opaque SASE \
-             recipe state, remaining TODOs, flags, and agent links. Ready, \
+             recipe state, remaining TODOs, flags, agent links, and, for a \
+             question task, how far its answer has come. Ready, \
              Next, and In Progress tasks are eligible. Blocked tasks \
              include a reason. The list excludes Done and Cancelled \
              tasks.\n\n\
@@ -484,6 +486,20 @@ fn chain_text(chain: &[ChainEntry]) -> String {
         .join(" → ")
 }
 
+/// `answered · 🤖 athena.k3 · 2026-12-22 19:30`, never the answer itself.
+fn question_text(question: &RequestQuestion) -> String {
+    let mut parts = vec![match question.state {
+        QuestionState::Unanswered => "unanswered",
+        QuestionState::Answered => "answered",
+        QuestionState::Filed => "filed",
+        QuestionState::DuplicateAnswer => "two answers",
+    }
+    .to_owned()];
+    parts.extend(question.signer.as_ref().map(|name| format!("🤖 {name}")));
+    parts.extend(question.stamp.clone());
+    parts.join(" · ")
+}
+
 fn detail_text(
     request: &Request,
     warnings: &[String],
@@ -524,6 +540,7 @@ fn detail_text(
         ("chain", Some(chain_text(&request.parent_chain))),
         ("flags", (!flags.is_empty()).then(|| flags.join(" · "))),
         ("agents", (!agents.is_empty()).then(|| agents.join(" · "))),
+        ("question", request.question.as_ref().map(question_text)),
     ];
     for (label, value) in rows {
         if let Some(value) = value {

@@ -244,10 +244,10 @@ See [task type suggestions](../task-types.md#pt12-type-vocabulary-and-display).
 
 | Key | Type | Default | Effect |
 | --- | --- | --- | --- |
-| `questions.type` | Task type name | Unset (off) | Marks question tasks; naming a Pomodoro never changes this type. |
+| `questions.type` | Task type name | Unset (off) | Marks [question tasks](../questions.md). |
 | `questions.album` | Album note name, no `.md` | Required | Keeps the answers. |
 
-Problems warn in `bob types list` and `bob capture`; see [question tasks](../questions.md).
+Problems warn in `bob types list` and `bob capture`.
 
 ### `dependencies`
 

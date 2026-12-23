@@ -272,6 +272,7 @@ nav:
               - "bob agents": reference/cli/agents.md
               - "bob logs": reference/cli/logs.md
               - "bob projects": reference/cli/projects.md
+              - "bob questions": reference/cli/questions.md
               - "bob relations": reference/cli/relations.md
               - "bob tags": reference/cli/tags.md
               - "bob task": reference/cli/task.md

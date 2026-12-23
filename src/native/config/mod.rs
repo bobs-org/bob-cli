@@ -73,8 +73,8 @@ pub(crate) use plan::{load_plan_config, parse_plan_config, PlanConfig};
 pub(crate) use plugins::{
     load_plugins_config, parse_plugins_config, PluginsConfig,
 };
-// The answer commands, filing, and the close rule read the album; type
-// protection only needs `PlanConfig::question_type`.
+// The question commands read the album; type protection only needs
+// `PlanConfig::question_type`.
 #[allow(unused_imports)]
 pub(crate) use questions::{load_questions_config, QuestionsConfig};
 pub(crate) use recur::AutoLink;

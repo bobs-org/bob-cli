@@ -844,6 +844,33 @@ const TABLE: &[Entry] = &[
         arg: "task",
         kind: Kind::FreeText,
     },
+    // Agents and Bryan copy a locator or a digest from `bob questions`, and
+    // an answer is prose.
+    Entry {
+        path: &["questions", "answer"],
+        arg: "locator",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["questions", "answer"],
+        arg: "note",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["questions", "answer"],
+        arg: "replace",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["questions", "answer"],
+        arg: "text",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["questions", "list"],
+        arg: "task",
+        kind: Kind::FreeText,
+    },
     Entry {
         path: &["agents", "show"],
         arg: "agent",

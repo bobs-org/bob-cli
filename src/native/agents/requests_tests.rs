@@ -1239,6 +1239,7 @@ fn json_schema_snapshot() {
         json!({
             "locator": "work.md#^snap",
             "block_id": "snap",
+            "question": null,
             "residence": "work.md",
             "line": 5,
             "digest": request.digest,

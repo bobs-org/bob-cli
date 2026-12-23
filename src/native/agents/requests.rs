@@ -49,6 +49,7 @@ use crate::native::{
         parse_frontmatter, project_name_aliases, trim_yaml_scalar,
         wikilink_path_target,
     },
+    questions::lookup::{QuestionLookup, RequestQuestion},
     task_anatomy::{self, AnatomyRole, AnatomyRow},
     task_answer::answer_lines,
     task_reqs::{self, ReqNode},
@@ -150,6 +151,9 @@ pub(crate) struct Request {
     pub(crate) snapshot: Snapshot,
     pub(crate) flags: Flags,
     pub(crate) agent_links: Vec<AgentLink>,
+    /// How far a question task's answer has come; null for any other task.
+    /// Never the answer's text.
+    pub(crate) question: Option<RequestQuestion>,
 }
 
 /// One TODO still in the task, in document order.
@@ -657,12 +661,15 @@ struct Vault<'a> {
     chain_cache: HashMap<PathBuf, Option<(ChainEntry, Option<String>)>>,
     /// Lower-case attachment basename → unique vault-relative path. Built lazily.
     file_index: Option<HashMap<String, Option<String>>>,
+    /// The `questions:` rules; the inner `None` means they are off. Loaded
+    /// lazily.
+    questions: Option<Option<QuestionLookup>>,
     warnings: Vec<String>,
 }
 
 /// Inventory of live notes: the same walk reconcile uses for task lines
 /// (hidden, excluded, archive, and album-track folders skipped).
-fn live_notes(root: &Path) -> Result<Vec<PathBuf>, RequestError> {
+pub(crate) fn live_notes(root: &Path) -> Result<Vec<PathBuf>, RequestError> {
     if !root.is_dir() {
         return Err(RequestError::refused(
             "vault_missing",
@@ -681,7 +688,7 @@ fn relative_of(root: &Path, path: &Path) -> PathBuf {
     path.strip_prefix(root).unwrap_or(path).to_path_buf()
 }
 
-fn slash_path(path: &Path) -> String {
+pub(crate) fn slash_path(path: &Path) -> String {
     path.components()
         .filter_map(|component| component.as_os_str().to_str())
         .collect::<Vec<_>>()
@@ -708,8 +715,36 @@ impl<'a> Vault<'a> {
             ids: None,
             chain_cache: HashMap::new(),
             file_index: None,
+            questions: None,
             warnings: Vec::new(),
         }
+    }
+
+    /// The question state of `task`, or `None` for any other task. A broken
+    /// `questions:` block warns once and reads as off.
+    fn question(
+        &mut self,
+        relative: &Path,
+        note: &NoteView<'_>,
+        task: &NoteTask,
+    ) -> Option<RequestQuestion> {
+        let root = self.root;
+        let warnings = &mut self.warnings;
+        self.questions
+            .get_or_insert_with(|| {
+                QuestionLookup::load(root).unwrap_or_else(|error| {
+                    warnings.push(error);
+                    None
+                })
+            })
+            .as_mut()?
+            .request_question(
+                &self.note_index,
+                relative,
+                &note.lines,
+                &note.scan,
+                task.line_index,
+            )
     }
 
     /// Load the cached facts namespace over `paths`, reporting unreadable
@@ -1627,7 +1662,7 @@ fn is_digest_key(key: &str) -> bool {
 }
 
 /// The stable task key Bob's other readers use for this task.
-fn stable_key(
+pub(crate) fn stable_key(
     relative: &Path,
     scan: &NoteTaskScan,
     task: &NoteTask,
@@ -1804,6 +1839,7 @@ impl Vault<'_> {
             snapshot: self.snapshot(relative, note, task, &owned),
             flags,
             agent_links,
+            question: self.question(relative, note, task),
         }
     }
 

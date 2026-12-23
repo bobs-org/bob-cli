@@ -600,7 +600,7 @@ fn parse_expect(raw: &str) -> Result<String, AgentsError> {
     }
 }
 
-pub(super) fn request_error(error: RequestError) -> AgentsError {
+pub(crate) fn request_error(error: RequestError) -> AgentsError {
     AgentsError {
         code: error.code,
         message: error.message,

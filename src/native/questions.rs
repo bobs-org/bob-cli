@@ -1,9 +1,15 @@
-//! The one rule for what counts as a question task.
+//! The one rule for what counts as a question task, and the `bob questions`
+//! commands.
 //!
 //! A question is a `#task` whose effective type is `questions.type`. Every
 //! reader and writer that treats questions specially asks this module, so
 //! they cannot disagree about which tasks are protected. The contract is
 //! `docs/questions.md`.
+
+mod answer;
+pub(crate) mod cli;
+pub(crate) mod lookup;
+mod vault;
 
 use std::path::Path;
 
@@ -25,7 +31,6 @@ use super::{
 ///
 /// Closed tasks count too: a Done question is still a question. Without a
 /// `questions:` block the answer is always no, and no note is read.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn is_question_task<S: HomeSource>(
     source: &mut HomeResolver<S>,
     cfg: &PlanConfig,

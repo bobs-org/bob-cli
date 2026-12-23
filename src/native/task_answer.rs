@@ -11,7 +11,8 @@
 //! The bytes are recognized on every task, whatever its type. Rows beneath
 //! the bullet are ordinary notes, and the same text anywhere deeper is a
 //! note too. A task has at most one answer; writers refuse a second with
-//! [`DUPLICATE_ANSWER`].
+//! [`DUPLICATE_ANSWER`]. [`content`] reads what an answer says and renders a
+//! new one.
 //!
 //! This module is pure: no filesystem, no clock.
 
@@ -24,6 +25,8 @@ use super::{
     task_children::{classify_task_child, TaskChildKind},
     task_dependencies::blocks::is_cancel_log,
 };
+
+pub(crate) mod content;
 
 /// The answer emoji without its variation selector. Writers add U+FE0F.
 const ANSWER_EMOJI: char = '\u{1F170}';

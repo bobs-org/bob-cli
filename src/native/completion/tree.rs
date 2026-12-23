@@ -309,6 +309,12 @@ impl NativeCommand {
             NativeCommand::NotebooksSync => {
                 crate::native::notebooks::build_cli_sync()
             }
+            NativeCommand::QuestionsAnswer => {
+                crate::native::questions::cli::answer_command()
+            }
+            NativeCommand::QuestionsList => {
+                crate::native::questions::cli::list_command()
+            }
             NativeCommand::Randomize => crate::native::randomize::build_cli(),
             NativeCommand::Stats => {
                 crate::native::stats::cli::overview_command()

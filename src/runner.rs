@@ -967,6 +967,38 @@ Examples:
 See docs/snapshots.md for the snapshot contract.
 Run 'bob snapshots <command> --help' for more information on a command.";
 
+const QUESTIONS_MEMBERS: &[Member] = &[
+    Member {
+        name: "answer",
+        about: "Write the answer of one open question",
+        leaf: Leaf {
+            native_command: NativeCommand::QuestionsAnswer,
+            script_command: None,
+        },
+    },
+    Member {
+        name: "list",
+        about: "List open questions, answered ones first (default)",
+        leaf: Leaf {
+            native_command: NativeCommand::QuestionsList,
+            script_command: None,
+        },
+    },
+];
+
+const QUESTIONS_AFTER_HELP: &str = "\
+Bare `bob questions` runs the read-only list.
+
+Examples:
+  bob questions                              List open questions
+  bob questions -t sase_bob:pair-gateway     Show one question and its answer
+  bob questions list -f json                 Open questions as JSON
+  bob questions answer sase_bob:pair-gateway 'Run the pair command.'
+  bob questions answer sase_bob:pair-gateway 'Use the app.' -r 1a2b3c4d5e6f
+
+See docs/questions.md for what counts as a question and how answers work.
+Run 'bob questions <command> --help' for more information on a command.";
+
 const RELATIONS_MEMBERS: &[Member] = &[
     Member {
         name: "hide",
@@ -1565,6 +1597,20 @@ const SUBCOMMANDS: &[Subcommand] = &[
         target: Target::Leaf(Leaf {
             native_command: NativeCommand::Projects,
             script_command: None,
+        }),
+    },
+    Subcommand {
+        name: "questions",
+        about: "List question tasks and write their answers",
+        section: Section::TasksAndProjects,
+        target: Target::Group(Group {
+            members: QUESTIONS_MEMBERS,
+            default: Some("list"),
+            extra_about: Some(
+                "Every `bob questions` command works on question tasks and their answers. Bare `bob questions` runs the read-only list. `answer` writes one answer bullet and leaves the task open.",
+            ),
+            after_help: QUESTIONS_AFTER_HELP,
+            usage: "bob questions [COMMAND]",
         }),
     },
     Subcommand {
@@ -3331,6 +3377,8 @@ mod tests {
             NativeCommand::Plugins,
             NativeCommand::Pomodoro,
             NativeCommand::Projects,
+            NativeCommand::QuestionsAnswer,
+            NativeCommand::QuestionsList,
             NativeCommand::PropsShow,
             NativeCommand::PropsUpdate,
             NativeCommand::Randomize,

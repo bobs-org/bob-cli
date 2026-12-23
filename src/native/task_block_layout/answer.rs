@@ -1,12 +1,14 @@
 //! The answer bullet's slot in a task block. The row itself is recognized by
 //! [`super::super::task_answer`].
 
+use std::ops::RangeInclusive;
+
 use super::{
     super::{
         note_tasks::NoteTaskSettings, task_answer::DUPLICATE_ANSWER,
         task_children::TaskChildKind,
     },
-    edit::{insert_lines, restore_final_newline},
+    edit::{insert_lines, pull_ranges, restore_final_newline},
     find_task, insertion_offset,
     writers::{WriteRefusal, Written},
     BlockChild, ChildKind, TaskBlock,
@@ -66,20 +68,48 @@ pub(crate) fn insert_answer(
         ));
     }
     let slot = insertion_offset(contents, &task, ChildKind::Answer, settings);
-    let lines: Vec<String> = block
-        .lines()
-        .map(|line| {
-            if line.trim().is_empty() {
-                String::new()
-            } else {
-                format!("{}{line}", slot.indent)
-            }
-        })
-        .collect();
+    let lines = indented(block, &slot.indent);
     let updated = insert_lines(contents, slot.offset, &lines);
     Ok(AnswerWrite {
         updated: restore_final_newline(contents, updated),
         first_line: slot.line_index,
         line_count: lines.len(),
     })
+}
+
+/// Replace the answer on the zero-based `range` of lines, details included,
+/// with `block`, where it stands. Every other line keeps its bytes.
+pub(crate) fn replace_answer(
+    contents: &str,
+    range: RangeInclusive<usize>,
+    block: &str,
+) -> AnswerWrite {
+    let first_line = *range.start();
+    let offset = contents
+        .split_inclusive('\n')
+        .take(first_line)
+        .map(str::len)
+        .sum();
+    let (remaining, pulled) =
+        pull_ranges(contents, &[(first_line, *range.end())]);
+    let lines = indented(block, &pulled[0].indent);
+    let updated = insert_lines(&remaining, offset, &lines);
+    AnswerWrite {
+        updated: restore_final_newline(contents, updated),
+        first_line,
+        line_count: lines.len(),
+    }
+}
+
+fn indented(block: &str, indent: &str) -> Vec<String> {
+    block
+        .lines()
+        .map(|line| {
+            if line.trim().is_empty() {
+                String::new()
+            } else {
+                format!("{indent}{line}")
+            }
+        })
+        .collect()
 }
