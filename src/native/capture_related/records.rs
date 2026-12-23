@@ -147,7 +147,7 @@ fn planned_create_stem(intent: &RecordNoteIntent) -> Option<String> {
     if let Some(explicit) = intent.explicit_stem.as_deref() {
         return Some(explicit.to_owned());
     }
-    records::stem::normalize_stem(&intent.title)
+    records::stem::record_stem(&intent.title)
 }
 
 fn is_excluded_stem(note: &IndexedRecord, planned: Option<&str>) -> bool {

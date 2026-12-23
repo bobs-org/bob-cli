@@ -322,6 +322,50 @@ fn new_dry_run_then_write_and_duplicate_refusal() {
 }
 
 #[test]
+fn new_caps_long_titles_and_refuses_unusable_explicit_stems() {
+    let fixture = fixture();
+    let run = |title: &str, extra: &[&str]| {
+        records_command(&fixture)
+            .args(["new", "restaurant", title, "-f", "json"])
+            .args(["-s", "status=to_try", "-s", "category=Ramen"])
+            .args(["-s", "location=Clark"])
+            .args(extra)
+            .output()
+            .expect("run records new")
+    };
+    let title = "honest words ".repeat(35);
+    let title = title.trim();
+    assert!(title.len() > 450);
+    let capped = format!("{}honest_words", "honest_words_".repeat(5));
+
+    let created = run(title, &[]);
+    assert_success(&created);
+    assert_eq!(json(&created)["path"], format!("eat/{capped}.md"));
+    let markdown =
+        fs::read_to_string(fixture.vault.join(format!("eat/{capped}.md")))
+            .expect("read capped record");
+    assert!(markdown.contains(title), "full title kept: {markdown}");
+
+    // A different title with the same start lands on the same filename.
+    let other = format!("{title} again");
+    let collision = run(&other, &[]);
+    assert_eq!(collision.status.code(), Some(2));
+    let message = json(&collision)["error"]["message"].to_string();
+    assert!(message.contains("already exists"), "{message}");
+    assert!(message.contains("-S/--stem STEM"), "{message}");
+
+    // The longest accepted stem really is writable.
+    let longest = "a".repeat(200);
+    assert_success(&run(&other, &["-S", &longest]));
+    assert!(fixture.vault.join(format!("eat/{longest}.md")).is_file());
+
+    let refused = run(&other, &["-S", &"a".repeat(201)]);
+    assert_eq!(refused.status.code(), Some(2));
+    let message = json(&refused)["error"]["message"].to_string();
+    assert!(message.contains("use at most 200"), "{message}");
+}
+
+#[test]
 fn new_writes_no_h1_and_update_inserts_notes_after_walk_line() {
     let fixture = fixture();
     let created = records_command(&fixture)

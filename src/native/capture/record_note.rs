@@ -120,9 +120,10 @@ fn plan_record_create_item(
     let config = &synthetic;
     let catalog = record_context.catalog_mut();
     let field_inputs = field_inputs_from_intent(&intent);
-    let current_stem = intent.explicit_stem.clone().or_else(|| {
-        crate::native::records::stem::normalize_stem(&intent.title)
-    });
+    let current_stem = intent
+        .explicit_stem
+        .clone()
+        .or_else(|| crate::native::records::stem::record_stem(&intent.title));
     let (notes, links) = expanded_notes_or_refuse(
         &intent,
         catalog,

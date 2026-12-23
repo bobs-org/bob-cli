@@ -32,6 +32,7 @@ use super::model::*;
 use crate::native::albums::AlbumFinding;
 use crate::native::capture_links::is_protected_markup_range;
 use crate::native::records::schema::RecordType;
+use crate::native::records::stem::explicit_stem_length_error;
 
 /// Strict refusal for task markers outside opaque field values.
 pub(crate) const RECORD_MARKER_UNSUPPORTED_CODE: &str =
@@ -892,6 +893,13 @@ pub(crate) fn classify_record_item(
                          a-z, 0-9, or `-`",
                     )
                 };
+                return Some(RecordClaim::refused(
+                    RECORD_STEM_CODE,
+                    message,
+                    Some(route.range),
+                ));
+            }
+            if let Some(message) = explicit_stem_length_error(stem) {
                 return Some(RecordClaim::refused(
                     RECORD_STEM_CODE,
                     message,

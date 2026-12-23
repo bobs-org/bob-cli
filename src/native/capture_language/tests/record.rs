@@ -287,6 +287,12 @@ fn route_only_update_has_no_title_need_and_parses_authored_notes() {
 #[test]
 fn malformed_stems_stay_in_the_record_path() {
     assert_eq!(strict_code("@eat/^"), RECORD_STEM_CODE);
+    let longest = "a".repeat(200);
+    assert_record_title(&format!("Ramen @eat/^{longest}"), "Ramen", "eat");
+    assert_eq!(
+        strict_code(&format!("Ramen @eat/^{longest}a")),
+        RECORD_STEM_CODE
+    );
     // A valid stem with more title text stays a creation.
     assert_record_title("@eat/^bad stem", "stem", "eat");
 }

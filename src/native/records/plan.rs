@@ -28,7 +28,10 @@ use super::{
         RecordDiagnosticCode, RecordField, RecordFieldInput, RecordScalar,
         RecordType, RecordValue, RecordsConfig, ValidatedFieldInput,
     },
-    stem::{is_reserved_record_stem, is_valid_explicit_stem, normalize_stem},
+    stem::{
+        explicit_stem_length_error, is_reserved_record_stem,
+        is_shortened_title, is_valid_explicit_stem, record_stem,
+    },
 };
 
 /// Inputs needed to plan one new Record Note. `now` is Bob's already-resolved
@@ -230,7 +233,17 @@ pub(crate) fn plan_create_with_identity(
     }
 
     let stem = match request.explicit_stem {
-        Some(stem) if is_valid_explicit_stem(stem) => stem.to_owned(),
+        Some(stem) if is_valid_explicit_stem(stem) => {
+            if let Some(message) = explicit_stem_length_error(stem) {
+                return Err(plan_error(
+                    RecordPlanErrorCode::InvalidExplicitStem,
+                    message,
+                    Vec::new(),
+                    Vec::new(),
+                ));
+            }
+            stem.to_owned()
+        }
         Some(stem) => {
             return Err(plan_error(
                 RecordPlanErrorCode::InvalidExplicitStem,
@@ -241,7 +254,7 @@ pub(crate) fn plan_create_with_identity(
                 Vec::new(),
             ));
         }
-        None => normalize_stem(request.title).ok_or_else(|| {
+        None => record_stem(request.title).ok_or_else(|| {
             plan_error(
                 RecordPlanErrorCode::ExplicitStemRequired,
                 "record title has no filename characters; provide an explicit stem".to_owned(),
@@ -276,9 +289,19 @@ pub(crate) fn plan_create_with_identity(
             Vec::new(),
         ));
     }
-    if let Some(error) =
+    if let Some(mut error) =
         collision_error(folder, &record_type.dir, &stem, request.reserved_paths)
     {
+        if stem_source == RecordStemSource::Title
+            && is_shortened_title(request.title)
+        {
+            error.message.push_str(
+                "; the title was shortened to fit a filename, so give a different record an explicit stem (`-S/--stem STEM`)",
+            );
+            error
+                .suggestions
+                .push(format!("@{}/^<stem>", record_type.dir));
+        }
         return Err(error);
     }
 

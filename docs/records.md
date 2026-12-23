@@ -122,7 +122,8 @@ record:
   written. Flat rows keep `index_by` as a facet; subgrouped
   rows omit that repeated field unless `index_facets` is explicit. Choices
   show labels, links show display text, lists join with `, `, numbers stay
-  plain, and empty values disappear.
+  plain, and empty values disappear. A value that only repeats the record's
+  title is skipped, even when `index_facets` names its field.
 - **Records index:** a bob-owned `[!records]` callout whose title is the
   tally (`N <plural>`, `1 <singular>` for a single record, plus nonzero
   group counts, then `⚠️ k need a status`, `needs` when k is 1).
@@ -1728,8 +1729,14 @@ and lowercase. Unicode letters and digits remain. A title with no
 alphanumeric characters needs an explicit stem. Explicit stems use the block
 ID alphabet: ASCII letters, digits, and hyphens.
 
+A stem made from a title is at most 80 bytes: a longer one is cut at the last
+`_` that fits, or inside the word when it has no `_`. The record keeps its full
+title. An explicit stem is never cut; one over 200 characters is refused.
+
 Filename collisions are case-insensitive. Bob refuses duplicates instead of
-choosing a suffix. A creation plan includes the vault-relative path and rendered
+choosing a suffix. When the title was shortened, the refusal also suggests an
+explicit stem, and capture offers **Add to it** only if the existing record has
+the same title. A creation plan includes the vault-relative path and rendered
 bytes only when required fields are complete and all supplied values validate;
 planning never creates a folder or writes a note.
 

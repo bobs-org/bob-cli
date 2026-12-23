@@ -25,7 +25,7 @@ use crate::native::{
         block_ids_in_markdown, leading_indent_len, task_block_end,
         trailing_block_id_in_line,
     },
-    records::stem::normalize_stem,
+    records::stem::record_stem,
     task_dependencies::block_link_spans,
 };
 
@@ -348,7 +348,7 @@ fn created_notes(draft: &PickerDraft) -> Vec<PathBuf> {
             (intent.action == RecordAction::Create).then_some(())?;
             let stem = match &intent.explicit_stem {
                 Some(stem) => stem.clone(),
-                None => normalize_stem(&intent.title)?,
+                None => record_stem(&intent.title)?,
             };
             Some(Path::new(&intent.dir).join(format!("{stem}.md")))
         },

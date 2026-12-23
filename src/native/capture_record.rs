@@ -645,6 +645,7 @@ pub(crate) fn resolve_record_intents_with_catalog(
                             catalog,
                             vault_root,
                             record_type,
+                            intent,
                             stem.as_deref(),
                             &error,
                             &overlay,
@@ -1035,6 +1036,7 @@ fn safe_duplicate_target_stem(
     catalog: &mut RecordCatalog,
     vault_root: &Path,
     record_type: &RecordType,
+    intent: &RecordNoteIntent,
     stem: Option<&str>,
     error: &RecordPlanError,
     overlay: &HashMap<String, OverlaySnapshot>,
@@ -1046,9 +1048,18 @@ fn safe_duplicate_target_stem(
         return None;
     };
     let stem = stem?;
+    // The rewrite drops the draft's title. A shortened title can collide
+    // with a different one, so then only the same title is safe to drop.
+    let shortened = intent.explicit_stem.is_none()
+        && records::stem::is_shortened_title(&intent.title);
+    let title_is_safe =
+        |existing: Option<&str>| !shortened || existing == Some(&intent.title);
     if let Some(snapshot) = overlay.get(&overlay_key(&record_type.dir, stem))
         && snapshot.path == *collision_path
     {
+        if !title_is_safe(Some(&snapshot.title)) {
+            return None;
+        }
         let candidate = snapshot.stem.clone();
         if !super::capture_language::is_addressable_update_stem(&candidate) {
             return None;
@@ -1065,7 +1076,8 @@ fn safe_duplicate_target_stem(
     }
     let candidate = match catalog.folder(&record_type.dir).lookup_stem(stem) {
         records::StemLookup::Exact(note)
-            if note.relative_path == *collision_path =>
+            if note.relative_path == *collision_path
+                && title_is_safe(note.title.as_deref()) =>
         {
             note.stem.clone()
         }
@@ -1212,10 +1224,11 @@ fn resolved_destination(
     record_type: &RecordType,
 ) -> (Option<String>, Option<RecordStemSource>, Option<PathBuf>) {
     let stem = if let Some(explicit) = intent.explicit_stem.as_deref() {
-        records::stem::is_valid_explicit_stem(explicit)
-            .then(|| explicit.to_owned())
+        (records::stem::is_valid_explicit_stem(explicit)
+            && records::stem::explicit_stem_length_error(explicit).is_none())
+        .then(|| explicit.to_owned())
     } else {
-        records::stem::normalize_stem(&intent.title)
+        records::stem::record_stem(&intent.title)
     };
     let source = stem.as_ref().map(|_| {
         if intent.explicit_stem.is_some() {
@@ -1425,10 +1438,19 @@ pub(crate) fn collision_message(
         .and_then(|stem| stem.to_str())
         .or(intent.explicit_stem.as_deref())
         .unwrap_or("<stem>");
-    format!(
+    let mut message = format!(
         "record already exists: {path}; add to it with `@{}/{stem}`",
         record_type.dir,
-    )
+    );
+    if intent.explicit_stem.is_none()
+        && records::stem::is_shortened_title(&intent.title)
+    {
+        message.push_str(&format!(
+            ", or, since the title was shortened to fit a filename, name a different record with `@{}/^<stem>`",
+            record_type.dir,
+        ));
+    }
+    message
 }
 
 fn plan_issue(

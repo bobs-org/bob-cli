@@ -306,6 +306,10 @@ fn row_facets(
             }
             let field = fields.iter().find(|field| field.key == *key)?;
             let text = format_facet(record, field)?;
+            // The row already shows the title as its link text.
+            if text == record.title.trim() {
+                return None;
+            }
             let escaped = inert_text(&text);
             if escaped.is_empty() {
                 None
@@ -658,7 +662,7 @@ mod tests {
 >
 > - **🔖 To try** · 2
 >   - [[eat/ani_ramen_house|Ani Ramen House]] — Ramen · Clark
->   - [[eat/bubble_tea|Bubble Tea]] — Bubble Tea · Cranford
+>   - [[eat/bubble_tea|Bubble Tea]] — Cranford
 > - **💚 Liked** · 1
 >   - [[eat/cafe|Cafe]] — Ramen · Clark
 > - **⚠️ Needs a status** · 1
@@ -886,6 +890,42 @@ mod tests {
         );
         assert!(join(&lines).contains("[[eat/a|A]] — Kelly, Pat"));
         assert!(!join(&lines).contains("Kelly, Pat ·"));
+    }
+
+    #[test]
+    fn a_facet_that_repeats_the_title_is_skipped() {
+        let fields = vec![text("ask", true), text("answer", true)];
+        let records = [
+            ("question/a.md", "Why *now*?", "Why *now*?"),
+            ("question/b.md", "Why later?", "Why later, exactly?"),
+        ]
+        .map(|(path, title, ask)| {
+            record(
+                path,
+                title,
+                &[("ask", scalar(ask)), ("answer", scalar("Because."))],
+            )
+        });
+        for explicit in [vec![], vec!["ask".to_owned(), "answer".to_owned()]] {
+            let grouping =
+                group_records(&fields, None, None, &explicit, &records);
+            let text = join(&render_callout(
+                "question",
+                &nouns("question", "questions"),
+                &fields,
+                &grouping,
+                None,
+                records.len(),
+            ));
+            assert!(
+                text.contains(r"[[question/a|Why \*now\*?]] — Because."),
+                "{text}"
+            );
+            assert!(
+                text.contains("|Why later?]] — Why later, exactly? · Because."),
+                "{text}"
+            );
+        }
     }
 
     #[test]

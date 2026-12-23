@@ -878,6 +878,59 @@ fn record_exists_fix_updates_the_existing_record_without_appending_title() {
 }
 
 #[test]
+fn long_titles_file_under_a_capped_stem_and_collide_safely() {
+    let (_temp, vault, config) = complete_fixture();
+    let title = "honest words ".repeat(35);
+    let title = title.trim();
+    let capped = format!("{}honest_words", "honest_words_".repeat(5));
+    let fields = "- status:: liked\n- category:: Ramen\n- location:: Clark";
+    let draft = format!("{title} @eat/\n{fields}");
+
+    let parsed = json_output(&capture_parse(&vault, &config, &draft));
+    assert_eq!(parsed["record"]["stem"], capped);
+    let output = capture(&vault, &config, &["-f", "json", &draft])
+        .output()
+        .expect("capture a long title");
+    assert_success(&output);
+    assert_eq!(
+        json_output(&output)["relative_target"],
+        format!("eat/{capped}.md")
+    );
+    let markdown = fs::read_to_string(vault.join(format!("eat/{capped}.md")))
+        .expect("read capped record");
+    assert!(markdown.contains(title), "full title kept: {markdown}");
+
+    // Same title: "Add to it" loses nothing. Different title: it would.
+    for (draft, offers_rewrite) in [
+        (draft.clone(), true),
+        (format!("{title} again @eat/\n{fields}"), false),
+    ] {
+        let parsed = json_output(&capture_parse(&vault, &config, &draft));
+        let diagnostic = parsed["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["code"] == "record_exists")
+            .expect("collision diagnostic");
+        assert_eq!(
+            diagnostic.get("rewrite").is_some(),
+            offers_rewrite,
+            "{diagnostic}"
+        );
+        let refused = capture(&vault, &config, &["-f", "json", &draft])
+            .output()
+            .expect("shortened collision");
+        assert_eq!(refused.status.code(), Some(2));
+        let refused = json_output(&refused);
+        assert_eq!(refused["code"], "record_exists");
+        assert!(
+            refused["error"].as_str().unwrap().contains("@eat/^<stem>"),
+            "{refused}"
+        );
+    }
+}
+
+#[test]
 fn record_exists_fix_uses_a_staged_target_but_not_an_incomplete_or_unsafe_one()
 {
     let (_temp, vault, config) = complete_fixture();
