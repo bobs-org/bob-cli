@@ -1179,7 +1179,7 @@ fn archive_command(vault: &Path, temp: &TempDir) -> Command {
     command
 }
 
-fn archive_json(output: &Output) -> serde_json::Value {
+pub(crate) fn archive_json(output: &Output) -> serde_json::Value {
     let text = stdout(output);
     assert_eq!(
         text.trim_end().lines().count(),

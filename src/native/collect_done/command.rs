@@ -329,7 +329,8 @@ pub(super) fn execute_standalone(report: &mut Report, hooks: &mut Hooks) {
 /// Run the archive collection against the vault and commit/push the result.
 ///
 /// The caller already owns the maintenance lock — nightly holds it across its
-/// steps — so this never acquires it and never syncs. Human output only.
+/// steps — so this never acquires it. It syncs only to finish a push that the
+/// remote rejected. Human output only.
 pub(crate) fn run_collection(threshold: usize, child_env: &ChildEnv) -> i32 {
     run_collection_with(threshold, child_env, &mut Hooks::production())
 }

@@ -709,9 +709,8 @@ pub(crate) fn vault_identity_problem(vault: &Path) -> Option<String> {
 /// Outcome of one in-process vault-sync cycle for programmatic callers.
 pub(crate) struct CycleReport {
     pub ok: bool,
-    // Reserved for programmatic callers that need the raw process
-    // outcome; `bob task reroll` renders `ok`/`error` instead.
-    #[allow(dead_code)]
+    /// The raw process outcome. `bob task archive` exits with it when a
+    /// cycle fails; most callers render `ok`/`error` instead.
     pub exit_code: i32,
     pub error: Option<String>,
     /// Machine-readable failure kind (`Some("network")` when the remote
@@ -3367,10 +3366,7 @@ impl CycleError {
     }
 
     fn is_non_fast_forward(&self) -> bool {
-        let lower = self.message.to_ascii_lowercase();
-        lower.contains("non-fast-forward")
-            || lower.contains("fetch first")
-            || lower.contains("rejected")
+        is_rejected_push(&self.message)
     }
 
     fn is_lock_contention(&self) -> bool {
@@ -3378,6 +3374,16 @@ impl CycleError {
         lower.contains("cannot lock ref")
             || lower.contains(".lock': file exists")
     }
+}
+
+/// True when the output of a failed `git push` says that the remote refused
+/// it, so a fetch and a merge may let the next push through. Network and
+/// authentication failures are not rejections.
+pub(crate) fn is_rejected_push(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    lower.contains("non-fast-forward")
+        || lower.contains("fetch first")
+        || lower.contains("rejected")
 }
 
 /// True for the remote transport commands whose stderr proves an offline

@@ -873,6 +873,10 @@ athena's `bob-nightly` job, in the same chezmoi `cron:` data, runs `bob nightly`
 That ordering pulls the MacBook's latest notes before maintenance rewrites task blocks
 and pushes the maintenance commit afterwards.
 
+`bob task archive` also pushes its own commit. When another machine pushes the vault
+while the archive runs, the night still passes: the archive lets a vault-sync cycle merge
+and push ([Rejected push](task-archive.md#rejected-push)).
+
 ## Google Keep import history
 
 `.bob/gkeep/imports/*.json` receipts are tracked shared history. They travel

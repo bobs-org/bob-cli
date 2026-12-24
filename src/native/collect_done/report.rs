@@ -803,8 +803,15 @@ fn push_git(out: &mut String, report: &Report) {
             if let Some(message) = &git.commit_message {
                 out.push_str(&format!("  committed: {message}\n"));
             }
-            if git.pushed {
+            if git.pushed_by_vault_sync {
+                out.push_str(
+                    "  pushed by vault-sync, after the first push was rejected\n",
+                );
+            } else if git.pushed {
                 out.push_str("  pushed\n");
+            }
+            if let Some(warning) = &git.warning {
+                out.push_str(&format!("  warning: {warning}\n"));
             }
             if let Some(failure) = &git.failure {
                 out.push_str(&format!("  failed: {}\n", failure.message));

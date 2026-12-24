@@ -6,6 +6,11 @@
 //! diagnostics go to stderr only.
 use super::*;
 
+use crate::native::vault_sync;
+
+/// `failure.step` when vault-sync could not finish a rejected push.
+const VAULT_SYNC_STEP: &str = "vault-sync";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum GitOutcome {
     /// Git was not touched (dry run, empty plan, or an earlier failure).
@@ -47,6 +52,9 @@ pub(super) struct GitReport {
     pub(super) committed: bool,
     pub(super) commit_message: Option<String>,
     pub(super) pushed: bool,
+    /// The archive's own push was rejected and vault-sync pushed instead.
+    /// Only the human report says so.
+    pub(super) pushed_by_vault_sync: bool,
     pub(super) paths: Vec<PathBuf>,
     pub(super) failure: Option<GitFailure>,
 }
@@ -62,6 +70,7 @@ impl GitReport {
             committed: false,
             commit_message: None,
             pushed: false,
+            pushed_by_vault_sync: false,
             paths: Vec::new(),
             failure: None,
         }
@@ -90,6 +99,9 @@ pub(super) enum GitDetection {
 }
 
 /// Commit exactly `touched_paths` and push, reporting every step.
+///
+/// A push that the remote rejects is finished by one vault-sync cycle, so the
+/// caller must hold the maintenance lock.
 ///
 /// Only called after a complete guarded apply. A non-worktree vault or a
 /// missing `git` skips with a warning; a failing step stops the lifecycle and
@@ -152,7 +164,7 @@ pub(super) fn finish_git(
     }
     report.committed = true;
     report.commit_message = Some(message);
-    if let Err(failure) = push_git(vault, child_env) {
+    if let Err(failure) = publish(vault, child_env, &mut report) {
         return failed(report, failure);
     }
     report.pushed = true;
@@ -244,10 +256,55 @@ fn commit_git_paths(
     run_git_success(command, "git commit")
 }
 
-fn push_git(vault: &Path, child_env: &ChildEnv) -> Result<(), GitFailure> {
+/// Push the archive commit. When the remote rejects it, let vault-sync fetch,
+/// merge block by block, and push. Every other failure stands.
+///
+/// The cycle always works on `BOB_DIR`, so a rejected push of any other vault
+/// stands too.
+fn publish(
+    vault: &Path,
+    child_env: &ChildEnv,
+    report: &mut GitReport,
+) -> Result<(), GitFailure> {
+    const ACTION: &str = "git push";
     let mut command = ob::git_command(vault, child_env);
     command.arg("push");
-    run_git_success(command, "git push")
+    let output = command
+        .output()
+        .map_err(|error| spawn_failure(ACTION, &error))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    if !vault_sync::is_rejected_push(&merged_output(&output))
+        || vault_sync::vault_identity_problem(vault).is_some()
+    {
+        return Err(report_git_failure(ACTION, &output));
+    }
+
+    eprintln!(
+        "{COMMAND_NAME}: the push was rejected, usually because another machine pushed first; vault-sync is merging and pushing"
+    );
+    // Quiet, because `-f json` allows one document on stdout.
+    let cycle =
+        vault_sync::run_cycle_with_existing_lock_report(child_env, true);
+    if !cycle.ok {
+        let detail = cycle
+            .error
+            .unwrap_or_else(|| "vault sync reported failure".to_string());
+        return Err(GitFailure {
+            step: VAULT_SYNC_STEP,
+            message: format!("{VAULT_SYNC_STEP} failed: {detail}"),
+            exit_code: cycle.exit_code.max(1),
+        });
+    }
+    report.pushed_by_vault_sync = true;
+    if !cycle.conflicts.is_empty() {
+        report.warning = Some(format!(
+            "vault-sync set aside part of a change in {}; see `bob conflicts`",
+            cycle.conflicts.join(", ")
+        ));
+    }
+    Ok(())
 }
 
 fn run_git_success(

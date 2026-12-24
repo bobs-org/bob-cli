@@ -12,6 +12,7 @@ use serde_json::Value;
 use super::super::command::{
     execute, execute_standalone, run_collection_with, Clock, Hooks,
 };
+use super::super::git::{finish_git, GitOutcome, GitReport};
 use super::super::report::{render_human, render_json, Outcome, Report};
 
 fn fake_clock() -> Clock {
@@ -570,4 +571,131 @@ fn execute_is_the_lock_free_core() {
     );
 
     assert_eq!(report.exit.outcome, Outcome::Applied);
+}
+
+fn git_in(directory: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(directory)
+        .args(args)
+        .output()
+        .expect("run git");
+    assert!(
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
+fn set_test_identity(repository: &Path) {
+    for (key, value) in [
+        ("user.name", "Test User"),
+        ("user.email", "test@example.com"),
+        ("commit.gpgsign", "false"),
+    ] {
+        git_in(repository, &["config", key, value]);
+    }
+}
+
+/// vault-sync always works on `BOB_DIR`. A rejected push of any other vault
+/// must fail as it is, and must never sync the vault that `BOB_DIR` names.
+#[test]
+fn a_rejected_push_of_another_vault_never_syncs_bob_dir() {
+    let scratch = TempDir::new("bob-cli-archive-exec-guard");
+    let path = |name: &str| scratch.path().join(name);
+    let (vault, peer, bob_dir) = (path("vault"), path("peer"), path("bob-dir"));
+    let remote = path("remote.git").display().to_string();
+    git_in(
+        scratch.path(),
+        &["init", "-q", "--bare", "-b", "master", &remote],
+    );
+    for repository in [&vault, &bob_dir] {
+        fs::create_dir_all(repository).expect("create repository");
+        git_in(repository, &["init", "-q", "-b", "master"]);
+        set_test_identity(repository);
+        write_file(&repository.join("note.md"), "base\n");
+        git_in(repository, &["add", "."]);
+        git_in(repository, &["commit", "-q", "-m", "base"]);
+    }
+    git_in(&vault, &["remote", "add", "origin", &remote]);
+    git_in(&vault, &["push", "-q", "-u", "origin", "master"]);
+    git_in(
+        scratch.path(),
+        &["clone", "-q", &remote, &peer.display().to_string()],
+    );
+    set_test_identity(&peer);
+    git_in(
+        &peer,
+        &["commit", "-q", "--allow-empty", "-m", "peer pushed first"],
+    );
+    git_in(&peer, &["push", "-q", "origin", "master"]);
+    let remote_head = git_in(&peer, &["rev-parse", "HEAD"]);
+    write_file(&bob_dir.join("loose.md"), "a sync would commit this\n");
+    let bob_dir_head = git_in(&bob_dir, &["rev-parse", "HEAD"]);
+    write_file(&vault.join("note.md"), "archived\n");
+
+    let state_file = path("vault-sync.json");
+    let _env = bob_env::TestEnvGuard::set(&[
+        ("BOB_DIR", Some(bob_dir.as_os_str())),
+        (
+            "BOB_VAULT_SYNC_LOCK_FILE",
+            Some(path("bob_sync.lock").as_os_str()),
+        ),
+        ("BOB_VAULT_SYNC_STATE_FILE", Some(state_file.as_os_str())),
+        ("BOB_VAULT_SYNC_NOTIFY", Some(OsStr::new("0"))),
+        ("HOME", Some(path("home").as_os_str())),
+        ("XDG_CACHE_HOME", Some(path("cache").as_os_str())),
+        ("XDG_CONFIG_HOME", Some(path("config").as_os_str())),
+        ("XDG_STATE_HOME", Some(path("state").as_os_str())),
+    ]);
+    let git = finish_git(&vault, &Vec::new(), rel(&["note.md"]));
+
+    assert_eq!(git.outcome, GitOutcome::Failed);
+    assert!(git.committed);
+    assert!(!git.pushed);
+    let failure = git.failure.expect("the push failure stands");
+    assert_eq!(failure.step, "git push");
+    assert_ne!(failure.exit_code, 0);
+    assert!(!state_file.exists(), "no sync cycle ran");
+    assert_eq!(git_in(&bob_dir, &["rev-parse", "HEAD"]), bob_dir_head);
+    assert_eq!(git_in(&bob_dir, &["status", "--porcelain"]), "?? loose.md");
+    assert_eq!(
+        git_in(&vault, &["ls-remote", "origin", "refs/heads/master"])
+            .split_whitespace()
+            .next(),
+        Some(remote_head.as_str())
+    );
+}
+
+#[test]
+fn human_output_says_who_pushed_and_what_was_set_aside() {
+    let vault = fixture("bob-cli-archive-exec-human");
+    let scratch = TempDir::new("bob-cli-archive-exec-human-scratch");
+    let mut report = report_for(&vault, false);
+    execute(
+        &mut report,
+        &Vec::new(),
+        &mut plain_hooks(&scratch.path().join("state")),
+    );
+    let mut git = GitReport::no_changes();
+    git.outcome = GitOutcome::Pushed;
+    git.skip_reason = None;
+    git.pushed = true;
+    report.applied(Vec::new(), PathBuf::from("/recovery"), git.clone());
+    let text = render_human(&report);
+    assert!(text.contains("  pushed\n"), "{text}");
+    assert!(!text.contains("warning:"), "{text}");
+
+    git.pushed_by_vault_sync = true;
+    git.warning = Some("vault-sync set aside part of a change".to_string());
+    report.applied(Vec::new(), PathBuf::from("/recovery"), git);
+    let text = render_human(&report);
+    assert!(
+        text.contains(
+            "  pushed by vault-sync, after the first push was rejected\n  warning: vault-sync set aside part of a change\n"
+        ),
+        "{text}"
+    );
+    assert_eq!(report.exit_code(), 0);
 }

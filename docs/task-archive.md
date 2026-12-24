@@ -264,8 +264,8 @@ Writes go through the guarded writer with tool name `task-archive`. Standalone
 planning through Git completion. It waits up to 30 seconds for a competing run;
 on timeout it reports reason `lock_timeout` and exits 1. `bob nightly` already
 holds that lock for its whole run, so its archive step plans and applies without
-acquiring it again and without another sync cycle. A dry run never takes the
-lock.
+acquiring it again. Neither runs a sync cycle unless the remote
+[rejects the push](#rejected-push). A dry run never takes the lock.
 
 Archive outputs are installed before source removals, then repair-only outputs,
 so an interruption always leaves a recoverable copy of every moved block. When
@@ -369,11 +369,11 @@ vault-relative with `/` separators.
 | --- | --- |
 | `outcome` | `not_run`, `skipped`, `pushed`, or `failed` |
 | `skip_reason` | `dry_run`, `no_changes`, `not_worktree`, `git_missing`, `nothing_to_commit`, or `apply_incomplete` (a run that did not finish applying); `null` otherwise |
-| `warning` | Message for a skipped non-worktree or missing `git`; else `null` |
+| `warning` | Message for a skipped non-worktree or missing `git`, or, on a `pushed` run, what vault-sync set aside after a [rejected push](#rejected-push); else `null` |
 | `committed`, `pushed` | Whether each step completed |
 | `commit_message` | The commit subject when committed |
 | `paths` | Vault-relative paths staged and committed |
-| `failure` | `null`, or `{step, message, exit_code}` for the failed Git step |
+| `failure` | `null`, or `{step, message, exit_code}` for the failed step: a Git command such as `git push`, or `vault-sync` when it could not finish a rejected push |
 
 `exit`:
 
@@ -388,20 +388,42 @@ vault-relative with `/` separators.
 | `recovery_directory` | Absolute recovery directory, or `null` when none exists |
 
 Exit codes: 0 for preview, no-op, and a fully applied run; 1 for every failure
-except `git_failed`, which exits with the failing Git process's code; 2 for
-usage errors.
+except `git_failed`, which exits with the code of the failing Git process or of
+vault-sync (never 0); 2 for usage errors.
 
 ## Git
 
 When the vault is a Git worktree, a complete apply commits exactly the paths it
 actually installed as `bob task archive <YYYY-MM-DD>` and pushes, leaving
-unrelated staged or dirty files alone. The path list comes from the final
+unrelated staged or dirty files alone unless the push is
+[rejected](#rejected-push). The path list comes from the final
 successful plan, never from a retried-away attempt. A vault that is not a
 worktree is written with a warning and no commit. An empty plan writes nothing
 and skips Git entirely. A partial write skips Git.
 
 A Git failure exits nonzero and says so truthfully: the vault changes are
 already applied, the archive is not rerun, and `exit.reason` is `git_failed`.
+
+### Rejected push
+
+The maintenance lock covers one machine, so another one can push the vault
+between the last fetch and the archive's push. Git then rejects the push, and the
+archive runs one [vault-sync](vault-git-sync.md) cycle under the lock it already
+holds. The cycle merges block by block, pushes, and retries a rejected push up to
+three times. One line on stderr says so.
+
+- **It pushed.** The run succeeds with `outcome` `pushed`, and human output says
+  that vault-sync pushed. If the merge set part of a change aside, `git.warning`
+  names the copies. That is an open [conflict](conflicts.md) with its own alarm,
+  so the exit code stays 0.
+- **It could not finish.** The run fails with `git_failed` and step `vault-sync`.
+  The archive commit stays local, and the next sync publishes it.
+
+A sync cycle also commits every other loose change in the vault. Unrelated staged
+or dirty files are therefore left alone only when the first push is accepted.
+
+Any other push failure, such as a network or authentication error or a missing
+remote, fails with step `git push` and runs no cycle.
 
 ## Restore
 
