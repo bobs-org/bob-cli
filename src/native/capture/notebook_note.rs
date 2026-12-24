@@ -560,6 +560,7 @@ pub(super) fn notebook_item_result(
         target: target.display().to_string(),
         text: body.to_string(),
         task_line: task_line.to_string(),
+        task_line_todos: Default::default(),
         preview_rows,
         task_theme: None,
         type_relocation: None,

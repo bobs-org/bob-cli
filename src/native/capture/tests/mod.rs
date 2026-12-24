@@ -67,6 +67,7 @@ mod note_stamp_gate;
 mod notes_task_edits;
 mod placement;
 mod preview_context;
+mod preview_todos;
 mod project_links;
 mod project_relations;
 mod project_rows;

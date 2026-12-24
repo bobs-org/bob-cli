@@ -144,6 +144,9 @@ To compare two versions of a marker, compare the header and the whole body.
   requirements, checklist rows, and recipe lines, and on the titles under
   **Later today**. The panel paints what
   [`bob capture-pomodoros --tasks`](capture.md#discovery-commands) finds.
+- **In the JSON of `bob capture`.** The task text it returns, for a dry run and a real
+  run, [has the same marks and counts](capture.md#preview-todos), as the note will
+  have them.
 - **In `bob agents requests`.** `TODO 2` follows the task's title.
 
 A closed task, an unresolved link, a count of zero, and an unknown count all show

@@ -594,6 +594,7 @@ fn existing_result(
         parent_line: None,
         parent_text: None,
         drawer: None,
+        task_line_todos: Default::default(),
         preview_rows: Vec::new(),
         parent_status_symbol: None,
         parent_status_name: None,

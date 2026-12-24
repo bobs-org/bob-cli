@@ -10355,6 +10355,8 @@ Notes-drawer ordering. Items that only edit existing blocks omit
 `preview_rows` and use `task_blocks`, `pomodoro_blocks`, or `section_blocks`.
 Human output also prints the rows once, tinting `clip` rows violet; clip
 lines printed without `preview_rows` take the same violet tint.
+Rows of a new task with an unfinished TODO also have `todo_marks` and `todo`: see
+[TODO marks in results](#preview-todos).
 
 The
 template path additionally returns `template: {line, field_count, row_count}`
@@ -11089,6 +11091,9 @@ Field rules:
   `origin`, it follows the row through later edits to the same note in the
   draft, including a later insert above it and requirement/drawer
   reordering; `removed` rows never carry it.
+- Additive `todo_marks` and `todo`: the row's unfinished TODOs, and the count on a
+  task's own line ([TODO marks in results](#preview-todos)). `removed` rows never
+  carry them, and on `changed` rows they describe `text`, not `before`.
 - Additive `merge_in_pending`: on dry-run JSON failures
   whose code is `incomplete_merge_in`, the failure envelope also carries
   `merge_in_pending: {item, need, sources[]}`, mirroring
@@ -11128,6 +11133,32 @@ diff starts at its heading and ends before the next heading at the same or
 higher level. A newly created H2 has `created: true`, and every line is
 `added`. A re-run whose transfer outcomes are all `unchanged` emits neither
 transfer task blocks nor section blocks.
+
+#### TODO marks in results {#preview-todos}
+
+The task text in a result shows its unfinished [TODOs](task-todos.md) with the
+[agenda's fields](#discovery-commands): `todo_marks` on each line that has one, and
+`todo` (`count`, `armed`) on the line of each task that does, nested tasks included.
+
+| Where | Fields |
+| --- | --- |
+| `preview_rows[]` | `todo_marks` and `todo`, on the rows of a new task |
+| [`task_blocks[].lines[]`](#task-blocks) | `todo_marks` and `todo`, on every row but `removed` ones |
+| The item itself | `task_line_todo_marks` for its `task_line`, and `todo`, when it creates a task without `preview_rows`, such as a new project's `^prj` |
+
+- Byte ranges point into the exact `text` (or `task_line`), indentation and bullet
+  included.
+- Marks and counts come from the note as the capture leaves it. A later item of the
+  same draft counts, and so do the task's rows that a preview folds. A `%%` comment
+  opened above the task hides what is inside it.
+- A task's count shows once. When the task has an entry in `task_blocks`, its count is
+  there and not on the item.
+- Bob leaves out marks it can't place for certain, for example when a later item
+  changed one of two equal lines. `before` text, ledger and section lines, and the
+  tasks listed under a new project never have any.
+- Empty fields are omitted, so a result without a TODO has none of them.
+
+The human output is the same with or without a TODO.
 
 #### Open notes
 

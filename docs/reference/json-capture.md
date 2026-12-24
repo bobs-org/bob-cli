@@ -38,10 +38,12 @@ Template save/delete/clear mutate the shelf. Moving labels expose `moves_depende
 | `bob capture-templates clear` | `-f json` | Cleared count | `schema_version: 1` | [Capture](../capture.md#saved-templates) |
 
 New blocks expose `preview_rows[]` (`text`, `depth`, `role`): joining `text`
-with newlines rebuilds the inserted lines. When a section bullet creates its
-`##` heading, the heading and the blank line below it come first, with role
-`section`; the blank line above the heading is left out. Existing-block edits use `task_blocks`,
-`pomodoro_blocks`, or `section_blocks`.
+with newlines rebuilds the inserted lines. A created `##` heading and the blank
+line below it come first, with role `section`. Existing-block edits use
+`task_blocks`, `pomodoro_blocks`, or `section_blocks`. New rows and
+`task_blocks` lines with a [TODO](../task-todos.md) add
+[`todo_marks` and `todo`](../capture.md#preview-todos); a new task without rows
+has `task_line_todo_marks` and `todo` on its item.
 Requirement lines in block previews and `capture-pomodoros --tasks` can
 carry [`req.created_at`](../task-instants.md#requirement-readers) as
 `YYYY-MM-DDTHH:MM`. The same field appears on requirement rows at
@@ -51,10 +53,8 @@ Clipboard sites appear in `clips[]` (`site`, `anchor`, `target`, `clip`);
 `clip` aggregates them. A clipboard read adds `clip_sha256`. A
 [saved clip](../capture.md#saved-clips) (`%c:<name>`) adds `pinned`: its `name`,
 and `at`, the UTC time it was saved. It counts toward `clip_sha256` like a live
-one. A clip saved as a
-file (`mode: "snippet"`) adds its `snippet` path and `snippet_preview`:
-`lines` holds up to four opening lines of the text, each at most 120
-characters, and `total_lines` counts them all.
+one. A clip saved as a file (`mode: "snippet"`) adds its `snippet` path and a
+[`snippet_preview`](../capture.md#input-stdin-and-json-output).
 
 `task_line` includes [note stamps](../capture.md#task-note-stamps); `text`
 doesn't.

@@ -2,8 +2,9 @@
 use super::*;
 use crate::native::{
     questions::close::UnfiledCloses,
-    task_todos::confirm::{
-        print_block as print_agent_todo_block, AgentTodoReport,
+    task_todos::{
+        confirm::{print_block as print_agent_todo_block, AgentTodoReport},
+        display::{TodoMark, TodoPill},
     },
 };
 use std::borrow::Cow;
@@ -1037,6 +1038,8 @@ pub(crate) struct CaptureItemResult {
     pub(super) target: String,
     pub(super) text: String,
     pub(super) task_line: String,
+    #[serde(flatten)]
+    pub(super) task_line_todos: TaskLineTodosJson,
     /// Exact rows of a newly written contiguous block. Existing-block
     /// edits continue to use the batch block diffs instead.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1295,6 +1298,19 @@ pub(crate) struct CaptureItemResult {
     pub(super) requirements: Vec<RequirementWriteJson>,
 }
 
+/// The TODOs on `task_line`, for a new task that has no `preview_rows`, such
+/// as a new project's `^prj`. Empty on every other item.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub(super) struct TaskLineTodosJson {
+    #[serde(
+        rename = "task_line_todo_marks",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub(super) marks: Vec<TodoMark>,
+    #[serde(rename = "todo", skip_serializing_if = "Option::is_none")]
+    pub(super) pill: Option<TodoPill>,
+}
+
 /// Provenance of one exact line in a newly written capture block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -1315,17 +1331,34 @@ pub(super) struct PreviewRowJson {
     pub(super) text: String,
     pub(super) depth: usize,
     pub(super) role: PreviewRowRole,
+    /// Unfinished TODOs on this row, as byte ranges in `text`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) todo_marks: Vec<TodoMark>,
+    /// The whole task's TODO count, on a task's own row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) todo: Option<TodoPill>,
 }
 
 impl PreviewRowJson {
+    pub(super) fn new(
+        text: String,
+        depth: usize,
+        role: PreviewRowRole,
+    ) -> Self {
+        Self {
+            text,
+            depth,
+            role,
+            todo_marks: Vec::new(),
+            todo: None,
+        }
+    }
+
     /// The rows above a bullet whose capture creates its `## {title}`
     /// section: the heading and the blank line below it.
     pub(super) fn section_heading(title: &str) -> [Self; 2] {
-        [format!("## {title}"), String::new()].map(|text| Self {
-            text,
-            depth: 0,
-            role: PreviewRowRole::Section,
-        })
+        [format!("## {title}"), String::new()]
+            .map(|text| Self::new(text, 0, PreviewRowRole::Section))
     }
 
     pub(super) fn from_block(
@@ -1341,10 +1374,8 @@ impl PreviewRowJson {
             .into_iter()
             .zip(depths)
             .zip(roles.iter().copied())
-            .map(|((text, depth), role)| Self {
-                text: text.to_string(),
-                depth,
-                role,
+            .map(|((text, depth), role)| {
+                Self::new(text.to_string(), depth, role)
             })
             .collect()
     }
@@ -9958,6 +9989,7 @@ mod tests {
             parent_line: None,
             parent_text: None,
             drawer: None,
+            task_line_todos: Default::default(),
             preview_rows: Vec::new(),
             parent_status_symbol: None,
             parent_status_name: None,

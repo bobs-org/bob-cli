@@ -27,6 +27,19 @@ pub(crate) struct CaptureBatchPlanner {
     /// skipping close overwrites it; a same-capture unnamed start may
     /// take it. Never written on its own.
     skipped_continuations: HashMap<PathBuf, String>,
+    /// New tasks without a block ID, followed by line through every later
+    /// edit of their note.
+    followed_tasks: Vec<FollowedTask>,
+}
+
+/// Where a new task without a block ID is now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct FollowedTask {
+    /// Its place in the batch's items.
+    pub(super) item: usize,
+    pub(super) note: PathBuf,
+    /// 0-based line of the task in the note's staged text.
+    pub(super) line: usize,
 }
 
 /// What one task of an item that creates several did to the day note. Its
@@ -337,6 +350,56 @@ impl CaptureBatchPlanner {
         file.present.then(|| file.current.clone())
     }
 
+    /// [`peek_text`](Self::peek_text) without a copy.
+    pub(super) fn staged_text(&self, path: &Path) -> Option<&str> {
+        let file = &self.files[*self.by_path.get(path)?];
+        file.present.then_some(file.current.as_str())
+    }
+
+    /// Keep track of the new task on `line` of the staged `note`.
+    pub(super) fn follow_task(
+        &mut self,
+        item: usize,
+        note: &Path,
+        line: usize,
+    ) {
+        self.followed_tasks.push(FollowedTask {
+            item,
+            note: note.to_path_buf(),
+            line,
+        });
+    }
+
+    /// The followed tasks whose own line is still as it was written.
+    pub(super) fn followed_tasks(&self) -> &[FollowedTask] {
+        &self.followed_tasks
+    }
+
+    /// Replace a file's staged text, and move the tasks followed in it.
+    fn set_staged(&mut self, index: usize, updated: String) {
+        let file = &mut self.files[index];
+        if file.current != updated
+            && self
+                .followed_tasks
+                .iter()
+                .any(|task| task.note == file.path)
+        {
+            let before: Vec<&str> = file.current.lines().collect();
+            let after: Vec<&str> = updated.lines().collect();
+            let (old_to_new, _) = line_maps(&before, &after);
+            self.followed_tasks.retain_mut(|task| {
+                if task.note != file.path {
+                    return true;
+                }
+                let line = old_to_new.get(&task.line);
+                task.line = line.copied().unwrap_or_default();
+                line.is_some()
+            });
+        }
+        file.present = true;
+        file.current = updated;
+    }
+
     /// Original and current text for an already-loaded file that exists.
     pub(super) fn loaded_texts(&self, path: &Path) -> Option<(String, String)> {
         let index = *self.by_path.get(path)?;
@@ -420,8 +483,7 @@ impl CaptureBatchPlanner {
         updated: String,
     ) -> Result<(), CaptureError> {
         let index = self.ensure_loaded(path)?;
-        self.files[index].present = true;
-        self.files[index].current = updated;
+        self.set_staged(index, updated);
         Ok(())
     }
 
@@ -440,8 +502,7 @@ impl CaptureBatchPlanner {
     ) -> Result<(), CaptureError> {
         if self.by_path.contains_key(path) {
             let index = self.by_path[path];
-            self.files[index].present = true;
-            self.files[index].current = postimage;
+            self.set_staged(index, postimage);
             return Ok(());
         }
         match snapshot_contents {
@@ -1122,21 +1183,29 @@ fn stable_move_write_order(
     Ok(order)
 }
 
-/// Plan `capture_block` into `target`. The second value is the title of the
-/// `##` section a bullet capture creates there, if any.
+/// What [`plan_capture_to_target`] wrote.
+pub(super) struct TargetWrite {
+    pub(super) plan: CaptureWritePlan,
+    /// Title of the `##` section a bullet capture creates there, if any.
+    pub(super) created_section: Option<String>,
+    /// 0-based line of a new task in the staged note.
+    pub(super) task_line: Option<usize>,
+}
+
+/// Plan `capture_block` into `target`.
 pub(super) fn plan_capture_to_target(
     planner: &mut CaptureBatchPlanner,
     target: &Path,
     capture_block: &str,
     kind: &CaptureKind,
-) -> Result<(CaptureWritePlan, Option<String>), CaptureError> {
+) -> Result<TargetWrite, CaptureError> {
     let note_label = target
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| target.display().to_string());
     if !planner.currently_exists(target)? {
         validate_target_parent(target)?;
-        let (updated_target, created_section) = match kind {
+        let (updated_target, created_section, task_line) = match kind {
             // A new note has no heading to match, so a named section is
             // always created (or refused) here too.
             CaptureKind::Bullet {
@@ -1151,9 +1220,9 @@ pub(super) fn plan_capture_to_target(
                     *exact,
                     &note_label,
                 )?;
-                (insertion.updated, insertion.created_section)
+                (insertion.updated, insertion.created_section, None)
             }
-            _ => (format!("{capture_block}\n"), None),
+            _ => (format!("{capture_block}\n"), None, Some(0)),
         };
         planner.stage(target, updated_target)?;
         let plan = CaptureWritePlan {
@@ -1165,7 +1234,11 @@ pub(super) fn plan_capture_to_target(
             pomodoro_link: None,
             pomodoro_refs: Vec::new(),
         };
-        return Ok((plan, created_section));
+        return Ok(TargetWrite {
+            plan,
+            created_section,
+            task_line,
+        });
     }
 
     let contents = planner.read_existing(target)?;
@@ -1180,11 +1253,14 @@ pub(super) fn plan_capture_to_target(
         reject_duplicate_block_id(&contents, block_id, target)?;
     }
     let mut created_section = None;
+    let mut task_line = None;
     let (updated, placement) = match kind {
         CaptureKind::Task
         | CaptureKind::TaskWithBlockId { .. }
         | CaptureKind::Pomodoro { .. } => {
-            insert_task_line(&contents, capture_block)
+            let insertion = insert_task_block(&contents, capture_block);
+            task_line = Some(insertion.line);
+            (insertion.updated, insertion.placement)
         }
         CaptureKind::Bullet {
             section_prefix,
@@ -1323,7 +1399,11 @@ pub(super) fn plan_capture_to_target(
         pomodoro_link: None,
         pomodoro_refs: Vec::new(),
     };
-    Ok((plan, created_section))
+    Ok(TargetWrite {
+        plan,
+        created_section,
+        task_line,
+    })
 }
 
 #[derive(Debug)]

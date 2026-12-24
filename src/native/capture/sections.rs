@@ -66,10 +66,37 @@ pub(super) fn parse_capture_draft_with_options(
     })
 }
 
+/// A task block written into a note.
+pub(super) struct TaskInsertion {
+    pub(super) updated: String,
+    pub(super) placement: Placement,
+    /// 0-based line of the task in `updated`.
+    pub(super) line: usize,
+}
+
 pub(crate) fn insert_task_line(
     contents: &str,
     task_line: &str,
 ) -> (String, Placement) {
+    let insertion = insert_task_block(contents, task_line);
+    (insertion.updated, insertion.placement)
+}
+
+/// [`insert_task_line`], and where the block went.
+pub(super) fn insert_task_block(
+    contents: &str,
+    task_line: &str,
+) -> TaskInsertion {
+    let insert = |index: usize, addition: &str, placement: Placement| {
+        let blank = addition.trim_start_matches(['\r', '\n']);
+        let above = &addition[..addition.len() - blank.len()];
+        let breaks = |text: &str| text.matches('\n').count();
+        TaskInsertion {
+            updated: insert_at(contents, index, addition),
+            placement,
+            line: breaks(&contents[..index]) + breaks(above),
+        }
+    };
     let lines = line_spans(contents);
     if let Some(section) = tasks_section(&lines) {
         let index = last_task_block_insert_index_in_range(
@@ -83,21 +110,18 @@ pub(crate) fn insert_task_line(
         } else {
             insertion_text(contents, index, task_line)
         };
-        return (insert_at(contents, index, &addition), Placement::Inserted);
+        return insert(index, &addition, Placement::Inserted);
     }
 
     let Some(index) =
         last_task_block_insert_index_in_range(&lines, 0, lines.len())
     else {
         let addition = insertion_text(contents, contents.len(), task_line);
-        return (
-            insert_at(contents, contents.len(), &addition),
-            Placement::Appended,
-        );
+        return insert(contents.len(), &addition, Placement::Appended);
     };
 
     let addition = insertion_text(contents, index, task_line);
-    (insert_at(contents, index, &addition), Placement::Inserted)
+    insert(index, &addition, Placement::Inserted)
 }
 
 pub(crate) fn insert_at(

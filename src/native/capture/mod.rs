@@ -145,6 +145,7 @@ mod task_theme;
 mod task_toggle;
 #[cfg(test)]
 mod tests;
+mod todo_rows;
 pub(crate) mod took;
 mod transfer;
 mod transfer_pending;
@@ -201,6 +202,7 @@ use task_blocks::*;
 use task_complete::*;
 use task_theme::*;
 use task_toggle::*;
+use todo_rows::*;
 
 pub(crate) use batch::{CaptureBatchPlanner, StagedTextFile};
 pub(crate) use block_diff::block_depths;

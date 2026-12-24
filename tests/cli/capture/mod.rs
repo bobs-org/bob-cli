@@ -111,6 +111,7 @@ mod pomodoro_start_drop;
 mod pomodoro_start_named;
 mod pomodoro_whole_item;
 mod pomodoros_agenda;
+mod preview_todos;
 mod priority;
 mod prj_drawers;
 mod prj_notes;

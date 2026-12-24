@@ -614,6 +614,7 @@ impl TaskBlockTracker {
         self,
         planner: &CaptureBatchPlanner,
         clip_lines: &super::clip_blocks::ClipLineTracker,
+        todos: &mut StagedTodos,
     ) -> Vec<TaskBlockJson> {
         let settings = self.settings.clone();
         let merge_origins = self.merge_origins;
@@ -646,6 +647,7 @@ impl TaskBlockTracker {
             let (_, new_to_old) = line_maps(&orig_lines, &final_lines);
             let orig_scan = note_tasks::scan(&original, &settings);
             let final_scan = note_tasks::scan(&final_text, &settings);
+            let first_of_note = ordered.len();
             for (ordinal, tracked) in group {
                 let Some(final_task) =
                     final_scan.task_at(tracked.current).or_else(|| {
@@ -893,6 +895,13 @@ impl TaskBlockTracker {
                     },
                 ));
             }
+            todos.mark_blocks(
+                &target,
+                final_text,
+                final_scan,
+                &settings,
+                ordered[first_of_note..].iter_mut().map(|(_, block)| block),
+            );
         }
         ordered.sort_by_key(|(ordinal, _)| *ordinal);
         ordered.into_iter().map(|(_, block)| block).collect()
@@ -1770,6 +1779,7 @@ mod tests {
         let blocks = tracker.finish(
             &planner,
             &super::super::clip_blocks::ClipLineTracker::default(),
+            &mut StagedTodos::default(),
         );
         assert_eq!(blocks.len(), 1);
         let block = &blocks[0];

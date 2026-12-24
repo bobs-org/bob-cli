@@ -6,6 +6,7 @@
 //! pairing, so this module owns those pieces. Serialized JSON stays
 //! identical for existing consumers.
 use super::*;
+use crate::native::task_todos::display::{TodoMark, TodoPill};
 
 /// One verbatim line of a block: `text` never carries a terminator, and
 /// `before` holds the old text only on `changed` rows.
@@ -54,6 +55,13 @@ pub(super) struct BlockLineJson {
     /// emoji.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) answer: Option<AnswerLineJson>,
+    /// Unfinished TODOs on this line, as byte ranges in `text`. Filled only
+    /// on the final lines of a task block ([`super::todo_rows`]).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) todo_marks: Vec<TodoMark>,
+    /// The whole task's TODO count, on a task's own line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) todo: Option<TodoPill>,
 }
 
 /// Which `%c` site wrote one block row: `item` is the 0-based batch item
@@ -100,6 +108,8 @@ impl BlockLineJson {
             req: None,
             drawer: None,
             answer: None,
+            todo_marks: Vec::new(),
+            todo: None,
         }
     }
 }

@@ -7,6 +7,7 @@ use crate::native::capture_language::draft_refs::{
 use crate::native::questions::draft::question_policy_for_draft;
 use crate::native::task_instants::stamp_birth;
 use crate::native::task_log_stamp::task_log_stamp;
+use crate::native::task_todos::confirm::mentions_todo;
 use chrono::NaiveDateTime;
 use std::collections::HashSet;
 
@@ -115,6 +116,10 @@ pub(super) struct PlannedCaptureBatch {
     /// How often those builds scanned each note.
     #[cfg(test)]
     pub(super) graph_scan_counts: BTreeMap<PathBuf, usize>,
+    /// The final notes whose TODOs were read to mark the preview, one entry
+    /// per read.
+    #[cfg(test)]
+    pub(super) todo_reads: Vec<PathBuf>,
     /// Record-catalog folders loaded while planning this batch, plus the
     /// files opened for them. Library tests use these to prove that
     /// ordinary drafts never touch the record-index path, album drafts
@@ -1715,7 +1720,9 @@ fn plan_capture_batch_inner(
         &successor_reasons,
         clip_lines.marks_for(&day_file),
     );
-    let task_blocks = task_tracker.finish(&planner, &clip_lines);
+    let mut staged_todos = StagedTodos::default();
+    let task_blocks =
+        task_tracker.finish(&planner, &clip_lines, &mut staged_todos);
     let section_blocks = section_tracker.finish(&planner, &clip_lines);
     // The BLOCKS kill-switch warning surfaces once per batch, and only
     // when a dependency write consulted the switch (§14.10). Plain
@@ -1878,6 +1885,20 @@ fn plan_capture_batch_inner(
                 .collect()
         },
     ));
+    let new_tasks = new_tasks(
+        &draft_identities,
+        &draft_item_at,
+        &planner,
+        &request.bob_dir,
+    );
+    staged_todos.mark_new_tasks(
+        new_tasks,
+        &mut items,
+        &task_blocks,
+        &planner,
+        &request.bob_dir,
+        &task_settings,
+    );
     questions.locate(&items);
     Ok(PlannedCaptureBatch {
         clip_sha256: clip_snapshot.digest(),
@@ -1916,6 +1937,8 @@ fn plan_capture_batch_inner(
         graph_builds: dependency_ctx.graph_build_count(),
         #[cfg(test)]
         graph_scan_counts: dependency_ctx.graph_scan_counts(),
+        #[cfg(test)]
+        todo_reads: staged_todos.reads,
         req_owners,
         req_write_plan,
         req_jump,
@@ -3064,6 +3087,36 @@ fn refresh_settled_created_task_previews(
     }
 }
 
+/// Every task an item of this batch created, and how to find it in its final
+/// note. A project's rows and the existing tasks an item selects are left out.
+fn new_tasks(
+    identities: &DraftIdentities,
+    draft_item_at: &HashMap<usize, usize>,
+    planner: &CaptureBatchPlanner,
+    bob_dir: &Path,
+) -> Vec<NewTask> {
+    let named = identities.iter().filter_map(|(occurrence, task)| {
+        let created = !occurrence.is_row() && !task.existing;
+        Some(NewTask {
+            item: *draft_item_at.get(&occurrence.item).filter(|_| created)?,
+            note: absolute_note(bob_dir, &task.home),
+            found_by: FoundBy::BlockId(task.block_id.clone()),
+        })
+    });
+    let mut tasks: Vec<NewTask> = named.collect();
+    for followed in planner.followed_tasks() {
+        // It may have been given an ID after all.
+        if !tasks.iter().any(|task| task.item == followed.item) {
+            tasks.push(NewTask {
+                item: followed.item,
+                note: followed.note.clone(),
+                found_by: FoundBy::Line(followed.line),
+            });
+        }
+    }
+    tasks
+}
+
 /// Note and block ID of every task that this item's own `*` makes wait for
 /// `task`.
 fn blocked_by_own_star(
@@ -3109,11 +3162,7 @@ fn settle_managed_row(
     };
     rows.insert(
         at,
-        output::PreviewRowJson {
-            text,
-            depth: 1,
-            role: output::PreviewRowRole::Managed,
-        },
+        output::PreviewRowJson::new(text, 1, output::PreviewRowRole::Managed),
     );
     at + 1
 }
@@ -4915,6 +4964,7 @@ fn plan_ref_item(
             parent_line: None,
             parent_text: None,
             drawer: None,
+            task_line_todos: Default::default(),
             preview_rows: Vec::new(),
             parent_status_symbol: None,
             parent_status_name: None,
@@ -6493,6 +6543,7 @@ fn plan_capture_item_body(
                 parent_line: None,
                 parent_text: None,
                 drawer: None,
+                task_line_todos: Default::default(),
                 preview_rows: Vec::new(),
                 parent_status_symbol: None,
                 parent_status_name: None,
@@ -7853,6 +7904,7 @@ fn plan_capture_item_body(
                     parent_line: Some(details.parent_line),
                     parent_text: Some(details.parent_text.clone()),
                     drawer: details.drawer.clone(),
+                    task_line_todos: Default::default(),
                     preview_rows: Vec::new(),
                     parent_status_symbol: Some(details.parent_status_symbol),
                     parent_status_name: Some(
@@ -8281,7 +8333,7 @@ fn plan_capture_item_body(
                     &capture_block,
                     &parsed.kind,
                 )?
-                .0
+                .plan
             }
         }
         CaptureKind::PomodoroNote => {
@@ -8293,14 +8345,22 @@ fn plan_capture_item_body(
             ));
         }
         _ => {
-            let (plan, section) = plan_capture_to_target(
+            let write = plan_capture_to_target(
                 planner,
                 &target,
                 &capture_block,
                 &parsed.kind,
             )?;
-            created_section = section;
-            plan
+            // A block ID finds the task again. Without one, only its line
+            // does, and only a task with a TODO is looked up at the end.
+            if let Some(line) = write.task_line
+                && task_block_id.is_none()
+                && mentions_todo(&capture_block)
+            {
+                planner.follow_task(earlier_items.len(), &target, line);
+            }
+            created_section = write.created_section;
+            write.plan
         }
     };
     if let Some(title) = created_section {
@@ -8879,6 +8939,7 @@ fn plan_capture_item_body(
                     pomodoro_note.map(|note| note.pomodoro_text.clone())
                 }),
             drawer: sub_bullet.and_then(|edit| edit.drawer.clone()),
+            task_line_todos: Default::default(),
             preview_rows,
             parent_status_symbol: sub_bullet
                 .map(|edit| edit.parent_status_symbol),
@@ -10707,6 +10768,7 @@ pub(super) fn plan_multi_note_sub_bullet_item(
             parent_line,
             parent_text,
             drawer: item_drawer,
+            task_line_todos: Default::default(),
             preview_rows: Vec::new(),
             parent_status_symbol: first_parent_status_symbol,
             parent_status_name: first_parent_status_name,
