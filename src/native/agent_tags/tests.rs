@@ -669,6 +669,34 @@ fn lazy_signer_lookup_and_config_derived_agent_env() {
 }
 
 #[test]
+fn agents_cannot_change_agent_instructions() {
+    let plain = "---\ntype: \"[[area]]\"\n---\n- [ ] #task Own ^own\n";
+    let set = "---\ntype: \"[[area]]\"\nagent_instructions:\n  \
+               - \"SECRET_RECIPE\"\n---\n- [ ] #task Own ^own\n";
+    let changed = set.replace("SECRET_RECIPE", "SECRET_RECIPE too");
+    for (before, after) in [
+        (plain, set),
+        (set, &*changed),
+        (set, plain),
+        ("", set),
+        (set, ""),
+    ] {
+        assert_eq!(
+            refuse_as_agent([(before, after)]),
+            "agents cannot change `agent_instructions` — ask Bryan to edit it"
+        );
+        refuse_added_when([(before, after)], || false)
+            .expect("human write allowed");
+    }
+    // One bad file refuses the whole set.
+    refuse_as_agent([("# A\n", "# B\n"), (plain, set)]);
+
+    allow_as_agent([(set, ""), ("", set)]);
+    let closed = set.replace("- [ ]", "- [x]");
+    allow_as_agent([(set, &*closed)]);
+}
+
+#[test]
 fn respects_custom_global_filter_settings() {
     let mut settings = parse_tasks_settings(Path::new(""), None);
     settings.global_filter = "#work".to_owned();

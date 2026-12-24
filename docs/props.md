@@ -533,6 +533,12 @@ post-image `properties`, and the post-image `contract` on area, project,
 and covered reference notes. Invalid input reports the shared typed error, including the
 failing operation where known.
 
+While an [agent signature](records.md#agent-signed-notes) resolves, an update
+that would add, change, or remove
+[`agent_instructions`](agents.md#agent-instructions) exits 2 with
+`agent_request_refused`, in a dry run too. The refusal never repeats the
+instructions.
+
 Exit codes: 0 for success (including recovery `show` and no-op updates);
 2 for usage, protocol, semantic, and ownership refusals; 1 for vault I/O,
 lock contention, and stale guarded writes that fail under the lock.

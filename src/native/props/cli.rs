@@ -31,7 +31,8 @@ use super::{
     InspectContext, PropsError,
 };
 use crate::native::{
-    env as bob_env, ob, records::context::RecordContext, style::Styler,
+    agent_tags, env as bob_env, ob, records::context::RecordContext,
+    style::Styler, task_status_hooks::read_tasks_settings,
 };
 
 pub(crate) const COMMAND_SHOW: &str = "bob props show";
@@ -781,6 +782,16 @@ fn execute_update(matches: &ArgMatches) -> i32 {
             );
         }
     };
+    if let Err(error) = refuse_agent_write(&vault, &current, &preview.candidate)
+    {
+        return report_update_error(
+            COMMAND_UPDATE,
+            format,
+            Some(relative.clone()),
+            dry_run,
+            &error,
+        );
+    }
     if dry_run || !preview.changed {
         print_update_report(
             format,
@@ -863,6 +874,15 @@ fn execute_update(matches: &ArgMatches) -> i32 {
         );
         return 0;
     }
+    if let Err(error) = refuse_agent_write(&vault, &fresh, &planned.candidate) {
+        return report_update_error(
+            COMMAND_UPDATE,
+            format,
+            Some(relative.clone()),
+            dry_run,
+            &error,
+        );
+    }
     if let Err(error) = atomic_write(&absolute, &planned.candidate) {
         return report_update_error(
             COMMAND_UPDATE,
@@ -884,6 +904,23 @@ fn execute_update(matches: &ArgMatches) -> i32 {
         &planned,
     );
     0
+}
+
+/// The guard every vault writer shares: some edits are Bryan's alone. A dry
+/// run asks too, so a preview never shows a write the live run would refuse.
+fn refuse_agent_write(
+    vault: &Path,
+    before: &str,
+    after: &str,
+) -> Result<(), CliError> {
+    agent_tags::refuse_added_for_agent_with_settings(
+        [(before, after)],
+        &read_tasks_settings(vault),
+    )
+    .map_err(|message| {
+        CliError::refusal(agent_tags::AGENT_REQUEST_REFUSED, message)
+            .with_hint("Tell Bryan what should change and why.")
+    })
 }
 
 fn report_update_error(

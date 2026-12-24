@@ -137,6 +137,78 @@ pub(crate) fn read(contents: &str) -> Option<AgentInstructions> {
     Some(AgentInstructions::Invalid(diagnostics))
 }
 
+/// The property as one note writes it, to tell whether an edit touched it.
+#[derive(Debug, PartialEq)]
+struct Written {
+    /// Its source lines, so text that YAML drops or refuses counts too. Empty
+    /// when it shares its lines with other properties.
+    lines: Vec<String>,
+    /// What YAML makes of it. An alias can change this from another line.
+    value: Option<YamlValue>,
+}
+
+/// `None` when the note says nothing, exactly as for [`read`].
+fn written(contents: &str) -> Option<Written> {
+    read(contents)?;
+    let document = PropsDocument::parse(contents);
+    let lines = yaml_spans::split_lines(contents);
+    let close = document.end_line.map_or(lines.len(), |line| line - 1);
+    let value = document
+        .end_line
+        .and_then(|_| {
+            let yaml = yaml_spans::yaml_text(&lines[1..close]);
+            serde_yaml::from_str::<YamlValue>(&yaml).ok()
+        })
+        .and_then(|root| root.get(PROPERTY).cloned());
+    let mut own = Vec::new();
+    if !(document.root_is_flow() && value.is_some()) {
+        for line in key_lines(&document, &lines[..close]) {
+            let mut end = (line..close)
+                .find(|index| opens_root_key(&lines[*index].text))
+                .unwrap_or(close);
+            // What follows the value belongs to the next property.
+            while end > line && blank_or_comment(&lines[end - 1].text) {
+                end -= 1;
+            }
+            own.extend(
+                lines[line - 1..end].iter().map(|line| line.text.clone()),
+            );
+        }
+    }
+    Some(Written { lines: own, value })
+}
+
+/// Whether a set of whole-file writes adds, changes, or removes the property
+/// in any note. Each pair is one file's `(before, after)` text, empty where
+/// there is no file.
+///
+/// A note that disappears in one place and appears in another took its
+/// instructions along, so moving, renaming, or archiving it touches nothing.
+pub(crate) fn touched_by<'a>(
+    writes: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> bool {
+    let mut gone = Vec::new();
+    let mut created = Vec::new();
+    for (old, new) in writes {
+        if old == new {
+            continue;
+        }
+        match (written(old), written(new)) {
+            (before, after) if before == after => {}
+            (Some(before), None) if new.is_empty() => gone.push(before),
+            (None, Some(after)) if old.is_empty() => created.push(after),
+            _ => return true,
+        }
+    }
+    for before in gone {
+        let Some(at) = created.iter().position(|after| *after == before) else {
+            return true;
+        };
+        created.swap_remove(at);
+    }
+    !created.is_empty()
+}
+
 /// A cheap look before the real parse, which most notes never need.
 fn frontmatter_mentions_property(contents: &str) -> bool {
     let mut lines = contents.lines();
@@ -725,5 +797,113 @@ mod tests {
             )),
             ["one"]
         );
+    }
+
+    const LIST: &str = "agent_instructions:\n  - \"one\"\n  - \"two\"\n";
+
+    #[test]
+    fn every_edit_to_the_property_counts_as_touching_it() {
+        for (before, after) in [
+            ("", LIST),
+            (LIST, ""),
+            (LIST, "agent_instructions:\n"),
+            (LIST, "agent_instructions:\n  - \"one\"\n"),
+            (LIST, "agent_instructions:\n  - \"two\"\n  - \"one\"\n"),
+            (LIST, "agent_instructions:\n  - one\n  - two\n"),
+            (LIST, "instructions:\n  - \"one\"\n  - \"two\"\n"),
+            // Values nobody can read are still Bryan's text.
+            (
+                "agent_instructions: Run #plan first\n",
+                "agent_instructions: Run #plan later\n",
+            ),
+            ("agent_instructions: 5\n", "agent_instructions: 6\n"),
+            (
+                "title: a: b\nagent_instructions: one\n",
+                "title: a: b\nagent_instructions: two\n",
+            ),
+            (
+                "agent_instructions: one\nagent_instructions: two\n",
+                "agent_instructions: one\n",
+            ),
+            // Forms where the property has no lines of its own.
+            (
+                "base: &a one\nagent_instructions: *a\n",
+                "base: &a two\nagent_instructions: *a\n",
+            ),
+            (
+                "? agent_instructions\n: - one\n",
+                "? agent_instructions\n: - two\n",
+            ),
+        ] {
+            let (before, after) = (note(before), note(after));
+            assert!(touched_by([(&*before, &*after)]), "{before}{after}");
+        }
+        assert!(touched_by([(
+            "---\n{type: x, agent_instructions: [one]}\n---\n",
+            "---\n{type: x, agent_instructions: [two]}\n---\n",
+        )]));
+        // Without its closing line, the frontmatter sets nothing any more.
+        let closed = note(LIST);
+        let open = closed.replacen("---\n# Body", "# Body", 1);
+        assert!(touched_by([(&*closed, &*open)]));
+        assert!(touched_by([(&*open, &*closed)]));
+    }
+
+    #[test]
+    fn edits_beside_the_property_leave_it_alone() {
+        let before = note(&format!("{LIST}# about tags\ntags: a\n"));
+        for after in [
+            before.replace("# Body", "agent_instructions: in the body"),
+            before.replace("tags: a", "tags: b"),
+            before.replace("# about tags\ntags: a\n", ""),
+            before.replace("type:", "status: wip\ntype:"),
+            before.replace('\n', "\r\n"),
+            note(&format!("tags: a\n{LIST}")),
+        ] {
+            assert_ne!(before, after);
+            assert!(!touched_by([(&*before, &*after)]), "{after}");
+        }
+        assert!(!touched_by([(
+            "---\n{type: x, agent_instructions: [one]}\n---\n",
+            "---\n{type: y, agent_instructions: [one]}\n---\n",
+        )]));
+        // A value that says nothing is nothing to protect.
+        for (before, after) in [
+            ("", "agent_instructions:\n"),
+            ("agent_instructions: []\n", ""),
+            ("", "nested:\n  agent_instructions: one\n"),
+        ] {
+            assert!(!touched_by([(&*note(before), &*note(after))]), "{after}");
+        }
+    }
+
+    #[test]
+    fn only_a_whole_note_takes_the_property_along() {
+        let dev = note(LIST);
+        let archived = dev.replace("type:", "status: done\ntype:");
+        let plain = note("");
+        let other = note("agent_instructions: three\n");
+        assert!(!touched_by([(&*dev, ""), ("", &*dev)]));
+        assert!(!touched_by([("", &*archived), (&*dev, "")]));
+        assert!(!touched_by([
+            (&*dev, ""),
+            (&*other, ""),
+            ("", &*other),
+            ("", &*archived),
+        ]));
+        for writes in [
+            vec![(&*dev, "")],
+            vec![("", &*dev)],
+            // Moved, but changed on the way.
+            vec![(&*dev, ""), ("", &*other)],
+            // One note became two, or two became one.
+            vec![(&*dev, ""), ("", &*dev), ("", &*archived)],
+            vec![(&*dev, ""), (&*archived, ""), ("", &*dev)],
+            // From one note that stays to another.
+            vec![(&*dev, &*plain), (&*plain, &*dev)],
+            vec![(&*dev, ""), (&*plain, &*dev)],
+        ] {
+            assert!(touched_by(writes.iter().copied()), "{writes:?}");
+        }
     }
 }

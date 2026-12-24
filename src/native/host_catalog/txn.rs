@@ -957,9 +957,9 @@ fn rollback_appends(appends: &[AppliedAppend]) -> Vec<String> {
 
 /// Agents cannot request agents: refuse, before the first write, a plan
 /// whose Markdown files, appends, and removals together add an `#agent`
-/// family tag or alter a task-owned `sase` block while `agent.name_env`
-/// names an agent. Summing the whole plan lets a host-catalog move carry a
-/// tagged task between notes.
+/// family tag, alter a task-owned `sase` block, or touch `agent_instructions`
+/// while `agent.name_env` names an agent. Summing the whole plan lets a
+/// host-catalog move carry a tagged task between notes.
 fn refuse_agent_requests(
     vault: &Path,
     files: &[StagedTextFile],

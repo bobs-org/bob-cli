@@ -62,8 +62,8 @@ const LOCK_WAIT: Duration = Duration::from_secs(3);
 /// `dirty_paths`, `verify_failed`, plus `recovery_pending` for an
 /// interrupted rewrite recovery could not roll back, plus `io` for the Git
 /// status read, plus `agent_request_refused` when an agent's rewrite would
-/// add an `#agent` family tag). [`commit_locked`] adds `unsafe_path` and
-/// `git_busy`.
+/// make a change that is Bryan's alone). [`commit_locked`] adds `unsafe_path`
+/// and `git_busy`.
 /// `kind` is an additive machine-readable failure kind (`"network"` when
 /// the vault remote was unreachable); `None` preserves the old untyped
 /// shape.
@@ -511,10 +511,11 @@ fn crash_injected() -> TxnFailure {
 }
 
 /// Agents cannot request agents: refuse, before any snapshot, intent, or
-/// write, a rewrite whose Markdown files add an `#agent` family tag or
-/// alter a task-owned `sase` block while `agent.name_env` names an agent.
-/// A delete or trash entry writes nothing, so it counts as removing its file; a
-/// rename that only moves a tagged task or block adds nothing.
+/// write, a rewrite whose Markdown files add an `#agent` family tag, alter a
+/// task-owned `sase` block, or touch `agent_instructions` while
+/// `agent.name_env` names an agent. A delete or trash entry writes nothing, so
+/// it counts as removing its file; a rename that only moves a tagged task, a
+/// block, or a whole note adds nothing.
 fn refuse_agent_requests(
     vault: &Path,
     files: &[FileWrite],

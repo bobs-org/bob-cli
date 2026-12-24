@@ -697,6 +697,47 @@ fn an_agent_cannot_add_a_request() {
 }
 
 #[test]
+fn an_agent_can_move_a_note_but_not_change_its_instructions() {
+    const DEV: &[u8] = b"---\nagent_instructions: One\n---\n# Dev\n";
+    const EDITED: &[u8] = b"---\nagent_instructions: Two\n---\n# Dev\n";
+    let vault = vault();
+    vault.put("dev.md", DEV);
+    vault.git(&["add", "dev.md"]);
+    vault.git(&["commit", "-qm", "dev", "--", "dev.md"]);
+    let config = vault._temp.path().join("config.yml");
+    fs::write(&config, "agent:\n  name_env:\n    - BOB_TEST_AGENT_NAME\n")
+        .unwrap();
+    let _env = TestEnvGuard::set(&[
+        ("BOB_CONFIG_FILE", Some(config.as_os_str())),
+        ("BOB_TEST_AGENT_NAME", Some(OsStr::new("worker.7"))),
+        ("HOSTNAME", Some(OsStr::new("apollo"))),
+    ]);
+    let before = vault.state();
+    for files in [
+        vec![change("dev.md", Some(DEV), Some(EDITED))],
+        vec![change("dev.md", Some(DEV), None)],
+        vec![change("copy.md", None, Some(DEV))],
+        vec![
+            change("dev.md", Some(DEV), None),
+            change("done/dev.md", None, Some(EDITED)),
+        ],
+    ] {
+        let failure = vault.commit(files).expect_err("refused");
+        assert_eq!(failure.code, "agent_request_refused");
+        assert!(!failure.message.contains("One"), "{}", failure.message);
+        assert_eq!(vault.state(), before);
+    }
+    vault
+        .commit(vec![
+            change("dev.md", Some(DEV), None),
+            change("done/dev.md", None, Some(DEV)),
+        ])
+        .expect("a move keeps the instructions");
+    assert_eq!(vault.read("dev.md"), None);
+    assert_eq!(vault.read("done/dev.md").unwrap(), DEV);
+}
+
+#[test]
 fn an_intent_of_an_older_bob_is_still_recovered() {
     let vault = vault();
     // Write a current intent, then strip what version 1 did not have.

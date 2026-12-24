@@ -659,6 +659,15 @@ private out of it. A bead also keeps the instructions it was drafted with:
 editing the note later changes new beads, not that one. No request digest
 depends on them.
 
+**Only Bryan writes them.** While an
+[agent signature](records.md#agent-signed-notes) resolves, Bob's shared writers
+and [`bob props update`](props.md#apply-output-and-exit-codes) refuse, with
+`agent_request_refused`, any write that would add, change, or remove
+instructions in any note. An agent may still move, rename, or archive a whole
+note that keeps its instructions as they are. This stops Bob's own commands. An
+agent that edits the file directly is held back only by the rule against editing
+the vault.
+
 `agent_instructions` in a `parent_chain[]` entry has three keys:
 
 | Key | Meaning |

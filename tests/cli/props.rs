@@ -44,6 +44,17 @@ fn update(
     envelope: &str,
     extra: &[&str],
 ) -> std::process::Output {
+    update_command(vault, note, envelope, extra)
+        .output()
+        .expect("run bob props update")
+}
+
+fn update_command(
+    vault: &Path,
+    note: &str,
+    envelope: &str,
+    extra: &[&str],
+) -> std::process::Command {
     let input = vault.join("update-envelope.json");
     fs::write(&input, envelope).expect("write envelope");
     let mut command = bob_command();
@@ -55,7 +66,7 @@ fn update(
         .env("BOB_VAULT_SYNC_LOCK_FILE", vault.join("vault.lock"))
         .env("NO_COLOR", "1")
         .args(extra);
-    command.output().expect("run bob props update")
+    command
 }
 
 fn report(output: &std::process::Output) -> Value {
@@ -726,6 +737,123 @@ fn format_text_human_and_json_are_accepted() {
     let json = show(vault.path(), "notes/groceries.md", &[]);
     assert_success(&json);
     assert_eq!(report(&json)["ok"], true);
+}
+
+#[test]
+fn only_a_human_may_write_agent_instructions() {
+    const PLAIN: &str = "---\ntype: \"[[area]]\"\norders: SECRET one\n\
+                         status: wip\n---\n# Dev\n";
+    const SET: &str = "---\ntype: \"[[area]]\"\nagent_instructions:\n  \
+                       - \"SECRET one\"\nstatus: wip\n---\n# Dev\n";
+    // The planner cannot yet replace a block list by other YAML.
+    const TEXT: &str = "---\ntype: \"[[area]]\"\n\
+                        agent_instructions: SECRET one\nstatus: wip\n---\n";
+    let vault = vault("agent-instructions");
+    let config = vault.path().join("config.yml");
+    fs::write(&config, "agent:\n  name_env:\n    - BOB_TEST_AGENT_NAME\n")
+        .expect("write config");
+    let path = vault.path().join("dev.md");
+    let run = |ops: &Value, agent: Option<&str>, extra: &[&str]| {
+        let envelope = json!({
+            "schema_version": 1,
+            "expect": fingerprint(vault.path(), "dev.md"),
+            "ops": ops,
+        })
+        .to_string();
+        let mut command =
+            update_command(vault.path(), "dev.md", &envelope, extra);
+        command
+            .env("BOB_CONFIG_FILE", &config)
+            .env("HOSTNAME", "apollo")
+            .env_remove("BOB_TEST_AGENT_NAME");
+        if let Some(agent) = agent {
+            command.env("BOB_TEST_AGENT_NAME", agent);
+        }
+        command.output().expect("run bob props update")
+    };
+    let key = "agent_instructions";
+    let raw = "agent_instructions: SECRET two\n";
+    for (before, ops) in [
+        (
+            PLAIN,
+            json!([{"op": "prop.set", "key": key, "value": ["SECRET"]}]),
+        ),
+        (
+            SET,
+            json!([{"op": "prop.set", "key": key, "value": ["SECRET"]}]),
+        ),
+        (TEXT, json!([{"op": "prop.set", "key": key, "value": null}])),
+        (
+            PLAIN,
+            json!([{"op": "prop.set_yaml", "key": key, "yaml": "SECRET"}]),
+        ),
+        (
+            TEXT,
+            json!([{"op": "prop.set_yaml", "key": key, "yaml": "SECRET"}]),
+        ),
+        (SET, json!([{"op": "prop.unset", "key": key}])),
+        (
+            SET,
+            json!([{"op": "prop.rename", "key": key, "to": "orders"}]),
+        ),
+        (
+            PLAIN,
+            json!([{"op": "prop.rename", "key": "orders", "to": key}]),
+        ),
+        (
+            PLAIN,
+            json!([{"op": "prop.restore", "key": key, "raw": raw}]),
+        ),
+        (SET, json!([{"op": "prop.restore", "key": key, "raw": raw}])),
+        (
+            SET,
+            json!([{"op": "prop.restore", "key": key, "raw": null}]),
+        ),
+        // Hidden behind an allowed edit in the same batch.
+        (
+            SET,
+            json!([
+                {"op": "prop.set", "key": "status", "value": "done"},
+                {"op": "prop.unset", "key": key},
+            ]),
+        ),
+    ] {
+        write_note(vault.path(), "dev.md", before);
+        // A name Bob cannot sign with still marks an agent.
+        for (agent, extra) in [
+            ("worker.7", &["-f", "json"][..]),
+            ("worker.7", &["-d", "-f", "json"]),
+            ("1", &["-f", "json"]),
+        ] {
+            let output = run(&ops, Some(agent), extra);
+            assert_eq!(output.status.code(), Some(2), "{ops}");
+            let text = format_output(&output);
+            assert!(!text.contains("SECRET"), "leaked:\n{text}");
+            let body = report(&output);
+            assert_eq!(body["changed"], false, "{body}");
+            assert_eq!(body["error"]["code"], "agent_request_refused");
+            assert_eq!(
+                body["error"]["message"],
+                "agents cannot change `agent_instructions` — ask Bryan to \
+                 edit it"
+            );
+            assert_eq!(fs::read_to_string(&path).unwrap(), before, "{ops}");
+        }
+        assert_success(&run(&ops, None, &["-d"]));
+        assert_success(&run(&ops, None, &[]));
+        assert_ne!(fs::read_to_string(&path).unwrap(), before, "{ops}");
+    }
+
+    // An agent may still edit and reorder what is around them.
+    write_note(vault.path(), "dev.md", SET);
+    let ops = json!([
+        {"op": "prop.set", "key": "summary", "value": "Tools"},
+        {"op": "prop.move", "key": key, "after": "status"},
+    ]);
+    assert_success(&run(&ops, Some("worker.7"), &[]));
+    let after = fs::read_to_string(&path).unwrap();
+    assert!(after.contains("summary: Tools"), "{after}");
+    assert!(after.contains("  - \"SECRET one\"\n"), "{after}");
 }
 
 #[test]

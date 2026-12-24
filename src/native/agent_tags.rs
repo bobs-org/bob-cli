@@ -1,7 +1,7 @@
 //! The reserved agent request family: live `#agent`, plus retired
 //! `#agent_plan` and `#agent_research` spellings the v2 reader still
-//! reports so the bridge can refuse them, and task-owned `sase` block
-//! write protection.
+//! reports so the bridge can refuse them, and write protection for
+//! task-owned `sase` blocks and the `agent_instructions` property.
 //!
 //! `#agent` on a task line asks Bob's dispatch loop to hand that task to
 //! a SASE agent. The retired spellings stay recognizable with the same
@@ -15,21 +15,23 @@
 //!
 //! Agents cannot request agents or create, modify, delete, promote, demote,
 //! or swap task-owned `sase` blocks (including malformed or empty direct
-//! candidates, even on untagged tasks). While `agent.name_env` resolves,
-//! every writer refuses through [`refuse_added_for_agent`] or
-//! [`refuse_added_when_with_settings`]: capture, records, guarded task-edit plans (task
-//! move, restore, merge, split, relate, ...), the shared `vault_rewrite` and
-//! `host_catalog` transactions, gaps, Pomodoro naming, periods update and
-//! draft, and gcal and gkeep pulls. Reopening a closed tagged task counts as
-//! adding a request tag. Unrelated note edits, ordinary status transitions,
-//! exact whole-task relocations, removing a family tag, and legitimate
-//! `--origin dispatch` consumption stay allowed without granting a
-//! block-edit bypass.
+//! candidates, even on untagged tasks). Nor can they add, change, or remove a
+//! note's `agent_instructions` ([`agent_instructions::touched_by`]): those are
+//! Bryan's orders to every agent. While `agent.name_env` resolves, every
+//! writer refuses through [`refuse_added_for_agent`] or
+//! [`refuse_added_when_with_settings`]: capture, records, guarded task-edit
+//! plans (task move, restore, merge, split, relate, ...), the shared
+//! `vault_rewrite` and `host_catalog` transactions, `bob props update`, gaps,
+//! Pomodoro naming, periods update and draft, and gcal and gkeep pulls.
+//! Reopening a closed tagged task counts as adding a request tag. Unrelated
+//! note edits, ordinary status transitions, exact whole-task relocations,
+//! whole-note moves, removing a family tag, and legitimate `--origin dispatch`
+//! consumption stay allowed without granting a block-edit bypass.
 
 use std::{collections::HashMap, path::Path};
 
 use crate::native::{
-    agent_signature,
+    agent_instructions, agent_signature,
     agents::links::{mask_code_spans, AGENT_LINK_GLYPH},
     clock_tags::{is_tag_right_boundary, live_hash_tokens},
     markdown::{self, split_line_ending, strictly_closed_frontmatter_end},
@@ -90,8 +92,8 @@ impl AgentRequestTag {
     }
 }
 
-/// Machine-readable refusal code for an agent adding a family tag or
-/// modifying a task-owned `sase` block.
+/// Machine-readable refusal code for an agent adding a family tag, modifying
+/// a task-owned `sase` block, or touching `agent_instructions`.
 pub(crate) const AGENT_REQUEST_REFUSED: &str = "agent_request_refused";
 
 /// Machine-readable code when bind would consume or infer a retired tag.
@@ -454,6 +456,7 @@ impl SaseBlockViolation {
 enum WriteViolation {
     AddedTag(&'static AgentRequestTag),
     SaseBlock(SaseBlockViolation),
+    AgentInstructions,
 }
 
 impl WriteViolation {
@@ -461,6 +464,11 @@ impl WriteViolation {
         match self {
             Self::AddedTag(entry) => refusal_message(entry),
             Self::SaseBlock(violation) => violation.message(),
+            // Never the instruction text itself: refusals end up in logs.
+            Self::AgentInstructions => format!(
+                "agents cannot change `{}` — ask Bryan to edit it",
+                agent_instructions::PROPERTY
+            ),
         }
     }
 }
@@ -1083,8 +1091,9 @@ fn evaluate_writes<'a>(
     let mut after_tags = FamilyTagCounts::default();
     let mut before_owners = Vec::new();
     let mut after_owners = Vec::new();
+    let writes: Vec<(&str, &str)> = writes.into_iter().collect();
 
-    for (file_idx, (old, new)) in writes.into_iter().enumerate() {
+    for (file_idx, &(old, new)) in writes.iter().enumerate() {
         if old == new {
             continue;
         }
@@ -1108,13 +1117,15 @@ fn evaluate_writes<'a>(
     {
         return Some(WriteViolation::SaseBlock(violation));
     }
-    None
+    agent_instructions::touched_by(writes)
+        .then_some(WriteViolation::AgentInstructions)
 }
 
-/// Refuse when an agent runs this command and the writes add a family tag
-/// or create, modify, delete, promote, demote, or swap a task-owned `sase`
-/// block. The agent check loads config only after a violation is detected,
-/// so human writes pay one text scan and no config read.
+/// Refuse when an agent runs this command and the writes add a family tag,
+/// create, modify, delete, promote, demote, or swap a task-owned `sase`
+/// block, or touch `agent_instructions`. The agent check loads config only
+/// after a violation is detected, so human writes pay one text scan and no
+/// config read.
 pub(crate) fn refuse_added_for_agent<'a>(
     writes: impl IntoIterator<Item = (&'a str, &'a str)>,
 ) -> Result<(), String> {

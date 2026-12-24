@@ -1713,6 +1713,8 @@ existing tasks: `- *2026-12-11 11:22 · 🤖 apollo.research.91.grk* — body` (
   beside one already present, is allowed. Capture and task edits refuse the
   same way (see [Typing tasks with
   `#<type>`](capture.md#typing-tasks-with-type)).
+- Agents cannot change a note's
+  [`agent_instructions`](agents.md#agent-instructions) either.
 - A signing run prints one dim `🤖 signed as NAME (VAR)` line to stderr.
   `records new -f json` and the `records update` note-path JSON gain an
   additive top-level `agent` field (`{"name", "source"}` when a bullet was
