@@ -220,6 +220,10 @@ impl<'a> Session<'a> {
     fn complete(
         &mut self,
     ) -> Result<Option<CaptureCompleteResult>, CompleteError> {
+        if let Some(result) = self.transfer_target_menu() {
+            set_files_opened(self.catalog.files_opened());
+            return Ok(Some(result));
+        }
         let Some((item, intent)) = self.record_item() else {
             if let Some(result) = self.route_diagnostic_result() {
                 set_files_opened(self.catalog.files_opened());
@@ -267,7 +271,7 @@ impl<'a> Session<'a> {
         if let Some(intent) = intent.as_ref()
             && let Some(probe) = target_probe(self.request, intent)
         {
-            let result = self.target_menu(intent, probe);
+            let result = self.target_menu(&intent.dir, probe, true);
             set_files_opened(self.catalog.files_opened());
             return Ok(Some(result));
         }
@@ -434,22 +438,52 @@ impl<'a> Session<'a> {
         }
     }
 
+    /// The records of the album in a `> @album/…` destination.
+    fn transfer_target_menu(&mut self) -> Option<CaptureCompleteResult> {
+        let request = self.request;
+        let role = capture_language::transfer_completion_role(
+            request.raw_text,
+            request.cursor,
+        );
+        let Some(capture_language::TransferCompletionRole::Record { album }) =
+            role
+        else {
+            return None;
+        };
+        if !self.policy.is_album_route(&album) {
+            return None;
+        }
+        if let Some(result) = self.route_diagnostic_result() {
+            return Some(result);
+        }
+        let field = capture_language::completion_field_at(
+            request.raw_text,
+            request.cursor,
+        )?;
+        let probe = TargetProbe {
+            query: field.query,
+            replace: field.replacement.0..field.replacement.1,
+        };
+        Some(self.target_menu(&album, probe, false))
+    }
+
+    /// The records of album `dir`. `starts_edit` sends the caret on to the
+    /// record's next empty field, which a transfer never fills.
     fn target_menu(
         &mut self,
-        intent: &RecordNoteIntent,
+        dir: &str,
         probe: TargetProbe,
+        starts_edit: bool,
     ) -> CaptureCompleteResult {
-        let Some(record_type) = self
-            .policy
-            .usable_record_type_for_route(&intent.dir)
-            .cloned()
+        let Some(record_type) =
+            self.policy.usable_record_type_for_route(dir).cloned()
         else {
             return CaptureCompleteResult::empty(self.request.cursor);
         };
         let config = crate::native::records::RecordsConfig {
             types: vec![record_type.clone()],
         };
-        let notes = self.catalog.folder(&intent.dir).notes().to_vec();
+        let notes = self.catalog.folder(dir).notes().to_vec();
         let mut ranked = Vec::new();
         for note in notes {
             let Ok(target) = records::resolve_update_target(
@@ -511,7 +545,7 @@ impl<'a> Session<'a> {
                     cursor_after,
                     continuation: CandidateContinuation {
                         cursor: cursor_after,
-                        next_missing_field: true,
+                        next_missing_field: starts_edit,
                         rewrite: false,
                     },
                 },

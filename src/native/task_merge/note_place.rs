@@ -46,9 +46,10 @@ use super::{
         vault_links::{LinkResolution, NoteIndex},
         vault_root::is_vault_root_path,
     },
+    refusals,
     types::{
         MergeContainer, MergeContext, MergeError, MergeNoteKind,
-        PreparedContainer, PreparedContainerKind,
+        MergeTargetDescriptor, PreparedContainer, PreparedContainerKind,
     },
 };
 
@@ -202,16 +203,6 @@ pub(crate) fn settle_container(
     }
 }
 
-/// Whether `target` is a place in a record, notebook, or prose note.
-pub(crate) fn names_taskless_note(
-    snapshot: &VaultSnapshot,
-    note_index: &NoteIndex,
-    target: &MergeContainer,
-) -> bool {
-    target_home(snapshot, note_index, target)
-        .is_some_and(|home| !matches!(home, NoteHome::Tasks))
-}
-
 /// The album folder of a record destination. An adapter with a vault reads
 /// it for [`MergeContext::record_folder`], because the folder can hold
 /// linked files that a planner's snapshot leaves out.
@@ -224,6 +215,66 @@ pub(crate) fn record_album_folder(
         NoteHome::Record { album, .. } => Some(route(&album)),
         NoteHome::Tasks | NoteHome::Notebook(_) | NoteHome::Prose(_) => None,
     }
+}
+
+/// Whether `contents` is an area or project. A bare `> @note` moves tasks
+/// into one of those and merges them into any other note.
+pub(crate) fn note_holds_tasks(contents: &str) -> bool {
+    holds_tasks(contents)
+}
+
+/// The lines of the place that `target` names in a record, notebook, or
+/// prose note: its heading, or the note it is beneath, and all it holds.
+/// `None` when `contents` has no such place, as before a merge creates it.
+pub(crate) fn place_lines(
+    contents: &str,
+    target: &MergeTargetDescriptor,
+) -> Option<Range<usize>> {
+    let lines = capture::line_spans(contents);
+    let headings = capture::sections::markdown_headings(&lines);
+    let range = match (
+        target.note_kind?,
+        target.section.as_deref(),
+        target.block_id.as_deref(),
+    ) {
+        (MergeNoteKind::Notebook, None, Some(parent)) => {
+            let note = route(&target.path);
+            let (line, _) =
+                notebook_place::find_notebook_parent(contents, parent, &note)
+                    .ok()?;
+            notebook_place::note_block(contents, line)
+        }
+        (MergeNoteKind::Notebook, None, None) => {
+            let region = notebook_place::note_region(contents, None);
+            let title = headings
+                .iter()
+                .map(|heading| heading.line_index)
+                .find(|line| region.contains(line));
+            title.unwrap_or(region.start)..region.end
+        }
+        (MergeNoteKind::Prose, Some(section), _) => {
+            let label = note_label(&target.path);
+            let body = find_bullet_section(contents, section, true, &label)
+                .ok()?
+                .body?;
+            body.start - 1..body.end
+        }
+        (_, Some(section), _) => {
+            let heading = headings.iter().find(|heading| {
+                heading.level == 2 && heading.title.trim() == section.trim()
+            })?;
+            let line = heading.line_index;
+            line..record_section_body(contents, line).end
+        }
+        (_, None, _) => return None,
+    };
+    let blank = |line: &usize| {
+        lines
+            .get(*line)
+            .is_none_or(|span| span.text.trim().is_empty())
+    };
+    let trailing = range.clone().rev().take_while(blank).count();
+    (range.len() > trailing).then(|| range.start..range.end - trailing)
 }
 
 fn target_home(
@@ -603,15 +654,13 @@ fn record_home(
     if stem.starts_with('^') {
         return Err(MergeError::new(
             "merge_creates_no_record",
-            "> adds to an existing record; create it first, then merge",
+            refusals::NEW_RECORD,
         ));
     }
     if stem.contains('/') {
         return Err(MergeError::new(
             "merge_note_unsupported",
-            format!(
-                "{folder}/{stem} is a track that Bob writes; pick a record: @{folder}/…"
-            ),
+            refusals::track(&folder, stem),
         ));
     }
     let path = PathBuf::from(format!("{folder}/{stem}.md"));
@@ -818,10 +867,7 @@ fn prose_place(
     let Some(selector) = selector else {
         return Err(MergeError::new(
             "prose_holds_no_tasks",
-            format!(
-                "a prose note holds no tasks; name a section: @{}#…",
-                route(&path)
-            ),
+            refusals::prose(&route(&path)),
         ));
     };
     let contents = note_contents(snapshot, &path)?;
@@ -862,10 +908,7 @@ fn record_section_body(contents: &str, line: usize) -> Range<usize> {
 }
 
 fn album_refusal(folder: &str) -> MergeError {
-    MergeError::new(
-        "album_holds_no_tasks",
-        format!("{folder} is an album; pick a record: @{folder}/…"),
-    )
+    MergeError::new("album_holds_no_tasks", refusals::album(folder))
 }
 
 /// Name what the note is and the nearest note that can take the merge: the
@@ -898,7 +941,7 @@ fn unsupported_note(
         Some(home) => {
             format!("name a task or section of its home, @{}", route(&home))
         }
-        None => "name a task, a record, a notebook, or a section of an area, project, or prose note".to_string(),
+        None => refusals::TAKES_A_MERGE.to_string(),
     };
     MergeError::new(
         "merge_note_unsupported",

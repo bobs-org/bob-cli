@@ -65,7 +65,9 @@ A prose note holds no `#task` lines. Capture refuses a task item routed at a
 prose note — `--route`, a draft-wide `@@route`, a leading or trailing
 `@route`, or a Pomodoro-link/snooze drop — with `prose_holds_no_tasks` and
 writes nothing. The teaching form is `@<stem>#<section> <text>`. Section
-bullets, Note Go To, and other non-task kinds keep working. Identity comes
+bullets, Note Go To, and other non-task kinds keep working. To put an existing
+task in a section as a plain bullet, write `@dev+id > @<stem>#<section>`; see
+[Merge tasks into notes](task-merge.md#notes). Identity comes
 from the destination note's frontmatter (`type: "[[prose]]"` or legacy
 `[[article]]`), never from a vault-wide scan.
 

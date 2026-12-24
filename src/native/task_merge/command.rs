@@ -38,7 +38,7 @@ use super::{
     note_place::{record_album_folder, settle_container},
     plan::{plan_task_merge, target_display},
     question::target_is_question,
-    summary::{headline, source_counts},
+    summary::{capitalize_first, headline, source_counts},
     types::{
         DailyNoteReadState, MergeContainer, MergeContext, MergeError,
         MergeGesture, MergeOutcome, MergePlan, MergeRecord,
@@ -1209,13 +1209,6 @@ fn reading_row(record: &MergeRecord) -> String {
         row.push_str(&format!("\n  ℹ {}", consequence.text));
     }
     row
-}
-
-fn capitalize_first(text: &str) -> String {
-    let mut characters = text.chars();
-    characters.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(characters).collect()
-    })
 }
 
 fn print_git_footer(report: &Report, styler: &Styler) {

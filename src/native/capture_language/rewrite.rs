@@ -2321,13 +2321,16 @@ fn expand_hash_alias(
         super::completion::completion_field_at(raw_text, cursor)
     {
         // Block-ID queries are exempt: an ID can never contain `/`, so
-        // there the `/` is only a stray query byte.
+        // there the `/` is only a stray query byte. So is a record in a `>`
+        // destination: an album's own `/` returned above, which leaves the
+        // `/` after another note or after a finished record.
         use super::completion::CompletionContext;
         if !matches!(
             raw_field.context,
             CompletionContext::Task
                 | CompletionContext::TaskBlockId
                 | CompletionContext::PomodoroBlockId
+                | CompletionContext::RecordTarget
         ) {
             return None;
         }

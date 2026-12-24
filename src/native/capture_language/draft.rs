@@ -2304,28 +2304,12 @@ fn parse_transfer_claim<'a>(
         return Ok(None);
     }
     refuse_transfer_in_list(item)?;
-    if let TransferScan::Valid { sources, .. }
-    | TransferScan::Refused { sources, .. } = &scan
-    {
-        let destination = match &scan {
-            TransferScan::Valid { destination, .. } => Some((
-                destination.route.as_str(),
-                Some((destination.start, destination.end)),
-            )),
-            _ => None,
-        };
-        if let Some(error) = super::notebook::first_notebook_task_route(
-            options.notebook_policy,
-            sources
-                .iter()
-                .map(|source| {
-                    (source.route.as_str(), Some((source.start, source.end)))
-                })
-                .chain(destination),
-            item.start,
-        ) {
-            return Err(error.into_parse_error());
-        }
+    if let Some(error) = super::transfer_destination::notebook_conflict(
+        &scan,
+        options.notebook_policy,
+        item.start,
+    ) {
+        return Err(error.into_parse_error());
     }
     match scan {
         TransferScan::Unclaimed | TransferScan::Escaped { .. } => Ok(None),
@@ -2336,6 +2320,7 @@ fn parse_transfer_claim<'a>(
                 TransferNeed::BlockId => "incomplete_transfer_block_id",
                 TransferNeed::Drawer => "incomplete_transfer_drawer",
                 TransferNeed::Section => "incomplete_transfer_section",
+                TransferNeed::Record => "incomplete_transfer_record",
             };
             Err(CaptureItemParseError::coded(code, message))
         }

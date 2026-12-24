@@ -43,7 +43,8 @@ pub(super) fn apply(
                 filter_source_tasks(bob_dir, &route, candidates)?;
             }
         }
-        Role::DestinationRoute => {}
+        // The records of an album come from `records::target_menu`.
+        Role::DestinationRoute | Role::Record { .. } => {}
         Role::DestinationNote { route } => {
             push_merge_hint(&route, warnings);
         }

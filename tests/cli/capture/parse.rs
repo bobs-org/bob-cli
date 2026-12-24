@@ -22,7 +22,7 @@ fn capture_parse_json_exposes_transfer_contract_and_partial_needs() {
     let raw = "@inbox+bench > @db";
     let moved = parse(raw);
     assert_eq!(moved["schema_version"], 1);
-    assert_eq!(moved["grammar"], 61);
+    assert_eq!(moved["grammar"], 62);
     assert_eq!(moved["mode"], "task_move");
     assert_eq!(moved["route"], "db");
     assert!(moved["block_id"].is_null());
@@ -72,6 +72,83 @@ fn capture_parse_json_exposes_transfer_contract_and_partial_needs() {
     assert_eq!(partial["needs"], serde_json::json!(["block_id"]));
     assert_eq!(partial["diagnostics"][0]["code"], "incomplete_transfer");
     assert!(partial.get("transfer").is_none());
+
+    // A bare record reports the section kind; the album still needs a name.
+    let temp = TempDir::new("bob-cli-parse-transfer-kinds");
+    let vault = temp.path().join("vault");
+    for (name, contents) in [
+        ("inbox.md", "---\ntype: \"[[area]]\"\n---\n"),
+        (
+            "question.md",
+            "---\ntype: [[album]]\nparent: \"[[inbox]]\"\nsummary: Q.\nrecord:\n  noun: question\n  label: Question\n  fields: {}\n---\n\n# Questions\n",
+        ),
+        ("lab.md", "---\ntype: \"[[notebook]]\"\n---\n\n# Lab\n"),
+        ("essay.md", "---\ntype: \"[[prose]]\"\n---\n\n# Essay\n"),
+    ] {
+        write_file(&vault.join(name), contents);
+    }
+    let parse = |raw: &str| {
+        let output = bob_command()
+            .args(["capture-parse", "-f", "json", "--"])
+            .arg(raw)
+            .env("BOB_DIR", &vault)
+            .output()
+            .expect("run capture-parse");
+        assert_success(&output);
+        serde_json::from_str::<serde_json::Value>(stdout(&output).trim())
+            .expect("capture-parse JSON")
+    };
+    for (destination, expected) in [
+        (
+            "@question/disk_life",
+            serde_json::json!({
+                "start": 15, "end": 34, "kind": "section",
+                "route": "question/disk_life",
+            }),
+        ),
+        (
+            "@question/disk_life#ideas",
+            serde_json::json!({
+                "start": 15, "end": 40, "kind": "section",
+                "route": "question/disk_life", "section": "ideas",
+            }),
+        ),
+        (
+            "@lab",
+            serde_json::json!({
+                "start": 15, "end": 19, "kind": "notebook", "route": "lab",
+            }),
+        ),
+        (
+            "@lab+idea",
+            serde_json::json!({
+                "start": 15, "end": 24, "kind": "note_bullet",
+                "route": "lab", "block_id": "idea",
+            }),
+        ),
+        (
+            "@essay#drafts",
+            serde_json::json!({
+                "start": 15, "end": 28, "kind": "section",
+                "route": "essay", "section": "drafts",
+            }),
+        ),
+    ] {
+        let json = parse(&format!("@inbox+bench > {destination}"));
+        assert_eq!(json["mode"], "task_merge", "{json}");
+        assert_eq!(json["transfer"]["destination"], expected, "{json}");
+        assert_eq!(json["diagnostics"], serde_json::json!([]), "{json}");
+        assert!(json.get("record").is_none(), "{json}");
+        assert!(json.get("notebook").is_none(), "{json}");
+    }
+    let album = parse("@inbox+bench > @question/");
+    assert_eq!(album["mode"], "incomplete", "{album}");
+    assert_eq!(album["needs"], serde_json::json!(["record"]), "{album}");
+    assert_eq!(album["diagnostics"][0]["code"], "incomplete_transfer");
+    assert_eq!(
+        album["diagnostics"][0]["message"],
+        "transfer destination needs a record: @album/<record>"
+    );
 }
 
 #[test]
@@ -165,7 +242,7 @@ fn capture_parse_json_reports_public_target_runs_and_batch_offsets() {
 
     let leading_raw = "@work+a @dev+b note";
     let leading = parse(leading_raw);
-    assert_eq!(leading["grammar"], 61);
+    assert_eq!(leading["grammar"], 62);
     assert_eq!(leading["body"], "note");
     assert_eq!(leading["route"], "work");
     assert!(leading.get("items").is_none(), "{leading}");
@@ -399,7 +476,7 @@ fn capture_parse_and_dry_run_use_the_same_public_target_run_in_scratch_vault() {
     assert_success(&parsed);
     let parsed_json: serde_json::Value =
         serde_json::from_str(stdout(&parsed).trim()).expect("parse JSON");
-    assert_eq!(parsed_json["grammar"], 61);
+    assert_eq!(parsed_json["grammar"], 62);
     assert_eq!(parsed_json["body"], "note");
     assert_eq!(parsed_json["targets"].as_array().unwrap().len(), 2);
 
@@ -2104,7 +2181,7 @@ fn capture_parse_json_reports_move_bullets() {
     assert_success(&output);
     let json: serde_json::Value = serde_json::from_str(stdout(&output).trim())
         .expect("capture-parse JSON");
-    assert_eq!(json["grammar"], 61);
+    assert_eq!(json["grammar"], 62);
     assert_eq!(json["mode"], "incomplete");
     assert_eq!(json["needs"], serde_json::json!(["project_task_move"]));
     assert_eq!(
@@ -2201,7 +2278,7 @@ fn capture_parse_json_reports_move_choice() {
     assert_success(&output);
     let json: serde_json::Value = serde_json::from_str(stdout(&output).trim())
         .expect("capture-parse JSON");
-    assert_eq!(json["grammar"], 61);
+    assert_eq!(json["grammar"], 62);
     assert_eq!(json["mode"], "project_note");
     assert!(json["needs"].as_array().unwrap().is_empty());
     assert_eq!(

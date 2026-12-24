@@ -7,6 +7,10 @@
 //! state, with the cumulative diff against the note before the capture.
 use super::*;
 
+use crate::native::{
+    capture_language::notebook::notebook_note_text,
+    task_merge::{place_lines, MergeTargetDescriptor},
+};
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
@@ -1072,16 +1076,44 @@ pub(super) struct TaskBlockMovedFromJson {
     pub(super) line: usize,
 }
 
-/// A section touched by a successful transfer merge.
+/// A section, or another place in a note without tasks, touched by a
+/// successful transfer merge.
 struct TrackedSectionBlock {
     ordinal: usize,
     target: PathBuf,
     relative_target: String,
     route: String,
-    heading: String,
+    place: MergeTargetDescriptor,
 }
 
-/// Batch-scoped tracker for H2 sections used as merge destinations.
+impl TrackedSectionBlock {
+    /// The place's lines in `contents`, its heading first. `drawers` are the
+    /// sections of an area or project.
+    fn lines(
+        &self,
+        contents: &str,
+        drawers: &[capture_drawers::Drawer],
+    ) -> Option<std::ops::Range<usize>> {
+        if self.place.note_kind.is_some() {
+            return place_lines(contents, &self.place);
+        }
+        let heading = self.place.section.as_deref()?;
+        let drawer = drawers.iter().find(|drawer| drawer.title == heading)?;
+        section_line_range(contents, drawer)
+    }
+
+    /// The card's title: the section, the notebook, or the note that the
+    /// merge is beneath.
+    fn heading(&self, first_line: &str) -> String {
+        match (&self.place.section, &self.place.block_id) {
+            (Some(section), _) => section.clone(),
+            (None, Some(_)) => notebook_note_text(first_line),
+            (None, None) => self.place.title.clone().unwrap_or_default(),
+        }
+    }
+}
+
+/// Batch-scoped tracker for the sections used as merge destinations.
 pub(super) struct SectionBlockTracker {
     tracked: Vec<TrackedSectionBlock>,
     settings: note_tasks::NoteTaskSettings,
@@ -1110,16 +1142,16 @@ impl SectionBlockTracker {
             if !matches!(
                 record.outcome,
                 MergeOutcome::Merged | MergeOutcome::Linked
-            ) || record.target.kind != "section"
+            ) || matches!(record.target.kind.as_str(), "task" | "drawer")
             {
                 continue;
             }
-            let Some(heading) = record.target.section.as_ref() else {
-                continue;
-            };
-            let target = bob_dir.join(&record.target.path);
+            let place = &record.target;
+            let target = bob_dir.join(&place.path);
             if self.tracked.iter().any(|tracked| {
-                tracked.target == target && tracked.heading == *heading
+                tracked.target == target
+                    && tracked.place.section == place.section
+                    && tracked.place.block_id == place.block_id
             }) {
                 continue;
             }
@@ -1136,7 +1168,7 @@ impl SectionBlockTracker {
                 target,
                 relative_target,
                 route,
-                heading: heading.clone(),
+                place: place.clone(),
             });
         }
     }
@@ -1170,21 +1202,12 @@ impl SectionBlockTracker {
             let original_lines: Vec<&str> = original.lines().collect();
             let final_lines: Vec<&str> = final_text.lines().collect();
             for tracked in group {
-                let Some(final_drawer) = final_drawers
-                    .iter()
-                    .find(|drawer| drawer.title == tracked.heading)
+                let Some(final_range) =
+                    tracked.lines(&final_text, &final_drawers)
                 else {
-                    debug_assert!(false, "tracked section heading is missing");
+                    debug_assert!(false, "tracked section is missing");
                     continue;
                 };
-                let final_range =
-                    match section_line_range(&final_text, final_drawer) {
-                        Some(range) => range,
-                        None => {
-                            debug_assert!(false, "section block range missing");
-                            continue;
-                        }
-                    };
                 let final_block = final_range
                     .clone()
                     .map(|index| {
@@ -1198,34 +1221,21 @@ impl SectionBlockTracker {
                 let final_start = final_range.start;
                 let final_depths =
                     block_depths(&final_lines, final_start, final_range);
-                let before_drawer = original_drawers
-                    .iter()
-                    .find(|drawer| drawer.title == tracked.heading);
-                let (before_block, before_start, created) = match before_drawer
-                {
-                    Some(drawer) => {
-                        let Some(range) = section_line_range(&original, drawer)
-                        else {
-                            debug_assert!(
-                                false,
-                                "before section range missing"
-                            );
-                            continue;
-                        };
-                        let start = range.start;
-                        let before = range
-                            .map(|index| {
-                                original_lines
-                                    .get(index)
-                                    .copied()
-                                    .unwrap_or("")
-                                    .to_string()
-                            })
-                            .collect::<Vec<_>>();
-                        (before, start, false)
-                    }
-                    None => (Vec::new(), 0, true),
-                };
+                let before_range = tracked.lines(&original, &original_drawers);
+                let created = before_range.is_none();
+                let before_start =
+                    before_range.as_ref().map_or(0, |range| range.start);
+                let before_block = before_range
+                    .into_iter()
+                    .flatten()
+                    .map(|index| {
+                        original_lines
+                            .get(index)
+                            .copied()
+                            .unwrap_or("")
+                            .to_string()
+                    })
+                    .collect::<Vec<_>>();
                 let before_refs =
                     before_block.iter().map(String::as_str).collect::<Vec<_>>();
                 let before_depths = if created {
@@ -1262,10 +1272,12 @@ impl SectionBlockTracker {
                 ordered.push((
                     tracked.ordinal,
                     SectionBlockJson {
-                        relative_target: tracked.relative_target,
-                        route: tracked.route,
-                        line: final_drawer.line,
-                        heading: tracked.heading,
+                        relative_target: tracked.relative_target.clone(),
+                        route: tracked.route.clone(),
+                        line: final_start + 1,
+                        heading: tracked.heading(
+                            final_lines.get(final_start).copied().unwrap_or(""),
+                        ),
                         created,
                         roles: vec![TaskBlockRole::MergeTarget],
                         lines,

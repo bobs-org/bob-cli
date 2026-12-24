@@ -689,6 +689,11 @@ fn build_result_inner(
             }
         },
     };
+    if field.context == CompletionContext::RecordTarget {
+        // `> @name/…` where `name` is no album: an album's records were
+        // listed above.
+        return Ok(CaptureCompleteResult::empty(cursor));
+    }
     let transfer_role =
         capture_language::transfer_completion_role(raw_text, cursor);
     let merge_in_role =

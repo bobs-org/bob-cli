@@ -139,9 +139,9 @@ top-level notes in the new notebook (`- Tip %c` nests, `- %c` splices,
 refuse with `notebook_holds_no_tasks`; a `%c` slot with nested children
 refuses with `slot_with_children`.
 
-`bob task merge -i NOTEBOOK` writes a task here as a note, in the place and
-with the stamp that capture gives it. `-s SECTION` picks a section, and
-`NOTEBOOK:id` puts the note beneath `^id`. See
+`@dev+id > @nb` writes a task here as a note, in the place and with the stamp
+that capture gives it. `> @nb#section` picks a section, and `> @nb+id` puts the
+note beneath `^id`. `bob task merge -i NOTEBOOK` does the same from the shell. See
 [Merge tasks into notes](task-merge.md#notes).
 
 ```text

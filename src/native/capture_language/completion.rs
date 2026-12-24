@@ -1676,6 +1676,10 @@ pub(crate) enum TransferCompletionRole {
     Section {
         route: String,
     },
+    /// The record part of `@album/record`.
+    Record {
+        album: String,
+    },
 }
 
 /// A merge-in source slot borrows the ordinary note-scoped and vault-wide
@@ -1885,13 +1889,16 @@ fn transfer_role_for_invalid(
             && token.text.starts_with('@')
     })?;
     let rest = token.text.get(1..)?;
+    let before_arrow = arrow.is_none_or(|arrow| token.start < arrow);
+    if !before_arrow && let Some(role) = record_role(token, cursor) {
+        return Some(role);
+    }
     let end = rest.find(['+', '#', ':', '^']).unwrap_or(rest.len());
     let route = rest.get(..end)?;
     if !is_route_token(route) {
         return None;
     }
     let route = route.to_ascii_lowercase();
-    let before_arrow = arrow.is_none_or(|arrow| token.start < arrow);
     if before_arrow {
         if !rest.contains('+') {
             return None;
@@ -1915,6 +1922,105 @@ fn transfer_role_for_invalid(
         return Some(TransferCompletionRole::Section { route });
     }
     Some(TransferCompletionRole::DestinationRoute)
+}
+
+/// The part of an `@album/record#section` destination that `cursor` sits in.
+/// `None` when `token` is no such address.
+fn record_role(
+    token: &Token<'_>,
+    cursor: usize,
+) -> Option<TransferCompletionRole> {
+    let field = record_destination_field(token, cursor)?;
+    match field.context {
+        CompletionContext::Section => Some(TransferCompletionRole::Section {
+            route: field.route?,
+        }),
+        CompletionContext::RecordTarget => {
+            Some(TransferCompletionRole::Record {
+                album: field.route?,
+            })
+        }
+        _ => Some(TransferCompletionRole::DestinationRoute),
+    }
+}
+
+/// Completion inside an `@album/record#section` destination: the album
+/// completes routes, the record its album's records, and the section that
+/// record's sections. `None` when `token` is no such address.
+fn record_destination_field(
+    token: &Token<'_>,
+    cursor: usize,
+) -> Option<CompletionField> {
+    let rest = token.text.strip_prefix('@')?;
+    let (album, record) = super::transfer::split_record_address(rest)?;
+    let album_start = token.start + 1;
+    let record_start = album_start + album.len() + 1;
+    let stem = record.split('#').next().unwrap_or(record);
+    let stem_end = record_start + stem.len();
+    let typed = |from: usize| {
+        token
+            .text
+            .get(from - token.start..cursor - token.start)
+            .map(str::to_string)
+    };
+    let field = |context, route: Option<String>, query, replacement| {
+        Some(CompletionField {
+            context,
+            route,
+            block_id: None,
+            query,
+            replacement,
+            bare_name: false,
+        })
+    };
+    if cursor < record_start {
+        return field(
+            CompletionContext::Route,
+            None,
+            typed(album_start.min(cursor))?,
+            (album_start, token.end),
+        );
+    }
+    let album = album.to_ascii_lowercase();
+    if cursor <= stem_end {
+        return field(
+            CompletionContext::RecordTarget,
+            Some(album),
+            typed(record_start)?,
+            (token.start, stem_end),
+        );
+    }
+    if stem.is_empty() {
+        return None;
+    }
+    let section = record.get(stem.len() + 1..)?;
+    let split = cursor - (stem_end + 1);
+    let query = if super::pomodoro_literal::opens_exact_name(section) {
+        exact_name_query(section, split, true)
+    } else {
+        section.get(..split)?.to_string()
+    };
+    field(
+        CompletionContext::Section,
+        Some(format!("{album}/{stem}")),
+        query,
+        (stem_end + 1, token.end),
+    )
+}
+
+/// Completion inside a destination token of any shape.
+fn destination_field_at(
+    token: &Token<'_>,
+    cursor: usize,
+) -> Option<CompletionField> {
+    let is_record = token.text.strip_prefix('@').is_some_and(|rest| {
+        super::transfer::split_record_address(rest).is_some()
+    });
+    if is_record {
+        record_destination_field(token, cursor)
+    } else {
+        marker_field_at_cursor(token, cursor)
+    }
 }
 
 /// Role for a cursor on a complete transfer line.
@@ -1944,7 +2050,8 @@ fn transfer_role_for_valid(
             .map(|source| (source.route.clone(), source.block_id.clone()))
             .collect();
         return match destination.kind {
-            TransferDestinationKind::Note => {
+            TransferDestinationKind::Note
+            | TransferDestinationKind::Notebook => {
                 if cursor == destination.end {
                     Some(TransferCompletionRole::DestinationNote {
                         route: destination.route.clone(),
@@ -1953,7 +2060,8 @@ fn transfer_role_for_valid(
                     Some(TransferCompletionRole::DestinationRoute)
                 }
             }
-            TransferDestinationKind::Task => {
+            TransferDestinationKind::Task
+            | TransferDestinationKind::NoteBullet => {
                 Some(TransferCompletionRole::MergeTarget {
                     route: destination.route.clone(),
                     exclude,
@@ -1970,6 +2078,14 @@ fn transfer_role_for_valid(
                     route: destination.route.clone(),
                 })
             }
+            TransferDestinationKind::Record => record_role(
+                &Token {
+                    text: &destination.marker,
+                    start: destination.start,
+                    end: destination.end,
+                },
+                cursor,
+            ),
         };
     }
     None
@@ -2017,6 +2133,14 @@ fn transfer_role_for_incomplete(
     )?;
     if !text.starts_with('@') {
         return None;
+    }
+    let token = Token {
+        text,
+        start: fragment.0,
+        end: fragment.1,
+    };
+    if let Some(role) = record_role(&token, cursor) {
+        return Some(role);
     }
     if let Some(plus) = text.find('+') {
         let route = text[1..plus].to_ascii_lowercase();
@@ -2134,7 +2258,7 @@ fn transfer_invalid_field_at(
     if !token.text.starts_with('@') {
         return None;
     }
-    marker_field_at_cursor(&token, cursor)
+    destination_field_at(&token, cursor)
 }
 
 /// Completion on a partial transfer: a source completes through its own
@@ -2166,7 +2290,7 @@ fn transfer_partial_field_at(
     if cursor < start || cursor > end {
         return None;
     }
-    marker_field_at_cursor(
+    destination_field_at(
         &Token {
             text: line.text.get(
                 start.checked_sub(line.start)?..end.checked_sub(line.start)?,
@@ -2205,7 +2329,7 @@ fn transfer_valid_field_at(
         );
     }
     if cursor >= destination.start && cursor <= destination.end {
-        return marker_field_at_cursor(
+        return destination_field_at(
             &Token {
                 text: line.text.get(
                     destination.start.checked_sub(line.start)?

@@ -395,7 +395,7 @@ fn assert_goto_notes_envelope(json: &serde_json::Value, text: &str) {
     let whole = serde_json::json!({"start": 0, "end": text.len()});
     assert_eq!(json["ok"], true, "{json}");
     assert_eq!(json["schema_version"], 1, "{json}");
-    assert_eq!(json["grammar"], 61, "{json}");
+    assert_eq!(json["grammar"], 62, "{json}");
     assert_eq!(json["context"], "note_goto", "{text:?}: {json}");
     assert_eq!(json["replacement"], whole, "{text:?}: {json}");
     assert!(json.get("query").is_none(), "{json}");

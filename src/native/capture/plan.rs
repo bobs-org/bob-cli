@@ -6115,14 +6115,15 @@ fn plan_capture_item_body(
             warnings,
         );
     }
-    // Staged `>` transfers run before every other planner: a bare-note
-    // destination moves through `batch_move`; other destinations merge.
+    // Staged `>` transfers run before every other planner: a bare area or
+    // project moves through `batch_move`; other destinations merge.
     if matches!(parsed_item.parsed.kind, CaptureKind::Transfer { .. }) {
         return super::transfer::plan_transfer_item(
             request,
             parsed_item,
             today,
             planner,
+            record_context,
             warnings,
             dependency_ctx,
         );
@@ -8619,6 +8620,7 @@ fn plan_capture_item_body(
             merges: close.merges,
             offer_rows: close.merge_offer_rows,
             merge_line_origins: close.merge_line_origins,
+            ..Default::default()
         };
         pomodoro_refs.extend(close.pomodoro_refs);
         close_task_block_refs = close.task_block_refs;
@@ -10661,6 +10663,7 @@ pub(super) fn plan_multi_note_sub_bullet_item(
             merges: close.merges,
             offer_rows: close.merge_offer_rows,
             merge_line_origins: close.merge_line_origins,
+            ..Default::default()
         };
         pomodoro_refs.extend(close.pomodoro_refs);
         close_task_block_refs = close.task_block_refs;

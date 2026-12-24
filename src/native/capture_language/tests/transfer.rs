@@ -289,6 +289,9 @@ fn partial_right_hand_sides_report_needs() {
         ("@a+x > @c#", TransferNeed::Section),
         ("@a+x > @c+tid#\"Future", TransferNeed::Drawer),
         ("@a+x > @c#\"Future", TransferNeed::Section),
+        ("@a+x > @c/", TransferNeed::Record),
+        ("@a+x > @c/r#", TransferNeed::Section),
+        ("@a+x > @c/r#\"Open", TransferNeed::Section),
     ] {
         let parsed = scan(text);
         let TransferScan::Incomplete { need: hit_need, .. } = &parsed else {
@@ -503,6 +506,7 @@ fn transfer_needs_use_editor_labels() {
     assert_eq!(TransferNeed::BlockId.label(), "block_id");
     assert_eq!(TransferNeed::Drawer.label(), "drawer");
     assert_eq!(TransferNeed::Section.label(), "section");
+    assert_eq!(TransferNeed::Record.label(), "record");
 }
 
 #[test]
@@ -642,69 +646,196 @@ impl TypedVault {
 }
 
 #[test]
-fn notes_without_tasks_are_refused_by_name_in_both_parsers() {
+fn both_parsers_accept_records_notebooks_and_prose_sections() {
+    use super::super::editor_model::EditorTransferDestinationKind as Editor;
+    use TransferDestinationKind as Strict;
     let vault = TypedVault::new();
-    for (destination, code, plain_capture) in [
+    for (destination, strict_kind, editor_kind, route, section, id) in [
         (
             "@question/disk_life",
-            "transfer_destination_record",
-            "`<text> @question/disk_life`",
+            Strict::Record,
+            Editor::Section,
+            "question/disk_life",
+            None,
+            None,
         ),
         (
-            "@question/disk_life#evidence",
-            "transfer_destination_record",
-            "`<text> @question/disk_life`",
+            "@Question/disk_life#evidence",
+            Strict::Record,
+            Editor::Section,
+            "question/disk_life",
+            Some("evidence"),
+            None,
         ),
         (
-            "@question/disk_life and more",
-            "transfer_destination_record",
-            "`<text> @question/disk_life`",
+            "@question/disk_life#\"Open threads\"",
+            Strict::Record,
+            Editor::Section,
+            "question/disk_life",
+            Some("Open threads"),
+            None,
         ),
         (
-            "@question/",
-            "transfer_destination_record",
-            "`<title> @question/`",
+            "@lab",
+            Strict::Notebook,
+            Editor::Notebook,
+            "lab",
+            None,
+            None,
         ),
         (
-            "@question/^new",
-            "transfer_destination_record",
-            "`<title> @question/^new`",
+            "@lab#ideas",
+            Strict::Section,
+            Editor::Section,
+            "lab",
+            Some("ideas"),
+            None,
         ),
+        (
+            "@lab+cloning",
+            Strict::NoteBullet,
+            Editor::NoteBullet,
+            "lab",
+            None,
+            Some("cloning"),
+        ),
+        (
+            "@essay#drafts",
+            Strict::Section,
+            Editor::Section,
+            "essay",
+            Some("drafts"),
+            None,
+        ),
+        // An area's addresses keep their kinds.
+        ("@work", Strict::Note, Editor::Note, "work", None, None),
+        (
+            "@work+pgdump",
+            Strict::Task,
+            Editor::Task,
+            "work",
+            None,
+            Some("pgdump"),
+        ),
+    ] {
+        let line = format!("@dev+noodle > {destination}");
+        for (draft, item) in [
+            (line.clone(), 0),
+            (format!("Buy milk @work\n- a child\n\n{line}"), 1),
+        ] {
+            let (strict, editor) = vault.parse(&draft);
+            let strict = strict
+                .unwrap_or_else(|error| panic!("{draft:?}: {}", error.message));
+            let super::super::CaptureKind::Transfer {
+                destination: hit, ..
+            } = &strict.items[item].parsed.kind
+            else {
+                panic!("{draft:?}: {:?}", strict.items[item].parsed.kind);
+            };
+            assert_eq!(hit.kind, strict_kind, "{draft:?}");
+            assert_eq!(hit.route, route, "{draft:?}");
+            assert_eq!(hit.section.as_deref(), section, "{draft:?}");
+            assert_eq!(hit.block_id.as_deref(), id, "{draft:?}");
+
+            let parsed = &editor.items[item];
+            let mode = if strict_kind == Strict::Note {
+                super::super::EditorMode::TaskMove
+            } else {
+                super::super::EditorMode::TaskMerge
+            };
+            assert_eq!(parsed.mode, mode, "{draft:?}");
+            assert!(parsed.diagnostics.is_empty(), "{draft:?}");
+            assert!(parsed.needs.is_empty(), "{draft:?}");
+            assert_eq!(parsed.route.as_deref(), Some(route), "{draft:?}");
+            assert_eq!(editor.transfers.len(), 1, "{draft:?}");
+            let shown = &editor.transfers[0].transfer.destination;
+            assert_eq!(shown.kind, editor_kind, "{draft:?}");
+            assert_eq!(shown.route, route, "{draft:?}");
+            assert_eq!(shown.section.as_deref(), section, "{draft:?}");
+            assert_eq!(shown.block_id.as_deref(), id, "{draft:?}");
+            assert!(editor.record_intents.is_empty(), "{draft:?}");
+        }
+    }
+}
+
+#[test]
+fn an_album_address_without_a_record_needs_one_in_both_parsers() {
+    let vault = TypedVault::new();
+    for draft in [
+        "@dev+noodle > @question/",
+        "Buy milk @work\n\n@dev+noodle > @question/",
+    ] {
+        let (strict, editor) = vault.parse(draft);
+        let error = strict.expect_err(draft);
+        assert_eq!(error.code, Some("incomplete_transfer_record"), "{draft:?}");
+        let parsed = editor.items.last().unwrap();
+        assert_eq!(parsed.mode, super::super::EditorMode::Incomplete);
+        assert_eq!(parsed.needs, [super::super::Need::Record], "{draft:?}");
+        assert_eq!(parsed.diagnostics[0].code, "incomplete_transfer");
+        assert!(
+            error.message.ends_with(&parsed.diagnostics[0].message),
+            "{draft:?}: {}",
+            error.message
+        );
+        assert!(editor.record_intents.is_empty(), "{draft:?}");
+    }
+}
+
+#[test]
+fn destinations_that_hold_no_tasks_are_refused_alike_in_both_parsers() {
+    let vault = TypedVault::new();
+    let new = "> adds to an existing record; create it first, then merge";
+    for (destination, code, message) in [
+        ("@question/^new", "transfer_destination_record", new),
         (
             "@question/tracks",
             "transfer_destination_record",
-            "`<title> @question/`",
+            "question/tracks is a track that Bob writes; pick a record: @question/…",
+        ),
+        (
+            "@question/disk_life+x",
+            "transfer_destination_record",
+            "a record holds no tasks; name the record or a section: @question/disk_life or @question/disk_life#…",
         ),
         (
             "@question",
             "transfer_destination_album",
-            "`<title> @question/`",
+            "question is an album; pick a record: @question/…",
         ),
         (
             "@question#notes",
             "transfer_destination_album",
-            "`<title> @question/`",
-        ),
-        ("@lab", "transfer_destination_notebook", "`<text> @lab`"),
-        (
-            "@lab#ideas",
-            "transfer_destination_notebook",
-            "`<text> @lab#ideas`",
+            "question is an album; pick a record: @question/…",
         ),
         (
-            "@lab+note",
-            "transfer_destination_notebook",
-            "`<text> @lab+note`",
+            "@question+x",
+            "transfer_destination_album",
+            "question is an album; pick a record: @question/…",
         ),
         (
             "@essay",
             "transfer_destination_prose",
-            "`<text> @essay#<section>`",
+            "a prose note holds no tasks; name a section: @essay#…",
         ),
         (
-            "@essay#drafts",
+            "@essay+x",
             "transfer_destination_prose",
-            "`<text> @essay#drafts`",
+            "a prose note holds no tasks; name a section: @essay#…",
+        ),
+        (
+            "@lab+cloning#x",
+            "transfer_destination_notebook",
+            "lab is a notebook, and its notes have no drawers; name the note or a section: @lab+… or @lab#…",
+        ),
+        (
+            "@ref/papers/harbor",
+            "transfer_destination_record",
+            "ref/ holds reference notes, so a merge cannot add to it; name a task, a record, a notebook, or a section of an area, project, or prose note",
+        ),
+        (
+            "@done/2026",
+            "transfer_destination_record",
+            "done/ holds archive notes, so a merge cannot add to it; name a task, a record, a notebook, or a section of an area, project, or prose note",
         ),
     ] {
         let line = format!("@dev+noodle > {destination}");
@@ -714,10 +845,32 @@ fn notes_without_tasks_are_refused_by_name_in_both_parsers() {
             (format!("Buy milk @work\n\n{line}"), 1),
             (format!("Buy milk @work\n- a child\n\n{line}\n\nMore"), 1),
         ] {
-            let message = vault.assert_refused(&draft, item, code);
-            assert!(message.contains("`>` cannot add to"), "{message}");
-            assert!(message.ends_with(plain_capture), "{message}");
+            let hit = vault.assert_refused(&draft, item, code);
+            assert_eq!(hit, message, "{draft:?}");
         }
+    }
+}
+
+#[test]
+fn children_and_trailing_text_are_refused_under_every_destination() {
+    let vault = TypedVault::new();
+    for destination in [
+        "@question/disk_life",
+        "@lab",
+        "@lab#ideas",
+        "@lab+cloning",
+        "@essay#drafts",
+    ] {
+        vault.assert_refused(
+            &format!("@dev+noodle > {destination}\n- a child"),
+            0,
+            TRANSFER_CHILDREN_CODE,
+        );
+        vault.assert_refused(
+            &format!("@dev+noodle > {destination} and more"),
+            0,
+            TRANSFER_EXTRA_TEXT_CODE,
+        );
     }
 }
 
@@ -736,7 +889,10 @@ fn a_transfer_claims_before_notebooks_and_records() {
             "@dev+noodle>@question/disk_life",
             TRANSFER_ARROW_SPACING_CODE,
         ),
-        ("@dev:noodle > @question/", TRANSFER_SOURCE_MARKER_CODE),
+        (
+            "@dev:noodle > @question/disk_life",
+            TRANSFER_SOURCE_MARKER_CODE,
+        ),
         ("@lab+note > @question/disk_life", "notebook_holds_no_tasks"),
         ("@lab\n- @dev+noodle > @work", "list_bullet_marker"),
         ("@work\n- @dev+noodle > @question/", "list_bullet_marker"),
@@ -753,7 +909,7 @@ fn a_transfer_claims_before_notebooks_and_records() {
 
 #[test]
 fn a_refused_destination_keeps_its_spans() {
-    let draft = "@dev+noodle > @question/disk_life";
+    let draft = "@dev+noodle > @question/^new";
     let (_, editor) = TypedVault::new().parse(draft);
     assert_eq!(editor.mode, super::super::EditorMode::Incomplete);
     assert!(editor.needs.is_empty());
@@ -769,7 +925,7 @@ fn a_refused_destination_keeps_its_spans() {
             (super::super::SpanKind::TransferArrow, ">"),
             (
                 super::super::SpanKind::TransferDestination,
-                "@question/disk_life"
+                "@question/^new"
             ),
         ]
     );

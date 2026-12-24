@@ -1559,9 +1559,17 @@ pub(super) struct RelationMergeOutput {
     pub(super) merges: Vec<crate::native::task_merge::MergeRecord>,
     #[serde(rename = "merge_offers", skip_serializing_if = "Vec::is_empty")]
     pub(super) offer_rows: Vec<TaskCompleteUnblockedJson>,
+    /// Bob's wording for a `>` line whose destination holds no tasks or
+    /// whose sources include a reading. Omitted for every other merge.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) transfer_copy: Option<crate::native::task_merge::TransferCopy>,
     #[serde(skip)]
     pub(super) merge_line_origins:
         Vec<crate::native::task_merge::MergeLineOrigin>,
+    /// The first bullet a merge wrote in a record, notebook, or prose note,
+    /// where `open_notes` lands.
+    #[serde(skip)]
+    pub(super) landed_line: Option<String>,
 }
 
 /// Note-pull payload on a lone `@route` item
@@ -5153,7 +5161,18 @@ pub(super) fn print_human_item_success(
         return;
     }
     if result.kind == "task_merge" {
-        print_human_transfer_merges(result);
+        let merges = &result.relation_merge_output;
+        match &merges.transfer_copy {
+            Some(copy)
+                if merges
+                    .merges
+                    .iter()
+                    .any(|record| record.target.note_kind.is_some()) =>
+            {
+                print_human_note_merges(result, copy, &styler);
+            }
+            _ => print_human_transfer_merges(result),
+        }
         print_req_card(reqs.take(), result.dry_run, &styler);
         return;
     }
@@ -5519,9 +5538,57 @@ fn print_human_project_note_moves(
     }
 }
 
-/// Human rows for a bare-note `>` transfer: the shared move header plus
-/// one row per source in typed order and the canonical repair row.
-/// Dry runs use the `Would move` / `would repair` wording.
+/// Human rows for a merge into a record, notebook, or prose note: Bob's
+/// headline for the line, then each source and what becomes of it.
+fn print_human_note_merges(
+    result: &CaptureItemResult,
+    copy: &crate::native::task_merge::TransferCopy,
+    styler: &Styler,
+) {
+    use crate::native::task_merge::{source_detail, MergeOutcome};
+
+    const WIDEST_TITLE: usize = 48;
+    let records = &result.relation_merge_output.merges;
+    let headline = if records
+        .iter()
+        .all(|record| record.outcome == MergeOutcome::Unchanged)
+    {
+        &copy.unchanged
+    } else if result.dry_run {
+        &copy.preview
+    } else {
+        &copy.committed
+    };
+    println!(
+        "{}  {}",
+        styler.bold(&format!("⤵ {headline}")),
+        styler.dim(&result.relative_target)
+    );
+    let width = records
+        .iter()
+        .map(|record| super::super::style::display_width(&record.source.title))
+        .max()
+        .unwrap_or(0)
+        .min(WIDEST_TITLE);
+    for record in records {
+        println!(
+            "   {}  {}",
+            super::super::style::pad_right(&record.source.title, width),
+            styler.dim(&source_detail(record))
+        );
+        for consequence in &record.consequences {
+            let mark = match consequence.kind.as_str() {
+                "prerequisite_left" | "successor_orphaned" => '⚠',
+                "notes_kept" | "checkboxes_plain" => 'ℹ',
+                _ => continue,
+            };
+            println!("   {mark} {}", consequence.text);
+        }
+    }
+}
+
+/// Human rows for a `>` merge into a task, drawer, or area section, and for
+/// the label and `<` merges that share its block.
 fn print_human_transfer_merges(result: &CaptureItemResult) {
     let records = &result.relation_merge_output.merges;
     let Some(first) = records.first() else { return };

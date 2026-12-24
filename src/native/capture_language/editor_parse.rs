@@ -1144,7 +1144,7 @@ pub(crate) fn parse_for_editor_with(
                 outcome.item.mode,
                 EditorMode::TaskMove | EditorMode::TaskMerge
             )
-            .then(|| editor_transfer_item(raw_item))
+            .then(|| editor_transfer_item(raw_item, &options))
             .flatten()
         })
         .collect::<Vec<_>>();
@@ -1406,16 +1406,18 @@ pub(crate) fn parse_for_editor_with(
     }
 }
 
-fn editor_transfer_item(item: &CaptureItem<'_>) -> Option<EditorTransferItem> {
-    let parent = item.lines.first()?.raw;
+fn editor_transfer_item(
+    item: &CaptureItem<'_>,
+    options: &EditorParseOptions<'_>,
+) -> Option<EditorTransferItem> {
     let super::transfer::TransferScan::Valid {
         sources,
         arrow,
         destination,
-    } = super::transfer::scan_transfer_line(
-        &parent,
-        item.source,
-        item.lines.len() > 1,
+    } = super::transfer_destination::scan_transfer_item(
+        item,
+        options.record_policy,
+        options.notebook_policy,
     )
     else {
         return None;
@@ -1453,19 +1455,14 @@ fn editor_transfer_item(item: &CaptureItem<'_>) -> Option<EditorTransferItem> {
 fn editor_transfer_destination_kind(
     kind: super::transfer::TransferDestinationKind,
 ) -> EditorTransferDestinationKind {
+    use super::transfer::TransferDestinationKind as Kind;
     match kind {
-        super::transfer::TransferDestinationKind::Note => {
-            EditorTransferDestinationKind::Note
-        }
-        super::transfer::TransferDestinationKind::Task => {
-            EditorTransferDestinationKind::Task
-        }
-        super::transfer::TransferDestinationKind::Drawer => {
-            EditorTransferDestinationKind::Drawer
-        }
-        super::transfer::TransferDestinationKind::Section => {
-            EditorTransferDestinationKind::Section
-        }
+        Kind::Note => EditorTransferDestinationKind::Note,
+        Kind::Task => EditorTransferDestinationKind::Task,
+        Kind::Drawer => EditorTransferDestinationKind::Drawer,
+        Kind::Section | Kind::Record => EditorTransferDestinationKind::Section,
+        Kind::Notebook => EditorTransferDestinationKind::Notebook,
+        Kind::NoteBullet => EditorTransferDestinationKind::NoteBullet,
     }
 }
 
@@ -3338,35 +3335,14 @@ fn parse_editor_claimed_transfer<'a>(
     options: &EditorParseOptions<'_>,
     scan: super::transfer::TransferScan,
 ) -> EditorItemOutcome<'a> {
-    use super::transfer::TransferScan;
-
-    if let TransferScan::Valid { sources, .. }
-    | TransferScan::Refused { sources, .. } = &scan
+    if item.list.is_none()
+        && let Some(error) = super::transfer_destination::notebook_conflict(
+            &scan,
+            options.notebook_policy,
+            item.start,
+        )
     {
-        let destination = match &scan {
-            TransferScan::Valid { destination, .. } => Some((
-                destination.route.as_str(),
-                Some((destination.start, destination.end)),
-            )),
-            _ => None,
-        };
-        if item.list.is_none()
-            && let Some(error) = super::notebook::first_notebook_task_route(
-                options.notebook_policy,
-                sources
-                    .iter()
-                    .map(|source| {
-                        (
-                            source.route.as_str(),
-                            Some((source.start, source.end)),
-                        )
-                    })
-                    .chain(destination),
-                item.start,
-            )
-        {
-            return notebook_editor_outcome(item, error.into_editor_view());
-        }
+        return notebook_editor_outcome(item, error.into_editor_view());
     }
     parse_editor_transfer_item(item, scan)
 }
@@ -4051,7 +4027,7 @@ fn parse_editor_transfer_item<'a>(
     use super::transfer::TransferScan;
     let mut spans = Vec::new();
     let mut diagnostics = Vec::new();
-    let (mode, route, section, block_id, needs, transfer) = match scan {
+    let (mode, route, section, block_id, needs) = match scan {
         TransferScan::Incomplete {
             sources,
             arrow,
@@ -4096,7 +4072,6 @@ fn parse_editor_transfer_item<'a>(
                 None,
                 None,
                 vec![transfer_need(need)],
-                None,
             )
         }
         TransferScan::Invalid {
@@ -4111,7 +4086,7 @@ fn parse_editor_transfer_item<'a>(
                 range: Some(span),
                 rewrite: None,
             });
-            (EditorMode::Incomplete, None, None, None, Vec::new(), None)
+            (EditorMode::Incomplete, None, None, None, Vec::new())
         }
         TransferScan::Refused {
             sources,
@@ -4138,7 +4113,7 @@ fn parse_editor_transfer_item<'a>(
                 range: Some(span),
                 rewrite: None,
             });
-            (EditorMode::Incomplete, None, None, None, Vec::new(), None)
+            (EditorMode::Incomplete, None, None, None, Vec::new())
         }
         TransferScan::Valid {
             sources,
@@ -4161,61 +4136,14 @@ fn parse_editor_transfer_item<'a>(
                 super::transfer::TransferDestinationKind::Note => {
                     EditorMode::TaskMove
                 }
-                super::transfer::TransferDestinationKind::Task
-                | super::transfer::TransferDestinationKind::Drawer
-                | super::transfer::TransferDestinationKind::Section => {
-                    EditorMode::TaskMerge
-                }
-            };
-            let section = destination
-                .drawer
-                .clone()
-                .or_else(|| destination.section.clone());
-            let transfer = EditorTransfer {
-                sources: sources
-                    .into_iter()
-                    .map(|source| EditorTransferSource {
-                        start: source.start,
-                        end: source.end,
-                        marker: source.marker,
-                        route: source.route,
-                        block_id: source.block_id,
-                    })
-                    .collect(),
-                arrow: EditorTransferArrow {
-                    start: arrow.start,
-                    end: arrow.end,
-                },
-                destination: EditorTransferDestination {
-                    start: destination.start,
-                    end: destination.end,
-                    kind: match destination.kind {
-                        super::transfer::TransferDestinationKind::Note => {
-                            EditorTransferDestinationKind::Note
-                        }
-                        super::transfer::TransferDestinationKind::Task => {
-                            EditorTransferDestinationKind::Task
-                        }
-                        super::transfer::TransferDestinationKind::Drawer => {
-                            EditorTransferDestinationKind::Drawer
-                        }
-                        super::transfer::TransferDestinationKind::Section => {
-                            EditorTransferDestinationKind::Section
-                        }
-                    },
-                    route: destination.route.clone(),
-                    block_id: destination.block_id.clone(),
-                    drawer: destination.drawer.clone(),
-                    section: destination.section.clone(),
-                },
+                _ => EditorMode::TaskMerge,
             };
             (
                 mode,
                 Some(destination.route),
-                section,
+                destination.drawer.or(destination.section),
                 destination.block_id,
                 Vec::new(),
-                Some(transfer),
             )
         }
         TransferScan::Unclaimed | TransferScan::Escaped { .. } => {
@@ -4233,7 +4161,6 @@ fn parse_editor_transfer_item<'a>(
         spans,
         diagnostics,
     );
-    let _ = transfer;
     EditorItemOutcome {
         item: item_parse,
         declarations: Vec::new(),
@@ -4313,6 +4240,7 @@ fn transfer_need(need: super::transfer::TransferNeed) -> Need {
         super::transfer::TransferNeed::BlockId => Need::BlockId,
         super::transfer::TransferNeed::Drawer => Need::Drawer,
         super::transfer::TransferNeed::Section => Need::Section,
+        super::transfer::TransferNeed::Record => Need::Record,
     }
 }
 
@@ -4358,7 +4286,8 @@ fn add_incomplete_transfer_selector_span(
             spans.push(transfer_span(start, range.1, SpanKind::Section));
         }
         super::transfer::TransferNeed::Destination
-        | super::transfer::TransferNeed::Task => {}
+        | super::transfer::TransferNeed::Task
+        | super::transfer::TransferNeed::Record => {}
     }
 }
 

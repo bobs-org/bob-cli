@@ -1,16 +1,23 @@
 //! The claim both parsers make for a `>` line, before notebooks and records.
 //!
 //! `transfer.rs` reads the line's shape alone. This module adds what the
-//! route policies know: which notes `>` cannot add to yet, and which lines
-//! open with a record route and so are record text.
+//! route policies know: which destinations are records and notebooks, which
+//! ones cannot take a task, and which lines open with a record route and so
+//! are record text.
 
-use super::model::{CaptureItem, CaptureParseOptions, Token};
-use super::notebook::{NotebookRoutePolicy, TasklessNote};
-use super::record::{RecordDestination, RecordRoutePolicy};
-use super::transfer::{
-    claimed_parts, scan_transfer_line, TransferDestinationKind, TransferScan,
-    TransferSource, TRANSFER_CHILDREN_CODE, TRANSFER_DESTINATION_MARKER_CODE,
+use super::model::{CaptureItem, CaptureParseOptions, RawLine, Token};
+use super::notebook::{
+    NotebookRouteLookup, NotebookRoutePolicy, NotebookTaskRouteError,
+    TasklessNote,
 };
+use super::record::RecordRoutePolicy;
+use super::transfer::{
+    claimed_parts, scan_transfer_line, split_record_address,
+    TransferDestination, TransferDestinationKind, TransferNeed, TransferScan,
+    TransferSource, TRANSFER_CHILDREN_CODE, TRANSFER_DESTINATION_MARKER_CODE,
+    TRANSFER_DESTINATION_MARKER_MESSAGE,
+};
+use crate::native::task_merge::refusals;
 
 pub(crate) const TRANSFER_DESTINATION_RECORD_CODE: &str =
     "transfer_destination_record";
@@ -21,8 +28,31 @@ pub(crate) const TRANSFER_DESTINATION_NOTEBOOK_CODE: &str =
 pub(crate) const TRANSFER_DESTINATION_PROSE_CODE: &str =
     "transfer_destination_prose";
 
-/// Scan one item for a transfer, refusing a destination whose note type `>`
-/// cannot add to. Every other result is `scan_transfer_line`'s own.
+/// Whether a transfer claims this parent line. A line that opens with a
+/// record route is that record's text, `>` and all.
+fn claims(
+    scan: &TransferScan,
+    parent: &RawLine<'_>,
+    record_policy: Option<&RecordRoutePolicy>,
+) -> bool {
+    !matches!(scan, TransferScan::Unclaimed | TransferScan::Escaped { .. })
+        && !super::record::opens_with_record_route(parent, record_policy)
+}
+
+/// Whether `item` is a transfer line, so it is never record text.
+pub(super) fn is_transfer_item(
+    item: &CaptureItem<'_>,
+    record_policy: Option<&RecordRoutePolicy>,
+) -> bool {
+    item.lines.first().is_some_and(|line| {
+        let scan = scan_transfer_line(&line.raw, item.source, false);
+        claims(&scan, &line.raw, record_policy)
+    })
+}
+
+/// Scan one item for a transfer, telling a notebook from an area and a record
+/// from a path, and refusing a destination that cannot take a task. Every
+/// other result is `scan_transfer_line`'s own.
 pub(super) fn scan_transfer_item(
     item: &CaptureItem<'_>,
     record_policy: Option<&RecordRoutePolicy>,
@@ -31,11 +61,12 @@ pub(super) fn scan_transfer_item(
     let Some(parent) = item.lines.first().map(|line| line.raw) else {
         return TransferScan::Unclaimed;
     };
-    let scan = scan_transfer_line(&parent, item.source, item.lines.len() > 1);
-    if matches!(scan, TransferScan::Unclaimed | TransferScan::Escaped { .. }) {
+    let mut scan =
+        scan_transfer_line(&parent, item.source, item.lines.len() > 1);
+    if matches!(scan, TransferScan::Escaped { .. }) {
         return scan;
     }
-    if super::record::opens_with_record_route(&parent, record_policy) {
+    if !claims(&scan, &parent, record_policy) {
         return TransferScan::Unclaimed;
     }
     // Child bullets are only worth fixing under a destination `>` can add to,
@@ -47,34 +78,109 @@ pub(super) fn scan_transfer_item(
         } => scan_transfer_line(&parent, item.source, false),
         _ => scan.clone(),
     };
-    let kind = match line {
-        TransferScan::Valid { destination, .. } => Some(destination.kind),
-        // A record address is no shape the scanner knows.
-        TransferScan::Invalid {
-            code: TRANSFER_DESTINATION_MARKER_CODE,
-            ..
-        } => None,
-        _ => return scan,
+    let names_a_note = match &line {
+        TransferScan::Valid { .. } => true,
+        TransferScan::Incomplete { need, .. } => {
+            !matches!(need, TransferNeed::Destination | TransferNeed::Task)
+        }
+        TransferScan::Invalid { code, .. } => {
+            *code == TRANSFER_DESTINATION_MARKER_CODE
+        }
+        _ => false,
     };
+    if !names_a_note {
+        return scan;
+    }
     let Some((sources, arrow, destination)) = claimed_parts(&parent) else {
         return scan;
     };
-    match refuse_destination(
+    let is_notebook = |route: &str| {
+        notebook_policy
+            .is_some_and(|policy| policy.is_visible(route, item.start))
+    };
+    match judge_destination(
         &destination,
-        kind,
-        item.start,
+        &line,
+        is_notebook,
         record_policy,
         notebook_policy,
     ) {
-        Some((code, message)) => TransferScan::Refused {
+        Judgement::Accept => {
+            if let TransferScan::Valid { destination, .. } = &mut scan {
+                settle_kind(destination, is_notebook);
+            }
+            scan
+        }
+        Judgement::NoAlbum => TransferScan::Invalid {
+            code: TRANSFER_DESTINATION_MARKER_CODE,
+            message: TRANSFER_DESTINATION_MARKER_MESSAGE.to_string(),
+            span: (destination.start, destination.end),
+        },
+        Judgement::Refuse(code, message) => TransferScan::Refused {
             sources,
             arrow,
             code,
             message,
             span: (destination.start, destination.end),
         },
-        None => scan,
     }
+}
+
+/// A notebook's address is spelled like an area's or a task's.
+fn settle_kind(
+    destination: &mut TransferDestination,
+    is_notebook: impl Fn(&str) -> bool,
+) {
+    use TransferDestinationKind as Kind;
+    let notebook_kind = match destination.kind {
+        Kind::Note => Kind::Notebook,
+        Kind::Task => Kind::NoteBullet,
+        _ => return,
+    };
+    if is_notebook(&destination.route) {
+        destination.kind = notebook_kind;
+    }
+}
+
+/// The first route on a claimed line that a notebook rules out: a source in
+/// a notebook, which holds no tasks, or a destination notebook that only a
+/// later item creates.
+pub(super) fn notebook_conflict(
+    scan: &TransferScan,
+    policy: Option<&NotebookRoutePolicy>,
+    item_start: usize,
+) -> Option<NotebookTaskRouteError> {
+    let (TransferScan::Valid { sources, .. }
+    | TransferScan::Refused { sources, .. }) = scan
+    else {
+        return None;
+    };
+    super::notebook::first_notebook_task_route(
+        policy,
+        sources.iter().map(|source| {
+            (source.route.as_str(), Some((source.start, source.end)))
+        }),
+        item_start,
+    )
+    .or_else(|| {
+        let TransferScan::Valid { destination, .. } = scan else {
+            return None;
+        };
+        let route = &destination.route;
+        matches!(
+            policy?.lookup(route, item_start),
+            NotebookRouteLookup::UsedBeforeCreated { .. }
+        )
+        .then(|| {
+            super::notebook::notebook_task_route_error(
+                policy,
+                route,
+                Some((destination.start, destination.end)),
+                item_start,
+            )
+        })
+        .flatten()
+    })
 }
 
 /// The first item in `raw_text` whose destination `>` cannot add to, as its
@@ -101,85 +207,110 @@ pub(crate) fn first_refused_transfer(
     })
 }
 
-/// Name the destination's note type and the plain capture that writes there.
-fn refuse_destination(
+enum Judgement {
+    Accept,
+    /// `@name/…` where `name` is no album.
+    NoAlbum,
+    Refuse(&'static str, String),
+}
+
+/// Judge a destination by the note it names. The wording is the merge
+/// engine's own, which refuses the same notes for `bob task merge`.
+fn judge_destination(
     destination: &Token<'_>,
-    kind: Option<TransferDestinationKind>,
-    item_start: usize,
+    line: &TransferScan,
+    is_notebook: impl Fn(&str) -> bool,
     record_policy: Option<&RecordRoutePolicy>,
     notebook_policy: Option<&NotebookRoutePolicy>,
-) -> Option<(&'static str, String)> {
-    if let Some(record) = super::record::record_destination(
-        destination.text,
-        (destination.start, destination.end),
-        record_policy,
-    ) {
-        return Some(match record {
-            RecordDestination::Record {
-                address,
-                creates: true,
-            } => (
+) -> Judgement {
+    let Some(rest) = destination.text.strip_prefix('@') else {
+        return Judgement::Accept;
+    };
+    if let Some((album, record)) = split_record_address(rest) {
+        let range = (destination.start, destination.end);
+        let folder = album.to_ascii_lowercase();
+        if let Some(message) = refusals::kept_folder(&folder) {
+            return Judgement::Refuse(
                 TRANSFER_DESTINATION_RECORD_CODE,
-                format!(
-                    "`>` cannot add to a record yet; start one with plain capture: `<title> {address}`"
-                ),
-            ),
-            RecordDestination::Record { address, .. } => (
-                TRANSFER_DESTINATION_RECORD_CODE,
-                format!(
-                    "`>` cannot add to a record yet; write the note with plain capture: `<text> {address}`"
-                ),
-            ),
-            RecordDestination::Refused { code, message } => (code, message),
-        });
+                message,
+            );
+        }
+        return match super::record::album_destination(
+            album,
+            range,
+            record_policy,
+        ) {
+            None => Judgement::NoAlbum,
+            Some(Err((code, message))) => Judgement::Refuse(code, message),
+            Some(Ok(())) => judge_record(&folder, record, line),
+        };
     }
-    let rest = destination.text.strip_prefix('@')?;
-    let route = rest.split(['/', '#', '+', ':', '^', '!']).next()?;
-    if rest[route.len()..].starts_with('/') || !super::is_route_token(route) {
-        return None;
+    let end = rest.find(['#', '+', ':', '^', '!', '/']);
+    let route = &rest[..end.unwrap_or(rest.len())];
+    if !super::is_route_token(route) {
+        return Judgement::Accept;
     }
     let note = route.to_ascii_lowercase();
-    if notebook_policy
-        .is_some_and(|policy| policy.is_visible(route, item_start))
-    {
-        let address = match kind {
-            Some(
-                TransferDestinationKind::Section
-                | TransferDestinationKind::Task,
-            ) => destination.text.to_string(),
-            _ => format!("@{note}"),
-        };
-        return Some((
-            TRANSFER_DESTINATION_NOTEBOOK_CODE,
-            format!(
-                "{note} is a notebook, and `>` cannot add to one yet; write the note with plain capture: `<text> {address}`"
-            ),
-        ));
-    }
     let taskless = notebook_policy.and_then(|policy| policy.taskless(route));
     if taskless == Some(TasklessNote::Album)
         || record_policy.is_some_and(|policy| policy.is_album_route(route))
     {
-        return Some((
+        return Judgement::Refuse(
             TRANSFER_DESTINATION_ALBUM_CODE,
-            format!(
-                "{note} is an album, and `>` cannot add to its records yet; start a record with plain capture: `<title> @{note}/`"
-            ),
-        ));
+            refusals::album(&note),
+        );
     }
-    if taskless == Some(TasklessNote::Prose) {
-        let address = match kind {
-            Some(TransferDestinationKind::Section) => {
-                destination.text.to_string()
-            }
-            _ => format!("@{note}#<section>"),
-        };
-        return Some((
+    let names_section = matches!(
+        line,
+        TransferScan::Incomplete {
+            need: TransferNeed::Section,
+            ..
+        }
+    ) || matches!(
+        line,
+        TransferScan::Valid { destination, .. }
+            if destination.kind == TransferDestinationKind::Section
+    );
+    if taskless == Some(TasklessNote::Prose) && !names_section {
+        return Judgement::Refuse(
             TRANSFER_DESTINATION_PROSE_CODE,
-            format!(
-                "{note} is a prose note, and `>` cannot add to one yet; write there with plain capture: `<text> {address}`"
-            ),
-        ));
+            refusals::prose(&note),
+        );
     }
-    None
+    let names_drawer = matches!(
+        line,
+        TransferScan::Incomplete {
+            need: TransferNeed::Drawer,
+            ..
+        }
+    ) || matches!(
+        line,
+        TransferScan::Valid { destination, .. }
+            if destination.kind == TransferDestinationKind::Drawer
+    );
+    if names_drawer && is_notebook(route) {
+        return Judgement::Refuse(
+            TRANSFER_DESTINATION_NOTEBOOK_CODE,
+            refusals::notebook_drawer(&note),
+        );
+    }
+    Judgement::Accept
+}
+
+/// Judge what follows `@album/`.
+fn judge_record(album: &str, record: &str, line: &TransferScan) -> Judgement {
+    let stem = record
+        .split(['#', '+', ':', '!'])
+        .next()
+        .unwrap_or_default();
+    let message = if stem.starts_with('^') {
+        refusals::NEW_RECORD.to_string()
+    } else if super::record::is_tracks_route_tail(stem) {
+        refusals::track(album, stem)
+    } else if matches!(line, TransferScan::Invalid { .. }) {
+        refusals::record_task(album, stem)
+    } else {
+        return Judgement::Accept;
+    };
+    Judgement::Refuse(TRANSFER_DESTINATION_RECORD_CODE, message)
 }

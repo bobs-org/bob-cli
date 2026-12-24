@@ -576,7 +576,7 @@ fn is_update_stem_token(stem: &str) -> bool {
 /// `tracks` or `tracks/…` (first segment `tracks`, case-insensitive).
 /// Callers only invoke this for usable album routes, so a non-album
 /// folder named `tracks` never reaches here.
-fn is_tracks_route_tail(tail: &str) -> bool {
+pub(super) fn is_tracks_route_tail(tail: &str) -> bool {
     let first = tail.split('/').next().unwrap_or("");
     first.eq_ignore_ascii_case("tracks")
 }
@@ -851,59 +851,30 @@ pub(super) fn opens_with_record_route(
     )
 }
 
-/// What a `>` destination spelled `@dir/…` names.
-pub(super) enum RecordDestination {
-    /// A record of a usable album, by the address plain capture takes.
-    Record { address: String, creates: bool },
-    /// An album that cannot be used until something else is fixed.
-    Refused { code: &'static str, message: String },
-}
-
-/// Resolve a `@dir/…` destination token against the album policy. Returns
-/// `None` when `dir` is not an album, so the scan's own refusal stands.
-pub(super) fn record_destination(
-    text: &str,
+/// Whether a `>` destination spelled `@dir/…` is in an album that takes
+/// records, or the code and message of an album that cannot be used until
+/// something else is fixed. `None` when `dir` is not an album.
+pub(super) fn album_destination(
+    dir: &str,
     range: (usize, usize),
     policy: Option<&RecordRoutePolicy>,
-) -> Option<RecordDestination> {
-    let (dir, tail) = text.strip_prefix('@')?.split_once('/')?;
-    if !is_route_token(dir) {
-        return None;
-    }
+) -> Option<Result<(), (&'static str, String)>> {
     let route = RecordRouteToken {
         dir: dir.to_ascii_lowercase(),
         stem: RecordRouteStem::None,
         range,
     };
     match resolve_record_route(&route, policy?) {
-        RouteResolution::Configured => {}
+        RouteResolution::Configured => Some(Ok(())),
         RouteResolution::Refused(RecordClaim::Refused {
             code,
             message,
             ..
         }) if code != RECORD_FOLDER_NOT_RECORD_CODE => {
-            return Some(RecordDestination::Refused { code, message });
+            Some(Err((code, message)))
         }
-        RouteResolution::Refused(_) | RouteResolution::Literal => return None,
+        RouteResolution::Refused(_) | RouteResolution::Literal => None,
     }
-    // Anything glued after the stem (`#section`, `+id`) is not part of the
-    // address, and a stem plain capture would refuse falls back to the album.
-    let stem = tail.split(['#', '+', ':', '!']).next().unwrap_or_default();
-    let (stem, creates) = match stem.strip_prefix('^') {
-        Some(new) if is_valid_record_stem(new) => (stem, true),
-        None if is_addressable_update_stem(stem) => (stem, false),
-        _ => ("", true),
-    };
-    let (stem, creates) = if is_tracks_route_tail(stem.trim_start_matches('^'))
-    {
-        ("", true)
-    } else {
-        (stem, creates)
-    };
-    Some(RecordDestination::Record {
-        address: format!("@{}/{stem}", route.dir),
-        creates,
-    })
 }
 
 /// Classify one capture item as a record creation or a record-path

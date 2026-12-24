@@ -21,6 +21,7 @@ pub(super) fn attach(error: &mut CaptureError, request: &CaptureRequest) {
             | "incomplete_transfer_block_id"
             | "incomplete_transfer_drawer"
             | "incomplete_transfer_section"
+            | "incomplete_transfer_record"
     ) {
         return;
     }
@@ -82,6 +83,13 @@ pub(super) fn attach(error: &mut CaptureError, request: &CaptureRequest) {
             "merge into a note section",
             Some(TransferNeed::Section),
         ),
+        (
+            "@album/record",
+            "merge",
+            "merge into a record",
+            Some(TransferNeed::Record),
+        ),
+        ("@notebook", "merge", "merge into a notebook", None),
     ]
     .into_iter()
     .map(|(form, verb, text, active_need)| {
@@ -118,6 +126,7 @@ fn incomplete_code(need: TransferNeed) -> &'static str {
         TransferNeed::BlockId => "incomplete_transfer_block_id",
         TransferNeed::Drawer => "incomplete_transfer_drawer",
         TransferNeed::Section => "incomplete_transfer_section",
+        TransferNeed::Record => "incomplete_transfer_record",
     }
 }
 
@@ -127,6 +136,7 @@ fn pending_need(need: TransferNeed) -> &'static str {
         TransferNeed::Task | TransferNeed::BlockId => "block_id",
         TransferNeed::Drawer => "drawer",
         TransferNeed::Section => "section",
+        TransferNeed::Record => "record",
     }
 }
 

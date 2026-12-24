@@ -9,12 +9,23 @@ use chrono::NaiveDate;
 
 use super::batch_move::{apply_batch_move, BatchMoveError};
 use super::*;
-use crate::native::capture_language::transfer as lexer;
-use crate::native::task_move::{
-    IdCollisionPolicy, MovePlacement, MoveRequest, MoveSelector, PlanError,
-    VaultSnapshot,
-};
 use crate::native::vault_links::{target_to_markdown_path, NoteIndex};
+use crate::native::{
+    agent_signature::AgentSignature,
+    albums::{index::IndexState, parse_album_declaration},
+    capture_language::transfer as lexer,
+    capture_record::{AlbumIndexEdit, CaptureRecordContext},
+    records::FolderIndex,
+    task_locator::TaskLocator,
+    task_merge::{
+        note_holds_tasks, record_album_folder, settle_container,
+        MergeContainer, MergeOutcome, MergeRecord,
+    },
+    task_move::{
+        IdCollisionPolicy, MovePlacement, MoveRequest, MoveSelector, PlanError,
+        VaultSnapshot,
+    },
+};
 
 pub(super) const TRANSFER_OVERLAPPING_SOURCES_CODE: &str =
     "transfer_overlapping_sources";
@@ -78,6 +89,7 @@ pub(super) fn plan_transfer_item(
     parsed_item: ParsedCaptureItem,
     today: NaiveDate,
     planner: &mut CaptureBatchPlanner,
+    record_context: &mut CaptureRecordContext,
     warnings: &mut Vec<CaptureWarning>,
     ctx: &DependencyContext,
 ) -> Result<PlannedCaptureItem, CaptureError> {
@@ -94,18 +106,39 @@ pub(super) fn plan_transfer_item(
             ));
         }
     };
-    let is_move = destination.kind == lexer::TransferDestinationKind::Note;
+    // A bare `@note` is spelled the same for every kind of note, so the note
+    // decides: tasks move into an area or project and merge into the rest.
+    let move_snapshot = if destination.kind
+        == lexer::TransferDestinationKind::Note
+    {
+        let snapshot =
+            super::batch_move::destination_snapshot(&request.bob_dir, planner)?;
+        let path = resolve_destination(&snapshot, &destination)?;
+        snapshot
+            .notes
+            .get(&path)
+            .is_none_or(|contents| note_holds_tasks(contents))
+            .then_some(snapshot)
+    } else {
+        None
+    };
+    let is_move = move_snapshot.is_some();
     // Resolve every source before mutation; aliases and overlapping blocks refuse
     // as a whole. Merge snapshots also guard the scanned membership and bytes.
-    let snapshot = if is_move {
-        super::batch_move::destination_snapshot(&request.bob_dir, planner)?
-    } else {
-        super::relations_merge::load_staged_snapshot(planner, &request.bob_dir)?
+    let snapshot = match move_snapshot {
+        Some(snapshot) => snapshot,
+        None => super::relations_merge::load_staged_snapshot(
+            planner,
+            &request.bob_dir,
+        )?,
     };
-    let dest_path = resolve_transfer_note(&snapshot, &destination.route)
-        .map_err(|error| {
-            CaptureError::usage_code(error.to_string(), error.code())
-        })?;
+    // The merge engine finds a record itself, to offer the nearest name.
+    let mut dest_path =
+        if destination.kind == lexer::TransferDestinationKind::Record {
+            PathBuf::from(format!("{}.md", destination.route))
+        } else {
+            resolve_destination(&snapshot, &destination)?
+        };
     let mut resolved_sources = Vec::with_capacity(sources.len());
     for source in &sources {
         let path = resolve_transfer_note(&snapshot, &source.route).map_err(
@@ -138,8 +171,7 @@ pub(super) fn plan_transfer_item(
             ));
         }
     }
-    let dest_display = super::dependencies::display_relative(&dest_path);
-    let dest_absolute = request.bob_dir.join(&dest_path);
+    let mut dest_display = super::dependencies::display_relative(&dest_path);
     let item_number = parsed_item.index + 1;
     let mut relation_merge_output = RelationMergeOutput::default();
     let mut moves = Vec::new();
@@ -238,10 +270,6 @@ pub(super) fn plan_transfer_item(
             }
         }
     } else {
-        use crate::native::{
-            task_locator::TaskLocator, task_merge::MergeContainer,
-        };
-
         let locator = |path: &Path, id: &str| TaskLocator {
             note: path.with_extension("").to_string_lossy().replace('\\', "/"),
             block_id: id.to_string(),
@@ -249,9 +277,13 @@ pub(super) fn plan_transfer_item(
         // The transfer adapter owns `>` destination parsing and its special
         // refusal. The explicit engine below only receives a resolved
         // container, which lets `<` share the same merge behavior later.
+        use lexer::TransferDestinationKind as Kind;
+        let note = dest_path
+            .with_extension("")
+            .to_string_lossy()
+            .replace('\\', "/");
         let target = match destination.kind {
-            lexer::TransferDestinationKind::Task
-            | lexer::TransferDestinationKind::Drawer => {
+            Kind::Task | Kind::NoteBullet | Kind::Drawer => {
                 let id = destination
                     .block_id
                     .as_deref()
@@ -277,25 +309,43 @@ pub(super) fn plan_transfer_item(
                     MergeContainer::Task(task)
                 }
             }
-            lexer::TransferDestinationKind::Section => {
-                MergeContainer::Section {
-                    note: dest_path
-                        .with_extension("")
-                        .to_string_lossy()
-                        .replace('\\', "/"),
-                    selector: capture_language::DrawerSelector {
-                        text: destination
-                            .section
-                            .clone()
-                            .expect("complete section destination"),
-                        exact: destination.section_exact,
+            Kind::Section | Kind::Record | Kind::Note | Kind::Notebook => {
+                match &destination.section {
+                    Some(section) => MergeContainer::Section {
+                        note,
+                        selector: capture_language::DrawerSelector {
+                            text: section.clone(),
+                            exact: destination.section_exact,
+                        },
                     },
+                    None => MergeContainer::Note { note },
                 }
             }
-            lexer::TransferDestinationKind::Note => {
-                unreachable!("moves dispatch separately")
-            }
         };
+        let note_index = NoteIndex::from_paths(snapshot.notes.keys().cloned());
+        let target = settle_container(&snapshot, &note_index, target);
+        let holds_tasks = snapshot
+            .notes
+            .get(&dest_path)
+            .is_some_and(|contents| note_holds_tasks(contents));
+        if !holds_tasks {
+            // The engine refuses a note before it reads the sources, but a
+            // source that is not there is wrong wherever the task goes.
+            for (source, _) in &resolved_sources {
+                if let Some((code, message)) =
+                    missing_source(&snapshot, &settings, source)
+                {
+                    return Err(CaptureError::usage_code(message, code));
+                }
+            }
+        }
+        let record = RecordFacts::read(
+            &snapshot,
+            &note_index,
+            &target,
+            record_context,
+            warnings,
+        );
         let (output, repairs) = plan_explicit_merge(
             request,
             planner,
@@ -303,9 +353,24 @@ pub(super) fn plan_transfer_item(
             &snapshot,
             &resolved_sources,
             target,
+            record.as_ref(),
             warnings,
         )?;
         relation_merge_output = output;
+        if let Some(record) = &record {
+            if let Some(signer) = record.signed(&relation_merge_output.merges) {
+                record_context.note_signed(signer);
+            }
+            if let Some(edit) =
+                record.album_edit(&snapshot, planner, &request.bob_dir)
+            {
+                record_context.record_album_edit(edit);
+            }
+        }
+        if let Some(merged) = relation_merge_output.merges.first() {
+            dest_path = merged.target.path.clone();
+            dest_display = super::dependencies::display_relative(&dest_path);
+        }
         for file in repairs {
             repaired.insert(
                 file.path,
@@ -337,7 +402,8 @@ pub(super) fn plan_transfer_item(
         &relation_merge_output,
     );
     let created = super::plan::date_string(today);
-    let kind_label = super::plan::capture_kind_label(&parsed_item.parsed.kind);
+    let kind_label = if is_move { "task_move" } else { "task_merge" };
+    let dest_absolute = request.bob_dir.join(&dest_path);
     let route_label = dest_display.clone();
     let route_stem = dest_path
         .with_extension("")
@@ -526,8 +592,6 @@ pub(super) fn merge_task_block_refs(
     settings: &note_tasks::NoteTaskSettings,
     merge_output: &RelationMergeOutput,
 ) -> Vec<TaskBlockRef> {
-    use crate::native::task_merge::MergeOutcome;
-
     let mut scans: HashMap<PathBuf, note_tasks::NoteTaskScan> = HashMap::new();
     let mut refs = Vec::new();
 
@@ -539,7 +603,7 @@ pub(super) fn merge_task_block_refs(
     let Some(first) = merged.first() else {
         return refs;
     };
-    if first.target.kind != "section"
+    if matches!(first.target.kind.as_str(), "task" | "drawer")
         && let Some(block_id) = first.target.block_id.as_deref()
     {
         let path = first.target.path.clone();
@@ -603,7 +667,7 @@ fn transfer_route(path: &Path) -> String {
 pub(super) fn mark_created_merge_targets(
     planner: &CaptureBatchPlanner,
     bob_dir: &Path,
-    records: &mut [crate::native::task_merge::MergeRecord],
+    records: &mut [MergeRecord],
 ) {
     for record in records {
         let Some(block_id) = record.target.block_id.as_deref() else {
@@ -615,6 +679,92 @@ pub(super) fn mark_created_merge_targets(
             record.target.created = true;
         }
     }
+}
+
+fn resolve_destination(
+    snapshot: &VaultSnapshot,
+    destination: &lexer::TransferDestination,
+) -> Result<PathBuf, CaptureError> {
+    resolve_transfer_note(snapshot, &destination.route).map_err(|error| {
+        CaptureError::usage_code(error.to_string(), error.code())
+    })
+}
+
+/// What a merge into a record needs beyond the note snapshot.
+pub(super) struct RecordFacts {
+    album: PathBuf,
+    folder: FolderIndex,
+    signer: Option<AgentSignature>,
+    dated_notes: bool,
+}
+
+impl RecordFacts {
+    /// `None` for every other destination, which then reads nothing.
+    fn read(
+        snapshot: &VaultSnapshot,
+        note_index: &NoteIndex,
+        target: &MergeContainer,
+        record_context: &mut CaptureRecordContext,
+        warnings: &mut Vec<CaptureWarning>,
+    ) -> Option<Self> {
+        let folder = record_album_folder(snapshot, note_index, target)?;
+        let album = PathBuf::from(format!("{folder}.md"));
+        let dated_notes = snapshot
+            .notes
+            .get(&album)
+            .and_then(|contents| parse_album_declaration(&album, contents))
+            .and_then(|declaration| declaration.record_type)
+            .is_some_and(|record_type| record_type.dated_notes);
+        Some(Self {
+            album,
+            folder: record_context.catalog_mut().folder(&folder).clone(),
+            signer: super::record_note::batch_agent(record_context, warnings),
+            dated_notes,
+        })
+    }
+
+    /// The agent, when these merges wrote a note that carries its name.
+    fn signed(&self, merges: &[MergeRecord]) -> Option<&AgentSignature> {
+        let wrote_a_dated_note = self.dated_notes
+            && merges.iter().any(|merge| {
+                matches!(
+                    merge.outcome,
+                    MergeOutcome::Merged | MergeOutcome::Linked
+                ) && merge.target.section.as_deref() == Some("Notes")
+            });
+        self.signer.as_ref().filter(|_| wrote_a_dated_note)
+    }
+
+    /// The album's records index as this merge rewrote it, if it did.
+    fn album_edit(
+        &self,
+        snapshot: &VaultSnapshot,
+        planner: &CaptureBatchPlanner,
+        bob_dir: &Path,
+    ) -> Option<AlbumIndexEdit> {
+        let before = snapshot.notes.get(&self.album)?;
+        let after = planner.peek_text(&bob_dir.join(&self.album))?;
+        (*before != after).then(|| AlbumIndexEdit {
+            relative: self.album.clone(),
+            state: if before.contains("> [!records]") {
+                IndexState::Stale
+            } else {
+                IndexState::Missing
+            },
+            before: before.clone(),
+            after,
+        })
+    }
+}
+
+/// The first bullet that `after` has and `before` lacks.
+fn first_new_bullet(before: &str, after: &str) -> Option<String> {
+    let mut before = before.lines();
+    after
+        .lines()
+        .skip_while(|line| before.next() == Some(*line))
+        .find(|line| line.trim_start().starts_with("- "))
+        .map(str::to_string)
 }
 
 /// Resolve one transfer route against the staged snapshot's vault
@@ -855,7 +1005,8 @@ pub(super) fn plan_explicit_merge(
     ctx: &DependencyContext,
     snapshot: &VaultSnapshot,
     sources: &[(lexer::TransferSource, PathBuf)],
-    target: crate::native::task_merge::MergeContainer,
+    target: MergeContainer,
+    record: Option<&RecordFacts>,
     warnings: &mut Vec<CaptureWarning>,
 ) -> Result<
     (
@@ -864,13 +1015,10 @@ pub(super) fn plan_explicit_merge(
     ),
     CaptureError,
 > {
-    use crate::native::{
-        task_locator::TaskLocator,
-        task_merge::{
-            names_taskless_note, plan_task_merge_with_selected_freshness,
-            target_is_question, DailyNoteReadState, MergeContext, MergeGesture,
-            MergeRelationPolicy, MergeRequest,
-        },
+    use crate::native::task_merge::{
+        plan_task_merge_with_selected_freshness, target_is_question,
+        transfer_copy, DailyNoteReadState, MergeContext, MergeGesture,
+        MergeRelationPolicy, MergeRequest,
     };
     let locator = |path: &Path, id: &str| TaskLocator {
         note: path.with_extension("").to_string_lossy().replace('\\', "/"),
@@ -882,23 +1030,15 @@ pub(super) fn plan_explicit_merge(
         .map_err(|error| CaptureError::io(error.to_string()))?
         .to_path_buf();
     let note_index = NoteIndex::from_paths(snapshot.notes.keys().cloned());
-    // Section cards and signing cover area and project sections only.
-    if names_taskless_note(snapshot, &note_index, &target) {
-        return Err(CaptureError::usage_code(
-            "> cannot add to a record, notebook, or prose note yet; use `bob task merge -i NOTE -s SECTION`",
-            "merge_note_unsupported",
-        ));
-    }
     let drawers = capture_drawers::load_drawer_catalog(&request.bob_dir)
         .unwrap_or_default();
     // A task target this draft created is the merged req's creation
     // session: its new req head stays plain.
     let target_born_in_gesture = match &target {
-        crate::native::task_merge::MergeContainer::Task(locator) => planner
-            .task_was_created(
-                &request.bob_dir.join(format!("{}.md", locator.note)),
-                &locator.block_id,
-            ),
+        MergeContainer::Task(locator) => planner.task_was_created(
+            &request.bob_dir.join(format!("{}.md", locator.note)),
+            &locator.block_id,
+        ),
         _ => false,
     };
     let sources = sources
@@ -934,8 +1074,10 @@ pub(super) fn plan_explicit_merge(
             linked_from_mentions: ctx.linked_from_mentions_enabled(),
         },
         successor_labels: ctx.successor_labels(),
-        signer: None,
-        record_folder: None,
+        signer: record
+            .and_then(|record| record.signer.as_ref())
+            .map(|signer| signer.name.as_str()),
+        record_folder: record.map(|record| &record.folder),
     };
     let merge_request = MergeRequest {
         sources,
@@ -951,15 +1093,14 @@ pub(super) fn plan_explicit_merge(
         selection: request.selection.clone(),
     };
     let stamp_selected_target_fresh = match &merge_request.target {
-        crate::native::task_merge::MergeContainer::Task(locator)
-        | crate::native::task_merge::MergeContainer::Drawer(locator, _) => {
+        MergeContainer::Task(locator) | MergeContainer::Drawer(locator, _) => {
             let target_path =
                 request.bob_dir.join(format!("{}.md", locator.note));
             !planner.task_was_created(&target_path, &locator.block_id)
         }
-        crate::native::task_merge::MergeContainer::Section { .. }
-        | crate::native::task_merge::MergeContainer::Note { .. }
-        | crate::native::task_merge::MergeContainer::NoteBullet(_) => true,
+        MergeContainer::Section { .. }
+        | MergeContainer::Note { .. }
+        | MergeContainer::NoteBullet(_) => true,
     };
     let mut plan = plan_task_merge_with_selected_freshness(
         snapshot,
@@ -993,19 +1134,29 @@ pub(super) fn plan_explicit_merge(
     warnings.extend(plan.warnings.into_iter().map(CaptureWarning::Text));
     // Section destinations render as section_blocks, which carry no line
     // origins. Task and drawer targets render as task_blocks with origins.
-    let merge_line_origins = match &merge_request.target {
-        crate::native::task_merge::MergeContainer::Section { .. }
-        | crate::native::task_merge::MergeContainer::Note { .. }
-        | crate::native::task_merge::MergeContainer::NoteBullet(_) => {
-            Vec::new()
-        }
-        _ => plan.merge_line_origins,
+    let merge_line_origins = if merge_request.target.is_note() {
+        Vec::new()
+    } else {
+        plan.merge_line_origins
     };
+    let landed_line = plan
+        .records
+        .first()
+        .map(|record| &record.target)
+        .filter(|target| target.note_kind.is_some())
+        .and_then(|target| {
+            first_new_bullet(
+                snapshot.notes.get(&target.path)?,
+                plan.postimages.get(&target.path)?,
+            )
+        });
     Ok((
         RelationMergeOutput {
+            transfer_copy: transfer_copy(&plan.records),
             merges: plan.records,
             offer_rows,
             merge_line_origins,
+            landed_line,
         },
         plan.repaired_files,
     ))

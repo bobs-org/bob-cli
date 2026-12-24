@@ -9613,10 +9613,12 @@ bob capture '@inbox+bench @work+pgdump > @db'
 bob capture '@inbox+bench @work+pgdump > @db+upgrade'
 bob capture '@inbox+bench > @db+upgrade#future-work'
 bob capture '@mac_inbox+ws-proto > @dev#future-work'
+bob capture '@dev+ref-disks > @question/disk_life'
+bob capture '@dev+noodle > @lab#ideas'
 ```
 
-The destination decides the verb. A bare note moves; a task, drawer, or
-section merges (see [Merging tasks](task-merge.md)).
+The destination decides the verb. A bare area or project moves the task, and
+anything else merges it (see [Merging tasks](task-merge.md)).
 
 | Destination | Verb | Effect |
 | --- | --- | --- |
@@ -9625,25 +9627,46 @@ section merges (see [Merging tasks](task-merge.md)).
 | `@c+id#drawer` | Merge into drawer | Each source merges into that task's drawer by normalized key (`#future-work` matches `FUTURE WORK`; quoted `#”...”` selectors allow spaces). Stored task drawers use whole-bold headers. On a `^prj` task the drawer is an `##` section. Missing drawers are created; near-duplicates are refused. |
 | `@c#section` | Merge into section | Each source merges into that note's `##` section, created in Title Case when missing. Works on area and project notes. A [reading task](task-merge.md#readings) is linked instead: the section gets one link to its reference, and the task stays open and unchanged. |
 
-Other notes hold no tasks, and `>` cannot add to them yet. A line that names one
-is refused before anything is written:
+Records, notebooks, and prose notes hold no tasks, so a task lands there as
+plain notes. Each destination is spelled as plain capture spells it, and the
+notes go where plain capture puts them:
 
-| Destination | Code | Write there with |
+| Destination | Verb | Effect |
 | --- | --- | --- |
-| `@album/record`, `@album/`, `@album/^new` | `transfer_destination_record` | `<text> @album/record`, or `<title> @album/` for a new record |
-| `@album` | `transfer_destination_album` | `<title> @album/` |
-| `@notebook`, `@notebook#section`, `@notebook+note` | `transfer_destination_notebook` | `<text> @notebook` |
-| `@prose`, `@prose#section` | `transfer_destination_prose` | `<text> @prose#section` |
+| `@album/record` | Merge into record | Each source becomes a note in the record's `## Notes`, dated and signed when the album [dates its notes](records.md#the-note-bob-writes). |
+| `@album/record#section` | Merge into section | Each source becomes a plain note in that section, created when missing. |
+| `@notebook` | Merge into notebook | Each source becomes a top-level note with its `[created::…]` stamp. |
+| `@notebook#section` | Merge into section | The same note in that section, created when missing. |
+| `@notebook+note` | Merge beneath a note | Each source goes beneath that note, with no stamp. |
+| `@prose#section` | Merge into section | Each source becomes a plain bullet in that section, created when missing. |
 
-When a source of such a line does not exist, `bob capture` reports the missing
-source instead (`task_not_found` or `move_missing_note`).
+The task's notes follow it, nested beneath the new note. A checkbox among them
+becomes a plain bullet there and stays a checkbox on the retired task. A
+[reading task](task-merge.md#readings) is linked and stays open.
+[Merge tasks into notes](task-merge.md#notes) is the full contract.
+
+These destinations are refused before anything is written:
+
+| Destination | Code | Name instead |
+| --- | --- | --- |
+| `@album` | `transfer_destination_album` | One of its records, `@album/record` |
+| `@album/^new` | `transfer_destination_record` | A record that exists; `>` creates none |
+| `@album/track`, `@album/record+id`, `@ref/…`, `@done/…` | `transfer_destination_record` | A record, or one of its sections |
+| `@album/record` with no such record | `record_not_found` | The nearest record, which the message offers |
+| `@prose`, `@prose+id` | `transfer_destination_prose` | A section, `@prose#section` |
+| `@notebook+note#drawer` | `transfer_destination_notebook` | The note or a section |
+| `@notebook+note` with no such note | `notebook_parent_not_found` | The nearest note |
+| A reference, daily, bank, mail, archive, or untyped note | `merge_note_unsupported` | A task or section of the note's home |
+
+When a source of a refused line does not exist, `bob capture` reports the
+missing source instead (`task_not_found` or `move_missing_note`).
 
 A transfer claims its line before notebook, record, and target-run parsing,
 whatever its destination, so it never becomes a note, never fans out, and
 never runs Ensure Next. One source is enough. Once claimed, a malformed or
 partial right-hand side never becomes note text: it is an `incomplete` draft
-(needing `transfer_destination`, `task_parent`, `block_id`, `drawer`, or
-`section`) or a teaching error with an exact byte range. A terminal `> +` or
+(needing `transfer_destination`, `task_parent`, `block_id`, `drawer`, `section`,
+or `record`) or a teaching error with an exact byte range. A terminal `> +` or
 `> +query` opens the vault-wide task picker for a merge target. Accepting a row
 inserts its `@route+id`; `bob capture` refuses the unresolved selector.
 
@@ -9685,11 +9708,11 @@ existing pick semantics.
 When a `--dry-run -f json` fails because a transfer destination is unfinished,
 the ordinary failure envelope also includes `transfer_pending`. Its 1-based
 `item` identifies the failing transfer in a multi-item draft; `need` is
-`transfer_destination`, `block_id`, `drawer`, or `section`; and `sources` lists
-each typed source with its resolved `path`, `line`, `title`, and task status.
+`transfer_destination`, `block_id`, `drawer`, `section`, or `record`; and
+`sources` lists each typed source with its resolved `path`, `line`, `title`, and task status.
 A source that cannot resolve has an `error: {code, message}` instead. `forms`
-lists the note, task, drawer, and section destination spellings, with `active`
-marking the form currently being completed. The payload is read-only and only
+lists the note, task, drawer, section, record, and notebook destination
+spellings, with `active` marking the form currently being completed. The payload is read-only and only
 appears on dry-run JSON failures; human output and live failures keep their
 existing shape.
 
@@ -9697,22 +9720,41 @@ Human output prints `↪ Moved N tasks into <note> › Tasks` for moves and
 `⤵ merged N tasks into “<target>”` for merges (with `Would move` / `would
 merge` under `--dry-run`; `linked N readings in “<target>”` for readings sent
 to a section), plus per-task lines, dependent repoints,
-prerequisite warnings, and offer rows. `capture-parse -f json` reports mode
+prerequisite warnings, and offer rows. A merge into a record, notebook, or prose
+note names the note, then lists each source and what becomes of it:
+
+```text { .no-copy title="Output" }
+⤵ Merge 1 task into 📓 Lab › Ideas  lab.md
+   Try the noodle place  dev.md:8 · Ready → Cancelled · 2 notes copied
+   ℹ 1 checkbox becomes a plain bullet
+```
+
+The live run says `Merged`, a reading says `Link` or `Linked`, and a second run
+says `Already merged into …`.
+
+`capture-parse -f json` reports mode
 `task_move` or `task_merge` with an additive `transfer` object (`sources[]`
 with `start`, `end`, `marker`, `route`, `block_id`; `arrow` with `start`,
-`end`; `destination` with `start`, `end`, `kind: note|task|drawer|section`,
+`end`; `destination` with `start`, `end`,
+`kind: note|task|drawer|section|notebook|note_bullet`,
 plus `route`, `block_id`, `drawer`, or `section`), `transfer_source`,
 `transfer_arrow`, and `transfer_destination` spans, and the legacy
-`route`/`block_id` fields describing the destination. `bob capture -f json`
+`route`/`block_id` fields describing the destination. A record's `route` is
+`album/record`, its kind is always `section`, and a bare record has no `section`
+key. Only a bare area or project is `task_move`. `bob capture -f json`
 adds `moves[]` (the `bob task move` record shape, including `destination_line`,
 `destination_section`, `status_symbol`, and `status_name`) or `merges[]` (the
 merge record shape with status names, target status, container-created flags,
 and Bob-authored `consequences[]` sentences) plus item `merge_offers` (the
 merge hand-off offer rows, omitted when empty) and `repaired_files[]`;
-ordinary items omit the empty fields. Merge-only offers get their own Pull-In
+ordinary items omit the empty fields. When the destination is a record,
+notebook, or prose note, or a source is a reading, the item adds
+`transfer_copy: {action, preview, committed, unchanged}`: Bob's button (`Merge`
+or `Link`) and the headline for before the capture, after it, and a run with
+nothing left to do. Merge-only offers get their own Pull-In
 copy (`Link “T” in place of “S”` / `Link “T” in place of N merged tasks`), and
 the CLI's dependent rows print titles from `consequences`.
-`capture-parse` and `capture-complete` report grammar revision 61. Grammar 61 lets a `>` transfer line claim its item before notebooks and records do, and refuses record, album, notebook, and prose destinations by name; `@a+x > @album/record` used to file the whole line as a note in that record. Grammar 60 makes whole-draft `/query` and `//query` ordinary capture text, which earlier grammars refused as Go To searches; [`capture-complete --goto`](#capture-complete-goto) serves those rows instead. It also changes two typing aliases at an empty item start: `/` types `#` and `\` types `%`, as they do everywhere else. Grammar 59 lets a [tag](#tags) and one [recipe edit](#sase-recipes) share an item with notes for the same `@route+id` task. Earlier grammars refused the pair. A finished existing-task item that still can't take its tag shows `task_tag_not_applicable`. Grammar 58 lets a `!note:block-id` that names a question task take [answer bullets](questions.md#drafts); bullets under every other task stay `invalid_task_complete`. Grammar 57 adds a final `*` to the live `%c` spellings: `%c*` asks an editor to [read the clipboard now](#expand-a-clip-while-you-type). Its span reports `clip.source: "pending"`, and one that was never expanded is a `clip_not_expanded` error. Earlier grammars refused it as `unknown_directive`. Grammar 56 adds [saved clips](#saved-clips): `%c:<name>` and `%c:<name>!`, refused as `unknown_directive` before. Every complete `%c` span also carries `clip: {source, file, count?}`. Grammar 55 adds the `!` file modifier to `%c` and `%c<N>`: `%c!` saves the clipboard text [as a linked file](#clipboard-as-a-file). Its `directive` span covers the whole token, and `count` still reports only N ≥ 2. Earlier grammars refused it as `unknown_directive`. Grammar 54 lets `%sase:<machine>` name a configured machine, reported as a `sase_machine` span, and leaves the recipe after its one separating space. With two or more configured machines, typing `%sa` or picking its CAPTURE AS row stops at the colon, where the [MACHINE menu](#machine-menu) opens. Grammar 53 admits draft-local reference targets: `&`, `*`, `~`, and `~~` accept `-` for the previous task item and `^id` for a named draft task, reported as `draft_ref` with the resolved item, text, and span, and a trailing `^id` on a standalone task item without an inline `@route` names the new task. `bob capture` wires draft refs in both directions before any write exactly like the matching explicit locators (referenced tasks mint their `^id` at birth, JSON reports `in_draft` with the draft item, and human previews read `· this capture`). Grammar 53 also retires `#agent_plan` and `#agent_research` from capture, refuses their `%o:` directives with `retired_agent_tag`, and teaches the recipe replacement without rewriting the draft. It also paints `%sase:`, `%sase!`, and unfinished `%sase` as `directive` spans over the marker bytes, expands typing `%sa` on an eligible task line to an empty `%sase:` recipe, and offers that same row from the CAPTURE AS menu after Tag. Grammar 52 accepts `%sase: <tail>` and standalone child ```` ```sase ```` fences as opaque SASE recipe payloads on new tasks, and set/replace/clear edits on an explicit open `@route+id` target. The writer places recipes in Zone 3; dry-run previews include the prior block state and exact changed task rows. `capture-parse` exposes `sase_block_payload` spans over payload bytes only, with zero-based half-open UTF-8 offsets and a `sase_payload_source` mapping for structural indentation and line endings. Completion and rewrites stay inert inside recipe payloads. Grammar 51 admits marker-only `@route+id %o:<tag>` as mode `task_tag`, a guarded tag-only edit of one open existing task. It preserves task status and all other task data; bare `@route+id` remains Ensure Next. Grammar 50 replaces `%o` and `%a` with one `%o:<tag>` task directive (see [Tags](#tags)), which writes a catalog tag onto the new task its line creates in typed order. Bare `%o` no longer writes `#off`: it and an empty `%o:` are incomplete (`needs: ["task_tag"]`; `incomplete_task_tag`, with a `%o:off` rewrite on bare `%o`). `%a` refuses with `retired_agent_marker` and rewrites to `%o:agent`. The `off_clock` and `agent_request` spans become `task_tag_sigil` plus `task_tag`, and the new codes are `tag_not_configured`, `tag_bob_owned`, `incomplete_task_tag`, `retired_agent_marker`, `retired_agent_tag`, `tag_conflict`, and `misplaced_task_tag`. Grammar 49 adds the `%a` agent request task directive, which writes `#agent` onto the new task its line creates (previously `%a` was an unknown directive), and reserves the exact `#agent`, `#agent_plan`, and `#agent_research` tags at the item edge so they are never task types. Grammar 48 makes an exact `+stem` at the token end open with no row selected and returns record-ref `group` as a label with a separate `group_key`. Grammar 47 claims first-level record `- #selector` section groups, reports their `record_section` spans and needs, and resolves or creates the matching record H2; `/` aliases this menu at the bullet start. Grammar 46 recognizes configured single-digit route scopes at ordinary local route slots, reports `route_scope` spans needing a route, and refuses unresolved scopes before capture writes. Grammar 45 claims `record_ref` for `+` on record note text before `task_parent`, gives `,` its own `record_ref` alias id, and stops the task-type, `/`, and `=` relation menus from opening on record note text. Grammar 44 admits `+stem` record refs in record note text; previously a `+` token there was `record_marker_unsupported`. Grammar 43 restores whole-draft `/query` and `//query` as Go To and makes `\query` and `\\query` ordinary capture text. The item-start alias keys are rewrite-only: an empty task-item start's `\` types `#` and `.` types `@`; `/` is not an alias at an empty task-item start (see the Sigil alias section below). Grammar 42 moved Go To Tasks to a whole-draft `\` and Go To Notes to `\\`, retired slash queries, and made an empty-item-start `/` type `#`. Grammar 41 scopes `%c` to its physical line: every line's clipboard request files beneath its own anchor, and a bullet holding only `%c` is a slot the clipboard rows replace; previously `%c` was item-wide and every child site folded onto the parent line. Grammar 40 admits the inline Work Log star `x * <text>` (and the incomplete `x *`) on close and past lines; previously a leading `*` was a stray-marker error and a lone trailing one opened the Blocks picker. Grammar 39 admits all-link tails (`@route:id` or `^route:id`) on past recording parent lines, with route and block-ID spans in the editor. Link-local session modifiers are refused; Work Log text stays in authored child bullets. Grammar 38 admits four-digit clock pins (`x=~HHMM` / `x=~HHMM+`) on past recordings; three-or-more-digit suffixes were previously reserved. Grammar 37 adds the `%o` off-clock task directive, which writes `#off` onto the new task its line creates; previously `%o` was an unknown directive. Grammar 36 adds the fresh `%f` / `%f0` task directives, which previously were unknown. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives, retiring trailing `s:<N>`, `$<N>`, and `z:<when>` with rewrites. Grammar 34 admits authored child bullets under note-less existing-task links as notes, drawers, and requirements. Grammar 33 adds the terminal `%z<when>` task snooze marker. Grammar 32 retires ALL-CAPS drawer structure: plain uppercase bullets remain ordinary content, while `capture-parse` can report the nonblocking `caps_drawer_retired` warning for a catalog-key match. Grammar 31 claims a whole-draft `@route^id` as mode `task_goto` with an additive `goto` payload. Grammar 30 admits whole-bold container drafts for task drawers, project-note sections, `%n` notebook seeds, and record groups; it adds `drawer_marker` and title-only `drawer_bullet` spans. Grammar 29 admits [requirement bullets](#requirement-bullets) with `req_marker` spans and the `req_in_drawer`, `req_parent`, `req_state`, and `req_depth` refusals. Grammar 28 claims whole-draft `//query` as Go To Notes. Grammar 19
+`capture-parse` and `capture-complete` report grammar revision 62. Grammar 62 lets a `>` transfer merge into a record, a notebook, or a prose section, which grammar 61 refused; it adds the destination kinds `notebook` and `note_bullet` and the need `record`. Grammar 61 lets a `>` transfer line claim its item before notebooks and records do, and refuses record, album, notebook, and prose destinations by name; `@a+x > @album/record` used to file the whole line as a note in that record. Grammar 60 makes whole-draft `/query` and `//query` ordinary capture text, which earlier grammars refused as Go To searches; [`capture-complete --goto`](#capture-complete-goto) serves those rows instead. It also changes two typing aliases at an empty item start: `/` types `#` and `\` types `%`, as they do everywhere else. Grammar 59 lets a [tag](#tags) and one [recipe edit](#sase-recipes) share an item with notes for the same `@route+id` task. Earlier grammars refused the pair. A finished existing-task item that still can't take its tag shows `task_tag_not_applicable`. Grammar 58 lets a `!note:block-id` that names a question task take [answer bullets](questions.md#drafts); bullets under every other task stay `invalid_task_complete`. Grammar 57 adds a final `*` to the live `%c` spellings: `%c*` asks an editor to [read the clipboard now](#expand-a-clip-while-you-type). Its span reports `clip.source: "pending"`, and one that was never expanded is a `clip_not_expanded` error. Earlier grammars refused it as `unknown_directive`. Grammar 56 adds [saved clips](#saved-clips): `%c:<name>` and `%c:<name>!`, refused as `unknown_directive` before. Every complete `%c` span also carries `clip: {source, file, count?}`. Grammar 55 adds the `!` file modifier to `%c` and `%c<N>`: `%c!` saves the clipboard text [as a linked file](#clipboard-as-a-file). Its `directive` span covers the whole token, and `count` still reports only N ≥ 2. Earlier grammars refused it as `unknown_directive`. Grammar 54 lets `%sase:<machine>` name a configured machine, reported as a `sase_machine` span, and leaves the recipe after its one separating space. With two or more configured machines, typing `%sa` or picking its CAPTURE AS row stops at the colon, where the [MACHINE menu](#machine-menu) opens. Grammar 53 admits draft-local reference targets: `&`, `*`, `~`, and `~~` accept `-` for the previous task item and `^id` for a named draft task, reported as `draft_ref` with the resolved item, text, and span, and a trailing `^id` on a standalone task item without an inline `@route` names the new task. `bob capture` wires draft refs in both directions before any write exactly like the matching explicit locators (referenced tasks mint their `^id` at birth, JSON reports `in_draft` with the draft item, and human previews read `· this capture`). Grammar 53 also retires `#agent_plan` and `#agent_research` from capture, refuses their `%o:` directives with `retired_agent_tag`, and teaches the recipe replacement without rewriting the draft. It also paints `%sase:`, `%sase!`, and unfinished `%sase` as `directive` spans over the marker bytes, expands typing `%sa` on an eligible task line to an empty `%sase:` recipe, and offers that same row from the CAPTURE AS menu after Tag. Grammar 52 accepts `%sase: <tail>` and standalone child ```` ```sase ```` fences as opaque SASE recipe payloads on new tasks, and set/replace/clear edits on an explicit open `@route+id` target. The writer places recipes in Zone 3; dry-run previews include the prior block state and exact changed task rows. `capture-parse` exposes `sase_block_payload` spans over payload bytes only, with zero-based half-open UTF-8 offsets and a `sase_payload_source` mapping for structural indentation and line endings. Completion and rewrites stay inert inside recipe payloads. Grammar 51 admits marker-only `@route+id %o:<tag>` as mode `task_tag`, a guarded tag-only edit of one open existing task. It preserves task status and all other task data; bare `@route+id` remains Ensure Next. Grammar 50 replaces `%o` and `%a` with one `%o:<tag>` task directive (see [Tags](#tags)), which writes a catalog tag onto the new task its line creates in typed order. Bare `%o` no longer writes `#off`: it and an empty `%o:` are incomplete (`needs: ["task_tag"]`; `incomplete_task_tag`, with a `%o:off` rewrite on bare `%o`). `%a` refuses with `retired_agent_marker` and rewrites to `%o:agent`. The `off_clock` and `agent_request` spans become `task_tag_sigil` plus `task_tag`, and the new codes are `tag_not_configured`, `tag_bob_owned`, `incomplete_task_tag`, `retired_agent_marker`, `retired_agent_tag`, `tag_conflict`, and `misplaced_task_tag`. Grammar 49 adds the `%a` agent request task directive, which writes `#agent` onto the new task its line creates (previously `%a` was an unknown directive), and reserves the exact `#agent`, `#agent_plan`, and `#agent_research` tags at the item edge so they are never task types. Grammar 48 makes an exact `+stem` at the token end open with no row selected and returns record-ref `group` as a label with a separate `group_key`. Grammar 47 claims first-level record `- #selector` section groups, reports their `record_section` spans and needs, and resolves or creates the matching record H2; `/` aliases this menu at the bullet start. Grammar 46 recognizes configured single-digit route scopes at ordinary local route slots, reports `route_scope` spans needing a route, and refuses unresolved scopes before capture writes. Grammar 45 claims `record_ref` for `+` on record note text before `task_parent`, gives `,` its own `record_ref` alias id, and stops the task-type, `/`, and `=` relation menus from opening on record note text. Grammar 44 admits `+stem` record refs in record note text; previously a `+` token there was `record_marker_unsupported`. Grammar 43 restores whole-draft `/query` and `//query` as Go To and makes `\query` and `\\query` ordinary capture text. The item-start alias keys are rewrite-only: an empty task-item start's `\` types `#` and `.` types `@`; `/` is not an alias at an empty task-item start (see the Sigil alias section below). Grammar 42 moved Go To Tasks to a whole-draft `\` and Go To Notes to `\\`, retired slash queries, and made an empty-item-start `/` type `#`. Grammar 41 scopes `%c` to its physical line: every line's clipboard request files beneath its own anchor, and a bullet holding only `%c` is a slot the clipboard rows replace; previously `%c` was item-wide and every child site folded onto the parent line. Grammar 40 admits the inline Work Log star `x * <text>` (and the incomplete `x *`) on close and past lines; previously a leading `*` was a stray-marker error and a lone trailing one opened the Blocks picker. Grammar 39 admits all-link tails (`@route:id` or `^route:id`) on past recording parent lines, with route and block-ID spans in the editor. Link-local session modifiers are refused; Work Log text stays in authored child bullets. Grammar 38 admits four-digit clock pins (`x=~HHMM` / `x=~HHMM+`) on past recordings; three-or-more-digit suffixes were previously reserved. Grammar 37 adds the `%o` off-clock task directive, which writes `#off` onto the new task its line creates; previously `%o` was an unknown directive. Grammar 36 adds the fresh `%f` / `%f0` task directives, which previously were unknown. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives, retiring trailing `s:<N>`, `$<N>`, and `z:<when>` with rewrites. Grammar 34 admits authored child bullets under note-less existing-task links as notes, drawers, and requirements. Grammar 33 adds the terminal `%z<when>` task snooze marker. Grammar 32 retires ALL-CAPS drawer structure: plain uppercase bullets remain ordinary content, while `capture-parse` can report the nonblocking `caps_drawer_retired` warning for a catalog-key match. Grammar 31 claims a whole-draft `@route^id` as mode `task_goto` with an additive `goto` payload. Grammar 30 admits whole-bold container drafts for task drawers, project-note sections, `%n` notebook seeds, and record groups; it adds `drawer_marker` and title-only `drawer_bullet` spans. Grammar 29 admits [requirement bullets](#requirement-bullets) with `req_marker` spans and the `req_in_drawer`, `req_parent`, `req_state`, and `req_depth` refusals. Grammar 28 claims whole-draft `//query` as Go To Notes. Grammar 19
 refuses an operator-only first-line body after an existing-task link start,
 teaching a glued later-start `+` for a single `++[N]` operator. Grammar 18
 treats trailing `+` after a bare start name as later-start timing (`=fix2+`,
@@ -11104,9 +11146,9 @@ Field rules:
 
 #### Transfer section blocks
 
-A successful section transfer merge adds one batch-level `section_blocks`
-entry for its destination section. The key is omitted when there was no
-section merge. The payload uses the task-block line schema and follows
+A successful transfer merge into a section, a notebook, or a notebook's note
+adds one batch-level `section_blocks` entry for that place. The key is omitted
+when there was no such merge. The payload uses the task-block line schema and follows
 first-touch order. A linked reading adds this entry but no `task_blocks` entry,
 because its task does not change:
 
@@ -11131,7 +11173,10 @@ because its task does not change:
 `line` is the 1-based heading line in the final staged note. The section
 diff starts at its heading and ends before the next heading at the same or
 higher level. A newly created H2 has `created: true`, and every line is
-`added`. A re-run whose transfer outcomes are all `unchanged` emits neither
+`added`. For a notebook, `heading` is its title (`📓 Lab`) and the lines are the
+notes above its first `##`. For one of its notes, `heading` is that note's text
+and the lines are the note and what it holds; `line` is where the first of them
+is. A re-run whose transfer outcomes are all `unchanged` emits neither
 transfer task blocks nor section blocks.
 
 #### TODO marks in results {#preview-todos}
@@ -11430,7 +11475,7 @@ bob capture-parse [-f|--format human|json] [-R|--no-ref] [--] [TEXT]...
 
 Reports the authoritative capture grammar's reading of `TEXT` so an editor can
 highlight capture syntax and Obsidian wikilinks while the user is still typing.
-Success JSON includes top-level `grammar: 61` while keeping `schema_version: 1`. Drafts that start with `/`, `//`, or `\` are ordinary capture text.
+Success JSON includes top-level `grammar: 62` while keeping `schema_version: 1`. Drafts that start with `/`, `//`, or `\` are ordinary capture text.
 It shares the tokenizer, terminal-marker extraction, and `@token`
 classification with `bob capture`. Parse consults local metadata but never
 executes the draft; a successful parse does not guarantee a successful
@@ -11459,7 +11504,7 @@ entry's log matches (an unnumbered inline entry becomes a positional bullet
 whose `index` is omitted). The field is omitted when empty, so every other
 draft's JSON stays byte-identical, and the grammar revision is unchanged.
 
-Grammar 61 lets a [`>` transfer](#moving-and-merging-tasks-with) claim its line before notebooks and records, with the diagnostics `transfer_destination_record`, `transfer_destination_album`, `transfer_destination_notebook`, and `transfer_destination_prose`. Grammar 60 makes a whole-draft `/query` or `//query` ordinary capture text. Grammar 59 lets `%o:<tag>` and one SASE recipe edit share an item with [notes for the same `@route+id` task](#tags), as mode `sub_bullet`. It adds the editor diagnostic `task_tag_not_applicable`. Grammar 58 lets a `!note:block-id` that names a question task take [answer bullets](questions.md#drafts). Grammar 57 adds a final `*` to the live `%c` spellings, reported as `clip.source: "pending"` with a `clip_not_expanded` error. Grammar 56 adds the saved clip tokens `%c:<name>` and `%c:<name>!`, and `clip: {source, file, count?}` on every complete `%c` span. Grammar 55 adds the `!` file modifier to `%c` and `%c<N>`. Grammar 41 scopes `%c` to its physical line: every line's clipboard request files beneath its own anchor, and a bullet holding only `%c` is a slot the clipboard rows replace. Grammar 40 admits the inline Work Log star `x * <text>` (and the incomplete `x *`) on close and past lines. Grammar 39 admits all-link tails (`@route:id` or `^route:id`) on past recording parent lines. Grammar 38 admits four-digit clock pins (`x=~HHMM` / `x=~HHMM+`) on past recordings. Grammar 37 adds the `%o` off-clock task directive. Grammar 36 adds the fresh `%f` / `%f0` task directives. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives. Grammar 34 admits authored child bullets under a note-less existing-task link
+Grammar 62 lets a [`>` transfer](#moving-and-merging-tasks-with) merge into records, notebooks, and prose sections, with the destination kinds `notebook` and `note_bullet` and the need `record`. Grammar 61 lets a `>` transfer claim its line before notebooks and records, with the diagnostics `transfer_destination_record`, `transfer_destination_album`, `transfer_destination_notebook`, and `transfer_destination_prose`. Grammar 60 makes a whole-draft `/query` or `//query` ordinary capture text. Grammar 59 lets `%o:<tag>` and one SASE recipe edit share an item with [notes for the same `@route+id` task](#tags), as mode `sub_bullet`. It adds the editor diagnostic `task_tag_not_applicable`. Grammar 58 lets a `!note:block-id` that names a question task take [answer bullets](questions.md#drafts). Grammar 57 adds a final `*` to the live `%c` spellings, reported as `clip.source: "pending"` with a `clip_not_expanded` error. Grammar 56 adds the saved clip tokens `%c:<name>` and `%c:<name>!`, and `clip: {source, file, count?}` on every complete `%c` span. Grammar 55 adds the `!` file modifier to `%c` and `%c<N>`. Grammar 41 scopes `%c` to its physical line: every line's clipboard request files beneath its own anchor, and a bullet holding only `%c` is a slot the clipboard rows replace. Grammar 40 admits the inline Work Log star `x * <text>` (and the incomplete `x *`) on close and past lines. Grammar 39 admits all-link tails (`@route:id` or `^route:id`) on past recording parent lines. Grammar 38 admits four-digit clock pins (`x=~HHMM` / `x=~HHMM+`) on past recordings. Grammar 37 adds the `%o` off-clock task directive. Grammar 36 adds the fresh `%f` / `%f0` task directives. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives. Grammar 34 admits authored child bullets under a note-less existing-task link
 (`@route:id` or `^route:id`) as task notes, drawers, and requirements; link
 closes continue to refuse children. Grammar 33 adds the terminal `%z<when>` task snooze marker. A recognized
 marker adds one full-token `spans[]` entry with `kind: "snooze"`; its
@@ -13578,7 +13623,8 @@ list and adds a `type + to merge` hint warning; `@c+` completes the
 destination note's open tasks minus the typed sources, each row carrying a
 Bob-authored `⤵ merge into` consequence; `@c+id#` completes that task's
 drawers through the usual drawer menu; and `@c#` completes the note's
-eligible `##` sections in document order, then a creation row for an
+eligible `##` sections in document order (`@album/` lists the album's records,
+and `@album/record#` that record's sections), then a creation row for an
 unmatched name, while a strict-prefix or edit-distance-1 near-duplicate
 warns `did you mean \`## …\`?` instead of creating. The arrow, the gaps
 around it, and trailing text past the destination complete nothing. For

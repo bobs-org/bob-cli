@@ -575,6 +575,11 @@ pub(crate) fn section_note_stats(
     stats
 }
 
+/// The text of the notebook note on `line`, at any depth, as menus show it.
+pub(crate) fn notebook_note_text(line: &str) -> String {
+    column_zero_note_text(line.trim_start())
+}
+
 /// The note text behind a column-zero `- `/`* `/`+ ` bullet line,
 /// without Bob's `[created::…]` stamp or trailing `^id`.
 fn column_zero_note_text(line: &str) -> String {

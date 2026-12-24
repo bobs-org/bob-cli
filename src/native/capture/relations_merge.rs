@@ -229,6 +229,7 @@ pub(super) fn plan_relation_merges(
                 merges: plan.records.clone(),
                 offer_rows: Vec::new(),
                 merge_line_origins: plan.merge_line_origins.clone(),
+                ..Default::default()
             };
             reports.task_block_refs.extend(
                 super::transfer::merge_task_block_refs(

@@ -1,7 +1,93 @@
 //! Bob's wording for a whole merge line, shared by `bob task merge` and
 //! capture.
 
-use super::types::{MergeOutcome, MergeRecord};
+use serde::Serialize;
+
+use super::{
+    plan::target_display,
+    types::{MergeOutcome, MergeRecord},
+};
+
+/// What a `>` line does, in words a client shows as they are.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct TransferCopy {
+    /// The button: `Merge` or `Link`.
+    pub(crate) action: &'static str,
+    /// The headline before the capture: `Merge 1 task into 📓 Lab › Ideas`.
+    pub(crate) preview: String,
+    /// The headline after it: `Merged 1 task into 📓 Lab › Ideas`.
+    pub(crate) committed: String,
+    /// The headline when an earlier run already did all of it.
+    pub(crate) unchanged: String,
+}
+
+/// The copy for a merge that `Merge N tasks into “T”` would not describe: the
+/// destination holds no tasks, or a source is a reading. `None` for the rest.
+pub(crate) fn transfer_copy(records: &[MergeRecord]) -> Option<TransferCopy> {
+    let target = &records.first()?.target;
+    let (tasks, readings) = counts(records);
+    if target.note_kind.is_none() && readings == 0 {
+        return None;
+    }
+    let mut place = target_display(target);
+    if target.note_kind.is_none()
+        && let Some(note) = target.path.file_stem()
+    {
+        place = format!("{} › {place}", note.to_string_lossy());
+    }
+    let headline = |merge: &str, link: &str| {
+        let merged = format!("{merge} {}", noun(tasks, "task"));
+        let linked = format!("{link} {}", noun(readings, "reading"));
+        match (tasks, readings) {
+            (_, 0) => format!("{merged} into {place}"),
+            (0, _) => capitalize_first(&format!("{linked} in {place}")),
+            _ => format!("{merged} and {linked} into {place}"),
+        }
+    };
+    let done = match (tasks, readings) {
+        (_, 0) => "merged into",
+        (0, _) => "linked in",
+        _ => "merged and linked in",
+    };
+    Some(TransferCopy {
+        action: if tasks > 0 { "Merge" } else { "Link" },
+        preview: headline("Merge", "link"),
+        committed: headline("Merged", "linked"),
+        unchanged: format!("Already {done} {place}"),
+    })
+}
+
+/// Where a source is and what becomes of it:
+/// `dev.md:8 · Ready → Cancelled · 2 notes copied`.
+pub(crate) fn source_detail(record: &MergeRecord) -> String {
+    let source = &record.source;
+    let fate = match record.outcome {
+        MergeOutcome::Merged => {
+            let notes = match record.moved_notes {
+                0 => "title only".to_string(),
+                count => format!("{} copied", noun(count, "note")),
+            };
+            let was = record.previous_status_name.as_deref().unwrap_or("Open");
+            format!("{was} → Cancelled · {notes}")
+        }
+        MergeOutcome::Linked => {
+            format!("stays {}", record.status_name.as_deref().unwrap_or("open"))
+        }
+        MergeOutcome::Unchanged if record.is_reading => {
+            "already linked".to_string()
+        }
+        MergeOutcome::Unchanged => "already merged".to_string(),
+        MergeOutcome::AlreadyClosed => "already closed".to_string(),
+    };
+    format!("{}:{} · {fate}", source.path.display(), source.line)
+}
+
+pub(super) fn capitalize_first(text: &str) -> String {
+    let mut characters = text.chars();
+    characters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(characters).collect()
+    })
+}
 
 /// What the merge did or would do, up to the destination's name: `merged 2
 /// tasks into`, `would link 1 reading in`.

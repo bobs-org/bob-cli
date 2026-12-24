@@ -216,6 +216,10 @@ fn note_landing_line(
             line_for_block_id(text, item.block_id.as_deref(), settings)
                 .or_else(|| last_exact_line(text, &item.task_line))
         }
+        "task_merge" if item.relation_merge_output.landed_line.is_some() => {
+            let landed = item.relation_merge_output.landed_line.as_deref()?;
+            last_exact_line(text, landed)
+        }
         "task" | "bullet" | "project_note" => {
             last_exact_line(text, &item.task_line).or_else(|| {
                 line_for_block_id(text, item.block_id.as_deref(), settings)

@@ -3607,6 +3607,36 @@ fn rewrite_draft_still_aliases_slash_without_an_album_claim() {
 }
 
 #[test]
+fn rewrite_draft_reads_slash_after_a_transfer_arrow() {
+    let policy = RecordRoutePolicy::absent()
+        .insert_route("eat".to_owned(), album_valid_decision());
+    // An album's `/` starts a record's name.
+    for raw in ["@a+x > @eat/", "@a+x > @Eat/", "Milk\n\n@a+x > @eat/"] {
+        let rewrite =
+            rewrite_draft_with(raw, Some(raw.len()), record_policies(&policy));
+        assert_eq!(rewrite.rule, None, "{raw:?}");
+        assert_eq!(rewrite.text, raw, "{raw:?}");
+    }
+    // After any other note, and after a whole record, it opens a section.
+    for (raw, expected) in [
+        ("@a+x > @dev/", "@a+x > @dev#"),
+        ("@a+x > @eat/nagi/", "@a+x > @eat/nagi#"),
+        ("@a+x > @c+tid/", "@a+x > @c+tid#"),
+    ] {
+        let rewrite =
+            rewrite_draft_with(raw, Some(raw.len()), record_policies(&policy));
+        assert_alias_applied(raw, &rewrite);
+        assert_eq!(rewrite.text, expected, "{raw:?}");
+        let again = rewrite_draft_with(
+            &rewrite.text,
+            rewrite.cursor,
+            record_policies(&policy),
+        );
+        assert_eq!(again.rule, None, "idempotent {raw:?}");
+    }
+}
+
+#[test]
 fn rewrite_draft_still_collapses_global_album_slash() {
     let policy = RecordRoutePolicy::absent()
         .insert_route("eat".to_owned(), album_valid_decision());

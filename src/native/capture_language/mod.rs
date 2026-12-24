@@ -180,7 +180,12 @@ mod type_marker;
 /// by name; `@a+x > @album/record` used to file the whole line as a note in
 /// the record. `\>` still keeps the line as text and now drops its backslash
 /// in record and notebook text too.
-pub(crate) const GRAMMAR_REVISION: u32 = 61;
+/// Grammar 62 lets a `>` line merge into the notes that grammar 61 refused:
+/// `@album/record`, `@notebook`, `@notebook+note`, `@prose#section`, and a
+/// section of any of them. `@album/` is an unfinished line that needs a
+/// `record`, and the transfer kinds gain `notebook` and `note_bullet`. After
+/// `>`, a `/` opens an album's records and aliases `#` everywhere else.
+pub(crate) const GRAMMAR_REVISION: u32 = 62;
 
 #[cfg(test)]
 mod tests;

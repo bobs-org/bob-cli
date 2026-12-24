@@ -137,7 +137,7 @@ pub(super) fn execute(
         block_id: target_block_id.to_string(),
     });
     let (output, repairs) = transfer::plan_explicit_merge(
-        request, planner, ctx, &snapshot, &sources, target, warnings,
+        request, planner, ctx, &snapshot, &sources, target, None, warnings,
     )
     .map_err(|error| error.with_item_span(item_number, clause_span(clause)))?;
 

@@ -46,6 +46,8 @@
   location: /reference/capture-syntax/#transfer
 - query: "@a+x > @c#section"
   location: /reference/capture-syntax/#transfer
+- query: "@a+x > @album/record"
+  location: /reference/capture-syntax/#transfer
 - query: "@route"
   location: /reference/capture-syntax/#at-route
 - query: "@route#Section"

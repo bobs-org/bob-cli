@@ -76,7 +76,7 @@ unknown alphabetic options fail. `--` makes `-o` and `--flag` text.
 | [`@route+block-id`](#plus-child) | Child bullet under a task |
 | [`@route+id %o:<tag>`](#plus-tag-existing) | Tag an existing task |
 | [`@route+id @route+id`](#plus-child-target-run) | Apply capture to a target run |
-| [`@a+x @b+y > @c` / `@a+x @b+y > @c+id` / `@a+x > @c+id#drawer` / `@a+x > @c#section`](#transfer) | Transfer or merge tasks with `>` |
+| [`@a+x @b+y > @c` / `@a+x @b+y > @c+id` / `@a+x > @c+id#drawer` / `@a+x > @c#section` / `@a+x > @album/record`](#transfer) | Transfer or merge tasks with `>` |
 | [`T < @a+x @b+y`](#merge-in) | Merge into the new task |
 | [`@route+block-id#drawer`](#plus-child-section) | Child inside a task drawer |
 | [`- #drawer` / `- #Section`](#drawer-bullets) | Drawer, or notebook section under `@nb`/`%n` |
@@ -1367,8 +1367,7 @@ targets  @work+one · @work+two
 ### `>` transfer {#transfer}
 
 Move or merge whole tasks: `@route+id` sources, `>`, then the
-destination — a bare `@route` moves, the rest merge. Quote the draft so
-the shell keeps the `>`.
+destination. A bare area or project moves; the rest merge. Quote the draft.
 
 ```bash
 bob capture '@inbox+bench @work+pgdump > @db'
@@ -1386,7 +1385,9 @@ bob capture '@mac_inbox+ws-proto > @dev#future-work'
 @a+x @b+y > @c        move into a note
 @a+x @b+y > @c+id     merge into a task
 @a+x > @c+id#drawer   merge into a drawer
-@a+x > @c#section     merge into a section (a reading task is linked and stays open)
+@a+x > @c#section     merge into a section (readings are linked, stay open)
+@a+x > @album/record  merge into a record (or #section)
+@a+x > @notebook      merge into a notebook (or #section, +note)
 ```
 
 Contract: [Moving and merging tasks with `>`](../capture.md#moving-and-merging-tasks-with).

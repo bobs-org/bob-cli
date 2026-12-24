@@ -1777,6 +1777,10 @@ put. `capture-parse` and `bob capture --dry-run` show the same planned
 Markdown that commit writes. For a healthy album, `Blaze @eat` refuses with
 `album_holds_no_tasks` and teaches `@eat/`.
 
+`@dev+id > @eat/ramen_nagi` writes a task into an existing record's `## Notes`,
+and `> @eat/ramen_nagi#section` into another section. See
+[Merge tasks into notes](task-merge.md#notes).
+
 First-level `- #section` and `- #"Exact title"` bullets with nested notes
 write a `##` group, reusing a normalized matching H2 or creating it when
 absent. Quoted titles are preserved verbatim. A childless selector, trailing

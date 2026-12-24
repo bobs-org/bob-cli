@@ -11,6 +11,7 @@ mod plain_rows;
 mod plan;
 mod question;
 mod reading;
+pub(crate) mod refusals;
 mod retirement;
 mod summary;
 mod types;
@@ -20,7 +21,9 @@ mod tests;
 
 // The planner integration phase will consume this preparation entry point.
 pub(crate) use command::{build_cli, run};
-pub(crate) use note_place::names_taskless_note;
+pub(crate) use note_place::{
+    note_holds_tasks, place_lines, record_album_folder, settle_container,
+};
 #[allow(unused_imports)]
 pub(crate) use payload::prepare_task_merge;
 // Source eligibility shared with capture's `<` picker and pending context.
@@ -41,8 +44,10 @@ pub(crate) use retirement::{
     normalize_merge_label, overlapping_effect_keys, section_provenance_reason,
     RetirementReports, SourceOutcome,
 };
-// One headline for `bob task merge` and capture's human output.
-pub(crate) use summary::headline;
+// One wording for `bob task merge` and capture.
+pub(crate) use summary::{
+    headline, source_detail, transfer_copy, TransferCopy,
+};
 #[allow(unused_imports)]
 pub(crate) use types::{
     format_merge_origin, DailyNoteReadState, MergeConsequence, MergeContainer,

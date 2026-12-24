@@ -68,9 +68,15 @@ Old top-level spellings remain as hidden aliases. See
 ## Capture-language revision
 
 `capture-parse` and `capture-complete` keep `schema_version: 1` and report the
-additive top-level `grammar: 61` revision. Clients can use it to distinguish
+additive top-level `grammar: 62` revision. Clients can use it to distinguish
 capture-language updates while continuing to read the same versioned JSON
-envelope. Grammar 61 is a breaking change: a `>` transfer line claims its item
+envelope. Grammar 62 lets a `>` transfer line merge into a record, a notebook,
+or a prose section, which grammar 61 refused. `capture-parse` reports those
+lines as mode `task_merge`, adds the destination kinds `notebook` and
+`note_bullet`, and reports `> @album/` as `incomplete` with the need `record`. The four
+`transfer_destination_*` codes stay, with new messages, for the destinations that
+take no merge.
+Grammar 61 is a breaking change: a `>` transfer line claims its item
 before notebooks and records do, so `@a+x > @album/record` and
 `@a+x > some text @album/record` are refused where they used to file the whole
 line as a record note. `capture-parse` reports a refused destination as mode

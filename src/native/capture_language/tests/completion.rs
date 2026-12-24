@@ -1498,6 +1498,110 @@ fn transfer_merge_targets_drawers_and_sections_complete() {
 }
 
 #[test]
+fn transfer_record_destinations_complete_album_record_and_section() {
+    // (draft, cursor, context, route, query, replacement, role)
+    let record = |album: &str| TransferCompletionRole::Record {
+        album: album.to_string(),
+    };
+    let section = |route: &str| TransferCompletionRole::Section {
+        route: route.to_string(),
+    };
+    let route = TransferCompletionRole::DestinationRoute;
+    use CompletionContext::{RecordTarget, Route, Section};
+    for (text, cursor, context, note, query, replacement, role) in [
+        // The album completes routes and replaces the whole address.
+        (
+            "@a+x > @que/disk",
+            11,
+            Route,
+            None,
+            "que",
+            (8, 16),
+            route.clone(),
+        ),
+        (
+            "@a+x > @que/",
+            10,
+            Route,
+            None,
+            "qu",
+            (8, 12),
+            route.clone(),
+        ),
+        (
+            "@a+x > @que/",
+            12,
+            RecordTarget,
+            Some("que"),
+            "",
+            (7, 12),
+            record("que"),
+        ),
+        (
+            "@a+x > @Que/disk",
+            14,
+            RecordTarget,
+            Some("que"),
+            "di",
+            (7, 16),
+            record("que"),
+        ),
+        // The section stays when another record is picked.
+        (
+            "@a+x > @que/disk#ev",
+            16,
+            RecordTarget,
+            Some("que"),
+            "disk",
+            (7, 16),
+            record("que"),
+        ),
+        (
+            "@a+x > @que/disk#",
+            17,
+            Section,
+            Some("que/disk"),
+            "",
+            (17, 17),
+            section("que/disk"),
+        ),
+        (
+            "@a+x > @que/disk#ev",
+            19,
+            Section,
+            Some("que/disk"),
+            "ev",
+            (17, 19),
+            section("que/disk"),
+        ),
+        (
+            "@a+x > @que/disk#\"Open th\"",
+            25,
+            Section,
+            Some("que/disk"),
+            "Open th",
+            (17, 26),
+            section("que/disk"),
+        ),
+    ] {
+        let hit = field(text, cursor)
+            .unwrap_or_else(|| panic!("{text:?} at {cursor}"));
+        assert_eq!(hit.context, context, "{text:?} at {cursor}");
+        assert_eq!(hit.route.as_deref(), note, "{text:?} at {cursor}");
+        assert_eq!(hit.query, query, "{text:?} at {cursor}");
+        assert_eq!(hit.replacement, replacement, "{text:?} at {cursor}");
+        assert_eq!(
+            transfer_completion_role(text, cursor),
+            Some(role),
+            "{text:?} at {cursor}"
+        );
+    }
+    // A source is a task, so `/` before the arrow names nothing.
+    let source = "@que/disk > @c";
+    assert_ne!(transfer_completion_role(source, 9), Some(record("que")),);
+}
+
+#[test]
 fn transfer_plus_picker_uses_vault_merge_target_role() {
     let text = "@inbox+bench > +up";
     let completion =

@@ -175,6 +175,7 @@ mod theme_warnings;
 mod took;
 mod took_offer;
 mod transfer;
+mod transfer_notes;
 mod type_marker_existing;
 mod typed_placement;
 mod unresolved_links;

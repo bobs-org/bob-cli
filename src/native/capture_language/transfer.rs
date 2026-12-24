@@ -2,17 +2,21 @@
 //!
 //! A transfer moves one or more whole tasks (`@route+id` sources) to a bare
 //! note (`@route`) or merges them into a task (`@route+id`), drawer
-//! (`@route+id#drawer`), or section (`@route#section`). Both the execution
+//! (`@route+id#drawer`), section (`@route#section`), or record
+//! (`@album/record`, `@album/record#section`). Both the execution
 //! resolver (`draft.rs`) and the editor resolver (`editor_parse.rs`) must
 //! claim the same parent lines, so this module owns the single pure scanner.
 //!
 //! Both resolvers reach it through `transfer_destination::scan_transfer_item`,
 //! which runs before the notebook, record, and target-run claims. A claimed
-//! transfer therefore never falls through to ordinary capture.
+//! transfer therefore never falls through to ordinary capture. The spelling
+//! alone cannot tell a notebook from an area or an album from a folder, so
+//! that module settles the kind, too.
 
 use super::markers::is_route_token;
 use super::model::{RawLine, Token};
 use super::pomodoro_literal::{lex_exact_name_after_hash, opens_exact_name};
+use super::record::is_addressable_update_stem;
 use super::task_sources as shared;
 use super::tokens::{is_block_id, is_parent_task_selector_token};
 
@@ -41,12 +45,19 @@ pub(crate) enum TransferDestinationKind {
     Task,
     Drawer,
     Section,
+    /// `@album/record`, with or without a section.
+    Record,
+    /// The top level of a notebook. Spelled like `Note`.
+    Notebook,
+    /// Beneath one note of a notebook. Spelled like `Task`.
+    NoteBullet,
 }
 
 /// One transfer destination with absolute spans and selector intent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TransferDestination {
     pub(crate) marker: String,
+    /// The note, or `album/record` for a record.
     pub(crate) route: String,
     pub(crate) block_id: Option<String>,
     pub(crate) drawer: Option<String>,
@@ -66,6 +77,8 @@ pub(crate) enum TransferNeed {
     BlockId,
     Drawer,
     Section,
+    /// `@album/` names no record yet.
+    Record,
 }
 
 impl TransferNeed {
@@ -77,6 +90,7 @@ impl TransferNeed {
             Self::BlockId => "block_id",
             Self::Drawer => "drawer",
             Self::Section => "section",
+            Self::Record => "record",
         }
     }
 }
@@ -141,7 +155,7 @@ pub(crate) const TRANSFER_DUPLICATE_CODE: &str = "duplicate_capture_target";
 pub(crate) const TRANSFER_ARROW_SPACING_MESSAGE: &str =
     "put spaces around >: @a+x > @c";
 pub(crate) const TRANSFER_EXTRA_TEXT_MESSAGE: &str = "a > line takes one destination and nothing else; put notes in a separate @c+id item";
-pub(crate) const TRANSFER_DESTINATION_MARKER_MESSAGE: &str = "transfer destinations must use @<route>, @<route>+<block-id>, @<route>+<block-id>#<drawer>, or @<route>#<section>";
+pub(crate) const TRANSFER_DESTINATION_MARKER_MESSAGE: &str = "transfer destinations must use @<route>, @<route>+<block-id>, @<route>+<block-id>#<drawer>, @<route>#<section>, or @<album>/<record>";
 pub(crate) const TRANSFER_CHILDREN_MESSAGE: &str =
     "a > line takes no child bullets; put notes in a separate @c+id item";
 pub(crate) const TRANSFER_DESTINATION_IS_SOURCE_MESSAGE: &str =
@@ -379,7 +393,7 @@ fn scan_with_arrow(
             arrow,
             need: TransferNeed::Destination,
             span,
-            message: "transfer needs a destination: @route, @route+id, @route+id#drawer, or @route#section"
+            message: "transfer needs a destination: @route, @route+id, @route+id#drawer, @route#section, or @album/record"
                 .to_string(),
         };
     }
@@ -603,6 +617,9 @@ fn parse_destination_token(
     if rest.starts_with('!') || rest.starts_with(':') || rest.starts_with('^') {
         return Err(dest_invalid(token));
     }
+    if let Some((album, record)) = split_record_address(rest) {
+        return parse_record_destination(token, album, record);
+    }
     if let Some(plus) = rest.find('+') {
         let route = &rest[..plus];
         let after_plus = &rest[plus + 1..];
@@ -733,65 +750,16 @@ fn parse_destination_token(
         if route.is_empty() || !is_route_token(route) {
             return Err(dest_invalid(token));
         }
-        if section_part.is_empty() {
-            return Err(TransferDestErr::Incomplete {
-                need: TransferNeed::Section,
-                span,
-                message:
-                    "transfer destination needs a section: @route#<section>"
-                        .to_string(),
-            });
-        }
-        if section_part.contains('@')
-            || section_part.contains('+')
-            || section_part.contains(':')
-            || section_part.contains('^')
-            || section_part.contains('!')
-        {
-            return Err(dest_invalid(token));
-        }
-        if opens_exact_name(section_part) {
-            let Some(lex) =
-                lex_exact_name_after_hash(section_part, section_part.len())
-            else {
-                return Err(dest_invalid(token));
-            };
-            if !lex.complete {
-                return Err(TransferDestErr::Incomplete {
-                    need: TransferNeed::Section,
-                    span,
-                    message:
-                        "transfer destination needs a section: @route#<section>"
-                            .to_string(),
-                });
-            }
-            if section_part.len() != lex.literal_len {
-                return Err(dest_invalid(token));
-            }
-            if lex.decoded.trim().is_empty() {
-                return Err(dest_invalid(token));
-            }
-            return Ok(TransferDestination {
-                marker: text.to_string(),
-                route: route.to_ascii_lowercase(),
-                block_id: None,
-                drawer: None,
-                drawer_exact: false,
-                section: Some(lex.decoded),
-                section_exact: true,
-                kind: TransferDestinationKind::Section,
-                start: token.start,
-                end: token.end,
-            });
-        }
+        let (section, section_exact) =
+            parse_section_part(token, section_part, "@route#<section>")?;
         return Ok(TransferDestination {
             marker: text.to_string(),
             route: route.to_ascii_lowercase(),
             block_id: None,
             drawer: None,
             drawer_exact: false,
-            section: Some(section_part.to_string()),
-            section_exact: false,
+            section: Some(section),
+            section_exact,
             kind: TransferDestinationKind::Section,
             start: token.start,
             end: token.end,
@@ -821,8 +789,87 @@ fn parse_destination_token(
     })
 }
 
+/// `album/record…` split at its slash. A slash after any other sigil belongs
+/// to that sigil's name, as in `@dev#"CI/CD"`.
+pub(super) fn split_record_address(rest: &str) -> Option<(&str, &str)> {
+    let at = rest.find(['/', '#', '+', ':', '^', '@', '!'])?;
+    let record = rest[at..].strip_prefix('/')?;
+    is_route_token(&rest[..at]).then_some((&rest[..at], record))
+}
+
+fn parse_record_destination(
+    token: &Token<'_>,
+    album: &str,
+    record: &str,
+) -> Result<TransferDestination, TransferDestErr> {
+    if record.is_empty() {
+        return Err(TransferDestErr::Incomplete {
+            need: TransferNeed::Record,
+            span: (token.start, token.end),
+            message: "transfer destination needs a record: @album/<record>"
+                .to_string(),
+        });
+    }
+    let (stem, section) = match record.split_once('#') {
+        Some((stem, section)) => (stem, Some(section)),
+        None => (record, None),
+    };
+    if !is_addressable_update_stem(stem) {
+        return Err(dest_invalid(token));
+    }
+    let section = section
+        .map(|part| parse_section_part(token, part, "@album/record#<section>"))
+        .transpose()?;
+    let section_exact = section.as_ref().is_some_and(|(_, exact)| *exact);
+    Ok(TransferDestination {
+        marker: token.text.to_string(),
+        route: format!("{}/{stem}", album.to_ascii_lowercase()),
+        block_id: None,
+        drawer: None,
+        drawer_exact: false,
+        section: section.map(|(title, _)| title),
+        section_exact,
+        kind: TransferDestinationKind::Record,
+        start: token.start,
+        end: token.end,
+    })
+}
+
+/// The section after a destination's `#`, and whether it is a quoted title.
+fn parse_section_part(
+    token: &Token<'_>,
+    part: &str,
+    shape: &str,
+) -> Result<(String, bool), TransferDestErr> {
+    let incomplete = || TransferDestErr::Incomplete {
+        need: TransferNeed::Section,
+        span: (token.start, token.end),
+        message: format!("transfer destination needs a section: {shape}"),
+    };
+    if part.is_empty() {
+        return Err(incomplete());
+    }
+    if part.contains(['@', '+', ':', '^', '!']) {
+        return Err(dest_invalid(token));
+    }
+    if !opens_exact_name(part) {
+        return Ok((part.to_string(), false));
+    }
+    let Some(lex) = lex_exact_name_after_hash(part, part.len()) else {
+        return Err(dest_invalid(token));
+    };
+    if !lex.complete {
+        return Err(incomplete());
+    }
+    if part.len() != lex.literal_len || lex.decoded.trim().is_empty() {
+        return Err(dest_invalid(token));
+    }
+    Ok((lex.decoded, true))
+}
+
 /// Whether trimmed left-side text is exactly one destination the existing
-/// transfer parser accepts (`@n`, `@n+id`, `@n+id#drawer`, `@n#section`).
+/// transfer parser accepts (`@n`, `@n+id`, `@n+id#drawer`, `@n#section`,
+/// `@album/record`).
 /// Merge-in reuses this for the `Use >` rewrite instead of a second
 /// definition of a valid destination.
 pub(crate) fn is_single_destination_token(text: &str) -> bool {

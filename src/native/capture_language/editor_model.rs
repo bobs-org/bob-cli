@@ -464,6 +464,8 @@ pub(crate) enum Need {
     /// A completion picker is still open: a `!` token is partial.
     TaskComplete,
     TransferDestination,
+    /// A `>` destination names an album: name one of its records.
+    Record,
     MergeInSource,
     /// A `=/` split is still open: a trailing `#` needs a task type.
     PomodoroSplitType,
@@ -518,6 +520,7 @@ impl Need {
             Self::DependencyTarget => "dependency_target",
             Self::TaskComplete => "task_complete",
             Self::TransferDestination => "transfer_destination",
+            Self::Record => "record",
             Self::MergeInSource => "merge_in_source",
             Self::PomodoroSplitType => "pomodoro_split_type",
             Self::PomodoroMergeDest => "pomodoro_merge_dest",
@@ -882,7 +885,12 @@ pub(crate) enum EditorTransferDestinationKind {
     Note,
     Task,
     Drawer,
+    /// A section, or a record with or without one.
     Section,
+    /// The top level of a notebook.
+    Notebook,
+    /// Beneath one note of a notebook.
+    NoteBullet,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

@@ -7,7 +7,7 @@ tasks, so `>` to one moves them (see
 [Move open tasks between notes](task-move.md)); `>` to a task, drawer, or
 section merges the sources into it.
 [Records, notebooks, and prose notes](#notes) hold no tasks, so what lands there
-is plain notes. `bob task merge` writes to them; capture `>` does not yet.
+is plain notes, from capture `>` and `bob task merge` alike.
 Capture `<` merges sources into the task its own line creates (see
 [Capture syntax](reference/capture-syntax.md#merge-in)). A
 [reading task](#readings) sent to a section is linked there instead and stays
@@ -476,6 +476,12 @@ clients render them.
 | shell_ate_merge_in_arrow | `your shell ate “<”: quote the draft (bob capture 'New task < @a+x')` |
 | transfer_extra_text | `a > line takes one destination and nothing else; put notes in a separate @c+id item` |
 | transfer_source_suffix | `sources are whole tasks; drop #drawer from @a+x` |
+| incomplete_transfer_record | `transfer destination needs a record: @album/<record>` |
+| transfer_destination_album | `question is an album; pick a record: @question/…` |
+| transfer_destination_record | `> adds to an existing record; create it first, then merge` (`@album/^new`), or what else the address names |
+| transfer_destination_prose | `a prose note holds no tasks; name a section: @essay#…` |
+| transfer_destination_notebook | `lab is a notebook, and its notes have no drawers; name the note or a section: @lab+… or @lab#…` |
+| `transfer_copy` | `Merge N task(s) into PLACE`, `Link N reading(s) in PLACE`, or both on one line; `Merged` and `Linked` after the write; `Already merged into PLACE`. PLACE is `EMOJI TITLE › SECTION`, or `note › SECTION` for a reading in an area or project |
 | transfer_arrow_spacing | `put spaces around >: @a+x > @c` |
 | shell_ate_transfer_arrow | `your shell ate “>”: quote the draft (bob capture '@a+x > @c') and delete the empty file “@c”` |
 | nav merge strip | `⤵ Merges “S” into “T” · copies N notes · cancels “S” · N dependent(s) now wait on “T” · offers “T” under ENTRY` |
@@ -572,6 +578,8 @@ expectation. The implementation tests live in
 | MG52 | Notebook target report | `kind`, `section`, `block_id`, and `line` for each place, with `note_kind` and `title` |
 | MG53 | Several sources into a notebook | Blank lines separate them at the top level and in a created section; beneath a note they follow one another |
 | MG54 | Source in a notebook | A stray `#task` refuses `notebook_holds_no_tasks`, and a note bullet is `not_a_task` |
+| MG55 | Capture `>` into a note | Each destination writes what `bob task merge` writes, alone and in a draft whose earlier item changed the same note; the dry run equals the capture, and a re-run is `unchanged` |
+| MG56 | Capture `>` refusals | Both parsers and the capture give one message and code, before any write; a missing source is reported first |
 
 The current test names for those vectors are:
 
@@ -631,6 +639,8 @@ The current test names for those vectors are:
 | MG52 | `mg52_a_notebook_target_reports_its_place`, `merge_into_a_note_reports_the_note_and_its_section` |
 | MG53 | `mg53_several_sources_stay_apart_in_a_notebook`, `several_notes_share_a_section_they_create` |
 | MG54 | `mg54_a_task_in_a_notebook_is_no_source` |
+| MG55 | `a_task_merges_into_every_kind_of_note`, `a_reading_is_linked_in_every_kind_of_note_and_stays_open`, `a_later_item_sees_what_an_earlier_item_changed`, `a_signed_capture_signs_a_dated_record_note` |
+| MG56 | `notes_that_take_no_merge_are_refused_before_any_write`, `destinations_that_hold_no_tasks_are_refused_alike_in_both_parsers`, `an_album_address_without_a_record_needs_one_in_both_parsers` |
 
 Merge-line origin coverage is pinned by
 `merge_origins_mark_only_inserted_req_blocks_after_notes_scoop` for one and two

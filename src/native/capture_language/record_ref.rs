@@ -572,6 +572,9 @@ pub(crate) fn record_completion_at(
             .iter()
             .any(|line| cursor >= line.raw.start && cursor <= line.raw.end)
     })?;
+    if super::transfer_destination::is_transfer_item(item, Some(policy)) {
+        return None;
+    }
     let claim = super::record::classify_record_item(item, Some(policy))?;
     let intent = match claim {
         super::record::RecordClaim::Note(intent) => {
