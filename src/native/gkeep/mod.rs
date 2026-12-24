@@ -19,8 +19,10 @@ mod model;
 mod plan;
 mod pull;
 pub(crate) mod render;
+mod route;
 mod status;
 mod status_cache;
+mod tags;
 mod ui;
 
 use std::{ffi::OsString, iter};

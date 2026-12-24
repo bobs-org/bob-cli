@@ -50,7 +50,7 @@ use crate::native::{
     projects::{
         frontmatter_is_album, frontmatter_is_area, frontmatter_is_notebook,
         frontmatter_is_project, frontmatter_is_record, frontmatter_value,
-        parse_frontmatter, project_name_aliases, trim_yaml_scalar,
+        parse_frontmatter, project_name_aliases, sase_project,
         wikilink_path_target,
     },
     questions::lookup::{QuestionLookup, RequestQuestion},
@@ -2120,16 +2120,12 @@ fn chain_entry_of(
             } else {
                 "note"
             };
-            let sase_project = frontmatter_value(frontmatter, "sase_project")
-                .map(trim_yaml_scalar)
-                .filter(|value| !value.is_empty())
-                .map(str::to_string);
             let parent = frontmatter_value(frontmatter, "parent")
                 .and_then(wikilink_path_target);
             (
                 kind,
                 project_name_aliases(frontmatter).0,
-                sase_project,
+                sase_project(frontmatter),
                 parent,
             )
         }

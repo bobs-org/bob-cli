@@ -106,7 +106,6 @@ pub(crate) struct ResolvedParent {
 impl ResolvedParent {
     /// `stem` or `alias:<name>` for dry-run and report lines. Later
     /// parent consumers (capture, gkeep, births) report this string.
-    #[allow(dead_code)]
     pub(crate) fn how_matched(&self) -> String {
         match &self.matched {
             ParentMatchKind::Stem => "stem".to_string(),
@@ -261,6 +260,54 @@ impl ParentError {
                     },
                 }
             }
+        }
+    }
+}
+
+/// Why a name chooses no parent note, for importers that file the item
+/// elsewhere and say what was wrong.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ParentProblemKind {
+    /// No area or project answers to the name.
+    Unknown,
+    /// The note exists but cannot hold tasks as a parent.
+    NotParent,
+    /// The note is a finished project.
+    Closed,
+    /// More than one note claims the alias.
+    Ambiguous,
+}
+
+/// A [`ParentError`] as an importer reports it: a kind to match on, the
+/// one-line message, and the first hint.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ParentProblem {
+    pub(crate) kind: ParentProblemKind,
+    pub(crate) message: String,
+    pub(crate) hint: String,
+}
+
+impl From<&ParentError> for ParentProblem {
+    fn from(error: &ParentError) -> Self {
+        let kind = match error {
+            ParentError::Unknown { .. } => ParentProblemKind::Unknown,
+            ParentError::NotParent { .. }
+            | ParentError::Notebook { .. }
+            | ParentError::Album { .. } => ParentProblemKind::NotParent,
+            ParentError::Terminal { .. } => ParentProblemKind::Closed,
+            ParentError::Ambiguous { .. } => ParentProblemKind::Ambiguous,
+        };
+        let text = error.message();
+        let mut lines = text.lines();
+        let message = lines.next().unwrap_or_default().to_string();
+        let hint = lines
+            .find_map(|line| line.strip_prefix("hint: "))
+            .unwrap_or_default()
+            .to_string();
+        Self {
+            kind,
+            message,
+            hint,
         }
     }
 }

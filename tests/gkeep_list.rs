@@ -1101,3 +1101,159 @@ fn hints_count_pictures_a_pull_copies_apart_from_what_stays() {
     assert_eq!(by_id("keep-legacy-1")["images"], 0);
     assert_eq!(by_id("keep-legacy-1")["attachments"], 1);
 }
+
+/// A vault and config that tagged notes can resolve against.
+fn install_routes(env: &GkeepEnv) {
+    install_token_stub(env);
+    let config = fs::read_to_string(env.config()).expect("read config");
+    env.write_config(&format!(
+        "{config}agents:\n  writer: athena\n  machines:\n    - {{name: athena, label: home, color: blue}}\n    - {{name: apollo, label: rendezvous, color: orange}}\n",
+    ));
+    fs::write(
+        env.vault().join("dev.md"),
+        "---\ntype: \"[[area]]\"\nproject_name_aliases: [tailnet]\n---\n",
+    )
+    .expect("write dev.md");
+    fs::write(
+        env.vault().join("bob.md"),
+        "---\ntype: \"[[project]]\"\nstatus: wip\n---\n",
+    )
+    .expect("write bob.md");
+}
+
+#[test]
+fn tagged_notes_show_where_they_will_go() {
+    let env = GkeepEnv::new("bob-cli-gkeep-list-routes");
+    install_routes(&env);
+    let filed = "Filed already\n#+bob";
+    write_target(
+        &env,
+        &target_with_note(&format!(
+            "%%gkeep:v1:keep-7:{}%%",
+            fingerprint("", filed)
+        )),
+    );
+    let fake = FakeAdapter::new(&env, "adapter");
+    let at = |minute: u8| format!("2026-09-27T10:0{minute}:00Z");
+    fake.respond(
+        "snapshot",
+        &snapshot_ok(
+            "bryanbugyi34@gmail.com",
+            vec![
+                note("Rotate the relay key")
+                    .id("keep-1")
+                    .created(&at(1))
+                    .text("Last done in June.\n#sase #+tailnet #@apollo #plan Check first.")
+                    .build(),
+                note("Buy wood screws #+dev").id("keep-2").created(&at(2)).build(),
+                note("Fix the pager").id("keep-3").created(&at(3)).text("#sase #+bbo").build(),
+                note("Ask #sase nicely").id("keep-4").created(&at(4)).build(),
+                note("Buy milk").id("keep-5").created(&at(5)).build(),
+                note("Draft").id("keep-6").created(&at(6)).text("#sase #+bob").pinned().build(),
+                note("").id("keep-7").created(&at(7)).text(filed).build(),
+            ],
+        ),
+    );
+
+    let output = list_command(&env, &fake, &["-s", "keep"])
+        .output()
+        .expect("run list");
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let text = stdout(&output);
+    let row = |title: &str| {
+        text.lines()
+            .find(|line| line.contains(title))
+            .unwrap_or_else(|| panic!("no row {title:?} in:\n{text}"))
+    };
+    assert!(
+        row("Rotate the relay key").contains("key  → dev.md  🤖 @apollo  +"),
+        "{text}"
+    );
+    assert!(row("Buy wood screws").ends_with("  → dev.md"), "{text}");
+    assert!(
+        row("Fix the pager").contains("  ⚠️ No project \"bbo\""),
+        "{text}"
+    );
+    assert!(
+        row("Ask #sase nicely").ends_with("  #sase needs #+project"),
+        "{text}"
+    );
+    assert!(row("Buy milk").ends_with("Buy milk"), "{text}");
+    assert!(row("Draft").contains("  → bob.md  🤖"), "{text}");
+    // A note that is already in the vault goes nowhere new.
+    assert!(!row("Filed already").contains('→'), "{text}");
+
+    let output = list_command(&env, &fake, &["-f", "json"])
+        .output()
+        .expect("run list json");
+    let document: serde_json::Value =
+        serde_json::from_str(&stdout(&output)).expect("parse json");
+    let notes = document["keep"]["notes"].as_array().expect("notes");
+    assert_eq!(
+        notes[0]["route"],
+        serde_json::json!({
+            "note": "dev.md",
+            "matched": "alias:tailnet",
+            "task": "Rotate the relay key",
+            "agent": true,
+            "machine": "apollo",
+            "recipe": "+tailnet #plan Check first.",
+        })
+    );
+    // The Keep title is untouched; the task drops the tag.
+    assert_eq!(notes[1]["title"], "Buy wood screws #+dev");
+    assert_eq!(
+        notes[1]["route"],
+        serde_json::json!({
+            "note": "dev.md",
+            "matched": "stem",
+            "task": "Buy wood screws",
+            "agent": false,
+        })
+    );
+    assert_eq!(
+        notes[2]["route"],
+        serde_json::json!({
+            "problem": {
+                "kind": "unknown_project",
+                "title": "No project \"bbo\"",
+                "hint": "did you mean bob (project · bob.md)?",
+            },
+        })
+    );
+    assert_eq!(
+        notes[3]["route"],
+        serde_json::json!({"hint": "#sase needs #+project"})
+    );
+    assert!(notes[4].get("route").is_none(), "{document}");
+    assert!(notes[6].get("route").is_none(), "{document}");
+}
+
+#[test]
+fn a_narrow_table_shortens_the_title_before_the_destination() {
+    let env = GkeepEnv::new("bob-cli-gkeep-list-narrow-route");
+    install_routes(&env);
+    let fake = FakeAdapter::new(&env, "adapter");
+    let title = "Rotate the relay key before the certificate runs out";
+    fake.respond(
+        "snapshot",
+        &snapshot_ok(
+            "bryanbugyi34@gmail.com",
+            vec![note(title)
+                .id("keep-1")
+                .text("Last done in June.\n#sase #+dev #@apollo")
+                .build()],
+        ),
+    );
+    let output = list_command(&env, &fake, &["-s", "keep"])
+        .env("COLUMNS", "80")
+        .output()
+        .expect("run list");
+    let text = stdout(&output);
+    let row = text
+        .lines()
+        .find(|line| line.contains("Rotate"))
+        .expect("keep row");
+    assert!(row.ends_with("…  → dev.md  🤖 @apollo"), "{text}");
+    assert!(row.chars().count() <= 80, "{text}");
+}

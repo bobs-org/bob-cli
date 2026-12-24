@@ -273,7 +273,7 @@ fn split_text_lines(text: &str) -> Vec<String> {
 }
 
 /// Strip one leading `- `, `* `, or `• ` bullet marker, if present.
-fn strip_bullet_marker(line: &str) -> &str {
+pub(super) fn strip_bullet_marker(line: &str) -> &str {
     let Some(first) = line.chars().next() else {
         return line;
     };

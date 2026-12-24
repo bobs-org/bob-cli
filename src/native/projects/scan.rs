@@ -648,6 +648,14 @@ pub(crate) fn trim_yaml_scalar(value: &str) -> &str {
     value
 }
 
+/// The SASE project a note's `sase_project:` names, when it is set.
+pub(crate) fn sase_project(frontmatter: &Frontmatter<'_>) -> Option<String> {
+    frontmatter_value(frontmatter, "sase_project")
+        .map(trim_yaml_scalar)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+}
+
 /// External names for an area or project note (`project_name_aliases`).
 ///
 /// Reads the line-based frontmatter form in flow (`["bob-cli"]`) or block

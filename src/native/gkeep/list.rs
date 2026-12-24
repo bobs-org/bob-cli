@@ -20,6 +20,7 @@ use super::{
     model::{KeepNote, KeepNoteKind},
     plan::{NoteState, Plan, PlanAction, PlanOptions},
     render::{display_title, note_counts},
+    route::{self, NoteRoute},
     ui::{format_age, report_error, warn},
 };
 use super::{GkeepError, ListArgs};
@@ -61,7 +62,7 @@ pub(crate) fn run(args: &ListArgs) -> i32 {
 
     if !show_keep {
         if args.format.is_json() {
-            print_json(args, &vault, None, None, &empty_hints());
+            print_json(args, &vault, None, None);
         } else {
             print_vault_table(&vault, None, args.all, &styler);
         }
@@ -137,12 +138,15 @@ pub(crate) fn run(args: &ListArgs) -> i32 {
             &keep.plan, started_at, "list",
         ),
     );
-    let ref_hints = ref_hint_map(&bob_dir, &keep.plan);
+    let hints = KeepHints {
+        refs: ref_hint_map(&bob_dir, &keep.plan),
+        routes: route_map(&bob_dir, &keep.plan),
+    };
 
     if args.format.is_json() {
-        print_json(args, &vault, Some(&keep), None, &ref_hints);
+        print_json(args, &vault, Some((&keep, &hints)), None);
     } else {
-        print_keep_table(&keep, &ref_hints, &styler);
+        print_keep_table(&keep, &hints, &styler);
         if show_vault {
             println!();
             print_vault_table(&vault, Some(&keep.plan), args.all, &styler);
@@ -167,8 +171,38 @@ struct KeepView {
 type RefHints =
     BTreeMap<String, (String, String, String, Option<String>, bool)>;
 
-fn empty_hints() -> RefHints {
-    BTreeMap::new()
+/// What each listed note's tags say, by note id.
+type Routes = BTreeMap<String, NoteRoute>;
+
+/// Everything the Keep section says beyond the plan.
+struct KeepHints {
+    refs: RefHints,
+    routes: Routes,
+}
+
+/// Read the tags of every note that is not in the vault yet. A pending or
+/// archived note has already been filed, and an empty one never will be.
+fn route_map(bob_dir: &std::path::Path, plan: &Plan) -> Routes {
+    let notes: Vec<&KeepNote> = plan
+        .notes
+        .iter()
+        .filter(|planned| match planned.state {
+            NoteState::New
+            | NoteState::Revised
+            | NoteState::Pinned
+            | NoteState::Shared => true,
+            NoteState::Pending | NoteState::Empty | NoteState::Archived => {
+                false
+            }
+        })
+        .map(|planned| &planned.note)
+        .collect();
+    let routes = route::route_notes(bob_dir, notes.iter().copied());
+    notes
+        .iter()
+        .map(|note| note.id.clone())
+        .zip(routes)
+        .collect()
 }
 
 /// Offline library verdicts plus the planned parent for every `CreateRef`
@@ -318,7 +352,7 @@ fn print_keep_failure(
     error: &GkeepError,
 ) -> i32 {
     if args.format.is_json() {
-        print_json(args, vault, None, Some(error), &empty_hints());
+        print_json(args, vault, None, Some(error));
         return 1;
     }
     let styler = Styler::detect();
@@ -336,16 +370,18 @@ fn print_keep_failure(
 }
 
 /// The Keep section: one row per planned note, oldest first.
-fn print_keep_table(keep: &KeepView, ref_hints: &RefHints, styler: &Styler) {
+fn print_keep_table(keep: &KeepView, hints: &KeepHints, styler: &Styler) {
     let rows: Vec<KeepRow> = keep
         .plan
         .notes
         .iter()
         .map(|planned| {
-            let parent = ref_hints
+            let parent = hints
+                .refs
                 .get(&planned.note.id)
                 .map(|(_, _, _, parent, _)| parent.clone());
-            KeepRow::new(planned.note.clone(), planned, parent)
+            let route = hints.routes.get(&planned.note.id);
+            KeepRow::new(planned.note.clone(), planned, parent, route)
         })
         .collect();
     let inbox = rows
@@ -423,6 +459,7 @@ struct KeepRow {
     kind: &'static str,
     state: NoteState,
     title: String,
+    route: RouteCell,
     hints: String,
 }
 
@@ -431,6 +468,7 @@ impl KeepRow {
         note: KeepNote,
         planned: &super::plan::PlannedNote,
         ref_parent: Option<Option<String>>,
+        route: Option<&NoteRoute>,
     ) -> Self {
         let now = super::ui::now_utc().timestamp();
         let age = match note.created_local() {
@@ -443,6 +481,7 @@ impl KeepRow {
         };
         let counts = note_counts(&note);
         let mut hints = Vec::new();
+        hints.extend(route.and_then(route_hint).map(str::to_string));
         if let Some(parent) = ref_parent {
             if planned.titled_video_candidate {
                 let target =
@@ -497,6 +536,7 @@ impl KeepRow {
             kind,
             state: planned.state,
             title: display_title(&note),
+            route: RouteCell::new(route),
             hints: if hints.is_empty() {
                 String::new()
             } else {
@@ -505,17 +545,122 @@ impl KeepRow {
         }
     }
 
-    /// The NOTE cell: the title plus dim hints, truncated to fit.
+    /// The NOTE cell: the title, where the note goes, then dim hints. A
+    /// narrow terminal shortens the title before it hides the destination.
     fn note_cell(&self, available: usize, styler: &Styler) -> String {
-        let plain = format!("{}{}", self.title, self.hints);
+        let route = self.route.text();
+        let plain = format!("{}{route}{}", self.title, self.hints);
         if style::display_width(&plain) <= available {
-            return format!("{}{}", self.title, styler.dim(&self.hints));
+            return format!(
+                "{}{}{}",
+                self.title,
+                self.route.paint(styler),
+                styler.dim(&self.hints)
+            );
         }
-        if self.hints.is_empty() {
-            return style::truncate(&self.title, available);
+        let room = available.saturating_sub(style::display_width(route));
+        if route.is_empty() || room < MIN_TITLE_WIDTH {
+            return style::truncate(&plain, available);
         }
-        style::truncate(&plain, available)
+        let title = style::truncate(&self.title, room);
+        let left = room - style::display_width(&title);
+        // Two spaces and an ellipsis say nothing.
+        let hints = if left > 3 {
+            style::truncate(&self.hints, left)
+        } else {
+            String::new()
+        };
+        format!("{title}{}{}", self.route.paint(styler), styler.dim(&hints))
     }
+}
+
+/// The least of a title worth keeping beside its destination.
+const MIN_TITLE_WIDTH: usize = 12;
+
+/// Where a note's tags send it, as the NOTE cell shows it. The text starts
+/// with its own two-space gap.
+#[derive(Debug)]
+enum RouteCell {
+    None,
+    To(String),
+    Problem(String),
+}
+
+impl RouteCell {
+    fn new(route: Option<&NoteRoute>) -> Self {
+        match route {
+            None | Some(NoteRoute::Plain { .. }) => Self::None,
+            Some(NoteRoute::Problem(problem)) => {
+                Self::Problem(format!("  ⚠️ {}", problem.title))
+            }
+            Some(NoteRoute::To(to)) => {
+                let mut text = format!("  → {}", to.parent.label);
+                if to.tags.agent {
+                    text.push_str("  🤖");
+                }
+                if let Some(machine) = &to.machine {
+                    text.push_str(&format!(" @{machine}"));
+                }
+                Self::To(text)
+            }
+        }
+    }
+
+    fn text(&self) -> &str {
+        match self {
+            Self::None => "",
+            Self::To(text) | Self::Problem(text) => text,
+        }
+    }
+
+    fn paint(&self, styler: &Styler) -> String {
+        match self {
+            Self::None => String::new(),
+            Self::To(text) => styler.cyan(text),
+            Self::Problem(text) => styler.yellow(text),
+        }
+    }
+}
+
+/// The tag that does nothing on this note, if one is there.
+fn route_hint(route: &NoteRoute) -> Option<&str> {
+    match route {
+        NoteRoute::Plain { hint } => hint.as_deref(),
+        NoteRoute::To(to) => to.tags.hint.as_deref(),
+        NoteRoute::Problem(_) => None,
+    }
+}
+
+/// A note's `route` object, or nothing for a note without tags.
+fn route_json(note: &KeepNote, route: &NoteRoute) -> Option<Value> {
+    let hint = route_hint(route);
+    Some(match route {
+        NoteRoute::Plain { hint: None } => return None,
+        NoteRoute::Plain { .. } => json!({"hint": hint}),
+        NoteRoute::Problem(problem) => json!({
+            "problem": {
+                "kind": problem.kind.as_str(),
+                "title": problem.title,
+                "hint": problem.hint,
+            },
+        }),
+        NoteRoute::To(to) => {
+            let mut value = json!({
+                "note": to.parent.label,
+                "matched": to.parent.how_matched(),
+                "task": display_title(&to.tags.task_note(note)),
+                "agent": to.tags.agent,
+            });
+            if to.tags.agent {
+                value["machine"] = json!(to.machine);
+                value["recipe"] = json!(to.recipe);
+            }
+            if hint.is_some() {
+                value["hint"] = json!(hint);
+            }
+            value
+        }
+    })
 }
 
 /// The vault section: one row per target-note task, oldest first.
@@ -737,12 +882,11 @@ fn footer(plan: &Plan) -> String {
 fn print_json(
     args: &ListArgs,
     vault: &VaultData,
-    keep: Option<&KeepView>,
+    keep: Option<(&KeepView, &KeepHints)>,
     keep_error: Option<&GkeepError>,
-    ref_hints: &RefHints,
 ) {
     let keep_value = match (keep, keep_error) {
-        (Some(keep), _) => {
+        (Some((keep, hints)), _) => {
             let notes: Vec<Value> = keep
                 .plan
                 .notes
@@ -777,7 +921,7 @@ fn print_json(
                         "images": copy_count(planned),
                     });
                     if let Some((url, display, verdict, parent, listen)) =
-                        ref_hints.get(&planned.note.id)
+                        hints.refs.get(&planned.note.id)
                     {
                         let mut clip = json!({
                             "url": url,
@@ -792,6 +936,13 @@ fn print_json(
                             clip["titled_video_candidate"] = json!(true);
                         }
                         note["clip"] = clip;
+                    }
+                    if let Some(route) = hints
+                        .routes
+                        .get(&planned.note.id)
+                        .and_then(|route| route_json(&planned.note, route))
+                    {
+                        note["route"] = route;
                     }
                     note
                 })
@@ -812,7 +963,7 @@ fn print_json(
         (None, None) => Value::Null,
     };
     let states: BTreeMap<&str, &str> = keep
-        .map(|keep| {
+        .map(|(keep, _)| {
             keep.plan
                 .notes
                 .iter()
@@ -857,7 +1008,7 @@ fn print_json(
         })
     };
     let (new, pending, revised, skipped) = keep
-        .map(|keep| {
+        .map(|(keep, _)| {
             (
                 keep.plan.summary.new,
                 keep.plan.summary.pending,

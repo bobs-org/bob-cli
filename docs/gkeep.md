@@ -25,6 +25,7 @@ For running Keep pulls as part of scheduled background work, see the
 - [Setup and rollout](#setup-and-rollout)
 - [Configuration](#configuration)
 - [List](#list)
+- [Tags](#tags)
 - [Pull](#pull)
 - [Pictures](#pictures)
 - [Status](#status)
@@ -179,6 +180,21 @@ will copy into the vault, and `📎 n` for attachments that stay in Keep
 (audio, `other` files, pictures Keep gave no id, and every attachment of a
 note a pull won't write).
 
+A [tagged](#tags) note also shows what its tags say, right after the title:
+
+| Cell | Meaning |
+| --- | --- |
+| `→ dev.md` | `#+name` found this area or project note |
+| `→ dev.md  🤖` | The task is for an agent on the default machine |
+| `→ dev.md  🤖 @apollo` | The task is for an agent on `apollo` |
+| `⚠️ No project "bbo"` | The tags cannot be used; see [Tag problems](#tag-problems) |
+| `#sase needs #+project` | A dim hint: this tag does nothing by itself |
+
+When a row is too wide, the title gets shorter before the destination does.
+Pinned and shared notes show their tags too, but `STATE` still decides whether
+they leave Keep. Notes that are already in the vault (`pending`, `archived`)
+show no destination.
+
 The vault table has `AGE`, `STATUS`, and `TASK` columns, oldest first by
 `[created::…]` date then line; rows without a date go last, in file order.
 `STATUS` is the task checkbox (`[ ]`, `[x]`, etc.). `TASK` hints mirror Keep:
@@ -209,6 +225,72 @@ stays in Keep; the next change to that note in Keep settles it. A cache from
 an older Bob may have lost the answers, so the first sync after an update
 drops it and downloads every note once. Bob never prints or logs who a note is
 shared with.
+
+## Tags
+
+Three tags in a note say where its task belongs and whether an agent should do
+it. Today only `bob gkeep list` reads them, so you can check a note before
+anything uses its tags. `bob gkeep pull` still files every task in
+`gkeep.target`, with the tags left in the text.
+
+| Tag | Meaning |
+| --- | --- |
+| `#+name` | The area or project note that gets the task: its file name or one of its `project_name_aliases` |
+| `#sase` | The task is for an agent. Needs `#+name` |
+| `#@machine` | The agent runs on this machine from `agents.machines`. Needs `#sase` |
+
+```text
+Rotate the relay key
+Last done in June.
+#sase #+tailnet #@apollo #plan Check the runbook first.
+```
+
+**What counts as a tag.** The whole word, in any case, with whitespace or the
+note's edge on both sides. Names use letters, digits, `_`, and `-`. So
+`` `#sase` ``, `#sase:`, and `#+bob.` are ordinary text.
+
+**The tag group.** Bob reads the title, the body, and the checklist items as one
+text, in that order. Tags with only whitespace between them form a group, on one
+line or several.
+
+- Text before the group is the task: the first line names it and the rest
+  become notes.
+- Text after the group is the recipe, copied exactly. Checklist items there
+  become `- [ ] text` and `- [x] text` lines.
+- When nothing comes before the group, the recipe's first line of prose names
+  the task. Leading `#macro`, `%directive`, and `+project` words are skipped for
+  the name, and the recipe keeps them.
+- When several groups could split the note, the first one that holds every kind
+  of tag in the note does.
+
+**Without `#sase`** there is no recipe. Everything around `#+name` is the task,
+and a `#@machine` stays in the text.
+
+**Keep labels** count as the same tags, with or without the leading `#`: a label
+named `sase` or `+bob` works. A label belongs to the whole note, so it never has
+to sit beside a typed tag. With labels only, all the text is the task.
+
+**The `+project` in the recipe.** An alias such as `tailnet` finds `dev.md`, but
+SASE would then run the agent in that note's own project. So Bob puts `+tailnet`
+at the start of the recipe. It adds nothing when the recipe already starts with
+`+`, or when the note's `sase_project:` is that name.
+
+### Tag problems
+
+Each problem has a stable `kind`, a short title, and a hint that says how to fix
+it. The hint is in the JSON.
+
+| Kind | Title | When |
+| --- | --- | --- |
+| `unknown_project` | `No project "bbo"` | No area or project note answers to the name |
+| `closed_project` | `"bob" is closed` | The note is a finished project |
+| `not_a_project` | `"x" is not an area or project` | The name is any other note |
+| `ambiguous` | `"x" names two notes` | Two notes claim the alias |
+| `two_projects` | `Two projects` | The note has different `#+` names |
+| `two_machines` | `Two machines` | A `#sase` note has different `#@` names |
+| `apart` | `Put #sase and #+bob together` | The tags are in different places, and are not labels |
+| `unknown_machine` | `No machine "apolo"` | The name is not in `agents.machines` |
+| `no_task` | `No task text` | The note has only tags, and no picture |
 
 ## Pull
 
@@ -932,6 +1014,13 @@ Every JSON document carries `schema_version: 1`.
       "images": 0
       // only on notes a pull would clip:
       // "clip": {"url": "…", "display": "…", "verdict": "not_found|…"}
+      // only on tagged notes, one of:
+      // "route": {"note": "dev.md", "matched": "stem|alias:tailnet",
+      //   "task": "…", "agent": false, "hint": "…"}
+      // "route": {"note": "dev.md", "matched": "…", "task": "…",
+      //   "agent": true, "machine": "apollo|null", "recipe": "…"}
+      // "route": {"problem": {"kind": "unknown_project", "title": "…", "hint": "…"}}
+      // "route": {"hint": "#sase needs #+project"}
     }]
   } | {"error": {"kind": "…", "message": "…", "hint": "…|null"}} | null,
   "vault": {"path": "gkeep_inbox.md", "tasks": [{
@@ -944,7 +1033,9 @@ Every JSON document carries `schema_version: 1`.
 ```
 
 `attachments` counts every attachment; `images` counts the pictures a pull
-would copy. `keep` is `null` for `-s vault`; `vault` is `null` for `-s keep`. A Keep
+would copy. `route` says what the note's [tags](#tags) mean: `task` is the
+task's name without them, `machine` is `null` for the default machine, and
+`hint` names a tag that does nothing. `keep` is `null` for `-s vault`; `vault` is `null` for `-s keep`. A Keep
 snapshot failure reports `keep: {"error": …}` with `ok: false` and still
 prints the vault; config, token, and adapter-resolve failures print the
 generic error document instead. A missing target in JSON gives `tasks: []`.

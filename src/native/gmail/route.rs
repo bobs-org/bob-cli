@@ -15,7 +15,10 @@ use std::{
 use super::gog::GmailLabel;
 use crate::native::{
     capture,
-    parent_notes::{self, ParentCandidate, ParentError, ResolvedParent},
+    parent_notes::{
+        self, ParentCandidate, ParentError, ParentProblem, ParentProblemKind,
+        ResolvedParent,
+    },
     projects::{frontmatter_value, parse_frontmatter, wikilink_path_target},
 };
 
@@ -168,21 +171,17 @@ pub(crate) struct RouteProblem {
 impl RouteProblem {
     /// The resolver's own message line and first hint line.
     fn from_parent_error(label: &str, error: &ParentError) -> Self {
-        let kind = match error {
-            ParentError::Unknown { .. } => RouteProblemKind::UnknownNote,
-            ParentError::NotParent { .. } => RouteProblemKind::NotAreaOrProject,
-            ParentError::Notebook { .. } => RouteProblemKind::NotAreaOrProject,
-            ParentError::Album { .. } => RouteProblemKind::NotAreaOrProject,
-            ParentError::Terminal { .. } => RouteProblemKind::ClosedProject,
-            ParentError::Ambiguous { .. } => RouteProblemKind::AmbiguousAlias,
+        let ParentProblem {
+            kind,
+            message,
+            hint,
+        } = error.into();
+        let kind = match kind {
+            ParentProblemKind::Unknown => RouteProblemKind::UnknownNote,
+            ParentProblemKind::NotParent => RouteProblemKind::NotAreaOrProject,
+            ParentProblemKind::Closed => RouteProblemKind::ClosedProject,
+            ParentProblemKind::Ambiguous => RouteProblemKind::AmbiguousAlias,
         };
-        let text = error.message();
-        let mut lines = text.lines();
-        let message = lines.next().unwrap_or_default().to_string();
-        let hint = lines
-            .find_map(|line| line.strip_prefix("hint: "))
-            .unwrap_or_default()
-            .to_string();
         Self {
             kind,
             label: label.to_string(),
