@@ -14,12 +14,15 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use crate::native::agent_tags;
+
 /// Escape free text for the task line: it sits mid-line, so only the
 /// token, comment, field, and block-id hazards apply.
 pub(crate) fn escape_task_text(text: &str) -> String {
     let staged = text.replace("%%", "%&#37;");
     let staged = escape_colon_runs(&staged);
     let staged = escape_hash_task_token(&staged);
+    let staged = agent_tags::escape_request_tags(&staged);
     escape_trailing_block_id(&staged)
 }
 
@@ -368,6 +371,18 @@ mod tests {
         assert_eq!(escape_task_text("(#task)"), "(#task)");
         assert_eq!(escape_task_text("a^b"), "a^b");
         assert_eq!(escape_task_text("trailing ^"), "trailing ^");
+    }
+
+    #[test]
+    fn agent_request_tags_are_escaped_once_by_every_escaper() {
+        let text = "Fix #task #agent. Not #agents";
+        let task = "Fix \\#task \\#agent. Not #agents";
+        assert_eq!(escape_task_text(text), task);
+        assert_eq!(escape_child_text(text), task);
+        let note = "Fix \\#task \\#agent. Not \\#agents";
+        assert_eq!(escape_note_inline(text), note);
+        assert_eq!(escape_note_text(text), note);
+        assert_eq!(escape_task_text("#agent ^id"), "\\#agent \\^id");
     }
 
     #[test]

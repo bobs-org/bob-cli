@@ -167,6 +167,35 @@ pub(crate) fn line_tag_spans(
         .collect()
 }
 
+/// `\#` before every tag [`line_tags`] would find in imported text, so typed
+/// words never start an agent. Code, links, and wikilinks stay as typed.
+///
+/// A tag against a backtick or `[` counts too: the text that follows on the
+/// finished line can close that span, and the reader blanks a closed one to
+/// spaces. Text joined from several escaped parts needs escaping again.
+pub(crate) fn escape_request_tags(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let links = opened_wikilink_spans(line);
+        let mut copied = 0;
+        for (start, end) in live_hash_tokens(line) {
+            let token = &line[start..end];
+            let name = token.split(['`', '[']).next().unwrap_or(token);
+            if tag_at_token_start(name).is_some()
+                && !links
+                    .iter()
+                    .any(|link| (link.open..link.end).contains(&start))
+            {
+                out.push_str(&line[copied..start]);
+                out.push('\\');
+                copied = start;
+            }
+        }
+        out.push_str(&line[copied..]);
+    }
+    out
+}
+
 /// The v2 `mode` for a task line: any retired family tag wins over
 /// `#agent`, even when it comes second. Among retired tags, the first in
 /// line order is the refusal signal.

@@ -107,6 +107,60 @@ fn line_tags_skip_wikilinks_but_not_the_tags_around_them() {
 }
 
 #[test]
+fn escape_covers_the_family_and_nothing_else() {
+    for (text, expected) in [
+        ("#agent", "\\#agent"),
+        ("Fix it #agent.", "Fix it \\#agent."),
+        ("Fix it #Agent, then rest", "Fix it \\#Agent, then rest"),
+        ("#agent #agent", "\\#agent \\#agent"),
+        (
+            "#agent_plan: then #AGENT_RESEARCH",
+            "\\#agent_plan: then \\#AGENT_RESEARCH",
+        ),
+        ("`x`#agent", "`x`\\#agent"),
+        ("[x](y)#agent[x](y)", "[x](y)\\#agent[x](y)"),
+        // Code never runs across lines, so this tag is not in a code span.
+        ("a `\n#agent\n` b", "a `\n\\#agent\n` b"),
+    ] {
+        assert_eq!(escape_request_tags(text), expected, "{text}");
+        assert_eq!(escape_request_tags(expected), expected, "once: {text}");
+    }
+    for text in [
+        "",
+        "#agents #agenda #agent/x #agent-plan #agent_planning",
+        "(#agent) x#agent ##agent `#agent` `run #agent now`",
+        "see [[Note|the #agent tag]] and https://x.test/#agent and #tag",
+        "\\#agent",
+    ] {
+        assert_eq!(escape_request_tags(text), text);
+    }
+}
+
+/// Every short mix of tag, code, link, and wikilink pieces is inert on the
+/// line an importer builds around it, whose own link can close an open `[`.
+#[test]
+fn escaped_text_is_never_live_on_the_finished_line() {
+    let pieces = ["#agent", "`", " ", "[x](y)", "[[", "]]", "[", "](", ")"];
+    let line = |text: &str| {
+        format!("- [ ] #task {text} · revised [💡](https://x.test \"Open\")")
+    };
+    let mut texts = vec![String::new()];
+    let mut was_live = 0;
+    for _ in 0..5 {
+        texts = texts
+            .iter()
+            .flat_map(|text| pieces.map(|piece| format!("{text}{piece}")))
+            .collect();
+        for text in &texts {
+            was_live += usize::from(!line_tags(&line(text)).is_empty());
+            let escaped = line(&escape_request_tags(text));
+            assert!(line_tags(&escaped).is_empty(), "{escaped}");
+        }
+    }
+    assert!(was_live > 1000, "the mix holds live tags: {was_live}");
+}
+
+#[test]
 fn request_mode_prefers_a_retired_tag_in_either_order() {
     assert_eq!(request_mode("- [ ] #task Fix it #agent"), Some("agent"));
     assert_eq!(

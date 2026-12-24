@@ -10,7 +10,7 @@ use regex::Regex;
 
 use super::model::{Attachment, AttachmentKind, KeepNote};
 use crate::native::task_text_escape::escape_child_text;
-use crate::native::{capture, env as bob_env, task_text_escape};
+use crate::native::{agent_tags, capture, env as bob_env, task_text_escape};
 
 /// One rendered Keep note as a vault task block.
 ///
@@ -135,14 +135,8 @@ where
         capture::format_task_line(&task_text, &created, birth, None, None);
 
     let mut lines = vec![task_line, format!("{indent}- {timestamped_url}")];
-    if !note.labels.is_empty() {
-        let labels = note
-            .labels
-            .iter()
-            .map(|label| escape_task_text(&normalize_body(label)))
-            .collect::<Vec<_>>()
-            .join(", ");
-        lines.push(format!("{indent}- 🏷 {labels}"));
+    if let Some(labels) = label_child(note) {
+        lines.push(format!("{indent}- {labels}"));
     }
 
     RenderedBlock {
@@ -223,14 +217,8 @@ where
         };
         lines.push(format!("{level}- {body}"));
     }
-    if !note.labels.is_empty() {
-        let labels = note
-            .labels
-            .iter()
-            .map(|label| escape_task_text(&normalize_body(label)))
-            .collect::<Vec<_>>()
-            .join(", ");
-        lines.push(format!("{child_prefix}- 🏷 {labels}"));
+    if let Some(labels) = label_child(note) {
+        lines.push(format!("{child_prefix}- {labels}"));
     }
     if let Some(extra) = extra_last_child {
         lines.push(format!("{child_prefix}- {extra}"));
@@ -392,6 +380,19 @@ fn list_children(note: &KeepNote) -> Vec<(bool, String)> {
             Some((item.indented, body))
         })
         .collect()
+}
+
+/// The `🏷 label, …` child body. Two labels can open and close one code span
+/// between them, so request tags are escaped again once they share a line.
+fn label_child(note: &KeepNote) -> Option<String> {
+    let labels = note
+        .labels
+        .iter()
+        .map(|label| escape_task_text(&normalize_body(label)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    (!note.labels.is_empty())
+        .then(|| format!("🏷 {}", agent_tags::escape_request_tags(&labels)))
 }
 
 /// Attachment rows as `(nested, body)`: pictures in Keep's order, then one
@@ -1177,6 +1178,39 @@ mod tests {
         assert!(render_note_in(&note, "\t", false, &[], None, &chrono::Utc)
             .markdown
             .starts_with("- [ ] #task Fix \\#task now "));
+    }
+
+    #[test]
+    fn request_tags_anywhere_in_a_note_are_text() {
+        let mut note = test_note();
+        note.content.title = "Fix the build #agent.".to_string();
+        note.content.text = "#Agent_Plan first\nask #agents".to_string();
+        note.content.items = vec![KeepItem {
+            text: "try #agent_research".to_string(),
+            checked: false,
+            indented: false,
+        }];
+        note.labels = vec!["`".to_string(), "`#agent".to_string()];
+
+        let block = render_note_in(&note, "\t", false, &[], None, &chrono::Utc);
+        let lines: Vec<_> = block.markdown.lines().collect();
+        assert!(
+            lines[0].starts_with("- [ ] #task Fix the build \\#agent. "),
+            "{}",
+            lines[0]
+        );
+        assert_eq!(
+            lines[1..],
+            [
+                "\t- \\#Agent_Plan first",
+                "\t- ask #agents",
+                "\t- \\[ ] try \\#agent_research",
+                "\t- 🏷 `, `\\#agent",
+            ]
+        );
+        for line in lines {
+            assert!(agent_tags::line_tags(line).is_empty(), "{line}");
+        }
     }
 
     #[test]

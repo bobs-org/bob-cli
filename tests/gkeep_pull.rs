@@ -3738,12 +3738,11 @@ fn limited_and_id_pulls_still_record_the_default_count() {
     assert_eq!(doc["observation"]["source"], "pull");
 }
 
-/// Agents cannot request agents: a Keep note whose text would add an
-/// `#agent` family tag refuses the pull under an agent signature, dry runs
-/// included, and leaves the note in Keep for Bryan; untagged notes still
-/// pull for an agent.
+/// A request tag typed in Keep is text, whoever pulls: it lands as an inert
+/// `\#agent` and never becomes a request. (The pull's own refusal for a write
+/// that would add a live tag is unit-tested in `gkeep::pull`.)
 #[test]
-fn agent_pulls_refuse_notes_that_add_request_tags() {
+fn typed_request_tags_land_as_inert_text() {
     let (env, fake, state, _token) = setup("bob-cli-gkeep-pull-agent-tag");
     let config = fs::read_to_string(env.config()).expect("read config");
     env.write_config(&format!(
@@ -3755,36 +3754,78 @@ fn agent_pulls_refuse_notes_that_add_request_tags() {
         .expect("gkeep email")
         .to_string();
     let agent = [("BOB_TEST_AGENT_NAME", "worker.7"), ("HOSTNAME", "apollo")];
-    let tagged = note("Fix the build #agent")
-        .id("note-agent")
-        .created("2026-09-27T21:14:03Z")
-        .build();
-    fake.respond("snapshot", &snapshot_ok(&account, vec![tagged]));
-    fake.respond("archive", &archive_ok(vec![("note-agent", "archived")]));
-    let before = read_target(env.vault());
-
-    for args in [&["-d"][..], &["-n"][..]] {
-        let out = run_pull(&env, &fake, &state, args, &agent);
-        assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
-        let text = format!("{}{}", stdout(&out), stderr(&out));
-        assert!(
-            text.contains(
-                "agents cannot request agents — ask Bryan to add `#agent`"
-            ),
-            "{text}"
-        );
-        assert_eq!(read_target(env.vault()), before, "refusal writes nothing");
+    for (id, title, signer) in [
+        ("note-bryan", "Fix the roof #agent.", &[][..]),
+        ("note-agent", "Fix the build #agent", &agent[..]),
+    ] {
+        let tagged = note(title)
+            .id(id)
+            .text("Try #agent_plan with the #agents")
+            .created("2026-09-27T21:14:03Z")
+            .build();
+        fake.respond("snapshot", &snapshot_ok(&account, vec![tagged]));
+        for args in [&["-d"][..], &["-n"][..]] {
+            let out = run_pull(&env, &fake, &state, args, signer);
+            assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+        }
     }
-    assert_eq!(fake.op_count("archive"), 0, "the note stays in Keep");
+    let target = read_target(env.vault());
+    assert!(target.contains("Fix the roof \\#agent. "), "{target}");
+    assert!(target.contains("Fix the build \\#agent "), "{target}");
+    assert!(
+        target.contains("- Try \\#agent_plan with the #agents"),
+        "{target}"
+    );
+    assert!(!target.contains(" #agent "), "{target}");
+    assert!(!target.contains(" #agent."), "{target}");
+}
 
-    // An untagged note still pulls for an agent.
-    let plain = note("Fix the build")
-        .id("note-plain")
-        .created("2026-09-27T21:14:03Z")
-        .build();
-    fake.respond("snapshot", &snapshot_ok(&account, vec![plain]));
-    let out = run_pull(&env, &fake, &state, &["-n"], &agent);
+/// The adapter answers `shared: true` for a pending invitation, a settled
+/// collaborator, and a note it cannot vouch for. A default pull takes only
+/// the private note, on every run, until `-S` asks for the rest.
+#[test]
+fn default_pulls_leave_every_shared_note_in_keep() {
+    let (env, fake, state, _token) = setup("bob-cli-gkeep-pull-shared");
+    let shared = || {
+        ["Pending invite", "Settled peer", "Unknown sharing"]
+            .into_iter()
+            .enumerate()
+            .map(|(index, title)| {
+                note(title)
+                    .id(&format!("keep-shared-{index}"))
+                    .shared()
+                    .build()
+            })
+    };
+    let private = note("Just mine").id("keep-private").build();
+    fake.respond_nth(
+        "snapshot",
+        1,
+        &snapshot_ok(
+            "bryanbugyi34@gmail.com",
+            shared().chain([private]).collect(),
+        ),
+    );
+    fake.respond(
+        "snapshot",
+        &snapshot_ok("bryanbugyi34@gmail.com", shared().collect()),
+    );
+    fake.respond("archive", &archive_ok(vec![("keep-private", "archived")]));
+
+    for _ in 0..3 {
+        let out = run_pull(&env, &fake, &state, &[], &[]);
+        assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    }
+    let target = read_target(env.vault());
+    assert_eq!(target.matches("Just mine").count(), 1, "{target}");
+    let request = fake.only_request("archive");
+    assert_eq!(request["notes"].as_array().expect("targets").len(), 1);
+    assert_eq!(request["notes"][0]["id"], "keep-private");
+    for title in ["Pending invite", "Settled peer", "Unknown sharing"] {
+        assert!(!target.contains(title), "{target}");
+    }
+
+    let out = run_pull(&env, &fake, &state, &["-S", "-n"], &[]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
-    assert!(read_target(env.vault()).contains("Fix the build"));
-    assert!(!read_target(env.vault()).contains("#agent"));
+    assert!(read_target(env.vault()).contains("Unknown sharing"));
 }

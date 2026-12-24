@@ -254,6 +254,90 @@ def _patch_gkeepapi_upload_state() -> None:
     gkeep_node.Blob._load = watched_load  # type: ignore[method-assign]
 
 
+#: The cache layout this adapter writes. An older or unstamped cache may
+#: already have lost who shares a note, so ``load_state`` drops it and the
+#: next sync downloads everything once.
+_STATE_GENERATION = 2
+
+_STATE_GENERATION_KEY = "bob_state_generation"
+
+#: What the server last said about sharing, by note id: its raw ``roleInfo``
+#: and ``shareRequests``. ``None`` marks a cached note whose copy is gone.
+#: These hold other people's addresses: never log them.
+_SHARING: dict[str, dict | None] = {}
+
+#: Where ``_SHARING`` rides in the cached state.
+_SHARING_KEY = "bob_sharing"
+
+#: Set by ``load_state`` on a cached note that has no usable evidence.
+_SHARING_LOST_KEY = "bob_sharing_lost"
+
+_SHARING_FIELDS = ("roleInfo", "shareRequests")
+
+
+def _patch_gkeepapi_sharing() -> None:
+    """Watch note loads so the cache keeps who a note is shared with.
+
+    gkeepapi 0.17.1 reads collaborators from ``roleInfo`` but saves them as
+    ``collaborators``, so a restored note has none. Only loading is watched:
+    what gkeepapi sends to the server is untouched. When this is skipped, no
+    note has evidence, so every note counts as shared.
+    """
+    if gkeepapi_patch_error is not None:
+        return
+    from gkeepapi import node as gkeep_node
+
+    original = gkeep_node.TopLevelNode._load
+
+    def watched_load(self, raw):  # type: ignore[no-untyped-def]
+        # Copied first: gkeepapi pops from the ``shareRequests`` it is given.
+        evidence = (
+            None
+            if raw.get(_SHARING_LOST_KEY)
+            else {key: list(raw.get(key, [])) for key in _SHARING_FIELDS}
+        )
+        original(self, raw)
+        _SHARING[self.id] = evidence
+
+    gkeep_node.TopLevelNode._load = watched_load  # type: ignore[method-assign]
+
+
+def _attach_sharing(state: dict) -> None:
+    """Give each cached note its sharing evidence back, or mark it lost."""
+    kept = state.get(_SHARING_KEY)
+    if not isinstance(kept, dict):
+        kept = {}
+    nodes = state.get("nodes")
+    for node in nodes if isinstance(nodes, list) else []:
+        if not isinstance(node, dict):
+            continue
+        evidence = kept.get(node.get("id"))
+        if isinstance(evidence, dict) and all(
+            isinstance(evidence.get(key), list)
+            and all(isinstance(entry, dict) for entry in evidence[key])
+            for key in _SHARING_FIELDS
+        ):
+            node.update({key: evidence[key] for key in _SHARING_FIELDS})
+        else:
+            node[_SHARING_LOST_KEY] = True
+
+
+def is_shared(note: object) -> bool:
+    """Whether a note is shared. Unknown counts as shared.
+
+    A note is private only when the server's own answer is at hand and
+    empty. gkeepapi drops an entry that has no address, so its collaborator
+    count alone cannot prove a note private.
+    """
+    try:
+        if len(note.collaborators) > 0:  # type: ignore[attr-defined]
+            return True
+    except (AttributeError, TypeError):
+        return True
+    evidence = _SHARING.get(getattr(note, "id", ""))
+    return evidence is None or any(evidence[key] for key in _SHARING_FIELDS)
+
+
 def classify_error(exc: BaseException) -> tuple[str, str]:
     """Map an exception to an ``(error kind, message)`` pair."""
     if isinstance(exc, ImportError):
@@ -457,11 +541,6 @@ def serialize_note(note: object) -> dict:
         name = getattr(label, "name", "")
         if name:
             labels.append(name)
-    collaborators = getattr(note, "collaborators", None)
-    try:
-        shared = len(collaborators) > 0 if collaborators is not None else False
-    except TypeError:
-        shared = False
     attachments = [serialize_attachment(blob) for blob in live_blobs(note)]
     return {
         "id": getattr(note, "id", ""),
@@ -470,7 +549,7 @@ def serialize_note(note: object) -> dict:
         "content": content_of(note),
         "pinned": bool(getattr(note, "pinned", False)),
         "archived": bool(getattr(note, "archived", False)),
-        "shared": shared,
+        "shared": is_shared(note),
         "labels": labels,
         "attachments": attachments,
         "links": shared_links(note),
@@ -481,17 +560,28 @@ def serialize_note(note: object) -> dict:
 
 
 def load_state(path: str) -> dict | None:
-    """Load the cached Keep state, or ``None`` when absent or corrupt."""
+    """Load the cached Keep state, sharing evidence attached.
+
+    ``None`` when the cache is absent, corrupt, or from another generation.
+    """
     try:
         with open(path, encoding="utf-8") as handle:
             data = json.load(handle)
     except (FileNotFoundError, NotADirectoryError, OSError, ValueError):
         return None
-    return data if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        return None
+    if data.get(_STATE_GENERATION_KEY) != _STATE_GENERATION:
+        return None
+    _attach_sharing(data)
+    return data
 
 
 def save_state(keep: object, path: str) -> None:
-    """Write ``keep.dump()`` atomically: temp file, 0600, same-dir rename."""
+    """Write ``keep.dump()`` atomically: temp file, 0600, same-dir rename.
+
+    Beside the dump go the facts gkeepapi loses: pending uploads and sharing.
+    """
     parent = os.path.dirname(path)
     if parent:
         os.makedirs(parent, mode=STATE_DIR_MODE, exist_ok=True)
@@ -504,6 +594,12 @@ def save_state(keep: object, path: str) -> None:
     pending = sorted(_PENDING_UPLOADS & known)
     if pending:
         dump[_PENDING_UPLOADS_KEY] = pending
+    dump[_SHARING_KEY] = {
+        note_id: evidence
+        for note_id, evidence in _SHARING.items()
+        if note_id in known and evidence is not None
+    }
+    dump[_STATE_GENERATION_KEY] = _STATE_GENERATION
     target_dir = parent or "."
     fd, tmp = tempfile.mkstemp(
         dir=target_dir, prefix=".state-", suffix=".tmp"
@@ -547,6 +643,7 @@ def connect(auth: dict) -> tuple[object, list[str]]:
     state = load_state(state_path)
     _PENDING_UPLOADS.clear()
     _PENDING_UPLOADS.update((state or {}).get(_PENDING_UPLOADS_KEY) or [])
+    _SHARING.clear()
     keep = gkeepapi.Keep()
     try:
         keep.authenticate(
@@ -560,6 +657,7 @@ def connect(auth: dict) -> tuple[object, list[str]]:
         if kind in ("auth", "network", "rate_limit") or state is None:
             raise
         _PENDING_UPLOADS.clear()
+        _SHARING.clear()
         keep = gkeepapi.Keep()
         keep.authenticate(
             email, token, state=None, sync=True, device_id=device_id
@@ -605,6 +703,7 @@ def _package_version(name: str) -> str:
 
 _patch_gkeepapi_429_retries()
 _patch_gkeepapi_upload_state()
+_patch_gkeepapi_sharing()
 
 
 def op_ping(request: dict) -> dict:
@@ -1661,6 +1760,188 @@ def _self_test_gkeepapi_blobs(check) -> None:  # type: ignore[no-untyped-def]
     _PENDING_UPLOADS.clear()
 
 
+def _self_test_gkeepapi_sharing(check) -> None:  # type: ignore[no-untyped-def]
+    """``shared`` across real cache reloads: no network and no account."""
+    import gkeepapi
+
+    peer = "peer@example.invalid"
+
+    def note(note_id, **fields):
+        return {
+            "id": note_id,
+            "serverId": f"s-{note_id}",
+            "kind": "notes#node",
+            "type": "NOTE",
+            "parentId": "root",
+            "timestamps": {
+                "kind": "notes#timestamps",
+                "created": "2026-12-14T21:30:12.000000Z",
+                "updated": "2026-12-14T21:30:12.000000Z",
+            },
+            "nodeSettings": {
+                "newListItemPlacement": "BOTTOM",
+                "graveyardState": "EXPANDED",
+                "checkedListItemsPolicy": "GRAVEYARD",
+            },
+            "annotationsGroup": {"kind": "notes#annotationsGroup"},
+            "title": note_id,
+            "sortValue": "1",
+            **fields,
+        }
+
+    def every_note():
+        return [
+            note("private"),
+            note("emptied", roleInfo=[], shareRequests=[]),
+            note("pending", shareRequests=[{"email": peer, "type": "WR"}]),
+            note("peer", roleInfo=[{"email": peer, "role": "W"}]),
+            # gkeepapi drops an entry with no address.
+            note("nameless", roleInfo=[{"role": "W"}]),
+        ]
+
+    everything = {
+        "private": False,
+        "emptied": False,
+        "pending": True,
+        "peer": True,
+        "nameless": True,
+    }
+
+    class Server:
+        """Answers ``changes``: a full download, or only what is queued."""
+
+        def __init__(self):
+            self.asked = []
+            self.queued = []
+            self.full = every_note()
+
+        def changes(self, target_version=None, nodes=None, labels=None):
+            self.asked.append(target_version)
+            queued, self.queued = self.queued, []
+            return {
+                "toVersion": "v1",
+                "truncated": False,
+                "nodes": self.full if target_version is None else queued,
+            }
+
+    server = Server()
+    path = os.path.join(tempfile.mkdtemp(), "state.json")
+    request = {
+        "protocol": 1,
+        "op": "snapshot",
+        "email": "t@example.com",
+        "master_token": "secret",
+        "device_id": "d",
+        "state_path": path,
+    }
+
+    def snapshot():
+        """One adapter run: nothing survives it but the cache file."""
+        _SHARING.clear()
+        return {row["id"]: row["shared"] for row in op_snapshot(request)["notes"]}
+
+    def edit_cache(change):
+        with open(path, encoding="utf-8") as handle:
+            state = json.load(handle)
+        change(state)
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(state, handle)
+
+    def payloads(keep):
+        return {node.id: node.save() for node in keep.all()}
+
+    class OfflineKeep(gkeepapi.Keep):
+        def authenticate(self, _email, _token, state=None, sync=True, device_id=None):
+            self._keep_api = server
+            if state is not None:
+                self.restore(state)
+            self._sync_notes()
+
+    real_keep = gkeepapi.Keep
+    gkeepapi.Keep = OfflineKeep
+    try:
+        check("sharing from a full download", snapshot() == everything)
+        for reload in (1, 2, 3):
+            check(f"sharing after reload {reload}", snapshot() == everything)
+        check("sharing reloads stay incremental", server.asked == [None] + ["v1"] * 3)
+        check("sharing cache is private", os.stat(path).st_mode & 0o777 == 0o600)
+
+        # Restoring the roles must not change what an edit sends.
+        fresh = real_keep()
+        fresh._parseNodes(every_note())
+        cached = real_keep()
+        cached.restore(load_state(path))
+        check("sharing keeps the wire format", payloads(cached) == payloads(fresh))
+        check("sharing restores the peer", cached.get("peer").collaborators.all() == [peer])
+        check("sharing leaves notes clean", not cached._findDirtyNodes())
+
+        server.queued = [
+            note("private", roleInfo=[{"email": peer, "role": "W"}]),
+            note("peer"),
+        ]
+        changed = {**everything, "private": True, "peer": False}
+        check("sharing follows the server", snapshot() == changed)
+        check("sharing keeps the update", snapshot() == changed)
+
+        def damage(state):
+            kept = state[_SHARING_KEY]
+            del kept["private"]
+            kept["emptied"] = {"roleInfo": "?", "shareRequests": []}
+            kept["peer"] = {"roleInfo": []}
+
+        edit_cache(damage)
+        unknown = dict.fromkeys(everything, True)
+        check("damaged sharing counts as shared", snapshot() == unknown)
+        check("damaged sharing stays unknown", snapshot() == unknown)
+        edit_cache(lambda state: state.pop(_SHARING_KEY))
+        check("missing sharing counts as shared", snapshot() == unknown)
+        server.queued = [note("private")]
+        check(
+            "a fresh answer settles lost sharing",
+            snapshot() == {**unknown, "private": False},
+        )
+
+        for label, change in (
+            ("unstamped", lambda state: state.pop(_STATE_GENERATION_KEY)),
+            ("older", lambda state: state.update({_STATE_GENERATION_KEY: 1})),
+        ):
+            edit_cache(change)
+            server.asked.clear()
+            check(f"an {label} cache reads as none", load_state(path) is None)
+            check(
+                f"an {label} cache is dropped once",
+                snapshot() == everything
+                and snapshot() == everything
+                and server.asked == [None, "v1"],
+            )
+
+        # The library refuses a role it does not know: nothing is guessed,
+        # and no address reaches the error or the log.
+        server.full = [note("private", roleInfo=[{"email": peer, "role": "?"}])]
+        server.queued = list(server.full)
+        log = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(log):
+                snapshot()
+            check("an unknown role fails the snapshot", False)
+        except AdapterFail as exc:
+            check("an unknown role fails the snapshot", exc.kind == "protocol")
+            check(
+                "sharing never names a person",
+                peer not in exc.message and peer not in log.getvalue(),
+            )
+    finally:
+        gkeepapi.Keep = real_keep
+        _SHARING.clear()
+
+    class Bare:
+        id = "bare"
+        collaborators: list = []
+
+    check("a note with no evidence is shared", is_shared(Bare()) is True)
+    check("a note with no collaborators field is shared", is_shared(object()) is True)
+
+
 def self_test() -> int:
     """Exercise the offline paths: no network and no Keep account."""
     failures: list[str] = []
@@ -1894,6 +2175,7 @@ def self_test() -> int:
     _self_test_media(check)
     if gkeepapi_patch_error is None:
         _self_test_gkeepapi_blobs(check)
+        _self_test_gkeepapi_sharing(check)
 
     check("_parent_alive self", _parent_alive(os.getpid()) is True)
     import subprocess
@@ -2054,7 +2336,9 @@ def self_test() -> int:
             state_path = os.path.join(tmp, "state.json")
             if with_state:
                 with open(state_path, "w", encoding="utf-8") as handle:
-                    json.dump({"stale": "cache"}, handle)
+                    json.dump(
+                        {_STATE_GENERATION_KEY: _STATE_GENERATION}, handle
+                    )
             auth = {
                 "email": "t@example.com",
                 "master_token": "secret",

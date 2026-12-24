@@ -170,7 +170,7 @@ first 7 hex digits of `sha256(id)`; it is shown in `list` and accepted by
 | `revised` | In the vault with older content; a pull writes the revision, then archives |
 | `empty` | No title, text, items, or attachments; skipped |
 | `pinned` | Pinned; skipped unless `--include-pinned` or selected with `-i` |
-| `shared` | Shared with collaborators; skipped unless `--include-shared` or selected with `-i` |
+| `shared` | Shared with collaborators, or [not known to be private](#shared-notes); skipped unless `--include-shared` or selected with `-i` |
 | `archived` | Already archived (only with `--all`) |
 
 Keep `NOTE` hints: `+N lines` for extra text lines (`+1 line`
@@ -198,6 +198,17 @@ The footer names non-zero state counts (`N new · M pending · K revised`,
 skipped states only when non-zero) and the next command to run
 (`→ bob gkeep pull`), or the all-clear `✓ Keep inbox is clear` with
 `· N pinned stays in Keep` / `· N shared stays in Keep` suffixes as needed.
+
+### Shared notes
+
+A note counts as private only when Keep's own answer says nobody else has it:
+no collaborator and no invitation, pending ones included. The adapter keeps
+that answer in its state cache, because later syncs send only what changed.
+When the answer is missing or unreadable, the note counts as `shared` and
+stays in Keep; the next change to that note in Keep settles it. A cache from
+an older Bob may have lost the answers, so the first sync after an update
+drops it and downloads every note once. Bob never prints or logs who a note is
+shared with.
 
 ## Pull
 
@@ -703,13 +714,16 @@ quotes, backslashes, and whitespace, so crafted destinations cannot break
 the link. Keep text escaping still neutralizes spoofed `%%gkeep:…%%` text
 even though Bob emits no markers.
 
-Escaping: `#task` tokens → `\#task`; trailing ` ^id` block ids (including a
-caret starting the text or following Unicode whitespace/NBSP) → `\^id`;
-`%%` → `%&#37;`; every colon in runs of two or more (`:::` → `\:\:\:`);
-child-leading `#{1,6} ` headings (including a bare `#`–`######` with nothing
-after it), `>`, `N.`/`N)`, `|`, `+ `/`- `/`* ` (including a bare `-`/`*`/`+`
-child), thematic breaks (`---`/`***`/`___`, spaces allowed), and code fences
-(leading ` ``` `/`~~~`) gain a leading backslash.
+Escaping: `#task` tokens → `\#task`; `#agent`, `#agent_plan`, and
+`#agent_research` in any case, also before punctuation (`#agent.`) →
+`\#agent`, so a tag typed in Keep never [requests an agent](agents.md)
+(`#agents`, code, and links stay as typed); trailing ` ^id` block ids
+(including a caret starting the text or following Unicode whitespace/NBSP) →
+`\^id`; `%%` → `%&#37;`; every colon in runs of two or more (`:::` →
+`\:\:\:`); child-leading `#{1,6} ` headings (including a bare `#`–`######`
+with nothing after it), `>`, `N.`/`N)`, `|`, `+ `/`- `/`* ` (including a bare
+`-`/`*`/`+` child), thematic breaks (`---`/`***`/`___`, spaces allowed), and
+code fences (leading ` ``` `/`~~~`) gain a leading backslash.
 
 ```markdown
 - [ ] #task Call dentist

@@ -2921,9 +2921,9 @@ fn append_journal(
     }
 }
 
-/// Agents cannot request agents: a pull whose imported Keep text would add
-/// an `#agent` family tag to the target note refuses while `agent.name_env`
-/// names an agent, dry runs included. The notes stay in Keep for Bryan.
+/// Agents cannot request agents: a pull that would add a live `#agent` family
+/// tag to the target note refuses while `agent.name_env` names an agent, dry
+/// runs included. Keep text arrives escaped, so this guards the write itself.
 fn refuse_agent_requests(before: &str, after: &str) -> Result<(), GkeepError> {
     crate::native::agent_tags::refuse_added_for_agent([(before, after)])
         .map_err(|message| {
@@ -3806,6 +3806,33 @@ fn json_pull_report_with_error(
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn writes_that_add_a_live_family_tag_refuse_for_an_agent() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let config = temp.path().join("config.yml");
+        fs::write(&config, "agent:\n  name_env:\n    - BOB_TEST_AGENT_NAME\n")
+            .expect("write config");
+        let _env = crate::native::env::TestEnvGuard::set(&[
+            ("BOB_CONFIG_FILE", Some(config.as_os_str())),
+            (
+                "BOB_TEST_AGENT_NAME",
+                Some(std::ffi::OsStr::new("worker.7")),
+            ),
+        ]);
+        let live = "- [ ] #task Fix the build #agent\n";
+        let error = refuse_agent_requests("", live).expect_err("refuses");
+        assert_eq!(error.kind(), "agent_request_refused");
+        assert_eq!(
+            error.message(),
+            "agents cannot request agents — ask Bryan to add `#agent`"
+        );
+        assert_eq!(error.exit_code(), 2);
+        // Escaped Keep text, or a tag that was already there, adds nothing.
+        refuse_agent_requests("", "- [ ] #task Fix the build \\#agent\n")
+            .expect("escaped tag passes");
+        refuse_agent_requests(live, live).expect("no new tag passes");
+    }
 
     #[test]
     fn pull_lock_tolerates_a_momentary_status_probe() {
