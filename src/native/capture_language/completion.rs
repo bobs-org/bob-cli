@@ -1824,25 +1824,7 @@ pub(crate) fn transfer_completion_role(
     cursor: usize,
 ) -> Option<TransferCompletionRole> {
     let draft = split_capture_draft(raw_text);
-    let item = draft.items.iter().find(|item| {
-        item.lines
-            .iter()
-            .any(|line| cursor >= line.raw.start && cursor <= line.raw.end)
-    })?;
-    if item.lines.first()?.raw.start
-        != item
-            .lines
-            .iter()
-            .find(|line| cursor >= line.raw.start && cursor <= line.raw.end)?
-            .raw
-            .start
-    {
-        return None;
-    }
-    let parent = item.lines.first()?.raw;
-    if cursor < parent.start || cursor > parent.end {
-        return None;
-    }
+    let (item, parent) = parent_line_at(&draft.items, cursor)?;
     let scan = super::transfer::scan_transfer_line(
         &parent,
         item.source,
@@ -1867,6 +1849,38 @@ pub(crate) fn transfer_completion_role(
         }
         _ => None,
     }
+}
+
+/// The complete sources typed before the `>` on the line at `cursor`, as
+/// lowercased routes and block IDs. Empty off a transfer line.
+pub(crate) fn transfer_completion_sources(
+    raw_text: &str,
+    cursor: usize,
+) -> Vec<(String, String)> {
+    let draft = split_capture_draft(raw_text);
+    let Some((_, parent)) = parent_line_at(&draft.items, cursor) else {
+        return Vec::new();
+    };
+    let tokens = tokenize_line_with_spans(&parent);
+    let Some(arrow) = tokens.iter().position(|token| token.text == ">") else {
+        return Vec::new();
+    };
+    tokens[..arrow]
+        .iter()
+        .filter_map(|token| super::transfer::split_complete_source(token.text))
+        .collect()
+}
+
+/// The item whose parent line holds `cursor`, and that line.
+fn parent_line_at<'i, 's>(
+    items: &'i [CaptureItem<'s>],
+    cursor: usize,
+) -> Option<(&'i CaptureItem<'s>, RawLine<'s>)> {
+    items.iter().find_map(|item| {
+        let parent = item.lines.first()?.raw;
+        (cursor >= parent.start && cursor <= parent.end)
+            .then_some((item, parent))
+    })
 }
 
 /// Role for a cursor on a transfer-shaped line the lexer refused. Partial

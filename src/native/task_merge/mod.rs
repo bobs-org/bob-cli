@@ -6,6 +6,7 @@
 mod command;
 mod containers;
 mod note_place;
+mod note_sections;
 mod payload;
 mod plain_rows;
 mod plan;
@@ -22,8 +23,11 @@ mod tests;
 // The planner integration phase will consume this preparation entry point.
 pub(crate) use command::{build_cli, run};
 pub(crate) use note_place::{
-    note_holds_tasks, place_lines, record_album_folder, settle_container,
+    is_album, note_holds_tasks, place_lines, record_album_folder,
+    settle_container,
 };
+// Capture's `>` menus name places as the planner resolves them.
+pub(crate) use note_sections::NoteSections;
 #[allow(unused_imports)]
 pub(crate) use payload::prepare_task_merge;
 // Source eligibility shared with capture's `<` picker and pending context.
@@ -37,6 +41,7 @@ pub(crate) use plan::{
     plan_task_merge, plan_task_merge_with_selected_freshness,
 };
 pub(crate) use question::target_is_question;
+pub(crate) use reading::is_reading;
 // Later planner phases consume these crate-internal preparation records.
 #[allow(unused_imports)]
 pub(crate) use retirement::{

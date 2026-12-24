@@ -79,6 +79,10 @@ pub(super) struct RouteCandidate {
     /// only on `@<digit>` route-scope menus with `route_scope_expand: unique`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) accelerator: Option<String>,
+    /// What choosing this row does with the tasks before a `>`. Absent
+    /// everywhere else.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) consequence: Option<String>,
 }
 
 /// Cursor and request kind a client should use after accepting a candidate.
@@ -142,12 +146,11 @@ pub(super) struct SectionCandidate {
     /// rows, and `did you mean Title?` on a near-miss create row.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) detail: Option<String>,
-    /// Where accepting files the note, in Bob's words. Absent off
-    /// notebook menus.
+    /// Where accepting files the note, in Bob's words. After a `>` it opens
+    /// with what becomes of the tasks. Absent off notebook and `>` menus.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) consequence: Option<String>,
-    /// True when accepting creates the section. Always false here, so
-    /// omitted; only the create row sets it.
+    /// True when accepting creates the section, and omitted otherwise.
     #[serde(default, skip_serializing_if = "is_false")]
     pub(super) creates: bool,
     /// Draft offset just past this row's replacement, set only for the
@@ -312,8 +315,14 @@ pub(super) struct RecordTargetCandidate {
     pub(super) status: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) fields: Vec<RecordTargetField>,
+    /// What choosing this record does with the tasks before a `>`. Absent
+    /// everywhere else.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) consequence: Option<String>,
     pub(super) cursor_after: usize,
-    pub(super) continuation: CandidateContinuation,
+    /// Absent after a `>`, where the record finishes the address.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) continuation: Option<CandidateContinuation>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

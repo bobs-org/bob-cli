@@ -355,6 +355,7 @@ fn home_row(stem: &str) -> RouteCandidate {
         role: Some("leaf"),
         continuation: None,
         accelerator: None,
+        consequence: None,
     }
 }
 

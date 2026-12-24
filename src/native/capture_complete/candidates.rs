@@ -105,6 +105,7 @@ fn record_aware_route_candidate(
         role: None,
         continuation: None,
         accelerator: None,
+        consequence: None,
     }
 }
 
@@ -123,11 +124,12 @@ fn record_new_count_label(
 }
 
 /// Patch record-route continuation cursors once the response replacement
-/// start is known.
+/// start is known. `lists_records` rows insert a bare `album/`, which opens
+/// the album's records.
 pub(super) fn annotate_record_route_continuations(
     candidates: &mut Candidates,
     replacement_start: usize,
-    item_leading: bool,
+    lists_records: bool,
 ) {
     let Candidates::Route(rows) = candidates else {
         return;
@@ -136,13 +138,13 @@ pub(super) fn annotate_record_route_continuations(
         if row.kind != super::model::RouteCandidateKind::Record {
             continue;
         }
-        if item_leading {
+        if lists_records {
             row.replacement.clone_from(&row.route);
         }
         let cursor = replacement_start + row.replacement.len();
         row.continuation = Some(CandidateContinuation {
             cursor,
-            next_missing_field: !item_leading,
+            next_missing_field: !lists_records,
             rewrite: false,
         });
     }
@@ -321,6 +323,7 @@ pub(super) fn scoped_route_candidates(
                     role: None,
                     continuation: None,
                     accelerator: None,
+                    consequence: None,
                 })
                 .collect();
             (domain, rows)
@@ -434,6 +437,7 @@ fn scoped_home_candidates(
                     .map(capture_targets::HomeRole::as_str),
                 continuation: None,
                 accelerator: None,
+                consequence: None,
             }
         })
         .collect();

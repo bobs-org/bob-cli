@@ -360,12 +360,12 @@ fn section_container(
 }
 
 #[derive(Debug)]
-struct SectionTitle {
-    title: String,
-    existing: Option<capture_drawers::Drawer>,
+pub(super) struct SectionTitle {
+    pub(super) title: String,
+    pub(super) existing: Option<capture_drawers::Drawer>,
 }
 
-fn resolve_section_title(
+pub(super) fn resolve_section_title(
     drawers: &[capture_drawers::Drawer],
     selector: &capture_language::DrawerSelector,
 ) -> Result<SectionTitle, MergeError> {

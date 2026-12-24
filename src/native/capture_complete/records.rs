@@ -271,7 +271,7 @@ impl<'a> Session<'a> {
         if let Some(intent) = intent.as_ref()
             && let Some(probe) = target_probe(self.request, intent)
         {
-            let result = self.target_menu(&intent.dir, probe, true);
+            let result = self.target_menu(&intent.dir, probe, None);
             set_files_opened(self.catalog.files_opened());
             return Ok(Some(result));
         }
@@ -464,16 +464,22 @@ impl<'a> Session<'a> {
             query: field.query,
             replace: field.replacement.0..field.replacement.1,
         };
-        Some(self.target_menu(&album, probe, false))
+        let filing = super::transfer_assist::filing(
+            request.bob_dir,
+            request.raw_text,
+            request.cursor,
+        );
+        Some(self.target_menu(&album, probe, Some(filing)))
     }
 
-    /// The records of album `dir`. `starts_edit` sends the caret on to the
-    /// record's next empty field, which a transfer never fills.
+    /// The records of album `dir`. Choosing one sends the caret on to its
+    /// next empty field, except after a `>`: there `filing` says what becomes
+    /// of the tasks, and the record finishes the address.
     fn target_menu(
         &mut self,
         dir: &str,
         probe: TargetProbe,
-        starts_edit: bool,
+        filing: Option<&str>,
     ) -> CaptureCompleteResult {
         let Some(record_type) =
             self.policy.usable_record_type_for_route(dir).cloned()
@@ -542,12 +548,15 @@ impl<'a> Session<'a> {
                     title,
                     status,
                     fields,
+                    consequence: filing.map(str::to_string),
                     cursor_after,
-                    continuation: CandidateContinuation {
-                        cursor: cursor_after,
-                        next_missing_field: starts_edit,
-                        rewrite: false,
-                    },
+                    continuation: filing.is_none().then_some(
+                        CandidateContinuation {
+                            cursor: cursor_after,
+                            next_missing_field: true,
+                            rewrite: false,
+                        },
+                    ),
                 },
             ));
         }

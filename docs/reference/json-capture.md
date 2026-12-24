@@ -129,8 +129,8 @@ bob capture-complete -n -c 16 -f json -- 'Ramen Nagi @eat/'
 {"ok":true,"schema_version":1,"grammar":62,"cursor":16,"context":"record_value","record":{"type":"restaurant","dir":"eat","label":"Restaurant","field":"status","assist_version":1},"candidates":[{"replacement":"\n- status:: liked","value":"liked","display":"💚 Liked","kind":"choices","cursor_after":33,"continuation":{"cursor":33,"next_missing_field":true}}]}
 ```
 
-Nested choices follow parent-before-children order; child candidates add `depth`
-and ancestor `detail`. Flat/list fields and invalid outlines keep declaration order.
+Nested choices follow parent-before-children order; children add `depth` and
+ancestor `detail`. Flat/list fields and invalid outlines keep declaration order.
 Choice candidates with [rules](../records.md#choice-field-rules) add
 `rule_effects` (`effect`, `field`, `field_label`, optional `value`/`display`).
 `values: area` candidates add `hue` and breadcrumb `detail`.
@@ -150,7 +150,9 @@ bob capture-complete -F visited -c 16 -f json -- 'Ramen Nagi @eat/'
 ```
 
 `@` inserts `eat/` item-first (`continuation.next_missing_field:false`) or
-`eat/ ` title-first (`true`). `@eat#` adds a `record_create` row:
+`eat/ ` title-first (`true`). After `>` it inserts `eat/`; rows add
+[`consequence`](../capture.md#capture-complete-transfers). `@eat#` adds a
+`record_create` row:
 
 ```bash
 bob capture-complete -c 5 -f json -- '@eat#'
@@ -160,7 +162,7 @@ bob capture-complete -c 5 -f json -- '@eat#'
 {"ok":true,"schema_version":1,"grammar":62,"cursor":5,"replacement":{"start":0,"end":5},"context":"section","candidates":[{"kind":"record_create","replacement":"@eat/ ","label":"🍽️ New restaurant · eat/","route":"eat/","type":"restaurant","cursor_after":6,"continuation":{"cursor":6,"next_missing_field":true}},{"replacement":"@eat#Ideas","title":"Ideas","level":1}]}
 ```
 
-Near-spellings warn `record_value_near` with no rewrite. Parse reports
+Near-spellings warn `record_value_near` without rewriting. Parse reports
 `severity`/`code`/`message`/`range`; complete adds `authored`/`proposed`.
 
 ### Past Pomodoro links and clock pins
@@ -168,8 +170,8 @@ Near-spellings warn `record_value_near` with no rewrite. Parse reports
 Parsed `pomodoro_past.links[]` has `route`/`block_id`, optional `active: true`
 (`^`); source ranges are top-level `spans`. Aliases resolve at capture. Close
 reports retained links and clock (`off_clock: true`; omitted/false means Worked).
-The lexical `capture-parse` `segment` has `raw`, `kind: "clock"`,
-`edge: "start"`/`"end"`, and `clock: "HHMM"`; it identifies the pin.
+The lexical `capture-parse` `segment` identifies the pin: `raw`,
+`kind: "clock"`, `edge: "start"`/`"end"`, and `clock: "HHMM"`.
 Execution reports resolved geometry and `window`. See
 [past Pomodoros](../capture.md#recording-a-past-pomodoro) and
 [Gap Time fills](../gap-time.md#fills).

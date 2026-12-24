@@ -365,8 +365,9 @@ fn record_target_menu_ranks_matches_and_shows_stored_values() {
             .collect::<Vec<_>>(),
         [("category", "Pizza"), ("location", "Westfield")]
     );
-    assert!(west.continuation.next_missing_field);
-    assert_eq!(west.continuation.cursor, west.cursor_after);
+    let continuation = west.continuation.as_ref().expect("continuation");
+    assert!(continuation.next_missing_field);
+    assert_eq!(continuation.cursor, west.cursor_after);
 
     let explicit = "@eat/^west-1";
     let explicit_result = vault.complete(explicit, explicit.len());

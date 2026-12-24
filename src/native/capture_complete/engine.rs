@@ -697,6 +697,13 @@ fn build_result_inner(
     }
     let transfer_role =
         capture_language::transfer_completion_role(raw_text, cursor);
+    let names_transfer_note = matches!(
+        &transfer_role,
+        Some(
+            capture_language::TransferCompletionRole::DestinationRoute
+                | capture_language::TransferCompletionRole::DestinationNote { .. }
+        )
+    );
     let merge_in_role =
         capture_language::merge_in_completion_role(raw_text, cursor);
     let include_missing_task_rows = all_tasks
@@ -1552,12 +1559,12 @@ fn build_result_inner(
 
     // Transfer-assist scoping: a `>` line reuses the ordinary contexts,
     // so narrow them here — movable-or-mergeable sources, minus-source
-    // merge targets with a merge consequence, the `+` hint on complete
-    // bare destinations, and section creation plus the §3.4 refusal.
+    // merge targets, and the sections a merge can name — and say on each
+    // destination row what choosing it does.
     let mix_record_create = transfer_role.is_none() && merge_in_role.is_none();
     if let Some(role) = transfer_role {
         super::transfer_assist::apply(
-            bob_dir,
+            request,
             &field,
             role,
             &mut candidates,
@@ -1594,10 +1601,12 @@ fn build_result_inner(
                             *byte == b'\n' || byte.is_ascii_whitespace()
                         }))
             });
+            // Both a lone `@album/` and one after a `>` open the record menu
+            // instead of starting a new record.
             super::candidates::annotate_record_route_continuations(
                 &mut candidates,
                 replacement.start,
-                item_leading,
+                item_leading || names_transfer_note,
             );
         }
     }

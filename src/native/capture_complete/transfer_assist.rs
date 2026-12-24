@@ -4,32 +4,51 @@
 //! `Route`, `Task`, `Drawer`, and `Section` contexts; this module applies
 //! the transfer-specific scoping the plan requires on top of those rows:
 //! sources narrow to movable-or-mergeable tasks, merge targets drop the
-//! typed sources and carry a Bob-authored merge consequence, a complete
-//! bare destination gains the `+ merge into a task` hint, and sections
-//! gain a creation row plus the §3.4 near-duplicate refusal. Everything
-//! else reuses the ordinary rows unchanged.
+//! typed sources, sections narrow to the headings a merge can name and gain
+//! a creation row or the merge's own refusal, and a complete bare
+//! destination gains a hint for what to type next. Every destination row
+//! carries a Bob-authored `consequence`: what choosing it does.
 
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use super::model::{Candidates, CompleteError};
+use super::engine::CompleteRequest;
+use super::model::{
+    Candidates, CompleteError, RouteCandidateKind, SectionCandidate,
+    SectionMenuRow,
+};
 use crate::native::{
-    capture, capture_drawers, capture_language, capture_parse, config,
-    note_tasks,
+    capture, capture_language, capture_parse, config, note_tasks,
     pomodoro_homes::{DiskHomeSource, HomeResolver},
-    questions, task_answer,
+    questions,
+    ref_residence::wikilink_note,
+    ref_tasks, task_answer,
     task_children::{self, TaskChildKind},
-    task_merge, task_move,
+    task_dependencies::raw_wikilink_spans,
+    task_locator::LocatedTask,
+    task_merge::{self, NoteSections},
+    task_move,
     task_move::VaultSnapshot,
     task_theme::set_task_theme,
-    vault_links::NoteIndex,
+    vault_links::{target_to_markdown_path, NoteIndex},
 };
+
+/// A task that lands in a note without tasks, or in a section.
+const BECOMES_NOTE: &str = "⤵ becomes a note";
+/// A reading that lands there. Its task stays open.
+const LINKS: &str = "🔗 link";
+/// A task that lands in an area or project.
+const MOVES: &str = "↪ move";
+/// The note that already holds a source, which a move refuses.
+const HOLDS_SOURCE: &str = "already here";
+const PICKS_RECORD: &str = "pick a record ›";
+const PICKS_SECTION: &str = "pick a section ›";
 
 /// Narrow `candidates` (and extend `warnings`) for `role` on a `>`
 /// transfer line. Positions the plan leaves alone keep their rows.
 pub(super) fn apply(
-    bob_dir: &Path,
+    request: &CompleteRequest<'_>,
     field: &capture_language::CompletionField,
     role: capture_language::TransferCompletionRole,
     candidates: &mut Candidates,
@@ -37,6 +56,8 @@ pub(super) fn apply(
 ) -> Result<(), CompleteError> {
     use capture_language::CompletionContext;
     use capture_language::TransferCompletionRole as Role;
+    let bob_dir = request.bob_dir;
+    let filing = || filing(bob_dir, request.raw_text, request.cursor);
     match role {
         Role::Source { route } => {
             if matches!(field.context, CompletionContext::Task) {
@@ -44,13 +65,15 @@ pub(super) fn apply(
             }
         }
         // The records of an album come from `records::target_menu`.
-        Role::DestinationRoute | Role::Record { .. } => {}
+        Role::Record { .. } => {}
+        Role::DestinationRoute => label_routes(request, filing(), candidates),
         Role::DestinationNote { route } => {
-            push_merge_hint(&route, warnings);
+            label_routes(request, filing(), candidates);
+            push_next_step_hint(bob_dir, &route, warnings);
         }
         Role::MergeTarget { route, exclude } => {
             if matches!(field.context, CompletionContext::Task) {
-                scope_merge_targets(&route, &exclude, candidates);
+                scope_merge_targets(&route, &exclude, filing, candidates);
             }
         }
         Role::VaultMergeTarget { exclude } => {
@@ -61,17 +84,166 @@ pub(super) fn apply(
         Role::Drawer { .. } => {}
         Role::Section { route } => {
             if matches!(field.context, CompletionContext::Section) {
+                let typed = request
+                    .raw_text
+                    .get(field.replacement.0..field.replacement.1)
+                    .unwrap_or_default();
+                let selector = capture_language::DrawerSelector {
+                    text: field.query.clone(),
+                    exact: typed.starts_with(['"', '“']),
+                };
                 scope_transfer_sections(
                     bob_dir,
                     &route,
-                    &field.query,
+                    &selector,
+                    filing(),
                     candidates,
                     warnings,
-                )?;
+                );
             }
         }
     }
     Ok(())
+}
+
+/// What becomes of the tasks before the `>` at `cursor` in a note that keeps
+/// them as notes: a link when every one is a reading.
+pub(super) fn filing(
+    bob_dir: &Path,
+    raw_text: &str,
+    cursor: usize,
+) -> &'static str {
+    let sources =
+        capture_language::transfer_completion_sources(raw_text, cursor);
+    let settings = OnceCell::new();
+    let all_readings = !sources.is_empty()
+        && sources.iter().all(|(route, block_id)| {
+            is_reading(bob_dir, route, block_id, &settings)
+        });
+    if all_readings {
+        LINKS
+    } else {
+        BECOMES_NOTE
+    }
+}
+
+/// Whether a row's consequence opens with what [`filing`] says.
+pub(super) fn names_filing(consequence: &str) -> bool {
+    consequence.starts_with(BECOMES_NOTE) || consequence.starts_with(LINKS)
+}
+
+/// Whether `@route+block_id` is a reading, read from its own note and the
+/// reference it links rather than from the whole vault. Few sources carry a
+/// reading's token, so the rest skip the parse of a long note.
+fn is_reading(
+    bob_dir: &Path,
+    route: &str,
+    block_id: &str,
+    settings: &OnceCell<note_tasks::NoteTaskSettings>,
+) -> bool {
+    let path = PathBuf::from(capture::route_label(route));
+    let Ok(contents) = std::fs::read_to_string(bob_dir.join(&path)) else {
+        return false;
+    };
+    let marker = format!("^{block_id}");
+    if !contents.lines().any(|line| {
+        line.contains(&marker)
+            && (ref_tasks::has_ref_token(line)
+                || ref_tasks::has_caret_ref(line))
+    }) {
+        return false;
+    }
+    let settings = settings.get_or_init(|| note_tasks::read_settings(bob_dir));
+    let scan = note_tasks::scan(&contents, settings);
+    let note_tasks::BlockIdLookup::Found(task) = scan.by_block_id(block_id)
+    else {
+        return false;
+    };
+    let task = task.clone();
+    let line = contents.lines().nth(task.line_index).unwrap_or_default();
+    let mut notes = BTreeMap::new();
+    if ref_tasks::has_ref_token(line) {
+        notes.extend(
+            linked_references(bob_dir, line)
+                .into_iter()
+                .map(|path| (path, String::new())),
+        );
+    }
+    let source = LocatedTask {
+        path: path.clone(),
+        line: task.line_index + 1,
+        task,
+    };
+    notes.insert(path, contents);
+    task_merge::is_reading(&VaultSnapshot::from_notes(notes), &source)
+}
+
+/// The notes that `line` links by path. A link by bare name can mean any
+/// reference, so it brings them all.
+fn linked_references(bob_dir: &Path, line: &str) -> Vec<PathBuf> {
+    let by_path = raw_wikilink_spans(line)
+        .iter()
+        .filter_map(|span| wikilink_note(line, span))
+        .filter_map(target_to_markdown_path)
+        .filter(|path| bob_dir.join(path).is_file())
+        .collect::<Vec<_>>();
+    if !by_path.is_empty() {
+        return by_path;
+    }
+    let paths =
+        crate::native::collect_done::link_repair_markdown_files(bob_dir)
+            .unwrap_or_default();
+    paths
+        .iter()
+        .filter_map(|path| path.strip_prefix(bob_dir).ok())
+        .filter(|path| path.starts_with("ref"))
+        .map(Path::to_path_buf)
+        .collect()
+}
+
+/// Say what each destination does with the tasks before the `>`. An album
+/// takes none itself, so its row names the album and opens its records.
+fn label_routes(
+    request: &CompleteRequest<'_>,
+    filing: &str,
+    candidates: &mut Candidates,
+) {
+    let Candidates::Route(items) = candidates else {
+        return;
+    };
+    let sources = capture_language::transfer_completion_sources(
+        request.raw_text,
+        request.cursor,
+    );
+    for item in items {
+        let consequence = match item.kind {
+            RouteCandidateKind::Inbox
+            | RouteCandidateKind::Area
+            | RouteCandidateKind::Project => {
+                if sources
+                    .iter()
+                    .any(|(route, _)| same_route(route, &item.route))
+                {
+                    HOLDS_SOURCE
+                } else {
+                    MOVES
+                }
+            }
+            RouteCandidateKind::Notebook => filing,
+            RouteCandidateKind::Prose => PICKS_SECTION,
+            RouteCandidateKind::Record => {
+                let name = item.title.as_deref().unwrap_or(&item.route);
+                item.label = match item.emoji.as_deref() {
+                    Some(emoji) if !emoji.is_empty() => {
+                        format!("{emoji} {name}")
+                    }
+                    _ => name.to_string(),
+                };
+                PICKS_RECORD
+            }
+        };
+        item.consequence = Some(consequence.to_string());
+    }
 }
 
 /// Scope a `<` source picker to mergeable tasks, retaining ID-less rows for
@@ -544,10 +716,11 @@ fn moved_note_count(
 }
 
 /// Merge targets are the destination note's open tasks minus the typed
-/// sources, each labelled with what accepting does.
+/// sources, or a notebook's notes, each labelled with what accepting does.
 fn scope_merge_targets(
     route: &str,
     exclude: &[(String, String)],
+    filing: impl Fn() -> &'static str,
     candidates: &mut Candidates,
 ) {
     let Candidates::Task(items) = candidates else {
@@ -567,9 +740,18 @@ fn scope_merge_targets(
         };
         !excluded.contains(id)
     });
+    let filing = items
+        .iter()
+        .any(|item| item.item_kind.is_some())
+        .then(filing);
     for item in items.iter_mut() {
         let id = item.block_id.as_deref().unwrap_or_default();
-        item.consequence = Some(merge_consequence(route, id));
+        item.consequence = match filing {
+            // The row already says why it cannot be chosen.
+            Some(_) if item.disabled_reason.is_some() => None,
+            Some(filing) => Some(format!("{filing} beneath [[{route}#^{id}]]")),
+            None => Some(merge_consequence(route, id)),
+        };
     }
 }
 
@@ -612,83 +794,172 @@ fn merge_consequence(route: &str, id: &str) -> String {
     )
 }
 
-/// The `+ merge into a task` hint on a complete bare destination.
-fn push_merge_hint(route: &str, warnings: &mut Vec<String>) {
-    let hint = format!(
-        "type + to merge into a task in {route} — @…+id merges, @…#section merges into a section",
-    );
+/// What to type next on a complete bare destination. Only an area or project
+/// holds tasks to merge into.
+fn push_next_step_hint(
+    bob_dir: &Path,
+    route: &str,
+    warnings: &mut Vec<String>,
+) {
+    let contents =
+        std::fs::read_to_string(bob_dir.join(capture::route_label(route)))
+            .unwrap_or_default();
+    let path = PathBuf::from(capture::route_label(route));
+    let hint = match NoteSections::read(&path, &contents, None) {
+        Some(NoteSections::Notebook { .. }) => format!(
+            "type + to file the task beneath a note in {route} — @…#section files it in a section",
+        ),
+        Some(NoteSections::Prose { .. }) => {
+            format!("type # to pick a section in {route}")
+        }
+        _ if task_merge::is_album(&contents) => {
+            format!("type / to pick a record in {route}")
+        }
+        _ => format!(
+            "type + to merge into a task in {route} — @…+id merges, @…#section merges into a section",
+        ),
+    };
     if !warnings.contains(&hint) {
         warnings.push(hint);
     }
 }
 
-/// Section rows for a transfer destination: the note's eligible headings
-/// (already ranked), then a creation row for an unmatched name, or the
-/// §3.4 near-duplicate refusal when the name only almost matches. Section
+/// Section rows for a transfer destination: the headings a merge can name
+/// (already ranked), then a creation row for a name that matches none, or
+/// the merge's own refusal when the name only almost matches. Section
 /// completion has no vault-wide catalog, so there are no recents.
 fn scope_transfer_sections(
     bob_dir: &Path,
     route: &str,
-    query: &str,
+    selector: &capture_language::DrawerSelector,
+    filing: &str,
     candidates: &mut Candidates,
     warnings: &mut Vec<String>,
-) -> Result<(), CompleteError> {
+) {
     let Candidates::Section(items) = candidates else {
-        return Ok(());
+        return;
     };
-    if query.is_empty() {
-        return Ok(());
+    let path = PathBuf::from(capture::route_label(route));
+    // A notebook that this draft creates has no file yet.
+    if let Ok(contents) = std::fs::read_to_string(bob_dir.join(&path)) {
+        let album = path
+            .parent()
+            .filter(|folder| !folder.as_os_str().is_empty())
+            .and_then(|folder| {
+                std::fs::read_to_string(
+                    bob_dir.join(folder.with_extension("md")),
+                )
+                .ok()
+            });
+        let Some(sections) =
+            NoteSections::read(&path, &contents, album.as_deref())
+        else {
+            items.clear();
+            return;
+        };
+        // A notebook's rows are already its own, creation row included.
+        let is_notebook = matches!(sections, NoteSections::Notebook { .. });
+        if !is_notebook {
+            keep_mergeable_sections(&sections, items);
+        }
+        if !selector.text.trim().is_empty() {
+            match sections.find(selector) {
+                Ok(section) if !section.exists && !is_notebook => {
+                    items.push(creation_row(&sections, section.title));
+                }
+                Ok(_) => {}
+                Err(refusal) if !warnings.contains(&refusal.message) => {
+                    warnings.push(refusal.message);
+                }
+                Err(_) => {}
+            }
+        }
     }
-    let slug = capture_language::selector_slug(query);
-    let exact = items.iter().any(|item| {
-        item.as_section().is_some_and(|item| {
-            item.title.eq_ignore_ascii_case(query)
-                || item.replacement == *query
-                || item.replacement == slug
-        })
+    for item in items {
+        let place = match item {
+            SectionMenuRow::Section(row) => &mut row.consequence,
+            SectionMenuRow::NotebookCreate(row) => &mut row.consequence,
+            SectionMenuRow::Create(_) => continue,
+        };
+        *place = Some(match place.take() {
+            Some(place) => format!("{filing} · {}", lower_first(&place)),
+            None => filing.to_string(),
+        });
+    }
+}
+
+/// Drop the headings that a merge would not match, such as an H3 in an area,
+/// and spell the rest so that the merge finds them.
+fn keep_mergeable_sections(
+    sections: &NoteSections<'_>,
+    items: &mut Vec<SectionMenuRow>,
+) {
+    if matches!(sections, NoteSections::Prose { .. }) {
+        // Capture spelled these rows with the resolver that prose merges use.
+        let title = sections.note_title();
+        items.retain(|item| {
+            item.as_section().is_none_or(|row| {
+                row.level != 1 || Some(&row.title) != title.as_ref()
+            })
+        });
+        return;
+    }
+    items.retain_mut(|item| {
+        let SectionMenuRow::Section(row) = item else {
+            return true;
+        };
+        let spelling =
+            section_spelling(sections, &row.title, &row.replacement, true);
+        let Some(spelling) = spelling else {
+            return false;
+        };
+        row.replacement = spelling;
+        row.level = 2;
+        true
     });
-    if exact {
-        return Ok(());
-    }
-    let contents = match std::fs::read_to_string(
-        bob_dir.join(capture::route_label(route)),
-    ) {
-        Ok(contents) => contents,
-        Err(_) => return Ok(()),
-    };
-    let drawers = capture_drawers::project_h2_drawers(&contents);
-    if let Some(near) =
-        capture_drawers::find_near_duplicate_drawer(&drawers, query)
-    {
-        let refusal = format!("did you mean `## {}`?", near.title);
-        if !warnings.contains(&refusal) {
-            warnings.push(refusal);
-        }
-        return Ok(());
-    }
-    let title =
-        capture_language::place::format_notebook_section_create_title(query);
-    if title.is_empty() {
-        return Ok(());
-    }
-    let key = capture_drawers::drawer_key(&title);
-    if capture_drawers::is_reserved_drawer_key(&key)
-        || capture_drawers::is_structural_h2_key(&key)
-    {
-        let refusal = format!("`{title}` is a reserved section heading");
-        if !warnings.contains(&refusal) {
-            warnings.push(refusal);
-        }
-        return Ok(());
-    }
-    items.push(super::model::SectionMenuRow::Section(
-        super::model::SectionCandidate::plain(
-            section_creation_selector(&title),
-            title,
-            2,
-        ),
-    ));
-    Ok(())
+}
+
+fn creation_row(sections: &NoteSections<'_>, title: String) -> SectionMenuRow {
+    let short = section_creation_selector(&title);
+    let spelling = section_spelling(sections, &title, &short, false)
+        .unwrap_or_else(|| quoted_selector(&title));
+    let mut row = SectionCandidate::plain(spelling, title, 2);
+    row.consequence = Some(format!("creates ## {}", row.title));
+    row.creates = true;
+    SectionMenuRow::Section(row)
+}
+
+/// The first of `short` and the quoted title that a merge reads as exactly
+/// `title`, in a section that `exists` or does not.
+fn section_spelling(
+    sections: &NoteSections<'_>,
+    title: &str,
+    short: &str,
+    exists: bool,
+) -> Option<String> {
+    let quoted = quoted_selector(title);
+    [short, &quoted]
+        .into_iter()
+        .find(|spelling| {
+            let exact = spelling.starts_with('"');
+            let text = if exact { title } else { spelling };
+            sections
+                .find(&capture_language::DrawerSelector {
+                    text: text.to_string(),
+                    exact,
+                })
+                .is_ok_and(|section| {
+                    section.title == title && section.exists == exists
+                })
+        })
+        .map(str::to_string)
+}
+
+fn lower_first(text: &str) -> String {
+    let mut characters = text.chars();
+    characters.next().map_or_else(String::new, |first| {
+        first.to_lowercase().chain(characters).collect()
+    })
 }
 
 /// The selector a new `##` title is typed with: the raw title when it is
@@ -702,5 +973,9 @@ fn section_creation_selector(title: &str) -> String {
     if !slug.is_empty() {
         return slug;
     }
+    quoted_selector(title)
+}
+
+fn quoted_selector(title: &str) -> String {
     format!("\"{}\"", title.replace('\\', "\\\\").replace('"', "\\\""))
 }

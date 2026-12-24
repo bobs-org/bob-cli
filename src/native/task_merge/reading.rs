@@ -43,9 +43,26 @@ pub(super) fn reading_link(
     source: &LocatedTask,
     target: &MergeContainer,
 ) -> Option<ReadingLink> {
-    if !target.is_note() {
-        return None;
-    }
+    target
+        .is_note()
+        .then(|| source_link(snapshot, source))
+        .flatten()
+}
+
+/// Whether reference sync takes `source` for a reading task, so that a merge
+/// into a note links it. `snapshot` needs the source's note and the paths of
+/// the reference notes it links.
+pub(crate) fn is_reading(
+    snapshot: &VaultSnapshot,
+    source: &LocatedTask,
+) -> bool {
+    source_link(snapshot, source).is_some()
+}
+
+fn source_link(
+    snapshot: &VaultSnapshot,
+    source: &LocatedTask,
+) -> Option<ReadingLink> {
     let contents = snapshot.notes.get(&source.path)?;
     let line = contents.lines().nth(source.task.line_index)?;
     if has_caret_ref(line) {

@@ -151,6 +151,7 @@ LANES = (
     # The destination slot of a `>` line that moves or merges a task.
     CaptureLane("complete-transfer-route", "complete", "transfer_route"),
     CaptureLane("complete-transfer-section", "complete", "transfer_section"),
+    CaptureLane("complete-transfer-record", "complete", "transfer_record"),
     # The label menu of a `~` link, then a link that uses one of its labels.
     CaptureLane("complete-relation-label", "complete", "relation_menu"),
     # Two or more `agents.machines` in config add the machine work.
@@ -251,6 +252,7 @@ class DiscoveredDrafts:
     transfer: str
     transfer_route: str
     transfer_section: str
+    transfer_record: str
     relation_menu: str
     relation_label: str
 
@@ -455,6 +457,19 @@ def transfer_attempts(
                 name = section.get("replacement")
                 if isinstance(name, str) and name.strip():
                     yield source, route, name.strip()
+
+
+def largest_album(rows: Sequence[dict]) -> str:
+    """Pick the album with the most records, which lists the slowest."""
+    albums = [
+        (row["count"], row["route"].strip().rstrip("/"))
+        for row in rows
+        if row.get("kind") == "record"
+        and isinstance(row.get("route"), str)
+        and isinstance(row.get("count"), int)
+        and row["count"] > 0
+    ]
+    return max(albums, key=lambda album: album[0], default=(0, ""))[1]
 
 
 def first_record_note_route(vault: Path, record_route: str) -> Optional[str]:
@@ -750,6 +765,8 @@ def lane_needs(lane: CaptureLane) -> Tuple[str, ...]:
         return ("record_note",)
     if lane.draft_attr in ("transfer", "transfer_route", "transfer_section"):
         return ("transfer",)
+    if lane.draft_attr == "transfer_record":
+        return ("transfer", "transfer_record")
     if lane.draft_attr in ("relation_menu", "relation_label"):
         return ("relation",)
     return ()
@@ -783,6 +800,7 @@ def discover_drafts(
     transfer = ""
     transfer_route = ""
     transfer_section = ""
+    transfer_record = ""
     relation_menu = ""
     relation_label = ""
 
@@ -863,6 +881,10 @@ def discover_drafts(
             transfer_route = f"{source} > @"
             transfer_section = f"{source} > @{target}#"
             break
+    if "transfer_record" in needed and transfer_route:
+        album = largest_album(load(transfer_route))
+        if album:
+            transfer_record = f"{transfer_route}{album}/"
     if "relation" in needed:
         targets = [
             row
@@ -928,6 +950,8 @@ def discover_drafts(
         missing.append("existing record note in an album from capture-complete @")
     if "transfer" in needed and not transfer:
         missing.append("a task that merges into a note section with >")
+    if "transfer_record" in needed and transfer and not transfer_record:
+        missing.append("an album that holds records from capture-complete > @")
     if "relation" in needed and not relation_label:
         missing.append("a relation label without an effect from capture-complete ~")
     if missing:
@@ -975,6 +999,7 @@ def discover_drafts(
         transfer=transfer,
         transfer_route=transfer_route,
         transfer_section=transfer_section,
+        transfer_record=transfer_record,
         relation_menu=relation_menu,
         relation_label=relation_label,
     )
@@ -1030,6 +1055,7 @@ def build_parser() -> argparse.ArgumentParser:
             "complete-wikilink-note, complete-wikilink-note-query, "
             "complete-record-ref, complete-record-wikilink-note, "
             "complete-transfer-route, complete-transfer-section, "
+            "complete-transfer-record, "
             "complete-relation-label, "
             "complete-tag-chain, complete-machine-menu, "
             "complete-percent, complete-clip, rewrite-alias, "
@@ -1052,6 +1078,7 @@ def build_parser() -> argparse.ArgumentParser:
             "`[[d` on that note for comparison with complete-wikilink-note-query. "
             "The transfer lanes time a `>` line that merges a task into a note "
             "section, using the first task and section whose dry run succeeds. "
+            "complete-transfer-record lists the records of the largest album. "
             "The relation label lanes open the label menu for a new task's `~` "
             "link, then dry-run that link with the first label that has no effect. "
             "rewrite-record-comma times the comma "
@@ -1201,6 +1228,7 @@ def result_object(
             "record_plus": drafts.record_plus,
             "record_wikilink": drafts.record_wikilink,
             "transfer": drafts.transfer,
+            "transfer_record": drafts.transfer_record,
             "relation_label": drafts.relation_label,
         },
         "lanes": lanes,
@@ -1293,6 +1321,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     or binary_drafts.record_comma != drafts.record_comma
                     or binary_drafts.record_plus != drafts.record_plus
                     or binary_drafts.transfer != drafts.transfer
+                    or binary_drafts.transfer_record != drafts.transfer_record
                     or binary_drafts.relation_label != drafts.relation_label
                 ):
                     raise BenchError(

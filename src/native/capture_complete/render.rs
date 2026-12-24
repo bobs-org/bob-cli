@@ -507,6 +507,20 @@ pub(super) fn relation_label_line(
     (item.replacement.clone(), detail)
 }
 
+/// A listing's detail, then what choosing the row does.
+fn with_consequence(detail: String, consequence: Option<&str>) -> String {
+    match consequence {
+        Some(consequence) => format!("{detail}  · {consequence}"),
+        None => detail,
+    }
+}
+
+/// A section row's consequence, listed only after a `>`. Other notebook menus
+/// carry one that this listing leaves out.
+fn transfer_consequence(consequence: Option<&str>) -> Option<&str> {
+    consequence.filter(|text| super::transfer_assist::names_filing(text))
+}
+
 pub(super) fn candidate_lines(
     candidates: &Candidates,
     context: Option<CompletionContext>,
@@ -537,12 +551,18 @@ pub(super) fn candidate_lines(
                     }
                     return (
                         item.replacement.clone(),
-                        format!("{}  {detail}", item.label),
+                        with_consequence(
+                            format!("{}  {detail}", item.label),
+                            item.consequence.as_deref(),
+                        ),
                     );
                 }
                 (
                     item.replacement.clone(),
-                    format!("{}  {:?}", item.label, item.kind),
+                    with_consequence(
+                        format!("{}  {:?}", item.label, item.kind),
+                        item.consequence.as_deref(),
+                    ),
                 )
             })
             .collect(),
@@ -552,12 +572,20 @@ pub(super) fn candidate_lines(
                 super::model::SectionMenuRow::Create(row) => {
                     (row.label.clone(), "new record".to_string())
                 }
-                super::model::SectionMenuRow::NotebookCreate(row) => {
-                    (row.label.clone(), "new section".to_string())
-                }
-                super::model::SectionMenuRow::Section(row) => {
-                    (item.replacement().to_string(), format!("H{}", row.level))
-                }
+                super::model::SectionMenuRow::NotebookCreate(row) => (
+                    row.label.clone(),
+                    with_consequence(
+                        "new section".to_string(),
+                        transfer_consequence(row.consequence.as_deref()),
+                    ),
+                ),
+                super::model::SectionMenuRow::Section(row) => (
+                    item.replacement().to_string(),
+                    with_consequence(
+                        format!("H{}", row.level),
+                        transfer_consequence(row.consequence.as_deref()),
+                    ),
+                ),
             })
             .collect(),
         Candidates::RecordTarget(items) => items
@@ -570,7 +598,13 @@ pub(super) fn candidate_lines(
                 details.extend(
                     item.fields.iter().map(|field| field.value.clone()),
                 );
-                (item.replacement.clone(), details.join(" · "))
+                (
+                    item.replacement.clone(),
+                    with_consequence(
+                        details.join(" · "),
+                        item.consequence.as_deref(),
+                    ),
+                )
             })
             .collect(),
         Candidates::RecordRef(items) => items
@@ -639,12 +673,8 @@ pub(super) fn candidate_lines(
                     ),
                     None => item.text.clone(),
                 };
-                let detail = match item.consequence.as_deref() {
-                    Some(consequence) => {
-                        format!("{detail}  · {consequence}")
-                    }
-                    None => detail,
-                };
+                let detail =
+                    with_consequence(detail, item.consequence.as_deref());
                 let detail = match item.detail.as_deref() {
                     Some(extra) => format!("{detail}  · {extra}"),
                     None => detail,

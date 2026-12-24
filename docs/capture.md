@@ -13488,7 +13488,8 @@ a field name lands in `key:: ` and requests ordinary value completion
 or value requests the next missing field when any remain. Candidate
 `continuation: {cursor, next_missing_field}` is that follow-up request,
 computed from the resulting field state, and is separate from picker
-`continuation`. The last required value omits it. Responses add `record`
+`continuation`. The last required value omits it, and so does a record chosen
+after a `>`. Responses add `record`
 metadata (type, dir, label, optional field/title/`field_description`, `assist_version: 1`) only
 in these contexts; `record.edit` is present only on named-field responses.
 The [bullets that answer a question](questions.md#drafts) use the same two menus for
@@ -13498,7 +13499,7 @@ warning uses code `record_value_near` with `authored` and `proposed` on
 complete (parse reports the same message and code with no rewrite).
 Album-backed record folders in the local route menu insert `eat/ ` (trailing
 space), label `🍽️ New restaurant · 92`, and the same next-field
-continuation. On a Choices field with an outline, value rows follow outline
+continuation, except [after a `>`](#capture-complete-transfers). On a Choices field with an outline, value rows follow outline
 pre-order and a nested choice carries additive `detail` such as
 `in 🧱 What is SASE?` (ancestors joined with ` › `); flat fields, held
 outlines, and root choices omit it. Described choices also carry optional
@@ -13672,17 +13673,17 @@ On a `>` transfer line the same contexts serve each component: a source
 marker completes routes and that note's open tasks, narrowed to
 movable-or-mergeable rows. Eligible ID-less rows stay with
 `requires_block_id: true` and use the Add block ID flow before they can be
-inserted as `+id` sources; `> @` completes routes; a complete bare destination keeps the route
-list and adds a `type + to merge` hint warning; `@c+` completes the
-destination note's open tasks minus the typed sources, each row carrying a
-Bob-authored `⤵ merge into` consequence; `@c+id#` completes that task's
-drawers through the usual drawer menu; and `@c#` completes the note's
-eligible `##` sections in document order (`@album/` lists the album's records,
-and `@album/record#` that record's sections), then a creation row for an
-unmatched name, while a strict-prefix or edit-distance-1 near-duplicate
-warns `did you mean \`## …\`?` instead of creating. The arrow, the gaps
-around it, and trailing text past the destination complete nothing. For
-example, `bob capture-complete -c 7 -- '@inbox+ > @db'` lists inbox's
+inserted as `+id` sources; `> @` completes routes, and `> @album/` that
+album's records; a complete bare destination keeps the route list and adds a
+warning that says what to type next; `@c+` completes the destination note's
+open tasks minus the typed sources, or a notebook's notes; `@c+id#` completes
+that task's drawers through the usual drawer menu; and `@c#` or
+`@album/record#` completes the sections a merge can name. The arrow, the gaps
+around it, and trailing text past the destination complete nothing.
+
+Each row there also [says what choosing it does](#capture-complete-transfers).
+
+For example, `bob capture-complete -c 7 -- '@inbox+ > @db'` lists inbox's
 movable-or-mergeable tasks, and
 `bob capture-complete -c 21 -f json -- '@inbox+bench > @db+up'` lists db's
 tasks minus `bench`, each with its merge consequence. At `> +`, the vault-wide
@@ -13829,6 +13830,31 @@ read-only, skips hidden directories plus `.git`, `.obsidian`, `_generated`, and
 `_templates`, never follows directory symlinks, and returns bounded warnings for
 individual unreadable notes or malformed alias frontmatter while keeping path
 completion available.
+
+### What rows after `>` will do {#capture-complete-transfers}
+
+After a `>`, each row's optional `consequence` says what choosing it does:
+
+| Row | `consequence` |
+| --- | --- |
+| Area, project, or inbox | `↪ move`, or `already here` when it holds one of the tasks |
+| Notebook, record, or section | `⤵ becomes a note` |
+| A notebook's note, after `@notebook+` | `⤵ becomes a note beneath [[lab#^cloning]]` |
+| Task, after `@c+` or `> +` | `⤵ merge into [[db#^upgrade]] — …` |
+| Album | `pick a record ›` |
+
+When every source is a [reading task](task-merge.md#readings), `🔗 link`
+replaces `⤵ becomes a note`. An album row is labelled with the album
+(`❓ Questions`) and inserts `question/`; its `continuation` asks for the
+record menu, never for a field. A record row finishes the address, so it has no
+`continuation`, and there is no row for a new record.
+
+Section rows come from the resolver that the merge uses. A record, area, or
+project lists its `##` sections, and a prose note lists every section but its
+H1 title. An unmatched name adds a row with `creates: true` and
+`⤵ becomes a note · creates ## Brand New`. A name that almost matches adds a
+warning with the merge's own refusal instead, such as
+``did you mean `## Future Work`?``. A note that takes no merge lists nothing.
 
 ### Search the Go To rows with `--goto` {#capture-complete-goto}
 

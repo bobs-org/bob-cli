@@ -424,15 +424,17 @@ resolver; the response adds `target` and the decoded `query`. On a `>` \
 transfer line the same contexts serve each component: a source completes \
 routes and that note's open tasks, narrowed to movable-or-mergeable rows \
 (ID-less rows never list, since a source needs `+id`); `> @` completes \
-routes; a complete bare destination keeps the route list and adds a \
-`type + to merge` hint warning; `@c+` completes the destination note's \
-open tasks minus the typed sources, each row carrying a `⤵ merge into` \
-consequence; `@c+id#` completes that task's drawers through the usual \
-drawer menu; and `@c#` completes the note's eligible `##` sections in \
-document order, then a creation row for an unmatched name, while a \
-strict-prefix or edit-distance-1 near-duplicate warns \
-`did you mean `## …`?` instead of creating. The arrow, the gaps around \
-it, and trailing text past the destination complete nothing.\n\n\
+routes, and `> @album/` that album's records; a complete bare destination \
+keeps the route list and adds a warning that says what to type next; `@c+` \
+completes the destination note's open tasks minus the typed sources, or a \
+notebook's notes; `@c+id#` completes that task's drawers through the usual \
+drawer menu; and `@c#` completes the sections a merge can name, in \
+document order, then a creation row for an unmatched name, while a near \
+miss warns with the merge's own refusal instead. Each destination row's \
+`consequence` says what choosing it does: `↪ move`, `⤵ becomes a note`, \
+`🔗 link` when every source is a reading, or `pick a record ›`. The arrow, \
+the gaps around it, and trailing text past the destination complete \
+nothing.\n\n\
 At `> +` or `> +query`, the vault-wide `task_parent` picker drops typed source \
 tasks and ID-less rows; each remaining identified task carries its merge \
 consequence. Accepting one replaces the selector with `@route+id`.\n\n\

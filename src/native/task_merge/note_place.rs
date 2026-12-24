@@ -616,9 +616,7 @@ fn note_home(
     if is_notebook(contents) {
         return Ok(NoteHome::Notebook(path));
     }
-    let is_prose = projects::parse_frontmatter(contents)
-        .is_some_and(|frontmatter| frontmatter_is_prose(&frontmatter));
-    if is_prose {
+    if is_prose(contents) {
         return Ok(NoteHome::Prose(path));
     }
     Err(unsupported_note(snapshot, &index, &path, contents))
@@ -993,7 +991,7 @@ fn describe_note(path: &Path, contents: &str) -> String {
     }
 }
 
-fn holds_tasks(contents: &str) -> bool {
+pub(super) fn holds_tasks(contents: &str) -> bool {
     projects::parse_frontmatter(contents).is_some_and(|frontmatter| {
         frontmatter_is_area(&frontmatter)
             || frontmatter_is_project(&frontmatter)
@@ -1009,9 +1007,14 @@ pub(super) fn is_notebook(contents: &str) -> bool {
     })
 }
 
-fn is_album(contents: &str) -> bool {
+pub(crate) fn is_album(contents: &str) -> bool {
     projects::parse_frontmatter(contents)
         .is_some_and(|frontmatter| frontmatter_is_album(&frontmatter))
+}
+
+pub(super) fn is_prose(contents: &str) -> bool {
+    projects::parse_frontmatter(contents)
+        .is_some_and(|frontmatter| frontmatter_is_prose(&frontmatter))
 }
 
 /// The album whose records live in `folder`, a folder at the vault root.
@@ -1027,7 +1030,7 @@ fn album_note(snapshot: &VaultSnapshot, folder: &Path) -> Option<PathBuf> {
         .then_some(album)
 }
 
-fn section_refusal(error: CaptureError) -> MergeError {
+pub(super) fn section_refusal(error: CaptureError) -> MergeError {
     const CODES: &[&str] = &[
         "notebook_parent_not_found",
         "notebook_section_ambiguous",
@@ -1061,7 +1064,7 @@ fn note_contents<'a>(
 }
 
 /// A note's address: its path without `.md`.
-fn route(path: &Path) -> String {
+pub(super) fn route(path: &Path) -> String {
     path.with_extension("").to_string_lossy().replace('\\', "/")
 }
 
@@ -1073,7 +1076,7 @@ fn stem(path: &Path) -> String {
 }
 
 /// The note as plain capture names it in its messages.
-fn note_label(path: &Path) -> String {
+pub(super) fn note_label(path: &Path) -> String {
     path.file_name()
         .unwrap_or_default()
         .to_string_lossy()

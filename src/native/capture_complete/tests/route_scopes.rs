@@ -499,6 +499,7 @@ fn overtype_starts_after_the_leftmost_matching_segment() {
             role: None,
             continuation: None,
             accelerator: None,
+            consequence: None,
         };
         let mut candidates = Candidates::Route(vec![row]);
         let domain = [stem.to_string()];

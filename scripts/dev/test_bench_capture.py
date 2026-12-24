@@ -78,7 +78,9 @@ class BenchCaptureTests(unittest.TestCase):
             "                 'block_id': 'deep-fix', 'requires_block_id': False}]\n"
             "    elif draft.endswith(' > @'):\n"
             "        rows = [{'replacement': 'lab', 'route': 'lab', 'kind': 'notebook'},\n"
-            "                {'replacement': 'work', 'route': 'work', 'kind': 'area'}]\n"
+            "                {'replacement': 'work', 'route': 'work', 'kind': 'area'},\n"
+            "                {'replacement': 'eat/', 'route': 'eat/', 'kind': 'record', 'count': 2},\n"
+            "                {'replacement': 'ask/', 'route': 'ask/', 'kind': 'record', 'count': 5}]\n"
             "    elif draft.endswith(' > @work#'):\n"
             "        rows = [{'replacement': 'refused'}, {'replacement': 'ideas'}]\n"
             "    elif draft == 'buy milk ~':\n"
@@ -490,7 +492,9 @@ class BenchCaptureTests(unittest.TestCase):
         self.assertIn("complete-wikilink-note-query", help_text)
         self.assertIn("parse-transfer", help_text)
         self.assertIn(
-            "complete-transfer-route, complete-transfer-section", help_text
+            "complete-transfer-route, complete-transfer-section, "
+            "complete-transfer-record",
+            help_text,
         )
         self.assertIn("dry-run-transfer-section", help_text)
         self.assertIn("DATE and BOB_NOW are unset", help_text)
@@ -687,7 +691,8 @@ class BenchCaptureTests(unittest.TestCase):
             [
                 "--only",
                 "parse-transfer,complete-transfer-route,"
-                "complete-transfer-section,dry-run-transfer-section",
+                "complete-transfer-section,complete-transfer-record,"
+                "dry-run-transfer-section",
                 "--runs",
                 "1",
                 "--warmup",
@@ -727,6 +732,9 @@ class BenchCaptureTests(unittest.TestCase):
                     "complete-transfer-section": list(
                         bench_capture.complete_argv(f"{source} > @work#")
                     ),
+                    "complete-transfer-record": list(
+                        bench_capture.complete_argv(f"{source} > @ask/")
+                    ),
                     "dry-run-transfer-section": list(
                         bench_capture.dry_run_argv(f"{source} > @work#ideas")
                     ),
@@ -749,6 +757,21 @@ class BenchCaptureTests(unittest.TestCase):
 
             self.assertNotEqual(result, 0)
             self.assertIn("a task that merges into a note section with >", stderr)
+
+    def test_the_record_lane_needs_an_album_with_records(self):
+        with tempfile.TemporaryDirectory(prefix="bob-cli-bench-capture-") as temp:
+            root = Path(temp)
+            self.make_vault(root)
+            binary = root / "bob"
+            self.make_fake_binary(binary)
+            text = binary.read_text(encoding="utf-8")
+            for count in ("'count': 2", "'count': 5"):
+                text = text.replace(count, "'count': 0")
+            binary.write_text(text, encoding="utf-8")
+            result, _, stderr = self.run_transfer_lanes(root, binary)
+
+            self.assertNotEqual(result, 0)
+            self.assertIn("an album that holds records", stderr)
 
     def run_relation_lanes(self, root: Path, binary: Path):
         return self.run_main(

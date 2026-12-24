@@ -56,10 +56,11 @@ from `capture-complete` before timing, so the same suite runs on any vault.
 to `/` or `\`, whichever opens `task_goto`. The lane keeps its name so old
 reports still compare, and an A/B of the two spellings times the same rows.
 `complete-star` uses `buy milk *` because a bare `*` is not completable.
-The four transfer lanes (`parse-transfer`, `complete-transfer-route`,
-`complete-transfer-section`, `dry-run-transfer-section`) time a `>` line that
-merges a task into a note section. The bench dry-runs up to 12 task and section
-pairs and keeps the first that merges.
+The five transfer lanes (`parse-transfer`, `complete-transfer-route`,
+`complete-transfer-section`, `complete-transfer-record`,
+`dry-run-transfer-section`) time a `>` line that merges a task into a note. The
+bench dry-runs up to 12 task and section pairs and keeps the first that merges.
+`complete-transfer-record` lists the records of the largest album.
 `complete-relation-label` opens the label menu on a link
 (`buy milk ~note:id|`), and `dry-run-relation-label` previews that link with
 the most-used label that has no configured effect. The preview costs more when
