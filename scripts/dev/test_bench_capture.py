@@ -81,6 +81,12 @@ class BenchCaptureTests(unittest.TestCase):
             "                {'replacement': 'work', 'route': 'work', 'kind': 'area'}]\n"
             "    elif draft.endswith(' > @work#'):\n"
             "        rows = [{'replacement': 'refused'}, {'replacement': 'ideas'}]\n"
+            "    elif draft == 'buy milk ~':\n"
+            "        rows = [{'replacement': '~a:self', 'disabled_reason': 'no'},\n"
+            "                {'replacement': '~work:plan'}]\n"
+            "    elif draft == 'buy milk ~work:plan|':\n"
+            "        rows = [{'replacement': '|\"merged into\"', 'merges_source': True},\n"
+            "                {'replacement': '|\"inspired by\"'}]\n"
             "    else:\n"
             "        rows = [{'replacement': draft}]\n"
             "    print(json.dumps({'ok': True, 'schema_version': 1, 'candidates': rows}))\n"
@@ -743,6 +749,57 @@ class BenchCaptureTests(unittest.TestCase):
 
             self.assertNotEqual(result, 0)
             self.assertIn("a task that merges into a note section with >", stderr)
+
+    def run_relation_lanes(self, root: Path, binary: Path):
+        return self.run_main(
+            {
+                "BOB_DIR": str(root / "vault"),
+                "HOME": str(root / "home"),
+                "XDG_CACHE_HOME": str(root / "xdg"),
+                "CACHE_LOG": str(root / "cache-log.jsonl"),
+            },
+            [
+                "--only",
+                "complete-relation-label,dry-run-relation-label",
+                "--runs",
+                "1",
+                "--warmup",
+                "0",
+                "--bob",
+                str(binary),
+                "--json",
+            ],
+        )
+
+    def test_relation_lanes_link_with_the_first_label_without_an_effect(self):
+        with tempfile.TemporaryDirectory(prefix="bob-cli-bench-capture-") as temp:
+            root = Path(temp)
+            self.make_vault(root)
+            binary = root / "bob"
+            self.make_fake_binary(binary)
+            result, stdout, stderr = self.run_relation_lanes(root, binary)
+
+            self.assertEqual(result, 0, stderr)
+            lanes = json.loads(stdout)["lanes"]
+            menu = "buy milk ~work:plan|"
+            self.assertEqual(
+                lanes["complete-relation-label"][str(binary)]["argv"],
+                list(bench_capture.complete_argv(menu)),
+            )
+            self.assertEqual(
+                lanes["dry-run-relation-label"][str(binary)]["argv"],
+                list(bench_capture.dry_run_argv(f'{menu}"inspired by"')),
+            )
+
+            binary.write_text(
+                binary.read_text(encoding="utf-8").replace(
+                    "{'replacement': '|\"inspired by\"'}", ""
+                ),
+                encoding="utf-8",
+            )
+            result, _, stderr = self.run_relation_lanes(root, binary)
+            self.assertNotEqual(result, 0)
+            self.assertIn("a relation label without an effect", stderr)
 
     def test_goto_lane_uses_the_flag_and_falls_back_to_the_sigil(self):
         with tempfile.TemporaryDirectory(prefix="bob-cli-bench-capture-") as temp:

@@ -804,6 +804,10 @@ pub(crate) fn shell_completion(
                 if item.offers_source {
                     description.push_str(" · 🪢 offers");
                 }
+                if let Some(meaning) = &item.description {
+                    description.push_str(" · ");
+                    description.push_str(meaning);
+                }
                 rows.push(ShellRow {
                     nospace: ends_in_continuation(&full),
                     full,

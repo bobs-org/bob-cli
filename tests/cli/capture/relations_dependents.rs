@@ -39,6 +39,16 @@ fn setup(
     write_file(&day, DAY);
     let config = vault.join("config.yml");
     write_file(&config, CONFIG);
+    describe_relation_labels(
+        &vault,
+        &[
+            "duplicate of",
+            "superseded by",
+            "implemented by",
+            "verified by",
+            "extended by",
+        ],
+    );
     (temp, vault, day, config)
 }
 

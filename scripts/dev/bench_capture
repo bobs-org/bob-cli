@@ -151,6 +151,8 @@ LANES = (
     # The destination slot of a `>` line that moves or merges a task.
     CaptureLane("complete-transfer-route", "complete", "transfer_route"),
     CaptureLane("complete-transfer-section", "complete", "transfer_section"),
+    # The label menu of a `~` link, then a link that uses one of its labels.
+    CaptureLane("complete-relation-label", "complete", "relation_menu"),
     # Two or more `agents.machines` in config add the machine work.
     CaptureLane("complete-tag-chain", "complete", sigil="Fix sink %o:a"),
     CaptureLane(
@@ -167,6 +169,7 @@ LANES = (
     CaptureLane("dry-run-start", "dry-run", "start"),
     CaptureLane("dry-run-link", "dry-run", "link"),
     CaptureLane("dry-run-transfer-section", "dry-run", "transfer"),
+    CaptureLane("dry-run-relation-label", "dry-run", "relation_label"),
     CaptureLane("capture-related", "related", "related"),
     CaptureLane("capture-targets", "targets"),
     CaptureLane(
@@ -198,6 +201,14 @@ GOTO_SIGILS = ("/", "\\")
 COMMIT_CACHE_DIRS = ("drawers", "relations")
 # How many dry runs may look for a task that merges into a section.
 TRANSFER_ATTEMPTS = 12
+# A new task cannot use a label that closes its source, so the relation lanes
+# link with one that has no effect.
+LABEL_EFFECTS = (
+    "cancels_source",
+    "completes_source",
+    "merges_source",
+    "offers_source",
+)
 
 
 class BenchError(Exception):
@@ -240,6 +251,8 @@ class DiscoveredDrafts:
     transfer: str
     transfer_route: str
     transfer_section: str
+    relation_menu: str
+    relation_label: str
 
 
 def percentile(values: Sequence[float], quantile: float) -> float:
@@ -737,6 +750,8 @@ def lane_needs(lane: CaptureLane) -> Tuple[str, ...]:
         return ("record_note",)
     if lane.draft_attr in ("transfer", "transfer_route", "transfer_section"):
         return ("transfer",)
+    if lane.draft_attr in ("relation_menu", "relation_label"):
+        return ("relation",)
     return ()
 
 
@@ -768,6 +783,8 @@ def discover_drafts(
     transfer = ""
     transfer_route = ""
     transfer_section = ""
+    relation_menu = ""
+    relation_label = ""
 
     def load_payload(draft: str) -> dict:
         result, _ = complete(
@@ -846,6 +863,24 @@ def discover_drafts(
             transfer_route = f"{source} > @"
             transfer_section = f"{source} > @{target}#"
             break
+    if "relation" in needed:
+        targets = [
+            row
+            for row in load(f"{PLAIN_DRAFT} ~")
+            if not row.get("disabled_reason")
+        ]
+        related = first_string(targets, "replacement")
+        if related:
+            relation_menu = f"{PLAIN_DRAFT} {related}|"
+            labels = [
+                row
+                for row in load(relation_menu)
+                if not any(row.get(effect) for effect in LABEL_EFFECTS)
+            ]
+            # A label row's replacement starts with its pipe.
+            label = first_string(labels, "replacement")
+            if label:
+                relation_label = f"{PLAIN_DRAFT} {related}{label}"
     if "type_name" in needed:
         type_name = first_string(load("#"), "replacement", "key", "name") or ""
         if type_name.startswith("#"):
@@ -893,6 +928,8 @@ def discover_drafts(
         missing.append("existing record note in an album from capture-complete @")
     if "transfer" in needed and not transfer:
         missing.append("a task that merges into a note section with >")
+    if "relation" in needed and not relation_label:
+        missing.append("a relation label without an effect from capture-complete ~")
     if missing:
         raise BenchError(
             "could not discover vault-specific capture ids ("
@@ -938,6 +975,8 @@ def discover_drafts(
         transfer=transfer,
         transfer_route=transfer_route,
         transfer_section=transfer_section,
+        relation_menu=relation_menu,
+        relation_label=relation_label,
     )
 
 
@@ -991,11 +1030,12 @@ def build_parser() -> argparse.ArgumentParser:
             "complete-wikilink-note, complete-wikilink-note-query, "
             "complete-record-ref, complete-record-wikilink-note, "
             "complete-transfer-route, complete-transfer-section, "
+            "complete-relation-label, "
             "complete-tag-chain, complete-machine-menu, "
             "complete-percent, complete-clip, rewrite-alias, "
             "rewrite-sase-shortcut, rewrite-record-comma, dry-run-plain, "
             "dry-run-routed, dry-run-typed, dry-run-start, dry-run-link, "
-            "dry-run-transfer-section, "
+            "dry-run-transfer-section, dry-run-relation-label, "
             "capture-related, capture-targets, parse-after-commit. "
             "Optional URL lanes: dry-run-article (base-compatible) and "
             "dry-run-video (requires YouTube support). "
@@ -1012,6 +1052,8 @@ def build_parser() -> argparse.ArgumentParser:
             "`[[d` on that note for comparison with complete-wikilink-note-query. "
             "The transfer lanes time a `>` line that merges a task into a note "
             "section, using the first task and section whose dry run succeeds. "
+            "The relation label lanes open the label menu for a new task's `~` "
+            "link, then dry-run that link with the first label that has no effect. "
             "rewrite-record-comma times the comma "
             "alias on that same note. "
             "parse-after-commit deletes only the private copy of the drawer and "
@@ -1159,6 +1201,7 @@ def result_object(
             "record_plus": drafts.record_plus,
             "record_wikilink": drafts.record_wikilink,
             "transfer": drafts.transfer,
+            "relation_label": drafts.relation_label,
         },
         "lanes": lanes,
     }
@@ -1250,6 +1293,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     or binary_drafts.record_comma != drafts.record_comma
                     or binary_drafts.record_plus != drafts.record_plus
                     or binary_drafts.transfer != drafts.transfer
+                    or binary_drafts.relation_label != drafts.relation_label
                 ):
                     raise BenchError(
                         "binaries selected different capture drafts; benchmark "

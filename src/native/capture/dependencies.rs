@@ -382,6 +382,16 @@ impl DependencyContext {
         self.close_policy().3.as_slice()
     }
 
+    /// Whether `relations` in the config gives this label key an effect.
+    pub(super) fn has_label_effect(&self, key: &str) -> bool {
+        self.cancel_labels()
+            .iter()
+            .chain(self.complete_labels())
+            .chain(self.successor_labels())
+            .chain(self.merge_labels())
+            .any(|label| label.key == key)
+    }
+
     /// The invalid-config warning for the close policy (cancel labels,
     /// complete labels, and both-lists overlap), when the batch planned
     /// relations and the value was invalid.

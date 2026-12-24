@@ -4,11 +4,12 @@ use std::{collections::BTreeMap, time::Duration};
 use super::{
     candidates::{
         active_task_candidates, apply_relationship_picker,
-        blocked_task_candidates, dependency_candidates, link_candidates,
-        note_goto_candidates, relation_candidates, relation_label_suggestions,
-        route_candidates, scoped_route_candidates, scoped_route_query,
-        task_candidates, task_complete_candidates, task_goto_candidates,
-        task_link_candidates, task_parent_candidates, TaskSearch,
+        blocked_task_candidates, dependency_candidates, disable_label_rows,
+        link_candidates, note_goto_candidates, relation_candidates,
+        relation_label_suggestions, route_candidates, scoped_route_candidates,
+        scoped_route_query, task_candidates, task_complete_candidates,
+        task_goto_candidates, task_link_candidates, task_parent_candidates,
+        TaskSearch,
     },
     draft_candidates::LinkScope,
     model::{
@@ -1433,12 +1434,9 @@ fn build_result_inner(
                 if let Candidates::RelationLabel(rows) = &mut candidates
                     && let Some(reason) = plan.row_disable.as_deref()
                 {
-                    for row in rows.iter_mut() {
-                        if row.cancels_source {
-                            row.disabled_reason = Some(reason.to_string());
-                            row.replacement.clear();
-                        }
-                    }
+                    disable_label_rows(rows, reason, |key| {
+                        policy.is_cancel_label(key)
+                    });
                 }
                 relation_cancel = Some(plan.response);
             }
@@ -1455,12 +1453,9 @@ fn build_result_inner(
                 if let Candidates::RelationLabel(rows) = &mut candidates
                     && let Some(reason) = plan.row_disable.as_deref()
                 {
-                    for row in rows.iter_mut() {
-                        if row.completes_source {
-                            row.disabled_reason = Some(reason.to_string());
-                            row.replacement.clear();
-                        }
-                    }
+                    disable_label_rows(rows, reason, |key| {
+                        policy.is_complete_label(key)
+                    });
                 }
                 relation_complete = Some(plan.response);
             }
@@ -1477,12 +1472,9 @@ fn build_result_inner(
                 if let Candidates::RelationLabel(rows) = &mut candidates
                     && let Some(reason) = plan.row_disable.as_deref()
                 {
-                    for row in rows.iter_mut() {
-                        if row.merges_source {
-                            row.disabled_reason = Some(reason.to_string());
-                            row.replacement.clear();
-                        }
-                    }
+                    disable_label_rows(rows, reason, |key| {
+                        policy.is_merge_label(key)
+                    });
                 }
                 relation_merge = Some(plan.response);
             }

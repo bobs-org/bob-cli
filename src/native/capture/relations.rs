@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
+use super::label_facts::LabelFacts;
 use super::*;
 use crate::native::{
     capture_language::ParsedDependency,
@@ -22,10 +23,11 @@ use crate::native::{
 /// labels. Counts come from the pre-capture catalog. A catalog that will
 /// not load hides nothing: the capture's own verdict stands on its own.
 pub(super) fn plan_relation_label_hides<'a>(
-    vault: &std::path::Path,
+    facts: &LabelFacts,
+    ctx: &DependencyContext,
     relations: impl IntoIterator<Item = &'a ParsedRelation>,
 ) -> (Vec<RelationLabelHideJson>, Vec<CaptureWarning>) {
-    use crate::native::relation_labels::{relation_label_key, Catalog};
+    use crate::native::relation_labels::relation_label_key;
 
     let mut keys = Vec::new();
     let mut seen = BTreeSet::new();
@@ -44,7 +46,7 @@ pub(super) fn plan_relation_label_hides<'a>(
     if keys.is_empty() {
         return (Vec::new(), Vec::new());
     }
-    let Ok(catalog) = Catalog::load(vault) else {
+    let Ok(catalog) = facts.catalog(ctx) else {
         return (Vec::new(), Vec::new());
     };
     let mut hides = Vec::with_capacity(keys.len());
@@ -677,6 +679,7 @@ fn subsumed_relation_update(
         source,
         target: target_endpoint,
         label: None,
+        label_description: None,
         previous_label: None,
         action: RelationAction::Unchanged,
         subsumed_by: Some("dependency"),
@@ -861,6 +864,7 @@ fn apply_linked_from(
             archived: None,
         },
         label: target.typed.label.clone(),
+        label_description: None,
         previous_label,
         action,
         subsumed_by: None,
@@ -1171,6 +1175,7 @@ fn relation_update_json(
         },
         target: target_as_endpoint(target),
         label: target.typed.label.clone(),
+        label_description: None,
         previous_label,
         action,
         subsumed_by: None,

@@ -31,6 +31,7 @@ fn setup(
     write_file(&day, DAY);
     let config = vault.join("config.yml");
     write_file(&config, CONFIG);
+    describe_relation_labels(&vault, &["duplicate of", "superseded by"]);
     (temp, vault, day, config)
 }
 
@@ -1163,6 +1164,7 @@ fn cancel_inert_without_config() {
     write_blocked_tasks_settings(&vault);
     let day = vault.join("day.md");
     write_file(&day, DAY);
+    describe_relation_labels(&vault, &["duplicate of"]);
     write_file(&vault.join("a.md"), "- [ ] #task Alpha ^alpha\n");
     write_file(&vault.join("b.md"), "- [ ] #task Beta ^beta\n");
 

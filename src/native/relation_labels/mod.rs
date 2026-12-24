@@ -6,7 +6,11 @@
 //! references. Hiding removes a label from suggestions only; LINKS
 //! text, mirrors, chips, counts, and typed use are unchanged.
 
-use std::{collections::BTreeMap, io, path::Path};
+use std::{
+    collections::BTreeMap,
+    io,
+    path::{Path, PathBuf},
+};
 
 use serde::Serialize;
 
@@ -20,9 +24,15 @@ mod scan;
 mod sentence;
 mod standing;
 
-pub(crate) use journal::Prefs;
+pub(crate) use journal::{load_prefs, Prefs};
+#[cfg(test)]
+pub(crate) use scan::test_note_scan_count;
 pub(crate) use scan::{
-    load_scan, load_scan_fresh, mark_stale as mark_scan_paths_stale,
+    load_scan, load_scan_fresh, load_scan_of,
+    mark_stale as mark_scan_paths_stale, LinkProbe,
+};
+pub(crate) use standing::{
+    fixed_description, label_description, standing, Standing,
 };
 
 pub(crate) use cli::run_list;
@@ -88,31 +98,48 @@ pub(crate) struct Catalog {
 
 impl Catalog {
     pub(crate) fn load(vault: &Path) -> io::Result<Self> {
-        let (records, warnings) = load_scan(vault)?;
-        Self::from_scan(vault, records, warnings)
+        let (records, mut warnings) = load_scan(vault)?;
+        let (prefs, journal_warnings) = load_prefs(vault)?;
+        warnings.extend(journal_warnings);
+        Ok(Self::from_scan(records, prefs, warnings))
+    }
+
+    /// The catalog over a journal, and a complete vault walk if there is
+    /// one, that the caller already read. Journal warnings stay with the
+    /// caller.
+    pub(crate) fn load_with(
+        vault: &Path,
+        prefs: Prefs,
+        note_paths: Option<Vec<PathBuf>>,
+    ) -> io::Result<Self> {
+        let (records, warnings) = match note_paths {
+            Some(note_paths) => load_scan_of(vault, note_paths)?,
+            None => load_scan(vault)?,
+        };
+        Ok(Self::from_scan(records, prefs, warnings))
     }
 
     /// Relation rename plans must inspect the current vault, even when an
     /// unchanged scan is still inside its normal cache TTL.
     pub(crate) fn load_fresh(vault: &Path) -> io::Result<Self> {
-        let (records, warnings) = load_scan_fresh(vault)?;
-        Self::from_scan(vault, records, warnings)
+        let (records, mut warnings) = load_scan_fresh(vault)?;
+        let (prefs, journal_warnings) = load_prefs(vault)?;
+        warnings.extend(journal_warnings);
+        Ok(Self::from_scan(records, prefs, warnings))
     }
 
     fn from_scan(
-        vault: &Path,
         records: BTreeMap<String, LabelRecord>,
-        mut warnings: Vec<String>,
-    ) -> io::Result<Self> {
-        let (prefs, mut journal_warnings) = journal::load_prefs(vault)?;
-        warnings.append(&mut journal_warnings);
+        prefs: Prefs,
+        warnings: Vec<String>,
+    ) -> Self {
         let mut catalog = Self {
             records,
             prefs,
             warnings,
         };
         catalog.add_journal_only_keys();
-        Ok(catalog)
+        catalog
     }
 
     /// An unused key is listed (count 0) from the journal's stored name
@@ -174,8 +201,7 @@ impl Catalog {
     /// The label's sentence: fixed text for the labels bob writes itself,
     /// otherwise the journal's.
     pub(crate) fn description(&self, key: &str) -> Option<&str> {
-        standing::fixed_description(key)
-            .or_else(|| self.written_description(key))
+        label_description(&self.prefs, key)
     }
 
     /// Only a sentence someone wrote; this is what a rename moves.

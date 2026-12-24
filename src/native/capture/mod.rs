@@ -82,6 +82,7 @@ pub(crate) mod gap_note;
 mod inbox_route;
 mod jump;
 mod keep_moving_net;
+mod label_facts;
 mod link_guard;
 mod mail_close;
 mod meet_event_run;

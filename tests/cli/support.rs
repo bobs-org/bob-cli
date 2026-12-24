@@ -783,6 +783,28 @@ pub(crate) fn blocked_tasks_settings_json(extra_custom_status: &str) -> String {
     )
 }
 
+/// Give each relation label a sentence, so captures that use it do not warn
+/// that it has none.
+pub(crate) fn describe_relation_labels(vault: &Path, labels: &[&str]) {
+    let events = labels
+        .iter()
+        .map(|label| {
+            let event = serde_json::json!({
+                "v": 1,
+                "ts": "2026-10-01T09:00:00-04:00",
+                "host": "fixture",
+                "kind": "relation_label.describe",
+                "key": label,
+                "name": label,
+                "description": format!("What {label} means."),
+                "via": "test",
+            });
+            format!("{event}\n")
+        })
+        .collect::<String>();
+    write_file(&vault.join(".bob/relations/fixture.jsonl"), &events);
+}
+
 pub(crate) fn write_blocked_tasks_settings(vault: &Path) {
     write_file(
         &vault.join(".obsidian/plugins/obsidian-tasks-plugin/data.json"),

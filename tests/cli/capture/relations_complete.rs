@@ -39,6 +39,15 @@ fn setup(
     write_file(&day, DAY);
     let config = vault.join("config.yml");
     write_file(&config, CONFIG);
+    describe_relation_labels(
+        &vault,
+        &[
+            "duplicate of",
+            "superseded by",
+            "implemented by",
+            "verified by",
+        ],
+    );
     (temp, vault, day, config)
 }
 
@@ -1383,6 +1392,7 @@ fn complete_no_config_and_cancel_only_compat() {
     write_blocked_tasks_settings(&vault);
     let day = vault.join("day.md");
     write_file(&day, DAY);
+    describe_relation_labels(&vault, &["implemented by"]);
     write_file(&vault.join("a.md"), "- [ ] #task Alpha ^alpha\n");
     write_file(&vault.join("b.md"), "- [ ] #task Beta ^beta\n");
     let run = |dry_run: bool| {
@@ -1790,6 +1800,7 @@ fn complete_oneoff_hide_date_recurrence_new_target() {
         &vault.join("sase_blog.md"),
         "- [ ] #task Write introduction [id:: sase_blog__write-intro] ^write-intro\n",
     );
+    let before = snapshot_all(&vault);
     let mut dry = bob_command();
     dry.arg("capture")
         .arg("-b")
@@ -1814,8 +1825,9 @@ fn complete_oneoff_hide_date_recurrence_new_target() {
         dry_json["relation_label_hides"][0]["label"], "implemented by",
         "{dry_json}"
     );
-    assert!(
-        !vault.join(".bob").exists(),
+    assert_eq!(
+        snapshot_all(&vault),
+        before,
         "dry run writes no hide journal"
     );
     let json = capture_json(
@@ -1827,7 +1839,7 @@ fn complete_oneoff_hide_date_recurrence_new_target() {
     assert_eq!(json["relation_label_hides"][0]["action"], "hide", "{json}");
 
     // A failed batch with a one-off label writes no hide journal event:
-    // the whole commit refuses and `.bob` never appears.
+    // the whole commit refuses and the vault keeps every byte.
     let (_temp, vault, day, config) = setup("bob-cli-complete-oneoff-fail");
     write_file(&vault.join("s.md"), "- [ ] #task Source ^src\n");
     write_file(&vault.join("t.md"), "- [ ] #task Target ^tgt\n");
@@ -1839,10 +1851,10 @@ fn complete_oneoff_hide_date_recurrence_new_target() {
         "New intro ~~s:src||\"implemented by\"\n\nNew thing ~s:src|\"implemented by\"",
     );
     assert_eq!(code, "relation_completes_new_task");
-    assert_eq!(snapshot_all(&vault), before, "failed batch writes nothing");
-    assert!(
-        !vault.join(".bob").exists(),
-        "no hide journal event on refusal"
+    assert_eq!(
+        snapshot_all(&vault),
+        before,
+        "a failed batch writes nothing, no hide journal event included"
     );
 
     // An existing completion date on an already-Done source is preserved.

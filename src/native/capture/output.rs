@@ -2410,6 +2410,11 @@ pub(super) struct RelationUpdateJson {
     pub(super) target: RelationEndpointJson,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) label: Option<String>,
+    /// What `label` means, when it has a sentence
+    /// (`docs/task-relations.md` §16 RV11). Filled once the batch is
+    /// planned.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) label_description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) previous_label: Option<String>,
     pub(super) action: RelationAction,
@@ -10329,6 +10334,7 @@ mod tests {
                 archived: None,
             },
             label: Some("implemented by".to_string()),
+            label_description: None,
             previous_label: None,
             action: RelationAction::Added,
             subsumed_by: None,

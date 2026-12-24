@@ -431,7 +431,7 @@ fn standing_counts_links_only_when_nothing_cheaper_settles_the_label() {
         line: 1,
         body: "{\"v\":1,\"ts\":\"2026-12-23T10:01:00-05:00\",\"host\":\"apollo\",\"kind\":\"relation_label.describe\",\"key\":\"see\",\"name\":\"see\",\"description\":\"Worth a look.\"}".to_string(),
     }]);
-    let unreadable = || Err::<u64, _>("the vault scan ran");
+    let unreadable = || Err::<bool, _>("the vault scan ran");
     assert_eq!(
         standing(&prefs, "see", false, unreadable),
         Ok(Standing::Described)
@@ -609,6 +609,56 @@ fn inverse_phrases_match_the_shared_vectors() {
             case.name
         );
     }
+}
+
+/// Enough notes that the fingerprint pass splits across worker threads.
+#[test]
+fn a_large_vault_keeps_each_note_with_its_own_facts() {
+    let vault = tempfile::tempdir().expect("vault");
+    let cache = tempfile::tempdir().expect("cache");
+    let _env = isolate_catalog_env(cache.path());
+    let note = |index: usize| vault.path().join(format!("n{index:04}.md"));
+    let write = |index: usize, label: &str| {
+        std::fs::write(
+            note(index),
+            format!("- [ ] #task T ^t\n  - 🪢 **LINKS:** {label} [[b#^b]]\n"),
+        )
+        .expect("write note");
+    };
+    for index in 0..1100 {
+        write(index, if index % 2 == 0 { "see" } else { "extends" });
+    }
+    let counts = |note_paths: Option<Vec<std::path::PathBuf>>| {
+        let (records, warnings) = match note_paths {
+            Some(note_paths) => scan::load_scan_of(vault.path(), note_paths),
+            None => scan::load_scan(vault.path()),
+        }
+        .expect("scan");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        records
+            .into_iter()
+            .map(|(key, record)| (key, record.count))
+            .collect::<Vec<_>>()
+    };
+    let expect = |rows: &[(&str, u64)]| {
+        rows.iter()
+            .map(|(key, count)| (key.to_string(), *count))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(counts(None), expect(&[("extends", 550), ("see", 550)]));
+
+    // One changed note near the end, one deleted near the start.
+    let untouched = scan::test_note_scan_count(&note(500));
+    write(1098, "replaces");
+    std::fs::remove_file(note(3)).expect("delete note");
+    scan::mark_stale(vault.path(), &[note(1098)]);
+    let (walk, _) =
+        crate::native::capture_dependency_tasks::vault_note_paths(vault.path());
+    assert_eq!(
+        counts(Some(walk)),
+        expect(&[("extends", 549), ("replaces", 1), ("see", 549)])
+    );
+    assert_eq!(scan::test_note_scan_count(&note(500)), untouched);
 }
 
 #[test]

@@ -60,6 +60,11 @@ The four transfer lanes (`parse-transfer`, `complete-transfer-route`,
 `complete-transfer-section`, `dry-run-transfer-section`) time a `>` line that
 merges a task into a note section. The bench dry-runs up to 12 task and section
 pairs and keeps the first that merges.
+`complete-relation-label` opens the label menu on a link
+(`buy milk ~note:id|`), and `dry-run-relation-label` previews that link with
+the most-used label that has no configured effect. The preview costs more when
+[the label has no description](../task-relations.md#rv11-describing-a-label),
+because Bob then looks up whether any link uses it.
 `complete-work-log` times a close summary (`x th`), the one lane that loads
 Log Recall.
 `complete-tag-chain`, `complete-machine-menu`, and `rewrite-sase-shortcut`
@@ -784,6 +789,38 @@ refused before, so they have no baseline:
 | Dry run, tag and recipe | 27.6 / 35.9 | 2500 |
 
 The notes add about 3 ms to a tag's dry run, well inside the 150 ms preview budget.
+
+### Relation label descriptions (bob-cli-15m.1.2)
+
+The label menu shows each label's sentence, and a preview warns when a typed label
+[has none](../task-relations.md#rv11-describing-a-label). The label journal settles a
+described label. For any other label, Bob asks the last vault scan whether a link uses it.
+
+Athena release A/B, 2026-12-24: `abfa8a940` versus this phase, on a clean clone of the
+vault: 6,581 notes and 10 labels. 40 runs per lane, in random order, with a second copy of
+the baseline as a control. The host was busy, and no Mac run was made, so these are floors.
+
+| Lane | Before p50 / p95 (ms) | Control p95 (ms) | After p50 / p95 (ms) | stdout bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Label menu, nothing typed | 52.9 / 56.8 | 56.9 | 38.8 / 44.8 | 3245 → 3435 |
+| Label menu, `insp` typed | 53.9 / 60.9 | 58.5 | 38.2 / 42.5 | 1214 → 1406 |
+| Label menu, every label described | 53.1 / 58.3 | 58.1 | 39.5 / 43.8 | 3245 → 3878 |
+| Dry run, link without a label | 52.5 / 59.3 | 59.1 | 53.4 / 60.3 | 1451 |
+| Dry run, described label | 52.7 / 61.7 | 59.4 | 53.0 / 58.5 | 1493 → 1562 |
+| Dry run, label in use without a sentence | 52.9 / 57.1 | 58.7 | 55.5 / 60.2 | 1473 → 1666 |
+| Dry run, new label | 53.8 / 59.3 | 58.5 | 59.5 / 64.4 | 1474 → 1727 |
+| Dry run, one-off label (two pipes) | 90.7 / 97.5 | 102.3 | 67.9 / 73.8 | 1599 |
+
+**The 20% gate passes.** The largest p95 rise is 9%, for a new label, and that preview is
+well inside the 150 ms budget. The menu is inside its 100 ms budget. `complete-tilde`, whose
+rows now carry `label_description`, measured 170.2 / 187.8 before and 172.8 / 185.5 after
+with `bench_capture`.
+
+The first version failed the gate: it built the whole label catalog for each undescribed
+label, so that preview went from 58 to 91 ms at p95. Now one unchanged note proves that a
+label is in use, and a scan that still matches every note proves that none is. The capture's
+own vault walk is shared, and note files are checked on up to 8 threads. That is also why the
+menu and one-off previews got faster.
 
 ## Related
 

@@ -503,6 +503,7 @@ fn inverse_cancel_label_cancels_the_picked_source_not_the_owner() {
 fn unconfigured_labels_keep_the_owner_open_and_only_link() {
     let scene = scene_with("bob-cli-compose-unconfigured", "relations: {}\n");
     parent_and_other(&scene);
+    describe_relation_labels(&scene.vault, &["implemented by"]);
 
     let json = capture_pair(&scene, COMPLETE_DRAFT, &[]);
     assert!(json.get("relation_completes").is_none(), "{json}");

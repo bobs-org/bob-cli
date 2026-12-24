@@ -607,7 +607,8 @@ subsumed `relation_updates[]` rows, and capture-complete `dependency_tie`
   teaching `use || to hide a label, | to name one`.
 - `capture-complete`: contexts `relation_to` and `relation_from`
   (the `DependencyCandidate` shape, plus `already_linked`,
-  `existing_label`, `dependency_tie` (`prerequisite` when the owner
+  `existing_label`, `label_description` (the sentence for that label,
+  when it has one), `dependency_tie` (`prerequisite` when the owner
   waits on the row, counting vault edges and the same item's typed `&`;
   `dependent` when the row waits on the owner, counting vault edges and
   the same item's typed `*`; omitted when neither), the deprecated alias
@@ -622,13 +623,15 @@ subsumed `relation_updates[]` rows, and capture-complete `dependency_tie`
   except for an exact typed match. A `||` probe keeps its pipe count in
   `replacement` and gains `one_off: true`, with `hide_replacement` always
   the `||` form. The response includes `hidden_count` in this context.
-  Typed key matches use the catalog display spelling. Shell
+  Typed key matches use the catalog display spelling. Rows also carry
+  each label's sentence, and the typed row says when a new label needs one
+  ([RV7](#rv7-contracts)). Shell
   completion gains `links to` / `linked from` groups.
 - `capture-task-id`: `relation_to_replacement` (`~note:id`) and
   `relation_from_replacement` (`~~note:id`).
 - `capture` / `--dry-run`, per item: `relation_updates[]`
-  (`{direction, source, target, label, previous_label, action:
-  added|relabeled|unchanged}`, where each end's `line` is its line in the
+  (`{direction, source, target, label, label_description?, previous_label,
+  action: added|relabeled|unchanged}`, where each end's `line` is its line in the
   saved note), with optional
   `subsumed_by: "dependency"` on a plain-link no-op,
   `linked_from_line_updates[]`,
@@ -979,6 +982,8 @@ Rules RV1–RV11 are shipped.
   modification-time and size fingerprints. The full snapshot is reused
   for up to 60 seconds; a cache miss checks changed, new, and deleted
   notes, and successful `bob capture` writes invalidate it immediately.
+  `bob capture` and `bob task relate` walk the vault anyway, so they always
+  check, and they rebuild the catalog only when a note has changed.
   Every full rescan that stores also prunes the cache directory: vanished-vault
   and stale-version files go, stale atomic-write `.tmp` files go, and
   unparseable or unrelated files stay.
@@ -1167,6 +1172,20 @@ Every `schema_version` stays 1; JSON grows additively.
   (`source`, `verdict`, `message`, `hint?`) when a cancel label is
   configured. A cancel-label row for a recurring or new-task source is
   disabled with the CL6 reason.
+
+  Each row carries `description` or `undescribed: true` by the same rule as
+  `relations list`, and zsh puts the sentence last. The typed row adds two
+  fields when its label is New ([RV11](#rv11-describing-a-label)), whatever
+  the pipe count:
+
+  - `needs_description: true`: ask what the label means before linking,
+    unless the label is one-off.
+  - `did_you_mean`: `{label, key, replacement, hide_replacement, reason,
+    flips_direction?}`, the closest existing label, when there is one.
+    `reason` is `inverse`, `start`, or `near`. `replacement` keeps the
+    probe's pipe count. `flips_direction: true` means the link must also
+    change between `~` and `~~`; swapping only the word would point it the
+    wrong way. A label this link's source refuses is not offered.
 - **`capture` / `--dry-run`**, per item: `relation_label_hides[]`
   (`{label, key, existing_count, was_hidden, action: hide|already_hidden}`;
   pre-capture counts; one entry per distinct hidden label key, omitted when
@@ -1176,7 +1195,11 @@ Every `schema_version` stays 1; JSON grows additively.
   a human `🪢 hides "label" from suggestions (N links)` line. A failed
   journal append adds `{code: "relation_label_hide_failed", message}` with
   the exact retry command; the capture still succeeds. A dry run previews
-  all of this and writes nothing.
+  all of this and writes nothing. `relation_updates[]` carries
+  `label_description`, the sentence for `label`, when there is one. A typed
+  label without a sentence adds a warning
+  ([RV11](#rv11-describing-a-label)). `bob task relate -f json` reports both
+  the same way.
 - **Cancel labels** ([§17](#17-cancel-labels)): additive
   `cancels_source` / `configured` row flags, `relation_cancel`,
   `relation_cancels[]`, `cancel_effect`, and the
@@ -1380,8 +1403,36 @@ label never needs the vault scan:
 
 A visible Known label is `undescribed`. Standing never depends on whether
 the label has a list row, because a described label has one before its first
-link. Nothing refuses or warns about a missing description when a link is
-written.
+link.
+
+**Using a label without one.** `bob capture`, its dry run, and
+`bob task relate` look at each label typed in a relation, a new project's
+task rows included. The link is always written. A label that still needs a
+sentence adds one `{code, label, message}` warning per batch, after the
+warnings that say what the labels did:
+
+| Standing | Warning code |
+| --- | --- |
+| Fixed or Described | None |
+| Known, hidden | None |
+| Known, visible | `relation_label_missing_description` |
+| New | `relation_label_undescribed` |
+
+The message gives the `bob relations describe` command. For a New label it
+also gives the one-off way out: `||` in a capture, or
+`bob relations hide LABEL --allow-unused` for `bob task relate`, whose label
+takes no pipes.
+
+- A label typed with `||` anywhere in the draft is one-off for the whole
+  draft, so neither warning appears for it.
+- When the journal or the catalog cannot be read, the label goes through
+  with a plain warning that it could not be checked.
+- Only typed relations are checked. Links written by hand,
+  `bob task reconcile`, a recurring task's next occurrence, and meeting
+  notes never warn.
+- The journal is read once per batch. A label that the journal and the
+  config cannot settle is looked up in the last scan. The vault is scanned
+  again, at most once, only when a note has changed since.
 
 **The closest existing label.** For a New label, bob can name at most one
 listed label it may have meant. Hidden and fixed labels are never offered.

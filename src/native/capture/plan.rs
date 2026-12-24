@@ -1,5 +1,9 @@
 //! Batch/item planning and capture formatting helpers.
 use super::keep_moving_net::KeepMovingTrace;
+use super::label_facts::{
+    describe_relation_updates, undescribed_label_warnings, LabelFacts,
+    OneOffForm,
+};
 use super::*;
 use crate::native::capture_language::draft_refs::{
     DraftOccurrence, DraftRefKind,
@@ -432,6 +436,12 @@ fn plan_capture_batch_inner(
         sase_blocks,
         allow_empty_sase_preload: request.dry_run && sase_blocks,
     };
+    // `bob task relate` hands over typed items; its label takes no pipes.
+    let one_off_form = if typed_items.is_some() {
+        OneOffForm::Hide
+    } else {
+        OneOffForm::Pipes
+    };
     let mut parsed_draft = if let Some(items) = typed_items {
         capture_language::ParsedCaptureDraft {
             global: None,
@@ -657,6 +667,18 @@ fn plan_capture_batch_inner(
     let mut clip_lines = super::clip_blocks::ClipLineTracker::default();
     let mut dependency_ctx =
         DependencyContext::with_now(&request.bob_dir, today, now);
+    // Every typed relation of the batch, project rows included. Links bob
+    // writes on its own never pass through here. The verdict comes before
+    // anything is staged; its advice is reported after what the labels do.
+    let label_facts = LabelFacts::new(&request.bob_dir);
+    let label_warnings = undescribed_label_warnings(
+        &label_facts,
+        &dependency_ctx,
+        parsed_items
+            .iter()
+            .flat_map(|item| typed_relations(&item.parsed)),
+        one_off_form,
+    );
     // Reserve every explicit draft ID before any mint runs, so an
     // earlier minted ID can never take a later item's authored `^id`.
     for (relative, id) in &draft_plan.explicit_reserves {
@@ -1177,7 +1199,8 @@ fn plan_capture_batch_inner(
             // not already hidden. Counts come from the pre-capture catalog.
             // Read the modifiers as typed: Pass 2 writes some of them later.
             let (label_hides, hide_warnings) = plan_relation_label_hides(
-                &request.bob_dir,
+                &label_facts,
+                &dependency_ctx,
                 typed_relations(&parsed_item.parsed),
             );
             rewrite_pass1_draft_refs(
@@ -1870,6 +1893,8 @@ fn plan_capture_batch_inner(
         &dependency_ctx,
         &mut items,
     );
+    describe_relation_updates(&label_facts, &mut items);
+    warnings.extend(label_warnings);
     // Last, so every move, repair, and settle above has already landed.
     warnings.extend(super::unresolved_links::unresolved_block_link_warnings(
         &dependency_ctx,

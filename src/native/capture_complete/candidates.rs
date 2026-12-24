@@ -6,14 +6,15 @@ use std::{
 
 use super::model::{
     ActiveTaskCandidate, ActiveTaskPomodoroCandidate, BlockedTaskCandidate,
-    CandidateContinuation, Candidates, CompleteError, DependencyCandidate,
-    NoteGotoCandidate, NoteGotoContext, NotebookSectionCreate,
-    PickerRelationEntry, PickerRelationship, PickerRelationshipEntry,
-    ProjectTaskMoveCandidate, ProjectTaskMoveContext, RecordCreateCandidate,
-    RelationCandidate, RelationLabelSuggestion, Replacement, RouteCandidate,
-    RouteCandidateKind, RouteScopeInfo, RouteScopeLegendEntry,
-    SectionCandidate, SectionMenuRow, TaskCandidate, TaskCompleteCandidate,
-    TaskGotoCandidate, TaskLinkCandidate, TaskParentCandidate,
+    CandidateContinuation, Candidates, ClosestLabel, CompleteError,
+    DependencyCandidate, NoteGotoCandidate, NoteGotoContext,
+    NotebookSectionCreate, PickerRelationEntry, PickerRelationship,
+    PickerRelationshipEntry, ProjectTaskMoveCandidate, ProjectTaskMoveContext,
+    RecordCreateCandidate, RelationCandidate, RelationLabelSuggestion,
+    Replacement, RouteCandidate, RouteCandidateKind, RouteScopeInfo,
+    RouteScopeLegendEntry, SectionCandidate, SectionMenuRow, TaskCandidate,
+    TaskCompleteCandidate, TaskGotoCandidate, TaskLinkCandidate,
+    TaskParentCandidate,
 };
 use crate::native::{
     capture, capture_active_tasks, capture_block_ids,
@@ -24,8 +25,17 @@ use crate::native::{
         RelationEntry, RouteScopeKind, SpanKind,
     },
     capture_link_tasks, capture_targets, capture_tasks, config, note_catalog,
-    note_tasks, pomodoro, project_dependencies, task_complete, task_fields,
-    task_move, task_status_hooks,
+    note_tasks, pomodoro, project_dependencies,
+    relation_labels::{
+        label_description, load_prefs, relation_label_key, Catalog,
+        HiddenFilter, Standing,
+    },
+    task_complete, task_fields, task_move,
+    task_relations::label::{
+        collapse_label_text, inverse_phrase, normalize_relation_label,
+        relation_label_hide_form, relation_label_quoted_form, LabelError,
+    },
+    task_status_hooks,
 };
 
 pub(super) fn route_candidates(
@@ -3156,7 +3166,7 @@ pub(super) fn relation_candidates_with_discovered(
                 ))
         });
     }
-    let candidates = ordered
+    let mut candidates = ordered
         .into_iter()
         .map(|task| {
             let key = task
@@ -3243,6 +3253,7 @@ pub(super) fn relation_candidates_with_discovered(
                 block_id_suggestions: task.block_id_suggestions.clone(),
                 already_linked,
                 existing_label: typed_label.or(stored_label),
+                label_description: None,
                 dependency_tie: key.as_ref().and_then(|identity| {
                     if prerequisites.contains(identity) {
                         Some("prerequisite")
@@ -3271,12 +3282,38 @@ pub(super) fn relation_candidates_with_discovered(
             }
         })
         .collect::<Vec<_>>();
+    describe_existing_labels(bob_dir, &mut candidates);
 
     (
         Candidates::Relation(candidates),
         warnings,
         omitted_closed_tasks,
     )
+}
+
+/// Give each linked row the sentence for its label. Only the small journal
+/// is read, and only when some row has a label. If it cannot be read, the
+/// rows keep their labels and carry no sentences.
+fn describe_existing_labels(bob_dir: &Path, rows: &mut [RelationCandidate]) {
+    let mut labelled = rows
+        .iter_mut()
+        .filter(|row| row.existing_label.is_some())
+        .peekable();
+    if labelled.peek().is_none() {
+        return;
+    }
+    let Ok((prefs, _)) = load_prefs(bob_dir) else {
+        return;
+    };
+    for row in labelled {
+        row.label_description = row
+            .existing_label
+            .as_deref()
+            .and_then(|label| {
+                label_description(&prefs, &relation_label_key(label))
+            })
+            .map(str::to_string);
+    }
 }
 
 /// Build one source LINKS view per identified task and count normalized
@@ -3474,7 +3511,7 @@ pub(super) fn relation_label_suggestions(
     one_off: bool,
     policy: &config::RelationsConfig,
 ) -> (Candidates, Vec<String>, usize) {
-    let catalog = match crate::native::relation_labels::Catalog::load(bob_dir) {
+    let catalog = match Catalog::load(bob_dir) {
         Ok(catalog) => catalog,
         Err(error) => {
             return (
@@ -3484,65 +3521,25 @@ pub(super) fn relation_label_suggestions(
             );
         }
     };
-    let validation =
-        crate::native::task_relations::label::normalize_relation_label(query);
-    let normalized_query = validation.as_ref().cloned().unwrap_or_else(|_| {
-        crate::native::task_relations::label::collapse_label_text(query)
-    });
+    let validation = normalize_relation_label(query);
+    let normalized_query = validation
+        .as_ref()
+        .cloned()
+        .unwrap_or_else(|_| collapse_label_text(query));
     let mut suggestions = catalog
-        .rank_for_query(
-            &normalized_query,
-            crate::native::relation_labels::HiddenFilter::Exclude,
-        )
+        .rank_for_query(&normalized_query, HiddenFilter::Exclude)
         .into_iter()
         .map(|record| RelationLabelSuggestion {
-            replacement: if one_off {
-                record.hide_replacement()
-            } else {
-                record.replacement()
-            },
-            hide_replacement: record.hide_replacement(),
-            label: record.name.clone(),
-            key: record.key.clone(),
             inverse: record.inverse.clone(),
             count: Some(record.count as usize),
-            typed: false,
-            disabled_reason: None,
-            existing: None,
-            hidden: None,
-            cancels_source: policy.is_cancel_label(&record.key),
-            completes_source: policy.is_complete_label(&record.key),
-            moves_dependents: policy.moves_dependents(&record.key),
-            merges_source: policy.is_merge_label(&record.key),
             // A described label keeps its configured mark until its first
             // link, even though it now has a catalog row.
             configured: record.count == 0
                 && policy.label_effect(&record.key).is_some(),
-            offers_source: policy.is_successor_label(&record.key),
+            ..label_row(&record.name, &record.key, one_off, &catalog, policy)
         })
         .collect::<Vec<_>>();
-    append_cancel_overlay(
-        &mut suggestions,
-        &catalog,
-        &normalized_query,
-        one_off,
-        policy,
-    );
-    append_complete_overlay(
-        &mut suggestions,
-        &catalog,
-        &normalized_query,
-        one_off,
-        policy,
-    );
-    append_merge_overlay(
-        &mut suggestions,
-        &catalog,
-        &normalized_query,
-        one_off,
-        policy,
-    );
-    append_successor_overlay(
+    append_configured_overlay(
         &mut suggestions,
         &catalog,
         &normalized_query,
@@ -3554,70 +3551,55 @@ pub(super) fn relation_label_suggestions(
             Ok(label) => (label, None),
             Err(error) => (
                 normalized_query.clone(),
-                Some(match error {
-                    crate::native::task_relations::label::LabelError::ReservedMention => {
-                        "💬 is reserved for text mentions"
+                Some(
+                    match error {
+                        LabelError::ReservedMention => {
+                            "💬 is reserved for text mentions"
+                        }
+                        LabelError::Empty => "label can't be empty",
+                        LabelError::TooLong => {
+                            "label can't exceed 40 characters"
+                        }
+                        LabelError::ForbiddenCharacter => {
+                            "label contains a forbidden character"
+                        }
+                        LabelError::InvalidStart => {
+                            "label can't start with a middle dot or comma"
+                        }
                     }
-                    crate::native::task_relations::label::LabelError::Empty => {
-                        "label can't be empty"
-                    }
-                    crate::native::task_relations::label::LabelError::TooLong => {
-                        "label can't exceed 40 characters"
-                    }
-                    crate::native::task_relations::label::LabelError::ForbiddenCharacter => {
-                        "label contains a forbidden character"
-                    }
-                    crate::native::task_relations::label::LabelError::InvalidStart => {
-                        "label can't start with a middle dot or comma"
-                    }
-                }
-                .to_string()),
+                    .to_string(),
+                ),
             ),
         };
-        let key = crate::native::relation_labels::relation_label_key(&label);
+        let key = relation_label_key(&label);
         let existing = catalog.get(&key);
         let canonical_label =
             existing.map_or(label, |record| record.name.clone());
         let hidden =
             existing.is_some_and(|record| catalog.is_hidden(&record.key));
-        let replacement = if disabled_reason.is_some() {
-            String::new()
-        } else if one_off {
-            crate::native::task_relations::label::relation_label_hide_form(
-                &canonical_label,
-            )
-        } else {
-            crate::native::task_relations::label::relation_label_quoted_form(
-                &canonical_label,
-            )
-        };
-        let hide_replacement =
-            crate::native::task_relations::label::relation_label_hide_form(
-                &canonical_label,
-            );
-        let inverse = crate::native::task_relations::label::inverse_phrase(
-            &canonical_label,
-        );
+        // Whatever the pipe count: a `||` label is exempt, but the client
+        // decides that, because it can drop the second pipe.
+        let is_new = disabled_reason.is_none()
+            && catalog.standing(&key, policy) == Standing::New;
+        let mut row =
+            label_row(&canonical_label, &key, one_off, &catalog, policy);
+        if disabled_reason.is_some() {
+            row.replacement.clear();
+        }
         suggestions.retain(|item| item.key != key);
         suggestions.insert(
             0,
             RelationLabelSuggestion {
-                replacement,
-                hide_replacement,
-                label: canonical_label,
-                key: key.clone(),
-                inverse,
                 count: existing.map(|record| record.count as usize),
                 typed: true,
                 disabled_reason,
                 existing: Some(existing.is_some()),
                 hidden: Some(hidden),
-                cancels_source: policy.is_cancel_label(&key),
-                completes_source: policy.is_complete_label(&key),
-                moves_dependents: policy.moves_dependents(&key),
-                merges_source: policy.is_merge_label(&key),
-                configured: false,
-                offers_source: policy.is_successor_label(&key),
+                needs_description: is_new,
+                did_you_mean: is_new
+                    .then(|| closest_label(&key, one_off, &catalog))
+                    .flatten(),
+                ..row
             },
         );
     }
@@ -3630,275 +3612,112 @@ pub(super) fn relation_label_suggestions(
     )
 }
 
-/// Zero-use configured cancel labels, in config order, ranked last.
-/// Hidden labels stay out; the typed query still matches them exactly
-/// through the typed row above.
-fn append_cancel_overlay(
-    suggestions: &mut Vec<RelationLabelSuggestion>,
-    catalog: &crate::native::relation_labels::Catalog,
-    normalized_query: &str,
+/// What every label row says about its label. Callers add what sets theirs
+/// apart: a count, the typed row's state, or the configured mark.
+fn label_row(
+    name: &str,
+    key: &str,
     one_off: bool,
+    catalog: &Catalog,
     policy: &config::RelationsConfig,
-) {
-    if policy.cancel_labels.is_empty() {
-        return;
-    }
-    let query_key = crate::native::task_relations::label::collapse_label_text(
-        normalized_query,
-    )
-    .to_lowercase();
-    for cancel in &policy.cancel_labels {
-        if suggestions.iter().any(|item| item.key == cancel.key) {
-            continue;
-        }
-        if catalog.get(&cancel.key).is_some() {
-            continue;
-        }
-        if catalog.is_hidden(&cancel.key) {
-            continue;
-        }
-        if !query_key.is_empty()
-            && !crate::native::task_relations::label::collapse_label_text(
-                &cancel.name,
-            )
-            .to_lowercase()
-            .contains(&query_key)
-        {
-            continue;
-        }
-        suggestions.push(RelationLabelSuggestion {
-            replacement: if one_off {
-                crate::native::task_relations::label::relation_label_hide_form(
-                    &cancel.name,
-                )
-            } else {
-                crate::native::task_relations::label::relation_label_quoted_form(
-                    &cancel.name,
-                )
-            },
-            hide_replacement:
-                crate::native::task_relations::label::relation_label_hide_form(
-                    &cancel.name,
-                ),
-            label: cancel.name.clone(),
-            key: cancel.key.clone(),
-            inverse:
-                crate::native::task_relations::label::inverse_phrase(
-                    &cancel.name,
-                ),
-            count: None,
-            typed: false,
-            disabled_reason: None,
-            existing: None,
-            hidden: None,
-            cancels_source: true,
-            completes_source: false,
-            moves_dependents: policy.moves_dependents(&cancel.key),
-            merges_source: false,
-            configured: true,
-            offers_source: false,
-        });
+) -> RelationLabelSuggestion {
+    RelationLabelSuggestion {
+        replacement: label_replacement(name, one_off),
+        hide_replacement: relation_label_hide_form(name),
+        label: name.to_string(),
+        key: key.to_string(),
+        inverse: inverse_phrase(name),
+        count: None,
+        typed: false,
+        disabled_reason: None,
+        existing: None,
+        hidden: None,
+        cancels_source: policy.is_cancel_label(key),
+        completes_source: policy.is_complete_label(key),
+        moves_dependents: policy.moves_dependents(key),
+        merges_source: policy.is_merge_label(key),
+        configured: false,
+        offers_source: policy.is_successor_label(key),
+        description: catalog.description(key).map(str::to_string),
+        undescribed: catalog.is_undescribed(key, policy),
+        needs_description: false,
+        did_you_mean: None,
     }
 }
 
-/// Zero-use configured complete labels, in config order, ranked last.
-/// Hidden labels stay out; a typed query still matches them through the
+/// The label as this probe inserts it: `|` or, for a one-off, `||`.
+fn label_replacement(name: &str, one_off: bool) -> String {
+    if one_off {
+        relation_label_hide_form(name)
+    } else {
+        relation_label_quoted_form(name)
+    }
+}
+
+/// The one existing label a new one most likely meant.
+fn closest_label(
+    typed: &str,
+    one_off: bool,
+    catalog: &Catalog,
+) -> Option<ClosestLabel> {
+    let (record, reason) = catalog.closest(typed)?;
+    Some(ClosestLabel {
+        label: record.name.clone(),
+        key: record.key.clone(),
+        replacement: label_replacement(&record.name, one_off),
+        hide_replacement: record.hide_replacement(),
+        reason: reason.as_str(),
+        flips_direction: reason.flips_direction(),
+    })
+}
+
+/// Disable the rows whose label this link's source refuses, and stop
+/// offering such a label in place of a new one. A match that flips the
+/// direction changes the source, so the refusal does not apply to it.
+pub(super) fn disable_label_rows(
+    rows: &mut [RelationLabelSuggestion],
+    reason: &str,
+    refused: impl Fn(&str) -> bool,
+) {
+    for row in rows {
+        if refused(&row.key) {
+            row.disabled_reason = Some(reason.to_string());
+            row.replacement.clear();
+        }
+        if row
+            .did_you_mean
+            .as_ref()
+            .is_some_and(|label| !label.flips_direction && refused(&label.key))
+        {
+            row.did_you_mean = None;
+        }
+    }
+}
+
+/// Configured effect labels nothing uses yet, in config order, ranked last.
+/// Hidden labels stay out; the typed query still matches them through the
 /// typed row above.
-fn append_complete_overlay(
+fn append_configured_overlay(
     suggestions: &mut Vec<RelationLabelSuggestion>,
-    catalog: &crate::native::relation_labels::Catalog,
+    catalog: &Catalog,
     normalized_query: &str,
     one_off: bool,
     policy: &config::RelationsConfig,
 ) {
-    if policy.complete_labels.is_empty() {
-        return;
-    }
-    let query_key = crate::native::task_relations::label::collapse_label_text(
-        normalized_query,
-    )
-    .to_lowercase();
-    for complete in &policy.complete_labels {
-        if suggestions.iter().any(|item| item.key == complete.key)
-            || catalog.get(&complete.key).is_some()
-            || catalog.is_hidden(&complete.key)
-        {
-            continue;
-        }
-        if !query_key.is_empty()
-            && !crate::native::task_relations::label::collapse_label_text(
-                &complete.name,
-            )
-            .to_lowercase()
-            .contains(&query_key)
+    let query_key = collapse_label_text(normalized_query).to_lowercase();
+    for label in policy.effect_labels() {
+        if catalog.get(&label.key).is_some()
+            || catalog.is_hidden(&label.key)
+            || suggestions.iter().any(|item| item.key == label.key)
+            || !collapse_label_text(&label.name)
+                .to_lowercase()
+                .contains(&query_key)
         {
             continue;
         }
         suggestions.push(RelationLabelSuggestion {
-            replacement: if one_off {
-                crate::native::task_relations::label::relation_label_hide_form(
-                    &complete.name,
-                )
-            } else {
-                crate::native::task_relations::label::relation_label_quoted_form(
-                    &complete.name,
-                )
-            },
-            hide_replacement:
-                crate::native::task_relations::label::relation_label_hide_form(
-                    &complete.name,
-                ),
-            label: complete.name.clone(),
-            key: complete.key.clone(),
-            inverse:
-                crate::native::task_relations::label::inverse_phrase(
-                    &complete.name,
-                ),
-            count: None,
-            typed: false,
-            disabled_reason: None,
-            existing: None,
-            hidden: None,
-            cancels_source: false,
-            completes_source: true,
-            moves_dependents: policy.moves_dependents(&complete.key),
-            merges_source: false,
             configured: true,
-            offers_source: false,
-        });
-    }
-}
-
-/// Zero-use configured merge labels, in config order, ranked last.
-/// Hidden labels stay out; a typed query still matches through the typed row.
-fn append_merge_overlay(
-    suggestions: &mut Vec<RelationLabelSuggestion>,
-    catalog: &crate::native::relation_labels::Catalog,
-    normalized_query: &str,
-    one_off: bool,
-    policy: &config::RelationsConfig,
-) {
-    if policy.merge_labels.is_empty() {
-        return;
-    }
-    let query_key = crate::native::task_relations::label::collapse_label_text(
-        normalized_query,
-    )
-    .to_lowercase();
-    for merge in &policy.merge_labels {
-        if suggestions.iter().any(|item| item.key == merge.key)
-            || catalog.get(&merge.key).is_some()
-            || catalog.is_hidden(&merge.key)
-        {
-            continue;
-        }
-        if !query_key.is_empty()
-            && !crate::native::task_relations::label::collapse_label_text(
-                &merge.name,
-            )
-            .to_lowercase()
-            .contains(&query_key)
-        {
-            continue;
-        }
-        suggestions.push(RelationLabelSuggestion {
-            replacement: if one_off {
-                crate::native::task_relations::label::relation_label_hide_form(
-                    &merge.name,
-                )
-            } else {
-                crate::native::task_relations::label::relation_label_quoted_form(
-                    &merge.name,
-                )
-            },
-            hide_replacement:
-                crate::native::task_relations::label::relation_label_hide_form(
-                    &merge.name,
-                ),
-            label: merge.name.clone(),
-            key: merge.key.clone(),
-            inverse:
-                crate::native::task_relations::label::inverse_phrase(
-                    &merge.name,
-                ),
-            count: None,
-            typed: false,
-            disabled_reason: None,
-            existing: None,
-            hidden: None,
-            cancels_source: false,
-            completes_source: false,
-            moves_dependents: false,
-            merges_source: true,
-            configured: true,
-            offers_source: false,
-        });
-    }
-}
-
-/// Zero-use configured successor labels, in config order, ranked last.
-/// Hidden labels stay out; a typed query still matches through the typed row.
-fn append_successor_overlay(
-    suggestions: &mut Vec<RelationLabelSuggestion>,
-    catalog: &crate::native::relation_labels::Catalog,
-    normalized_query: &str,
-    one_off: bool,
-    policy: &config::RelationsConfig,
-) {
-    if policy.successor_labels.is_empty() {
-        return;
-    }
-    let query_key = crate::native::task_relations::label::collapse_label_text(
-        normalized_query,
-    )
-    .to_lowercase();
-    for successor in &policy.successor_labels {
-        if suggestions.iter().any(|item| item.key == successor.key)
-            || catalog.get(&successor.key).is_some()
-            || catalog.is_hidden(&successor.key)
-        {
-            continue;
-        }
-        if !query_key.is_empty()
-            && !crate::native::task_relations::label::collapse_label_text(
-                &successor.name,
-            )
-            .to_lowercase()
-            .contains(&query_key)
-        {
-            continue;
-        }
-        suggestions.push(RelationLabelSuggestion {
-            replacement: if one_off {
-                crate::native::task_relations::label::relation_label_hide_form(
-                    &successor.name,
-                )
-            } else {
-                crate::native::task_relations::label::relation_label_quoted_form(
-                    &successor.name,
-                )
-            },
-            hide_replacement:
-                crate::native::task_relations::label::relation_label_hide_form(
-                    &successor.name,
-                ),
-            label: successor.name.clone(),
-            key: successor.key.clone(),
-            inverse:
-                crate::native::task_relations::label::inverse_phrase(
-                    &successor.name,
-                ),
-            count: None,
-            typed: false,
-            disabled_reason: None,
-            existing: None,
-            hidden: None,
-            cancels_source: false,
-            completes_source: false,
-            moves_dependents: false,
-            merges_source: false,
-            configured: true,
-            offers_source: true,
+            ..label_row(&label.name, &label.key, one_off, catalog, policy)
         });
     }
 }

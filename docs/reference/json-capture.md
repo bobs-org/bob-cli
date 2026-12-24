@@ -329,6 +329,9 @@ says when Bob proposes it.
 exactly (`hidden: true`, `hidden_count`). A `||` probe keeps both pipes and
 sets `one_off: true`.
 
+[Label sentences](../task-relations.md#rv11-describing-a-label) add `description`,
+`undescribed`, `needs_description`, `did_you_mean`, and `label_description`.
+
 ### Album reports {#album-reports}
 
 | Command | Flag | Shape | Version | Contract |

@@ -4415,6 +4415,11 @@ hiding an already-hidden label is a silent no-op. A failed journal
 append never fails the capture — it warns with the exact
 `bob relations hide` retry command instead.
 
+A label can carry [one sentence](task-relations.md#rv11-describing-a-label)
+that says what it means. Using a label that has none still writes the link,
+and adds a warning with the `bob relations describe` command to run. A
+one-off label needs no sentence.
+
 **Guards.** A `~` / `~~` token is a directive only when it sits in the
 same leading or trailing run as `&` / `*`, whitespace-delimited. A
 mid-line `~foo:bar` stays body text. The byte after the sigil is not
@@ -4608,7 +4613,8 @@ the draft contains a `~` byte. `capture-complete` adds the
 `relation_label` responses.
 `capture-task-id` adds `relation_to_replacement` and
 `relation_from_replacement`. `capture` adds, per item,
-`relation_updates[]`, `linked_from_line_updates[]`,
+`relation_updates[]` (with `label_description` when the label has a
+sentence), `linked_from_line_updates[]`,
 `minted_relation_block_ids[]`, `mirror_skipped[]`, and
 `absorbed_plain_links[]` (omitted when empty; each row names the
 dependency direction and source/target task endpoints for a removed
@@ -4622,7 +4628,10 @@ Also,
 action: hide|already_hidden}`, pre-capture counts, omitted when
 empty), plus a `hides_existing_relation_label` warning object
 (`{code, label, count, message}`) when a one-off hides a visible
-existing label. Mention mirrors reuse `linked_from_line_updates[]`
+existing label. A typed label with no sentence adds a
+`relation_label_undescribed` (new label) or
+`relation_label_missing_description` (label already in use) warning
+object, `{code, label, message}`. Mention mirrors reuse `linked_from_line_updates[]`
 (`mentions_added` / `mentions_removed`) and
 `minted_relation_block_ids[]` (`reason: "mention"`); a draft with no
 task block links is byte-identical to today. See [Task relations](task-relations.md#12-kill-switch-outputs-and-warnings).

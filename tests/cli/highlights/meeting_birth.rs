@@ -203,6 +203,9 @@ fn meetings_birth_files_links_and_full_recap() {
         job.contains("notes from [[20261123#^cedar-driftwood]]"),
         "reading task must carry the LINKS child:\n{job}"
     );
+    // Nobody typed this label, so nobody is asked what it means.
+    let printed = format!("{}{}", stdout(&output), stderr(&output));
+    assert!(!printed.contains("description"), "{printed}");
 }
 
 #[test]

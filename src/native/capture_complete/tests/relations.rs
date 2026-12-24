@@ -1911,3 +1911,288 @@ fn moving_estimate_reads_no_notes_beyond_the_cue_endpoints() {
     // reuses S's bytes and never opens a dependent's note.
     assert_eq!(reads, vec![2, 2]);
 }
+
+/// One journal line per `(label, sentence)`.
+fn write_descriptions(vault: &Path, rows: &[(&str, &str)]) {
+    let lines = rows
+        .iter()
+        .map(|(label, text)| {
+            let event = serde_json::json!({
+                "v": 1,
+                "ts": "2026-12-23T10:00:00-05:00",
+                "host": "apollo",
+                "kind": "relation_label.describe",
+                "key": label,
+                "name": label,
+                "description": text,
+                "via": "test",
+            });
+            format!("{event}\n")
+        })
+        .collect::<String>();
+    write_file(&vault.join(".bob/relations/apollo.jsonl"), &lines);
+}
+
+/// The JSON label rows for `raw`, with the cursor at its end.
+fn label_rows(vault: &Path, raw: &str) -> Vec<serde_json::Value> {
+    let value = result(vault, raw, raw.len());
+    assert_eq!(
+        value.context,
+        Some(CompletionContext::RelationLabel),
+        "{raw}"
+    );
+    serde_json::to_value(value).expect("serialize labels")["candidates"]
+        .as_array()
+        .expect("label rows")
+        .clone()
+}
+
+fn find_label<'a>(
+    rows: &'a [serde_json::Value],
+    key: &str,
+) -> &'a serde_json::Value {
+    rows.iter()
+        .find(|row| row["key"] == key)
+        .unwrap_or_else(|| panic!("label row {key}"))
+}
+
+#[test]
+fn label_rows_carry_their_sentence_or_say_it_is_missing() {
+    let cache_home = tempfile::tempdir().expect("cache home");
+    let _guard = isolate_catalog_env(cache_home.path());
+    let temp = relation_fixture();
+    write_descriptions(
+        temp.path(),
+        &[
+            ("inspired by", "The idea came from the other task."),
+            ("idea for", "A suggestion the other task could use."),
+        ],
+    );
+
+    let rows = label_rows(temp.path(), "New task ~tasks:target|");
+    let row = find_label(&rows, "inspired by");
+    assert_eq!(row["description"], "The idea came from the other task.");
+    assert!(row.get("undescribed").is_none(), "{row}");
+    // Described before its first link, so it is ready to pick.
+    let row = find_label(&rows, "idea for");
+    assert_eq!(row["count"], 0);
+    assert_eq!(row["description"], "A suggestion the other task could use.");
+    // Used, visible, and without a sentence.
+    let row = find_label(&rows, "follow-up of");
+    assert_eq!(row["undescribed"], true);
+    assert!(row.get("description").is_none(), "{row}");
+    // Only a typed row can need a sentence before its first link.
+    for row in &rows {
+        assert!(row.get("needs_description").is_none(), "{row}");
+        assert!(row.get("did_you_mean").is_none(), "{row}");
+    }
+
+    // A label that exists is never asked about, whether or not it has a
+    // sentence. The labels bob writes itself carry fixed text.
+    for (query, field, expected) in [
+        (
+            "\"inspired by",
+            "description",
+            serde_json::json!("The idea came from the other task."),
+        ),
+        ("\"follow-up of", "undescribed", serde_json::json!(true)),
+        (
+            "\"recurred from",
+            "description",
+            serde_json::json!("The other task is its previous occurrence."),
+        ),
+    ] {
+        let raw = format!("New task ~tasks:target|{query}");
+        let typed = &label_rows(temp.path(), &raw)[0];
+        assert_eq!(typed["typed"], true, "{typed}");
+        assert_eq!(typed[field], expected, "{typed}");
+        assert!(typed.get("needs_description").is_none(), "{typed}");
+        assert!(typed.get("did_you_mean").is_none(), "{typed}");
+    }
+
+    // A label that cannot be written needs no sentence.
+    let invalid =
+        &label_rows(temp.path(), "New task ~tasks:target|\"see (old")[0];
+    assert!(invalid["disabled_reason"].is_string(), "{invalid}");
+    assert!(invalid.get("needs_description").is_none(), "{invalid}");
+
+    // The printed rows and the draft's shell completion show it too.
+    let raw = "New task ~tasks:target|";
+    let value = result(temp.path(), raw, raw.len());
+    let lines = candidate_lines(&value.candidates, value.context);
+    let detail = |label: &str| {
+        lines
+            .iter()
+            .find(|(text, _)| text.contains(label))
+            .map(|(_, detail)| detail.as_str())
+            .expect("printed label row")
+    };
+    assert_eq!(
+        detail("inspired by"),
+        "3 uses · The idea came from the other task."
+    );
+    assert_eq!(detail("follow-up of"), "4 uses · no description yet");
+    let shell = shell_completion(temp.path(), raw, raw.len())
+        .expect("shell completion")
+        .expect("label shell rows");
+    assert!(
+        shell.rows.iter().any(|row| {
+            row.full.contains("inspired by")
+                && row.description
+                    == "3 links · The idea came from the other task."
+        }),
+        "the draft's shell completion shows the sentence"
+    );
+}
+
+#[test]
+fn a_new_label_asks_for_a_sentence_and_offers_the_closest_label() {
+    let cache_home = tempfile::tempdir().expect("cache home");
+    let _guard = isolate_catalog_env(cache_home.path());
+    let temp = relation_fixture();
+
+    // The begun label, whichever pipe count is typed.
+    for (raw, replacement) in [
+        ("New task ~tasks:target|follow", "|\"follow-up of\""),
+        ("New task ~tasks:target||follow", "||\"follow-up of\""),
+    ] {
+        let typed = &label_rows(temp.path(), raw)[0];
+        assert_eq!(typed["typed"], true, "{typed}");
+        assert_eq!(typed["needs_description"], true, "{typed}");
+        assert_eq!(
+            typed["did_you_mean"],
+            serde_json::json!({
+                "label": "follow-up of",
+                "key": "follow-up of",
+                "replacement": replacement,
+                "hide_replacement": "||\"follow-up of\"",
+                "reason": "start",
+            }),
+            "{raw}"
+        );
+    }
+
+    // A slip of the keyboard.
+    let typed =
+        &label_rows(temp.path(), "New task ~tasks:target|\"inspred by")[0];
+    assert_eq!(typed["did_you_mean"]["key"], "inspired by");
+    assert_eq!(typed["did_you_mean"]["reason"], "near");
+    assert!(
+        typed["did_you_mean"].get("flips_direction").is_none(),
+        "{typed}"
+    );
+
+    // The same link seen from its other end: swapping only the word would
+    // point it the wrong way.
+    let typed = &label_rows(temp.path(), "New task ~tasks:target|inspires")[0];
+    assert_eq!(typed["did_you_mean"]["key"], "inspired by");
+    assert_eq!(typed["did_you_mean"]["reason"], "inverse");
+    assert_eq!(typed["did_you_mean"]["flips_direction"], true);
+
+    // Nothing close: ask, and offer nothing.
+    let raw = "New task ~tasks:target|\"grows out of";
+    let typed = &label_rows(temp.path(), raw)[0];
+    assert_eq!(typed["needs_description"], true, "{typed}");
+    assert!(typed.get("did_you_mean").is_none(), "{typed}");
+
+    // Once it has a sentence there is nothing left to ask.
+    write_descriptions(
+        temp.path(),
+        &[("grows out of", "It starts from the other task's result.")],
+    );
+    let typed = &label_rows(temp.path(), raw)[0];
+    assert!(typed.get("needs_description").is_none(), "{typed}");
+    assert_eq!(
+        typed["description"],
+        "It starts from the other task's result."
+    );
+}
+
+#[test]
+fn configured_labels_say_when_they_have_no_sentence() {
+    let cache_home = tempfile::tempdir().expect("cache home");
+    let temp = cancel_fixture();
+    let config = temp.path().join("config.yml");
+    write_cancel_config(&config);
+    let rows = |raw: &str| {
+        let value = cancel_result(temp.path(), &config, cache_home.path(), raw);
+        cancel_json(&value)["candidates"]
+            .as_array()
+            .expect("label rows")
+            .clone()
+    };
+    let all = rows("Use this @cash+sell ~invest:now|");
+    let row = find_label(&all, "duplicate of");
+    assert_eq!(row["configured"], true);
+    assert_eq!(row["undescribed"], true);
+
+    // It has an effect, so it is known before its first link.
+    let exact = &rows("Use this @cash+sell ~invest:now|\"duplicate of")[0];
+    assert_eq!(exact["undescribed"], true);
+    assert!(exact.get("needs_description").is_none(), "{exact}");
+
+    write_descriptions(
+        temp.path(),
+        &[("duplicate of", "The same work written down twice.")],
+    );
+    let all = rows("Use this @cash+sell ~invest:now|");
+    let row = find_label(&all, "duplicate of");
+    assert_eq!(row["configured"], true);
+    assert_eq!(row["description"], "The same work written down twice.");
+    assert!(row.get("undescribed").is_none(), "{row}");
+
+    // A recurring source refuses every cancel label, so bob offers none in
+    // place of a new one. Flipping the link changes its source.
+    let live = &rows("Use this @cash+sell ~invest:now|dup")[0];
+    assert_eq!(live["did_you_mean"]["key"], "duplicate of");
+    let refused = &rows("Use this @invest+weekly ~cash:sell|dup")[0];
+    assert_eq!(refused["needs_description"], true);
+    assert!(refused.get("did_you_mean").is_none(), "{refused}");
+    let flipped =
+        &rows("Use this @invest+weekly ~cash:sell|\"duplicated by")[0];
+    assert_eq!(flipped["did_you_mean"]["flips_direction"], true);
+}
+
+#[test]
+fn linked_task_rows_carry_their_labels_sentence() {
+    let cache_home = tempfile::tempdir().expect("cache home");
+    let _guard = isolate_catalog_env(cache_home.path());
+    let temp = relation_fixture();
+    let bare = "Use this @mac_inbox+owner ~";
+    assert!(relation_rows(bare, &temp)
+        .iter()
+        .all(|row| row.get("label_description").is_none()));
+
+    write_descriptions(
+        temp.path(),
+        &[
+            ("follow-up of", "It picks up where the other task ended."),
+            ("inspired by", "The idea came from the other task."),
+        ],
+    );
+    let rows = relation_rows(bare, &temp);
+    let row = find_row(&rows, "target");
+    assert_eq!(row["existing_label"], "follow-up of");
+    assert_eq!(
+        row["label_description"],
+        "It picks up where the other task ended."
+    );
+    // `description` would mean the task's own text here.
+    assert!(row.get("description").is_none(), "{row}");
+    // Linked without a label, and not linked at all.
+    for id in ["plain-peer", "follower"] {
+        let row = find_row(&rows, id);
+        assert!(row.get("label_description").is_none(), "{row}");
+    }
+
+    // The label typed in this draft wins over the stored one.
+    let rows = relation_rows(
+        "Use this @mac_inbox+owner ~tasks:target|\"Inspired By\" ~",
+        &temp,
+    );
+    let row = find_row(&rows, "target");
+    assert_eq!(
+        row["label_description"],
+        "The idea came from the other task."
+    );
+}

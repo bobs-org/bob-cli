@@ -1185,6 +1185,7 @@ fn successor_relation_commits_report_offer_effect_and_release_warning() {
         &config_path,
         "relations:\n  successor_labels:\n    - starts after\n",
     );
+    describe_relation_labels(&vault, &["starts after"]);
     let config = config_path.to_str().expect("config path");
     for (target, expected) in [
         ("ready", "offers"),

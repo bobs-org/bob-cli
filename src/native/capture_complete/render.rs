@@ -482,7 +482,7 @@ pub(super) fn relation_label_line(
     } else {
         ""
     };
-    let detail = if let Some(reason) = &item.disabled_reason {
+    let mut detail = if let Some(reason) = &item.disabled_reason {
         format!("typed label · {reason}{cancels_suffix}{completes_suffix}{moves_dependents_suffix}{merges_suffix}{offers_suffix}")
     } else if item.typed {
         format!("typed label · canonical spelling{cancels_suffix}{completes_suffix}{moves_dependents_suffix}{merges_suffix}{offers_suffix}")
@@ -493,6 +493,17 @@ pub(super) fn relation_label_line(
             if item.count == Some(1) { "" } else { "s" }
         )
     };
+    let missing = item.undescribed || item.needs_description;
+    if let Some(meaning) = item
+        .description
+        .as_deref()
+        .or(missing.then_some("no description yet"))
+    {
+        detail.push_str(&format!(" · {meaning}"));
+    }
+    if let Some(closest) = &item.did_you_mean {
+        detail.push_str(&format!(" · did you mean “{}”?", closest.label));
+    }
     (item.replacement.clone(), detail)
 }
 

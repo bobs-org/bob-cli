@@ -24,6 +24,15 @@ pub(crate) fn fixed_description(key: &str) -> Option<&'static str> {
     }
 }
 
+/// The label's sentence: fixed text for the labels bob writes itself,
+/// otherwise the journal's. It needs no vault scan.
+pub(crate) fn label_description<'a>(
+    prefs: &'a Prefs,
+    key: &str,
+) -> Option<&'a str> {
+    fixed_description(key).or_else(|| prefs.description(key))
+}
+
 /// How much bob knows about a label, cheapest fact first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Standing {
@@ -38,7 +47,7 @@ pub(crate) enum Standing {
     New,
 }
 
-/// The one standing rule. `links` runs only when the journal and the
+/// The one standing rule. `is_linked` runs only when the journal and the
 /// configured effects cannot settle the label, so a described label never
 /// needs the vault scan. Whether the label has a catalog row is
 /// deliberately not a fact here: described labels have one before their
@@ -47,13 +56,13 @@ pub(crate) fn standing<E>(
     prefs: &Prefs,
     key: &str,
     has_effect: bool,
-    links: impl FnOnce() -> Result<u64, E>,
+    is_linked: impl FnOnce() -> Result<bool, E>,
 ) -> Result<Standing, E> {
     Ok(if fixed_description(key).is_some() {
         Standing::Fixed
     } else if prefs.description(key).is_some() {
         Standing::Described
-    } else if prefs.hidden(key) || has_effect || links()? > 0 {
+    } else if prefs.hidden(key) || has_effect || is_linked()? {
         Standing::Known
     } else {
         Standing::New
@@ -62,7 +71,6 @@ pub(crate) fn standing<E>(
 
 /// Why [`Catalog::closest`] offered a label.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))] // capture-complete `did_you_mean`
 pub(crate) enum ClosestReason {
     /// The typed text names the same link from its other end.
     Inverse,
@@ -72,7 +80,6 @@ pub(crate) enum ClosestReason {
     Near,
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // capture-complete `did_you_mean`
 impl ClosestReason {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
@@ -99,8 +106,8 @@ impl Catalog {
         policy: &RelationsConfig,
     ) -> Standing {
         let has_effect = policy.label_effect(key).is_some();
-        let links = || Ok::<_, Infallible>(self.link_count(key));
-        match standing(&self.prefs, key, has_effect, links) {
+        let is_linked = || Ok::<_, Infallible>(self.link_count(key) > 0);
+        match standing(&self.prefs, key, has_effect, is_linked) {
             Ok(standing) => standing,
             Err(never) => match never {},
         }
@@ -119,7 +126,6 @@ impl Catalog {
     /// then a label it begins, then a near spelling. Hidden and fixed
     /// labels are never offered. Ties go to the most-used label, then key
     /// order.
-    #[cfg_attr(not(test), allow(dead_code))] // capture-complete `did_you_mean`
     pub(crate) fn closest(
         &self,
         typed: &str,

@@ -12,6 +12,7 @@
 //! `capture_dependency_tasks::discover`.
 
 use std::{
+    cell::OnceCell,
     collections::{BTreeMap, BTreeSet},
     fs, io,
     path::{Path, PathBuf},
@@ -25,14 +26,19 @@ use crate::native::{
     markdown::fenced_lines,
     task_dependencies::blocks::has_task_tag,
     task_relations::{parse::links_children_of, LinksLine},
+    worker_threads,
 };
 
 use super::{
-    count_label, sort_spellings, LabelRecord, LabelSpelling, MAX_LABEL_WARNINGS,
+    count_label, relation_label_key, sort_spellings, LabelRecord,
+    LabelSpelling, MAX_LABEL_WARNINGS,
 };
 
 pub(crate) const CACHE_VERSION: u32 = 3;
 const SNAPSHOT_TTL_SECS: u64 = 60;
+const MAX_SCAN_WORKERS: usize = 8;
+/// Below this many notes each, a worker thread costs more than it saves.
+const MIN_NOTES_PER_WORKER: usize = 256;
 /// Atomic-write `.tmp` files older than this are swept with the catalog.
 const STALE_TMP_SECS: u64 = 10 * 60;
 
@@ -92,6 +98,17 @@ struct ScanCache {
     stale_paths: BTreeSet<String>,
 }
 
+impl ScanCache {
+    /// Whether the note's file still matches what the scan read.
+    fn is_unchanged(&self, vault: &Path, relative: &str) -> bool {
+        !self.stale_paths.contains(relative)
+            && self.files.get(relative).is_some_and(|note| {
+                fingerprint(&vault.join(relative))
+                    == Some((note.mtime_ns, note.size))
+            })
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 struct CachedNote {
     mtime_ns: u64,
@@ -101,12 +118,94 @@ struct CachedNote {
     malformed_count: usize,
 }
 
+fn read_cache(vault: &Path, cache_path: &Path) -> Option<ScanCache> {
+    let text = fs::read_to_string(cache_path).ok()?;
+    serde_json::from_str::<ScanCache>(&text)
+        .ok()
+        .filter(|cache| {
+            cache.version == CACHE_VERSION && cache.vault == vault_key(vault)
+        })
+}
+
+/// The last scan, read once, to settle whether a label is in use without
+/// building the catalog again. It writes nothing.
+pub(crate) struct LinkProbe {
+    vault: PathBuf,
+    cache: Option<ScanCache>,
+    is_current: OnceCell<bool>,
+}
+
+impl LinkProbe {
+    /// Read the last scan on its own thread while `meanwhile` runs here.
+    pub(crate) fn open_during(vault: &Path, meanwhile: impl FnOnce()) -> Self {
+        let cache_path = cache_path(vault);
+        let cache = std::thread::scope(|scope| {
+            let reader = scope.spawn(|| read_cache(vault, &cache_path));
+            meanwhile();
+            reader.join().expect("label cache reader")
+        });
+        Self {
+            vault: vault.to_path_buf(),
+            cache,
+            is_current: OnceCell::new(),
+        }
+    }
+
+    /// Whether a note links with this label. One unchanged note proves that
+    /// it does. Only a scan that still matches every note proves that none
+    /// does; `note_paths` is a walk that reached them all. `None` means the
+    /// vault has moved on, and [`load_scan`] has to answer.
+    pub(crate) fn is_linked(
+        &self,
+        key: &str,
+        note_paths: impl FnOnce() -> Option<Vec<PathBuf>>,
+    ) -> Option<bool> {
+        let cache = self.cache.as_ref()?;
+        let vault = self.vault.as_path();
+        let is_used = cache.files.iter().any(|(relative, note)| {
+            note.labels
+                .iter()
+                .any(|spelling| relation_label_key(&spelling.name) == key)
+                && cache.is_unchanged(vault, relative)
+        });
+        if is_used {
+            return Some(true);
+        }
+        let is_current = *self.is_current.get_or_init(|| {
+            cache.stale_paths.is_empty()
+                && note_paths().is_some_and(|note_paths| {
+                    note_paths.len() == cache.files.len()
+                        && for_each_note(&note_paths, |relative| {
+                            cache.is_unchanged(
+                                vault,
+                                &display_relative(relative),
+                            )
+                        })
+                        .into_iter()
+                        .all(|unchanged| unchanged)
+                })
+        });
+        is_current.then_some(false)
+    }
+}
+
 /// Scan the vault into label rows in sorted path order, plus bounded
 /// walk warnings.
 pub(crate) fn load_scan(
     vault: &Path,
 ) -> io::Result<(BTreeMap<String, LabelRecord>, Vec<String>)> {
-    load_scan_with_refresh(vault, false)
+    load_scan_with_refresh(vault, false, None)
+}
+
+/// [`load_scan`] over a vault walk the caller just made. It checks every
+/// note in the walk, so it never answers from a snapshot that is still inside
+/// its TTL. The walk must have reached every note: a note missing from it
+/// reads as deleted.
+pub(crate) fn load_scan_of(
+    vault: &Path,
+    note_paths: Vec<PathBuf>,
+) -> io::Result<(BTreeMap<String, LabelRecord>, Vec<String>)> {
+    load_scan_with_refresh(vault, false, Some(note_paths))
 }
 
 /// Read every note before a relation rename plan so the command sees edits
@@ -116,21 +215,17 @@ pub(crate) fn load_scan(
 pub(crate) fn load_scan_fresh(
     vault: &Path,
 ) -> io::Result<(BTreeMap<String, LabelRecord>, Vec<String>)> {
-    load_scan_with_refresh(vault, true)
+    load_scan_with_refresh(vault, true, None)
 }
 
 fn load_scan_with_refresh(
     vault: &Path,
     force_refresh: bool,
+    walked: Option<Vec<PathBuf>>,
 ) -> io::Result<(BTreeMap<String, LabelRecord>, Vec<String>)> {
     let cache_path = cache_path(vault);
-    let mut cache = fs::read_to_string(&cache_path)
-        .ok()
-        .and_then(|text| serde_json::from_str::<ScanCache>(&text).ok())
-        .filter(|cache| {
-            cache.version == CACHE_VERSION && cache.vault == vault_key(vault)
-        })
-        .unwrap_or_else(|| ScanCache {
+    let mut cache =
+        read_cache(vault, &cache_path).unwrap_or_else(|| ScanCache {
             version: CACHE_VERSION,
             vault: vault_key(vault),
             last_scan_unix: 0,
@@ -140,14 +235,17 @@ fn load_scan_with_refresh(
             stale_paths: BTreeSet::new(),
         });
     if !force_refresh
+        && walked.is_none()
         && cache.stale_paths.is_empty()
         && cache.last_scan_unix > 0
         && now_unix().saturating_sub(cache.last_scan_unix) < SNAPSHOT_TTL_SECS
     {
         return Ok((cache.records, cache.warnings));
     }
-    let (mut relative_paths, mut warnings) =
-        capture_dependency_tasks::vault_note_paths(vault);
+    let (mut relative_paths, mut warnings) = walked.map_or_else(
+        || capture_dependency_tasks::vault_note_paths(vault),
+        |note_paths| (note_paths, Vec::new()),
+    );
     relative_paths.sort();
     let previous = std::mem::take(&mut cache.files);
     let mut next = BTreeMap::new();
@@ -155,9 +253,12 @@ fn load_scan_with_refresh(
     let mut rows: BTreeMap<String, LabelRecord> = BTreeMap::new();
     let mut seen: Vec<String> = Vec::new();
     let mut malformed = 0usize;
-    for relative in &relative_paths {
+    let fingerprints = for_each_note(&relative_paths, |relative| {
+        fingerprint(&vault.join(relative))
+    });
+    for (relative, found) in relative_paths.iter().zip(fingerprints) {
         let absolute = vault.join(relative);
-        let Some((mtime_ns, size)) = fingerprint(&absolute) else {
+        let Some((mtime_ns, size)) = found else {
             cache_dirty = true;
             push_warning(
                 &mut warnings,
@@ -336,6 +437,37 @@ fn scan_note(
         labels,
         warnings,
         malformed_count: malformed,
+    })
+}
+
+/// One result per note, in path order, from a few worker threads. Checking
+/// every note's file is most of a warm scan, and capture does it while a new
+/// label is being typed.
+fn for_each_note<T: Send>(
+    relative_paths: &[PathBuf],
+    check: impl Fn(&Path) -> T + Sync,
+) -> Vec<T> {
+    let check_all = |paths: &[PathBuf]| -> Vec<T> {
+        paths.iter().map(|relative| check(relative)).collect()
+    };
+    let workers = worker_threads::available(MAX_SCAN_WORKERS)
+        .min(MAX_SCAN_WORKERS)
+        .min(relative_paths.len() / MIN_NOTES_PER_WORKER)
+        .max(1);
+    if workers == 1 {
+        return check_all(relative_paths);
+    }
+    let share = relative_paths.len().div_ceil(workers);
+    let check_all = &check_all;
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = relative_paths
+            .chunks(share)
+            .map(|paths| scope.spawn(move || check_all(paths)))
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|handle| handle.join().expect("note check worker"))
+            .collect()
     })
 }
 

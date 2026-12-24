@@ -584,6 +584,10 @@ pub(super) struct RelationCandidate {
     pub(super) already_linked: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) existing_label: Option<String>,
+    /// What `existing_label` means, when it has a sentence. Named apart
+    /// from a label row's `description` because this row is about a task.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) label_description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) dependency_tie: Option<&'static str>,
     /// Deprecated alias: true exactly when `dependency_tie` is
@@ -729,6 +733,37 @@ pub(super) struct RelationLabelSuggestion {
     /// parked or done (`relations.successor_labels`).
     #[serde(skip_serializing_if = "is_false")]
     pub(super) offers_source: bool,
+    /// The label's sentence (`docs/task-relations.md` §16 RV11).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) description: Option<String>,
+    /// True when a visible label that is used or configured has no
+    /// sentence yet. A visible existing label with neither this nor
+    /// `description` came from an older bob.
+    #[serde(skip_serializing_if = "is_false")]
+    pub(super) undescribed: bool,
+    /// Typed row only: the label is new, so the client asks what it means
+    /// before linking, unless the label is one-off.
+    #[serde(skip_serializing_if = "is_false")]
+    pub(super) needs_description: bool,
+    /// Typed row only: the existing label a new one most likely meant.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) did_you_mean: Option<ClosestLabel>,
+}
+
+/// An existing label offered in place of a new one. `replacement` keeps the
+/// probe's pipe count, like a label row's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct ClosestLabel {
+    pub(super) label: String,
+    pub(super) key: String,
+    pub(super) replacement: String,
+    pub(super) hide_replacement: String,
+    /// `inverse` | `start` | `near`.
+    pub(super) reason: &'static str,
+    /// The label names the link from its other end, so inserting it as is
+    /// would point the link the wrong way. The client flips `~` and `~~`.
+    #[serde(skip_serializing_if = "is_false")]
+    pub(super) flips_direction: bool,
 }
 
 /// The cancel consequence of the `relation_label` token under the
