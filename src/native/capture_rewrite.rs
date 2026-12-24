@@ -231,8 +231,11 @@ both follow the same literal positions. For example, '@home .' becomes \
 'Buy milk ;' becomes 'Buy milk *'. Typing '/' becomes '#' wherever \
 bob's completion grammar would open a '#' menu: task type, section, notebook \
 section bullet, drawer and drawer bullet, Pomodoro name, named-start and \
-past-session name, split type, merge destination, and wikilink heading. A '/' \
-never aliases at a line start. A '/' at a first-level bullet start in a \
+past-session name, split type, merge destination, and wikilink heading. At an \
+empty item start, '/' becomes '#' where the swapped '#' opens task_type; a \
+space or tab immediately after the caret may precede existing title text, \
+which stays in place. A '/' at the start of a continuation line, glued to a \
+following word ('/usr'), or doubled stays literal. A '/' at a first-level bullet start in a \
 notebook body becomes '#' exactly where the section menu opens, so '- /' \
 becomes '- #'; under a notebook note it stays literal. Deciding that reads \
 notebook route frontmatter from the configured vault (BOB_DIR). A '/' glued \
@@ -244,20 +247,16 @@ A record-note comma or '+' uses the same album-head read. A draft with no \
 notebook bullet, no album-route '/' or '#', no record-route comma or '+', and \
 no '%sa' reads no notes. \
 A slash glued to a word, or right after another slash, stays \
-literal. A '/' also stays literal where bob reads it as a field (the '/query' \
-and '//query' Go To claims, the '=/' split, wikilink note paths, section and \
-Pomodoro names); block-ID fields do not count. A '/' glued to a complete \
+literal. A '/' also stays literal where bob reads it as a field (the '=/' \
+split, wikilink note paths, section and Pomodoro names); block-ID fields do \
+not count. A '/' glued to a complete \
 '@@route' collapses instead (see the global collapse below). A typed '/' and \
-a typed '#' converge on the same menu. Whole-draft '/query' and '//query' open \
-Go To Tasks and Go To Notes. Typing '\\' becomes '%' wherever a bare '%' would \
-open the directive menu: at either edge of an item line with only other \
-markers between it and that edge. A '\\' at a line start does not become '%'. \
-At an empty item start, '\\' becomes '#' where the swapped '#' opens \
-task_type. A space or tab immediately after the caret may precede existing \
-title text, which stays in place. A continuation line, glued '\\word' or \
-'\\#fix' stays literal, as does a doubled key. \
-Glued to a word, doubled after another '\\', or anywhere the swapped '%' \
-would not open that menu stays literal. For example, 'Buy milk \\' becomes \
+a typed '#' converge on the same menu. Typing '\\' becomes '%' wherever a bare \
+'%' would open the directive menu: at either edge of an item line with only \
+other markers between it and that edge, including an empty item start and an \
+empty continuation line. A '\\' glued to a word ('\\word', '\\#fix'), doubled \
+after another '\\', or anywhere the swapped '%' would not open that menu \
+stays literal. For example, 'Buy milk \\' becomes \
 'Buy milk %'. For example, '@cash,' becomes '@cash+', '@cash+goog-exit,' becomes \
 '@cash+goog-exit +', and 'Buy milk ,' becomes 'Buy milk +'; '@errands.' \
 and '@errands;' still become '@errands^' and '@errands:'. On record-note \
@@ -371,7 +370,7 @@ Typing tips (requires --cursor): when nothing changed, the JSON \
 'sigil_alias_tip' field says whether an unshifted alias key would have typed \
 the sigil that ends at --cursor. bob proves it by swapping each candidate \
 key ('.' for '@', '.' for '^' '&', ';' for ':' '*', ',' for '+', '=' for '~', '/' \
-or '\\' for '#', '\\' for '%') in for the sigil and running the whole rewrite; a key counts \
+for '#', '\\' for '%') in for the sigil and running the whole rewrite; a key counts \
 only when that forward rewrite yields exactly TEXT with the caret unchanged. \
 The object carries the lesson 'id', the 'sigil', the preferred 'keys', the \
 sigil's UTF-8 byte 'range', and an optional 'where' phrase. An explicit null \
@@ -383,8 +382,8 @@ notebook read, so the tip teaches `/`. For a typed `@eat#` after an album \
 route the proof uses the same album-head read, so the tip stays silent. \
 For a typed '+' on record-note text the proof uses the same album-head \
 read, so the tip teaches ',' with the phrase 'on a record note'. \
-A typed '#' at an empty item start teaches '\\'; after body text it teaches \
-'/'. A typed '@' at an empty item start teaches '.'. Human output keeps 'no rewrite' \
+At an empty item start and after body text alike, a typed '#' teaches '/' and \
+a typed '%' teaches '\\'. A typed '@' at an empty item start teaches '.'. Human output keeps 'no rewrite' \
 and adds one dim 'tip' line.\n\n\
 These assists are editor-only: 'bob capture' and 'bob capture-parse' keep \
 the literal TEXT, so '@file:id^' is not silently rewritten there. SASE \

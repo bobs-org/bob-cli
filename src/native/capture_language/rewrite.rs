@@ -20,7 +20,7 @@ use super::record::RecordRoutePolicy;
 use super::tokens::{is_block_id, link_eq_suffix};
 
 /// Optional vault-backed policies for the `/` -> `#` alias and its typing
-/// tip. The item-start `.` -> `@` and `\` -> `#` aliases need no policy
+/// tip. The item-start `.` -> `@` and `/` -> `#` aliases need no policy
 /// lookup. The caller performs any I/O; rewrite itself never touches the
 /// filesystem.
 #[derive(Debug, Clone, Copy, Default)]
@@ -761,8 +761,8 @@ pub(crate) fn record_sigil_may_need_album_policy(
 /// move-bullet sigils are accepted; a `.` that completes a `- ^^` choice
 /// marker is also accepted. A comma glued to a complete target-run member
 /// instead inserts ` +` to open the next parent-task picker. Typing `\` where
-/// a bare `%` would open the directive menu aliases `%`, while `/` alone
-/// aliases `#`. Typing `=` right
+/// a bare `%` would open the directive menu aliases `%`, and `/` aliases `#`,
+/// each at an item start too. Typing `=` right
 /// after a bare `~` that opens the Links To picker turns it into `~~` (Linked
 /// From), while `~~=` turns back into `~`. A spaced `=` aliases `~` only where
 /// a bare relation sigil would open Links To, and a spaced `.` aliases `@`
@@ -970,11 +970,10 @@ fn collapse_global_destination(
 /// at a later line of the same item or at an ordinary bullet-body start
 /// stays literal. The `.` lane has one close-specific exception: a bare
 /// first-level Work Log bullet head may become `*` when the shared parser
-/// proves that star head. At an empty item start, `\` tries the `#` task-type
-/// alias before the directive `%` alias; the
-/// two cannot both match because the `%` lane already refuses a line-start
-/// `\`. At an empty item start, `.` tries `@` route completion before either
-/// route or dependency completion.
+/// proves that star head. `/` only ever types `#`: an empty item start tries
+/// the task-type alias, and every other position the `#` menu alias. `\` only
+/// ever types `%`. At an empty item start, `.` tries `@` route completion
+/// before either route or dependency completion.
 /// A comma glued to a complete `@route:id` / `@route^id` is claimed earlier
 /// by `switch_block_id_separator`, before this alias lane runs. A glued `.`
 /// inside an `x=` past token is claimed earlier by the past-segment alias,
@@ -998,11 +997,11 @@ fn expand_sigil_alias(
         );
     }
     if alias == "\\" {
-        return expand_item_start_hash_alias(raw_text, start, cursor, "\\")
-            .or_else(|| expand_directive_alias(raw_text, start, cursor));
+        return expand_directive_alias(raw_text, start, cursor);
     }
     if alias == "/" {
-        return expand_hash_alias(raw_text, start, cursor, policies);
+        return expand_item_start_hash_alias(raw_text, start, cursor, "/")
+            .or_else(|| expand_hash_alias(raw_text, start, cursor, policies));
     }
     if alias == "," {
         let token = tokenize_with_spans(raw_text)
@@ -2257,17 +2256,14 @@ fn expand_item_start_hash_alias(
 }
 
 /// Typing `/` where a real `#` would open a completion menu swaps that byte
-/// to `#`. A `/` with only whitespace before it on its physical line stays
-/// literal, including at an empty item start. A `/` also stays
-/// literal where bob reads it as part of a field (Go To, the `=/` split,
+/// to `#`. An empty item start is claimed first by
+/// [`expand_item_start_hash_alias`]; any other `/` with only whitespace
+/// before it on its physical line stays literal. A `/` also stays
+/// literal where bob reads it as part of a field (the `=/` split,
 /// wikilink note paths, `@@` routes, section and Pomodoro names), and when it
 /// is glued to a single-`@` album route (`@eat/` keeps the record route). The
 /// candidate is checked by the ordinary completion grammar: wikilink
 /// headings first, then the marker grammar's `#` menus.
-///
-/// Typing `\` where a bare `%` would open the directive menu swaps that byte
-/// to `%` instead (see [`expand_directive_alias`]). At an empty item start
-/// the same key becomes `#` first (see [`expand_item_start_hash_alias`]).
 fn expand_hash_alias(
     raw_text: &str,
     start: usize,
@@ -2417,36 +2413,24 @@ fn expand_hash_alias(
 }
 
 /// Typing `\` where a bare `%` would open the directive menu swaps that byte
-/// to `%`. A `\` with only whitespace before it on its physical line never
-/// becomes `%`; that line-start guard is why this lane cannot overlap the
-/// item-start `#` alias (see [`expand_item_start_hash_alias`]), which runs
-/// first. A continuation-line `\` and a `\` typed in front of existing title
-/// text (including `\#fix`) keep their escape; the item-start `@` alias is
-/// `.` (see [`expand_item_start_route_alias`]). Keys glued to a word,
-/// doubled after another `\`, mid-line with body text after the caret,
-/// after `|`, in template drafts, and no-cursor calls stay
-/// literal too: the swapped `%` must open a bare-`%` directive field at the
-/// caret for the alias to fire. Close and past Work Log entries alias
+/// to `%`, at an item start and on an empty continuation line as much as
+/// after a word. Keys glued to a word on either side (including `\#fix`),
+/// doubled after another `\`, after `|`, in template drafts, and no-cursor
+/// calls stay literal: the swapped `%` must open a bare-`%` directive field
+/// at the caret for the alias to fire. Close and past Work Log entries alias
 /// because `%c` nests under those entries.
 fn expand_directive_alias(
     raw_text: &str,
     start: usize,
     cursor: usize,
 ) -> Option<DraftRewrite> {
-    let line_start = raw_text[..start].rfind('\n').map_or(0, |index| index + 1);
-    if raw_text
-        .get(line_start..start)
-        .is_some_and(|prefix| prefix.chars().all(|c| c == ' ' || c == '\t'))
-    {
-        return None;
-    }
     if tokenize_with_spans(raw_text)
         .into_iter()
         .all(|token| token.end != cursor)
     {
         return None;
     }
-    if raw_text.as_bytes().get(start.checked_sub(1)?) == Some(&b'\\') {
+    if raw_text[..start].ends_with('\\') {
         return None;
     }
     let mut candidate = raw_text.to_string();
@@ -2467,11 +2451,15 @@ fn expand_directive_alias(
     ))
 }
 
-/// Stamp a `\` -> `%` alias. The position phrase is `after a word` only when
-/// the key follows a space or tab with body text before that space; a bare
-/// bullet marker (`-`, `*`, `+`) does not count as body text.
+/// Stamp a `\` -> `%` alias. The position phrase is `at an item start` on
+/// an item's empty first line, and `after a word` only when the key follows
+/// a space or tab with body text before that space; a bare bullet marker
+/// (`-`, `*`, `+`) does not count as body text.
 fn directive_alias_stamp(raw_text: &str, start: usize) -> AliasStamp {
     let stamp = AliasStamp::new(AliasId::DirectiveMenu, "\\", '%');
+    if item_start_alias_position_ok(raw_text, start) {
+        return stamp.at("at an item start");
+    }
     if !matches!(
         start
             .checked_sub(1)

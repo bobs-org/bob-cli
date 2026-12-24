@@ -1,16 +1,11 @@
-//! Whole-draft `/query` Go To grammar: parse, refusal, rollback, candidates.
+//! Go To Tasks rows from `capture-complete --goto tasks`, and `/query` drafts
+//! as ordinary capture text.
 
 use crate::support::*;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 const BOB_NOW: &str = "2026-09-30 09:02:00";
-
-fn t3(token: &str) -> String {
-    format!(
-        "`{token}` opens the Go To picker; pick a task to open it in Obsidian — it never captures"
-    )
-}
 
 fn write_worked_example(vault: &Path) -> PathBuf {
     write_file(
@@ -98,67 +93,6 @@ fn capture_output(
         .expect("run bob capture")
 }
 
-fn complete_json(
-    vault: &Path,
-    day_file: &Path,
-    cursor: usize,
-    text: &str,
-) -> serde_json::Value {
-    let output = bob_command()
-        .arg("capture-complete")
-        .arg("-b")
-        .arg(vault)
-        .arg("-c")
-        .arg(cursor.to_string())
-        .arg("-f")
-        .arg("json")
-        .arg("--")
-        .arg(text)
-        .env("BOB_DAY_FILE", day_file)
-        .env("BOB_NOW", BOB_NOW)
-        .output()
-        .expect("run goto completion");
-    assert_success(&output);
-    serde_json::from_str(stdout(&output).trim()).unwrap_or_else(|error| {
-        panic!(
-            "completion stdout should be JSON: {error}\n{}",
-            format_output(&output)
-        )
-    })
-}
-
-fn complete_json_with_closed(
-    vault: &Path,
-    day_file: &Path,
-    cursor: usize,
-    text: &str,
-    closed_flag: Option<&str>,
-) -> serde_json::Value {
-    let mut command = bob_command();
-    command.arg("capture-complete").arg("-b").arg(vault);
-    if let Some(flag) = closed_flag {
-        command.arg(flag);
-    }
-    let output = command
-        .arg("-c")
-        .arg(cursor.to_string())
-        .arg("-f")
-        .arg("json")
-        .arg("--")
-        .arg(text)
-        .env("BOB_DAY_FILE", day_file)
-        .env("BOB_NOW", BOB_NOW)
-        .output()
-        .expect("run goto completion");
-    assert_success(&output);
-    serde_json::from_str(stdout(&output).trim()).unwrap_or_else(|error| {
-        panic!(
-            "completion stdout should be JSON: {error}\n{}",
-            format_output(&output)
-        )
-    })
-}
-
 fn write_closed_example(vault: &Path) -> PathBuf {
     let day_file = write_worked_example(vault);
     write_file(
@@ -173,104 +107,39 @@ fn write_closed_example(vault: &Path) -> PathBuf {
 }
 
 #[test]
-fn capture_goto_query_fails_with_the_t3_teaching_error() {
-    let temp = TempDir::new("bob-cli-capture-task-goto");
-    let vault = temp.path().join("vault");
-    fs::create_dir_all(&vault).expect("create vault");
-
-    let output = bob_command()
-        .arg("capture")
-        .arg("-b")
-        .arg(&vault)
-        .arg("/dee")
-        .env("BOB_NOW", "2026-06-15")
-        .output()
-        .expect("run goto query capture");
-
-    assert_eq!(
-        output.status.code(),
-        Some(2),
-        "a picker query is a usage error:\n{}",
-        format_output(&output)
-    );
-    assert_eq!(
-        stderr(&output).trim(),
-        format!(
-            "bob capture: capture item 1 starting on line 1: {}",
-            t3("/dee")
-        ),
-        "unexpected teaching error:\n{}",
-        format_output(&output)
-    );
-    assert!(
-        !vault.join("mac_inbox.md").exists(),
-        "an unfinished query must not create a junk inbox task"
-    );
-}
-
-#[test]
-fn capture_goto_refusals_cover_slash_forms_and_leave_the_vault_untouched() {
-    let temp = TempDir::new("bob-cli-capture-task-goto-refusals");
+fn slash_drafts_capture_as_written() {
+    // `/query` and `//query` are plain text: capture files them like any
+    // other task, a dry run plans the same words, and a route still applies.
+    let temp = TempDir::new("bob-cli-capture-slash-text");
     let vault = temp.path().join("vault");
     fs::create_dir_all(&vault).expect("create vault");
     let day_file = write_worked_example(&vault);
-    let before = snapshot_vault(&vault);
 
-    // `capture` and `--dry-run` refuse every claim row; forced flags
-    // change nothing. `/a&b` proves the refusal runs before the `&` scan.
-    let cases: Vec<Vec<&str>> = vec![
-        vec!["/"],
-        vec!["/fix"],
-        vec!["/#fix"],
-        vec!["/+bank"],
-        vec!["/a&b"],
-        vec!["-r", "inbox", "/fix"],
-    ];
-    for args in &cases {
-        let output = capture_output(&vault, &day_file, args);
-        assert_eq!(
-            output.status.code(),
-            Some(2),
-            "a picker query is a usage error ({args:?}):\n{}",
-            format_output(&output)
-        );
-        let token = args.last().expect("token");
-        assert_eq!(
-            stderr(&output).trim(),
-            format!(
-                "bob capture: capture item 1 starting on line 1: {}",
-                t3(token)
-            ),
-            "unexpected teaching error ({args:?}):\n{}",
-            format_output(&output)
-        );
-        let dry_run: Vec<&str> = std::iter::once("--dry-run")
-            .chain(args.iter().copied())
-            .collect();
-        let output = capture_output(&vault, &day_file, &dry_run);
-        assert_eq!(
-            output.status.code(),
-            Some(2),
-            "a dry run refuses too ({args:?}):\n{}",
-            format_output(&output)
-        );
+    for text in ["/fix", "//cash", "/usr/bin is full"] {
+        let before = snapshot_vault(&vault);
+        let dry = capture_output(&vault, &day_file, &["--dry-run", text]);
+        assert_success(&dry);
+        assert!(stdout(&dry).contains(text), "{}", format_output(&dry));
+        assert_eq!(snapshot_vault(&vault), before, "{text}: dry run wrote");
+
+        let output = capture_output(&vault, &day_file, &[text]);
+        assert_success(&output);
+        let inbox =
+            fs::read_to_string(vault.join("mac_inbox.md")).expect("inbox");
         assert!(
-            stderr(&output).contains(&t3(token)),
-            "dry run teaches Go To ({args:?}):\n{}",
-            format_output(&output)
-        );
-        assert_eq!(
-            snapshot_vault(&vault),
-            before,
-            "a refusal must not change vault bytes ({args:?})"
+            inbox.contains(&format!("- [ ] #task {text} ")),
+            "{text}: {inbox}"
         );
     }
+
+    let output = capture_output(&vault, &day_file, &["-r", "health", "/fix"]);
+    assert_success(&output);
+    let routed = fs::read_to_string(vault.join("health.md")).expect("health");
+    assert!(routed.contains("- [ ] #task /fix "), "{routed}");
 }
 
 #[test]
 fn capture_batch_with_a_slash_item_captures_both_items_as_usual() {
-    // Unlike `:`, the `/` claim is per draft: a second item keeps both
-    // items prose, and both capture as usual.
     let temp = TempDir::new("bob-cli-capture-task-goto-batch");
     let vault = temp.path().join("vault");
     fs::create_dir_all(&vault).expect("create vault");
@@ -292,8 +161,7 @@ fn capture_batch_with_a_slash_item_captures_both_items_as_usual() {
 
 #[test]
 fn capture_dry_run_plans_backslash_queries_as_ordinary_captures() {
-    // Grammar 42's `\query` and `\\query` Go To spellings are retired:
-    // they plan exactly as grammar 41 captured them, never as Go To.
+    // Grammar 42's `\query` and `\\query` Go To spellings are retired too.
     let temp = TempDir::new("bob-cli-capture-retired-backslash-goto");
     let vault = temp.path().join("vault");
     fs::create_dir_all(&vault).expect("create vault");
@@ -304,8 +172,8 @@ fn capture_dry_run_plans_backslash_queries_as_ordinary_captures() {
         let output = capture_output(&vault, &day_file, &["--dry-run", text]);
         assert_success(&output);
         assert!(
-            !stderr(&output).contains("opens the Go To"),
-            "{text} is a grammar-41 capture, not a Go To query:\n{}",
+            !stderr(&output).contains("Go To"),
+            "{text} is a plain capture, not a Go To query:\n{}",
             format_output(&output)
         );
         assert!(
@@ -318,8 +186,8 @@ fn capture_dry_run_plans_backslash_queries_as_ordinary_captures() {
 }
 
 #[test]
-fn capture_parse_goto_query_reports_incomplete_task_goto() {
-    for (text, end) in [("/", 1), ("/fix", 4)] {
+fn capture_parse_reports_slash_drafts_as_plain_tasks() {
+    for text in ["/", "/fix", "//", "//cash", "/usr/bin is full", "/a&b"] {
         let output = bob_command()
             .arg("capture-parse")
             .arg("-f")
@@ -334,132 +202,30 @@ fn capture_parse_goto_query_reports_incomplete_task_goto() {
             serde_json::from_str(stdout(&output).trim())
                 .expect("capture-parse JSON");
         assert_eq!(json["ok"], true);
-        assert_eq!(json["grammar"], 59);
-        assert_eq!(json["mode"], "incomplete");
-        assert_eq!(json["needs"], serde_json::json!(["task_goto"]));
-        assert_eq!(json["body"], "");
-        assert!(json["route"].is_null(), "{json}");
-        assert!(json["section"].is_null(), "{json}");
-        assert!(json["block_id"].is_null(), "{json}");
-        assert_eq!(
-            json["spans"],
-            serde_json::json!([{"start": 0, "end": end, "kind": "interactive_placeholder"}]),
-            "{json}"
-        );
-        assert_eq!(json["diagnostics"], serde_json::json!([]), "{json}");
+        assert_eq!(json["grammar"], 60);
+        assert_eq!(json["mode"], "task", "{json}");
+        assert_eq!(json["body"], text, "{json}");
+        for key in ["needs", "spans", "diagnostics"] {
+            assert_eq!(json[key], serde_json::json!([]), "{key}: {json}");
+        }
     }
 }
 
 #[test]
-fn capture_parse_goto_prose_rows_keep_their_current_parse() {
-    // Slash-prefixed text, several tokens, child lines, sibling items, and a
-    // `@@` declaration never claim Go To.
-    for text in ["/Users/x", "/r/rust", "/a/b", "/a b", "Buy /x", "\\fix"] {
-        let output = bob_command()
-            .arg("capture-parse")
-            .arg("-f")
-            .arg("json")
-            .arg("--")
-            .arg(text)
-            .output()
-            .expect("run bob capture-parse json");
-        assert_success(&output);
-        let json: serde_json::Value =
-            serde_json::from_str(stdout(&output).trim())
-                .expect("capture-parse JSON");
-        assert_ne!(
-            json["needs"],
-            serde_json::json!(["task_goto"]),
-            "{text}: {json}"
-        );
-    }
-    let output = bob_command()
-        .arg("capture-parse")
-        .arg("-f")
-        .arg("json")
-        .arg("--")
-        .arg("/a b")
-        .output()
-        .expect("run bob capture-parse json");
-    let json: serde_json::Value = serde_json::from_str(stdout(&output).trim())
-        .expect("capture-parse JSON");
-    assert_eq!(json["body"], "/a b", "{json}");
-
-    for text in ["/x\n- x", "/x\n\nBuy milk", "@@work\n/x", "\\fix"] {
-        let output = bob_command()
-            .arg("capture-parse")
-            .arg("-f")
-            .arg("json")
-            .arg("--")
-            .arg(text)
-            .output()
-            .expect("run bob capture-parse json");
-        assert_success(&output);
-        let json: serde_json::Value =
-            serde_json::from_str(stdout(&output).trim())
-                .expect("capture-parse JSON");
-        let needs = json.get("needs").cloned().unwrap_or_default();
-        assert_ne!(needs, serde_json::json!(["task_goto"]), "{text:?}: {json}");
-    }
-}
-
-#[test]
-fn capture_complete_goto_query_reports_task_goto_without_query() {
-    let temp = TempDir::new("bob-cli-capture-task-goto-complete");
+fn slash_drafts_open_no_completion() {
+    let temp = TempDir::new("bob-cli-complete-slash-text");
     let vault = temp.path().join("vault");
     fs::create_dir_all(&vault).expect("create vault");
+    let day_file = write_worked_example(&vault);
 
-    for (text, cursor, end) in [("/", 1, 1), ("/sas", 4, 4)] {
-        let output = bob_command()
-            .arg("capture-complete")
-            .arg("-b")
-            .arg(&vault)
-            .arg("-c")
-            .arg(cursor.to_string())
-            .arg("-f")
-            .arg("json")
-            .arg("--")
-            .arg(text)
-            .output()
-            .expect("run bob capture-complete json");
-
-        assert_success(&output);
-        let json: serde_json::Value =
-            serde_json::from_str(stdout(&output).trim())
-                .expect("capture-complete JSON");
-        assert_eq!(json["ok"], true);
-        assert_eq!(json["grammar"], 59);
-        assert_eq!(json["context"], "task_goto");
-        assert_eq!(
-            json["replacement"],
-            serde_json::json!({"start": 0, "end": end}),
-            "{json}"
-        );
-        assert!(json.get("query").is_none(), "{json}");
-        let picker = json["picker"].as_object().expect("picker");
-        assert_eq!(picker["kind"], "task_goto", "{json}");
-        assert_eq!(picker["scope"], "vault", "{json}");
-        assert_eq!(picker["scope_token"], "/", "{json}");
-        assert_eq!(
-            picker["marker_range"],
-            serde_json::json!({"start": 0, "end": end}),
-            "{json}"
-        );
-        assert_eq!(
-            picker["trigger_removal_range"],
-            serde_json::json!({"start": 0, "end": end}),
-            "{json}"
-        );
-        if text == "/" {
-            assert_eq!(
-                picker["action_continuation_keys"],
-                serde_json::json!(["/"]),
-                "{json}"
-            );
-        } else {
-            assert!(picker.get("action_continuation_keys").is_none(), "{json}");
+    for text in ["/", "/fix", "//", "//cash"] {
+        for cursor in 0..=text.len() {
+            let json = goto_json(&vault, &day_file, &[], cursor, text);
+            assert!(json["context"].is_null(), "{text:?}@{cursor}: {json}");
+            assert_eq!(json["candidates"], serde_json::json!([]), "{json}");
+            assert!(json.get("picker").is_none(), "{json}");
+            assert!(json.get("note_goto").is_none(), "{json}");
         }
-        assert_eq!(json["candidates"], serde_json::json!([]), "{json}");
     }
 }
 
@@ -474,12 +240,7 @@ fn complete_goto_candidates_carry_note_path_and_target_without_link_keys() {
         .arg("capture-complete")
         .arg("-b")
         .arg(&vault)
-        .arg("-c")
-        .arg("1")
-        .arg("-f")
-        .arg("json")
-        .arg("--")
-        .arg("/")
+        .args(["-g", "tasks", "-c", "0", "-f", "json", "--", ""])
         .env("BOB_DAY_FILE", &day_file)
         .env("BOB_NOW", BOB_NOW)
         .output()
@@ -591,13 +352,12 @@ fn complete_goto_route_ref_sequence_equals_task_link() {
     fs::create_dir_all(&vault).expect("create vault");
     let day_file = write_worked_example(&vault);
 
-    for (goto_text, goto_cursor, link_text, link_cursor) in [
-        ("/", 1, ":", 1),
-        ("/sas", 4, ":sas", 4),
-        ("/fix", 4, ":fix", 4),
-    ] {
-        let goto = complete_json(&vault, &day_file, goto_cursor, goto_text);
-        let link = complete_json(&vault, &day_file, link_cursor, link_text);
+    for query in ["", "sas", "fix"] {
+        let goto =
+            goto_json(&vault, &day_file, &["-g", "tasks"], query.len(), query);
+        let link_text = format!(":{query}");
+        let link =
+            goto_json(&vault, &day_file, &[], link_text.len(), &link_text);
         let sequence = |value: &serde_json::Value| {
             value["candidates"]
                 .as_array()
@@ -614,7 +374,7 @@ fn complete_goto_route_ref_sequence_equals_task_link() {
         assert_eq!(
             sequence(&goto),
             sequence(&link),
-            "goto and link disagree on {goto_text:?}"
+            "goto and link disagree on {query:?}"
         );
     }
 }
@@ -630,10 +390,7 @@ fn complete_goto_human_lines_show_note_path_and_line() {
         .arg("capture-complete")
         .arg("-b")
         .arg(&vault)
-        .arg("-c")
-        .arg("1")
-        .arg("--")
-        .arg("/")
+        .args(["-g", "tasks", "-c", "0", "--", ""])
         .env("BOB_DAY_FILE", &day_file)
         .env("BOB_NOW", BOB_NOW)
         .output()
@@ -658,7 +415,7 @@ fn complete_goto_without_flag_omits_closed_rows() {
     fs::create_dir_all(&vault).expect("create vault");
     let day_file = write_closed_example(&vault);
 
-    let json = complete_json_with_closed(&vault, &day_file, 1, "/", None);
+    let json = goto_json(&vault, &day_file, &["-g", "tasks"], 0, "");
     assert_eq!(json["ok"], true);
     assert_eq!(json["context"], "task_goto");
     let candidates = json["candidates"].as_array().expect("candidates array");
@@ -678,8 +435,7 @@ fn complete_goto_closed_tasks_lists_only_closed_newest_first() {
     let day_file = write_closed_example(&vault);
 
     for flag in ["-C", "--closed-tasks"] {
-        let json =
-            complete_json_with_closed(&vault, &day_file, 1, "/", Some(flag));
+        let json = goto_json(&vault, &day_file, &["-g", "tasks", flag], 0, "");
         assert_eq!(json["ok"], true, "{flag}");
         assert_eq!(json["context"], "task_goto", "{flag}");
         let candidates =
@@ -761,8 +517,7 @@ fn complete_goto_closed_query_filters_closed_rows_only() {
     fs::create_dir_all(&vault).expect("create vault");
     let day_file = write_closed_example(&vault);
 
-    let json =
-        complete_json_with_closed(&vault, &day_file, 4, "/fix", Some("-C"));
+    let json = goto_json(&vault, &day_file, &["-g", "tasks", "-C"], 3, "fix");
     let candidates = json["candidates"].as_array().expect("candidates");
     let texts: Vec<&str> = candidates
         .iter()
@@ -785,9 +540,8 @@ fn complete_task_link_ignores_closed_flag() {
     fs::create_dir_all(&vault).expect("create vault");
     let day_file = write_closed_example(&vault);
 
-    let plain = complete_json_with_closed(&vault, &day_file, 1, ":", None);
-    let flagged =
-        complete_json_with_closed(&vault, &day_file, 1, ":", Some("-C"));
+    let plain = goto_json(&vault, &day_file, &[], 1, ":");
+    let flagged = goto_json(&vault, &day_file, &["-C"], 1, ":");
     assert_eq!(plain["candidates"], flagged["candidates"]);
     assert!(flagged["candidates"]
         .as_array()
@@ -807,11 +561,7 @@ fn complete_goto_closed_human_lines_show_closed_date() {
         .arg("capture-complete")
         .arg("-b")
         .arg(&vault)
-        .arg("-C")
-        .arg("-c")
-        .arg("1")
-        .arg("--")
-        .arg("/")
+        .args(["-g", "tasks", "-C", "-c", "0", "--", ""])
         .env("BOB_DAY_FILE", &day_file)
         .env("BOB_NOW", BOB_NOW)
         .output()
@@ -855,7 +605,8 @@ fn shell_completion_serves_no_goto_rows() {
     );
 }
 
-/// `bob capture-complete <flags> -c <cursor> -f json -- <text>`.
+/// `bob capture-complete <flags> -c <cursor> -f json -- <text>`; with
+/// `--goto` in `flags`, `text` is the search query.
 fn goto_output(
     vault: &Path,
     day_file: &Path,
@@ -897,13 +648,12 @@ fn goto_json(
     })
 }
 
-/// The `--goto tasks` envelope: every range is the whole TEXT, and the
-/// sigil form's `//` continuation never appears.
+/// The `--goto tasks` envelope: every range is the whole TEXT.
 fn assert_goto_tasks_envelope(json: &serde_json::Value, text: &str) {
     let whole = serde_json::json!({"start": 0, "end": text.len()});
     assert_eq!(json["ok"], true, "{json}");
     assert_eq!(json["schema_version"], 1, "{json}");
-    assert_eq!(json["grammar"], 59, "{json}");
+    assert_eq!(json["grammar"], 60, "{json}");
     assert_eq!(json["context"], "task_goto", "{text:?}: {json}");
     assert_eq!(json["replacement"], whole, "{text:?}: {json}");
     assert!(json.get("query").is_none(), "{json}");
@@ -931,42 +681,25 @@ fn texts(json: &serde_json::Value) -> Vec<String> {
 }
 
 #[test]
-fn goto_tasks_rows_equal_the_sigil_rows() {
-    let temp = TempDir::new("bob-cli-goto-flag-tasks-parity");
+fn goto_tasks_envelope_is_the_same_for_open_and_closed_rows() {
+    let temp = TempDir::new("bob-cli-goto-flag-tasks-envelope");
     let vault = temp.path().join("vault");
     fs::create_dir_all(&vault).expect("create vault");
     let day_file = write_closed_example(&vault);
 
-    for closed in [false, true] {
+    for flags in [&["--goto", "tasks"][..], &["-g", "tasks", "-C"][..]] {
         for query in ["", "fix", "sase:deep-fix", "#fix", "nomatch"] {
-            let sigil = complete_json_with_closed(
-                &vault,
-                &day_file,
-                query.len() + 1,
-                &format!("/{query}"),
-                closed.then_some("-C"),
-            );
-            let mut flags = vec!["--goto", "tasks"];
-            if closed {
-                flags.push("--closed-tasks");
-            }
-            let flag = goto_json(&vault, &day_file, &flags, query.len(), query);
-            assert_goto_tasks_envelope(&flag, query);
-            for key in ["candidates", "warnings", "initial_selection"] {
-                assert_eq!(
-                    flag.get(key),
-                    sigil.get(key),
-                    "{key} differs for {query:?} (closed: {closed})"
-                );
-            }
+            let json = goto_json(&vault, &day_file, flags, query.len(), query);
+            assert_goto_tasks_envelope(&json, query);
         }
     }
 
-    // The parity above compares real rows, not two empty lists.
-    let open = goto_json(&vault, &day_file, &["-g", "tasks"], 0, "");
-    assert_eq!(texts(&open).len(), 8, "{open}");
-    let closed = goto_json(&vault, &day_file, &["-g", "tasks", "-C"], 0, "");
-    assert_eq!(texts(&closed).len(), 5, "{closed}");
+    let open = |query: &str| {
+        goto_json(&vault, &day_file, &["-g", "tasks"], query.len(), query)
+    };
+    assert_eq!(texts(&open("")).len(), 8);
+    assert_eq!(texts(&open("sase:deep-fix")), ["Fix deep bug"]);
+    assert!(texts(&open("nomatch")).is_empty());
 }
 
 #[test]

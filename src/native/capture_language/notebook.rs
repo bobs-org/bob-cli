@@ -1445,8 +1445,6 @@ fn item_starts_with_bullet_text(item: &CaptureItem<'_>) -> bool {
 /// separately because it can also be an implicit notebook list.
 fn item_has_explicit_operation(item: &CaptureItem<'_>) -> bool {
     if super::tokens::task_link_query_token(item).is_some()
-        || super::tokens::task_goto_query_token(item).is_some()
-        || super::tokens::note_goto_query_token(item).is_some()
         || super::tokens::caret_goto_token(item).is_some()
         || super::editor_parse::parse_editor_task_complete_item(item).is_some()
     {

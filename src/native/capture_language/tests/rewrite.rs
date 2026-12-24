@@ -1386,61 +1386,121 @@ fn rewrite_draft_expands_item_start_dot_route_alias() {
 }
 
 #[test]
-fn rewrite_draft_expands_item_start_backslash_hash_alias() {
+fn rewrite_draft_expands_item_start_slash_hash_alias() {
     for (raw, expected) in [
-        ("\\", "#"),
-        ("  \\", "  #"),
-        ("\t\\", "\t#"),
-        ("Buy milk\n\n\\", "Buy milk\n\n#"),
-        ("@@cash\n\\", "@@cash\n#"),
-        ("@@cash\n\n\\", "@@cash\n\n#"),
-        ("x\n\n\\", "x\n\n#"),
-        ("\\\n- child", "#\n- child"),
-        ("\\  ", "#  "),
-        ("\\ foo", "# foo"),
-        ("\\ Buy milk", "# Buy milk"),
+        ("/", "#"),
+        ("  /", "  #"),
+        ("\t/", "\t#"),
+        ("Buy milk\n\n/", "Buy milk\n\n#"),
+        ("@@cash\n/", "@@cash\n#"),
+        ("@@cash\n\n/", "@@cash\n\n#"),
+        ("x\n\n/", "x\n\n#"),
+        ("/\n- child", "#\n- child"),
+        ("/  ", "#  "),
+        ("/ foo", "# foo"),
+        ("/ Buy milk", "# Buy milk"),
         (
-            "\\ stranded escalations! @sase:",
+            "/ stranded escalations! @sase:",
             "# stranded escalations! @sase:",
         ),
     ] {
-        let cursor = raw.find('\\').expect("item-start backslash") + 1;
+        let cursor = raw.find('/').expect("item-start slash") + 1;
         let rewrite = rewrite_draft(raw, Some(cursor));
         assert_eq!(
             assert_alias_applied(raw, &rewrite),
             AliasId::HashItemStart,
             "{raw:?}"
         );
-        assert_eq!(rewrite.text, expected, "{raw:?}");
-        assert_eq!(rewrite.cursor, Some(cursor), "{raw:?}");
-        assert_eq!(
-            rewrite.summary.as_deref(),
-            Some("Typed # for \\"),
-            "{raw:?}"
-        );
-        assert_eq!(rewrite.edits.len(), 1, "{raw:?}");
-        assert_eq!(rewrite.edits[0].start, cursor - 1, "{raw:?}");
-        assert_eq!(rewrite.edits[0].end, cursor, "{raw:?}");
-        assert_eq!(rewrite.edits[0].replacement, "#", "{raw:?}");
-        let again = rewrite_draft(&rewrite.text, rewrite.cursor);
-        assert_eq!(again.rule, None, "idempotent {raw:?}");
-        assert_eq!(again.text, expected, "idempotent {raw:?}");
+        assert_item_start_alias(&rewrite, expected, cursor, '#', "/");
     }
 
-    for raw in ["\\Buy milk", "\\#fix", "Buy milk\n\\", "\\\\"] {
-        let rewrite = rewrite_draft(raw, Some(raw.find('\\').unwrap() + 1));
+    // Glued text, a continuation line, and a doubled key stay literal.
+    for raw in ["/Buy milk", "/#fix", "/usr/bin", "Buy milk\n/", "//"] {
+        let rewrite = rewrite_draft(raw, Some(raw.find('/').unwrap() + 1));
         assert_eq!(rewrite.rule, None, "{raw:?}");
         assert_eq!(rewrite.text, raw, "{raw:?}");
     }
+    let doubled = rewrite_draft("//", Some(2));
+    assert_eq!(doubled.rule, None);
+    assert_eq!(doubled.text, "//");
 
-    let no_cursor = rewrite_draft("\\", None);
+    let no_cursor = rewrite_draft("/", None);
     assert_eq!(no_cursor.rule, None);
-    assert_eq!(no_cursor.text, "\\");
+    assert_eq!(no_cursor.text, "/");
 
-    let template = "Do work @file:{0}^ %t\n\n\\";
+    let template = "Do work @file:{0}^ %t\n\n/";
     let rewrite = rewrite_draft(template, Some(template.len()));
     assert_eq!(rewrite.rule, None);
     assert_eq!(rewrite.text, template);
+}
+
+#[test]
+fn rewrite_draft_expands_line_start_backslash_directive_alias() {
+    // `\` types `%` at an item start exactly as it does after a word, and
+    // reports the same lesson id there.
+    for (raw, expected) in [
+        ("\\", "%"),
+        ("  \\", "  %"),
+        ("\t\\", "\t%"),
+        ("Buy milk\n\n\\", "Buy milk\n\n%"),
+        ("@@cash\n\\", "@@cash\n%"),
+        ("@@cash\n\n\\", "@@cash\n\n%"),
+        ("x\n\n\\", "x\n\n%"),
+        ("\\\n- child", "%\n- child"),
+        ("\\  ", "%  "),
+        ("\\ foo", "% foo"),
+        ("\\ Buy milk", "% Buy milk"),
+    ] {
+        let cursor = raw.find('\\').expect("item-start backslash") + 1;
+        let rewrite = rewrite_draft(raw, Some(cursor));
+        assert_eq!(
+            assert_alias_applied(raw, &rewrite),
+            AliasId::DirectiveMenu,
+            "{raw:?}"
+        );
+        assert_item_start_alias(&rewrite, expected, cursor, '%', "\\");
+    }
+
+    // An empty continuation line opens the directive menu too, but it is not
+    // an item start, so its lesson claims no position.
+    let raw = "Buy milk\n\\";
+    let rewrite = rewrite_draft(raw, Some(raw.len()));
+    assert_eq!(assert_alias_applied(raw, &rewrite), AliasId::DirectiveMenu);
+    assert_eq!(rewrite.text, "Buy milk\n%");
+    assert_eq!(rewrite.alias.expect("stamp").position, None);
+}
+
+/// Shared one-key contract for an alias typed at an empty item start.
+fn assert_item_start_alias(
+    rewrite: &DraftRewrite,
+    expected: &str,
+    cursor: usize,
+    sigil: char,
+    key: &str,
+) {
+    assert_eq!(rewrite.text, expected);
+    assert_eq!(rewrite.cursor, Some(cursor), "{expected:?}");
+    assert_eq!(
+        rewrite.summary,
+        Some(format!("Typed {sigil} for {key}")),
+        "{expected:?}"
+    );
+    assert_eq!(
+        rewrite.edits,
+        vec![TextEdit {
+            start: cursor - 1,
+            end: cursor,
+            replacement: sigil.to_string(),
+        }],
+        "{expected:?}"
+    );
+    let stamp = rewrite.alias.as_ref().expect("alias stamp");
+    assert_eq!(stamp.key, key, "{expected:?}");
+    assert_eq!(stamp.sigil, sigil, "{expected:?}");
+    assert_eq!(stamp.position, Some("at an item start"), "{expected:?}");
+    let again = rewrite_draft(&rewrite.text, rewrite.cursor);
+    assert_eq!(again.rule, None, "idempotent {expected:?}");
+    assert_eq!(again.text, expected, "idempotent {expected:?}");
 }
 
 #[test]
@@ -2488,7 +2548,6 @@ fn rewrite_draft_expands_backslash_directive_alias() {
 #[test]
 fn rewrite_draft_leaves_backslash_directive_alias_literal() {
     for raw in [
-        "Buy milk\n\\",
         "dir\\",
         "C:\\",
         "C:\\Users\\",
@@ -2547,23 +2606,10 @@ fn rewrite_draft_leaves_backslash_directive_alias_literal() {
 }
 
 #[test]
-fn rewrite_draft_leaves_item_start_slash_literal() {
-    for raw in ["/", "  /", "\t/", "Buy milk\n\n/", "/  ", "/\n- note"] {
-        let cursor = raw.find('/').expect("item-start slash") + 1;
-        let rewrite = rewrite_draft(raw, Some(cursor));
-        assert_eq!(rewrite.rule, None, "{raw:?}@{cursor}");
-        assert_eq!(rewrite.text, raw, "{raw:?}@{cursor}");
-        assert_eq!(rewrite.edits, Vec::<TextEdit>::new(), "{raw:?}@{cursor}");
-    }
-}
-
-#[test]
 fn rewrite_draft_leaves_item_start_backslash_literal() {
-    for (raw, cursor) in [
-        ("Buy milk\n\\", "Buy milk\n\\".len()),
-        ("\\foo", 1),
-        ("\\\\", 2),
-    ] {
+    // Glued text and a second `\` keep the escape.
+    for (raw, cursor) in [("\\foo", 1), ("\\#fix", 1), ("\\\\", 1), ("\\\\", 2)]
+    {
         let rewrite = rewrite_draft(raw, Some(cursor));
         assert_eq!(rewrite.rule, None, "{raw:?}@{cursor}");
         assert_eq!(rewrite.text, raw, "{raw:?}@{cursor}");
@@ -2639,20 +2685,6 @@ fn rewrite_draft_expands_slash_hash_alias() {
 }
 
 #[test]
-fn rewrite_draft_leaves_backslash_goto_drafts_literal() {
-    // A lone `\` at an empty item start is `hash_item_start` (covered
-    // by `rewrite_draft_expands_item_start_backslash_hash_alias`). These
-    // Go To-shaped drafts stay literal: query text, a doubled `\\`, and
-    // a doubled `\\` plus query text.
-    for (raw, cursor) in [("\\cash", 5), ("\\\\", 2), ("\\\\cash", 6)] {
-        let rewrite = rewrite_draft(raw, Some(cursor));
-        assert_eq!(rewrite.rule, None, "{raw:?}");
-        assert_eq!(rewrite.text, raw, "{raw:?}");
-        assert_eq!(rewrite.edits, Vec::<TextEdit>::new(), "{raw:?}");
-    }
-}
-
-#[test]
 fn rewrite_draft_leaves_slash_hash_alias_literal() {
     for raw in [
         "Buy milk\n/",
@@ -2687,11 +2719,6 @@ fn rewrite_draft_leaves_slash_hash_alias_literal() {
         assert_eq!(rewrite.rule, None, "{raw:?}");
         assert_eq!(rewrite.text, raw, "{raw:?}");
     }
-
-    let raw = "/ foo";
-    let rewrite = rewrite_draft(raw, Some(1));
-    assert_eq!(rewrite.rule, None);
-    assert_eq!(rewrite.text, raw);
 
     let raw = "foo /alpha";
     let cursor = "foo /".len();

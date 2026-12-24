@@ -51,8 +51,6 @@ fn caret_goto_claim_covers_every_table_row() {
         assert_eq!(claimed.route.to_ascii_lowercase(), route, "{raw:?}");
         assert_eq!(claimed.block_id, block_id, "{raw:?}");
         assert_eq!(claimed.token.text, raw.trim(), "{raw:?}");
-        assert_eq!(note_goto_query_token(item), None, "{raw:?}");
-        assert_eq!(task_goto_query_token(item), None, "{raw:?}");
     }
     let forced = parse_capture_text_with_options(
         "@bob^intention-rollovers",
@@ -161,14 +159,7 @@ fn caret_goto_claim_leaves_prose_byte_identical() {
 }
 
 #[test]
-fn caret_goto_and_slash_claims_are_disjoint() {
-    for raw in ["@bob^id", "  @cash^z-1\n"] {
-        let draft = split_capture_draft(raw);
-        let item = &draft.items[0];
-        assert!(caret_goto_token(item).is_some(), "{raw:?}");
-        assert_eq!(task_goto_query_token(item), None, "{raw:?}");
-        assert_eq!(note_goto_query_token(item), None, "{raw:?}");
-    }
+fn slash_drafts_are_never_a_caret_address() {
     for raw in ["/", "/fix", "//", "//cash"] {
         let draft = split_capture_draft(raw);
         let item = &draft.items[0];

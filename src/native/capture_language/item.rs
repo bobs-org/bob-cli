@@ -731,16 +731,6 @@ pub(super) fn parse_capture_item_with_sase<'a>(
             crate::native::agent_tags::retired_capture_message(retired),
         ));
     }
-    // Whole-draft Go To claims read the raw item, before type-marker and
-    // directive masking, so execution, the editor parse, and completion see
-    // the same query token. Keep these refusals ahead of every other item
-    // parser, including notebook and record claims.
-    if let Some(token) = note_goto_query_token(item) {
-        return Err(note_goto_picker_error(token.text).into());
-    }
-    if let Some(token) = task_goto_query_token(item) {
-        return Err(task_goto_picker_error(token.text).into());
-    }
     let early_outcome = if let Some(mut outcome) =
         super::notebook::claim_strict_notebook(
             item,

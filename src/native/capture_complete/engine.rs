@@ -129,11 +129,6 @@ pub(super) fn build_result_for(
             CompletionContext::Snooze | CompletionContext::TaskTag
         )
     });
-    // `-n`/`-F` are record-field assists. A whole-draft `//` token is
-    // `note_goto`; those flags must not steal the catalog snapshot.
-    let note_goto_owns_cursor = cursor_field
-        .as_ref()
-        .is_some_and(|field| field.context == CompletionContext::NoteGoto);
     if !directive_owns_cursor
         && !value_menu_owns_cursor
         && let Some(mut result) = template_completion_gate(request)?
@@ -141,12 +136,12 @@ pub(super) fn build_result_for(
         result.initial_selection = initial_selection(request.raw_text, &result);
         return Ok(result);
     }
-    if request.next_missing_field && !note_goto_owns_cursor {
+    if request.next_missing_field {
         let mut result = super::records::next_missing_field(request)?;
         result.initial_selection = initial_selection(request.raw_text, &result);
         return Ok(result);
     }
-    if request.record_field.is_some() && !note_goto_owns_cursor {
+    if request.record_field.is_some() {
         let mut result = super::records::named_field(request)?;
         result.initial_selection = initial_selection(request.raw_text, &result);
         return Ok(result);
@@ -157,9 +152,9 @@ pub(super) fn build_result_for(
 }
 
 /// The Go To rows for an explicit `--goto` search: `task_goto` or
-/// `note_goto` for the plain query `TEXT[..cursor]`, with the same rows,
-/// order, and warnings as the whole-draft `/query` and `//query` forms.
-/// Every range covers the whole TEXT, because TEXT is only the query.
+/// `note_goto` for the plain query `TEXT[..cursor]`. This is the only way
+/// to reach either context; no draft text opens Go To. Every range covers
+/// the whole TEXT, because TEXT is only the query.
 fn goto_result(
     request: &CompleteRequest<'_>,
     scope: GotoScope,
@@ -925,7 +920,6 @@ fn build_result_inner(
         )
         .is_some_and(|(_, _, hidden)| hidden);
     let mut theme_suggestion = None;
-    let mut note_goto = None;
     let mut auto_configured_types = None;
     let mut auto_today_names = Vec::new();
     let mut scope_domain = None;
@@ -1117,17 +1111,8 @@ fn build_result_inner(
         CompletionContext::TaskLink => {
             task_link_candidates(bob_dir, &field.query)
         }
-        CompletionContext::TaskGoto => {
-            task_goto_candidates(bob_dir, &field.query, closed_tasks)
-        }
-        CompletionContext::NoteGoto => {
-            let (candidates, warnings, meta) = note_goto_candidates(
-                bob_dir,
-                &field.query,
-                request.archived_notes,
-            );
-            note_goto = Some(meta);
-            (candidates, warnings)
+        CompletionContext::TaskGoto | CompletionContext::NoteGoto => {
+            unreachable!("only `--goto` serves Go To rows")
         }
         CompletionContext::TaskParent => {
             task_parent_candidates(bob_dir, &field.query)
@@ -1875,7 +1860,7 @@ fn build_result_inner(
         relation_merge,
         relation_successor,
         picker,
-        note_goto,
+        note_goto: None,
         hidden_count,
         omitted_closed_tasks,
         one_off: one_off.then_some(true),
@@ -2455,48 +2440,8 @@ fn picker_descriptor(
         CompletionContext::ProjectTaskMove => {
             unreachable!("project task move handled above")
         }
-        CompletionContext::NoteGoto => {
-            let marker_range = Replacement {
-                start: field.replacement.0,
-                end: field.replacement.1,
-            };
-            Some(PickerDescriptor {
-                kind: PickerKind::NoteGoto,
-                scope: PickerScope::Vault,
-                scope_token: "//".to_string(),
-                note_target: None,
-                marker_range,
-                trigger_removal_range: Replacement {
-                    start: field.replacement.0 + 1,
-                    end: field.replacement.1,
-                },
-                destination: None,
-                continuation: None,
-                action_continuation_keys: None,
-                action_continuation_aliases: None,
-                relationship: None,
-            })
-        }
-        CompletionContext::TaskGoto => {
-            let marker_range = Replacement {
-                start: field.replacement.0,
-                end: field.replacement.1,
-            };
-            let token = raw_text.get(marker_range.start..marker_range.end)?;
-            Some(PickerDescriptor {
-                kind: PickerKind::TaskGoto,
-                scope: PickerScope::Vault,
-                scope_token: "/".to_string(),
-                note_target: None,
-                marker_range,
-                trigger_removal_range: marker_range,
-                destination: None,
-                continuation: None,
-                action_continuation_keys: (token == "/")
-                    .then(|| vec!["/".to_string()]),
-                action_continuation_aliases: None,
-                relationship: None,
-            })
+        CompletionContext::TaskGoto | CompletionContext::NoteGoto => {
+            unreachable!("only `--goto` serves Go To rows")
         }
         CompletionContext::TaskComplete => {
             // The replacement already covers the whole `!` token,

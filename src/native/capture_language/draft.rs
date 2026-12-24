@@ -6,7 +6,6 @@ use super::item::*;
 use super::line::*;
 use super::markers::*;
 use super::model::*;
-use super::tokens::{note_goto_query_token, task_goto_query_token};
 use crate::native::url_routing::is_url_list_line;
 
 /// Split `raw` into physical lines on LF, CRLF, and bare CR alike, so pasted
@@ -1416,12 +1415,6 @@ pub(crate) fn parse_capture_text_with_options(
     // draft parser but keeps ordinary items on the unfanned singleton parser.
     let mut item_outcomes = Vec::new();
     for item in &draft.items {
-        if let Some(token) = note_goto_query_token(item) {
-            return Err(note_goto_picker_error(token.text));
-        }
-        if let Some(token) = task_goto_query_token(item) {
-            return Err(task_goto_picker_error(token.text));
-        }
         refuse_misplaced_task_tag(item, options.sase_blocks)
             .map_err(|error| error.message)?;
         if let Some(outcomes) = super::notebook::claim_notebook_members(
@@ -2194,15 +2187,6 @@ fn parse_capture_item_members_inner<'a>(
     forced_section: Option<&str>,
     options: &CaptureParseOptions<'_>,
 ) -> Result<Vec<ParsedCaptureItemOutcome<'a>>, CaptureItemParseError> {
-    // Refuse whole-draft Go To searches before notebook, record, transfer,
-    // and merge claims inspect their contents. This reads the masked view so
-    // SASE payloads never trigger Go To claims.
-    if let Some(token) = note_goto_query_token(view) {
-        return Err(super::markers::note_goto_picker_error(token.text).into());
-    }
-    if let Some(token) = task_goto_query_token(view) {
-        return Err(super::markers::task_goto_picker_error(token.text).into());
-    }
     refuse_misplaced_task_tag(view, options.sase_blocks)?;
     let early_outcomes: Option<Vec<ParsedCaptureItemOutcome<'_>>> =
         if let Some(outcomes) = super::notebook::claim_notebook_members(

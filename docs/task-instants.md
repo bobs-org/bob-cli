@@ -265,7 +265,7 @@ reported only when its date equals the date beside it.
 | `bob freshness list` queue rows | `created` | `created_at` |
 | `bob projects list` projects | `closed_on` | `closed_at` |
 
-The closed-only pickers (`-C` / `--closed-tasks` for `/`, `((`, `~`, and
+The closed-only pickers (`-C` / `--closed-tasks` for Go To Tasks, `((`, `~`, and
 `~~`) still order newest close date first; same-day closes then order by
 `closed_at`, newest minute first, with rows that carry no minute after the
 timed ones. `~~` Closed omits `done/` and daily-note sources.

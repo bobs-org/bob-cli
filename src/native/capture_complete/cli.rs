@@ -376,7 +376,7 @@ unclaimed positions inside a claimed record item remain empty successes. \
 Record parse objects and record completion metadata advertise \
 `assist_version: 1` when this named-field contract is present.\n\n\
 Every success response reports \
-`grammar: 59` while `schema_version` stays 1. Completion stays empty inside \
+`grammar: 60` while `schema_version` stays 1. Completion stays empty inside \
 an inline `%sase:` tail or child `sase` fence, where recipe tokens are opaque. \
 An eligible task line's empty `%` menu appends a Task row `%sase:` (SASE recipe) \
 after Tag when present. Typing `%sa`, `%sas`, or `%sase` offers that same \
@@ -406,7 +406,7 @@ Progress) in the routable inbox, area, and non-terminal project notes, in \
 canonical picker order and ranked by the query with ID-less tasks always \
 included; the replacement covers the whole `:` token, sigil included, \
 because accepting rewrites the query into the canonical `@route:block-id` \
-link. A whole-draft `/` token completes `task_goto`: the same rows and order as `task_link`, with `note_path` and absolute `target` for opening the task; the replacement covers the whole token and is never inserted. Pass -C/--closed-tasks to list only done and canceled tasks from the whole vault, instead of the open rows, as `completed` rows with the newest close date first. A whole-draft `//` token completes `note_goto` over the living notes, with `note_path` rows and a top-level `vault_root`. Pass -A/--archived-notes to list archived notes instead, as `archive` and `satellite` rows with an `archived` marker; the replacement covers the whole token and is never inserted. The right-hand side of '@route^block-id' completes as `task_block_id` once the route resolves, with empty \
+link. No draft text completes `task_goto` or `note_goto`; pass -g/--goto to list those rows. The right-hand side of '@route^block-id' completes as `task_block_id` once the route resolves, with empty \
 candidates and an additive `block_id` object carrying intent, used IDs, and suggestions. A whole-draft `@route^` or `@route^partial` also gains additive `block_id.goto`: an `eligible` flag plus Go rows for every uniquely identified block in the note in document order (duplicated IDs omitted), then the paired archive's rows flagged `archived`. The rows arrive unfiltered; a missing note keeps `note_exists: false` with no rows. A project-note `@` seal \
 directly after the `^` or `:` block-ID part is never part of the replacement and reports intent `project_note`; a `+` after a `:` block ID is the retired project-note form and offers nothing. A trailing ` :id` or ` ^id` on a \
 first-level bullet of a project-note item completes as `project_task_block_id`, with empty candidates and an additive `block_id` object carrying intent `new`, the project-note stem, the sigil range, the owning task body, used IDs (`prj` plus other task IDs), and suggestions. This prompt also opens on task-list bullets and nested lines, and on nested lines under project-note task bullets. Its object reports `owner_line` and an additive `splice`; list IDs use the header route, destination-note IDs followed by sibling-list IDs, and owner-first suggestions when that ID is free. The splice moves an accepted ID onto its owner line while preserving nested text and returning the caret to the typed line. An empty block-ID component \
@@ -482,18 +482,23 @@ this-note group without it).\n\n\
 Pass -g/--goto tasks or -g/--goto notes to search the Go To rows without a \
 draft. TEXT is then a plain query, not capture text: slashes, spaces, `#`, \
 and `@` are ordinary query characters, the query is TEXT up to the cursor, \
-and TEXT may be empty. `tasks` returns context `task_goto` with the rows of \
-a whole-draft `/query`, and `notes` returns context `note_goto` with the \
-rows of `//query`. `replacement` and both picker ranges cover the whole \
-TEXT, and `picker.scope_token` is `tasks` or `notes`. Pair \
--C/--closed-tasks only with `tasks` and -A/--archived-notes only with \
-`notes`; -a/--all-tasks has no effect.",
+and TEXT may be empty. `tasks` returns context `task_goto`: the same rows \
+and order as `task_link`, with `note_path` and absolute `target` for opening \
+the task; add -C/--closed-tasks to list only done and canceled tasks from \
+the whole vault instead, as `completed` rows with the newest close date \
+first. `notes` returns context `note_goto` over the living notes, with \
+`note_path` rows and a top-level `note_goto.vault_root`; add \
+-A/--archived-notes to list archived notes instead, as `archive` and \
+`satellite` rows with an `archived` marker. `replacement` and both picker \
+ranges cover the whole TEXT and rows are never inserted; \
+`picker.scope_token` is `tasks` or `notes`. Each history flag works only \
+with its own scope, and -a/--all-tasks has no effect.",
         )
         .after_help(
             "Examples:\n  bob capture-complete --cursor 1 --format json -- '@'\n  bob capture-complete -c 4 -- '@@fo'\n  bob capture-complete -c 20 -- 'Buy milk @@gro'\n  bob capture-complete -c 19 -f json -- 'jot idea @notes#Id'\n  bob capture-complete -c 20 -f json -- 'Fix flaky test @sase^'\n  bob capture-complete -c 12 -b ~/bob -- 'Do work @Dev^new-id'\n  bob capture-complete -c 16 -b ~/bob -- 'Do work @Dev:foc'\n  bob capture-complete -c 16 -b ~/bob -- 'note @foo+bar#'\n  bob capture-complete -a -c 6 -f json -- '@file+'\n  bob capture-complete -a -c 8 -f json -- '@@file'\n  bob capture-complete -c 5 -- '[[sas'
   bob capture-complete -L -c 9 -f json -- 'Read [[da because of the outage'
   bob capture-complete -L -S sase.md -c 10 -f json -- 'See [[#De'
-  bob capture-complete -L -T -S projects/api.md -c 22 -f json -- 'Superseded by ((api do'\n  bob capture-complete -c 1 -- '^'\n  bob capture-complete -c 1 -- ':'\n  bob capture-complete -c 1 -f json -- '/'\n  bob capture-complete -C -c 1 -f json -- '/'\n  bob capture-complete -c 2 -f json -- '//'\n  bob capture-complete -A -c 2 -f json -- '//'\n  bob capture-complete -g tasks -c 8 -f json -- 'fix deep'\n  bob capture-complete -g tasks -C -c 0 -f json -- ''\n  bob capture-complete -g notes -c 4 -f json -- 'cash'\n  bob capture-complete -c 13 -f json -- 'Follow up ((s'\n  bob capture-complete -c 7 -- '@inbox+ > @db'\n  bob capture-complete -c 21 -f json -- '@inbox+bench > @db+up'\n  bob capture-complete -c 16 -f json -- '@inbox+bench > +'\n  bob capture-complete -n -c 16 -f json -- 'Ramen Nagi @eat/'\n  bob capture-complete -F visited -c 16 -f json -- 'Ramen Nagi @eat/'\n\nContexts:\n  route, section, record_field, record_value, pomodoro_block_id, task_block_id, project_task_block_id, project_task_move, pomodoro_name, pomodoro_start_name, pomodoro_past_name, pomodoro_past_segment, work_log, task, drawer, active_task, task_type, directive, task_link, task_goto, note_goto, task_parent, task_dependency, blocked_task, relation_to, relation_from, relation_label, task_complete, wikilink_note, wikilink_heading, wikilink_block, wikilink_task",
+  bob capture-complete -L -T -S projects/api.md -c 22 -f json -- 'Superseded by ((api do'\n  bob capture-complete -c 1 -- '^'\n  bob capture-complete -c 1 -- ':'\n  bob capture-complete -g tasks -c 8 -f json -- 'fix deep'\n  bob capture-complete -g tasks -C -c 0 -f json -- ''\n  bob capture-complete -g notes -c 4 -f json -- 'cash'\n  bob capture-complete -g notes -A -c 0 -f json -- ''\n  bob capture-complete -c 13 -f json -- 'Follow up ((s'\n  bob capture-complete -c 7 -- '@inbox+ > @db'\n  bob capture-complete -c 21 -f json -- '@inbox+bench > @db+up'\n  bob capture-complete -c 16 -f json -- '@inbox+bench > +'\n  bob capture-complete -n -c 16 -f json -- 'Ramen Nagi @eat/'\n  bob capture-complete -F visited -c 16 -f json -- 'Ramen Nagi @eat/'\n\nContexts:\n  route, section, record_field, record_value, pomodoro_block_id, task_block_id, project_task_block_id, project_task_move, pomodoro_name, pomodoro_start_name, pomodoro_past_name, pomodoro_past_segment, work_log, task, drawer, active_task, task_type, directive, task_link, task_goto, note_goto, task_parent, task_dependency, blocked_task, relation_to, relation_from, relation_label, task_complete, wikilink_note, wikilink_heading, wikilink_block, wikilink_task",
         )
         .disable_help_flag(true)
         .arg(all_tasks_arg())

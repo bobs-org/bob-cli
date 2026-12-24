@@ -68,9 +68,16 @@ Old top-level spellings remain as hidden aliases. See
 ## Capture-language revision
 
 `capture-parse` and `capture-complete` keep `schema_version: 1` and report the
-additive top-level `grammar: 59` revision. Clients can use it to distinguish
+additive top-level `grammar: 60` revision. Clients can use it to distinguish
 capture-language updates while continuing to read the same versioned JSON
-envelope. Grammar 59 lets `%o:<tag>` and one SASE recipe edit share an item
+envelope. Grammar 60 is a breaking change: whole-draft `/query` and `//query`
+are ordinary capture text, so `bob capture` files them instead of refusing them
+as Go To searches, and `capture-parse` no longer reports the `task_goto` and
+`note_goto` needs. `capture-complete --goto tasks|notes` serves those rows, with
+the same `task_goto` and `note_goto` contexts. `capture-rewrite` types `#` for
+`/` and `%` for `\` at an empty item start; before, `\` typed `#` there and `/`
+stayed literal. The `hash_item_start` alias now reports `key: "/"`.
+Grammar 59 lets `%o:<tag>` and one SASE recipe edit share an item
 with [notes for the same `@route+id` task](../capture.md#tags), refused before.
 The item reports mode and kind `sub_bullet`, and capture adds an optional
 [`task_edit`](../capture.md#task-edit). `bob capture --clip '@route+id

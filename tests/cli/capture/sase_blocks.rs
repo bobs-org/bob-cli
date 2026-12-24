@@ -139,7 +139,7 @@ fn payload_templates_are_literal_during_parse_and_expansion() {
 fn inline_payload_has_utf8_ranges_and_opaque_marker_contents() {
     let raw = "@work 🚀 Fix %sase: 🚲 #plan @fake+task [[decoy]] %o:agent @fake^block x=~1200\r\n";
     let value = parse(raw);
-    assert_eq!(value["grammar"], 59);
+    assert_eq!(value["grammar"], 60);
     let spans = payload_spans(&value);
     assert_eq!(spans.len(), 1, "{value}");
     let start = raw.find('🚲').expect("payload emoji");
@@ -178,7 +178,7 @@ fn configured_inline_machine_has_a_colored_span_and_unknowns_get_a_fix() {
     );
     let raw = "@work Fix %sase:apollo #plan";
     let value = parse_with_config(raw, config);
-    assert_eq!(value["grammar"], 59, "{value}");
+    assert_eq!(value["grammar"], 60, "{value}");
     let machine = value["spans"]
         .as_array()
         .unwrap()
@@ -226,7 +226,7 @@ fn fenced_payload_maps_indentation_and_crlf_including_empty_lines() {
         "\t```\r\n",
     );
     let value = parse(raw);
-    assert_eq!(value["grammar"], 59);
+    assert_eq!(value["grammar"], 60);
     let spans = payload_spans(&value);
     assert_eq!(spans.len(), 3, "{value}");
     assert_eq!(
@@ -278,7 +278,7 @@ fn completion_and_rewrite_do_not_interpret_recipe_payloads() {
     ] {
         let cursor = raw.find("#plan").unwrap() + "#plan".len();
         let completion = complete(raw, cursor);
-        assert_eq!(completion["grammar"], 59, "{completion}");
+        assert_eq!(completion["grammar"], 60, "{completion}");
         assert!(completion["context"].is_null(), "{completion}");
         assert!(completion["auto_apply"].is_null(), "{completion}");
         assert!(completion["candidates"].as_array().unwrap().is_empty());
@@ -289,10 +289,16 @@ fn completion_and_rewrite_do_not_interpret_recipe_payloads() {
         assert!(rewrite["rule"].is_null(), "{rewrite}");
     }
 
-    let raw = "\\ %sase: @fake+task #agent";
-    let rewrite = rewrite(raw, 1);
-    assert_eq!(rewrite["changed"], true, "{rewrite}");
-    assert_eq!(rewrite["text"], "# %sase: @fake+task #agent", "{rewrite}");
+    for (key, sigil) in [("/", "#"), ("\\", "%")] {
+        let raw = format!("{key} %sase: @fake+task #agent");
+        let rewrite = rewrite(&raw, 1);
+        assert_eq!(rewrite["changed"], true, "{rewrite}");
+        assert_eq!(
+            rewrite["text"],
+            format!("{sigil} %sase: @fake+task #agent"),
+            "{rewrite}"
+        );
+    }
 }
 
 #[test]
@@ -369,7 +375,7 @@ fn sase_payloads_do_not_emit_gmail_or_relation_grammar() {
 fn marker_directive_span_covers_the_sase_token_only() {
     let raw = "Fix @work:demo %o:agent %sase: ";
     let value = parse(raw);
-    assert_eq!(value["grammar"], 59);
+    assert_eq!(value["grammar"], 60);
     let spans = value["spans"].as_array().expect("spans");
     let marker = spans
         .iter()
@@ -398,7 +404,7 @@ fn marker_directive_span_covers_the_sase_token_only() {
 
     let pictured = "Fix @work:demo %o:agent %sa";
     let completion = complete(pictured, pictured.len());
-    assert_eq!(completion["grammar"], 59);
+    assert_eq!(completion["grammar"], 60);
     let rows = completion["candidates"].as_array().expect("rows");
     assert_eq!(rows.len(), 1, "{completion}");
     assert_eq!(rows[0]["token"], "%sase:");
@@ -458,7 +464,7 @@ fn percent_o_a_chains_into_the_machine_menu() {
     let raw = "@work Fix sink %o:a";
     let tags = at_end_with_machines("capture-complete", raw);
     assert_eq!(tags["schema_version"], 1, "{tags}");
-    assert_eq!(tags["grammar"], 59, "{tags}");
+    assert_eq!(tags["grammar"], 60, "{tags}");
     assert_eq!(tags["context"], "task_tag", "{tags}");
     let proposal = &tags["auto_apply"];
     assert_eq!(proposal["overtype"], "gent", "{tags}");

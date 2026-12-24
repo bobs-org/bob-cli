@@ -636,22 +636,6 @@ pub(super) const POMODORO_LINK_PROJECT_ERROR: &str = "`^route:block-id@` is not 
 
 pub(super) const POMODORO_LINK_TOGGLE_ERROR: &str = "Pomodoro link `^route:block-id!` is a task toggle; use `@route+block-id!` for the explicit toggle";
 
-/// T3: a whole-draft `/query` Go To picker search. The query only opens
-/// the picker; it is never captured.
-pub(super) fn task_goto_picker_error(token: &str) -> String {
-    format!(
-        "`{token}` opens the Go To picker; pick a task to open it in Obsidian — it never captures"
-    )
-}
-
-/// T4: a whole-draft `//query` Go To Notes picker search. The query only
-/// opens the picker; it is never captured.
-pub(super) fn note_goto_picker_error(token: &str) -> String {
-    format!(
-        "`{token}` opens the Go To Notes picker; pick a note to open it in Obsidian — it never captures"
-    )
-}
-
 /// T5: a whole-draft `@route^id` caret Go To. The address only opens the
 /// named block in Obsidian; it is never captured. Lexical: the notebook
 /// clause uses the notebook policy when it is already loaded.

@@ -439,7 +439,7 @@ note, then writes all or nothing: a note changed on disk since planning, or any 
 item, aborts the run and rolls back anything already written. `--dry-run` runs the same
 planner without writing; the app's live preview is `bob capture --dry-run`, with `--no-clip`
 unless Bob reports a `%c` clip directive. An
-unfinished picker query (`:dee`, `/fix`, `//cash`, `!fix`, `&`, `Call the bank +`) is refused,
+unfinished picker query (`:dee`, `!fix`, `&`, `Call the bank +`) is refused,
 never captured as prose. The editor-facing `capture-*` companion commands are not
 captures, nor are `bob gkeep pull`, `bob ref create`, or Obsidian keymaps. A draft with
 two or more items is a [Bulk Capture](#bulk-capture); the grammar lives in `docs/capture.md`.
@@ -480,21 +480,17 @@ key. The aliases:
   (`hello,`, `+stem,`) stay literal, `@album,` is unchanged, and the `record_ref` list
   carries no `,` continuation alias.
 - `/` → `#` wherever a `#` menu would open (task type, section, Pomodoro name,
-  wikilink heading, and the rest), except at an empty task-item start. A first-level
-  notebook section bullet can still use `/` where the section menu opens. Glued to a
-  word or after another `/`, it stays literal; `/` also stays literal where it is
-  already field text (`=/`, `[[folder/`) and right after an album route (`@eat/` is
-  the record route; type `#` for the section menu). A mid-line `/` on record note text
-  stays literal. As a whole draft, `/` opens Go To
-  Tasks and `//` opens Go To Notes; those are picker actions, not sigil aliases.
-- `\` → `#` at an empty item start wherever a bare `#` opens the task-type
-  picker (type leads). The key may end the physical line or be followed
-  immediately by a space or tab; text after that separator stays in place
-  (`\ stranded` → `# stranded`). A glued `\word`, `\#fix`, doubled key, or
-  continuation line stays literal.
+  wikilink heading, and the rest), including the type picker at an empty item
+  start. There the key may end the line or be followed immediately by a space or
+  tab; text after that separator stays in place (`/ stranded` → `# stranded`). A
+  first-level notebook section bullet can use `/` where the section menu opens.
+  Glued to a word (`/word`), after another `/`, or at the start of a continuation
+  line, it stays literal; `/` also stays literal where it is already field text
+  (`=/`, `[[folder/`) and right after an album route (`@eat/` is the record route;
+  type `#` for the section menu). A mid-line `/` on record note text stays literal.
 - `\` → `%` wherever a bare `%` would open the directive menu (`Buy milk \` →
-  `Buy milk %`). Never at a line start (an empty item start types `#`), glued to a
-  word, or after another `\`.
+  `Buy milk %`), including an empty item start and an empty continuation line.
+  Never glued to a word or after another `\`.
 - `-` or `.` → `~` inside an `x=` past token (`x=2-` → `x=2~`, `x=build1.` → `x=build1~`); a spaced `-` or `.` keeps its other meaning.
 - `=` → `~` after a space or tab where the Links To relation picker would open, while
   `~=` / `~~=` flip to `~~` / `~` ([Relation Equals Alias And Flips](../develop/decisions.md#relation-equals-alias-and-flips)). On
@@ -511,9 +507,10 @@ Parent Task picker, and `.` acts as `^` in the `- ^` Move picker. In the relatio
 and label card, `=` flips direction like `~`. Each alias can be escaped: by Undo; by a fast
 second `=`, the spaced `.`/`;` fallbacks, or the item-start `.` (350 ms), which type one
 literal (`===` gives `==`; `..` and `;;` give one `.` or `;`); by a second `\`/`/` at any
-speed (a second `\` after the item-start `#` leaves one `\`, so `\\#fix` types `\#fix`);
-or by Space or Escape on the still-empty picker the alias opened (the item-start
-`.` restores `.`). Aliases that change
+speed, which leaves one literal key (at an item start `//` leaves `/` and `\\` leaves
+`\`, so `\\#fix` types `\#fix`); or by Space or Escape on the still-empty picker the
+alias opened (the item-start `.` restores `.` and the item-start `/` restores `/`; the
+`\` directive menu has no such restore). Aliases that change
 meaning (`x`/`s`, and `-` or a glued `.` in `x=`) hold later edits and
 Return until bob answers. On a timeout the key stays literal and Return is dropped ("Bob
 did not answer; press Return again"). An older bob leaves every alias literal.

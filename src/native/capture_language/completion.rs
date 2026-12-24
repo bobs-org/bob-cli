@@ -60,15 +60,12 @@ pub(crate) enum CompletionContext {
     RecordSection,
     ActiveTask,
     TaskLink,
-    /// A whole-draft `/query` Go To search over the `:` task catalog.
-    /// The query runs from just after the sigil to the cursor and the
-    /// replacement covers the whole token, sigil included, so refetching
-    /// at `replacement.start` returns the unfiltered list.
+    /// The Go To search over the `:` task catalog. Only an explicit
+    /// `capture-complete --goto tasks` reports it; no draft text does.
     TaskGoto,
-    /// A whole-draft `//query` Go To Notes search over the living-notes
-    /// catalog. The query is the token text between `//` and the cursor
-    /// (empty at the token start and at offset 1) and the
-    /// replacement covers the whole token, sigil included.
+    /// The Go To Notes search over the living-notes catalog. Only an
+    /// explicit `capture-complete --goto notes` reports it; no draft text
+    /// does.
     NoteGoto,
     /// A bare-plus task search across the capture-target catalog. Accept
     /// inserts a complete `@route+block-id` parent marker.
@@ -237,71 +234,6 @@ pub(super) fn task_link_completion_field_at(
     };
     Some(CompletionField {
         context: CompletionContext::TaskLink,
-        route: None,
-        block_id: None,
-        query,
-        replacement: (token.start, token.end),
-        bare_name: false,
-    })
-}
-
-/// Complete a whole-draft `/query` Go To search: the query is the token
-/// text between the sigil and the cursor (empty at or just after the
-/// sigil), and the replacement covers the whole token including the sigil,
-/// because refetching at `replacement.start` returns the unfiltered list
-/// and Backspace on an empty filter can remove the `/`. The cursor may sit
-/// anywhere in `[token.start, token.end]`, including just before the sigil
-/// so clients can refetch the full list at `replacement.start`.
-/// Multi-token drafts, multi-item drafts, and tokens with a second `/` stay prose
-/// and return `None`, exactly like the claim predicate.
-pub(super) fn task_goto_completion_field_at(
-    item: &CaptureItem<'_>,
-    cursor: usize,
-) -> Option<CompletionField> {
-    let token = task_goto_query_token(item)?;
-    if cursor < token.start || cursor > token.end {
-        return None;
-    }
-    let relative = cursor - token.start;
-    // A cursor just before the sigil refetches the full list with an empty
-    // query; `get(1..0)` would be `None`, so spell that case directly.
-    let query = if relative == 0 {
-        String::new()
-    } else {
-        token.text.get(1..relative)?.to_string()
-    };
-    Some(CompletionField {
-        context: CompletionContext::TaskGoto,
-        route: None,
-        block_id: None,
-        query,
-        replacement: (token.start, token.end),
-        bare_name: false,
-    })
-}
-
-/// Complete a whole-draft `//query` Go To Notes search: the query is the
-/// token text between `//` and the cursor (empty at the token start and at
-/// offset 1), and the replacement covers the whole
-/// token including the sigil, so refetching at `replacement.start`
-/// returns the unfiltered snapshot. The cursor may sit anywhere in
-/// `[token.start, token.end]`, including just before the sigil.
-pub(super) fn note_goto_completion_field_at(
-    item: &CaptureItem<'_>,
-    cursor: usize,
-) -> Option<CompletionField> {
-    let token = note_goto_query_token(item)?;
-    if cursor < token.start || cursor > token.end {
-        return None;
-    }
-    let relative = cursor - token.start;
-    let query = if relative <= 2 {
-        String::new()
-    } else {
-        token.text.get(2..relative)?.to_string()
-    };
-    Some(CompletionField {
-        context: CompletionContext::NoteGoto,
         route: None,
         block_id: None,
         query,
@@ -2412,19 +2344,6 @@ pub(crate) fn completion_field_at_with(
         };
         (&header_item, 0, header_raw)
     };
-    // Whole-draft Go To claims read the raw item, before type-marker
-    // masking, so completion sees the same query token as execution and the
-    // editor parse.
-    if line_index == 0
-        && let Some(field) = note_goto_completion_field_at(item, cursor)
-    {
-        return Some(field);
-    }
-    if line_index == 0
-        && let Some(field) = task_goto_completion_field_at(item, cursor)
-    {
-        return Some(field);
-    }
     // `%z<partial>` is a snooze picker, not the generic directive menu.
     // Dispatch before `%` name completion so a typed `%z15` still offers
     // times. The parent line owns snoozing; child `%z` stays a refusal.
@@ -2580,18 +2499,6 @@ pub(crate) fn completion_field_at_with(
         )
     {
         return field;
-    }
-
-    // Neighboring type markers are transparent to whole-item picker
-    // completion. The raw claims above handled the unmasked draft; this
-    // masked-view check preserves the established marker behavior.
-    if leading && let Some(field) = note_goto_completion_field_at(item, cursor)
-    {
-        return Some(field);
-    }
-    if leading && let Some(field) = task_goto_completion_field_at(item, cursor)
-    {
-        return Some(field);
     }
 
     // A solo leading `!` token completes vault-wide completable

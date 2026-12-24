@@ -11,9 +11,10 @@ use super::*;
 const FORWARD_FIXTURES: &[(&str, AliasId)] = &[
     ("Buy milk .", AliasId::RouteAfterText),
     (".", AliasId::RouteItemStart),
-    ("\\", AliasId::HashItemStart),
+    ("/", AliasId::HashItemStart),
     ("Buy milk /", AliasId::HashMenu),
     ("Buy milk \\", AliasId::DirectiveMenu),
+    ("\\", AliasId::DirectiveMenu),
     ("@errands.", AliasId::BlockIdAfterRoute),
     ("@errands;", AliasId::LinkAfterRoute),
     (";", AliasId::TaskLinkItem),
@@ -235,14 +236,14 @@ fn sigil_alias_tip_proves_each_positive_row() {
         (
             "#",
             AliasId::HashItemStart,
-            &["\\"],
+            &["/"],
             '#',
             Some("at an item start"),
         ),
         (
             "Buy milk\n\n#",
             AliasId::HashItemStart,
-            &["\\"],
+            &["/"],
             '#',
             Some("at an item start"),
         ),
@@ -281,6 +282,21 @@ fn sigil_alias_tip_proves_each_positive_row() {
             '%',
             Some("after a word"),
         ),
+        (
+            "%",
+            AliasId::DirectiveMenu,
+            &["\\"],
+            '%',
+            Some("at an item start"),
+        ),
+        (
+            "Buy milk\n\n%",
+            AliasId::DirectiveMenu,
+            &["\\"],
+            '%',
+            Some("at an item start"),
+        ),
+        ("Buy milk\n%", AliasId::DirectiveMenu, &["\\"], '%', None),
         ("Buy milk\n- %", AliasId::DirectiveMenu, &["\\"], '%', None),
         (
             "Fix it ~",
@@ -419,7 +435,6 @@ fn sigil_alias_tip_stays_silent_for_the_negative_corpus() {
         ("Buy `x @", 8),
         ("See [[note @", 12),
         ("Buy milk\n#", 10),
-        ("%", 1),
         ("foo \\%", 6),
         ("=/", 2),
         ("[[folder/", 9),
@@ -458,11 +473,11 @@ fn sigil_alias_tip_covers_a_separated_type_title_suffix() {
     let cursor = 1;
     let tip = sigil_alias_tip_with(raw, cursor, RewritePolicies::default())
         .expect(
-            "item-start backslash remains available before a separated title",
+            "the item-start slash remains available before a separated title",
         );
     assert_eq!(tip.id, AliasId::HashItemStart);
     assert_eq!(tip.range, (0, 1));
-    assert_eq!(tip.keys, ["\\"]);
+    assert_eq!(tip.keys, ["/"]);
 
     let mut typed = raw.to_string();
     typed.replace_range(tip.range.0..tip.range.1, &tip.keys[0]);
@@ -487,6 +502,7 @@ fn sigil_alias_tip_agrees_with_the_forward_rewrite_for_every_prefix() {
         "@",
         "Buy milk\n\n@",
         "Buy milk %",
+        "%",
         "Buy milk\n- %",
         "Fix it ~",
         "@home &",

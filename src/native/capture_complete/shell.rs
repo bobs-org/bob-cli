@@ -840,14 +840,9 @@ pub(crate) fn shell_completion(
                 });
             }
         }
-        CompletionContext::TaskGoto => {
-            // Nothing is insertable: Go To rows open the task instead of
-            // rewriting the draft, so the shell serves no rows.
-            return Ok(Some(ShellCompletion { marker_start, rows }));
-        }
-        CompletionContext::NoteGoto => {
-            // Nothing is insertable: Go To Notes rows open the note
-            // instead of rewriting the draft, so the shell serves no rows.
+        CompletionContext::TaskGoto | CompletionContext::NoteGoto => {
+            // Only `capture-complete --goto` serves Go To rows. No draft
+            // text reports these contexts, and nothing here is insertable.
             return Ok(Some(ShellCompletion { marker_start, rows }));
         }
         CompletionContext::TaskParent => {

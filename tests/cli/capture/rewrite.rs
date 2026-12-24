@@ -456,17 +456,7 @@ fn capture_rewrite_json_expands_an_item_start_dot_route_alias() {
 }
 
 #[test]
-fn capture_rewrite_json_leaves_item_start_slash_literal_and_does_not_teach_at()
-{
-    for (draft, cursor) in [
-        ("/", 1),
-        ("  /", 3),
-        ("Buy milk\n\n/", "Buy milk\n\n/".len()),
-    ] {
-        let json = capture_rewrite_json(draft, Some(cursor));
-        assert_eq!(json["changed"], false, "{draft:?}: {json}");
-        assert_eq!(json["text"], draft, "{draft:?}: {json}");
-    }
+fn capture_rewrite_json_leaves_other_line_start_dots_literal() {
     assert_eq!(
         capture_rewrite_json(".", None)["text"],
         ".",
@@ -1580,77 +1570,67 @@ fn capture_rewrite_json_expands_a_backslash_directive_alias() {
 }
 
 #[test]
-fn capture_rewrite_json_leaves_a_continuation_line_backslash_literal() {
+fn capture_rewrite_json_expands_a_continuation_line_backslash() {
     let draft = "Buy milk\n\\";
-    let output = bob_command()
-        .arg("capture-rewrite")
-        .arg("-c")
-        .arg(draft.len().to_string())
-        .arg("-f")
-        .arg("json")
-        .arg("--")
-        .arg(draft)
-        .output()
-        .expect("run bob capture-rewrite continuation-line backslash");
-
-    assert_success(&output);
-    let json: serde_json::Value = serde_json::from_str(stdout(&output).trim())
-        .expect("capture-rewrite JSON");
-    assert_eq!(json["changed"], false, "{json}");
-    assert_eq!(json["text"], draft, "{json}");
-}
-
-#[test]
-fn capture_rewrite_json_expands_an_item_start_backslash_hash_alias() {
-    let output = bob_command()
-        .arg("capture-rewrite")
-        .arg("-c")
-        .arg("1")
-        .arg("-f")
-        .arg("json")
-        .arg("--")
-        .arg("\\")
-        .output()
-        .expect("run bob capture-rewrite item-start backslash");
-
-    assert_success(&output);
-    assert!(stderr(&output).is_empty(), "{}", format_output(&output));
-    let json: serde_json::Value = serde_json::from_str(stdout(&output).trim())
-        .expect("capture-rewrite JSON");
-    assert_eq!(json["ok"], true);
-    assert_eq!(json["schema_version"], 1);
-    assert_eq!(json["input"], "\\");
-    assert_eq!(json["text"], "#");
-    assert_eq!(json["changed"], true);
-    assert_eq!(json["cursor"], 1);
-    assert_eq!(json["rule"], "expand_sigil_alias");
-    assert_eq!(
-        json["edits"],
-        serde_json::json!([
-            { "range": { "start": 0, "end": 1 }, "replacement": "#" },
-        ])
-    );
-    assert_eq!(json["summary"], "Typed # for \\");
-    assert_eq!(
-        json["alias"],
-        serde_json::json!({ "id": "hash_item_start", "key": "\\", "sigil": "#" }),
-    );
-}
-
-#[test]
-fn capture_rewrite_json_expands_a_later_item_backslash_hash_alias() {
-    let draft = "Buy milk\n\n\\";
-    let json = capture_rewrite_json(draft, Some(11));
-    assert_eq!(json["input"], draft, "{json}");
-    assert_eq!(json["text"], "Buy milk\n\n#", "{json}");
+    let json = capture_rewrite_json(draft, Some(draft.len()));
     assert_eq!(json["changed"], true, "{json}");
-    assert_eq!(json["cursor"], 11, "{json}");
-    assert_eq!(json["rule"], "expand_sigil_alias", "{json}");
-    assert_eq!(
-        json["alias"],
-        serde_json::json!({ "id": "hash_item_start", "key": "\\", "sigil": "#" }),
-        "{json}"
-    );
+    assert_eq!(json["text"], "Buy milk\n%", "{json}");
+    assert_eq!(json["alias"]["id"], "directive_menu", "{json}");
+}
+
+#[test]
+fn capture_rewrite_json_expands_the_item_start_slash_and_backslash_aliases() {
+    for (key, sigil, id) in
+        [("/", "#", "hash_item_start"), ("\\", "%", "directive_menu")]
+    {
+        for prefix in ["", "  ", "Buy milk\n\n"] {
+            let draft = format!("{prefix}{key}");
+            let end = draft.len();
+            let json = capture_rewrite_json(&draft, Some(end));
+            assert_eq!(json["ok"], true, "{json}");
+            assert_eq!(json["schema_version"], 1, "{json}");
+            assert_eq!(json["input"], draft, "{json}");
+            assert_eq!(json["text"], format!("{prefix}{sigil}"), "{json}");
+            assert_eq!(json["changed"], true, "{json}");
+            assert_eq!(json["cursor"], end, "{json}");
+            assert_eq!(json["rule"], "expand_sigil_alias", "{json}");
+            assert_eq!(
+                json["edits"],
+                serde_json::json!([{
+                    "range": { "start": end - 1, "end": end },
+                    "replacement": sigil,
+                }]),
+                "{json}"
+            );
+            assert_eq!(
+                json["summary"],
+                format!("Typed {sigil} for {key}"),
+                "{json}"
+            );
+            assert_eq!(
+                json["alias"],
+                serde_json::json!({ "id": id, "key": key, "sigil": sigil }),
+                "{json}"
+            );
+        }
+    }
+}
+
+#[test]
+fn capture_rewrite_json_keeps_escaped_line_start_keys_literal() {
+    for (draft, cursor) in [
+        ("//", 2),
+        ("\\\\", 2),
+        ("/usr", 1),
+        ("\\#fix", 1),
+        ("Buy milk\n/", 10),
+        ("Do work @file:{0}^ %t\n\n/", 24),
+        ("Do work @file:{0}^ %t\n\n\\", 24),
+    ] {
+        let json = capture_rewrite_json(draft, Some(cursor));
+        assert_eq!(json["changed"], false, "{draft:?}: {json}");
+        assert_eq!(json["text"], draft, "{draft:?}: {json}");
+    }
 }
 
 #[test]
@@ -1974,7 +1954,8 @@ fn capture_rewrite_json_tips_name_every_key_that_would_have_typed_the_sigil() {
             Some("right after a route"),
         ),
         ("Buy milk #", "hash_menu", vec!["/"], Some("after a word")),
-        ("#", "hash_item_start", vec!["\\"], Some("at an item start")),
+        ("#", "hash_item_start", vec!["/"], Some("at an item start")),
+        ("%", "directive_menu", vec!["\\"], Some("at an item start")),
         ("@", "route_item_start", vec!["."], Some("at an item start")),
         (
             "Buy milk\n\n@",
@@ -2087,7 +2068,8 @@ fn capture_rewrite_json_stamps_the_alias_on_forward_sigil_aliases() {
     for (draft, id, key, sigil) in [
         ("Buy milk .", "route_after_text", ".", "@"),
         (".", "route_item_start", ".", "@"),
-        ("\\", "hash_item_start", "\\", "#"),
+        ("/", "hash_item_start", "/", "#"),
+        ("\\", "directive_menu", "\\", "%"),
         ("Buy milk /", "hash_menu", "/", "#"),
         ("Buy milk \\", "directive_menu", "\\", "%"),
         ("@errands.", "block_id_after_route", ".", "^"),

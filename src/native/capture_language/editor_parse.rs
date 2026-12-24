@@ -1271,8 +1271,6 @@ pub(crate) fn parse_for_editor_with(
                 || item.mode == EditorMode::TaskSaseBlock
                 || item.mode == EditorMode::TaskGoto
                 || item.needs == [Need::TaskLink]
-                || item.needs == [Need::TaskGoto]
-                || item.needs == [Need::NoteGoto]
                 || item.needs == [Need::TaskComplete]
                 || item.pomodoro_close.is_some()
                 || item.pomodoro_past.is_some()
@@ -2442,126 +2440,6 @@ pub(super) fn parse_editor_caret_goto_item<'a>(
                     section_action: None,
                 },
             ],
-            diagnostics: Vec::new(),
-            sub_bullets: Vec::new(),
-            has_local_destination: true,
-            local_destination_markers: Vec::new(),
-            drawer_bullet_target: None,
-            targets: Vec::new(),
-            merge_in: None,
-            req_markers: Vec::new(),
-            has_clip: false,
-            sase_block: super::sase_block::SaseBlockIntent::NoEdit,
-        },
-        declarations: Vec::new(),
-    })
-}
-
-/// A whole-draft `//query` Go To Notes picker search: a single-line,
-/// single-token item holding the whole draft reports `incomplete` needing
-/// `note_goto` with one `interactive_placeholder` span over the whole
-/// token (sigil included) and no diagnostics. A `@@` declaration never
-/// applies to it, exactly like `task_goto`.
-pub(super) fn parse_editor_note_goto_item<'a>(
-    item: &CaptureItem<'a>,
-) -> Option<EditorItemOutcome<'a>> {
-    let token = note_goto_query_token(item)?;
-    Some(EditorItemOutcome {
-        item: EditorItemParse {
-            index: item.index,
-            start: item.start,
-            end: item.end,
-            line_start: item.line_start,
-            line_end: item.line_end,
-            body: String::new(),
-            mode: EditorMode::Incomplete,
-            route: None,
-            section: None,
-            block_id: None,
-            needs: vec![Need::NoteGoto],
-            ref_listen: false,
-            pomodoro_start: None,
-            pomodoro_adjust: None,
-            pomodoro_shift: None,
-            pomodoro_split: None,
-            pomodoro_merge: None,
-            pomodoro_close: None,
-            pomodoro_past: None,
-            dependencies: Vec::new(),
-            blocked_tasks: Vec::new(),
-            relations: Vec::new(),
-            dependency_target: None,
-            task_complete: None,
-            list: None,
-            spans: vec![Span {
-                start: token.start,
-                end: token.end,
-                kind: SpanKind::InteractivePlaceholder,
-                project_note: None,
-                title: None,
-                key: None,
-                section_action: None,
-            }],
-            diagnostics: Vec::new(),
-            sub_bullets: Vec::new(),
-            has_local_destination: true,
-            local_destination_markers: Vec::new(),
-            drawer_bullet_target: None,
-            targets: Vec::new(),
-            merge_in: None,
-            req_markers: Vec::new(),
-            has_clip: false,
-            sase_block: super::sase_block::SaseBlockIntent::NoEdit,
-        },
-        declarations: Vec::new(),
-    })
-}
-
-/// A whole-draft `/query` Go To picker search: a single-line,
-/// single-token item holding the whole draft reports `incomplete` needing
-/// `task_goto` with one `interactive_placeholder` span over the whole token
-/// (sigil included) and no diagnostics. A `@@` declaration never applies
-/// to it, exactly like the `:` picker family.
-pub(super) fn parse_editor_task_goto_item<'a>(
-    item: &CaptureItem<'a>,
-) -> Option<EditorItemOutcome<'a>> {
-    let token = task_goto_query_token(item)?;
-    Some(EditorItemOutcome {
-        item: EditorItemParse {
-            index: item.index,
-            start: item.start,
-            end: item.end,
-            line_start: item.line_start,
-            line_end: item.line_end,
-            body: String::new(),
-            mode: EditorMode::Incomplete,
-            route: None,
-            section: None,
-            block_id: None,
-            needs: vec![Need::TaskGoto],
-            ref_listen: false,
-            pomodoro_start: None,
-            pomodoro_adjust: None,
-            pomodoro_shift: None,
-            pomodoro_split: None,
-            pomodoro_merge: None,
-            pomodoro_close: None,
-            pomodoro_past: None,
-            dependencies: Vec::new(),
-            blocked_tasks: Vec::new(),
-            relations: Vec::new(),
-            dependency_target: None,
-            task_complete: None,
-            list: None,
-            spans: vec![Span {
-                start: token.start,
-                end: token.end,
-                kind: SpanKind::InteractivePlaceholder,
-                project_note: None,
-                title: None,
-                key: None,
-                section_action: None,
-            }],
             diagnostics: Vec::new(),
             sub_bullets: Vec::new(),
             has_local_destination: true,
@@ -4514,14 +4392,6 @@ fn parse_editor_item_singleton_with_target_run<'a>(
     target_run: Option<&super::item::TargetRunContext>,
     sase_has_tail_or_fence: bool,
 ) -> EditorItemOutcome<'a> {
-    // Keep whole-draft Go To claims ahead of marker masking so the editor
-    // reads the same raw query token as execution and completion.
-    if let Some(outcome) = parse_editor_note_goto_item(item) {
-        return outcome;
-    }
-    if let Some(outcome) = parse_editor_task_goto_item(item) {
-        return outcome;
-    }
     let hidden_note_tag_spans =
         super::record::record_note_hide_tag_spans(item, options.record_policy);
     let mut occurrences = super::type_marker::collect_item(item);
@@ -7019,12 +6889,6 @@ pub(super) fn parse_editor_item_inner<'a>(
     }
     if let Some(caret_goto) = parse_editor_caret_goto_item(item) {
         return caret_goto;
-    }
-    if let Some(note_goto) = parse_editor_note_goto_item(item) {
-        return note_goto;
-    }
-    if let Some(task_goto) = parse_editor_task_goto_item(item) {
-        return task_goto;
     }
     if let Some(task_link) = parse_editor_task_link_item(item) {
         return task_link;

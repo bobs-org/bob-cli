@@ -170,7 +170,11 @@ mod type_marker;
 /// `%o:<tag>`, one recipe edit, or both. They edit that task, the item stays a
 /// `sub_bullet`, and the capture result gains `task_edit`. Notes beside a tag
 /// or recipe edit were refused before.
-pub(crate) const GRAMMAR_REVISION: u32 = 59;
+/// Grammar 60 retires the whole-draft `/query` and `//query` Go To claims:
+/// both are ordinary capture text, and `capture-complete --goto` serves the
+/// Go To rows for a plain query. The rewrite-only aliases now mean one thing
+/// everywhere: an empty item start's `/` types `#` and `\` types `%`.
+pub(crate) const GRAMMAR_REVISION: u32 = 60;
 
 #[cfg(test)]
 mod tests;

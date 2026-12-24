@@ -1324,15 +1324,13 @@ fn parent_task_plus_preserves_operator_and_protected_text_boundaries() {
         "[[note| +]]",
         "```\n\n+\n\n```",
         "x\n- 1 work +",
+        "/+bank",
     ] {
         assert!(
             field(raw, raw.len()).is_none(),
             "unexpected picker for {raw:?}"
         );
     }
-    let slash_query = field("/+bank", 6).expect("Go To query");
-    assert_eq!(slash_query.context, CompletionContext::TaskGoto);
-    assert_eq!(slash_query.query, "+bank");
 }
 
 #[test]
