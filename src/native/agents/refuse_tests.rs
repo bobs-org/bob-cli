@@ -440,3 +440,154 @@ fn refuse_preserves_task_sase_blocks_when_setting_and_clearing_row() {
     vault.refuse(&clear("work:dep"));
     assert_eq!(vault.read("work.md"), initial);
 }
+
+const ROW: &str = "⚠️ AGENT: the task is blocked (dep) · unblock it";
+
+/// The block digest and the intent digest of `^mirror`.
+fn digests(vault: &Fixture) -> (String, String) {
+    let request = vault.one("work:mirror");
+    (request.digest, request.intent_digest)
+}
+
+/// `bob task tidy` used to file the row as a note, once per run.
+#[test]
+fn filed_copies_go_and_one_direct_row_stays() {
+    let vault = Fixture::new();
+    let head = "- [?] #task Mirror #agent ^mirror\n";
+    let body = "\t- [ ] A requirement\n\t- **Notes**\n\t\t- Mine\n";
+    let after = "\t\t- Also mine\n- [ ] #task Other ^other\n";
+    let direct = format!("\t- {ROW}\n");
+    let filed = format!("\t\t- {ROW}\n");
+    let clean = format!("{head}{body}{after}");
+    let healed = format!("{head}{direct}{body}{after}");
+    vault.write("work.md", &clean);
+    let (_, intent) = digests(&vault);
+    let row = || set("work:mirror", "the task is blocked (dep)", "unblock it");
+    for (contents, action) in [
+        // With the direct row, and with nothing but copies.
+        (
+            format!("{head}{direct}{body}{filed}{filed}{after}"),
+            RefuseAction::Replaced,
+        ),
+        (
+            format!("{head}{body}{filed}{after}"),
+            RefuseAction::Replaced,
+        ),
+        // Tidy had a copy of another refusal to file, too.
+        (
+            format!("{head}{direct}{body}\t\t- ⚠️ AGENT: busy · wait\n{after}"),
+            RefuseAction::Replaced,
+        ),
+    ] {
+        vault.write("work.md", &contents);
+        let (dirty, now) = digests(&vault);
+        assert_eq!(now, intent, "{contents}");
+        let plan = vault.refuse(&row());
+        assert_eq!(plan.report.action, action);
+        assert_eq!(vault.read("work.md"), healed);
+        assert_eq!(plan.report.intent_digest, intent);
+        assert_eq!(plan.report.digest, digests(&vault).0);
+        assert_ne!(plan.report.digest, dirty);
+        assert_eq!(digests(&vault).1, intent);
+        let again = vault.refuse(&row());
+        assert_eq!(again.report.action, RefuseAction::Unchanged);
+
+        vault.write("work.md", &contents);
+        let plan = vault.refuse(&clear("work:mirror"));
+        assert_eq!(plan.report.action, RefuseAction::Cleared);
+        assert_eq!(vault.read("work.md"), clean);
+        assert_eq!(digests(&vault).1, intent);
+    }
+}
+
+#[test]
+fn a_copy_above_the_direct_row_never_takes_its_place() {
+    let vault = Fixture::new();
+    let note = |rows: [&str; 2]| {
+        format!(
+            "- [?] #task Mirror #agent ^mirror\r\n\t- [ ] First\r\n\t- \
+             **Notes**\r\n{}\t- [ ] Second\r\n{}\t- [ ] Third\r\n",
+            rows[0], rows[1]
+        )
+    };
+    let copy = "\t\t- ⚠️ AGENT: old · fix\r\n";
+    vault.write("work.md", &note([copy, "\t- ⚠️ AGENT: old · fix\r\n"]));
+    let (_, intent) = digests(&vault);
+    vault.refuse(&set("work:mirror", "new", "fix"));
+    assert_eq!(
+        vault.read("work.md"),
+        note(["", "\t- ⚠️ AGENT: new · fix\r\n"])
+    );
+    assert_eq!(digests(&vault).1, intent);
+}
+
+#[test]
+fn only_a_leaf_row_as_bob_writes_it_in_notes_is_a_copy() {
+    let vault = Fixture::new();
+    for kept in [
+        // A detail, a continuation, or a fence beneath it.
+        "\t- **Notes**\n\t\t- ⚠️ AGENT: busy · wait\n\t\t\t- why?\n",
+        "\t- **Notes**\n\t\t- ⚠️ AGENT: busy · wait\n\t\t  still busy\n",
+        "\t- **Notes**\n\t\t- ⚠️ AGENT: busy · wait\n\t\t  ```\n\t\t  x\n\t\t  ```\n",
+        // Not both parts, or not quite the writer's form.
+        "\t- **Notes**\n\t\t- ⚠️ AGENT: ask who owns this\n",
+        "\t- **Notes**\n\t\t- ⚠️ AGENT: · wait\n",
+        "\t- **Notes**\n\t\t- ⚠️ AGENT: busy · \n",
+        "\t- **Notes**\n\t\t- [ ] ⚠️ AGENT: busy · wait\n",
+        "\t- **Notes**\n\t\t- See ⚠️ AGENT: busy · wait\n",
+        // Another row of Bob's, another drawer, or no drawer at all.
+        "\t- **Notes**\n\t\t- ⚠️ **KEEP ROUTE:** busy · wait\n",
+        "\t- **Future Work**\n\t\t- ⚠️ AGENT: busy · wait\n",
+        "\t- Notes\n\t\t- ⚠️ AGENT: busy · wait\n",
+        "\t- **Notes**\n\t\t- a note\n\t\t\t- ⚠️ AGENT: busy · wait\n",
+        "\t- [ ] A requirement\n\t\t- ⚠️ AGENT: busy · wait\n",
+        // Somebody's example.
+        "\t- **Notes**\n\t\t```md\n\t\t- ⚠️ AGENT: busy · wait\n\t\t```\n",
+        "\t- **Notes**\n\t\t> - ⚠️ AGENT: busy · wait\n",
+    ] {
+        let head = "- [?] #task Mirror #agent ^mirror\n";
+        let note = format!("{head}{kept}");
+        vault.write("work.md", &note);
+        let (_, intent) = digests(&vault);
+        let cleared = vault.refuse(&clear("work:mirror"));
+        assert_eq!(cleared.report.action, RefuseAction::Unchanged, "{note}");
+        vault.refuse(&set("work:mirror", "new", "fix"));
+        assert_eq!(
+            vault.read("work.md"),
+            format!("{head}\t- ⚠️ AGENT: new · fix\n{kept}")
+        );
+        assert_eq!(digests(&vault).1, intent);
+        // It is part of what the task asks for.
+        vault.write("work.md", &note.replace("busy", "idle"));
+        if kept.contains("busy") {
+            assert_ne!(digests(&vault).1, intent, "{note}");
+        }
+    }
+}
+
+#[test]
+fn a_nested_task_keeps_its_copies_and_neither_intent_moves() {
+    let vault = Fixture::new();
+    let note = |parent: &str, child: &str| {
+        format!(
+            "- [?] #task Mirror #agent ^mirror\n\t- [ ] First\n\
+             \t- [?] #task Child #agent ^child\n\t\t- [ ] Second\n\
+             \t\t- **nOtEs**\n\t\t\t- Hers\n{child}\
+             \t- **NOTES**\n\t\t- His\n{parent}"
+        )
+    };
+    let parent = "\t\t- ⚠️ AGENT: busy · wait\n";
+    let child = "\t\t\t- ⚠️ AGENT: busy · wait\n";
+    vault.write("work.md", &note(parent, child));
+    let intents = || {
+        ["work:mirror", "work:child"].map(|task| vault.one(task).intent_digest)
+    };
+    let before = intents();
+    vault.refuse(&clear("work:child"));
+    assert_eq!(vault.read("work.md"), note(parent, ""));
+    assert_eq!(intents(), before);
+    vault.write("work.md", &note(parent, child));
+    vault.refuse(&clear("work:mirror"));
+    assert_eq!(vault.read("work.md"), note("", child));
+    assert_eq!(intents(), before);
+}

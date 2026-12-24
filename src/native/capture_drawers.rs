@@ -1807,14 +1807,27 @@ pub(crate) fn recognize_drawer_header(
     task: &NoteTask,
     line_index: usize,
 ) -> Option<DrawerHeader> {
-    let lines = line_spans(contents);
+    recognize_drawer_header_in(
+        &line_spans(contents),
+        &MarkdownIndex::parse(contents),
+        task,
+        line_index,
+    )
+}
+
+/// [`recognize_drawer_header`] over a note that is already split and indexed.
+pub(crate) fn recognize_drawer_header_in(
+    lines: &[LineSpan<'_>],
+    index: &MarkdownIndex,
+    task: &NoteTask,
+    line_index: usize,
+) -> Option<DrawerHeader> {
     if lines.get(line_index)?.end > task.block_end
-        || !MarkdownIndex::parse(contents)
-            .is_child_of(line_index, task.line_index)
+        || !index.is_child_of(line_index, task.line_index)
     {
         return None;
     }
-    direct_drawer_header(&lines, line_index)
+    direct_drawer_header(lines, line_index)
 }
 
 fn direct_drawer_header(

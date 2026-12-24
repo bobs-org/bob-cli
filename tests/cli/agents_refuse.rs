@@ -1,6 +1,7 @@
 //! `bob agents refuse` against a fixture vault: the writer pin, add,
 //! replace, clear, and byte-identical replay of the one `⚠️ AGENT:` row,
-//! `intent_digest` stability as `requests` reports it, and help.
+//! `intent_digest` stability as `requests` reports it, its peace with
+//! `bob task tidy`, and help.
 
 use crate::support::*;
 use serde_json::Value;
@@ -333,4 +334,71 @@ fn refuse_help_lists_options_alphabetically_with_short_aliases() {
     }
     assert!(help.contains("agents.writer"), "{help}");
     assert!(help.contains("⚠️ AGENT: <reason> · <fix>"), "{help}");
+}
+
+/// Two of Bob's writers once undid each other's work: tidy filed the refusal
+/// row as a note, which changed what the task seemed to ask for, so dispatch
+/// refused it again and wrote another row.
+#[test]
+fn tidy_leaves_the_refusal_row_where_refuse_wrote_it() {
+    const NOTE: &str = "\
+- [?] #task Mirror the links #agent ^mirror
+\t- ⛓️ **DEPENDS ON:** [[#^area]]
+\t- [ ] A requirement
+\t- **Notes**
+\t\t- An authored note
+- [ ] #task The area ^area
+";
+    let temp = TempDir::new("bob-cli-agents-refuse-tidy");
+    let (vault, _remote, _peer) = init_vault_sync_pair(&temp);
+    fs::write(vault.join(".gitignore"), ".bob-config.yml\nvault.lock\n")
+        .expect("ignore file");
+    fs::write(vault.join("work.md"), NOTE).expect("note");
+    git_in(&vault, ["add", "-A"]);
+    git_in(&vault, ["commit", "-q", "-m", "a blocked request"]);
+    git_in(&vault, ["push", "-q"]);
+    let base = record(&vault);
+    let refused = NOTE.replacen(
+        "^mirror\n",
+        "^mirror\n\t- ⚠️ AGENT: the task is blocked (dep) · unblock it, or \
+         remove the tag\n",
+        1,
+    );
+    for round in 0..3 {
+        let output = refuse(
+            &vault,
+            "athena",
+            PINNED,
+            &[
+                "-r",
+                "the task is blocked (dep)",
+                "-F",
+                "unblock it, or remove the tag",
+                "-f",
+                "json",
+            ],
+        );
+        assert_success(&output);
+        let action = if round == 0 { "added" } else { "unchanged" };
+        assert_eq!(json(&output)["action"], action, "round {round}");
+        assert_eq!(work(&vault), refused, "refuse, round {round}");
+
+        let tidy = bob_command()
+            .args(["task", "tidy", "-a", "-f", "json"])
+            .env("BOB_DIR", &vault)
+            .env("BOB_CONFIG_FILE", vault.join(".bob-config.yml"))
+            .env("BOB_NOW", "2026-12-14 19:05")
+            .env("TZ", "UTC")
+            .env("NO_COLOR", "1")
+            .env("HOSTNAME", "athena")
+            .env("BOB_VAULT_SYNC_LOCK_FILE", vault_sync_lock_file(&temp))
+            .env("BOB_VAULT_SYNC_STATE_FILE", vault_sync_state_file(&temp))
+            .env("XDG_CACHE_HOME", temp.path().join("cache"))
+            .output()
+            .expect("run bob task tidy");
+        assert_success(&tidy);
+        assert_eq!(json(&tidy)["changes"], serde_json::json!([]), "{round}");
+        assert_eq!(work(&vault), refused, "tidy, round {round}");
+        assert_eq!(record(&vault)["intent_digest"], base["intent_digest"]);
+    }
 }

@@ -49,7 +49,7 @@ These are never splittable, and each gets a teaching notice or code:
 | a drawer title | it opens the picker instead |
 | a task-owned `sase` fence, including any line inside it | `split_managed_line` |
 | a task's [answer](task-anatomy.md#answer) | `split_managed_line` |
-| any managed line (Depends-On, BLOCKS, LINKS, LINKED FROM, any log, a Gmail wire) | `split_managed_line` |
+| any managed line (Depends-On, BLOCKS, LINKS, LINKED FROM, any log, a Gmail wire, one of [Bob's warnings](task-anatomy.md#warnings)) | `split_managed_line` |
 | a Pomodoro line | `split_managed_line` |
 | a checked checkbox, including a hand-ticked `[x]` requirement | `split_not_splittable` |
 | a dropped `[-]` requirement | `split_not_splittable` |

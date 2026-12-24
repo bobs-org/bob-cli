@@ -60,6 +60,7 @@ pub(crate) enum AnatomyRole {
     Checklist,
     Link,
     Wire,
+    Warning,
     LogHeader,
     LogEntry,
 }
@@ -76,6 +77,7 @@ impl AnatomyRole {
             Self::Checklist => "checklist",
             Self::Link => "link",
             Self::Wire => "wire",
+            Self::Warning => "warning",
             Self::LogHeader => "log-header",
             Self::LogEntry => "log-entry",
         }
@@ -111,7 +113,7 @@ pub(crate) struct AnatomyRow {
     pub(crate) owner_line: usize,
     pub(crate) owner_state: OwnerState,
     pub(crate) role: AnatomyRole,
-    /// Kind string for `link`, `log-header`, and `log-entry` rows.
+    /// Kind string for `link`, `warning`, `log-header`, and `log-entry` rows.
     pub(crate) kind: Option<&'static str>,
     pub(crate) origin: Option<LinkOrigin>,
     /// 1 for a direct child of the owner; plus 1 per list-item ancestor.
@@ -300,6 +302,9 @@ fn row_from_direct_child(
         TaskChildKind::Drawer { .. } => make(AnatomyRole::Drawer, None, None),
         TaskChildKind::Answer => make(AnatomyRole::Answer, None, None),
         TaskChildKind::Wire => make(AnatomyRole::Wire, None, None),
+        TaskChildKind::Warning(kind) => {
+            make(AnatomyRole::Warning, Some(kind.name()), None)
+        }
         TaskChildKind::ManagedLink(link) => make(
             AnatomyRole::Link,
             Some(link_kind_name(*link)),

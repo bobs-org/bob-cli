@@ -3074,7 +3074,10 @@ fn map_promoted_anatomy(
                 map_drawer_span(span, spans[start].text, &mut sections)?;
             }
             Some(
-                AnatomyRole::Note | AnatomyRole::Wire | AnatomyRole::Checklist,
+                AnatomyRole::Note
+                | AnatomyRole::Wire
+                | AnatomyRole::Warning
+                | AnatomyRole::Checklist,
             )
             | None => {
                 push_notes(&mut sections, rebase_to_column_zero(span));

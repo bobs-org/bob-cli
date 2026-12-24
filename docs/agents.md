@@ -574,7 +574,7 @@ Each record carries:
 | `digest` | 12 hex of SHA-256 over the task line and child subtree; ordinary lines drop trailing whitespace, while direct SASE fence source bytes are framed and protected exactly |
 | `occurrence` | Zero-based index of this task among the note's identical task lines (compared as `intent_digest` reads the task line), in document order |
 | `note_revision` | 16 hex of SHA-256 over the residence note's bytes; any edit to the note changes it |
-| `intent_digest` | `digest` computed without managed `⚠️ AGENT:` child rows, the task's [answer](task-anatomy.md#answer) and its details, the task line's own trailing block ID, and agent links; equals `digest` when the block has none of them |
+| `intent_digest` | `digest` computed without managed `⚠️ AGENT:` child rows and [filed copies](#refuse) of them, the task's [answer](task-anatomy.md#answer) and its details, the task line's own trailing block ID, and agent links; equals `digest` when the block has none of them |
 | `lane`, `status_symbol` | Lane word and the raw checkbox symbol |
 | `blocked_reason` | For `blocked` only, the [blocked-marks](blocked-marks.md) key: `dep`, `prj`, `awaiting`, `repeat`, `priority`, `date`; `stale` when no reason holds; `unknown` when a `dependsOn` id matches no task |
 | `eligible` | The lane allows dispatch |
@@ -590,15 +590,17 @@ Each record carries:
 
 A `parent` that matches no note, or more than one, ends the chain with a
 warning. Note bullets exclude subtasks, requirements, wires, managed links,
-answers, and logs.
+answers, logs, [Bob's warnings](task-anatomy.md#warnings), and
+[filed copies](#refuse) of a refusal row.
 
 Read `snapshot.title_parts` followed by `snapshot.rows` to reconstruct the
 task in source order. Each row points to its parent, so a note on a
 requirement stays with that requirement. Drawers keep their spelling,
 checklists keep their check marks, and code and continuations stay with
 their owner. A subtask contributes a stub. The ordered rows exclude managed
-links, mail wires, logs, refusal rows, the task's answer, and its own SASE
-fence, including their contents.
+links, mail wires, logs, [Bob's warnings](task-anatomy.md#warnings), the
+task's answer, and its own SASE fence, including their contents, as well as
+[filed copies](#refuse) of a refusal row.
 
 Read `snapshot.relations` for the task's Depends On, Blocks, Links, and
 Linked From lines. Each line carries its authored or generated origin and
@@ -767,7 +769,8 @@ refuses the read without returning partial bytes.
 `intent_digest` is what the task asks for. Anchoring a block ID, binding an
 agent link, and writing, replacing, or clearing a managed
 `- ⚠️ AGENT: <reason> · <fix>` refusal row never change it, so the dispatch
-bridge never mistakes its own writes for new intent. Writing, editing, or
+bridge never mistakes its own writes for new intent. That includes removing
+[filed copies](#refuse) of the row. Writing, editing, or
 removing the task's answer never changes it either. Any other edit inside
 the block does. `occurrence` tells identical twin lines apart: two task
 lines are twins when they read the same once agent links and the trailing
@@ -867,6 +870,13 @@ one guarded write, planned under the vault lock against bytes read under it:
   indentation. A duplicate row is deleted, so exactly one remains.
 - **Clear.** `-c` (`--clear`) deletes the row. `-r` and `-F` may be omitted
   and are ignored.
+- **Filed copies.** Both also delete every copy of the row in the task's
+  Notes drawer. Earlier versions of
+  [`bob task tidy`](task-requirements.md#3-task-block-layout-and-the-notes-drawer)
+  filed the row there like a note when the task had a requirement. A copy is a bullet directly in the drawer that
+  reads `⚠️ AGENT: <reason> · <fix>` with nothing beneath it. It never gives
+  the row its place: with no direct row, the new one goes under the task line,
+  and the action is still `replaced` or `cleared`.
 
 A refusal row is a direct child list item whose text opens with
 `⚠️ AGENT:`. A row under a nested subtask or note belongs to it and is never

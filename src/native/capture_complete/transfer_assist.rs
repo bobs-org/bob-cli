@@ -662,8 +662,9 @@ fn load_merge_snapshot(bob_dir: &Path) -> Option<VaultSnapshot> {
 }
 
 /// Count the authored groups the merge payload planner would append after
-/// the source title. Managed links/logs are pruned; body text left outside
-/// those groups moves as one note fragment. An `adopted` answer is no note.
+/// the source title. Managed links, logs, wires, and warning rows are pruned;
+/// body text left outside those groups moves as one note fragment. An
+/// `adopted` answer is no note.
 fn moved_note_count(
     contents: &str,
     task: &note_tasks::NoteTask,

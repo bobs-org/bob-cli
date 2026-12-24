@@ -6,7 +6,7 @@ use serde::Serialize;
 
 use super::{
     attachments::Attachments,
-    is_refusal_row, list_item_body, note_lead,
+    list_item_body, note_lead,
     parts::{Metadata, Part},
     snapshot_notes, snapshot_reqs, snapshot_title, stable_key,
     strip_note_stamp, task_lane, AnatomyRole, AnatomyRow, ExportPosition,
@@ -175,7 +175,7 @@ impl Vault<'_> {
         let mut parents = HashMap::<usize, usize>::new();
         let end = note.contents[..task.block_end].lines().count();
         for index in task.line_index + 1..end {
-            if note.answers.contains(&index) {
+            if note.unasked.contains(&index) {
                 continue;
             }
             let info = &note.scan.markdown.lines[index];
@@ -202,7 +202,7 @@ impl Vault<'_> {
                         Some(req.text.as_str()),
                     )
                 }
-                Some(AnatomyRole::Note) if !is_refusal_row(line) => {
+                Some(AnatomyRole::Note) => {
                     let (stamp, signer) = note_lead(body);
                     (
                         Content::Note { stamp, signer },

@@ -20,7 +20,7 @@ use super::{
         },
         capture_drawers,
         note_stamp::task_birth_minute,
-        note_tasks::{NoteTask, NoteTaskSettings},
+        note_tasks::{self, NoteTask, NoteTaskSettings},
         req_instants,
         task_children::{self, TaskChildKind},
         task_dependencies::blocks::is_cancel_log,
@@ -29,6 +29,7 @@ use super::{
             self, EffectiveReqState, ReqExcludeCause, ReqMark, ReqNode,
             MAX_REQ_DEPTH,
         },
+        task_warning_row::filed_refusals,
     },
     edit::{
         bare, insert_lines, physical_lines, pull_ranges, rebased,
@@ -403,8 +404,10 @@ pub(crate) struct ToggleWrite {
 ///   the line and its subtree move into `NOTES`, except the last direct req
 ///   converts in place when the task keeps no `NOTES` drawer (a `^prj`
 ///   owner still files into `## Notes`, and a translated head that would
-///   be a drawer or Gmail wire refuses with `not_a_note`). A req with
-///   descendant reqs refuses: carry it or toggle them first.
+///   be a drawer, a Gmail wire, or one of Bob's warning rows refuses with
+///   `not_a_note`). So does a head that Bob would read as a refusal row that
+///   was filed. A req with descendant reqs refuses: carry it or toggle them
+///   first.
 pub(crate) fn toggle_note_req(
     contents: &str,
     target: ReqTarget<'_>,
@@ -500,6 +503,7 @@ fn req_to_note(
                     let label = match other {
                         TaskChildKind::Drawer { .. } => "drawer",
                         TaskChildKind::Wire => "Gmail wire",
+                        TaskChildKind::Warning(_) => "warning row",
                         TaskChildKind::Answer => "answer",
                         TaskChildKind::NestedTask { .. } => {
                             "nested task"
@@ -540,6 +544,15 @@ fn req_to_note(
         .ok_or_else(|| {
         WriteRefusal::new("not_a_task", "No task owns this requirement")
     })?;
+    if is_filed_refusal(&filed.updated, filed.first_line, settings) {
+        return Err(WriteRefusal::new(
+            "not_a_note",
+            format!(
+                "“{}” would be a warning row as a note — leaving it as a requirement",
+                node.semantic_text(),
+            ),
+        ));
+    }
     Ok(ToggleWrite {
         updated: restore_final_newline(contents, filed.updated),
         line_index: filed.first_line,
@@ -548,6 +561,16 @@ fn req_to_note(
         scooped: 0,
         notes_created: filed.created,
     })
+}
+
+/// Whether the line is a copy of a refusal row that Bob takes for its own.
+fn is_filed_refusal(
+    contents: &str,
+    line_index: usize,
+    settings: &NoteTaskSettings,
+) -> bool {
+    let scan = note_tasks::scan(contents, settings);
+    filed_refusals(contents, &scan).contains_key(&line_index)
 }
 
 fn note_to_req(
@@ -574,15 +597,20 @@ fn note_to_req(
     };
     match kind {
         TaskChildKind::Authored => {}
-        // Answer text below a requirement or in a drawer is a plain note.
-        TaskChildKind::Answer
+        // Answer or warning text below a requirement or in a drawer is a
+        // plain note, unless it is a refusal row that was filed.
+        TaskChildKind::Answer | TaskChildKind::Warning(_)
             if nearest_shallower_list_item_parent(
                 &lines,
                 target.line_index,
             )
             .is_some_and(|parent| {
                 find_task(contents, parent, settings).is_none()
-            }) => {}
+            }) && !is_filed_refusal(
+                contents,
+                target.line_index,
+                settings,
+            ) => {}
         // A checkbox that is no req by structure is an ordinary checklist.
         TaskChildKind::Requirement { .. } => return Err(refuse_parent()),
         _ => {

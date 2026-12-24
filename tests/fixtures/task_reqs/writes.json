@@ -2646,6 +2646,192 @@
           "\t- loose note"
         ]
       }
+    },
+    {
+      "id": "RW116",
+      "title": "insert first req files the loose note and leaves the warning row",
+      "op": "insert",
+      "blocks": [
+        "- [ ] a requirement"
+      ],
+      "source_lines": [
+        "- [ ] #task A #agent ^a",
+        "\t- ⚠️ AGENT: the task is blocked (dep) · unblock it, or remove the tag",
+        "\t- loose note"
+      ],
+      "task": 1,
+      "expect": {
+        "first_line": 2,
+        "line_count": 1,
+        "lines": [
+          "- [ ] #task A #agent ^a",
+          "\t- [ ] a requirement",
+          "\t- ⚠️ AGENT: the task is blocked (dep) · unblock it, or remove the tag",
+          "\t- **Notes**",
+          "\t\t- loose note"
+        ],
+        "notes_created": true,
+        "scooped": 1
+      }
+    },
+    {
+      "id": "RW117",
+      "title": "the note that becomes the first req files the other note, not the warning row",
+      "op": "toggle",
+      "line": 3,
+      "source_lines": [
+        "- [ ] #task A #agent ^a",
+        "\t- ⚠️ AGENT: the task is blocked (dep) · unblock it, or remove the tag",
+        "\t- first",
+        "\t- second"
+      ],
+      "expect": {
+        "depth": 1,
+        "direction": "note-to-req",
+        "line": 2,
+        "lines": [
+          "- [ ] #task A #agent ^a",
+          "\t- [ ] first",
+          "\t- ⚠️ AGENT: the task is blocked (dep) · unblock it, or remove the tag",
+          "\t- **Notes**",
+          "\t\t- second"
+        ],
+        "notes_created": true,
+        "scooped": 1
+      }
+    },
+    {
+      "id": "RW118",
+      "title": "toggle refuses a warning row as not a note",
+      "op": "toggle",
+      "line": 2,
+      "source_lines": [
+        "- [ ] #task A #agent ^a",
+        "\t- ⚠️ AGENT: the task is blocked (dep) · unblock it, or remove the tag",
+        "\t- loose note"
+      ],
+      "expect": {
+        "refused": "not_a_note"
+      }
+    },
+    {
+      "id": "RW119",
+      "title": "warning text in a drawer is an ordinary note and lifts",
+      "op": "toggle",
+      "line": 3,
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- **Notes**",
+        "\t\t- ⚠️ AGENT: ask who owns this",
+        "\t\t- stay"
+      ],
+      "expect": {
+        "depth": 1,
+        "direction": "note-to-req",
+        "line": 2,
+        "lines": [
+          "- [ ] #task A ^a",
+          "\t- [ ] ⚠️ AGENT: ask who owns this",
+          "\t- **Notes**",
+          "\t\t- stay"
+        ],
+        "notes_created": false,
+        "scooped": 0
+      }
+    },
+    {
+      "id": "RW120",
+      "title": "warning text under a req is an ordinary note and converts in place",
+      "op": "toggle",
+      "line": 3,
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- [ ] first",
+        "\t\t- ⚠️ AGENT: busy · wait"
+      ],
+      "expect": {
+        "depth": 2,
+        "direction": "note-to-req",
+        "line": 3,
+        "lines": [
+          "- [ ] #task A ^a",
+          "\t- [ ] first",
+          "\t\t- [ ] ⚠️ AGENT: busy · wait"
+        ],
+        "notes_created": false,
+        "scooped": 0
+      }
+    },
+    {
+      "id": "RW121",
+      "title": "toggle refuses the last req when it would become a warning row",
+      "op": "toggle",
+      "line": 2,
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- [ ] ⚠️ **GMAIL ROUTE:** look at the labels"
+      ],
+      "expect": {
+        "refused": "not_a_note"
+      }
+    },
+    {
+      "id": "RW122",
+      "title": "toggle refuses a req that would read as a filed refusal row",
+      "op": "toggle",
+      "line": 3,
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- [ ] first",
+        "\t- [ ] ⚠️ AGENT: busy · wait",
+        "\t- **Notes**",
+        "\t\t- stay"
+      ],
+      "expect": {
+        "refused": "not_a_note"
+      }
+    },
+    {
+      "id": "RW123",
+      "title": "a req that only starts like a refusal row files as a note",
+      "op": "toggle",
+      "line": 3,
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- [ ] first",
+        "\t- [ ] ⚠️ AGENT: ask who owns this",
+        "\t- **Notes**",
+        "\t\t- stay"
+      ],
+      "expect": {
+        "depth": 1,
+        "direction": "req-to-note",
+        "line": 5,
+        "lines": [
+          "- [ ] #task A ^a",
+          "\t- [ ] first",
+          "\t- **Notes**",
+          "\t\t- stay",
+          "\t\t- ⚠️ AGENT: ask who owns this"
+        ],
+        "notes_created": false,
+        "scooped": 0
+      }
+    },
+    {
+      "id": "RW124",
+      "title": "toggle refuses a refusal row that was filed",
+      "op": "toggle",
+      "line": 4,
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- [ ] first",
+        "\t- **Notes**",
+        "\t\t- ⚠️ AGENT: busy · wait"
+      ],
+      "expect": {
+        "refused": "not_a_note"
+      }
     }
   ],
   "stamp": "2026-11-21 14:32"

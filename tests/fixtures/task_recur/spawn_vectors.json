@@ -280,6 +280,18 @@
       "auto_link": "off",
       "used_ids": [],
       "expect": {"refusal": "task_missing"}
+    },
+    {
+      "name": "a warning row stays with the closed occurrence and is no kept note",
+      "contents": "- [ ] #task Water the beds #agent [repeat:: every day] [due:: 2026-12-16] ^beds\n\t- ⚠️ AGENT: busy · wait\n\t- a note\n",
+      "auto_link": "all",
+      "used_ids": ["beds"],
+      "expect": {
+        "contains": ["⚠️ AGENT: busy · wait", "a note"],
+        "spawn_omits": ["AGENT:"],
+        "closed_contains": ["⚠️ AGENT: busy · wait", "a note"],
+        "kept_notes": 1
+      }
     }
   ]
 }

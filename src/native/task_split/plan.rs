@@ -968,8 +968,12 @@ fn collect_candidates(
             {
                 child_kind = TaskChildKind::Authored;
             }
-            // Only a direct child is the answer; it stays with its question.
-            if child_kind == TaskChildKind::Answer {
+            // Only a direct child is the answer or a warning row. The answer
+            // stays with its question, a warning with the task it is about.
+            if matches!(
+                child_kind,
+                TaskChildKind::Answer | TaskChildKind::Warning(_)
+            ) {
                 if is_direct {
                     continue;
                 }
@@ -1160,6 +1164,7 @@ fn select_candidates(
                     TaskChildKind::ManagedLink(_)
                         | TaskChildKind::ManagedLog(_)
                         | TaskChildKind::Wire
+                        | TaskChildKind::Warning(_)
                         | TaskChildKind::SaseBlock
                 ) || raw.trim_start().starts_with("- (**")
                 {

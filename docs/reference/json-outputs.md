@@ -240,8 +240,11 @@ The original `title`, `reqs`, `notes`, and `images` keep their formats and order
 | `continuation` | The non-list line's `parts`. |
 | `subtask` | `title`, `locator`, and `lane`. The stub omits the subtask's children. |
 
-Managed link lines, mail wires, logs, agent refusals, and the direct SASE
-fence stay out of the rows along with their descendants. Inline parts
+Managed link lines, mail wires, logs, Bob's
+[warnings](../task-anatomy.md#warnings), and the direct SASE fence stay out of
+the rows along with their descendants. A refusal row that was
+[filed as a note](../agents.md#refuse) stays out as well. None of the warnings
+or filed copies is in `notes[]` either. Inline parts
 omit tags, fields, trailing block IDs, and agent links. Inline code stays
 literal.
 

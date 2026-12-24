@@ -63,7 +63,7 @@ change edits the contract and this fixture together.
 
 # Layout and writer vectors
 
-`layout.json` (`RL1`–`RL104`) and `writes.json` (`RW1`–`RW115`) pin the task
+`layout.json` (`RL1`–`RL109`) and `writes.json` (`RW1`–`RW124`) pin the task
 block layout module (`src/native/task_block_layout.rs`, contract
 `docs/task-requirements.md` §3). bob-cli owns both files; each plugin copies
 them byte for byte after updating bob-cli first. A behavior change edits the
@@ -91,6 +91,9 @@ invalid extra-info identity.
 SASE slots below an answer, its drift and `duplicate_answer` violations,
 tidy moving it with its details and never filing it into `NOTES`, and the
 loose note home below it.
+`RL105`–`RL109` pin Bob's warning rows: no violation and no tidy with one
+direct row, tidy filing loose notes around them, a warning keeping its slot in
+a reorder, and the loose note home below one.
 `RW35`, `RW58`–`RW68`, and `RW94`–`RW99` pin the Ctrl+] drawer lift: any
 recognized drawer entry becomes a req, a drawer the gesture empties loses its
 header, and the lifted entry stops at the drawer boundary and at any nonblank
@@ -117,6 +120,11 @@ empty fence).
 `RW111`–`RW115` pin the writers beside an answer: the first-req scoop leaves
 it, Ctrl+] refuses it, its details, and a requirement that would become one,
 and a new SASE block lands below it.
+`RW116`–`RW124` pin the writers beside a warning row: both first-req scoops
+leave it, Ctrl+] refuses it and a requirement that would become one, and the
+same text deeper in the block toggles like any note. A refusal row that was
+filed into `NOTES` (a leaf in the exact written form) refuses with
+`not_a_note`, as does a requirement that would read as one there.
 
 ## `layout.json`
 

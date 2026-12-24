@@ -65,7 +65,8 @@ pub(crate) fn find_block(
 
 /// Line index at which a new empty block inserts: after the leading
 /// run of managed direct-child subtrees (Depends-On, BLOCKS, LINKS /
-/// LINKED FROM, CANCEL LOG, the answer, Schedule / Work / Rotten logs).
+/// LINKED FROM, CANCEL LOG, the answer, Gmail wires, Bob's warning rows,
+/// Schedule / Work / Rotten logs).
 pub(crate) fn insertion_index(lines: &[String], row_index: usize) -> usize {
     let contents = join_lines(lines);
     let spans = line_spans(&contents);
@@ -230,6 +231,16 @@ mod tests {
             "\t- My note\n",
         ));
         assert_eq!(insertion_index(&lines, 0), 4);
+    }
+
+    #[test]
+    fn a_new_block_lands_below_a_warning_row() {
+        let lines = note(concat!(
+            "- [*] #task **0800-0815** Swings #agent ^swings\n",
+            "\t- ⚠️ AGENT: busy · wait\n",
+            "\t- My note\n",
+        ));
+        assert_eq!(insertion_index(&lines, 0), 2);
     }
 
     #[test]

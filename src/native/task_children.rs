@@ -8,6 +8,7 @@ use super::{
     markdown,
     note_tasks::{self, NoteTask, NoteTaskSettings},
     sase_opener, task_answer, task_dependencies, task_relations, task_reqs,
+    task_warning_row::{self, WarningKind},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +37,11 @@ pub(crate) enum TaskChildKind {
     /// check: only a direct child of a task is an answer, so a caller that
     /// classifies deeper lines treats this kind as [`Self::Authored`] there.
     Answer,
+    /// One of Bob's warning rows ([`task_warning_row`]). It keeps its slot
+    /// and is never filed. Like [`Self::Answer`], this is a single-line check:
+    /// only a direct child of a task is one, and the same text deeper is a
+    /// note.
+    Warning(WarningKind),
     /// One direct SASE recipe fence opener. Body and closer lines belong to
     /// the fence and never appear as separate children; the opener carries
     /// the whole bounded extent through the layout module.
@@ -66,7 +72,10 @@ impl TaskChildKind {
     pub(crate) fn is_managed(&self) -> bool {
         matches!(
             self,
-            Self::Wire | Self::ManagedLink(_) | Self::ManagedLog(_)
+            Self::Wire
+                | Self::Warning(_)
+                | Self::ManagedLink(_)
+                | Self::ManagedLog(_)
         )
     }
 }
@@ -147,6 +156,10 @@ pub(crate) fn classify_task_child_with_filter_and_gmail_folder(
 
     if task_answer::is_answer_text(line) {
         return TaskChildKind::Answer;
+    }
+
+    if let Some(kind) = task_warning_row::warning_kind(line) {
+        return TaskChildKind::Warning(kind);
     }
 
     if is_gmail_wire_bullet_in_folder(line, gmail_folder) {

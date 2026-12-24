@@ -16,7 +16,9 @@
 //!
 //! Gmail's direct link-only wire is a managed child pinned to its authored
 //! slot. Tidy and first-req scoops leave it in place; merge keeps it with the
-//! source task so its watch remains intact. The SASE block keeps its exact
+//! source task so its watch remains intact. Bob's own warning rows
+//! ([`task_warning_row`][crate::native::task_warning_row]) are pinned the
+//! same way. The SASE block keeps its exact
 //! fence extent (not the generic through-next-sibling extent) and never
 //! counts as authored prose, a note home, or scoopable content.
 //! `set_sase_block` and `clear_sase_block` write that zone.
@@ -207,6 +209,12 @@ impl BlockChild {
         matches!(self.kind, TaskChildKind::Authored)
     }
 
+    /// A Bob-managed child that stays in whatever slot it has: a Gmail wire
+    /// or a warning row.
+    fn keeps_its_slot(&self) -> bool {
+        matches!(self.kind, TaskChildKind::Wire | TaskChildKind::Warning(_))
+    }
+
     pub(crate) fn is_notes_drawer(&self) -> bool {
         matches!(
             &self.kind,
@@ -323,6 +331,7 @@ pub(crate) fn zone_of(kind: &TaskChildKind) -> Zone {
         TaskChildKind::Requirement { .. } => Zone::Reqs,
         TaskChildKind::Authored
         | TaskChildKind::Wire
+        | TaskChildKind::Warning(_)
         | TaskChildKind::NestedTask { .. } => Zone::Authored,
         TaskChildKind::Drawer { .. } => Zone::Drawers,
         TaskChildKind::ManagedLog(_) => Zone::Logs,
@@ -644,14 +653,14 @@ fn sort_key(child: &BlockChild) -> (u8, u8) {
 }
 
 /// Child positions (into [`TaskBlock::children`]) in canonical order: a
-/// stable sort, so authored order survives inside each zone. Gmail wires
-/// and unclosed SASE fences keep their authored slot.
+/// stable sort, so authored order survives inside each zone. Gmail wires,
+/// warning rows, and unclosed SASE fences keep their slot.
 pub(crate) fn desired_order(
     block: &TaskBlock,
     index: &MarkdownIndex,
 ) -> Vec<usize> {
     desired_order_with(block, |child| {
-        matches!(child.kind, TaskChildKind::Wire)
+        child.keeps_its_slot()
             || (matches!(child.kind, TaskChildKind::SaseBlock)
                 && index.fences.iter().any(|fence| {
                     fence.open_line == child.line && fence.close_line.is_none()
@@ -701,9 +710,9 @@ pub(crate) fn layout_violations(
     let mut highest: Option<(u8, u8)> = None;
     let mut answered = false;
     for child in &block.children {
-        // Wires are Bob-managed, but their authored direct-child slot is
-        // pinned. They do not participate in ordering violations.
-        if matches!(child.kind, TaskChildKind::Wire) {
+        // Wires and warning rows are Bob-managed, but their direct-child slot
+        // is pinned. They do not participate in ordering violations.
+        if child.keeps_its_slot() {
             continue;
         }
         let key = sort_key(child);

@@ -24,11 +24,11 @@ use crate::native::{
     },
     projects::{parse_frontmatter, sase_project},
     task_block_layout::render_sase_fence_lines,
-    task_warning_row,
+    task_warning_row::{self, WarningKind},
 };
 
 /// Opens the managed row that says why a note's tags were not followed.
-pub(crate) const ROUTE_WARNING_MARKER: &str = "⚠️ **KEEP ROUTE:**";
+pub(crate) const ROUTE_WARNING_MARKER: &str = WarningKind::KeepRoute.marker();
 
 /// What Bob makes of one note's tags.
 #[derive(Debug, Clone, PartialEq, Eq)]

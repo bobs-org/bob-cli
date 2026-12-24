@@ -1202,6 +1202,93 @@ fn image_export_keeps_owned_note_and_embed_positions_and_is_bounded() {
     assert_eq!(error.code, "image_too_large");
 }
 
+/// Bob's own rows are not part of a request, and neither is a refusal row
+/// that tidy once filed as a note. Other notes that start like one are.
+#[test]
+fn a_snapshot_leaves_out_warning_rows_and_filed_refusals() {
+    let vault = Fixture::writer();
+    let filed = "\t\t- ⚠️ AGENT: busy · wait\n";
+    let with = |filed: &str| {
+        format!(
+            concat!(
+                "- [?] #task Mirror #agent ^mirror\n",
+                "\t- ⚠️ AGENT: busy · wait\n",
+                "\t- ⚠️ **GMAIL ROUTE:** `#/x` unknown ![[img/x.png]]\n",
+                "\t- ⚠️ **KEEP ROUTE:** No project\n",
+                "\t- [ ] First\n",
+                "\t- **Notes**\n",
+                "\t\t- Before\n",
+                "{filed}",
+                "\t\t- After ![[img/a.png]]\n",
+                "\t\t- ⚠️ AGENT: ask who owns this\n",
+            ),
+            filed = filed,
+        )
+    };
+    for path in ["img/a.png", "img/x.png"] {
+        vault.write(path, "image");
+    }
+    vault.write("work.md", &with(""));
+    let clean = vault.one("work:mirror");
+    vault.write("work.md", &with(filed));
+    let request = vault.one("work:mirror");
+    assert_eq!(request.intent_digest, clean.intent_digest);
+    assert_ne!(request.digest, clean.digest);
+    let snapshot = serde_json::to_value(&request.snapshot).unwrap();
+    let texts: Vec<_> = snapshot["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|note| note["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            "Before",
+            "After ![[img/a.png]]",
+            "⚠️ AGENT: ask who owns this"
+        ]
+    );
+    let roles: Vec<_> = snapshot["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| (row["role"].as_str().unwrap(), row["id"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        roles,
+        [
+            ("req", "r1"),
+            ("drawer", "r2"),
+            ("note", "r3"),
+            ("note", "r4"),
+            ("note", "r5"),
+        ]
+    );
+    // The image is on the second note, in the ninth line of the file.
+    assert_eq!(request.snapshot.images, ["img/a.png"]);
+    for kind in [ExportKind::Image, ExportKind::Attachment] {
+        let (_, _, image) = kind
+            .read(
+                &vault.dir.path().join("vault"),
+                "agents",
+                "work:mirror",
+                &request.digest,
+                1,
+            )
+            .expect("the image of the second note");
+        assert_eq!(
+            image.positions,
+            [super::requests::ExportPosition {
+                owner_kind: "note",
+                owner_position: 2,
+                embed_position: 1,
+                line: 9,
+            }]
+        );
+    }
+}
+
 #[test]
 fn image_export_rejects_stale_digests_bad_indexes_and_unsafe_targets() {
     let vault = Fixture::writer();

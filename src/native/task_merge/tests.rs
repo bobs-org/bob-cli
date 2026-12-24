@@ -1701,6 +1701,31 @@ fn authored_payload_moves_while_managed_history_stays_on_source() {
 }
 
 #[test]
+fn a_warning_row_stays_with_the_source_and_is_no_moved_note() {
+    let snapshot = snapshot(&[
+        (
+            "src.md",
+            concat!(
+                "- [ ] #task Source ^src\n",
+                "\t- ⚠️ AGENT: busy · wait\n",
+                "\t- Authored note\n",
+                "\t- ⚠️ **KEEP ROUTE:** No project\n",
+            ),
+        ),
+        ("dest.md", "- [ ] #task Target ^target\n"),
+    ]);
+    let plan = prepare(
+        &snapshot,
+        &request(&["src:src"], MergeContainer::Task(locator("dest:target"))),
+    )
+    .expect("warning rows remain on source");
+    let merged = post(&plan, "dest.md");
+    assert!(merged.contains("\t\t- Authored note\n"), "{merged}");
+    assert!(!merged.contains("⚠️"), "{merged}");
+    assert_eq!(plan.sources[0].moved_notes, 1);
+}
+
+#[test]
 fn payload_moves_unwrapped_authored_bytes_around_managed_logs() {
     let paragraph_only = snapshot(&[
         (

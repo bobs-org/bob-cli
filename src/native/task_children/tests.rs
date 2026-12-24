@@ -60,6 +60,20 @@ fn classifies_managed_links_logs_drawers_and_nested_tasks() {
         ("\t- \u{1F170} **ANSWER:**", TaskChildKind::Answer),
         ("\t- **ANSWER:** Yes.", TaskChildKind::Authored),
         (
+            "\t- ⚠️ AGENT: busy · wait",
+            TaskChildKind::Warning(WarningKind::Agent),
+        ),
+        (
+            "\t- ⚠️ **GMAIL ROUTE:** `#/x` unknown note",
+            TaskChildKind::Warning(WarningKind::GmailRoute),
+        ),
+        (
+            "\t- ⚠️ **KEEP ROUTE:** No project",
+            TaskChildKind::Warning(WarningKind::KeepRoute),
+        ),
+        ("\t- ⚠️ Careful", TaskChildKind::Authored),
+        ("\t- ⚠️ AGENT busy", TaskChildKind::Authored),
+        (
             "\t- [[mail/2026/thread.md|✉️ Reply thread]]",
             TaskChildKind::Wire,
         ),
@@ -109,6 +123,7 @@ fn only_link_only_mail_bullets_are_managed_wires() {
     );
 
     assert!(TaskChildKind::Wire.is_managed());
+    assert!(TaskChildKind::Warning(WarningKind::Agent).is_managed());
     assert!(TaskChildKind::ManagedLog(ManagedLogKind::Reopen).is_managed());
 }
 

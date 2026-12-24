@@ -58,7 +58,8 @@ keeps it right.
 
 These are **never** reqs:
 
-- a checkbox under a note, a drawer, a managed link line, a Gmail wire, or a log;
+- a checkbox under a note, a drawer, a managed link line, a Gmail wire, one of
+  Bob's warnings, or a log;
 - a checkbox in a notebook, a Pomodoro row, a bank row, a fence, or a quote;
 - any line that carries `#task`. A nested `#task` child is a **subtask**,
   which is the existing contract term (`subtasks`, `open_subtask`). It starts
@@ -147,7 +148,8 @@ The zones, in order:
    content.
 5. **Reqs.** Each req moves with its whole subtree.
 6. **Authored.** Loose notes and nested `#task` subtasks, in authored order.
-   A direct Gmail wire is managed and pinned in its existing direct-child slot.
+   A direct Gmail wire and each of [Bob's warnings](task-anatomy.md#warnings) is
+   managed and pinned in its existing direct-child slot.
 7. **Drawers.** `NOTES` comes first on every task (writers create
    `- **Notes**`; an existing bold Notes header is reused as-is), then the
    other drawers in authored order.
@@ -164,6 +166,11 @@ The zones, in order:
   it as a managed line, and task merge keeps it with the source task so the
   Gmail watch remains attached. A child checkbox under the wire is a checklist,
   not a requirement. Other link-only bullets remain notes.
+- One of [Bob's warnings](task-anatomy.md#warnings) is a direct child too, and is
+  treated the same way: no first-req scoop or tidy files it into `NOTES`, tidy
+  pins it in its slot, task split refuses it, and task merge keeps it with the
+  source task. The writer that put it there replaces or removes it. The same
+  text deeper in the block is a note.
 - A direct `sase` fence is one recipe child: the opener line carries the
   whole bounded extent, body and closer lines carry no rows, and the block
   never counts as authored prose. First-req scoops never file it into
@@ -184,7 +191,7 @@ keeps its notes in a `NOTES` drawer:
 
 - The gesture that gives a task its **first** req files that task's loose
   direct notes into `NOTES` in the same write. Only the task's own notes
-  move, never the answer or notes attached to reqs or Gmail wires, and nested
+  move, never the answer, a warning, or notes attached to reqs or Gmail wires, and nested
   `#task` subtasks stay where they are. The write is previewed in capture and is one undo step in
   Obsidian. This is the "first-req scoop".
 - Later Bob-written notes to a req-owning task file into `NOTES`. A capture
@@ -272,8 +279,8 @@ rewritten. It:
    A direct `sase` fence is never a loose note, including on a `^prj` owner;
 2. moves whole child subtrees into their zones, with a stable sort so authored
    order survives inside each zone and `NOTES` leads the drawers on every
-   task. Zero-req notes stay loose. Gmail wires keep their existing
-   direct-child slot and do not participate in zone order. An unclosed
+   task. Zero-req notes stay loose. Gmail wires and Bob's warnings keep their
+   existing direct-child slot and do not participate in zone order. An unclosed
    SASE fence is pinned the same way, so moving it cannot swallow a later
    sibling;
 3. rewrites a valid owned SASE fence into canonical form even when zone order
@@ -378,7 +385,7 @@ in the same draft use the task's `NOTES` drawer.
 | `req_not_dropped` | Restore on a pending req: the owner's Ctrl+Enter copy.                    |
 | `req_has_nested`  | Toggle to a note on a req with nested reqs.                               |
 | `req_parent`      | Toggle under a note, a managed line, a checklist that is no req, or a drawer-shaped bullet that is not a recognized task drawer. |
-| `not_a_note`      | Toggle on a drawer header, a nested task, or a managed line; or the last req whose translated head would be a drawer or Gmail wire as a note. |
+| `not_a_note`      | Toggle on a drawer header, a nested task, or a managed line; the last req whose translated head would be a drawer, a Gmail wire, or one of Bob's warnings as a note; or a [refusal row that was filed](agents.md#refuse) into `NOTES`, and a req that would read as one there. |
 | `req_depth`       | A write that would nest beyond `MAX_REQ_DEPTH`.                           |
 | `req_state`       | Insert of a block that is not an open `- [ ]` req.                        |
 | `req_empty`       | Insert with nothing to insert.                                            |
@@ -890,7 +897,8 @@ and `vault-migration` phases.)
   nested tasks, mixed indentation, drawers, fenced lookalikes, and a
   req-owning `^prj` task's `## Notes` home (`RL53`–`RL61`), including bold
   `**Notes**` drawer reuse (`RL61`), the answer's slot, drift, duplicate, and
-  tidy (`RL89`–`RL104`), and SASE zone tidy
+  tidy (`RL89`–`RL104`), Bob's warnings keeping their slot (`RL105`–`RL109`),
+  and SASE zone tidy
   (`RL76`–`RL88`): bullet and mixed-case canonicalization, empty hostless
   omission, empty named-machine keep, invalid extra-info identity, unclosed
   pinning, first-req and `^prj` scoops that leave the recipe, and
@@ -909,6 +917,8 @@ and `vault-migration` phases.)
   clear, empty omission, `sase_invalid`, first-req insert around a recipe, and
   a bullet-opener toggle refusal, and named-machine set are `RW100`–`RW110`.
   First-req insert, toggle, and SASE set beside an answer are `RW111`–`RW115`.
+  First-req scoops and toggles beside one of Bob's warnings, and on a refusal
+  row that was filed, are `RW116`–`RW124`.
 - **SP32–SP50, SP75–SP77** (`tests/fixtures/task_split/vectors.json`):
   carry — `[>]` stubs (keeping a valid req birth minute), whole-branch moves
   with rebased depth, the NOTES rule on the new task, move maps, daily-note

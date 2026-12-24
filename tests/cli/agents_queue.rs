@@ -517,6 +517,86 @@ fn a_refusal_comes_changes_and_goes() {
     assert_eq!(mac.read("garden.md"), GARDEN);
 }
 
+/// `bob task tidy` once filed refusal rows as notes. Dispatch cleans up after
+/// it from a server too, and both machines have to agree what the task asks
+/// for while the copies are still there.
+#[test]
+fn a_filed_refusal_goes_with_the_next_answer() {
+    let fleet = fleet("filed-refusal");
+    let (mac, athena) = (&fleet.mac, &fleet.athena);
+    let beds = "garden.md#^water-beds";
+    let row = "⚠️ AGENT: busy · remove the tag";
+    let garden = |direct: &str, notes: &str| {
+        GARDEN.replace(
+            "^water-beds\n",
+            &format!(
+                "^water-beds\n{direct}\t- [ ] Both beds\n\t- **Notes**\n\
+                 \t\t- Early\n{notes}"
+            ),
+        )
+    };
+    let copies = format!("\t\t- {row}\n\t\t- {row}\n");
+    let clean = garden("", "");
+    let shown = garden(&format!("\t- {row}\n"), "");
+    let start = |text: &str| {
+        mac.write("garden.md", text);
+        mac.sync();
+        athena.sync();
+    };
+    let deliver = || {
+        athena.sync();
+        mac.sync();
+        assert!(items(&mac.conflicts()).is_empty(), "{:#}", mac.conflicts());
+        mac.read("garden.md")
+    };
+    start(&clean);
+    let intent = request(athena, "Water the beds")["intent_digest"].clone();
+    let set = refusal(beds, "busy");
+    let clear = ["refuse", "-t", beds, "-c", "-o", "dispatch"];
+
+    for (args, action, after) in [
+        (&set[..], "replaced", &shown),
+        (&clear[..], "cleared", &clean),
+    ] {
+        start(&garden("", &copies));
+        let record = request(athena, "Water the beds");
+        assert_eq!(record["intent_digest"], intent);
+        assert_eq!(record["snapshot"]["notes"].as_array().unwrap().len(), 1);
+        let answer = agents(athena, args);
+        assert_eq!(answer["queued"], true);
+        assert_eq!(answer["action"], action);
+        assert_eq!(answer["intent_digest"], intent);
+        // What is queued is what the server reads, and it is not asked twice.
+        assert_eq!(agents(athena, args)["action"], "unchanged");
+        assert_eq!(request(athena, "Water the beds")["intent_digest"], intent);
+        assert_eq!(&deliver(), after);
+        athena.sync();
+        mac.sync();
+        assert_eq!(&mac.read("garden.md"), after, "nothing comes twice");
+        assert_eq!(agents(athena, args)["action"], "unchanged");
+    }
+
+    // Tidy on the Mac moved the row in the meantime: nobody edited the task.
+    start(&shown);
+    agents(athena, &refusal(beds, "still busy"));
+    mac.write("garden.md", &garden("", &copies));
+    assert_eq!(deliver(), shown.replace("busy", "still busy"));
+
+    // Somebody did edit the task.
+    start(&garden("", &copies));
+    agents(athena, &set);
+    let edited = garden("", &format!("{copies}\t\t- Not at noon\n"));
+    mac.write("garden.md", &edited);
+    athena.sync();
+    mac.sync();
+    assert_eq!(mac.read("garden.md"), edited);
+    let report = mac.conflicts();
+    assert!(
+        text(only(&report), "reason").contains("was edited before"),
+        "{report:#}"
+    );
+}
+
 #[test]
 fn a_note_that_only_machines_changed_still_takes_the_claim() {
     let fleet = fleet("machines");

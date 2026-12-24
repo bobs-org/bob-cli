@@ -48,7 +48,9 @@ pub(crate) fn refuse_command() -> ClapCommand {
              as a direct child of a requested task, in one guarded write \
              under the vault lock. A new row goes directly under the task \
              line; an existing row is replaced in place and any duplicate \
-             is deleted, so exactly one remains. --clear deletes it. A \
+             is deleted, so exactly one remains. --clear deletes it. Both \
+             also delete copies of the row that an older 'bob task tidy' \
+             filed into the task's Notes drawer. A \
              replay is a byte-identical no-op. The task line, its tags, \
              its lane, and every other row never change, so the task's \
              intent_digest stays the same; a row under a nested subtask \

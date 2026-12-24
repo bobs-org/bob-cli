@@ -20,10 +20,8 @@ use std::{collections::HashMap, ops::Range};
 
 use super::{
     agent_tags::{self, AGENT_TAG},
-    agents::requests::{is_refusal_row, Lane},
+    agents::requests::Lane,
     capture::{line_spans, list_item_body},
-    gkeep::route::ROUTE_WARNING_MARKER as KEEP_ROUTE_MARKER,
-    gmail::sync::health::ROUTE_WARNING_MARKER as GMAIL_ROUTE_MARKER,
     markdown::{strictly_closed_frontmatter_end, MarkdownIndex},
     note_stamp::strip_note_stamp,
     note_tasks::{
@@ -31,6 +29,7 @@ use super::{
     },
     task_anatomy::{self, AnatomyRole, AnatomyRow},
     task_reqs::{self, EffectiveReqState, ReqMark, ReqNode},
+    task_warning_row::warning_kind,
 };
 use mask::{Comment, MaskedLine};
 
@@ -367,8 +366,8 @@ impl<'a> Scopes<'a> {
                     parent.scope.beneath(TodoKind::Checklist)
                 }
             }
-            // Answers, managed links, wires, and logs, with everything under
-            // them.
+            // Answers, managed links, wires, warning rows, and logs, with
+            // everything under them.
             Some(_) => Scope::Dead,
             // A quote is somebody else's words.
             None if !self.scan.markdown.lines[index].live => Scope::Dead,
@@ -404,14 +403,10 @@ impl<'a> Scopes<'a> {
     }
 }
 
-/// Bob's own warning rows: an agent refusal, or a Gmail or Keep route
-/// warning.
+/// Bob's own warning text, wherever it sits: an agent refusal, or a Gmail or
+/// Keep route warning.
 fn is_bob_warning(line: &str) -> bool {
-    is_refusal_row(line)
-        || list_item_body(line).is_some_and(|body| {
-            body.starts_with(GMAIL_ROUTE_MARKER)
-                || body.starts_with(KEEP_ROUTE_MARKER)
-        })
+    warning_kind(line).is_some()
 }
 
 /// A list row's checkbox mark and the text after the box.

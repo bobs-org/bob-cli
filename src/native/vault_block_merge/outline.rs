@@ -474,6 +474,7 @@ impl Builder<'_> {
                 }
                 TaskChildKind::Answer
                 | TaskChildKind::Authored
+                | TaskChildKind::Warning(_)
                 | TaskChildKind::SaseBlock
                 | TaskChildKind::NestedTask { .. } => Role::Plain,
             };

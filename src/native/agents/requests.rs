@@ -62,6 +62,7 @@ use crate::native::{
     task_reqs::{self, ReqNode},
     task_status_hooks::{self, TaskStatusType},
     task_todos::{self, TaskTodos, TodoItem},
+    task_warning_row::{filed_refusals, warning_kind, WarningKind},
     vault_cache::{self, CacheError},
     vault_links::{LinkResolution, NoteIndex, VaultLinkResolver},
 };
@@ -78,7 +79,7 @@ pub(crate) const REVISION_LEN: usize = 16;
 /// The marker that opens a managed agent refusal row, the one child bullet
 /// `- ⚠️ AGENT: <reason> · <fix>` the dispatch bridge writes under a task
 /// it refused. Such rows never count as intent ([`intent_digest`]).
-pub(crate) const AGENT_REFUSAL_MARKER: &str = "⚠️ AGENT:";
+pub(crate) const AGENT_REFUSAL_MARKER: &str = WarningKind::Agent.marker();
 
 /// Longest `parent` chain walked before the walk stops (cycle guard).
 const MAX_CHAIN_DEPTH: usize = 16;
@@ -487,7 +488,8 @@ pub(crate) fn block_digest(
 
 /// The digest of what the task asks for: [`block_digest`] computed after
 /// dropping managed refusal rows ([`AGENT_REFUSAL_MARKER`]) from the
-/// subtree and reading the task line as its [`intent_line`] (its own
+/// subtree, the copies of one filed into a Notes drawer
+/// ([`filed_refusals`]) included, and reading the task line as its [`intent_line`] (its own
 /// trailing block ID and its agent links removed). Answers and everything
 /// beneath them are dropped too. Anchoring a block ID, binding a link, or
 /// writing, replacing, or clearing a refusal row or an answer never changes
@@ -502,6 +504,7 @@ pub(crate) fn intent_digest(
     let task_lines: HashSet<usize> =
         scan.tasks().iter().map(|task| task.line_index).collect();
     let answers = answer_lines(&contents.lines().collect::<Vec<_>>(), scan);
+    let filed = filed_refusals(contents, scan);
     let mut lines: Vec<String> = Vec::new();
     for (index, line) in block_lines(contents, task).into_iter().enumerate() {
         if index == 0 {
@@ -511,6 +514,7 @@ pub(crate) fn intent_digest(
                 agents_folder,
             ));
         } else if !answers.contains(&(task.line_index + index))
+            && !filed.contains_key(&(task.line_index + index))
             && !is_managed_refusal_row(
                 line,
                 task.line_index + index,
@@ -605,8 +609,7 @@ pub(crate) fn intent_line(
 /// A managed refusal row: a list item whose body opens with
 /// [`AGENT_REFUSAL_MARKER`].
 pub(crate) fn is_refusal_row(line: &str) -> bool {
-    list_item_body(line)
-        .is_some_and(|body| body.starts_with(AGENT_REFUSAL_MARKER))
+    warning_kind(line) == Some(WarningKind::Agent)
 }
 
 /// The first [`REVISION_LEN`] hex of SHA-256 over a note's bytes.
@@ -1813,8 +1816,9 @@ struct NoteView<'c> {
     anatomy: Vec<AnatomyRow>,
     reqs: Vec<ReqNode>,
     todos: OnceCell<Vec<TaskTodos>>,
-    /// Lines of every answer: never part of what a request asks for.
-    answers: BTreeSet<usize>,
+    /// Lines that no request asks for, whatever their role: every answer, and
+    /// every refusal row that was filed as a note.
+    unasked: BTreeSet<usize>,
 }
 
 impl<'c> NoteView<'c> {
@@ -1825,9 +1829,11 @@ impl<'c> NoteView<'c> {
         let anatomy =
             task_anatomy::anatomy_for_note(&lines, &scan, &reqs, settings);
         let lines: Vec<&str> = lines.iter().map(|line| line.text).collect();
+        let mut unasked = answer_lines(&lines, &scan);
+        unasked.extend(filed_refusals(contents, &scan).into_keys());
         Self {
             contents,
-            answers: answer_lines(&lines, &scan),
+            unasked,
             lines,
             scan,
             anatomy,
@@ -1857,13 +1863,13 @@ impl<'c> NoteView<'c> {
     }
 
     /// The rows a request on the task at `task_line` carries: everything it
-    /// owns except its answer.
+    /// owns except its answer and filed refusal rows.
     fn request_rows(&self, task_line: usize) -> Vec<&AnatomyRow> {
         self.anatomy
             .iter()
             .filter(|row| {
                 row.owner_line == task_line
-                    && !self.answers.contains(&row.line_index)
+                    && !self.unasked.contains(&row.line_index)
             })
             .collect()
     }

@@ -18,6 +18,10 @@
 //! [`intent_digest`] is the same before and after. A row under a nested
 //! child belongs to that child and is never touched.
 //!
+//! `bob task tidy` once took these rows for loose notes and filed them into
+//! the task's Notes drawer. Such a copy still counts as the task's row
+//! ([`filed_refusals`]): every write deletes it, and the digest skips it.
+//!
 //! Reason and fix text is rendered inert at the write boundary, like every
 //! other agent-authored string.
 
@@ -29,7 +33,8 @@ use crate::native::{
     gmail::body::inert_single_line,
     note_tasks::{self, NoteTask, NoteTaskSettings},
     task_block_layout::child_indent,
-    task_children, task_warning_row,
+    task_children,
+    task_warning_row::{self, filed_refusals, REASON_FIX_SEPARATOR},
 };
 
 use super::{
@@ -40,9 +45,6 @@ use super::{
     },
     store::{AgentsError, AgentsVault},
 };
-
-/// Separates the reason from the fix inside a refusal row.
-pub(crate) const REASON_FIX_SEPARATOR: &str = " · ";
 
 /// Raw `bob agents refuse` input.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,7 +158,7 @@ pub(crate) fn plan_refuse(
             message,
         ));
     }
-    let had_row = !refusal_rows(contents, task, settings).is_empty();
+    let had_row = !ShownRows::read(contents, task, settings).is_empty();
     let action = match (changed, row.is_some(), had_row) {
         (false, _, _) => RefuseAction::Unchanged,
         (true, true, false) => RefuseAction::Added,
@@ -198,6 +200,37 @@ pub(crate) fn plan_refuse(
     })
 }
 
+/// Where a note shows `task`'s refusal, as zero-based lines in document
+/// order.
+struct ShownRows {
+    /// Direct children of the task. The first one keeps its place.
+    direct: Vec<usize>,
+    /// Copies in its Notes drawer. None of them stays.
+    filed: Vec<usize>,
+}
+
+impl ShownRows {
+    fn read(
+        contents: &str,
+        task: &NoteTask,
+        settings: &NoteTaskSettings,
+    ) -> Self {
+        let scan = note_tasks::scan(contents, settings);
+        Self {
+            direct: refusal_rows(contents, task, settings),
+            filed: filed_refusals(contents, &scan)
+                .into_iter()
+                .filter(|&(_, owner)| owner == task.line_index)
+                .map(|(line, _)| line)
+                .collect(),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.direct.is_empty() && self.filed.is_empty()
+    }
+}
+
 /// `contents` with `row` as the only refusal row of `task`, or with none.
 pub(crate) fn show_row(
     contents: &str,
@@ -205,9 +238,9 @@ pub(crate) fn show_row(
     settings: &NoteTaskSettings,
     row: Option<&str>,
 ) -> String {
-    let rows = refusal_rows(contents, task, settings);
+    let rows = ShownRows::read(contents, task, settings);
     let wanted = row.map(|row| {
-        let indent = match rows.first() {
+        let indent = match rows.direct.first() {
             Some(&at) => {
                 let line = logical_lines(contents)[at];
                 line[..leading_indent_len(line)].to_owned()
@@ -219,7 +252,8 @@ pub(crate) fn show_row(
     task_warning_row::edit_rows(
         contents,
         task.line_index,
-        &rows,
+        &rows.direct,
+        &rows.filed,
         wanted.as_deref(),
     )
     .unwrap_or_else(|| contents.to_owned())

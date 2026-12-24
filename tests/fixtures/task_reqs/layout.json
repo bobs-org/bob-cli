@@ -995,6 +995,20 @@
       ],
       "task": 1,
       "expect": []
+    },
+    {
+      "id": "RL105",
+      "title": "a warning row above the managed links is no violation",
+      "source_lines": [
+        "- [?] #task Mirror the links #agent [dependsOn:: area] ^mirror",
+        "\t- ⚠️ AGENT: the task is blocked (dep) · unblock it, or remove the tag",
+        "\t- ⛓️ **DEPENDS ON:** [[#^area]]",
+        "\t- [ ] A requirement",
+        "\t- **Notes**",
+        "\t\t- An authored note"
+      ],
+      "task": 1,
+      "expect": []
     }
   ],
   "tidy": [
@@ -1853,6 +1867,75 @@
         "notes_filed": 1,
         "notes_created": true
       }
+    },
+    {
+      "id": "RL106",
+      "title": "a task with a requirement and a warning row is already tidy",
+      "source_lines": [
+        "- [?] #task Mirror the links #agent [dependsOn:: area] ^mirror",
+        "\t- ⚠️ AGENT: the task is blocked (dep) · unblock it, or remove the tag",
+        "\t- ⛓️ **DEPENDS ON:** [[#^area]]",
+        "\t- [ ] A requirement",
+        "\t- **Notes**",
+        "\t\t- An authored note"
+      ],
+      "task": 1,
+      "expect": null
+    },
+    {
+      "id": "RL107",
+      "title": "loose notes are filed and warning rows are not",
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- ⚠️ AGENT: the task is blocked (dep) · unblock it, or remove the tag",
+        "\t- [ ] a requirement",
+        "\t- loose note",
+        "\t- ⚠️ **KEEP ROUTE:** No project \"bbo\"",
+        "\t\t- a detail",
+        "\t- ⚠️ **GMAIL ROUTE:** `#/job` unknown note",
+        "\t- another note"
+      ],
+      "task": 1,
+      "expect": {
+        "lines": [
+          "- [ ] #task A ^a",
+          "\t- ⚠️ AGENT: the task is blocked (dep) · unblock it, or remove the tag",
+          "\t- [ ] a requirement",
+          "\t- ⚠️ **KEEP ROUTE:** No project \"bbo\"",
+          "\t\t- a detail",
+          "\t- ⚠️ **GMAIL ROUTE:** `#/job` unknown note",
+          "\t- **Notes**",
+          "\t\t- loose note",
+          "\t\t- another note"
+        ],
+        "moves": 0,
+        "notes_filed": 2,
+        "notes_created": true
+      }
+    },
+    {
+      "id": "RL108",
+      "title": "a warning row keeps its slot while the rows around it are reordered",
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- **Future Work**",
+        "\t\t- later",
+        "\t- ⚠️ AGENT: the task is blocked (dep) · unblock it, or remove the tag",
+        "\t- loose note"
+      ],
+      "task": 1,
+      "expect": {
+        "lines": [
+          "- [ ] #task A ^a",
+          "\t- loose note",
+          "\t- ⚠️ AGENT: the task is blocked (dep) · unblock it, or remove the tag",
+          "\t- **Future Work**",
+          "\t\t- later"
+        ],
+        "moves": 2,
+        "notes_filed": 0,
+        "notes_created": false
+      }
     }
   ],
   "note_homes": [
@@ -2100,6 +2183,22 @@
       "expect": {
         "home": "loose",
         "line": 4,
+        "indent": "\t"
+      }
+    },
+    {
+      "id": "RL109",
+      "title": "a new loose note lands after the warning row",
+      "source_lines": [
+        "- [ ] #task A #agent ^a",
+        "\t- ⚠️ AGENT: the task is blocked (dep) · unblock it, or remove the tag",
+        "\t- **Future Work**",
+        "\t\t- later"
+      ],
+      "task": 1,
+      "expect": {
+        "home": "loose",
+        "line": 3,
         "indent": "\t"
       }
     }

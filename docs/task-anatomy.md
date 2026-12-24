@@ -41,6 +41,9 @@ role. The vector strings are `role` / `kind`:
 | `link`/`moved` | `🧱 **MOVED:** …` | reroute arrow ↪ | link-frozen |
 | `link`/`subprojects` | `🧩 **Sub-projects:** …` (legacy) | two-branch fork | link-frozen |
 | `wire` | direct `- [[mail/…\|✉️ …]]` | outline envelope | link-authored |
+| `warning`/`agent` | `⚠️ AGENT: …` ([Bob's warnings](#warnings)) | triangle with an exclamation mark | warning |
+| `warning`/`gmail-route` | `⚠️ **GMAIL ROUTE:** …` | triangle with an exclamation mark | warning |
+| `warning`/`keep-route` | `⚠️ **KEEP ROUTE:** …` | triangle with an exclamation mark | warning |
 | `log-header`/`cancel` | `❌ **CANCEL LOG**` (task or dropped req) | circle-slash ⊘ | log-header |
 | `log-header`/`schedule` | `🗓️ **SCHEDULE LOG**` | calendar | log-header |
 | `log-header`/`work` | `🛠️ **WORK LOG**` | wrench | log-header |
@@ -77,8 +80,11 @@ Classification rules:
   wikilink whose path sits under the Gmail folder (`gmail.folder`, default
   `mail`). A hand-written link the pure rule cannot see stays an honest
   `note`.
-- A child of a managed link line or of a wire is classified as if it sat
-  under a note.
+- A `warning` is a direct child of a task whose text starts with one of
+  Bob's three markers, spelled exactly as in the table. The same text
+  anywhere deeper is a `note`, and so is a near miss such as `⚠️ Careful`.
+- A child of a managed link line, of a wire, or of a warning is classified as
+  if it sat under a note.
 - An `answer` is a direct child of a task whose text starts with 🅰, with or
   without its variation selector, and then `**ANSWER:**`. The same text
   anywhere deeper is a `note`. Rows beneath an answer are `note` or
@@ -138,6 +144,27 @@ The answer belongs to its task, not to its notes:
 Where an answer becomes a note, only the `🅰️ **ANSWER:**` marker goes. The
 stamp, text, record link, and details stay.
 
+### Bob's warnings {#warnings}
+
+When Bob cannot do what a task asks, it says so on the task, in one row that
+it writes, replaces, and removes itself:
+
+```markdown
+- [?] #task Water the plants #agent ^water
+	- ⚠️ AGENT: the task is blocked (dep) · unblock it, or remove the tag
+```
+
+| Row | Written by |
+| --- | --- |
+| `⚠️ AGENT:` | [`bob agents refuse`](agents.md#refuse), when dispatch declines the task |
+| `⚠️ **GMAIL ROUTE:**` | [Gmail sync](gmail.md), when a label names no note |
+| `⚠️ **KEEP ROUTE:**` | [`bob gkeep pull`](gkeep.md), when a note's tags cannot be followed |
+
+A warning is never a note. Tidy and the first-requirement scoop leave it in
+its slot, split and Ctrl+] refuse it, merge and a repeating task's next
+occurrence leave it on its own task, and agent requests and TODO counts leave
+it out. Promotion to a project turns it into a `## Notes` bullet.
+
 The registry is closed. A row the classifier does not recognize is a note,
 so its dot stays honest. A new managed row needs a registry entry, shared
 vectors, and a mark before any writer emits it.
@@ -156,8 +183,9 @@ is authoritative. Summarized:
 4. **SASE block.** The single direct `sase` recipe fence, if any, with its
    exact fence extent.
 5. **Requirements.** Each req moves with its whole subtree.
-6. **Authored.** Loose notes, nested `#task` subtasks, and direct Gmail
-   wires, in authored order.
+6. **Authored.** Loose notes, nested `#task` subtasks, direct Gmail
+   wires, and Bob's warnings, in authored order. Tidy pins a wire or a warning
+   to the slot it has.
 7. **Drawers.** Notes first on every task, then the other drawers in
    authored order.
 8. **Logs.** SCHEDULE, WORK, ROTTEN, REOPEN, in their existing relative
@@ -196,12 +224,13 @@ the classified kind, never from the line's bytes, so emoji-less legacy
 headers still get their glyph.
 
 **Hierarchy = actionability.** Loudness follows this order, asserted through
-computed ink contrast: note dot ≈ req diamond ≈ answer > drawer tray >
+computed ink contrast: note dot ≈ req diamond ≈ answer ≈ warning > drawer tray >
 link-authored > sase-block > log-header > link-generated > link-frozen >
 log-entry. Log-entry now covers
 the row text as well as its tick; links, inline code, and emoji keep their own
 color. The answer uses `--text-normal` at full opacity, because it is what the
-reader came for. Every other new glyph uses
+reader came for. A warning uses the same ink, because it asks the reader to
+act. Every other new glyph uses
 `--text-muted` or `--text-faint` plus an opacity tier, defined once as CSS
 custom properties (`--bob-anatomy-ink-*`). They are never owner-hued: hue
 stays reserved for structure (reqs, drawers).
@@ -212,6 +241,7 @@ suppressed at rest once the slot glyph shows it:
 - Log headers: hide the leading emoji, its VS16, and the following space.
 - Wire bullets: hide the alias's leading `✉️ `.
 - Answers: hide the leading 🅰, its VS16, and the following space.
+- Warnings: hide the leading `⚠️` and the following space.
 - Chip widgets on link lines: hide the label emoji (`🪢 linked from`
   becomes `linked from`). Live Preview and Reading view draw the same
   quiet label.
@@ -246,8 +276,8 @@ the row text already names the row, so screen readers hear it once. Wrapped
 text hangs under the text column, not under the glyph.
 
 **One marker owner per row.** Req marks keep reqs and drawer marks keep
-drawers. Anatomy marks own only `answer`, `link`, `wire`, `sase-block`,
-`log-header`, and `log-entry` rows, and never paint `note`, `checklist`, `subtask`,
+drawers. Anatomy marks own only `answer`, `link`, `wire`, `warning`,
+`sase-block`, `log-header`, and `log-entry` rows, and never paint `note`, `checklist`, `subtask`,
 `req`, or `drawer` rows.
 
 **Toggle.** `Toggle task anatomy marks` (body class
@@ -273,6 +303,7 @@ the shipped SVG `d` values (a circle is a `<circle>` element).
 | MOVED reroute | `M3 11.5V8a3 3 0 0 1 3-3h7 M10.2 2.3 13 5l-2.8 2.7` |
 | Sub-projects fork | `M3.5 2.5v9h4.7 M3.5 5.5h4.7 M12.4 5.5a2.1 2.1 0 1 1-4.2 0a2.1 2.1 0 1 1 4.2 0 M12.4 11.5a2.1 2.1 0 1 1-4.2 0a2.1 2.1 0 1 1 4.2 0` |
 | Wire envelope | `M2 4h12v8H2Z M2.3 4.3 8 8.7l5.7-4.4` |
+| Warning triangle | `M8 2.6 14.2 13.2H1.8Z M8 6.6v3 M8 11.4v.1` |
 | Cancel circle-slash | `<circle cx="8" cy="8" r="5.9"/><path d="M3.83 3.83l8.34 8.34"/>` |
 | Schedule calendar | `M2.5 4.2h11v9.3h-11z M2.5 7.3h11 M5.3 2.2v3 M10.7 2.2v3` |
 | Work wrench | `M10.8 2.4a3.4 3.4 0 0 0-3.9 4.5L3 10.8a1.5 1.5 0 1 0 2.1 2.1l3.9-3.9a3.4 3.4 0 0 0 4.5-3.9l-2 2-1.8-1.8Z` |
@@ -297,6 +328,7 @@ computed ink contrast against the pane, in light and dark themes:
 | Tier | Rows | Ink | Opacity |
 | --- | --- | --- | --- |
 | answer | the answer bullet | `--text-normal` | `1` |
+| warning | Bob's three warnings | `--text-normal` | `1` |
 | link-authored | DEPENDS ON, LINKS, wire | `--text-muted` | `1` |
 | sase-block | SASE recipe fence | `--text-muted` | `0.95` |
 | log-header | every log header | `--text-muted` | `0.9` |
@@ -327,10 +359,10 @@ The edges of that guarantee:
 
 ## Vectors
 
-`tests/fixtures/task_anatomy/vectors.json` (`TA1`–`TA40`) is the
+`tests/fixtures/task_anatomy/vectors.json` (`TA1`–`TA44`) is the
 authoritative role-model contract. bob-cli owns the file; plugins copy it
 byte for byte. A Rust test runs every case. Cases cover the screenshot
 task, every role in the table above, nested `#task` boundaries, fences,
 quotes, frontmatter, CRLF, mixed indentation, done and cancelled owners,
-answers and their near misses, and the note-home edges (`^prj` `## Notes`, drifted top-level notes, Event
+answers, warnings, and their near misses, and the note-home edges (`^prj` `## Notes`, drifted top-level notes, Event
 Task description bullets).

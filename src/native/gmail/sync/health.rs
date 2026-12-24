@@ -35,7 +35,7 @@ use crate::native::{
         save, GmailError,
     },
     pref_journal::{self, StoredEvent},
-    task_warning_row,
+    task_warning_row::{self, WarningKind},
 };
 
 /// Quiet busy-skips fail once the last successful run is this old.
@@ -43,7 +43,7 @@ pub(crate) const STALE_AFTER: Duration = Duration::from_secs(2 * 60 * 60);
 
 const REFILED_KIND: &str = "gmail.refiled";
 const CONFLICT_KIND: &str = "gmail.route_conflict";
-pub(crate) const ROUTE_WARNING_MARKER: &str = "⚠️ **GMAIL ROUTE:**";
+pub(crate) const ROUTE_WARNING_MARKER: &str = WarningKind::GmailRoute.marker();
 
 static STATE_TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 

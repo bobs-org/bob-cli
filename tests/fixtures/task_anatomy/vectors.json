@@ -1971,6 +1971,253 @@
           }
         ]
       }
+    },
+    {
+      "id": "TA41",
+      "title": "Bob's three warning rows, and a detail beneath one",
+      "source_lines": [
+        "- [?] #task Water the plants #agent ^water",
+        "\t- ⚠️ AGENT: the task is blocked (dep) · unblock it, or remove the tag",
+        "\t- ⚠️ **GMAIL ROUTE:** `#/job` unknown note — create the note or change the label",
+        "\t- ⚠️ **KEEP ROUTE:** No project \"bbo\" — did you mean bob?",
+        "\t\t- A detail."
+      ],
+      "expect": {
+        "rows": [
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "warning",
+            "kind": "agent",
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 3,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "warning",
+            "kind": "gmail-route",
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 4,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "warning",
+            "kind": "keep-route",
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 5,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 2
+          }
+        ]
+      }
+    },
+    {
+      "id": "TA42",
+      "title": "warning text deeper in the block is a note",
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- [ ] First requirement",
+        "\t\t- ⚠️ AGENT: busy · wait",
+        "\t- a note",
+        "\t\t- ⚠️ **GMAIL ROUTE:** `#/job` unknown note",
+        "\t- **Notes**",
+        "\t\t- ⚠️ AGENT: busy · wait",
+        "\t\t- ⚠️ **KEEP ROUTE:** No project",
+        "\t```md",
+        "\t- ⚠️ AGENT: example · inert",
+        "\t```"
+      ],
+      "expect": {
+        "rows": [
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "req",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 3,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 2
+          },
+          {
+            "line": 4,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 5,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 2
+          },
+          {
+            "line": 6,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "drawer",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 7,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 2
+          },
+          {
+            "line": 8,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 2
+          }
+        ]
+      }
+    },
+    {
+      "id": "TA43",
+      "title": "a nested task owns its own warning row",
+      "source_lines": [
+        "- [ ] #task Parent ^parent",
+        "\t- [ ] #task Child #agent ^child",
+        "\t\t- ⚠️ AGENT: busy · wait"
+      ],
+      "expect": {
+        "rows": [
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "subtask",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 3,
+            "owner": 2,
+            "owner_state": "open",
+            "role": "warning",
+            "kind": "agent",
+            "origin": null,
+            "depth": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "TA44",
+      "title": "rows that only look like a warning",
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- ⚠️ Careful",
+        "\t- ⚠️ AGENT refused it",
+        "\t- ⚠️ **AGENT:** refused it",
+        "\t- ⚠️ GMAIL ROUTE: unknown note",
+        "\t- ⚠ AGENT: no variation selector",
+        "\t- See ⚠️ AGENT: busy · wait",
+        "\t- [ ] ⚠️ AGENT: busy · wait"
+      ],
+      "expect": {
+        "rows": [
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 3,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 4,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 5,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 6,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 7,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 8,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "req",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          }
+        ]
+      }
     }
   ]
 }

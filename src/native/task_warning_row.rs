@@ -13,10 +13,65 @@
 //!
 //! The helpers never touch the task line or any other row. Line endings are
 //! kept per line, so CRLF notes stay CRLF.
+//!
+//! [`WarningKind`] is the only list of these markers. As a direct child of a
+//! task such a row is `warning` in the anatomy: Bob's, never a note.
 
-use super::collect_done::{
-    leading_indent_len, split_line_ending, task_block_end,
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::{
+    capture::{line_spans, list_item_body},
+    capture_drawers::{drawer_key, recognize_drawer_header_in},
+    collect_done::{leading_indent_len, split_line_ending, task_block_end},
+    note_tasks::NoteTaskScan,
+    task_block_layout::NOTES_KEY,
 };
+
+/// Separates the reason from the fix inside a refusal row.
+pub(crate) const REASON_FIX_SEPARATOR: &str = " · ";
+
+/// Which of Bob's warning rows a line is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WarningKind {
+    /// Why dispatch refused a requested task.
+    Agent,
+    /// Why Gmail could not follow a label.
+    GmailRoute,
+    /// Why a Keep note's tags were not followed.
+    KeepRoute,
+}
+
+impl WarningKind {
+    const ALL: [Self; 3] = [Self::Agent, Self::GmailRoute, Self::KeepRoute];
+
+    /// The text that opens the row.
+    pub(crate) const fn marker(self) -> &'static str {
+        match self {
+            Self::Agent => "⚠️ AGENT:",
+            Self::GmailRoute => "⚠️ **GMAIL ROUTE:**",
+            Self::KeepRoute => "⚠️ **KEEP ROUTE:**",
+        }
+    }
+
+    /// Short stable name used by the anatomy vectors.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Agent => "agent",
+            Self::GmailRoute => "gmail-route",
+            Self::KeepRoute => "keep-route",
+        }
+    }
+}
+
+/// The kind of a list line whose text starts with one of Bob's warning
+/// markers. Only a direct child of a task is a warning row; callers that see
+/// deeper lines check the parent first.
+pub(crate) fn warning_kind(line: &str) -> Option<WarningKind> {
+    let body = list_item_body(line)?;
+    WarningKind::ALL
+        .into_iter()
+        .find(|kind| body.starts_with(kind.marker()))
+}
 
 /// One managed warning child line, `<indent>- <marker> <body>`, without a
 /// line ending.
@@ -72,7 +127,7 @@ pub(crate) fn apply_warning_edit(
     let existing: Vec<usize> = first_marked_line(&content_lines, index, marker)
         .into_iter()
         .collect();
-    edit_rows(contents, index, &existing, warning)
+    edit_rows(contents, index, &existing, &[], warning)
 }
 
 /// Rewrite one task's managed rows, given as zero-based line indexes below
@@ -81,11 +136,14 @@ pub(crate) fn apply_warning_edit(
 /// With `wanted`, the first row is replaced in place (or, when there is
 /// none, `wanted` is inserted directly under the task line) and every other
 /// row is deleted, so exactly one row remains. Without it, every row is
-/// deleted. Returns the new note when the bytes change.
+/// deleted. `strays` are copies that ended up elsewhere in the block: they
+/// are always deleted, and none of them gives the row its place. Returns the
+/// new note when the bytes change.
 pub(crate) fn edit_rows(
     contents: &str,
     task_index: usize,
     rows: &[usize],
+    strays: &[usize],
     wanted: Option<&str>,
 ) -> Option<String> {
     let mut physical: Vec<String> =
@@ -93,26 +151,69 @@ pub(crate) fn edit_rows(
     if task_index >= physical.len()
         || rows
             .iter()
+            .chain(strays)
             .any(|&row| row <= task_index || row >= physical.len())
     {
         return None;
     }
-    let deleted = match (wanted, rows.split_first()) {
-        (Some(line), Some((&first, rest))) => {
-            replace_physical(&mut physical, first, line);
-            rest
-        }
-        (Some(line), None) => {
-            insert_physical_after(&mut physical, task_index, line);
-            &[][..]
-        }
-        (None, _) => rows,
-    };
+    let mut deleted: BTreeSet<usize> = rows.iter().copied().collect();
+    if let (Some(line), Some(&first)) = (wanted, rows.first()) {
+        replace_physical(&mut physical, first, line);
+        deleted.remove(&first);
+    }
+    deleted.extend(strays);
     for &row in deleted.iter().rev() {
         physical.remove(row);
     }
+    // Every deleted row sits below the task line, so its index still holds.
+    if let (Some(line), None) = (wanted, rows.first()) {
+        insert_physical_after(&mut physical, task_index, line);
+    }
     let edited = physical.concat();
     (edited != contents).then_some(edited)
+}
+
+/// Every refusal row in the note that sits in a Notes drawer, by its
+/// zero-based line, with the line of the task it is about.
+///
+/// Only a row as `bob agents refuse` writes it counts, with nothing beneath it,
+/// directly in the Notes drawer of a task. Anything else that merely starts
+/// like one is somebody's note and stays. `scan` is the scan of `contents`.
+pub(crate) fn filed_refusals(
+    contents: &str,
+    scan: &NoteTaskScan,
+) -> BTreeMap<usize, usize> {
+    if !contents.contains(WarningKind::Agent.marker()) {
+        return BTreeMap::new();
+    }
+    let lines = line_spans(contents);
+    let index = &scan.markdown;
+    let owner = |at: usize| {
+        let info = index.lines.get(at)?;
+        if !info.live || info.child_count > 0 || !is_written_row(lines[at].text)
+        {
+            return None;
+        }
+        let drawer = info.parent?;
+        let task = scan.task_at(index.lines[drawer].parent?)?;
+        let header = recognize_drawer_header_in(&lines, index, task, drawer)?;
+        (drawer_key(&header.title) == NOTES_KEY).then_some(task.line_index)
+    };
+    (0..lines.len())
+        .filter_map(|at| Some((at, owner(at)?)))
+        .collect()
+}
+
+/// Whether `line` reads `- ⚠️ AGENT: <reason> · <fix>` at any indentation.
+fn is_written_row(line: &str) -> bool {
+    line.trim_start_matches([' ', '\t'])
+        .strip_prefix("- ")
+        .and_then(|row| row.strip_prefix(WarningKind::Agent.marker()))
+        .and_then(|body| body.strip_prefix(' '))
+        .and_then(|body| body.split_once(REASON_FIX_SEPARATOR))
+        .is_some_and(|(reason, fix)| {
+            !reason.trim().is_empty() && !fix.trim().is_empty()
+        })
 }
 
 fn line_ending_of(physical: &str) -> &'static str {
@@ -145,6 +246,28 @@ mod tests {
     use super::*;
 
     const MARKER: &str = "⚠️ TEST:";
+
+    #[test]
+    fn a_warning_is_told_by_the_text_it_starts_with() {
+        for (line, kind) in [
+            ("\t- ⚠️ AGENT: busy · wait", Some(WarningKind::Agent)),
+            (
+                "  * ⚠️ **GMAIL ROUTE:** `#/x` unknown",
+                Some(WarningKind::GmailRoute),
+            ),
+            (
+                "1. ⚠️ **KEEP ROUTE:** No project",
+                Some(WarningKind::KeepRoute),
+            ),
+            ("\t- ⚠️ Careful", None),
+            ("\t- ⚠️ AGENT busy", None),
+            ("\t- see ⚠️ AGENT: busy · wait", None),
+            ("\t- [ ] ⚠️ AGENT: busy · wait", None),
+            ("⚠️ AGENT: busy · wait", None),
+        ] {
+            assert_eq!(warning_kind(line), kind, "{line}");
+        }
+    }
 
     #[test]
     fn warning_child_is_one_bullet_under_the_indent() {
@@ -207,14 +330,34 @@ mod tests {
     #[test]
     fn edit_rows_leaves_exactly_one_row_or_none() {
         let note = "- [ ] #task A\n\t- ⚠️ TEST: a\n\t- keep\n\t- ⚠️ TEST: b\n";
-        let one = edit_rows(note, 0, &[1, 3], Some("\t- ⚠️ TEST: c")).unwrap();
+        let one =
+            edit_rows(note, 0, &[1, 3], &[], Some("\t- ⚠️ TEST: c")).unwrap();
         assert_eq!(one, "- [ ] #task A\n\t- ⚠️ TEST: c\n\t- keep\n");
-        let none = edit_rows(note, 0, &[1, 3], None).unwrap();
+        let none = edit_rows(note, 0, &[1, 3], &[], None).unwrap();
         assert_eq!(none, "- [ ] #task A\n\t- keep\n");
-        assert_eq!(edit_rows(note, 0, &[], None), None);
-        assert_eq!(edit_rows(note, 0, &[1], Some("\t- ⚠️ TEST: a")), None);
+        assert_eq!(edit_rows(note, 0, &[], &[], None), None);
+        assert_eq!(edit_rows(note, 0, &[1], &[], Some("\t- ⚠️ TEST: a")), None);
         // Rows must sit below the task and inside the note.
-        assert_eq!(edit_rows(note, 1, &[1], None), None);
-        assert_eq!(edit_rows(note, 0, &[9], None), None);
+        assert_eq!(edit_rows(note, 1, &[1], &[], None), None);
+        assert_eq!(edit_rows(note, 0, &[9], &[], None), None);
+        assert_eq!(edit_rows(note, 0, &[1], &[9], None), None);
+    }
+
+    #[test]
+    fn a_stray_goes_and_never_gives_the_row_its_place() {
+        let note = "- [ ] #task A\n\t- box\n\t\t- ⚠️ TEST: a\n\t- keep\n\t- ⚠️ TEST: b\n";
+        let row = Some("\t- ⚠️ TEST: c");
+        assert_eq!(
+            edit_rows(note, 0, &[4], &[2], row).unwrap(),
+            "- [ ] #task A\n\t- box\n\t- keep\n\t- ⚠️ TEST: c\n"
+        );
+        assert_eq!(
+            edit_rows(note, 0, &[], &[2, 4], row).unwrap(),
+            "- [ ] #task A\n\t- ⚠️ TEST: c\n\t- box\n\t- keep\n"
+        );
+        assert_eq!(
+            edit_rows(note, 0, &[4], &[2], None).unwrap(),
+            "- [ ] #task A\n\t- box\n\t- keep\n"
+        );
     }
 }

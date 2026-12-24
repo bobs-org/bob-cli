@@ -206,6 +206,45 @@ fn split_refuses_a_gmail_wire_as_a_managed_line() {
     assert_eq!(error.code, "split_managed_line");
 }
 
+#[test]
+fn split_leaves_a_warning_row_but_takes_the_same_text_from_a_drawer() {
+    let source = concat!(
+        "- [ ] #task Parent ^parent\n",
+        "  - ⚠️ AGENT: busy · wait\n",
+        "  - Authored note\n",
+        "  - **Notes**\n",
+        "    - ⚠️ AGENT: ask who owns this\n",
+    );
+    let snapshot = VaultSnapshot::from_notes([(
+        PathBuf::from("db.md"),
+        source.to_string(),
+    )]);
+    let plan = |selection| {
+        plan_task_split(
+            &snapshot,
+            &SplitRequest {
+                owner_path: PathBuf::from("db.md"),
+                owner_line: 1,
+                selection,
+            },
+            "2026-11-19",
+            None,
+            &settings(),
+            &task_settings(),
+        )
+    };
+    for selection in [
+        SplitSelection::Cursor { line: 2 },
+        SplitSelection::Count { line: 2, count: 2 },
+    ] {
+        assert!(plan(selection).is_err());
+    }
+    let error = plan(SplitSelection::Cursor { line: 2 }).unwrap_err();
+    assert_eq!(error.code, "split_managed_line");
+    let split = plan(SplitSelection::Cursor { line: 5 }).expect("a note");
+    assert_eq!(split.tasks[0].title, "⚠️ AGENT: ask who owns this");
+}
+
 /// A planned task as the vectors pin it. Carried requirements add their
 /// depth and move map; plain splits keep the original five fields.
 fn vector_task(task: &super::plan::SplitTask) -> Value {

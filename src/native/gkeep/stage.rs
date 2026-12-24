@@ -28,12 +28,13 @@ use crate::native::{
         links::agent_link_spans,
         model::{AgentFacts, AgentState},
         note::parse_note,
-        refuse::{refusal_rows, REASON_FIX_SEPARATOR},
+        refuse::refusal_rows,
         requests::{task_lane, AGENT_REFUSAL_MARKER},
         store::{AgentsError, AgentsVault},
     },
     capture::list_item_body,
     note_tasks::{self, NoteTask, NoteTaskSettings},
+    task_warning_row::REASON_FIX_SEPARATOR,
 };
 
 /// Where finished tasks are archived. Nothing new is filed there.
