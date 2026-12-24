@@ -1,12 +1,13 @@
 //! Shared plan-budget core: the `plan:` config definition, a pure
 //! ledger budget and lint engine, the ledger-derived Today engine,
-//! and the NEXT/PENDING lane counters built on the native Tasks
+//! and the REVIEW/PENDING/NEXT lane counters built on the native Tasks
 //! engine. `docs/plan.md` is the authoritative definition; this
 //! module is its Rust implementation, shared by `bob plan`, the
 //! task-status hooks, and capture.
 
 pub(crate) mod cli;
 pub(crate) mod off_clock;
+pub(crate) mod review;
 pub(crate) mod roots;
 pub(crate) mod snoozed;
 pub(crate) mod today;
@@ -25,8 +26,10 @@ use serde::Serialize;
 
 use super::pomodoro_themes::{Catalog as ThemeCatalog, ThemeRef};
 use super::{
-    capture_block_ids, capture_pomodoros, config::PlanConfig, dataview,
-    markdown, pomodoro, pomodoro_homes, task_dependencies,
+    capture_block_ids, capture_pomodoros,
+    config::{AgentsConfig, ConfigError, PlanConfig},
+    dataview, markdown, pomodoro, pomodoro_homes, task_dependencies,
+    walks::agents::AgentNotes,
 };
 
 /// Lint codes emitted by [`compute`]. They appear verbatim in human
@@ -37,6 +40,8 @@ pub(crate) const LINT_INVENTORY_LABEL: &str = "inventory_label_open";
 pub(crate) const LINT_SUBHEADING: &str = "subheading_in_pomodoros";
 pub(crate) const LINT_NEXT_CAP: &str = "next_cap_exceeded";
 pub(crate) const LINT_PENDING_CAP: &str = "pending_cap_exceeded";
+pub(crate) const LINT_REVIEW_CAP: &str = "review_cap_exceeded";
+pub(crate) const LINT_AGENTS_CONFIG_INVALID: &str = "agents_config_invalid";
 pub(crate) const LINT_THEME_NOT_CONFIGURED: &str =
     super::pomodoro_themes::THEME_NOT_CONFIGURED;
 pub(crate) const LINT_THEMES_CONFIG_INVALID: &str =
@@ -66,7 +71,7 @@ pub(crate) struct PlanMeter {
     pub(crate) off_clock: usize,
 }
 
-/// One lane meter: the whole NEXT or PENDING lane, Today
+/// One lane meter: the whole REVIEW, PENDING, or NEXT lane, Today
 /// included, so counts never swing during the day.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct LaneBudget {
@@ -75,11 +80,15 @@ pub(crate) struct LaneBudget {
     pub(crate) over: bool,
 }
 
-/// Both lane meters together.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// The lane meters together. `pending` leaves out the REVIEW rows, so
+/// the two add up to every visible `[/]` task.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Lanes {
     pub(crate) next: LaneBudget,
     pub(crate) pending: LaneBudget,
+    /// `Err` names the `agents:` config error that hides the lane. Every
+    /// `[/]` row then counts as `pending`.
+    pub(crate) review: Result<LaneBudget, String>,
 }
 
 /// Today's dedicated-task count: the number of [`TodayTask`] rows.
@@ -94,6 +103,7 @@ pub(crate) struct PlanCaps {
     pub(crate) max_next: u32,
     pub(crate) max_pending: u32,
     pub(crate) max_ready: u32,
+    pub(crate) max_review: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -164,6 +174,9 @@ pub(crate) struct PlanReport {
     pub(crate) today: TodayBudget,
     pub(crate) next: LaneBudget,
     pub(crate) pending: LaneBudget,
+    /// `null` when an invalid `agents:` config hides the lane, never 0.
+    /// Additive: `bob plan` stays at schema 3.
+    pub(crate) review: Option<LaneBudget>,
     pub(crate) today_tasks: Vec<TodayTask>,
     /// Root parents of the Today rows (`docs/plan.md` §Today roots).
     /// Filled by [`with_today_roots`]; empty until then.
@@ -185,15 +198,17 @@ impl PlanReport {
             max_next: config.max_next(),
             max_pending: config.max_pending(),
             max_ready: config.max_ready(),
+            max_review: config.max_review(),
         }
     }
 }
 
 /// The full report shared by `bob plan` and the hooks: the pure
 /// ledger half plus the Today rows and lane meters. Lane over-cap
-/// appends `next_cap_exceeded` / `pending_cap_exceeded` but never
-/// changes `status`: status depends only on links (rule 8). Being
-/// exactly at a cap is fine. Nothing is ever refused.
+/// appends `next_cap_exceeded` / `pending_cap_exceeded` /
+/// `review_cap_exceeded` but never changes `status`: status depends
+/// only on links (rule 8). Being exactly at a cap is fine. Nothing is
+/// ever refused.
 pub(crate) fn assemble_report(
     today: NaiveDate,
     daily_file: &str,
@@ -234,6 +249,32 @@ pub(crate) fn assemble_report(
             entry_types: None,
         });
     }
+    let review_lint = match &lanes.review {
+        Ok(review) if review.over => Some((
+            LINT_REVIEW_CAP,
+            format!(
+                "REVIEW has {}/{cap} tasks; walk them with ]a",
+                review.count,
+                cap = review.cap
+            ),
+        )),
+        Ok(_) => None,
+        Err(reason) => Some((
+            LINT_AGENTS_CONFIG_INVALID,
+            format!("REVIEW is unavailable: {reason}"),
+        )),
+    };
+    if let Some((code, message)) = review_lint {
+        warnings.push(PlanLint {
+            code: code.to_string(),
+            message,
+            line: None,
+            link: None,
+            entry: None,
+            task_type: None,
+            entry_types: None,
+        });
+    }
     let status = ledger.status;
     let snoozed = SnoozedBudget::empty(ledger.links.count, config.max_links());
     PlanReport {
@@ -247,6 +288,7 @@ pub(crate) fn assemble_report(
         },
         next: lanes.next.clone(),
         pending: lanes.pending.clone(),
+        review: lanes.review.clone().ok(),
         today_tasks: today_result.tasks.clone(),
         today_roots: Vec::new(),
         theme_names: ledger.theme_names.clone(),
@@ -552,22 +594,41 @@ pub(crate) fn normalize_component(value: &str) -> String {
         .to_lowercase()
 }
 
-/// Count the NEXT and PENDING lanes through the native Tasks
+/// Count the REVIEW, PENDING, and NEXT lanes through the native Tasks
 /// engine, so the result honors the vault's Tasks settings. Each
 /// counts the whole lane, Today included. A scan failure reads as
 /// zero: the vault was already proven readable by the daily-note
 /// read, and the query text itself is covered by tests.
+///
+/// `agents` names the folder that REVIEW reads. An invalid block leaves
+/// every `[/]` row in PENDING.
 pub(crate) fn count_lanes(
     bob_dir: &Path,
     today: NaiveDate,
     config: &PlanConfig,
+    agents: &Result<AgentsConfig, ConfigError>,
 ) -> Lanes {
     let now = today
         .and_hms_opt(12, 0, 0)
         .unwrap_or(chrono::NaiveDateTime::MIN);
-    // Both lanes evaluate against one shared Tasks index, so each
+    // The lanes evaluate against one shared Tasks index, so each
     // `.md` file opens once per `bob plan` instead of once per lane.
     let index = dataview::RichTaskIndex::read(bob_dir, now).ok();
+    let in_progress = index
+        .as_ref()
+        .and_then(|index| index.query(bob_dir, dataview::PENDING_QUERY).ok())
+        .unwrap_or_default();
+    let review = match agents {
+        Ok(agents) => {
+            let mut notes = AgentNotes::new(bob_dir, &agents.folder);
+            Ok(in_progress
+                .iter()
+                .filter(|task| review::is_in_review(bob_dir, task, &mut notes))
+                .count())
+        }
+        Err(error) => Err(error.to_string()),
+    };
+    let pending = in_progress.len() - review.as_ref().copied().unwrap_or(0);
     Lanes {
         next: count_lane(
             index
@@ -579,18 +640,8 @@ pub(crate) fn count_lanes(
                 .unwrap_or(0),
             config.max_next(),
         ),
-        pending: count_lane(
-            index
-                .as_ref()
-                .and_then(|index| {
-                    index
-                        .query_descriptions(bob_dir, dataview::PENDING_QUERY)
-                        .ok()
-                })
-                .map(|descriptions| descriptions.len())
-                .unwrap_or(0),
-            config.max_pending(),
-        ),
+        pending: count_lane(pending, config.max_pending()),
+        review: review.map(|count| count_lane(count, config.max_review())),
     }
 }
 
@@ -1276,6 +1327,11 @@ mod tests {
                 cap: config.max_pending(),
                 over: true,
             },
+            review: Ok(LaneBudget {
+                count: config.max_review() as usize + 1,
+                cap: config.max_review(),
+                over: true,
+            }),
         };
         let today_result = TodayResult {
             tasks: Vec::new(),
@@ -1297,7 +1353,11 @@ mod tests {
                 .iter()
                 .map(|w| w.code.as_str())
                 .collect::<Vec<_>>(),
-            vec![LINT_NEXT_CAP, LINT_PENDING_CAP]
+            vec![LINT_NEXT_CAP, LINT_PENDING_CAP, LINT_REVIEW_CAP]
+        );
+        assert_eq!(
+            report.warnings[2].message,
+            "REVIEW has 9/8 tasks; walk them with ]a"
         );
     }
 
@@ -1423,6 +1483,11 @@ mod tests {
                 cap: 1,
                 over: false,
             },
+            review: Ok(LaneBudget {
+                count: 0,
+                cap: 1,
+                over: false,
+            }),
         };
         let task = |block_id: &str,
                     entry_name: &str,

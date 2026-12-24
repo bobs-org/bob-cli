@@ -1,0 +1,1031 @@
+{
+  "description": "REVIEW lane vectors L1-L12 (docs/plan.md). Each vector is one vault: its steps overlay notes (null deletes) and the bob config on the previous step. rows lists each visible [/] task under the lane that holds it, by path and line. plan holds the whole-lane review and pending objects of `bob plan -f json`. sections holds the dashboard section counts, which leave out Today, tasks snoozed until later today, and the vault-root dash.md; its pending count is the pending lane of `bob walks -f json`. Every review value is null when the agents config is invalid, and every [/] task is then pending.",
+  "defaults": {
+    "now": "2026-11-17T12:00:00",
+    "config": ""
+  },
+  "vectors": [
+    {
+      "id": "L1",
+      "title": "Each kind of waiting run is REVIEW",
+      "steps": [
+        {
+          "name": "returned, thin, failed, and asking",
+          "notes": {
+            "work.md": "- [/] #task Returned [[agents/2026/done|🤖 done]]\n- [/] #task Thin [[agents/2026/thin|🤖 thin]]\n- [/] #task Failed [[agents/2026/bad|🤖 bad]]\n- [/] #task Asking [[agents/2026/ask|🤖 ask]]\n",
+            "agents/2026/done.md": "---\nagent: done\nrun: run-done\nstate: review\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n",
+            "agents/2026/thin.md": "---\nagent: thin\nrun: run-thin\nstate: review_thin\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 0\n---\n",
+            "agents/2026/bad.md": "---\nagent: bad\nrun: run-bad\nstate: failed\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 0\n---\n",
+            "agents/2026/ask.md": "---\nagent: ask\nrun: run-ask\nstate: needs_you\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 0\n---\n"
+          },
+          "rows": {
+            "review": [
+              {
+                "path": "work.md",
+                "line": 1
+              },
+              {
+                "path": "work.md",
+                "line": 2
+              },
+              {
+                "path": "work.md",
+                "line": 3
+              },
+              {
+                "path": "work.md",
+                "line": 4
+              }
+            ],
+            "pending": []
+          },
+          "plan": {
+            "review": {
+              "count": 4,
+              "cap": 8,
+              "over": false
+            },
+            "pending": {
+              "count": 0,
+              "cap": 10,
+              "over": false
+            }
+          },
+          "sections": {
+            "review": 4,
+            "pending": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "L2",
+      "title": "Work that is still moving is PENDING",
+      "steps": [
+        {
+          "name": "quiet runs, no agent, and a missing note",
+          "notes": {
+            "work.md": "- [/] #task Task claimed [[agents/2026/claimed|🤖 claimed]]\n- [/] #task Task queued [[agents/2026/queued|🤖 queued]]\n- [/] #task Task running [[agents/2026/running|🤖 running]]\n- [/] #task Task held [[agents/2026/held|🤖 held]]\n- [/] #task Task accepted [[agents/2026/accepted|🤖 accepted]]\n- [/] #task Task dropped [[agents/2026/dropped|🤖 dropped]]\n- [/] #task Task declined [[agents/2026/declined|🤖 declined]]\n- [/] #task Task unknown [[agents/2026/unknown|🤖 unknown]]\n- [/] #task No agent\n- [/] #task Missing note [[agents/2026/gone|🤖 gone]]\n",
+            "agents/2026/claimed.md": "---\nagent: claimed\nrun: run-claimed\nstate: claimed\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n",
+            "agents/2026/queued.md": "---\nagent: queued\nrun: run-queued\nstate: queued\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n",
+            "agents/2026/running.md": "---\nagent: running\nrun: run-running\nstate: running\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n",
+            "agents/2026/held.md": "---\nagent: held\nrun: run-held\nstate: held\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n",
+            "agents/2026/accepted.md": "---\nagent: accepted\nrun: run-accepted\nstate: accepted\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n",
+            "agents/2026/dropped.md": "---\nagent: dropped\nrun: run-dropped\nstate: dropped\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n",
+            "agents/2026/declined.md": "---\nagent: declined\nrun: run-declined\nstate: declined\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n",
+            "agents/2026/unknown.md": "---\nagent: unknown\nrun: run-unknown\nstate: unknown\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n"
+          },
+          "rows": {
+            "review": [],
+            "pending": [
+              {
+                "path": "work.md",
+                "line": 1
+              },
+              {
+                "path": "work.md",
+                "line": 2
+              },
+              {
+                "path": "work.md",
+                "line": 3
+              },
+              {
+                "path": "work.md",
+                "line": 4
+              },
+              {
+                "path": "work.md",
+                "line": 5
+              },
+              {
+                "path": "work.md",
+                "line": 6
+              },
+              {
+                "path": "work.md",
+                "line": 7
+              },
+              {
+                "path": "work.md",
+                "line": 8
+              },
+              {
+                "path": "work.md",
+                "line": 9
+              },
+              {
+                "path": "work.md",
+                "line": 10
+              }
+            ]
+          },
+          "plan": {
+            "review": {
+              "count": 0,
+              "cap": 8,
+              "over": false
+            },
+            "pending": {
+              "count": 10,
+              "cap": 10,
+              "over": false
+            }
+          },
+          "sections": {
+            "review": 0,
+            "pending": 10
+          }
+        }
+      ]
+    },
+    {
+      "id": "L3",
+      "title": "A run comes back, is redone, and comes back again",
+      "steps": [
+        {
+          "name": "running",
+          "notes": {
+            "work.md": "- [/] #task Fix images [[agents/2026/k1|🤖 k1]] ^images\n",
+            "agents/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: running\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 0\n---\n"
+          },
+          "rows": {
+            "review": [],
+            "pending": [
+              {
+                "path": "work.md",
+                "line": 1
+              }
+            ]
+          },
+          "plan": {
+            "review": {
+              "count": 0,
+              "cap": 8,
+              "over": false
+            },
+            "pending": {
+              "count": 1,
+              "cap": 10,
+              "over": false
+            }
+          },
+          "sections": {
+            "review": 0,
+            "pending": 1
+          }
+        },
+        {
+          "name": "returned",
+          "notes": {
+            "agents/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: review\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n"
+          },
+          "rows": {
+            "review": [
+              {
+                "path": "work.md",
+                "line": 1
+              }
+            ],
+            "pending": []
+          },
+          "plan": {
+            "review": {
+              "count": 1,
+              "cap": 8,
+              "over": false
+            },
+            "pending": {
+              "count": 0,
+              "cap": 10,
+              "over": false
+            }
+          },
+          "sections": {
+            "review": 1,
+            "pending": 0
+          }
+        },
+        {
+          "name": "sent back for changes",
+          "notes": {
+            "agents/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: review\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\nchange_request: 5a0c8a0e-1111-4222-8333-944455556666\n---\n"
+          },
+          "rows": {
+            "review": [],
+            "pending": [
+              {
+                "path": "work.md",
+                "line": 1
+              }
+            ]
+          },
+          "plan": {
+            "review": {
+              "count": 0,
+              "cap": 8,
+              "over": false
+            },
+            "pending": {
+              "count": 1,
+              "cap": 10,
+              "over": false
+            }
+          },
+          "sections": {
+            "review": 0,
+            "pending": 1
+          }
+        },
+        {
+          "name": "running again",
+          "notes": {
+            "agents/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: review\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\nnext: k2\n---\n",
+            "agents/2026/k2.md": "---\nagent: k2\nrun: run-k2\nstate: running\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 0\nprevious: k1\n---\n",
+            "work.md": "- [/] #task Fix images [[agents/2026/k2|🤖 k2]] ^images\n"
+          },
+          "rows": {
+            "review": [],
+            "pending": [
+              {
+                "path": "work.md",
+                "line": 1
+              }
+            ]
+          },
+          "plan": {
+            "review": {
+              "count": 0,
+              "cap": 8,
+              "over": false
+            },
+            "pending": {
+              "count": 1,
+              "cap": 10,
+              "over": false
+            }
+          },
+          "sections": {
+            "review": 0,
+            "pending": 1
+          }
+        },
+        {
+          "name": "returned again",
+          "notes": {
+            "agents/2026/k2.md": "---\nagent: k2\nrun: run-k2\nstate: review_thin\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 0\nprevious: k1\n---\n"
+          },
+          "rows": {
+            "review": [
+              {
+                "path": "work.md",
+                "line": 1
+              }
+            ],
+            "pending": []
+          },
+          "plan": {
+            "review": {
+              "count": 1,
+              "cap": 8,
+              "over": false
+            },
+            "pending": {
+              "count": 0,
+              "cap": 10,
+              "over": false
+            }
+          },
+          "sections": {
+            "review": 1,
+            "pending": 0
+          }
+        },
+        {
+          "name": "accepted",
+          "notes": {
+            "agents/2026/k2.md": "---\nagent: k2\nrun: run-k2\nstate: accepted\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\nprevious: k1\n---\n"
+          },
+          "rows": {
+            "review": [],
+            "pending": [
+              {
+                "path": "work.md",
+                "line": 1
+              }
+            ]
+          },
+          "plan": {
+            "review": {
+              "count": 0,
+              "cap": 8,
+              "over": false
+            },
+            "pending": {
+              "count": 1,
+              "cap": 10,
+              "over": false
+            }
+          },
+          "sections": {
+            "review": 0,
+            "pending": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "L4",
+      "title": "A replaced run does not count",
+      "steps": [
+        {
+          "name": "the old run is still linked",
+          "notes": {
+            "work.md": "- [/] #task Fix images [[agents/2026/k1|🤖 k1]]\n",
+            "agents/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: failed\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 0\nnext: k2\n---\n",
+            "agents/2026/k2.md": "---\nagent: k2\nrun: run-k2\nstate: review\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n"
+          },
+          "rows": {
+            "review": [],
+            "pending": [
+              {
+                "path": "work.md",
+                "line": 1
+              }
+            ]
+          },
+          "plan": {
+            "review": {
+              "count": 0,
+              "cap": 8,
+              "over": false
+            },
+            "pending": {
+              "count": 1,
+              "cap": 10,
+              "over": false
+            }
+          },
+          "sections": {
+            "review": 0,
+            "pending": 1
+          }
+        },
+        {
+          "name": "both runs are linked",
+          "notes": {
+            "work.md": "- [/] #task Fix images [[agents/2026/k1|🤖 k1]] [[agents/2026/k2|🤖 k2]]\n"
+          },
+          "rows": {
+            "review": [
+              {
+                "path": "work.md",
+                "line": 1
+              }
+            ],
+            "pending": []
+          },
+          "plan": {
+            "review": {
+              "count": 1,
+              "cap": 8,
+              "over": false
+            },
+            "pending": {
+              "count": 0,
+              "cap": 10,
+              "over": false
+            }
+          },
+          "sections": {
+            "review": 1,
+            "pending": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "L5",
+      "title": "Two agents on one line count once",
+      "steps": [
+        {
+          "name": "one waits and one runs",
+          "notes": {
+            "work.md": "- [/] #task Two agents [[agents/2026/one|🤖 one]] [[agents/2026/two|🤖 two]]\n",
+            "agents/2026/one.md": "---\nagent: one\nrun: run-one\nstate: review\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n",
+            "agents/2026/two.md": "---\nagent: two\nrun: run-two\nstate: running\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 0\n---\n"
+          },
+          "rows": {
+            "review": [
+              {
+                "path": "work.md",
+                "line": 1
+              }
+            ],
+            "pending": []
+          },
+          "plan": {
+            "review": {
+              "count": 1,
+              "cap": 8,
+              "over": false
+            },
+            "pending": {
+              "count": 0,
+              "cap": 10,
+              "over": false
+            }
+          },
+          "sections": {
+            "review": 1,
+            "pending": 0
+          }
+        },
+        {
+          "name": "both wait",
+          "notes": {
+            "agents/2026/two.md": "---\nagent: two\nrun: run-two\nstate: failed\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 0\n---\n"
+          },
+          "rows": {
+            "review": [
+              {
+                "path": "work.md",
+                "line": 1
+              }
+            ],
+            "pending": []
+          },
+          "plan": {
+            "review": {
+              "count": 1,
+              "cap": 8,
+              "over": false
+            },
+            "pending": {
+              "count": 0,
+              "cap": 10,
+              "over": false
+            }
+          },
+          "sections": {
+            "review": 1,
+            "pending": 0
+          }
+        },
+        {
+          "name": "neither waits",
+          "notes": {
+            "agents/2026/one.md": "---\nagent: one\nrun: run-one\nstate: accepted\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n",
+            "agents/2026/two.md": "---\nagent: two\nrun: run-two\nstate: dropped\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n"
+          },
+          "rows": {
+            "review": [],
+            "pending": [
+              {
+                "path": "work.md",
+                "line": 1
+              }
+            ]
+          },
+          "plan": {
+            "review": {
+              "count": 0,
+              "cap": 8,
+              "over": false
+            },
+            "pending": {
+              "count": 1,
+              "cap": 10,
+              "over": false
+            }
+          },
+          "sections": {
+            "review": 0,
+            "pending": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "L6",
+      "title": "Only the task's own line links its agent",
+      "steps": [
+        {
+          "name": "child bullet, nested task, and embed",
+          "notes": {
+            "work.md": "- [/] #task Parent\n  - Agent: [[agents/2026/done|🤖 done]]\n  - [/] #task Child [[agents/2026/done|🤖 done]]\n- [/] #task Embed ![[agents/2026/done]]\n- [/] #task Code `[[agents/2026/done]]`\n",
+            "agents/2026/done.md": "---\nagent: done\nrun: run-done\nstate: review\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n"
+          },
+          "rows": {
+            "review": [
+              {
+                "path": "work.md",
+                "line": 3
+              }
+            ],
+            "pending": [
+              {
+                "path": "work.md",
+                "line": 1
+              },
+              {
+                "path": "work.md",
+                "line": 4
+              },
+              {
+                "path": "work.md",
+                "line": 5
+              }
+            ]
+          },
+          "plan": {
+            "review": {
+              "count": 1,
+              "cap": 8,
+              "over": false
+            },
+            "pending": {
+              "count": 3,
+              "cap": 10,
+              "over": false
+            }
+          },
+          "sections": {
+            "review": 1,
+            "pending": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "L7",
+      "title": "Other lanes never enter REVIEW",
+      "steps": [
+        {
+          "name": "ready, next, and blocked",
+          "notes": {
+            "work.md": "- [ ] #task Ready [[agents/2026/done|🤖 done]]\n- [*] #task Next [[agents/2026/done|🤖 done]]\n- [?] #task Blocked [[agents/2026/done|🤖 done]]\n- [x] #task Done [[agents/2026/done|🤖 done]]\n- [-] #task Cancelled [[agents/2026/done|🤖 done]]\n",
+            "agents/2026/done.md": "---\nagent: done\nrun: run-done\nstate: review\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n"
+          },
+          "rows": {
+            "review": [],
+            "pending": []
+          },
+          "plan": {
+            "review": {
+              "count": 0,
+              "cap": 8,
+              "over": false
+            },
+            "pending": {
+              "count": 0,
+              "cap": 10,
+              "over": false
+            }
+          },
+          "sections": {
+            "review": 0,
+            "pending": 0
+          }
+        },
+        {
+          "name": "released, then started again",
+          "notes": {
+            "work.md": "- [/] #task Started [[agents/2026/done|🤖 done]]\n"
+          },
+          "rows": {
+            "review": [
+              {
+                "path": "work.md",
+                "line": 1
+              }
+            ],
+            "pending": []
+          },
+          "plan": {
+            "review": {
+              "count": 1,
+              "cap": 8,
+              "over": false
+            },
+            "pending": {
+              "count": 0,
+              "cap": 10,
+              "over": false
+            }
+          },
+          "sections": {
+            "review": 1,
+            "pending": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "L8",
+      "title": "A task its lane hides is in neither lane",
+      "steps": [
+        {
+          "name": "hidden, future, blocked, and excluded",
+          "notes": {
+            "work.md": "- [/] #task Hidden [[agents/2026/done|🤖 done]] #hide\n- [/] #task Future [[agents/2026/done|🤖 done]] [scheduled:: 2026-12-24]\n- [/] #task Waiting [[agents/2026/done|🤖 done]] [dependsOn:: root1]\n- [ ] #task Root [id:: root1]\n- [/] #task Due today [[agents/2026/done|🤖 done]] [scheduled:: 2026-11-17]\n",
+            "_templates/task.md": "- [/] #task Task [[agents/2026/done|🤖 done]]\n",
+            "_conflicts/work.md": "- [/] #task Task [[agents/2026/done|🤖 done]]\n",
+            "agents/2026/done.md": "---\nagent: done\nrun: run-done\nstate: review\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n"
+          },
+          "rows": {
+            "review": [
+              {
+                "path": "work.md",
+                "line": 5
+              }
+            ],
+            "pending": []
+          },
+          "plan": {
+            "review": {
+              "count": 1,
+              "cap": 8,
+              "over": false
+            },
+            "pending": {
+              "count": 0,
+              "cap": 10,
+              "over": false
+            }
+          },
+          "sections": {
+            "review": 1,
+            "pending": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "L9",
+      "title": "Notes the agent walk skips stay PENDING",
+      "steps": [
+        {
+          "name": "archive and dashboard rows",
+          "notes": {
+            "DASH.md": "- [/] #task Dash [[agents/2026/done|🤖 done]]\n",
+            "done/old.md": "- [/] #task Archived [[agents/2026/done|🤖 done]]\n",
+            "work.md": "- [/] #tasks Near miss [[agents/2026/done|🤖 done]]\n",
+            "agents/2026/done.md": "---\nagent: done\nrun: run-done\nstate: review\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n"
+          },
+          "rows": {
+            "review": [],
+            "pending": [
+              {
+                "path": "DASH.md",
+                "line": 1
+              },
+              {
+                "path": "done/old.md",
+                "line": 1
+              },
+              {
+                "path": "work.md",
+                "line": 1
+              }
+            ]
+          },
+          "plan": {
+            "review": {
+              "count": 0,
+              "cap": 8,
+              "over": false
+            },
+            "pending": {
+              "count": 3,
+              "cap": 10,
+              "over": false
+            }
+          },
+          "sections": {
+            "review": 0,
+            "pending": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "L10",
+      "title": "Today and snoozed rows stay in the lane but leave the section",
+      "steps": [
+        {
+          "name": "one of each",
+          "notes": {
+            "work.md": "- [/] #task Today review [[agents/2026/done|🤖 done]] ^rev\n- [/] #task Today moving ^mov\n- [/] #task Asleep [[agents/2026/done|🤖 done]] ^nap\n- [/] #task Later review [[agents/2026/done|🤖 done]] ^later\n- [/] #task Later moving\n",
+            "2026/20261117.md": "## Pomodoros\n- [ ] () — FOCUS\n  - [[work#^rev]]\n  - [[work#^mov]]\n\n## Snoozed\n- **1530** [[work#^nap]]\n",
+            "agents/2026/done.md": "---\nagent: done\nrun: run-done\nstate: review\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n"
+          },
+          "rows": {
+            "review": [
+              {
+                "path": "work.md",
+                "line": 1
+              },
+              {
+                "path": "work.md",
+                "line": 3
+              },
+              {
+                "path": "work.md",
+                "line": 4
+              }
+            ],
+            "pending": [
+              {
+                "path": "work.md",
+                "line": 2
+              },
+              {
+                "path": "work.md",
+                "line": 5
+              }
+            ]
+          },
+          "plan": {
+            "review": {
+              "count": 3,
+              "cap": 8,
+              "over": false
+            },
+            "pending": {
+              "count": 2,
+              "cap": 10,
+              "over": false
+            }
+          },
+          "sections": {
+            "review": 1,
+            "pending": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "L11",
+      "title": "Each lane has its own limit",
+      "steps": [
+        {
+          "name": "at both limits",
+          "config": "plan:\n  max_review: 3\n  max_pending: 2\n",
+          "notes": {
+            "work.md": "- [/] #task Back 1 [[agents/2026/done|🤖 done]]\n- [/] #task Back 2 [[agents/2026/done|🤖 done]]\n- [/] #task Back 3 [[agents/2026/done|🤖 done]]\n- [/] #task Moving one\n- [/] #task Moving two\n",
+            "agents/2026/done.md": "---\nagent: done\nrun: run-done\nstate: review\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n"
+          },
+          "rows": {
+            "review": [
+              {
+                "path": "work.md",
+                "line": 1
+              },
+              {
+                "path": "work.md",
+                "line": 2
+              },
+              {
+                "path": "work.md",
+                "line": 3
+              }
+            ],
+            "pending": [
+              {
+                "path": "work.md",
+                "line": 4
+              },
+              {
+                "path": "work.md",
+                "line": 5
+              }
+            ]
+          },
+          "plan": {
+            "review": {
+              "count": 3,
+              "cap": 3,
+              "over": false
+            },
+            "pending": {
+              "count": 2,
+              "cap": 2,
+              "over": false
+            }
+          },
+          "sections": {
+            "review": 3,
+            "pending": 2
+          }
+        },
+        {
+          "name": "over the review limit",
+          "config": "plan:\n  max_review: 2\n  max_pending: 2\n",
+          "notes": {},
+          "rows": {
+            "review": [
+              {
+                "path": "work.md",
+                "line": 1
+              },
+              {
+                "path": "work.md",
+                "line": 2
+              },
+              {
+                "path": "work.md",
+                "line": 3
+              }
+            ],
+            "pending": [
+              {
+                "path": "work.md",
+                "line": 4
+              },
+              {
+                "path": "work.md",
+                "line": 5
+              }
+            ]
+          },
+          "plan": {
+            "review": {
+              "count": 3,
+              "cap": 2,
+              "over": true
+            },
+            "pending": {
+              "count": 2,
+              "cap": 2,
+              "over": false
+            }
+          },
+          "sections": {
+            "review": 3,
+            "pending": 2
+          }
+        },
+        {
+          "name": "a return moves the excess",
+          "config": "plan:\n  max_review: 4\n  max_pending: 1\n",
+          "notes": {
+            "work.md": "- [/] #task Back 1 [[agents/2026/done|🤖 done]]\n- [/] #task Back 2 [[agents/2026/done|🤖 done]]\n- [/] #task Back 3 [[agents/2026/done|🤖 done]]\n- [/] #task Moving one [[agents/2026/done|🤖 done]]\n- [/] #task Moving two\n"
+          },
+          "rows": {
+            "review": [
+              {
+                "path": "work.md",
+                "line": 1
+              },
+              {
+                "path": "work.md",
+                "line": 2
+              },
+              {
+                "path": "work.md",
+                "line": 3
+              },
+              {
+                "path": "work.md",
+                "line": 4
+              }
+            ],
+            "pending": [
+              {
+                "path": "work.md",
+                "line": 5
+              }
+            ]
+          },
+          "plan": {
+            "review": {
+              "count": 4,
+              "cap": 4,
+              "over": false
+            },
+            "pending": {
+              "count": 1,
+              "cap": 1,
+              "over": false
+            }
+          },
+          "sections": {
+            "review": 4,
+            "pending": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "L12",
+      "title": "Agent folders and an invalid agents config",
+      "steps": [
+        {
+          "name": "another folder",
+          "config": "agents:\n  folder: runs/bots\n",
+          "notes": {
+            "work.md": "- [/] #task Default [[agents/2026/k1|🤖 k1]]\n- [/] #task Custom [[runs/bots/2026/k1|🤖 k1]]\n",
+            "agents/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: review\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 1\n---\n",
+            "runs/bots/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: failed\nstate_since: \"2026-11-17T09:00:00-05:00\"\nevidence: 0\n---\n"
+          },
+          "rows": {
+            "review": [
+              {
+                "path": "work.md",
+                "line": 2
+              }
+            ],
+            "pending": [
+              {
+                "path": "work.md",
+                "line": 1
+              }
+            ]
+          },
+          "plan": {
+            "review": {
+              "count": 1,
+              "cap": 8,
+              "over": false
+            },
+            "pending": {
+              "count": 1,
+              "cap": 10,
+              "over": false
+            }
+          },
+          "sections": {
+            "review": 1,
+            "pending": 1
+          }
+        },
+        {
+          "name": "invalid folder",
+          "config": "agents:\n  folder: 7\n",
+          "notes": {},
+          "rows": {
+            "review": null,
+            "pending": [
+              {
+                "path": "work.md",
+                "line": 1
+              },
+              {
+                "path": "work.md",
+                "line": 2
+              }
+            ]
+          },
+          "plan": {
+            "review": null,
+            "pending": {
+              "count": 2,
+              "cap": 10,
+              "over": false
+            }
+          },
+          "sections": {
+            "review": null,
+            "pending": 2
+          }
+        },
+        {
+          "name": "repaired",
+          "config": "",
+          "notes": {},
+          "rows": {
+            "review": [
+              {
+                "path": "work.md",
+                "line": 1
+              }
+            ],
+            "pending": [
+              {
+                "path": "work.md",
+                "line": 2
+              }
+            ]
+          },
+          "plan": {
+            "review": {
+              "count": 1,
+              "cap": 8,
+              "over": false
+            },
+            "pending": {
+              "count": 1,
+              "cap": 10,
+              "over": false
+            }
+          },
+          "sections": {
+            "review": 1,
+            "pending": 1
+          }
+        }
+      ]
+    }
+  ]
+}

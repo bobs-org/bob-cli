@@ -11,6 +11,7 @@ pub(crate) struct PlanConfig {
     pub(crate) max_pending: u32,
     pub(crate) max_ready: u32,
     pub(crate) max_ready_per_note: u32,
+    pub(crate) max_review: u32,
     pub(crate) link_unblocked: bool,
     pub(crate) keep_moving: bool,
     pub(crate) exempt: Vec<String>,
@@ -34,6 +35,7 @@ impl Default for PlanConfig {
             max_pending: 10,
             max_ready: 100,
             max_ready_per_note: 5,
+            max_review: 8,
             link_unblocked: true,
             keep_moving: true,
             exempt: vec!["PLAN".to_string()],
@@ -69,6 +71,10 @@ impl PlanConfig {
 
     pub(crate) fn max_ready_per_note(&self) -> u32 {
         self.max_ready_per_note
+    }
+
+    pub(crate) fn max_review(&self) -> u32 {
+        self.max_review
     }
 
     pub(crate) fn link_unblocked(&self) -> bool {
@@ -322,6 +328,7 @@ pub(crate) fn parse_plan_config(
             get("max_ready_per_note"),
             defaults.max_ready_per_note,
         )?,
+        max_review: cap("max_review", get("max_review"), defaults.max_review)?,
         link_unblocked: link_unblocked_value,
         keep_moving: keep_moving_value,
         exempt: strings("exempt", get("exempt"))?,
@@ -412,6 +419,7 @@ mod tests {
         assert_eq!(config.max_pending(), 10);
         assert_eq!(config.max_ready(), 100);
         assert_eq!(config.max_ready_per_note(), 5);
+        assert_eq!(config.max_review(), 8);
         assert_eq!(config.exempt(), ["PLAN"]);
         assert_eq!(
             config.inventory_labels(),
@@ -447,6 +455,7 @@ mod tests {
             \x20 max_pending: 7\n\
             \x20 max_ready: 42\n\
             \x20 max_ready_per_note: 3\n\
+            \x20 max_review: 6\n\
             \x20 max_now: 99\n\
             \x20 exempt: [GTD, ADMIN]\n\
             \x20 inventory_labels: [LATER]\n\
@@ -459,6 +468,7 @@ mod tests {
         assert_eq!(config.max_pending(), 7);
         assert_eq!(config.max_ready(), 42);
         assert_eq!(config.max_ready_per_note(), 3);
+        assert_eq!(config.max_review(), 6);
         assert!(config.link_unblocked());
         assert_eq!(config.exempt(), ["GTD", "ADMIN"]);
         assert_eq!(config.inventory_labels(), ["LATER"]);
@@ -497,6 +507,9 @@ mod tests {
             "plan:\n  max_ready_per_note: 1.5\n",
             "plan:\n  max_ready_per_note: many\n",
             "plan:\n  max_ready_per_note: 4294967296\n",
+            "plan:\n  max_review: 0\n",
+            "plan:\n  max_review: 1.5\n",
+            "plan:\n  max_review: many\n",
             "plan:\n  link_unblocked: \"yes\"\n",
             "plan:\n  link_unblocked: 1\n",
             "plan:\n  keep_moving: \"yes\"\n",

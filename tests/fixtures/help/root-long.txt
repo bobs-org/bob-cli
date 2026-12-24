@@ -11,7 +11,7 @@ Daily workflow:
                Pomodoro commands into the vault
   freshness    Walk the tiered freshness review queue
   gaps         List Gap Time and write short notes about what filled gaps
-  plan         Show today's plan budget, Today's tasks, and NEXT/PENDING lanes
+  plan         Show today's plan budget, Today's tasks, and the task lanes
   pomodoro     Show Pomodoro status, print the tmux line, or notify on
                completion
   ready        Show each area/project note's Ready lane against the per-note cap

@@ -1551,7 +1551,7 @@ const SUBCOMMANDS: &[Subcommand] = &[
     Subcommand {
         name: "plan",
         about:
-            "Show today's plan budget, Today's tasks, and NEXT/PENDING lanes",
+            "Show today's plan budget, Today's tasks, and the task lanes",
         section: Section::DailyWorkflow,
         target: Target::Leaf(Leaf {
             native_command: NativeCommand::Plan,

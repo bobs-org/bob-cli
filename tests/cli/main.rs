@@ -79,6 +79,7 @@ mod relations;
 mod relations_describe;
 mod relations_rename;
 mod relations_reverse;
+mod review_lane;
 mod run_env;
 mod settle_acceptance;
 mod snapshots;

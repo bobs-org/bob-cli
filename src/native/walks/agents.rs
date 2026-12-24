@@ -28,7 +28,7 @@ use crate::native::{
 
 /// Why an agent waits on Bryan, most urgent first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Group {
+pub(crate) enum Group {
     NeedsYou,
     Failed,
     Review,
@@ -76,20 +76,30 @@ impl Counts {
 
 pub(super) fn count<'a>(
     bob_dir: &Path,
-    folder: &str,
     tasks: impl Iterator<Item = &'a RichTask>,
+    notes: &mut AgentNotes,
 ) -> Counts {
-    let mut notes = AgentNotes::new(bob_dir, folder);
     let mut counts = Counts::default();
     for task in tasks {
-        match waiting_link(bob_dir, task, &mut notes) {
-            Some((_, Group::NeedsYou)) => counts.needs_you += 1,
-            Some((_, Group::Failed)) => counts.failed += 1,
-            Some((_, Group::Review)) => counts.review += 1,
+        match waiting_in(bob_dir, task, notes) {
+            Some(Group::NeedsYou) => counts.needs_you += 1,
+            Some(Group::Failed) => counts.failed += 1,
+            Some(Group::Review) => counts.review += 1,
             None => {}
         }
     }
     counts
+}
+
+/// The group `task` waits in, or `None` when no agent waits there. The one
+/// test for "an agent waits on Bryan": the `a` count and the REVIEW lane both
+/// ask it.
+pub(crate) fn waiting_in(
+    bob_dir: &Path,
+    task: &RichTask,
+    notes: &mut AgentNotes,
+) -> Option<Group> {
+    waiting_link(bob_dir, task, notes).map(|(_, group)| group)
 }
 
 /// The link `]a` lands on for `task`, or `None` when no agent waits there.
@@ -132,7 +142,7 @@ fn is_live_note(bob_dir: &Path, path: &str) -> bool {
 }
 
 /// Linked agent notes, each read at most once.
-struct AgentNotes {
+pub(crate) struct AgentNotes {
     /// Canonical, so [`Self::read`] can refuse symlinks and case variants.
     root: Option<PathBuf>,
     folder: String,
@@ -140,7 +150,7 @@ struct AgentNotes {
 }
 
 impl AgentNotes {
-    fn new(bob_dir: &Path, folder: &str) -> Self {
+    pub(crate) fn new(bob_dir: &Path, folder: &str) -> Self {
         Self {
             root: fs::canonicalize(bob_dir).ok(),
             folder: folder.to_owned(),

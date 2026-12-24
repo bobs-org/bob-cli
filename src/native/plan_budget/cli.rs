@@ -1,5 +1,5 @@
 //! Read-only `bob plan` CLI: today's plan budget, Today's
-//! tasks, and the NEXT/PENDING lanes, as human output or JSON.
+//! tasks, and the REVIEW, PENDING, and NEXT lanes, as human output or JSON.
 
 use std::{
     ffi::OsString,
@@ -77,13 +77,14 @@ fn print_clap_error(error: clap::Error) -> i32 {
 pub(crate) fn build_cli() -> ClapCommand {
     ClapCommand::new(COMMAND_NAME)
         .about(
-            "Show today's plan budget, Today's tasks, and the NEXT/PENDING lanes",
+            "Show today's plan budget, Today's tasks, and the task lanes",
         )
         .long_about(
             "Show today's Pomodoro plan budget from the daily note ledger, \
             Today's tasks with a dedicated Task Link under today's open \
-            Pomodoros, and the NEXT/PENDING lane counts from the Tasks \
-            index.\n\n\
+            Pomodoros, and the REVIEW, PENDING, and NEXT lane counts from the \
+            Tasks index. REVIEW counts In Progress tasks whose linked agent \
+            is waiting on you, and PENDING counts the rest.\n\n\
             The command is read-only. Types are the distinct open Pomodoro \
             name components besides the exempt ones, listed as names only; the \
             budget caps links alone. A ROOTS line lists the root parents of \
@@ -191,7 +192,8 @@ fn show_plan(request: &PlanRequest) -> Result<PlanSuccess, PlanError> {
     let day_file = pomodoro::day_file_for(&request.bob_dir);
     let relative_day_file = relative_day_file(&day_file, &request.bob_dir);
     let today = day_date(&day_file);
-    let lanes = count_lanes(&request.bob_dir, today, &config);
+    let agents = config::load_agents_config(&config::config_path());
+    let lanes = count_lanes(&request.bob_dir, today, &config, &agents);
 
     let contents = match fs::read_to_string(&day_file) {
         Ok(contents) => contents,
@@ -409,13 +411,22 @@ fn human_success(result: &PlanSuccess, styler: &Styler) -> String {
         }
     );
     let today_meter = format!("TODAY {}", report.today.count);
+    // `–` is an unavailable lane, never a zero.
+    let review_meter = report.review.as_ref().map_or_else(
+        || styler.dim("–"),
+        |review| {
+            let meter = format!("{}/{}", review.count, review.cap);
+            paint_meter(styler, &meter, review.over)
+        },
+    );
     let pending_meter =
         format!("{}/{}", report.pending.count, report.pending.cap);
     let next_meter = format!("{}/{}", report.next.count, report.next.cap);
     output.push_str(&format!(
-        "  PLAN  {}      {} {sep} PENDING {} {sep} NEXT {}\n",
+        "  PLAN  {}      {} {sep} REVIEW {} {sep} PENDING {} {sep} NEXT {}\n",
         links_meter,
         paint_meter(styler, &today_meter, false),
+        review_meter,
         paint_meter(styler, &pending_meter, report.pending.over),
         paint_meter(styler, &next_meter, report.next.over),
         sep = styler.separator(),

@@ -205,7 +205,7 @@ bob freshness list --limit 10
 bob ready
 ```
 
-`bob plan` reports today's types and Task Links plus Next/Pending pressure.
+`bob plan` reports today's types and Task Links plus Review/Pending/Next pressure.
 `bob freshness` shows the due review queue in PRE → GMAIL → NEW → PROJECTS →
 PENDING → NEXT → RECURRING → TICKLER → ROTTEN → POST order. These are review
 groups, separate from task statuses. GMAIL gathers due tasks linked to an

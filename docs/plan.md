@@ -5,8 +5,9 @@ under today's open Pomodoros; off-clock links are uncapped. Types are listed, ne
 no type count, cap, warning, or refusal exists. PLAN is exempt. The
 first open, non-exempt Pomodoro is the highlight. Separately, Today
 lists the open tasks with a dedicated Task Link under today's open
-Pomodoros, and the NEXT and PENDING lanes count every `[*]` and `[/]`
-task visible today (caps 15 and 10). Removing a Task Link never
+Pomodoros, and the lanes count every `[*]` and `[/]` task visible today:
+NEXT (cap 15), PENDING (cap 10), and [REVIEW](#the-review-lane) (cap 8),
+which holds the `[/]` tasks whose agent is waiting on you. Removing a Task Link never
 changes a task's lane: only an explicit release (Alt+N) returns Next
 or Pending work to Ready.
 
@@ -127,6 +128,8 @@ one applies:
 | `subheading_in_pomodoros` | a `###`–`######` heading sits inside the section; it splits the heading's time total |
 | `next_cap_exceeded` | NEXT is over the cap; never changes `status`, nothing is refused |
 | `pending_cap_exceeded` | PENDING is over the cap; never changes `status`, nothing is refused |
+| `review_cap_exceeded` | REVIEW is over the cap; never changes `status`, nothing is refused |
+| `agents_config_invalid` | the `agents:` config block is invalid, so [REVIEW](#the-review-lane) is unavailable and every `[/]` task counts as PENDING |
 | `ready_cap_exceeded` | READY is over the cap; Obsidian `bob-plan` block only (`bob plan` has no READY count); never changes `status`, nothing is refused |
 | `note_ready_cap_invalid` | a note's `ready_cap` is not `1–999` or `off`; emitted once per note, then the default cap applies |
 | `note_ready_in_terminal_project` | a done/canceled project still holds counted Ready tasks; not capped, listed under "not capped" |
@@ -181,7 +184,7 @@ Today marks show this set on eligible task lines as a display-only 🍅;
 see the [Today marks display contract](today-marks.md).
 
 The daily and dashboard TODAY badge shares the Work badge colors with
-PENDING, NEXT, and READY: it colors the on-clock `budget.links.count /
+REVIEW, PENDING, NEXT, and READY: it colors the on-clock `budget.links.count /
 budget.links.cap` with the same grey/blue/green/yellow/orange/magenta/red bands.
 The tooltip adds ` · N off-clock uncapped` when `links.off_clock > 0`.
 Types never affect it: there is no type count or cap.
@@ -246,7 +249,7 @@ null for `@unfiled`.
 line, and only when there is at least one root:
 
 ```text
-  PLAN  8/13 links      TODAY 8 · PENDING 12/8 · NEXT 12/13
+  PLAN  8/13 links      TODAY 8 · REVIEW 5/8 · PENDING 12/8 · NEXT 12/13
   ROOTS ○ bob 5 · ○ sase 2 · ○ sase_blog 1
 ```
 
@@ -261,7 +264,7 @@ unit when the row is full. The grammar follows the ledger's visual rule: types
 wear a tinted pill, places wear a dot.
 
 ```text
-[TODAY 8/13] [PENDING 9/8] [NEXT 12/13] [READY 15/21]  ★ BUILD · READ · WRITE · FIX   ○ bob 5   ○ sase 2   ○ sase_blog 1
+[TODAY 8/13] [REVIEW 5/8] [PENDING 9/8] [NEXT 12/13] [READY 15/21]  ★ BUILD · READ · WRITE · FIX   ○ bob 5   ○ sase 2   ○ sase_blog 1
 ```
 
 - **Anatomy.** Per root: a hollow 7 px ring (1.5 px border in the root's
@@ -298,7 +301,7 @@ Planned-today is `is_today || is_snoozed_today`: the ledger-derived Today
 set plus the snoozed reader's `planned` set (Asleep, Due, and Blocked).
 Today stays ledger-derived — snoozed identities never enter `today_tasks` —
 and planned-today applies only at review and lane-walk exclusion sites
-(`docs/freshness.md`, `docs/walks.md`). The whole-lane NEXT/PENDING meters
+(`docs/freshness.md`, `docs/walks.md`). The whole-lane REVIEW/PENDING/NEXT meters
 keep Today included, so they never swing during the day.
 
 `bob plan` (and `bob task reconcile`'s `plan_budget`) carries an additive
@@ -344,7 +347,7 @@ section without a Pomodoros section still reads.
 In Obsidian, the `bob-plan` block shows this meter as a chip beside TODAY;
 see [Snooze marks](snooze-marks.md#plan-chip).
 
-The dashboard keeps its own exclusion: the dash PENDING/NEXT sections and
+The dashboard keeps its own exclusion: the dash REVIEW/PENDING/NEXT sections and
 the daily `bob-plan` block must exclude planned-today (owned by the outer
 plugin phase, not here). No vault dashboard edit belongs here. See
 [reader contract](snooze.md#rows-time-and-identity) for `live_targets`.
@@ -353,8 +356,10 @@ plugin phase, not here). No vault dashboard edit belongs here. See
 
 The daily lane review in docs/freshness.md §4 walks Pending and Next tasks once a day on their lane interval, with PRE before NEW for #gtd #pre checklist chores, POST after ROTTEN for #gtd #post closeout, and the PROJECTS tier between NEW and PENDING for visible ^prj reminders on project_interval / the Ready chain. Reference tasks use ordinary freshness and enter their lane group, NEW, TICKLER, or ROTTEN as appropriate. A disabled lane walk never disables PROJECTS review.
 
-**NEXT** is every `[*]` task and **PENDING** every `[/]` task that
-the dash's defaults show: not done, not dependency-blocked, not
+**NEXT** is every `[*]` task that the dash's defaults show. The `[/]`
+tasks they show are split in two: [REVIEW](#the-review-lane) holds the ones
+whose agent is waiting on you, and **PENDING** holds the rest. The dash's
+defaults are: not done, not dependency-blocked, not
 `#hide` (case-insensitive substring, so `#hide/x` and `#Hide` are out),
 not under `_templates`, not under `_conflicts` (both case-insensitive),
 not in `dash.md` itself for dashboard sections, and no scheduled date
@@ -377,17 +382,51 @@ path does not include _conflicts
 (no scheduled date) OR (scheduled on or before today)
 ```
 
-The native-internal PENDING query is identical with `status.symbol is /`;
-the dashboard PENDING block uses `status.type is IN_PROGRESS` instead.
+The native-internal PENDING query is identical with `status.symbol is /`, and
+REVIEW rows are taken out of its result; the dashboard PENDING block uses
+`status.type is IN_PROGRESS` instead.
 The dashboard NEXT block uses
 `filter by function task.status.symbol === "*"` (Tasks 8.4.0 syntax for the
 same `[*]` selection). This matches the dash's own defaults.
 
+### The REVIEW lane
+
+A task is in **REVIEW** when it is `[/]`, visible in its lane, and its own
+line links an agent that waits on you by the [agent walk's](walks.md#a-agents)
+rule: the run returned, failed, or is asking you something. Every other visible
+`[/]` task is **PENDING**, so REVIEW + PENDING is always the number of visible
+`[/]` tasks.
+
+REVIEW is read from the linked agent note and never stored. Nothing is written
+to the task when its agent returns, and the line stays `[/]`:
+
+- A task enters REVIEW when its agent returns, fails, or asks. It leaves when
+  you accept, drop, redo, or answer the run, or close the task. A run replaced
+  by a newer one does not count.
+- `]a` walks these tasks. It also visits waiting tasks that are Ready, Next, or
+  Blocked; those stay in their own lane and never count here.
+- [Freshness](freshness.md), decay, and the `]s` walk do not know about REVIEW.
+  They still treat every `[/]` task as PENDING.
+- If Bob cannot tell, the task stays in PENDING. That covers a missing or damaged
+  agent note, and the notes the agent walk skips, such as `dash.md`.
+- An invalid `agents:` config makes REVIEW unavailable: `–` in human output and
+  `null` in JSON, never 0. Every `[/]` task then counts as PENDING, and
+  `bob plan` adds one `agents_config_invalid` warning with the config error.
+
+Over the limit, `bob plan` warns `REVIEW has 41/8 tasks; walk them with ]a`. It
+only warns: nothing is blocked.
+
+The dashboard's REVIEW block asks the plugin which tasks belong, so a headless
+`bob query` of that block returns nothing, as TODAY's does. Use `bob plan` for
+the count.
+
+### Whole lanes and dashboard sections
+
 The dashboard and the whole lane differ on TODAY by design. The
-dashboard PENDING/NEXT sections exclude TODAY (plus `dash.md` itself);
+dashboard REVIEW/PENDING/NEXT sections exclude TODAY (plus `dash.md` itself);
 `bob plan`, navigation notices, native CLI parity, and other callers
 keep the **whole lane, Today included**, so those counts don't swing
-during the day. The dashboard badges and the daily `bob-plan` PENDING/NEXT
+during the day. The dashboard badges and the daily `bob-plan` REVIEW/PENDING/NEXT
 badges show the **section count over the cap** as the primary number (for
 example `PENDING 9/10`) and share the Work badge colors with TODAY and
 READY: for an available section count `n` and cap `L`, `n === 0` is grey,
@@ -403,11 +442,11 @@ and magenta (exactly at the cap) are presentation states, not lints or `over` co
 Bob chip uses that hue.
 Daily badges on older notes follow today's live section, while that
 note's TODAY link budget keeps its own ledger. Daily
-`next_cap_exceeded` / `pending_cap_exceeded` lints follow the badge's section
-count and appear only when that count is strictly over its cap. The `bob plan`
+`next_cap_exceeded` / `pending_cap_exceeded` / `review_cap_exceeded` lints
+follow the badge's section count and appear only when that count is strictly over its cap. The `bob plan`
 CLI warnings and navigation notices still check the whole lane, including
 TODAY. An unavailable section is `–`, never a synthetic zero.
-`dashboardLaneBudget("pending" | "next")` in bob-ledger-tools is the
+`dashboardLaneBudget("review" | "pending" | "next")` in bob-ledger-tools is the
 versioned dashboard contract. When Tasks data or the current-day Today
 cache is not ready, the dashboard section is unavailable (`–`), never a
 silent zero; a plugin too old for that API keeps the inline fallback,
@@ -795,13 +834,14 @@ everywhere.
 ## Config
 
 ```yaml
-# Today's plan budget (bob plan, capture, tmux, Obsidian) and the NEXT/PENDING/READY lane caps.
+# Today's plan budget (bob plan, capture, tmux, Obsidian) and the REVIEW/PENDING/NEXT/READY lane caps.
 plan:
   max_links: 10 # distinct open Task Links outside exempt entries
   max_next: 15 # open Next tasks visible today (see above)
-  max_pending: 10 # open In Progress tasks visible today (see above)
+  max_pending: 10 # open In Progress tasks visible today, without REVIEW (see above)
   max_ready: 100 # soft limit for dashboard READY tasks, excluding Today (see above)
   max_ready_per_note: 5 # soft cap per area/project note; frontmatter ready_cap overrides
+  max_review: 8 # open In Progress tasks whose agent is waiting on you (see above)
   link_unblocked: true # offer a closed planned task's unblocked dependents, project residents, and project pull-ins (docs/task-dependencies.md §12); false recovers only
   keep_moving: true # offer a leaf project's ready tasks when you close its last task planned today (docs/task-dependencies.md §12.15); false turns off only these offers
   exempt: [PLAN] # open entries whose names never list as types and whose links never count
@@ -853,12 +893,13 @@ shows all report fields for one open type and one exempt entry:
 {
   "date": "2026-10-01",
   "daily_file": "2026/20261001.md",
-  "caps": { "max_links": 10, "max_next": 15, "max_pending": 10, "max_ready": 100 },
+  "caps": { "max_links": 10, "max_next": 15, "max_pending": 10, "max_ready": 100, "max_review": 8 },
   "status": "ok",
   "links": { "count": 3, "cap": 10, "over": false, "off_clock": 0 },
   "today": { "count": 2 },
   "next": { "count": 12, "cap": 15, "over": false },
-  "pending": { "count": 8, "cap": 10, "over": false },
+  "pending": { "count": 5, "cap": 10, "over": false },
+  "review": { "count": 3, "cap": 8, "over": false },
   "today_tasks": [
     {
       "path": "sase.md",
@@ -949,6 +990,10 @@ Lint objects omit `line` when none applies; entries omit
 additive `homes` object from [Pomodoro homes](pomodoro-homes.md).
 Open entries are forecasts. `today_tasks` is
 in ledger order of first occurrence; `today.count` is its length.
+`review` and `caps.max_review` are additive and keep `schema_version: 3`.
+`review` is `null` when an invalid `agents:` config makes
+[REVIEW](#the-review-lane) unavailable, and `pending` leaves out the tasks that
+`review` counts.
 `today_roots` is the additive [Today roots](#today-roots) array (`[]` when
 empty); its `tasks` sum to `today.count`, and it keeps `schema_version: 3`.
 `snoozed` is the additive [Snoozed forecast](#snoozed-forecast) block;
@@ -960,7 +1005,7 @@ Human output:
 ```text
 bob plan · Thu 2026-10-01 · 2026/20261001.md
 
-  PLAN  7/10 links      TODAY 7 · PENDING 8/10 · NEXT 12/15
+  PLAN  7/10 links      TODAY 7 · REVIEW 3/8 · PENDING 5/10 · NEXT 12/15
   ROOTS ○ sase 1
 
   ★ ■GOALS   ▶ 0945-1015   3 links
@@ -1075,13 +1120,13 @@ non-Dataview task format, or an unresolvable note, and 3 with
 | --- | --- |
 | `bob plan` | The full plan report: meters, the `ROOTS` line, today's types (★ highlight, ▶ running), the TODAY list, and lint messages with codes |
 | `bob ready` | The per-note Ready cap report: crowded/full/room bar overview, the single-note worklist, schema-1 JSON, `--check` (exit 3), and `--cap` preview |
-| Daily note with a `bob-plan` code block | The Bob Ledger Tools plugin (api v3 with freshness namespace v4: `isToday`, `todayRank`, `nextBudget`, `pendingBudget`, `dashboardLaneBudget`, `renderDashboardLaneBadge`, `readyBudget`, `renderReadyBadge`, `renderReviewChip`, `freshness.reviewModel`) renders TODAY, PENDING, NEXT, READY chips, a red-only CROWDED chip after READY, a type line, the [Today roots](#today-roots) line, and any lints. Task Links under today's open Pomodoros carry a rendered half-ring In Progress mark (◐) when their target is `[/]`; Next targets show none (see `## In Progress marks and the Task Link lane toggle`). TODAY is the on-clock link budget (`TODAY 7/10`, or `TODAY –` with no Pomodoros section). PENDING, NEXT, and READY show `–` when their data is unavailable; the shared READY badge is the freshness-gated live current backlog (`READY n/100` with a whole-lane tooltip) that opens `dash#READY Tasks` and never changes the PLAN status. Daily PENDING/NEXT badges show the live dashboard section counts (`PENDING n/cap`, `NEXT n/cap`, or `–` when Tasks/Today data is unavailable), including on older daily notes; `pendingBudget`/`nextBudget` keep whole-lane semantics for CLI and notices. The daily CROWDED chip is the dash's shared `noteReady` crowded chip (`CROWDED n ↗`, opening Crowded Notes); it is live like READY, so it also shows on older daily notes, and it appears only while at least one note is over its Ready cap (zero or unavailable renders nothing there). Daily cap lints appear only for a section excess and quote the badge's section count; `bob plan` CLI warnings and navigation notices still use whole-lane counts, including TODAY. |
-| `dash.md` | Its ten badges in grouped Review / Work / Browse navigation above `## Tasks` and mutually exclusive TODAY / NEW / PENDING / NEXT / READY sections (section order TODAY → NEW → PENDING → NEXT → READY) use the Bob Ledger Tools api v3 with freshness namespace v4 (`dashboardLaneBudget`/`renderDashboardLaneBadge` for PENDING/NEXT sections, `readyBudget`/`renderReadyBadge` for gated READY plus `renderReviewChip`/`reviewModel` for NEW/ROTTEN, with a guarded inline fallback when the plugin is older or unloaded) plus the `noteReady` namespace v1 `renderCrowdedChip` and the `dashboardCollections` namespace v1 `snapshot`/`renderChip` for PROJECTS/REFERENCES on the Browse row (each guarded with a clickable unavailable fallback when the plugin is older, unloaded, or throwing). Work is TODAY · PENDING · NEXT · READY; Review is NEW · ROTTEN · CROWDED; Browse is PROJECTS · REFERENCES · BLOCKED opening `dash_projects`, `dash_references`, and `blocked.md`. `dashboardCollections` still supplies only PROJECTS/REFERENCES; BLOCKED is the existing generic chip after that loop. PENDING/NEXT badges show and color the section count against the cap; whole-lane pressure stays labeled in tooltips and accessibility text, while non-dashboard `pendingBudget`/`nextBudget` and CLI warnings keep whole-lane semantics. Daily `bob-plan` PENDING/NEXT badges share the dashboard section counts and warning color. BLOCKED is informational, has no cap, and uses the same informational accent as its Browse neighbors. TODAY is that same on-clock link budget and opens today's daily note. PROJECTS counts `projects.base#Active & Waiting` once per path and REFERENCES counts `refs.base#Reading Queue` once per path; a changed Base contract or pending metadata shows `–` with a reason instead of a stale number. |
+| Daily note with a `bob-plan` code block | The Bob Ledger Tools plugin (api v3 with freshness namespace v4: `isToday`, `todayRank`, `isInReview`, `nextBudget`, `pendingBudget`, `reviewBudget`, `dashboardLaneBudget`, `renderDashboardLaneBadge`, `readyBudget`, `renderReadyBadge`, `renderReviewChip`, `freshness.reviewModel`) renders TODAY, REVIEW, PENDING, NEXT, READY chips, a red-only CROWDED chip after READY, a type line, the [Today roots](#today-roots) line, and any lints. Task Links under today's open Pomodoros carry a rendered half-ring In Progress mark (◐) when their target is `[/]`; Next targets show none (see `## In Progress marks and the Task Link lane toggle`). TODAY is the on-clock link budget (`TODAY 7/10`, or `TODAY –` with no Pomodoros section). REVIEW, PENDING, NEXT, and READY show `–` when their data is unavailable; the shared READY badge is the freshness-gated live current backlog (`READY n/100` with a whole-lane tooltip) that opens `dash#READY Tasks` and never changes the PLAN status. Daily REVIEW/PENDING/NEXT badges show the live dashboard section counts (`REVIEW n/cap`, `PENDING n/cap`, `NEXT n/cap`, or `–` when Tasks/Today data is unavailable), including on older daily notes; `reviewBudget`/`pendingBudget`/`nextBudget` keep whole-lane semantics for CLI and notices. The daily CROWDED chip is the dash's shared `noteReady` crowded chip (`CROWDED n ↗`, opening Crowded Notes); it is live like READY, so it also shows on older daily notes, and it appears only while at least one note is over its Ready cap (zero or unavailable renders nothing there). Daily cap lints appear only for a section excess and quote the badge's section count; `bob plan` CLI warnings and navigation notices still use whole-lane counts, including TODAY. |
+| `dash.md` | Its badges in grouped Review / Work / Browse navigation above `## Tasks` and mutually exclusive TODAY / NEW / REVIEW / PENDING / NEXT / READY sections (section order TODAY → NEW → REVIEW → PENDING → NEXT → READY) use the Bob Ledger Tools api v3 with freshness namespace v4 (`dashboardLaneBudget`/`renderDashboardLaneBadge` for REVIEW/PENDING/NEXT sections, `readyBudget`/`renderReadyBadge` for gated READY plus `renderReviewChip`/`reviewModel` for NEW/ROTTEN, with a guarded inline fallback when the plugin is older or unloaded) plus the `noteReady` namespace v1 `renderCrowdedChip` and the `dashboardCollections` namespace v1 `snapshot`/`renderChip` for PROJECTS/REFERENCES on the Browse row (each guarded with a clickable unavailable fallback when the plugin is older, unloaded, or throwing). Work is TODAY · REVIEW · PENDING · NEXT · READY; Review is NEW · ROTTEN · CROWDED; Browse is PROJECTS · REFERENCES · BLOCKED opening `dash_projects`, `dash_references`, and `blocked.md`. `dashboardCollections` still supplies only PROJECTS/REFERENCES; BLOCKED is the existing generic chip after that loop. REVIEW/PENDING/NEXT badges show and color the section count against the cap; whole-lane pressure stays labeled in tooltips and accessibility text, while non-dashboard `reviewBudget`/`pendingBudget`/`nextBudget` and CLI warnings keep whole-lane semantics. Daily `bob-plan` REVIEW/PENDING/NEXT badges share the dashboard section counts and warning color. BLOCKED is informational, has no cap, and uses the same informational accent as its Browse neighbors. TODAY is that same on-clock link budget and opens today's daily note. PROJECTS counts `projects.base#Active & Waiting` once per path and REFERENCES counts `refs.base#Reading Queue` once per path; a changed Base contract or pending metadata shows `–` with a reason instead of a stale number. |
 | `crowded.md` | The Crowded Notes page (`parent: "[[gtd]]"`, aliases Crowded Notes and Crowded): a `bob-ready-notes` block with the ranked CROWDED/FULL bar rows plus a `### CROWDED Tasks` query grouped by the noteReady group label. |
 | `bob-ready-notes` code block | The same model as the `bob ready` overview: a CROWDED summary line, CROWDED and FULL ranked-bar rows, compressed ROOM pills, dimmed exempt notes, and a remedies footer; `–` when unavailable. |
 | Note `## Tasks` heading chip | A live per-note chip on the first `## Tasks` heading of eligible and exempt notes (Live Preview widget plus Reading-view post-processor): `ready n/cap`, `· full`, `· +k`, `· no cap`, or `–`. It opens crowded and never edits the note. |
 | `bob pomodoro tmux` | Adds a tmux-colored `■` before each known, non-exempt type component, then appends `plan L/Lc` (on-clock links only) to an available Pomodoro status (or shows the meter alone). It requires a daily note with a Pomodoros section; `NO_COLOR` leaves the status text unchanged, and an over-cap meter uses tmux reverse video. |
-| `bob task reconcile` | A `plan_budget` object in JSON (with `today_roots`) and a human meter line such as `plan 7/10 links · TODAY 7 · PENDING 8/10 · NEXT 12/15`, when the daily note has a Pomodoros section and the plan config is valid. The meter describes the ledger before sync cleanup. |
+| `bob task reconcile` | A `plan_budget` object in JSON (with `today_roots`) and a human meter line such as `plan 7/10 links · TODAY 7 · REVIEW 3/8 · PENDING 5/10 · NEXT 12/15`, when the daily note has a Pomodoros section and the plan config is valid. The meter describes the ledger before sync cleanup. |
 | `bob capture` | When a capture changes today's Pomodoros section, a before/after on-clock link budget with `links.off_clock`, a link-cap warning if the on-clock count grows over the cap (off-clock links never grow the meter or warn), and the Task Link destination (for example `→ under GOALS (next up)`). New types never warn and never refuse. |
 | Bob Mac Capture | The same budget in a Links capsule, warning captions, and shorter destination rows such as `→ GOALS · next up` or `→ running GOALS 0945–1015`. |
 | Obsidian Notices | A lane-aware suffix on Task Link changes. Ctrl+Shift+Enter link and unlink Notices name the destination and append the plan meter, for example `Linked to CAPTURE · Next · plan 2/10` (🔴 when over the link cap); Alt+N lane Notices report the lanes, for example `→ Ready · 2 tasks · unlinked 1 from today · NEXT 11/15 · PENDING 7/10`, with 🔴 plus a prune hint when over a lane cap. Alt+[ / Alt+] Task Link lane-toggle Notices report the toggle, for example `◐ In Progress · Fix the parser crash · PENDING 8/10 · NEXT 11/15` or `→ Next · Fix … · logged`. |
@@ -1216,6 +1261,29 @@ unless noted.
    ```
 
    Links are 1/10.
+
+## REVIEW conformance examples
+
+L1–L12 live in `tests/fixtures/walks/review-lane.json`, shared byte for byte with
+`bob-ledger-tools`. Each vector is a small vault that changes step by step. Every
+step gives the rows of both lanes, the exact `review` and `pending` objects of
+`bob plan -f json`, and the section counts that the dashboard shows. The
+`pending` section count is also the `w` count in `bob walks`.
+
+| ID | Case | Result |
+| --- | --- | --- |
+| L1 | a returned, a thin, a failed, and an asking run | all REVIEW |
+| L2 | a claimed, queued, running, held, accepted, dropped, declined, or unknown run; no agent; a missing note | all PENDING |
+| L3 | running, returned, sent back, running again, returned again, accepted | in REVIEW only after each return |
+| L4 | a run replaced by a newer one | PENDING until the line links the newer run |
+| L5 | two agents on one line | REVIEW while either waits; counted once |
+| L6 | links on a child bullet, in an embed, or in code | ignored; a nested `#task` counts by its own line |
+| L7 | returned tasks at `[ ]`, `[*]`, `[?]`, `[x]`, and `[-]` | in neither lane |
+| L8 | `#hide`, future-scheduled, dependency-blocked, and excluded-folder tasks | in neither lane |
+| L9 | rows in `dash.md` and `done/`, and a `#tasks` near miss | PENDING, as the agent walk skips them |
+| L10 | Today and snoozed tasks | in the whole lane, not in the section |
+| L11 | each lane at its limit, then over it | each `over` is its own |
+| L12 | a custom `agents.folder`, an invalid one, then none | an invalid folder gives `null`, and every task is PENDING |
 
 ## Off-clock conformance examples
 

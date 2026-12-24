@@ -194,15 +194,16 @@ Blank, non-string, or duplicate entries are `plugins.sync` errors; `plugins` mus
 
 ### `plan`
 
-Caps are positive integers (`max_ready_per_note` 1–999) and lists hold nonempty strings. Invalid `plan` exits 2 in `bob plan`/`bob ready`; elsewhere warns with fallback.
+Lane caps are reported, never enforced. Invalid `plan` exits 2 in `bob plan`/`bob ready`; elsewhere warns with fallback.
 
 | Key | Type | Default | Effect |
 | --- | --- | --- | --- |
 | `plan.max_links` | Positive integer | `10` | Maximum distinct on-clock Task Links in today's open Pomodoros; off-clock links are uncapped. |
-| `plan.max_next` | Positive integer | `15` | NEXT lane cap; reported, never enforced. |
-| `plan.max_pending` | Positive integer | `10` | PENDING lane cap; reported, never enforced. |
+| `plan.max_next` | Positive integer | `15` | NEXT lane cap. |
+| `plan.max_pending` | Positive integer | `10` | PENDING lane cap. |
 | `plan.max_ready` | Positive integer | `100` | Dashboard READY backlog cap. |
-| `plan.max_ready_per_note` | Integer, 1–999 | `5` | Soft Ready lane cap per area or project note; note frontmatter `ready_cap` overrides it. |
+| `plan.max_ready_per_note` | Integer, 1–999 | `5` | Soft Ready lane cap per area or project note; frontmatter `ready_cap` overrides it. |
+| `plan.max_review` | Positive integer | `8` | [REVIEW lane](../plan.md#the-review-lane) cap. |
 | `plan.link_unblocked` | Boolean | `true` | Offer recovered dependents as successors after a managed close; false only recovers them. |
 | `plan.exempt` | Sequence of nonempty strings | `[PLAN]` | Themes excluded from theme and link budgets. |
 | `plan.inventory_labels` | Sequence of nonempty strings | `[LATER, MISC, NEW FEATURES, SASE]` | Labels producing an inventory warning when used as open Task types. |

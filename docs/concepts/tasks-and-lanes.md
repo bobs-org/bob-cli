@@ -37,6 +37,8 @@ The checkbox is the lane. Bob uses six:
 
 A checkbox under a task that lacks `#task` is not a lane at all: it is a [task requirement](../task-requirements.md), met with its task.
 
+Bob shows some Pending work under its own name. A `[/]` task whose agent has returned, failed, or asked you something is counted as REVIEW instead of PENDING until you answer the run. The checkbox stays `[/]`; see [the REVIEW lane](../plan.md#the-review-lane).
+
 Do not confuse the Ready lane with the freshness-gated READY view. The lane is what the checkbox says; the READY view is a review-time subset of visible work that excludes the NEW and ROTTEN review buckets. Whole-lane pressure stays visible even when some rows are held out for review. Lane, Today, freshness state, and review tier are different dimensions: changing one never implicitly rewrites another.
 
 ## Sticky commitments

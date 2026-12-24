@@ -23,7 +23,8 @@ Each family is computed on its own. A failure in one makes only that family
 `available: false` with a `reason`; the others still report. A freshness
 scan failure makes `s`, `w`, and `a` unavailable, and the
 [Gmail tasks](#gmail-tasks) with them, because they share one snapshot. An invalid plan config makes only `t` and `w` unavailable. An invalid
-`agents:` config block makes only `a` unavailable. A
+`agents:` config block makes only `a` unavailable, and `w` then counts every
+`[/]` row. A
 missing or unusable daily ledger makes `t` unavailable, and a freshness scan
 failure alone leaves a valid `t` standing. An invalid
 bank config makes only `b` unavailable. A teaching-empty bank (no
@@ -98,7 +99,9 @@ one meter, so a mark can never disagree with the badge it was saved beside.
 Uses the same snapshot. Lane counts exclude planned-today membership of the `]w`
 walk, not due-for-review counts:
 
-- **pending**: `snapshot.pending` rows
+- **pending**: `snapshot.pending` rows, without the ones in
+  [REVIEW](plan.md#the-review-lane). Those tasks have an agent waiting on you, so
+  `a` already covers them. The `lanes` array has no REVIEW entry
 - **next**: `snapshot.next` rows
 - **ready**: `snapshot.ready` rows whose review bucket is neither `new`
   nor `rotten`
@@ -116,7 +119,7 @@ is the Mac `w` count.
 Snoozed membership comes from resolved Asleep, Due, or Blocked rows in today's
 note. It excludes recurring and PRE/POST review rows as well. Ready and ignored
 rows add no membership; live ledger links win. `Today` remains ledger-only, and
-`bob plan`'s full NEXT/PENDING meters are independent of these walk exclusions.
+`bob plan`'s full REVIEW/PENDING/NEXT meters are independent of these walk exclusions.
 Both `s` attention/first tier and `w` excess are derived after filtering.
 
 ### a — agents
@@ -137,6 +140,10 @@ A task is in the walk when both hold:
 
 Nothing else about the task matters. Snoozed, scheduled, blocked, and `#hide`
 tasks count, because the agent waits whatever day the task is planned for.
+
+The [REVIEW lane](plan.md#the-review-lane) uses this same rule for `[/]` tasks.
+Its count is never larger than `counts.tasks`, because it leaves out other
+statuses and tasks that the lane hides.
 
 A link counts when its target is exactly `<agents.folder>/<YYYY>/<stem>`, with
 an optional `.md`, fragment, and alias. Embeds and links in inline code are
@@ -364,6 +371,8 @@ without `agent_walk`, `walks-agents.json` has all five families lit but no
 | W7  | future-scheduled, `#hide`, dependency-blocked, or `_templates` rows | not counted                                 |
 | W8  | READY 101, cap 100                                                  | on, `READY 101/100`, excess 1               |
 | W9  | PENDING 11, NEXT 22, plan.max_next 20                               | on, WIP 11/10 · NEXT 22/20, excess 3        |
+| W10 | 10 moving `[/]` tasks and 1 whose agent returned, cap 10            | off, excess 0; `a` counts the returned one  |
+| W11 | the same tasks with an invalid `agents:` config                     | on, `WIP 11/10`; only `a` unavailable       |
 | A1  | one open task, agent in `review`, then `review_thin`                | on, tier `review`, 1, `Agents: 1 to review` |
 | A2  | five tasks: 1 `needs_you`, 1 `failed`, 3 review                     | on, tier `needs_you`, 5, `Agents: 1 needs you · 1 failed · 3 to review` |
 | A3  | `claimed`, `queued`, `running`, `held`, `unknown`, `accepted`, `dropped` | off, 0                                 |
@@ -406,6 +415,10 @@ Both clients test against byte-identical copies. bob-plugins replays every step
 through its queue, its live plugin, and its selector push, and checks the
 `queue` rows. bob-mac-capture checks that each step's `a` mark has the same
 tier and label, and a count equal to the length of `queue`.
+
+L1–L12, the [REVIEW lane](plan.md#review-conformance-examples) vectors, live in
+`tests/fixtures/walks/review-lane.json`. Their `pending` section count is the `w`
+pending count.
 
 GI1–GI20, the [Gmail task indicator](mail-link-marks.md#conformance-vectors)
 vectors, live in `tests/fixtures/walks/gmail-tasks.json` as step-by-step vaults

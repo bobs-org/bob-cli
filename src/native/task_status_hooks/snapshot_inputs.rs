@@ -73,6 +73,8 @@ fn minute_key(dt: NaiveDateTime) -> (NaiveDate, u32, u32) {
 pub(crate) struct CapturedConfig {
     pub snapshot: InputSnapshot,
     pub plan: bob_config::PlanConfig,
+    /// The `agents:` block, or the error that hides the REVIEW lane.
+    pub agents: Result<bob_config::AgentsConfig, bob_config::ConfigError>,
     pub relation_warnings: Vec<String>,
     pub theme_sources: bob_config::themes::ThemeSources,
     pub type_rules: TypeRules,
@@ -107,6 +109,8 @@ pub(crate) fn parse_config_snapshot(snapshot: InputSnapshot) -> CapturedConfig {
     } else {
         bob_config::PlanConfig::default()
     };
+    // An absent file reads as empty text, which is the default folder.
+    let agents = bob_config::agents::parse_agents_config(&text, &path);
     let dependencies = if has_bytes {
         bob_config::dependencies::parse_dependencies_config(&text, &path)
             .unwrap_or_default()
@@ -160,6 +164,7 @@ pub(crate) fn parse_config_snapshot(snapshot: InputSnapshot) -> CapturedConfig {
     CapturedConfig {
         snapshot,
         plan,
+        agents,
         blocks_enabled: dependencies.blocks_lines,
         relations_enabled: relations.linked_from_lines,
         mentions_enabled: relations.linked_from_mentions,

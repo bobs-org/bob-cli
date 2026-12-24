@@ -1078,7 +1078,16 @@ fn golden_agents_lights_all_five_families() {
     for (path, contents) in example["notes"].as_object().unwrap() {
         write_file(&vault.join(path), contents.as_str().unwrap());
     }
-    write_tasks(&vault, &n_lines("Next", "*", 2, " [fresh:: 2026-11-17]"));
+    // A2's one `[/]` task has a failed agent, so REVIEW holds it. The moving
+    // task here is the one that `w` counts.
+    write_tasks(
+        &vault,
+        &format!(
+            "{}{}",
+            n_lines("Next", "*", 2, " [fresh:: 2026-11-17]"),
+            n_lines("Moving", "/", 1, " [fresh:: 2026-11-17]"),
+        ),
+    );
     write_file(
         &vault.join("2026/20261117.md"),
         "## Pomodoros\n- [ ] () — FOCUS\n  - [[a#^one]]\n  - [[a#^two]]\n",

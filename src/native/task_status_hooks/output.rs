@@ -1029,6 +1029,14 @@ pub(super) fn print_plan_budget_line(result: &SyncResult) {
     let styler = Styler::detect();
     let links = format!("{}/{} links", budget.links.count, budget.links.cap);
     let today = format!("TODAY {}", budget.today.count);
+    let review = budget.review.as_ref().map(|review| {
+        (review.over, format!("{}/{}", review.count, review.cap))
+    });
+    let review = match review {
+        Some((true, meter)) => styler.red(&meter),
+        Some((false, meter)) => meter,
+        None => "–".to_string(),
+    };
     let pending = format!("{}/{}", budget.pending.count, budget.pending.cap);
     let next = format!("{}/{}", budget.next.count, budget.next.cap);
     let links = if budget.links.over {
@@ -1047,7 +1055,7 @@ pub(super) fn print_plan_budget_line(result: &SyncResult) {
         next
     };
     let mut line = format!(
-        "  plan {links} \u{b7} {today} \u{b7} PENDING {pending} \u{b7} NEXT {next}"
+        "  plan {links} \u{b7} {today} \u{b7} REVIEW {review} \u{b7} PENDING {pending} \u{b7} NEXT {next}"
     );
     if !budget.warnings.is_empty() {
         let count = budget.warnings.len();

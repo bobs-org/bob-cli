@@ -20,7 +20,7 @@
 //! order (PRE → GMAIL → NEW → PROJECTS → PENDING → NEXT → RECURRING →
 //! TICKLER → ROTTEN → POST).
 
-mod agents;
+pub(crate) mod agents;
 pub(crate) mod cli;
 mod gmail;
 
@@ -47,9 +47,12 @@ use super::{
         },
         state::ByTier,
     },
-    plan_budget::{off_clock::compute_for_saved_day, PlanMeter},
+    plan_budget::{
+        off_clock::compute_for_saved_day, review::is_in_review, PlanMeter,
+    },
     pomodoro,
 };
+use agents::AgentNotes;
 
 const SCHEMA_VERSION: u32 = 1;
 
@@ -132,7 +135,9 @@ pub(crate) fn build_report(bob_dir: &Path) -> Result<WalkReport, VaultError> {
     let snapshot = scan(bob_dir).map_err(scan_reason);
     let plan =
         config::load_plan_config(&config::config_path()).map_err(plan_reason);
-    let agents = config::load_agents_config(&config::config_path())
+    // `w` and `a` ask about the same tasks, so they share one note cache.
+    let mut agent_notes = config::load_agents_config(&config::config_path())
+        .map(|agents| AgentNotes::new(bob_dir, &agents.folder))
         .map_err(|error| error.to_string());
     let (review, gmail_tasks) = match &snapshot {
         Ok(snapshot) => {
@@ -149,14 +154,19 @@ pub(crate) fn build_report(bob_dir: &Path) -> Result<WalkReport, VaultError> {
         date: today,
         walks: [
             review,
-            lanes_family(snapshot.as_ref(), plan.as_ref()),
+            lanes_family(
+                bob_dir,
+                snapshot.as_ref(),
+                plan.as_ref(),
+                agent_notes.as_mut().ok(),
+            ),
             bank_family(bob_dir, today),
         ],
         today_walk: today_family(bob_dir, today, plan.as_ref()),
         agent_walk: agents_family(
             bob_dir,
             snapshot.as_ref(),
-            agents.as_ref().map(|agents| agents.folder.as_str()),
+            agent_notes.as_mut().map_err(|reason| &*reason),
         ),
         gmail_tasks,
     })
@@ -281,9 +291,13 @@ pub(crate) fn lit_today_json(
         .then(|| family_json(&family))
 }
 
+/// REVIEW rows leave the pending count, because `a` already covers them.
+/// Without `notes` (an invalid `agents:` config) every `[/]` row counts.
 fn lanes_family(
+    bob_dir: &Path,
     snapshot: Result<&Snapshot, &String>,
     plan: Result<&PlanConfig, &String>,
+    mut notes: Option<&mut AgentNotes>,
 ) -> FamilyReport {
     let snapshot = match snapshot {
         Ok(snapshot) => snapshot,
@@ -293,7 +307,11 @@ fn lanes_family(
         Ok(plan) => plan,
         Err(reason) => return unavailable("w", "lanes", reason),
     };
-    let pending = count_lane(snapshot.pending.iter(), |_| true);
+    let pending = count_lane(snapshot.pending.iter(), |row| {
+        !notes
+            .as_deref_mut()
+            .is_some_and(|notes| is_in_review(bob_dir, &row.task, notes))
+    });
     let next = count_lane(snapshot.next.iter(), |_| true);
     let ready = count_lane(snapshot.ready.iter(), |row| {
         !matches!(
@@ -331,10 +349,10 @@ fn lanes_excess(lanes: &[LaneCount]) -> u32 {
         .sum()
 }
 
-fn count_lane<'a, I, F>(rows: I, extra: F) -> u32
+fn count_lane<'a, I, F>(rows: I, mut extra: F) -> u32
 where
     I: Iterator<Item = &'a RowCtx>,
-    F: Fn(&RowCtx) -> bool,
+    F: FnMut(&RowCtx) -> bool,
 {
     rows.filter(|row| counts_in_lane(row) && extra(row)).count() as u32
 }
@@ -369,19 +387,16 @@ fn lane(
 fn agents_family(
     bob_dir: &Path,
     snapshot: Result<&Snapshot, &String>,
-    folder: Result<&str, &String>,
+    notes: Result<&mut AgentNotes, &String>,
 ) -> FamilyReport {
-    let (snapshot, folder) = match (snapshot, folder) {
-        (Ok(snapshot), Ok(folder)) => (snapshot, folder),
+    let (snapshot, notes) = match (snapshot, notes) {
+        (Ok(snapshot), Ok(notes)) => (snapshot, notes),
         (Err(reason), _) | (_, Err(reason)) => {
             return unavailable("a", "agents", reason);
         }
     };
-    let counts = agents::count(
-        bob_dir,
-        folder,
-        snapshot.all.iter().map(|row| &row.task),
-    );
+    let counts =
+        agents::count(bob_dir, snapshot.all.iter().map(|row| &row.task), notes);
     let tier = counts.tier();
     FamilyReport {
         family: "a",

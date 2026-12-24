@@ -30,11 +30,12 @@ bob plan -f json -b /path/to/synthetic-vault
 ```
 
 ```text { .no-copy title="Output (excerpt)" }
-{"ok":true,"schema_version":3,"date":"2026-10-20","daily_file":"2026/20261020.md","status":"ok","caps":{"max_links":…,"max_next":…,"max_pending":…,"max_ready":…},"today":{"count":0},"today_tasks":[],"today_roots":[],"links":{"count":0,"cap":…,"over":false,"off_clock":0},"next":{"count":0,"cap":…,"over":false},"pending":{"count":0,"cap":…,"over":false},"theme_names":[],"entries":[],"warnings":[]}
+{"ok":true,"schema_version":3,"date":"2026-10-20","daily_file":"2026/20261020.md","status":"ok","caps":{"max_links":…,"max_next":…,"max_pending":…,"max_ready":…,"max_review":…},"today":{"count":0},"today_tasks":[],"today_roots":[],"links":{"count":0,"cap":…,"over":false,"off_clock":0},"next":{"count":0,"cap":…,"over":false},"pending":{"count":0,"cap":…,"over":false},"review":{"count":0,"cap":…,"over":false},"theme_names":[],"entries":[],"warnings":[]}
 ```
 
-`today_roots` sum to `today.count`; `hue` is null for `@unfiled`. See
-[Plan](../plan.md#lints).
+`today_roots` sum to `today.count`; `hue` is null for `@unfiled`. `pending` leaves out
+the tasks that `review` counts, and `review` is null when the `agents:` config is
+invalid. See [Plan](../plan.md#lints).
 
 
 ## Capture and protocol helpers
@@ -52,7 +53,7 @@ That page also lists [album](json-capture.md#album-reports),
 
 | Command | Flag | Shape | Version | Contract |
 | --- | --- | --- | --- | --- |
-| `bob plan` | `-f json` | Date, status, caps, Today tasks and root counts, lane counts, additive `snoozed` meter/forecast, and `warnings` | `schema_version: 3` | [Plan](../plan.md#snoozed-forecast) |
+| `bob plan` | `-f json` | Date, status, caps, Today tasks and root counts, lane counts (with the additive `review` lane), additive `snoozed` meter/forecast, and `warnings` | `schema_version: 3` | [Plan](../plan.md#snoozed-forecast) |
 | `bob ready` | `-f json` | Per-note Ready lane against `max_ready_per_note` | `schema_version: 1` | [Plan](../plan.md) |
 | `bob freshness` and `bob freshness list` | `-f json` | Review queue (`config` stages/limits; per-row `base_tier`/`mail`/`keeps`/`decide`/`stage`/`stage_rank`/`stage_total`) | `schema_version: 17` | [Freshness](../freshness.md) |
 | `bob freshness seed` | `-f json` | Seed dry-run: stamped counts, buckets, skipped | `schema_version: 17` | [Freshness](../freshness.md) |

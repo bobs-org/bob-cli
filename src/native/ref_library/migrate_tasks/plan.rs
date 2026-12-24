@@ -1011,8 +1011,14 @@ fn lane_preview_for(bob_dir: &Path, tasks: &[PlannedTask]) -> LanePreview {
     use crate::native::config::plan::PlanConfig;
     let config = PlanConfig::default();
     let today = crate::native::env::current_datetime().date();
-    let lanes =
-        crate::native::plan_budget::count_lanes(bob_dir, today, &config);
+    let agents = crate::native::config::load_agents_config(
+        &crate::native::config::config_path(),
+    );
+    // PENDING leaves out REVIEW rows here too. Migration links no agent, so
+    // each `[/]` tracker it writes is previewed as PENDING.
+    let lanes = crate::native::plan_budget::count_lanes(
+        bob_dir, today, &config, &agents,
+    );
     let mut next_add = 0usize;
     let mut pending_add = 0usize;
     let today_str = today.format("%Y-%m-%d").to_string();

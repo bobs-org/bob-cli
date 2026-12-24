@@ -57,7 +57,7 @@ Contract: [Task type suggestions](../task-types.md#pt13-task-type-suggestions),
 | --- | --- | --- | --- | --- |
 | `[ ]` | ○ | Ready | `TODO` | Default for a new unscheduled task. Alt+N on Next/Pending returns here. |
 | `[*]` | ● | Next | `ON_HOLD` | Linking a Ready task under today's open Pomodoros, or Alt+N commit. Sticky. |
-| `[/]` | ◑ | In Progress, also called Pending or WIP | `IN_PROGRESS` | An `=x` in-progress close outcome, or Obsidian Alt+[ / Alt+]. Sticky. Dash and chip labels say Pending. |
+| `[/]` | ◑ | In Progress, also called Pending or WIP | `IN_PROGRESS` | An `=x` in-progress close outcome, or Obsidian Alt+[ / Alt+]. Sticky. |
 | `[?]` | ? | Blocked | `ON_HOLD` | Derived: open Depends-On targets, a future `scheduled` date, or a blocked project. |
 | `[x]` / `[X]` | ✓ | Done | `DONE` | Completion (`!note:id`, `x!`, Obsidian Done). |
 | `[-]` | ⊘ | Cancelled | `CANCELLED` | Cancel gesture. |
@@ -223,10 +223,13 @@ Contract: [Today](../plan.md#today),
 
 ## Pending {#pending}
 
-Pending is the whole `[/]` (In Progress) lane: not done, not
+Pending is the `[/]` (In Progress) lane: not done, not
 dependency-blocked, not `#hide`, not under `_templates` or `_conflicts`, and
-with no scheduled date after today. The dashboard Pending *section* excludes
-Today and `dash.md`; `bob plan` counts the whole lane, Today included.
+with no scheduled date after today. The dashboard *section* excludes
+Today and `dash.md`; `bob plan` counts the whole lane.
+
+If its agent is waiting on you, a task counts as
+[Review](../plan.md#the-review-lane) (cap 8) instead; its checkbox stays `[/]`.
 
 The cap is 10 by default (`plan.max_pending`). Crossing it lints; it never
 refuses a capture. Daily review uses `freshness.pending_interval` (default
@@ -241,8 +244,7 @@ Contract: [Lanes (NEXT and PENDING)](../plan.md#lanes-next-and-pending).
 
 Next is the whole `[*]` lane under the same visibility rules as Pending.
 The cap is 15 by default (`plan.max_next`). Linking a Ready task under
-today's open Pomodoros raises it to Next. Alt+N on a Ready task commits it
-to Next without linking it.
+today's open Pomodoros raises it to Next; Alt+N does so without linking.
 
 A Blocked task keeps no Task Link under today's open Pomodoros. Capture's
 existing-task link on a task Blocked only by its own prerequisites drops

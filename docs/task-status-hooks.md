@@ -1313,9 +1313,11 @@ without changing any file. Warnings go to stderr. A no-op prints a single
 and grouping diagnostics are all unchanged.
 
 When a plan budget is available, both changed and no-op reports print one
-meter line, for example `plan 7/10 links · TODAY 7 · PENDING 8/10 · NEXT 12/15`.
+meter line, for example `plan 7/10 links · TODAY 7 · REVIEW 3/8 · PENDING 5/10 · NEXT 12/15`.
 It follows the sync stats line on changed runs and the `already in sync`
-summary on no-op runs. Over-cap meters are red.
+summary on no-op runs. Over-cap meters are red. REVIEW counts the `[/]` tasks
+whose agent is waiting on you, PENDING counts the rest, and an invalid
+`agents:` config prints `REVIEW –`; see [Plan](plan.md#the-review-lane).
 When the report carries plan warnings, the line appends the count and points
 at `bob plan`, for example `· 2 plan warnings (run bob plan)`; individual
 plan lints are never printed here. The budget is read-only: it never changes
@@ -1645,12 +1647,13 @@ Task under an unstarted placeholder. The value is an RFC 3339 timestamp.
   "plan_budget": {
     "date": "2026-07-10",
     "daily_file": "2026/20260710.md",
-    "caps": { "max_links": 10, "max_next": 15, "max_pending": 10 },
+    "caps": { "max_links": 10, "max_next": 15, "max_pending": 10, "max_ready": 100, "max_review": 8 },
     "status": "ok",
     "links": { "count": 2, "cap": 10, "over": false },
     "today": { "count": 0 },
     "next": { "count": 0, "cap": 15, "over": false },
     "pending": { "count": 0, "cap": 10, "over": false },
+    "review": { "count": 0, "cap": 8, "over": false },
     "today_tasks": [],
     "today_roots": [],
     "theme_names": ["GOALS"],
@@ -1792,7 +1795,7 @@ field for one contract cycle.
 
 `plan_budget` holds the shared plan report described in
 [`plan.md`](plan.md): date, daily file, caps, status, types/links
-meters, Today count and rows, NEXT/PENDING lane meters, type names,
+meters, Today count and rows, REVIEW/PENDING/NEXT lane meters, type names,
 entries, and warnings. It is computed read-only from
 the original daily note, before this run's ledger cleanup, so a live sync
 can leave the final ledger with different counts. It is `null` when there

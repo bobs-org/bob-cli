@@ -1532,6 +1532,7 @@ fn task_status_hooks_reports_plan_budget_in_json_and_human() {
             "max_next": 15,
             "max_pending": 10,
             "max_ready": 100,
+            "max_review": 8,
         })
     );
     assert_eq!(
@@ -1560,8 +1561,9 @@ fn task_status_hooks_reports_plan_budget_in_json_and_human() {
         .expect("dry-run plan budget human output");
     assert_success(&human);
     assert!(
-        stdout(&human)
-            .contains("plan 3/10 links · TODAY 3 · PENDING 0/10 · NEXT 0/15"),
+        stdout(&human).contains(
+            "plan 3/10 links · TODAY 3 · REVIEW 0/8 · PENDING 0/10 · NEXT 0/15"
+        ),
         "expected a plan budget stats line:\n{}",
         format_output(&human)
     );

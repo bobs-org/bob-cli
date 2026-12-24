@@ -9,7 +9,7 @@ Browse.
 | Group | Badges, left to right | Purpose |
 | --- | --- | --- |
 | Review | NEW · ROTTEN · CROWDED | Intake, aging work, crowded notes |
-| Work | TODAY · PENDING · NEXT · READY | Today's plan and the actionable lanes |
+| Work | TODAY · REVIEW · PENDING · NEXT · READY | Today's plan, agent results waiting on you, and the actionable lanes |
 | Browse | PROJECTS · REFERENCES · BLOCKED · STATS ↗ | Open supporting collection and task pages |
 
 Grouping is navigation only. It never changes the freshness walk, lane
@@ -18,7 +18,7 @@ is not the freshness PROJECTS tier.
 
 ## Work badge colors
 
-TODAY, PENDING, NEXT, and READY use the same count-to-limit colors in daily `bob-plan`
+TODAY, REVIEW, PENDING, NEXT, and READY use the same count-to-limit colors in daily `bob-plan`
 blocks and on `dash.md`. Counts and limits use exact integer comparisons, never rounded
 displayed percentages. For an available nonnegative integer count `n` and positive
 integer limit `L`, the colors are:
@@ -35,7 +35,8 @@ integer limit `L`, the colors are:
 
 Check zero, strict excess, and exact equality before descending through 80%, 60%, and
 40%. Small caps skip bands: cap 1 goes grey → magenta → red, and cap 3 goes blue →
-yellow → magenta. Orange first appears at cap 5 (`4/5`). A NEXT section at `15/15` is
+yellow → magenta. Orange first appears at cap 5 (`4/5`). At REVIEW's default cap of 8,
+1–3 is blue, 4 green, 5–6 yellow, 7 orange, 8 magenta, and 9 or more red. A NEXT section at `15/15` is
 magenta even when a larger whole lane makes it over the whole-lane cap; that condition
 remains informational and does not make the section over.
 
@@ -45,9 +46,13 @@ invalid count remains unavailable (`–`). Orange (80% up to the cap) and magent
 (exactly at the cap) are presentation states, not lints or `over` conditions. Magenta
 marks a lane that is exactly full, and no other Bob chip uses that hue.
 
-Daily `bob-plan` PENDING/NEXT/READY badges use the same live section counts and colors,
+[REVIEW](plan.md#the-review-lane) holds the In Progress tasks whose agent returned,
+failed, or is asking you something. PENDING holds the rest, so no task is in both. REVIEW
+in the Work row is a lane, while the Review row is about task freshness.
+
+Daily `bob-plan` REVIEW/PENDING/NEXT/READY badges use the same live section counts and colors,
 including on older daily notes; older notes retain their own TODAY ledger but use current
-live PENDING/NEXT/READY counts. CLI warnings and navigation notices continue to check
+live REVIEW/PENDING/NEXT/READY counts. CLI warnings and navigation notices continue to check
 the whole lane, including TODAY, while daily `bob-plan` cap lint lines follow the
 displayed section counts. An unavailable count remains `–` with neutral styling
 and unavailable accessibility text; it is never converted into numeric zero. Missing

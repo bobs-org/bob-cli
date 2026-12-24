@@ -20,7 +20,7 @@ Every `bob` command, generated from the same help text `bob --help` prints.
 | [`bob gaps note`](gaps.md#bob-gaps-note) | Write, replace, or clear one Gap Note |
 | [`bob gaps offer`](gaps.md#bob-gaps-offer) | Client protocol: offer a Gap Note for a ledger line |
 | [`bob gaps sync`](gaps.md#bob-gaps-sync) | Insert, prune, and re-pin empty gap bullets |
-| [`bob plan`](plan.md) | Show today's plan budget, Today's tasks, and NEXT/PENDING lanes |
+| [`bob plan`](plan.md) | Show today's plan budget, Today's tasks, and the task lanes |
 | [`bob pomodoro`](pomodoro.md) | Show Pomodoro status, print the tmux line, or notify on completion |
 | [`bob pomodoro notify`](pomodoro.md#bob-pomodoro-notify) | Notify when the current Pomodoro is complete |
 | [`bob pomodoro status`](pomodoro.md#bob-pomodoro-status) | Show the current Pomodoro status (default) |
@@ -216,7 +216,7 @@ Daily workflow:
                Pomodoro commands into the vault
   freshness    Walk the tiered freshness review queue
   gaps         List Gap Time and write short notes about what filled gaps
-  plan         Show today's plan budget, Today's tasks, and NEXT/PENDING lanes
+  plan         Show today's plan budget, Today's tasks, and the task lanes
   pomodoro     Show Pomodoro status, print the tmux line, or notify on
                completion
   ready        Show each area/project note's Ready lane against the per-note cap

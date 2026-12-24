@@ -1,5 +1,5 @@
 //! `bob plan`: today's plan budget, Today's tasks, and the
-//! NEXT/PENDING lanes.
+//! REVIEW, PENDING, and NEXT lanes.
 
 use crate::support::*;
 use serde_json::Value;
@@ -107,6 +107,7 @@ fn plan_reports_full_budget_as_json() {
             "max_next": 15,
             "max_pending": 10,
             "max_ready": 100,
+            "max_review": 8,
         })
     );
 
@@ -364,7 +365,7 @@ fn plan_human_prints_the_roots_line_under_the_plan_meters() {
     let human = stdout(&output);
     assert!(
         human.contains(
-            "TODAY 5 - PENDING 0/10 - NEXT 1/15\n  ROOTS ○ bob 3 - ○ sase 1 - ○ unfiled 1\n\n"
+            "TODAY 5 - REVIEW 0/8 - PENDING 0/10 - NEXT 1/15\n  ROOTS ○ bob 3 - ○ sase 1 - ○ unfiled 1\n\n"
         ),
         "expected ROOTS directly under the PLAN line:\n{human}"
     );
@@ -738,7 +739,7 @@ fn plan_help_lists_options_alphabetically() {
     let help = stdout(&output);
     assert!(
         help.contains("Today's tasks with a dedicated Task Link")
-            && help.contains("NEXT/PENDING lane counts"),
+            && help.contains("REVIEW, PENDING, and NEXT lane counts"),
         "expected plan about:\n{help}"
     );
     assert_text_order(&help, &["-b, --bob-dir", "-f, --format", "-h, --help"]);

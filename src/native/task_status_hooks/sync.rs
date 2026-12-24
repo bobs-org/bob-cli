@@ -211,7 +211,8 @@ pub(super) fn plan_budget_for_sync(
         &config,
         Some(&daily_file),
     );
-    let lanes = plan_budget::count_lanes(bob_dir, anchor, &config);
+    let lanes =
+        plan_budget::count_lanes(bob_dir, anchor, &config, &captured.agents);
     let today_result =
         plan_budget::today::today_tasks(bob_dir, &daily_file, daily_contents);
     let report = plan_budget::assemble_report(
