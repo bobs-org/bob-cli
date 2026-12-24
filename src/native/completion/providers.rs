@@ -363,14 +363,12 @@ fn record_sets(context: &Context) -> Vec<String> {
                     }
                 }
             }
-            crate::native::records::FieldKind::Area => {
+            crate::native::records::FieldKind::Area
+            | crate::native::records::FieldKind::Root => {
                 let lookup = crate::native::records::area::AreaLookup::load(
                     &context.bob_dir,
                 );
-                for row in crate::native::records::area::completion_candidates(
-                    &lookup.snapshot,
-                    &lookup.graph,
-                ) {
+                for row in lookup.completion_candidates(&field.kind) {
                     let description = row
                         .description
                         .as_deref()

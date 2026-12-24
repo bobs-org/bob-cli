@@ -1966,6 +1966,74 @@ fn record_ref_scales_linearly_and_bounds_payload() {
 }
 
 #[test]
+fn root_field_values_complete_open_roots_in_root_order() {
+    let temp = TempDir::new("bob-cli-complete-record-root");
+    for (stem, frontmatter, title) in [
+        ("root", "title: Root", "Root"),
+        ("dev", "type: [[area]]\nparent: \"[[root]]\"", "Dev"),
+        ("inbox", "type: [[area]]\nparent: \"[[root]]\"", "Inbox"),
+        (
+            "sase",
+            "type: [[project]]\nparent: \"[[dev]]\"\nsummary: Agents.\naliases: [Swarm]",
+            "SASE",
+        ),
+        (
+            "sase_goals",
+            "type: [[project]]\nparent: \"[[sase]]\"",
+            "Goals",
+        ),
+        (
+            "old",
+            "type: [[project]]\nparent: \"[[dev]]\"\nstatus: done",
+            "Attic",
+        ),
+        (
+            "topics",
+            "parent: \"[[root]]\"\ntype: [[album]]\nsummary: Topics.\nrecord:\n  noun: topic\n  fields:\n    root: {required: true, values: root}",
+            "Topics",
+        ),
+        (
+            "topics/one",
+            "parent: \"[[topics]]\"\ntype: \"[[record]]\"\ntitle: One\nroot: \"[[sase]]\"",
+            "One",
+        ),
+    ] {
+        write_file(
+            &temp.path().join(format!("{stem}.md")),
+            &format!("---\n{frontmatter}\n---\n# {title}\n"),
+        );
+    }
+    let config = temp.path().join("config.yml");
+    write_file(&config, "\n");
+    let _guard = TestEnvGuard::set(&[
+        ("BOB_CONFIG_FILE", Some(config.as_os_str())),
+        ("BOB_NOW", Some(OsStr::new(NOW))),
+    ]);
+    let values = |raw: &str| {
+        let result = build_result(temp.path(), raw, raw.len(), false, false)
+            .expect("complete");
+        assert_eq!(result.context, Some(CompletionContext::RecordValue));
+        value_rows(&result).to_vec()
+    };
+    let rows = values("Look @topics/\n- root:: ");
+    let offered: Vec<&str> =
+        rows.iter().map(|row| row.value.as_str()).collect();
+    assert_eq!(offered, ["[[dev]]", "[[sase]]"]);
+    let sase = &rows[1];
+    assert_eq!(sase.display, "SASE");
+    assert_eq!(sase.kind, "root");
+    assert_eq!(sase.detail.as_deref(), Some("Dev › SASE"));
+    assert_eq!(sase.description.as_deref(), Some("Agents."));
+    assert_eq!(sase.depth, Some(2));
+    assert_eq!(sase.count, Some(1));
+    assert!(sase.hue.is_some(), "root rows carry hue: {sase:?}");
+
+    let rows = values("Look @topics/\n- root:: swarm");
+    assert_eq!(rows.len(), 1, "alias match: {rows:?}");
+    assert_eq!(rows[0].value, "[[sase]]");
+}
+
+#[test]
 fn area_value_menu_lists_top_level_then_nested_with_breadcrumb() {
     let temp = TempDir::new("bob-cli-complete-record-area");
     write_file(

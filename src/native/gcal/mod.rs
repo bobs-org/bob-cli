@@ -30,7 +30,7 @@ mod refile;
 pub(crate) mod render;
 mod replaced;
 mod reset;
-mod root;
+pub(crate) mod root;
 mod session;
 mod skip;
 pub(crate) mod snapshot;

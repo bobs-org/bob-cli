@@ -16,6 +16,7 @@ pub(crate) mod plan;
 pub(crate) mod prose_gate;
 pub(crate) mod protocol;
 pub(crate) mod render;
+pub(crate) mod root;
 pub(crate) mod rules;
 pub(crate) mod schema;
 pub(crate) mod show;

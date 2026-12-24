@@ -73,6 +73,7 @@ workflow guide.
     - [Guided fields](#guided-fields)
     - [Choice-field rules](#choice-field-rules)
     - [Area fields](#area-fields)
+    - [Root fields](#root-fields)
   - [Notebook notes](#notebook-notes)
   - [Sub-bullets under existing tasks](#sub-bullets-under-existing-tasks)
     - [Task-note stamps](#task-note-stamps)
@@ -9101,7 +9102,7 @@ Value menus follow the field kind: choices in schema order after query
 filter; suggested open text as collapsed folder values (Westfield and
 `[[nj_towns#^town|westfield]]` share one row that inserts the most-used
 original); dates as `today` then `yesterday`; links as used folder links
-then existing notes; `values: area` as live non-inbox Area notes; URL, number, and nonsuggested text keep the field
+then existing notes; `values: area` as live non-inbox Area notes; `values: root` as open roots; URL, number, and nonsuggested text keep the field
 context even with zero suggestions. Typed values remain allowed. A
 near-spelling such as `Cheeseteaks` next to a more frequent `Cheesesteaks`
 adds a nonblocking `record_value_near` warning in parse and complete, with
@@ -9142,6 +9143,17 @@ Each row inserts a canonical `[[stem]]` wikilink and may carry `detail`
 `depth`, `hue`, and an album usage `count`. Query matches stem, title,
 alias, or breadcrumb. Inbox notes never appear. See
 [Root albums](records.md#root-albums).
+
+#### Root fields {#root-fields}
+
+A root album may use a required `root` field (`values: root`) instead. It
+completes against open roots: each area, followed by the projects under it that are
+their own [root parent](pomodoro-homes.md#r2-root-parent), by title. Projects with no
+area come last. Rows have the same shape as area rows, with `kind: "root"`, and
+match the same way. A project's `detail` is its full breadcrumb, such as
+`Dev › SASE`. Closed projects, sub-projects, and inboxes never appear. Typing a
+closed project is allowed; the others refuse with a code from
+[Root fields](records.md#root-fields).
 
 The `@eat#` section menu on an empty query starts with highlighted
 `🍽️ New restaurant · eat/` (`kind: "record_create"`). Accepting it replaces

@@ -925,7 +925,8 @@ fn parse_field_add(
         .unwrap_or_else(|| "text".to_owned());
     const KINDS: &[&str] =
         &["text", "choices", "date", "link", "url", "number", "area"];
-    if !KINDS.contains(&kind.as_str()) {
+    // `root` parses so that the op can say why no album takes it.
+    if !KINDS.contains(&kind.as_str()) && kind != "root" {
         return Err(ProtocolError::op(
             "envelope_wrong_type",
             index,

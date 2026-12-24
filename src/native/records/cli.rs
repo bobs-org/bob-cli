@@ -4165,6 +4165,7 @@ fn field_label(kind: &FieldKind) -> &'static str {
         FieldKind::Url => "↗",
         FieldKind::Number => "#",
         FieldKind::Area => "◎",
+        FieldKind::Root => "◉",
     }
 }
 

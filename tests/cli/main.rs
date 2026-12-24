@@ -71,6 +71,7 @@ mod ready;
 mod records;
 mod records_batch;
 mod records_prose;
+mod records_root_field;
 mod ref_library;
 mod relations;
 mod relations_describe;

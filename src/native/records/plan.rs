@@ -373,20 +373,20 @@ pub(crate) fn plan_fields(
     plan_fields_with_vault(record_type, inputs, today, None)
 }
 
-/// Validate inputs like [`plan_fields`], checking each area value against
-/// the live areas of `vault`. The areas come from every note in the vault,
-/// so they are read only when `inputs` has such a value.
+/// Validate inputs like [`plan_fields`], checking each area and root value
+/// against the notes of `vault`. That reads every note in the vault, so it
+/// happens only when there is such a value to check.
 pub(crate) fn plan_fields_with_vault(
     record_type: &RecordType,
     inputs: &[RecordFieldInput],
     today: chrono::NaiveDate,
     vault: Option<&Path>,
 ) -> RecordFieldPlan {
-    let has_area_input = record_type.fields.iter().any(|field| {
-        matches!(field.kind, FieldKind::Area)
+    let has_note_input = record_type.fields.iter().any(|field| {
+        field.kind.needs_vault_notes()
             && inputs.iter().any(|input| input.key == field.key)
     });
-    let areas = vault.filter(|_| has_area_input).map(AreaLookup::load);
+    let mut areas = vault.filter(|_| has_note_input).map(AreaLookup::load);
     let mut invalid = Vec::new();
     let mut rule_inputs = std::collections::HashMap::new();
 
@@ -404,7 +404,7 @@ pub(crate) fn plan_fields_with_vault(
                 Ok(ValidatedFieldInput::Value(validated)) => {
                     match resolve_value_dates(&validated, today) {
                         Ok(resolved) => {
-                            if let Some(mut diagnostic) = area_value_error(
+                            if let Some(mut diagnostic) = note_value_error(
                                 field,
                                 &resolved,
                                 areas.as_ref(),
@@ -451,8 +451,11 @@ pub(crate) fn plan_fields_with_vault(
         rule_inputs.insert(field.key.clone(), parsed);
     }
 
-    let eval =
+    let mut eval =
         super::rules::evaluate_create_rules(record_type, &rule_inputs, today);
+    if let Some(vault) = vault {
+        refuse_unusable_rule_roots(record_type, &mut eval, vault, &mut areas);
+    }
     let mut properties = Vec::with_capacity(record_type.fields.len());
     for field in &record_type.fields {
         let source_ranges = source_ranges_for(inputs, &field.key);
@@ -566,15 +569,46 @@ pub(crate) fn plan_fields_with_vault(
     }
 }
 
-fn area_value_error(
+fn note_value_error(
     field: &RecordField,
     value: &RecordValue,
     areas: Option<&AreaLookup>,
 ) -> Option<RecordDiagnostic> {
-    if !matches!(field.kind, FieldKind::Area) {
+    if !field.kind.needs_vault_notes() {
         return None;
     }
     areas?.validate_record_value(field, value).err()
+}
+
+/// Refuse a root that a choice rule filled in but that cannot be stored.
+/// The album stays usable when the project a rule names moves under another
+/// one, and capture reads one album without its rule checks, so this is the
+/// only place that stops the write.
+fn refuse_unusable_rule_roots(
+    record_type: &RecordType,
+    eval: &mut super::rules::CreateRuleEval,
+    vault: &Path,
+    areas: &mut Option<AreaLookup>,
+) {
+    for field in &record_type.fields {
+        if !matches!(field.kind, FieldKind::Root)
+            || eval.sources.get(&field.key) != Some(&RecordPropertySource::Rule)
+        {
+            continue;
+        }
+        let Some(value) = eval.values.get(&field.key) else {
+            continue;
+        };
+        let lookup = areas.get_or_insert_with(|| AreaLookup::load(vault));
+        if let Some(mut diagnostic) =
+            note_value_error(field, value, Some(lookup))
+        {
+            diagnostic.record_type = Some(record_type.id.clone());
+            eval.invalid.push(diagnostic);
+            eval.invalid_keys.insert(field.key.clone());
+            eval.values.remove(&field.key);
+        }
+    }
 }
 
 pub(super) fn combine_field_inputs(
@@ -1161,8 +1195,8 @@ pub(crate) fn plan_update(
     plan_update_with_vault(request, None)
 }
 
-/// Plan an existing-record update, loading live areas from `vault` when
-/// the schema has an Area field.
+/// Plan an existing-record update, loading the notes of `vault` when the
+/// schema has an Area or Root field.
 pub(crate) fn plan_update_with_vault(
     request: PlanUpdateRequest<'_>,
     vault: Option<&Path>,
@@ -1177,6 +1211,8 @@ pub(crate) fn plan_update_with_vault(
         .unwrap_or_else(|| request.target.title.clone());
 
     let today = request.now.date();
+    let currents: BTreeMap<String, Option<RecordValue>> =
+        snapshot_currents(record_type, &snapshot.mapping, today);
 
     let mut missing = Vec::new();
     let mut invalid = Vec::new();
@@ -1210,11 +1246,23 @@ pub(crate) fn plan_update_with_vault(
                     Ok(ValidatedFieldInput::Value(validated)) => {
                         match resolve_value_dates(&validated, today) {
                             Ok(resolved) => {
-                                if let Some(mut diagnostic) = area_value_error(
+                                // A stored root whose project has moved is
+                                // only a warning, so sending it back
+                                // unchanged is not a new write to refuse.
+                                let stored = currents
+                                    .get(&field.key)
+                                    .and_then(Option::as_ref);
+                                let error = note_value_error(
                                     field,
                                     &resolved,
                                     areas.as_ref(),
-                                ) {
+                                )
+                                .filter(|diagnostic| {
+                                    diagnostic.code
+                                        != RecordDiagnosticCode::RootNotRoot
+                                        || stored != Some(&resolved)
+                                });
+                                if let Some(mut diagnostic) = error {
                                     diagnostic.record_type =
                                         Some(record_type.id.clone());
                                     diagnostic.source_ranges = ranges.clone();
@@ -1303,9 +1351,6 @@ pub(crate) fn plan_update_with_vault(
         }
     }
 
-    let currents: BTreeMap<String, Option<RecordValue>> =
-        snapshot_currents(record_type, &snapshot.mapping, today);
-
     let mut rule_inputs = std::collections::HashMap::new();
     for field in &record_type.fields {
         let ranges = source_ranges_for(request.fields, &field.key);
@@ -1335,7 +1380,7 @@ pub(crate) fn plan_update_with_vault(
     for (key, value) in &rule_eval.cascaded {
         if let Some(field) = record_type.field(key)
             && let Some(mut diagnostic) =
-                area_value_error(field, value, areas.as_ref())
+                note_value_error(field, value, areas.as_ref())
         {
             diagnostic.record_type = Some(record_type.id.clone());
             invalid.push(diagnostic);

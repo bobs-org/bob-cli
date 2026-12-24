@@ -287,14 +287,14 @@ impl AlbumDeclaration {
     }
 
     /// Whether the album declaration has root-album identity shape (`parent`
-    /// targeting `root.md` with a required scalar `area` field).
+    /// targeting `root.md` with a required scalar `area` or `root` field).
     pub(crate) fn is_root_album_candidate(&self) -> bool {
         self.parent.as_deref().is_some_and(
             crate::native::records::area::parent_raw_targets_vault_root,
-        ) && self
-            .record_type
-            .as_ref()
-            .is_some_and(crate::native::records::area::has_identity_area)
+        ) && self.record_type.as_ref().is_some_and(|record_type| {
+            crate::native::records::area::has_identity_area(record_type)
+                || crate::native::records::root::has_identity_root(record_type)
+        })
     }
 
     /// Resolve effective walk field and origin (`authored`, `root_default`,
@@ -306,7 +306,12 @@ impl AlbumDeclaration {
         match &self.walk_by_state {
             WalkByAuthored::Field(field) => (Some(field.as_str()), "authored"),
             WalkByAuthored::Disabled => (None, "disabled"),
-            WalkByAuthored::Absent if is_root_album => {
+            WalkByAuthored::Absent
+                if is_root_album
+                    && self.record_type.as_ref().is_some_and(
+                        crate::native::records::area::has_identity_area,
+                    ) =>
+            {
                 (Some("area"), "root_default")
             }
             WalkByAuthored::Absent | WalkByAuthored::Invalid => (None, "none"),
@@ -2994,6 +2999,24 @@ mod tests {
                 None
             )
         );
+
+        let by_root = parse_album_declaration(
+            Path::new("journal.md"),
+            concat!(
+                "---\n",
+                "type: [[album]]\n",
+                "parent: \"[[root]]\"\n",
+                "record:\n",
+                "  noun: entry\n",
+                "  fields:\n",
+                "    root: {required: true, values: root}\n",
+                "---\n",
+            ),
+        )
+        .unwrap();
+        assert!(by_root.is_root_album_candidate());
+        // Never the `area` default: this album has no such field.
+        assert_eq!(by_root.resolve_effective_walk(true), (None, "none"));
 
         let root_authored = parse_album_declaration(
             Path::new("journal.md"),

@@ -815,6 +815,22 @@ fn apply_field_add(
             "field label must be a non-empty string",
         ));
     }
+    // No album can take one: a root album already has its `area` or `root`,
+    // and no other album may have a root field.
+    if kind == "root" {
+        return Err(if inputs.index_refs.root_album {
+            root_field_conflict_error(index, "root")
+        } else {
+            let mut error = OpError::refusal(
+                "album_root_field_needs_root",
+                index,
+                "root fields are only allowed on albums whose parent is the vault root",
+                "use a different field kind",
+            );
+            error.field = Some("root".to_owned());
+            error
+        });
+    }
     let derived = match restore_key {
         Some(explicit) => {
             if explicit.trim().is_empty() {
@@ -902,6 +918,9 @@ fn apply_field_add(
         );
         error.field = Some(derived);
         return Err(error);
+    }
+    if kind == "area" && root_field_key(raw).is_some() {
+        return Err(root_field_conflict_error(index, &derived));
     }
     if inputs.index_refs.root_album && derived == "area" && list {
         return Err(root_album_area_locked_error(index));
@@ -1200,6 +1219,12 @@ fn apply_field_set(
         "numbered",
         "always_sets",
     ];
+    if inputs.index_refs.root_album
+        && root_field_key(raw).as_deref() == Some(field)
+        && loosens_root_field(set, unset)
+    {
+        return Err(root_album_root_locked_error(field, index));
+    }
     for key in set.keys() {
         match key.as_str() {
             "label" | "required" | "suggest" | "default" | "min" | "max"
@@ -1669,6 +1694,11 @@ fn apply_field_remove(
     })?;
     if inputs.index_refs.root_album && field == "area" {
         return Err(root_album_area_locked_error(index));
+    }
+    if inputs.index_refs.root_album
+        && root_field_key(raw).as_deref() == Some(field)
+    {
+        return Err(root_album_root_locked_error(field, index));
     }
     if let Some(index_by) = inputs.index_refs.index_by.as_deref()
         && index_by == field
@@ -2919,6 +2949,7 @@ pub(super) fn field_kind_name(field_map: &Mapping) -> &'static str {
             "url" => "url",
             "number" => "number",
             "area" => "area",
+            "root" => "root",
             _ => "text",
         },
         Some(YamlValue::Mapping(_)) => "choices",
@@ -3343,6 +3374,51 @@ fn root_album_area_locked_error(index: usize) -> OpError {
     );
     error.field = Some("area".to_owned());
     error
+}
+
+fn root_album_root_locked_error(field: &str, index: usize) -> OpError {
+    let mut error = OpError::refusal(
+        "root_album_root_locked",
+        index,
+        "the root field on a root album cannot be removed, made optional, turned into a list, or given a default",
+        "root albums keep one required scalar area or root field",
+    );
+    error.field = Some(field.to_owned());
+    error
+}
+
+fn root_field_conflict_error(index: usize, field: &str) -> OpError {
+    let mut error = OpError::refusal(
+        "album_root_field_conflict",
+        index,
+        "a root album files records by one field and already has it: either `area` or `root`",
+        "use a different field kind",
+    );
+    error.field = Some(field.to_owned());
+    error
+}
+
+/// The key of the schema's `values: root` field, if it has one.
+fn root_field_key(raw: &Mapping) -> Option<String> {
+    field_order(raw).into_iter().find(|key| {
+        field_mapping(raw, key)
+            .is_some_and(|field_map| field_kind_name(&field_map) == "root")
+    })
+}
+
+/// Whether a `field.set` would leave a root field optional, list-shaped, or
+/// with a default.
+fn loosens_root_field(
+    set: &HashMap<String, JsonValue>,
+    unset: &[String],
+) -> bool {
+    set.get("required")
+        .is_some_and(|value| value.as_bool() == Some(false))
+        || unset.iter().any(|key| key == "required")
+        || set
+            .get("list")
+            .is_some_and(|value| value.as_bool() == Some(true))
+        || set.contains_key("default")
 }
 
 fn list_change_error(
@@ -7992,5 +8068,121 @@ fields:
         )
         .expect_err("area on non-root");
         assert_eq!(error.code, "album_area_needs_root");
+    }
+
+    fn add_field(label: &str, kind: &str) -> Op {
+        Op::FieldAdd {
+            label: label.to_owned(),
+            kind: kind.to_owned(),
+            list: false,
+            suggest: false,
+            description: Some(Some("Where this lives.".to_owned())),
+            position: None,
+            choices: Vec::new(),
+            always_sets: None,
+            restore_key: None,
+            restore_values: None,
+        }
+    }
+
+    #[test]
+    fn root_album_locks_its_root_field_and_takes_no_second_one() {
+        let raw = record_raw(
+            r#"
+noun: topic
+fields:
+  root:
+    label: Root
+    required: true
+    description: The area or root project this topic belongs to.
+    values: root
+"#,
+        );
+        let (before_type, before_plural) = parse_type(&raw, "topics");
+        let (_vault, mut catalog) = empty_folder();
+        let folder = catalog.folder("topics").clone();
+        let root_refs = IndexRefs {
+            root_album: true,
+            ..EMPTY_REFS.clone()
+        };
+        let inputs = ApplyInputs {
+            index_refs: &root_refs,
+            ..inputs_for(&raw, &before_type, before_plural.as_deref(), &folder)
+        };
+        let set = |key: &str, value: JsonValue| Op::FieldSet {
+            field: "root".to_owned(),
+            set: HashMap::from([(key.to_owned(), value)]),
+            unset: Vec::new(),
+        };
+        for (what, op) in [
+            (
+                "remove",
+                Op::FieldRemove {
+                    field: "root".to_owned(),
+                },
+            ),
+            ("optional", set("required", JsonValue::Bool(false))),
+            (
+                "unset required",
+                Op::FieldSet {
+                    field: "root".to_owned(),
+                    set: HashMap::new(),
+                    unset: vec!["required".to_owned()],
+                },
+            ),
+            ("list", set("list", JsonValue::Bool(true))),
+            ("default", set("default", JsonValue::from("[[dev]]"))),
+        ] {
+            let error = apply_ops(&[op], &inputs).expect_err(what);
+            assert_eq!(error.code, "root_album_root_locked", "{what}");
+            assert_eq!(error.field.as_deref(), Some("root"), "{what}");
+        }
+        apply_ops(&[set("label", JsonValue::from("Home"))], &inputs)
+            .expect("the label can still change");
+
+        for kind in ["root", "area"] {
+            let error = apply_ops(&[add_field("Second", kind)], &inputs)
+                .expect_err(kind);
+            assert_eq!(error.code, "album_root_field_conflict", "{kind}");
+        }
+
+        let non_root =
+            inputs_for(&raw, &before_type, before_plural.as_deref(), &folder);
+        let error = apply_ops(&[add_field("Second", "root")], &non_root)
+            .expect_err("root on non-root");
+        assert_eq!(error.code, "album_root_field_needs_root");
+    }
+
+    #[test]
+    fn an_area_album_refuses_a_root_field_but_keeps_an_ordinary_root_link() {
+        let raw = record_raw(
+            r#"
+noun: podcast
+fields:
+  area: {label: Area, required: true, values: area}
+  root: {label: Root, values: link}
+"#,
+        );
+        let (before_type, before_plural) = parse_type(&raw, "podcasts");
+        let (_vault, mut catalog) = empty_folder();
+        let folder = catalog.folder("podcasts").clone();
+        let root_refs = IndexRefs {
+            root_album: true,
+            ..EMPTY_REFS.clone()
+        };
+        let inputs = ApplyInputs {
+            index_refs: &root_refs,
+            ..inputs_for(&raw, &before_type, before_plural.as_deref(), &folder)
+        };
+        let error = apply_ops(&[add_field("Home", "root")], &inputs)
+            .expect_err("second identity field");
+        assert_eq!(error.code, "album_root_field_conflict");
+        apply_ops(
+            &[Op::FieldRemove {
+                field: "root".to_owned(),
+            }],
+            &inputs,
+        )
+        .expect("a link that happens to be named root is not locked");
     }
 }

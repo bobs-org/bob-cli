@@ -56,9 +56,12 @@ use crate::native::{
     records::{
         area::{
             has_any_area_field, has_identity_area,
-            parent_raw_targets_vault_root, validate_record_value,
+            parent_raw_targets_vault_root, validate_record_value, AreaLookup,
         },
-        schema::{FieldKind, PropertyStorageKind, RecordType},
+        root::{has_identity_root, root_field_count},
+        schema::{
+            FieldKind, PropertyStorageKind, RecordDiagnosticCode, RecordType,
+        },
     },
     vault_links::{LinkResolution, NoteIndex},
     vault_root,
@@ -906,6 +909,9 @@ fn add_claim_conflicts(
     }
 }
 
+/// An album under the vault root files its records by exactly one field:
+/// `area` (`values: area`) or `root` (`values: root`). No other album may
+/// use either kind.
 fn add_root_area_identity_findings(
     findings: &mut Vec<AlbumFinding>,
     declaration: &AlbumDeclaration,
@@ -922,7 +928,23 @@ fn add_root_area_identity_findings(
         .record_type
         .as_ref()
         .is_some_and(has_any_area_field);
-    if parent_is_root && !has_identity {
+    let root_fields =
+        declaration.record_type.as_ref().map_or(0, root_field_count);
+    let has_root_identity = declaration
+        .record_type
+        .as_ref()
+        .is_some_and(has_identity_root);
+    if parent_is_root && (root_fields > 1 || root_fields == 1 && has_any_area) {
+        push_finding(
+            findings,
+            "album_root_field_conflict",
+            AlbumIssueSeverity::Error,
+            &declaration.path,
+            declaration.record_line,
+            Some("record.fields".to_owned()),
+            "root albums file records by one field; keep either `area` (`values: area`) or `root` (`values: root`)",
+        );
+    } else if parent_is_root && !has_identity && !has_root_identity {
         push_finding(
             findings,
             "album_root_needs_area",
@@ -930,7 +952,18 @@ fn add_root_area_identity_findings(
             &declaration.path,
             declaration.record_line,
             Some("record.fields.area".to_owned()),
-            "root albums need a required scalar area field (`values: area`)",
+            "root albums need one required scalar field: `area` (`values: area`) or `root` (`values: root`)",
+        );
+    }
+    if !parent_is_root && root_fields > 0 {
+        push_finding(
+            findings,
+            "album_root_field_needs_root",
+            AlbumIssueSeverity::Error,
+            &declaration.path,
+            declaration.record_line,
+            Some("record.fields".to_owned()),
+            "root fields are only allowed on albums whose parent is the vault root",
         );
     }
     if !parent_is_root && has_any_area {
@@ -955,7 +988,7 @@ fn add_area_rule_findings(
         let Some(record_type) = album.declaration.record_type.as_ref() else {
             continue;
         };
-        if !has_any_area_field(record_type) {
+        if !AreaLookup::needed_for(record_type) {
             continue;
         }
         for field in &record_type.fields {
@@ -967,28 +1000,54 @@ fn add_area_rule_findings(
                     let Some(target) = record_type.field(target_key) else {
                         continue;
                     };
-                    if !matches!(target.kind, FieldKind::Area) {
+                    let Err(problem) =
+                        validate_record_value(snapshot, index, target, value)
+                    else {
                         continue;
-                    }
-                    if validate_record_value(snapshot, index, target, value)
-                        .is_err()
-                    {
-                        push_finding(
-                            &mut album.findings,
+                    };
+                    let (code, severity, message) = if matches!(
+                        target.kind,
+                        FieldKind::Root
+                    ) {
+                        // A project can move under another one later. Only
+                        // records that pick this choice are then refused.
+                        let severity = if problem.code
+                            == RecordDiagnosticCode::RootNotRoot
+                        {
+                            AlbumIssueSeverity::Warning
+                        } else {
+                            AlbumIssueSeverity::Error
+                        };
+                        (
+                            "album_rule_root_invalid",
+                            severity,
+                            format!(
+                                "choice {:?} sets {target_key:?} to a value that is not a root: {}",
+                                choice.value, problem.message
+                            ),
+                        )
+                    } else {
+                        (
                             "album_rule_area_missing",
                             AlbumIssueSeverity::Error,
-                            &album.declaration.path,
-                            album.declaration.record_line,
-                            Some(format!(
-                                "record.fields.{}.{target_key}",
-                                field.key
-                            )),
                             format!(
                                 "choice {:?} sets {target_key:?} to a value that is not a live area",
                                 choice.value
                             ),
-                        );
-                    }
+                        )
+                    };
+                    push_finding(
+                        &mut album.findings,
+                        code,
+                        severity,
+                        &album.declaration.path,
+                        album.declaration.record_line,
+                        Some(format!(
+                            "record.fields.{}.{target_key}",
+                            field.key
+                        )),
+                        message,
+                    );
                 }
             }
         }
@@ -1837,6 +1896,126 @@ mod tests {
         match resolve_route_head(&vault, "podcasts", None).expect("head") {
             RouteResolution::AlbumValid { .. } => {}
             other => panic!("expected valid podcasts head, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_root_album_has_exactly_one_area_or_root_field() {
+        const AREA: &str = "    area: {required: true, values: area}\n";
+        const ROOT: &str = "    root: {required: true, values: root}\n";
+        let cases = [
+            ("by_root", "root", ROOT.to_owned(), None),
+            ("by_area", "root", AREA.to_owned(), None),
+            // An ordinary link may use the name; only the kind counts.
+            (
+                "by_link",
+                "root",
+                format!("{AREA}    root: {{values: link}}\n"),
+                None,
+            ),
+            (
+                "neither",
+                "root",
+                "    ask: {required: true}\n".to_owned(),
+                Some("album_root_needs_area"),
+            ),
+            (
+                "optional",
+                "root",
+                "    root: {values: root}\n".to_owned(),
+                Some("album_root_needs_area"),
+            ),
+            (
+                "listed",
+                "root",
+                "    root: {values: root, required: true, list: true}\n"
+                    .to_owned(),
+                Some("album_root_needs_area"),
+            ),
+            (
+                "misnamed",
+                "root",
+                "    home: {values: root, required: true}\n".to_owned(),
+                Some("album_root_needs_area"),
+            ),
+            (
+                "both",
+                "root",
+                format!("{AREA}{ROOT}"),
+                Some("album_root_field_conflict"),
+            ),
+            (
+                "second",
+                "root",
+                format!("{ROOT}    home: {{values: root}}\n"),
+                Some("album_root_field_conflict"),
+            ),
+            (
+                "elsewhere",
+                "love",
+                ROOT.to_owned(),
+                Some("album_root_field_needs_root"),
+            ),
+        ];
+        let identity = |code: &str| {
+            code.starts_with("album_root_") || code == "album_area_needs_root"
+        };
+        for (stem, parent, fields, expected) in cases {
+            // One vault each: fields that share a key must agree on shape.
+            let temp = fixture();
+            let vault = temp.path().join("vault");
+            write(&vault.join("root.md"), "---\ntitle: Root\n---\n# Root\n");
+            write(&vault.join("love.md"), area());
+            write(
+                &vault.join(format!("{stem}.md")),
+                &format!(
+                    "---\ntype: [[album]]\nparent: \"[[{parent}]]\"\nsummary: Case.\nrecord:\n  noun: {stem}_note\n  fields:\n{fields}---\n# Case\n"
+                ),
+            );
+            let registry = AlbumRegistry::discover(&vault);
+            let entry = registry
+                .albums
+                .iter()
+                .find(|entry| entry.declaration.stem == stem)
+                .expect(stem);
+            let found: Vec<_> = entry
+                .findings
+                .iter()
+                .filter(|finding| identity(finding.code))
+                .collect();
+            assert_eq!(
+                found.iter().map(|finding| finding.code).collect::<Vec<_>>(),
+                expected.into_iter().collect::<Vec<_>>(),
+                "{stem}"
+            );
+            if expected == Some("album_root_needs_area") {
+                assert!(found[0].message.contains("`values: area`"));
+                assert!(found[0].message.contains("`values: root`"));
+            }
+            assert_eq!(
+                entry.usable_type.is_some(),
+                expected.is_none(),
+                "{stem}: {:?}",
+                entry.findings
+            );
+
+            // Capture reads one album by itself and must agree.
+            match (
+                expected,
+                resolve_route_head(&vault, stem, None).expect("head"),
+            ) {
+                (None, RouteResolution::AlbumValid { .. }) => {}
+                (
+                    Some(code),
+                    RouteResolution::AlbumInvalid { findings, .. },
+                ) => {
+                    assert!(
+                        findings.iter().any(|finding| finding.code == code),
+                        "{stem}: {findings:?}"
+                    );
+                }
+                (_, other) => panic!("{stem}: {other:?}"),
+            }
         }
     }
 

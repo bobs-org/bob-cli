@@ -87,6 +87,10 @@ pub(crate) enum RecordDiagnosticCode {
     AreaInboxForbidden,
     AreaInvalid,
     AreaMissing,
+    RootInboxForbidden,
+    RootInvalid,
+    RootMissing,
+    RootNotRoot,
     MissingTitle,
     NoteRead,
     RuleSourceInvalid,
@@ -217,6 +221,12 @@ impl RecordDiagnostic {
             }
             RecordDiagnosticCode::AreaInvalid => "record_area_invalid",
             RecordDiagnosticCode::AreaMissing => "record_area_missing",
+            RecordDiagnosticCode::RootInboxForbidden => {
+                "record_root_inbox_forbidden"
+            }
+            RecordDiagnosticCode::RootInvalid => "record_root_invalid",
+            RecordDiagnosticCode::RootMissing => "record_root_missing",
+            RecordDiagnosticCode::RootNotRoot => "record_root_not_root",
             RecordDiagnosticCode::MissingTitle => "record_title",
             RecordDiagnosticCode::RuleMismatch => "record_rule_mismatch",
             RecordDiagnosticCode::RuleFieldRequired => {
@@ -673,6 +683,7 @@ fn field_kind_semantic_json(kind: &FieldKind) -> JsonValue {
         FieldKind::Url => json!(["url"]),
         FieldKind::Number => json!(["number"]),
         FieldKind::Area => json!(["area"]),
+        FieldKind::Root => json!(["root"]),
     }
 }
 
@@ -789,6 +800,7 @@ pub(crate) enum FieldKind {
     Url,
     Number,
     Area,
+    Root,
 }
 
 impl FieldKind {
@@ -798,7 +810,8 @@ impl FieldKind {
             | Self::Choices(_)
             | Self::Link
             | Self::Url
-            | Self::Area => PropertyStorageKind::String,
+            | Self::Area
+            | Self::Root => PropertyStorageKind::String,
             Self::Date => PropertyStorageKind::Date,
             Self::Number => PropertyStorageKind::Number,
         }
@@ -813,7 +826,14 @@ impl FieldKind {
             Self::Url => "url",
             Self::Number => "number",
             Self::Area => "area",
+            Self::Root => "root",
         }
+    }
+
+    /// Whether a value must name one of the vault's own notes, so checking
+    /// it needs a vault snapshot.
+    pub(crate) fn needs_vault_notes(&self) -> bool {
+        matches!(self, Self::Area | Self::Root)
     }
 
     fn display_name(&self) -> &'static str {
@@ -1675,10 +1695,13 @@ fn parse_field_raw(
                 "status fields cannot have a default",
             ));
         }
-        if matches!(field.kind, FieldKind::Area) {
+        if field.kind.needs_vault_notes() {
             return Err(source.at("default").diagnostic(
                 RecordDiagnosticCode::InvalidDefault,
-                "area fields cannot have a default",
+                format!(
+                    "{} fields cannot have a default",
+                    field.kind.display_name()
+                ),
             ));
         }
         field.default =
@@ -1706,10 +1729,11 @@ fn parse_field_kind_with_rules(
             "url" => FieldKind::Url,
             "number" => FieldKind::Number,
             "area" => FieldKind::Area,
+            "root" => FieldKind::Root,
             _ => {
                 return Err(source.diagnostic(
                     RecordDiagnosticCode::InvalidFieldKind,
-                    format!("values must be date, link, url, number, area, or a non-empty choice mapping; got {kind:?}"),
+                    format!("values must be date, link, url, number, area, root, or a non-empty choice mapping; got {kind:?}"),
                 ));
             }
         };
@@ -2357,7 +2381,8 @@ fn parse_rule_set_scalar(
             FieldKind::Choices(_)
             | FieldKind::Link
             | FieldKind::Url
-            | FieldKind::Area,
+            | FieldKind::Area
+            | FieldKind::Root,
             Value::String(text),
         ) => {
             if text.trim().is_empty() {
@@ -2589,15 +2614,17 @@ fn validate_scalar(
                     message,
                 )
             }),
-        FieldKind::Link | FieldKind::Area => normalize_link(raw)
-            .map(RecordScalar::Link)
-            .map_err(|message| {
-                RecordDiagnostic::value(
-                    field,
-                    RecordDiagnosticCode::InvalidLink,
-                    message,
-                )
-            }),
+        FieldKind::Link | FieldKind::Area | FieldKind::Root => {
+            normalize_link(raw)
+                .map(RecordScalar::Link)
+                .map_err(|message| {
+                    RecordDiagnostic::value(
+                        field,
+                        RecordDiagnosticCode::InvalidLink,
+                        message,
+                    )
+                })
+        }
         FieldKind::Url => {
             parse_url(raw).map(RecordScalar::Url).map_err(|message| {
                 RecordDiagnostic::value(
@@ -3811,6 +3838,34 @@ records:
         assert_eq!(error.code, RecordDiagnosticCode::InvalidDefault);
         assert!(
             error.message.contains("area fields cannot have a default"),
+            "{}",
+            error.message
+        );
+    }
+
+    #[test]
+    fn root_kind_parses_and_rejects_defaults() {
+        let config = parse(&one_field("{values: root, required: true}"))
+            .expect("root field parses");
+        let parsed = &config.types[0].fields[0];
+        assert_eq!(parsed.kind, FieldKind::Root);
+        assert_eq!(parsed.kind.kind_name(), "root");
+        assert_eq!(
+            parsed.kind.storage_kind(),
+            super::PropertyStorageKind::String
+        );
+        assert_eq!(
+            validate_field_values(parsed, &["sase".into()], TODAY).unwrap(),
+            RecordValue::Scalar(RecordScalar::Link("[[sase]]".into()))
+        );
+
+        let error = parse(&one_field(
+            "{values: root, required: true, default: \"[[dev]]\"}",
+        ))
+        .expect_err("root default refuses");
+        assert_eq!(error.code, RecordDiagnosticCode::InvalidDefault);
+        assert!(
+            error.message.contains("root fields cannot have a default"),
             "{}",
             error.message
         );

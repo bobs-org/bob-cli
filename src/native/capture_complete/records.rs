@@ -1321,7 +1321,7 @@ impl<'a> Session<'a> {
                 &probe.query,
                 self.today,
             )?,
-            FieldKind::Area => area_suggestions(
+            FieldKind::Area | FieldKind::Root => note_suggestions(
                 self.request.bob_dir,
                 field,
                 folder,
@@ -2427,20 +2427,21 @@ fn link_suggestions(
     Ok(rows)
 }
 
-fn area_suggestions(
+/// Menu rows for an area or root field, whose values are vault notes.
+fn note_suggestions(
     bob_dir: &Path,
     field: &RecordField,
     folder: &FolderIndex,
     query: &str,
 ) -> Vec<SuggestedValue> {
     let lookup = crate::native::records::area::AreaLookup::load(bob_dir);
-    let candidates = crate::native::records::area::completion_candidates(
-        &lookup.snapshot,
-        &lookup.graph,
-    )
-    .into_iter()
-    .filter(|row| crate::native::records::area::query_matches_area(query, row))
-    .collect::<Vec<_>>();
+    let candidates = lookup
+        .completion_candidates(&field.kind)
+        .into_iter()
+        .filter(|row| {
+            crate::native::records::area::query_matches_area(query, row)
+        })
+        .collect::<Vec<_>>();
     let inserts: Vec<String> =
         candidates.iter().map(|row| row.insert.clone()).collect();
     let (_, counts) = folder.field_usage(&field.key, &inserts);

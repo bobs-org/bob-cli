@@ -10,8 +10,8 @@ use super::{
     catalog::{FolderIndex, IndexedFieldValue, IndexedRecord},
     context::AlbumRecordIdentity,
     schema::{
-        validate_field_input, FieldInputState, RecordDiagnostic, RecordField,
-        RecordType, ValidatedFieldInput,
+        validate_field_input, FieldInputState, RecordDiagnostic,
+        RecordDiagnosticCode, RecordField, RecordType, ValidatedFieldInput,
     },
 };
 use crate::native::{
@@ -186,15 +186,26 @@ impl TypeReport {
                     Ok(ValidatedFieldInput::Empty) => {}
                     Ok(ValidatedFieldInput::Value(value)) => {
                         if let Some(areas) = areas
-                            && matches!(
-                                field.kind,
-                                super::schema::FieldKind::Area
-                            )
+                            && field.kind.needs_vault_notes()
                         {
                             match areas.validate_record_value(field, &value) {
                                 Ok(()) => {
                                     stored_values
                                         .insert(field.key.clone(), value);
+                                }
+                                // The project was a root when Bob wrote the
+                                // link, and has moved under another since.
+                                Err(diagnostic)
+                                    if diagnostic.code
+                                        == RecordDiagnosticCode::RootNotRoot =>
+                                {
+                                    stored_values
+                                        .insert(field.key.clone(), value);
+                                    self.push_diagnostic(
+                                        Some(&file),
+                                        &diagnostic,
+                                        "warning",
+                                    );
                                 }
                                 Err(diagnostic) => {
                                     syntax_invalid_fields

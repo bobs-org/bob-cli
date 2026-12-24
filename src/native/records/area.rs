@@ -1,6 +1,9 @@
 //! Live area-field validation and completion over a vault snapshot.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::OnceLock,
+};
 
 use crate::native::{
     areas::{graph::build_area_graph, AreaGraph, AreaNode},
@@ -23,19 +26,25 @@ pub(crate) struct AreaContext<'a> {
     pub(crate) graph: &'a AreaGraph,
 }
 
-/// Snapshot plus the area forest, loaded only when a schema has an Area
-/// field so ordinary capture stays off this path.
+/// Snapshot plus the area forest, loaded only when a schema has an Area or
+/// Root field so ordinary capture stays off this path.
 #[derive(Clone)]
 pub(crate) struct AreaLookup {
     pub(crate) snapshot: VaultSnapshot,
     pub(crate) graph: AreaGraph,
+    /// `snapshot.index()`, made once for however many values are checked.
+    index: OnceLock<NoteIndex>,
 }
 
 impl AreaLookup {
     pub(crate) fn load(vault: &Path) -> Self {
         let snapshot = VaultSnapshot::load_read_only(vault);
         let graph = build_area_graph(&snapshot);
-        Self { snapshot, graph }
+        Self {
+            snapshot,
+            graph,
+            index: OnceLock::new(),
+        }
     }
 
     pub(crate) fn as_context(&self) -> AreaContext<'_> {
@@ -49,7 +58,7 @@ impl AreaLookup {
         record_type
             .fields
             .iter()
-            .any(|field| matches!(field.kind, FieldKind::Area))
+            .any(|field| field.kind.needs_vault_notes())
     }
 
     pub(crate) fn load_if_needed(
@@ -66,7 +75,7 @@ impl AreaLookup {
     ) -> Result<(), RecordDiagnostic> {
         validate_record_value(
             &self.snapshot,
-            &self.snapshot.index(),
+            self.index.get_or_init(|| self.snapshot.index()),
             field,
             value,
         )
@@ -74,6 +83,23 @@ impl AreaLookup {
 
     pub(crate) fn is_live_area_link(&self, link: &str) -> bool {
         is_live_area_link(&self.snapshot, link)
+    }
+
+    /// The notes a menu offers for a field of `kind`: every live area, or
+    /// every open root. Other kinds do not name one of these notes.
+    pub(crate) fn completion_candidates(
+        &self,
+        kind: &FieldKind,
+    ) -> Vec<AreaCandidate> {
+        match kind {
+            FieldKind::Area => {
+                completion_candidates(&self.snapshot, &self.graph)
+            }
+            FieldKind::Root => {
+                super::root::completion_candidates(self.as_context())
+            }
+            _ => Vec::new(),
+        }
     }
 }
 
@@ -119,6 +145,8 @@ pub(crate) fn identity_area_field() -> RecordField {
     }
 }
 
+/// Check a value of an Area or Root field against the vault's notes.
+///
 /// `index` is `snapshot.index()`, which goes through every path. A
 /// caller with many values makes it once.
 pub(crate) fn validate_record_value(
@@ -127,14 +155,19 @@ pub(crate) fn validate_record_value(
     field: &RecordField,
     value: &RecordValue,
 ) -> Result<(), RecordDiagnostic> {
+    let validate_link = match field.kind {
+        FieldKind::Area => validate_area_link,
+        FieldKind::Root => super::root::validate_root_link,
+        _ => return Ok(()),
+    };
     match value {
         RecordValue::Scalar(RecordScalar::Link(link)) => {
-            validate_area_link(snapshot, index, field, link)
+            validate_link(snapshot, index, field, link)
         }
         RecordValue::List(items) => {
             for item in items {
                 if let RecordScalar::Link(link) = item {
-                    validate_area_link(snapshot, index, field, link)?;
+                    validate_link(snapshot, index, field, link)?;
                 }
             }
             Ok(())
@@ -254,7 +287,7 @@ enum AreaResolveError {
     NotArea { stem: String, kind: &'static str },
 }
 
-fn link_target(link: &str) -> String {
+pub(super) fn link_target(link: &str) -> String {
     wikilink_path_target(link)
         .or_else(|| {
             let trimmed = link.trim();
@@ -263,7 +296,7 @@ fn link_target(link: &str) -> String {
         .unwrap_or_default()
 }
 
-fn stem_of(target: &str) -> String {
+pub(super) fn stem_of(target: &str) -> String {
     Path::new(target)
         .file_stem()
         .and_then(|stem| stem.to_str())
@@ -318,7 +351,7 @@ fn resolve_live_area_in(
     Ok(path)
 }
 
-fn lite_kind_label(kind: LiteKind) -> &'static str {
+pub(super) fn lite_kind_label(kind: LiteKind) -> &'static str {
     match kind {
         LiteKind::Area => "area",
         LiteKind::Project { .. } => "project",
@@ -331,7 +364,7 @@ fn lite_kind_label(kind: LiteKind) -> &'static str {
     }
 }
 
-/// One completion row for a live non-inbox area.
+/// One completion row for a live non-inbox area, or for a root.
 pub(crate) struct AreaCandidate {
     pub(crate) insert: String,
     pub(crate) display: String,
@@ -391,7 +424,7 @@ fn candidate_for(
     if is_inbox_note(path, contents, &index) {
         return None;
     }
-    let breadcrumb = area_breadcrumb(graph, node);
+    let breadcrumb = area_breadcrumb(graph, node).join(" › ");
     let depth = node.depth.unwrap_or(1);
     let alias = snapshot
         .files
@@ -411,7 +444,11 @@ fn candidate_for(
     })
 }
 
-fn area_breadcrumb(graph: &AreaGraph, node: &AreaNode) -> String {
+/// Titles from the top area down to `node`.
+pub(super) fn area_breadcrumb(
+    graph: &AreaGraph,
+    node: &AreaNode,
+) -> Vec<String> {
     let mut titles = Vec::new();
     let mut current = Some(node.path.clone());
     for _ in 0..16 {
@@ -428,7 +465,7 @@ fn area_breadcrumb(graph: &AreaGraph, node: &AreaNode) -> String {
         current = item.parent.clone();
     }
     titles.reverse();
-    titles.join(" › ")
+    titles
 }
 
 pub(crate) fn query_matches_area(query: &str, row: &AreaCandidate) -> bool {

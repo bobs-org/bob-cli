@@ -697,12 +697,13 @@ is never blocked solely on unrelated failures.
 
 A **root album** hangs from the vault root: `parent: "[[root]]"` resolves
 strictly to exact `root.md` (never nested `*/root.md`). That parent is
-allowed if and only if the schema declares a scalar `required: true`,
-`list: false`, no-`default:` field keyed `area` with `values: area`. Missing
-the identity field is `album_root_needs_area`. Declaring `values: area` on a
-non-root album is `album_area_needs_root`. The `area` field is locked while
-the parent is `root.md`: `field.remove`, making it optional, or `list: true`
-refuses `root_album_area_locked`.
+allowed if and only if the schema files its records by exactly one field: `area`
+with `values: area`, or [`root`](#root-fields) with `values: root`. The field is
+scalar, `required: true`, and `list: false`, with no `default:`. An album with
+neither is `album_root_needs_area`. Declaring `values: area` on a non-root album
+is `album_area_needs_root`. The `area` field is locked while the parent is
+`root.md`: `field.remove`, making it optional, or `list: true` refuses
+`root_album_area_locked`.
 
 `area` values are canonical quoted wikilinks (`"[[dev]]"`). They must
 resolve to a live Area note that is not an inbox (`inbox`, `mac_inbox`,
@@ -722,6 +723,39 @@ An omitted `walk_by` on a root album walks by `area` (`walk_by_origin:
 "root_default"`) without writing `walk_by: area` to YAML. `walk_by: false`
 opts out to flat title order (`walk_by_origin: "disabled"`). `tracks:` stays
 Choices-only: root albums do not mint `<album>/tracks/area/<area>.md` pages.
+
+#### Root fields
+
+A root album whose records come from tasks can file them by **root** instead of
+`area`. The value is the area or project that groups the work: the task's
+[root parent](pomodoro-homes.md#r2-root-parent).
+
+```yaml
+root:
+  label: Root
+  description: The area or root project this question belongs to.
+  values: root
+  required: true
+```
+
+| Rule | Behavior |
+| --- | --- |
+| Shape | The key is `root`. It holds one required link and has no default. |
+| Accepted | An area that is not an inbox, or a project that is its own root parent, open or closed. |
+| Refused | Inboxes (`record_root_inbox_forbidden`), missing or ambiguous notes (`record_root_missing`), and `root.md` and every other note (`record_root_invalid`). |
+| A sub-project | Refused when written (`record_root_not_root`); the message names the root to use. On a stored record it is only a warning, because a project can move later. Sending the stored value back unchanged is not a new write. |
+| Offered in menus | Open roots only, in root order. |
+| Neither `area` nor `root` | `album_root_needs_area`, with a message that names both choices. |
+| Both, or a second root field | `album_root_field_conflict`, also from `field.add`. Only the kind counts: `root: {values: link}` is an ordinary link. |
+| `values: root` on another album | `album_root_field_needs_root`. |
+| Removing or loosening it | `field.remove`, making it optional, `list: true`, or a `default` refuses `root_album_root_locked`. |
+
+**Root order** lists areas in [outline order](areas.md), each followed by the root
+projects whose nearest area it is, by title. Projects with no area come last.
+
+`bob albums create root <stem>` still scaffolds `area`. An older bob rejects
+`values: root` and holds the album, so upgrade every host before writing it into a
+vault album.
 
 ### Updating an album schema
 
@@ -800,7 +834,7 @@ convention, preserving unchanged combined labels.
 | `album.set` | `set` object with label, plural, dated_notes; optional `unset` array restoring the parser's absent/default state. Noun and legacy are not editable here. |
 | `walk_by.set` | Required `field`: a declared single-value choices field, a scalar `area` field on a root album, `false` to disable grouping, or `null` to unset. Changes walk grouping and replans differing walk lines in the same transaction; the inverse restores the prior selection and authored top-level YAML span. |
 | `prose.set` | Required `note`: a quoted link to one prose note, or `null` to unbind. Optional `section_field` (a field key) and `sections` (choice to `preamble` or heading words): omitted keeps the current value, and `null` goes back to the default. Neither is allowed with `note: null`. [Binding](#binding-an-album) also adds missing beat fields and choices in the same write; the inverse removes the ones still unused. |
-| `field.add` | label; optional kind (default text), list, suggest, and position; required field `description` (one sentence or explicit `null`). A missing `description` key refuses with `field_description_required`: one sentence saying what belongs in a `{noun}`'s `{label}` and how to decide it, or `null` to add it undescribed. Kind `area` is valid only on a root album (`album_area_needs_root` otherwise). Choices-kind additions supply a nonempty ordered `choices` array of label/emoji objects with a required `description` (string or explicit `null`); each may name `parent` and optional `rules`. Optional `always_sets` names target fields that every choice must `set`. A missing choice description refuses with `choice_description_required`. Field description is checked before the field's choices. A new field is optional; a later `field.set` may make it required. |
+| `field.add` | label; optional kind (default text), list, suggest, and position; required field `description` (one sentence or explicit `null`). A missing `description` key refuses with `field_description_required`: one sentence saying what belongs in a `{noun}`'s `{label}` and how to decide it, or `null` to add it undescribed. Kind `area` is valid only on a root album (`album_area_needs_root` otherwise) that has no [root field](#root-fields) (`album_root_field_conflict`). Kind `root` always refuses: a root album already has its one `area` or `root` field, and other albums refuse with `album_root_field_needs_root`. Choices-kind additions supply a nonempty ordered `choices` array of label/emoji objects with a required `description` (string or explicit `null`); each may name `parent` and optional `rules`. Optional `always_sets` names target fields that every choice must `set`. A missing choice description refuses with `choice_description_required`. Field description is checked before the field's choices. A new field is optional; a later `field.set` may make it required. |
 | `field.set` | field key plus `set` for label, required, suggest, default, min, max, description, numbered, and `always_sets`, with optional `unset` property-name array (including `description`, `numbered`, and `always_sets`). Description strings are trimmed, must be nonblank and one line, and may exceed 140 characters with a report warning. `numbered` is a bool and is valid only on Choices fields. `always_sets: null` or an empty list clears the key. Key, kind, list, and choices are not mutable through this op. `field.add` does not take `numbered`. Turning an outlined field into a list refuses `choice_parent_list_field`. Other list-shape changes refuse `list_change_prohibited`. |
 | `field.move` | field key and position. |
 | `field.remove` | field key; allowed only when the complete scan proves filled = 0 and no retained explicit index reference names it. Its inverse `field.add` restores the field description directly, using `description: null` when the field was undescribed. |
@@ -1409,9 +1443,9 @@ Fields accept these options:
 | Option | Meaning |
 | --- | --- |
 | `required` | The field must have a value. A valid default satisfies this requirement. |
-| `values` | Omit for text; use a nonempty mapping for exact choices; or set to `date`, `link`, `url`, `number`, or `area`. |
+| `values` | Omit for text; use a nonempty mapping for exact choices; or set to `date`, `link`, `url`, `number`, `area`, or `root`. |
 | `list` | Accept repeated and comma-separated values in order, and write a YAML block list. Defaults for list fields are sequences. |
-| `default` | A typed value applied only when the field is absent. An explicit empty field does not receive a default. `status` and `area` cannot have a default. |
+| `default` | A typed value applied only when the field is absent. An explicit empty field does not receive a default. `status` fields and `area` and `root` kinds cannot have a default. |
 | `suggest` | Allow existing values in the same folder to be offered as suggestions. |
 | `label` | Display label; defaults from the field name. |
 | `min`, `max` | Inclusive numeric bounds for `number` fields. |
@@ -1457,7 +1491,7 @@ For text, say what to write and the spelling that keeps suggestions grouped.
 For date, say which day to use and what happens on a repeat. For number, say
 what it counts and its unit. For URL, say which page to use and what falls
 back. For link, say which note it points to. For area, say which life area
-the record belongs to. Never restate a choice label or
+the record belongs to. For root, say which area or root project it belongs to. Never restate a choice label or
 emoji; describe the category rather than its outline position so the copy
 survives reparenting.
 
@@ -1520,6 +1554,7 @@ Static findings hold the album cleanly without affecting siblings:
 | `album_rule_cycle` | The `set` graph contains a cycle. |
 | `album_rule_value_invalid` | A `set` literal fails the target field's validator, including relative dates. |
 | `album_rule_area_missing` | A `set` literal for an `area` target does not resolve to a live non-inbox area. |
+| `album_rule_root_invalid` | A `set` literal for a `root` target is not an accepted [root](#root-fields). A sub-project is only a warning: the album stays usable, and a record that picks the choice refuses with `record_root_not_root`. |
 | `album_rule_incomplete` | A field declares `always_sets: [target]` and some choice omits `rules.set.<target>`. |
 
 Runtime evaluation is bullet-order independent:
@@ -1574,6 +1609,7 @@ the album.
 | URL | An HTTP or HTTPS URL with a host | URL scalar |
 | Number | Finite integer or decimal within configured bounds | Numeric scalar |
 | Area (`values: area`) | A live non-inbox Area note | Quoted wikilink (`"[[dev]]"`) |
+| Root (`values: root`) | A non-inbox area, or a project that is [its own root](#root-fields) | Quoted wikilink (`"[[sase]]"`) |
 
 Text is literal, including numeric-looking strings, `false`, `%`, `#`, `@`, and
 block-anchor wikilinks. Scalar fields accept one value. List fields accept
