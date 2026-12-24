@@ -11,7 +11,7 @@ use std::{
 use super::{
     grouping::{
         bucket_area_members, bucket_choice_members_in_outline_order,
-        needs_group_label, title_order, GroupingRecord,
+        bucket_root_members, needs_group_label, title_order, GroupingRecord,
     },
     index::ALIAS_DROP,
     write::{folder_complete, overlay_folder_members},
@@ -25,6 +25,7 @@ use crate::native::{
     records::{
         area::{AreaContext, AreaLookup},
         choice_outline::ChoiceOutline,
+        root::RootOutline,
         schema::{FieldKind, RecordField},
         FolderIndex,
     },
@@ -188,19 +189,27 @@ pub(crate) fn walk_field(
     let key = declaration.effective_walk_field()?;
     let field = declaration.record_type.as_ref()?.field(key)?;
     match &field.kind {
-        FieldKind::Choices(_) | FieldKind::Area if !field.list => Some(field),
+        FieldKind::Choices(_) | FieldKind::Area | FieldKind::Root
+            if !field.list =>
+        {
+            Some(field)
+        }
         _ => None,
     }
 }
 
-/// Load the area forest only when the album's effective walk field is a
-/// scalar `FieldKind::Area`, keeping ordinary walks off the snapshot path.
+/// Load the vault's areas and roots only when the album's effective walk
+/// field links to them, keeping ordinary walks off the snapshot path.
 pub(crate) fn load_area_lookup_for_walk(
     vault: &Path,
     declaration: &AlbumDeclaration,
 ) -> Option<AreaLookup> {
-    let field = walk_field(declaration)?;
-    matches!(field.kind, FieldKind::Area).then(|| AreaLookup::load(vault))
+    walk_reads_areas(declaration).then(|| AreaLookup::load(vault))
+}
+
+/// Whether the album's walk groups by the vault's areas or roots.
+pub(crate) fn walk_reads_areas(declaration: &AlbumDeclaration) -> bool {
+    walk_field(declaration).is_some_and(|field| field.kind.needs_vault_notes())
 }
 
 /// One walk projection for slots, groups, report, and show.
@@ -230,6 +239,20 @@ pub(crate) fn project_walk_with_context(
     outline: Option<&ChoiceOutline>,
     areas: Option<AreaContext<'_>>,
 ) -> WalkProjection {
+    let roots = field
+        .filter(|field| matches!(field.kind, FieldKind::Root))
+        .and(areas)
+        .map(AreaContext::roots);
+    project_grouped_walk(records, field, outline, areas, roots)
+}
+
+fn project_grouped_walk(
+    records: &[GroupingRecord],
+    field: Option<&RecordField>,
+    outline: Option<&ChoiceOutline>,
+    areas: Option<AreaContext<'_>>,
+    roots: Option<&RootOutline>,
+) -> WalkProjection {
     let Some(field) = field else {
         return WalkProjection {
             slots: title_ring(records),
@@ -239,6 +262,7 @@ pub(crate) fn project_walk_with_context(
 
     let (occupied, needs) = match &field.kind {
         FieldKind::Area => bucket_area_members(field, records, areas),
+        FieldKind::Root => bucket_root_members(field, records, roots),
         FieldKind::Choices(_) => {
             bucket_choice_members_in_outline_order(field, records, outline)
         }
@@ -359,7 +383,30 @@ pub(crate) fn album_walk_order(
     records: &[GroupingRecord],
     areas: Option<AreaContext<'_>>,
 ) -> Vec<String> {
-    album_walk_projection(declaration, records, areas)
+    walk_paths(album_walk_projection(declaration, records, areas))
+}
+
+/// [`album_walk_order`] for a printed album, which carries the vault's
+/// roots but no snapshot.
+pub(crate) fn printed_walk_order(
+    declaration: &AlbumDeclaration,
+    records: &[GroupingRecord],
+    roots: Option<&RootOutline>,
+) -> Vec<String> {
+    let outline = declaration
+        .effective_walk_field()
+        .and_then(|key| declaration.effective_outline(key));
+    walk_paths(project_grouped_walk(
+        records,
+        walk_field(declaration),
+        outline,
+        None,
+        roots,
+    ))
+}
+
+fn walk_paths(projection: WalkProjection) -> Vec<String> {
+    projection
         .slots
         .into_iter()
         .map(|slot| slot.member.path)

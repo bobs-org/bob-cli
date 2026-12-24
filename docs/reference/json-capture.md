@@ -338,7 +338,7 @@ sets `one_off: true`.
 
 | Command | Flag | Shape | Version | Contract |
 | --- | --- | --- | --- | --- |
-| `bob albums list` | `-f json` | Albums, groups, walks, issues, catalogs, track reports, `root_album`, `walk_by_effective`/`walk_by_origin`, `slices[]`, `album_tracks_v1`/`album_subtracks_v1`/`album_choice_descriptions_v1`/`album_field_descriptions_v1`/`album_track_numbers_v1`/`record_batch_v1`/`album_choice_rules_v1`/`album_area_field_v1`/`root_albums_v1`/[`prose_albums_v1`](../records.md#the-prose-object)/[`prose_align_v1`](../records.md#aligning-sections-with-headings) | `schema_version: 1` | [Albums](../records.md#albums) |
+| `bob albums list` | `-f json` | Albums, groups, walks, issues, catalogs, track reports, `root_album`, `walk_by_effective`/`walk_by_origin`, `slices[]`/`roots[]`, `album_tracks_v1`/`album_subtracks_v1`/`album_choice_descriptions_v1`/`album_field_descriptions_v1`/`album_track_numbers_v1`/`record_batch_v1`/`album_choice_rules_v1`/`album_area_field_v1`/`root_albums_v1`/[`album_root_field_v1`](../records.md#root-fields)/[`prose_albums_v1`](../records.md#the-prose-object)/[`prose_align_v1`](../records.md#aligning-sections-with-headings) | `schema_version: 1` | [Albums](../records.md#albums) |
 | `bob albums check` | `-f json` | Same as list | `schema_version: 1` | [Albums](../records.md#albums) |
 | `bob albums sync` | `-f json` | Index, walk, catalog, track changes, transaction results | `schema_version: 1` | [Albums](../records.md#syncing-records-indexes) |
 | `bob albums tidy` | `-f json` | Tidied albums, counts, kept H1s, transaction results | `schema_version: 1` | [Tidying album titles](../records.md#tidying-album-titles) |

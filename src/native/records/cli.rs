@@ -32,7 +32,9 @@ use super::{
 use crate::native::agent_signature::{AgentSignature, AgentWarning};
 use crate::native::{
     albums::{
-        grouping::{group_value, record_area_path, GroupingRecord},
+        grouping::{
+            group_value, record_area_path, record_root, GroupingRecord,
+        },
         index::IndexState,
         parse_album_declaration,
         prose_binding::{ProseBlock, ORDER_FIELD},
@@ -3323,12 +3325,15 @@ pub(super) fn plan_album_write_with_edit(
         ));
     }
     let folder = catalog.folder(&record_type.dir);
+    let album_areas = album_write::load_album_areas(vault, &declaration);
+    let areas = album_areas.as_ref().map(|lookup| lookup.as_context());
     let planned = album_write::plan_album_write(
         &declaration,
         album_text,
         folder,
         overlays,
         context.prose_ready(kind),
+        areas,
     );
     if planned.state == IndexState::Damaged {
         let reason = planned
@@ -3340,21 +3345,13 @@ pub(super) fn plan_album_write_with_edit(
             });
         return Err(reason);
     }
-    let walk_areas = album_walk::load_area_lookup_for_walk(vault, &declaration);
-    let walk_area_context =
-        walk_areas.as_ref().map(|lookup| lookup.as_context());
     let created: HashSet<String> = created_path
         .map(|path| path.to_string_lossy().replace('\\', "/"))
         .into_iter()
         .collect();
     let update_moves_group = created_path.is_none()
         && !preimages.is_empty()
-        && walk_membership_changed(
-            &declaration,
-            folder,
-            overlays,
-            walk_area_context,
-        );
+        && walk_membership_changed(&declaration, folder, overlays, areas);
     let walk = (created_path.is_some() || update_moves_group).then(|| {
         album_write::plan_album_walk_radius(
             &declaration,
@@ -3362,7 +3359,7 @@ pub(super) fn plan_album_write_with_edit(
             overlays,
             created.clone(),
             |relative| fs::read_to_string(vault.join(relative)).ok(),
-            walk_area_context,
+            areas,
         )
     });
     let (walk_edits, walk_files, walk_warnings) = match walk {
@@ -3464,6 +3461,13 @@ fn walk_membership_changed(
                 FieldKind::Area => areas.is_some_and(|areas| {
                     record_area_path(field, &before_rec, areas)
                         != record_area_path(field, &after_rec, areas)
+                }),
+                FieldKind::Root => areas.is_some_and(|areas| {
+                    let root = |record| {
+                        record_root(field, record, areas.roots())
+                            .map(|root| &root.path)
+                    };
+                    root(&before_rec) != root(&after_rec)
                 }),
                 FieldKind::Choices(_) => {
                     group_value(field, &before_rec)

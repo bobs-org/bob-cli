@@ -436,6 +436,7 @@ fn read_live(
             &mut store,
             Path::new(&history.subject),
             bob_env::current_datetime().date(),
+            false,
         )
         .ok()?;
         // The first source is the album note itself.

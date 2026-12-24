@@ -3,6 +3,7 @@
 use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use chrono::NaiveDate;
@@ -15,7 +16,7 @@ use crate::native::{
     albums::{index::IndexState, parse_album_declaration},
     capture_language::transfer as lexer,
     capture_record::{AlbumIndexEdit, CaptureRecordContext},
-    records::FolderIndex,
+    records::{area::AreaLookup, FolderIndex},
     task_locator::TaskLocator,
     task_merge::{
         note_holds_tasks, record_album_folder, settle_container,
@@ -694,6 +695,7 @@ fn resolve_destination(
 pub(super) struct RecordFacts {
     album: PathBuf,
     folder: FolderIndex,
+    areas: Option<Arc<AreaLookup>>,
     signer: Option<AgentSignature>,
     dated_notes: bool,
 }
@@ -709,14 +711,19 @@ impl RecordFacts {
     ) -> Option<Self> {
         let folder = record_album_folder(snapshot, note_index, target)?;
         let album = PathBuf::from(format!("{folder}.md"));
-        let dated_notes = snapshot
+        let declaration = snapshot
             .notes
             .get(&album)
-            .and_then(|contents| parse_album_declaration(&album, contents))
+            .and_then(|contents| parse_album_declaration(&album, contents));
+        let areas = declaration
+            .as_ref()
+            .and_then(|declaration| record_context.album_areas(declaration));
+        let dated_notes = declaration
             .and_then(|declaration| declaration.record_type)
             .is_some_and(|record_type| record_type.dated_notes);
         Some(Self {
             album,
+            areas,
             folder: record_context.catalog_mut().folder(&folder).clone(),
             signer: super::record_note::batch_agent(record_context, warnings),
             dated_notes,
@@ -1078,6 +1085,7 @@ pub(super) fn plan_explicit_merge(
             .and_then(|record| record.signer.as_ref())
             .map(|signer| signer.name.as_str()),
         record_folder: record.map(|record| &record.folder),
+        record_areas: record.and_then(|record| record.areas.as_deref()),
     };
     let merge_request = MergeRequest {
         sources,

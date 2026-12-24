@@ -769,9 +769,13 @@ fn validate_walk_selection(
     };
     let kind = field_kind_name(&field_map);
     let list = mapping_bool(&field_map, "list").unwrap_or(false);
-    let eligible = matches!(kind, "choices" | "area") && !list;
+    let eligible = matches!(kind, "choices" | "area" | "root") && !list;
     if !eligible {
-        let message = if root_album {
+        let by_root = field_mapping(raw, "root")
+            .is_some_and(|field| field_kind_name(&field) == "root");
+        let message = if root_album && by_root {
+            "walk_by must name a single-value choices or root field"
+        } else if root_album {
             "walk_by must name a single-value choices or area field"
         } else {
             "walk_by must name a single-value choices field"

@@ -583,6 +583,7 @@ fn load_live(
         &mut store,
         Path::new(&eligible.subject),
         bob_env::current_datetime().date(),
+        true,
     )
     .map_err(|error| {
         refuse("album-invalid", error.message).with_hint(error.hint)

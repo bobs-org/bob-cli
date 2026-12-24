@@ -8,8 +8,8 @@ use serde_json::{json, Value};
 use super::{
     catalog::{self, AlbumCatalogRecord},
     grouping::{
-        group_album_records, record_area_path, title_order, GroupingRecord,
-        RecordGroup,
+        group_album_records, index_roots, record_area_path, record_root,
+        root_field, title_order, GroupingRecord, RecordGroup,
     },
     index::{self, IndexState},
     prose_binding::ProseBlock,
@@ -24,12 +24,13 @@ use super::{
 };
 use crate::native::records::{
     area::{
-        area_outline_preorder, has_any_area_field, has_identity_area,
-        resolve_live_area_path, AreaContext, AreaLookup,
+        area_outline_preorder, resolve_live_area_path, AreaContext, AreaForest,
+        AreaLookup,
     },
     fingerprint::{
         empty_record_fingerprint, parse_frontmatter_mapping, record_fingerprint,
     },
+    root::RootNode,
     schema::{
         album_label, album_schema_fingerprint, album_singular, FieldKind,
         RecordDiagnosticCode, RecordField, RecordType,
@@ -37,7 +38,6 @@ use crate::native::records::{
     FolderIndex, RecordCatalog,
 };
 use crate::native::{
-    areas::graph::build_area_graph,
     host_catalog::FileEdit,
     notebooks::snapshot::{display_slash, VaultSnapshot},
     pomodoro_homes::{HomeResolver, IndexedHomeSource},
@@ -179,6 +179,8 @@ pub(crate) struct AlbumReportEntry {
     pub(crate) breadcrumb: Vec<String>,
     pub(crate) fields: Vec<AlbumField>,
     pub(crate) group_field: Option<String>,
+    /// The album files its records by a `values: root` field.
+    pub(crate) root_field: Option<String>,
     pub(crate) index_by: Option<String>,
     pub(crate) walk_by: Option<String>,
     pub(crate) walk_by_effective: Option<String>,
@@ -313,6 +315,9 @@ pub(crate) struct AlbumReport {
     pub(crate) albums: Vec<AlbumReportEntry>,
     pub(crate) catalogs: Vec<AlbumCatalogRecord>,
     pub(crate) counts: AlbumCounts,
+    /// What a `root` field can be set to, in root order: `roots[]` rows.
+    /// Filled when a discovered album has such a field.
+    pub(crate) roots: Vec<Value>,
     pub(crate) io_errors: Vec<String>,
 }
 
@@ -435,7 +440,7 @@ impl AlbumReport {
     }
 
     pub(crate) fn to_json(&self) -> Value {
-        json!({
+        let mut report = json!({
             "ok": self.ok(),
             "schema_version": SCHEMA_VERSION,
             "capabilities": super::ALBUM_SCHEMA_CAPABILITIES_V1
@@ -452,7 +457,11 @@ impl AlbumReport {
                 "errors": self.counts.errors,
                 "warnings": self.counts.warnings,
             },
-        })
+        });
+        if self.albums.iter().any(|entry| entry.root_field.is_some()) {
+            report["roots"] = json!(self.roots);
+        }
+        report
     }
 }
 
@@ -463,11 +472,9 @@ pub(crate) fn build_report(
 ) -> AlbumReport {
     let mut catalog = RecordCatalog::new(&registry.vault_root);
     let mut folder_io = Vec::new();
-    let area_graph =
-        registry_needs_area_graph(registry).then(|| build_area_graph(snapshot));
-    let areas = area_graph
-        .as_ref()
-        .map(|graph| AreaContext { snapshot, graph });
+    let forest =
+        registry_needs_areas(registry).then(|| AreaForest::of(snapshot));
+    let areas = forest.as_ref().map(AreaForest::as_context);
     let mut albums = registry
         .albums
         .iter()
@@ -490,6 +497,10 @@ pub(crate) fn build_report(
         DiscoveryHealth::Complete | DiscoveryHealth::TargetOnly => Vec::new(),
     };
     io_errors.extend(folder_io);
+    let roots = areas
+        .filter(|_| albums.iter().any(|entry| entry.root_field.is_some()))
+        .map(|areas| areas.roots().open().map(RootNode::to_json).collect())
+        .unwrap_or_default();
     let mut report = AlbumReport {
         albums,
         catalogs,
@@ -500,21 +511,25 @@ pub(crate) fn build_report(
             errors: 0,
             warnings: 0,
         },
+        roots,
         io_errors,
     };
     report.recount();
     report
 }
 
-pub(crate) fn registry_needs_area_graph(registry: &AlbumRegistry) -> bool {
-    registry.albums.iter().any(|entry| {
-        entry.parent_kind == Some("root")
-            || entry
-                .declaration
-                .record_type
-                .as_ref()
-                .is_some_and(has_any_area_field)
-    })
+pub(crate) fn registry_needs_areas(registry: &AlbumRegistry) -> bool {
+    registry.albums.iter().any(album_needs_areas)
+}
+
+/// Whether an album's report reads the vault's areas and roots.
+pub(crate) fn album_needs_areas(entry: &AlbumEntry) -> bool {
+    entry.parent_kind == Some("root")
+        || entry
+            .declaration
+            .record_type
+            .as_ref()
+            .is_some_and(AreaLookup::needed_for)
 }
 
 pub(crate) fn project_album(
@@ -524,27 +539,14 @@ pub(crate) fn project_album(
     let vault_root = catalog.vault_root().to_path_buf();
     let folder = catalog.folder(&entry.declaration.stem);
     let folder_owned = folder.clone();
-    let needs_areas = entry.parent_kind == Some("root")
-        || entry
-            .declaration
-            .record_type
-            .as_ref()
-            .is_some_and(has_any_area_field);
-    let lookup = needs_areas.then(|| AreaLookup::load(&vault_root));
+    let lookup =
+        album_needs_areas(entry).then(|| AreaLookup::load(&vault_root));
     project_album_from_folder_with_areas(
         entry,
         &folder_owned,
         &vault_root,
         lookup.as_ref().map(|lookup| lookup.as_context()),
     )
-}
-
-pub(crate) fn project_album_from_folder(
-    entry: &AlbumEntry,
-    folder: &FolderIndex,
-    vault_root: &Path,
-) -> AlbumProjection {
-    project_album_from_folder_with_areas(entry, folder, vault_root, None)
 }
 
 pub(crate) fn project_album_from_folder_with_areas(
@@ -624,6 +626,7 @@ pub(crate) fn project_album_from_folder_with_areas(
         schema_fields,
         &members,
         story.as_ref(),
+        index_roots(schema_fields, areas),
     );
     let complete = folder_complete(folder);
     let plural = resolved_plural(declaration);
@@ -811,10 +814,8 @@ pub(crate) fn project_album_from_folder_with_areas(
         .as_ref()
         .map(|_| resolved_singular(declaration));
     let root_album = entry.parent_kind == Some("root");
-    let has_area_identity =
-        root_album && record_type.is_some_and(has_identity_area);
     let (walk_by_effective, walk_by_origin) =
-        declaration.resolve_effective_walk(has_area_identity);
+        declaration.resolve_effective_walk(root_album);
     let (slices, needs_area) = compute_area_slices(
         entry,
         declaration,
@@ -846,6 +847,8 @@ pub(crate) fn project_album_from_folder_with_areas(
             breadcrumb: entry.breadcrumb.clone(),
             fields,
             group_field: grouping.group_field,
+            root_field: root_field(schema_fields)
+                .map(|field| field.key.clone()),
             index_by: declaration.index_by.clone(),
             walk_by: declaration.walk_by.clone(),
             walk_by_effective: walk_by_effective.map(str::to_owned),
@@ -905,6 +908,22 @@ fn resolve_area_filter_target(
     resolve_live_area_path(snapshot, &link)
 }
 
+/// The area each record counts for on Area Cards: the one its `area` field
+/// names, or the nearest one at or above its root.
+fn record_slice_area(
+    field: &RecordField,
+    record: &GroupingRecord,
+    areas: AreaContext<'_>,
+) -> Option<PathBuf> {
+    match field.kind {
+        FieldKind::Root => record_root(field, record, areas.roots())?
+            .area
+            .as_ref()
+            .map(|area| area.path.clone()),
+        _ => record_area_path(field, record, areas),
+    }
+}
+
 fn compute_area_slices(
     entry: &AlbumEntry,
     declaration: &AlbumDeclaration,
@@ -917,11 +936,13 @@ fn compute_area_slices(
     if entry.parent_kind != Some("root") {
         return (Vec::new(), 0);
     }
-    let Some(area_field) = schema_fields.iter().find(|field| {
+    let area_field = schema_fields.iter().find(|field| {
         field.key == "area"
             && matches!(field.kind, FieldKind::Area)
             && !field.list
-    }) else {
+    });
+    let Some(area_field) = area_field.or_else(|| root_field(schema_fields))
+    else {
         return (Vec::new(), members.len());
     };
     let Some(areas) = areas else {
@@ -930,7 +951,7 @@ fn compute_area_slices(
     let mut by_area: HashMap<PathBuf, Vec<&GroupingRecord>> = HashMap::new();
     let mut needs_area = 0usize;
     for member in members {
-        match record_area_path(area_field, member, areas) {
+        match record_slice_area(area_field, member, areas) {
             Some(area_path) => {
                 by_area.entry(area_path).or_default().push(member);
             }
@@ -978,6 +999,7 @@ fn compute_area_slices(
             schema_fields,
             &slice_owned,
             story,
+            index_roots(schema_fields, Some(areas)),
         );
         let lead = slice_grouping.groups.first().map(|group| AlbumSliceLead {
             value: group.value.clone(),

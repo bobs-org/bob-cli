@@ -12,20 +12,46 @@ use std::{
 };
 
 use super::{
-    grouping::{group_album_records, GroupingRecord},
+    grouping::{
+        group_album_records, index_root_field, index_roots, GroupingRecord,
+    },
     index::{plan_index, IndexState, RecordNouns},
     prose_story::Story,
     report::{resolved_plural, resolved_singular},
     walk::{self, AlbumWalkPlan, WalkScope},
-    AlbumDeclaration, AlbumFinding,
+    AlbumDeclaration, AlbumFinding, AlbumIssueSeverity,
 };
 use crate::native::{
     host_catalog::FileEdit,
     records::{
-        area::AreaContext, schema::RecordDiagnosticCode, staged_record,
-        FolderIndex, IndexedRecord,
+        area::{AreaContext, AreaLookup},
+        schema::{RecordDiagnosticCode, RecordField},
+        staged_record, FolderIndex, IndexedRecord,
     },
 };
+
+/// Load the vault's areas and roots for one album's index and walk, only
+/// when either groups by them. Every other album stays off this path.
+pub(crate) fn load_album_areas(
+    vault: &Path,
+    declaration: &AlbumDeclaration,
+) -> Option<AreaLookup> {
+    album_reads_areas(declaration).then(|| AreaLookup::load(vault))
+}
+
+/// Whether writing the album's index or walk reads the vault's areas or
+/// roots.
+pub(crate) fn album_reads_areas(declaration: &AlbumDeclaration) -> bool {
+    walk::walk_reads_areas(declaration)
+        || index_root_field(schema_fields(declaration)).is_some()
+}
+
+fn schema_fields(declaration: &AlbumDeclaration) -> &[RecordField] {
+    declaration
+        .record_type
+        .as_ref()
+        .map_or(&[], |record_type| record_type.fields.as_slice())
+}
 
 /// One planned album write: the preimage-bound edit when the index must
 /// change, plus the reported state. `Current` and `Damaged` carry no edit;
@@ -122,28 +148,47 @@ pub(crate) fn overlay_folder_members(
 /// owned region against the supplied preimage bytes. The schema, folder
 /// slice, and preimage must belong to the same album read; callers bind
 /// them before calling. `prose_ready` says the album's `prose:` binding
-/// works, so every writer leaves the rows in the order sync would.
+/// works, so every writer leaves the rows in the order sync would. `areas`
+/// comes from [`load_album_areas`] or a snapshot the caller holds; an album
+/// that groups by root refuses to write its index without it.
 pub(crate) fn plan_album_write(
     declaration: &AlbumDeclaration,
     album_before: &str,
     folder: &FolderIndex,
     overlays: &[(PathBuf, String)],
     prose_ready: bool,
+    areas: Option<AreaContext<'_>>,
 ) -> AlbumWritePlan {
+    let schema_fields = schema_fields(declaration);
+    let roots = index_roots(schema_fields, areas);
+    if roots.is_none() && index_root_field(schema_fields).is_some() {
+        return AlbumWritePlan {
+            state: IndexState::Damaged,
+            edit: None,
+            findings: vec![AlbumFinding {
+                code: "album_index_damaged",
+                severity: AlbumIssueSeverity::Error,
+                path: declaration.path.clone(),
+                line_number: None,
+                key_path: None,
+                message: format!(
+                    "{}: the vault's roots were not read; the records index was left unchanged",
+                    declaration.path
+                ),
+                suggestions: Vec::new(),
+            }],
+        };
+    }
     let members = overlay_folder_members(folder, overlays);
     let grouping_records: Vec<GroupingRecord> =
         members.iter().map(GroupingRecord::from_indexed).collect();
-    let schema_fields = declaration
-        .record_type
-        .as_ref()
-        .map(|record_type| record_type.fields.as_slice())
-        .unwrap_or(&[]);
     let story = Story::of(declaration, prose_ready, &grouping_records);
     let grouping = group_album_records(
         declaration,
         schema_fields,
         &grouping_records,
         story.as_ref(),
+        roots,
     );
     let plural = resolved_plural(declaration);
     let singular = resolved_singular(declaration);
@@ -308,6 +353,7 @@ mod tests {
             folder,
             &[],
             false,
+            None,
         );
         let edit = planned.edit.expect("missing index plans an edit");
         assert_eq!(edit.before, album_before, "edit binds the preimage");
@@ -339,6 +385,7 @@ mod tests {
             folder,
             &[(relative("eat/ninja_sushi.md"), record_after.clone())],
             false,
+            None,
         );
         let edit = planned.edit.expect("stale index plans an edit");
         // Records-CLI write shape: the record create plus the album edit,
@@ -420,6 +467,7 @@ mod tests {
                 (relative("eat/pho_house.md"), neighbor_after.clone()),
             ],
             false,
+            None,
         );
         let edit = planned.edit.expect("index plans an edit");
         let staged = vec![
@@ -490,6 +538,7 @@ mod tests {
             folder,
             &[(relative("eat/new.md"), NINJA.to_owned())],
             false,
+            None,
         );
         assert_eq!(damaged.state, IndexState::Damaged);
         assert!(damaged.edit.is_none());
@@ -517,6 +566,7 @@ mod tests {
             folder,
             &[(relative("eat/new.md"), NINJA.to_owned())],
             false,
+            None,
         );
         assert_eq!(unreadable.state, IndexState::Damaged);
         assert!(unreadable.edit.is_none());
@@ -534,6 +584,7 @@ mod tests {
             folder,
             &[(relative("eat/new.md"), NINJA.to_owned())],
             false,
+            None,
         );
         assert_ne!(malformed.state, IndexState::Damaged);
     }

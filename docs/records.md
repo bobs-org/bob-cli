@@ -79,8 +79,10 @@ record:
   `album_title_invalid`.
 - **Summary:** one plain line; more than 140 characters produces a warning.
 - **Grouping:** `status` choices when present, otherwise the first choices
-  field, otherwise none. Empty groups are omitted. Missing, unknown, or
-  list-mismatched values count as `needs_status`. This auto rule picks the
+  field, otherwise the [`root` field](#root-fields) in root order, otherwise
+  none. Empty groups are omitted. Missing, unknown, or
+  list-mismatched values, and roots that cannot be found, count as
+  `needs_status`. This auto rule picks the
   title tally, the report's `groups`, and the index headings, unless
   `index_group_by` overrides the headings.
 - **`index_group_by`:** an optional top-level key beside `walk_by`,
@@ -126,7 +128,8 @@ record:
   title is skipped, even when `index_facets` names its field.
 - **Records index:** a bob-owned `[!records]` callout whose title is the
   tally (`N <plural>`, `1 <singular>` for a single record, plus nonzero
-  group counts, then `⚠️ k need a status`, `needs` when k is 1).
+  group counts, then `⚠️ k need a status`, `needs` when k is 1; an index
+  grouped by root says `a root`).
   Rows are `[[<album>/<stem>|<title>]]`; alias text drops `|[]#^`, then
   alias and facets escape active Markdown.
   Empty albums keep a teaching index (`No restaurants yet` / `Name @eat/`).
@@ -592,22 +595,31 @@ findings exist or runtime I/O failed. Each album carries `noun`, `label`,
 when absent or `walk_by: false`), `walk_by_effective` (the field the walk
 actually uses, or `null`), `walk_by_origin` (`"authored"`, `"root_default"`,
 `"disabled"`, or `"none"`), `index_group_by` (the effective heading field or
-`null`), `needs_area`, `slices[]`, and the `walk` object (`state`, `total`,
+`null`; always `null` for an index headed by its roots), `needs_area`,
+`slices[]`, and the `walk` object (`state`, `total`,
 `counts: {current, missing, stale, damaged}`, `order: [stem…]`, `groups`,
 and empty order/groups when held). Group entries contain the stored choice
-`value` (null for the trailing needs group), display `label`, `count`, and the
+`value` (a root group's is its link, `"[[bob]]"`, and the trailing needs group's
+is null), display `label`, `count`, and the
 first record as `head: {stem, path, title}`. Flat walks have no groups.
 `slices[]` is empty on a non-root album. On a root album each occupied area
 is `{area_path, area_stem, area_title, count, last_record, lead, first_record_path}`
 with `count > 0`, `lead` scoped to that slice (`{value, label, count, peek}`),
 and `first_record_path` in effective walk order. Direct area only: no ancestor
-roll-up, and `sum(slice.count) + needs_area == records`. The
+roll-up, and `sum(slice.count) + needs_area == records`. An album with a
+[`root` field](#root-fields) counts each record under the nearest area at or
+above its root.
+
+When a listed album has a `root` field, the top level carries `roots[]`: every
+open root a new record can take, in root order, as
+`{link, note, title, kind, area}`. `kind` is `area` or `project`, and `area` is
+the title of the root's nearest area, or `null`. The key is absent otherwise. The
 top level also carries `capabilities: ["record_values_v1", "record_walk_v1",
   "record_walk_groups_v1", "album_tracks_v1", "album_subtracks_v1",
   "album_choice_descriptions_v1", "album_field_descriptions_v1",
   "album_track_numbers_v1", "record_batch_v1", "album_choice_rules_v1",
-  "album_area_field_v1", "root_albums_v1", "prose_albums_v1",
-  "prose_align_v1"]`. Clients use
+  "album_area_field_v1", "root_albums_v1", "album_root_field_v1",
+  "prose_albums_v1", "prose_align_v1"]`. Clients use
   `record_walk_groups_v1` for grouped-walk controls,
   `album_choice_descriptions_v1` to author choice descriptions,
   `album_field_descriptions_v1` for field descriptions plus missing-field
@@ -616,6 +628,7 @@ top level also carries `capabilities: ["record_values_v1", "record_walk_v1",
   `album_choice_rules_v1` for [choice-field rules](#choice-field-rules),
   `album_area_field_v1` for `values: area`,
   `root_albums_v1` for [root albums](#root-albums) and `slices[]`,
+  `album_root_field_v1` for `values: root` and `roots[]`,
   `prose_albums_v1` for the [`prose` object](#the-prose-object), and
   `prose_align_v1` for [`bob prose align`](#aligning-sections-with-headings);
   readers decode a `description` when present. See
@@ -719,9 +732,9 @@ notes keep only structurally owned albums in stored `[!albums]` callouts.
 areas with zero owned albums, without writing to those notes. See
 [Areas](areas.md#root-album-slices).
 
-An omitted `walk_by` on a root album walks by `area` (`walk_by_origin:
-"root_default"`) without writing `walk_by: area` to YAML. `walk_by: false`
-opts out to flat title order (`walk_by_origin: "disabled"`). `tracks:` stays
+An omitted `walk_by` on a root album walks by its `area` or `root` field
+(`walk_by_origin: "root_default"`) without writing `walk_by` to YAML.
+`walk_by: false` opts out to flat title order (`walk_by_origin: "disabled"`). `tracks:` stays
 Choices-only: root albums do not mint `<album>/tracks/area/<area>.md` pages.
 
 #### Root fields
@@ -752,6 +765,24 @@ root:
 
 **Root order** lists areas in [outline order](areas.md), each followed by the root
 projects whose nearest area it is, by title. Projects with no area come last.
+
+That order drives everything Bob generates for the album. Nothing extra is
+stored, so moving or renaming a project changes these the next time
+`bob albums sync` runs:
+
+- **Walk.** Records go by root, then by title. `walk_by: root` says the same
+  thing in YAML, and `walk_by: false` walks by title alone.
+- **Index.** When no choices field heads the index, the roots do, and the tally
+  counts them. A closed project keeps its group. `index_group_by` still takes
+  choices fields only.
+- **Area Cards.** Each record counts in the slice of the nearest area at or above
+  its root.
+- **Printed albums.** An [album edition](highlights-create.md#album-editions) uses
+  the same groups.
+
+A record filed under a project that has since moved below another one counts for
+the root above it. When no root can be found, for example because the note was
+deleted, the record goes last under `⚠️ Needs root`.
 
 `bob albums create root <stem>` still scaffolds `area`. An older bob rejects
 `values: root` and holds the album, so upgrade every host before writing it into a
@@ -795,11 +826,11 @@ a valid no-op.
 }
 ```
 
-To group record walks by a single-value choices field, or by a scalar
-`area` field on a [root album](#root-albums), use
+To group record walks by a single-value choices field, or by the scalar
+`area` or `root` field of a [root album](#root-albums), use
 `{ "op": "walk_by.set", "field": "section" }`. Unset the selection with
 `{ "op": "walk_by.set", "field": null }` (absent: ordinary albums walk
-flat; root albums regain the automatic `area` walk). Disable grouping with
+flat; root albums regain the automatic `area` or `root` walk). Disable grouping with
 `{ "op": "walk_by.set", "field": false }` (`walk_by: false` in YAML).
 `walk_by: true` is invalid (`album_walk_by_invalid`). The field must already
 be declared and eligible. Changing the selection or the selected field's outline
@@ -832,7 +863,7 @@ convention, preserving unchanged combined labels.
 | Operation | Inputs and behavior |
 | --------- | ------------------- |
 | `album.set` | `set` object with label, plural, dated_notes; optional `unset` array restoring the parser's absent/default state. Noun and legacy are not editable here. |
-| `walk_by.set` | Required `field`: a declared single-value choices field, a scalar `area` field on a root album, `false` to disable grouping, or `null` to unset. Changes walk grouping and replans differing walk lines in the same transaction; the inverse restores the prior selection and authored top-level YAML span. |
+| `walk_by.set` | Required `field`: a declared single-value choices field, the scalar `area` or `root` field of a root album, `false` to disable grouping, or `null` to unset. Changes walk grouping and replans differing walk lines in the same transaction; the inverse restores the prior selection and authored top-level YAML span. |
 | `prose.set` | Required `note`: a quoted link to one prose note, or `null` to unbind. Optional `section_field` (a field key) and `sections` (choice to `preamble` or heading words): omitted keeps the current value, and `null` goes back to the default. Neither is allowed with `note: null`. [Binding](#binding-an-album) also adds missing beat fields and choices in the same write; the inverse removes the ones still unused. |
 | `field.add` | label; optional kind (default text), list, suggest, and position; required field `description` (one sentence or explicit `null`). A missing `description` key refuses with `field_description_required`: one sentence saying what belongs in a `{noun}`'s `{label}` and how to decide it, or `null` to add it undescribed. Kind `area` is valid only on a root album (`album_area_needs_root` otherwise) that has no [root field](#root-fields) (`album_root_field_conflict`). Kind `root` always refuses: a root album already has its one `area` or `root` field, and other albums refuse with `album_root_field_needs_root`. Choices-kind additions supply a nonempty ordered `choices` array of label/emoji objects with a required `description` (string or explicit `null`); each may name `parent` and optional `rules`. Optional `always_sets` names target fields that every choice must `set`. A missing choice description refuses with `choice_description_required`. Field description is checked before the field's choices. A new field is optional; a later `field.set` may make it required. |
 | `field.set` | field key plus `set` for label, required, suggest, default, min, max, description, numbered, and `always_sets`, with optional `unset` property-name array (including `description`, `numbered`, and `always_sets`). Description strings are trimmed, must be nonblank and one line, and may exceed 140 characters with a report warning. `numbered` is a bool and is valid only on Choices fields. `always_sets: null` or an empty list clears the key. Key, kind, list, and choices are not mutable through this op. `field.add` does not take `numbered`. Turning an outlined field into a list refuses `choice_parent_list_field`. Other list-shape changes refuse `list_change_prohibited`. |
@@ -972,9 +1003,10 @@ line. It links the record to the previous and next records in its album, so
 
 An album may declare `walk_by: section` at the frontmatter top level, beside
 `index_by` and `index_facets`. The value must name a declared `Choices` field
-with `list: false`, or a scalar `area` field on a [root album](#root-albums).
+with `list: false`, or the scalar `area` or `root` field of a
+[root album](#root-albums).
 `walk_by: false` disables grouping (flat title order). An omitted `walk_by`
-on a root album walks by `area` without writing that key. Invalid or
+on a root album walks by that field without writing the key. Invalid or
 ineligible values produce a finding and use flat title order. A field with a
 valid outline uses pre-order for both the walk and any `[!records]` grouping
 that names it. The generated index keeps its independent group field and
@@ -1006,7 +1038,7 @@ documents `[n` / `]n` and the missing-record guard.
 - **Order and membership.** Members are the immediate Markdown children of
   the album folder, including readable members whose YAML is invalid. Nested
   files, non-Markdown files, `.base` files, and the album note are excluded.
-  Without `walk_by` (and without the root-album `area` default), order is the
+  Without `walk_by` (and without a root album's default walk), order is the
   album-wide `title_order` the `[!records]` index uses (lowercase title, then
   vault-relative slash path, Unicode scalar order). With `walk_by: <field>`,
   records are grouped by that field's declared choice order when flat, or
@@ -1014,7 +1046,8 @@ documents `[n` / `]n` and the missing-record guard.
   same title/path rule within each choice. A scalar `area` walk groups by
   canonical AreaGraph outline pre-order, omitting empty areas, placing
   unresolved or missing links last under `⚠️ Needs area`, and sorting by
-  title then path inside each area. Empty choice groups are skipped. Missing,
+  title then path inside each area. A scalar `root` walk does the same in
+  [root order](#root-fields), with `⚠️ Needs root` last. Empty choice groups are skipped. Missing,
   blank, malformed, list-shaped, or undeclared values form one trailing
   `⚠️ Needs <field>` group (`⚠️ Needs a status` for `status`). An invalid or
   ineligible declaration reports a finding and falls back to flat title

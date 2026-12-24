@@ -5,13 +5,20 @@
 //! is its own root is decided by [`validate_root_with`], the same test
 //! `[root::]` fields and calendar roots use. This module only adds what a
 //! stored record needs on top: inboxes and the vault root are never valid.
+//!
+//! [`RootOutline`] is the one place that knows root order and which root a
+//! stored link counts for. Walks, records indexes, Area Card slices, menus,
+//! and printed albums all read it.
 
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
 };
 
+use serde_json::{json, Value};
+
 use crate::native::{
+    areas::{AreaGraph, AreaNode},
     gcal::root::validate_root_with,
     notebooks::{
         scan,
@@ -179,8 +186,8 @@ fn check_root_note(
     }
 }
 
-/// One accepted root, with what menus show about it.
-#[derive(Debug, Clone)]
+/// One accepted root, with what menus and reports show about it.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RootNode {
     pub(crate) path: PathBuf,
     /// Shortest link target that resolves to the note.
@@ -192,63 +199,177 @@ pub(crate) struct RootNode {
     pub(crate) crumbs: Vec<String>,
     /// One-based outline depth: a project sits one below its area.
     pub(crate) depth: usize,
+    /// The nearest area at or above this root, or `None` when the only one
+    /// is an inbox or there is none.
+    pub(crate) area: Option<RootArea>,
+    kind: RootKind,
 }
 
-/// Every accepted root in **root order**: areas in outline order, each
-/// followed by the root projects whose nearest area it is, by title.
-/// Projects with no listed area come last.
-pub(crate) fn root_order(areas: AreaContext<'_>) -> Vec<RootNode> {
-    let AreaContext { snapshot, graph } = areas;
-    let index = snapshot.index();
-    let mut resolver = resolver(snapshot, &index);
-    let outline = area_outline_preorder(snapshot, graph);
-    let mut by_area: HashMap<PathBuf, Vec<RootNode>> = outline
-        .iter()
-        .map(|node| (node.path.clone(), Vec::new()))
-        .collect();
-    let mut without_area = Vec::new();
-    for (path, file) in &snapshot.files {
-        let LiteKind::Project { terminal } = file.lite.kind else {
-            continue;
-        };
-        if check_root_note(snapshot, &index, &mut resolver, path).is_err() {
-            continue;
+/// The area a root counts for on Area Cards.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RootArea {
+    pub(crate) path: PathBuf,
+    pub(crate) title: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RootKind {
+    Area,
+    Project,
+}
+
+impl RootNode {
+    /// The value a record stores, such as `[[dev]]`.
+    pub(crate) fn value(&self) -> String {
+        format!("[[{}]]", self.link)
+    }
+
+    /// One row of a report's `roots[]`.
+    pub(crate) fn to_json(&self) -> Value {
+        json!({
+            "link": self.value(),
+            "note": path_string(&self.path),
+            "title": self.title,
+            "kind": match self.kind {
+                RootKind::Area => "area",
+                RootKind::Project => "project",
+            },
+            "area": self.area.as_ref().map(|area| &area.title),
+        })
+    }
+}
+
+/// Every accepted root in **root order**, and the root that any stored link
+/// counts for. It owns what it needs, so it outlives the snapshot.
+///
+/// Root order is areas in outline order, each followed by the root projects
+/// whose nearest area it is, by title. Projects with no listed area come
+/// last.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RootOutline {
+    nodes: Vec<RootNode>,
+    /// Positions in `nodes`: every accepted root by its own path, and every
+    /// sub-project by its root's.
+    positions: HashMap<PathBuf, usize>,
+    index: NoteIndex,
+}
+
+impl RootOutline {
+    pub(crate) fn build(snapshot: &VaultSnapshot, graph: &AreaGraph) -> Self {
+        let index = snapshot.index();
+        let mut resolver = resolver(snapshot, &index);
+        let outline = area_outline_preorder(snapshot, graph);
+        let mut by_area: HashMap<&Path, Vec<RootNode>> = outline
+            .iter()
+            .map(|node| (node.path.as_path(), Vec::new()))
+            .collect();
+        let mut without_area = Vec::new();
+        let mut sub_projects = Vec::new();
+        for (path, file) in &snapshot.files {
+            let LiteKind::Project { terminal } = file.lite.kind else {
+                continue;
+            };
+            let checked =
+                check_root_note(snapshot, &index, &mut resolver, path);
+            let home = resolver.resolve_note(path);
+            match checked {
+                Ok(()) => {}
+                Err(RootProblem::SubProject { .. }) => {
+                    sub_projects
+                        .push((path.clone(), PathBuf::from(home.root_parent)));
+                    continue;
+                }
+                Err(_) => continue,
+            }
+            let nearest = nearest_area(&home);
+            let area_node =
+                nearest.as_ref().and_then(|area| graph.areas.get(area));
+            let mut node = RootNode {
+                path: path.clone(),
+                link: scan::link_destination(&index, path),
+                title: note_title(snapshot, path),
+                open: !terminal,
+                crumbs: home_crumbs(snapshot, &home),
+                depth: area_node.map_or(0, |node| node.depth.unwrap_or(1)) + 1,
+                area: None,
+                kind: RootKind::Project,
+            };
+            let siblings = area_node
+                .and_then(|area| Some((area, by_area.get_mut(&*area.path)?)));
+            match siblings {
+                Some((area, projects)) => {
+                    node.area = Some(RootArea::of(area));
+                    projects.push(node);
+                }
+                None => without_area.push(node),
+            }
         }
-        let home = resolver.resolve_note(path);
-        let area = nearest_area(&home);
-        let area_depth = area
-            .as_ref()
-            .and_then(|area| graph.areas.get(area))
-            .map_or(0, |node| node.depth.unwrap_or(1));
-        let node = RootNode {
-            path: path.clone(),
-            link: scan::link_destination(&index, path),
-            title: note_title(snapshot, path),
-            open: !terminal,
-            crumbs: home_crumbs(snapshot, &home),
-            depth: area_depth + 1,
-        };
-        match area.and_then(|area| by_area.get_mut(&area)) {
-            Some(projects) => projects.push(node),
-            None => without_area.push(node),
+
+        let mut nodes = Vec::new();
+        for area in outline {
+            nodes.push(RootNode {
+                path: area.path.clone(),
+                link: area.link.clone(),
+                title: area.title.clone(),
+                open: true,
+                crumbs: area_breadcrumb(graph, area),
+                depth: area.depth.unwrap_or(1),
+                area: Some(RootArea::of(area)),
+                kind: RootKind::Area,
+            });
+            nodes.extend(by_title(
+                by_area.remove(area.path.as_path()).unwrap_or_default(),
+            ));
+        }
+        nodes.extend(by_title(without_area));
+
+        let mut positions: HashMap<PathBuf, usize> = nodes
+            .iter()
+            .enumerate()
+            .map(|(position, node)| (node.path.clone(), position))
+            .collect();
+        for (path, root) in sub_projects {
+            if let Some(position) = positions.get(&root).copied() {
+                positions.insert(path, position);
+            }
+        }
+        Self {
+            nodes,
+            positions,
+            index,
         }
     }
 
-    let mut ordered = Vec::new();
-    for area in outline {
-        ordered.push(RootNode {
-            path: area.path.clone(),
-            link: area.link.clone(),
-            title: area.title.clone(),
-            open: true,
-            crumbs: area_breadcrumb(graph, area),
-            depth: area.depth.unwrap_or(1),
-        });
-        ordered
-            .extend(by_title(by_area.remove(&area.path).unwrap_or_default()));
+    /// Every accepted root in root order, open and closed.
+    pub(crate) fn nodes(&self) -> &[RootNode] {
+        &self.nodes
     }
-    ordered.extend(by_title(without_area));
-    ordered
+
+    /// The roots a menu offers: open ones only, in root order.
+    pub(crate) fn open(&self) -> impl Iterator<Item = &RootNode> {
+        self.nodes.iter().filter(|node| node.open)
+    }
+
+    /// Where the root of a stored link sits in [`Self::nodes`]. A project
+    /// that has since moved under another one counts for its root today.
+    /// `None` when no root can be found: the note is gone, ambiguous, an
+    /// inbox, or not an area or project.
+    pub(crate) fn position(&self, link: &str) -> Option<usize> {
+        let target = link_target(link);
+        match self.index.resolve_detailed(None, &target) {
+            LinkResolution::Found(path) => self.positions.get(&path).copied(),
+            LinkResolution::Ambiguous | LinkResolution::Missing => None,
+        }
+    }
+}
+
+impl RootArea {
+    fn of(node: &AreaNode) -> Self {
+        Self {
+            path: node.path.clone(),
+            title: node.title.clone(),
+        }
+    }
 }
 
 fn by_title(mut nodes: Vec<RootNode>) -> Vec<RootNode> {
@@ -298,14 +419,15 @@ fn home_crumbs(snapshot: &VaultSnapshot, home: &Home) -> Vec<String> {
 pub(crate) fn completion_candidates(
     areas: AreaContext<'_>,
 ) -> Vec<AreaCandidate> {
-    root_order(areas)
-        .into_iter()
-        .filter(|node| node.open)
+    areas
+        .roots()
+        .open()
+        .cloned()
         .map(|node| {
             let lite = areas.snapshot.files.get(&node.path).map(|f| &f.lite);
             let breadcrumb = node.crumbs.join(" › ");
             AreaCandidate {
-                insert: format!("[[{}]]", node.link),
+                insert: node.value(),
                 display: node.title.clone(),
                 detail: (node.crumbs.len() > 1).then(|| breadcrumb.clone()),
                 description: lite
@@ -541,7 +663,7 @@ mod tests {
     #[test]
     fn root_order_follows_each_area_with_its_root_projects_by_title() {
         let (_temp, lookup) = vault();
-        let order = root_order(lookup.as_context());
+        let order = lookup.as_context().roots().nodes();
         let links: Vec<&str> =
             order.iter().map(|node| node.link.as_str()).collect();
         assert_eq!(
@@ -558,9 +680,87 @@ mod tests {
             ]
         );
         // Every row must itself be storable, or a menu would offer a refusal.
-        for node in &order {
-            assert_eq!(check(&lookup, &format!("[[{}]]", node.link)), Ok(()));
+        for node in order {
+            assert_eq!(check(&lookup, &node.value()), Ok(()));
         }
+    }
+
+    #[test]
+    fn a_stored_link_counts_for_its_root_and_that_roots_nearest_area() {
+        let (_temp, lookup) = vault();
+        let roots = lookup.as_context().roots();
+        let placed = |link: &str| {
+            let node = &roots.nodes()[roots.position(link)?];
+            let area = node.area.as_ref().map(|area| area.title.as_str());
+            Some((node.link.as_str(), area))
+        };
+        for (link, expected, why) in [
+            ("[[dev]]", Some(("dev", Some("Dev"))), "area"),
+            (
+                "[[gtd_daily]]",
+                Some(("gtd_daily", Some("Daily"))),
+                "sub-area",
+            ),
+            ("[[sase|SASE]]", Some(("sase", Some("Dev"))), "aliased link"),
+            (
+                "[[sase_blog]]",
+                Some(("sase_blog", Some("Dev"))),
+                "`root: true`",
+            ),
+            ("[[old]]", Some(("old", Some("Dev"))), "closed project"),
+            (
+                "[[planner]]",
+                Some(("planner", Some("Daily"))),
+                "nearest area",
+            ),
+            ("[[orphan]]", Some(("orphan", None)), "no area above it"),
+            // A project can move after a record named it.
+            ("[[sase_goals]]", Some(("sase", Some("Dev"))), "sub-project"),
+            (
+                "[[sase_draft]]",
+                Some(("sase_blog", Some("Dev"))),
+                "below `root: true`",
+            ),
+            ("[[inbox]]", None, "inbox"),
+            ("[[nowhere]]", None, "deleted note"),
+            ("[[twin]]", None, "ambiguous"),
+            ("[[root]]", None, "vault root"),
+            ("[[plain]]", None, "ordinary note"),
+            ("[[ref/paper]]", None, "ref"),
+            ("", None, "blank"),
+        ] {
+            assert_eq!(placed(link), expected, "{why}: {link}");
+        }
+    }
+
+    #[test]
+    fn report_rows_name_the_link_note_kind_and_nearest_area() {
+        let (_temp, lookup) = vault();
+        let rows: Vec<Value> = lookup
+            .as_context()
+            .roots()
+            .open()
+            .map(RootNode::to_json)
+            .collect();
+        let row = |note: &str| {
+            rows.iter().find(|row| row["note"] == note).expect("row")
+        };
+        assert_eq!(
+            row("gtd_daily.md"),
+            &json!({
+                "link": "[[gtd_daily]]", "note": "gtd_daily.md",
+                "title": "Daily", "kind": "area", "area": "Daily",
+            })
+        );
+        assert_eq!(
+            row("sase.md"),
+            &json!({
+                "link": "[[sase]]", "note": "sase.md",
+                "title": "SASE", "kind": "project", "area": "Dev",
+            })
+        );
+        assert_eq!(row("orphan.md")["area"], Value::Null);
+        assert!(rows.iter().all(|row| row["note"] != "old.md"), "closed");
     }
 
     #[test]

@@ -16,12 +16,13 @@ use crate::native::{
     agent_signature::{
         resolve_agent_for_records, AgentSignature, AgentWarning,
     },
+    albums::{parse_album_declaration, write::load_album_areas},
     capture_drawers,
     capture_language::DrawerSelector,
     collect_done::link_repair_markdown_files,
     config::{self, PlanConfig},
     env as bob_env, note_tasks, pomodoro,
-    records::{FolderIndex, RecordCatalog},
+    records::{area::AreaLookup, FolderIndex, RecordCatalog},
     style::Styler,
     task_command_shell::{self, TaskCommandShell},
     task_complete::SuccessorSelection,
@@ -95,6 +96,7 @@ struct Report {
 /// What a record destination needs beyond the note snapshot.
 struct RecordFacts {
     folder: FolderIndex,
+    areas: Option<AreaLookup>,
     signer: Option<AgentSignature>,
     warnings: Vec<AgentWarning>,
 }
@@ -108,8 +110,15 @@ impl RecordFacts {
         target: &MergeContainer,
     ) -> Option<Self> {
         let directory = record_album_folder(snapshot, note_index, target)?;
+        let album = PathBuf::from(format!("{directory}.md"));
+        let areas = snapshot
+            .notes
+            .get(&album)
+            .and_then(|contents| parse_album_declaration(&album, contents))
+            .and_then(|declaration| load_album_areas(vault, &declaration));
         let (signer, warnings) = resolve_agent_for_records();
         Some(Self {
+            areas,
             folder: RecordCatalog::new(vault).folder(&directory).clone(),
             signer,
             warnings,
@@ -492,6 +501,7 @@ fn merge_context<'a>(
             .and_then(|record| record.signer.as_ref())
             .map(|signer| signer.name.as_str()),
         record_folder: record.map(|record| &record.folder),
+        record_areas: record.and_then(|record| record.areas.as_ref()),
     };
     (context, daily_rel)
 }

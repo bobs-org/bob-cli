@@ -377,7 +377,7 @@ pub(crate) fn tally_text(
             parts.push(tally_fragment(&group.label, group.count));
         }
         if grouping.needs_status > 0 {
-            parts.push(needs_status_fragment(grouping.needs_status));
+            parts.push(needs_fragment(grouping));
         }
         return parts.join(" · ");
     }
@@ -386,16 +386,16 @@ pub(crate) fn tally_text(
         parts.push(tally_fragment(&group.label, group.count));
     }
     if grouping.needs_status > 0 {
-        parts.push(needs_status_fragment(grouping.needs_status));
+        parts.push(needs_fragment(grouping));
     }
     parts.join(" · ")
 }
 
-fn needs_status_fragment(count: usize) -> String {
-    if count == 1 {
-        "⚠️ 1 needs a status".to_owned()
-    } else {
-        format!("⚠️ {count} need a status")
+fn needs_fragment(grouping: &RecordGrouping) -> String {
+    let noun = grouping.needs_noun;
+    match grouping.needs_status {
+        1 => format!("⚠️ 1 needs a {noun}"),
+        count => format!("⚠️ {count} need a {noun}"),
     }
 }
 
@@ -1508,6 +1508,7 @@ mod tests {
             None,
             Some(&outline),
             None,
+            None,
         );
         let actual = join(&render_callout(
             "zettel",
@@ -1586,6 +1587,7 @@ mod tests {
             None,
             Some(&outline),
             None,
+            None,
         );
         let rendered = join(&render_callout(
             "zettel",
@@ -1648,6 +1650,7 @@ mod tests {
             Some("section"),
             &[],
             &records,
+            None,
             None,
             None,
             None,

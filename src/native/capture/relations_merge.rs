@@ -173,6 +173,7 @@ pub(super) fn plan_relation_merges(
             successor_labels: ctx.successor_labels(),
             signer: None,
             record_folder: None,
+            record_areas: None,
         };
         let before = snapshot.clone();
         let mut plan =

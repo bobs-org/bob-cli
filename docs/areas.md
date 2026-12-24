@@ -163,7 +163,9 @@ record-dependent rows into an area's stored `[!albums]` callout for those
 records, and `root.md` never gets a stored `## Albums` catalog.
 
 `bob albums list -f json` emits per-area `slices[]` on each root album
-(direct area only, `count > 0`). Area Cards paint `🌳 ROOT` slice rows at
+(direct area only, `count > 0`). An album that files its records by
+[`root`](records.md#root-fields) counts each one under the nearest area at or
+above its root, worked out when the report is read. Area Cards paint `🌳 ROOT` slice rows at
 render time whenever `slice.count > 0`, including areas with zero owned
 albums. Cold reports omit slice rows rather than painting zeros. Clicking
 the album title opens the album; clicking the local count or lead chip opens

@@ -294,7 +294,8 @@ pub(crate) fn track_membership_grouping(
     fields: &[crate::native::records::schema::RecordField],
     members: &[GroupingRecord],
 ) -> RecordGrouping {
-    group_album_records(declaration, fields, members, None)
+    // An album with tracks has a choices field, so no track groups by root.
+    group_album_records(declaration, fields, members, None, None)
 }
 
 fn render_track_walk_line(

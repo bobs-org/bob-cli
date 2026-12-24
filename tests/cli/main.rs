@@ -8,6 +8,7 @@ mod agents_verbs;
 mod albums;
 mod albums_create;
 mod albums_prose;
+mod albums_root_field;
 mod albums_story;
 mod albums_sync;
 mod albums_tidy;

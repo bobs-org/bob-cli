@@ -18,22 +18,61 @@ use crate::native::{
     vault_root,
 };
 
-/// Borrowed `(VaultSnapshot, AreaGraph)` pair for grouping and reporting
-/// `FieldKind::Area` fields without reloading or cloning the snapshot.
+use super::root::RootOutline;
+
+/// Borrowed view of one snapshot's areas and roots, for grouping and
+/// reporting `FieldKind::Area` and `FieldKind::Root` fields without
+/// reloading or cloning the snapshot.
 #[derive(Clone, Copy)]
 pub(crate) struct AreaContext<'a> {
     pub(crate) snapshot: &'a VaultSnapshot,
     pub(crate) graph: &'a AreaGraph,
+    roots: &'a OnceLock<RootOutline>,
+}
+
+impl<'a> AreaContext<'a> {
+    /// Root order and the root of every link, worked out on first use and
+    /// shared by everything that reads this snapshot.
+    pub(crate) fn roots(self) -> &'a RootOutline {
+        self.roots
+            .get_or_init(|| RootOutline::build(self.snapshot, self.graph))
+    }
+}
+
+/// The areas and roots of a snapshot the caller already holds.
+pub(crate) struct AreaForest<'a> {
+    snapshot: &'a VaultSnapshot,
+    graph: AreaGraph,
+    roots: OnceLock<RootOutline>,
+}
+
+impl<'a> AreaForest<'a> {
+    pub(crate) fn of(snapshot: &'a VaultSnapshot) -> Self {
+        Self {
+            snapshot,
+            graph: build_area_graph(snapshot),
+            roots: OnceLock::new(),
+        }
+    }
+
+    pub(crate) fn as_context(&self) -> AreaContext<'_> {
+        AreaContext {
+            snapshot: self.snapshot,
+            graph: &self.graph,
+            roots: &self.roots,
+        }
+    }
 }
 
 /// Snapshot plus the area forest, loaded only when a schema has an Area or
 /// Root field so ordinary capture stays off this path.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub(crate) struct AreaLookup {
     pub(crate) snapshot: VaultSnapshot,
     pub(crate) graph: AreaGraph,
     /// `snapshot.index()`, made once for however many values are checked.
     index: OnceLock<NoteIndex>,
+    roots: OnceLock<RootOutline>,
 }
 
 impl AreaLookup {
@@ -44,6 +83,7 @@ impl AreaLookup {
             snapshot,
             graph,
             index: OnceLock::new(),
+            roots: OnceLock::new(),
         }
     }
 
@@ -51,6 +91,7 @@ impl AreaLookup {
         AreaContext {
             snapshot: &self.snapshot,
             graph: &self.graph,
+            roots: &self.roots,
         }
     }
 

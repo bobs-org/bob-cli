@@ -96,6 +96,7 @@ fn prepare_with(
         successor_labels: &[],
         signer: None,
         record_folder: None,
+        record_areas: None,
     };
     prepare_task_merge(snapshot, request, &context)
 }
@@ -131,6 +132,7 @@ fn plan_with_policy(
         successor_labels,
         signer: None,
         record_folder: None,
+        record_areas: None,
     };
     plan_task_merge(snapshot, request, &context)
 }
@@ -253,6 +255,7 @@ fn assert_planner_invariants(
         successor_labels: &[],
         signer: None,
         record_folder: None,
+        record_areas: None,
     };
     let first = plan_task_merge(before, request, &context)
         .unwrap_or_else(|error| panic!("{case}: {error:?}"));
@@ -2083,6 +2086,7 @@ fn retire_with_policies(
         successor_labels,
         signer: None,
         record_folder: None,
+        record_areas: None,
     };
     let prepared = prepare_task_merge(snapshot, request, &context)?;
     let target = match &request.target {
@@ -2134,6 +2138,7 @@ fn classify(
         successor_labels: &[],
         signer: None,
         record_folder: None,
+        record_areas: None,
     };
     let request = MergeRequest {
         sources: vec![locator(source)],

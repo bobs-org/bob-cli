@@ -303,6 +303,7 @@ fn albums_list_and_check_json_shape() {
             "album_choice_rules_v1",
             "album_area_field_v1",
             "root_albums_v1",
+            "album_root_field_v1",
             "prose_albums_v1",
             "prose_align_v1"
         ])
@@ -1525,6 +1526,7 @@ fn walk_by_groups_the_report_independently_of_the_index() {
             "album_choice_rules_v1",
             "album_area_field_v1",
             "root_albums_v1",
+            "album_root_field_v1",
             "prose_albums_v1",
             "prose_align_v1"
         ])

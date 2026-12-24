@@ -32,7 +32,7 @@ use crate::native::{
     },
     notebooks::snapshot::VaultSnapshot,
     ob::{self, ChildEnv},
-    records::RecordCatalog,
+    records::{area::AreaForest, RecordCatalog},
     style::Styler,
     vault_rewrite::TxnFailure,
 };
@@ -277,11 +277,9 @@ pub(crate) fn plan_indexes(
     }
 
     let mut catalog = RecordCatalog::new(vault);
-    let area_graph = report::registry_needs_area_graph(registry)
-        .then(|| crate::native::areas::graph::build_area_graph(snapshot));
-    let areas = area_graph.as_ref().map(|graph| {
-        crate::native::records::area::AreaContext { snapshot, graph }
-    });
+    let forest = report::registry_needs_areas(registry)
+        .then(|| AreaForest::of(snapshot));
+    let areas = forest.as_ref().map(AreaForest::as_context);
     let mut dependencies = ReadDependencies::default();
     let mut albums = Vec::with_capacity(registry.albums.len());
     let mut edits = Vec::new();

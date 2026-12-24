@@ -360,17 +360,14 @@ pub(super) fn stage_record_walks(
         if text_unavailable {
             continue;
         }
-        let walk_areas = crate::native::albums::walk::load_area_lookup_for_walk(
-            &request.bob_dir,
-            &declaration,
-        );
+        let areas = record_context.album_areas(&declaration);
         let walk = album_write::plan_album_walk_radius(
             &declaration,
             &folder,
             &overlays,
             created.clone(),
             |relative| text_by_path.get(relative).cloned(),
-            walk_areas.as_ref().map(|lookup| lookup.as_context()),
+            areas.as_ref().map(|lookup| lookup.as_context()),
         );
 
         for damaged in &walk.warnings {
@@ -1002,6 +999,7 @@ fn stage_album_index(
         ));
     }
     let overlays = record_overlays(planner, &request.bob_dir);
+    let areas = record_context.album_areas(&declaration);
     let catalog = record_context.catalog_mut();
     let folder = catalog.folder(dir);
     let planned = album_write::plan_album_write(
@@ -1010,6 +1008,7 @@ fn stage_album_index(
         folder,
         &overlays,
         is_bound_on_disk(&request.bob_dir, &declaration),
+        areas.as_ref().map(|lookup| lookup.as_context()),
     );
     if planned.state == crate::native::albums::index::IndexState::Damaged {
         let reason = planned

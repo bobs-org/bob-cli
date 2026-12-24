@@ -3872,6 +3872,7 @@ fn update_envelope_capability_in_album_reports() {
                 "album_choice_rules_v1",
                 "album_area_field_v1",
                 "root_albums_v1",
+                "album_root_field_v1",
                 "prose_albums_v1",
                 "prose_align_v1"
             ]),

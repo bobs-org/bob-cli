@@ -46,6 +46,7 @@ use crate::native::{
     records::{
         catalog::{staged_record, IndexedRecord},
         choice_outline::ChoiceOutline,
+        root::RootOutline,
         schema::{
             effective_description, FieldKind, RecordChoice, RecordField,
             RecordType, IDENTITY_FIELD_NAMES,
@@ -362,12 +363,14 @@ pub(crate) fn load_album_edition_from_bundle<L: SourceLoader>(
 /// Load an album's live edition for drift without the album registry walk
 /// (see `live_drift_bundle`): the same members, sources, and track model a
 /// live print assembles, read from the album note and its record folder.
+/// `grouped` also reads the roots that name and order its headings.
 pub(crate) fn load_live_album_edition<L: SourceLoader>(
     store: &mut SourceStore<L>,
     album_relative: &Path,
     snapshot_date: NaiveDate,
+    grouped: bool,
 ) -> Result<AlbumEdition, AlbumEditionError> {
-    let bundle = live_drift_bundle(store, album_relative)?;
+    let bundle = live_drift_bundle(store, album_relative, grouped)?;
     assemble_album_edition(&bundle, snapshot_date, false, false)
 }
 
@@ -460,6 +463,7 @@ pub(crate) fn assemble_album_edition(
         album_relative,
         &bundle.album.bytes,
         bundle.story.is_some(),
+        bundle.roots.as_ref(),
         indexed,
         member_texts,
         member_sha,
@@ -483,6 +487,7 @@ fn build_edition(
     album_relative: &Path,
     album_bytes: &[u8],
     prose_ready: bool,
+    roots: Option<&RootOutline>,
     indexed: Vec<IndexedRecord>,
     member_texts: BTreeMap<PathBuf, String>,
     member_sha: BTreeMap<PathBuf, String>,
@@ -503,6 +508,7 @@ fn build_edition(
         fields,
         &grouping_records,
         story.as_ref(),
+        roots,
     );
     let effective_group_field = declaration
         .index_group_by
@@ -715,10 +721,10 @@ fn build_edition(
         .collect::<Vec<_>>();
     let track_order = story.as_ref().map_or_else(
         || {
-            crate::native::albums::walk::album_walk_order(
+            crate::native::albums::walk::printed_walk_order(
                 declaration,
                 &grouping_records,
-                None,
+                roots,
             )
         },
         Story::paths,

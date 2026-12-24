@@ -27,16 +27,14 @@ use crate::native::{
         },
         report::{self, schema_fingerprint},
         walk::{self, WalkScope},
-        write::{folder_complete, plan_album_write},
+        write::{album_reads_areas, folder_complete, plan_album_write},
         AlbumFinding, AlbumIssueSeverity,
     },
-    areas::graph::build_area_graph,
     host_catalog::{FileEdit, ReadDependencies},
     notebooks::snapshot::VaultSnapshot,
     records::{
-        area::AreaContext,
+        area::AreaForest,
         catalog::{frontmatter_from_markdown, FolderIndex, RecordCatalog},
-        schema::FieldKind,
     },
 };
 
@@ -310,6 +308,8 @@ pub(crate) fn plan_update(
         // index. In particular, an empty op list cannot become a sync path.
         // Walk lines are part of semantic identity, so an unchanged schema
         // edit implies no walk replanning either.
+        let forest =
+            report::album_needs_areas(entry).then(|| AreaForest::of(snapshot));
         return Ok(UpdatePlan {
             stem,
             path: relative,
@@ -324,8 +324,11 @@ pub(crate) fn plan_update(
             walk_edits: Vec::new(),
             walk_replanned: false,
             deps,
-            index_state: report::project_album_from_folder(
-                entry, folder, vault,
+            index_state: report::project_album_from_folder_with_areas(
+                entry,
+                folder,
+                vault,
+                forest.as_ref().map(AreaForest::as_context),
             )
             .entry
             .index
@@ -385,12 +388,16 @@ pub(crate) fn plan_update(
         &proposed.declaration.tracks,
         proposed.declaration.prose.as_ref(),
     );
+    let forest = album_reads_areas(&proposed.declaration)
+        .then(|| AreaForest::of(&overlay));
+    let areas = forest.as_ref().map(AreaForest::as_context);
     let index = plan_album_write(
         &proposed.declaration,
         &schema_edit.contents,
         folder,
         &[],
         proposed.prose_ready(),
+        areas,
     );
     if index.state == IndexState::Damaged {
         let reason = index
@@ -424,20 +431,13 @@ pub(crate) fn plan_update(
         proposed.parent_kind == Some("root"),
     );
     let walk_edits = if needs_replan {
-        let walk_graph = walk::walk_field(&proposed.declaration)
-            .filter(|field| matches!(field.kind, FieldKind::Area))
-            .map(|_| build_area_graph(&overlay));
-        let walk_areas = walk_graph.as_ref().map(|graph| AreaContext {
-            snapshot: &overlay,
-            graph,
-        });
         let walk_plan = walk::plan_album_walk(
             &proposed.declaration,
             folder,
             &[],
             |relative| fs::read_to_string(vault.join(relative)).ok(),
             WalkScope::All,
-            walk_areas,
+            areas,
         );
         walk_plan.edits
     } else {

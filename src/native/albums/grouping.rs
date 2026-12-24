@@ -17,6 +17,7 @@ use crate::native::{
         area::{area_outline_preorder, resolve_live_area_path, AreaContext},
         catalog::IndexedRecord,
         choice_outline::ChoiceOutline,
+        root::{RootNode, RootOutline},
         schema::{
             validate_literal_values, FieldKind, RecordField, RecordScalar,
             RecordValue,
@@ -35,6 +36,11 @@ pub(crate) const MISSING_SUBGROUP: &str = "\u{2014}";
 const PEEK: usize = 3;
 const FACET_CAP: usize = 3;
 const NEEDS_STATUS_LABEL: &str = "⚠️ Needs a status";
+
+/// What a record outside every group is said to need. Choice groups say
+/// "status" whichever field they use.
+const NEEDS_STATUS: &str = "status";
+const NEEDS_ROOT: &str = "root";
 
 /// One already-indexed record folder member.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,6 +81,8 @@ pub(crate) struct RecordGrouping {
     pub(crate) groups: Vec<RecordGroup>,
     pub(crate) needs: Option<RecordGroup>,
     pub(crate) needs_status: usize,
+    /// What the `needs` records lack, for the tally's last part.
+    pub(crate) needs_noun: &'static str,
     /// `[!records]` headings when `index_group_by` selects a field other
     /// than the auto-picked group field; `None` keeps `groups` and `needs`
     /// as the headings.
@@ -138,6 +146,9 @@ pub(crate) struct ChoiceBucket<'a> {
 /// `[!records]` heading field; it changes only `index_headings` and the
 /// default facet exclusion. `explicit_facets` is the authored
 /// `index_facets` list; an empty slice selects the default facet rule.
+///
+/// Without a choices field, an album with a `root` field groups by root
+/// instead, and then needs the vault's roots: see [`group_album_records`].
 pub(crate) fn group_records(
     fields: &[RecordField],
     index_by: Option<&str>,
@@ -154,15 +165,19 @@ pub(crate) fn group_records(
         None,
         None,
         None,
+        None,
     )
 }
 
 /// Group an album's records by its own schema, outlines, and index choices.
+/// `roots` comes from [`index_roots`]; only an album that groups by root
+/// reads it.
 pub(crate) fn group_album_records(
     declaration: &AlbumDeclaration,
     fields: &[RecordField],
     records: &[GroupingRecord],
     story: Option<&Story>,
+    roots: Option<&RootOutline>,
 ) -> RecordGrouping {
     group_records_with_outlines(
         fields,
@@ -177,6 +192,7 @@ pub(crate) fn group_album_records(
             .as_deref()
             .and_then(|key| declaration.effective_outline(key)),
         story,
+        roots,
     )
 }
 
@@ -194,6 +210,7 @@ pub(crate) fn group_records_with_outlines(
     group_outline: Option<&ChoiceOutline>,
     index_outline: Option<&ChoiceOutline>,
     story: Option<&Story>,
+    roots: Option<&RootOutline>,
 ) -> RecordGrouping {
     let last_record = records
         .iter()
@@ -201,6 +218,22 @@ pub(crate) fn group_records_with_outlines(
         .max()
         .map(|date| date.format("%Y-%m-%d").to_string());
     let explicit = !explicit_facets.is_empty();
+    if let Some(field) = index_root_field(fields) {
+        let (groups, needs) =
+            root_groups(field, records, index_by, roots, story);
+        return RecordGrouping {
+            group_field: Some(field.key.clone()),
+            groups,
+            needs_status: needs.as_ref().map_or(0, |group| group.count),
+            needs,
+            needs_noun: NEEDS_ROOT,
+            index_headings: None,
+            ungrouped: Vec::new(),
+            last_record,
+            index_facets: facets(fields, Some(&field.key), explicit_facets),
+            explicit_facets: explicit,
+        };
+    }
     let Some(group_field) = group_field(fields) else {
         let mut ungrouped = records.to_vec();
         ungrouped.sort_by(|l, r| member_order(story, l, r));
@@ -209,6 +242,7 @@ pub(crate) fn group_records_with_outlines(
             groups: Vec::new(),
             needs: None,
             needs_status: 0,
+            needs_noun: NEEDS_STATUS,
             index_headings: None,
             ungrouped,
             last_record,
@@ -249,6 +283,7 @@ pub(crate) fn group_records_with_outlines(
         groups,
         needs,
         needs_status,
+        needs_noun: NEEDS_STATUS,
         index_headings,
         ungrouped: Vec::new(),
         last_record,
@@ -403,6 +438,65 @@ pub(crate) fn group_field(fields: &[RecordField]) -> Option<&RecordField> {
         })
 }
 
+/// The single-value `values: root` field, if the schema has one.
+pub(crate) fn root_field(fields: &[RecordField]) -> Option<&RecordField> {
+    fields
+        .iter()
+        .find(|field| matches!(field.kind, FieldKind::Root) && !field.list)
+}
+
+/// The root field that heads the index and its tally: only when no choices
+/// field can.
+pub(crate) fn index_root_field(fields: &[RecordField]) -> Option<&RecordField> {
+    match group_field(fields) {
+        Some(_) => None,
+        None => root_field(fields),
+    }
+}
+
+/// The roots an index of these fields needs, or `None` when it groups by
+/// choices or not at all. Reading them is not free, so nothing else asks.
+pub(crate) fn index_roots<'a>(
+    fields: &[RecordField],
+    areas: Option<AreaContext<'a>>,
+) -> Option<&'a RootOutline> {
+    index_root_field(fields).and(areas).map(AreaContext::roots)
+}
+
+/// Index groups for a root field: occupied roots in root order, then the
+/// records whose root cannot be found.
+fn root_groups(
+    field: &RecordField,
+    records: &[GroupingRecord],
+    index_by: Option<&str>,
+    roots: Option<&RootOutline>,
+    story: Option<&Story>,
+) -> (Vec<RecordGroup>, Option<RecordGroup>) {
+    let (occupied, needs) = bucket_root_members(field, records, roots);
+    let groups = occupied
+        .into_iter()
+        .map(|bucket| {
+            finish_group(
+                bucket.value,
+                bucket.label,
+                &bucket.members,
+                index_by,
+                story,
+            )
+        })
+        .collect();
+    let needs = (!needs.is_empty()).then(|| {
+        finish_group(
+            String::new(),
+            needs_group_label(field),
+            &needs,
+            index_by,
+            story,
+        )
+    });
+    (groups, needs)
+}
+
 /// Needs-group heading for a walk or `index_group_by` heading grouped by
 /// `field`. The auto-picked index group keeps the status wording even when
 /// that field is not status.
@@ -489,22 +583,81 @@ pub(crate) fn record_area_path(
     record: &GroupingRecord,
     areas: AreaContext<'_>,
 ) -> Option<std::path::PathBuf> {
-    if field.list || !matches!(field.kind, FieldKind::Area) {
+    if !matches!(field.kind, FieldKind::Area) {
         return None;
     }
-    let value = record
-        .fields
-        .iter()
-        .find(|(key, _)| key == &field.key)
-        .map(|(_, value)| value)?;
+    resolve_live_area_path(areas.snapshot, scalar_link(field, record)?)
+}
+
+/// The stored link of a single-value field, or `None` when it is missing,
+/// blank, or a list.
+fn scalar_link<'a>(
+    field: &RecordField,
+    record: &'a GroupingRecord,
+) -> Option<&'a str> {
+    if field.list {
+        return None;
+    }
+    let (_, value) = record.fields.iter().find(|(key, _)| key == &field.key)?;
     let IndexedFieldValue::Scalar(raw) = value else {
         return None;
     };
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
+    Some(raw.trim()).filter(|link| !link.is_empty())
+}
+
+/// The root a record's `FieldKind::Root` value counts for, or `None` when
+/// it cannot be found.
+pub(crate) fn record_root<'a>(
+    field: &RecordField,
+    record: &GroupingRecord,
+    roots: &'a RootOutline,
+) -> Option<&'a RootNode> {
+    record_root_position(field, record, roots)
+        .map(|position| &roots.nodes()[position])
+}
+
+fn record_root_position(
+    field: &RecordField,
+    record: &GroupingRecord,
+    roots: &RootOutline,
+) -> Option<usize> {
+    if !matches!(field.kind, FieldKind::Root) {
         return None;
     }
-    resolve_live_area_path(areas.snapshot, trimmed)
+    roots.position(scalar_link(field, record)?)
+}
+
+/// Bucket records by a scalar `FieldKind::Root` field in root order. Empty
+/// roots are omitted; records whose root cannot be found collect in `needs`.
+pub(crate) fn bucket_root_members<'a>(
+    field: &RecordField,
+    records: &'a [GroupingRecord],
+    roots: Option<&RootOutline>,
+) -> (Vec<ChoiceBucket<'a>>, Vec<&'a GroupingRecord>) {
+    let Some(roots) = roots else {
+        return (Vec::new(), records.iter().collect());
+    };
+    let mut by_root: std::collections::BTreeMap<usize, Vec<&GroupingRecord>> =
+        std::collections::BTreeMap::new();
+    let mut needs = Vec::new();
+    for record in records {
+        match record_root_position(field, record, roots) {
+            Some(position) => by_root.entry(position).or_default().push(record),
+            None => needs.push(record),
+        }
+    }
+    let occupied = by_root
+        .into_iter()
+        .map(|(position, members)| {
+            let root = &roots.nodes()[position];
+            ChoiceBucket {
+                value: root.value(),
+                label: root.title.clone(),
+                members,
+            }
+        })
+        .collect();
+    (occupied, needs)
 }
 
 /// Bucket records by a scalar `FieldKind::Area` field in canonical `AreaGraph`

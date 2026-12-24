@@ -43,6 +43,10 @@ Probes:
                        album with values: area, root_album: true,
                        walk_by_effective: "area", and slices[] in a
                        throwaway vault under the host's temp directory
+  root-field           bob albums list -f json accepts a root album with
+                       values: root, walks it by root, counts a project's
+                       record under its area, and lists roots[] in a
+                       throwaway vault under the host's temp directory
 
 Hosts are queried through the configured Tailscale SSH aliases athena, apollo,
 and mac. Each SSH attempt is limited to 10 seconds. An unreachable host is
@@ -310,6 +314,69 @@ esac
 exit 1
 PROBE
             ;;
+        root-field)
+            cat <<'PROBE'
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/bob-host-currency.XXXXXX") || exit 1
+trap 'rm -rf "$tmp"' EXIT
+vault=$tmp/vault
+mkdir -p "$vault/probe" || exit 1
+printf '%s\n' '# Root' >"$vault/root.md" || exit 1
+printf '%s\n' '---' 'type: "[[area]]"' 'parent: "[[root]]"' '---' '' \
+    '# Dev' >"$vault/dev.md" || exit 1
+printf '%s\n' '---' 'type: "[[project]]"' 'parent: "[[dev]]"' '---' '' \
+    '# Tool' >"$vault/tool.md" || exit 1
+cat <<'ALBUM' >"$vault/probe.md" || exit 1
+---
+type: "[[album]]"
+parent: "[[root]]"
+summary: Probe root field.
+tracks: false
+record:
+  noun: item
+  fields:
+    root:
+      values: root
+      required: true
+      description: Area or root project.
+---
+# Probe
+ALBUM
+cat <<'REC' >"$vault/probe/one.md" || exit 1
+---
+parent: "[[probe]]"
+type: "[[item]]"
+title: One
+root: "[[tool]]"
+---
+# One
+REC
+out=$(BOB_CONFIG_FILE="$tmp/missing-config.toml" BOB_DIR="$vault" \
+    XDG_STATE_HOME="$tmp/state" XDG_CACHE_HOME="$tmp/cache" \
+    BOB_VAULT_SYNC_LOCK_FILE="$tmp/sync.lock" BOB_VAULT_SYNC_NOTIFY=0 \
+    BOB_REF_JOBS_KICK=off BOB_GMAIL_KICK=off \
+    bob albums list -b "$vault" -f json 2>/dev/null) || exit 1
+case $out in
+    *'"ok":true'*) ;;
+    *) exit 1 ;;
+esac
+case $out in
+    *'"album_root_field_v1"'*) ;;
+    *) exit 1 ;;
+esac
+case $out in
+    *'"walk_by_effective":"root"'*) ;;
+    *) exit 1 ;;
+esac
+case $out in
+    *'"slices":[{'*'"area_stem":"dev"'*'"count":1'*) ;;
+    *) exit 1 ;;
+esac
+case $out in
+    *'"roots":[{'*'"link":"[[tool]]"'*) exit 0 ;;
+esac
+exit 1
+PROBE
+            ;;
         *)
             return 1
             ;;
@@ -324,12 +391,13 @@ probe_detail() {
         areas-vault-root) printf 'bob areas list reports root.md with top_level 1' ;;
         choice-field-rules) printf 'bob albums check and capture-parse support rules and always_sets' ;;
         root-albums) printf 'bob albums list reports root_album, walk_by_effective area, and slices[]' ;;
+        root-field) printf 'bob albums list walks values: root by root and lists roots[]' ;;
     esac
 }
 
 for probe in "${probes[@]}"; do
     if ! probe_body "$probe" >/dev/null; then
-        printf 'Unknown probe: %s (known: bold-drawer-read prose-type-read prose-extract-preview areas-vault-root choice-field-rules root-albums)\n' "$probe" >&2
+        printf 'Unknown probe: %s (known: bold-drawer-read prose-type-read prose-extract-preview areas-vault-root choice-field-rules root-albums root-field)\n' "$probe" >&2
         exit 2
     fi
 done

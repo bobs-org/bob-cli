@@ -16,6 +16,12 @@
 //! every existing reading copy still joins its version; a version keeps it
 //! beside the records with role `story`.
 //!
+//! Two display details come from the vault as it is now, on both routes and
+//! outside the digest: the parent crumb, and the names and order of the roots
+//! an album with a `values: root` field files its records under. A reprint
+//! after a project is renamed or moved shows today's heading over the same
+//! kept records.
+//!
 //! An album, its track pages, and its records share one history:
 //! [`resolve_subject`] maps a print target to the note that owns it, and
 //! [`target_sources`] names the part of a version one target prints.
@@ -42,13 +48,19 @@ use super::{
 use crate::native::{
     albums::{
         confined_album_route,
+        grouping::root_field,
         registry::{
             AlbumEntry, AlbumRegistry, DiscoveryHealth, RouteResolution,
         },
         AlbumDeclaration,
     },
     prose,
-    records::catalog::{list_folder_candidates, IndexedRecord},
+    records::{
+        area::AreaLookup,
+        catalog::{list_folder_candidates, IndexedRecord},
+        root::RootOutline,
+        schema::RecordType,
+    },
 };
 
 const PLAIN_HINT: &str = "`-M` prints the note as written";
@@ -85,6 +97,21 @@ pub(crate) struct AlbumBundle {
     /// The parent crumb's display title. It labels the print, so it is a
     /// lookup and stays live.
     pub(crate) parent_crumb: String,
+    /// The vault's roots, for an album that groups its index or walk by a
+    /// `root` field. They name and order the headings, so like the crumb
+    /// they are a lookup, stay live, and never enter the digest.
+    pub(crate) roots: Option<RootOutline>,
+}
+
+/// The live roots an album's headings need, or `None` when it has no
+/// `root` field and nothing is read.
+fn live_roots<L: SourceLoader>(
+    store: &SourceStore<L>,
+    record_type: &RecordType,
+) -> Option<RootOutline> {
+    root_field(&record_type.fields)?;
+    let lookup = AreaLookup::load(store.vault_root());
+    Some(lookup.as_context().roots().clone())
 }
 
 fn confined_stem(album_route: &str) -> Result<String, AlbumEditionError> {
@@ -126,9 +153,10 @@ pub(super) fn discover_album_bundle<L: SourceLoader>(
             "album changed while reading; rerun",
         ));
     }
-    let (declaration, _) =
+    let (declaration, record_type) =
         parse_bundle_declaration(&stem, &album_relative, &album_text)?;
     let parent_crumb = parent_display_crumb(store, Some(&entry), &declaration);
+    let roots = live_roots(store, &record_type);
     let members = discover_members(store, &stem)?;
     let story = live_story(store, &entry);
     Ok(AlbumBundle {
@@ -140,6 +168,7 @@ pub(super) fn discover_album_bundle<L: SourceLoader>(
         members,
         story,
         parent_crumb,
+        roots,
     })
 }
 
@@ -148,10 +177,12 @@ pub(super) fn discover_album_bundle<L: SourceLoader>(
 /// record. Live drift compares records and track scopes with it, and must
 /// stay cheap enough for a card to ask, so it skips the vault-wide registry
 /// walk. It binds no story note and no parent crumb: neither is part of the
-/// edition's sources or its track model.
+/// edition's sources or its track model. Roots only name and order records,
+/// so they load only when `grouped` asks for the headings a print shows.
 pub(super) fn live_drift_bundle<L: SourceLoader>(
     store: &mut SourceStore<L>,
     album_relative: &Path,
+    grouped: bool,
 ) -> Result<AlbumBundle, AlbumEditionError> {
     let shown = album_relative.to_string_lossy().replace('\\', "/");
     let stem = confined_stem(shown.strip_suffix(".md").unwrap_or(&shown))?;
@@ -164,6 +195,14 @@ pub(super) fn live_drift_bundle<L: SourceLoader>(
             )
         })?;
     let members = discover_members(store, &stem)?;
+    let roots = if grouped {
+        let album_text = String::from_utf8_lossy(&album_bytes);
+        let (_, record_type) =
+            parse_bundle_declaration(&stem, album_relative, &album_text)?;
+        live_roots(store, &record_type)
+    } else {
+        None
+    };
     Ok(AlbumBundle {
         stem,
         album: BundleNote {
@@ -173,6 +212,7 @@ pub(super) fn live_drift_bundle<L: SourceLoader>(
         members,
         story: None,
         parent_crumb: String::new(),
+        roots,
     })
 }
 
@@ -412,12 +452,13 @@ pub(super) fn kept_album_bundle<L: SourceLoader>(
                 Some(PLAIN_HINT.to_owned()),
             )
         })?;
-    let (declaration, _) = parse_bundle_declaration(
+    let (declaration, record_type) = parse_bundle_declaration(
         &stem,
         &album_relative,
         &String::from_utf8_lossy(&album_bytes),
     )?;
     let parent_crumb = parent_display_crumb(store, None, &declaration);
+    let roots = live_roots(store, &record_type);
 
     let mut members = Vec::new();
     let mut story = None;
@@ -475,6 +516,7 @@ pub(super) fn kept_album_bundle<L: SourceLoader>(
         members,
         story,
         parent_crumb,
+        roots,
     })
 }
 
@@ -1126,6 +1168,91 @@ mod tests {
         let unbound_vault = Vault::new(&story_files(false));
         let unbound_set = unbound_vault.capture("z.md");
         assert!(paths_with_role(&unbound_set, ContentRole::Story).is_empty());
+    }
+
+    /// A root album filed by its `root` field, with a record under an area, a
+    /// project, and a deleted note.
+    fn root_field_vault() -> Vault {
+        let note = |path: &str, frontmatter: &str, title: &str| {
+            (
+                path.to_owned(),
+                format!("---\n{frontmatter}\n---\n\n# {title}\n"),
+            )
+        };
+        let topic = |stem: &str, title: &str, root: &str| {
+            note(
+                &format!("topics/{stem}.md"),
+                &format!(
+                    "parent: \"[[topics]]\"\ntype: \"[[record]]\"\ntitle: {title}\nroot: \"[[{root}]]\"\ncreated: 2026-12-01"
+                ),
+                title,
+            )
+        };
+        Vault::new(&[
+            note("root.md", "title: Root", "Root"),
+            note("dev.md", "type: [[area]]\nparent: \"[[root]]\"", "Dev"),
+            note("gtd.md", "type: [[area]]\nparent: \"[[root]]\"", "GTD"),
+            note("bob.md", "type: [[project]]\nparent: \"[[dev]]\"", "Bob"),
+            note(
+                "topics.md",
+                "type: [[album]]\nparent: \"[[root]]\"\nsummary: Things to look into.\nrecord:\n  noun: topic\n  fields:\n    root:\n      required: true\n      values: root",
+                "Topics",
+            ),
+            topic("a", "Apple", "deleted"),
+            topic("b", "Banana", "gtd"),
+            topic("c", "Cherry", "bob"),
+            topic("d", "Date", "dev"),
+        ])
+    }
+
+    #[test]
+    fn a_root_field_edition_groups_by_the_roots_the_vault_has_now() {
+        let vault = root_field_vault();
+        let set = vault.capture("topics.md");
+        let shape = |edition: &AlbumEdition| {
+            let stems: Vec<&str> =
+                edition.members.iter().map(|m| m.stem.as_str()).collect();
+            (edition.tally.clone(), stems.join(" "))
+        };
+        let live = |vault: &Vault| {
+            let mut store = SourceStore::open(&vault.root).expect("store");
+            load_album_edition(
+                &mut store,
+                &vault.root,
+                "topics",
+                DATE,
+                false,
+                false,
+            )
+            .expect("live edition")
+        };
+        let expected = (
+            "4 topics · 1 dev · 1 bob · 1 GTD · ⚠️ 1 needs a root".to_owned(),
+            "d c b a".to_owned(),
+        );
+        assert_eq!(shape(&live(&vault)), expected);
+        assert_eq!(shape(&vault.kept_edition(&set)), expected);
+        let (markdown, digest) = vault.print_live("topics.md");
+        let (kept, kept_digest, verified) = vault.print_kept(&set, "topics.md");
+        assert_eq!((&kept, &kept_digest), (&markdown, &digest));
+        verified.expect("the kept print joins its version");
+
+        // Moving the project reorders a reprint without a new version.
+        vault.edit("bob.md", "[[dev]]", "[[gtd]]");
+        let moved = vault.kept_edition(&set);
+        assert_eq!(
+            shape(&moved),
+            (
+                "4 topics · 1 dev · 1 GTD · 1 bob · ⚠️ 1 needs a root"
+                    .to_owned(),
+                "d b c a".to_owned(),
+            )
+        );
+        assert_eq!(shape(&moved), shape(&live(&vault)));
+        assert_eq!(vault.capture("topics.md").digest, set.digest);
+        let (_, digest, verified) = vault.print_kept(&set, "topics.md");
+        assert_eq!(digest, kept_digest);
+        verified.expect("still the same version");
     }
 
     #[test]

@@ -41,6 +41,7 @@ pub(crate) const ALBUM_SCHEMA_CAPABILITIES_V1: &[&str] = &[
     "album_choice_rules_v1",
     "album_area_field_v1",
     "root_albums_v1",
+    "album_root_field_v1",
 ];
 
 pub(crate) use cli::{
@@ -291,10 +292,7 @@ impl AlbumDeclaration {
     pub(crate) fn is_root_album_candidate(&self) -> bool {
         self.parent.as_deref().is_some_and(
             crate::native::records::area::parent_raw_targets_vault_root,
-        ) && self.record_type.as_ref().is_some_and(|record_type| {
-            crate::native::records::area::has_identity_area(record_type)
-                || crate::native::records::root::has_identity_root(record_type)
-        })
+        ) && self.identity_field().is_some()
     }
 
     /// Resolve effective walk field and origin (`authored`, `root_default`,
@@ -306,20 +304,27 @@ impl AlbumDeclaration {
         match &self.walk_by_state {
             WalkByAuthored::Field(field) => (Some(field.as_str()), "authored"),
             WalkByAuthored::Disabled => (None, "disabled"),
-            WalkByAuthored::Absent
-                if is_root_album
-                    && self.record_type.as_ref().is_some_and(
-                        crate::native::records::area::has_identity_area,
-                    ) =>
-            {
-                (Some("area"), "root_default")
-            }
-            WalkByAuthored::Absent | WalkByAuthored::Invalid => (None, "none"),
+            WalkByAuthored::Absent => match self.identity_field() {
+                Some(key) if is_root_album => (Some(key), "root_default"),
+                _ => (None, "none"),
+            },
+            WalkByAuthored::Invalid => (None, "none"),
+        }
+    }
+
+    /// The one field that files a root album's records: `area` or `root`.
+    fn identity_field(&self) -> Option<&'static str> {
+        use crate::native::records::{area, root};
+        let record_type = self.record_type.as_ref()?;
+        if area::has_identity_area(record_type) {
+            Some("area")
+        } else {
+            root::has_identity_root(record_type).then_some(root::ROOT_FIELD)
         }
     }
 
     /// Effective walk grouping field from this declaration alone (applying
-    /// the automatic `area` default for root-album declarations).
+    /// the automatic `area` or `root` default for root-album declarations).
     pub(crate) fn effective_walk_field(&self) -> Option<&str> {
         self.resolve_effective_walk(self.is_root_album_candidate())
             .0
@@ -583,7 +588,7 @@ pub(crate) fn parse_album_declaration(
             key: "walk_by",
             unknown: "album_walk_field_unknown",
             not_choices: "album_walk_by_not_choices",
-            allow_area: true,
+            allow_notes: true,
         },
         &path,
         &line_by_path,
@@ -605,7 +610,7 @@ pub(crate) fn parse_album_declaration(
             key: "index_group_by",
             unknown: "album_index_group_field_unknown",
             not_choices: "album_index_group_by_not_choices",
-            allow_area: false,
+            allow_notes: false,
         },
         &path,
         &line_by_path,
@@ -1302,7 +1307,8 @@ struct SelectorCodes {
     key: &'static str,
     unknown: &'static str,
     not_choices: &'static str,
-    allow_area: bool,
+    /// Whether an `area` or `root` field also qualifies.
+    allow_notes: bool,
 }
 
 fn decode_top_level_yaml_entry(
@@ -1386,7 +1392,7 @@ fn frontmatter_selector(
 }
 
 /// The effective selection for one selector key: a declared single-value
-/// choices (or area when `allow_area` is set) field, else `None` plus a
+/// choices (or area or root when `allow_notes` is set) field, else `None` plus a
 /// warning. Without a parsed schema there is nothing to check against, so the
 /// selection is `None` without a finding, exactly as `walk_by` always behaved.
 fn effective_selector(
@@ -1414,24 +1420,27 @@ fn effective_selector(
         }
         Some(field) => match &field.kind {
             FieldKind::Choices(_) if !field.list => Some(name.to_owned()),
-            FieldKind::Area if codes.allow_area && !field.list => {
+            FieldKind::Area | FieldKind::Root
+                if codes.allow_notes && !field.list =>
+            {
                 Some(name.to_owned())
             }
             _ => {
-                let message = if codes.allow_area
-                    && crate::native::records::area::has_any_area_field(
-                        record_type,
-                    ) {
-                    format!(
-                        "{} must name a single-value choices or area field",
-                        codes.key
-                    )
+                let kinds = if !codes.allow_notes {
+                    "choices"
+                } else if crate::native::records::area::has_any_area_field(
+                    record_type,
+                ) {
+                    "choices or area"
+                } else if grouping::root_field(&record_type.fields).is_some() {
+                    "choices or root"
                 } else {
-                    format!(
-                        "{} must name a single-value choices field",
-                        codes.key
-                    )
+                    "choices"
                 };
+                let message = format!(
+                    "{} must name a single-value {kinds} field",
+                    codes.key
+                );
                 findings.push(finding(
                     codes.not_choices,
                     AlbumIssueSeverity::Warning,
@@ -3015,8 +3024,11 @@ mod tests {
         )
         .unwrap();
         assert!(by_root.is_root_album_candidate());
-        // Never the `area` default: this album has no such field.
-        assert_eq!(by_root.resolve_effective_walk(true), (None, "none"));
+        assert_eq!(
+            by_root.resolve_effective_walk(true),
+            (Some("root"), "root_default")
+        );
+        assert_eq!(by_root.resolve_effective_walk(false), (None, "none"));
 
         let root_authored = parse_album_declaration(
             Path::new("journal.md"),

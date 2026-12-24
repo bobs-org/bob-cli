@@ -10,13 +10,14 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     ops::Range,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use super::agent_signature::{AgentSignature, AgentWarning};
 use super::albums::registry::RecordTypeSource;
 use super::records::context::{RecordContext, RecordKindResolution};
 use super::{
-    albums::index::IndexState,
+    albums::{index::IndexState, write::album_reads_areas, AlbumDeclaration},
     capture_language::{
         candidate_collection_routes, candidate_dirs, AlbumRouteMeta,
         DiagnosticRewrite, PerRouteDecision, RecordRoutePolicy,
@@ -29,9 +30,10 @@ use super::{
         resolve_tokens, scan_record_refs, RecordRefHit, RecordRefLink,
     },
     records::{
-        self, FieldInputState, PlannedRecordProperty, PlannedUpdateProperty,
-        RecordCatalog, RecordDiagnostic, RecordFieldInput, RecordNoteInput,
-        RecordPlanError, RecordPlanErrorCode, RecordStemSource, RecordType,
+        self, area::AreaLookup, FieldInputState, PlannedRecordProperty,
+        PlannedUpdateProperty, RecordCatalog, RecordDiagnostic,
+        RecordFieldInput, RecordNoteInput, RecordPlanError,
+        RecordPlanErrorCode, RecordStemSource, RecordType,
         ResolvedUpdateTarget,
     },
 };
@@ -54,6 +56,9 @@ pub(crate) struct CaptureRecordContext {
     /// Albums with a `prose:` block whose fields this batch set, each with
     /// whether the vault holds its binding ready once that was asked.
     prose_albums: BTreeMap<String, Option<bool>>,
+    /// The vault's areas and roots, loaded by the first album whose index or
+    /// walk groups by them and shared by the rest of the batch.
+    areas: Option<Arc<AreaLookup>>,
 }
 
 /// One staged album records-index edit reported for batch output.
@@ -77,7 +82,23 @@ impl CaptureRecordContext {
             agent: None,
             signed_by: None,
             prose_albums: BTreeMap::new(),
+            areas: None,
         }
+    }
+
+    /// The areas and roots `declaration`'s index and walk group by, or
+    /// `None` when they group by something else and nothing is read.
+    pub(crate) fn album_areas(
+        &mut self,
+        declaration: &AlbumDeclaration,
+    ) -> Option<Arc<AreaLookup>> {
+        if !album_reads_areas(declaration) {
+            return None;
+        }
+        let areas = self.areas.get_or_insert_with(|| {
+            Arc::new(AreaLookup::load(&self.vault_root))
+        });
+        Some(Arc::clone(areas))
     }
 
     /// Remember that this batch set fields on an album with a `prose:` block.

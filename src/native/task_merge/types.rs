@@ -11,7 +11,7 @@ use super::super::{
     capture_language::DrawerSelector,
     config::relations::CancelLabel,
     note_tasks::NoteTaskSettings,
-    records::FolderIndex,
+    records::{area::AreaLookup, FolderIndex},
     task_complete::SuccessorSelection,
     task_locator::{LocatedTask, TaskLocator},
     task_move::transplant::{RenameRecord, RepairedFile},
@@ -136,6 +136,11 @@ pub(crate) struct MergeContext<'a> {
     /// The destination record's album folder as the vault holds it
     /// ([`super::record_album_folder`]). `None` indexes the snapshot's notes.
     pub(crate) record_folder: Option<&'a FolderIndex>,
+    /// The vault's areas and roots, when the destination record's album
+    /// groups its index by root ([`load_album_areas`]).
+    ///
+    /// [`load_album_areas`]: crate::native::albums::write::load_album_areas
+    pub(crate) record_areas: Option<&'a AreaLookup>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -36,6 +36,7 @@ use super::{
             frontmatter_is_prose, frontmatter_type_names,
         },
         records::{
+            area::AreaLookup,
             render::{
                 apply_record_update, RecordNoteInput, RecordUpdateRequest,
             },
@@ -508,6 +509,7 @@ impl NotePlace<'_> {
             folder,
             &overlays,
             is_bound_in(&snapshot.notes, context.note_index, &declaration),
+            context.record_areas.map(AreaLookup::as_context),
         );
         if planned.state == IndexState::Damaged {
             return Err(MergeError::new(

@@ -119,13 +119,16 @@ class HostCurrencyTest(unittest.TestCase):
     def short(self, sha: str) -> str:
         return git(self.repo, "rev-parse", "--short=7", sha)
 
-    def run_tool(self, *args: str, version: str = "") -> subprocess.CompletedProcess:
+    def run_tool(
+        self, *args: str, version: str = "", failing_probe: str = ""
+    ) -> subprocess.CompletedProcess:
         env = {
             "PATH": os.pathsep.join([str(self.bindir), os.environ.get("PATH", "")]),
             "HOME": os.environ["TEST_HOME"],
             "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_TERMINAL_PROMPT": "0",
             "FAKE_VERSION": version,
+            "FAKE_PROBE_FAIL": failing_probe,
         }
         return subprocess.run(
             [str(SCRIPT), *args],
@@ -137,8 +140,15 @@ class HostCurrencyTest(unittest.TestCase):
             check=False,
         )
 
-    def currency(self, *args: str, version: str = "") -> subprocess.CompletedProcess:
-        return self.run_tool(*args, "--plugin", "some-id=some-marker", version=version)
+    def currency(
+        self, *args: str, version: str = "", failing_probe: str = ""
+    ) -> subprocess.CompletedProcess:
+        return self.run_tool(
+            *args,
+            "--plugin", "some-id=some-marker",
+            version=version,
+            failing_probe=failing_probe,
+        )
 
     def release_rows(self, out: str) -> list[str]:
         return [line for line in out.splitlines() if " release " in f" {line} "]
@@ -243,6 +253,7 @@ class HostCurrencyTest(unittest.TestCase):
         self.assertIn("without a stamp", proc.stdout)
         self.assertIn("choice-field-rules", proc.stdout)
         self.assertIn("root-albums", proc.stdout)
+        self.assertIn("root-field", proc.stdout)
 
     def test_choice_field_rules_and_root_albums_probes(self) -> None:
         proc = self.currency(
@@ -282,6 +293,23 @@ class HostCurrencyTest(unittest.TestCase):
             stderr=subprocess.PIPE,
             text=True,
             check=False,
+        )
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn("failed", failed.stdout)
+
+    def test_root_field_probe(self) -> None:
+        passed = self.currency("--probe", "root-field", version="bob 0.8.0")
+        self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
+        self.assertIn("values: root by root", passed.stdout)
+
+        unknown = self.currency("--probe", "root-fields", version="bob 0.8.0")
+        self.assertEqual(unknown.returncode, 2)
+        self.assertIn("root-field)", unknown.stderr)
+
+        failed = self.currency(
+            "--probe", "root-field",
+            version="bob 0.8.0",
+            failing_probe="root-field",
         )
         self.assertEqual(failed.returncode, 1)
         self.assertIn("failed", failed.stdout)

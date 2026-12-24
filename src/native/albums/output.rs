@@ -261,11 +261,20 @@ fn counts_text(entry: &AlbumReportEntry) -> String {
     for (index, group) in entry.groups.iter().enumerate() {
         parts.push(group_count_text(group, index == 0));
     }
+    let mut needs_area = entry.needs_area;
     if entry.needs_status > 0 {
-        parts.push(format!("⚠️ {}", entry.needs_status));
+        let by_root =
+            entry.root_field.is_some() && entry.group_field == entry.root_field;
+        if by_root {
+            // A record without a root has no area either: say it once.
+            needs_area = needs_area.saturating_sub(entry.needs_status);
+            parts.push(format!("⚠️ {} root", entry.needs_status));
+        } else {
+            parts.push(format!("⚠️ {}", entry.needs_status));
+        }
     }
-    if entry.root_album && entry.needs_area > 0 {
-        parts.push(format!("⚠️ {} area", entry.needs_area));
+    if entry.root_album && needs_area > 0 {
+        parts.push(format!("⚠️ {needs_area} area"));
     }
     parts.join(" · ")
 }

@@ -31,14 +31,14 @@ use crate::native::{
         index::IndexState,
         registry::{AlbumRegistry, DiscoveryHealth},
         report::schema_fingerprint,
-        write::plan_album_write,
+        write::{album_reads_areas, plan_album_write},
         AlbumIssueSeverity,
     },
     capture::StagedTextFile,
     host_catalog::{self, CommitInfo, PlannedTxn, TxnResult},
     notebooks::snapshot::VaultSnapshot,
     ob,
-    records::catalog::RecordCatalog,
+    records::{area::AreaForest, catalog::RecordCatalog},
     style::Styler,
     vault_rewrite::TxnFailure,
 };
@@ -531,12 +531,16 @@ fn verify_installed(
     }
     let mut catalog = RecordCatalog::new(vault);
     let folder = catalog.folder(&entry.declaration.stem);
+    let forest = album_reads_areas(&entry.declaration)
+        .then(|| AreaForest::of(&snapshot));
+    let areas = forest.as_ref().map(AreaForest::as_context);
     let index = plan_album_write(
         &entry.declaration,
         &actual,
         folder,
         &[],
         entry.prose_ready(),
+        areas,
     );
     if index.state == IndexState::Damaged {
         return Err(format!(
@@ -557,27 +561,13 @@ fn verify_installed(
     // pre-existing stale lines for a later walk-aware operation.
     if expect_walk_current {
         use crate::native::albums::walk::{self, WalkScope};
-        let walk_graph = walk::walk_field(&entry.declaration)
-            .filter(|field| {
-                matches!(
-                    field.kind,
-                    crate::native::records::schema::FieldKind::Area
-                )
-            })
-            .map(|_| crate::native::areas::graph::build_area_graph(&snapshot));
-        let walk_areas = walk_graph.as_ref().map(|graph| {
-            crate::native::records::area::AreaContext {
-                snapshot: &snapshot,
-                graph,
-            }
-        });
         let walk = walk::plan_album_walk(
             &entry.declaration,
             folder,
             &[],
             |relative| fs::read_to_string(vault.join(relative)).ok(),
             WalkScope::All,
-            walk_areas,
+            areas,
         );
         if !walk.edits.is_empty() {
             return Err(format!(

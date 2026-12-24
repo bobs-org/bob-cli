@@ -116,6 +116,7 @@ fn plan_as(
         successor_labels: &[],
         signer,
         record_folder: None,
+        record_areas: None,
     };
     plan_task_merge(snapshot, request, &context)
 }
