@@ -1791,6 +1791,38 @@
           }
         ]
       }
+    },
+    {
+      "id": "TT41",
+      "title": "a Keep route warning and everything under it never counts",
+      "source_lines": [
+        "- [ ] #task Fix it ^fix",
+        "\t- ⚠️ **KEEP ROUTE:** TODO: no such project",
+        "\t\t- TODO: under the warning",
+        "\t- KEEP ROUTE: typed by hand",
+        "\t\t- TODO: mine"
+      ],
+      "expect": {
+        "tasks": [
+          {
+            "line": 1,
+            "block_id": "fix",
+            "count": 1,
+            "items": [
+              {
+                "kind": "note",
+                "line": 5,
+                "header": "TODO:",
+                "header_span": [4, 9],
+                "body_span": [10, 14],
+                "paint_spans": [[10, 14]],
+                "excerpt": "mine"
+              }
+            ],
+            "faded": []
+          }
+        ]
+      }
     }
   ]
 }

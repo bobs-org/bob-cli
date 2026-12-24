@@ -8,7 +8,7 @@ and these fixtures together. Add new cases at the end; IDs never renumber.
 Each file has `schema_version` (currently `1`), `contract`, and `cases[]`. Every
 case has an `id`.
 
-## `vectors.json` (`TT1`–`TT40`)
+## `vectors.json` (`TT1`–`TT41`)
 
 - `source_lines`: joined with `\n` plus a trailing newline. `{"repeat": text,
   "times": n}` stands for `n` copies of one line. Optional `eol: "crlf"` joins
