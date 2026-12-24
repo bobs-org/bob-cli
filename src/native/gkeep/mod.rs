@@ -23,6 +23,8 @@ pub(crate) mod render;
 pub(crate) mod route;
 mod status;
 mod status_cache;
+mod sync;
+mod sync_report;
 mod tags;
 mod ui;
 
@@ -30,7 +32,7 @@ use std::{ffi::OsString, iter};
 
 pub(crate) use cli::{
     DoctorArgs, ListArgs, LoginArgs, MigrateArgs, MigrateTasksArgs, PullArgs,
-    StatusArgs,
+    StatusArgs, SyncArgs,
 };
 // Later phases import the rest directly: `super::cli::ListFormat`,
 // `super::config::GkeepConfig`, `super::model::KeepNote`,
@@ -139,6 +141,9 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
         }
         Some(("status", sub_matches)) => {
             status::run(&StatusArgs::from_matches(sub_matches))
+        }
+        Some(("sync", sub_matches)) => {
+            sync::run(&SyncArgs::from_matches(sub_matches))
         }
         Some(("migrate-markers", sub_matches)) => {
             migrate::run(&MigrateArgs::from_matches(sub_matches))

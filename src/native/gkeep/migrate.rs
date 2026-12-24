@@ -71,7 +71,7 @@ fn acquire_pull_lock() -> Result<File, GkeepError> {
         Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
             Err(GkeepError::runtime(
                 "lock",
-                "another bob gkeep pull is already running".to_string(),
+                "another bob gkeep pull or sync is already running".to_string(),
             ))
         }
         Err(error) => Err(GkeepError::runtime(
@@ -303,6 +303,7 @@ pub(crate) fn run(args: &MigrateArgs) -> i32 {
                 state: EntryState::Verified,
                 dest_digest: Some(after_sha.clone()),
                 attachments: None,
+                handoff: None,
             });
         }
         {

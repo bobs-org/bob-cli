@@ -8,6 +8,7 @@
 use std::{
     collections::BTreeMap,
     fs, io,
+    ops::ControlFlow,
     path::{Path, PathBuf},
     sync::LazyLock,
 };
@@ -16,6 +17,7 @@ use chrono::NaiveDate;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
+use super::model::{note_ref, KeepNote};
 use crate::native::note_tasks::NoteTaskSettings;
 use crate::native::{
     is_always_excluded_note_directory_name, note_tasks, task_fields,
@@ -104,7 +106,10 @@ impl Ledger {
     /// over data loss.
     pub(super) fn scan(bob_dir: &Path) -> io::Result<Ledger> {
         let mut entries = Vec::new();
-        visit_dir(bob_dir, bob_dir, &mut entries)?;
+        let _ = visit_notes(bob_dir, &mut |path| {
+            scan_file(bob_dir, path, &mut entries);
+            Ok(ControlFlow::Continue(()))
+        })?;
         entries.sort_by(|left, right| {
             (&left.path, left.line).cmp(&(&right.path, right.line))
         });
@@ -152,11 +157,36 @@ pub(super) struct DuplicateGroup {
     pub(super) locations: Vec<String>,
 }
 
-fn visit_dir(
-    dir: &Path,
+/// Whether any line of any vault note, `done/` included, is `wanted`.
+///
+/// A note that cannot be read is an error: the caller acts on a line that is
+/// not there.
+pub(super) fn any_line(
     bob_dir: &Path,
-    entries: &mut Vec<LedgerEntry>,
-) -> io::Result<()> {
+    wanted: impl Fn(&str) -> bool,
+) -> io::Result<bool> {
+    let flow = visit_notes(bob_dir, &mut |path| {
+        let bytes = fs::read(path).map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!("read {}: {error}", path.display()),
+            )
+        })?;
+        Ok(if String::from_utf8_lossy(&bytes).lines().any(&wanted) {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        })
+    })?;
+    Ok(flow.is_break())
+}
+
+/// Call `visit` with every `.md` file under `dir` until it breaks, skipping
+/// the always-excluded note directories.
+fn visit_notes(
+    dir: &Path,
+    visit: &mut impl FnMut(&Path) -> io::Result<ControlFlow<()>>,
+) -> io::Result<ControlFlow<()>> {
     let mut names: Vec<PathBuf> = Vec::new();
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
@@ -165,7 +195,9 @@ fn visit_dir(
             if is_always_excluded_note_directory_name(&entry.file_name()) {
                 continue;
             }
-            visit_dir(&entry.path(), bob_dir, entries)?;
+            if visit_notes(&entry.path(), visit)?.is_break() {
+                return Ok(ControlFlow::Break(()));
+            }
         } else if file_type.is_file() {
             names.push(entry.path());
         }
@@ -175,9 +207,11 @@ fn visit_dir(
         if path.extension().is_none_or(|extension| extension != "md") {
             continue;
         }
-        scan_file(bob_dir, &path, entries);
+        if visit(&path)?.is_break() {
+            return Ok(ControlFlow::Break(()));
+        }
     }
-    Ok(())
+    Ok(ControlFlow::Continue(()))
 }
 
 fn scan_file(bob_dir: &Path, path: &Path, entries: &mut Vec<LedgerEntry>) {
@@ -237,6 +271,30 @@ pub(super) struct JournalRecord {
     /// Older journal lines carry none and still load.
     #[serde(default)]
     pub(super) parent: Option<String>,
+}
+
+impl JournalRecord {
+    /// A record about `note`, whose task is in the vault note at `path`.
+    pub(super) fn of_note(
+        ts: &str,
+        event: JournalEvent,
+        note: &KeepNote,
+        path: String,
+        commit: Option<String>,
+    ) -> Self {
+        Self {
+            ts: ts.to_string(),
+            event,
+            id: note.id.clone(),
+            ref_: note_ref(&note.id),
+            fp: note.content.fingerprint(),
+            path,
+            commit,
+            status: None,
+            url: None,
+            parent: None,
+        }
+    }
 }
 
 /// The append-only journal plus the corrupt-line count from the last read.
@@ -623,6 +681,29 @@ fn task_created(task_line: &str) -> Option<NaiveDate> {
 mod tests {
     use super::*;
     use crate::native::note_tasks::read_settings;
+
+    #[test]
+    fn any_line_looks_in_every_vault_note() {
+        let dir = tempfile::tempdir().expect("temp");
+        for (path, contents) in [
+            ("a.md", "one\n"),
+            ("done/old/b.md", "two\n"),
+            (".bob/c.md", "hidden\n"),
+            ("d.txt", "text\n"),
+        ] {
+            let path = dir.path().join(path);
+            fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+            fs::write(path, contents).expect("write");
+        }
+        let has = |wanted: &str| {
+            any_line(dir.path(), |line| line == wanted).expect("walk")
+        };
+        assert!(has("one"));
+        assert!(has("two"));
+        assert!(!has("hidden"));
+        assert!(!has("text"));
+        assert!(!has("on"));
+    }
 
     #[test]
     fn marker_round_trips_ids_with_dots_and_exotic_bytes() {

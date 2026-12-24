@@ -1967,6 +1967,19 @@ pub(crate) const ENTRIES: &[Row] = &[
     },
     Row {
         network: true,
+        invalidates: &["tasks", "references", "gkeep"],
+        ..writes(
+            "gkeep-sync",
+            &["gkeep", "sync"],
+            "Hand Keep notes to agents",
+            &["keep", "google", "gkeep", "sync", "agent", "sase", "tasks"],
+            Policy::PreviewFirst,
+            Some(DRY_RUN),
+            300,
+        )
+    },
+    Row {
+        network: true,
         ..writes(
             "gmail-attach",
             &["gmail", "attach"],

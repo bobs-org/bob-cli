@@ -282,6 +282,8 @@ pub(crate) struct GkeepSettings {
     /// `gkeep.check_interval` as written (`30m`, `2h`, `off`); YAML
     /// `false` is normalized to `off`. Validated when resolved.
     pub(crate) check_interval: Option<String>,
+    /// `gkeep.sync`: whether `bob gkeep sync` hands tagged notes to agents.
+    pub(crate) sync: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -753,6 +755,8 @@ struct RawGkeep {
     timeout_secs: Option<u64>,
     #[serde(default)]
     check_interval: Option<serde_yaml::Value>,
+    #[serde(default)]
+    sync: Option<serde_yaml::Value>,
 }
 
 pub(crate) fn parse_priority_property(
@@ -880,6 +884,7 @@ pub(crate) fn parse_gkeep_config(
         target: raw.target,
         timeout_secs: raw.timeout_secs,
         check_interval,
+        sync: gmail::parse_off_on("gkeep.sync", raw.sync, path)?,
     })
 }
 
@@ -1704,6 +1709,7 @@ gkeep:
   target: gkeep_inbox.md
   timeout_secs: 300
   check_interval: 30m
+  sync: on
   future_key: ignored
 "#,
             Path::new("/config.yml"),
@@ -1722,8 +1728,40 @@ gkeep:
                 target: Some("gkeep_inbox.md".to_string()),
                 timeout_secs: Some(300),
                 check_interval: Some("30m".to_string()),
+                sync: Some(true),
             }
         );
+    }
+
+    #[test]
+    fn gkeep_sync_is_off_or_on() {
+        for (text, expected) in [
+            ("sync: on", Some(true)),
+            ("sync: \"off\"", Some(false)),
+            ("sync: ~", None),
+            ("email: a@b.c", None),
+        ] {
+            let settings = parse_gkeep_config(
+                &format!("gkeep:\n  {text}\n"),
+                Path::new("/config.yml"),
+            )
+            .expect("valid sync switch");
+            assert_eq!(settings.sync, expected, "{text}");
+        }
+        for text in ["sync: true", "sync: yes", "sync: 1", "sync: ON"] {
+            let error = parse_gkeep_config(
+                &format!("gkeep:\n  {text}\n"),
+                Path::new("/config.yml"),
+            )
+            .expect_err("anything else fails");
+            assert!(
+                error.message().contains(
+                    "gkeep.sync in /config.yml must be 'off' or 'on'"
+                ),
+                "{text}: {}",
+                error.message()
+            );
+        }
     }
 
     #[test]

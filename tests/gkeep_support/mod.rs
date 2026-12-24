@@ -310,7 +310,8 @@ pub(crate) fn git_check_ignore_quiet(vault: &Path, rel: &str) -> i32 {
 /// the call exit with that code and no output (an adapter crash); a
 /// `responses/<op>.sleep` file sleeps that many seconds first. A `media`
 /// call also copies every file staged under `media/` into the request's
-/// `out_dir`, as the real adapter downloads into it.
+/// `out_dir`, as the real adapter downloads into it. An op without a
+/// response is answered by the account of [`FakeAdapter::keep`], if any.
 pub(crate) struct FakeAdapter {
     root: PathBuf,
     path: PathBuf,
@@ -357,6 +358,62 @@ impl FakeAdapter {
             body,
         )
         .expect("write fake nth response");
+    }
+
+    /// Take back a response, so `op` asks the account of
+    /// [`FakeAdapter::keep`] again.
+    pub(crate) fn clear_response(&self, op: &str) {
+        let _ = fs::remove_file(
+            self.root.join("responses").join(format!("{op}.json")),
+        );
+    }
+
+    /// Hold `notes` as a small Keep account in one JSON file. `snapshot`
+    /// reads the file and later operations change it, so a test can run
+    /// several commands against one account. A canned response still wins.
+    pub(crate) fn keep(&self, account: &str, notes: Vec<serde_json::Value>) {
+        fs::write(self.root.join("keep.py"), KEEP_SCRIPT)
+            .expect("write the Keep script");
+        self.write_keep(&serde_json::json!({
+            "account": account,
+            "notes": notes,
+        }));
+    }
+
+    /// The account's notes, archived ones included.
+    pub(crate) fn keep_notes(&self) -> Vec<serde_json::Value> {
+        self.read_keep()["notes"]
+            .as_array()
+            .expect("the account has notes")
+            .clone()
+    }
+
+    /// Change one note of the account, as Bryan would on a phone.
+    pub(crate) fn edit_note(
+        &self,
+        id: &str,
+        edit: impl FnOnce(&mut serde_json::Value),
+    ) {
+        let mut keep = self.read_keep();
+        let note = keep["notes"]
+            .as_array_mut()
+            .expect("the account has notes")
+            .iter_mut()
+            .find(|note| note["id"] == id)
+            .unwrap_or_else(|| panic!("no note {id} in the account"));
+        edit(note);
+        self.write_keep(&keep);
+    }
+
+    fn read_keep(&self) -> serde_json::Value {
+        let text = fs::read_to_string(self.root.join("keep.json"))
+            .expect("read the account");
+        serde_json::from_str(&text).expect("the account is JSON")
+    }
+
+    fn write_keep(&self, keep: &serde_json::Value) {
+        fs::write(self.root.join("keep.json"), keep.to_string())
+            .expect("write the account");
     }
 
     /// Make `op` exit with `code` and no output (an adapter crash).
@@ -481,6 +538,63 @@ impl FakeAdapter {
     }
 }
 
+/// The account behind [`FakeAdapter::keep`].
+///
+/// A note's `shared` comes from its `collaborators` when it has that key.
+/// `null` stands for a cache that lost them, which the real adapter reports
+/// as shared.
+const KEEP_SCRIPT: &str = r#"
+import json, sys
+
+path = sys.argv[1]
+request = json.load(sys.stdin)
+with open(path) as file:
+    keep = json.load(file)
+
+
+def reply(body):
+    print(json.dumps(body))
+
+
+def snapshot():
+    notes = []
+    for note in keep["notes"]:
+        if note["archived"] and not request["include_archived"]:
+            continue
+        seen = dict(note)
+        if "collaborators" in seen:
+            people = seen.pop("collaborators")
+            seen["shared"] = people is None or bool(people)
+        notes.append(seen)
+    reply({"ok": True, "account": keep["account"], "notes": notes})
+
+
+def archive():
+    results = []
+    for target in request["notes"]:
+        note = next((n for n in keep["notes"] if n["id"] == target["id"]), None)
+        if note is None:
+            status = "missing"
+        elif note["content"] != target["expect"]:
+            status = "changed"
+        else:
+            note["archived"] = True
+            status = "archived"
+        results.append({"id": target["id"], "status": status})
+    with open(path, "w") as file:
+        json.dump(keep, file)
+    reply({"ok": True, "results": results})
+
+
+ops = {"snapshot": snapshot, "archive": archive}
+op = ops.get(request["op"])
+if op is None:
+    message = "fake Keep: no response for op " + request["op"]
+    reply({"ok": False, "error": {"kind": "protocol", "message": message}})
+else:
+    op()
+"#;
+
 fn fake_adapter_script(root: &Path) -> String {
     let quoted = root.to_string_lossy().replace('\'', "'\\''");
     format!(
@@ -511,6 +625,10 @@ fn fake_adapter_script(root: &Path) -> String {
          response=\"$ROOT/responses/$op.$n.json\"\n\
          [ -f \"$response\" ] || response=\"$ROOT/responses/$op.json\"\n\
          if [ -f \"$response\" ]; then cat \"$response\"; exit 0; fi\n\
+         if [ -f \"$ROOT/keep.json\" ]; then\n\
+         printf '%s' \"$request\" | python3 -I \"$ROOT/keep.py\" \"$ROOT/keep.json\"\n\
+         exit 0\n\
+         fi\n\
          printf '{{\"ok\":false,\"error\":{{\"kind\":\"protocol\",\
          \"message\":\"fake adapter: no response for op %s\"}}}}' \"$op\"\n"
     )

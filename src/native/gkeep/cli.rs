@@ -24,10 +24,11 @@ pub(crate) fn build_cli() -> ClapCommand {
              note into gkeep_inbox.md, or into the area or project note \
              its #+name tag names, as Obsidian tasks and archive each \
              note in Keep only after its current content is provably in \
-             the vault.",
+             the vault. A note that also has #sase is a task for an agent, \
+             and `bob gkeep sync` starts it.",
         )
         .after_help(
-            "Running `bob gkeep` with no command runs `bob gkeep list`.\n\nExamples:\n  bob gkeep                    Show both inboxes and what `pull` would do\n  bob gkeep list -s vault      Show only gkeep_inbox.md tasks (no network)\n  bob gkeep pull -d            Preview the exact Markdown a pull would write\n  bob gkeep pull -n            Write and verify tasks, but leave notes in Keep\n  bob gkeep pull               Write, verify, commit, then archive in Keep\n  bob gkeep pull -i 3f9c2e1    Pull one note by its REF from `bob gkeep list`\n  bob gkeep doctor             Diagnose credentials, adapter, and connectivity\n  bob gkeep status             Show the cached count a pull would take (no network)\n  bob gkeep status -r          Re-check Keep if it is due and allowed\n  bob gkeep login              One-time setup of the Keep master token\n\nEnvironment:\n  BOB_DIR            Bob vault root; defaults to ~/bob\n  BOB_CONFIG_FILE    gkeep config; defaults to ~/.config/bob/config.yml\n  BOB_GKEEP_ADAPTER  adapter executable replacing `uv run --script …`",
+            "Running `bob gkeep` with no command runs `bob gkeep list`.\n\nExamples:\n  bob gkeep                    Show both inboxes and what `pull` would do\n  bob gkeep list -s vault      Show only gkeep_inbox.md tasks (no network)\n  bob gkeep pull -d            Preview the exact Markdown a pull would write\n  bob gkeep pull -n            Write and verify tasks, but leave notes in Keep\n  bob gkeep pull               Write, verify, commit, then archive in Keep\n  bob gkeep pull -i 3f9c2e1    Pull one note by its REF from `bob gkeep list`\n  bob gkeep doctor             Diagnose credentials, adapter, and connectivity\n  bob gkeep status             Show the cached count a pull would take (no network)\n  bob gkeep status -r          Re-check Keep if it is due and allowed\n  bob gkeep sync -d            Preview the tasks a sync would hand to agents\n  bob gkeep login              One-time setup of the Keep master token\n\nEnvironment:\n  BOB_DIR            Bob vault root; defaults to ~/bob\n  BOB_CONFIG_FILE    gkeep config; defaults to ~/.config/bob/config.yml\n  BOB_GKEEP_ADAPTER  adapter executable replacing `uv run --script …`",
         )
         .disable_help_flag(true)
         .arg(all_arg())
@@ -42,6 +43,7 @@ pub(crate) fn build_cli() -> ClapCommand {
         .subcommand(migrate_tasks_command())
         .subcommand(pull_command())
         .subcommand(status_command())
+        .subcommand(sync_command())
 }
 
 fn doctor_command() -> ClapCommand {
@@ -182,7 +184,8 @@ fn status_command() -> ClapCommand {
              By default this reads only bob's cached Keep observation \
              (kept per host in bob's state directory) plus the target \
              note: no token read, no adapter, no network. `list`, `pull`, \
-             `doctor`, and `login` refresh that cache as a side effect.\n\n\
+             `sync`, `doctor`, and `login` refresh that cache as a side \
+             effect.\n\n\
              With -r/--refresh, bob runs at most one check that never \
              prompts: the token is read without a passphrase prompt, and \
              Keep is contacted only when bob's gates allow it (fresh \
@@ -207,6 +210,44 @@ fn status_command() -> ClapCommand {
 
 fn status_after_help() -> &'static str {
     "Examples:\n  bob gkeep status\n  bob gkeep status -f json\n  bob gkeep status -r\n  bob gkeep status -r -m 15m\n  bob gkeep status -r -m 0 -f json\n\nDurations for -m: 0, 90s, 15m, 2h.\n\nEnvironment:\n  BOB_DIR            Bob vault root; defaults to ~/bob\n  BOB_CONFIG_FILE    gkeep config; defaults to ~/.config/bob/config.yml\n  BOB_GKEEP_ADAPTER  adapter executable replacing `uv run --script …`"
+}
+
+fn sync_command() -> ClapCommand {
+    ClapCommand::new("sync")
+        .about(
+            "Hand Keep notes tagged #sase and #+name to agents, one task \
+             per note",
+        )
+        .long_about(
+            "Hand Keep notes tagged #sase and #+name to agents, one task \
+             per note.\n\n\
+             Each note becomes a task with #agent, a block ID, and its \
+             sase block in the area or project note its #+name names. The \
+             agent starts from that task. The note stays in Keep.\n\n\
+             A note is handed over once, ever, and only after two minutes \
+             without an edit. Shared, pinned, and archived notes are left \
+             alone, and so is a note that already has a task.\n\n\
+             Made for cron on the agents.writer host: other hosts and \
+             agents are refused, nothing prompts, and gkeep.sync has to be \
+             on. -i hands over one note while it is off.",
+        )
+        .disable_help_flag(true)
+        .arg(bob_dir_arg())
+        .arg(
+            dry_run_arg().help("Preview the exact Markdown a sync would write"),
+        )
+        .arg(human_format_arg())
+        .arg(help_arg())
+        .arg(id_arg().help(
+            "Hand over only this note, by its REF from `bob gkeep list` \
+             (or a full Keep id), even when gkeep.sync is off; repeatable",
+        ))
+        .arg(quiet_arg())
+        .after_help(sync_after_help())
+}
+
+fn sync_after_help() -> &'static str {
+    "Exit status is 0 when nothing went wrong, including a run that stopped early because gkeep.sync is off, another Bob run is busy, or Google is limiting requests. A network failure or a locked token exits 0 until it has lasted 15 minutes, then 1. A task that could not be written exits 1. A wrong host, an agent, or a bad config exits 2.\n\nExamples:\n  bob gkeep sync --dry-run\n  bob gkeep sync\n  bob gkeep sync -i 3f9c2e1\n  bob gkeep sync -d -i 3f9c2e1\n  bob gkeep sync -f json\n  bob gkeep sync -q\n\nEnvironment:\n  BOB_DIR            Bob vault root; defaults to ~/bob\n  BOB_CONFIG_FILE    gkeep config; defaults to ~/.config/bob/config.yml\n  BOB_GKEEP_ADAPTER  adapter executable replacing `uv run --script …`"
 }
 
 fn max_age_arg() -> Arg {
@@ -574,14 +615,7 @@ impl PullArgs {
             bob_dir: raw_bob_dir(matches),
             dry_run: matches.get_flag("dry-run"),
             format: HumanFormat::from_matches(matches),
-            id: matches
-                .get_many::<OsString>("id")
-                .map(|values| {
-                    values
-                        .map(|value| value.to_string_lossy().into_owned())
-                        .collect()
-                })
-                .unwrap_or_default(),
+            id: selected_ids(matches),
             include_pinned: matches.get_flag("include-pinned"),
             include_shared: matches.get_flag("include-shared"),
             limit: matches.get_one::<u64>("limit").copied(),
@@ -643,6 +677,43 @@ impl StatusArgs {
     /// Whether `-m 0` asks for a forced check.
     pub(crate) fn forced(&self) -> bool {
         self.max_age == Some(Duration::ZERO)
+    }
+}
+
+/// Typed `sync` arguments.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SyncArgs {
+    /// Vault root override before `BOB_DIR` fallback.
+    pub bob_dir: Option<PathBuf>,
+    /// Preview the exact Markdown without writing.
+    pub dry_run: bool,
+    /// Output format.
+    pub format: HumanFormat,
+    /// Selected notes: full Keep ids or REF prefixes; repeatable.
+    pub id: Vec<String>,
+    /// Print only errors.
+    pub quiet: bool,
+}
+
+impl SyncArgs {
+    pub(crate) fn from_matches(matches: &ArgMatches) -> Self {
+        Self {
+            bob_dir: raw_bob_dir(matches),
+            dry_run: matches.get_flag("dry-run"),
+            format: HumanFormat::from_matches(matches),
+            id: selected_ids(matches),
+            quiet: matches.get_flag("quiet"),
+        }
+    }
+
+    /// The vault root: `--bob-dir`, else `BOB_DIR` or `~/bob`.
+    pub(crate) fn bob_dir(&self) -> PathBuf {
+        self.bob_dir.clone().unwrap_or_else(bob_env::bob_dir)
+    }
+
+    /// The error-reporting format name.
+    pub(crate) fn error_format(&self) -> &'static str {
+        self.format.as_str()
     }
 }
 
@@ -758,6 +829,16 @@ impl LoginArgs {
                 .map(|value| value.to_string_lossy().into_owned()),
         }
     }
+}
+
+/// Every `-i` value, as typed.
+fn selected_ids(matches: &ArgMatches) -> Vec<String> {
+    matches
+        .get_many::<OsString>("id")
+        .into_iter()
+        .flatten()
+        .map(|value| value.to_string_lossy().into_owned())
+        .collect()
 }
 
 fn raw_bob_dir(matches: &ArgMatches) -> Option<PathBuf> {
@@ -917,6 +998,43 @@ mod tests {
         ));
         assert_eq!(args.max_age, Some(Duration::from_secs(900)));
         assert!(!args.forced());
+    }
+
+    #[test]
+    fn sync_args_pin_every_option() {
+        let args = SyncArgs::from_matches(&sub_matches_for(
+            &[
+                "bob gkeep",
+                "sync",
+                "-b",
+                "~/vault",
+                "-d",
+                "-f",
+                "json",
+                "-i",
+                "3f9c2e1",
+                "-i",
+                "full-id",
+                "-q",
+            ],
+            "sync",
+        ));
+        assert_eq!(args.bob_dir(), bob_env::home_dir().join("vault"));
+        assert!(args.dry_run);
+        assert_eq!(args.format, HumanFormat::Json);
+        assert_eq!(args.id, vec!["3f9c2e1", "full-id"]);
+        assert!(args.quiet);
+        assert_eq!(args.error_format(), "json");
+
+        let args = SyncArgs::from_matches(&sub_matches_for(
+            &["bob gkeep", "sync"],
+            "sync",
+        ));
+        assert_eq!(args.bob_dir(), bob_env::bob_dir());
+        assert!(!args.dry_run);
+        assert_eq!(args.format, HumanFormat::Human);
+        assert!(args.id.is_empty());
+        assert!(!args.quiet);
     }
 
     #[test]

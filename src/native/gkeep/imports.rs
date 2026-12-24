@@ -17,6 +17,10 @@
 //! `attachments` names every Keep attachment the import settled, with the
 //! vault copy when bob made one. It is optional: a receipt without it is an
 //! older import that cannot say which attachments it saw.
+//!
+//! `handoff` marks a task `bob gkeep sync` wrote for an agent. It is in the
+//! prepared record already, so a crash can never leave an armed task that
+//! no receipt knows. Older versions of bob ignore it.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -29,7 +33,9 @@ use std::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::native::vault_git::IgnoreQuiet;
+use crate::native::{
+    capture_block_ids::is_valid_block_id, vault_git::IgnoreQuiet,
+};
 
 /// Import-store schema version.
 pub(super) const SCHEMA_VERSION: u32 = 1;
@@ -79,6 +85,17 @@ impl ReceiptAttachment {
     }
 }
 
+/// The armed task `bob gkeep sync` wrote for a note's agent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Handoff {
+    /// The task's block ID, which names it wherever it moves.
+    pub(super) block_id: String,
+    /// The machine whose agent the task is for.
+    pub(super) machine: String,
+    /// When the task was written, in UTC.
+    pub(super) at: String,
+}
+
 /// One import entry: prepared (with intended block) or verified receipt.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct ImportEntry {
@@ -100,6 +117,9 @@ pub(super) struct ImportEntry {
     /// Every attachment the import settled; absent on older imports.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) attachments: Option<Vec<ReceiptAttachment>>,
+    /// Set when the task was written for an agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) handoff: Option<Handoff>,
 }
 
 impl ImportEntry {
@@ -331,6 +351,15 @@ fn validate_transaction(
                 validate_hex_digest(sha256, "attachment sha256")?;
             }
         }
+        if let Some(handoff) = &entry.handoff
+            && !is_valid_block_id('^', &handoff.block_id)
+        {
+            return Err(ImportsError::new(format!(
+                "import record {} has an invalid handoff block ID `{}`; repair or remove the file before pulling",
+                source.display(),
+                handoff.block_id
+            )));
+        }
         match entry.state {
             EntryState::Prepared => {
                 let Some(intended) = entry.intended.as_deref() else {
@@ -519,6 +548,18 @@ pub(super) fn has_verified_id(
             .iter()
             .any(|entry| entry.state == EntryState::Verified && entry.id == id)
     })
+}
+
+/// The verified receipt that says `id` was handed to an agent.
+pub(super) fn handoff_of<'a>(
+    files: &'a [(PathBuf, TransactionFile)],
+    id: &str,
+) -> Option<(&'a ImportEntry, &'a Handoff)> {
+    files
+        .iter()
+        .flat_map(|(_, file)| &file.entries)
+        .filter(|entry| entry.state == EntryState::Verified && entry.id == id)
+        .find_map(|entry| Some((entry, entry.handoff.as_ref()?)))
 }
 
 /// Every store file that holds a verified `(id, fp)` receipt. There can be
@@ -1049,6 +1090,7 @@ mod tests {
                 state: EntryState::Prepared,
                 dest_digest: None,
                 attachments: None,
+                handoff: None,
             }],
         };
         let dest =
@@ -1069,6 +1111,53 @@ mod tests {
         assert!(!has_verified(&reloaded, "note-1", "ffffffffffff"));
         assert!(is_completed(&reloaded[0].1));
         let _ = dest;
+    }
+
+    #[test]
+    fn a_handoff_survives_the_receipt_and_older_ones_have_none() {
+        let handoff = Handoff {
+            block_id: "rotate-relay".to_string(),
+            machine: "apollo".to_string(),
+            at: "2026-12-23T20:02:00Z".to_string(),
+        };
+        let dir = tempfile::tempdir().expect("temp");
+        let mut store = picture_store(ImportEntry {
+            handoff: Some(handoff.clone()),
+            state: EntryState::Prepared,
+            intended: Some("- [ ] #task Go ^rotate-relay".to_string()),
+            block_digest: block_digest("- [ ] #task Go ^rotate-relay"),
+            dest_digest: None,
+            ..picture_entry(None)
+        });
+        let file = &mut store[0].1;
+        let path = persist_prepared(dir.path(), file).expect("prepare");
+        // Only a finished import counts as a handoff.
+        let read = || read_all(dir.path()).expect("read");
+        assert!(handoff_of(&read(), "note-1").is_none());
+        file.entries[0].finalize(&"b".repeat(64));
+        persist_verified(&path, file).expect("verify");
+        let loaded = read();
+        let (entry, found) = handoff_of(&loaded, "note-1").expect("handoff");
+        assert_eq!(found, &handoff);
+        assert_eq!(entry.path, "gkeep_inbox.md");
+        assert!(handoff_of(&loaded, "note-2").is_none());
+
+        // An older receipt has no such field, and none is written for it.
+        let plain = serde_json::to_value(picture_entry(None)).expect("json");
+        assert!(plain.get("handoff").is_none());
+        let old: ImportEntry = serde_json::from_value(plain).expect("parse");
+        assert_eq!(old.handoff, None);
+
+        file.entries[0].handoff = Some(Handoff {
+            block_id: "not an id".to_string(),
+            ..handoff
+        });
+        let error = persist_verified(&path, file).expect_err("invalid ID");
+        assert!(
+            error.message.contains("invalid handoff block ID"),
+            "{}",
+            error.message
+        );
     }
 
     #[test]
@@ -1101,6 +1190,7 @@ mod tests {
             state: EntryState::Verified,
             dest_digest: Some("b".repeat(64)),
             attachments,
+            handoff: None,
         }
     }
 

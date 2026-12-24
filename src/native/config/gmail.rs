@@ -399,60 +399,32 @@ fn parse_sync(
         inbox: optional_string("sync.inbox", get("inbox"), path)?,
         route_prefixes: parse_route_prefixes(get("route_prefixes"), path)?,
         reply_wait_days: parse_reply_wait_days(get("reply_wait_days"), path)?,
-        archive: parse_archive_mode(get("archive"), path)?,
-        reopen: parse_reopen_mode(get("reopen"), path)?,
+        archive: parse_off_on("gmail.sync.archive", get("archive"), path)?,
+        reopen: parse_off_on("gmail.sync.reopen", get("reopen"), path)?,
         archive_label: parse_archive_label(get("archive_label"), path)?,
         archive_max: parse_archive_max(get("archive_max"), path)?,
     }))
 }
 
-/// `gmail.sync.archive` accepts only the explicit strings `off` and `on`.
-fn parse_archive_mode(
+/// A switch that accepts only the explicit strings `off` and `on`. `key` is
+/// the full key an error names, such as `gmail.sync.archive`.
+pub(super) fn parse_off_on(
+    key: &str,
     value: Option<serde_yaml::Value>,
     path: &Path,
 ) -> Result<Option<bool>, ConfigError> {
     let Some(value) = value else {
         return Ok(None);
     };
-    if value.is_null() {
-        return Ok(None);
-    }
-    let invalid = || {
-        ConfigError::Invalid(format!(
-            "gmail.sync.archive in {} must be 'off' or 'on'; got {}",
-            path.display(),
-            render_scalar(&value)
-        ))
-    };
     match &value {
+        serde_yaml::Value::Null => Ok(None),
         serde_yaml::Value::String(value) if value == "off" => Ok(Some(false)),
         serde_yaml::Value::String(value) if value == "on" => Ok(Some(true)),
-        _ => Err(invalid()),
-    }
-}
-
-/// `gmail.sync.reopen` accepts only the explicit strings `off` and `on`.
-fn parse_reopen_mode(
-    value: Option<serde_yaml::Value>,
-    path: &Path,
-) -> Result<Option<bool>, ConfigError> {
-    let Some(value) = value else {
-        return Ok(None);
-    };
-    if value.is_null() {
-        return Ok(None);
-    }
-    let invalid = || {
-        ConfigError::Invalid(format!(
-            "gmail.sync.reopen in {} must be 'off' or 'on'; got {}",
+        _ => Err(ConfigError::Invalid(format!(
+            "{key} in {} must be 'off' or 'on'; got {}",
             path.display(),
             render_scalar(&value)
-        ))
-    };
-    match &value {
-        serde_yaml::Value::String(value) if value == "off" => Ok(Some(false)),
-        serde_yaml::Value::String(value) if value == "on" => Ok(Some(true)),
-        _ => Err(invalid()),
+        ))),
     }
 }
 

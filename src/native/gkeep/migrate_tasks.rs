@@ -141,7 +141,7 @@ fn acquire_pull_lock() -> Result<File, GkeepError> {
         Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
             Err(GkeepError::runtime(
                 "lock",
-                "another bob gkeep pull is already running".into(),
+                "another bob gkeep pull or sync is already running".into(),
             ))
         }
         Err(error) => Err(GkeepError::runtime(
@@ -2052,6 +2052,7 @@ fn apply_file_plan(
                 state: EntryState::Prepared,
                 dest_digest: None,
                 attachments: None,
+                handoff: None,
             });
         }
     }

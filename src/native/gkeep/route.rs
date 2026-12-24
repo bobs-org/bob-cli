@@ -84,6 +84,14 @@ impl NoteRoute {
         }
     }
 
+    /// The machine the note names, or `None` for the default one.
+    pub(super) fn machine(&self) -> Option<&str> {
+        match self {
+            Self::To(to) => to.machine.as_deref(),
+            Self::Plain { .. } | Self::Problem(_) => None,
+        }
+    }
+
     /// What a report should add about a filed note's tags: a problem, an
     /// agent that a pull does not start, or a tag that does nothing.
     pub(super) fn remark(&self) -> Option<String> {
@@ -112,13 +120,7 @@ impl NoteRoute {
         Some(match self {
             Self::Plain { hint: None } => return None,
             Self::Plain { .. } => json!({"hint": hint}),
-            Self::Problem(problem) => json!({
-                "problem": {
-                    "kind": problem.kind.as_str(),
-                    "title": problem.title,
-                    "hint": problem.hint,
-                },
-            }),
+            Self::Problem(problem) => json!({"problem": problem.json()}),
             Self::To(to) => {
                 let mut value = json!({
                     "note": to.parent.label,

@@ -22,7 +22,7 @@ use serde_json::json;
 
 use super::{
     adapter::{AdapterClient, Credentials},
-    batch::{self, Batch, BatchWriter, RecoveryScope, WriteItem},
+    batch::{self, BatchWriter, Failures, RecoveryScope, WriteItem},
     config::GkeepConfig,
     images::Pictures,
     imports,
@@ -168,13 +168,13 @@ pub(super) fn pull_lock_path() -> PathBuf {
     bob_env::bob_cli_state_dir().join("gkeep").join("pull.lock")
 }
 
-fn journal_path() -> PathBuf {
+pub(super) fn journal_path() -> PathBuf {
     bob_env::bob_cli_state_dir()
         .join("gkeep")
         .join("journal.jsonl")
 }
 
-fn current_ts() -> String {
+pub(super) fn current_ts() -> String {
     ui::now_utc().format("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
@@ -292,52 +292,6 @@ impl Outcome {
     }
 }
 
-/// Destinations this run could not write, and the Keep notes left behind
-/// because of them. The other destinations went ahead.
-#[derive(Debug, Default)]
-struct Failures {
-    destinations: Vec<(String, GkeepError)>,
-    /// Keep id to its entry in `destinations`.
-    notes: BTreeMap<String, usize>,
-}
-
-impl Failures {
-    fn add(
-        &mut self,
-        dest: String,
-        notes: impl IntoIterator<Item = String>,
-        error: GkeepError,
-    ) {
-        let index = self.destinations.len();
-        self.destinations.push((dest, error));
-        self.notes.extend(notes.into_iter().map(|id| (id, index)));
-    }
-
-    /// Whether an earlier failure keeps this note from being written to
-    /// `dest`. If so, the note is recorded as left behind.
-    fn holds(&mut self, id: &str, dest: &str) -> bool {
-        if self.notes.contains_key(id) {
-            return true;
-        }
-        let failed = self
-            .destinations
-            .iter()
-            .position(|(failed, _)| failed == dest);
-        if let Some(index) = failed {
-            self.notes.insert(id.to_string(), index);
-        }
-        failed.is_some()
-    }
-
-    fn of(&self, id: &str) -> Option<&(String, GkeepError)> {
-        Some(&self.destinations[*self.notes.get(id)?])
-    }
-
-    fn errors(&self) -> impl Iterator<Item = &GkeepError> {
-        self.destinations.iter().map(|(_, error)| error)
-    }
-}
-
 pub(crate) fn run(args: &PullArgs) -> i32 {
     pull(args).unwrap_or_else(|error| {
         ui::report_error("pull", &error, args.error_format())
@@ -355,7 +309,12 @@ fn pull(args: &PullArgs) -> Result<i32, GkeepError> {
     let _pull_guard = if args.dry_run {
         None
     } else {
-        Some(acquire_pull_lock()?)
+        Some(acquire_pull_lock()?.ok_or_else(|| {
+            GkeepError::runtime(
+                "lock",
+                "another bob gkeep pull or sync is already running".to_string(),
+            )
+        })?)
     };
 
     // Resolve config, token, adapter, then snapshot Keep.
@@ -485,6 +444,7 @@ fn pull(args: &PullArgs) -> Result<i32, GkeepError> {
             outcome.written.extend(items);
         }
         batch::refuse_agent_requests(
+            "pull",
             "",
             &batch::joined_markdown(&outcome.written),
         )?;
@@ -583,7 +543,7 @@ fn write_vault(
     let bob_dir = run.bob_dir;
     let mut recovery = batch::recover(
         bob_dir,
-        RecoveryScope::Pull { writing },
+        RecoveryScope::Import { writing },
         &note_tasks::read_settings(bob_dir),
     )?;
     if let Some(child_env) = git {
@@ -610,11 +570,11 @@ fn write_vault(
     // points at a missing file. Dropping this guard removes the ones no
     // note links in the end.
     let mut saved = outcome.pictures.save(bob_dir, &outcome.plan);
-    let writer = BatchWriter::new(bob_dir, git);
+    let writer = BatchWriter::new("pull", bob_dir, git);
     let mut batches = Vec::new();
     for (dest, planned) in group_writes(outcome) {
-        let written = writer.write(&dest, &mut saved, |indent| {
-            render_writes(outcome, &dest, &planned, indent)
+        let written = writer.write(&dest, &mut saved, |_, indent| {
+            Ok(render_writes(outcome, &dest, &planned, indent))
         });
         match written {
             Ok(batch) => batches.push(batch),
@@ -629,51 +589,26 @@ fn write_vault(
     // One scoped commit holds every batch plus what an earlier run verified
     // but never committed. Other dirty or staged files remain untouched. A
     // failed commit leaves Keep untouched.
-    if let Some(child_env) = git {
-        if !batches.is_empty() {
-            batch::fail_if_injected(
-                "BOB_GKEEP_TEST_FAIL_AFTER_COMMIT",
-                &outcome.target,
-            )?;
-        }
-        let count: usize =
-            batches.iter().map(|batch| batch.written.len()).sum();
-        let message = if count == 0 {
-            "bob gkeep pull: recover verified imports".to_string()
-        } else {
-            format!("bob gkeep pull: {count} notes from Google Keep")
-        };
-        let settled = outcome
-            .plan
-            .notes
-            .iter()
-            .map(|planned| &planned.note)
-            .filter(|note| outcome.failures.of(&note.id).is_none());
-        outcome.commit = batch::commit_imports(
-            bob_dir,
-            child_env,
-            &message,
-            &read_store(bob_dir)?,
-            settled,
-            batches.iter().flat_map(Batch::paths),
-        )
-        .inspect_err(|_| {
-            // This error is the whole report, so name the others here.
-            for error in outcome.failures.errors() {
-                eprintln!("bob gkeep pull: {}", error.message());
-            }
-        })?;
-        if outcome.commit.is_some() {
-            batches.retain(|batch| {
-                let Err(error) = writer.confirm_committed(batch) else {
-                    return true;
-                };
-                let ids = batch.written.iter().map(|item| item.note.id.clone());
-                outcome.failures.add(batch.dest.clone(), ids, error);
-                false
-            });
-        }
-    }
+    let count: usize = batches.iter().map(|batch| batch.written.len()).sum();
+    let message = if count == 0 {
+        "bob gkeep pull: recover verified imports".to_string()
+    } else {
+        format!("bob gkeep pull: {count} notes from Google Keep")
+    };
+    let settled: BTreeSet<(&str, String)> = outcome
+        .plan
+        .notes
+        .iter()
+        .map(|planned| &planned.note)
+        .filter(|note| outcome.failures.of(&note.id).is_none())
+        .map(|note| (note.id.as_str(), note.content.fingerprint()))
+        .collect();
+    outcome.commit = writer.commit(
+        &message,
+        &mut batches,
+        |entry| settled.contains(&(entry.id.as_str(), entry.fp.clone())),
+        &mut outcome.failures,
+    )?;
     let mut unverified = Vec::new();
     for batch in batches {
         outcome.written.extend(batch.written);
@@ -682,13 +617,13 @@ fn write_vault(
     Ok(unverified)
 }
 
-fn scan_ledger(bob_dir: &Path) -> Result<Ledger, GkeepError> {
+pub(super) fn scan_ledger(bob_dir: &Path) -> Result<Ledger, GkeepError> {
     Ledger::scan(bob_dir).map_err(|error| {
         GkeepError::runtime("vault", format!("scan the vault ledger: {error}"))
     })
 }
 
-fn read_store(bob_dir: &Path) -> Result<imports::Store, GkeepError> {
+pub(super) fn read_store(bob_dir: &Path) -> Result<imports::Store, GkeepError> {
     imports::read_all(bob_dir).map_err(|error| {
         GkeepError::runtime(
             "vault",
@@ -697,7 +632,7 @@ fn read_store(bob_dir: &Path) -> Result<imports::Store, GkeepError> {
     })
 }
 
-fn read_journal() -> Result<Journal, GkeepError> {
+pub(super) fn read_journal() -> Result<Journal, GkeepError> {
     Journal::read(&journal_path()).map_err(|error| {
         GkeepError::runtime("vault", format!("read the gkeep journal: {error}"))
     })
@@ -706,7 +641,7 @@ fn read_journal() -> Result<Journal, GkeepError> {
 /// Whether the vault is a Git worktree. When `git` cannot be started, only
 /// vaults that really are repos fail: without a `.git` ancestor the vault
 /// simply is not a worktree.
-fn is_git_worktree(
+pub(super) fn is_git_worktree(
     bob_dir: &Path,
     child_env: &ob::ChildEnv,
 ) -> Result<bool, GkeepError> {
@@ -817,11 +752,12 @@ fn render_write(
         dest: dest.to_string(),
         markdown: block.with_lead_rows(&route.lead_rows(indent)),
         attachments: outcome.pictures.receipt(&planned.note),
+        handoff: None,
     }
 }
 
 /// A note's own indent unit, or a tab when it can't be read.
-fn note_indent(path: &Path) -> &'static str {
+pub(super) fn note_indent(path: &Path) -> &'static str {
     fs::read(path)
         .ok()
         .and_then(|bytes| {
@@ -1355,7 +1291,9 @@ fn shell_quote_clip_url(url: &str) -> String {
 const PULL_LOCK_RETRY: Duration = Duration::from_secs(2);
 const PULL_LOCK_STEP: Duration = Duration::from_millis(100);
 
-fn acquire_pull_lock() -> Result<File, GkeepError> {
+/// Take the per-host lock that keeps two Keep imports apart, or `None` when
+/// another run holds it.
+pub(super) fn acquire_pull_lock() -> Result<Option<File>, GkeepError> {
     let path = pull_lock_path();
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
@@ -1383,13 +1321,10 @@ fn acquire_pull_lock() -> Result<File, GkeepError> {
     let start = Instant::now();
     loop {
         match file.try_lock_exclusive() {
-            Ok(()) => return Ok(file),
+            Ok(()) => return Ok(Some(file)),
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                 if start.elapsed() >= PULL_LOCK_RETRY {
-                    return Err(GkeepError::runtime(
-                        "lock",
-                        "another bob gkeep pull is already running".to_string(),
-                    ));
+                    return Ok(None);
                 }
                 std::thread::sleep(PULL_LOCK_STEP);
             }
@@ -1607,27 +1542,14 @@ fn append_journal(
     adapter_crashed: bool,
 ) {
     let ts = current_ts();
-    let record =
-        |event, note: &KeepNote, path: String, status: Option<&str>| {
-            JournalRecord {
-                ts: ts.clone(),
-                event,
-                id: note.id.clone(),
-                ref_: note_ref(&note.id),
-                fp: note.content.fingerprint(),
-                path,
-                commit: outcome.commit.clone(),
-                status: status.map(str::to_string),
-                url: None,
-                parent: None,
-            }
-        };
+    let record = |event, note: &KeepNote, path: String| {
+        JournalRecord::of_note(&ts, event, note, path, outcome.commit.clone())
+    };
     let mut records: Vec<JournalRecord> = outcome
         .written
         .iter()
         .map(|item| {
-            let path = item.dest.clone();
-            record(JournalEvent::Written, &item.note, path, None)
+            record(JournalEvent::Written, &item.note, item.dest.clone())
         })
         .collect();
     if !adapter_crashed {
@@ -1640,9 +1562,10 @@ fn append_journal(
             } else {
                 JournalEvent::ArchiveRefused
             };
-            let path = outcome.destination(planned);
-            let status = Some(status.as_str());
-            records.push(record(event, &planned.note, path, status));
+            records.push(JournalRecord {
+                status: Some(status.as_str().to_string()),
+                ..record(event, &planned.note, outcome.destination(planned))
+            });
         }
     }
     if records.is_empty() {
@@ -1794,7 +1717,7 @@ fn hint_held_notes(held: usize) {
     }
 }
 
-fn truncate_title(title: &str) -> String {
+pub(super) fn truncate_title(title: &str) -> String {
     let available = style::terminal_width().saturating_sub(40).max(20);
     style::truncate(title, available)
 }
@@ -2456,7 +2379,9 @@ mod tests {
             drop(probe);
         });
         let started = Instant::now();
-        let guard = acquire_pull_lock().expect("retries past the probe");
+        let guard = acquire_pull_lock()
+            .expect("retries past the probe")
+            .expect("nothing else holds the lock");
         assert!(started.elapsed() >= Duration::from_millis(300));
         releaser.join().expect("releaser thread");
         drop(guard);

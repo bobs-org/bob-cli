@@ -697,6 +697,7 @@ fn public_help_surfaces_do_not_list_long_only_options() {
         (&["gkeep", "list", "--help"], "bob gkeep list --help"),
         (&["gkeep", "login", "--help"], "bob gkeep login --help"),
         (&["gkeep", "pull", "--help"], "bob gkeep pull --help"),
+        (&["gkeep", "sync", "--help"], "bob gkeep sync --help"),
         (&["gcal", "--help"], "bob gcal --help"),
         (
             &["gcal", "calendars", "--help"],

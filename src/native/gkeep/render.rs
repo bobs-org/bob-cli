@@ -5,12 +5,17 @@
 //! note is normalized and escaped before it reaches the vault. See the
 //! epic plan's Rendering section for the full contract.
 
+use std::ops::Range;
+
 use chrono::Timelike;
 use regex::Regex;
 
 use super::model::{Attachment, AttachmentKind, KeepNote};
 use crate::native::task_text_escape::escape_child_text;
-use crate::native::{agent_tags, capture, env as bob_env, task_text_escape};
+use crate::native::{
+    agent_tags::{self, AGENT_TAG},
+    capture, env as bob_env, task_text_escape,
+};
 
 /// One rendered Keep note as a vault task block.
 ///
@@ -18,9 +23,33 @@ use crate::native::{agent_tags, capture, env as bob_env, task_text_escape};
 /// has no trailing newline; the caller (`pull`) joins blocks.
 pub(super) struct RenderedBlock {
     pub(super) markdown: String,
+    /// The note's own words on the task line, ahead of its 💡 link.
+    title: Range<usize>,
 }
 
 impl RenderedBlock {
+    /// The block as a task an agent may start: a live `#agent` after the
+    /// title, and `block_id` closing the task line.
+    pub(super) fn armed(mut self, block_id: &str) -> Self {
+        let line_end = self.markdown.find('\n').unwrap_or(self.markdown.len());
+        let tagged = |at: usize| {
+            let line = &self.markdown[..line_end];
+            let (before, after) = line.split_at(at);
+            if at == self.title.start {
+                format!("{before}{AGENT_TAG} {after} ^{block_id}")
+            } else {
+                format!("{before} {AGENT_TAG}{after} ^{block_id}")
+            }
+        };
+        // Markup that a title opens and never closes can swallow a tag that
+        // follows it. Nothing comes before a tag at the title's start.
+        let line = Some(tagged(self.title.end))
+            .filter(|line| agent_tags::request_mode(line).is_some())
+            .unwrap_or_else(|| tagged(self.title.start));
+        self.markdown.replace_range(..line_end, &line);
+        self
+    }
+
     /// The block with `rows` directly under its task line, ahead of every
     /// child that came from the note.
     pub(super) fn with_lead_rows(self, rows: &[String]) -> String {
@@ -120,7 +149,7 @@ where
         crate::native::highlights_ref::youtube::format_timestamp(seconds);
     let moment_link = format!("[{stamp}]({timestamped_url})");
     let note_title = normalize_body(&note.content.title);
-    let mut task_text = if !note_title.is_empty()
+    let title = if !note_title.is_empty()
         && !crate::native::highlights_ref::target::looks_like_url(&note_title)
     {
         format!(
@@ -130,19 +159,7 @@ where
     } else {
         format!("Watch {wikilink} ({moment_link})")
     };
-    if revision {
-        task_text.push_str(" · revised");
-    }
-    if let Some(url) = note.url.as_deref().filter(|url| !url.trim().is_empty())
-    {
-        task_text.push_str(&format!(
-            " [💡]({} \"Open in Google Keep\")",
-            encode_source_url(url),
-        ));
-    }
-    let (created, birth) = created_in(note, tz);
-    let task_line =
-        capture::format_task_line(&task_text, &created, birth, None, None);
+    let (task_line, title) = task_line(note, title, revision, tz);
 
     let mut lines = vec![task_line, format!("{indent}- {timestamped_url}")];
     if let Some(labels) = label_child(note) {
@@ -151,7 +168,39 @@ where
 
     RenderedBlock {
         markdown: lines.join("\n"),
+        title,
     }
+}
+
+/// The task line for `note`, and where its title sits in it. `title` is
+/// already escaped.
+fn task_line<Tz: chrono::TimeZone>(
+    note: &KeepNote,
+    mut title: String,
+    revision: bool,
+    tz: &Tz,
+) -> (String, Range<usize>)
+where
+    Tz::Offset: std::fmt::Display,
+{
+    if revision {
+        title.push_str(" · revised");
+    }
+    let link =
+        note.url
+            .as_deref()
+            .filter(|url| !url.trim().is_empty())
+            .map_or_else(String::new, |url| {
+                format!(
+                    " [💡]({} \"Open in Google Keep\")",
+                    encode_source_url(url),
+                )
+            });
+    let text = format!("{title}{link}");
+    let (created, birth) = created_in(note, tz);
+    let line = capture::format_task_line(&text, &created, birth, None, None);
+    let start = line.find(&text).unwrap_or(0);
+    (line, start..start + title.len())
 }
 
 /// Date Keep notes in Bob's day: the config `timezone`, else the host zone.
@@ -189,20 +238,8 @@ where
     Tz::Offset: std::fmt::Display,
 {
     let (title_raw, consumed_first_line) = raw_title(note);
-    let mut task_text = escape_task_text(&title_raw);
-    if revision {
-        task_text.push_str(" · revised");
-    }
-    if let Some(url) = note.url.as_deref().filter(|url| !url.trim().is_empty())
-    {
-        task_text.push_str(&format!(
-            " [💡]({} \"Open in Google Keep\")",
-            encode_source_url(url),
-        ));
-    }
-    let (created, birth) = created_in(note, tz);
-    let task_line =
-        capture::format_task_line(&task_text, &created, birth, None, None);
+    let (task_line, title) =
+        task_line(note, escape_task_text(&title_raw), revision, tz);
 
     let child_prefix = indent.to_string();
     let grandchild_prefix = format!("{indent}{indent}");
@@ -236,6 +273,7 @@ where
 
     RenderedBlock {
         markdown: lines.join("\n"),
+        title,
     }
 }
 
@@ -1233,6 +1271,47 @@ mod tests {
         assert_eq!(escape_task_text("(#task)"), "(#task)");
         assert_eq!(escape_task_text("a^b"), "a^b");
         assert_eq!(escape_task_text("trailing ^"), "trailing ^");
+    }
+
+    #[test]
+    fn an_armed_task_is_live_whatever_its_title_opens() {
+        let live = |title: &str, url: Option<&str>| {
+            let mut note = test_note();
+            note.content.title = title.to_string();
+            note.content.text = "A child".to_string();
+            note.url = url.map(str::to_string);
+            let block =
+                render_note_in(&note, "\t", false, &[], None, &chrono::Utc)
+                    .armed("go");
+            let (line, children) =
+                block.markdown.split_once('\n').expect("children");
+            assert_eq!(agent_tags::request_mode(line), Some("agent"), "{line}");
+            assert!(line.starts_with("- [ ] #task "), "{line}");
+            assert!(line.ends_with(" ^go"), "{line}");
+            assert_eq!(line.matches(AGENT_TAG).count(), 1, "{line}");
+            assert_eq!(children, "\t- A child");
+            line.to_string()
+        };
+        let url = Some("https://keep.google.com/u/0/#NOTE/note-abc-1");
+        assert!(live("Call the dentist", url)
+            .starts_with("- [ ] #task Call the dentist #agent [💡]("));
+        assert!(live("Call the dentist", None)
+            .starts_with("- [ ] #task Call the dentist #agent [created_at"));
+        for title in [
+            "Read [the notes",
+            "Read [[the notes",
+            "Read `the notes",
+            "Read ``the notes",
+            "Read <!-- the notes",
+            "Read %% the notes",
+            "Read $the notes",
+            "Read the notes \\",
+            "Read the notes]",
+            "Lies die Notizen über 💡",
+        ] {
+            live(title, url);
+            live(title, None);
+        }
     }
 
     #[test]

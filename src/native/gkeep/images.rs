@@ -93,7 +93,7 @@ impl PictureFailure {
     }
 }
 
-/// Why a pull writes nothing for a note and leaves it in Keep.
+/// Why a pull or a sync writes nothing for a note and leaves it in Keep.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct PictureHold {
     count: usize,
@@ -104,11 +104,12 @@ pub(super) struct PictureHold {
 impl PictureHold {
     /// The report row: what failed and what happens next.
     pub(super) fn row(&self) -> String {
-        format!(
-            "{} ({}) · left in Keep for the next pull",
-            self.headline(),
-            self.kind
-        )
+        format!("{} · left in Keep for the next pull", self.reason())
+    }
+
+    /// What failed, without what to do about it.
+    pub(super) fn reason(&self) -> String {
+        format!("{} ({})", self.headline(), self.kind)
     }
 
     /// One line that stands alone, naming the way out.

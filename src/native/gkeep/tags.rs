@@ -17,6 +17,8 @@
 
 use std::{borrow::Cow, ops::Range};
 
+use serde_json::{json, Value};
+
 use super::model::{AttachmentKind, KeepContent, KeepItem, KeepNote};
 use super::render::{is_normalized_blank, strip_bullet_marker};
 use crate::native::capture::is_route_token;
@@ -31,6 +33,16 @@ pub(super) enum TagRead {
     Tagged(NoteTags),
     /// The tags contradict each other.
     Problem { agent: bool, problem: TagProblem },
+}
+
+impl TagRead {
+    /// Whether the note has `#sase`: it asks for an agent.
+    pub(super) fn agent(&self) -> bool {
+        match self {
+            Self::Plain { agent, .. } | Self::Problem { agent, .. } => *agent,
+            Self::Tagged(tags) => tags.agent,
+        }
+    }
 }
 
 /// One note's tags, with the note split around them.
@@ -96,6 +108,8 @@ pub(super) enum TagProblemKind {
     Apart,
     UnknownMachine,
     NoTask,
+    /// The tags are fine, but the note was filed before they were added.
+    AlreadyTask,
 }
 
 impl TagProblemKind {
@@ -110,6 +124,7 @@ impl TagProblemKind {
             Self::Apart => "apart",
             Self::UnknownMachine => "unknown_machine",
             Self::NoTask => "no_task",
+            Self::AlreadyTask => "already_task",
         }
     }
 }
@@ -134,6 +149,15 @@ impl TagProblem {
             title: title.into(),
             hint: hint.into(),
         }
+    }
+
+    /// The problem as every JSON report has it.
+    pub(super) fn json(&self) -> Value {
+        json!({
+            "kind": self.kind.as_str(),
+            "title": self.title,
+            "hint": self.hint,
+        })
     }
 }
 

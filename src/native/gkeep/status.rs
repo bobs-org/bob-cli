@@ -84,7 +84,7 @@ pub(super) struct Clock {
 }
 
 impl Clock {
-    fn current() -> Self {
+    pub(super) fn current() -> Self {
         let now = ui::now_utc();
         let local = bob_env::current_datetime();
         let date = local.date();
@@ -376,7 +376,8 @@ fn pull_busy() -> bool {
     lock_taken(&pull_lock_path())
 }
 
-fn check_lock_taken() -> bool {
+/// Whether a `bob gkeep status -r` is asking Keep right now.
+pub(super) fn check_lock_taken() -> bool {
     lock_taken(&status_dir().join("status-check.lock"))
 }
 

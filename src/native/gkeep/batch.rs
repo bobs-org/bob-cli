@@ -18,14 +18,16 @@ use std::{
 use super::{
     images::{self, SavedPictures},
     imports::{
-        self, EntryState, ImportEntry, ReceiptAttachment, Store,
+        self, EntryState, Handoff, ImportEntry, ReceiptAttachment, Store,
         TransactionFile,
     },
+    ledger,
     model::KeepNote,
+    render::encode_source_url,
     GkeepError,
 };
 use crate::native::{
-    agent_tags, capture, env as bob_env, note_tasks, ob,
+    agent_tags, capture, collect_done, env as bob_env, note_tasks, ob,
     task_settle::SettleContext,
 };
 
@@ -39,6 +41,8 @@ pub(super) struct WriteItem {
     pub(super) markdown: String,
     /// What the receipt will say about the note's attachments.
     pub(super) attachments: Option<Vec<ReceiptAttachment>>,
+    /// Set when the task is for an agent to start.
+    pub(super) handoff: Option<Handoff>,
 }
 
 /// Task blocks as one insertion.
@@ -50,8 +54,56 @@ pub(super) fn joined_markdown(items: &[WriteItem]) -> String {
         .join("\n")
 }
 
+/// Destinations a run could not write, and the Keep notes left behind
+/// because of them. The other destinations went ahead.
+#[derive(Debug, Default)]
+pub(super) struct Failures {
+    destinations: Vec<(String, GkeepError)>,
+    /// Keep id to its entry in `destinations`.
+    notes: BTreeMap<String, usize>,
+}
+
+impl Failures {
+    pub(super) fn add(
+        &mut self,
+        dest: String,
+        notes: impl IntoIterator<Item = String>,
+        error: GkeepError,
+    ) {
+        let index = self.destinations.len();
+        self.destinations.push((dest, error));
+        self.notes.extend(notes.into_iter().map(|id| (id, index)));
+    }
+
+    /// Whether an earlier failure keeps this note from being written to
+    /// `dest`. If so, the note is recorded as left behind.
+    pub(super) fn holds(&mut self, id: &str, dest: &str) -> bool {
+        if self.notes.contains_key(id) {
+            return true;
+        }
+        let failed = self
+            .destinations
+            .iter()
+            .position(|(failed, _)| failed == dest);
+        if let Some(index) = failed {
+            self.notes.insert(id.to_string(), index);
+        }
+        failed.is_some()
+    }
+
+    pub(super) fn of(&self, id: &str) -> Option<&(String, GkeepError)> {
+        Some(&self.destinations[*self.notes.get(id)?])
+    }
+
+    pub(super) fn errors(&self) -> impl Iterator<Item = &GkeepError> {
+        self.destinations.iter().map(|(_, error)| error)
+    }
+}
+
 /// Writes batches into one vault. The caller holds the vault lock.
 pub(super) struct BatchWriter<'a> {
+    /// The `bob gkeep` subcommand, for messages.
+    command: &'static str,
     bob_dir: &'a Path,
     /// Set when the run commits what it writes.
     git: Option<&'a ob::ChildEnv>,
@@ -83,10 +135,12 @@ impl Batch {
 
 impl<'a> BatchWriter<'a> {
     pub(super) fn new(
+        command: &'static str,
         bob_dir: &'a Path,
         git: Option<&'a ob::ChildEnv>,
     ) -> Self {
         Self {
+            command,
             bob_dir,
             git,
             settings: note_tasks::read_settings(bob_dir),
@@ -94,8 +148,9 @@ impl<'a> BatchWriter<'a> {
         }
     }
 
-    /// Write `render`'s tasks into `dest`. It is called with the note's own
-    /// indent unit, and again when the note changed before the swap.
+    /// Write `render`'s tasks into `dest`. It is called with the note's
+    /// contents and indent unit, and again when the note changed before the
+    /// swap.
     ///
     /// On an error nothing in the batch counts as written. What did reach
     /// the disk is settled by the next [`recover`]. Pictures the note now
@@ -104,7 +159,7 @@ impl<'a> BatchWriter<'a> {
         &self,
         dest: &str,
         pictures: &mut SavedPictures,
-        render: impl Fn(&str) -> Vec<WriteItem>,
+        render: impl Fn(&str, &str) -> Result<Vec<WriteItem>, GkeepError>,
     ) -> Result<Batch, GkeepError> {
         let path = self.bob_dir.join(dest);
         let (mut receipt, mut file, items) =
@@ -172,7 +227,7 @@ impl<'a> BatchWriter<'a> {
         dest: &str,
         path: &Path,
         pictures: &mut SavedPictures,
-        render: impl Fn(&str) -> Vec<WriteItem>,
+        render: impl Fn(&str, &str) -> Result<Vec<WriteItem>, GkeepError>,
     ) -> Result<(PreparedReceipt, TransactionFile, Vec<WriteItem>), GkeepError>
     {
         let mut before = fs::read(path).map_err(|error| {
@@ -188,9 +243,9 @@ impl<'a> BatchWriter<'a> {
             let indent =
                 capture::dominant_indent_unit(&capture::line_spans(&text))
                     .unwrap_or("\t");
-            let items = render(indent);
+            let items = render(&text, indent)?;
             let after = self.insert(dest, &text, &items);
-            refuse_agent_requests(&text, &after)?;
+            refuse_agent_requests(self.command, &text, &after)?;
             let file = TransactionFile {
                 schema_version: imports::SCHEMA_VERSION,
                 // A retry describes the same batch again.
@@ -252,10 +307,11 @@ impl<'a> BatchWriter<'a> {
             }
             let _ = fs::remove_file(&temp);
             if retry {
+                let command = self.command;
                 return Err(GkeepError::runtime(
                     "conflict",
                     format!(
-                        "the target note {dest} changed during pull; re-run `bob gkeep pull`"
+                        "the target note {dest} changed during {command}; re-run `bob gkeep {command}`"
                     ),
                 ));
             }
@@ -302,12 +358,55 @@ impl<'a> BatchWriter<'a> {
         })
     }
 
+    /// Commit `batches`, plus every older receipt `owed` picks that never
+    /// reached Git, in one scoped commit. A failed commit is the whole run's
+    /// failure. A batch the commit turns out not to hold moves to
+    /// `failures`; the rest stay.
+    pub(super) fn commit(
+        &self,
+        message: &str,
+        batches: &mut Vec<Batch>,
+        owed: impl Fn(&ImportEntry) -> bool,
+        failures: &mut Failures,
+    ) -> Result<Option<String>, GkeepError> {
+        let Some(child_env) = self.git else {
+            return Ok(None);
+        };
+        let store = imports::read_all(self.bob_dir)
+            .map_err(|error| store_error("read", &error))?;
+        let commit = commit_imports(
+            self.bob_dir,
+            child_env,
+            message,
+            &store,
+            owed,
+            batches.iter().flat_map(Batch::paths),
+        )
+        .inspect_err(|_| {
+            // This error is the whole report, so name the others here.
+            for error in failures.errors() {
+                eprintln!("bob gkeep {}: {}", self.command, error.message());
+            }
+        })?;
+        for batch in batches.iter() {
+            fail_if_injected("BOB_GKEEP_TEST_FAIL_AFTER_COMMIT", &batch.dest)?;
+        }
+        if commit.is_some() {
+            batches.retain(|batch| {
+                let Err(error) = self.confirm_committed(batch) else {
+                    return true;
+                };
+                let ids = batch.written.iter().map(|item| item.note.id.clone());
+                failures.add(batch.dest.clone(), ids, error);
+                false
+            });
+        }
+        Ok(commit)
+    }
+
     /// Whether the commit holds the tasks that were verified, so an editor
     /// save in between can't be taken for the verified write.
-    pub(super) fn confirm_committed(
-        &self,
-        batch: &Batch,
-    ) -> Result<(), GkeepError> {
+    fn confirm_committed(&self, batch: &Batch) -> Result<(), GkeepError> {
         let Some(child_env) = self.git else {
             return Ok(());
         };
@@ -385,12 +484,15 @@ fn store_error(verb: &str, error: &imports::ImportsError) -> GkeepError {
 /// family tag or a `sase` block refuses while `agent.name_env` names an
 /// agent, dry runs included.
 pub(super) fn refuse_agent_requests(
+    command: &str,
     before: &str,
     after: &str,
 ) -> Result<(), GkeepError> {
     agent_tags::refuse_added_for_agent([(before, after)]).map_err(|message| {
         GkeepError::setup(agent_tags::AGENT_REQUEST_REFUSED, message).with_hint(
-            "only Bryan adds agent requests; run `bob gkeep pull` yourself",
+            &format!(
+                "only Bryan adds agent requests; run `bob gkeep {command}` yourself"
+            ),
         )
     })
 }
@@ -416,13 +518,15 @@ fn maybe_run_before_rename_hook() {}
 /// Debug-only fault injection for transaction and recovery tests.
 ///
 /// The variable is `1` to stop every batch at this step, or one destination
-/// to stop only that note's batch.
+/// to stop only that note's batch. `crash` ends the process on the spot, so
+/// nothing after this step runs, cleanup included.
 #[cfg(debug_assertions)]
 pub(super) fn fail_if_injected(
     name: &str,
     dest: &str,
 ) -> Result<(), GkeepError> {
     match bob_env::var(name) {
+        Ok(value) if value.trim() == "crash" => std::process::exit(1),
         Ok(value) if value.trim() == "1" || value.trim() == dest => Err(
             GkeepError::runtime("vault", format!("injected failure: {name}")),
         ),
@@ -500,6 +604,7 @@ fn prepared_entry(item: &WriteItem) -> ImportEntry {
         state: EntryState::Prepared,
         dest_digest: None,
         attachments: item.attachments.clone(),
+        handoff: item.handoff.clone(),
     }
 }
 
@@ -514,11 +619,11 @@ fn verified_entries(
 /// Which unfinished batches a command settles.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum RecoveryScope<'a> {
-    /// A pull: every batch a pull left, whatever note it was for, because
-    /// its tasks are missing from the history until then. A `migrate-tasks`
-    /// batch waits for its own command, unless this pull is about to write
-    /// the same note.
-    Pull { writing: &'a BTreeSet<String> },
+    /// A pull or a sync: every batch either of them left, whatever note it
+    /// was for, because its tasks are missing from the history until then. A
+    /// `migrate-tasks` batch waits for its own command, unless this run is
+    /// about to write the same note.
+    Import { writing: &'a BTreeSet<String> },
     /// `migrate-tasks`: everything left in one note.
     Note(&'a str),
 }
@@ -526,7 +631,7 @@ pub(super) enum RecoveryScope<'a> {
 impl RecoveryScope<'_> {
     fn covers(self, file: &TransactionFile) -> bool {
         match self {
-            Self::Pull { writing } => {
+            Self::Import { writing } => {
                 !file.is_migration() || writing.contains(&file.destination)
             }
             Self::Note(dest) => file.destination == dest,
@@ -563,6 +668,8 @@ impl Recovery {
 
 /// Settle the unfinished batches in `scope`, under the vault lock.
 ///
+/// - A task for an agent is in some note: the batch was installed, however
+///   its notes were edited since, and the receipt is finished.
 /// - Prepared, and the note still equals its before-image: no import
 ///   happened; the stale receipt is removed so the batch safely retries.
 /// - Installed, and the receipt still prepared: the recorded tasks are
@@ -615,7 +722,19 @@ fn recover_batch(
     settings: &note_tasks::NoteTaskSettings,
 ) -> Result<Option<TransactionFile>, GkeepError> {
     let dest_path = bob_dir.join(&file.destination);
-    let current_bytes = fs::read(&dest_path).map_err(|error| {
+    let current = fs::read(&dest_path);
+    // Look for the task before anything else. It can be moved out of its
+    // note, which then looks as if the batch had never happened, and filing
+    // it again would start a second agent.
+    if handed_over(bob_dir, file)? {
+        let digest = match (&current, &file.after_sha256) {
+            (Ok(bytes), _) => imports::sha256_hex(bytes),
+            (Err(_), Some(planned)) => planned.clone(),
+            (Err(_), None) => file.before_sha256.clone(),
+        };
+        return finish_recovery(bob_dir, tx_path, file, &digest).map(Some);
+    }
+    let current_bytes = current.map_err(|error| {
         if error.kind() != io::ErrorKind::NotFound {
             return read_error("read", &dest_path, &error);
         }
@@ -685,6 +804,44 @@ fn recover_batch(
     ))
 }
 
+/// Whether the vault holds a task that `file` was writing for an agent: its
+/// block ID and its 💡 link on one line, in any note. One such task proves the
+/// whole batch, because one rename installed it.
+fn handed_over(
+    bob_dir: &Path,
+    file: &TransactionFile,
+) -> Result<bool, GkeepError> {
+    let tasks: Vec<(&str, String)> = file
+        .entries
+        .iter()
+        .filter(|entry| entry.state == EntryState::Prepared)
+        .filter_map(|entry| {
+            let handoff = entry.handoff.as_ref()?;
+            let link = format!("]({} ", encode_source_url(entry.url.as_ref()?));
+            Some((handoff.block_id.as_str(), link))
+        })
+        .collect();
+    if tasks.is_empty() {
+        return Ok(false);
+    }
+    ledger::any_line(bob_dir, |line| {
+        tasks.iter().any(|(block_id, link)| {
+            line.contains(link.as_str())
+                && collect_done::trailing_block_id_in_line(line).as_deref()
+                    == Some(block_id)
+        })
+    })
+    .map_err(|error| {
+        GkeepError::runtime(
+            "vault",
+            format!(
+                "unresolved gkeep import {}: look for its task in the vault: {error}",
+                file.transaction_id
+            ),
+        )
+    })
+}
+
 /// Finish a recovered transaction: its prepared entries become receipts. A
 /// picture that did not survive is left off, so the next plan imports it
 /// again instead of every pull stopping on it.
@@ -746,53 +903,56 @@ pub(super) fn reopen_uncommitted_losses(
     Ok(())
 }
 
-/// Commit `extra` plus every receipt of `notes` that is not in `HEAD` yet,
-/// each with its recorded destination and pictures, in one scoped commit.
+/// Commit `extra` plus every receipt with an entry that is `owed` and that is
+/// not in `HEAD` yet, each with its recorded destination and pictures, in one
+/// scoped commit.
 ///
 /// Other dirty or staged files remain untouched. A receipt already unchanged
-/// in `HEAD` is skipped, so a repeat pull cannot create an empty commit.
-pub(super) fn commit_imports<'a>(
+/// in `HEAD` is skipped, so a repeat run cannot create an empty commit.
+fn commit_imports(
     bob_dir: &Path,
     child_env: &ob::ChildEnv,
     message: &str,
     store: &Store,
-    notes: impl Iterator<Item = &'a KeepNote>,
+    owed: impl Fn(&ImportEntry) -> bool,
     extra: impl Iterator<Item = PathBuf>,
 ) -> Result<Option<String>, GkeepError> {
     let mut paths: BTreeSet<PathBuf> = extra.collect();
-    for note in notes {
-        let fp = note.content.fingerprint();
-        for (tx_path, file) in imports::verified_files_for(store, &note.id, &fp)
+    for (tx_path, file) in store {
+        let receipt_rel = imports::vault_rel(bob_dir, tx_path);
+        if paths.contains(&receipt_rel)
+            || !verified_entries(file).any(&owed)
+            || imports::matches_head(bob_dir, child_env, &receipt_rel)
+                .map_err(|error| GkeepError::runtime("commit", error))?
         {
-            let receipt_rel = imports::vault_rel(bob_dir, tx_path);
-            if paths.contains(&receipt_rel)
-                || imports::matches_head(bob_dir, child_env, &receipt_rel)
-                    .map_err(|error| GkeepError::runtime("commit", error))?
-            {
-                continue;
-            }
-            let dest_rel = PathBuf::from(&file.destination);
-            if !bob_dir.join(&dest_rel).is_file() {
-                return Err(GkeepError::runtime(
-                    "vault",
-                    format!(
-                        "cannot finish GKeep import {}: destination {} is missing; evidence retained at {}; Keep content untouched",
-                        file.transaction_id,
-                        file.destination,
-                        tx_path.display()
-                    ),
-                ));
-            }
-            paths.insert(receipt_rel);
-            paths.insert(dest_rel);
-            // The pictures travel with the receipt that names them.
-            paths.extend(
-                verified_entries(file)
-                    .flat_map(ImportEntry::copies)
-                    .map(|(path, _)| PathBuf::from(path))
-                    .filter(|path| bob_dir.join(path).is_file()),
-            );
+            continue;
         }
+        let dest_rel = PathBuf::from(&file.destination);
+        // A task for an agent is proven wherever it is now, so its receipt
+        // can go in without the note it was first written to.
+        let movable =
+            verified_entries(file).any(|entry| entry.handoff.is_some());
+        if bob_dir.join(&dest_rel).is_file() {
+            paths.insert(dest_rel);
+        } else if !movable {
+            return Err(GkeepError::runtime(
+                "vault",
+                format!(
+                    "cannot finish GKeep import {}: destination {} is missing; evidence retained at {}; Keep content untouched",
+                    file.transaction_id,
+                    file.destination,
+                    tx_path.display()
+                ),
+            ));
+        }
+        paths.insert(receipt_rel);
+        // The pictures travel with the receipt that names them.
+        paths.extend(
+            verified_entries(file)
+                .flat_map(ImportEntry::copies)
+                .map(|(path, _)| PathBuf::from(path))
+                .filter(|path| bob_dir.join(path).is_file()),
+        );
     }
     if paths.is_empty() {
         return Ok(None);
@@ -915,7 +1075,8 @@ mod tests {
             ),
         ]);
         let live = "- [ ] #task Fix the build #agent\n";
-        let error = refuse_agent_requests("", live).expect_err("refuses");
+        let error =
+            refuse_agent_requests("pull", "", live).expect_err("refuses");
         assert_eq!(error.kind(), "agent_request_refused");
         assert_eq!(
             error.message(),
@@ -923,8 +1084,12 @@ mod tests {
         );
         assert_eq!(error.exit_code(), 2);
         // Escaped Keep text, or a tag that was already there, adds nothing.
-        refuse_agent_requests("", "- [ ] #task Fix the build \\#agent\n")
-            .expect("escaped tag passes");
-        refuse_agent_requests(live, live).expect("no new tag passes");
+        refuse_agent_requests(
+            "pull",
+            "",
+            "- [ ] #task Fix the build \\#agent\n",
+        )
+        .expect("escaped tag passes");
+        refuse_agent_requests("pull", live, live).expect("no new tag passes");
     }
 }

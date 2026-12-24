@@ -1201,6 +1201,7 @@ mod tests {
                             })
                             .collect()
                     }),
+                    handoff: None,
                 }],
             },
         )]
