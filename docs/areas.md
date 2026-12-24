@@ -139,6 +139,22 @@ removable content), `current`, or `damaged`.
 **Section protection.** `## Areas` is never a section-bullet target or
 completion row: `@love#areas` refuses with `areas_section_generated`.
 
+## Agent instructions
+
+`agent_instructions` on an area tells agents what to do on every task in that
+area or beneath it, sub-areas and projects included:
+
+```yaml
+agent_instructions:
+  - "Check the relevant tests first."
+```
+
+Use it for guidance that holds for the whole area. A nearer note's instructions
+win over an area's, and the text may be published with a task's bead. `root.md`
+never contributes. See [Agent instructions](agents.md#agent-instructions) for
+the accepted values and for when a repository's memory, a SASE block, or the
+task's own notes fit better.
+
 ## Root album slices
 
 A [root album](records.md#root-albums) (`parent: "[[root]]"`) is not a

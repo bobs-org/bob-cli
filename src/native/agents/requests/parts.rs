@@ -124,7 +124,10 @@ fn tokens(line: &str) -> Vec<(Range<usize>, Token)> {
             }
             _ => continue,
         };
-        let label = line[range.clone()]
+        let source = &line[range.clone()];
+        let label = source
+            .strip_prefix('!')
+            .unwrap_or(source)
             .strip_prefix('[')
             .and_then(|label| label.split_once("]("))
             .map_or("", |(label, _)| label)
@@ -179,7 +182,73 @@ fn tokens(line: &str) -> Vec<(Range<usize>, Token)> {
     spans
 }
 
+/// Whether a line of prose links anything.
+pub(super) fn has_link(line: &str) -> bool {
+    tokens(line)
+        .iter()
+        .any(|(_, token)| matches!(token, Token::Link { .. }))
+}
+
+/// An embed's label without the `400` or `400x300` that sizes it.
+fn embed_label(label: &str) -> &str {
+    let (text, size) = label.rsplit_once('|').unwrap_or(("", label));
+    let sized = size.split('x').all(|side| {
+        !side.is_empty() && side.bytes().all(|b| b.is_ascii_digit())
+    });
+    if sized {
+        text
+    } else {
+        label
+    }
+}
+
 impl Vault<'_> {
+    /// Prose that is not a task's own: only links turn into parts. Tags, inline
+    /// fields, and code keep their spelling, so no word goes missing, and an
+    /// embed is a plain link.
+    pub(super) fn link_parts(
+        &mut self,
+        relative: &Path,
+        note: &NoteView<'_>,
+        line: &str,
+    ) -> Vec<Part> {
+        let mut parts = Vec::new();
+        let mut text = String::new();
+        let mut offset = 0;
+        for (range, token) in tokens(line) {
+            if range.start < offset
+                || matches!(token, Token::Field(..) | Token::Tag)
+            {
+                continue;
+            }
+            text.push_str(&line[offset..range.start]);
+            offset = range.end;
+            let Token::Link { raw, label, embed } = token else {
+                text.push_str(&line[range]);
+                continue;
+            };
+            let display = if embed {
+                embed_label(&label).to_owned()
+            } else {
+                label
+            };
+            flush_text(&mut parts, &mut text);
+            parts.push(if SCHEME.is_match(&raw) {
+                Part::Url { display, url: raw }
+            } else {
+                let (display, target) =
+                    self.any_target(relative, note, &raw, display);
+                Part::Link {
+                    display,
+                    target: Box::new(target),
+                }
+            });
+        }
+        text.push_str(&line[offset..]);
+        flush_text(&mut parts, &mut text);
+        parts
+    }
+
     pub(super) fn parts(
         &mut self,
         relative: &Path,

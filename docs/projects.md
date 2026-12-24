@@ -29,6 +29,7 @@ For scheduled project syncs after intake steps, see the
 - [Commands](#commands)
 - [JSON report](#json-report)
 - [Project notes](#project-notes)
+- [Agent instructions (`agent_instructions`)](#agent-instructions-agent_instructions)
 - [External names (`project_name_aliases`)](#external-names-project_name_aliases)
 - [The `^prj` task](#the-prj-task)
 - [Sync rules](#sync-rules)
@@ -186,6 +187,23 @@ behind a leaf project's last live Task Link in today's Pomodoros offers
 the project's ready tasks as keep-moving successor offers, which are
 never dependents. See
 [Keep-moving offers](task-dependencies.md#1215-keep-moving-offers-leaf-projects).
+
+## Agent Instructions (`agent_instructions`)
+
+A project note can tell agents what to do on every task in it, and in the
+sub-projects and notebooks beneath it:
+
+```yaml
+agent_instructions:
+  - "Explore the bob-cli and sase-bob repos before you plan."
+```
+
+A task inherits from every area and project above it. The nearest note wins a
+conflict, so a project can refine what its area says. A bead keeps the
+instructions it was drafted with, and the text may be published with it. See
+[Agent instructions](agents.md#agent-instructions) for the accepted values and
+for when a repository's memory, a SASE block, or the task's own notes fit
+better.
 
 ## External Names (`project_name_aliases`)
 

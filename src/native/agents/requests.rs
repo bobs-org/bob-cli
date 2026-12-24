@@ -18,6 +18,7 @@
 
 mod attachments;
 mod export;
+mod instructions;
 mod mail;
 mod notes;
 mod parts;
@@ -33,6 +34,7 @@ use std::{
 };
 
 pub(crate) use export::ExportKind;
+use instructions::ChainInstructions;
 pub(crate) use mail::MailEntry;
 pub(crate) use notes::{waiting, Notes, NOTE_QUEUE_PENDING};
 use regex::Regex;
@@ -40,6 +42,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::native::{
+    agent_instructions::{self, AgentInstructions},
     agent_tags,
     capture::list_item_body,
     env as bob_env,
@@ -253,6 +256,21 @@ pub(crate) struct ChainEntry {
     pub(crate) kind: &'static str,
     pub(crate) project_name_aliases: Vec<String>,
     pub(crate) sase_project: Option<String>,
+    /// What the note tells every agent at or below it. Only an area or
+    /// project note that says something, or tried to, has the key, and only
+    /// on a request's own chain.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) agent_instructions: Option<ChainInstructions>,
+}
+
+/// What the walk needs from one note.
+#[derive(Debug, Clone)]
+struct ChainNote {
+    entry: ChainEntry,
+    /// The `parent` link's target.
+    parent: Option<String>,
+    /// As the note has it, whatever kind of note it is.
+    instructions: Option<AgentInstructions>,
 }
 
 /// The quoted task data a launch prompt may show.
@@ -674,8 +692,10 @@ struct Vault<'a> {
     today: chrono::NaiveDate,
     /// Tasks id → whether any task with that id is open. Built lazily.
     ids: Option<HashMap<String, bool>>,
-    /// Vault-relative path → parsed chain entry plus its parent target.
-    chain_cache: HashMap<PathBuf, Option<(ChainEntry, Option<String>)>>,
+    /// Vault-relative path → what the chain walk reads there.
+    chain_cache: HashMap<PathBuf, Option<ChainNote>>,
+    /// Vault-relative path → the note's instructions with resolved links.
+    instructions: HashMap<String, Option<ChainInstructions>>,
     /// Lower-case attachment basename → unique vault-relative path. Built lazily.
     file_index: Option<HashMap<String, Option<String>>>,
     /// The `questions:` rules; the inner `None` means they are off. Loaded
@@ -735,6 +755,7 @@ impl<'a> Vault<'a> {
             today: bob_env::current_datetime().date(),
             ids: None,
             chain_cache: HashMap::new(),
+            instructions: HashMap::new(),
             file_index: None,
             questions: None,
             warnings: Vec::new(),
@@ -1885,6 +1906,8 @@ impl Vault<'_> {
         let blocked_reason =
             (lane == Lane::Blocked).then(|| self.blocked_reason(task, line));
         let todos = note.todos(task);
+        let mut parent_chain = self.parent_chain(relative, Some(note.contents));
+        self.add_instructions(&mut parent_chain, note);
         let mut request = Request {
             locator: stable_key(relative, &note.scan, task, self.settings),
             block_id: task.block_id.clone(),
@@ -1909,7 +1932,7 @@ impl Vault<'_> {
             blocked_reason,
             eligible: lane.is_eligible(),
             mode: agent_tags::request_mode(line),
-            parent_chain: self.parent_chain(relative, Some(note.contents)),
+            parent_chain,
             machine: self
                 .machine_routing
                 .for_block(note.scan.sase_block(task.line_index)),
@@ -1980,12 +2003,12 @@ impl Vault<'_> {
         let mut current = residence.to_path_buf();
         let mut text = contents;
         while chain.len() < MAX_CHAIN_DEPTH && seen.insert(current.clone()) {
-            let Some((entry, parent)) = self.chain_entry(&current, text.take())
-            else {
+            self.read_chain_note(&current, text.take());
+            let Some(note) = self.chain_note(&current) else {
                 break;
             };
-            chain.push(entry);
-            let Some(target) = parent else {
+            chain.push(note.entry.clone());
+            let Some(target) = note.parent.clone() else {
                 break;
             };
             match self.note_index.resolve_detailed(Some(&current), &target) {
@@ -2011,25 +2034,26 @@ impl Vault<'_> {
         chain
     }
 
-    fn chain_entry(
-        &mut self,
-        relative: &Path,
-        contents: Option<&str>,
-    ) -> Option<(ChainEntry, Option<String>)> {
-        if let Some(cached) = self.chain_cache.get(relative) {
-            return cached.clone();
+    /// Read a note for the walk, once.
+    fn read_chain_note(&mut self, relative: &Path, contents: Option<&str>) {
+        if self.chain_cache.contains_key(relative) {
+            return;
         }
-        let entry = contents
-            .map(|text| chain_entry_of(relative, text))
-            .or_else(|| {
-                self.notes
-                    .read(relative)
-                    .ok()
-                    .map(|text| chain_entry_of(relative, &text))
-            });
-        self.chain_cache
-            .insert(relative.to_path_buf(), entry.clone());
-        entry
+        let note =
+            contents
+                .map(|text| chain_note_of(relative, text))
+                .or_else(|| {
+                    self.notes
+                        .read(relative)
+                        .ok()
+                        .map(|text| chain_note_of(relative, &text))
+                });
+        self.chain_cache.insert(relative.to_path_buf(), note);
+    }
+
+    /// A note some walk has read.
+    fn chain_note(&self, relative: &Path) -> Option<&ChainNote> {
+        self.chain_cache.get(relative)?.as_ref()
     }
 
     fn snapshot_images(
@@ -2095,10 +2119,7 @@ fn has_exact_tag(line: &str, tag: &str) -> bool {
     line.split_whitespace().any(|token| token == tag)
 }
 
-fn chain_entry_of(
-    relative: &Path,
-    contents: &str,
-) -> (ChainEntry, Option<String>) {
+fn chain_note_of(relative: &Path, contents: &str) -> ChainNote {
     let stem = relative
         .file_stem()
         .and_then(|stem| stem.to_str())
@@ -2131,16 +2152,18 @@ fn chain_entry_of(
         }
         None => ("note", Vec::new(), None, None),
     };
-    (
-        ChainEntry {
+    ChainNote {
+        entry: ChainEntry {
             stem,
             path: slash_path(relative),
             kind,
             project_name_aliases: aliases,
             sase_project,
+            agent_instructions: None,
         },
         parent,
-    )
+        instructions: agent_instructions::read(contents),
+    }
 }
 
 // -------------------------------------------------------------- snapshot

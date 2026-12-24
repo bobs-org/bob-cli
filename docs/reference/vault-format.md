@@ -306,6 +306,11 @@ and is reported as `note_offclock_invalid` naming `offclock_types`. On other
 note kinds both keys are ignored and reported as `note_offclock_ignored`.
 Optional `project_name_aliases` lists extra capture/ref names for the stem.
 
+Optional `agent_instructions` lists quoted one-line instructions for agents on
+every task at or below the note. Nearer notes win, and the text may be
+published. Contract:
+[Agent instructions](../agents.md#agent-instructions).
+
 ### Task clock tags and note defaults
 
 | Spelling | Meaning |

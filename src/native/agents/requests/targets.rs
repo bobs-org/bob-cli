@@ -89,6 +89,7 @@ impl Vault<'_> {
             .collect()
     }
 
+    /// A link's display text and target, or `None` for an agent link.
     pub(super) fn local_target(
         &mut self,
         relative: &Path,
@@ -96,11 +97,23 @@ impl Vault<'_> {
         raw: &str,
         label: String,
     ) -> Option<(String, Target)> {
+        let agent_prefix = format!("{}/", self.agents_folder);
+        (!percent_decode(raw)
+            .trim_start_matches("./")
+            .starts_with(&agent_prefix))
+        .then(|| self.any_target(relative, note, raw, label))
+    }
+
+    /// [`Self::local_target`] for prose where an agent link is just a link.
+    pub(super) fn any_target(
+        &mut self,
+        relative: &Path,
+        note: &NoteView<'_>,
+        raw: &str,
+        label: String,
+    ) -> (String, Target) {
         let decoded = percent_decode(raw);
         let destination = decoded.trim_start_matches("./");
-        if destination.starts_with(&format!("{}/", self.agents_folder)) {
-            return None;
-        }
         let target = self.target(relative, note, destination);
         let display = if label.is_empty() {
             target.stem.clone().unwrap_or_else(|| {
@@ -114,7 +127,7 @@ impl Vault<'_> {
         } else {
             label
         };
-        Some((display, target))
+        (display, target)
     }
 
     /// Resolve a decoded note path with an optional heading or block fragment.

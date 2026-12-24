@@ -13,14 +13,14 @@ use super::requests::{
 };
 use crate::native::env::TestEnvGuard;
 
-struct Fixture {
-    dir: tempfile::TempDir,
+pub(super) struct Fixture {
+    pub(super) dir: tempfile::TempDir,
     _env: TestEnvGuard,
 }
 
 impl Fixture {
     /// A vault with no config file: `agents.writer` is unset.
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self::with_config(None)
     }
 
@@ -48,7 +48,7 @@ impl Fixture {
         Self { dir, _env: env }
     }
 
-    fn write(&self, relative: &str, contents: &str) {
+    pub(super) fn write(&self, relative: &str, contents: &str) {
         let path = self.dir.path().join("vault").join(relative);
         fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
         fs::write(path, contents).expect("write note");
@@ -60,7 +60,7 @@ impl Fixture {
             .requests
     }
 
-    fn one(&self, locator: &str) -> Request {
+    pub(super) fn one(&self, locator: &str) -> Request {
         request_for_task(&self.dir.path().join("vault"), "agents", locator)
             .expect("one task")
             .0

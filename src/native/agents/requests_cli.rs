@@ -43,14 +43,14 @@ pub(crate) fn requests_command() -> ClapCommand {
              #agent_research tag. Retired tags stay listed so the dispatch \
              bridge can refuse them; mode reports the retired spelling even \
              when #agent comes first. Each record includes a locator, task \
-             block digest, lane, mode, residence and parent chain, ordered \
-             task content, attachments, relations, metadata, opaque SASE \
-             recipe state, remaining TODOs, flags, agent links, and, for a \
-             question task, how far its answer has come. Ready, \
-             Next, and In Progress tasks are eligible. Blocked tasks \
-             include a reason. The list excludes Done and Cancelled \
-             tasks. Changes that a server has queued count as made, and \
-             such a record says queued.\n\n\
+             block digest, lane, mode, residence, parent chain with any \
+             agent_instructions of its notes, ordered task content, \
+             attachments, relations, metadata, opaque SASE recipe state, \
+             remaining TODOs, flags, agent links, and, for a question task, \
+             how far its answer has come. Ready, Next, and In Progress \
+             tasks are eligible. Blocked tasks include a reason. The list \
+             excludes Done and Cancelled tasks. Changes that a server has \
+             queued count as made, and such a record says queued.\n\n\
              Use --task or --note with --line to report one task, even if \
              untagged or closed. On the request owner machine, combine \
              --task, --format json, and --expect with either --attachment-index \
@@ -534,6 +534,32 @@ fn question_text(question: &RequestQuestion) -> String {
     parts.join(" · ")
 }
 
+/// What the notes above the task tell agents, broadest note first.
+fn instructions_text(chain: &[ChainEntry], styler: &Styler) -> String {
+    let mut out = String::new();
+    for entry in chain.iter().rev() {
+        let Some(instructions) = &entry.agent_instructions else {
+            continue;
+        };
+        if out.is_empty() {
+            out.push_str(&format!("{}\n", styler.bold("Instructions")));
+        }
+        out.push_str(&format!("  From {}:\n", entry.stem));
+        for item in &instructions.items {
+            out.push_str(&format!("  - {}\n", item.text));
+        }
+        for found in &instructions.diagnostics {
+            out.push_str(&format!(
+                "  {}: line {}: {}\n",
+                styler.warning_prefix(),
+                found.line,
+                found.message
+            ));
+        }
+    }
+    out
+}
+
 fn detail_text(
     request: &Request,
     warnings: &[String],
@@ -645,6 +671,7 @@ fn detail_text(
             out.push_str(&format!("  - {image}\n"));
         }
     }
+    out.push_str(&instructions_text(&request.parent_chain, styler));
     for warning in warnings {
         out.push_str(&format!("{}: {warning}\n", styler.warning_prefix()));
     }

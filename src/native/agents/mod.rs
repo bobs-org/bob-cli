@@ -48,6 +48,8 @@ mod dispatch_tests;
 #[cfg(test)]
 mod drop_tests;
 #[cfg(test)]
+mod instructions_tests;
+#[cfg(test)]
 mod redo_tests;
 #[cfg(test)]
 mod refuse_tests;

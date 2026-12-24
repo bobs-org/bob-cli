@@ -575,7 +575,7 @@ Each record carries:
 | `blocked_reason` | For `blocked` only, the [blocked-marks](blocked-marks.md) key: `dep`, `prj`, `awaiting`, `repeat`, `priority`, `date`; `stale` when no reason holds; `unknown` when a `dependsOn` id matches no task |
 | `eligible` | The lane allows dispatch |
 | `mode` | `agent` from `#agent`; `agent_plan` or `agent_research` when any retired tag is on the line, even second; otherwise null. Retired values are refusal signals, not launch modes |
-| `parent_chain[]` | The residence note, then each `parent` up to the root: `stem`, `path`, `kind` (`area`, `project`, `notebook`, `album`, `record`, or `note`), `project_name_aliases[]`, and frontmatter `sase_project` or null |
+| `parent_chain[]` | The residence note, then each `parent` up to the root: `stem`, `path`, `kind` (`area`, `project`, `notebook`, `album`, `record`, or `note`), `project_name_aliases[]`, frontmatter `sase_project` or null, and, on an area or project note that sets it, [`agent_instructions`](#agent-instructions) |
 | `machine` | Request ownership: `name` is the named machine or default, `source` is `block` or `default`, `known` says whether the name is configured, `owner` is the machine that may write dispatch state, and `owned` says whether that owner is this host. An unknown explicit name falls back to the default owner so only that host writes the refusal row |
 | `sase_block` | Structured state for the task's direct SASE fence: `state` is `absent`, `present`, or `invalid`; `text` and full `sha256:` `revision` are set only when present; `line` is the one-based opener (or null); `diagnostics[]` contains `{code, line, message}` for invalid blocks. A well-formed named fence stays `present`; the machine is reported separately |
 | `todo_count`, `todos[]` | The [TODOs](task-todos.md) still in the task, as `{line, kind, header, text}` in document order; `0` and `[]` for a closed task. No digest depends on them |
@@ -627,6 +627,69 @@ requirement and note rows, links, flags, and attachment discovery, including
 when the fence is invalid. The task and recipe bytes participate in both
 `digest` and `intent_digest`, so claim, anchor, refusal, and file reads become
 stale after any exact recipe edit, including a machine-only opener change.
+
+### Agent instructions {#agent-instructions}
+
+`agent_instructions` on an area or project note tells every agent what to do on
+any task in that note or beneath it:
+
+```yaml
+agent_instructions:
+  - "Check the relevant tests first."
+  - "Read [[release_notes]] before changing a command."
+```
+
+The value is a list of one-line items, or one string. Every area and project
+note on `parent_chain` contributes, so a task can inherit from several. When two
+notes disagree, the nearer one wins, and the task and its feedback win over
+both. Notebooks, albums, records, `root.md`, and plain notes pass instructions
+through but never add any: the key on such a note is ignored with a warning.
+
+Pick the narrowest place that fits:
+
+| Guidance about | Goes in |
+| --- | --- |
+| One task | The task's own notes or requirements |
+| How to launch one task | The task's [SASE block](capture.md#sase-recipes) |
+| Every task under an area or project | `agent_instructions` on that note |
+| One repository, whoever works in it | That repository's own agent memory |
+
+**The text may be published** with the bead that carries it, so keep anything
+private out of it. A bead also keeps the instructions it was drafted with:
+editing the note later changes new beads, not that one. No request digest
+depends on them.
+
+`agent_instructions` in a `parent_chain[]` entry has three keys:
+
+| Key | Meaning |
+| --- | --- |
+| `state` | `present`, or `invalid` when the value cannot be read |
+| `items[]` | `{text, parts[]}` in source order. `parts` uses the [snapshot part shapes](reference/json-outputs.md#agent-request-snapshots), but only links become parts: tags, inline fields, and code keep their spelling, and an embed is a plain link. Empty when `invalid` |
+| `diagnostics[]` | `{code, line, message}` in line order. Empty when `present` |
+
+A missing key, null, an empty list, and blank items say nothing, and then the
+entry has no `agent_instructions` at all. Anything else that YAML would change
+or drop makes the whole value `invalid`, so that no agent runs on half of it:
+
+| Code | Cause | Example |
+| --- | --- | --- |
+| `not_text` | A mapping, number, boolean, or nested list | `- Note: explore` |
+| `multiline` | An item with a line break in it | A literal block of two lines |
+| `comment_dropped` | YAML reads the rest of an unquoted item as a comment | `- Run #plan first` |
+| `unreadable` | A repeated key, a YAML anchor, alias, or tag, or frontmatter that is not valid YAML | `- **Never** push` |
+
+Double quotes around each item avoid most of these. A comment on its own line,
+or after a quoted item, is fine.
+
+`bob agents requests -t` prints what a task inherits, broadest note first:
+
+```text { .no-copy title="Output (excerpt)" }
+Instructions
+  From dev:
+  - Check the relevant tests first.
+  From sase_bob:
+  - Read [[release_notes]] before changing a command.
+```
 
 ### Email reads {#email-reads}
 

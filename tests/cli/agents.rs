@@ -1338,6 +1338,67 @@ fn requests_show_the_todo_count_beside_the_task() {
 }
 
 #[test]
+fn requests_detail_lists_agent_instructions_broadest_note_first() {
+    let vault = TempDir::new("bob-cli-agents-requests-instructions");
+    write_note(
+        vault.path(),
+        "dev.md",
+        "---\ntype: \"[[area]]\"\nagent_instructions:\n  \
+           - Check the relevant tests first.\n---\n",
+    );
+    write_note(
+        vault.path(),
+        "sase_bob.md",
+        "---\ntype: \"[[project]]\"\nparent: \"[[dev]]\"\n\
+         agent_instructions:\n  - \"Run #plan, then read [[dev]].\"\n  \
+           - Keep it short.\n---\n- [ ] #task Ship it #agent ^ship\n",
+    );
+    write_note(
+        vault.path(),
+        "broken.md",
+        "---\ntype: \"[[project]]\"\nparent: \"[[sase_bob]]\"\n\
+         agent_instructions:\n  - Note: explore\n---\n\
+         - [ ] #task Wait #agent ^wait\n",
+    );
+    write_note(
+        vault.path(),
+        "plain.md",
+        "---\ntype: \"[[area]]\"\n---\n- [ ] #task Plain #agent ^plain\n",
+    );
+    let inherited = "Instructions\n  From dev:\n  \
+         - Check the relevant tests first.\n  From sase_bob:\n  \
+         - Run #plan, then read [[dev]].\n  - Keep it short.\n";
+    let output = agents(vault.path(), &["requests", "-t", "sase_bob:ship"]);
+    assert_success(&output);
+    let text = stdout(&output);
+    assert!(text.ends_with(inherited), "{text}");
+
+    let output = agents(vault.path(), &["requests", "-t", "broken:wait"]);
+    assert_success(&output);
+    let text = stdout(&output);
+    let broken = "  From broken:\n  \
+         warning: line 5: item 1 is a mapping, not text\n";
+    assert!(text.ends_with(&format!("{inherited}{broken}")), "{text}");
+
+    let output = agents(vault.path(), &["requests", "-t", "plain:plain"]);
+    assert_success(&output);
+    assert!(!stdout(&output).contains("Instructions"));
+
+    let output = agents(vault.path(), &["requests", "-f", "json"]);
+    assert_success(&output);
+    let value = json(&output);
+    assert_eq!(value["schema_version"], 3);
+    assert_eq!(value["count"], 3);
+    let chain = &value["requests"][0]["parent_chain"];
+    assert_eq!(chain[0]["agent_instructions"]["state"], "invalid");
+    assert_eq!(chain[1]["agent_instructions"]["state"], "present");
+    assert_eq!(
+        value["requests"][1]["parent_chain"][0].get("agent_instructions"),
+        None
+    );
+}
+
+#[test]
 fn requests_is_empty_without_tagged_tasks() {
     let vault = TempDir::new("bob-cli-agents-requests-empty");
     write_note(vault.path(), "work.md", "- [ ] #task Untagged ^plain\n");

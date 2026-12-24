@@ -204,6 +204,11 @@ For `bob agents show` and `agent_note` objects, `evidence_items[]` remains the
 stored inert text. `evidence_links[]` adds `{index, status, url, label,
 project}` entries for items with a Bob-rendered suffix.
 
+Each `parent_chain[]` entry of an area or project note that sets
+`agent_instructions` carries them as `{state, items[], diagnostics[]}`; see
+[Agent instructions](../agents.md#agent-instructions). Other entries have no such
+key.
+
 ### Agent request snapshots
 
 Schemas 2 and later add five fields to each [request snapshot](../agents.md#requests).
