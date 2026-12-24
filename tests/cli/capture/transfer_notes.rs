@@ -710,6 +710,8 @@ fn a_signed_capture_signs_a_dated_record_note() {
             .env("BOB_DAY_FILE", vault.vault.join("day.md"))
             .env("BOB_NOW", NOW)
             .env("BOB_CONFIG_FILE", &config)
+            // A CI runner's own name can be too long to sign with.
+            .env("HOSTNAME", "apollo")
             .env("BOB_TEST_AGENT_NAME", "worker")
             .output()
             .expect("run signed capture");
@@ -718,13 +720,12 @@ fn a_signed_capture_signs_a_dated_record_note() {
     };
     let signed = capture("@dev+second > @question/disk_life");
     // Bob puts the machine before the name.
-    let name = signed["agent"]["name"].as_str().expect("signer");
-    assert!(name.ends_with("worker"), "{signed}");
+    assert_eq!(signed["agent"]["name"], "apollo.worker", "{signed}");
     let record = vault.read("question/disk_life.md");
     assert!(
-        record.contains(&format!(
-            "- *2026-12-23 13:10 · 🤖 {name}* — Second idea\n"
-        )),
+        record.contains(
+            "- *2026-12-23 13:10 · 🤖 apollo.worker* — Second idea\n"
+        ),
         "{record}"
     );
     // Only a dated note carries a signature.
