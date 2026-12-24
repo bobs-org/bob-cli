@@ -453,7 +453,7 @@ impl Report<'_> {
 /// Whether the next sync can do better on its own. A title is only
 /// decoration, so an outage is no failure.
 fn retries(error: &GkeepError) -> bool {
-    matches!(error.kind(), "network" | "timeout" | "rate_limit")
+    matches!(error.kind(), "network" | "timeout" | "rate_limit" | "lock")
 }
 
 fn add_reason(value: &mut Value, reason: &Reason) {

@@ -900,6 +900,7 @@ mod tests {
             hint: None,
             since: last_at.to_string(),
             last_at: last_at.to_string(),
+            recorded_at: None,
             count,
         }
     }
@@ -1485,6 +1486,7 @@ mod tests {
             hint: None,
             since: "2026-10-31T14:05:00Z".to_string(),
             last_at: "2026-10-31T14:05:00Z".to_string(),
+            recorded_at: None,
             count: 1,
         });
         check_status_golden("stale-offline.json", &golden_view(&stale));

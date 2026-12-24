@@ -20,6 +20,9 @@ Ops:
   note, or one in the trash.
 - ``exchange``: trade a Google sign-in cookie for a Keep master token.
 
+An op that signs in to Keep may carry ``budget_secs``: how long it may wait
+for another run's download, or for Google's rate limit to pass.
+
 Run ``python3 -m py_compile`` plus ``--self-test`` via ``just check-adapter``.
 """
 
@@ -110,6 +113,16 @@ _GKEEPAPI_429_MAX_ATTEMPTS = 3
 
 #: Sleeps between the 429 attempts: 2 s after the first, 4 s after the second.
 _GKEEPAPI_429_SLEEP_SECS = (2.0, 4.0)
+
+#: Google allows each user so many Keep sync requests a minute (150 in 2026),
+#: on all machines together. A download that hits the limit waits this long.
+_QUOTA_WINDOW_SECS = 60.0
+
+#: How often a long download saves its pages, in case the run is killed.
+_SAVE_PAGES_SECS = 10.0
+
+#: How often a run looks whether another one has finished with the cache.
+_CACHE_LOCK_POLL_SECS = 0.25
 
 #: Why the 429 patch was skipped, or ``None`` when it is active. Checked by
 #: ``--self-test``, which fails loudly on a version drift.
@@ -643,6 +656,100 @@ def save_state(keep: object, path: str) -> None:
         raise
 
 
+@contextlib.contextmanager
+def _cache_turn(path: str, deadline: float):  # type: ignore[no-untyped-def]
+    """Let one run at a time bring the cache at ``path`` up to date.
+
+    The next one starts from what this one saved, so two runs never download
+    the same notes side by side. The lock goes away with its process.
+    """
+    import fcntl
+
+    try:
+        os.makedirs(os.path.dirname(path) or ".", STATE_DIR_MODE, exist_ok=True)
+        lock = os.open(
+            f"{path}.lock", os.O_RDWR | os.O_CREAT, STATE_FILE_MODE
+        )
+    except OSError as exc:
+        raise AdapterFail(
+            "internal", f"could not lock the Keep state cache: {exc}"
+        ) from exc
+    try:
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise AdapterFail(
+                        "lock", "another bob command is still reading Google Keep"
+                    ) from None
+                time.sleep(_CACHE_LOCK_POLL_SECS)
+        yield
+    finally:
+        os.close(lock)
+
+
+@contextlib.contextmanager
+def _keeping_pages(keep, path: str, deadline: float):  # type: ignore[no-untyped-def]
+    """Save the pages of a download as they come in, and outlast a rate limit.
+
+    Each page moves gkeepapi's version forward, so a saved half of a download
+    is a cache like any other: the next sync asks for the rest.
+
+    Only for the sync that opens a run. A later one may carry edits, which
+    gkeepapi marks as sent before Google has them.
+    """
+    api = keep._keep_api
+    fetch = api.changes
+    pages = 0
+    unsaved = 0
+    saved_at = time.monotonic()
+
+    def save_pages() -> None:
+        nonlocal unsaved, saved_at
+        try:
+            save_state(keep, path)
+        except OSError as exc:
+            # The save at the end of ``connect`` reports it.
+            sys.stderr.write(f"could not save the Keep pages so far: {exc}\n")
+        unsaved = 0
+        saved_at = time.monotonic()
+
+    def changes(*args, **kwargs):  # type: ignore[no-untyped-def]
+        # gkeepapi asks for a page when the last one is all in its tree, so
+        # this is the moment when the tree can be saved.
+        nonlocal pages, unsaved
+        if unsaved and time.monotonic() - saved_at >= _SAVE_PAGES_SECS:
+            save_pages()
+        while True:
+            try:
+                page = fetch(*args, **kwargs)
+            except Exception as exc:  # noqa: BLE001 - raised again below
+                if unsaved:
+                    save_pages()
+                if not pages or classify_error(exc)[0] != "rate_limit":
+                    raise
+                if time.monotonic() + _QUOTA_WINDOW_SECS > deadline:
+                    raise AdapterFail(
+                        "rate_limit",
+                        "Google's limit on requests per minute stopped the "
+                        f"Keep download after {pages} page(s) · the next run "
+                        "goes on from there",
+                    ) from exc
+                time.sleep(_QUOTA_WINDOW_SECS)
+                continue
+            pages += 1
+            unsaved += 1
+            return page
+
+    api.changes = changes
+    try:
+        yield
+    finally:
+        api.changes = fetch
+
+
 def _auth_error(exc: BaseException) -> bool:
     if _is_rate_limited(exc):
         return False
@@ -656,14 +763,21 @@ def connect(auth: dict) -> tuple[object, list[str]]:
 
     A corrupt cache, a resync demand, or any non-auth error drops the
     state and retries once with ``state=None``. Auth errors raise at
-    once. Returns ``(keep, secrets)``; saves state after connecting.
+    once. Returns ``(keep, secrets)``; saves state after connecting, and on
+    the way when there is a lot to download.
     """
+    with _cache_turn(auth["state_path"], auth["deadline"]):
+        return _connect(auth)
+
+
+def _connect(auth: dict) -> tuple[object, list[str]]:
     import gkeepapi
 
     email = auth["email"]
     token = auth["master_token"]
     device_id = auth["device_id"]
     state_path = auth["state_path"]
+    deadline = auth["deadline"]
     secrets = [token]
 
     state = load_state(state_path)
@@ -672,9 +786,12 @@ def connect(auth: dict) -> tuple[object, list[str]]:
     _SHARING.clear()
     keep = gkeepapi.Keep()
     try:
-        keep.authenticate(
-            email, token, state=state, sync=True, device_id=device_id
-        )
+        with _keeping_pages(keep, state_path, deadline):
+            keep.authenticate(
+                email, token, state=state, sync=True, device_id=device_id
+            )
+    except AdapterFail:
+        raise
     except Exception as first:  # noqa: BLE001 - classified below
         # Only a corrupt cache, a resync demand, or a structurally bad state
         # earns a full-download retry. Auth, network, and rate-limit failures
@@ -685,9 +802,10 @@ def connect(auth: dict) -> tuple[object, list[str]]:
         _PENDING_UPLOADS.clear()
         _SHARING.clear()
         keep = gkeepapi.Keep()
-        keep.authenticate(
-            email, token, state=None, sync=True, device_id=device_id
-        )
+        with _keeping_pages(keep, state_path, deadline):
+            keep.authenticate(
+                email, token, state=None, sync=True, device_id=device_id
+            )
     try:
         save_state(keep, state_path)
     except OSError as exc:
@@ -698,7 +816,11 @@ def connect(auth: dict) -> tuple[object, list[str]]:
 
 
 def require_auth(request: dict) -> dict:
-    """Pull and validate the auth fields every authed op carries."""
+    """Pull and validate the auth fields every authed op carries.
+
+    ``deadline`` is when its ``budget_secs`` are up. Without a budget that is
+    now, and the op waits for nothing.
+    """
     missing = [
         key
         for key in ("email", "master_token", "device_id", "state_path")
@@ -714,6 +836,8 @@ def require_auth(request: dict) -> dict:
         "master_token": request["master_token"],
         "device_id": request["device_id"],
         "state_path": request["state_path"],
+        "deadline": time.monotonic()
+        + (_whole_number(request.get("budget_secs")) or 0),
     }
 
 
@@ -2028,24 +2152,21 @@ def _self_test_gkeepapi_sharing(check) -> None:  # type: ignore[no-untyped-def]
     check("a note with no collaborators field is shared", is_shared(object()) is True)
 
 
-def _self_test_gkeepapi_retitle(check) -> None:  # type: ignore[no-untyped-def]
-    """``retitle`` with the real library: no network and no account."""
-    import gkeepapi
+def _raw_note(note_id: str, **fields: object) -> list[dict]:
+    """A note and its text, the way the server sends them."""
 
-    stamps = {
-        "kind": "notes#timestamps",
-        "created": "2026-12-14T21:30:12.000000Z",
-        "updated": "2026-12-14T21:30:12.000000Z",
-    }
-
-    def node(node_id, kind, parent, **fields):
+    def node(node_id: str, kind: str, parent: str, **fields: object) -> dict:
         return {
             "id": node_id,
             "serverId": f"s-{node_id}",
             "kind": "notes#node",
             "type": kind,
             "parentId": parent,
-            "timestamps": dict(stamps),
+            "timestamps": {
+                "kind": "notes#timestamps",
+                "created": "2026-12-14T21:30:12.000000Z",
+                "updated": "2026-12-14T21:30:12.000000Z",
+            },
             "nodeSettings": {
                 "newListItemPlacement": "BOTTOM",
                 "graveyardState": "EXPANDED",
@@ -2056,11 +2177,246 @@ def _self_test_gkeepapi_retitle(check) -> None:  # type: ignore[no-untyped-def]
             **fields,
         }
 
-    def note(note_id, **fields):
-        return [
-            node(note_id, "NOTE", "root", **{"title": note_id, **fields}),
-            node(f"{note_id}-text", "LIST_ITEM", note_id, text="body", checked=False),
-        ]
+    return [
+        node(note_id, "NOTE", "root", **{"title": note_id, **fields}),
+        node(f"{note_id}-text", "LIST_ITEM", note_id, text="body", checked=False),
+    ]
+
+
+def _self_test_gkeepapi_download(check) -> None:  # type: ignore[no-untyped-def]
+    """A long download with the real library, against Google's rate limit.
+
+    The clock is a fake one, so minutes pass at once. How many pages a real
+    account has is not known; the limit is the one Google names in its error.
+    """
+    import fcntl
+
+    import gkeepapi
+    from gkeepapi import exception as gkeep_exception
+
+    limit = 150
+    peer = {"email": "peer@example.invalid", "role": "W"}
+    clock = [1000.0]
+    naps: list[float] = []
+    on_sleep: list = []
+
+    def sleep(seconds):
+        naps.append(seconds)
+        clock[0] += seconds
+        for action in on_sleep:
+            action()
+
+    class Server:
+        """A Keep that sends one node a page, and counts requests like Google."""
+
+        def __init__(self, notes):
+            rows = []
+            for number in range(notes):
+                shared = {"roleInfo": [peer]} if number % 7 == 0 else {}
+                labels = {"labelIds": [{"labelId": "l1"}]} if number % 5 == 0 else {}
+                rows.extend(_raw_note(f"n{number}", **shared, **labels))
+            self.rows = rows
+            self.times = []
+            self.sent = []
+            self.edits = []
+            self.break_at = {}
+
+        def changes(self, target_version=None, nodes=None, labels=None):
+            clock[0] += 0.3
+            self.times = [at for at in self.times if clock[0] - at < 60]
+            self.times.append(clock[0])
+            page = int(target_version or 0)
+            if page in self.break_at:
+                raise self.break_at.pop(page)
+            if len(self.times) > limit:
+                raise gkeep_exception.APIException(429, {"code": 429})
+            self.edits.extend(nodes or [])
+            self.sent.append(page)
+            response = {
+                "toVersion": str(min(page + 1, len(self.rows))),
+                "truncated": page + 1 < len(self.rows),
+                "nodes": self.rows[page : page + 1],
+            }
+            if page == 0:
+                response["userInfo"] = {
+                    "labels": [
+                        {
+                            "mainId": "l1",
+                            "name": "errand",
+                            "timestamps": self.rows[0]["timestamps"],
+                            "lastMerged": self.rows[0]["timestamps"]["created"],
+                        }
+                    ]
+                }
+            return response
+
+    server = Server(0)
+
+    class OfflineKeep(gkeepapi.Keep):
+        def __init__(self):
+            super().__init__()
+            self._keep_api = server
+
+        def authenticate(self, _email, _token, state=None, sync=True, device_id=None):
+            if state is not None:
+                self.restore(state)
+            self._sync_notes()
+
+    def start(notes):
+        """A new account of that many notes, and no cache."""
+        nonlocal server, path
+        server = Server(notes)
+        path = os.path.join(tempfile.mkdtemp(), "gkeep", "state.json")
+
+    def run(op, budget, **fields):
+        """One adapter run: its response, or how it failed."""
+        _SHARING.clear()
+        naps.clear()
+        try:
+            return op(
+                {
+                    "email": "t@example.com",
+                    "master_token": "secret",
+                    "device_id": "d",
+                    "state_path": path,
+                    "budget_secs": budget,
+                    **fields,
+                }
+            )
+        except AdapterFail as fail:
+            return fail
+
+    def snapshot(budget=225):
+        result = run(op_snapshot, budget)
+        return result if isinstance(result, AdapterFail) else result["notes"]
+
+    def complete(result):
+        """Whether every page came once and every note is whole."""
+        return (
+            isinstance(result, list)
+            and server.sent[: len(server.rows)] == list(range(len(server.rows)))
+            and len(result) * 2 == len(server.rows)
+            and all(
+                note["content"]["text"] == "body"
+                and note["shared"] == (int(note["id"][1:]) % 7 == 0)
+                and note["labels"]
+                == (["errand"] if int(note["id"][1:]) % 5 == 0 else [])
+                for note in result
+            )
+        )
+
+    def kept_version():
+        return int((load_state(path) or {}).get("keep_version") or 0)
+
+    path = ""
+    real = (gkeepapi.Keep, time.sleep, time.monotonic)
+    gkeepapi.Keep = OfflineKeep
+    time.sleep = sleep  # type: ignore[assignment]
+    time.monotonic = lambda: clock[0]  # type: ignore[assignment]
+    try:
+        start(60)
+        check("a download below the limit never waits", complete(snapshot()))
+        check("no nap below the limit", naps == [])
+        check("the cache lock is private", os.stat(f"{path}.lock").st_mode & 0o777 == 0o600)
+
+        start(190)
+        check("a download above the limit gets through", complete(snapshot()))
+        check("it waits a whole window each time", naps == [60.0, 60.0])
+        asked = len(server.sent)
+        check("the next run only asks for news", complete(snapshot()))
+        check("one request brings the news", len(server.sent) == asked + 1)
+
+        # `status -r` has 30 s in all: too little to wait for anything.
+        start(190)
+        failed = snapshot(22)
+        check("a short run does not wait", naps == [])
+        check(
+            "a short run says how far it got",
+            isinstance(failed, AdapterFail)
+            and failed.kind == "rate_limit"
+            and "after 150 page(s)" in failed.message,
+        )
+        check("a short run keeps its pages", kept_version() == 150)
+        clock[0] += 3600
+        check("the next run gets on", isinstance(snapshot(22), AdapterFail))
+        clock[0] += 3600
+        check("a download over three runs is whole", complete(snapshot(22)))
+
+        start(20)
+        server.break_at = {0: gkeep_exception.APIException(429, {"code": 429})}
+        failed = snapshot()
+        check(
+            "a limit on the first request is reported at once",
+            isinstance(failed, AdapterFail)
+            and failed.kind == "rate_limit"
+            and naps == []
+            and not os.path.exists(path),
+        )
+        server.break_at = {7: ConnectionError("cable")}
+        failed = snapshot()
+        check(
+            "an outage keeps the pages",
+            isinstance(failed, AdapterFail)
+            and failed.kind == "network"
+            and kept_version() == 7,
+        )
+        check("the pages are whole after an outage", complete(snapshot()))
+
+        # Nothing runs any more once the adapter is killed.
+        start(60)
+        server.break_at = {80: KeyboardInterrupt()}
+        try:
+            snapshot()
+            check("a killed run ends", False)
+        except KeyboardInterrupt:
+            check("a killed run keeps its older pages", 40 <= kept_version() < 80)
+
+        # The library calls an edit sent before Google has it.
+        start(1)
+        note = snapshot()[0]
+        server.break_at = {}
+        fetch = server.changes
+
+        def refuse_edits(target_version=None, nodes=None, labels=None):
+            if nodes:
+                raise gkeep_exception.APIException(429, {"code": 429})
+            return fetch(target_version, nodes, labels)
+
+        server.changes = refuse_edits
+        failed = run(
+            op_archive, 225, notes=[{"id": "n0", "expect": note["content"]}]
+        )
+        check(
+            "a refused edit is reported",
+            isinstance(failed, AdapterFail) and failed.kind == "rate_limit",
+        )
+        kept = [row for row in load_state(path)["nodes"] if row["id"] == "n0"]
+        check("a refused edit stays out of the cache", kept[0]["isArchived"] is False)
+
+        # Another run is busy with the cache.
+        start(5)
+        os.makedirs(os.path.dirname(path))
+        other = os.open(f"{path}.lock", os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(other, fcntl.LOCK_EX)
+        failed = snapshot(22)
+        check(
+            "a second download does not start",
+            isinstance(failed, AdapterFail)
+            and failed.kind == "lock"
+            and server.sent == [],
+        )
+        check("it waits as long as it may", 21 <= sum(naps) <= 23)
+        on_sleep.append(lambda: len(naps) == 8 and os.close(other))
+        check("a second run goes on after the first", complete(snapshot(22)))
+        check("it starts right away then", len(naps) == 8)
+    finally:
+        gkeepapi.Keep, time.sleep, time.monotonic = real  # type: ignore[misc]
+        _SHARING.clear()
+
+
+def _self_test_gkeepapi_retitle(check) -> None:  # type: ignore[no-untyped-def]
+    """``retitle`` with the real library: no network and no account."""
+    import gkeepapi
 
     class Server:
         """A Keep that takes edits, except for the titles it is told to keep."""
@@ -2088,11 +2444,11 @@ def _self_test_gkeepapi_retitle(check) -> None:  # type: ignore[no-untyped-def]
 
     server = Server()
     peer = {"email": "peer@example.invalid", "role": "W"}
-    server.add(note("plain"))
-    server.add(note("shared", roleInfo=[peer]))
-    server.add(note("stubborn"))
-    server.add(note("untitled", title=""))
-    server.add(note("wrong"))
+    server.add(_raw_note("plain"))
+    server.add(_raw_note("shared", roleInfo=[peer]))
+    server.add(_raw_note("stubborn"))
+    server.add(_raw_note("untitled", title=""))
+    server.add(_raw_note("wrong"))
     server.stubborn.add("stubborn")
     path = os.path.join(tempfile.mkdtemp(), "state.json")
 
@@ -2437,6 +2793,7 @@ def self_test() -> int:
     if gkeepapi_patch_error is None:
         _self_test_gkeepapi_blobs(check)
         _self_test_gkeepapi_sharing(check)
+        _self_test_gkeepapi_download(check)
         _self_test_gkeepapi_retitle(check)
 
     check("_parent_alive self", _parent_alive(os.getpid()) is True)
@@ -2582,6 +2939,7 @@ def self_test() -> int:
             class _FakeKeep:
                 def __init__(self, *args: object, **kwargs: object) -> None:
                     state["instances"] += 1
+                    self._keep_api = _gkeepapi_for_test.KeepAPI()
 
                 def authenticate(
                     self, *args: object, **kwargs: object
@@ -2606,6 +2964,7 @@ def self_test() -> int:
                 "master_token": "secret",
                 "device_id": "d",
                 "state_path": state_path,
+                "deadline": time.monotonic(),
             }
             try:
                 keep, _secrets = connect(auth)
@@ -2636,6 +2995,8 @@ def self_test() -> int:
             real_save_state(keep, path)
 
         class _SnapKeep:
+            _keep_api = _gkeepapi_for_test.KeepAPI()
+
             def authenticate(
                 self, *args: object, **kwargs: object
             ) -> None:

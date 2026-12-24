@@ -400,6 +400,8 @@ fn out_of_reach(
             let end = failure.as_ref().and_then(status::backoff_end);
             return end.map(rate_limited).ok_or(error);
         }
+        // Another command is downloading the notes that this run needs.
+        "lock" => return Ok(Skipped::busy("another Keep download")),
         "network" | "timeout" => "offline",
         "locked" => "locked",
         _ => return Err(error),

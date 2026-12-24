@@ -270,8 +270,9 @@ that answer in its state cache, because later syncs send only what changed.
 When the answer is missing or unreadable, the note counts as `shared` and
 stays in Keep; the next change to that note in Keep settles it. A cache from
 an older Bob may have lost the answers, so the first sync after an update
-drops it and downloads every note once. Bob never prints or logs who a note is
-shared with.
+drops it and downloads every note once. That happens on every machine, and a big
+account can hit [Google's rate limit](#google-rate-limit) on the way. Bob never
+prints or logs who a note is shared with.
 
 ## Tags
 
@@ -402,7 +403,7 @@ valid routes of their own. Without a reference candidate (including with
 `-q, --quiet` prints only errors. `-l, --limit N` takes the first N
 notes that the pull would write or archive, oldest first.
 A per-host pull lock serializes concurrent pulls (exit 1 when held); dry runs
-take no lock.
+do not take it.
 
 The report has one group for each thing that can become of a note, and leaves out
 empty groups. An imported row names the note that got the task:
@@ -804,7 +805,9 @@ These checks come before Keep is contacted, in this order:
 | Google refused the last sign-in | Exit 1 until `bob gkeep login` |
 | A rate-limit backoff is open | Exit 0 |
 
-A dry run takes no locks, so it does not check for other runs.
+A dry run does not check for other runs. While another command
+[downloads from Keep](#google-rate-limit), any run waits for it, a dry run too. If that
+takes too long, the run exits 0 as `busy`.
 
 The token is read [without a prompt](#never-prompts). When Keep can't be reached or
 the token is locked, a run exits 0 and says why. Once that has lasted 15 minutes it
@@ -922,8 +925,8 @@ with default pull options, and records the observation or the failure.
 Backoff grows with consecutive failures of the same state, with ±10%
 deterministic jitter: `offline` 5 min × 2^(n−1) up to 2 h, `error` 30 min ×
 2^(n−1) up to 2 h, `rate_limited` 60 min × 2^(n−1) up to 6 h, and `locked`
-a flat 30 min. At the default `30m`, an attended eight-hour day makes about 16
-checks; overnight, or while nobody is using the vault, none, because clients
+a flat 30 min. Runs that overlap count as one failure. At the default `30m`, an
+attended eight-hour day makes about 16 checks; overnight, or while nobody is using the vault, none, because clients
 only ask while someone is present. `check_interval: off` is the kill switch.
 
 ### Never prompts
@@ -1342,9 +1345,9 @@ stdout.
 `bob gkeep sync` exits 0 when it stopped early on purpose, and when a note waits
 or needs a fix. It exits 1 when a task could not be written or committed, when
 Google rejects the sign-in, and when Keep has been out of reach for 15 minutes. A
-[title](#title-marks) that has to wait for the network or a rate limit is no failure;
-one that Keep did not take for another reason exits 1, with every task in place. A
-host that is not `agents.writer` exits 2 with `kind: "not_writer"`, and an agent
+[title](#title-marks) that has to wait for the network, a rate limit, or another
+download is no failure; one that Keep did not take for another reason exits 1, with
+every task in place. A host that is not `agents.writer` exits 2 with `kind: "not_writer"`, and an agent
 exits 2 with `kind: "agent_request_refused"`. See [When it runs](#when-it-runs).
 
 `bob gkeep status` exits 0 whenever it prints a status document, because
@@ -1565,12 +1568,32 @@ keeps it and warns. The live media endpoint is checked only by Bryan's own
 runs, never by tests. Bob has no daemon of his own: `bob gkeep sync` is made for your
 crontab on the `agents.writer` host, and draining the inbox is a `bob gkeep pull` that
 you run, or that [`bob tick`](tick.md) runs once you give its `gkeep` step an interval.
-Google throttling surfaces as a
-`rate_limit` error within seconds: the adapter retries HTTP 429 at most
-three times (2 s, then 4 s) and treats rate-limit 403s as `rate_limit`,
-not `auth`. `bob gkeep status` only observes: it never pulls on its own. A
+`bob gkeep status` only observes: it never pulls on its own. A
 [title mark](#title-marks) is only as
 fresh as the last `bob gkeep sync`, and putting one on sets the note's edit time.
+
+### Google rate limit
+
+Google allows each user 150 Keep sync requests a minute, on all machines together.
+An everyday sync takes a request or two. A full download takes one for each page, and
+Google decides how much goes on a page, so a big account may need more than one minute's
+worth.
+
+- **Retries.** The adapter tries a request that got HTTP 429 three times (2 s, then
+  4 s apart). A 403 that names a rate limit counts as `rate_limit`, not `auth`.
+- **A download waits for the next minute.** When the limit stops a download that has
+  pages already, the adapter waits 60 seconds and goes on, as often as three quarters of
+  `gkeep.timeout_secs` allow. After that, or when the very first request is refused, the
+  command fails with `rate_limit`.
+- **Finished pages are kept.** They go into the state cache every 10 seconds and
+  whenever a request fails, so the next command asks only for the rest. If downloads
+  keep running into the timeout, that still gets them done, one part at a time.
+- **One download at a time.** Every command that reads Keep, dry runs included, first
+  takes `state.json.lock` beside the state cache, for as long as the cache is being
+  brought up to date. The next command waits for it, within the same three quarters, and
+  then starts from what the first one saved. If the wait is too long, the command fails
+  with `lock`; `sync` calls that `busy` and exits 0. The lock is per machine, so two
+  machines can still use up the limit together.
 
 ## Environment
 

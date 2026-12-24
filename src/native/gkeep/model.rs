@@ -239,6 +239,9 @@ pub(crate) struct SnapshotRequest {
     #[serde(flatten)]
     pub(crate) auth: AdapterAuth,
     pub(crate) include_archived: bool,
+    /// How long the adapter may wait for another run's download, or for
+    /// Google's rate limit to pass.
+    pub(crate) budget_secs: u64,
 }
 
 /// One note the adapter should archive, guarded by expected content
@@ -294,6 +297,7 @@ pub(crate) struct MediaRequest {
     pub(crate) max_bytes: u64,
     /// Start no download after this long, so a slow batch still returns
     /// what it finished instead of being killed at the adapter deadline.
+    /// Until then the adapter may wait, as in a [`SnapshotRequest`].
     pub(crate) budget_secs: u64,
     pub(crate) notes: Vec<MediaRow>,
 }
@@ -306,6 +310,8 @@ pub(crate) struct ArchiveRequest {
     #[serde(flatten)]
     pub(crate) auth: AdapterAuth,
     pub(crate) notes: Vec<ArchiveTarget>,
+    /// As in a [`SnapshotRequest`].
+    pub(crate) budget_secs: u64,
 }
 
 /// A `retitle` request: change titles that are still as Bob read them.
@@ -316,6 +322,8 @@ pub(crate) struct RetitleRequest {
     #[serde(flatten)]
     pub(crate) auth: AdapterAuth,
     pub(crate) notes: Vec<RetitleTarget>,
+    /// As in a [`SnapshotRequest`].
+    pub(crate) budget_secs: u64,
 }
 
 /// An `exchange` request: trade a sign-in cookie for a master token.
@@ -539,6 +547,7 @@ mod tests {
             op: "snapshot",
             auth: auth.clone(),
             include_archived: true,
+            budget_secs: 225,
         };
         let json = serde_json::to_value(&snapshot).expect("json");
         assert_eq!(json["op"], serde_json::json!("snapshot"));
@@ -555,6 +564,7 @@ mod tests {
                 expect_attachments: 0,
                 expect_attachment_ids: None,
             }],
+            budget_secs: 225,
         };
         let json = serde_json::to_value(&archive).expect("json");
         assert_eq!(

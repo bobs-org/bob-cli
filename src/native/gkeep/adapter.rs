@@ -90,6 +90,13 @@ impl AdapterClient {
         self
     }
 
+    /// The share of the deadline that the adapter may spend on waiting and
+    /// on starting downloads. The rest is for finishing what it has, so it
+    /// can still answer instead of being killed.
+    fn budget_secs(&self) -> u64 {
+        (self.timeout.as_secs() * 3 / 4).max(1)
+    }
+
     /// Resolve the adapter command: the `BOB_GKEEP_ADAPTER` override, or
     /// `uv run --quiet --script <materialized adapter>`.
     pub(crate) fn resolve(config: &GkeepConfig) -> Result<Self, GkeepError> {
@@ -169,6 +176,7 @@ impl AdapterClient {
             op: "snapshot",
             auth: credentials.auth(),
             include_archived,
+            budget_secs: self.budget_secs(),
         };
         let (value, stderr_text) = self.run_request(&request, spinner_label)?;
         let response = into_result(value, &stderr_text)?;
@@ -187,9 +195,6 @@ impl AdapterClient {
     }
 
     /// Download pictures into `out_dir`, one result per attachment.
-    ///
-    /// The adapter gets a share of the deadline to start downloads in, so
-    /// a long batch returns its finished pictures instead of being killed.
     pub(crate) fn media(
         &self,
         credentials: &Credentials,
@@ -204,7 +209,7 @@ impl AdapterClient {
             auth: credentials.auth(),
             out_dir: out_dir.to_string_lossy().into_owned(),
             max_bytes,
-            budget_secs: (self.timeout.as_secs() * 3 / 4).max(1),
+            budget_secs: self.budget_secs(),
             notes: rows,
         };
         let (value, stderr_text) = self.run_request(&request, spinner_label)?;
@@ -232,6 +237,7 @@ impl AdapterClient {
             op: "archive",
             auth: credentials.auth(),
             notes: notes.to_vec(),
+            budget_secs: self.budget_secs(),
         };
         let (value, stderr_text) = self.run_request(&request, spinner_label)?;
         let response = into_result(value, &stderr_text)?;
@@ -258,6 +264,7 @@ impl AdapterClient {
             op: "retitle",
             auth: credentials.auth(),
             notes,
+            budget_secs: self.budget_secs(),
         };
         let (value, stderr_text) = self.run_request(&request, spinner_label)?;
         let response = into_result(value, &stderr_text)?;
@@ -472,7 +479,7 @@ fn into_result(
     }
     let hint = match kind {
         "auth" => Some("run `bob gkeep doctor`, then `bob gkeep login`"),
-        "rate_limit" => Some("wait a few minutes"),
+        "rate_limit" | "lock" => Some("wait a few minutes"),
         "dependency" => Some("run `just check-adapter` or check uv"),
         "network" => Some("check your network connection and try again"),
         _ => None,
@@ -594,6 +601,7 @@ mod tests {
                 Some("run `bob gkeep doctor`, then `bob gkeep login`"),
             ),
             ("rate_limit", Some("wait a few minutes")),
+            ("lock", Some("wait a few minutes")),
             ("dependency", Some("run `just check-adapter` or check uv")),
             (
                 "network",
@@ -813,6 +821,9 @@ mod tests {
             serde_json::from_str(&text).expect("request is JSON");
         assert_eq!(value["protocol"], serde_json::json!(1), "{op} protocol");
         assert_eq!(value["op"], serde_json::json!(op), "{op} name");
+        // Whatever signs in to Keep knows how long it may wait there.
+        let budget = value["state_path"].is_string().then_some(22);
+        assert_eq!(value["budget_secs"].as_u64(), budget, "{op} budget");
     }
 
     #[test]

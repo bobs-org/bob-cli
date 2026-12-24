@@ -102,6 +102,10 @@ pub(super) struct Failure {
     pub(super) hint: Option<String>,
     pub(super) since: String,
     pub(super) last_at: String,
+    /// When the failure was recorded: the end of the run that met it, where
+    /// `last_at` is its start.
+    #[serde(default)]
+    pub(super) recorded_at: Option<String>,
     pub(super) count: u32,
 }
 
@@ -158,6 +162,7 @@ impl StatusCache {
             error,
             state,
             started_at,
+            ui::now_utc(),
         ));
     }
 
@@ -381,8 +386,19 @@ fn apply_failure(
     }
     match &mut doc.failure {
         Some(existing) if existing.state == failure.state => {
-            existing.count = existing.count.saturating_add(1);
-            existing.last_at = failure.last_at;
+            // Runs side by side meet the same trouble. Only one that began
+            // after the last failure shows that it goes on.
+            let side_by_side = existing
+                .recorded_at
+                .as_deref()
+                .is_some_and(|recorded| !stamp_ge(started_at, recorded));
+            if !side_by_side {
+                existing.count = existing.count.saturating_add(1);
+            }
+            if stamp_ge(&failure.last_at, &existing.last_at) {
+                existing.last_at = failure.last_at;
+            }
+            existing.recorded_at = failure.recorded_at;
             existing.message = failure.message;
             existing.hint = failure.hint;
             existing.kind = failure.kind;
@@ -471,6 +487,7 @@ fn record_failure_at(
     error: &GkeepError,
     state: &str,
     started_at: DateTime<Utc>,
+    recorded_at: DateTime<Utc>,
 ) -> io::Result<()> {
     let stamp = fmt_utc(started_at);
     let failure = Failure {
@@ -480,6 +497,7 @@ fn record_failure_at(
         hint: error.hint().map(str::to_string),
         since: stamp.clone(),
         last_at: stamp.clone(),
+        recorded_at: Some(fmt_utc(recorded_at)),
         count: 1,
     };
     with_lock(dir, || {
@@ -706,6 +724,7 @@ mod tests {
             &error,
             "offline",
             ts("2026-10-31T13:59:00Z"),
+            ts("2026-10-31T13:59:00Z"),
         )
         .expect("older failure");
         let loaded = load_doc(dir.path(), &config);
@@ -717,6 +736,7 @@ mod tests {
             &config,
             &error,
             "offline",
+            ts("2026-10-31T14:00:00Z"),
             ts("2026-10-31T14:00:00Z"),
         )
         .expect("same-time failure");
@@ -928,6 +948,7 @@ mod tests {
             &error,
             "offline",
             ts("2026-10-31T14:00:00Z"),
+            ts("2026-10-31T14:00:00Z"),
         )
         .expect("first");
         record_failure_at(
@@ -936,6 +957,7 @@ mod tests {
             &error,
             "offline",
             ts("2026-10-31T14:01:00Z"),
+            ts("2026-10-31T14:01:00Z"),
         )
         .expect("second");
         let loaded = load_doc(dir.path(), &config);
@@ -943,5 +965,57 @@ mod tests {
         assert_eq!(failure.count, 2);
         assert_eq!(failure.since, "2026-10-31T14:00:00Z");
         assert_eq!(failure.last_at, "2026-10-31T14:01:00Z");
+    }
+
+    #[test]
+    fn runs_side_by_side_count_as_one_failure() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let config = config();
+        let fail = |started: &str, recorded: &str| {
+            record_failure_at(
+                dir.path(),
+                &config,
+                &GkeepError::runtime("rate_limit", "slow down".to_string()),
+                "rate_limited",
+                ts(started),
+                ts(recorded),
+            )
+            .expect("record");
+            let failure = load_doc(dir.path(), &config).failure;
+            let failure = failure.expect("failure");
+            (failure.count, failure.last_at)
+        };
+        // A cron run, and one by hand that began before the first one ended.
+        fail("2026-12-24T14:40:02Z", "2026-12-24T14:40:52Z");
+        assert_eq!(
+            fail("2026-12-24T14:40:14Z", "2026-12-24T14:40:58Z"),
+            (1, "2026-12-24T14:40:14Z".to_string())
+        );
+        // The longest of three runs reports last. The wait does not shrink.
+        assert_eq!(
+            fail("2026-12-24T14:40:03Z", "2026-12-24T14:41:30Z"),
+            (1, "2026-12-24T14:40:14Z".to_string())
+        );
+        // The next run met the limit after all of that.
+        assert_eq!(
+            fail("2026-12-24T15:45:00Z", "2026-12-24T15:45:20Z"),
+            (2, "2026-12-24T15:45:00Z".to_string())
+        );
+    }
+
+    #[test]
+    fn a_failure_from_before_recorded_at_still_counts() {
+        let old = r#"{"state":"offline","kind":"network","message":"down",
+            "hint":null,"since":"2026-10-31T14:00:00Z",
+            "last_at":"2026-10-31T14:00:00Z","count":1}"#;
+        let old: Failure = serde_json::from_str(old).expect("an old failure");
+        let mut doc = empty_doc(&config());
+        doc.failure = Some(old.clone());
+        let next = Failure {
+            last_at: "2026-10-31T14:00:30Z".to_string(),
+            ..old
+        };
+        assert!(apply_failure(&mut doc, next, "2026-10-31T14:00:30Z"));
+        assert_eq!(doc.failure.expect("failure").count, 2);
     }
 }

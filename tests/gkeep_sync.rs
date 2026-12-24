@@ -576,6 +576,24 @@ fn a_busy_moment_is_left_to_the_next_run() {
 }
 
 #[test]
+fn a_download_in_another_run_is_a_busy_moment() {
+    let sync = Sync::new("bob-sync-download", vec![relay()]);
+    sync.fake.respond(
+        "snapshot",
+        &error_response("lock", "another bob command is still reading"),
+    );
+    for args in [&[][..], &["-d"]] {
+        let document = sync.json(args, &[]);
+        assert_eq!(document["skipped"]["reason"], "busy");
+        let message = document["skipped"]["message"].as_str().expect("message");
+        assert!(message.starts_with("another Keep download"), "{message}");
+    }
+    // It is no failure, so nothing keeps the next run from asking.
+    sync.fake.clear_response("snapshot");
+    assert_eq!(sync.standing(&[], &[]).0, "handed_over");
+}
+
+#[test]
 fn a_rate_limit_is_waited_out() {
     let sync = Sync::new("bob-sync-limit", vec![relay()]);
     sync.fake
