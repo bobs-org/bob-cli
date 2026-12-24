@@ -20,6 +20,16 @@ pub(super) struct RenderedBlock {
     pub(super) markdown: String,
 }
 
+impl RenderedBlock {
+    /// The block with `rows` directly under its task line, ahead of every
+    /// child that came from the note.
+    pub(super) fn with_lead_rows(self, rows: &[String]) -> String {
+        let mut lines: Vec<&str> = self.markdown.split('\n').collect();
+        lines.splice(1..1, rows.iter().map(String::as_str));
+        lines.join("\n")
+    }
+}
+
 /// How one attachment appears in the task.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum AttachmentView {

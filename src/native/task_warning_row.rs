@@ -2,12 +2,14 @@
 //! a fixed marker, that a writer inserts directly under the task line,
 //! replaces in place, or deletes once its cause is gone.
 //!
-//! Two writers share these helpers, each with its own marker:
+//! Three writers share these helpers, each with its own marker:
 //!
 //! - Gmail sync's route row, `⚠️ **GMAIL ROUTE:**`
 //!   (`gmail::sync::health`), found anywhere in the task's subtree.
 //! - `bob agents refuse`'s refusal row, `⚠️ AGENT:` (`agents::refuse`),
 //!   found among the task's direct children only.
+//! - `bob gkeep pull`'s route row, `⚠️ **KEEP ROUTE:**` (`gkeep::route`),
+//!   written once with a new task.
 //!
 //! The helpers never touch the task line or any other row. Line endings are
 //! kept per line, so CRLF notes stay CRLF.

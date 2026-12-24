@@ -4,9 +4,16 @@
 //! name does, and a `#@machine` finds a row of `agents.machines`. The vault
 //! root and the config are read once per run.
 
-use std::path::{Path, PathBuf};
+use std::{
+    borrow::Cow,
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
+
+use serde_json::{json, Value};
 
 use super::model::KeepNote;
+use super::render::display_title;
 use super::tags::{self, NoteTags, TagProblem, TagProblemKind, TagRead};
 use crate::native::{
     config::{self, MachinesPin},
@@ -16,7 +23,12 @@ use crate::native::{
         ParentProblemKind, ResolvedParent,
     },
     projects::{parse_frontmatter, sase_project},
+    task_block_layout::render_sase_fence_lines,
+    task_warning_row,
 };
+
+/// Opens the managed row that says why a note's tags were not followed.
+pub(crate) const ROUTE_WARNING_MARKER: &str = "⚠️ **KEEP ROUTE:**";
 
 /// What Bob makes of one note's tags.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,6 +39,119 @@ pub(super) enum NoteRoute {
     To(Destination),
     /// The tags cannot be used until the note is fixed.
     Problem(TagProblem),
+}
+
+impl NoteRoute {
+    /// The vault-relative note that gets the task, or `None` for the note
+    /// that untagged tasks go to.
+    pub(super) fn destination(&self) -> Option<String> {
+        match self {
+            Self::To(to) => Some(format!("{}.md", to.parent.route)),
+            Self::Plain { .. } | Self::Problem(_) => None,
+        }
+    }
+
+    /// `note` as its task shows it. Tags Bob could not follow stay visible.
+    pub(super) fn task_note<'a>(
+        &self,
+        note: &'a KeepNote,
+    ) -> Cow<'a, KeepNote> {
+        match self {
+            Self::To(to) => Cow::Owned(to.tags.task_note(note)),
+            Self::Plain { .. } | Self::Problem(_) => Cow::Borrowed(note),
+        }
+    }
+
+    /// The rows directly under the task line: the agent's recipe, or why the
+    /// tags were not followed.
+    pub(super) fn lead_rows(&self, indent: &str) -> Vec<String> {
+        match self {
+            Self::Plain { .. } => Vec::new(),
+            Self::To(to) => {
+                to.recipe.as_deref().map_or_else(Vec::new, |recipe| {
+                    render_sase_fence_lines(
+                        indent,
+                        to.machine.as_deref(),
+                        recipe,
+                    )
+                })
+            }
+            Self::Problem(problem) => vec![task_warning_row::warning_child(
+                indent,
+                ROUTE_WARNING_MARKER,
+                &quote_tags(&format!("{} — {}", problem.title, problem.hint)),
+            )],
+        }
+    }
+
+    /// What a report should add about a filed note's tags: a problem, an
+    /// agent that a pull does not start, or a tag that does nothing.
+    pub(super) fn remark(&self) -> Option<String> {
+        match self {
+            Self::Problem(problem) => Some(format!("⚠️ {}", problem.title)),
+            Self::To(to) if to.tags.agent => {
+                Some("add #agent to start its agent".to_string())
+            }
+            _ => self.hint().map(str::to_string),
+        }
+    }
+
+    /// The tag that does nothing on this note, if one is there.
+    pub(super) fn hint(&self) -> Option<&str> {
+        match self {
+            Self::Plain { hint } => hint.as_deref(),
+            Self::To(to) => to.tags.hint.as_deref(),
+            Self::Problem(_) => None,
+        }
+    }
+
+    /// The `route` object `list` and `pull` report for `note`, or nothing
+    /// for a note without tags.
+    pub(super) fn json(&self, note: &KeepNote) -> Option<Value> {
+        let hint = self.hint();
+        Some(match self {
+            Self::Plain { hint: None } => return None,
+            Self::Plain { .. } => json!({"hint": hint}),
+            Self::Problem(problem) => json!({
+                "problem": {
+                    "kind": problem.kind.as_str(),
+                    "title": problem.title,
+                    "hint": problem.hint,
+                },
+            }),
+            Self::To(to) => {
+                let mut value = json!({
+                    "note": to.parent.label,
+                    "matched": to.parent.how_matched(),
+                    "task": display_title(&self.task_note(note)),
+                    "agent": to.tags.agent,
+                });
+                if to.tags.agent {
+                    value["machine"] = json!(to.machine);
+                    value["recipe"] = json!(to.recipe);
+                }
+                if hint.is_some() {
+                    value["hint"] = json!(hint);
+                }
+                value
+            }
+        })
+    }
+}
+
+/// Put each tag word in a code span, so a row about tags adds none.
+fn quote_tags(text: &str) -> String {
+    text.split(' ')
+        .map(|word| {
+            let tag = word.trim_end_matches(',');
+            if tag.starts_with('#') {
+                format!("`{tag}`{}", &word[tag.len()..])
+            } else {
+                word.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// A resolved note: which note gets the task, and what its agent needs.
@@ -148,24 +273,37 @@ impl Router {
     }
 }
 
-/// Read every note's tags and look their names up, in `notes` order. The
-/// vault is scanned only when some note names a destination.
-pub(super) fn route_notes<'a>(
-    bob_dir: &Path,
-    notes: impl IntoIterator<Item = &'a KeepNote>,
-) -> Vec<NoteRoute> {
-    let mut router = None;
-    notes
-        .into_iter()
-        .map(|note| match tags::read(note) {
-            TagRead::Plain { hint } => NoteRoute::Plain { hint },
-            TagRead::Problem(problem) => NoteRoute::Problem(problem),
-            TagRead::Tagged(tags) => router
-                .get_or_insert_with(|| Router::load(bob_dir))
-                .destination(tags)
-                .map_or_else(NoteRoute::Problem, NoteRoute::To),
-        })
-        .collect()
+/// What each note's tags say, by Keep id.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Routes(BTreeMap<String, NoteRoute>);
+
+impl Routes {
+    /// Read every note's tags and look their names up. The vault is scanned
+    /// only when some note names a destination.
+    pub(super) fn read<'a>(
+        bob_dir: &Path,
+        notes: impl IntoIterator<Item = &'a KeepNote>,
+    ) -> Self {
+        let mut router = None;
+        let route = |note: &'a KeepNote| {
+            let route = match tags::read(note) {
+                TagRead::Plain { hint, .. } => NoteRoute::Plain { hint },
+                TagRead::Problem { problem, .. } => NoteRoute::Problem(problem),
+                TagRead::Tagged(tags) => router
+                    .get_or_insert_with(|| Router::load(bob_dir))
+                    .destination(tags)
+                    .map_or_else(NoteRoute::Problem, NoteRoute::To),
+            };
+            (note.id.clone(), route)
+        };
+        Self(notes.into_iter().map(route).collect())
+    }
+
+    /// The route of the note with this Keep id. An unread note has no tags.
+    pub(super) fn of(&self, id: &str) -> &NoteRoute {
+        const UNTAGGED: &NoteRoute = &NoteRoute::Plain { hint: None };
+        self.0.get(id).unwrap_or(UNTAGGED)
+    }
 }
 
 /// The shared parent problem in Keep's words.
@@ -352,25 +490,64 @@ mod tests {
     #[test]
     fn a_wrong_name_is_reported_before_a_missing_task() {
         let vault = vault();
-        let mut tags_only = note("#sase #+zzz");
-        tags_only.content.title.clear();
-        let mut untitled = note("#sase #+bob");
-        untitled.content.title.clear();
-        let kinds: Vec<_> =
-            route_notes(vault.path(), [&tags_only, &untitled, &note("Plain")])
-                .into_iter()
-                .map(|route| match route {
-                    NoteRoute::Problem(problem) => Some(problem.kind),
-                    _ => None,
-                })
-                .collect();
+        let kind = |text: &str, title: &str| {
+            let mut note = note(text);
+            note.content.title = title.to_string();
+            let routes = Routes::read(vault.path(), [&note]);
+            match routes.of(&note.id) {
+                NoteRoute::Problem(problem) => Some(problem.kind),
+                _ => None,
+            }
+        };
         assert_eq!(
-            kinds,
-            [
-                Some(TagProblemKind::UnknownProject),
-                Some(TagProblemKind::NoTask),
-                None
-            ]
+            kind("#sase #+zzz", ""),
+            Some(TagProblemKind::UnknownProject)
+        );
+        assert_eq!(kind("#sase #+bob", ""), Some(TagProblemKind::NoTask));
+        assert_eq!(kind("Plain", "Fix it"), None);
+    }
+
+    #[test]
+    fn a_route_shapes_the_task_it_files() {
+        let vault = vault();
+        let shape = |text: &str| {
+            let note = note(text);
+            let route =
+                Routes::read(vault.path(), [&note]).of("note-1").clone();
+            (
+                route.destination(),
+                route.task_note(&note).content.text.clone(),
+                route.lead_rows("  ").join("\n"),
+            )
+        };
+        let some = |path: &str| Some(path.to_string());
+        assert_eq!(shape("Now"), (None, "Now".into(), String::new()));
+        assert_eq!(
+            shape("Now #+tailnet"),
+            (some("dev.md"), "Now".into(), String::new())
+        );
+        assert_eq!(
+            shape("Now\n#sase #+tailnet #plan\n\nGo"),
+            (
+                some("dev.md"),
+                "Now".into(),
+                "  ```sase\n  +Tailnet #plan\n  \n  Go\n  ```".into()
+            )
+        );
+        // No recipe and no machine leave nothing to keep.
+        assert_eq!(
+            shape("Now #sase #+dev"),
+            (some("dev.md"), "Now".into(), String::new())
+        );
+        // A problem keeps the tags and says why, without adding a tag.
+        assert_eq!(
+            shape("Now #+dev #+bob"),
+            (
+                None,
+                "Now #+dev #+bob".into(),
+                "  - ⚠️ **KEEP ROUTE:** Two projects — keep one of `#+dev`, `#+bob`"
+                    .into()
+            )
         );
     }
 }

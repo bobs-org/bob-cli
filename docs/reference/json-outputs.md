@@ -352,7 +352,7 @@ be null. The hosted agent page is separate from the source URL.
 | `bob gkeep doctor` | `-f json` | Adapter and credential diagnosis | `schema_version: 1` | [Bob Gkeep](../gkeep.md) |
 | `bob gkeep migrate-markers` | `-f json` | Marker-removal plan | `schema_version: 1` | [Bob Gkeep](../gkeep.md) |
 | `bob gkeep migrate-tasks` | `-f json` | Link-repair plan for open tasks | `schema_version: 1` | [Bob Gkeep](../gkeep.md) |
-| `bob gkeep pull` | `-f json` | Inbox import report | `schema_version: 1` | [Bob Gkeep](../gkeep.md) |
+| `bob gkeep pull` | `-f json` | Import report with each note's destination and tag route | `schema_version: 1` | [Bob Gkeep](../gkeep.md) |
 | `bob gkeep status` | `-f json` | Cached pull count, check state, inbox count; `keep.indicator`: `show`, `tone`, `count`, `reason`, `label`, `lines` | `schema_version: 1` | [Keep indicator](../gkeep.md#keep-indicator) |
 | `bob gmail` and `bob gmail list` | `-f json` (default is `table`) | Saved threads with `turn`/`turn_since` and active body-free `archive_receipts[]` keyed by account/thread; `-a` is the complete offline snapshot. Unsafe receipts are null with `diagnostics[]`, `ok: false`; `-r` adds nullable `new_messages` and `remote_error` | `schema_version: 1` | [List](../gmail.md#list) |
 | `bob gmail save` | `-f json` | `dry_run`, `results[]`, and `warnings`; each result includes identity, note, link, status, and message counts. Dry runs add per-result `preview`; a single result also exposes `note`, `link`, and any `preview` at the top level | `schema_version: 1` | [Save](../gmail.md#save) |

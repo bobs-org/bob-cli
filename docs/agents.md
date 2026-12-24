@@ -857,8 +857,9 @@ A refusal row is a direct child list item whose text opens with
 touched. The task line, its tags, its lane, and every other row never
 change, so [`intent_digest`](#requests) is the same before and after: a row
 edit never looks like new intent. An id-less `path@hex8[~N]` locator still
-names the task afterwards. Gmail's `⚠️ **GMAIL ROUTE:**` rows and refusal
-rows never touch each other.
+names the task afterwards. Refusal rows, Gmail's
+`⚠️ **GMAIL ROUTE:**` rows, and Keep's `⚠️ **KEEP ROUTE:**` rows never touch
+each other.
 
 Reason and fix text passes the [inert boundary](#inert-text): a `#tag`, a
 `[[link]]`, a `[k:: v]` field, a Templater `<% %>` opener, or a trailing

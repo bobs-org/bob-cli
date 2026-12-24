@@ -310,7 +310,8 @@ fn classify_one_with_imports(
         return planned;
     }
     if let Some(policy) = opts.routing.as_ref()
-        && let Some(classified) = url_only_classification(note, policy)
+        && let Some(link) = super::tags::link_note(note)
+        && let Some(classified) = url_only_classification(&link, policy)
     {
         planned.action = PlanAction::CreateRef;
         planned.ref_intent = Some(classified.intent);
@@ -337,6 +338,8 @@ struct UrlOnlyClassification {
 /// route and `%l` never become part of the clip target. `URL %l` requests
 /// companion audio; `URL %l @route` adds an explicit parent.
 /// `URL @route %l`, attached `path@`, and leading routes stay ordinary notes.
+/// The caller passes the note without its [tag group](super::tags), so a
+/// `#+name` does not count, and never passes a `#sase` note.
 #[cfg(test)]
 pub(super) fn url_only_intent(
     note: &KeepNote,

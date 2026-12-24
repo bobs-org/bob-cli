@@ -1,7 +1,8 @@
 # Bob Gkeep
 
 `bob gkeep` drains the Google Keep inbox into Obsidian tasks or inline
-reference clips. Ordinary notes become tasks in `gkeep_inbox.md`. An eligible
+reference clips. Ordinary notes become tasks in `gkeep_inbox.md`, or in the area
+or project note that a [`#+name` tag](#tags) names. An eligible
 URL-only note is clipped during `pull` through the same ingest as
 `bob ref create`: when intake can run, the PDF, ref note, and reading task
 are filed immediately; otherwise the PDF stays in `xlib/` for
@@ -70,13 +71,15 @@ spawn with any executable speaking the same protocol, which is the test hook.
 The pipeline is: snapshot Keep, scan combined import history (vault
 `.bob/gkeep/imports/` receipts plus legacy `%%gkeep:…%%` markers plus the
 append-only journal), classify each note (new / pending / revised /
-skipped), render new and revised notes as marker-free Markdown blocks,
-persist a prepared import record before installing the target bytes,
-append them to the target note with a durable atomic write, re-read and
+skipped), and render new and revised notes as marker-free Markdown blocks.
+The blocks are grouped by the note they go to. Each group is one batch with
+its own import record: persist the prepared record before installing the
+note's new bytes, append the blocks with a durable atomic write, re-read and
 parse-verify complete blocks at task boundaries with
-baseline-plus-inserted multiplicity, persist compact verified receipts,
-commit the target plus its import records when the vault is a Git worktree,
-and only then archive each note in Keep with a content guard: the adapter
+baseline-plus-inserted multiplicity, and persist compact verified receipts.
+A batch that fails leaves its own notes in Keep and does not stop the others.
+Then commit every written note plus the import records at once when the vault
+is a Git worktree, and only then archive each note in Keep with a content guard: the adapter
 re-reads the note and archives it only when its current content still equals
 what Rust saw. Notes edited in Keep during a pull stay in Keep; the next
 pull writes the revision. Nothing is ever deleted from Keep. Import history
@@ -84,8 +87,12 @@ lives in the vault so Git sync carries it between machines; back up and sync
 the vault. Recovery re-reads history under the vault lock: a prepared write
 that never landed retries, an installed-but-unreceipted write finalizes
 without appending again, a verified-but-uncommitted batch commits before any
-archive, and an edited/moved target that cannot be proven stops with its
-evidence retained.
+archive, and a write that cannot be proven because its note was edited or
+moved stops with its evidence retained. That holds back the Keep notes in the
+batch and any new task for the same vault note, and nothing else. A pull
+settles every batch a pull left, whichever note it was for. A batch that
+`migrate-tasks` left waits for that command, unless the pull is about to write
+the same note.
 
 The adapter runs in its own process group so a timeout can kill the whole
 tree. `BOB_GKEEP_PARENT_PID` carries the Rust parent pid to the adapter;
@@ -126,7 +133,7 @@ gkeep:
   token_command: pass show gkeep/master_token # default; prints the aas_et/… master token
   token_store_command: pass insert -m -f gkeep/master_token # default; `login` pipes the token on stdin
   device_id: 3f9c0a1b2c3d4e5f # optional hex; default derived from email
-  target: gkeep_inbox.md # optional; vault-relative; default gkeep_inbox.md
+  target: gkeep_inbox.md # optional; vault-relative; gets the notes without a #+name; default gkeep_inbox.md
   timeout_secs: 300 # optional adapter timeout
   check_interval: 30m # optional; `status -r` re-checks Keep when the cache is older (5m–24h, or off)
 ```
@@ -229,9 +236,8 @@ shared with.
 ## Tags
 
 Three tags in a note say where its task belongs and whether an agent should do
-it. Today only `bob gkeep list` reads them, so you can check a note before
-anything uses its tags. `bob gkeep pull` still files every task in
-`gkeep.target`, with the tags left in the text.
+it. `bob gkeep list` shows what they mean before anything uses them, and
+`bob gkeep pull` files the task there.
 
 | Tag | Meaning |
 | --- | --- |
@@ -275,10 +281,42 @@ SASE would then run the agent in that note's own project. So Bob puts `+tailnet`
 at the start of the recipe. It adds nothing when the recipe already starts with
 `+`, or when the note's `sase_project:` is that name.
 
+### What a pull does with tags
+
+| Note | What the pull files |
+| --- | --- |
+| No tags | A task in `gkeep.target` |
+| `#+name` | A task in that note, without the tag. Pictures, `· revised`, and the 💡 link work as in the inbox |
+| `#sase #+name` | The same, with the recipe as the task's `sase` block. It has no `#agent`, so no agent starts until you add it. A default machine with an empty recipe needs no block |
+| A tag that does nothing alone (`#sase`, `#@machine`) | A task in `gkeep.target` with the tag left in the text |
+| Tags with a [problem](#tag-problems) | A task in `gkeep.target` with the tags left in the text and a `⚠️ **KEEP ROUTE:**` row that says what is wrong |
+
+````markdown
+- [ ] #task Rotate the relay key [created_at:: 2026-10-10T08:42] [created::2026-10-10]
+  ```sase @apollo
+  +tailnet #plan Check the runbook first.
+  ```
+  - Last done in June.
+````
+
+A pull adds an agent request only for you: when `agent.name_env` says an agent is
+running it, a note that would add a `sase` block is refused and stays in Keep.
+
+A `#+name` on a [URL-only note](#url-only-notes-go-to-the-reading-queue) names the
+reading task's parent. With `#sase` the note is always a task, never a clip.
+
 ### Tag problems
 
 Each problem has a stable `kind`, a short title, and a hint that says how to fix
-it. The hint is in the JSON.
+it. The hint is in the JSON. A problem never blocks an import: the task lands in
+`gkeep.target`, and its first child is the title and hint:
+
+```markdown
+- [ ] #task Fix the gate #+bbo
+  - ⚠️ **KEEP ROUTE:** No project "bbo" — did you mean bob (project · bob.md)?
+```
+
+Bob writes that row once, with the task. Delete it when you have moved the task.
 
 | Kind | Title | When |
 | --- | --- | --- |
@@ -309,9 +347,9 @@ pictures in Keep instead of copying them (see [Pictures](#pictures)).
 `-R, --no-ref` keeps URL-only
 notes as inbox tasks instead of clipping them to intake PDFs.
 `-P, --parent ROUTE` is the parent for a URL-only note that has no valid
-`@route` of its own. A valid note `@route` wins over `-P` and over the
+`#+name` or `@route` of its own. Those win over `-P` and over the
 prompt. Parent selection applies only to reference clips; ordinary tasks
-still go to the configured Keep inbox note. When the pull includes reference
+go where their [tags](#what-a-pull-does-with-tags) say. When the pull includes reference
 candidates, an invalid `-P` fails before any clip, even if those notes have
 valid routes of their own. Without a reference candidate (including with
 `--no-ref`), `-P` is unused. See the parent-selection rules below for prompts.
@@ -320,10 +358,28 @@ actionable notes, oldest first.
 A per-host pull lock serializes concurrent pulls (exit 1 when held); dry runs
 take no lock.
 
+Each written row names the note that got the task, and the first line names
+them all:
+
+```text
+Google Keep → dev.md, gkeep_inbox.md · 3 to pull
+
+  ✓ Fix the gate  written → dev.md · archived
+  ✓ Rotate the relay key  written → dev.md · add #agent to start its agent · archived
+  ✓ Ship it #+bbo  written → gkeep_inbox.md · ⚠️ No project "bbo" · archived
+
+ok 3 written · 3 archived · 0 skipped · vault commit 3f9c2e1
+```
+
+When one note can't be written, its row reads
+`NOT written to dev.md (vault) · left in Keep for the next pull`, the error is
+printed once on stderr, and the rest of the pull goes ahead.
+
 ### URL-only notes go to the reading queue
 
-A note that holds exactly one bare public link (plus an optional single
-trailing `@route` and an optional `%l` listen directive) and nothing
+A note that holds exactly one bare public link (plus an optional
+[`#+name`](#tags), an optional single
+trailing `@route`, and an optional `%l` listen directive) and nothing
 else — an empty title with a link body, an empty body with a link title, a
 title equal to the link, or a page title equal to the shared-link preview
 title — is clipped inline to an intake PDF instead of becoming a task. The
@@ -377,16 +433,17 @@ marked import needs a configured `highlights.listen_command`; narration
 failures are retryable and leave the note in Keep, never archiving audio
 without its PDF.
 
-Parents are chosen per new URL before any clipping: a valid note `@route`
-first, then explicit `-P/--parent`, then one TTY prompt per URL
+Parents are chosen per new URL before any clipping: a valid `#+name` first,
+then a valid note `@route`, then explicit `-P/--parent`, then one TTY prompt per URL
 (`File example.com/essay under [gkeep_inbox]: `, Enter accepts the default,
 each answer becomes the next default, unknown names print hints and
 re-prompt, EOF uses the default), else `gkeep_inbox`. All explicit values use
-the strict resolver and canonical route; an invalid note route warns with
-hints and falls through, while an invalid `-P` fails before any clip or
+the strict resolver and canonical route; an unusable tag or note route warns
+with hints and falls through, and an `@route` that disagrees with the `#+name`
+is ignored with a warning, while an invalid `-P` fails before any clip or
 mutation. The prompt runs only when stdin and stderr are terminals without
 `--quiet` or JSON output; listing never prompts. Selection applies only to
-references; ordinary Keep tasks keep their current target.
+references. A link that ends up as a task after all goes where its tags say.
 
 After planning and parent selection but before the vault lock, each URL-only
 note clips sequentially through the same ingest as `bob ref create` with its
@@ -403,8 +460,9 @@ selected parent, announced as `Clipping <display> (i/N)`. The outcomes:
 A retryable failure leaves the note in Keep for the next pull and counts
 toward `summary.failed`. A permanent failure renders
 `⚠️ Clip failed (<kind>): <message> · retry: bob ref create <url> -P
-<parent>` as the final visible child, after any labels. A pull whose notes all
-clip needs no `gkeep_inbox.md`, takes no vault lock, and skips the Git
+<parent>` as the final visible child, after any labels. `gkeep_inbox.md` has to
+exist only when a task is going there. A pull whose notes all
+clip takes no vault lock and skips the Git
 commit. `pull -d` still contacts Keep to snapshot notes, then stops: it does
 not clip, write the vault, or archive. It shows `would clip → <parent>` rows
 (with the offline library verdict for library hits) followed by
@@ -436,7 +494,8 @@ Failure matrix:
 | --- | --- |
 | Lock held by another pull | Exit 1 with the "already running" message |
 | Unknown or ambiguous `--id` | Exit 2 listing the candidates |
-| Missing target note | Exit 2 |
+| `gkeep.target` is missing and a task is going there | Exit 2; tasks for other notes are still written and archived |
+| One destination note can't be written | Its notes stay in Keep; the others are written, committed, and archived; exit 1 |
 | No stored token, `uv` missing, bad config | Exit 2 |
 | Verify failure | Exit 1; only failing notes stay unarchived; verified notes still archive |
 | Commit failure | Exit 1; nothing is archived |
@@ -497,7 +556,7 @@ reads, and the run ends with a hint naming `-I`:
 ```text
 Google Keep → gkeep_inbox.md · 2 to pull
 
-  ✓ Use for "Slop that alters joke"!  written · 1 image · archived
+  ✓ Use for "Slop that alters joke"!  written → gkeep_inbox.md · 1 image · archived
   ! Receipt  image download failed (network) · left in Keep for the next pull
 
 warning 1 written · 1 image · 1 archived · 0 skipped
@@ -818,7 +877,8 @@ code fences (leading ` ``` `/`~~~`) gain a leading backslash.
 
 New imports emit no markers. Import history lives in versioned
 `.bob/gkeep/imports/<transaction-id>.json` files inside the vault (ordinary
-tracked vault data, unique filename per batch, immutable completed records).
+tracked vault data, immutable completed records). A pull writes one file per
+destination note.
 A prepared entry holds the intended marker-free block plus source
 id/fingerprint/URL; the transaction carries before/after file SHA-256 values
 and baseline occurrence counts. Verified receipts are compact (ids,
@@ -833,8 +893,8 @@ unseen. If crash recovery finds a listed copy missing or changed, the
 receipt is finished without that attachment, and the next pull imports it
 again. Malformed store files fail before any
 task write or archive; an absent store is valid for a pre-upgrade vault.
-Read-only commands never create the store. In a Git vault the target and its
-records commit together (ignored metadata fails instead of force-adding);
+Read-only commands never create the store. In a Git vault every written note and
+the records commit together (ignored metadata fails instead of force-adding);
 non-Git and `--no-commit` still require durable receipts before archival.
 `--no-commit` is not a workaround for a Git-synced vault: history must travel
 with the imported tasks.
@@ -898,7 +958,7 @@ one history entry, not a duplicate warning.
 **Journal.** `$XDG_STATE_HOME/bob-cli/gkeep/journal.jsonl` (directory `0700`,
 file `0600`), append-only and fsynced per batch. Records look like
 `{"ts","event":"written"|"ref_created"|"archived"|"archive_refused","id","ref","fp","path","commit","status","url","parent"}`.
-It never stores note bodies. A `written` record acts as a lower-priority
+It never stores note bodies. `path` is the note the task went to. A `written` record acts as a lower-priority
 ledger entry: the backstop for a task whose marker was deleted during triage
 while the note was still in Keep. A `ref_created` record (with the intake
 PDF or existing ref note in `path`, the clipped URL in `url`, and the
@@ -977,8 +1037,8 @@ Use `migrate-tasks` for full visual cleanup on open tasks. Keep
   a note held in Keep because its pictures did not download, or any note that
   could not be archived.
 - `2` — usage or setup error: clap usage errors, missing or invalid `gkeep`
-  config, unknown or ambiguous `--id`, a missing target note, `uv` not found,
-  or no stored token.
+  config, unknown or ambiguous `--id`, a missing note that a task was going to,
+  a refused agent request, `uv` not found, or no stored token.
 
 Errors print `bob gkeep <cmd>: <message>` to stderr (red `error` prefix on a
 TTY) with an optional dim `  hint: …` line, for example
@@ -1051,13 +1111,15 @@ generic error document instead. A missing target in JSON gives `tasks: []`.
     "id": "…", "ref": "3f9c2e1", "title": "…",
     "state": "new|pending|revised|empty|pinned|shared|archived",
     "action": "write|write_revision|archive_only|create_ref|skip",
-    "skip_reason": "empty|pinned|shared|archived|null", "written": true,
+    "skip_reason": "empty|pinned|shared|archived|null",
+    "destination": "dev.md|null", "written": true,
     "archive": "archived|already_archived|changed|missing|error|not_requested|not_attempted",
     "detail": "…|null",
     "images": [{"kind": "image|drawing",
       "outcome": "copied|reused|would_copy|held|failed_retryable|failed_permanent",
       "path": "img/…", "size_bytes": 0, "sha256": "…",
       "error": {"kind": "…", "message": "…", "retryable": true}}]
+    // only on tagged notes: "route", as in `list -f json`
     // only on URL-only notes:
     // "clip": {"url": "…", "display": "…",
     //   "outcome": "created|already_in_library|already_queued|failed_retryable|failed_permanent|would_clip",
@@ -1075,9 +1137,13 @@ generic error document instead. A missing target in JSON gives `tasks: []`.
 ```
 
 `commit` is the full 40-character SHA, or `null`; never a short SHA.
-`error` appears only when the adapter fails during archive. `markdown` is
-the inserted block (also on archive failure); it is `null` when nothing was
-written. `skip_reason` is `empty|pinned|shared|archived|null`. The `archive`
+`target` is `gkeep.target`; `destination` is the note this note's task goes to,
+or `null` when the pull files no task for it (a clip, a skip, or a note that is
+already in the vault). `error` appears when the adapter fails during archive or a
+destination could not be written. With several failures it is the adapter's, else
+the first destination's; each note left behind has its own reason in `detail`.
+`markdown` is every inserted block (also on archive failure), grouped by
+destination in name order; it is `null` when nothing was written. `skip_reason` is `empty|pinned|shared|archived|null`. The `archive`
 values mean: `not_requested` for skipped notes and whenever archiving is
 disabled with `-n` (including dry runs); `not_attempted` for dry runs with
 archiving enabled and whenever archiving was never reached; the rest as

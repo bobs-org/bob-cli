@@ -22,7 +22,8 @@ use super::{
     agent_tags::{self, AGENT_TAG},
     agents::requests::{is_refusal_row, Lane},
     capture::{line_spans, list_item_body},
-    gmail::sync::health::ROUTE_WARNING_MARKER,
+    gkeep::route::ROUTE_WARNING_MARKER as KEEP_ROUTE_MARKER,
+    gmail::sync::health::ROUTE_WARNING_MARKER as GMAIL_ROUTE_MARKER,
     markdown::{strictly_closed_frontmatter_end, MarkdownIndex},
     note_stamp::strip_note_stamp,
     note_tasks::{
@@ -403,11 +404,14 @@ impl<'a> Scopes<'a> {
     }
 }
 
-/// Bob's own warning rows: an agent refusal or a Gmail route warning.
+/// Bob's own warning rows: an agent refusal, or a Gmail or Keep route
+/// warning.
 fn is_bob_warning(line: &str) -> bool {
     is_refusal_row(line)
-        || list_item_body(line)
-            .is_some_and(|body| body.starts_with(ROUTE_WARNING_MARKER))
+        || list_item_body(line).is_some_and(|body| {
+            body.starts_with(GMAIL_ROUTE_MARKER)
+                || body.starts_with(KEEP_ROUTE_MARKER)
+        })
 }
 
 /// A list row's checkbox mark and the text after the box.

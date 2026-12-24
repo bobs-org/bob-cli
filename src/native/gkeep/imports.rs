@@ -37,6 +37,12 @@ pub(super) const SCHEMA_VERSION: u32 = 1;
 /// Vault-relative import-store directory.
 pub(super) const IMPORTS_DIR: &str = ".bob/gkeep/imports";
 
+/// Opens the transaction id of a `migrate-tasks` batch.
+pub(super) const MIGRATION_PREFIX: &str = "mt-";
+
+/// Every store file with its path.
+pub(super) type Store = Vec<(PathBuf, TransactionFile)>;
+
 /// Per-entry state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -149,6 +155,14 @@ pub(super) struct TransactionFile {
     #[serde(default)]
     pub(super) baseline_counts: BTreeMap<String, usize>,
     pub(super) entries: Vec<ImportEntry>,
+}
+
+impl TransactionFile {
+    /// Whether `migrate-tasks` wrote this batch. It rewrites tasks a note
+    /// already has; a pull adds new ones.
+    pub(super) fn is_migration(&self) -> bool {
+        self.transaction_id.starts_with(MIGRATION_PREFIX)
+    }
 }
 
 /// Actionable import-store failure.
@@ -362,9 +376,7 @@ fn validate_transaction(
 ///
 /// Malformed, unreadable, or unsupported files are an actionable error:
 /// history must never be silently lost before task writes or archives.
-pub(super) fn read_all(
-    bob_dir: &Path,
-) -> Result<Vec<(PathBuf, TransactionFile)>, ImportsError> {
+pub(super) fn read_all(bob_dir: &Path) -> Result<Store, ImportsError> {
     let dir = imports_dir(bob_dir);
     let read_dir = match fs::read_dir(&dir) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {

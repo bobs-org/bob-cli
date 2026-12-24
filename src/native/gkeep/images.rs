@@ -319,18 +319,6 @@ impl Pictures {
         })
     }
 
-    /// Whether the pull writes a task for `planned`.
-    pub(super) fn writes(&self, planned: &PlannedNote) -> bool {
-        is_write(planned) && self.hold(planned).is_none()
-    }
-
-    /// Whether any planned write is held back.
-    pub(super) fn holds_any(&self, plan: &Plan) -> bool {
-        plan.notes
-            .iter()
-            .any(|planned| self.hold(planned).is_some())
-    }
-
     /// How each of the note's attachments renders, in Keep's order.
     pub(super) fn views(&self, note: &KeepNote) -> Vec<AttachmentView> {
         note.attachments
@@ -493,7 +481,7 @@ impl Pictures {
 
 /// Pictures this run created. Dropping the guard removes them again, so a
 /// pull that stops early leaves nothing behind; [`Self::keep`] is called
-/// once the note that links them is in place.
+/// once a note that links some of them is in place.
 #[must_use]
 #[derive(Debug)]
 pub(super) struct SavedPictures {
@@ -501,9 +489,16 @@ pub(super) struct SavedPictures {
 }
 
 impl SavedPictures {
-    /// The note is in place: the pictures stay.
-    pub(super) fn keep(&mut self) {
-        self.created.clear();
+    /// A note that links these vault paths is in place, so they stay. Two
+    /// notes can share one picture; the first note in place keeps it.
+    pub(super) fn keep<'a>(
+        &mut self,
+        bob_dir: &Path,
+        linked: impl Iterator<Item = &'a str>,
+    ) {
+        let linked: Vec<PathBuf> =
+            linked.map(|path| bob_dir.join(path)).collect();
+        self.created.retain(|path| !linked.contains(path));
     }
 }
 
@@ -957,7 +952,6 @@ mod tests {
             hold.detail()
         );
         assert!(hold.detail().contains("`bob gkeep pull -I`"));
-        assert!(!pictures.writes(&write));
         assert!(
             pictures.json(&write, false)[0]["outcome"] == "failed_retryable"
         );
@@ -979,7 +973,6 @@ mod tests {
             ),
         ]);
         assert!(pictures.hold(&write).is_none());
-        assert!(pictures.writes(&write));
         assert_eq!(
             pictures.row_suffix(&note),
             " · ⚠️ 2 images stay in Google Keep (too_large)"
@@ -999,7 +992,6 @@ mod tests {
         let write = planned(note.clone(), PlanAction::Write);
         let pictures = Pictures::off();
         assert!(pictures.hold(&write).is_none());
-        assert!(pictures.writes(&write));
         assert_eq!(pictures.views(&note), vec![AttachmentView::Stays]);
         assert_eq!(pictures.row_suffix(&note), "");
         assert_eq!(pictures.json(&write, false), json!([]));

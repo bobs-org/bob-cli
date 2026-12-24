@@ -358,7 +358,7 @@ Flag, key, then default. See [Meeting notes](../meeting-notes.md).
 | `gkeep.token_command` | String command | `pass show gkeep/master_token` | Prints the Keep master token. |
 | `gkeep.token_store_command` | String command | `pass insert -m -f gkeep/master_token` | Stores the token read by `bob gkeep login`. |
 | `gkeep.device_id` | 1–16 hexadecimal digits | Derived from the configured email | Stable Keep device identifier. |
-| `gkeep.target` | Vault-relative `.md` path with no parent-directory component | `gkeep_inbox.md` | Destination for imported tasks. |
+| `gkeep.target` | Vault-relative `.md` path with no parent-directory component | `gkeep_inbox.md` | Destination for tasks without a `#+name`. |
 | `gkeep.timeout_secs` | Positive integer | `300` | Adapter request timeout in seconds. |
 | `gkeep.check_interval` | `Nm` or `Nh` from `5m` to `24h`, or `off` (`false` also means off) | `30m` | How old the cached count may get before `bob gkeep status -r` re-checks Keep; `off` stops automatic checks. |
 

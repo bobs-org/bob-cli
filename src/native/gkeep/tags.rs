@@ -15,7 +15,7 @@
 //! the group is only the `#+name`, a `#@machine` stays ordinary text, and
 //! everything around the group is the task.
 
-use std::ops::Range;
+use std::{borrow::Cow, ops::Range};
 
 use super::model::{AttachmentKind, KeepContent, KeepItem, KeepNote};
 use super::render::{is_normalized_blank, strip_bullet_marker};
@@ -26,11 +26,11 @@ use crate::native::capture::is_route_token;
 pub(super) enum TagRead {
     /// No `#+name`: an ordinary note. The hint names a tag that does
     /// nothing here.
-    Plain { hint: Option<String> },
+    Plain { agent: bool, hint: Option<String> },
     /// The tags agree; only the names are still unchecked.
     Tagged(NoteTags),
     /// The tags contradict each other.
-    Problem(TagProblem),
+    Problem { agent: bool, problem: TagProblem },
 }
 
 /// One note's tags, with the note split around them.
@@ -236,23 +236,24 @@ pub(super) fn read(note: &KeepNote) -> TagRead {
         Tag::Project(name) => Some(name),
         _ => None,
     }));
+    let problem = |problem| TagRead::Problem { agent, problem };
     let Some(project) = projects.first() else {
         let hint = if agent {
             Some("#sase needs #+project".to_string())
         } else {
             idle_machine
         };
-        return TagRead::Plain { hint };
+        return TagRead::Plain { agent, hint };
     };
     if projects.len() > 1 {
-        return TagRead::Problem(TagProblem::new(
+        return problem(TagProblem::new(
             TagProblemKind::TwoProjects,
             "Two projects",
             format!("keep one of {}", listed("#+", &projects)),
         ));
     }
     if agent && machines.len() > 1 {
-        return TagRead::Problem(TagProblem::new(
+        return problem(TagProblem::new(
             TagProblemKind::TwoMachines,
             "Two machines",
             format!("keep one of {}", listed("#@", &machines)),
@@ -273,7 +274,7 @@ pub(super) fn read(note: &KeepNote) -> TagRead {
                     format!("#@{}", machines.first().unwrap_or(&""))
                 }
             };
-            return TagRead::Problem(TagProblem::new(
+            return problem(TagProblem::new(
                 TagProblemKind::Apart,
                 format!("Put {} and {} together", spell(left), spell(right)),
                 "put the tags side by side, or make them Keep labels",
@@ -325,6 +326,19 @@ pub(super) fn read(note: &KeepNote) -> TagRead {
         untitled,
         hint: idle_machine,
     })
+}
+
+/// The note a link clip is read from: without its tags, which name the
+/// clip's parent. `None` for a `#sase` note, which is always a task.
+pub(super) fn link_note(note: &KeepNote) -> Option<Cow<'_, KeepNote>> {
+    match read(note) {
+        TagRead::Tagged(tags) => {
+            (!tags.agent).then(|| Cow::Owned(tags.task_note(note)))
+        }
+        TagRead::Plain { agent, .. } | TagRead::Problem { agent, .. } => {
+            (!agent).then_some(Cow::Borrowed(note))
+        }
+    }
 }
 
 /// The group that splits the note: the first one holding every kind of tag
@@ -709,7 +723,7 @@ mod tests {
     #[track_caller]
     fn problem(note: &KeepNote) -> (TagProblemKind, String) {
         match read(note) {
-            TagRead::Problem(problem) => {
+            TagRead::Problem { problem, .. } => {
                 assert!(!problem.hint.is_empty());
                 assert!(!problem.title.contains('—'));
                 (problem.kind, problem.title)
@@ -867,6 +881,28 @@ mod tests {
     }
 
     #[test]
+    fn a_link_is_read_without_its_tags_and_never_beside_sase() {
+        let link = "https://example.com/post";
+        let read = |note: &KeepNote| {
+            link_note(note).map(|note| note.content.text.clone())
+        };
+        for text in [link.to_string(), format!("{link} #+dev")] {
+            assert_eq!(read(&note("", &text)).as_deref(), Some(link));
+        }
+        assert_eq!(read(&labeled("", link, &["+dev"])).as_deref(), Some(link));
+        // Contradicting tags stay where they are.
+        let two = format!("{link} #+dev #+bob");
+        assert_eq!(read(&note("", &two)), Some(two.clone()));
+        for agent in [
+            note("", &format!("{link} #sase #+dev")),
+            labeled("", link, &["sase"]),
+            labeled("", link, &["sase", "+dev", "+bob"]),
+        ] {
+            assert_eq!(read(&agent), None, "{agent:?}");
+        }
+    }
+
+    #[test]
     fn notes_without_a_project_are_plain() {
         for (title, text, hint) in [
             ("Buy milk", "", None),
@@ -881,6 +917,7 @@ mod tests {
             assert_eq!(
                 read(&note(title, text)),
                 TagRead::Plain {
+                    agent: hint.is_some_and(|hint| hint.starts_with("#sase")),
                     hint: hint.map(str::to_string)
                 },
                 "{title:?} / {text:?}"

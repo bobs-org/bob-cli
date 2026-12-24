@@ -557,7 +557,8 @@ Contract: [Task archive and restore](../task-archive.md).
 resolves directly to it. This is a note relationship, not a folder hierarchy;
 projects and untyped children do not count. Default capture
 target is `mac_inbox.md`. `bob gkeep pull` drains into `gkeep_inbox.md`
-(`gkeep.target` can name another vault-relative note). Current inbox files
+(`gkeep.target` can name another vault-relative note) unless a note's `#+name`
+tag names an area or project. Current inbox files
 set `ready_cap: off`. New captures here have no `fresh` stamp, so they
 surface in NEW.
 

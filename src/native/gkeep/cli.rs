@@ -21,7 +21,8 @@ pub(crate) fn build_cli() -> ClapCommand {
         .about("Drain the Google Keep inbox into Obsidian tasks")
         .long_about(
             "Google Keep → Obsidian inbox drain: move every Keep inbox \
-             note into gkeep_inbox.md as Obsidian tasks and archive each \
+             note into gkeep_inbox.md, or into the area or project note \
+             its #+name tag names, as Obsidian tasks and archive each \
              note in Keep only after its current content is provably in \
              the vault.",
         )
@@ -143,8 +144,8 @@ fn migrate_tasks_after_help() -> &'static str {
 fn pull_command() -> ClapCommand {
     ClapCommand::new("pull")
         .about(
-            "Move Keep inbox notes into gkeep_inbox.md, then archive them \
-             in Keep",
+            "Move Keep inbox notes into gkeep_inbox.md or the note a \
+             #+name tag names, then archive them in Keep",
         )
         .disable_help_flag(true)
         .arg(bob_dir_arg())
@@ -165,7 +166,7 @@ fn pull_command() -> ClapCommand {
 }
 
 fn pull_after_help() -> &'static str {
-    "A note is archived only after its current content is verifiably in the vault: written atomically, fsynced, re-read and parsed, and committed when the vault is a Git worktree. Notes edited in Keep during a pull stay in Keep; the next pull writes the revision. Nothing is ever deleted from Keep. Images and drawings are copied to img/ and embedded in the task; a note whose image can't be downloaded right now stays in Keep for the next pull (exit 1), and -I pulls it without images. URL-only notes are clipped into the reading queue under a trailing @route, -P/--parent, a TTY prompt, or gkeep_inbox; -R keeps them as tasks instead.\n\nExamples:\n  bob gkeep pull --dry-run\n  bob gkeep pull\n  bob gkeep pull -d\n  bob gkeep pull -n\n  bob gkeep pull -i 3f9c2e1\n  bob gkeep pull -f json\n  bob gkeep pull -I\n  bob gkeep pull -R\n  bob gkeep pull -P sase\n\nEnvironment:\n  BOB_DIR            Bob vault root; defaults to ~/bob\n  BOB_CONFIG_FILE    gkeep config; defaults to ~/.config/bob/config.yml\n  BOB_GKEEP_ADAPTER  adapter executable replacing `uv run --script …`"
+    "A note is archived only after its current content is verifiably in the vault: written atomically, fsynced, re-read and parsed, and committed when the vault is a Git worktree. Notes edited in Keep during a pull stay in Keep; the next pull writes the revision. Nothing is ever deleted from Keep. A #+name tag files the note's task in that area or project note, and #sase beside it adds the rest of the note as the task's sase block; a tag Bob can't follow files the task in gkeep_inbox.md with a warning row. Images and drawings are copied to img/ and embedded in the task; a note whose image can't be downloaded right now stays in Keep for the next pull (exit 1), and -I pulls it without images. URL-only notes are clipped into the reading queue under a #+name tag, a trailing @route, -P/--parent, a TTY prompt, or gkeep_inbox; -R keeps them as tasks instead.\n\nExamples:\n  bob gkeep pull --dry-run\n  bob gkeep pull\n  bob gkeep pull -d\n  bob gkeep pull -n\n  bob gkeep pull -i 3f9c2e1\n  bob gkeep pull -f json\n  bob gkeep pull -I\n  bob gkeep pull -R\n  bob gkeep pull -P sase\n\nEnvironment:\n  BOB_DIR            Bob vault root; defaults to ~/bob\n  BOB_CONFIG_FILE    gkeep config; defaults to ~/.config/bob/config.yml\n  BOB_GKEEP_ADAPTER  adapter executable replacing `uv run --script …`"
 }
 
 fn status_command() -> ClapCommand {

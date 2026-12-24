@@ -553,7 +553,10 @@ fn crash_after_commit_before_archive_recovers_as_pending() {
 #[test]
 fn target_missing_and_unknown_or_ambiguous_ids_exit_2() {
     let (env, fake, state, _token) = setup("bob-cli-gkeep-pull-target2");
-    fake.respond("snapshot", &snapshot_ok("bryanbugyi34@gmail.com", vec![]));
+    fake.respond(
+        "snapshot",
+        &snapshot_ok("bryanbugyi34@gmail.com", vec![note("One").build()]),
+    );
     fs::remove_file(env.vault().join("gkeep_inbox.md")).expect("remove target");
     let out = run_pull(&env, &fake, &state, &[], &[]);
     assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
@@ -894,7 +897,10 @@ fn dry_run_with_lock_held_still_succeeds() {
 #[test]
 fn missing_target_reports_before_vault_lock() {
     let (env, fake, state, _token) = setup("bob-cli-gkeep-pull-missing-lock");
-    fake.respond("snapshot", &snapshot_ok("bryanbugyi34@gmail.com", vec![]));
+    fake.respond(
+        "snapshot",
+        &snapshot_ok("bryanbugyi34@gmail.com", vec![note("One").build()]),
+    );
     fs::remove_file(env.vault().join("gkeep_inbox.md")).expect("remove target");
     // Hold the vault lock via an override file; missing target must still
     // exit 2 with the hint, not a lock timeout.
@@ -1125,6 +1131,11 @@ fn double_modification_abort_keeps_exact_bytes() {
     let reread = std::fs::read(&target).expect("reread");
     assert_eq!(after, reread);
     assert!(before.as_bytes() != after.as_slice());
+    // The write never happened, so its receipt can't stop the next pull.
+    assert!(store_files(env.vault()).is_empty());
+    let again = run_pull(&env, &fake, &state, &[], &[]);
+    assert_eq!(again.status.code(), Some(0), "{}", stderr(&again));
+    assert_eq!(read_target(env.vault()).matches("Double mod").count(), 1);
 }
 
 #[test]
@@ -2714,7 +2725,7 @@ fn permanent_clip_failure_writes_task_with_warning() {
     let body = stdout(&out);
     assert!(
         body.contains(
-            "clip failed (blocked) · written as a task with a ⚠️ note · archived"
+            "clip failed (blocked) · written as a task with a ⚠️ note → gkeep_inbox.md · archived"
         ),
         "fallback row:\n{body}"
     );

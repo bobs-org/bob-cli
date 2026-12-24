@@ -263,7 +263,10 @@ fn pull_copies_pictures_and_drawings_in_keep_order() {
     assert!(!text.contains("image stays"), "{text}");
 
     let body = stdout(&out);
-    assert!(body.contains("written · 2 images · archived"), "{body}");
+    assert!(
+        body.contains("written → gkeep_inbox.md · 2 images · archived"),
+        "{body}"
+    );
     assert!(
         body.contains("ok 1 written · 2 images · 1 archived"),
         "{body}"
@@ -483,7 +486,7 @@ fn permanent_failures_write_the_task_with_a_warning_and_archive() {
     let body = stdout(&out);
     assert!(
         body.contains(
-            "written · ⚠️ 1 image stays in Google Keep (gone) · archived"
+            "written → gkeep_inbox.md · ⚠️ 1 image stays in Google Keep (gone) · archived"
         ),
         "{body}"
     );
@@ -544,7 +547,7 @@ fn dry_run_previews_the_embed_and_leaves_the_vault_byte_identical() {
     assert_eq!(out.status.code(), Some(0), "{}", report(&out));
     let body = stdout(&out);
     assert!(
-        body.contains("would write · 1 image · would archive"),
+        body.contains("would write → gkeep_inbox.md · 1 image · would archive"),
         "{body}"
     );
     assert!(body.contains(EMBED), "{body}");
@@ -631,6 +634,53 @@ fn prepare_crash_leaves_no_stray_pictures() {
     assert_eq!(out.status.code(), Some(0), "{}", report(&out));
     assert_eq!(target(&env).matches(EMBED).count(), 1);
     assert_eq!(img_files(env.vault()), ["20261214_163012_keep.png"]);
+}
+
+/// A note that could not be written leaves no picture behind, but it never
+/// takes one that another destination's note links.
+#[test]
+fn a_failed_destination_keeps_only_the_pictures_others_link() {
+    for other_note in [false, true] {
+        let (env, fake, state) = setup("bob-cli-gkeep-images-failed-dest");
+        fs::write(
+            env.vault().join("dev.md"),
+            "---\ntype: \"[[area]]\"\n---\n## Tasks\n",
+        )
+        .expect("write dev");
+        let bytes = png(13);
+        let with_picture = |id: &str, title: &str| {
+            note(title)
+                .id(id)
+                .picture("image", "att-1", ADDED, None)
+                .build()
+        };
+        let mut notes = vec![with_picture("note-1", "Rack photo #+dev")];
+        let mut files =
+            vec![fake.media_file("note-1", "att-1", "0.part", &bytes)];
+        if other_note {
+            notes.push(with_picture("note-2", "Same photo"));
+            files.push(fake.media_file("note-2", "att-1", "1.part", &bytes));
+        }
+        fake.respond("snapshot", &snapshot_ok(ACCOUNT, notes));
+        fake.respond("archive", &archive_ok(vec![("note-2", "archived")]));
+        fake.respond_media(files);
+
+        let out = run_pull(
+            &env,
+            &fake,
+            &state,
+            &[],
+            &[("BOB_GKEEP_TEST_FAIL_AFTER_PREPARE", "dev.md")],
+        );
+        assert_eq!(out.status.code(), Some(1), "{}", report(&out));
+        let expected: &[&str] = if other_note {
+            &["20261214_163012_keep.png"]
+        } else {
+            &[]
+        };
+        assert_eq!(img_files(env.vault()), expected, "{}", report(&out));
+        assert_eq!(target(&env).contains(EMBED), other_note);
+    }
 }
 
 #[test]

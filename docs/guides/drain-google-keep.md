@@ -8,7 +8,8 @@ tags:
 # Drain Google Keep into tasks
 
 This guide drains Google Keep inbox notes into `gkeep_inbox.md` as Obsidian
-tasks. A note is archived in Keep only after its current content is verified
+tasks. A note tagged `#+name` goes to that area or project note instead; see
+[Tags](../gkeep.md#tags). A note is archived in Keep only after its current content is verified
 in the vault. Keep never deletes the note.
 
 ## Before you start
@@ -82,7 +83,8 @@ bob gkeep pull -n -b /path/to/vault
 ```
 
 `-n` writes and verifies tasks, then leaves notes in Keep. Open
-`gkeep_inbox.md` and confirm the new checkbox lines.
+`gkeep_inbox.md`, and any other note the report names after `→`, and confirm the
+new checkbox lines.
 
 ## 4. Pull and archive
 
@@ -94,7 +96,7 @@ Confirm the command exits 0 and `bob gkeep` reports `✓ Keep inbox is clear`
 (pinned or shared notes may remain). Pictures and drawings land in `img/`
 as `- ![[img/YYYYMMDD_HHMMSS_keep.jpg|400]]` bullets under their task; press
 `Z` on one to open it. A Git vault also gets a scoped commit of
-the target note, its pictures, and import receipts. A URL-only Keep note clips into the
+the written notes, their pictures, and import receipts. A URL-only Keep note clips into the
 reading queue during this pull instead of becoming a task; see
 [Save a link to your reading queue](save-link-to-reading-queue.md).
 

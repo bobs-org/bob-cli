@@ -4,6 +4,7 @@
 //! subcommand modules start as stubs that later phases implement.
 
 mod adapter;
+mod batch;
 pub(crate) mod cli;
 mod config;
 mod doctor;
@@ -19,7 +20,7 @@ mod model;
 mod plan;
 mod pull;
 pub(crate) mod render;
-mod route;
+pub(crate) mod route;
 mod status;
 mod status_cache;
 mod tags;

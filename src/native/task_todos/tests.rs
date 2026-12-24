@@ -239,3 +239,12 @@ fn arming_cases_match_the_fixture() {
         );
     }
 }
+
+/// The shared vectors cover the other two warning rows; plugins copy those.
+#[test]
+fn a_keep_route_row_is_bobs_own() {
+    assert!(is_bob_warning(
+        "\t- ⚠️ **KEEP ROUTE:** No project \"TODO\" — did you mean todo?"
+    ));
+    assert!(!is_bob_warning("\t- KEEP ROUTE: TODO: mine"));
+}

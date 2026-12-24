@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::{
+    batch::{self, Recovery, RecoveryScope},
     imports::{self, EntryState, ImportEntry, TransactionFile},
     ledger::{self, parse_markers},
     ui, GkeepError, MigrateTasksArgs,
@@ -159,7 +160,9 @@ fn validate_migration_receipt(
     path: &Path,
 ) -> Result<(), String> {
     if receipt.schema_version != RECEIPT_SCHEMA_VERSION
-        || !receipt.transaction_id.starts_with("mt-")
+        || !receipt
+            .transaction_id
+            .starts_with(imports::MIGRATION_PREFIX)
         || receipt.transaction_id.trim().is_empty()
         || !receipt.transaction_id.bytes().all(|byte| {
             byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')
@@ -542,11 +545,12 @@ pub(crate) fn run(args: &MigrateTasksArgs) -> i32 {
                     );
                 }
             };
-            if let Err(error) = super::pull::resolve_unfinished(
+            let recovered = batch::recover(
                 &bob_dir,
-                Path::new(&destination),
+                RecoveryScope::Note(&destination),
                 &settings,
-            ) {
+            );
+            if let Err(error) = recovered.and_then(Recovery::complete) {
                 return report_early_error(args, &error);
             }
             let after = match imports::read_all(&bob_dir) {
@@ -686,8 +690,7 @@ pub(crate) fn run(args: &MigrateTasksArgs) -> i32 {
                         files
                             .iter()
                             .filter(|&(_path, tx)| {
-                                tx.destination == plan.rel
-                                    && tx.transaction_id.starts_with("mt-")
+                                tx.destination == plan.rel && tx.is_migration()
                             })
                             .map(|(path, _tx)| {
                                 path.strip_prefix(&bob_dir)
@@ -2056,7 +2059,11 @@ fn apply_file_plan(
         .iter()
         .map(|entry| (entry.id.clone(), entry.fp.clone()))
         .collect();
-    let transaction_id = format!("mt-{}", imports::new_transaction_id());
+    let transaction_id = format!(
+        "{}{}",
+        imports::MIGRATION_PREFIX,
+        imports::new_transaction_id()
+    );
     let mut migration_receipt = MigrationReceipt {
         schema_version: RECEIPT_SCHEMA_VERSION,
         transaction_id: transaction_id.clone(),
@@ -2225,7 +2232,7 @@ fn pending_migration_commit_paths(
         }
     }
     for (tx_path, tx) in files {
-        if !tx.transaction_id.starts_with("mt-") || !imports::is_completed(tx) {
+        if !tx.is_migration() || !imports::is_completed(tx) {
             continue;
         }
         let note = bob_dir.join(&tx.destination);

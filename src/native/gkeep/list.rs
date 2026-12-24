@@ -20,7 +20,7 @@ use super::{
     model::{KeepNote, KeepNoteKind},
     plan::{NoteState, Plan, PlanAction, PlanOptions},
     render::{display_title, note_counts},
-    route::{self, NoteRoute},
+    route::{NoteRoute, Routes},
     ui::{format_age, report_error, warn},
 };
 use super::{GkeepError, ListArgs};
@@ -138,9 +138,10 @@ pub(crate) fn run(args: &ListArgs) -> i32 {
             &keep.plan, started_at, "list",
         ),
     );
+    let routes = read_routes(&bob_dir, &keep.plan);
     let hints = KeepHints {
-        refs: ref_hint_map(&bob_dir, &keep.plan),
-        routes: route_map(&bob_dir, &keep.plan),
+        refs: ref_hint_map(&bob_dir, &keep.plan, &routes),
+        routes,
     };
 
     if args.format.is_json() {
@@ -171,9 +172,6 @@ struct KeepView {
 type RefHints =
     BTreeMap<String, (String, String, String, Option<String>, bool)>;
 
-/// What each listed note's tags say, by note id.
-type Routes = BTreeMap<String, NoteRoute>;
-
 /// Everything the Keep section says beyond the plan.
 struct KeepHints {
     refs: RefHints,
@@ -182,32 +180,24 @@ struct KeepHints {
 
 /// Read the tags of every note that is not in the vault yet. A pending or
 /// archived note has already been filed, and an empty one never will be.
-fn route_map(bob_dir: &std::path::Path, plan: &Plan) -> Routes {
-    let notes: Vec<&KeepNote> = plan
-        .notes
-        .iter()
-        .filter(|planned| match planned.state {
-            NoteState::New
-            | NoteState::Revised
-            | NoteState::Pinned
-            | NoteState::Shared => true,
-            NoteState::Pending | NoteState::Empty | NoteState::Archived => {
-                false
-            }
-        })
-        .map(|planned| &planned.note)
-        .collect();
-    let routes = route::route_notes(bob_dir, notes.iter().copied());
-    notes
-        .iter()
-        .map(|note| note.id.clone())
-        .zip(routes)
-        .collect()
+fn read_routes(bob_dir: &std::path::Path, plan: &Plan) -> Routes {
+    let unfiled = plan.notes.iter().filter(|planned| match planned.state {
+        NoteState::New
+        | NoteState::Revised
+        | NoteState::Pinned
+        | NoteState::Shared => true,
+        NoteState::Pending | NoteState::Empty | NoteState::Archived => false,
+    });
+    Routes::read(bob_dir, unfiled.map(|planned| &planned.note))
 }
 
 /// Offline library verdicts plus the planned parent for every `CreateRef`
 /// note in one scan.
-fn ref_hint_map(bob_dir: &std::path::Path, plan: &Plan) -> RefHints {
+fn ref_hint_map(
+    bob_dir: &std::path::Path,
+    plan: &Plan,
+    routes: &Routes,
+) -> RefHints {
     let targets: Vec<&super::plan::PlannedNote> = plan
         .notes
         .iter()
@@ -231,14 +221,17 @@ fn ref_hint_map(bob_dir: &std::path::Path, plan: &Plan) -> RefHints {
         .zip(verdicts)
         .map(|(planned, verdict)| {
             let intent = planned.ref_intent.as_ref().expect("filtered intent");
-            // A resolved note route names the parent; otherwise a future
-            // interactive pull will choose (defaulting to the inbox).
-            // Listing itself never prompts.
-            let parent = planned.ref_route.as_deref().and_then(|token| {
-                crate::native::parent_notes::resolve_parent(bob_dir, token)
-                    .ok()
-                    .map(|resolved| resolved.route)
-            });
+            // A resolved `#+name` or note route names the parent; otherwise
+            // a future interactive pull will choose (defaulting to the
+            // inbox). Listing itself never prompts.
+            let parent = match routes.of(&planned.note.id) {
+                NoteRoute::To(to) => Some(to.parent.route.clone()),
+                _ => planned.ref_route.as_deref().and_then(|token| {
+                    crate::native::parent_notes::resolve_parent(bob_dir, token)
+                        .ok()
+                        .map(|resolved| resolved.route)
+                }),
+            };
             (
                 planned.note.id.clone(),
                 (
@@ -380,7 +373,7 @@ fn print_keep_table(keep: &KeepView, hints: &KeepHints, styler: &Styler) {
                 .refs
                 .get(&planned.note.id)
                 .map(|(_, _, _, parent, _)| parent.clone());
-            let route = hints.routes.get(&planned.note.id);
+            let route = hints.routes.of(&planned.note.id);
             KeepRow::new(planned.note.clone(), planned, parent, route)
         })
         .collect();
@@ -468,7 +461,7 @@ impl KeepRow {
         note: KeepNote,
         planned: &super::plan::PlannedNote,
         ref_parent: Option<Option<String>>,
-        route: Option<&NoteRoute>,
+        route: &NoteRoute,
     ) -> Self {
         let now = super::ui::now_utc().timestamp();
         let age = match note.created_local() {
@@ -481,7 +474,7 @@ impl KeepRow {
         };
         let counts = note_counts(&note);
         let mut hints = Vec::new();
-        hints.extend(route.and_then(route_hint).map(str::to_string));
+        hints.extend(route.hint().map(str::to_string));
         if let Some(parent) = ref_parent {
             if planned.titled_video_candidate {
                 let target =
@@ -587,13 +580,13 @@ enum RouteCell {
 }
 
 impl RouteCell {
-    fn new(route: Option<&NoteRoute>) -> Self {
+    fn new(route: &NoteRoute) -> Self {
         match route {
-            None | Some(NoteRoute::Plain { .. }) => Self::None,
-            Some(NoteRoute::Problem(problem)) => {
+            NoteRoute::Plain { .. } => Self::None,
+            NoteRoute::Problem(problem) => {
                 Self::Problem(format!("  ⚠️ {}", problem.title))
             }
-            Some(NoteRoute::To(to)) => {
+            NoteRoute::To(to) => {
                 let mut text = format!("  → {}", to.parent.label);
                 if to.tags.agent {
                     text.push_str("  🤖");
@@ -620,47 +613,6 @@ impl RouteCell {
             Self::Problem(text) => styler.yellow(text),
         }
     }
-}
-
-/// The tag that does nothing on this note, if one is there.
-fn route_hint(route: &NoteRoute) -> Option<&str> {
-    match route {
-        NoteRoute::Plain { hint } => hint.as_deref(),
-        NoteRoute::To(to) => to.tags.hint.as_deref(),
-        NoteRoute::Problem(_) => None,
-    }
-}
-
-/// A note's `route` object, or nothing for a note without tags.
-fn route_json(note: &KeepNote, route: &NoteRoute) -> Option<Value> {
-    let hint = route_hint(route);
-    Some(match route {
-        NoteRoute::Plain { hint: None } => return None,
-        NoteRoute::Plain { .. } => json!({"hint": hint}),
-        NoteRoute::Problem(problem) => json!({
-            "problem": {
-                "kind": problem.kind.as_str(),
-                "title": problem.title,
-                "hint": problem.hint,
-            },
-        }),
-        NoteRoute::To(to) => {
-            let mut value = json!({
-                "note": to.parent.label,
-                "matched": to.parent.how_matched(),
-                "task": display_title(&to.tags.task_note(note)),
-                "agent": to.tags.agent,
-            });
-            if to.tags.agent {
-                value["machine"] = json!(to.machine);
-                value["recipe"] = json!(to.recipe);
-            }
-            if hint.is_some() {
-                value["hint"] = json!(hint);
-            }
-            value
-        }
-    })
 }
 
 /// The vault section: one row per target-note task, oldest first.
@@ -939,8 +891,8 @@ fn print_json(
                     }
                     if let Some(route) = hints
                         .routes
-                        .get(&planned.note.id)
-                        .and_then(|route| route_json(&planned.note, route))
+                        .of(&planned.note.id)
+                        .json(&planned.note)
                     {
                         note["route"] = route;
                     }

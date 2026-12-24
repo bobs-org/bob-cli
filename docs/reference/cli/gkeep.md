@@ -9,7 +9,7 @@ description: "Drain the Google Keep inbox into Obsidian tasks"
 Drain the Google Keep inbox into Obsidian tasks
 
 ```text title="bob gkeep --help"
-Google Keep → Obsidian inbox drain: move every Keep inbox note into gkeep_inbox.md as Obsidian tasks and archive each note in Keep only after its current content is provably in the vault.
+Google Keep → Obsidian inbox drain: move every Keep inbox note into gkeep_inbox.md, or into the area or project note its #+name tag names, as Obsidian tasks and archive each note in Keep only after its current content is provably in the vault.
 
 Usage: bob gkeep [OPTIONS] [COMMAND]
 
@@ -19,7 +19,7 @@ Commands:
   login            Exchange a Google sign-in cookie for a stored Keep master token
   migrate-markers  Remove Google Keep bookkeeping markers from task Markdown (offline)
   migrate-tasks    Backfill compact Keep links on open tasks (offline)
-  pull             Move Keep inbox notes into gkeep_inbox.md, then archive them in Keep
+  pull             Move Keep inbox notes into gkeep_inbox.md or the note a #+name tag names, then archive them in Keep
   status           Show how many Keep notes a pull would take and how many gkeep_inbox.md tasks are open
   help             Print this message or the help of the given subcommand(s)
 
