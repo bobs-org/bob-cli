@@ -642,10 +642,33 @@ tag, the capsule disappears. A recipe alone never displays it.
 Matching is case-sensitive and uses the [same boundaries as `#task`](#eligibility).
 The tag can precede or follow the task identity. Code, plain checklists and
 the legacy `#agent_plan` and `#agent_research` tags keep their usual rendering.
-The tooltip has exactly two lines.
+
+On an open task the capsule also names the machine the agent will run on, as
+`@apollo` after the word **agent**. The name comes from the task's own
+[`sase` block](reference/glossary.md#sase-block) and
+[`agents.machines`](agents.md#writer-pin):
+
+| The task's `sase` block | Tag | Sentence in the tooltip |
+| --- | --- | --- |
+| Names a configured machine (`sase @apollo`) | `@apollo` | `Will run on apollo` |
+| Names none, or there is no block | `@athena`, the `agents.writer` default | `Will run on athena (default machine)` |
+| Names a machine that isn't configured | `@zeus`, in the warning color with a dotted underline | `Unknown machine "zeus" · fix the name on the sase block` |
+| Invalid: duplicate, unclosed, ambiguously indented, or a bad opener such as `sase @` | None | None |
+
+- On a Blocked `[?]` task the first two sentences end in ` once unblocked`.
+- There is no tag on a done or cancelled task, on mobile, or while
+  `agents.machines` is missing, empty or malformed. Without a valid default, a
+  task that names no machine has no tag either.
+- An invalid block never shows the default. Bob may still assign the default
+  machine to write the refusal, but no agent will run there.
+- The tag follows unsaved edits to the block. In Reading view, a row whose source
+  line can't be determined shows the capsule alone.
+
+The tooltip has two lines. A tag adds its sentence between them.
 
 ```text
 #agent · armed for SASE dispatch
+Will run on apollo
 Space g to toggle
 ```
 
@@ -655,6 +678,8 @@ Space g to toggle
   `a.tag`. Its text and `href` stay `#agent` for copying and tag search. This
   also applies when Tasks redraws a note's checkbox row. Tasks query results
   keep their native agent tags.
+- **The machine tag** is an empty `span.bob-agent-machine-tag` inside the capsule.
+  CSS draws the name, so copying, searching and tag matching never see it.
 - **Toggle task tag marks** restores the ordinary tag on both surfaces.
   The capsule works independently of the agent status chip setting.
 
@@ -669,6 +694,10 @@ On Blocked `[?]`, In Progress `[/]` and Next `[*]` rows, the robot and label
 mix toward normal text for contrast against the lane tint in either theme.
 Done and cancelled rows mix the ink 40% toward `--text-faint` and use 0.75
 opacity.
+
+The machine tag has no border or fill. It uses the machine's configured color,
+mixed toward normal text until it reaches 4.5:1 contrast on plain and lane-tinted
+rows in both themes, and keeps that ink on every lane tint.
 
 ## No-reply pill
 
@@ -856,9 +885,14 @@ Agent dispatch marks use UTF-16 line offsets.
 | AG4 | `#Agent`, `#agent_plan`, `#agent_research`, `#agents`, `#agent/sub`, `#agent-x`, `foo#agent` or `(#agent)` on a tracked task | No capsule |
 | AG5 | `- [ ] #agent`, `- [ ] #tasks #agent`, `- #task #agent` or prose | No capsule |
 | AG6 | `- [*] #task #agent [type:: FIX]` | Capsule independent of type, revealed at offsets 12 through 18, absent in code and source mode |
-| AR1 | Task with `#agent` and `#task` links in either order | Original tag link and text retained with the two-line tooltip |
+| AG7 | `- [ ] #task #agent` owning a `sase @apollo` block, bare, bulleted or deeply indented | Capsule with `@apollo`, repainted when only the opener changes |
+| AG8 | The same task with no block, or with a plain `sase` block | Capsule with `@athena` and `(default machine)` in the tooltip |
+| AG9 | The same task with two blocks, an unclosed block, or `sase @` | Capsule alone, with the two-line tooltip |
+| AG10 | `- [?]` with `sase @apollo`; `- [x]` with `sase @apollo` | `Will run on apollo once unblocked`; capsule alone |
+| AG11 | `sase @zeus`, which isn't configured | `@zeus` in the warning style |
+| AR1 | Task with `#agent` and `#task` links in either order | Original tag link and text retained, with the same tag and tooltip as Live Preview |
 | AR2 | Nested plain bullet, code, Tasks query result or mismatched href | No capsule |
-| AR3 | Second render, toggle off, toggle on | One annotation, native tag, one annotation again |
+| AR3 | Second render, toggle off, toggle on | One annotation with one tag, native tag, the same annotation again |
 
 Type identity (D11). `taskTagTypeFieldOf` / `taskTagIdentity*` / `ledgerTypeMarkKind`.
 Ink now encodes type when the field is explicit; lane, priority, freshness, and

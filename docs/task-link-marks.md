@@ -30,8 +30,8 @@ after:  Blocked on ⊖ bob > ^gcal-projects, see also dev_tools > ^z-241023-0r
 
 This contract owns only the ring. Link text, link color, underline, hover preview, and
 click behavior stay Obsidian's own. An active agent on the target task adds a robot
-mark after the link
-([Task link agent marks](reference/plugins/agent-chips.md#task-link-agent-marks)),
+mark and its machine after the link, and a task waiting for dispatch adds the machine
+alone ([Task link agent marks](reference/plugins/agent-chips.md#task-link-agent-marks)),
 and unfinished TODOs in it add a [TODO pill](#after-the-link).
 Nothing is written to the vault. Without the plugin, the vault looks exactly as it does
 today.
@@ -107,8 +107,8 @@ A link gets a ring only when **all** of these hold:
    time pill before the link ([Event link times](event-link-times.md)). When the
    linked task is off-clock, the row also wears the off-clock link chip after the
    link ([Off-clock link chips](off-clock-link-chips.md)). A row can wear both. Under
-   `ledger_rows = show`, a ledger row whose task has an active agent also wears the
-   robot mark after the link
+   `ledger_rows = show`, a ledger row whose task has an active agent, or is waiting for
+   one, also wears the agent mark after the link
    ([Task link agent marks](reference/plugins/agent-chips.md#task-link-agent-marks)),
    before the off-clock chip. A TODO pill [follows the link](#after-the-link) here too.
 6. **The target is a task.** The link resolves to a file
@@ -122,7 +122,9 @@ A link gets a ring only when **all** of these hold:
 
 Other marks about the target follow the link, in this order:
 
-1. The [agent robot](reference/plugins/agent-chips.md#task-link-agent-marks).
+1. The [agent mark](reference/plugins/agent-chips.md#task-link-agent-marks): the robot
+   of an active agent, then `@apollo`, the machine it runs on. A task that is only
+   waiting for dispatch shows the machine without a robot.
 2. The [TODO pill](reference/plugins/task-todo-marks.md#links), such as `TODO 2`: how
    many unfinished [TODOs](task-todos.md) the task has.
 3. The [off-clock chip](off-clock-link-chips.md).

@@ -20,9 +20,10 @@ default, and so does one with an unknown name, so that only the default writes i
 refusal row. No other machine takes over: a task for a machine that is down waits.
 
 In [Capture](#capture), the machine is the word glued to the recipe marker (`%sase:apollo`),
-picked from the MACHINE menu. Surfaces show it as `● apollo` in its configured color.
-The claim stamps `dispatch_host` on the agent note, so a run stays with the machine that
-claimed it even if the task is moved later; `host` is only where the agent was last seen.
+picked from the MACHINE menu. Obsidian shows it as `@apollo` in its configured color on
+task requests, task links and recipes. The claim stamps `dispatch_host` on the agent
+note, so a run stays with the machine that claimed it even if the task is moved later;
+`host` is only where the agent was last seen.
 
 Not SASE's `%dispatch` directive, which Bob recipes refuse, and not the computer Bryan
 captures from.

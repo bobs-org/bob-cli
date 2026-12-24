@@ -484,17 +484,26 @@ command and writes nothing.
 | `accepted`, `dropped` | `✓ accepted`, `⊘ dropped` |
 
 Only dispatch writes the reserved states and the sparse dispatch keys, so a
-manual bind's chip reads as the table's first rows. A dispatch `reason` also
+manual bind's chip keeps to the table's first rows. A dispatch `reason` also
 joins `failed`, `declined`, and `dropped` (`✕ Failed · launch failed`); the
 tooltip carries the whole reason. A `running` note with `observed_at` reads
 `● Running · 12m` while that sighting is at most 3 minutes old, then
 `◌ Checking · seen 4m ago`. Clicking a dispatch chip opens the view-only
 Agent Card.
 
+With a valid `agents.machines` list, a chip also names the machine: `● Running on
+apollo · 12m`. A dispatch note names its `dispatch_host`, or the default machine
+without one. A manual bind names its `host`, but only when that is a configured
+machine; any other host leaves the chip as it was.
+
 A task link whose target carries an active agent also wears a quiet robot mark
 with a state pip after the link, gated by the same **Toggle agent chips**
 switch ([Task link agent marks](reference/plugins/agent-chips.md#task-link-agent-marks)).
-The pip uses this chip's tones. Clicking the mark opens the Agent Card.
+The pip uses this chip's tones, and `@apollo` after the robot names the machine.
+Clicking the mark opens the Agent Card. A target with a live `#agent` tag and no
+active agent yet shows only `@apollo`, the machine that will run it, under the same
+rules as the [task's own capsule](task-tag-marks.md#agent-dispatch). That tag opens
+nothing, because there is no agent to show yet.
 
 A missing, not-yet-indexed, or damaged note (no `agent`, `run`, `state`, or
 `evidence`), or a state the plugin does not know, shows a neutral
