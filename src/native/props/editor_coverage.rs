@@ -114,6 +114,11 @@ const CLASSIFICATIONS: &[(&str, &str, Coverage)] = &[
         "project_name_aliases",
         Coverage::Op("setting.set"),
     ),
+    (
+        "props.area",
+        "agent_instructions",
+        Coverage::Op("setting.set"),
+    ),
     ("props.project", "parent", Coverage::Op("setting.set")),
     ("props.project", "color", Coverage::Op("setting.set")),
     ("props.project", "task_type", Coverage::Op("setting.set")),
@@ -130,6 +135,11 @@ const CLASSIFICATIONS: &[(&str, &str, Coverage)] = &[
     (
         "props.project",
         "project_name_aliases",
+        Coverage::Op("setting.set"),
+    ),
+    (
+        "props.project",
+        "agent_instructions",
         Coverage::Op("setting.set"),
     ),
     ("props.reference", "title", Coverage::Op("setting.set")),

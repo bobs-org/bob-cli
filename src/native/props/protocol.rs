@@ -370,7 +370,7 @@ fn parse_setting(
     )?;
     let setting = required_string(mapping, index, "setting")?;
     if !super::contract::settings::known_id(&setting) {
-        return Err(super::contract::error("prop_bad_value", &setting, index, format!("unknown setting {setting:?}"), "Use an area, project, or reference setting id such as summary, parent, color, task_type, clock, root, ready_cap, task_refresh, project_name_aliases, title, author, published, source, aliases, reading, or file_name."));
+        return Err(super::contract::error("prop_bad_value", &setting, index, format!("unknown setting {setting:?}"), "Use an area, project, or reference setting id such as summary, parent, color, task_type, clock, root, ready_cap, task_refresh, project_name_aliases, agent_instructions, title, author, published, source, aliases, reading, or file_name."));
     }
     if set {
         let value = mapping.get("value").cloned().ok_or_else(|| {

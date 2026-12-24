@@ -4,11 +4,14 @@ use serde_json::Value as JsonValue;
 use serde_yaml::Value;
 
 use super::{error, settings, validate};
-use crate::native::props::{
-    document::{PropertyKind, PropsDocument},
-    emit::emit_value,
-    protocol::Op,
-    InspectContext, PropsError,
+use crate::native::{
+    agent_instructions,
+    props::{
+        document::{PropertyKind, PropsDocument},
+        emit::{emit_quoted_list, emit_value},
+        protocol::Op,
+        InspectContext, PropsError,
+    },
 };
 
 pub(crate) fn expand(
@@ -98,6 +101,24 @@ pub(crate) fn expand(
         .map_err(|_| validate::bad(id, index, "Use a JSON setting value."))?;
     let (canonical, _) =
         validate::value(context, &document.source, key, &yaml, index)?;
+    if id == agent_instructions::PROPERTY {
+        let items: Vec<&str> = canonical
+            .as_sequence()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        // Nothing to say is said by leaving the key out.
+        return Ok(if items.is_empty() {
+            clear(document, setting.keys)
+        } else {
+            vec![Op::SetYaml {
+                key: key.to_owned(),
+                yaml: emit_quoted_list(&items, "\n"),
+                position: None,
+            }]
+        });
+    }
     let mut ops = vec![set(key, canonical)];
     if id == "task_type" {
         ops.extend(clear(document, &["theme"]));

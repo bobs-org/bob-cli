@@ -199,6 +199,14 @@ pub(crate) fn blank_or_comment(line: &str) -> bool {
     trimmed.is_empty() || trimmed.starts_with('#')
 }
 
+/// Whether a line opens a block list item. A list may sit at column zero
+/// under its key, so there such a line is never a root key.
+pub(crate) fn is_list_item(line: &str) -> bool {
+    line.trim_start()
+        .strip_prefix('-')
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '\t']))
+}
+
 pub(crate) fn indentation(line: &str) -> usize {
     line.len() - line.trim_start_matches([' ', '\t']).len()
 }

@@ -273,9 +273,9 @@ projects, and `done/` or `_conflicts/` targets. A note with only
 Settings have this stable order:
 
 - Area: Summary, Lives under, Hue, Default type, Clock, Ready cap, Review,
-  Capture names.
+  Capture names, Agent instructions.
 - Project: Lives under, Hue, Default type, Clock, Stats root, Ready cap,
-  Review, Capture names.
+  Review, Capture names, Agent instructions.
 - Prose: Title, Summary, Lives under, Section numbers.
 
 | Setting id | Keys | Valid values |
@@ -291,6 +291,7 @@ Settings have this stable order:
 | `ready_cap` | `ready_cap` | 1–999 or `off`. Existing YAML `false` still reads as off; new writes use `off`. |
 | `task_refresh` | `task_refresh` | 1–365 days. |
 | `project_name_aliases` | `project_name_aliases` | A list of nonblank, distinct strings; duplicates are case-insensitive. Cross-note collisions and stem shadows warn. |
+| `agent_instructions` | `agent_instructions` | One string or a list of one-line strings, by the rules in [Agent instructions](agents.md#agent-instructions). Over 1,000 characters in one note warns. |
 
 Clearing a setting removes its local key(s). Ready cap and Review use Bob's
 configuration by residence; they never inherit from a parent. Other inherited
@@ -319,6 +320,12 @@ writes the canonical `task_type` and removes legacy `theme` in the same batch;
 clear removes both. Hue saves lowercase names and normalizes `gray` to `grey`.
 Parent saves one quoted scalar link, with a path qualification when needed.
 Stats root sets `true`; clear removes it.
+
+`setting.set agent_instructions` always writes a block list with every item in
+double quotes, so a later hand edit cannot turn ` #` or `: ` into YAML syntax.
+Items are trimmed and blank ones dropped. A value with nothing left removes the
+key. Generic writes keep the YAML they are given, but every route refuses a
+value that [agents could not read](agents.md#agent-instructions), and says why.
 
 Clock values are strict objects:
 
@@ -357,7 +364,8 @@ several edits.
 Dry-run and apply include `warnings[]`, using the shared diagnostic shape
 (`code`, `message`, `hint`, `key`, `op_index`, and optional `line`). Current
 warnings include `area_summary_long`, `note_theme_unconfigured`,
-`type_config_unavailable`, and `project_name_aliases_conflict`. Text output
+`type_config_unavailable`, `project_name_aliases_conflict`, and
+`agent_instructions_long`. Text output
 prints warnings too. Warnings allow the write and do not mutate other notes.
 
 Refusals are `prop_bad_value` (with allowed values in the hint),
@@ -409,7 +417,10 @@ a prose-kind `contract` and `props_prose_contract_v1`. Ordinary notes omit both.
   vault-relative path that supplied an inherited value.
 - `choices` for hue (palette plus grey, each with the top-level areas using
   that hue in `used_by`) and for configured types (with their hue).
-- `issues[]` of `{code, severity, line?, message}` for that setting.
+- `issues[]` of `{code, severity, line?, message}` for that setting. An
+  `agent_instructions` value that agents cannot read is an error here. Its code
+  is `agent_instructions_` plus the
+  [diagnostic code](agents.md#agent-instructions).
 - `help` and `disabled` (Stats root is disabled on a top-level project).
 
 Projects also report `prj`: `{line, criterion, scheduled, depends_on[],

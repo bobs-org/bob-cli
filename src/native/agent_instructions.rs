@@ -16,7 +16,7 @@ use serde_yaml::Value as YamlValue;
 
 use super::{
     props::document::{FrontmatterState, PropsDocument},
-    yaml_spans::{self, blank_or_comment, indentation, Line},
+    yaml_spans::{self, blank_or_comment, indentation, is_list_item, Line},
 };
 
 /// The frontmatter key.
@@ -30,6 +30,9 @@ const MULTILINE: &str = "multiline";
 const COMMENT_DROPPED: &str = "comment_dropped";
 /// The value cannot be trusted at all.
 const UNREADABLE: &str = "unreadable";
+
+/// One note's items may hold this many characters before Bob warns about it.
+const LONG: usize = 1_000;
 
 /// Every character some reader treats as the end of a line.
 const LINE_BREAKS: [char; 7] = [
@@ -66,6 +69,27 @@ impl Diagnostic {
             message: message.into(),
         }
     }
+
+    /// The message on its own, for a reader who does not see the property. The
+    /// dispatch bridge words its refusal the same way.
+    pub(crate) fn explain(&self) -> String {
+        format!("{PROPERTY} cannot be read: {}", self.message)
+    }
+}
+
+/// Whether one note asks agents to read a lot. Every task below it pays.
+pub(crate) fn is_long(items: &[String]) -> bool {
+    items.iter().map(|item| item.chars().count()).sum::<usize>() > LONG
+}
+
+/// Judge a value that is not in a note yet, by the rules of [`read`]. Only
+/// `read` sees the source, so only it can tell that YAML dropped a comment.
+pub(crate) fn read_value(value: &YamlValue) -> Option<AgentInstructions> {
+    let (items, diagnostics) = check_items(value, 1, &[]);
+    if !diagnostics.is_empty() {
+        return Some(AgentInstructions::Invalid(diagnostics));
+    }
+    (!items.is_empty()).then_some(AgentInstructions::Present(items))
 }
 
 /// Read the property from a note. `None` means it says nothing: the key is
@@ -244,16 +268,9 @@ fn key_lines(document: &PropsDocument, lines: &[Line]) -> Vec<usize> {
     found
 }
 
-/// Whether a line starts the next root property. A list may sit at column
-/// zero under its key.
+/// Whether a line starts the next root property.
 fn opens_root_key(line: &str) -> bool {
     indentation(line) == 0 && !blank_or_comment(line) && !is_list_item(line)
-}
-
-fn is_list_item(line: &str) -> bool {
-    line.trim_start()
-        .strip_prefix('-')
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '\t']))
 }
 
 /// One-based line of each item of a block list.

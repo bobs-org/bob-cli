@@ -691,7 +691,10 @@ or drop makes the whole value `invalid`, so that no agent runs on half of it:
 | `unreadable` | A repeated key, a YAML anchor, alias, or tag, or frontmatter that is not valid YAML | `- **Never** push` |
 
 Double quotes around each item avoid most of these. A comment on its own line,
-or after a quoted item, is fine.
+or after a quoted item, is fine. The **Agent instructions** row in the note's
+[settings](props.md#area-and-project-settings) adds the quotes for you and shows
+why a value cannot be read. It warns when one note passes 1,000 characters,
+because every agent below reads them all.
 
 `bob agents requests -t` prints what a task inherits, broadest note first:
 

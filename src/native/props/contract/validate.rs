@@ -9,6 +9,7 @@ use crate::native::props::{
     document::PropsDocument, protocol::Op, InspectContext, PropsError,
 };
 use crate::native::{
+    agent_instructions::{self, AgentInstructions, Diagnostic},
     capture_targets::alias_conflict_warnings,
     freshness::state::parse_note_refresh,
     note_ready::{parse_ready_cap, CapSource},
@@ -37,6 +38,20 @@ pub(crate) fn bad(key: &str, index: usize, allowed: &str) -> PropsError {
         index,
         format!("invalid {key} value"),
         allowed,
+    )
+}
+
+fn unreadable_instructions(index: usize, found: &[Diagnostic]) -> PropsError {
+    let message = found.first().map_or_else(
+        || format!("invalid {} value", agent_instructions::PROPERTY),
+        Diagnostic::explain,
+    );
+    error(
+        "prop_bad_value",
+        agent_instructions::PROPERTY,
+        index,
+        message,
+        "Use a list of one-line items, each in double quotes.",
     )
 }
 
@@ -196,6 +211,20 @@ pub(crate) fn value(
             }
             Value::Sequence(names.into_iter().map(Value::String).collect())
         }
+        agent_instructions::PROPERTY => {
+            let items = match agent_instructions::read_value(value) {
+                // Obsidian writes an empty value while a property is added.
+                None => Vec::new(),
+                Some(AgentInstructions::Present(items)) => items,
+                Some(AgentInstructions::Invalid(found)) => {
+                    return Err(unreadable_instructions(index, &found));
+                }
+            };
+            if agent_instructions::is_long(&items) {
+                warnings.push(error("agent_instructions_long", key, index, "agent_instructions exceeds 1,000 characters", "Agents read all of it on every task in this note and below; keep it short."));
+            }
+            Value::Sequence(items.into_iter().map(Value::String).collect())
+        }
         _ => value.clone(),
     };
     Ok((canonical, warnings))
@@ -331,6 +360,13 @@ pub(crate) fn operation(
     };
     if settings::for_key(context.roles.note_kind, key).is_none() {
         return Ok(Vec::new());
+    }
+    // Only the source shows that YAML cut an unquoted item short at a ` #`.
+    if key == agent_instructions::PROPERTY
+        && let Some(AgentInstructions::Invalid(found)) =
+            agent_instructions::read(&candidate.source)
+    {
+        return Err(unreadable_instructions(index, &found));
     }
     let entry = candidate
         .entries

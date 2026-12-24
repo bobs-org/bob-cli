@@ -3,6 +3,7 @@
 use serde::Serialize;
 
 use crate::native::{
+    agent_instructions::{self, AgentInstructions},
     freshness::state::parse_note_refresh,
     note_ready::{parse_ready_cap, CapSource, LINT_NOTE_READY_CAP_INVALID},
     pomodoro_homes::{NoteColor, NoteFacts, NoteOffClock, NoteOffClockTypes},
@@ -138,6 +139,27 @@ pub(crate) fn from_contents(contents: &str) -> Vec<ContractIssue> {
             None,
             "task_refresh is not 1–365 days",
         ));
+    }
+    match agent_instructions::read(contents) {
+        Some(AgentInstructions::Invalid(found)) => {
+            issues.extend(found.iter().map(|found| {
+                ContractIssue::error(
+                    &format!("agent_instructions_{}", found.code),
+                    Some(found.line),
+                    found.explain(),
+                )
+            }));
+        }
+        Some(AgentInstructions::Present(items))
+            if agent_instructions::is_long(&items) =>
+        {
+            issues.push(ContractIssue::warning(
+                "agent_instructions_long",
+                None,
+                "agent_instructions exceeds 1,000 characters",
+            ));
+        }
+        _ => {}
     }
     issues
 }

@@ -3,7 +3,7 @@
 
 use serde::Serialize;
 
-use crate::native::props::roles::NoteKind;
+use crate::native::{agent_instructions, props::roles::NoteKind};
 
 #[derive(Debug, Clone, Copy, Serialize)]
 pub(crate) struct Setting {
@@ -133,6 +133,13 @@ const ALIASES: Setting = Setting {
     stage: "list",
     kinds: &["list"],
 };
+const AGENT_INSTRUCTIONS: Setting = Setting {
+    id: agent_instructions::PROPERTY,
+    label: "Agent instructions",
+    keys: &[agent_instructions::PROPERTY],
+    stage: "list",
+    kinds: &["list"],
+};
 const PROSE_SECTION_NUMBERS: Setting = Setting {
     id: "section_numbers",
     label: "Section numbers",
@@ -143,12 +150,28 @@ const PROSE_SECTION_NUMBERS: Setting = Setting {
 
 pub(crate) fn for_kind(kind: NoteKind) -> &'static [Setting] {
     match kind {
-        NoteKind::Area => {
-            &[SUMMARY, PARENT, COLOR, TYPE, CLOCK, CAP, REVIEW, ALIASES]
-        }
-        NoteKind::Project => {
-            &[PARENT, COLOR, TYPE, CLOCK, ROOT, CAP, REVIEW, ALIASES]
-        }
+        NoteKind::Area => &[
+            SUMMARY,
+            PARENT,
+            COLOR,
+            TYPE,
+            CLOCK,
+            CAP,
+            REVIEW,
+            ALIASES,
+            AGENT_INSTRUCTIONS,
+        ],
+        NoteKind::Project => &[
+            PARENT,
+            COLOR,
+            TYPE,
+            CLOCK,
+            ROOT,
+            CAP,
+            REVIEW,
+            ALIASES,
+            AGENT_INSTRUCTIONS,
+        ],
         NoteKind::Reference => &[
             REF_TITLE,
             SUMMARY,

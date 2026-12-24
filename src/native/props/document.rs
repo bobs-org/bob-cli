@@ -8,7 +8,7 @@ use serde_json::Value as JsonValue;
 use serde_yaml::Value as YamlValue;
 
 use crate::native::yaml_spans::{
-    self, blank_or_comment, indentation, mapping_colon, Line,
+    self, blank_or_comment, indentation, is_list_item, mapping_colon, Line,
 };
 
 use super::fingerprint;
@@ -340,7 +340,10 @@ fn inventory_block_entries(
     let mut roots = Vec::new();
     for index in inner_start..inner_end.min(lines.len()) {
         let line = &lines[index].text;
-        if indentation(line) != 0 || blank_or_comment(line) {
+        if indentation(line) != 0
+            || blank_or_comment(line)
+            || is_list_item(line)
+        {
             continue;
         }
         let Some(colon) = mapping_colon(line, 0) else {
@@ -405,11 +408,8 @@ fn inventory_block_entries(
         let value_token = value_before_comment.trim();
         let token_start = value_before_comment.len()
             - value_before_comment.trim_start().len();
-        let has_child_value =
-            (root.index + 1..next_key.min(inner_end)).any(|line_index| {
-                !root_trivia(&lines[line_index].text)
-                    && indentation(&lines[line_index].text) > 0
-            });
+        let has_child_value = (root.index + 1..next_key.min(inner_end))
+            .any(|line_index| is_child_line(&lines[line_index].text));
         let last_value_line = value_lines
             .iter()
             .enumerate()
@@ -418,11 +418,8 @@ fn inventory_block_entries(
             .last()
             .unwrap_or(root.index);
         let value_range = if has_child_value {
-            let first_child =
-                (root.index + 1..=last_value_line).find(|line_index| {
-                    !root_trivia(&lines[*line_index].text)
-                        && indentation(&lines[*line_index].text) > 0
-                });
+            let first_child = (root.index + 1..=last_value_line)
+                .find(|line_index| is_child_line(&lines[*line_index].text));
             let start = if value_token.is_empty() {
                 first_child.map_or(source_value_start, |line_index| {
                     offsets[line_index]
@@ -786,6 +783,11 @@ fn mark_duplicates(entries: &mut [PropertyEntry]) {
 fn root_trivia(line: &str) -> bool {
     indentation(line) == 0
         && (line.trim().is_empty() || line.trim_start().starts_with('#'))
+}
+
+/// Whether a line below a root key belongs to that key's value.
+fn is_child_line(line: &str) -> bool {
+    !root_trivia(line) && (indentation(line) > 0 || is_list_item(line))
 }
 
 fn build_entry(

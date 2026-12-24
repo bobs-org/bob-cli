@@ -558,6 +558,77 @@ fn update_json_returns_candidate_contract_after_clear_apply_and_undo() {
 }
 
 #[test]
+fn agent_instructions_row_agrees_with_agents_requests() {
+    let vault = vault("contract-agent-instructions");
+    homes(vault.path());
+    write_note(
+        vault.path(),
+        "dev.md",
+        "---\ntype: '[[area]]'\nparent: '[[area]]'\nagent_instructions:\n- Run #plan first\n---\n",
+    );
+    write_note(
+        vault.path(),
+        "work.md",
+        "---\ntype: '[[project]]'\nparent: '[[dev]]'\nstatus: wip\n---\n- [ ] #task #agent Ship it ^ship\n",
+    );
+    let inherited = || {
+        let mut command = bob_command();
+        command
+            .args(["agents", "requests", "-f", "json"])
+            .env("BOB_DIR", vault.path());
+        let output = command.output().expect("agents requests");
+        assert_success(&output);
+        let listed = report(&output);
+        listed["requests"][0]["parent_chain"]
+            .as_array()
+            .unwrap_or_else(|| panic!("no request in {listed}"))
+            .iter()
+            .find(|entry| entry["stem"] == "dev")
+            .expect("dev on the chain")["agent_instructions"]
+            .clone()
+    };
+
+    let shown = report(&show(vault.path(), "dev.md", &[]));
+    let issue = &setting(&shown, "agent_instructions")["issues"][0];
+    let found = &inherited()["diagnostics"][0];
+    assert_eq!(issue["line"], found["line"]);
+    assert_eq!(
+        issue["code"],
+        format!("agent_instructions_{}", found["code"].as_str().unwrap())
+    );
+    assert_eq!(
+        issue["message"],
+        format!(
+            "agent_instructions cannot be read: {}",
+            found["message"].as_str().unwrap()
+        )
+    );
+
+    let input = envelope(
+        vault.path(),
+        "dev.md",
+        json!([{
+            "op": "setting.set",
+            "setting": "agent_instructions",
+            "value": ["Run #plan first", "Then: test"],
+        }]),
+    );
+    let output = update(vault.path(), "dev.md", &input, &["-f", "json"]);
+    assert_success(&output);
+    assert_eq!(
+        fs::read_to_string(vault.path().join("dev.md")).unwrap(),
+        "---\ntype: '[[area]]'\nparent: '[[area]]'\nagent_instructions:\n  - \"Run #plan first\"\n  - \"Then: test\"\n---\n"
+    );
+    let applied = report(&output);
+    let row = setting(&applied, "agent_instructions");
+    assert_eq!(row["value"], json!(["Run #plan first", "Then: test"]));
+    assert!(row.get("issues").is_none(), "{row}");
+    let now = inherited();
+    assert_eq!(now["state"], "present");
+    assert_eq!(now["items"][1]["text"], "Then: test");
+}
+
+#[test]
 fn parent_rehome_dry_run_names_catalog_syncs() {
     let vault = vault("contract-effects");
     homes(vault.path());
@@ -616,7 +687,7 @@ fn areas_and_projects_list_include_contract_issues() {
     write_note(
         vault.path(),
         "stained.md",
-        "---\ntype: '[[area]]'\nparent: '[[area]]'\ncolor: puce\noffclock: true\noffclock_types: [MEET]\n---\n# Stained\n",
+        "---\ntype: '[[area]]'\nparent: '[[area]]'\ncolor: puce\noffclock: true\noffclock_types: [MEET]\nagent_instructions:\n  - Run #plan first\n---\n# Stained\n",
     );
     write_note(
         vault.path(),
@@ -645,6 +716,10 @@ fn areas_and_projects_list_include_contract_issues() {
         .collect();
     assert!(codes.contains(&"area_color_invalid"), "{codes:?}");
     assert!(codes.contains(&"note_offclock_shadowed"), "{codes:?}");
+    assert!(
+        codes.contains(&"agent_instructions_comment_dropped"),
+        "{codes:?}"
+    );
     assert!(stained["issues"].is_array());
 
     let mut projects = bob_command();

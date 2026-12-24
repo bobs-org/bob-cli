@@ -7,6 +7,7 @@ use serde_json::{json, Value as JsonValue};
 
 use super::{issues, settings, settings::Setting, Context};
 use crate::native::{
+    agent_instructions::{self, AgentInstructions},
     config::{PlanConfig, ThemesConfig},
     freshness::state::parse_note_refresh,
     markdown,
@@ -294,6 +295,7 @@ fn setting_report(
         "ready_cap" => cap_effective(view, contents, declared),
         "task_refresh" => review_effective(view, contents, declared),
         "project_name_aliases" => aliases_effective(document, declared),
+        agent_instructions::PROPERTY => instructions_effective(contents),
         _ => (
             Effective {
                 value: JsonValue::Null,
@@ -1096,6 +1098,29 @@ fn aliases_effective(
     }
 }
 
+/// What this note itself tells agents. Notes above add their own on top, so
+/// none of theirs count as this note's value.
+fn instructions_effective(contents: &str) -> (Effective, bool) {
+    let (value, source, label) = match agent_instructions::read(contents) {
+        Some(AgentInstructions::Present(items)) => {
+            (json!(items), "self", "set on this note")
+        }
+        Some(AgentInstructions::Invalid(_)) => {
+            (JsonValue::Null, "self", "cannot be read")
+        }
+        None => (json!([]), "none", "none on this note"),
+    };
+    (
+        Effective {
+            value,
+            source,
+            from: None,
+            label: label.to_owned(),
+        },
+        false,
+    )
+}
+
 fn hue_choices(
     used_by: &std::collections::BTreeMap<String, Vec<String>>,
 ) -> Vec<Choice> {
@@ -1178,6 +1203,7 @@ fn issue_belongs(setting: &str, code: &str) -> bool {
         }
         "ready_cap" => code == "note_ready_cap_invalid",
         "task_refresh" => code == "task_refresh_invalid",
+        agent_instructions::PROPERTY => code.starts_with("agent_instructions_"),
         _ => false,
     }
 }
@@ -1216,6 +1242,11 @@ fn help_for(id: &str, kind: NoteKind) -> String {
         }
         "project_name_aliases" => {
             "Extra capture names; the stem always wins.".to_owned()
+        }
+        agent_instructions::PROPERTY => {
+            "Agents read these on every task in this note and below; a nearer \
+             note wins. May be published with the task's bead."
+                .to_owned()
         }
         _ => String::new(),
     }

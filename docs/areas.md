@@ -303,7 +303,8 @@ human preamble. List and check share one report shape; `check` uses
   `hue_source` is `color`, `muted`, or `hash`. Clients render the hue bob
   reports. The root has no hue.
 - `contract_issues[]` is additive setting lint for the Area Card foot
-  (`note_offclock_shadowed`, `area_color_invalid`, parent/summary codes, …).
+  (`note_offclock_shadowed`, `area_color_invalid`, parent/summary codes,
+  `agent_instructions_*`, …).
   Catalog stale or damaged codes stay on `issues` and `findings`. See
   [Settings contract](props.md#settings-contract).
 - `projects.direct` counts non-terminal project notes whose nearest area

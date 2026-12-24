@@ -523,6 +523,19 @@ fn emit_sequence(
     out
 }
 
+/// Render a block list of text with every item in double quotes, so a later
+/// hand edit that adds a `#` or a `: ` cannot change what YAML reads.
+pub(crate) fn emit_quoted_list(items: &[&str], newline: &str) -> String {
+    items
+        .iter()
+        .map(|item| {
+            let quoted = serde_json::to_string(item)
+                .expect("JSON string quoting never fails");
+            format!("{newline}  - {quoted}")
+        })
+        .collect()
+}
+
 fn can_keep_flow_list(items: &[YamlValue]) -> bool {
     items.iter().all(|item| match item {
         YamlValue::Null | YamlValue::Bool(_) | YamlValue::Number(_) => true,

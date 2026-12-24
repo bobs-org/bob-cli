@@ -405,5 +405,77 @@
     "kind": "project",
     "ops": [{ "op": "prop.set", "key": "template", "value": "note" }],
     "contains": ["template: note"]
+  },
+  {
+    "id": "block-list-to-null",
+    "note": "---\nfoo:\n  - a\nz: 1\n---\nbody\n",
+    "kind": "note",
+    "ops": [{ "op": "prop.set", "key": "foo", "value": null }],
+    "candidate": "---\nfoo: null\nz: 1\n---\nbody\n",
+    "untouched": ["z"]
+  },
+  {
+    "id": "block-list-to-text",
+    "note": "---\nfoo: # c\n  - a\n  - b\nz: 1\n---\nbody\n",
+    "kind": "note",
+    "ops": [{ "op": "prop.set", "key": "foo", "value": "x" }],
+    "candidate": "---\nfoo: x # c\nz: 1\n---\nbody\n",
+    "untouched": ["z"]
+  },
+  {
+    "id": "block-map-to-text",
+    "note": "---\nfoo:\n  a: 1\nz: 1\n---\nbody\n",
+    "kind": "note",
+    "ops": [{ "op": "prop.set", "key": "foo", "value": "x" }],
+    "candidate": "---\nfoo: x\nz: 1\n---\nbody\n",
+    "untouched": ["z"]
+  },
+  {
+    "id": "set-yaml-block-list-to-scalar",
+    "note": "---\nfoo:\n  - a\nz: 1\n---\nbody\n",
+    "kind": "note",
+    "ops": [{ "op": "prop.set_yaml", "key": "foo", "yaml": "b" }],
+    "candidate": "---\nfoo: b\nz: 1\n---\nbody\n",
+    "untouched": ["z"]
+  },
+  {
+    "id": "set-yaml-block-list-to-flow",
+    "note": "---\nfoo:\n  - a\nz: 1\n---\nbody\n",
+    "kind": "note",
+    "ops": [{ "op": "prop.set_yaml", "key": "foo", "yaml": "[b]" }],
+    "candidate": "---\nfoo: [b]\nz: 1\n---\nbody\n",
+    "untouched": ["z"]
+  },
+  {
+    "id": "set-yaml-list-without-leading-line-break",
+    "note": "---\nfoo: x # c\nz: 1\n---\nbody\n",
+    "kind": "note",
+    "ops": [{ "op": "prop.set_yaml", "key": "foo", "yaml": "- a: 1\n  b: 2\n- c" }],
+    "candidate": "---\nfoo: # c\n  - a: 1\n    b: 2\n  - c\nz: 1\n---\nbody\n",
+    "untouched": ["z"]
+  },
+  {
+    "id": "set-yaml-new-indented-list",
+    "note": "---\nz: 1\n---\nbody\n",
+    "kind": "note",
+    "ops": [{ "op": "prop.set_yaml", "key": "foo", "yaml": "  - a\n  - b\n" }],
+    "candidate": "---\nz: 1\nfoo:\n  - a\n  - b\n---\nbody\n",
+    "untouched": ["z"]
+  },
+  {
+    "id": "column-zero-list-is-one-value",
+    "note": "---\nfoo:\n- a\n- b\nz: 1\n---\nbody\n",
+    "kind": "note",
+    "ops": [{ "op": "prop.set", "key": "foo", "value": ["c"] }],
+    "candidate": "---\nfoo:\n  - c\nz: 1\n---\nbody\n",
+    "untouched": ["z"]
+  },
+  {
+    "id": "column-zero-maps-are-no-duplicate-keys",
+    "note": "---\nfoo:\n- name: a\n- name: b\nz: 1\n---\nbody\n",
+    "kind": "note",
+    "ops": [{ "op": "prop.set", "key": "foo", "value": "x" }],
+    "candidate": "---\nfoo: x\nz: 1\n---\nbody\n",
+    "untouched": ["z"]
   }
 ]

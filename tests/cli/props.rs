@@ -745,9 +745,6 @@ fn only_a_human_may_write_agent_instructions() {
                          status: wip\n---\n# Dev\n";
     const SET: &str = "---\ntype: \"[[area]]\"\nagent_instructions:\n  \
                        - \"SECRET one\"\nstatus: wip\n---\n# Dev\n";
-    // The planner cannot yet replace a block list by other YAML.
-    const TEXT: &str = "---\ntype: \"[[area]]\"\n\
-                        agent_instructions: SECRET one\nstatus: wip\n---\n";
     let vault = vault("agent-instructions");
     let config = vault.path().join("config.yml");
     fs::write(&config, "agent:\n  name_env:\n    - BOB_TEST_AGENT_NAME\n")
@@ -782,13 +779,22 @@ fn only_a_human_may_write_agent_instructions() {
             SET,
             json!([{"op": "prop.set", "key": key, "value": ["SECRET"]}]),
         ),
-        (TEXT, json!([{"op": "prop.set", "key": key, "value": null}])),
+        (SET, json!([{"op": "prop.set", "key": key, "value": null}])),
+        (
+            PLAIN,
+            json!([{"op": "setting.set", "setting": key, "value": ["SECRET"]}]),
+        ),
+        (
+            SET,
+            json!([{"op": "setting.set", "setting": key, "value": ["SECRET"]}]),
+        ),
+        (SET, json!([{"op": "setting.clear", "setting": key}])),
         (
             PLAIN,
             json!([{"op": "prop.set_yaml", "key": key, "yaml": "SECRET"}]),
         ),
         (
-            TEXT,
+            SET,
             json!([{"op": "prop.set_yaml", "key": key, "yaml": "SECRET"}]),
         ),
         (SET, json!([{"op": "prop.unset", "key": key}])),

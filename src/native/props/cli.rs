@@ -651,7 +651,7 @@ fn show_human(report: &ShowReport, styler: &Styler) -> String {
             .map(|setting| setting.label.chars().count())
             .max()
             .unwrap_or(0)
-            .min(16);
+            .min(18);
         for setting in &contract.settings {
             let value = if setting.disabled {
                 format!("{}  (disabled)", setting.effective.label)

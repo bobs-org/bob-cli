@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 
 use super::Context;
 use crate::native::{
+    agent_instructions::{self, AgentInstructions},
     config::{themes::ThemeSources, FreshnessConfig, PlanConfig},
     notebooks::snapshot::VaultSnapshot,
     props::{
@@ -183,6 +184,17 @@ fn generic_write_paths_cannot_bypass_domain_rules() {
         ),
         ("project_name_aliases", json!([""]), "prop_bad_value"),
         ("parent", json!(["[[dev]]"]), "prop_bad_value"),
+        ("agent_instructions", json!(5), "prop_bad_value"),
+        (
+            "agent_instructions",
+            json!(["one", {"Note": "x"}]),
+            "prop_bad_value",
+        ),
+        (
+            "agent_instructions",
+            json!(["one", "two\nlines"]),
+            "prop_bad_value",
+        ),
     ] {
         let yaml = serde_yaml::to_string(&value).unwrap();
         for op in [
@@ -486,6 +498,237 @@ fn setting<'a>(
         .iter()
         .find(|setting| setting.id == id)
         .unwrap_or_else(|| panic!("missing setting {id}"))
+}
+
+fn area(frontmatter: &str) -> String {
+    format!(
+        "---\ntype: '[[area]]'\nparent: '[[dev]]'\n{frontmatter}---\nbody\n"
+    )
+}
+
+#[test]
+fn agent_instructions_are_the_last_row_of_areas_and_projects() {
+    for kind in [NoteKind::Area, NoteKind::Project] {
+        let note = area("");
+        let report = inspect(&note, &context(kind, &note)).report;
+        let row = report.contract.as_ref().unwrap().settings.last().unwrap();
+        assert_eq!(row.id, "agent_instructions");
+        assert_eq!(row.label, "Agent instructions");
+        assert_eq!(row.keys, ["agent_instructions"]);
+        assert_eq!(row.stage, "list");
+        assert!(!row.declared && !row.disabled && row.issues.is_empty());
+        assert_eq!(row.value, Value::Null);
+        assert_eq!(row.effective.value, json!([]));
+        assert_eq!(row.effective.source, "none");
+        for promise in ["every task", "nearer note wins", "May be published"] {
+            assert!(row.help.contains(promise), "{}", row.help);
+        }
+    }
+    for kind in [NoteKind::Prose, NoteKind::Reference] {
+        assert!(super::settings::by_id(kind, "agent_instructions").is_none());
+    }
+}
+
+#[test]
+fn saved_agent_instructions_read_back_as_typed_whatever_they_replace() {
+    let items = [
+        "Run #plan first",
+        "Note: explore",
+        "**Never** push & never !skip",
+        "*all &refs !tags",
+        "Say \"hi\" \\ 'bye'",
+        "[[dev]] and `just check`",
+        "- dash",
+        "5",
+        "true",
+        "日本 🚀\ttab",
+    ];
+    for before in [
+        "",
+        "agent_instructions:\n",
+        "agent_instructions: one\n",
+        "agent_instructions: |\n  one\n  two\n",
+        "agent_instructions: [one, two]\n",
+        "agent_instructions:\n  - one\n  # why\n  - two\nstatus: wip\n",
+        "agent_instructions:\n- one\n- two\nstatus: wip\n",
+        // Values that agents cannot use can still be replaced.
+        "agent_instructions:\n  - Run #plan first\n",
+        "agent_instructions:\n- Note: a\n- Note: b\n",
+    ] {
+        for note in [area(before), area(before).replace('\n', "\r\n")] {
+            let result = roundtrip(
+                &note,
+                NoteKind::Area,
+                json!([{
+                    "op": "setting.set",
+                    "setting": "agent_instructions",
+                    "value": items,
+                }]),
+            );
+            assert_eq!(
+                agent_instructions::read(&result.candidate),
+                Some(AgentInstructions::Present(
+                    items.map(str::to_owned).to_vec()
+                )),
+                "{}",
+                result.candidate
+            );
+            let quoted = result
+                .candidate
+                .lines()
+                .filter(|line| {
+                    line.starts_with("  - \"") && line.ends_with('"')
+                })
+                .count();
+            assert_eq!(quoted, items.len(), "{}", result.candidate);
+            assert!(result.warnings.is_empty());
+        }
+    }
+}
+
+#[test]
+fn unreadable_agent_instructions_are_refused_with_the_reason() {
+    let note = area("spare: Run #plan first\n");
+    let key = "agent_instructions";
+    for (op, reason) in [
+        (
+            json!({"op":"setting.set","setting":key,"value":["one", 5]}),
+            "item 2 is a number, not text",
+        ),
+        (
+            json!({"op":"setting.set","setting":key,"value":"one\ntwo"}),
+            "the value has a line break in it",
+        ),
+        (
+            json!({"op":"prop.set","key":key,"value":{"a": "b"}}),
+            "the value is a mapping, not text",
+        ),
+        // Only the source still shows what these lose.
+        (
+            json!({
+                "op": "prop.set_yaml",
+                "key": key,
+                "yaml": "- one\n- Run #plan first",
+            }),
+            "item 2 is cut short at an unquoted #",
+        ),
+        (
+            json!({"op":"prop.rename","key":"spare","to":key}),
+            "the value is cut short at an unquoted #",
+        ),
+    ] {
+        let error =
+            run(&note, NoteKind::Area, json!([op.clone()])).unwrap_err();
+        assert_eq!(error.code, "prop_bad_value", "{op}");
+        assert_eq!(
+            error.message,
+            format!("agent_instructions cannot be read: {reason}")
+        );
+    }
+    // Other properties stay editable, and an empty value is no mistake.
+    let broken = area("agent_instructions:\n  - Run #plan first\ncolor: red\n");
+    for op in [
+        json!({"op":"setting.clear","setting":"color"}),
+        json!({"op":"setting.clear","setting":key}),
+        json!({"op":"prop.set","key":key,"value":null}),
+        json!({"op":"prop.set","key":key,"value":[]}),
+        json!({
+            "op": "prop.set_yaml",
+            "key": key,
+            "yaml": "\n  - 'Run #plan first'",
+        }),
+    ] {
+        roundtrip(&broken, NoteKind::Area, json!([op]));
+    }
+}
+
+#[test]
+fn unreadable_agent_instructions_show_on_their_own_row() {
+    for (value, code, reason) in [
+        (
+            "\n  - Note: a\n",
+            "not_text",
+            "item 1 is a mapping, not text",
+        ),
+        (
+            "\n  - |\n    a\n    b\n",
+            "multiline",
+            "item 1 has a line break in it",
+        ),
+        (
+            "\n  - Run #plan\n",
+            "comment_dropped",
+            "item 1 is cut short at an unquoted #",
+        ),
+        (
+            "\n  - &a one\n",
+            "unreadable",
+            "it uses a YAML anchor, alias, or tag",
+        ),
+        (
+            " one\nagent_instructions: two\n",
+            "unreadable",
+            "the note sets agent_instructions more than once",
+        ),
+    ] {
+        let note = area(&format!("agent_instructions:{value}"));
+        let report = inspect(&note, &context(NoteKind::Area, &note)).report;
+        for row in &report.contract.as_ref().unwrap().settings {
+            assert_eq!(
+                row.issues.is_empty(),
+                row.id != "agent_instructions",
+                "{note}"
+            );
+        }
+        let row = setting(&report, "agent_instructions");
+        assert!(row.declared);
+        assert_eq!(row.effective.value, Value::Null);
+        assert_eq!(row.effective.label, "cannot be read");
+        let issue = &row.issues[0];
+        assert_eq!(issue.code, format!("agent_instructions_{code}"));
+        assert_eq!(issue.severity, "error");
+        assert_eq!(issue.line, Some(5), "{note}");
+        assert_eq!(
+            issue.message,
+            format!("agent_instructions cannot be read: {reason}")
+        );
+    }
+}
+
+#[test]
+fn long_agent_instructions_warn_without_refusing() {
+    for (last, long) in [(499, false), (500, true)] {
+        // Two items, counted together and in characters, not bytes.
+        let items = ["é".repeat(501), "x".repeat(last)];
+        let result = run(
+            &area(""),
+            NoteKind::Area,
+            json!([{
+                "op": "setting.set",
+                "setting": "agent_instructions",
+                "value": items,
+            }]),
+        )
+        .unwrap();
+        let warned: Vec<_> = result
+            .warnings
+            .iter()
+            .map(|warning| warning.code.as_str())
+            .collect();
+        let row = setting(&result.report, "agent_instructions");
+        let shown: Vec<_> = row
+            .issues
+            .iter()
+            .map(|issue| (issue.code.as_str(), issue.severity.as_str()))
+            .collect();
+        if long {
+            assert_eq!(warned, ["agent_instructions_long"]);
+            assert_eq!(shown, [("agent_instructions_long", "warning")]);
+        } else {
+            assert!(warned.is_empty() && shown.is_empty());
+        }
+        assert_eq!(row.effective.value, json!(items));
+    }
 }
 
 #[test]

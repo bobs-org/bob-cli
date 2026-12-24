@@ -217,7 +217,7 @@ fn apply_one(
             yaml,
             position.as_ref(),
             index,
-            setting && key == "offclock_types",
+            setting,
         ),
         Op::Restore {
             key,
@@ -780,7 +780,8 @@ fn rebuild_entry_with_value(
     let block_multiline = emitted.starts_with(newline);
     let gap = if block_multiline {
         ""
-    } else if after_colon.is_empty() {
+    } else if after_colon.is_empty() || after_colon.contains(['\n', '\r']) {
+        // The old value began below its key; the new one goes beside it.
         " "
     } else {
         after_colon
@@ -1262,6 +1263,21 @@ fn apply_framing(
 
 fn splice_yaml_fragment(yaml: &str, newline: &str) -> String {
     let trimmed = yaml.trim_end_matches(['\n', '\r']);
+    if trimmed.lines().next().is_some_and(yaml_spans::is_list_item) {
+        // A block list cannot start beside its key.
+        let indent = if yaml_spans::indentation(trimmed) == 0 {
+            "  "
+        } else {
+            ""
+        };
+        return trimmed
+            .lines()
+            .map(|line| match line {
+                "" => newline.to_owned(),
+                line => format!("{newline}{indent}{line}"),
+            })
+            .collect();
+    }
     if trimmed.contains('\n') || trimmed.contains('\r') {
         let mut lines = trimmed.lines();
         let Some(first) = lines.next() else {

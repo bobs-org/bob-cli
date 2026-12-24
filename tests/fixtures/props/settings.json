@@ -602,5 +602,140 @@
       }
     ],
     "candidate": "---\ntype: '[[project]]'\nparent: '[[sase]]' # home\n---\n# Area\n\nbody stays  \n"
+  },
+  {
+    "id": "agent-instructions-new",
+    "kind": "area",
+    "note": "---\ntype: '[[area]]'\nparent: '[[dev]]'\n---\n# Area\n\nbody stays  \n",
+    "ops": [
+      {
+        "op": "setting.set",
+        "setting": "agent_instructions",
+        "value": [
+          "Run #plan first.",
+          "Note: read [[dev]]"
+        ]
+      }
+    ],
+    "candidate": "---\ntype: '[[area]]'\nparent: '[[dev]]'\nagent_instructions:\n  - \"Run #plan first.\"\n  - \"Note: read [[dev]]\"\n---\n# Area\n\nbody stays  \n"
+  },
+  {
+    "id": "agent-instructions-new-on-project",
+    "kind": "project",
+    "note": "---\ntype: '[[project]]'\nparent: '[[sase]]' # home\n---\n# Area\n\nbody stays  \n",
+    "ops": [
+      {
+        "op": "setting.set",
+        "setting": "agent_instructions",
+        "value": [
+          "Run #plan first.",
+          "Note: read [[dev]]"
+        ]
+      }
+    ],
+    "candidate": "---\ntype: '[[project]]'\nparent: '[[sase]]' # home\nagent_instructions:\n  - \"Run #plan first.\"\n  - \"Note: read [[dev]]\"\n---\n# Area\n\nbody stays  \n"
+  },
+  {
+    "id": "agent-instructions-one-string",
+    "kind": "area",
+    "note": "---\ntype: '[[area]]'\nparent: '[[dev]]'\n---\n# Area\n\nbody stays  \n",
+    "ops": [
+      {
+        "op": "setting.set",
+        "setting": "agent_instructions",
+        "value": "  Check the tests first.  "
+      }
+    ],
+    "candidate": "---\ntype: '[[area]]'\nparent: '[[dev]]'\nagent_instructions:\n  - \"Check the tests first.\"\n---\n# Area\n\nbody stays  \n"
+  },
+  {
+    "id": "agent-instructions-drop-blank-items",
+    "kind": "area",
+    "note": "---\ntype: '[[area]]'\nparent: '[[dev]]'\nagent_instructions: # todo\n---\n# Area\n\nbody stays  \n",
+    "ops": [
+      {
+        "op": "setting.set",
+        "setting": "agent_instructions",
+        "value": [
+          "",
+          "one",
+          "  "
+        ]
+      }
+    ],
+    "candidate": "---\ntype: '[[area]]'\nparent: '[[dev]]'\nagent_instructions: # todo\n  - \"one\"\n---\n# Area\n\nbody stays  \n"
+  },
+  {
+    "id": "agent-instructions-quote-the-same-items",
+    "kind": "area",
+    "note": "---\ntype: '[[area]]'\nparent: '[[dev]]'\nagent_instructions:\n  - one\n  - 'two'\n---\n# Area\n\nbody stays  \n",
+    "ops": [
+      {
+        "op": "setting.set",
+        "setting": "agent_instructions",
+        "value": [
+          "one",
+          "two"
+        ]
+      }
+    ],
+    "candidate": "---\ntype: '[[area]]'\nparent: '[[dev]]'\nagent_instructions:\n  - \"one\"\n  - \"two\"\n---\n# Area\n\nbody stays  \n"
+  },
+  {
+    "id": "agent-instructions-flow-becomes-block",
+    "kind": "area",
+    "note": "---\ntype: '[[area]]'\nparent: '[[dev]]'\nagent_instructions: [one] # agents\nstatus: wip\n---\n# Area\n\nbody stays  \n",
+    "ops": [
+      {
+        "op": "setting.set",
+        "setting": "agent_instructions",
+        "value": [
+          "two"
+        ]
+      }
+    ],
+    "candidate": "---\ntype: '[[area]]'\nparent: '[[dev]]'\nagent_instructions: # agents\n  - \"two\"\nstatus: wip\n---\n# Area\n\nbody stays  \n"
+  },
+  {
+    "id": "agent-instructions-column-zero-list",
+    "kind": "area",
+    "note": "---\ntype: '[[area]]'\nparent: '[[dev]]'\nagent_instructions:\n- one\n- two\n# next\nstatus: wip\n---\n# Area\n\nbody stays  \n",
+    "ops": [
+      {
+        "op": "setting.set",
+        "setting": "agent_instructions",
+        "value": [
+          "two"
+        ]
+      }
+    ],
+    "candidate": "---\ntype: '[[area]]'\nparent: '[[dev]]'\nagent_instructions:\n  - \"two\"\n# next\nstatus: wip\n---\n# Area\n\nbody stays  \n"
+  },
+  {
+    "id": "agent-instructions-nothing-left",
+    "kind": "area",
+    "note": "---\ntype: '[[area]]'\nparent: '[[dev]]'\nagent_instructions:\n  - one\n---\n# Area\n\nbody stays  \n",
+    "ops": [
+      {
+        "op": "setting.set",
+        "setting": "agent_instructions",
+        "value": [
+          " "
+        ]
+      }
+    ],
+    "candidate": "---\ntype: '[[area]]'\nparent: '[[dev]]'\n---\n# Area\n\nbody stays  \n"
+  },
+  {
+    "id": "clear-agent_instructions",
+    "kind": "area",
+    "note": "---\ntype: '[[area]]'\nparent: '[[dev]]'\nagent_instructions:\n  - \"one\"\n  - \"two\"\n---\n# Area\n\nbody stays  \n",
+    "ops": [
+      {
+        "op": "setting.clear",
+        "setting": "agent_instructions"
+      }
+    ],
+    "candidate": "---\ntype: '[[area]]'\nparent: '[[dev]]'\n---\n# Area\n\nbody stays  \n"
   }
 ]
