@@ -5131,9 +5131,10 @@ every item and post-pass, `bob capture` checks each task the draft would finish,
 toggle, a Pomodoro close, a relation, a successor offer, or a parent that closes its
 subtasks.
 
-A dry run succeeds and reports a top-level
-[`question_close`](questions.md#question-close) object, with the filing form when there
-is one question. A real run writes nothing, returns exit 1 with code
+A `!note:block-id` files the answer itself when nothing is missing, and reports
+`question_filed`. For any other unfiled question, a dry run succeeds and reports a
+top-level [`question_close`](questions.md#question-close) object, with the filing form
+when there is one question. A real run writes nothing, returns exit 1 with code
 `question_answer_required`, and flattens `question_close` into the error JSON. No option
 skips it: [file the answer](questions.md#filing), or cancel the question. See
 [Closing a question](questions.md#closing).

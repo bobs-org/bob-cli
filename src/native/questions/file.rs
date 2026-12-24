@@ -291,6 +291,14 @@ fn refuse_incomplete(
     ))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How often this thread planned a filing, for the tests that show a
+    /// capture never plans one for nothing.
+    pub(crate) static FILINGS_PLANNED: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
 /// Read everything filing needs and plan the whole write.
 pub(super) fn plan_filing(
     vault: &QuestionVault,
@@ -298,6 +306,8 @@ pub(super) fn plan_filing(
     input: &FileInput,
     now: NaiveDateTime,
 ) -> Result<Filing, AgentsError> {
+    #[cfg(test)]
+    FILINGS_PLANNED.with(|planned| planned.set(planned.get() + 1));
     let asked = vault.resolve_question_anywhere(questions, &input.locator)?;
     let found = vault.in_its_file(&asked)?;
     vault.agents().check_no_id_queued(&asked, &found)?;

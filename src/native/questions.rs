@@ -16,6 +16,9 @@ mod file;
 pub(crate) mod lookup;
 mod vault;
 
+#[cfg(test)]
+pub(crate) use file::FILINGS_PLANNED;
+
 use std::path::Path;
 
 use super::{

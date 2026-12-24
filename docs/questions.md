@@ -356,8 +356,19 @@ is open, send the digest of the question's answer back with `--expect`.
 
 ## Closing a question {#closing}
 
-A question becomes Done only after its answer is filed. Until then, every command that
-would finish it refuses with `question_answer_required` and changes no file:
+A question becomes Done only after its answer is filed. `!note:block-id`, on a line of
+its own in a capture, does both in one write when [the form](#form) of an open question
+misses nothing:
+
+```text
+$ bob capture '!sase_bob:pair'
+✓ completed [/] → [x] How do I pair the gateway?  sase_bob.md ^pair
+  answer updated as question/how_do_i_pair_the_gateway.md · 📎 Gateway
+```
+
+A new record always needs a topic, so without bullets this finishes only a question that
+has a record and lost the link to it. In every other case, a command that would finish an
+unfiled question refuses with `question_answer_required` and changes no file:
 
 ```text
 $ bob capture '!sase_bob:pair'
@@ -370,6 +381,13 @@ bob capture: a question becomes Done only after its answer is filed; file it fir
 
 File the answer and run the same command again, or [answer it in the draft](#drafts).
 
+- **Only a task the draft names by itself is filed.** A complete question still refuses
+  when a counted close, a parent, a relation, a successor offer, or `bob agents accept`
+  would finish it. You may not have read its answer.
+- **One at a time.** A draft that would finish two unfiled questions refuses, even when
+  both are complete.
+- **A question that is already filed just closes.** Its record stays as you left it.
+- An agent is refused, because [agents cannot file](#filing).
 - **No option skips the rule.** When a question no longer matters, cancel it, merge it,
   or mark it as a duplicate. None of those needs an answer, and an answer that is
   already there stays.
@@ -386,8 +404,8 @@ File the answer and run the same command again, or [answer it in the draft](#dra
 
 ### Answering in a draft {#drafts}
 
-One capture can file the answer and finish the question. Write the answer as bullets
-under `!note:block-id`:
+One capture can file the answer and finish the question. When something is missing, or to
+change the answer, write bullets under `!note:block-id`:
 
 ```text
 !sase_bob:pair
@@ -414,8 +432,10 @@ under `!note:block-id`:
   not given.
 - An agent cannot answer this way, because [agents cannot file](#filing).
 
-When the answer was filed, the result has a `question_filed` object: `action`
-(`filed`, `updated`, or `unchanged`) and the [form](#form). A dry run has it too.
+When the answer was filed, with bullets or [without](#closing), the result has a
+`question_filed` object: `action` (`filed`, `updated`, or `unchanged`) and the
+[form](#form). A dry run has it too. `form.answer.source` is `input` only when the draft
+wrote the answer. Otherwise a client can show the text before it files.
 
 [Completion](capture.md#completing-tasks-with) offers the field names and the album's
 topics. They are ordinary `record_field` and `record_value` menus.
@@ -466,7 +486,7 @@ These can finish a question, so they follow the rule:
 
 | Command | How it finishes a task | Refusal exits |
 | --- | --- | --- |
-| `bob capture` | [`!note:id`](capture.md#completing-tasks-with), with or without `--took` or an [answer](#drafts) | 1 |
+| `bob capture` | [`!note:id`](capture.md#completing-tasks-with), with or without `--took` or an [answer](#drafts). It files a complete answer instead of refusing | 1 |
 | `bob capture` | A Pomodoro close or a past session that completes its links: `x!`, `x!1`, `5x!1`, `x==!1` | 1 |
 | `bob capture` | A relation whose label completes the task | 1 |
 | `bob capture` | A successor offer marked Done with `-x` | 1 |

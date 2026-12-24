@@ -823,6 +823,36 @@ label is in use, and a scan that still matches every note proves that none is. T
 own vault walk is shared, and note files are checked on up to 8 threads. That is also why the
 menu and one-off previews got faster.
 
+### Close without bullets (bob-cli-15o.1.4)
+
+[`!note:block-id`](../questions.md#closing) now files a complete answer. To know whether it
+should, Bob finds the task's line in its note before it plans anything else, and asks whether
+that one task is a question. The vault walk is the one that completing the task needs anyway.
+Only an open question whose answer is not filed gets a form, and a refusal shows that same
+form instead of planning a second one.
+
+Athena release A/B, 2026-12-24: `f4ceee3f8` versus this phase, on a scratch vault of 3,193
+notes, 200 records, and 20 topics, with a copy of the live config. Lanes ran in random order, with a
+second copy of the baseline as a control: 45 runs for the first two rows and 30 for the rest.
+The host was busy, and no Mac run was made, so these are floors.
+
+| Dry run | Before p50 / p95 (ms) | Control p95 (ms) | After p50 / p95 (ms) | stdout bytes |
+| --- | ---: | ---: | ---: | ---: |
+| `!dev:plain`, an ordinary close | 44.7 / 53.8 | 50.2 | 45.9 / 53.5 | 4066 |
+| `!dev:filed`, a filed question | 53.5 / 58.4 | 61.0 | 54.7 / 59.7 | 2347 |
+| `!dev:port`, no answer yet | 161.3 / 173.0 | 172.8 | 164.3 / 180.8 | 6927 |
+| `!dev:pair`, an answer without a topic | 162.7 / 185.2 | 183.2 | 164.0 / 188.6 | 7375 |
+| A complete question, refused before and filed now | 218.8 / 232.6 | 246.4 | 217.2 / 234.0 | 7807 → 7524 |
+
+**The 20% gate passes.** In two more passes of the first two rows, no p95 rose by more than
+3%. The first four drafts give the same JSON as before, byte for byte. The last three
+rows are over the 150 ms preview budget on this host, as they were before, because of the
+form.
+
+An earlier pass was discarded: a burst of other work put the baseline's own p95 at 441 ms.
+Both binaries need a build directory of their own. With a shared `CARGO_BUILD_BUILD_DIR`,
+Cargo handed back one build for both, so compare their checksums before an A/B.
+
 ## Related
 
 - [Vault fact cache](vault-cache.md)

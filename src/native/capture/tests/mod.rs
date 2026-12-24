@@ -71,6 +71,7 @@ mod preview_todos;
 mod project_links;
 mod project_relations;
 mod project_rows;
+mod question_close;
 mod req_birth_gate;
 mod sase_blocks;
 mod section_create;

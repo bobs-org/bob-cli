@@ -6,7 +6,7 @@
 use super::*;
 use crate::native::env::TestEnvGuard;
 
-fn preview_request(vault: &Path, raw_text: &str) -> CaptureRequest {
+pub(super) fn preview_request(vault: &Path, raw_text: &str) -> CaptureRequest {
     CaptureRequest {
         bob_dir: vault.to_path_buf(),
         dry_run: true,

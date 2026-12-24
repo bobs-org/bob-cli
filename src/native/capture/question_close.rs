@@ -7,20 +7,16 @@
 
 use super::*;
 use crate::native::questions::close::{
-    unfiled_draft_answer, unfiled_draft_closes, NoteChange, TaskOrigin,
-    UnfiledCloses, ANSWER_REQUIRED,
+    finishes_only, unfiled_draft_answer, unfiled_draft_closes, NoteChange,
+    TaskOrigin, TaskOrigins, UnfiledCloses, ANSWER_REQUIRED,
 };
 
-/// Refuse a real run that would finish a question whose answer is not
-/// filed. A dry run gets the report instead.
-///
-/// Unlike the confirmations around it, no flag skips this one.
-pub(super) fn gate_question_closes(
-    request: &CaptureRequest,
-    batch: &PlannedCaptureBatch,
-) -> Result<Option<UnfiledCloses>, CaptureError> {
-    let bob_dir = request.bob_dir.as_path();
-    let changes: Vec<NoteChange<'_>> = batch
+/// Every note the batch writes, before and after.
+fn note_changes<'a>(
+    bob_dir: &Path,
+    batch: &'a PlannedCaptureBatch,
+) -> Vec<NoteChange<'a>> {
+    batch
         .text_files
         .iter()
         .filter(|file| {
@@ -31,34 +27,73 @@ pub(super) fn gate_question_closes(
             before: &file.original_target,
             after: &file.updated_target,
         })
-        .collect();
+        .collect()
+}
+
+/// Where each task of a changed note was before the batch.
+fn task_origins(
+    bob_dir: &Path,
+    batch: &PlannedCaptureBatch,
+    change: &NoteChange<'_>,
+    settings: &note_tasks::NoteTaskSettings,
+) -> TaskOrigins {
+    batch
+        .task_lineage
+        .origins(
+            &bob_dir.join(change.relative),
+            change.before,
+            change.after,
+            settings,
+        )
+        .into_iter()
+        .map(|(line, (path, old_line))| {
+            let relative = path.strip_prefix(bob_dir).unwrap_or(&path);
+            (line, TaskOrigin::new(relative, old_line))
+        })
+        .collect()
+}
+
+/// Whether the batch may keep the answer it files for a `!note:block-id`
+/// without bullets. Only the whole plan shows what else the draft finishes.
+pub(super) fn keeps_bare_filing(
+    request: &CaptureRequest,
+    batch: &PlannedCaptureBatch,
+) -> Result<bool, CaptureError> {
+    let Some((note, block_id)) = batch.questions.filed_bare() else {
+        return Ok(true);
+    };
+    let bob_dir = request.bob_dir.as_path();
+    finishes_only(
+        bob_dir,
+        &note_changes(bob_dir, batch),
+        note,
+        block_id,
+        |change, settings| task_origins(bob_dir, batch, change, settings),
+    )
+    .map_err(|error| CaptureError::io_code(error.message, error.code))
+}
+
+/// Refuse a real run that would finish a question whose answer is not
+/// filed. A dry run gets the report instead.
+///
+/// Unlike the confirmations around it, no flag skips this one.
+pub(super) fn gate_question_closes(
+    request: &CaptureRequest,
+    batch: &PlannedCaptureBatch,
+) -> Result<Option<UnfiledCloses>, CaptureError> {
+    let bob_dir = request.bob_dir.as_path();
     let now = bob_env::current_datetime();
-    let typed = batch.questions.unfiled();
+    let planned = batch.questions.unfiled();
     let report = unfiled_draft_closes(
         bob_dir,
-        &changes,
+        &note_changes(bob_dir, batch),
         now,
-        typed,
-        |change, settings| {
-            batch
-                .task_lineage
-                .origins(
-                    &bob_dir.join(change.relative),
-                    change.before,
-                    change.after,
-                    settings,
-                )
-                .into_iter()
-                .map(|(line, (path, old_line))| {
-                    let relative = path.strip_prefix(bob_dir).unwrap_or(&path);
-                    (line, TaskOrigin::new(relative, old_line))
-                })
-                .collect()
-        },
+        planned,
+        |change, settings| task_origins(bob_dir, batch, change, settings),
     )
-    .and_then(|report| match (report, typed) {
-        (None, Some(typed)) => {
-            unfiled_draft_answer(bob_dir, typed.filing, now).map(Some)
+    .and_then(|report| match (report, planned) {
+        (None, Some(planned)) if planned.typed => {
+            unfiled_draft_answer(bob_dir, planned.filing, now).map(Some)
         }
         (report, _) => Ok(report),
     })

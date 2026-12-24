@@ -353,6 +353,33 @@ fn plan_capture_batch_inner(
     typed_items: Option<Vec<ParsedCaptureItem>>,
     sase_blocks: bool,
 ) -> Result<PlannedCaptureBatch, CaptureError> {
+    let _request_scope = super::request_context::RequestScope::enter();
+    let plan = |typed_items, bare| {
+        plan_capture_batch_once(
+            request,
+            routing,
+            config_path,
+            typed_items,
+            sase_blocks,
+            bare,
+        )
+    };
+    let batch = plan(typed_items, BareClose::File)?;
+    if keeps_bare_filing(request, &batch)? {
+        return Ok(batch);
+    }
+    // Typed items close no question by name, so this was a draft.
+    plan(None, BareClose::Refuse)
+}
+
+fn plan_capture_batch_once(
+    request: &CaptureRequest,
+    routing: Option<&UrlRoutingPolicy>,
+    config_path: Option<&Path>,
+    typed_items: Option<Vec<ParsedCaptureItem>>,
+    sase_blocks: bool,
+    bare: BareClose,
+) -> Result<PlannedCaptureBatch, CaptureError> {
     // One shared lazy request context per dry-run: a single settings read,
     // a single theme Catalog, and a single resolver index across the
     // planner and the budget's before/after close vaults. The scope holds
@@ -636,8 +663,16 @@ fn plan_capture_batch_inner(
         planner.id_reservations =
             collect_done::BlockIdReservations::for_vault(&request.bob_dir);
     }
-    let mut questions =
-        DraftQuestions::file(request, &parsed_items, now, &mut planner)?;
+    let mut dependency_ctx =
+        DependencyContext::with_now(&request.bob_dir, today, now);
+    let mut questions = DraftQuestions::file(
+        request,
+        &parsed_items,
+        bare,
+        now,
+        &dependency_ctx,
+        &mut planner,
+    )?;
     if parsed_items.iter().any(|item| item.parsed.snooze.is_some()) {
         super::snooze::guard_settings(
             &mut planner,
@@ -665,8 +700,6 @@ fn plan_capture_batch_inner(
     let mut section_tracker = SectionBlockTracker::new(task_settings.clone());
     // Clip provenance for block rows; idle unless an item carries `%c`.
     let mut clip_lines = super::clip_blocks::ClipLineTracker::default();
-    let mut dependency_ctx =
-        DependencyContext::with_now(&request.bob_dir, today, now);
     // Every typed relation of the batch, project rows included. Links bob
     // writes on its own never pass through here. The verdict comes before
     // anything is staged; its advice is reported after what the labels do.

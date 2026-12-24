@@ -141,23 +141,24 @@ pub(crate) fn unfiled_closes(
     unfiled_draft_closes(root, changes, now, None, origins)
 }
 
-/// [`unfiled_closes`] for a capture whose draft may answer the question.
-/// `typed` is that answer when it could not be filed.
-pub(crate) fn unfiled_draft_closes(
+/// The questions a write turns Done, and the rules that found them.
+struct Finished<'c, 'a> {
+    closes: Vec<Close<'c, 'a>>,
+    questions: QuestionLookup,
+    /// What is wrong with the `questions:` block.
+    broken: Option<String>,
+}
+
+fn finished_questions<'c, 'a>(
     root: &Path,
-    changes: &[NoteChange<'_>],
-    now: NaiveDateTime,
-    typed: Option<UnfiledAnswer<'_>>,
+    changes: &'c [NoteChange<'a>],
     origins: impl Fn(&NoteChange<'_>, &NoteTaskSettings) -> TaskOrigins,
-) -> Result<Option<UnfiledCloses>, AgentsError> {
+) -> Option<Finished<'c, 'a>> {
     let finished = newly_finished(changes);
     if finished.is_empty() {
-        return Ok(None);
+        return None;
     }
-    let Some((mut questions, broken)) = QuestionLookup::load_for_close(root)
-    else {
-        return Ok(None);
-    };
+    let (mut questions, broken) = QuestionLookup::load_for_close(root)?;
     let settings = note_tasks::read_settings(root);
     let mut closes = Vec::new();
     for (change, lines) in finished {
@@ -192,25 +193,84 @@ pub(crate) fn unfiled_draft_closes(
             }
         }
     }
-    if closes.is_empty() {
-        return Ok(None);
-    }
+    (!closes.is_empty()).then_some(Finished {
+        closes,
+        questions,
+        broken,
+    })
+}
 
-    for change in changes {
-        questions.stage(change.relative, change.after);
+impl Finished<'_, '_> {
+    /// Drop the questions whose answer is filed once `changes` land. Returns
+    /// the notes of the vault after them.
+    fn drop_filed(
+        &mut self,
+        root: &Path,
+        changes: &[NoteChange<'_>],
+    ) -> Result<NoteIndex, AgentsError> {
+        for change in changes {
+            self.questions.stage(change.relative, change.after);
+        }
+        let mut paths: Vec<PathBuf> = requests::live_notes(root)
+            .map_err(request_error)?
+            .iter()
+            .map(|path| path.strip_prefix(root).unwrap_or(path).to_path_buf())
+            .collect();
+        paths
+            .extend(changes.iter().map(|change| change.relative.to_path_buf()));
+        let index = NoteIndex::from_paths(paths);
+        // With a broken config Bob cannot tell what is filed.
+        self.closes.retain(|close| {
+            self.broken.is_some()
+                || close.state(&self.questions, &index) != QuestionState::Filed
+        });
+        Ok(index)
     }
-    let mut paths: Vec<PathBuf> = requests::live_notes(root)
-        .map_err(request_error)?
-        .iter()
-        .map(|path| path.strip_prefix(root).unwrap_or(path).to_path_buf())
-        .collect();
-    paths.extend(changes.iter().map(|change| change.relative.to_path_buf()));
-    let index = NoteIndex::from_paths(paths);
-    // With a broken config Bob cannot tell what is filed.
-    closes.retain(|close| {
-        broken.is_some()
-            || close.state(&questions, &index) != QuestionState::Filed
-    });
+}
+
+/// Whether `changes`, which file the answer of the question `^block_id` in
+/// `note` without being asked to, finish that question and no other unfiled
+/// one. Closing several at once needs each answer filed first, and a task
+/// that is no question any more needs no record.
+pub(crate) fn finishes_only(
+    root: &Path,
+    changes: &[NoteChange<'_>],
+    note: &str,
+    block_id: &str,
+    origins: impl Fn(&NoteChange<'_>, &NoteTaskSettings) -> TaskOrigins,
+) -> Result<bool, AgentsError> {
+    let Some(mut finished) = finished_questions(root, changes, origins) else {
+        return Ok(false);
+    };
+    let count = finished.closes.len();
+    finished.closes.retain(|close| !close.was(note, block_id));
+    if finished.closes.len() == count {
+        return Ok(false);
+    }
+    if !finished.closes.is_empty() {
+        finished.drop_filed(root, changes)?;
+    }
+    Ok(finished.closes.is_empty())
+}
+
+/// [`unfiled_closes`] for a capture that planned to file one answer.
+/// `planned` is that answer when it could not be filed.
+pub(crate) fn unfiled_draft_closes(
+    root: &Path,
+    changes: &[NoteChange<'_>],
+    now: NaiveDateTime,
+    planned: Option<UnfiledAnswer<'_>>,
+    origins: impl Fn(&NoteChange<'_>, &NoteTaskSettings) -> TaskOrigins,
+) -> Result<Option<UnfiledCloses>, AgentsError> {
+    let Some(mut finished) = finished_questions(root, changes, origins) else {
+        return Ok(None);
+    };
+    let index = finished.drop_filed(root, changes)?;
+    let Finished {
+        closes,
+        questions,
+        broken,
+    } = finished;
     if closes.is_empty() {
         return Ok(None);
     }
@@ -227,8 +287,8 @@ pub(crate) fn unfiled_draft_closes(
         place(left).cmp(&place(right))
     });
     // One draft can answer one question and finish another.
-    let typed = typed.filter(|typed| {
-        matches!(unfiled.as_slice(), [only] if typed.is_for(&only.question))
+    let planned = planned.filter(|planned| {
+        matches!(unfiled.as_slice(), [only] if planned.is_for(&only.question))
     });
     let (form, form_error) = match (unfiled.as_slice(), broken) {
         (_, Some(message)) => (
@@ -238,14 +298,15 @@ pub(crate) fn unfiled_draft_closes(
                 message,
             }),
         ),
-        ([only], None) => match typed {
-            Some(typed) => split_form(&typed.filing.form),
+        ([only], None) => match planned {
+            // Planning it again would double the slowest part of a preview.
+            Some(planned) => split_form(&planned.filing.form),
             None => single_form(&vault, root, only, now),
         },
         _ => (None, None),
     };
     Ok(Some(UnfiledCloses {
-        typed: typed.is_some(),
+        typed: planned.is_some_and(|planned| planned.typed),
         questions: unfiled,
         form,
         form_error,
@@ -481,6 +542,14 @@ struct Close<'c, 'a> {
 }
 
 impl Close<'_, '_> {
+    /// Whether this was the question `^block_id` in `note` before the write.
+    fn was(&self, note: &str, block_id: &str) -> bool {
+        self.before.as_ref().is_some_and(|before| {
+            requests::slash_path(before.change.relative) == note
+                && before.task.block_id.as_deref() == Some(block_id)
+        })
+    }
+
     /// How far the answer has come once the write lands.
     fn state(
         &self,

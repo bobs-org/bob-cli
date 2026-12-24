@@ -1,11 +1,15 @@
-//! A question answered in a capture draft: `!note:block-id` with bullets.
-//! The rules are `docs/questions.md` §Answering in a draft.
+//! A question finished in a capture draft: `!note:block-id`, with or without
+//! bullets. The rules are `docs/questions.md` §Closing a question.
 //!
 //! The capture grammar never reads the vault, so [`question_policy_for_draft`]
-//! tells it which tasks of a draft are questions. Capture then files the
-//! answer with [`DraftFiling::plan`] and finishes the task in the same write.
+//! tells it which tasks with bullets are questions. A task without them is
+//! looked up by [`unfiled_question`]. Capture then files the answer with a
+//! [`DraftFiling`] and finishes the task in the same write.
 
-use std::path::{Path, PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 use chrono::NaiveDateTime;
 use serde::Serialize;
@@ -19,19 +23,24 @@ use super::{
     vault::{Question, QuestionVault},
 };
 use crate::native::{
-    agents::{requests::ResolvedTask, store::AgentsError},
+    agents::{
+        requests::{self, Lane, ResolvedTask},
+        store::AgentsError,
+    },
     capture::StagedTextFile,
     capture_language::question_answer::{
         answer_targets, given, AnswerTarget, QuestionAnswer, QuestionPolicy,
     },
+    collect_done::trailing_block_id_in_line,
     host_catalog::ReadDependencies,
+    note_tasks::{self, BlockIdLookup, NoteTaskSettings},
     projects::wikilink_path_target,
     records::{
         context::{RecordContext, RecordKindResolution},
         RecordCatalog, RecordType,
     },
     task_answer::content::{read_answer, TaskAnswer},
-    vault_links::LinkResolution,
+    vault_links::{LinkResolution, NoteIndex},
 };
 
 /// Which `!note:block-id` tasks with bullets in `raw_text` are questions.
@@ -57,6 +66,37 @@ pub(crate) fn question_policy_for_draft(
             .resolve_question(&mut questions, &locator(target))
             .is_ok()
     }))
+}
+
+/// The locator of the open question `^block_id` in the note at `relative`
+/// while its answer is not filed, and `None` for every other task.
+///
+/// Every `!note:block-id` of a draft asks this, so an ordinary task costs one
+/// search of its note, and only a question is parsed.
+pub(crate) fn unfiled_question(
+    questions: &mut QuestionLookup,
+    notes: &NoteIndex,
+    settings: &NoteTaskSettings,
+    root: &Path,
+    relative: &Path,
+    block_id: &str,
+) -> Option<String> {
+    let contents = fs::read_to_string(root.join(relative)).ok()?;
+    let lines: Vec<&str> = contents.lines().collect();
+    lines.iter().find(|line| {
+        trailing_block_id_in_line(line).as_deref() == Some(block_id)
+            && questions.is_question(relative, line)
+    })?;
+    let scan = note_tasks::scan(&contents, settings);
+    let BlockIdLookup::Found(task) = scan.by_block_id(block_id) else {
+        return None;
+    };
+    if Lane::of(task.status_symbol, task.status_type).is_closed() {
+        return None;
+    }
+    let answer = read_answer(&lines, &scan, task.line_index);
+    (questions.state(notes, relative, &answer) != QuestionState::Filed)
+        .then(|| requests::stable_key(relative, &scan, task, settings))
 }
 
 /// The question whose answer is being typed, for the menus of its bullets.
@@ -151,7 +191,7 @@ fn locator(target: &AnswerTarget) -> String {
     format!("{}:{}", target.note, target.block_id)
 }
 
-/// What one draft's bullets file, or what they still need.
+/// What one draft files, or what its question still needs.
 pub(crate) struct DraftFiling {
     pub(super) locator: String,
     pub(super) form: Result<Form, FormError>,
@@ -174,6 +214,8 @@ pub(crate) struct UnfiledAnswer<'a> {
     /// Vault-relative path of the task's note.
     pub(crate) note: &'a str,
     pub(crate) block_id: &'a str,
+    /// The draft has bullets for it, so nothing may drop them in silence.
+    pub(crate) typed: bool,
 }
 
 impl UnfiledAnswer<'_> {
@@ -184,8 +226,8 @@ impl UnfiledAnswer<'_> {
 }
 
 impl DraftFiling {
-    /// Plan the filing from the vault as it is on disk. It writes nothing.
-    pub(crate) fn plan(
+    /// Plan to file the bullets under `target`.
+    pub(crate) fn typed(
         root: &Path,
         target: &AnswerTarget,
         answer: &QuestionAnswer,
@@ -201,6 +243,24 @@ impl DraftFiling {
             title: given(&answer.title).map(str::to_owned),
             expect: None,
         };
+        Self::plan(root, input, now)
+    }
+
+    /// Plan to file the answer the question at `locator` already has.
+    pub(crate) fn untyped(
+        root: &Path,
+        locator: String,
+        now: NaiveDateTime,
+    ) -> Self {
+        let input = FileInput {
+            locator,
+            ..FileInput::default()
+        };
+        Self::plan(root, input, now)
+    }
+
+    /// Plan the filing from the vault as it is on disk. It writes nothing.
+    fn plan(root: &Path, input: FileInput, now: NaiveDateTime) -> Self {
         let filing = refuse_agent().and_then(|()| {
             let mut questions = QuestionLookup::load(root)
                 .map_err(|message| {

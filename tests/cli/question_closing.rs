@@ -193,19 +193,19 @@ pub(crate) fn status(bob: &Bob, note: &str, id: &str) -> char {
 }
 
 /// One way to finish a question.
-struct Way {
-    name: &'static str,
-    args: Vec<&'static str>,
+pub(crate) struct Way {
+    pub(crate) name: &'static str,
+    pub(crate) args: Vec<&'static str>,
     /// The flag that previews it, for commands that have one.
     dry_run: Option<&'static str>,
-    exit: i32,
-    day: &'static str,
+    pub(crate) exit: i32,
+    pub(crate) day: &'static str,
     /// The question it would finish.
-    id: &'static str,
+    pub(crate) id: &'static str,
     title: &'static str,
 }
 
-fn ways() -> Vec<Way> {
+pub(crate) fn ways() -> Vec<Way> {
     let capture = |name, flags: &[&'static str], draft, id, title| Way {
         name,
         args: capture(flags, draft),
