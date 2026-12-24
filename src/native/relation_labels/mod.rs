@@ -17,6 +17,8 @@ use crate::native::task_relations::label::{
 
 mod journal;
 mod scan;
+mod sentence;
+mod standing;
 
 pub(crate) use journal::Prefs;
 pub(crate) use scan::{
@@ -24,9 +26,11 @@ pub(crate) use scan::{
 };
 
 pub(crate) use cli::run_list;
+pub(crate) use describe::run_describe;
 pub(crate) use rename::run_rename;
 pub(crate) use write::{run_hide, run_unhide};
 pub(crate) mod cli;
+pub(crate) mod describe;
 pub(crate) mod rename;
 pub(crate) mod reverse;
 #[cfg(test)]
@@ -111,11 +115,16 @@ impl Catalog {
         Ok(catalog)
     }
 
-    /// A hidden key with zero uses stays listable (count 0) from the
-    /// journal's stored name, so it can always be found and unhidden.
+    /// An unused key is listed (count 0) from the journal's stored name
+    /// when it is hidden or described: a hidden label can then be found
+    /// and unhidden, and a described one picked for its first link. A key
+    /// the journal merely remembers unhiding is not listed.
     fn add_journal_only_keys(&mut self) {
         for (key, name) in self.prefs.names() {
-            if self.records.contains_key(key) {
+            if self.records.contains_key(key)
+                || !(self.prefs.hidden(key)
+                    || self.prefs.description(key).is_some())
+            {
                 continue;
             }
             self.records.insert(
@@ -160,6 +169,28 @@ impl Catalog {
 
     pub(crate) fn has_explicit_state(&self, key: &str) -> bool {
         self.prefs.has_explicit_state(key)
+    }
+
+    /// The label's sentence: fixed text for the labels bob writes itself,
+    /// otherwise the journal's.
+    pub(crate) fn description(&self, key: &str) -> Option<&str> {
+        standing::fixed_description(key)
+            .or_else(|| self.written_description(key))
+    }
+
+    /// Only a sentence someone wrote; this is what a rename moves.
+    pub(crate) fn written_description(&self, key: &str) -> Option<&str> {
+        self.prefs.description(key)
+    }
+
+    pub(crate) fn link_count(&self, key: &str) -> u64 {
+        self.get(key).map_or(0, |record| record.count)
+    }
+
+    /// Whether renaming onto `key` would combine two labels. A visible
+    /// label with no links is a free target, described or not.
+    pub(crate) fn blocks_rename_onto(&self, key: &str) -> bool {
+        self.link_count(key) > 0 || self.is_hidden(key)
     }
 
     pub(crate) fn warnings(&self) -> &[String] {

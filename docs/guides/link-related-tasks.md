@@ -60,8 +60,19 @@ Labels are optional and always describe the relation from the source task's
 side. Use `|label` for a one-word label and `|"follow-up of"` for a label with
 spaces. `‹verb›ed by` labels and the built-in pairs get inverse wording
 on the incoming side; the stored label stays as authored.
-`bob relations list` shows each label's inverse. See the [relation label
-rules](../task-relations.md#32-labels).
+`bob relations` shows each label's inverse and what the label means. See the
+[relation label rules](../task-relations.md#32-labels).
+
+Give each label you reuse one sentence, so the right one is easy to pick
+later. Write it from the source task's side: "it" is the task that holds the
+link.
+
+```bash
+bob relations describe "builds on" "It starts from the other task's result."
+```
+
+Run it again to replace the sentence. See [Describing a
+label](../task-relations.md#rv11-describing-a-label).
 
 ## What a relation changes
 

@@ -480,7 +480,8 @@ fn theme_names(context: &Context) -> Vec<String> {
 /// Relation labels, including hidden labels so rename can recover a label
 /// that is no longer suggested by the default list. Configured cancel
 /// labels note their consequence (`N links · cancels source` / `N links ·
-/// completes source` / `N links · moves dependents`).
+/// completes source` / `N links · moves dependents`), and the label's
+/// sentence comes last.
 fn relation_labels(context: &Context, include_hidden: bool) -> Vec<String> {
     let Ok(catalog) =
         crate::native::relation_labels::Catalog::load(&context.bob_dir)
@@ -517,6 +518,10 @@ fn relation_labels(context: &Context, include_hidden: bool) -> Vec<String> {
             }
             if hidden {
                 description.push_str(" · hidden");
+            }
+            if let Some(meaning) = catalog.description(&record.key) {
+                description.push_str(" · ");
+                description.push_str(meaning);
             }
             protocol::candidate_line(
                 OsStr::new(&record.name),

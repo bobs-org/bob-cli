@@ -677,6 +677,26 @@ pub(crate) const ENTRIES: &[Row] = &[
     ),
     Row {
         fixed: JSON,
+        slots: &[
+            ("LABEL", "relation-label"),
+            ("label", "relation-label"),
+            ("DESCRIPTION", "text"),
+            ("description", "text"),
+        ],
+        adapter: Some("json-write"),
+        invalidates: &["relations"],
+        ..writes(
+            "relations-describe",
+            &["relations", "describe"],
+            "Describe a relation label",
+            &["relations", "describe", "labels", "meaning"],
+            Policy::Run,
+            None,
+            60,
+        )
+    },
+    Row {
+        fixed: JSON,
         slots: &[("LABEL", "relation-label"), ("label", "relation-label")],
         adapter: Some("json-write"),
         invalidates: &["relations"],

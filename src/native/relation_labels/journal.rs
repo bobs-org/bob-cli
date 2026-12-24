@@ -7,15 +7,20 @@
 //! {"v":1,"ts":"2026-10-24T09:41:07-04:00","host":"mac","kind":"relation_label.hide","key":"implements","name":"implements","via":"bob-mac-capture"}
 //! {"v":1,"ts":"2026-10-24T09:42:00-04:00","host":"mac","kind":"relation_label.unhide","key":"implements","name":"implements","via":"bob-mac-capture"}
 //! {"v":1,"ts":"2026-10-24T10:02:11-04:00","host":"apollo","kind":"relation_label.rename","from":"inspired by","to":"prompted by","from_name":"inspired by","to_name":"prompted by","via":"bob-cli"}
+//! {"v":1,"ts":"2026-12-23T10:02:11-05:00","host":"athena","kind":"relation_label.describe","key":"builds on","name":"builds on","description":"It starts from the other task's result.","via":"bob-mac-capture"}
 //! ```
 //!
-//! The fold is exactly the theme rule, over the shared namespaced
+//! `rename --reverse` adds `"reversed":true` to its rename event.
+//!
+//! Reading and ordering are the theme rule, over the shared namespaced
 //! module: read every `*.jsonl`, skip malformed lines with a bounded
-//! warning, sort by `(ts instant, host, path, line)`, last writer wins
-//! per key, and a rename moves the source key's explicit state unless
-//! the target already has state. Bob is the only writer: appends
-//! happen under `bob_sync.lock` with a 3 s wait, one `O_APPEND` write
-//! per event, and the directory is created on first use.
+//! warning, sort by `(ts instant, host, path, line)`, and last writer
+//! wins per key. A rename moves the source key's explicit hidden state
+//! unless the target already has some. The label's sentence folds
+//! beside that state and never counts as state: see [`Prefs::rename`].
+//! Bob is the only writer: appends happen under `bob_sync.lock` with a
+//! 3 s wait, one `O_APPEND` write per event, and the directory is
+//! created on first use.
 
 use std::{
     collections::BTreeMap,
@@ -46,6 +51,14 @@ pub(crate) enum EventPayload {
         to: String,
         from_name: String,
         to_name: String,
+        /// Written only by `rename --reverse`: every link now points the
+        /// other way, so the old sentence no longer fits.
+        reversed: bool,
+    },
+    Describe {
+        key: String,
+        name: String,
+        description: String,
     },
 }
 
@@ -58,8 +71,9 @@ pub(crate) struct JournalEvent {
     pub(crate) payload: EventPayload,
 }
 
-/// Folded preferences: hidden state plus the stored display name, so
-/// a hidden key with zero uses stays listable.
+/// Folded preferences per key: explicit hidden state, the label's
+/// sentence, and the stored display name, so a hidden or described key
+/// with zero uses stays listable.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Prefs {
     by_key: BTreeMap<String, KeyPref>,
@@ -67,21 +81,102 @@ pub(crate) struct Prefs {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct KeyPref {
-    hidden: bool,
+    /// `None` until the label is hidden or unhidden on purpose. A
+    /// sentence alone never sets it.
+    hidden: Option<bool>,
+    description: Option<String>,
     name: String,
 }
 
 impl Prefs {
     pub(crate) fn hidden(&self, key: &str) -> bool {
-        self.by_key.get(key).is_some_and(|pref| pref.hidden)
+        self.by_key
+            .get(key)
+            .is_some_and(|pref| pref.hidden == Some(true))
     }
 
+    /// Every key the journal still says something about, with its stored
+    /// display name.
     pub(crate) fn names(&self) -> impl Iterator<Item = (&String, &String)> {
         self.by_key.iter().map(|(key, pref)| (key, &pref.name))
     }
 
+    /// The sentence written for `key`, exactly as stored.
+    pub(crate) fn description(&self, key: &str) -> Option<&str> {
+        self.by_key.get(key)?.description.as_deref()
+    }
+
+    /// Hidden or unhidden on purpose. Describing a label does not count,
+    /// so it never blocks a rename from moving hidden state.
     pub(crate) fn has_explicit_state(&self, key: &str) -> bool {
-        self.by_key.contains_key(key)
+        self.by_key
+            .get(key)
+            .is_some_and(|pref| pref.hidden.is_some())
+    }
+
+    fn slot(&mut self, key: &str, name: &str) -> &mut KeyPref {
+        let slot = self.by_key.entry(key.to_string()).or_default();
+        if !name.is_empty() {
+            slot.name = name.to_string();
+        }
+        slot
+    }
+
+    /// Apply one rename.
+    ///
+    /// - Hidden state moves to `to` unless `to` already has explicit
+    ///   state; then `from` keeps its own.
+    /// - The sentence on `from` is always cleared. `to` receives it
+    ///   unless `to` already has one or the rename was `reversed`, which
+    ///   leaves the old sentence describing the wrong direction.
+    /// - A rename onto the same key (spelling only, or a pure reversal)
+    ///   keeps both and only updates the stored spelling.
+    fn rename(&mut self, from: &str, to: &str, to_name: &str, reversed: bool) {
+        if from == to {
+            if let Some(slot) = self.by_key.get_mut(to)
+                && !to_name.is_empty()
+            {
+                slot.name = to_name.to_string();
+            }
+            return;
+        }
+        let Some(source) = self.by_key.get_mut(from) else {
+            return;
+        };
+        let source_name = source.name.clone();
+        let sentence = source.description.take().filter(|_| !reversed);
+        let state = source.hidden;
+
+        let target = self.by_key.get(to);
+        let target_has_state =
+            target.is_some_and(|target| target.hidden.is_some());
+        let moved_state = state.filter(|_| !target_has_state);
+        let moved_sentence = sentence.filter(|_| {
+            target.is_none_or(|target| target.description.is_none())
+        });
+        if moved_state.is_some() || moved_sentence.is_some() {
+            let target = self.by_key.entry(to.to_string()).or_default();
+            // A target with explicit state keeps its stored name.
+            if !target_has_state && !to_name.is_empty() {
+                target.name = to_name.to_string();
+            } else if target.name.is_empty() {
+                target.name = source_name;
+            }
+            if moved_state.is_some() {
+                target.hidden = moved_state;
+            }
+            if moved_sentence.is_some() {
+                target.description = moved_sentence;
+            }
+        }
+        if let Some(source) = self.by_key.get_mut(from) {
+            if moved_state.is_some() {
+                source.hidden = None;
+            }
+            if source.hidden.is_none() && source.description.is_none() {
+                self.by_key.remove(from);
+            }
+        }
     }
 }
 
@@ -110,7 +205,7 @@ pub(crate) fn serialize_event(
     via: &str,
 ) -> String {
     let ts = ts.to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
-    let value = match payload {
+    let mut value = match payload {
         EventPayload::Hide { key, name } => json!({
             "v": 1,
             "ts": ts,
@@ -134,6 +229,7 @@ pub(crate) fn serialize_event(
             to,
             from_name,
             to_name,
+            reversed: _,
         } => json!({
             "v": 1,
             "ts": ts,
@@ -145,7 +241,25 @@ pub(crate) fn serialize_event(
             "to_name": to_name,
             "via": via,
         }),
+        EventPayload::Describe {
+            key,
+            name,
+            description,
+        } => json!({
+            "v": 1,
+            "ts": ts,
+            "host": host,
+            "kind": "relation_label.describe",
+            "key": key,
+            "name": name,
+            "description": description,
+            "via": via,
+        }),
     };
+    // Omitted when false, so an ordinary rename serializes as it always has.
+    if matches!(payload, EventPayload::Rename { reversed: true, .. }) {
+        value["reversed"] = json!(true);
+    }
     let mut line =
         serde_json::to_string(&value).unwrap_or_else(|_| "{}".to_string());
     line.push('\n');
@@ -254,6 +368,20 @@ fn parse_payload(event: &StoredEvent) -> Option<EventPayload> {
             to: required_key(object, "to")?,
             from_name: pref_journal::optional_name(object, "from_name"),
             to_name: pref_journal::optional_name(object, "to_name"),
+            reversed: object
+                .get("reversed")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        }),
+        // Any length is accepted: only the writer enforces the limit.
+        "relation_label.describe" => Some(EventPayload::Describe {
+            key: required_key(object, "key")?,
+            name: pref_journal::optional_name(object, "name"),
+            description: object
+                .get("description")
+                .and_then(Value::as_str)
+                .filter(|description| !description.trim().is_empty())?
+                .to_string(),
         }),
         _ => None,
     }
@@ -281,53 +409,25 @@ pub(crate) fn fold_events(events: &[JournalEvent]) -> Prefs {
     for event in ordered {
         match &event.payload {
             EventPayload::Hide { key, name } => {
-                let slot = prefs.by_key.entry(key.clone()).or_default();
-                slot.hidden = true;
-                if !name.is_empty() {
-                    slot.name = name.clone();
-                }
+                prefs.slot(key, name).hidden = Some(true);
             }
             EventPayload::Unhide { key, name } => {
-                let slot = prefs.by_key.entry(key.clone()).or_default();
-                slot.hidden = false;
-                if !name.is_empty() {
-                    slot.name = name.clone();
-                }
+                prefs.slot(key, name).hidden = Some(false);
+            }
+            EventPayload::Describe {
+                key,
+                name,
+                description,
+            } => {
+                prefs.slot(key, name).description = Some(description.clone());
             }
             EventPayload::Rename {
                 from,
                 to,
                 from_name: _,
                 to_name,
-            } => {
-                if from == to {
-                    // Case-only renames keep the same preference key but
-                    // still update the fallback display spelling for a
-                    // journal-only label.
-                    if let Some(slot) = prefs.by_key.get_mut(to)
-                        && !to_name.is_empty()
-                    {
-                        slot.name = to_name.clone();
-                    }
-                } else {
-                    let target_had_state = prefs.by_key.contains_key(to);
-                    let source_had_state = prefs.by_key.contains_key(from);
-                    pref_journal::move_state_for_rename(
-                        &mut prefs.by_key,
-                        from,
-                        to,
-                    );
-                    // The target keeps its stored name unless the rename
-                    // supplies one and the target has no name yet.
-                    if source_had_state
-                        && !target_had_state
-                        && !to_name.is_empty()
-                        && let Some(slot) = prefs.by_key.get_mut(to)
-                    {
-                        slot.name = to_name.clone();
-                    }
-                }
-            }
+                reversed,
+            } => prefs.rename(from, to, to_name, *reversed),
         }
     }
     prefs

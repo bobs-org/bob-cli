@@ -70,7 +70,8 @@ Every `bob` command, generated from the same help text `bob --help` prints.
 | [`bob questions check`](questions.md#bob-questions-check) | Find questions whose answers were not filed properly |
 | [`bob questions file`](questions.md#bob-questions-file) | File the answer of one question as a record |
 | [`bob questions list`](questions.md#bob-questions-list) | List open questions, answered ones first (default) |
-| [`bob relations`](relations.md) | List, hide, unhide, and rename relation labels |
+| [`bob relations`](relations.md) | List, describe, hide, unhide, and rename relation labels |
+| [`bob relations describe`](relations.md#bob-relations-describe) | Say in one sentence what a relation label means |
 | [`bob relations hide`](relations.md#bob-relations-hide) | Hide relation labels from suggestions |
 | [`bob relations list`](relations.md#bob-relations-list) | List relation labels in the vault (default) |
 | [`bob relations rename`](relations.md#bob-relations-rename) | Rename a relation label everywhere in one commit |
@@ -230,7 +231,7 @@ Tasks and projects:
   logs         List and search phrase history from task logs and Gap Notes
   projects     List and sync project notes via their ^prj tasks
   questions    List questions, write their answers, and file them
-  relations    List, hide, unhide, and rename relation labels
+  relations    List, describe, hide, unhide, and rename relation labels
   tags         List the task tags `%o:` and the Task Card can write
   task         Task maintenance: archive, merge, move, reconcile, reroll, split,
                tidy, and more

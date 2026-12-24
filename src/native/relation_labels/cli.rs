@@ -9,11 +9,11 @@ use serde_json::json;
 
 use crate::native::{
     config as bob_config, env as bob_env,
-    relation_labels::LabelSpelling,
     style::{pad_right, Styler},
+    task_relations::label::{collapse_label_text, inverse_phrase},
 };
 
-use super::{Catalog, HiddenFilter};
+use super::{Catalog, HiddenFilter, LabelRecord, LabelSpelling};
 
 const COMMAND_NAME: &str = "bob relations list";
 const SCHEMA_VERSION: u32 = 1;
@@ -66,6 +66,8 @@ labels stay out of the default list; they still label their links. \
 Use --all to include every known label and zero-use configured effect \
 labels, --hidden to show only hidden \
 labels, --query to rank exact/prefix matches before substring matches. \
+Each label's description prints on the line below it; the header counts \
+the visible labels that still need one. \
 Configured cancel, complete, successor, and merge labels are marked on their rows. \
 Moving cancel and complete labels also show that they move dependents; the header \
 counts each configured effect and moving label.",
@@ -213,6 +215,11 @@ struct ListLabel {
     spellings: Vec<LabelSpelling>,
     replacement: String,
     hide_replacement: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<String>,
+    /// A known, visible label with no sentence yet.
+    #[serde(skip_serializing_if = "is_false")]
+    undescribed: bool,
     #[serde(skip_serializing_if = "is_false")]
     cancels_source: bool,
     #[serde(skip_serializing_if = "is_false")]
@@ -227,6 +234,35 @@ struct ListLabel {
     configured: bool,
 }
 
+impl ListLabel {
+    /// One row, whether it came from the catalog or only from config.
+    fn new(
+        record: &LabelRecord,
+        catalog: &Catalog,
+        policy: &bob_config::RelationsConfig,
+    ) -> Self {
+        let key = record.key.as_str();
+        Self {
+            key: record.key.clone(),
+            name: record.name.clone(),
+            count: record.count,
+            hidden: catalog.is_hidden(key),
+            inverse: record.inverse.clone(),
+            spellings: record.spellings.clone(),
+            replacement: record.replacement(),
+            hide_replacement: record.hide_replacement(),
+            description: catalog.description(key).map(str::to_string),
+            undescribed: catalog.is_undescribed(key, policy),
+            cancels_source: policy.is_cancel_label(key),
+            completes_source: policy.is_complete_label(key),
+            moves_dependents: policy.moves_dependents(key),
+            merges_source: policy.is_merge_label(key),
+            offers_source: policy.is_successor_label(key),
+            configured: record.count == 0 && policy.label_effect(key).is_some(),
+        }
+    }
+}
+
 fn is_false(value: &bool) -> bool {
     !*value
 }
@@ -236,6 +272,7 @@ struct ListCounts {
     labels: usize,
     links: u64,
     hidden: usize,
+    undescribed: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -317,25 +354,7 @@ fn build_report(
     let selected = catalog.rank_for_query(query, hidden_filter);
     let mut labels = selected
         .iter()
-        .map(|record| {
-            let cancels = policy.is_cancel_label(&record.key);
-            ListLabel {
-                key: record.key.clone(),
-                name: record.name.clone(),
-                count: record.count,
-                hidden: catalog.is_hidden(&record.key),
-                inverse: record.inverse.clone(),
-                spellings: record.spellings.clone(),
-                replacement: record.replacement(),
-                hide_replacement: record.hide_replacement(),
-                cancels_source: cancels,
-                completes_source: policy.is_complete_label(&record.key),
-                moves_dependents: policy.moves_dependents(&record.key),
-                merges_source: policy.is_merge_label(&record.key),
-                configured: false,
-                offers_source: policy.is_successor_label(&record.key),
-            }
-        })
+        .map(|record| ListLabel::new(record, catalog, policy))
         .collect::<Vec<_>>();
     append_configured_overlay(&mut labels, catalog, policy, request, query);
     if let Some(limit) = request.limit {
@@ -350,6 +369,7 @@ fn build_report(
             labels: catalog.known_count(),
             links: catalog.links_total(),
             hidden: catalog.hidden_count(),
+            undescribed: undescribed_count(catalog, policy),
         },
         cancel_labels: policy.cancel_labels.len(),
         complete_labels: policy.complete_labels.len(),
@@ -370,9 +390,44 @@ fn build_report(
     }
 }
 
-/// Zero-use configured effect labels, in config order by effect, ranked last.
-/// They appear only with `--all` (or `--hidden` when hidden), respect the
-/// query, and never boost above used rows. Hidden still wins.
+/// Configured effect labels with no catalog row, in config order by effect.
+/// A hidden or described one already has a row of its own.
+fn unlisted_effect_labels(
+    catalog: &Catalog,
+    policy: &bob_config::RelationsConfig,
+) -> Vec<LabelRecord> {
+    let mut seen = std::collections::BTreeSet::new();
+    policy
+        .effect_labels()
+        .filter(|label| {
+            catalog.get(&label.key).is_none() && seen.insert(&label.key)
+        })
+        .map(|label| LabelRecord {
+            key: label.key.clone(),
+            name: label.name.clone(),
+            count: 0,
+            spellings: Vec::new(),
+            inverse: inverse_phrase(&label.name),
+        })
+        .collect()
+}
+
+/// Every visible label that is used or has an effect, and has no sentence.
+fn undescribed_count(
+    catalog: &Catalog,
+    policy: &bob_config::RelationsConfig,
+) -> usize {
+    let unlisted = unlisted_effect_labels(catalog, policy);
+    catalog
+        .records()
+        .chain(&unlisted)
+        .filter(|record| catalog.is_undescribed(&record.key, policy))
+        .count()
+}
+
+/// Zero-use configured effect labels, ranked last. They appear only with
+/// `--all`, respect the query, and never boost above used rows. A hidden one
+/// has a catalog row, so `--hidden` already lists it.
 fn append_configured_overlay(
     labels: &mut Vec<ListLabel>,
     catalog: &Catalog,
@@ -380,225 +435,16 @@ fn append_configured_overlay(
     request: &ListRequest,
     query: &str,
 ) {
-    if policy.cancel_labels.is_empty()
-        && policy.complete_labels.is_empty()
-        && policy.successor_labels.is_empty()
-        && policy.merge_labels.is_empty()
-    {
+    if !request.all || request.hidden_only {
         return;
     }
-    if !request.all && !request.hidden_only {
-        return;
-    }
-    let selected_keys: std::collections::BTreeSet<String> =
-        labels.iter().map(|label| label.key.clone()).collect();
-    let query_key =
-        crate::native::task_relations::label::collapse_label_text(query)
-            .to_lowercase();
-    for cancel in &policy.cancel_labels {
-        if selected_keys.contains(&cancel.key) {
-            continue;
-        }
-        if catalog.get(&cancel.key).is_some() {
-            continue;
-        }
-        let hidden = catalog.is_hidden(&cancel.key);
-        if request.hidden_only && !hidden {
-            continue;
-        }
-        if !request.all && hidden {
-            continue;
-        }
-        if !query_key.is_empty()
-            && !crate::native::task_relations::label::collapse_label_text(
-                &cancel.name,
-            )
-            .to_lowercase()
-            .contains(&query_key)
-        {
-            continue;
-        }
-        let replacement =
-            crate::native::task_relations::label::relation_label_quoted_form(
-                &cancel.name,
-            );
-        let hide_replacement =
-            crate::native::task_relations::label::relation_label_hide_form(
-                &cancel.name,
-            );
-        labels.push(ListLabel {
-            key: cancel.key.clone(),
-            name: cancel.name.clone(),
-            count: 0,
-            hidden,
-            inverse: crate::native::task_relations::label::inverse_phrase(
-                &cancel.name,
-            ),
-            spellings: Vec::new(),
-            replacement,
-            hide_replacement,
-            cancels_source: true,
-            completes_source: false,
-            moves_dependents: policy.moves_dependents(&cancel.key),
-            merges_source: false,
-            configured: true,
-            offers_source: false,
-        });
-    }
-    let selected_keys: std::collections::BTreeSet<String> =
-        labels.iter().map(|label| label.key.clone()).collect();
-    for complete in &policy.complete_labels {
-        if selected_keys.contains(&complete.key) {
-            continue;
-        }
-        if catalog.get(&complete.key).is_some() {
-            continue;
-        }
-        let hidden = catalog.is_hidden(&complete.key);
-        if request.hidden_only && !hidden {
-            continue;
-        }
-        if !request.all && hidden {
-            continue;
-        }
-        if !query_key.is_empty()
-            && !crate::native::task_relations::label::collapse_label_text(
-                &complete.name,
-            )
-            .to_lowercase()
-            .contains(&query_key)
-        {
-            continue;
-        }
-        let replacement =
-            crate::native::task_relations::label::relation_label_quoted_form(
-                &complete.name,
-            );
-        let hide_replacement =
-            crate::native::task_relations::label::relation_label_hide_form(
-                &complete.name,
-            );
-        labels.push(ListLabel {
-            key: complete.key.clone(),
-            name: complete.name.clone(),
-            count: 0,
-            hidden,
-            inverse: crate::native::task_relations::label::inverse_phrase(
-                &complete.name,
-            ),
-            spellings: Vec::new(),
-            replacement,
-            hide_replacement,
-            cancels_source: false,
-            completes_source: true,
-            moves_dependents: policy.moves_dependents(&complete.key),
-            merges_source: false,
-            configured: true,
-            offers_source: false,
-        });
-    }
-    let selected_keys: std::collections::BTreeSet<String> =
-        labels.iter().map(|label| label.key.clone()).collect();
-    for merge in &policy.merge_labels {
-        if selected_keys.contains(&merge.key)
-            || catalog.get(&merge.key).is_some()
-        {
-            continue;
-        }
-        let hidden = catalog.is_hidden(&merge.key);
-        if request.hidden_only && !hidden {
-            continue;
-        }
-        if !request.all && hidden {
-            continue;
-        }
-        if !query_key.is_empty()
-            && !crate::native::task_relations::label::collapse_label_text(
-                &merge.name,
-            )
-            .to_lowercase()
-            .contains(&query_key)
-        {
-            continue;
-        }
-        let replacement =
-            crate::native::task_relations::label::relation_label_quoted_form(
-                &merge.name,
-            );
-        let hide_replacement =
-            crate::native::task_relations::label::relation_label_hide_form(
-                &merge.name,
-            );
-        labels.push(ListLabel {
-            key: merge.key.clone(),
-            name: merge.name.clone(),
-            count: 0,
-            hidden,
-            inverse: crate::native::task_relations::label::inverse_phrase(
-                &merge.name,
-            ),
-            spellings: Vec::new(),
-            replacement,
-            hide_replacement,
-            cancels_source: false,
-            completes_source: false,
-            moves_dependents: false,
-            merges_source: true,
-            configured: true,
-            offers_source: false,
-        });
-    }
-    let selected_keys: std::collections::BTreeSet<String> =
-        labels.iter().map(|label| label.key.clone()).collect();
-    for successor in &policy.successor_labels {
-        if selected_keys.contains(&successor.key)
-            || catalog.get(&successor.key).is_some()
-        {
-            continue;
-        }
-        let hidden = catalog.is_hidden(&successor.key);
-        if request.hidden_only && !hidden {
-            continue;
-        }
-        if !request.all && hidden {
-            continue;
-        }
-        if !query_key.is_empty()
-            && !crate::native::task_relations::label::collapse_label_text(
-                &successor.name,
-            )
-            .to_lowercase()
-            .contains(&query_key)
-        {
-            continue;
-        }
-        let replacement =
-            crate::native::task_relations::label::relation_label_quoted_form(
-                &successor.name,
-            );
-        let hide_replacement =
-            crate::native::task_relations::label::relation_label_hide_form(
-                &successor.name,
-            );
-        labels.push(ListLabel {
-            key: successor.key.clone(),
-            name: successor.name.clone(),
-            count: 0,
-            hidden,
-            inverse: crate::native::task_relations::label::inverse_phrase(
-                &successor.name,
-            ),
-            spellings: Vec::new(),
-            replacement,
-            hide_replacement,
-            cancels_source: false,
-            completes_source: false,
-            moves_dependents: false,
-            merges_source: false,
-            configured: true,
-            offers_source: true,
-        });
-    }
+    let query = collapse_label_text(query).to_lowercase();
+    labels.extend(
+        unlisted_effect_labels(catalog, policy)
+            .iter()
+            .filter(|record| record.key.contains(&query))
+            .map(|record| ListLabel::new(record, catalog, policy)),
+    );
 }
 
 fn print_success(report: &ListReport, format: OutputFormat) {
@@ -629,6 +475,11 @@ fn print_human(report: &ListReport) {
         styler.separator(),
         format!("{} hidden", report.counts.hidden,),
     );
+    counts.push_str(&format!(
+        " {} {} undescribed",
+        styler.separator(),
+        report.counts.undescribed,
+    ));
     if report.cancel_labels > 0 {
         counts.push_str(&format!(
             " {} {} cancel",
@@ -707,6 +558,14 @@ fn print_human(report: &ListReport) {
                 meta.push_str("     ◌ hidden");
             }
             println!("  {}  {meta}", pad_right(&label.name, name_width));
+            // The meaning sits under its label, one step quieter.
+            let meaning = label
+                .description
+                .as_deref()
+                .or(label.undescribed.then_some("no description yet"));
+            if let Some(meaning) = meaning {
+                println!("    {}", styler.dim(meaning));
+            }
         }
     }
     for warning in &report.warnings {

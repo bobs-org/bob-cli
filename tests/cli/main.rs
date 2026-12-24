@@ -69,6 +69,7 @@ mod records_batch;
 mod records_prose;
 mod ref_library;
 mod relations;
+mod relations_describe;
 mod relations_rename;
 mod relations_reverse;
 mod run_env;

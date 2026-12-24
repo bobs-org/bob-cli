@@ -11,14 +11,20 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::native::{env::TestEnvGuard, task_relations::label::inverse_phrase};
+use crate::native::{
+    config::{relations::CancelLabel, DependentsPolicy, RelationsConfig},
+    env::TestEnvGuard,
+    task_relations::label::inverse_phrase,
+};
 
 use super::{
     count_label,
     journal::{self, EventPayload},
     relation_label_key,
     scan::{self, CACHE_VERSION},
-    sort_spellings, Catalog, HiddenFilter, LabelRecord,
+    sort_spellings,
+    standing::{standing, Standing},
+    Catalog, HiddenFilter, LabelRecord, Prefs,
 };
 
 fn isolate_catalog_env(cache: &std::path::Path) -> TestEnvGuard {
@@ -87,8 +93,65 @@ struct Vectors {
     key: Vec<KeyCase>,
     catalog: Vec<CatalogCase>,
     fold: Vec<FoldCase>,
+    listing: Vec<ListingCase>,
+    standing: Vec<StandingCase>,
+    closest: Vec<ClosestCase>,
     rank: Vec<RankCase>,
     inverse: Vec<InverseCase>,
+}
+
+/// A label some links use.
+#[derive(Debug, Deserialize)]
+struct UsedLabel {
+    name: String,
+    count: u64,
+}
+
+#[derive(Debug, Deserialize)]
+struct ListingCase {
+    name: String,
+    labels: Vec<UsedLabel>,
+    events: Vec<FoldEvent>,
+    expected: Vec<ListedLabel>,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+struct ListedLabel {
+    key: String,
+    name: String,
+    count: u64,
+    hidden: bool,
+    description: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct StandingCase {
+    name: String,
+    label: String,
+    labels: Vec<UsedLabel>,
+    events: Vec<FoldEvent>,
+    /// Labels with an effect in `config.yml`.
+    effects: Vec<String>,
+    expected: String,
+    undescribed: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct ClosestCase {
+    name: String,
+    typed: String,
+    labels: Vec<UsedLabel>,
+    events: Vec<FoldEvent>,
+    expected: Option<ExpectedClosest>,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+struct ExpectedClosest {
+    label: String,
+    key: String,
+    reason: String,
+    #[serde(default)]
+    flips_direction: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -141,6 +204,8 @@ struct FoldCase {
     events: Vec<FoldEvent>,
     expected_hidden: Vec<String>,
     expected_names: BTreeMap<String, String>,
+    #[serde(default)]
+    expected_descriptions: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -174,11 +239,14 @@ fn load_vectors() -> Vectors {
 }
 
 #[test]
-fn shared_vectors_cover_key_catalog_fold_rank_and_inverse() {
+fn shared_vectors_cover_every_group() {
     let vectors = load_vectors();
     assert!(!vectors.key.is_empty());
     assert!(!vectors.catalog.is_empty());
     assert!(!vectors.fold.is_empty());
+    assert!(!vectors.listing.is_empty());
+    assert!(!vectors.standing.is_empty());
+    assert!(!vectors.closest.is_empty());
     assert!(!vectors.rank.is_empty());
     assert!(!vectors.inverse.is_empty());
 }
@@ -267,19 +335,161 @@ fn vector_catalogs_scan_every_scope() {
     }
 }
 
+/// Fold vector lines the way the reader does: malformed lines and foreign
+/// kinds never reach the fold.
+fn fold(events: &[FoldEvent]) -> Prefs {
+    let parsed = events
+        .iter()
+        .filter_map(|event| {
+            journal::parse_event(&event.body, &event.path, event.line)
+        })
+        .collect::<Vec<_>>();
+    journal::fold_events(&parsed)
+}
+
+/// The catalog a vault with these link counts and journal lines would load.
+fn vector_catalog(labels: &[UsedLabel], events: &[FoldEvent]) -> Catalog {
+    let mut records = BTreeMap::new();
+    let mut seen = Vec::new();
+    for label in labels {
+        for _ in 0..label.count {
+            count_label(&mut records, &mut seen, &label.name);
+        }
+    }
+    let mut catalog = Catalog {
+        records,
+        prefs: fold(events),
+        warnings: Vec::new(),
+    };
+    catalog.add_journal_only_keys();
+    catalog
+}
+
+#[test]
+fn vector_listings_show_used_hidden_and_described_labels() {
+    for case in &load_vectors().listing {
+        let catalog = vector_catalog(&case.labels, &case.events);
+        let mut rows = catalog
+            .records()
+            .map(|record| ListedLabel {
+                key: record.key.clone(),
+                name: record.name.clone(),
+                count: record.count,
+                hidden: catalog.is_hidden(&record.key),
+                description: catalog
+                    .description(&record.key)
+                    .map(str::to_string),
+            })
+            .collect::<Vec<_>>();
+        rows.sort_by(|left, right| {
+            right
+                .count
+                .cmp(&left.count)
+                .then_with(|| left.key.cmp(&right.key))
+        });
+        assert_eq!(rows, case.expected, "listing: {}", case.name);
+    }
+}
+
+#[test]
+fn vector_standings_match_the_one_rule() {
+    for case in &load_vectors().standing {
+        let catalog = vector_catalog(&case.labels, &case.events);
+        let policy = RelationsConfig {
+            cancel_labels: case
+                .effects
+                .iter()
+                .map(|name| CancelLabel {
+                    key: relation_label_key(name),
+                    name: name.clone(),
+                    dependents: DependentsPolicy::Free,
+                })
+                .collect(),
+            ..RelationsConfig::default()
+        };
+        let key = relation_label_key(&case.label);
+        let got = match catalog.standing(&key, &policy) {
+            Standing::Fixed => "fixed",
+            Standing::Described => "described",
+            Standing::Known => "known",
+            Standing::New => "new",
+        };
+        assert_eq!(got, case.expected, "standing: {}", case.name);
+        assert_eq!(
+            catalog.is_undescribed(&key, &policy),
+            case.undescribed,
+            "undescribed: {}",
+            case.name
+        );
+    }
+}
+
+#[test]
+fn standing_counts_links_only_when_nothing_cheaper_settles_the_label() {
+    let prefs = fold(&[FoldEvent {
+        path: "apollo.jsonl".to_string(),
+        line: 1,
+        body: "{\"v\":1,\"ts\":\"2026-12-23T10:01:00-05:00\",\"host\":\"apollo\",\"kind\":\"relation_label.describe\",\"key\":\"see\",\"name\":\"see\",\"description\":\"Worth a look.\"}".to_string(),
+    }]);
+    let unreadable = || Err::<u64, _>("the vault scan ran");
+    assert_eq!(
+        standing(&prefs, "see", false, unreadable),
+        Ok(Standing::Described)
+    );
+    assert_eq!(
+        standing(&prefs, "recurred from", false, unreadable),
+        Ok(Standing::Fixed)
+    );
+    assert_eq!(
+        standing(&prefs, "obsoleted by", true, unreadable),
+        Ok(Standing::Known)
+    );
+    assert_eq!(
+        standing(&prefs, "builds on", false, unreadable),
+        Err("the vault scan ran")
+    );
+}
+
+#[test]
+fn vector_closest_labels_match() {
+    for case in &load_vectors().closest {
+        let catalog = vector_catalog(&case.labels, &case.events);
+        let got = catalog.closest(&case.typed).map(|(record, reason)| {
+            ExpectedClosest {
+                label: record.name.clone(),
+                key: record.key.clone(),
+                reason: reason.as_str().to_string(),
+                flips_direction: reason.flips_direction(),
+            }
+        });
+        assert_eq!(got, case.expected, "closest: {}", case.name);
+    }
+}
+
+#[test]
+fn rename_events_serialize_reversed_only_when_set() {
+    let rename = |reversed| {
+        journal::serialize_event(
+            journal::event_timestamp(),
+            "apollo",
+            &EventPayload::Rename {
+                from: "a".to_string(),
+                to: "b".to_string(),
+                from_name: "a".to_string(),
+                to_name: "b".to_string(),
+                reversed,
+            },
+            "test",
+        )
+    };
+    assert!(!rename(false).contains("reversed"));
+    assert!(rename(true).contains("\"reversed\":true"));
+}
+
 #[test]
 fn vector_folds_match_last_writer_wins() {
     for case in &load_vectors().fold {
-        let mut parsed = Vec::new();
-        for event in &case.events {
-            // Malformed lines and foreign kinds never reach the fold.
-            if let Some(event) =
-                journal::parse_event(&event.body, &event.path, event.line)
-            {
-                parsed.push(event);
-            }
-        }
-        let prefs = journal::fold_events(&parsed);
+        let prefs = fold(&case.events);
         let mut hidden: Vec<String> = prefs
             .names()
             .filter(|(key, _)| prefs.hidden(key))
@@ -294,6 +504,17 @@ fn vector_folds_match_last_writer_wins() {
             .map(|(key, name)| (key.clone(), name.clone()))
             .collect();
         assert_eq!(names, case.expected_names, "fold: {}", case.name);
+        let descriptions: BTreeMap<String, String> = prefs
+            .names()
+            .filter_map(|(key, _)| {
+                Some((key.clone(), prefs.description(key)?.to_string()))
+            })
+            .collect();
+        assert_eq!(
+            descriptions, case.expected_descriptions,
+            "fold: {}",
+            case.name
+        );
     }
 }
 

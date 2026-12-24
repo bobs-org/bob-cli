@@ -27,7 +27,7 @@ pub(crate) const RELATION_SEPARATOR: &str = " • ";
 pub(crate) const MENTION_LABEL: &str = "💬 mentions";
 
 pub(crate) const CHAIN_LABEL: &str = "recurred from";
-const CHAIN_INVERSE: &str = "recurred to";
+pub(crate) const CHAIN_INVERSE: &str = "recurred to";
 
 /// Both directions are inert and absent from suggestions. Neither is a
 /// journal preference, so typed labels and catalog counts still work.

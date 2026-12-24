@@ -221,6 +221,28 @@ fn relation_rename_arguments_complete_catalog_labels_including_hidden() {
 }
 
 #[test]
+fn relation_labels_complete_with_their_meaning_last() {
+    let fixture = fixture();
+    write_file(
+        &fixture.vault.join("relations.md"),
+        "- [ ] Source #task ^source\n  - 🪢 **LINKS:** builds on [[cash#^buy-milk]]\n",
+    );
+    write_file(
+        &fixture.vault.join(".bob/relations/apollo.jsonl"),
+        "{\"v\":1,\"ts\":\"2026-01-01T00:00:00Z\",\"host\":\"apollo\",\"kind\":\"relation_label.describe\",\"key\":\"builds on\",\"name\":\"builds on\",\"description\":\"It starts from the other task's result.\",\"via\":\"test\"}\n",
+    );
+    for command in ["describe", "hide"] {
+        let output = complete(&fixture, &["bob", "relations", command, ""]);
+        assert_success(&output);
+        assert_eq!(
+            stdout(&output),
+            "builds on\t1 link · It starts from the other task's result.\trelation labels\tspace\n",
+            "{command}"
+        );
+    }
+}
+
+#[test]
 fn task_relate_label_omits_hidden_names_that_stay_typeable() {
     let fixture = fixture();
     write_file(

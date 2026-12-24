@@ -1062,6 +1062,14 @@ Run 'bob questions <command> --help' for more information on a command.";
 
 const RELATIONS_MEMBERS: &[Member] = &[
     Member {
+        name: "describe",
+        about: "Say in one sentence what a relation label means",
+        leaf: Leaf {
+            native_command: NativeCommand::RelationsDescribe,
+            script_command: None,
+        },
+    },
+    Member {
         name: "hide",
         about: "Hide relation labels from suggestions",
         leaf: Leaf {
@@ -1183,6 +1191,8 @@ Examples:
   bob relations                      Visible labels, most-used first
   bob relations -q insp -f json      Rank inspiration matches as JSON
   bob relations -a                   Include hidden labels
+  bob relations describe \"builds on\" \"It starts from the other task's result.\"
+                                     Say what a label means
   bob relations hide \"inspired by\"   Hide a label from suggestions
   bob relations rename OLD NEW       Rename a label everywhere
   bob relations unhide \"inspired by\" Put a label back in suggestions
@@ -1676,13 +1686,13 @@ const SUBCOMMANDS: &[Subcommand] = &[
     },
     Subcommand {
         name: "relations",
-        about: "List, hide, unhide, and rename relation labels",
+        about: "List, describe, hide, unhide, and rename relation labels",
         section: Section::TasksAndProjects,
         target: Target::Group(Group {
             members: RELATIONS_MEMBERS,
             default: Some("list"),
             extra_about: Some(
-                "Bare `bob relations` runs the read-only list. hide and unhide append to the vault journal; rename commits one verified vault rewrite.",
+                "Bare `bob relations` runs the read-only list. describe, hide, and unhide append to the vault journal; rename commits one verified vault rewrite.",
             ),
             after_help: RELATIONS_AFTER_HELP,
             usage: "bob relations [COMMAND]",
@@ -3462,6 +3472,7 @@ mod tests {
             NativeCommand::PropsShow,
             NativeCommand::PropsUpdate,
             NativeCommand::Randomize,
+            NativeCommand::RelationsDescribe,
             NativeCommand::RelationsHide,
             NativeCommand::RelationsList,
             NativeCommand::RelationsRename,

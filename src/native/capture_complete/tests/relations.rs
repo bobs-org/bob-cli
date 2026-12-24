@@ -1012,6 +1012,28 @@ fn successor_labels_offer_and_explain_inverse_and_released_targets() {
     assert_eq!(overlay["offers_source"], true);
     assert_eq!(overlay["configured"], true);
 
+    // Describing the label gives it a catalog row before its first link.
+    // It is still a configured, unused label.
+    write_file(
+        &temp.path().join(".bob/relations/apollo.jsonl"),
+        "{\"v\":1,\"ts\":\"2026-12-23T10:00:00-05:00\",\"host\":\"apollo\",\"kind\":\"relation_label.describe\",\"key\":\"starts after\",\"name\":\"starts after\",\"description\":\"Best begun once the other task ends.\",\"via\":\"test\"}\n",
+    );
+    let described = complete_json(&complete_result(
+        temp.path(),
+        &config,
+        cache_home.path(),
+        "Use this @cash+sell ~invest:now|",
+    ));
+    let rows = described["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["key"] == "starts after")
+        .collect::<Vec<_>>();
+    assert_eq!(rows.len(), 1, "{described}");
+    assert_eq!(rows[0]["offers_source"], true);
+    assert_eq!(rows[0]["configured"], true);
+
     let inverse = "Use this @cash+sell ~invest:old|\"starts before\"";
     let inverse =
         complete_result(temp.path(), &config, cache_home.path(), inverse);

@@ -1085,7 +1085,7 @@ The expected output ends with `merge: union`.
 ## Relation label journal
 
 `.bob/relations/<host>.jsonl` is the per-host relation label
-preference journal (hide, unhide, and rename). It follows the theme
+preference journal (describe, hide, unhide, and rename). It follows the theme
 journal's rule: each host appends to its own file, readers union
 every `*.jsonl` in the directory, and bob is the only writer. The
 vault root `.gitignore` also carries:
@@ -1101,8 +1101,8 @@ git -C ~/bob check-ignore -v .bob/relations/apollo.jsonl
 ```
 
 A negated last match (`!/.bob/relations/*.jsonl`) means the file is
-trackable. The directory is created on the first hide, unhide, or
-rename write. The vault root `.gitattributes` unions concurrent
+trackable. The directory is created on the first describe, hide,
+unhide, or rename write. The vault root `.gitattributes` unions concurrent
 relation-journal appends:
 
 ```gitattributes

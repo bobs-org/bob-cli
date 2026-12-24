@@ -64,6 +64,7 @@ fn relations_help_is_in_tasks_and_projects_and_lists_options() {
     );
     assert!(help.contains("list"), "member list:\n{help}");
     assert!(help.contains("rename"), "member rename:\n{help}");
+    assert!(help.contains("describe"), "member describe:\n{help}");
     assert!(help.contains("hide"), "member hide:\n{help}");
     assert!(help.contains("unhide"), "member unhide:\n{help}");
     assert!(
@@ -89,7 +90,7 @@ fn relations_help_is_in_tasks_and_projects_and_lists_options() {
         ],
     );
 
-    for verb in ["hide", "unhide"] {
+    for verb in ["describe", "hide", "unhide"] {
         let output = bob_command()
             .args(["relations", verb, "--help"])
             .output()

@@ -106,7 +106,7 @@ command commits or syncs.
 
 Bare `bob types`, `bob relations`, and `bob tags` run their `list` command.
 Lists read the vault and may update disposable local caches; `bob tags` is
-config-only. Hide, unhide, and color commands write preference journals;
+config-only. Describe, hide, unhide, and color commands write preference journals;
 rename, split, and migrate preview with `-d` and otherwise rewrite matching
 vault content in a verified transaction.
 
@@ -119,11 +119,12 @@ vault content in a verified transaction.
 | `bob types rename` | `-f json` | `mode`, `changed`, `from`, `to`, `merge`, affected `files` and `entries`, `state`, `color`, `commit`, `sync`, and `warnings` | `schema_version: 1` | [Global rename](../task-types.md#pt10-global-rename) |
 | `bob types split` | `-f json` | template: `mode: "template"`, `theme`, `entries`; preview/write: `mode`, `theme`, `targets` (`new`, `exempt`), `kept`, `unmapped`, `remaining`, `files` with `{line, ref, before, after}`, `commit`, `sync`, and `warnings` | `schema_version: 1` | [Split by entry](../task-types.md#pt11-split-by-entry) |
 | `bob tags list` | `-f json` | `source` (`builtin` or `config`), `tags`, `deprecated`, `bob_owned`, `warnings`; no `ok` | `schema_version: 1` | [Tags](../capture.md#tags) |
-| `bob relations list` | `-f json` | `ok`, `counts`, `labels` with spelling variants and replacement strings, `renamed_reappeared`, and `warnings`. Rows carry `cancels_source`, `completes_source`, `moves_dependents`, and `configured`; `-a` includes zero-use configured labels | `schema_version: 1` | [Relation vocabulary](../task-relations.md#rv7-contracts), [cancel labels](../task-relations.md#17-cancel-labels), [complete labels](../task-relations.md#18-complete-labels) |
+| `bob relations list` | `-f json` | `ok`, `counts`, `labels` with spelling variants and replacement strings, `renamed_reappeared`, and `warnings`. Rows carry `cancels_source`, `completes_source`, `moves_dependents`, and `configured`, plus `description` or `undescribed`; `-a` includes zero-use configured labels | `schema_version: 1` | [Relation vocabulary](../task-relations.md#rv7-contracts), [cancel labels](../task-relations.md#17-cancel-labels), [complete labels](../task-relations.md#18-complete-labels) |
+| `bob relations describe` | `-f json` | `ok`, `label`, `key`, `description`, `previous_description` when it replaced one, `via`, and `warnings`; errors: `invalid_label`, `invalid_description`, `reserved_label`, `unchanged`, `lock_busy`, `io` | `schema_version: 1` | [Describing a label](../task-relations.md#rv11-describing-a-label) |
 | `bob relations hide`, `bob relations unhide` | `-f json` | `ok`, `hidden` or `unhidden` names, and `via` | `schema_version: 1` | [Relation vocabulary](../task-relations.md#rv7-contracts) |
 | `bob attachments import` | `-f json` | `attachments` (`{source, display, saved, kind (image\|video\|file), reused, embed, size_bytes, sha256}`), `warnings` (`string[]`); errors: `missing`, `not_a_file`, `not_absolute`, `too_many`, `too_large`, `not_synced`, `lock_busy`, `io` | `schema_version: 1` | [Attachment origins](../attachments.md#bob-attachments) |
 | `bob attachments origin` | `-f json` | `path`, `origin` (`{source, display, host, ts, via, state}`) or `null`, and `warnings` | `schema_version: 1` | [Attachment origins](../attachments.md#resolution) |
-| `bob relations rename` | `-f json` | Rename plan: affected files/lines, counts, preferences, inverse labels, commit/sync, warnings. `-r` adds `reversed`, relation `moves[]`, and `minted_block_ids[]`; task lines are one-based | `schema_version: 1` | [Rename transaction](../task-relations.md#rv8-the-rename-transaction), [Reversing a label](../task-relations.md#rv10-reversing-a-label) |
+| `bob relations rename` | `-f json` | Rename plan: affected files/lines, counts, preferences, `description_note`, `needs_description`, inverse labels, commit/sync, warnings. `-r` adds `reversed`, relation `moves[]`, and `minted_block_ids[]`; task lines are one-based | `schema_version: 1` | [Rename transaction](../task-relations.md#rv8-the-rename-transaction), [Reversing a label](../task-relations.md#rv10-reversing-a-label) |
 | `bob task relate` | `-f json` | Relation changes, pull-in, lifecycle results, errors, additive `planned_paths`/`write_images` (`{path, before_sha256, after_sha256}`, lowercase SHA-256, `null` if missing) | `schema_version: 1` | [Task relate](../task-relations.md#md9-bob-task-relate) |
 
 Theme fields: `themes`, `theme_refs`, `added_theme_refs`, `theme_hues`.

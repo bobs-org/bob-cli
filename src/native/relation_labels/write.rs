@@ -9,7 +9,7 @@ use serde_json::json;
 use crate::native::{
     env as bob_env,
     ob::{self, LockWaitError},
-    task_relations::label::normalize_relation_label,
+    task_relations::label::{normalize_relation_label, LabelError},
 };
 
 use super::{
@@ -268,50 +268,102 @@ fn request_from_matches(
     })
 }
 
-enum WriteError {
+pub(super) enum WriteError {
     Usage(String),
     UnknownLabel(String),
     InvalidLabel(String),
+    InvalidDescription(String),
+    ReservedLabel(String),
     Unchanged(String),
     LockBusy(String),
     Io(String),
 }
 
 impl WriteError {
-    fn code(&self) -> &'static str {
+    pub(super) fn code(&self) -> &'static str {
         match self {
             Self::Usage(_) => "usage",
             Self::UnknownLabel(_) => "unknown_label",
             Self::InvalidLabel(_) => "invalid_label",
+            Self::InvalidDescription(_) => "invalid_description",
+            Self::ReservedLabel(_) => "reserved_label",
             Self::Unchanged(_) => "unchanged",
             Self::LockBusy(_) => "lock_busy",
             Self::Io(_) => "io",
         }
     }
 
-    fn message(&self) -> String {
+    pub(super) fn message(&self) -> String {
         match self {
             Self::Usage(message)
             | Self::UnknownLabel(message)
             | Self::InvalidLabel(message)
+            | Self::InvalidDescription(message)
+            | Self::ReservedLabel(message)
             | Self::Unchanged(message)
             | Self::LockBusy(message)
             | Self::Io(message) => message.clone(),
         }
     }
 
-    fn exit_code(&self) -> i32 {
+    pub(super) fn exit_code(&self) -> i32 {
         match self {
             Self::Usage(_) => 2,
             _ => 1,
         }
     }
+
+    pub(super) fn append_failed(
+        vault: &std::path::Path,
+        error: &std::io::Error,
+    ) -> Self {
+        Self::Io(format!(
+            "append relation journal in {}: {error}",
+            vault.display()
+        ))
+    }
+
+    pub(super) fn catalog_unreadable(
+        vault: &std::path::Path,
+        error: &std::io::Error,
+    ) -> Self {
+        Self::Io(format!(
+            "read relation catalog in {}: {error}",
+            vault.display()
+        ))
+    }
+}
+
+/// The writer's canonical spelling of `raw`, or the shared refusal.
+pub(super) fn checked_label(raw: &str) -> Result<String, WriteError> {
+    normalize_relation_label(raw).map_err(|error| {
+        WriteError::InvalidLabel(if error == LabelError::ReservedMention {
+            "💬 is reserved for text mentions".to_string()
+        } else {
+            format!("invalid label: {raw}")
+        })
+    })
+}
+
+/// Hold the vault maintenance lock for one journal write.
+pub(super) fn lock_journal() -> Result<ob::MaintenanceLock, WriteError> {
+    ob::acquire_lock_waiting(LOCK_WAIT, || {}).map_err(|error| match error {
+        LockWaitError::Timeout { path } => WriteError::LockBusy(format!(
+            "another Bob vault maintenance run is already active (waited on {})",
+            path.display()
+        )),
+        other => WriteError::Io(other.to_string()),
+    })
 }
 
 struct PlannedLabel {
     key: String,
     name: String,
     count: u64,
+    /// Whether the label is still listed once it is visible. An unused
+    /// label without a sentence is not, so undoing its unhide needs
+    /// `--allow-unused`.
+    listed_when_visible: bool,
 }
 
 struct WriteReport {
@@ -325,10 +377,7 @@ fn execute(
 ) -> Result<WriteReport, WriteError> {
     let request = request_from_matches(matches)?;
     let catalog = Catalog::load(&request.bob_dir).map_err(|error| {
-        WriteError::Io(format!(
-            "read relation catalog in {}: {error}",
-            request.bob_dir.display()
-        ))
+        WriteError::catalog_unreadable(&request.bob_dir, &error)
     })?;
     let planned = resolve_labels(kind, &catalog, &request)?;
     if planned.is_empty() {
@@ -349,16 +398,7 @@ fn resolve_labels(
     let mut planned = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     for raw in &request.labels {
-        let normalized = normalize_relation_label(raw).map_err(|error| {
-            let message = if error
-                == crate::native::task_relations::label::LabelError::ReservedMention
-            {
-                "💬 is reserved for text mentions".to_string()
-            } else {
-                format!("invalid label: {raw}")
-            };
-            WriteError::InvalidLabel(message)
-        })?;
+        let normalized = checked_label(raw)?;
         let key = relation_label_key(&normalized);
         if !seen.insert(key.clone()) {
             continue;
@@ -375,6 +415,8 @@ fn resolve_labels(
                         key: record.key.clone(),
                         name: record.name.clone(),
                         count: record.count,
+                        listed_when_visible: record.count > 0
+                            || catalog.description(&key).is_some(),
                     });
                 }
             }
@@ -384,6 +426,7 @@ fn resolve_labels(
                         key: key.clone(),
                         name: normalized.clone(),
                         count: 0,
+                        listed_when_visible: false,
                     });
                 } else {
                     return Err(WriteError::UnknownLabel(format!(
@@ -431,15 +474,7 @@ fn write_payloads(
     planned: &[PlannedLabel],
     via: &str,
 ) -> Result<(), WriteError> {
-    let _lock = ob::acquire_lock_waiting(LOCK_WAIT, || {}).map_err(|error| {
-        match error {
-            LockWaitError::Timeout { path } => WriteError::LockBusy(format!(
-                "another Bob vault maintenance run is already active (waited on {})",
-                path.display()
-            )),
-            other => WriteError::Io(other.to_string()),
-        }
-    })?;
+    let _lock = lock_journal()?;
     let host = journal::host_label();
     let ts = journal::event_timestamp();
     for label in planned {
@@ -453,14 +488,8 @@ fn write_payloads(
                 name: label.name.clone(),
             },
         };
-        journal::append_event_at(vault, &host, &payload, via, ts).map_err(
-            |error| {
-                WriteError::Io(format!(
-                    "append relation journal in {}: {error}",
-                    vault.display()
-                ))
-            },
-        )?;
+        journal::append_event_at(vault, &host, &payload, via, ts)
+            .map_err(|error| WriteError::append_failed(vault, &error))?;
     }
     Ok(())
 }
@@ -578,9 +607,16 @@ fn print_success(kind: WriteKind, report: &WriteReport, format: OutputFormat) {
                             shell_word(&label.name)
                         );
                     }
-                    WriteKind::Unhide => {
+                    WriteKind::Unhide if label.listed_when_visible => {
                         println!(
                             "🪢 Unhid \u{201c}{}\u{201d} · it is suggested again · undo: bob relations hide {}",
+                            label.name,
+                            shell_word(&label.name)
+                        );
+                    }
+                    WriteKind::Unhide => {
+                        println!(
+                            "🪢 Unhid \u{201c}{}\u{201d} · nothing uses it, so it is no longer listed · undo: bob relations hide {} --allow-unused",
                             label.name,
                             shell_word(&label.name)
                         );

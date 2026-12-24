@@ -43,6 +43,8 @@ use crate::native::{
     vault_links::{target_to_markdown_path, NoteIndex},
 };
 
+use super::sentence::{sentence_change, Rename};
+
 const COMMAND_NAME: &str = "bob relations rename";
 const SCHEMA_VERSION: u32 = 1;
 
@@ -192,6 +194,9 @@ struct ReverseReport {
     files: Vec<FilePlanView>,
     counts: ReverseCounts,
     state: StateChange,
+    description_note: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    needs_description: bool,
     inverse: InverseChange,
     replacement: String,
     hide_replacement: String,
@@ -407,7 +412,8 @@ fn plan_reverse(
     // RV10: existing-NEW-key merge requirement applies, including the
     // same-key case. Ordinary rename refuses OLD==NEW as unchanged;
     // reverse permits it as a pure reversal when --merge arms it.
-    if catalog.get(&new_key).is_some() && !merge {
+    // A visible label with no links is free, described or not.
+    if catalog.blocks_rename_onto(&new_key) && !merge {
         return Err(ReverseFailure::new(
             "label_exists",
             format!(
@@ -1547,6 +1553,17 @@ fn plan_reverse(
     } else {
         format!("{new_name} is not hidden")
     };
+    let sentence = sentence_change(
+        &catalog,
+        &Rename {
+            old_key: &old_key,
+            old_name: &old_display,
+            new_key: &new_key,
+            new_name,
+            hidden_after,
+            reversed: true,
+        },
+    );
     let before_inverse =
         crate::native::task_relations::label::inverse_phrase(&old_display);
     let after_inverse =
@@ -1681,6 +1698,8 @@ fn plan_reverse(
             moved,
             note: state_note,
         },
+        description_note: sentence.note,
+        needs_description: sentence.needs_description,
         inverse: InverseChange {
             before: before_inverse,
             after: after_inverse,
@@ -2163,6 +2182,7 @@ fn append_rename_event(
         to: prepared.new_key.clone(),
         from_name: prepared.report.from.name.clone(),
         to_name: prepared.new_name.clone(),
+        reversed: true,
     };
     let path = journal::host_journal_path(vault, &host);
     journal::append_event_at(vault, &host, &payload, &prepared.via, ts)
@@ -2499,6 +2519,7 @@ fn print_human(report: &ReverseReport) {
         }
     }
     println!("  state: {}", report.state.note);
+    println!("  description: {}", report.description_note);
     println!("  {}", report.inverse.note);
     if let Some(commit) = &report.commit {
         let sha = commit

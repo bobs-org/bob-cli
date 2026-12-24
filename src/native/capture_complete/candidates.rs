@@ -3514,7 +3514,10 @@ pub(super) fn relation_label_suggestions(
             completes_source: policy.is_complete_label(&record.key),
             moves_dependents: policy.moves_dependents(&record.key),
             merges_source: policy.is_merge_label(&record.key),
-            configured: false,
+            // A described label keeps its configured mark until its first
+            // link, even though it now has a catalog row.
+            configured: record.count == 0
+                && policy.label_effect(&record.key).is_some(),
             offers_source: policy.is_successor_label(&record.key),
         })
         .collect::<Vec<_>>();

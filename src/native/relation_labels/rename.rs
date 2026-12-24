@@ -35,6 +35,8 @@ use crate::native::{
     },
 };
 
+use super::sentence::{sentence_change, Rename};
+
 const COMMAND_NAME: &str = "bob relations rename";
 const SCHEMA_VERSION: u32 = 1;
 
@@ -130,6 +132,10 @@ struct SyncInfo {
     post: String,
 }
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 #[derive(Debug, Clone, Serialize)]
 struct RenameReport {
     schema_version: u32,
@@ -142,6 +148,9 @@ struct RenameReport {
     files: Vec<FilePlanView>,
     counts: RenameCounts,
     state: StateChange,
+    description_note: String,
+    #[serde(skip_serializing_if = "is_false")]
+    needs_description: bool,
     inverse: InverseChange,
     replacement: String,
     hide_replacement: String,
@@ -182,6 +191,7 @@ pub(crate) fn build_cli_rename() -> ClapCommand {
             "Example: bob relations rename implements \"implemented by\" --reverse --dry-run.\n\n",
             "The preview scans the current vault. A write takes bob_sync.lock, pre-syncs unless --offline, snapshots each target and compares again before writing, ",
             "appends one relation_label.rename event, verifies the result, makes one commit, then post-syncs. Undo with git revert.\n\n",
+            "OLD's description moves to NEW unless NEW already has one. A reversed rename drops it instead, because the sentence no longer fits the direction.\n\n",
             "Online writes require -b/--bob-dir and BOB_DIR (default ~/bob) to resolve to the same vault; a mismatch refuses before locks or sync. Set BOB_DIR to the selected vault or use --offline. Previews and offline writes do not require this match."
         ))
         .after_help(concat!(
@@ -473,7 +483,7 @@ fn plan_rename(
             Some("list labels with bob relations -a"),
         ));
     };
-    if old_key != new_key && catalog.get(&new_key).is_some() && !merge {
+    if old_key != new_key && catalog.blocks_rename_onto(&new_key) && !merge {
         return Err(RenameFailure::new(
             "label_exists",
             format!(
@@ -508,6 +518,17 @@ fn plan_rename(
     } else {
         format!("{new_name} is not hidden")
     };
+    let sentence = sentence_change(
+        &catalog,
+        &Rename {
+            old_key: &old_key,
+            old_name: &old_display,
+            new_key: &new_key,
+            new_name,
+            hidden_after,
+            reversed: false,
+        },
+    );
     let before_inverse = inverse_phrase(&old_display);
     let after_inverse = inverse_phrase(new_name);
     let inverse_note = if before_inverse == after_inverse {
@@ -522,6 +543,7 @@ fn plan_rename(
     let changed = total_links > 0
         || total_mirrors > 0
         || moved
+        || sentence.clears_old
         || (old_key == new_key && old_display != new_name);
     if !changed {
         return Err(RenameFailure::new(
@@ -630,6 +652,8 @@ fn plan_rename(
             moved,
             note: state_note,
         },
+        description_note: sentence.note,
+        needs_description: sentence.needs_description,
         inverse: InverseChange {
             before: before_inverse,
             after: after_inverse,
@@ -1005,6 +1029,7 @@ fn append_rename_event(
         to: prepared.new_key.clone(),
         from_name: prepared.report.from.name.clone(),
         to_name: prepared.new_name.clone(),
+        reversed: false,
     };
     let path = journal::host_journal_path(vault, &host);
     journal::append_event_at(vault, &host, &payload, &prepared.via, ts)
@@ -1168,7 +1193,10 @@ pub(crate) fn renamed_reappeared(
     }
     let mut rows = Vec::new();
     for (from, event) in latest {
-        let Some(record) = catalog.get(&from) else {
+        // A row alone is not a new use: hidden and described labels are
+        // listed with no links.
+        let Some(record) = catalog.get(&from).filter(|record| record.count > 0)
+        else {
             continue;
         };
         let journal::EventPayload::Rename { to, to_name, .. } = &event.payload
@@ -1236,6 +1264,7 @@ fn print_human(report: &RenameReport) {
         report.counts.done_links,
     );
     println!("  state: {}", report.state.note);
+    println!("  description: {}", report.description_note);
     println!("  {}", report.inverse.note);
     if let Some(commit) = &report.commit {
         let sha = commit

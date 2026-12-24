@@ -119,6 +119,16 @@ impl RelationsConfig {
         }
     }
 
+    /// Every configured effect label in list order: cancel, complete,
+    /// merge, then successor.
+    pub(crate) fn effect_labels(&self) -> impl Iterator<Item = &CancelLabel> {
+        self.cancel_labels
+            .iter()
+            .chain(&self.complete_labels)
+            .chain(&self.merge_labels)
+            .chain(&self.successor_labels)
+    }
+
     pub(crate) fn dependents_policy(
         &self,
         key: &str,

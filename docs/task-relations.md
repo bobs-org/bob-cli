@@ -940,14 +940,17 @@ The executable cases live in `tests/fixtures/relation_labels/vectors.json`
 
 ## 16. Label vocabulary
 
-Rules RV1–RV10 are shipped.
+Rules RV1–RV11 are shipped.
 
 ### RV1 Words
 
 - **Relation label** (contracts, CLI, JSON, code) is the optional text
-  on a LINKS entry. The UI mostly says **relation**. Never use
-  "description" in code or contracts: bob already uses it for task
-  text.
+  on a LINKS entry. The UI mostly says **relation**.
+- **Description**: the one sentence saying what a label means
+  ([RV11](#rv11-describing-a-label)). On a label row the JSON field is
+  `description`. On a row about a task that word already means the
+  task's text, so a label's sentence is `label_description` there.
+  Never call the label itself a description.
 - **Hide / Unhide / Show hidden.** Never "disable":
   `disabled_reason` already means "cannot be inserted", and a hidden
   label can still be inserted.
@@ -985,25 +988,44 @@ Rules RV1–RV10 are shipped.
 - **Inverse.** The §10 display-only named pairs plus the
   `‹participle› by` rule, matched case-insensitively and never stored
   (`task_relations::label::inverse_phrase`).
-- **Journal-only keys.** A hidden key with zero uses stays listable
-  (count 0) from the journal's stored name, so it can always be found
-  and unhidden.
+- **Unused labels.** A label with no links is listed (count 0, the
+  journal's stored name) only when it is hidden or described. A hidden
+  one can then be found and unhidden, and a described one can be picked
+  for its first link. A label the journal only remembers unhiding is
+  not listed, so undoing that unhide takes
+  `bob relations hide LABEL --allow-unused`.
 
 ### RV3 Preferences journal
 
 - **Location:** `.bob/relations/<host>.jsonl`, one append-only file
   per host. The host label is the vault-sync host label.
 - **Events (`v: 1`):** `relation_label.hide` (`key`, `name`),
-  `relation_label.unhide` (`key`, `name`), and
-  `relation_label.rename` (`from`, `to`, `from_name`, `to_name`), each
-  with `v`, `ts`, `host`, and
-  `via`.
-- **Fold:** exactly the theme rule, over the shared
+  `relation_label.unhide` (`key`, `name`), `relation_label.describe`
+  (`key`, `name`, `description`), and `relation_label.rename` (`from`,
+  `to`, `from_name`, `to_name`, `reversed?`), each with `v`, `ts`,
+  `host`, and `via`. Only `rename --reverse` writes `reversed: true`.
+- **Fold:** the theme rule, over the shared
   `pref_journal` module: read every `*.jsonl`, skip malformed lines
   with a bounded warning, sort by `(ts instant, host, path, line)`,
   last writer wins per key, and a rename moves the source key's
-  explicit state unless the target already has state. Events after a
-  rename on the old key apply to the old key.
+  explicit hidden state unless the target already has some. Events after
+  a rename on the old key apply to the old key.
+- **A label's sentence folds beside its hidden state.** Describing a
+  label is not explicit state, so it never blocks a rename from moving
+  the hidden flag.
+
+  | Event | Effect on the sentence |
+  | --- | --- |
+  | describe | Sets it |
+  | hide, unhide | None |
+  | rename A → B | A's is always cleared; B receives it unless B has one |
+  | rename A → B, `reversed` | A's is cleared and never moved: its direction is now wrong |
+  | rename A → A (spelling only, or a pure reversal) | Kept |
+
+- **Malformed descriptions.** A describe event with a missing, blank, or
+  non-text `description` is a malformed line. Readers accept any length;
+  only the writer enforces the limit. A bob older than the event skips it
+  as malformed and loses nothing else.
 - **Writers:** bob only. Appends happen under `bob_sync.lock` with a
   3 s wait (busy gives `lock_busy`), one `O_APPEND` write per event,
   and the directory is created on first use.
@@ -1052,11 +1074,13 @@ Every `schema_version` stays 1; JSON grows additively.
   `projects` and `task`. Its membership rule is "the
   relation-label vocabulary" (the `bob types` precedent: a catalog
   noun whose `rename` also rewrites notes). A bare group runs the
-  read-only `list`. Hide and unhide do not rewrite task lines, so
-  they stay out of `bob task`, and nothing goes under `bob capture`.
+  read-only `list`. Describe, hide, and unhide do not rewrite task
+  lines, so they stay out of `bob task`, and nothing goes under
+  `bob capture`.
 
   ```text
   bob relations [list] [-a/--all] [-f/--format human|json] [-H/--hidden] [-n/--limit N] [-q/--query Q]
+  bob relations describe LABEL DESCRIPTION [-f/--format human|json]
   bob relations hide LABEL…   [-f/--format human|json] [--allow-unused]
   bob relations rename OLD NEW [-d/--dry-run] [-f/--format human|json] [-m/--merge] [-o/--offline] [-r/--reverse]
   bob relations unhide LABEL… [-f/--format human|json]
@@ -1068,15 +1092,21 @@ Every `schema_version` stays 1; JSON grows additively.
   `--allow-unused`. `-r/--reverse` reverses every OLD link;
   see [RV10](#rv10-reversing-a-label).
 
-- **Human list** (mint relation accent on a TTY, dim counts; still
-  readable with `NO_COLOR`):
+- **Human list** (mint relation accent on a TTY, dim counts and
+  descriptions; still readable with `NO_COLOR`):
 
   ```text
-  RELATIONS  3 labels · 6 links · 1 hidden
-    inspired by      3 links
-    implements       2 links
-    duplicate of     1 link     ⇄ duplicated by     ◌ hidden   (with -a)
+  RELATIONS  3 labels · 6 links · 1 hidden · 1 undescribed
+    inspired by   3 links     ⇄ inspires
+      The idea came from the other task; neither one waits on the other.
+    see           2 links
+      no description yet
+    duplicate of  1 link     ⇄ duplicated by     ◌ hidden   (with -a)
   ```
+
+  Each label's sentence sits on the line below it. `undescribed` counts
+  every visible label that is used or has a configured effect and still
+  has no sentence, listed or not. Hidden labels need none.
 
   With `relations.cancel_labels` configured the header gains
   `· N cancel`, cancel rows read `N links     ⊘ cancels source`, and
@@ -1090,24 +1120,33 @@ Every `schema_version` stays 1; JSON grows additively.
   `· N move` when at least one such label is configured.
 
 - **JSON list:**
-  `{schema_version, ok, counts:{labels, links, hidden},
+  `{schema_version, ok, counts:{labels, links, hidden, undescribed},
   labels:[{key, name, count, hidden, inverse, spellings,
-  replacement, hide_replacement, cancels_source?, completes_source?,
-  moves_dependents?, configured?}],
+  replacement, hide_replacement, description?, undescribed?,
+  cancels_source?, completes_source?, moves_dependents?, configured?}],
   renamed_reappeared, warnings, cancel_labels?, complete_labels?,
   moving_labels?}`.
   `cancels_source` / `completes_source` are true on configured effect
   rows; `moves_dependents` is true only on a cancel or complete label
-  with `dependents: move`; `configured` marks zero-use overlay rows;
+  with `dependents: move`; `configured` marks a label that has an effect
+  and no links, including one listed because it is described or hidden;
   false fields are omitted.
+  `description` is the label's sentence, and `undescribed: true` marks a
+  visible, used or configured label without one. A row with neither
+  field, on a visible label, came from an older bob.
   The configured counts are omitted when zero. `moving_labels` counts
   those moving cancel and complete labels.
-  `renamed_reappeared` reports an OLD label used again after its rename;
-  it reports the row and never rewrites the new use.
+  `renamed_reappeared` reports an OLD label that has links again after its
+  rename; it reports the row and never rewrites the new use.
+- **`bob relations describe`** emits
+  `{schema_version, ok, label, key, description, previous_description?,
+  via, warnings}`. `previous_description` is present when it replaced a
+  sentence.
 - **Writers** emit `{schema_version, ok, …}`. Human hide output reads:
   `🪢 Hid “implements” from relation suggestions · 2 links keep their
   label · undo: bob relations unhide implements`.
-- **Refusal codes:** `unknown_label`, `invalid_label`, `unchanged`,
+- **Refusal codes:** `unknown_label`, `invalid_label`,
+  `invalid_description`, `reserved_label`, `unchanged`,
   `label_exists`, `malformed_links_line`, `lock_busy`, `dirty_paths`,
   `not_a_worktree`, `vault_mismatch`, `sync_failed`, `verify_failed`, and
   `stale_note`.
@@ -1120,7 +1159,8 @@ Every `schema_version` stays 1; JSON grows additively.
   `one_off: true`; the response carries `hidden_count` (present, possibly 0)
   in this context. A row whose key is a configured cancel label carries
   `cancels_source: true`; zero-use configured labels appear as a trailing
-  `configured: true` overlay that respects hiding. zsh describes a cancel
+  `configured: true` overlay that respects hiding. A described label with no
+  links has a row of its own and keeps `configured: true`. zsh describes a cancel
   row as `N links · cancels source`, and a moving cancel or complete row
   as `N links · cancels source · moves dependents` /
   `N links · completes source · moves dependents`. The response gains `relation_cancel`
@@ -1162,9 +1202,17 @@ revertable commit (`bob relations rename: OLD → NEW`). It scans every
 note, and rewrites only matching label spans on accepted LINKS and
 LINKED FROM lines. A malformed matching line or unreadable note refuses
 the plan rather than under-covering it. Case-only renames unify spelling;
-an unchanged spelling refuses; an existing NEW key requires `--merge`.
-Merge keeps every edge and its order. The source hidden state moves to
-NEW unless NEW already has explicit state. The preview lists each file
+an unchanged spelling refuses; a NEW label that is linked or hidden
+requires `--merge`. A visible NEW label with no links is a free target,
+described or not. Merge keeps every edge and its order. The source hidden
+state moves to NEW unless NEW already has explicit state.
+
+OLD's sentence moves to NEW unless NEW already has one. `description_note`
+says which happened and quotes any sentence that is dropped, so it can be
+put back. `needs_description: true` means NEW is visible and ends up
+without a sentence; the note then prints the command that adds one.
+
+The preview lists each file
 and changed line, link and mirror counts (including `done/`), state and
 inverse changes, and NEW's `replacement` and `hide_replacement` forms.
 Renaming into or out of a cancel label never cancels; the preview warns
@@ -1185,7 +1233,7 @@ writes do not require this match; symlink aliases work.
 | `unknown_label` | OLD is absent from the current catalog | Choose a listed label |
 | `invalid_label` | OLD or NEW fails the writer label rules | Use a valid 1–40 character label |
 | `unchanged` | The requested spelling makes no change | Choose a different NEW spelling |
-| `label_exists` | NEW already has a different key | Review the preview with `--merge` |
+| `label_exists` | NEW is another label that is linked or hidden | Review the preview with `--merge` |
 | `malformed_links_line` | A matching relation line is malformed or a note cannot be read | Repair access or the line, then retry |
 | `dirty_paths` | An offline target note has uncommitted changes | Commit or restore those paths |
 | `stale_note` | A target changed after planning | Re-run to preview the latest contents |
@@ -1239,7 +1287,7 @@ revertable commit.
 **Scope and transaction.** These are RV8's: every note in the RV2
 scope (`done/` and the previous daily note included); pre-sync, the
 lock, the `vault_mismatch` check, `stale_note`, and verify by rescan;
-one `relation_label.rename` journal event (unchanged v1 schema; hidden
+one `relation_label.rename` journal event with `reversed: true` (hidden
 state moves); one commit,
 `bob relations rename: OLD → NEW (reversed)`, undone by
 `git revert`.
@@ -1249,7 +1297,14 @@ between the two ends' LINKS lines, including in `done/`. It still
 never changes a status, a field, or another byte.
 
 NEW may equal OLD under `--reverse`, which is a pure reversal of a
-symmetric label. NEW's existing key still needs `-m/--merge`.
+symmetric label. A NEW label that is linked or hidden still needs
+`-m/--merge`.
+
+**The sentence does not move.** Every link now points the other way, so
+OLD's sentence would describe the wrong direction. It is dropped and
+quoted in `description_note`. NEW keeps a sentence it already has;
+otherwise the preview prints the `bob relations describe` command to run.
+A pure reversal keeps the sentence.
 
 **Collisions.**
 
@@ -1282,12 +1337,75 @@ row listing them.
 Help lists `-r/--reverse` alphabetically after `-o/--offline`. The
 flag is a new option; it is not a contract break.
 
+### RV11 Describing a label
+
+A description is one sentence saying what a label means. It exists so the
+right label is easy to pick; it never changes what bob does.
+
+```text
+bob relations describe LABEL DESCRIPTION [-b/--bob-dir DIR] [-f/--format human|json]
+```
+
+**Writing one.** Write from the side of the task that holds the link:
+"it" is that task, and the other one is "the other task". Say what the
+label means, not what bob does with it. Effects live in `config.yml` and
+can change, so bob shows them separately.
+
+- One line of plain text. Whitespace collapses. Blank text, control
+  characters, and more than 140 characters refuse with
+  `invalid_description`. More than 100 succeeds with a hint to shorten it.
+  Lengths count Unicode code points.
+- Describing a label again replaces its sentence and reports the old one.
+  Repeating the same sentence refuses with `unchanged`.
+- A label can be described before its first use. It is then listed with
+  no links.
+- An inverse has no sentence of its own.
+- `recurred from` and `recurred to` have fixed sentences, because only bob
+  writes them. Describing either refuses with `reserved_label`.
+- Text that starts with a dash goes after `--`.
+
+```text
+🪢 Described “builds on” · It starts from the other task's result.
+```
+
+**What bob knows about a label.** Checked in this order, so a described
+label never needs the vault scan:
+
+| Standing | Test |
+| --- | --- |
+| Fixed | `recurred from`, `recurred to` |
+| Described | The journal has a sentence |
+| Known | Hidden, or has an effect in `config.yml`, or has at least one link |
+| New | Anything else |
+
+A visible Known label is `undescribed`. Standing never depends on whether
+the label has a list row, because a described label has one before its first
+link. Nothing refuses or warns about a missing description when a link is
+written.
+
+**The closest existing label.** For a New label, bob can name at most one
+listed label it may have meant. Hidden and fixed labels are never offered.
+In order:
+
+1. `inverse`: the two labels are inverses of each other, whichever one
+   exists. The link must also flip direction, so this match carries
+   `flips_direction: true`.
+2. `start`: the typed text has three or more characters and begins the
+   label.
+3. `near`: the typed text is one edit away when it has 4–5 characters, or
+   two when it has 6 or more. The fewest edits win. An edit inserts,
+   deletes, or replaces one character.
+
+Ties go to the most-used label, then to key order.
+
 ### Shared vectors
 
 `tests/fixtures/relation_labels/vectors.json` is the single source.
-Its `key`, `catalog`, `fold`, `rank`, and `grammar` (LD vectors)
-sections are consumed by Rust tests; rename fold cases live in
-`fold`. bob-plugins copies the file byte-for-byte.
+Its `key`, `catalog`, `fold`, `listing`, `standing`, `closest`, `rank`,
+`inverse`, and `grammar` (LD vectors) sections are consumed by Rust tests;
+rename fold cases live in `fold`. In `listing`, `standing`, and `closest`,
+`labels` gives link counts and `effects` the configured effect labels.
+bob-plugins copies the file byte-for-byte.
 
 Cancel-label bytes live in
 `tests/fixtures/task_cancel/vectors.json` ([§17](#17-cancel-labels)).

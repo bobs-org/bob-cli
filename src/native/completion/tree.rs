@@ -252,6 +252,9 @@ impl NativeCommand {
             NativeCommand::PropsUpdate => {
                 crate::native::props::cli::update_command()
             }
+            NativeCommand::RelationsDescribe => {
+                crate::native::relation_labels::describe::build_cli_describe()
+            }
             NativeCommand::RelationsHide => {
                 crate::native::relation_labels::write::build_cli_hide()
             }

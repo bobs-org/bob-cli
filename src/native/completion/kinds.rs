@@ -1823,6 +1823,16 @@ const TABLE: &[Entry] = &[
         kind: Kind::FreeText,
     },
     Entry {
+        path: &["relations", "describe"],
+        arg: "description",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["relations", "describe"],
+        arg: "label",
+        kind: Kind::RelationLabel,
+    },
+    Entry {
         path: &["relations", "hide"],
         arg: "label",
         kind: Kind::RelationLabel,

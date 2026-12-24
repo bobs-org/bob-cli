@@ -312,6 +312,809 @@
       ],
       "expected_hidden": ["see"],
       "expected_names": { "see": "see" }
+    },
+    {
+      "name": "describe sets a sentence without hiding",
+      "events": [
+        {
+          "path": "athena.jsonl",
+          "line": 1,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:01:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.describe\",\"key\":\"builds on\",\"name\":\"builds on\",\"description\":\"It starts from the other task's result.\",\"via\":\"bob-cli\"}"
+        }
+      ],
+      "expected_hidden": [],
+      "expected_names": { "builds on": "builds on" },
+      "expected_descriptions": { "builds on": "It starts from the other task's result." }
+    },
+    {
+      "name": "describing again replaces the sentence",
+      "events": [
+        {
+          "path": "athena.jsonl",
+          "line": 1,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:01:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.describe\",\"key\":\"builds on\",\"name\":\"builds on\",\"description\":\"It starts from the other task's result.\",\"via\":\"bob-cli\"}"
+        },
+        {
+          "path": "athena.jsonl",
+          "line": 2,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:02:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.describe\",\"key\":\"builds on\",\"name\":\"builds on\",\"description\":\"It reuses the other task's work.\",\"via\":\"bob-cli\"}"
+        }
+      ],
+      "expected_hidden": [],
+      "expected_names": { "builds on": "builds on" },
+      "expected_descriptions": { "builds on": "It reuses the other task's work." }
+    },
+    {
+      "name": "hide and unhide leave the sentence alone",
+      "events": [
+        {
+          "path": "athena.jsonl",
+          "line": 1,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:01:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.describe\",\"key\":\"builds on\",\"name\":\"builds on\",\"description\":\"It starts from the other task's result.\",\"via\":\"bob-cli\"}"
+        },
+        {
+          "path": "athena.jsonl",
+          "line": 2,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:02:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.hide\",\"key\":\"builds on\",\"name\":\"builds on\",\"via\":\"bob-cli\"}"
+        },
+        {
+          "path": "athena.jsonl",
+          "line": 3,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:03:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.unhide\",\"key\":\"builds on\",\"name\":\"builds on\",\"via\":\"bob-cli\"}"
+        }
+      ],
+      "expected_hidden": [],
+      "expected_names": { "builds on": "builds on" },
+      "expected_descriptions": { "builds on": "It starts from the other task's result." }
+    },
+    {
+      "name": "a blank, missing, or non-text description is malformed",
+      "events": [
+        {
+          "path": "athena.jsonl",
+          "line": 1,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:01:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.describe\",\"key\":\"a\",\"name\":\"a\",\"description\":\"  \",\"via\":\"bob-cli\"}"
+        },
+        {
+          "path": "athena.jsonl",
+          "line": 2,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:02:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.describe\",\"key\":\"b\",\"name\":\"b\",\"via\":\"bob-cli\"}"
+        },
+        {
+          "path": "athena.jsonl",
+          "line": 3,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:03:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.describe\",\"key\":\"c\",\"name\":\"c\",\"description\":7,\"via\":\"bob-cli\"}"
+        },
+        {
+          "path": "athena.jsonl",
+          "line": 4,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:04:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.describe\",\"key\":\"see\",\"name\":\"see\",\"description\":\"It starts from the other task's result.\",\"via\":\"bob-cli\"}"
+        }
+      ],
+      "expected_hidden": [],
+      "expected_names": { "see": "see" },
+      "expected_descriptions": { "see": "It starts from the other task's result." }
+    },
+    {
+      "name": "readers accept a description of any length",
+      "events": [
+        {
+          "path": "athena.jsonl",
+          "line": 1,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:01:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.describe\",\"key\":\"see\",\"name\":\"see\",\"description\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"via\":\"bob-cli\"}"
+        }
+      ],
+      "expected_hidden": [],
+      "expected_names": { "see": "see" },
+      "expected_descriptions": {
+        "see": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      }
+    },
+    {
+      "name": "rename moves the sentence",
+      "events": [
+        {
+          "path": "athena.jsonl",
+          "line": 1,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:01:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.describe\",\"key\":\"builds on\",\"name\":\"builds on\",\"description\":\"It starts from the other task's result.\",\"via\":\"bob-cli\"}"
+        },
+        {
+          "path": "athena.jsonl",
+          "line": 2,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:02:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.rename\",\"from\":\"builds on\",\"to\":\"grows from\",\"from_name\":\"builds on\",\"to_name\":\"grows from\",\"via\":\"bob-cli\"}"
+        }
+      ],
+      "expected_hidden": [],
+      "expected_names": { "grows from": "grows from" },
+      "expected_descriptions": { "grows from": "It starts from the other task's result." }
+    },
+    {
+      "name": "rename onto a described label keeps the target sentence and clears the source",
+      "events": [
+        {
+          "path": "athena.jsonl",
+          "line": 1,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:01:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.describe\",\"key\":\"builds on\",\"name\":\"builds on\",\"description\":\"It starts from the other task's result.\",\"via\":\"bob-cli\"}"
+        },
+        {
+          "path": "athena.jsonl",
+          "line": 2,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:02:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.describe\",\"key\":\"reuses\",\"name\":\"reuses\",\"description\":\"It reuses the other task's work.\",\"via\":\"bob-cli\"}"
+        },
+        {
+          "path": "athena.jsonl",
+          "line": 3,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:03:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.rename\",\"from\":\"builds on\",\"to\":\"reuses\",\"from_name\":\"builds on\",\"to_name\":\"reuses\",\"via\":\"bob-cli\"}"
+        }
+      ],
+      "expected_hidden": [],
+      "expected_names": { "reuses": "reuses" },
+      "expected_descriptions": { "reuses": "It reuses the other task's work." }
+    },
+    {
+      "name": "a described target still receives hidden state",
+      "events": [
+        {
+          "path": "athena.jsonl",
+          "line": 1,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:01:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.hide\",\"key\":\"builds on\",\"name\":\"builds on\",\"via\":\"bob-cli\"}"
+        },
+        {
+          "path": "athena.jsonl",
+          "line": 2,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:02:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.describe\",\"key\":\"reuses\",\"name\":\"reuses\",\"description\":\"It reuses the other task's work.\",\"via\":\"bob-cli\"}"
+        },
+        {
+          "path": "athena.jsonl",
+          "line": 3,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:03:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.rename\",\"from\":\"builds on\",\"to\":\"reuses\",\"from_name\":\"builds on\",\"to_name\":\"reuses\",\"via\":\"bob-cli\"}"
+        }
+      ],
+      "expected_hidden": ["reuses"],
+      "expected_names": { "reuses": "reuses" },
+      "expected_descriptions": { "reuses": "It reuses the other task's work." }
+    },
+    {
+      "name": "hidden state moves after the source is described",
+      "events": [
+        {
+          "path": "athena.jsonl",
+          "line": 1,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:01:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.hide\",\"key\":\"builds on\",\"name\":\"builds on\",\"via\":\"bob-cli\"}"
+        },
+        {
+          "path": "athena.jsonl",
+          "line": 2,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:02:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.describe\",\"key\":\"builds on\",\"name\":\"builds on\",\"description\":\"It starts from the other task's result.\",\"via\":\"bob-cli\"}"
+        },
+        {
+          "path": "athena.jsonl",
+          "line": 3,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:03:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.rename\",\"from\":\"builds on\",\"to\":\"reuses\",\"from_name\":\"builds on\",\"to_name\":\"reuses\",\"via\":\"bob-cli\"}"
+        }
+      ],
+      "expected_hidden": ["reuses"],
+      "expected_names": { "reuses": "reuses" },
+      "expected_descriptions": { "reuses": "It starts from the other task's result." }
+    },
+    {
+      "name": "the sentence moves even when hidden state stays",
+      "events": [
+        {
+          "path": "athena.jsonl",
+          "line": 1,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:01:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.hide\",\"key\":\"a\",\"name\":\"a\",\"via\":\"bob-cli\"}"
+        },
+        {
+          "path": "athena.jsonl",
+          "line": 2,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:02:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.describe\",\"key\":\"a\",\"name\":\"a\",\"description\":\"It starts from the other task's result.\",\"via\":\"bob-cli\"}"
+        },
+        {
+          "path": "athena.jsonl",
+          "line": 3,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:03:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.unhide\",\"key\":\"b\",\"name\":\"b\",\"via\":\"bob-cli\"}"
+        },
+        {
+          "path": "athena.jsonl",
+          "line": 4,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:04:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.rename\",\"from\":\"a\",\"to\":\"b\",\"from_name\":\"a\",\"to_name\":\"b\",\"via\":\"bob-cli\"}"
+        }
+      ],
+      "expected_hidden": ["a"],
+      "expected_names": { "a": "a", "b": "b" },
+      "expected_descriptions": { "b": "It starts from the other task's result." }
+    },
+    {
+      "name": "a reversed rename drops the sentence and moves hidden state",
+      "events": [
+        {
+          "path": "athena.jsonl",
+          "line": 1,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:01:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.hide\",\"key\":\"builds on\",\"name\":\"builds on\",\"via\":\"bob-cli\"}"
+        },
+        {
+          "path": "athena.jsonl",
+          "line": 2,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:02:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.describe\",\"key\":\"builds on\",\"name\":\"builds on\",\"description\":\"It starts from the other task's result.\",\"via\":\"bob-cli\"}"
+        },
+        {
+          "path": "athena.jsonl",
+          "line": 3,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:03:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.rename\",\"from\":\"builds on\",\"to\":\"built on by\",\"from_name\":\"builds on\",\"to_name\":\"built on by\",\"reversed\":true,\"via\":\"bob-cli\"}"
+        }
+      ],
+      "expected_hidden": ["built on by"],
+      "expected_names": { "built on by": "built on by" },
+      "expected_descriptions": {}
+    },
+    {
+      "name": "a reversed rename keeps the target sentence",
+      "events": [
+        {
+          "path": "athena.jsonl",
+          "line": 1,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:01:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.describe\",\"key\":\"builds on\",\"name\":\"builds on\",\"description\":\"It starts from the other task's result.\",\"via\":\"bob-cli\"}"
+        },
+        {
+          "path": "athena.jsonl",
+          "line": 2,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:02:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.describe\",\"key\":\"built on by\",\"name\":\"built on by\",\"description\":\"It reuses the other task's work.\",\"via\":\"bob-cli\"}"
+        },
+        {
+          "path": "athena.jsonl",
+          "line": 3,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:03:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.rename\",\"from\":\"builds on\",\"to\":\"built on by\",\"from_name\":\"builds on\",\"to_name\":\"built on by\",\"reversed\":true,\"via\":\"bob-cli\"}"
+        }
+      ],
+      "expected_hidden": [],
+      "expected_names": { "built on by": "built on by" },
+      "expected_descriptions": { "built on by": "It reuses the other task's work." }
+    },
+    {
+      "name": "a spelling-only rename keeps the sentence",
+      "events": [
+        {
+          "path": "athena.jsonl",
+          "line": 1,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:01:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.describe\",\"key\":\"builds on\",\"name\":\"builds on\",\"description\":\"It starts from the other task's result.\",\"via\":\"bob-cli\"}"
+        },
+        {
+          "path": "athena.jsonl",
+          "line": 2,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:02:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.rename\",\"from\":\"builds on\",\"to\":\"builds on\",\"from_name\":\"builds on\",\"to_name\":\"Builds On\",\"via\":\"bob-cli\"}"
+        }
+      ],
+      "expected_hidden": [],
+      "expected_names": { "builds on": "Builds On" },
+      "expected_descriptions": { "builds on": "It starts from the other task's result." }
+    },
+    {
+      "name": "a pure reversal keeps the sentence",
+      "events": [
+        {
+          "path": "athena.jsonl",
+          "line": 1,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:01:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.describe\",\"key\":\"see\",\"name\":\"see\",\"description\":\"It starts from the other task's result.\",\"via\":\"bob-cli\"}"
+        },
+        {
+          "path": "athena.jsonl",
+          "line": 2,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:02:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.rename\",\"from\":\"see\",\"to\":\"see\",\"from_name\":\"see\",\"to_name\":\"see\",\"reversed\":true,\"via\":\"bob-cli\"}"
+        }
+      ],
+      "expected_hidden": [],
+      "expected_names": { "see": "see" },
+      "expected_descriptions": { "see": "It starts from the other task's result." }
+    },
+    {
+      "name": "describing the old label after a rename describes the old label",
+      "events": [
+        {
+          "path": "athena.jsonl",
+          "line": 1,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:01:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.describe\",\"key\":\"builds on\",\"name\":\"builds on\",\"description\":\"It starts from the other task's result.\",\"via\":\"bob-cli\"}"
+        },
+        {
+          "path": "athena.jsonl",
+          "line": 2,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:02:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.rename\",\"from\":\"builds on\",\"to\":\"reuses\",\"from_name\":\"builds on\",\"to_name\":\"reuses\",\"via\":\"bob-cli\"}"
+        },
+        {
+          "path": "athena.jsonl",
+          "line": 3,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:03:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.describe\",\"key\":\"builds on\",\"name\":\"builds on\",\"description\":\"It reuses the other task's work.\",\"via\":\"bob-cli\"}"
+        }
+      ],
+      "expected_hidden": [],
+      "expected_names": { "builds on": "builds on", "reuses": "reuses" },
+      "expected_descriptions": {
+        "builds on": "It reuses the other task's work.",
+        "reuses": "It starts from the other task's result."
+      }
+    }
+  ],
+  "listing": [
+    {
+      "name": "an unused label is listed only when it is hidden or described",
+      "labels": [
+        { "name": "see", "count": 3 }
+      ],
+      "events": [
+        {
+          "path": "athena.jsonl",
+          "line": 1,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:01:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.describe\",\"key\":\"builds on\",\"name\":\"builds on\",\"description\":\"It starts from the other task's result.\",\"via\":\"bob-cli\"}"
+        },
+        {
+          "path": "athena.jsonl",
+          "line": 2,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:02:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.hide\",\"key\":\"old\",\"name\":\"old\",\"via\":\"bob-cli\"}"
+        },
+        {
+          "path": "athena.jsonl",
+          "line": 3,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:03:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.hide\",\"key\":\"gone\",\"name\":\"gone\",\"via\":\"bob-cli\"}"
+        },
+        {
+          "path": "athena.jsonl",
+          "line": 4,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:04:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.unhide\",\"key\":\"gone\",\"name\":\"gone\",\"via\":\"bob-cli\"}"
+        }
+      ],
+      "expected": [
+        { "key": "see", "name": "see", "count": 3, "hidden": false },
+        {
+          "key": "builds on",
+          "name": "builds on",
+          "count": 0,
+          "hidden": false,
+          "description": "It starts from the other task's result."
+        },
+        { "key": "old", "name": "old", "count": 0, "hidden": true }
+      ]
+    },
+    {
+      "name": "a used label keeps its row and gains its sentence",
+      "labels": [
+        { "name": "See", "count": 2 }
+      ],
+      "events": [
+        {
+          "path": "athena.jsonl",
+          "line": 1,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:01:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.describe\",\"key\":\"see\",\"name\":\"see\",\"description\":\"It starts from the other task's result.\",\"via\":\"bob-cli\"}"
+        }
+      ],
+      "expected": [
+        {
+          "key": "see",
+          "name": "See",
+          "count": 2,
+          "hidden": false,
+          "description": "It starts from the other task's result."
+        }
+      ]
+    },
+    {
+      "name": "describing obsoleted by before its first use lists it",
+      "labels": [],
+      "events": [
+        {
+          "path": "athena.jsonl",
+          "line": 1,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:01:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.describe\",\"key\":\"obsoleted by\",\"name\":\"obsoleted by\",\"description\":\"The other task made it unnecessary, so nobody needs to do it.\",\"via\":\"bob-cli\"}"
+        }
+      ],
+      "expected": [
+        {
+          "key": "obsoleted by",
+          "name": "obsoleted by",
+          "count": 0,
+          "hidden": false,
+          "description": "The other task made it unnecessary, so nobody needs to do it."
+        }
+      ]
+    },
+    {
+      "name": "the labels bob writes carry fixed sentences",
+      "labels": [
+        { "name": "recurred from", "count": 1 },
+        { "name": "recurred to", "count": 1 }
+      ],
+      "events": [],
+      "expected": [
+        {
+          "key": "recurred from",
+          "name": "recurred from",
+          "count": 1,
+          "hidden": false,
+          "description": "The other task is its previous occurrence."
+        },
+        {
+          "key": "recurred to",
+          "name": "recurred to",
+          "count": 1,
+          "hidden": false,
+          "description": "The other task is its next occurrence."
+        }
+      ]
+    }
+  ],
+  "standing": [
+    {
+      "name": "the chain label is fixed",
+      "label": "recurred from",
+      "labels": [
+        { "name": "recurred from", "count": 4 }
+      ],
+      "events": [],
+      "effects": [],
+      "expected": "fixed",
+      "undescribed": false
+    },
+    {
+      "name": "the chain inverse is fixed before any use",
+      "label": "Recurred To",
+      "labels": [],
+      "events": [],
+      "effects": [],
+      "expected": "fixed",
+      "undescribed": false
+    },
+    {
+      "name": "a sentence settles it, whatever the use",
+      "label": "Builds  On:",
+      "labels": [],
+      "events": [
+        {
+          "path": "athena.jsonl",
+          "line": 1,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:01:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.describe\",\"key\":\"builds on\",\"name\":\"builds on\",\"description\":\"It starts from the other task's result.\",\"via\":\"bob-cli\"}"
+        }
+      ],
+      "effects": [],
+      "expected": "described",
+      "undescribed": false
+    },
+    {
+      "name": "obsoleted by described before its first use",
+      "label": "obsoleted by",
+      "labels": [],
+      "events": [
+        {
+          "path": "athena.jsonl",
+          "line": 1,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:01:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.describe\",\"key\":\"obsoleted by\",\"name\":\"obsoleted by\",\"description\":\"It starts from the other task's result.\",\"via\":\"bob-cli\"}"
+        }
+      ],
+      "effects": ["obsoleted by"],
+      "expected": "described",
+      "undescribed": false
+    },
+    {
+      "name": "a hidden label is known and needs no sentence",
+      "label": "old",
+      "labels": [],
+      "events": [
+        {
+          "path": "athena.jsonl",
+          "line": 1,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:01:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.hide\",\"key\":\"old\",\"name\":\"old\",\"via\":\"bob-cli\"}"
+        }
+      ],
+      "effects": [],
+      "expected": "known",
+      "undescribed": false
+    },
+    {
+      "name": "a hidden and described label is described",
+      "label": "old",
+      "labels": [],
+      "events": [
+        {
+          "path": "athena.jsonl",
+          "line": 1,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:01:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.hide\",\"key\":\"old\",\"name\":\"old\",\"via\":\"bob-cli\"}"
+        },
+        {
+          "path": "athena.jsonl",
+          "line": 2,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:02:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.describe\",\"key\":\"old\",\"name\":\"old\",\"description\":\"It starts from the other task's result.\",\"via\":\"bob-cli\"}"
+        }
+      ],
+      "effects": [],
+      "expected": "described",
+      "undescribed": false
+    },
+    {
+      "name": "a configured effect makes an unused label known",
+      "label": "obsoleted by",
+      "labels": [],
+      "events": [],
+      "effects": ["obsoleted by"],
+      "expected": "known",
+      "undescribed": true
+    },
+    {
+      "name": "one link makes a label known",
+      "label": "see",
+      "labels": [
+        { "name": "see", "count": 1 }
+      ],
+      "events": [],
+      "effects": [],
+      "expected": "known",
+      "undescribed": true
+    },
+    {
+      "name": "anything else is new",
+      "label": "builds on",
+      "labels": [
+        { "name": "see", "count": 1 }
+      ],
+      "events": [],
+      "effects": [],
+      "expected": "new",
+      "undescribed": false
+    },
+    {
+      "name": "unhiding an unused label leaves it new",
+      "label": "old",
+      "labels": [],
+      "events": [
+        {
+          "path": "athena.jsonl",
+          "line": 1,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:01:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.hide\",\"key\":\"old\",\"name\":\"old\",\"via\":\"bob-cli\"}"
+        },
+        {
+          "path": "athena.jsonl",
+          "line": 2,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:02:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.unhide\",\"key\":\"old\",\"name\":\"old\",\"via\":\"bob-cli\"}"
+        }
+      ],
+      "effects": [],
+      "expected": "new",
+      "undescribed": false
+    },
+    {
+      "name": "a reversed rename leaves an unused target new",
+      "label": "built on by",
+      "labels": [],
+      "events": [
+        {
+          "path": "athena.jsonl",
+          "line": 1,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:01:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.describe\",\"key\":\"builds on\",\"name\":\"builds on\",\"description\":\"It starts from the other task's result.\",\"via\":\"bob-cli\"}"
+        },
+        {
+          "path": "athena.jsonl",
+          "line": 2,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:02:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.rename\",\"from\":\"builds on\",\"to\":\"built on by\",\"from_name\":\"builds on\",\"to_name\":\"built on by\",\"reversed\":true,\"via\":\"bob-cli\"}"
+        }
+      ],
+      "effects": [],
+      "expected": "new",
+      "undescribed": false
+    }
+  ],
+  "closest": [
+    {
+      "name": "the inverse of an existing label flips direction",
+      "typed": "supersedes",
+      "labels": [
+        { "name": "superseded by", "count": 9 }
+      ],
+      "events": [],
+      "expected": {
+        "label": "superseded by",
+        "key": "superseded by",
+        "reason": "inverse",
+        "flips_direction": true
+      }
+    },
+    {
+      "name": "the inverse is found from the other end too",
+      "typed": "Implemented  by",
+      "labels": [
+        { "name": "implements", "count": 1 }
+      ],
+      "events": [],
+      "expected": {
+        "label": "implements",
+        "key": "implements",
+        "reason": "inverse",
+        "flips_direction": true
+      }
+    },
+    {
+      "name": "an inverse wins over a start and a near spelling",
+      "typed": "implements",
+      "labels": [
+        { "name": "implements it", "count": 9 },
+        { "name": "implement", "count": 9 },
+        { "name": "implemented by", "count": 1 }
+      ],
+      "events": [],
+      "expected": {
+        "label": "implemented by",
+        "key": "implemented by",
+        "reason": "inverse",
+        "flips_direction": true
+      }
+    },
+    {
+      "name": "the start of a label",
+      "typed": "duplicate",
+      "labels": [
+        { "name": "duplicate of", "count": 8 }
+      ],
+      "events": [],
+      "expected": { "label": "duplicate of", "key": "duplicate of", "reason": "start" }
+    },
+    {
+      "name": "the most-used start wins",
+      "typed": "imp",
+      "labels": [
+        { "name": "improves", "count": 2 },
+        { "name": "implemented by", "count": 5 }
+      ],
+      "events": [],
+      "expected": { "label": "implemented by", "key": "implemented by", "reason": "start" }
+    },
+    {
+      "name": "equal starts go to key order",
+      "typed": "imp",
+      "labels": [
+        { "name": "improves", "count": 2 },
+        { "name": "implemented by", "count": 2 }
+      ],
+      "events": [],
+      "expected": { "label": "implemented by", "key": "implemented by", "reason": "start" }
+    },
+    {
+      "name": "two characters are too few for a start",
+      "typed": "im",
+      "labels": [
+        { "name": "implemented by", "count": 5 }
+      ],
+      "events": [],
+      "expected": null
+    },
+    {
+      "name": "three characters allow a start but no near spelling",
+      "typed": "sea",
+      "labels": [
+        { "name": "see", "count": 5 }
+      ],
+      "events": [],
+      "expected": null
+    },
+    {
+      "name": "one edit is near for four or five characters",
+      "typed": "sees",
+      "labels": [
+        { "name": "see", "count": 5 }
+      ],
+      "events": [],
+      "expected": { "label": "see", "key": "see", "reason": "near" }
+    },
+    {
+      "name": "two edits are too many for five characters",
+      "typed": "seeks",
+      "labels": [
+        { "name": "see", "count": 5 }
+      ],
+      "events": [],
+      "expected": null
+    },
+    {
+      "name": "two edits are near for six or more",
+      "typed": "notes frm",
+      "labels": [
+        { "name": "notes from", "count": 4 }
+      ],
+      "events": [],
+      "expected": { "label": "notes from", "key": "notes from", "reason": "near" }
+    },
+    {
+      "name": "a swapped pair counts as two edits",
+      "typed": "ideaf or",
+      "labels": [
+        { "name": "idea for", "count": 4 }
+      ],
+      "events": [],
+      "expected": { "label": "idea for", "key": "idea for", "reason": "near" }
+    },
+    {
+      "name": "three edits are too many",
+      "typed": "notsfrm",
+      "labels": [
+        { "name": "notes from", "count": 4 }
+      ],
+      "events": [],
+      "expected": null
+    },
+    {
+      "name": "the closest spelling wins over the most used",
+      "typed": "verified bye",
+      "labels": [
+        { "name": "verified b", "count": 9 },
+        { "name": "verified by", "count": 1 }
+      ],
+      "events": [],
+      "expected": { "label": "verified by", "key": "verified by", "reason": "near" }
+    },
+    {
+      "name": "equal distances go to the most used",
+      "typed": "fixes a",
+      "labels": [
+        { "name": "fixes b", "count": 1 },
+        { "name": "fixes c", "count": 3 }
+      ],
+      "events": [],
+      "expected": { "label": "fixes c", "key": "fixes c", "reason": "near" }
+    },
+    {
+      "name": "an accented letter is one edit",
+      "typed": "cafe",
+      "labels": [
+        { "name": "café", "count": 1 }
+      ],
+      "events": [],
+      "expected": { "label": "café", "key": "café", "reason": "near" }
+    },
+    {
+      "name": "hidden labels are never offered",
+      "typed": "duplicate",
+      "labels": [
+        { "name": "duplicate of", "count": 8 }
+      ],
+      "events": [
+        {
+          "path": "athena.jsonl",
+          "line": 1,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:01:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.hide\",\"key\":\"duplicate of\",\"name\":\"duplicate of\",\"via\":\"bob-cli\"}"
+        }
+      ],
+      "expected": null
+    },
+    {
+      "name": "fixed labels are never offered",
+      "typed": "recurred",
+      "labels": [
+        { "name": "recurred from", "count": 8 }
+      ],
+      "events": [],
+      "expected": null
+    },
+    {
+      "name": "a described label is offered before its first link",
+      "typed": "obsoletes",
+      "labels": [],
+      "events": [
+        {
+          "path": "athena.jsonl",
+          "line": 1,
+          "body": "{\"v\":1,\"ts\":\"2026-12-23T10:01:00-05:00\",\"host\":\"athena\",\"kind\":\"relation_label.describe\",\"key\":\"obsoleted by\",\"name\":\"obsoleted by\",\"description\":\"It starts from the other task's result.\",\"via\":\"bob-cli\"}"
+        }
+      ],
+      "expected": {
+        "label": "obsoleted by",
+        "key": "obsoleted by",
+        "reason": "inverse",
+        "flips_direction": true
+      }
+    },
+    {
+      "name": "nothing close",
+      "typed": "builds on",
+      "labels": [
+        { "name": "see", "count": 5 }
+      ],
+      "events": [],
+      "expected": null
     }
   ],
   "rank": [

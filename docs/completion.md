@@ -150,9 +150,10 @@ See also the [command catalog protocol](command-catalog.md) (`bob __catalog`).
     `types rename OLD`, and `types split OLD` (`themes` is the legacy alias):
     remembered type names, including hidden ones, grouped `types`. The rename destination `NEW`
     and color `HUE` remain free text.
-  - `relations hide LABEL…`, `relations unhide LABEL…`, and
-    `relations rename OLD NEW`: catalog labels, including hidden ones,
-    grouped `relation labels`, with link counts and hidden-state descriptions.
+  - `relations describe LABEL`, `relations hide LABEL…`,
+    `relations unhide LABEL…`, and `relations rename OLD NEW`: catalog
+    labels, including hidden ones, grouped `relation labels`, with link
+    counts, effects, hidden state, and then what the label means.
     `--inbox-route` remains free text.
   - `query --tasks-note`, `query --origin`, `ready NOTE`,
     `capture-task-id --note-path`: vault notes

@@ -22,7 +22,7 @@ Tasks and projects:
   logs         List and search phrase history from task logs and Gap Notes
   projects     List and sync project notes via their ^prj tasks
   questions    List questions, write their answers, and file them
-  relations    List, hide, unhide, and rename relation labels
+  relations    List, describe, hide, unhide, and rename relation labels
   tags         List the task tags `%o:` and the Task Card can write
   task         Task maintenance: archive, merge, move, reconcile, reroll, split,
                tidy, and more
