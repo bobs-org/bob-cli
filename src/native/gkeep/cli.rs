@@ -24,7 +24,7 @@ pub(crate) fn build_cli() -> ClapCommand {
              note into gkeep_inbox.md, or into the area or project note \
              its #+name tag names, as Obsidian tasks and archive each \
              note in Keep only after its current content is provably in \
-             the vault. A note that also has #sase is a task for an agent, \
+             the vault. A note that also has ## is a task for an agent, \
              and `bob gkeep sync` starts it.",
         )
         .after_help(
@@ -168,7 +168,7 @@ fn pull_command() -> ClapCommand {
 }
 
 fn pull_after_help() -> &'static str {
-    "A note is archived only after its current content is verifiably in the vault: written atomically, fsynced, re-read and parsed, and committed when the vault is a Git worktree. Notes edited in Keep during a pull stay in Keep; the next pull writes the revision. Nothing is ever deleted from Keep. A #+name tag files the note's task in that area or project note, and #sase beside it adds the rest of the note as the task's sase block; a tag Bob can't follow files the task in gkeep_inbox.md with a warning row. Images and drawings are copied to img/ and embedded in the task; a note whose image can't be downloaded right now stays in Keep for the next pull (exit 1), and -I pulls it without images. A note that bob gkeep sync handed to an agent is never imported again: a pull archives it once the agent has started, or once none will, and files only text added after that. With gkeep.sync on, a note tagged for an agent that sync has not taken yet stays in Keep; -i imports it as an ordinary task. URL-only notes are clipped into the reading queue under a #+name tag, a trailing @route, -P/--parent, a TTY prompt, or gkeep_inbox; -R keeps them as tasks instead.\n\nExamples:\n  bob gkeep pull --dry-run\n  bob gkeep pull\n  bob gkeep pull -d\n  bob gkeep pull -n\n  bob gkeep pull -i 3f9c2e1\n  bob gkeep pull -f json\n  bob gkeep pull -I\n  bob gkeep pull -R\n  bob gkeep pull -P sase\n\nEnvironment:\n  BOB_DIR            Bob vault root; defaults to ~/bob\n  BOB_CONFIG_FILE    gkeep config; defaults to ~/.config/bob/config.yml\n  BOB_GKEEP_ADAPTER  adapter executable replacing `uv run --script …`"
+    "A note is archived only after its current content is verifiably in the vault: written atomically, fsynced, re-read and parsed, and committed when the vault is a Git worktree. Notes edited in Keep during a pull stay in Keep; the next pull writes the revision. Nothing is ever deleted from Keep. A #+name tag files the note's task in that area or project note, and with a ## tag the text after it becomes the task's sase block; a tag Bob can't follow files the task in gkeep_inbox.md with a warning row. Images and drawings are copied to img/ and embedded in the task; a note whose image can't be downloaded right now stays in Keep for the next pull (exit 1), and -I pulls it without images. A note that bob gkeep sync handed to an agent is never imported again: a pull archives it once the agent has started, or once none will, and files only text added after that. With gkeep.sync on, a note tagged for an agent that sync has not taken yet stays in Keep; -i imports it as an ordinary task. URL-only notes are clipped into the reading queue under a #+name tag, a trailing @route, -P/--parent, a TTY prompt, or gkeep_inbox; -R keeps them as tasks instead.\n\nExamples:\n  bob gkeep pull --dry-run\n  bob gkeep pull\n  bob gkeep pull -d\n  bob gkeep pull -n\n  bob gkeep pull -i 3f9c2e1\n  bob gkeep pull -f json\n  bob gkeep pull -I\n  bob gkeep pull -R\n  bob gkeep pull -P sase\n\nEnvironment:\n  BOB_DIR            Bob vault root; defaults to ~/bob\n  BOB_CONFIG_FILE    gkeep config; defaults to ~/.config/bob/config.yml\n  BOB_GKEEP_ADAPTER  adapter executable replacing `uv run --script …`"
 }
 
 fn status_command() -> ClapCommand {
@@ -215,18 +215,21 @@ fn status_after_help() -> &'static str {
 fn sync_command() -> ClapCommand {
     ClapCommand::new("sync")
         .about(
-            "Hand Keep notes tagged #sase and #+name to agents, one task \
+            "Hand Keep notes tagged ## and #+name to agents, one task \
              per note",
         )
         .long_about(
-            "Hand Keep notes tagged #sase and #+name to agents, one task \
+            "Hand Keep notes tagged ## and #+name to agents, one task \
              per note.\n\n\
              Each note becomes a task with #agent, a block ID, and its \
              sase block in the area or project note its #+name names. The \
              agent starts from that task. The note stays in Keep until `bob \
              gkeep pull` archives it.\n\n\
+             ## counts at the end of a line or next to another #word, and so \
+             does the Keep label #. Where it could be meant either way, the \
+             note asks.\n\n\
              A note is handed over once, ever, and only after two minutes \
-             without an edit. Shared, pinned, and archived notes are left \
+             without a change. Shared, pinned, and archived notes are left \
              alone, and so is a note that already has a task.\n\n\
              The note's title then shows how far it has got: ⏳ queued, 🤖 \
              started, ⚠️ not launched, or ⚠️ with a tag to fix. Take a mark \

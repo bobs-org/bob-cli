@@ -11,7 +11,7 @@ use chrono::Timelike;
 use regex::Regex;
 
 use super::model::{Attachment, AttachmentKind, KeepNote};
-use crate::native::task_text_escape::escape_child_text;
+use crate::native::task_text_escape::{escape_child_text, escape_tag_hashes};
 use crate::native::{
     agent_tags::{self, AGENT_TAG},
     capture, env as bob_env, task_text_escape,
@@ -431,7 +431,8 @@ fn list_children(note: &KeepNote) -> Vec<(bool, String)> {
 }
 
 /// The `🏷 label, …` child body. Two labels can open and close one code span
-/// between them, so request tags are escaped again once they share a line.
+/// between them, so request tags are escaped again once they share a line. A
+/// label that starts with `#` is only its name, never a tag of the task.
 fn label_child(note: &KeepNote) -> Option<String> {
     let labels = note
         .labels
@@ -439,8 +440,9 @@ fn label_child(note: &KeepNote) -> Option<String> {
         .map(|label| escape_task_text(&normalize_body(label)))
         .collect::<Vec<_>>()
         .join(", ");
+    let labels = agent_tags::escape_request_tags(&labels);
     (!note.labels.is_empty())
-        .then(|| format!("🏷 {}", agent_tags::escape_request_tags(&labels)))
+        .then(|| format!("🏷 {}", escape_tag_hashes(&labels)))
 }
 
 /// Attachment rows as `(nested, body)`: pictures in Keep's order, then one
@@ -623,6 +625,7 @@ mod tests {
             links: Vec::new(),
             created: "2026-09-27T21:14:03Z".to_string(),
             edited: "2026-09-27T21:14:03Z".to_string(),
+            updated: None,
             url: Some(
                 "https://keep.google.com/u/0/#NOTE/note-abc-1".to_string(),
             ),
@@ -946,6 +949,18 @@ mod tests {
              \t- 🏷 errands, weekend",
         );
         assert!(!block.markdown.contains("%%gkeep:"));
+    }
+
+    #[test]
+    fn a_label_that_looks_like_a_tag_is_only_text() {
+        let mut note = test_note();
+        note.labels = ["#grill", "to do", "#plan", "#", "#agent", "a#b"]
+            .map(str::to_string)
+            .to_vec();
+        assert_eq!(
+            label_child(&note).as_deref(),
+            Some("🏷 \\#grill, to do, \\#plan, \\#, \\#agent, a#b")
+        );
     }
 
     #[test]

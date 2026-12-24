@@ -532,7 +532,7 @@ text. Routing a request to a project, privacy, and refusals belong to the
 bridge.
 
 You add the tag yourself, or [`bob gkeep sync`](gkeep.md#sync) files a tagged task
-from a Google Keep note you marked `#sase`;
+from a Google Keep note you tagged `##`;
 [Launch an agent from your phone](guides/launch-an-agent-from-your-phone.md) shows how.
 
 Selection is by lane, never by "not completed" (a cancelled task is not

@@ -48,7 +48,7 @@ fn relay() -> NoteBuilder {
     note(TITLE)
         .id("relay")
         .url(URL)
-        .text("#sase #+dev\nCheck the runbook first.")
+        .text("## #+dev\nCheck the runbook first.")
         .created("2026-12-22T08:00:00Z")
 }
 
@@ -283,14 +283,14 @@ fn is(state: &str, why: &str) -> (String, String) {
 #[test]
 fn a_note_is_not_taken_while_it_is_typed() {
     let drill = Drill::new("typing", vec![relay().text("")]);
-    drill.edit("14:00", None, "#sase #+de");
+    drill.edit("14:00", None, "## #+de");
     assert_eq!(drill.state("14:01"), is("waiting", "recent_edit"));
-    drill.edit("14:02", None, "#sase #+dev\nCheck the");
+    drill.edit("14:02", None, "## #+dev\nCheck the");
     assert_eq!(drill.state("14:03"), is("waiting", "recent_edit"));
     assert_eq!(drill.title(), TITLE);
     assert!(tasks(drill.athena()).is_empty());
 
-    drill.edit("14:04", None, "#sase #+dev\nCheck the runbook first.");
+    drill.edit("14:04", None, "## #+dev\nCheck the runbook first.");
     assert_eq!(drill.state("14:06").0, "handed_over");
     assert_eq!(drill.state("14:11").0, "queued");
     drill.settle();
@@ -300,6 +300,67 @@ fn a_note_is_not_taken_while_it_is_typed() {
         dev.contains("\n\t```sase\n\tCheck the runbook first.\n\t```\n"),
         "{dev}"
     );
+}
+
+/// The two ways Bryan tags a note on his phone. Keep makes a label of every
+/// hashtag he picks, and leaves out its first `#`.
+#[test]
+fn a_typed_tag_and_a_label_start_the_same_agent() {
+    for (way, text) in [
+        ("typed", "- Some note..\n\n#+sase #grill #plan ##"),
+        ("label", "- Some note..\n\n#+sase #grill #plan"),
+    ] {
+        let foobar = note("foobar")
+            .id("relay")
+            .url(URL)
+            .text(text)
+            .label("#")
+            .label("+sase")
+            .label("grill")
+            .label("plan")
+            .created("2026-12-22T08:00:00Z");
+        let drill = Drill::new(way, vec![foobar]);
+        let athena = drill.athena();
+        drill.mac().write("sase.md", BOB);
+        drill.settle();
+        assert_eq!(drill.state("14:00").0, "handed_over", "{way}");
+        drill.settle();
+
+        let filed = athena.read("sase.md");
+        let (_, task) = filed.split_once("## Tasks\n").expect("tasks");
+        let (line, children) =
+            task.trim_start().split_once('\n').expect("children");
+        assert!(line.starts_with("- [ ] #task foobar #agent [💡]"), "{line}");
+        assert!(line.ends_with(" ^foobar"), "{way}: {line}");
+        assert_eq!(
+            children, "\t```sase\n\t#grill #plan\n\t```\n\t- Some note..\n",
+            "{way}"
+        );
+        let requests_now = requests(athena);
+        assert_eq!(requests_now.len(), 1, "{way}: {requests_now:#?}");
+        let block = &requests_now[0]["sase_block"];
+        assert_eq!(block["text"], "#grill #plan", "{way}");
+        assert_eq!(block["diagnostics"], json!([]), "{way}");
+
+        // Labels come and go after that. The agent is started once.
+        for labels in [
+            json!(["+sase", "grill", "plan"]),
+            json!([]),
+            json!(["#", "+sase", "+dev", "research"]),
+        ] {
+            drill
+                .keep
+                .edit_note("relay", |note| note["labels"] = labels.clone());
+            assert_eq!(drill.state("14:05").0, "queued", "{way}: {labels}");
+        }
+        drill.settle();
+        assert_eq!(requests(athena), requests_now, "{way}");
+        for host in drill.hosts() {
+            assert_eq!(tasks(host).len(), 1, "{way}, {}", host.name);
+            assert_eq!(receipts(host).len(), 1, "{way}, {}", host.name);
+        }
+        drill.assert_quiet();
+    }
 }
 
 /// A sync on athena that dies after `step`. The vault sync of the next minute
@@ -523,7 +584,7 @@ fn a_note_that_a_mac_imported_never_starts_an_agent() {
 
 #[test]
 fn a_wrong_project_is_on_the_title_until_it_is_fixed() {
-    let drill = Drill::new("problem", vec![relay().text("#sase #+dv Go")]);
+    let drill = Drill::new("problem", vec![relay().text("## #+dv Go")]);
     let wrong = "⚠️ No project \"dv\" — Rotate the relay key";
     assert_eq!(drill.state("14:00"), is("problem", "unknown_project"));
     assert_eq!(drill.title(), wrong);
@@ -531,7 +592,7 @@ fn a_wrong_project_is_on_the_title_until_it_is_fixed() {
     assert_eq!(left["state"], "problem");
     assert_eq!(left["action"], "leave");
 
-    drill.edit("14:04", None, "#sase #+dev Go");
+    drill.edit("14:04", None, "## #+dev Go");
     assert_eq!(drill.state("14:05"), is("waiting", "recent_edit"));
     assert_eq!(drill.title(), wrong);
     assert_eq!(drill.state("14:10").0, "handed_over");
@@ -552,7 +613,7 @@ fn text_from_after_the_handoff_becomes_a_revised_task() {
     let drill = Drill::new("revised", vec![relay()]);
     let (mac, athena) = (drill.mac(), drill.athena());
     assert_eq!(drill.state("14:00").0, "handed_over");
-    drill.edit("14:01", None, "#sase #+dev\nAnd the pager.");
+    drill.edit("14:01", None, "## #+dev\nAnd the pager.");
     assert_eq!(drill.state("14:05").0, "queued");
     drill.settle();
     assert_eq!(drill.pull(mac, &[], "14:06")["action"], "leave");
@@ -585,7 +646,7 @@ fn text_from_after_the_handoff_becomes_a_revised_task() {
 fn an_agent_on_apollo_marks_the_title_from_athena() {
     let drill = Drill::new(
         "apollo",
-        vec![relay().text("#sase #+tailnet #@apollo #plan Check it.")],
+        vec![relay().text("## #+tailnet #@apollo #plan Check it.")],
     );
     let (athena, apollo) = (drill.athena(), &drill.fleet.apollo);
     assert_eq!(drill.state("14:00").0, "handed_over");
@@ -632,11 +693,11 @@ fn some_notes_never_start_an_agent() {
         tagged("started-copy", started),
         note("How the tags work")
             .id("quoted")
-            .text("End a note with `#sase #+dev`, and #agent does the rest.")
+            .text("End a note with `## #+dev`, and #agent does the rest.")
             .build(),
         note("Try the tags")
             .id("apart")
-            .text("#sase starts an agent.\nIt runs in #+dev then.")
+            .text("With ## in it, a note starts an agent.\nIt runs in #+dev then.")
             .build(),
     ];
     // Keep lost track of who has the first one, which counts as shared.
@@ -676,7 +737,7 @@ fn some_notes_never_start_an_agent() {
         ("pinned", TITLE),
         ("queued-copy", QUEUED),
         ("started-copy", started),
-        ("apart", "⚠️ Put #sase and #+dev together — Try the tags"),
+        ("apart", "⚠️ Put ## and #+dev together — Try the tags"),
     ] {
         let note = find(&notes, id);
         assert_eq!(note["content"]["title"], title, "{id}");

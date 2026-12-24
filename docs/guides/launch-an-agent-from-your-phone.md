@@ -28,32 +28,49 @@ Obsidian. Check the project before you type anything you would not publish.
 
 ## 1. Tag the note
 
-Write the task first, and put the tags after it:
+Write the task first. Then name its project, add the agent's instructions, and end
+with `##`:
 
 ```text
 Rotate the relay key
 Last done in June.
-#sase #+tailnet #@apollo #plan Check the runbook first.
+#+tailnet #@apollo #plan Check the runbook first. ##
 ```
 
 | Tag | Meaning |
 | --- | --- |
-| `#sase` | An agent does this |
+| `##` | An agent does this |
 | `#+tailnet` | The area or project the task belongs to: its file name or one of its `project_name_aliases` |
 | `#@apollo` | The machine the agent runs on. Leave it out for the default one |
 
-Keep the tags together, in any order. What comes before them is the task: the first
-line names it, and the rest become its notes. What comes after them is the agent's
-recipe, copied exactly. Here that is `#plan Check the runbook first.`
+What comes before `#+tailnet` is the task: the first line names it, and the rest
+become its notes. What comes after it is the agent's recipe, without the tags. Here
+that is `#plan Check the runbook first.`
 
-Keep labels named `sase`, `+tailnet`, and `@apollo` work as well. With labels only,
-the whole note is the task.
+Put `##` at the end of a line or next to another `#word`. A line such as `## Goals` is
+a heading and starts nothing. When Bob can't tell which one you mean, he asks on the
+note's title. Write macros with one `#`, so `#plan` and not `##plan`.
+
+**Keep labels work as well.** Keep makes one when you pick a hashtag from its list, and
+names it without the first `#`:
+
+| You type | Label in Keep |
+| --- | --- |
+| `##` | `#` |
+| `#+tailnet` | `+tailnet` |
+| `#@apollo` | `@apollo` |
+| `#plan` | `plan` |
+
+A tag counts whether it is in the text, a label, or both. A macro that is only a label
+goes to the front of the recipe. If the project is only a label, the whole note is the
+task.
 
 ## 2. Leave the note alone for two minutes
 
-Bob takes a note when nobody has edited it for two minutes, so it does not matter
-that you type slowly. Expect a running agent about 15 minutes after you stop typing,
-and nearly 30 when the queue is busy.
+Bob takes a note when nothing in it has changed for two minutes, so it does not matter
+that you type slowly. Add the `##` or its label last, when the rest is ready. Expect a
+running agent about 15 minutes after you stop typing, and nearly 30 when the queue is
+busy.
 
 To hold a draft for longer, pin the note. Bob leaves a pinned note alone until you
 unpin it. A note you share with somebody never starts an agent.
@@ -104,8 +121,8 @@ bob gkeep sync -d
 without doing it. After a reboot, run `bob gkeep list` there once in a terminal, so
 that the Keep token is unlocked.
 
-**You changed your mind about the agent.** Before `⏳`, remove `#sase` from the note. After
-`⏳`, close the task in Obsidian or remove its `#agent`.
+**You changed your mind about the agent.** Before `⏳`, remove `##` from the note, and
+the label `#` if it has one. After `⏳`, close the task in Obsidian or remove its `#agent`.
 
 **You want the task without the agent.** Get the note's `REF` from `bob gkeep list` and
 import it by name:

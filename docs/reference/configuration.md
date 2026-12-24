@@ -362,7 +362,7 @@ Flag, key, then default. See [Meeting notes](../meeting-notes.md).
 | `gkeep.target` | Vault-relative `.md` path without `..` | `gkeep_inbox.md` | Destination for tasks without a `#+name`. |
 | `gkeep.timeout_secs` | Positive integer | `300` | Adapter timeout in seconds. |
 | `gkeep.check_interval` | `Nm` or `Nh` from `5m` to `24h`, or `off` (or `false`) | `30m` | Cache age at which `bob gkeep status -r` re-checks Keep; `off` stops automatic checks. |
-| `gkeep.sync` | `off` or `on` | `off` | Whether `bob gkeep sync` hands `#sase` notes to agents. |
+| `gkeep.sync` | `off` or `on` | `off` | Whether `bob gkeep sync` hands `##` notes to agents. |
 | `gkeep.marks` | `off` or `on` | `on` | Whether `sync` puts [marks on titles](../gkeep.md#title-marks). |
 
 `BOB_GKEEP_ADAPTER` replaces the adapter. See the

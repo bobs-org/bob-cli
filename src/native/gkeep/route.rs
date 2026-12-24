@@ -356,6 +356,7 @@ mod tests {
             links: Vec::new(),
             created: "2026-12-23T21:14:03Z".to_string(),
             edited: "2026-12-23T21:14:03Z".to_string(),
+            updated: None,
             url: None,
             marked: None,
         }
@@ -417,13 +418,13 @@ mod tests {
         for (text, label, machine, recipe) in [
             ("#+DEV", "dev.md", None, None),
             ("#+tailnet", "dev.md", None, None),
-            ("#sase #+dev Go", "dev.md", None, Some("Go")),
-            ("#sase #+bob #@Apollo", "bob.md", Some("apollo"), Some("")),
+            ("## #+dev Go", "dev.md", None, Some("Go")),
+            ("## #+bob #@Apollo", "bob.md", Some("apollo"), Some("")),
             // An alias has to reach SASE, in the vault's own spelling.
-            ("#sase #+tailnet Go", "dev.md", None, Some("+Tailnet Go")),
-            ("#sase #+tailnet +x Go", "dev.md", None, Some("+x Go")),
+            ("## #+tailnet Go", "dev.md", None, Some("+Tailnet Go")),
+            ("## #+tailnet +x Go", "dev.md", None, Some("+x Go")),
             // `sase_project:` already names this one.
-            ("#sase #+bob-cli Go", "bob.md", None, Some("Go")),
+            ("## #+bob-cli Go", "bob.md", None, Some("Go")),
         ] {
             let to = resolve(text, two_machines()).expect(text);
             assert_eq!(to.parent.label, label, "{text}");
@@ -456,13 +457,13 @@ mod tests {
                 "project_name_aliases",
             ),
             (
-                "#sase #+bob #@apolo",
+                "## #+bob #@apolo",
                 UnknownMachine,
                 "No machine \"apolo\"",
                 "did you mean apollo?",
             ),
             (
-                "#sase #+bob #@zeus",
+                "## #+bob #@zeus",
                 UnknownMachine,
                 "No machine \"zeus\"",
                 "the machines are athena, apollo",
@@ -481,12 +482,12 @@ mod tests {
             (MachinesPin::Unset, "agents.machines"),
             (machines("agents:\n  machines: apollo\n"), "config.yml"),
         ] {
-            let problem = resolve("#sase #+bob #@apollo", pin.clone())
+            let problem = resolve("## #+bob #@apollo", pin.clone())
                 .expect_err("no such machine");
             assert_eq!(problem.kind, TagProblemKind::UnknownMachine);
             assert!(problem.hint.contains(hint), "{}", problem.hint);
             // A note that names no machine does not care.
-            assert!(resolve("#sase #+bob", pin).is_ok());
+            assert!(resolve("## #+bob", pin).is_ok());
         }
     }
 
@@ -502,11 +503,8 @@ mod tests {
                 _ => None,
             }
         };
-        assert_eq!(
-            kind("#sase #+zzz", ""),
-            Some(TagProblemKind::UnknownProject)
-        );
-        assert_eq!(kind("#sase #+bob", ""), Some(TagProblemKind::NoTask));
+        assert_eq!(kind("## #+zzz", ""), Some(TagProblemKind::UnknownProject));
+        assert_eq!(kind("## #+bob", ""), Some(TagProblemKind::NoTask));
         assert_eq!(kind("Plain", "Fix it"), None);
     }
 
@@ -530,7 +528,7 @@ mod tests {
             (some("dev.md"), "Now".into(), String::new())
         );
         assert_eq!(
-            shape("Now\n#sase #+tailnet #plan\n\nGo"),
+            shape("Now\n## #+tailnet #plan\n\nGo"),
             (
                 some("dev.md"),
                 "Now".into(),
@@ -539,7 +537,7 @@ mod tests {
         );
         // No recipe and no machine leave nothing to keep.
         assert_eq!(
-            shape("Now #sase #+dev"),
+            shape("Now ## #+dev"),
             (some("dev.md"), "Now".into(), String::new())
         );
         // A problem keeps the tags and says why, without adding a tag.

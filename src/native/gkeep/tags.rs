@@ -1,19 +1,28 @@
-//! The Keep tag group: `#sase`, `#+name`, and `#@machine` (pure).
+//! The Keep tags: `##`, `#+name`, and `#@machine` (pure).
 //!
 //! This is the one reader of those tags. It decides which words are tags,
 //! where a note's task ends and its recipe starts, and which notes ask a
 //! question instead of filing. It never touches the vault: naming a real
 //! note or machine is [`super::route`]'s job.
 //!
-//! The title, the body, and the checklist items are read as one text, one
-//! per line. A *group* is a run of tags with only whitespace between them.
-//! Text before the group is the task; text after it is the recipe, copied
-//! exactly. A real Keep label counts as the same tag and belongs to the
-//! whole note, so labels never have to sit beside anything.
+//! `##` says *whether* an agent runs, and the first `#+name` says *where* the
+//! recipe starts. The title, the body, and the checklist items are read as one
+//! text, one per line. What comes before the `#+name` is the task, and what
+//! comes after it is the recipe, both without Bob's own tags. A real Keep label
+//! counts as the same tag. Keep names a label after its hashtag without the
+//! first `#`, so `##` is the label `#`.
 //!
-//! Without `#sase` there is no agent, so there is no recipe and no machine:
-//! the group is only the `#+name`, a `#@machine` stays ordinary text, and
-//! everything around the group is the task.
+//! A typed tag only *counts* at the end of its line or beside another
+//! `#word`, so a pasted `## Goals` starts nothing. Where a `##` could mean
+//! either, the note asks.
+//!
+//! SASE's macros stay SASE's business. Bob knows the shape of a macro's name
+//! and never which macros there are: he only sees to it that one typed beside
+//! his tags, or set as a label, reaches the recipe.
+//!
+//! Without `##` there is no agent, so there is no recipe and no machine: a
+//! `#@machine` stays ordinary text, and everything around the `#+name` is the
+//! task.
 
 use std::{borrow::Cow, ops::Range};
 
@@ -22,7 +31,10 @@ use serde_json::{json, Value};
 use super::marks::Mark;
 use super::model::{AttachmentKind, KeepContent, KeepItem, KeepNote};
 use super::render::{is_normalized_blank, strip_bullet_marker};
-use crate::native::capture::is_route_token;
+use crate::native::{
+    capture::is_route_token,
+    markdown::{closes_fence, fence_marker},
+};
 
 /// What one note's tags say.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,12 +44,13 @@ pub(super) enum TagRead {
     Plain { agent: bool, hint: Option<String> },
     /// The tags agree; only the names are still unchecked.
     Tagged(NoteTags),
-    /// The tags contradict each other.
+    /// The tags contradict each other, or could mean two things. `agent` is
+    /// also set when it is unclear whether the note asks for one.
     Problem { agent: bool, problem: TagProblem },
 }
 
 impl TagRead {
-    /// Whether the note has `#sase`: it asks for an agent.
+    /// Whether the note asks for an agent, or may be meant to.
     pub(super) fn agent(&self) -> bool {
         match self {
             Self::Plain { agent, .. } | Self::Problem { agent, .. } => *agent,
@@ -49,19 +62,23 @@ impl TagRead {
 /// One note's tags, with the note split around them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct NoteTags {
-    /// `#sase`: the task is for an agent.
+    /// `##`: the task is for an agent.
     pub(super) agent: bool,
     /// The `#+name`, as typed.
     pub(super) project: String,
     /// The `#@machine`, as typed. Only with `agent`.
     pub(super) machine: Option<String>,
-    /// The note without its tag group and recipe.
+    /// The note without its tags and recipe.
     task: KeepContent,
-    /// Everything after the group, exactly as typed. Empty without `agent`.
+    /// Everything after the `#+name` but Bob's tags, as typed. Empty without
+    /// `agent`.
     recipe: String,
-    /// The recipe starts below the tags instead of beside them.
+    /// The recipe starts below the `#+name` instead of beside it.
     recipe_below: bool,
-    /// Labels that are not tags.
+    /// Macros from in front of the `#+name` and from labels. They lead the
+    /// recipe.
+    macros: Vec<String>,
+    /// Labels that are neither tags nor in the recipe.
     labels: Vec<String>,
     /// Nothing names the task, and no picture stands in for a name.
     pub(super) untitled: bool,
@@ -70,8 +87,8 @@ pub(super) struct NoteTags {
 }
 
 impl NoteTags {
-    /// `note` as the renderer should see it: without the tag group, the
-    /// recipe, or the labels that were tags.
+    /// `note` as the renderer should see it: without the tags, the recipe, or
+    /// the labels that say the same.
     pub(super) fn task_note(&self, note: &KeepNote) -> KeepNote {
         KeepNote {
             content: self.task.clone(),
@@ -80,20 +97,41 @@ impl NoteTags {
         }
     }
 
-    /// The recipe, led by `+project` when one is given and the recipe does
-    /// not already start with a `+`.
+    /// The recipe. A `+project` leads it, because SASE takes one nowhere
+    /// else: the one that was typed there, or `project`. The macros from
+    /// elsewhere in the note come next.
     pub(super) fn recipe(&self, project: Option<&str>) -> String {
-        match project {
-            Some(project) if !self.recipe.trim_start().starts_with('+') => {
-                let gap = match (self.recipe.is_empty(), self.recipe_below) {
-                    (true, _) => "",
-                    (false, true) => "\n",
-                    (false, false) => " ",
-                };
-                format!("+{project}{gap}{}", self.recipe)
+        let (typed, rest) = self.recipe.split_at(leading_project(&self.recipe));
+        let mut lead = match project {
+            Some(project) if typed.is_empty() => format!("+{project}"),
+            _ => typed.to_string(),
+        };
+        for name in &self.macros {
+            if !lead.is_empty() {
+                lead.push(' ');
             }
-            _ => self.recipe.clone(),
+            lead.push_str(name);
         }
+        let gap = match (typed.is_empty(), self.recipe_below) {
+            // What follows a typed `+project` still has its own gap.
+            (false, _) => "",
+            _ if lead.is_empty() || rest.is_empty() => "",
+            (true, true) => "\n",
+            (true, false) => " ",
+        };
+        format!("{lead}{gap}{rest}")
+    }
+}
+
+/// Where the `+project` that leads `recipe` ends, or 0 without one.
+fn leading_project(recipe: &str) -> usize {
+    let word = recipe.trim_start_matches(is_gap);
+    let start = recipe.len() - word.len();
+    let end = word.find(is_gap).unwrap_or(word.len());
+    if end > 1 && word.starts_with('+') {
+        start + end
+    } else {
+        0
     }
 }
 
@@ -107,6 +145,8 @@ pub(super) enum TagProblemKind {
     TwoProjects,
     TwoMachines,
     Apart,
+    /// `##grill`, which SASE does not read as the macro `#grill`.
+    DoubleHash,
     UnknownMachine,
     NoTask,
     /// The tags are fine, but the note was filed before they were added.
@@ -123,6 +163,7 @@ impl TagProblemKind {
             Self::TwoProjects => "two_projects",
             Self::TwoMachines => "two_machines",
             Self::Apart => "apart",
+            Self::DoubleHash => "double_hash",
             Self::UnknownMachine => "unknown_machine",
             Self::NoTask => "no_task",
             Self::AlreadyTask => "already_task",
@@ -167,10 +208,11 @@ impl TagProblem {
     }
 }
 
-/// One tag word.
+/// One of Bob's tags.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tag<'a> {
-    Sase,
+    /// `##`: start an agent.
+    Launch,
     Project(&'a str),
     Machine(&'a str),
 }
@@ -178,9 +220,18 @@ enum Tag<'a> {
 impl<'a> Tag<'a> {
     /// The tag `word` is, when the whole word is one.
     fn parse(word: &'a str) -> Option<Self> {
-        let rest = word.strip_prefix('#')?;
-        if rest.eq_ignore_ascii_case("sase") {
-            return Some(Self::Sase);
+        Self::without_hash(word.strip_prefix('#')?)
+    }
+
+    /// The tag a Keep label is, with or without its leading `#`.
+    fn from_label(label: &'a str) -> Option<Self> {
+        let label = label.trim();
+        Self::parse(label).or_else(|| Self::without_hash(label))
+    }
+
+    fn without_hash(rest: &'a str) -> Option<Self> {
+        if rest == "#" {
+            return Some(Self::Launch);
         }
         let named = |sigil| {
             rest.strip_prefix(sigil).filter(|name| is_route_token(name))
@@ -190,153 +241,302 @@ impl<'a> Tag<'a> {
             .or_else(|| named('@').map(Self::Machine))
     }
 
-    /// The tag a Keep label is, with or without its leading `#`.
-    fn from_label(label: &'a str) -> Option<Self> {
-        let label = label.trim();
-        Self::parse(label).or_else(|| {
-            if label.eq_ignore_ascii_case("sase") {
-                return Some(Self::Sase);
-            }
-            let named = |sigil| {
-                label
-                    .strip_prefix(sigil)
-                    .filter(|name| is_route_token(name))
-            };
-            named('+')
-                .map(Self::Project)
-                .or_else(|| named('@').map(Self::Machine))
-        })
+    fn project(self) -> Option<&'a str> {
+        match self {
+            Self::Project(name) => Some(name),
+            Self::Launch | Self::Machine(_) => None,
+        }
     }
 
-    fn kind(self) -> Kind {
+    fn machine(self) -> Option<&'a str> {
         match self {
-            Self::Sase => Kind::Sase,
-            Self::Project(_) => Kind::Project,
-            Self::Machine(_) => Kind::Machine,
+            Self::Machine(name) => Some(name),
+            Self::Launch | Self::Project(_) => None,
         }
     }
 }
 
-/// The three kinds of tag, in the order a message names them.
+/// What a word can be to Bob. All but `Text` are a `#word`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
-    Sase,
-    Project,
-    Machine,
+enum Shape<'a> {
+    Tag(Tag<'a>),
+    /// `#name` or `#!name`, with or without arguments. Holds the name.
+    Macro(&'a str),
+    /// `##name`, `##+name`, or `##@name`. Holds it without the hashes and
+    /// arguments.
+    Doubled(&'a str),
+    Text,
 }
 
-const KINDS: [Kind; 3] = [Kind::Sase, Kind::Project, Kind::Machine];
-
-/// A run of tags and its place in the joined text.
-#[derive(Debug)]
-struct Group<'a> {
-    range: Range<usize>,
-    tags: Vec<Tag<'a>>,
-}
-
-impl Group<'_> {
-    fn holds(&self, kinds: &[Kind]) -> bool {
-        kinds
-            .iter()
-            .all(|kind| self.tags.iter().any(|tag| tag.kind() == *kind))
+impl<'a> Shape<'a> {
+    fn parse(word: &'a str) -> Self {
+        let tag = Tag::parse(word).map(Self::Tag);
+        tag.or_else(|| doubled_name(word).map(Self::Doubled))
+            .or_else(|| {
+                let rest = word.strip_prefix('#')?;
+                let name = macro_name(rest.strip_prefix('!').unwrap_or(rest));
+                (!name.is_empty()).then_some(Self::Macro(name))
+            })
+            .unwrap_or(Self::Text)
     }
+}
+
+/// `grill` in `##grill(deep)`, and `+bob` in `##+bob`.
+fn doubled_name(word: &str) -> Option<&str> {
+    let rest = word.strip_prefix("##")?;
+    let name = rest.strip_prefix(['+', '@']).unwrap_or(rest);
+    let sigil = rest.len() - name.len();
+    let length = if sigil == 0 {
+        macro_name(name).len()
+    } else {
+        let is_name = |character: char| {
+            character.is_ascii_alphanumeric() || matches!(character, '_' | '-')
+        };
+        name.find(|character| !is_name(character))
+            .unwrap_or(name.len())
+    };
+    (length > 0).then(|| &rest[..sigil + length])
+}
+
+/// The macro name that `text` starts with: SASE's `[A-Za-z_][A-Za-z0-9_]*`,
+/// with `/` between parts. Empty when there is none.
+fn macro_name(text: &str) -> &str {
+    let mut end = 0;
+    let mut part = 0;
+    loop {
+        let rest = &text.as_bytes()[part..];
+        let starts = rest
+            .first()
+            .is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_');
+        if !starts {
+            return &text[..end];
+        }
+        let name = |byte: &&u8| byte.is_ascii_alphanumeric() || **byte == b'_';
+        end = part + rest.iter().take_while(name).count();
+        if text.as_bytes().get(end) != Some(&b'/') {
+            return &text[..end];
+        }
+        part = end + 1;
+    }
+}
+
+/// The macro a Keep label stands for: a label named `plan` is `#plan`.
+/// `Work` and `to do` are only labels.
+fn label_macro(label: &str) -> Option<&str> {
+    let label = label.trim();
+    let is_macro = !label.is_empty()
+        && macro_name(label) == label
+        && !label.contains(|character: char| character.is_ascii_uppercase());
+    is_macro.then_some(label)
+}
+
+/// The macro that a label was meant to be when `##grill` was typed: Keep
+/// names it `#grill`.
+fn doubled_label(label: &str) -> Option<&str> {
+    let name = label.trim().strip_prefix('#')?;
+    (!name.is_empty() && macro_name(name) == name).then_some(name)
+}
+
+/// One word of the joined text.
+#[derive(Debug)]
+struct Word<'a> {
+    range: Range<usize>,
+    line: usize,
+    /// It opens its line.
+    first: bool,
+    /// It ends its line.
+    last: bool,
+    shape: Shape<'a>,
+    /// It is a tag in a place where Bob takes it for one.
+    counts: bool,
+    /// It is in an unbroken run of `#words` with a tag that counts.
+    beside: bool,
+}
+
+impl<'a> Word<'a> {
+    fn tag(&self) -> Option<Tag<'a>> {
+        match self.shape {
+            Shape::Tag(tag) => Some(tag),
+            Shape::Macro(_) | Shape::Doubled(_) | Shape::Text => None,
+        }
+    }
+
+    fn project(&self) -> Option<&'a str> {
+        self.tag().and_then(Tag::project)
+    }
+}
+
+/// Every word in `text`. Nothing inside a closed code fence is a `#word`.
+fn read_words(text: &str) -> Vec<Word<'_>> {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let fenced = closed_fences(&lines);
+    let mut words: Vec<Word> = Vec::new();
+    for (number, line) in lines.iter().enumerate() {
+        let in_fence = fenced.iter().any(|fence| fence.contains(&number));
+        let opens = words.len();
+        for word in line.split(is_gap).filter(|word| !word.is_empty()) {
+            let start = word.as_ptr() as usize - text.as_ptr() as usize;
+            words.push(Word {
+                range: start..start + word.len(),
+                line: number,
+                first: words.len() == opens,
+                last: false,
+                shape: if in_fence {
+                    Shape::Text
+                } else {
+                    Shape::parse(word)
+                },
+                counts: false,
+                beside: false,
+            });
+        }
+        if let Some(word) = words[opens..].last_mut() {
+            word.last = true;
+        }
+    }
+
+    // The first `#+name` counts wherever it is. Any other tag counts at the
+    // end of its line or beside another `#word`.
+    if let Some(word) = words.iter_mut().find(|word| word.project().is_some()) {
+        word.counts = true;
+    }
+    for run in words.chunk_by_mut(|left, right| {
+        left.line == right.line
+            && left.shape != Shape::Text
+            && right.shape != Shape::Text
+    }) {
+        let together = run.len() > 1;
+        for word in &mut *run {
+            word.counts |= word.tag().is_some() && (together || word.last);
+        }
+        let beside = run.iter().any(|word| word.counts);
+        for word in run {
+            word.beside = beside;
+        }
+    }
+    words
+}
+
+/// The lines of every closed code fence, its marker lines included. A fence
+/// that nothing closes is ordinary text.
+fn closed_fences(lines: &[&str]) -> Vec<Range<usize>> {
+    let mut fences: Vec<Range<usize>> = Vec::new();
+    let mut number = 0;
+    while number < lines.len() {
+        let close = fence_marker(lines[number]).and_then(|open| {
+            (number + 1..lines.len())
+                .find(|later| closes_fence(lines[*later], open))
+        });
+        let next = close.unwrap_or(number) + 1;
+        if close.is_some() {
+            fences.push(number..next);
+        }
+        number = next;
+    }
+    fences
 }
 
 /// Read one note's tags.
 pub(super) fn read(note: &KeepNote) -> TagRead {
     let text = Joined::new(&note.content);
+    let words = read_words(&text.text);
     let labels: Vec<Tag> = note
         .labels
         .iter()
         .filter_map(|label| Tag::from_label(label))
         .collect();
-    let words = tag_words(&text.text);
-    let every = || words.iter().map(|(_, tag)| *tag).chain(labels.clone());
+    let every = || {
+        words
+            .iter()
+            .filter_map(Word::tag)
+            .chain(labels.iter().copied())
+    };
+    let counting = || {
+        let typed = words.iter().filter(|word| word.counts);
+        typed.filter_map(Word::tag).chain(labels.iter().copied())
+    };
 
-    let agent = every().any(|tag| tag == Tag::Sase);
-    let machines = distinct(every().filter_map(|tag| match tag {
-        Tag::Machine(name) => Some(name),
-        _ => None,
-    }));
+    let agent = counting().any(|tag| tag == Tag::Launch);
+    let machines = distinct(every().filter_map(Tag::machine));
     let idle_machine = machines
         .first()
         .filter(|_| !agent)
-        .map(|name| format!("#@{name} needs #sase"));
-    let projects = distinct(every().filter_map(|tag| match tag {
-        Tag::Project(name) => Some(name),
-        _ => None,
-    }));
-    let problem = |problem| TagRead::Problem { agent, problem };
+        .map(|name| format!("#@{name} needs ##"));
+    let projects = distinct(every().filter_map(Tag::project));
     let Some(project) = projects.first() else {
         let hint = if agent {
-            Some("#sase needs #+project".to_string())
+            Some("## needs #+project".to_string())
         } else {
             idle_machine
         };
         return TagRead::Plain { agent, hint };
     };
+
+    let unclear = !agent && words.iter().any(|word| is_unclear(word, &words));
+    let problem = |kind, title: String, hint: String| TagRead::Problem {
+        agent: agent || unclear,
+        problem: TagProblem::new(kind, title, hint),
+    };
     if projects.len() > 1 {
-        return problem(TagProblem::new(
+        return problem(
             TagProblemKind::TwoProjects,
-            "Two projects",
+            "Two projects".to_string(),
             format!("keep one of {}", listed("#+", &projects)),
-        ));
+        );
+    }
+    if unclear {
+        return problem(
+            TagProblemKind::Apart,
+            format!("Put ## and #+{project} together"),
+            "to start an agent, end a line with ## or add the Keep label #"
+                .to_string(),
+        );
     }
     if agent && machines.len() > 1 {
-        return problem(TagProblem::new(
+        return problem(
             TagProblemKind::TwoMachines,
-            "Two machines",
+            "Two machines".to_string(),
             format!("keep one of {}", listed("#@", &machines)),
-        ));
+        );
+    }
+    if let Some(machine) = machines.first()
+        && agent
+        && !counting().any(|tag| tag.machine().is_some())
+    {
+        return problem(
+            TagProblemKind::Apart,
+            format!("Put ## and #@{machine} together"),
+            format!(
+                "end a line with #@{machine}, or add the Keep label @{machine}"
+            ),
+        );
+    }
+    if agent && let Some((title, hint)) = double_hash(&words, &note.labels) {
+        return problem(TagProblemKind::DoubleHash, title, hint);
     }
 
-    // Only an agent needs a machine, so without `#sase` it is just text.
-    let is_tag = |tag: &Tag| agent || tag.kind() == Kind::Project;
-    let groups = tag_groups(&text.text, &words, is_tag);
-    let labeled = |kind: Kind| labels.iter().any(|tag| tag.kind() == kind);
-    let group = match main_group(&groups, labeled) {
-        Ok(group) => group.map(|group| group.range.clone()),
-        Err((left, right)) => {
-            let spell = |kind| match kind {
-                Kind::Sase => "#sase".to_string(),
-                Kind::Project => format!("#+{project}"),
-                Kind::Machine => {
-                    format!("#@{}", machines.first().unwrap_or(&""))
-                }
-            };
-            return problem(TagProblem::new(
-                TagProblemKind::Apart,
-                format!("Put {} and {} together", spell(left), spell(right)),
-                "put the tags side by side, or make them Keep labels",
-            ));
+    let parts = if agent {
+        Parts::for_agent(note, &text, &words)
+    } else {
+        Parts {
+            task: match project_run(&words) {
+                Some(run) => text.without(&run),
+                None => note.content.clone(),
+            },
+            ..Parts::default()
         }
     };
-
-    let mut task;
-    let mut recipe = String::new();
-    let mut recipe_below = false;
-    match &group {
-        None => task = note.content.clone(),
-        Some(group) if agent => {
-            task = text.before(group.start);
-            (recipe, recipe_below) = text.after(group.end);
-            if is_blank(&task) {
-                task = KeepContent {
-                    title: recipe_name(&recipe).unwrap_or_default(),
-                    text: String::new(),
-                    items: Vec::new(),
-                };
-            }
-        }
-        Some(group) => task = text.without(group),
-    }
-    let untitled = is_blank(&task)
+    let untitled = is_blank(&parts.task)
         && !note.attachments.iter().any(|attachment| {
             matches!(
                 attachment.kind,
                 AttachmentKind::Image | AttachmentKind::Drawing
             )
         });
+    let is_used = |label: &str| match Tag::from_label(label) {
+        Some(tag) => agent || tag.project().is_some(),
+        None => agent && label_macro(label).is_some(),
+    };
     TagRead::Tagged(NoteTags {
         agent,
         project: (*project).to_string(),
@@ -344,13 +544,14 @@ pub(super) fn read(note: &KeepNote) -> TagRead {
             .first()
             .filter(|_| agent)
             .map(|name| (*name).to_string()),
-        task,
-        recipe,
-        recipe_below,
+        task: parts.task,
+        recipe: parts.recipe,
+        recipe_below: parts.recipe_below,
+        macros: parts.macros,
         labels: note
             .labels
             .iter()
-            .filter(|label| !Tag::from_label(label).is_some_and(|t| is_tag(&t)))
+            .filter(|label| !is_used(label))
             .cloned()
             .collect(),
         untitled,
@@ -358,8 +559,132 @@ pub(super) fn read(note: &KeepNote) -> TagRead {
     })
 }
 
+/// Whether `word` is a `##` that does not count and could still be meant as
+/// a tag. One that opens a line is a heading, unless a `#+name` is on it.
+fn is_unclear(word: &Word, words: &[Word]) -> bool {
+    let named = |line| {
+        words
+            .iter()
+            .any(|word| word.line == line && word.project().is_some())
+    };
+    word.tag() == Some(Tag::Launch)
+        && !word.counts
+        && !(word.first && !named(word.line))
+}
+
+/// Where the first typed `#+name` is. It splits the note.
+fn split_word<'w, 'a>(words: &'w [Word<'a>]) -> Option<&'w Word<'a>> {
+    words.iter().find(|word| word.project().is_some())
+}
+
+/// The first `#+name`, and every repeat of it that follows right after.
+fn project_run(words: &[Word]) -> Option<Range<usize>> {
+    let from = words.iter().position(|word| word.project().is_some())?;
+    let repeats = words[from..].iter();
+    let last = repeats.take_while(|word| word.project().is_some()).last()?;
+    Some(words[from].range.start..last.range.end)
+}
+
+/// The title and hint for a `##name` where a macro was meant: in the recipe,
+/// beside Bob's tags, or as a Keep label.
+fn double_hash(words: &[Word], labels: &[String]) -> Option<(String, String)> {
+    let split = split_word(words).map(|word| word.range.start);
+    let typed = words.iter().find_map(|word| match word.shape {
+        Shape::Doubled(name)
+            if word.beside
+                || split.is_some_and(|split| split < word.range.start) =>
+        {
+            Some(name)
+        }
+        _ => None,
+    });
+    let labels: Vec<&str> = labels
+        .iter()
+        .filter_map(|label| doubled_label(label))
+        .collect();
+    let name = typed.or(labels.first().copied())?;
+    let hint = match (typed.is_some(), labels.contains(&name)) {
+        (true, false) => "take one # off".to_string(),
+        (true, true) => {
+            format!("take one # off, and rename the Keep label to {name}")
+        }
+        (false, _) => format!("rename the Keep label to {name}"),
+    };
+    Some((format!("Write #{name}, not ##{name}"), hint))
+}
+
+/// A tagged note, taken apart. Only a note for an agent has more than a task.
+#[derive(Debug, Default)]
+struct Parts {
+    task: KeepContent,
+    recipe: String,
+    recipe_below: bool,
+    macros: Vec<String>,
+}
+
+impl Parts {
+    /// Split a note for an agent at its first `#+name`, and leave Bob's tags
+    /// out on both sides. When `#+name` is only a label, all the text is the
+    /// task.
+    fn for_agent(note: &KeepNote, text: &Joined, words: &[Word]) -> Self {
+        let split = split_word(words).map(|word| word.range.clone());
+        let task_end = split.as_ref().map_or(text.text.len(), |at| at.start);
+        let leads = |word: &&Word| {
+            matches!(word.shape, Shape::Macro(_))
+                && word.beside
+                && word.range.start < task_end
+        };
+        let mut macros: Vec<String> = words
+            .iter()
+            .filter(leads)
+            .map(|word| text.text[word.range.clone()].to_string())
+            .collect();
+        let known: Vec<&str> = words
+            .iter()
+            .filter(|word| leads(word) || word.range.start > task_end)
+            .filter_map(|word| match word.shape {
+                Shape::Macro(name) => Some(name),
+                _ => None,
+            })
+            .collect();
+        macros.extend(
+            note.labels
+                .iter()
+                .filter_map(|label| label_macro(label))
+                .filter(|name| !known.contains(name))
+                .map(|name| format!("#{name}")),
+        );
+
+        let cuts: Vec<Range<usize>> = words
+            .iter()
+            .filter(|word| word.counts || leads(word))
+            .map(|word| word.range.clone())
+            .collect();
+        let mut task = if cuts.is_empty() {
+            note.content.clone()
+        } else {
+            text.before(task_end, &cuts)
+        };
+        let (recipe, recipe_below) =
+            split.map_or_else(Default::default, |at| text.after(at.end, &cuts));
+        if is_blank(&task) {
+            task = KeepContent {
+                title: recipe_name(&recipe).unwrap_or_default(),
+                ..KeepContent::default()
+            };
+        }
+        Self {
+            task,
+            recipe,
+            recipe_below,
+            macros,
+        }
+    }
+}
+
 /// The note a link clip is read from: without its tags, which name the
-/// clip's parent. `None` for a `#sase` note, which is always a task.
+/// clip's parent. `None` for a note that asks for an agent, or may: it is
+/// always a task.
 pub(super) fn link_note(note: &KeepNote) -> Option<Cow<'_, KeepNote>> {
     match read(note) {
         TagRead::Tagged(tags) => {
@@ -369,83 +694,6 @@ pub(super) fn link_note(note: &KeepNote) -> Option<Cow<'_, KeepNote>> {
             (!agent).then_some(Cow::Borrowed(note))
         }
     }
-}
-
-/// The group that splits the note: the first one holding every kind of tag
-/// typed in it. A kind that is also a real label may sit elsewhere, so
-/// labels settle what the typed tags leave apart. `None` means the labels
-/// say it all and the whole text is the task. The error names the first
-/// two kinds that sit apart.
-fn main_group<'g, 'a>(
-    groups: &'g [Group<'a>],
-    labeled: impl Fn(Kind) -> bool,
-) -> Result<Option<&'g Group<'a>>, (Kind, Kind)> {
-    let together =
-        |kinds: &[Kind]| groups.iter().find(|group| group.holds(kinds));
-    let typed: Vec<Kind> = KINDS
-        .into_iter()
-        .filter(|kind| together(&[*kind]).is_some())
-        .collect();
-    if typed.is_empty() {
-        return Ok(None);
-    }
-    if let Some(group) = together(&typed) {
-        return Ok(Some(group));
-    }
-    let unlabeled: Vec<Kind> =
-        typed.into_iter().filter(|kind| !labeled(*kind)).collect();
-    if unlabeled.is_empty() {
-        return Ok(None);
-    }
-    if let Some(group) = together(&unlabeled) {
-        return Ok(Some(group));
-    }
-    let pairs = unlabeled.iter().enumerate().flat_map(|(index, left)| {
-        unlabeled[index + 1..]
-            .iter()
-            .map(move |right| (*left, *right))
-    });
-    let mut pairs = pairs.collect::<Vec<_>>();
-    // Three kinds can sit together two by two and still never all at once.
-    let apart = pairs
-        .iter()
-        .position(|(left, right)| together(&[*left, *right]).is_none())
-        .unwrap_or(0);
-    Err(pairs.swap_remove(apart))
-}
-
-/// Every tag word in `text` with its place.
-fn tag_words(text: &str) -> Vec<(Range<usize>, Tag<'_>)> {
-    text.split(is_gap)
-        .filter_map(|word| {
-            let start = word.as_ptr() as usize - text.as_ptr() as usize;
-            Some((start..start + word.len(), Tag::parse(word)?))
-        })
-        .collect()
-}
-
-/// Runs of accepted tags with nothing but gaps between them.
-fn tag_groups<'a>(
-    text: &str,
-    words: &[(Range<usize>, Tag<'a>)],
-    is_tag: impl Fn(&Tag) -> bool,
-) -> Vec<Group<'a>> {
-    let mut groups: Vec<Group<'a>> = Vec::new();
-    for (range, tag) in words.iter().filter(|(_, tag)| is_tag(tag)) {
-        match groups.last_mut() {
-            Some(group)
-                if text[group.range.end..range.start].chars().all(is_gap) =>
-            {
-                group.range.end = range.end;
-                group.tags.push(*tag);
-            }
-            _ => groups.push(Group {
-                range: range.clone(),
-                tags: vec![*tag],
-            }),
-        }
-    }
-    groups
 }
 
 /// Whitespace, or a zero-width character the renderer drops.
@@ -522,17 +770,55 @@ impl<'a> Joined<'a> {
         &self.text[start..end]
     }
 
-    /// The note's fields up to `end`, without items that end up blank.
-    fn before(&self, end: usize) -> KeepContent {
+    /// `field` clipped to `kept`, without the `cuts` in it. A line that held
+    /// nothing but cuts goes with them. The line that `kept` starts on stays,
+    /// so what comes after it is still seen to be below it.
+    fn cut(
+        &self,
+        field: &Range<usize>,
+        kept: &Range<usize>,
+        cuts: &[Range<usize>],
+    ) -> String {
+        let mut start = field.start.clamp(kept.start, kept.end);
+        let mut lines = Vec::new();
+        for line in self.clip(field, kept).split('\n') {
+            let end = start + line.len();
+            let mut left: Option<String> = None;
+            let mut from = start;
+            for cut in cuts
+                .iter()
+                .filter(|cut| start <= cut.start && cut.end <= end)
+            {
+                let piece = &self.text[from..cut.start];
+                left = Some(close_cut(left, piece));
+                from = cut.end;
+            }
+            if left.is_none() {
+                lines.push(line.to_string());
+            } else {
+                let line = close_cut(left, &self.text[from..end]);
+                if start == kept.start || !is_normalized_blank(&line) {
+                    lines.push(line);
+                }
+            }
+            start = end + 1;
+        }
+        lines.join("\n")
+    }
+
+    /// The note's fields up to `end` without the `cuts`, and without items
+    /// that end up blank.
+    fn before(&self, end: usize, cuts: &[Range<usize>]) -> KeepContent {
         let kept = 0..end;
+        let cut = |field| trim_end(&self.cut(field, &kept, cuts)).to_string();
         KeepContent {
-            title: trim_end(self.clip(&self.title, &kept)).to_string(),
-            text: trim_end(self.clip(&self.body, &kept)).to_string(),
+            title: cut(&self.title),
+            text: cut(&self.body),
             items: self
                 .items
                 .iter()
                 .map(|(range, item)| KeepItem {
-                    text: trim_end(self.clip(range, &kept)).to_string(),
+                    text: cut(range),
                     ..(*item).clone()
                 })
                 .filter(|item| !is_normalized_blank(&item.text))
@@ -540,25 +826,25 @@ impl<'a> Joined<'a> {
         }
     }
 
-    /// The recipe from `start` on, and whether it starts on a later line.
-    /// Items that begin after `start` become checklist lines.
-    fn after(&self, start: usize) -> (String, bool) {
+    /// The recipe from `start` on without the `cuts`, and whether it starts
+    /// on a later line. Items that begin after `start` become checklist lines.
+    fn after(&self, start: usize, cuts: &[Range<usize>]) -> (String, bool) {
         let kept = start..self.text.len();
         let mut pieces = Vec::new();
         for field in [&self.title, &self.body] {
-            let text = self.clip(field, &kept);
+            let text = self.cut(field, &kept, cuts);
             let holds_start = field.start <= start && start <= field.end;
-            if holds_start || !is_normalized_blank(text) {
-                pieces.push(text.to_string());
+            if holds_start || !is_normalized_blank(&text) {
+                pieces.push(text);
             }
         }
         for (range, item) in &self.items {
-            let text = self.clip(range, &kept);
+            let text = self.cut(range, &kept, cuts);
             if range.start < start {
                 if range.end >= start {
-                    pieces.push(text.to_string());
+                    pieces.push(text);
                 }
-            } else if !is_normalized_blank(text) {
+            } else if !is_normalized_blank(&text) {
                 pieces.push(format!(
                     "{}- [{}] {text}",
                     if item.indented { "  " } else { "" },
@@ -569,7 +855,7 @@ impl<'a> Joined<'a> {
         let joined = pieces.join("\n");
         let recipe = trim_end(&joined);
         let text_start = recipe.len() - recipe.trim_start_matches(is_gap).len();
-        // Beside the tags, the gap is a separator. Below them, a line's own
+        // Beside the tag, the gap is a separator. Below it, a line's own
         // indentation is part of what was typed.
         match recipe[..text_start].rfind('\n') {
             Some(newline) => (recipe[newline + 1..].to_string(), true),
@@ -577,7 +863,7 @@ impl<'a> Joined<'a> {
         }
     }
 
-    /// The note's fields with `group` cut out of them.
+    /// The note's fields with one run of `#+name` cut out of them.
     fn without(&self, group: &Range<usize>) -> KeepContent {
         let cut = |field: &Range<usize>| {
             if field.end < group.start || group.end < field.start {
@@ -606,6 +892,21 @@ impl<'a> Joined<'a> {
 
 fn trim_end(text: &str) -> &str {
     text.trim_end_matches(is_gap)
+}
+
+/// Join what is left of a line with the text behind the next cut, at most one
+/// space apart. The line keeps its indentation.
+fn close_cut(left: Option<String>, piece: &str) -> String {
+    let Some(left) = left else {
+        return piece.to_string();
+    };
+    let before = trim_end(&left);
+    let after = piece.trim_start_matches(is_gap);
+    match (before.is_empty(), after.is_empty()) {
+        (true, _) => format!("{left}{after}"),
+        (false, true) => before.to_string(),
+        (false, false) => format!("{before} {after}"),
+    }
 }
 
 /// Join what surrounded a removed group with at most one space.
@@ -717,6 +1018,7 @@ mod tests {
             links: Vec::new(),
             created: "2026-12-23T21:14:03Z".to_string(),
             edited: "2026-12-23T21:14:03Z".to_string(),
+            updated: None,
             url: None,
             marked: None,
         }
@@ -762,118 +1064,353 @@ mod tests {
         }
     }
 
-    /// One agent note: `(title, body)`, then the task's title and text, the
-    /// machine, and the recipe.
-    type AgentCase = (
-        (&'static str, &'static str),
-        (&'static str, &'static str),
-        Option<&'static str>,
-        &'static str,
-    );
+    /// A note as the plan's tables write it: the first line is the title.
+    fn keep(text: &str, labels: &[&str]) -> KeepNote {
+        let (title, body) = text.split_once('\n').unwrap_or((text, ""));
+        labeled(title, body, labels)
+    }
 
+    /// What Bob makes of a note, in a few words.
+    #[derive(Debug, PartialEq, Eq)]
+    enum Outcome {
+        /// `(project, machine, task, recipe)`.
+        Agent(String, Option<String>, String, String),
+        /// `(project, task)`.
+        Filed(String, String),
+        Asks(String),
+        Plain(Option<String>),
+    }
+
+    fn agent(project: &str, task: &str, recipe: &str) -> Outcome {
+        Outcome::Agent(project.into(), None, task.into(), recipe.into())
+    }
+
+    fn on(machine: &str, project: &str, task: &str, recipe: &str) -> Outcome {
+        let machine = Some(machine.to_string());
+        Outcome::Agent(project.into(), machine, task.into(), recipe.into())
+    }
+
+    fn filed(project: &str, task: &str) -> Outcome {
+        Outcome::Filed(project.into(), task.into())
+    }
+
+    fn asks(title: &str) -> Outcome {
+        Outcome::Asks(title.into())
+    }
+
+    /// The task's title and text, one line apart, without the blank end that
+    /// a filed note keeps.
+    fn task_text(tags: &NoteTags) -> String {
+        let KeepContent { title, text, .. } = &tags.task;
+        let fields = [title.as_str(), text.as_str()];
+        let fields = fields.into_iter().filter(|field| !field.is_empty());
+        fields.collect::<Vec<_>>().join("\n").trim_end().to_string()
+    }
+
+    fn outcome(note: &KeepNote) -> Outcome {
+        match read(note) {
+            TagRead::Tagged(tags) if tags.agent => Outcome::Agent(
+                tags.project.clone(),
+                tags.machine.clone(),
+                task_text(&tags),
+                tags.recipe(None),
+            ),
+            TagRead::Tagged(tags) => {
+                assert_eq!((&tags.machine, &*tags.recipe(None)), (&None, ""));
+                Outcome::Filed(tags.project.clone(), task_text(&tags))
+            }
+            TagRead::Problem { problem, agent } => {
+                assert!(agent, "{problem:?} is for a sync to put on the title");
+                assert!(!problem.hint.is_empty());
+                Outcome::Asks(problem.title)
+            }
+            TagRead::Plain { hint, .. } => Outcome::Plain(hint),
+        }
+    }
+
+    /// The labels Keep makes of `foobar`'s hashtags.
+    const FOUR: &[&str] = &["#", "+sase", "grill", "plan"];
+
+    /// With macros between the tags, no run of words holds them all. Labels
+    /// for every tag must not turn that into an empty recipe.
     #[test]
-    fn agent_notes_split_into_a_task_and_a_recipe() {
-        let cases: &[AgentCase] = &[
-            // The plan's own example.
+    fn macros_between_the_tags_reach_the_recipe() {
+        let task = "foobar\n- Some note..";
+        let first = format!("{task}\n\n#+sase #grill #plan ##");
+        let second = format!("{task}\n\n#+sase #grill #plan");
+        for (text, labels) in [
+            (first.as_str(), FOUR),
+            (first.as_str(), &[]),
+            (second.as_str(), FOUR),
+            (task, FOUR),
+        ] {
+            let note = keep(text, labels);
+            assert_eq!(
+                outcome(&note),
+                agent("sase", task, "#grill #plan"),
+                "{text:?} {labels:?}"
+            );
+            assert!(tagged(&note).task_note(&note).labels.is_empty());
+        }
+        // Without the label `#`, nobody asked for an agent.
+        let note = keep(&second, &FOUR[1..]);
+        let whole = format!("{task}\n\n#grill #plan");
+        assert_eq!(outcome(&note), filed("sase", &whole));
+        assert_eq!(tagged(&note).task_note(&note).labels, ["grill", "plan"]);
+    }
+
+    /// Every other row of the plan's table, in its order.
+    #[test]
+    fn the_rules_read_every_example_of_the_plan() {
+        let cases: &[(&str, &[&str], Outcome)] = &[
             (
-                (
-                    "",
-                    "Rotate the relay key\nLast done in June.\n#sase #+bob #@apollo #plan Check the runbook first.",
+                "Fix\n## #+tailnet #@apollo #plan Check first.",
+                &[],
+                on("apollo", "tailnet", "Fix", "#plan Check first."),
+            ),
+            (
+                "Fix\n#+sase #plan #@apollo ##",
+                &[],
+                on("apollo", "sase", "Fix", "#plan"),
+            ),
+            (
+                "Fix ##\nIt pages twice.\n#+sase #plan",
+                &[],
+                agent("sase", "Fix\nIt pages twice.", "#plan"),
+            ),
+            (
+                "Fix\n#+sase #plan\n##\nGo on.",
+                &[],
+                agent("sase", "Fix", "#plan\nGo on."),
+            ),
+            (
+                "Fix\n#+sase #plan\n## Details\nCheck X",
+                &["#"],
+                agent("sase", "Fix", "#plan\n## Details\nCheck X"),
+            ),
+            (
+                "Design\n## Goals\nShip it\n#+bob",
+                &[],
+                filed("bob", "Design\n## Goals\nShip it"),
+            ),
+            (
+                "Use ## instead of the old tag\n#+sase",
+                &[],
+                asks("Put ## and #+sase together"),
+            ),
+            (
+                "Use ## instead of the old tag\n#+sase",
+                &["#"],
+                agent("sase", "Use ## instead of the old tag", ""),
+            ),
+            (
+                "## Fix the pager #+sase",
+                &[],
+                asks("Put ## and #+sase together"),
+            ),
+            (
+                "Rename\n#+bob-cli ##grill ##plan",
+                &["#", "+bob-cli", "#grill", "#plan"],
+                asks("Write #grill, not ##grill"),
+            ),
+            (
+                "Fix\n#grill #plan #+sase ##",
+                &[],
+                agent("sase", "Fix", "#grill #plan"),
+            ),
+            (
+                "Fix\n#grill #plan #+sase ##",
+                FOUR,
+                agent("sase", "Fix", "#grill #plan"),
+            ),
+            ("Fix\n#plan ##", &["+sase"], agent("sase", "Fix", "#plan")),
+            (
+                "Reboot #@Apollo first\n#+bob ##",
+                &[],
+                asks("Put ## and #@Apollo together"),
+            ),
+            (
+                "Fix\n#+bob +sase Go ##",
+                &["plan"],
+                agent("bob", "Fix", "+sase #plan Go"),
+            ),
+            (
+                "Fix\n#+bob #research_swarm:: look into this ##",
+                &["research_swarm"],
+                agent("bob", "Fix", "#research_swarm:: look into this"),
+            ),
+            (
+                "Fix\n#+bob go ##",
+                &["Work", "to do", "plan"],
+                agent("bob", "Fix", "#plan go"),
+            ),
+            (
+                "#+bob #plan Speed up the import. ##",
+                &[],
+                agent(
+                    "bob",
+                    "Speed up the import.",
+                    "#plan Speed up the import.",
                 ),
-                ("", "Rotate the relay key\nLast done in June."),
-                Some("apollo"),
-                "#plan Check the runbook first.",
-            ),
-            // Any order, any case, any whitespace, several lines.
-            (
-                ("Fix it", "#+bob\n#@Apollo\t#SASE"),
-                ("Fix it", ""),
-                Some("Apollo"),
-                "",
-            ),
-            // The title and the body are one text.
-            (("Fix it #sase", "#+bob go"), ("Fix it", ""), None, "go"),
-            (
-                ("Fix it #sase #+bob #plan", "Then ship it."),
-                ("Fix it", ""),
-                None,
-                "#plan\nThen ship it.",
-            ),
-            // The recipe keeps its lines, blanks, and indentation.
-            (
-                ("Fix it", "#sase #+bob\n\n    code\n\n  more \n"),
-                ("Fix it", ""),
-                None,
-                "    code\n\n  more",
-            ),
-            // A repeated tag changes nothing.
-            (
-                ("Fix it", "#sase #+bob #+BOB #sase go"),
-                ("Fix it", ""),
-                None,
-                "go",
-            ),
-            // A lone tag in prose does not hide the group that has them all.
-            (
-                ("Make #sase notes faster", "#sase #+bob go"),
-                ("Make #sase notes faster", ""),
-                None,
-                "go",
-            ),
-            // The first full group splits the note; the recipe is opaque.
-            (
-                ("Fix it", "#sase #+bob Test #sase #+bob again"),
-                ("Fix it", ""),
-                None,
-                "Test #sase #+bob again",
-            ),
-            // Nothing before the group: the recipe's first prose names it.
-            (
-                ("", "#sase #+bob #plan Speed up the import.\nMore."),
-                ("Speed up the import.", ""),
-                None,
-                "#plan Speed up the import.\nMore.",
             ),
             (
-                ("#sase #+bob", "%model(opus, sonnet) #!go\n# Speed it up"),
-                ("Speed it up", ""),
-                None,
-                "%model(opus, sonnet) #!go\n# Speed it up",
+                "Fix\n#sase #+bob #plan",
+                &[],
+                filed("bob", "Fix\n#sase #plan"),
             ),
             (
-                ("", "#sase #+bob +sase - see #123 first"),
-                ("- see #123 first", ""),
-                None,
-                "+sase - see #123 first",
+                "Tell them ##",
+                &[],
+                Outcome::Plain(Some("## needs #+project".into())),
             ),
+            // The one false alarm: the price of "anywhere".
             (
-                ("", "#sase #+bob\n- #plan\n- Speed it up"),
-                ("Speed it up", ""),
-                None,
-                "- #plan\n- Speed it up",
-            ),
-            // A zero-width character is not part of a tag.
-            (
-                ("Fix it", "\u{200B}#sase\u{FEFF} #+bob go"),
-                ("Fix it", ""),
-                None,
-                "go",
+                "Explain ##\nto people using #+bob",
+                &[],
+                agent("bob", "Explain\nto people using", ""),
             ),
         ];
-        for ((title, text), task, machine, recipe) in cases {
-            let tags = tagged(&note(title, text));
-            let label = format!("{title:?} / {text:?}");
-            assert!(tags.agent, "{label}");
-            assert_eq!(tags.project.to_ascii_lowercase(), "bob", "{label}");
-            assert_eq!(tags.machine.as_deref(), *machine, "{label}");
-            assert_eq!(
-                (tags.task.title.as_str(), tags.task.text.as_str()),
-                *task,
-                "{label}"
-            );
-            assert_eq!(tags.recipe(None), *recipe, "{label}");
-            assert!(!tags.untitled, "{label}");
-            assert_eq!(tags.hint, None, "{label}");
+        for (text, labels, expected) in cases {
+            let label = format!("{text:?} {labels:?}");
+            assert_eq!(&outcome(&keep(text, labels)), expected, "{label}");
+        }
+        let note = keep("Fix\n#+bob go ##", &["Work", "to do", "plan"]);
+        assert_eq!(tagged(&note).task_note(&note).labels, ["Work", "to do"]);
+    }
+
+    #[test]
+    fn a_typed_tag_counts_by_its_place() {
+        for (text, expected) in [
+            // At the end of a line, or beside any `#word`.
+            ("Fix #+bob\nGo ##", agent("bob", "Fix", "Go")),
+            ("Fix #+bob\n## #!go now", agent("bob", "Fix", "#!go now")),
+            (
+                "Fix #+bob\nSee #ideas ## now",
+                agent("bob", "Fix", "See #ideas now"),
+            ),
+            // `#123` and ordinary words are not `#words`.
+            (
+                "Fix #+bob\nSee #123 ## now",
+                asks("Put ## and #+bob together"),
+            ),
+            (
+                "Fix #+bob\nSee this ## now",
+                asks("Put ## and #+bob together"),
+            ),
+            // Punctuation and code make it ordinary text.
+            (
+                "Fix #+bob\nSee `##` ##. ###",
+                filed("bob", "Fix\nSee `##` ##. ###"),
+            ),
+            // A heading is only that, unless the `#+name` is on its line.
+            ("Fix #+bob\n  ## Goals", filed("bob", "Fix\n  ## Goals")),
+            ("Fix\n## Go to #+bob now", asks("Put ## and #+bob together")),
+            // Once one `##` asks for an agent, the others are text.
+            (
+                "Fix the ## tag\n#+bob go ##",
+                agent("bob", "Fix the ## tag", "go"),
+            ),
+            // The first `#+name` counts anywhere, a repeat where `##` would.
+            (
+                "Fix\nin #+bob now\nand #+BOB too\n#+bob ##",
+                agent("bob", "Fix\nin", "now\nand #+BOB too"),
+            ),
+            // One machine that counts is enough.
+            (
+                "Move #@apollo off\n#+bob ## #@apollo",
+                on("apollo", "bob", "Move #@apollo off", ""),
+            ),
+            // Any case, any whitespace, and no zero-width characters.
+            ("Fix\n#@Apollo\t#+bob\t##", on("Apollo", "bob", "Fix", "")),
+            (
+                "Fix\n\u{200B}##\u{FEFF} #+bob go",
+                agent("bob", "Fix", "go"),
+            ),
+            ("Fix\n#+bob go\u{200B}##", agent("bob", "Fix", "go")),
+        ] {
+            assert_eq!(outcome(&keep(text, &[])), expected, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn the_rest_of_the_note_is_copied_exactly() {
+        for (text, task, recipe) in [
+            // The recipe keeps its lines, blanks, and indentation.
+            (
+                "Fix\n## #+bob\n\n    code\n\n  more \n",
+                "Fix",
+                "    code\n\n  more",
+            ),
+            ("Fix\n#+bob ##\n\tcode", "Fix", "\tcode"),
+            ("Fix\n#+bob\n##\n  code", "Fix", "  code"),
+            (
+                "Fix\n#+bob\n  #@apollo #plan\n  go ##",
+                "Fix",
+                "  #plan\n  go",
+            ),
+            // A gap closes to one space, and a line of tags goes as a whole.
+            (
+                "Fix  it #ideas ##  now\n\n#@apollo ##\nPlease\n#+bob",
+                "Fix  it now\n\nPlease",
+                "#ideas",
+            ),
+            (
+                "Fix\n#+bob a  b #ideas ##\t#@apollo c\n## #@apollo\n\nd",
+                "Fix",
+                "a  b #ideas c\n\nd",
+            ),
+            // Macros in front of the tags keep their arguments.
+            (
+                "Fix\n#gh:me/repo #model+ #+bob ##\nGo",
+                "Fix",
+                "#gh:me/repo #model+\nGo",
+            ),
+            // Away from the tags they are words of the task.
+            ("Fix #plan b\n#+bob ##", "Fix #plan b", ""),
+        ] {
+            let tags = tagged(&keep(text, &[]));
+            assert!(tags.agent, "{text:?}");
+            // An empty line in the title would hide a line that was lost.
+            let task_text = format!("{}\n{}", tags.task.title, tags.task.text);
+            assert_eq!(task_text.trim_end(), task, "{text:?}");
+            assert_eq!(tags.recipe(None), recipe, "{text:?}");
+        }
+        // With no typed `#+name`, all of the note is the task.
+        let source = labeled("Fix", " It pages. \n\n", &["#", "+bob"]);
+        assert_eq!(tagged(&source).task, source.content);
+    }
+
+    #[test]
+    fn nothing_in_a_closed_code_fence_is_a_tag() {
+        let fence = "```\n#@apollo ##\n##grill #+dev\n```";
+        for (text, expected) in [
+            (
+                format!("Fix\n{fence}\n#+bob ##"),
+                agent("bob", &format!("Fix\n{fence}"), ""),
+            ),
+            (
+                format!("Fix\n#+bob ##\n{fence}"),
+                agent("bob", "Fix", fence),
+            ),
+            (
+                format!("Fix\n{fence}\n#+bob"),
+                filed("bob", &format!("Fix\n{fence}")),
+            ),
+            (format!("Fix\n{fence}"), Outcome::Plain(None)),
+            // A label names the macro even when a fence shows it.
+            (
+                "Fix\n~~~ ##\n#plan\n~~~\n#+bob ##".to_string(),
+                agent("bob", "Fix\n~~~ ##\n#plan\n~~~", "#plan"),
+            ),
+            // Nothing closes this one, so it is ordinary text.
+            (
+                "Fix\n#+bob go\n```\n#@apollo ##".to_string(),
+                on("apollo", "bob", "Fix", "go\n```"),
+            ),
+        ] {
+            let labels: &[&str] =
+                if text.contains("~~~") { &["plan"] } else { &[] };
+            assert_eq!(outcome(&keep(&text, labels)), expected, "{text}");
         }
     }
 
@@ -884,8 +1421,10 @@ mod tests {
             (("Buy #+dev screws", "M4"), ("Buy screws", "M4")),
             (("#+dev", "Buy screws\n  M4"), ("", "Buy screws\n  M4")),
             (("", "One\n#+dev\nTwo"), ("", "One\n\nTwo")),
-            // Without `#sase` there is no recipe to split off.
+            (("", "One #+dev \n #+DEV\nTwo"), ("", "One\nTwo")),
+            // Without `##` there is no recipe to split off.
             (("Buy", "#+dev #plan it"), ("Buy", "#plan it")),
+            (("Buy", "#+dev ##plan"), ("Buy", "##plan")),
         ] {
             let tags = tagged(&note(title, text));
             assert!(!tags.agent);
@@ -904,14 +1443,14 @@ mod tests {
         let tags = tagged(&note("Buy screws", "#+dev #@apollo"));
         assert_eq!(tags.machine, None);
         assert_eq!(tags.task.text, "#@apollo");
-        assert_eq!(tags.hint.as_deref(), Some("#@apollo needs #sase"));
+        assert_eq!(tags.hint.as_deref(), Some("#@apollo needs ##"));
         // Two machines are no problem when nothing runs.
         let tags = tagged(&note("Compare #@apollo and #@athena", "#+dev"));
         assert_eq!(tags.task.title, "Compare #@apollo and #@athena");
     }
 
     #[test]
-    fn a_link_is_read_without_its_tags_and_never_beside_sase() {
+    fn a_link_is_read_without_its_tags_and_never_for_an_agent() {
         let link = "https://example.com/post";
         let read = |note: &KeepNote| {
             link_note(note).map(|note| note.content.text.clone())
@@ -924,9 +1463,10 @@ mod tests {
         let two = format!("{link} #+dev #+bob");
         assert_eq!(read(&note("", &two)), Some(two.clone()));
         for agent in [
-            note("", &format!("{link} #sase #+dev")),
-            labeled("", link, &["sase"]),
-            labeled("", link, &["sase", "+dev", "+bob"]),
+            note("", &format!("{link} ## #+dev")),
+            note("", &format!("{link} ## maybe #+dev")),
+            labeled("", link, &["#"]),
+            labeled("", link, &["#", "+dev", "+bob"]),
         ] {
             assert_eq!(read(&agent), None, "{agent:?}");
         }
@@ -936,18 +1476,20 @@ mod tests {
     fn notes_without_a_project_are_plain() {
         for (title, text, hint) in [
             ("Buy milk", "", None),
-            ("Tell #sase to hurry", "", Some("#sase needs #+project")),
-            ("Go", "#sase #@apollo", Some("#sase needs #+project")),
-            ("Reboot #@apollo", "", Some("#@apollo needs #sase")),
+            ("Go", "## #@apollo", Some("## needs #+project")),
+            ("Tell them ##", "", Some("## needs #+project")),
+            ("Reboot #@apollo", "", Some("#@apollo needs ##")),
+            // A `##` that does not count asks nothing.
+            ("Tell ## to hurry", "## Why", None),
             // Words that only look like tags.
-            ("Write about `#sase` and #sase:", "", None),
+            ("Write about `##` and ##:", "", None),
             ("Use #+bob. or (#+bob) or #+", "#+a/b #@", None),
-            ("Mail#sase #sase_bob #agent", "x#+bob", None),
+            ("Mail## ##_ ##agent #sase", "x#+bob", None),
         ] {
             assert_eq!(
                 read(&note(title, text)),
                 TagRead::Plain {
-                    agent: hint.is_some_and(|hint| hint.starts_with("#sase")),
+                    agent: hint.is_some_and(|hint| hint.starts_with("## ")),
                     hint: hint.map(str::to_string)
                 },
                 "{title:?} / {text:?}"
@@ -957,33 +1499,57 @@ mod tests {
 
     #[test]
     fn contradicting_tags_are_problems() {
-        use TagProblemKind::{Apart, TwoMachines, TwoProjects};
+        use TagProblemKind::{Apart, DoubleHash, TwoMachines, TwoProjects};
         for (title, text, kind, words) in [
             ("Fix", "#+bob #+dev", TwoProjects, "Two projects"),
-            ("Fix", "#sase #+bob Like #+dev", TwoProjects, "Two projects"),
+            ("Fix", "## #+bob Like #+dev", TwoProjects, "Two projects"),
             (
                 "Fix",
-                "#sase #+bob #@athena #@apollo",
+                "## #+bob #@athena #@apollo",
                 TwoMachines,
                 "Two machines",
             ),
             (
-                "Explain #sase",
-                "to people using #+bob",
-                Apart,
-                "Put #sase and #+bob together",
+                "Compare #@athena with it",
+                "#+bob #@apollo ##",
+                TwoMachines,
+                "Two machines",
             ),
             (
-                "Reboot #@Apollo first",
-                "#sase #+bob",
+                "Explain ## to people",
+                "using #+bob",
                 Apart,
-                "Put #sase and #@Apollo together",
+                "Put ## and #+bob together",
             ),
             (
-                "Fix #+bob now",
-                "#sase #@apollo",
+                "Fix",
+                "#+bob ## Check #@Apollo first",
                 Apart,
-                "Put #sase and #+bob together",
+                "Put ## and #@Apollo together",
+            ),
+            (
+                "Fix",
+                "#+bob ##\nThen ##grill(deep) it",
+                DoubleHash,
+                "Write #grill, not ##grill",
+            ),
+            (
+                "Fix",
+                "##plan:big ## #+bob",
+                DoubleHash,
+                "Write #plan, not ##plan",
+            ),
+            (
+                "Fix",
+                "##+bob-cli, #+bob ##",
+                DoubleHash,
+                "Write #+bob-cli, not ##+bob-cli",
+            ),
+            (
+                "Fix",
+                "#+bob ## ##@apollo",
+                DoubleHash,
+                "Write #@apollo, not ##@apollo",
             ),
         ] {
             assert_eq!(
@@ -993,47 +1559,115 @@ mod tests {
             );
         }
         assert_eq!(TwoProjects.as_str(), "two_projects");
+        assert_eq!(DoubleHash.as_str(), "double_hash");
+        // Only a sync can put a title on a note that may want an agent.
+        let agent = |text: &str| read(&note("Fix", text)).agent();
+        assert!(!agent("#+bob #+dev"));
+        assert!(agent("Use ## in #+bob now"));
+        assert!(agent("Use ## in #+bob or #+dev now"));
+    }
+
+    #[test]
+    fn a_double_hash_away_from_the_tags_is_text() {
+        let tags = tagged(&note("Explain ##grill there", "#+bob ##"));
+        assert_eq!(tags.task.title, "Explain ##grill there");
+    }
+
+    #[test]
+    fn hints_say_how_to_fix_the_note() {
+        let hint = |text: &str, labels: &[&str]| match read(&keep(text, labels))
+        {
+            TagRead::Problem { problem, .. } => problem.hint,
+            other => panic!("expected a problem, got {other:?}"),
+        };
+        for (text, labels, expected) in [
+            (
+                "Use ## here\n#+bob",
+                &[][..],
+                "to start an agent, end a line with ## or add the Keep label #",
+            ),
+            (
+                "On #@apollo first\n#+bob ##",
+                &[],
+                "end a line with #@apollo, or add the Keep label @apollo",
+            ),
+            ("Fix\n#+bob ##grill ##", &[], "take one # off"),
+            (
+                "Fix\n#+bob ##grill ##",
+                &["#", "#plan", "#grill"],
+                "take one # off, and rename the Keep label to grill",
+            ),
+            ("Fix\n#+bob ##", &["#plan"], "rename the Keep label to plan"),
+        ] {
+            assert_eq!(hint(text, labels), expected, "{text:?}");
+        }
     }
 
     #[test]
     fn labels_are_tags_for_the_whole_note() {
         // With labels only, all the text is the task.
-        for labels in [["#sase", "#+bob", "home"], ["Sase", "+bob", "home"]] {
-            let source = labeled("Fix it", "#plan Soon.", &labels);
+        for labels in [["##", "#+bob", "Home"], ["#", "+bob", "Home"]] {
+            let source = labeled("Fix it", "Tell #plan soon.", &labels);
             let tags = tagged(&source);
             assert!(tags.agent);
             assert_eq!(tags.task, source.content);
             assert_eq!(tags.recipe(None), "");
-            assert_eq!(tags.task_note(&source).labels, ["home"]);
+            assert_eq!(tags.task_note(&source).labels, ["Home"]);
         }
         // A label never has to sit beside a typed tag.
-        let tags = tagged(&labeled("Fix it", "#+bob go", &["sase", "@apollo"]));
+        let tags = tagged(&labeled("Fix it", "#+bob go", &["#", "@apollo"]));
         assert_eq!(tags.machine.as_deref(), Some("apollo"));
         assert_eq!(tags.recipe(None), "go");
-        // Keep leaves a picked label's hashtag in the text.
-        let both = &["sase", "+bob"];
-        let tags = tagged(&labeled("Fix it", "#sase #+bob go", both));
-        assert_eq!((&*tags.task.title, &*tags.recipe(None)), ("Fix it", "go"));
-        let source = labeled("Fix #sase", "for #+bob", both);
-        assert_eq!(tagged(&source).task, source.content);
-        // Two kinds that are only typed still have to meet.
-        assert_eq!(
-            problem(&labeled("Fix #+bob", "on #@apollo", &["sase"])),
-            (
-                TagProblemKind::Apart,
-                "Put #+bob and #@apollo together".to_string()
-            )
-        );
+        // It settles a typed tag that does not count, which stays as text.
+        let source = labeled("On #@apollo now", "#+bob ##", &["@apollo"]);
+        let tags = tagged(&source);
+        assert_eq!(tags.machine.as_deref(), Some("apollo"));
+        assert_eq!(tags.task.title, "On #@apollo now");
         assert_eq!(
             problem(&labeled("Fix", "#+bob", &["+dev"])).0,
             TagProblemKind::TwoProjects
         );
-        // Labels that do nothing keep their place on the 🏷 line.
-        let source = labeled("Fix", "#+bob", &["@apollo", "bob", "+x y"]);
-        assert_eq!(
-            tagged(&source).task_note(&source).labels,
-            ["@apollo", "bob", "+x y"]
-        );
+        // Without an agent, all but the project keep their place on the 🏷
+        // line.
+        let labels = ["@apollo", "bob", "+x y", "sase", "#plan"];
+        let source = labeled("Fix", "#+bob", &labels);
+        assert_eq!(tagged(&source).task_note(&source).labels, labels);
+    }
+
+    #[test]
+    fn a_macro_that_is_only_a_label_joins_the_recipe() {
+        for (text, labels, recipe) in [
+            ("Fix\n#+bob ##", &["plan"][..], "#plan"),
+            (
+                "Fix\n#+bob ## go",
+                &["plan", "sase/x_1"],
+                "#plan #sase/x_1 go",
+            ),
+            ("Fix\n#+bob ##\n  go", &["plan"], "#plan\n  go"),
+            // Typed macros from in front come first.
+            (
+                "Fix\n#grill #+bob ## go",
+                &["plan", "grill"],
+                "#grill #plan go",
+            ),
+            // A macro that is there already, with or without arguments.
+            ("Fix\n#+bob #plan:big ##", &["plan"], "#plan:big"),
+            ("Fix\n#+bob #!plan(a, b) ##", &["plan"], "#!plan(a, b)"),
+            // In the task it is a word, and its label still counts.
+            ("Fix #plan b\n#+bob ##", &["plan"], "#plan"),
+            // `+project` stays in front, wherever the recipe starts.
+            ("Fix\n#+bob ##\n+sase\nGo", &["plan"], "+sase #plan\nGo"),
+            ("Fix\n#+bob ##\n+ Go", &["plan"], "#plan\n+ Go"),
+            // Not shaped like a macro.
+            (
+                "Fix\n#+bob go ##",
+                &["Plan", "a-b", "1st", "a/", "/a"],
+                "go",
+            ),
+        ] {
+            let tags = tagged(&keep(text, labels));
+            assert_eq!(tags.recipe(None), recipe, "{text:?} {labels:?}");
+        }
     }
 
     #[test]
@@ -1042,10 +1676,11 @@ mod tests {
             "Fix it",
             vec![
                 item("first", true, false),
-                item("second #sase #+bob go", false, false),
+                item("second ## #+bob go", false, false),
                 item("third", false, false),
                 item("", false, false),
-                item("fourth", true, true),
+                item("fourth #@apollo", true, true),
+                item("##", false, false),
             ],
         ));
         assert_eq!(
@@ -1053,9 +1688,10 @@ mod tests {
             [item("first", true, false), item("second", false, false)]
         );
         assert_eq!(tags.recipe(None), "go\n- [ ] third\n  - [x] fourth");
+        assert_eq!(tags.machine.as_deref(), Some("apollo"));
 
         let tags = tagged(&list(
-            "#sase #+tailnet",
+            "## #+tailnet",
             vec![item("one", false, false), item("two", true, false)],
         ));
         assert_eq!(tags.task.title, "one");
@@ -1063,6 +1699,16 @@ mod tests {
             tags.recipe(Some("tailnet")),
             "+tailnet\n- [ ] one\n- [x] two"
         );
+
+        // Labels only: an item that held nothing but tags goes.
+        let mut source = list(
+            "Fix it",
+            vec![item("first", false, false), item("#plan ##", false, false)],
+        );
+        source.labels = vec!["+bob".to_string()];
+        let tags = tagged(&source);
+        assert_eq!(tags.task.items, [item("first", false, false)]);
+        assert_eq!(tags.recipe(None), "#plan");
 
         let tags = tagged(&list(
             "Buy",
@@ -1073,20 +1719,46 @@ mod tests {
 
     #[test]
     fn an_alias_leads_the_recipe_once() {
-        for (text, recipe) in [
-            ("#sase #+tailnet #plan Go", "+tailnet #plan Go"),
-            ("#sase #+tailnet\nGo", "+tailnet\nGo"),
-            ("#sase #+tailnet", "+tailnet"),
-            ("#sase #+tailnet +sase Go", "+sase Go"),
+        for (text, labels, recipe) in [
+            ("## #+tailnet #plan Go", &[][..], "+tailnet #plan Go"),
+            ("## #+tailnet\nGo", &[], "+tailnet\nGo"),
+            ("## #+tailnet", &[], "+tailnet"),
+            ("## #+tailnet +sase Go", &[], "+sase Go"),
+            ("#+tailnet Go ##", &["plan"], "+tailnet #plan Go"),
+            ("#+tailnet ##\nGo", &["plan"], "+tailnet #plan\nGo"),
+            ("#+tailnet +sase Go ##", &["plan"], "+sase #plan Go"),
         ] {
-            let tags = tagged(&note("Fix it", text));
+            let tags = tagged(&labeled("Fix it", text, labels));
             assert_eq!(tags.recipe(Some("tailnet")), recipe, "{text:?}");
         }
     }
 
     #[test]
+    fn a_note_with_nothing_in_front_is_named_by_its_recipe() {
+        for (title, text, name) in [
+            (
+                "",
+                "## #+bob #plan Speed up the import.\nMore.",
+                "Speed up the import.",
+            ),
+            (
+                "## #+bob",
+                "%model(opus, sonnet) #!go\n# Speed it up",
+                "Speed it up",
+            ),
+            ("", "## #+bob +sase - see #123 first", "- see #123 first"),
+            ("", "## #+bob\n- #plan\n- Speed it up", "Speed it up"),
+        ] {
+            let tags = tagged(&note(title, text));
+            assert_eq!(tags.task.title, name, "{text:?}");
+            assert_eq!(tags.task.text, "", "{text:?}");
+            assert!(!tags.untitled, "{text:?}");
+        }
+    }
+
+    #[test]
     fn a_note_needs_words_or_a_picture() {
-        for text in ["#sase #+bob", "#+bob", "#sase #+bob #plan %fast"] {
+        for text in ["## #+bob", "#+bob", "## #+bob #plan %fast"] {
             let mut source = note("", text);
             assert!(tagged(&source).untitled, "{text:?}");
             source.attachments = vec![Attachment {
@@ -1117,11 +1789,25 @@ mod tests {
 
     fn field() -> impl Strategy<Value = String> {
         let word = prop::sample::select(vec![
-            "#sase", "#SASE", "#+bob", "#+Bob", "#@apollo", "#plan", "%fast",
-            "+sase", "`#sase`", "#+bob.", "relay", "key", "🔑",
+            "##",
+            "#+bob",
+            "#+Bob",
+            "#@apollo",
+            "#plan",
+            "#grill:big",
+            "%fast",
+            "+sase",
+            "`##`",
+            "#+bob.",
+            "#123",
+            "relay",
+            "key",
+            "🔑",
         ]);
-        let gap = prop::sample::select(vec![" ", "  ", "\t", "\n", "\n\n"]);
-        prop::collection::vec((word, gap), 0..6).prop_map(|pairs| {
+        let gap = prop::sample::select(vec![
+            " ", " ", "  ", "\t", "\u{200B}", "\n", "\n\n", "\n```\n",
+        ]);
+        prop::collection::vec((word, gap), 0..8).prop_map(|pairs| {
             pairs
                 .into_iter()
                 .flat_map(|(word, gap)| [word, gap])
@@ -1129,16 +1815,40 @@ mod tests {
         })
     }
 
+    fn some_labels() -> impl Strategy<Value = Vec<String>> {
+        prop::sample::subsequence(
+            vec!["#", "+bob", "@apollo", "plan", "research", "Work"],
+            0..=6,
+        )
+        .prop_map(|labels| labels.into_iter().map(str::to_string).collect())
+    }
+
+    /// Take the words of `part` out of `all`, in order, and return the rest
+    /// of `all`. `None` when `part` is not in it that way.
+    fn without_words(all: &[String], part: &[String]) -> Option<Vec<String>> {
+        let mut wanted = part.iter().peekable();
+        let rest = all
+            .iter()
+            .filter(|word| wanted.next_if_eq(word).is_none())
+            .cloned()
+            .collect();
+        wanted.peek().is_none().then_some(rest)
+    }
+
     proptest! {
-        /// The text before the group, the tags, and the recipe rebuild the
-        /// note: no word is lost, added, or moved.
+        /// Every word of the note is in the task, in the recipe, or is one of
+        /// Bob's tags. Both keep the words' order, apart from macros that
+        /// moved to the front of the recipe. A word that is not in the note
+        /// comes from a label.
         #[test]
         fn nothing_is_lost(
             title in field(),
             text in field(),
             items in prop::collection::vec((field(), any::<bool>()), 0..3),
+            labels in some_labels(),
         ) {
             let mut source = note(&title, &text);
+            source.labels = labels;
             source.content.items = items
                 .into_iter()
                 .map(|(text, checked)| item(&text, checked, false))
@@ -1148,34 +1858,55 @@ mod tests {
             };
             let all = content_words(&source.content);
             let task = content_words(&tags.task);
-            let recipe: Vec<String> = words(&tags.recipe)
-                .into_iter()
-                .filter(|word| !matches!(&**word, "-" | "[" | "]" | "[x]"))
-                .collect();
-            if tags.agent {
-                let tail = all.len() - recipe.len();
-                prop_assert_eq!(&all[tail..], &recipe[..]);
-                // A task named by its recipe had nothing before the tags.
-                let head = if all.starts_with(&task) && task.len() < tail {
-                    task.len()
-                } else {
-                    0
-                };
-                prop_assert!(head < tail);
-                for word in &all[head..tail] {
-                    prop_assert!(Tag::parse(word).is_some(), "lost {word}");
-                }
-            } else {
+            if !tags.agent {
                 let cut = all.len() - task.len();
-                prop_assert!(cut > 0);
                 let whole = (0..=task.len()).any(|at| {
                     all[..at] == task[..at]
                         && all[at + cut..] == task[at..]
                         && all[at..at + cut].iter().all(|word| {
-                            matches!(Tag::parse(word), Some(Tag::Project(_)))
+                            Tag::parse(word).is_some_and(|tag| {
+                                tag.project().is_some()
+                            })
                         })
                 });
                 prop_assert!(whole, "{all:?} became {task:?}");
+                return Ok(());
+            }
+
+            let recipe: Vec<String> = words(&tags.recipe)
+                .into_iter()
+                .filter(|word| !matches!(&**word, "-" | "[" | "]" | "[x]"))
+                .collect();
+            // The recipe is the end of the note, but for Bob's tags.
+            let reversed = |words: &[String]| -> Vec<String> {
+                words.iter().rev().cloned().collect()
+            };
+            let rest = without_words(&reversed(&all), &reversed(&recipe));
+            prop_assert!(rest.is_some(), "{all:?} became {recipe:?}");
+            let mut rest = reversed(&rest.unwrap());
+            // A task that its recipe names had nothing in front of the tags.
+            let task_words = without_words(&rest, &task);
+            let named_by_recipe = task_words.is_none();
+            prop_assert!(!named_by_recipe || tags.task.text.is_empty());
+            rest = task_words.unwrap_or(rest);
+            for word in &tags.macros {
+                if let Some(at) = rest.iter().position(|left| left == word) {
+                    rest.remove(at);
+                } else {
+                    let label = word.trim_start_matches('#').to_string();
+                    prop_assert!(source.labels.contains(&label), "{word}");
+                }
+            }
+            for word in &rest {
+                prop_assert!(Tag::parse(word).is_some(), "lost {word}");
+            }
+            // No tag that would count is left in the recipe. Checklist items
+            // are lines of their own there, which can move a code fence.
+            if source.content.items.is_empty() {
+                for word in read_words(&tags.recipe) {
+                    let left = word.tag().is_some() && word.last;
+                    prop_assert!(!left, "{:?}", tags.recipe);
+                }
             }
         }
     }

@@ -9,7 +9,7 @@ tags:
 
 This guide drains Google Keep inbox notes into `gkeep_inbox.md` as Obsidian
 tasks. A note tagged `#+name` goes to that area or project note instead; see
-[Tags](../gkeep.md#tags). A note that also has `#sase` starts an agent; see
+[Tags](../gkeep.md#tags). A note that also has `##` starts an agent; see
 [Launch an agent from your phone](launch-an-agent-from-your-phone.md). A note is
 archived in Keep only after its current content is verified in the vault. Keep never
 deletes the note.

@@ -47,7 +47,7 @@ fn relay() -> NoteBuilder {
     note("Rotate the relay key")
         .id("relay")
         .url(URL)
-        .text("#sase #+dev\nCheck the runbook first.")
+        .text("## #+dev\nCheck the runbook first.")
 }
 
 impl Sync {
@@ -377,7 +377,7 @@ fn a_quiet_note_becomes_one_armed_task() {
 fn the_task_is_a_request_an_agent_can_start() {
     let sync = Sync::new(
         "bob-sync-request",
-        vec![relay().text("#sase #@apollo #+tailnet #plan Check the runbook.")],
+        vec![relay().text("## #@apollo #+tailnet #plan Check the runbook.")],
     );
     sync.sync(0, &[], &[]);
     let out = sync
@@ -415,7 +415,7 @@ fn an_edit_after_the_handoff_files_nothing_more() {
     let sync = Sync::new("bob-sync-edited", vec![relay()]);
     sync.sync(0, &[], &[]);
     sync.fake.edit_note("relay", |note| {
-        note["content"]["text"] = json!("#sase #+bob\nDo something else.");
+        note["content"]["text"] = json!("## #+bob\nDo something else.");
     });
     assert_eq!(sync.standing(&[], &[]).0, "queued");
     assert_eq!(sync.tasks().len(), 1);
@@ -425,7 +425,7 @@ fn an_edit_after_the_handoff_files_nothing_more() {
 fn an_alias_and_a_machine_reach_the_block() {
     let sync = Sync::new(
         "bob-sync-alias",
-        vec![relay().text("#sase #@Apollo #+tailnet #plan Check the runbook.")],
+        vec![relay().text("## #@Apollo #+tailnet #plan Check the runbook.")],
     );
     let document = sync.json(&[], &[]);
     assert_eq!(document["notes"][0]["destination"], "dev.md");
@@ -451,7 +451,7 @@ fn a_note_waits_until_it_has_been_quiet_for_two_minutes() {
         waiting
     );
     sync.fake.edit_note("relay", |note| {
-        note["content"]["text"] = json!("#sase #+de");
+        note["content"]["text"] = json!("## #+de");
     });
     assert_eq!(
         sync.standing(&[], &at("2026-09-27T21:16:02+00:00")),
@@ -463,7 +463,7 @@ fn a_note_waits_until_it_has_been_quiet_for_two_minutes() {
     );
     assert!(sync.entries().is_empty());
     sync.fake.edit_note("relay", |note| {
-        note["content"]["text"] = json!("#sase #+dev");
+        note["content"]["text"] = json!("## #+dev");
         note["edited"] = json!("2026-09-27T21:18:00Z");
     });
     // Asking by hand does not make a note any quieter.
@@ -478,13 +478,21 @@ fn a_note_waits_until_it_has_been_quiet_for_two_minutes() {
     sync.fake.edit_note("relay", |note| {
         note["edited"] = json!("2026-09-27T21:18:00Z");
     });
+    // A new label may only move the other time.
     let quiet = at("2026-09-27T21:20:00+00:00");
+    sync.fake.edit_note("relay", |note| {
+        note["updated"] = json!("2026-09-27T21:18:01Z");
+    });
+    assert_eq!(sync.standing(&[], &quiet), waiting);
+    sync.fake.edit_note("relay", |note| {
+        note["updated"] = json!("2026-09-27T21:18:00Z");
+    });
     assert_eq!(sync.standing(&[], &quiet).0, "handed_over");
 }
 
 #[test]
 fn a_problem_asks_and_files_nothing() {
-    let sync = Sync::new("bob-sync-problem", vec![relay().text("#sase #+bbo")]);
+    let sync = Sync::new("bob-sync-problem", vec![relay().text("## #+bbo")]);
     let report = sync.sync(0, &[], &[]);
     assert!(report.contains("agents · 1 needs a fix\n"), "{report}");
     assert!(
@@ -822,7 +830,7 @@ fn pinned_and_marked_notes_are_left_alone() {
 }
 
 fn relay_titled(title: &str) -> NoteBuilder {
-    note(title).id("relay").url(URL).text("#sase #+dev Go")
+    note(title).id("relay").url(URL).text("## #+dev Go")
 }
 
 #[test]
@@ -832,7 +840,7 @@ fn a_note_that_has_a_task_is_never_handed_over() {
     let out = sync.bob(&["pull", "--no-archive"], &[]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     sync.fake.edit_note("relay", |note| {
-        note["content"]["text"] = json!("Later.\n#sase #+dev Go");
+        note["content"]["text"] = json!("Later.\n## #+dev Go");
     });
     let report = sync.sync(0, &[], &[]);
     assert!(report.contains("⚠️ Rotate the relay key\u{20}"), "{report}");
@@ -883,7 +891,7 @@ fn a_pull_never_imports_a_note_for_an_agent() {
     let handed_over = sync.commits();
     // Its text can still change while no agent has it.
     sync.fake.edit_note("relay", |note| {
-        note["content"]["text"] = json!("#sase #+dev\nNever mind.");
+        note["content"]["text"] = json!("## #+dev\nNever mind.");
     });
     for env in [mac(LATER[0].1), mac("2026-09-28T08:00:00+00:00")] {
         for args in [&[][..], &["-i", "relay"]] {
@@ -902,8 +910,7 @@ fn a_pull_never_imports_a_note_for_an_agent() {
         "{report}"
     );
     sync.fake.edit_note("relay", |note| {
-        note["content"]["text"] =
-            json!("#sase #+dev\nCheck the runbook first.");
+        note["content"]["text"] = json!("## #+dev\nCheck the runbook first.");
     });
     assert!(!sync.is_archived());
 
@@ -954,7 +961,7 @@ fn a_pull_sorts_its_notes_by_what_became_of_them() {
             relay_titled("Try the new font").id("font"),
             relay_titled("Sort the photos")
                 .id("photos")
-                .text("#sase #+bbo"),
+                .text("## #+bbo"),
             relay_titled("Just typed")
                 .id("typed")
                 .edited("2026-09-27T21:59:30Z"),
@@ -1059,7 +1066,7 @@ fn text_from_after_the_handoff_is_filed_beside_the_task() {
         sync.agent("bob-cli-15k", RUNNING);
         change(&sync);
         sync.fake.edit_note("relay", |note| {
-            note["content"]["text"] = json!("#sase #+dev\nAnd the pager.");
+            note["content"]["text"] = json!("## #+dev\nAnd the pager.");
             note["edited"] = json!("2026-09-27T22:06:00Z");
         });
         let wide = [LATER[0], ("COLUMNS", "200")];
@@ -1099,13 +1106,13 @@ fn a_named_note_can_always_be_imported() {
         ("waiting", relay(), "waiting", "dev.md"),
         (
             "problem",
-            ordinary("relay", "Rotate the relay key", "#sase #+bbo"),
+            ordinary("relay", "Rotate the relay key", "## #+bbo"),
             "problem",
             "gkeep_inbox.md",
         ),
         (
             "held",
-            ordinary("relay", &marked(QUEUED), "#sase #+dev"),
+            ordinary("relay", &marked(QUEUED), "## #+dev"),
             "held",
             "dev.md",
         ),
@@ -1159,6 +1166,14 @@ fn a_note_that_no_sync_gets_to_names_the_doctor() {
     let late = at("2026-09-27T21:45:00+00:00");
     assert!(!sync.pull(&[], &early).contains("doctor"));
     assert_eq!(sync.pulled(&[], &early)["stuck"], false);
+    // An old note that got its label just now has not waited at all.
+    let label_added = |at: &str| {
+        sync.fake
+            .edit_note("relay", |note| note["updated"] = json!(at));
+    };
+    label_added("2026-09-27T21:44:30Z");
+    assert_eq!(sync.pulled(&[], &late)["stuck"], false);
+    label_added("2026-09-27T21:14:03Z");
     let report = sync.pull(&[], &late);
     assert!(report.contains(line), "{report}");
     assert!(
@@ -1380,7 +1395,7 @@ fn a_picture_that_can_still_arrive_holds_its_note() {
 fn a_todo_is_counted_and_never_stops_a_note() {
     let sync = Sync::new(
         "bob-sync-todo",
-        vec![relay().text("TODO: pick a date\n#sase #+dev Go")],
+        vec![relay().text("TODO: pick a date\n## #+dev Go")],
     );
     let report = sync.sync(0, &[], &[]);
     assert!(report.contains(" · @athena · 1 TODO\n"), "{report}");
@@ -1415,14 +1430,16 @@ fn a_named_note_hears_why_nothing_happens() {
         "bob-sync-named",
         vec![
             relay().id("plain").text("Later."),
-            relay().id("homeless").text("#sase Later."),
+            relay().id("homeless").text("Later. ##"),
+            relay().id("heading").text("## Later."),
         ],
     );
     let document = sync.json(&[], &[]);
     assert_eq!(document["notes"], json!([]));
     for (id, detail) in [
-        ("plain", "no #sase tag"),
-        ("homeless", "#sase needs #+project"),
+        ("plain", "no ## tag"),
+        ("homeless", "## needs #+project"),
+        ("heading", "no ## tag"),
     ] {
         let document = sync.json(&["-i", id], &[]);
         assert_eq!(document["notes"][0]["state"], "held");
@@ -1529,7 +1546,7 @@ fn a_mark_never_makes_a_note_look_edited() {
     // A pull files a note that has a problem without the mark.
     let sync = Sync::new(
         "bob-sync-mark-problem",
-        vec![relay().text("Check it.\n#sase #+bbo")],
+        vec![relay().text("Check it.\n## #+bbo")],
     );
     sync.sync(0, &[], &[]);
     assert_eq!(sync.title(), marked("⚠️ No project \"bbo\""));
@@ -1617,8 +1634,7 @@ fn a_mark_that_was_taken_off_stays_off() {
 
 #[test]
 fn a_problem_mark_lasts_as_long_as_the_problem() {
-    let sync =
-        Sync::new("bob-sync-warn", vec![relay().text("Go\n#sase #+bbo")]);
+    let sync = Sync::new("bob-sync-warn", vec![relay().text("Go\n## #+bbo")]);
     let text = |text: &str, edited: &str| {
         sync.fake.edit_note("relay", |note| {
             note["content"]["text"] = json!(text);
@@ -1636,7 +1652,7 @@ fn a_problem_mark_lasts_as_long_as_the_problem() {
     assert_eq!(sync.fake.op_count("retitle"), 1);
 
     // Another problem, then one that was fixed half a minute ago.
-    text("Go\n#sase #+bob #+dev", "2026-09-27T22:04:00Z");
+    text("Go\n## #+bob #+dev", "2026-09-27T22:04:00Z");
     sync.sync(0, &[], &at("2026-09-27T22:06:00+00:00"));
     assert_eq!(sync.title(), marked("⚠️ Two projects"));
     text("Go", "2026-09-27T22:07:00Z");
@@ -1647,8 +1663,7 @@ fn a_problem_mark_lasts_as_long_as_the_problem() {
     // The tags are gone, so the warning goes as well.
     let report = sync.sync(0, &[], &at("2026-09-27T22:09:00+00:00"));
     assert!(
-        report
-            .contains("Rotate the relay key   no #sase tag · mark taken off\n"),
+        report.contains("Rotate the relay key   no ## tag · mark taken off\n"),
         "{report}"
     );
     assert_eq!(sync.title(), "Rotate the relay key");
@@ -1656,9 +1671,9 @@ fn a_problem_mark_lasts_as_long_as_the_problem() {
     assert_eq!(document["notes"], json!([]));
 
     // Good tags replace a warning with the next mark.
-    text("Go\n#sase #+bob #+dev", "2026-09-27T22:12:00Z");
+    text("Go\n## #+bob #+dev", "2026-09-27T22:12:00Z");
     sync.sync(0, &[], &at("2026-09-27T22:14:00+00:00"));
-    text("Go\n#sase #+dev", "2026-09-27T22:15:00Z");
+    text("Go\n## #+dev", "2026-09-27T22:15:00Z");
     sync.sync(0, &[], &at("2026-09-27T22:17:00+00:00"));
     assert_eq!(sync.title(), marked("⏳ Queued Sep 27 22:17"));
     assert_eq!(sync.tasks().len(), 1);
@@ -1668,12 +1683,12 @@ fn a_problem_mark_lasts_as_long_as_the_problem() {
 fn an_untitled_note_gets_a_mark_for_a_title() {
     let sync = Sync::new(
         "bob-sync-untitled",
-        vec![relay_titled("").text("#sase #+bbo Rotate it")],
+        vec![relay_titled("").text("## #+bbo Rotate it")],
     );
     sync.sync(0, &[], &[]);
     assert_eq!(sync.title(), "⚠️ No project \"bbo\"");
     sync.fake.edit_note("relay", |note| {
-        note["content"]["text"] = json!("#sase #+dev Rotate it");
+        note["content"]["text"] = json!("## #+dev Rotate it");
     });
     let late = [("BOB_NOW", "2026-09-27T22:02:00+00:00")];
     assert_eq!(sync.standing(&[], &late).0, "handed_over");
@@ -1687,13 +1702,13 @@ fn some_titles_are_never_touched() {
     // Pinned, with a problem: it is left alone altogether.
     let sync = Sync::new(
         "bob-sync-untouched",
-        vec![relay().text("#sase #+bbo").pinned()],
+        vec![relay().text("## #+bbo").pinned()],
     );
     sync.sync(0, &[], &[]);
     // A mark on a shared note would reach other people.
     sync.fake.edit_note("relay", |note| {
         note["pinned"] = json!(false);
-        note["content"]["text"] = json!("#sase #+dev");
+        note["content"]["text"] = json!("## #+dev");
     });
     sync.configure("  sync: on\n  marks: off\n", "  writer: athena\n");
     assert_eq!(sync.standing(&[], &[]).0, "handed_over");

@@ -318,6 +318,52 @@ def _patch_gkeepapi_sharing() -> None:
     gkeep_node.TopLevelNode._load = watched_load  # type: ignore[method-assign]
 
 
+#: How Keep writes a time that never was.
+_NEVER = "1970-01-01T00:00:00.000000Z"
+
+
+def _is_removed_label(row: object) -> bool:
+    """Whether a raw ``labelIds`` row is about a label that was taken off.
+
+    A label that is on the note has a ``deleted`` time of zero, or none.
+    """
+    deleted = row.get("deleted") if isinstance(row, dict) else None
+    return isinstance(deleted, str) and deleted >= "1971"
+
+
+def _patch_gkeepapi_labels() -> None:
+    """Drop the labels that the server says were taken off a note.
+
+    gkeepapi 0.17.1 reads only the id of a label, so a removed one would still
+    be on the note. Only loading changes: what gkeepapi sends for a note
+    without removed labels stays as it was.
+    """
+    if gkeepapi_patch_error is not None:
+        return
+    from gkeepapi import node as gkeep_node
+
+    original = gkeep_node.NodeLabels._load
+
+    def live_load(self, raw):  # type: ignore[no-untyped-def]
+        # A dumped list ends with gkeepapi's dirty flag, which stays.
+        original(self, [row for row in raw if not _is_removed_label(row)])
+
+    gkeep_node.NodeLabels._load = live_load  # type: ignore[method-assign]
+
+
+def _keep_unknown_labels(state: dict) -> None:
+    """Take gkeepapi's own ``deleted`` times off the labels in a dump.
+
+    gkeepapi stamps every label that it has no name for yet. Bob never takes a
+    label off a note, so in the cache that is all the stamp can mean, and the
+    label has to be there when its name arrives.
+    """
+    for node in state.get("nodes", []):
+        for row in node.get("labelIds", []):
+            if isinstance(row, dict):
+                row["deleted"] = _NEVER
+
+
 def _attach_sharing(state: dict) -> None:
     """Give each cached note its sharing evidence back, or mark it lost."""
     kept = state.get(_SHARING_KEY)
@@ -594,6 +640,7 @@ def serialize_note(note: object) -> dict:
         "links": shared_links(note),
         "created": _iso(getattr(stamps, "created", None)),
         "edited": edited,
+        "updated": _iso(getattr(stamps, "updated", None)),
         "url": getattr(note, "url", None),
     }
 
@@ -620,6 +667,7 @@ def save_state(keep: object, path: str) -> None:
     """Write ``keep.dump()`` atomically: temp file, 0600, same-dir rename.
 
     Beside the dump go the facts gkeepapi loses: pending uploads and sharing.
+    The dump itself keeps the labels that have no name yet.
     """
     parent = os.path.dirname(path)
     if parent:
@@ -629,6 +677,7 @@ def save_state(keep: object, path: str) -> None:
         except OSError:
             pass
     dump = keep.dump()  # type: ignore[union-attr]
+    _keep_unknown_labels(dump)
     known = {node.get("id") for node in dump.get("nodes", [])}
     pending = sorted(_PENDING_UPLOADS & known)
     if pending:
@@ -854,6 +903,7 @@ def _package_version(name: str) -> str:
 _patch_gkeepapi_429_retries()
 _patch_gkeepapi_upload_state()
 _patch_gkeepapi_sharing()
+_patch_gkeepapi_labels()
 
 
 def op_ping(request: dict) -> dict:
@@ -1925,6 +1975,33 @@ def _self_test_gkeepapi_blobs(check) -> None:  # type: ignore[no-untyped-def]
 
     note = keep.get("n1")
     rows = serialize_note(note)["attachments"]
+    row = serialize_note(note)
+    check(
+        "serialize_note reports both times",
+        (row["edited"], row["updated"])
+        == ("2026-12-14T21:30:12Z", "2026-12-14T21:30:12Z"),
+    )
+    keep._parseNodes(
+        [
+            node(
+                "n1",
+                "NOTE",
+                "root",
+                title="Receipt",
+                timestamps={
+                    **stamps,
+                    "updated": "2026-12-24T09:00:00.000000Z",
+                    "userEdited": "2026-12-14T21:30:12.000000Z",
+                },
+            )
+        ]
+    )
+    row = serialize_note(note)
+    check(
+        "a change without an edit moves only updated",
+        (row["edited"], row["updated"])
+        == ("2026-12-14T21:30:12Z", "2026-12-24T09:00:00Z"),
+    )
     check(
         "serialize_note image fields",
         rows[0]
@@ -2150,6 +2227,128 @@ def _self_test_gkeepapi_sharing(check) -> None:  # type: ignore[no-untyped-def]
 
     check("a note with no evidence is shared", is_shared(Bare()) is True)
     check("a note with no collaborators field is shared", is_shared(object()) is True)
+
+
+def _self_test_gkeepapi_labels(check) -> None:  # type: ignore[no-untyped-def]
+    """Labels across real cache reloads: no network and no account."""
+    import gkeepapi
+
+    stamps = _raw_note("x")[0]["timestamps"]
+    gone = "2026-12-24T09:00:00.000000Z"
+
+    def on(label_id, deleted=None):
+        """One ``labelIds`` row, the way the server sends it."""
+        return {"labelId": label_id, **({"deleted": deleted} if deleted else {})}
+
+    def names(*known):
+        """The account's labels: each one's id is its name's first letter."""
+        return {
+            "labels": [
+                {
+                    "mainId": name[0],
+                    "name": name,
+                    "timestamps": stamps,
+                    "lastMerged": stamps["created"],
+                }
+                for name in known
+            ]
+        }
+
+    class Server:
+        """Sends each queued page in turn, then an empty one."""
+
+        def __init__(self):
+            self.pages = []
+            self.sent = []
+
+        def changes(self, target_version=None, nodes=None, labels=None):
+            self.sent.extend(nodes or [])
+            page = self.pages.pop(0) if self.pages else {}
+            return {"toVersion": "v1", "truncated": bool(self.pages), **page}
+
+    server = Server()
+    path = os.path.join(tempfile.mkdtemp(), "state.json")
+
+    class OfflineKeep(gkeepapi.Keep):
+        def authenticate(self, _email, _token, state=None, sync=True, device_id=None):
+            self._keep_api = server
+            if state is not None:
+                self.restore(state)
+            self._sync_notes()
+
+    def snapshot(*pages):
+        """One adapter run: the labels of each note, by its id."""
+        _SHARING.clear()
+        server.pages = list(pages)
+        request = {
+            "email": "t@example.com",
+            "master_token": "secret",
+            "device_id": "d",
+            "state_path": path,
+        }
+        return {row["id"]: row["labels"] for row in op_snapshot(request)["notes"]}
+
+    def uploads(rows):
+        """What an edit sends about a note's labels."""
+        keep = real_keep()
+        keep._parseUserInfo(names("errand", "plan"))
+        keep._parseNodes(_raw_note("n", labelIds=rows))
+        return keep.get("n").save().get("labelIds")
+
+    real_keep = gkeepapi.Keep
+    gkeepapi.Keep = OfflineKeep
+    try:
+        everyone = names("errand", "plan")
+        note = _raw_note(
+            "n", labelIds=[on("e", _NEVER), on("p", gone)], title="n"
+        )
+        first = snapshot({"userInfo": everyone, "nodes": note})
+        check("a removed label is gone", first == {"n": ["errand"]})
+        check("a removed label stays gone", snapshot() == {"n": ["errand"]})
+        fresh = _raw_note("n", labelIds=[on("e", gone), on("p")])
+        check(
+            "labels follow the server",
+            snapshot({"nodes": fresh}) == {"n": ["plan"]}
+            and snapshot() == {"n": ["plan"]},
+        )
+        bare = _raw_note("n", labelIds=[on("e", gone), on("p", gone)])
+        check(
+            "a note can lose its last label",
+            snapshot({"nodes": bare}) == {"n": []} and snapshot() == {"n": []},
+        )
+
+        # The name of a label can be on a later page than its note, and a
+        # killed run leaves only the first page in the cache.
+        os.unlink(path)
+        early = _raw_note("n", labelIds=[on("e"), on("p", _NEVER)])
+        check("a label without a name", snapshot({"nodes": early}) == {"n": []})
+        check("a nameless label is saved", snapshot() == {"n": []})
+        check(
+            "a label gets its name after a reload",
+            snapshot({"userInfo": everyone}, {"nodes": []})
+            == {"n": ["errand", "plan"]},
+        )
+
+        kept = [on("e", _NEVER), on("p", _NEVER)]
+        check("labels keep the wire format", uploads(kept) == kept)
+        check(
+            "an upload never brings a removed label back",
+            uploads([on("e", _NEVER), on("p", gone)]) == [on("e", _NEVER)],
+        )
+        cached = real_keep()
+        cached.restore(load_state(path))
+        note = cached.get("n")
+        check("labels leave notes clean", not cached._findDirtyNodes())
+        check("cached labels are sent as before", note.save()["labelIds"] == kept)
+        # A dump ends each list with the dirty flag, which has to survive.
+        note.labels._dirty = True
+        restored = real_keep()
+        restored.restore(cached.dump())
+        check("the dirty flag survives", restored.get("n").labels.dirty is True)
+        check("reading labels sends nothing", server.sent == [])
+    finally:
+        gkeepapi.Keep = real_keep
+        _SHARING.clear()
 
 
 def _raw_note(note_id: str, **fields: object) -> list[dict]:
@@ -2793,6 +2992,7 @@ def self_test() -> int:
     if gkeepapi_patch_error is None:
         _self_test_gkeepapi_blobs(check)
         _self_test_gkeepapi_sharing(check)
+        _self_test_gkeepapi_labels(check)
         _self_test_gkeepapi_download(check)
         _self_test_gkeepapi_retitle(check)
 

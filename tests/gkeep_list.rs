@@ -1143,13 +1143,13 @@ fn tagged_notes_show_where_they_will_go() {
                 note("Rotate the relay key")
                     .id("keep-1")
                     .created(&at(1))
-                    .text("Last done in June.\n#sase #+tailnet #@apollo #plan Check first.")
+                    .text("Last done in June.\n## #+tailnet #@apollo #plan Check first.")
                     .build(),
                 note("Buy wood screws #+dev").id("keep-2").created(&at(2)).build(),
-                note("Fix the pager").id("keep-3").created(&at(3)).text("#sase #+bbo").build(),
-                note("Ask #sase nicely").id("keep-4").created(&at(4)).build(),
+                note("Fix the pager").id("keep-3").created(&at(3)).text("## #+bbo").build(),
+                note("Ask them ##").id("keep-4").created(&at(4)).build(),
                 note("Buy milk").id("keep-5").created(&at(5)).build(),
-                note("Draft").id("keep-6").created(&at(6)).text("#sase #+bob").pinned().build(),
+                note("Draft").id("keep-6").created(&at(6)).text("## #+bob").pinned().build(),
                 note("").id("keep-7").created(&at(7)).text(filed).build(),
             ],
         ),
@@ -1175,7 +1175,7 @@ fn tagged_notes_show_where_they_will_go() {
         "{text}"
     );
     assert!(
-        row("Ask #sase nicely").ends_with("  #sase needs #+project"),
+        row("Ask them ##").ends_with("  ## needs #+project"),
         "{text}"
     );
     assert!(row("Buy milk").ends_with("Buy milk"), "{text}");
@@ -1223,7 +1223,7 @@ fn tagged_notes_show_where_they_will_go() {
     );
     assert_eq!(
         notes[3]["route"],
-        serde_json::json!({"hint": "#sase needs #+project"})
+        serde_json::json!({"hint": "## needs #+project"})
     );
     assert!(notes[4].get("route").is_none(), "{document}");
     assert!(notes[6].get("route").is_none(), "{document}");
@@ -1241,7 +1241,7 @@ fn a_narrow_table_shortens_the_title_before_the_destination() {
             "bryanbugyi34@gmail.com",
             vec![note(title)
                 .id("keep-1")
-                .text("Last done in June.\n#sase #+dev #@apollo")
+                .text("Last done in June.\n## #+dev #@apollo")
                 .build()],
         ),
     );

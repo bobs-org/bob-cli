@@ -1,6 +1,6 @@
 //! `bob gkeep sync`: hand tagged Keep notes to agents.
 //!
-//! A note with `#sase` and a `#+name` becomes one task with `#agent`, a block
+//! A note with `##` and a `#+name` becomes one task with `#agent`, a block
 //! ID, and its `sase` block, in the note its tags name. `bob agents` takes it
 //! from there, as it does for any task Bryan writes. The note itself stays in
 //! Keep.
@@ -58,7 +58,7 @@ use crate::native::{
 
 const COMMAND: &str = "sync";
 
-/// A note is handed over once nobody has edited it for this long.
+/// A note is handed over once nothing about it has changed for this long.
 const QUIET: TimeDelta = TimeDelta::minutes(2);
 
 /// How long Keep can be out of reach before a run fails.
@@ -540,8 +540,9 @@ impl Run<'_> {
         let held =
             |code, text: &str| Some(Standing::Held(Reason::new(code, text)));
         // A half-typed tag is not a problem yet.
-        let quiet = status_cache::parse_utc(&note.edited)
-            .is_some_and(|edited| self.started_at - edited >= QUIET);
+        let quiet = note
+            .last_change()
+            .is_some_and(|changed| self.started_at - changed >= QUIET);
         let mark = note.mark().map(Mark::kind);
         let stage = match stage {
             Some(Stage::WithAgent(task)) => {
@@ -555,9 +556,9 @@ impl Run<'_> {
                     && !note.pinned
                     && mark == Some(MarkKind::Problem);
                 let missing = if tags::read(note).agent() {
-                    "#sase needs #+project"
+                    "## needs #+project"
                 } else {
-                    "no #sase tag"
+                    "no ## tag"
                 };
                 // Otherwise only a note named with `-i` needs to hear why
                 // nothing happens.

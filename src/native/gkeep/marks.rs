@@ -74,7 +74,7 @@ static SHAPES: LazyLock<[(MarkKind, Regex); 4]> = LazyLock::new(|| {
                 "^⚠️ (",
                 r#"No (project|machine) "[^"]+""#,
                 r#"|"[^"]+" (is closed|is not an area or project|names two notes)"#,
-                r"|Put #\S+ and #\S+ together",
+                r"|Put #\S+ and #\S+ together|Write #\S+, not ##\S+",
                 "|Two (projects|machines)|No task text|Already a task",
                 ")$",
             )),
@@ -233,6 +233,14 @@ mod tests {
             text(Mark::problem("No project \"bbo\"")),
             "⚠️ No project \"bbo\""
         );
+        for title in [
+            "Put ## and #+bob-cli together",
+            "Put ## and #@apollo together",
+            "Write #grill, not ##grill",
+            "Write #+bob, not ##+bob",
+        ] {
+            assert_eq!(text(Mark::problem(title)), format!("⚠️ {title}"));
+        }
         // Nothing to say is no mark.
         assert_eq!(Mark::refused(" \n"), None);
         assert_eq!(Mark::problem("Something new"), None);
@@ -255,6 +263,8 @@ mod tests {
             "⚠️ No project",
             "⚠️ Not launched — yet",
             "⚠️ Not launched:",
+            "⚠️ Write #grill — not ##grill",
+            "⚠️ Write to #grill, not ##grill — Rotate",
         ] {
             assert_eq!(Mark::split(title), None, "{title}");
         }
@@ -284,7 +294,7 @@ mod tests {
             .prop_map(|secs| Utc.timestamp_opt(secs, 0).unwrap());
         // Text with the characters that could break a mark in two.
         let words = r##"[a-z@·—"# \n]{0,80}"##;
-        (0..4, when, words, proptest::option::of(words)).prop_filter_map(
+        (0..5, when, words, proptest::option::of(words)).prop_filter_map(
             "nothing to say",
             |(kind, at, words, machine)| match kind {
                 0 => Mark::queued(at),
@@ -294,7 +304,8 @@ mod tests {
                     Mark::launched(&words, machine.as_deref(), at)
                 }
                 2 => Mark::refused(&words),
-                _ => Mark::problem("Put #sase and #+bob together"),
+                3 => Mark::problem("Put ## and #+bob together"),
+                _ => Mark::problem("Write #grill, not ##grill"),
             },
         )
     }

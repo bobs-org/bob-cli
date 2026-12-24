@@ -20,7 +20,6 @@ use super::ledger::{Journal, Ledger};
 use super::marks::{Mark, MarkKind};
 use super::model::{note_ref, KeepNote};
 use super::stage::{Progress, Stage, Stages};
-use super::status_cache::parse_utc;
 use super::GkeepError;
 use crate::native::config::ConfigError;
 use crate::native::url_routing::{
@@ -207,8 +206,10 @@ impl PlannedNote {
             _ => false,
         };
         missed
-            && parse_utc(&self.note.edited)
-                .is_some_and(|edited| now - edited >= OVERDUE)
+            && self
+                .note
+                .last_change()
+                .is_some_and(|changed| now - changed >= OVERDUE)
     }
 }
 
@@ -504,8 +505,8 @@ struct UrlOnlyClassification {
 /// route and `%l` never become part of the clip target. `URL %l` requests
 /// companion audio; `URL %l @route` adds an explicit parent.
 /// `URL @route %l`, attached `path@`, and leading routes stay ordinary notes.
-/// The caller passes the note without its [tag group](super::tags), so a
-/// `#+name` does not count, and never passes a `#sase` note.
+/// The caller passes the note without its [tags](super::tags), so a
+/// `#+name` does not count, and never passes a note for an agent.
 #[cfg(test)]
 pub(super) fn url_only_intent(
     note: &KeepNote,
@@ -819,6 +820,7 @@ mod tests {
     use super::super::ledger::{JournalEvent, JournalRecord, LedgerEntry};
     use super::super::model::{KeepContent, KeepNoteKind};
     use super::super::stage::{AgentTask, Launch, Withdrawal};
+    use super::super::status_cache::parse_utc;
     use super::super::tags::{TagProblem, TagProblemKind};
     use super::*;
 
@@ -840,6 +842,7 @@ mod tests {
             links: Vec::new(),
             created: created.to_string(),
             edited: created.to_string(),
+            updated: None,
             url: None,
             marked: None,
         }

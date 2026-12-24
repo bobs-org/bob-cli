@@ -215,6 +215,7 @@ mod tests {
                 links: Vec::new(),
                 created: "2026-12-23T19:00:00Z".to_string(),
                 edited: "2026-12-23T19:00:00Z".to_string(),
+                updated: None,
                 url: None,
                 marked: None,
             }

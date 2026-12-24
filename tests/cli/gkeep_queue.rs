@@ -59,7 +59,7 @@ fn handed_over(name: &str) -> (Fleet, String) {
             "kind": "note",
             "content": {
                 "title": "Rotate the relay key",
-                "text": "#sase #+garden",
+                "text": "## #+garden",
                 "items": [],
             },
             "created": "2026-12-22T08:00:00Z",

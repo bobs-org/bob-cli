@@ -8,11 +8,11 @@
 //! is structural: Rust sends the `content` object back and the adapter
 //! compares dicts, so no cross-language hash vector is needed.
 
-use chrono::{DateTime, Local};
+use chrono::{DateTime, Local, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::marks::Mark;
+use super::{marks::Mark, status_cache::parse_utc};
 
 /// Adapter protocol version spoken over stdin/stdout.
 pub(crate) const ADAPTER_PROTOCOL_VERSION: u8 = 1;
@@ -23,7 +23,7 @@ pub(crate) fn note_ref(id: &str) -> String {
 }
 
 /// The canonical content of a Keep note: title, text, and list items.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct KeepContent {
     pub(crate) title: String,
     pub(crate) text: String,
@@ -71,7 +71,12 @@ pub(crate) struct KeepNote {
     #[serde(default)]
     pub(crate) links: Vec<KeepLink>,
     pub(crate) created: String,
+    /// When somebody last edited the note, as Keep counts edits.
     pub(crate) edited: String,
+    /// When Keep last changed anything about the note. `None` when the
+    /// adapter does not say.
+    #[serde(default)]
+    pub(crate) updated: Option<String>,
     #[serde(default)]
     pub(crate) url: Option<String>,
     /// Bob's own mark on the title. `content` never has it.
@@ -120,6 +125,17 @@ impl KeepNote {
             .collect()
     }
 
+    /// When the note last changed, by the later of its two times: a new label
+    /// may move only `updated`. `None` when either time makes no sense, so
+    /// such a note never counts as left alone.
+    pub(crate) fn last_change(&self) -> Option<DateTime<Utc>> {
+        let edited = parse_utc(&self.edited)?;
+        match &self.updated {
+            Some(updated) => Some(edited.max(parse_utc(updated)?)),
+            None => Some(edited),
+        }
+    }
+
     /// The Keep `created` timestamp rendered in local time.
     pub(crate) fn created_local(&self) -> Option<DateTime<Local>> {
         parse_keep_time(&self.created)
@@ -127,10 +143,7 @@ impl KeepNote {
 }
 
 fn parse_keep_time(value: &str) -> Option<DateTime<Local>> {
-    value
-        .parse::<DateTime<chrono::Utc>>()
-        .ok()
-        .map(|time| time.into())
+    value.parse::<DateTime<Utc>>().ok().map(|time| time.into())
 }
 
 /// A note holds free text, a checklist, or attachments only.
@@ -625,6 +638,34 @@ mod tests {
         assert!(!ArchiveStatus::Changed.is_success());
         assert!(!ArchiveStatus::Missing.is_success());
         assert!(!ArchiveStatus::Error.is_success());
+    }
+
+    #[test]
+    fn the_last_change_is_the_later_of_two_times() {
+        let changed = |edited: &str, updated: Option<&str>| {
+            let mut note = serde_json::json!({
+                "id": "n1",
+                "kind": "note",
+                "content": sample_content(),
+                "created": "2026-09-27T21:14:03Z",
+                "edited": edited,
+            });
+            if let Some(updated) = updated {
+                note["updated"] = updated.into();
+            }
+            let note: KeepNote =
+                serde_json::from_value(note).expect("note parses");
+            note.last_change().map(|at| at.to_rfc3339())
+        };
+        let (early, late) = ("2026-09-27T21:14:03Z", "2026-12-24T09:00:00Z");
+        let late_change = Some("2026-12-24T09:00:00+00:00".to_string());
+        assert_eq!(changed(early, Some(late)), late_change);
+        assert_eq!(changed(late, Some(early)), late_change);
+        // An older adapter says nothing about `updated`.
+        assert_eq!(changed(late, None), late_change);
+        // A time that makes no sense never makes a note look settled.
+        assert_eq!(changed("yesterday", Some(late)), None);
+        assert_eq!(changed(late, Some("yesterday")), None);
     }
 
     #[test]

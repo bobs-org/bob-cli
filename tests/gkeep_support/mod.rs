@@ -606,6 +606,7 @@ def retitle():
             note["content"]["title"] = target["title"]
             # Keep counts a new title as an edit, whoever made it.
             note["edited"] = os.environ.get("BOB_NOW", note["edited"])
+            note["updated"] = note["edited"]
             status = "retitled"
         results.append({"id": target["id"], "status": status})
     with open(path, "w") as file:
@@ -680,6 +681,7 @@ pub(crate) struct NoteBuilder {
     links: Vec<(String, String)>,
     created: String,
     edited: Option<String>,
+    updated: Option<String>,
     url: Option<String>,
 }
 
@@ -699,6 +701,7 @@ pub(crate) fn note(title: &str) -> NoteBuilder {
         links: Vec::new(),
         created: "2026-09-27T21:14:03Z".to_string(),
         edited: None,
+        updated: None,
         url: None,
     }
 }
@@ -725,6 +728,12 @@ impl NoteBuilder {
     /// Set the Keep `edited` timestamp (defaults to `created`).
     pub(crate) fn edited(mut self, timestamp: &str) -> Self {
         self.edited = Some(timestamp.to_string());
+        self
+    }
+
+    /// Set the Keep `updated` timestamp (defaults to `edited`).
+    pub(crate) fn updated(mut self, timestamp: &str) -> Self {
+        self.updated = Some(timestamp.to_string());
         self
     }
 
@@ -820,6 +829,7 @@ impl NoteBuilder {
 
     /// Build the full `KeepNote` JSON object.
     pub(crate) fn build(&self) -> serde_json::Value {
+        let edited = self.edited.as_ref().unwrap_or(&self.created);
         serde_json::json!({
             "id": self.id,
             "kind": self.kind,
@@ -833,7 +843,8 @@ impl NoteBuilder {
                 serde_json::json!({"url": url, "title": title})
             }).collect::<Vec<_>>(),
             "created": self.created,
-            "edited": self.edited.clone().unwrap_or_else(|| self.created.clone()),
+            "edited": edited,
+            "updated": self.updated.as_ref().unwrap_or(edited),
             "url": self.url,
         })
     }

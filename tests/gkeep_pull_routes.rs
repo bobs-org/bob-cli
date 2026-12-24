@@ -274,11 +274,11 @@ fn an_agents_note_files_its_recipe_without_a_request() {
     pull.serve(vec![
         note("Fix the flaky test")
             .id("note-1")
-            .text("It fails on CI\n#sase #+bob #@Apollo\nRead the log.\n\n- [ ] keep `#tags` as typed\n  indented")
+            .text("It fails on CI\n## #+bob #@Apollo\nRead the log.\n\n- [ ] keep `#tags` as typed\n  indented")
             .build(),
-        note("Tidy the docs #sase #+bob").id("note-2").build(),
+        note("Tidy the docs ## #+bob").id("note-2").build(),
         // No destination, so nothing to follow.
-        note("Think about it #sase").id("note-3").build(),
+        note("Think about it ##").id("note-3").build(),
     ]);
 
     // An agent must not be able to hand a note to another agent.
@@ -295,7 +295,7 @@ fn an_agents_note_files_its_recipe_without_a_request() {
     let body = stdout(&out);
     assert!(
         body.contains(
-            "Fix the flaky test     bob.md · add #agent to start its agent · archived"
+            "Fix the flaky test   bob.md · add #agent to start its agent · archived"
         ),
         "{body}"
     );
@@ -308,7 +308,7 @@ fn an_agents_note_files_its_recipe_without_a_request() {
     );
     assert!(!bob.contains("#agent"), "{bob}");
     let inbox = pull.read(INBOX);
-    assert!(inbox.contains(" #sase "), "{inbox}");
+    assert!(inbox.contains(" ## "), "{inbox}");
     assert!(!inbox.contains("KEEP ROUTE"), "{inbox}");
 }
 
@@ -317,7 +317,7 @@ fn a_bad_tag_files_in_the_inbox_and_says_why() {
     let pull = Pull::new("bob-cli-gkeep-routes-problem");
     pull.serve(vec![
         note("Fix it #+bbo").id("note-1").text("Body").build(),
-        note("Hand over #sase #+bob #@zeus").id("note-2").build(),
+        note("Hand over ## #+bob #@zeus").id("note-2").build(),
     ]);
     let out = pull.expect(0, &[], &[]);
     let body = stdout(&out);
@@ -368,7 +368,7 @@ fn a_link_note_goes_under_the_parent_its_tag_names() {
         link("c-same", "https://example.com/c #+dev @dev"),
         link("d-bad", "https://example.com/d #+nope"),
         link("e-two", "https://example.com/e #+dev #+bob"),
-        link("f-agent", "https://example.com/f #sase #+dev"),
+        link("f-agent", "https://example.com/f ## #+dev"),
     ]);
     let out = pull.expect(0, &["-d", "-f", "json", "-P", "bob"], &[]);
     let doc = json_report(&out);
