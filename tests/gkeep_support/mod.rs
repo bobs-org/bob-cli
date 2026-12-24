@@ -320,7 +320,11 @@ pub(crate) struct FakeAdapter {
 impl FakeAdapter {
     /// Write the fake adapter under the test's temp dir.
     pub(crate) fn new(env: &GkeepEnv, name: &str) -> Self {
-        let root = env.dir.path().join(name);
+        Self::at(env.dir.path().join(name))
+    }
+
+    /// Write the fake adapter in `root`, for a test with its own vaults.
+    pub(crate) fn at(root: PathBuf) -> Self {
         fs::create_dir_all(root.join("calls")).expect("create calls dir");
         fs::create_dir_all(root.join("responses"))
             .expect("create responses dir");

@@ -612,6 +612,109 @@ fn vault_sync_journals_files_it_cannot_merge() {
     assert_eq!(quarantined_conflict_files(&clones.vault).len(), 1);
 }
 
+/// The record of the import of one Keep note, as `bob gkeep` writes it.
+fn import_record(id: &str, state: &str, digest: char) -> String {
+    let digest = digest.to_string().repeat(64);
+    let record = serde_json::json!({
+        "schema_version": 1,
+        "transaction_id": id,
+        "destination": "dev.md",
+        "before_sha256": digest,
+        "after_sha256": digest,
+        "baseline_counts": {},
+        "entries": [{
+            "id": "relay",
+            "fp": "0123456789ab",
+            "url": "https://keep.google.com/u/0/#NOTE/relay",
+            "path": "dev.md",
+            "block_digest": "5".repeat(64),
+            "state": state,
+            "attachments": [],
+        }],
+    });
+    format!("{record:#}\n")
+}
+
+#[test]
+fn vault_sync_settles_keep_imports_without_asking() {
+    let at = |id: &str| format!(".bob/gkeep/imports/{id}.json");
+    let open = import_record("t1", "prepared", 'a');
+    let here = import_record("t2", "verified", 'b');
+    let there = import_record("t3", "verified", 'c');
+    let mine = import_record("t1", "verified", 'd');
+    let theirs = import_record("t1", "verified", 'e');
+    type Files<'a> = Vec<(&'a str, &'a str)>;
+    // What this machine has in the end, what the other one has, and what is
+    // left. Git takes a new record for the old one under another name, and
+    // puts conflict markers into it when both sides have one.
+    let cases: [(&str, Files, Files, Files); 6] = [
+        ("both dropped it", vec![], vec![], vec![]),
+        (
+            "both dropped it, one wrote another",
+            vec![],
+            vec![("t3", &there)],
+            vec![("t3", &there)],
+        ),
+        (
+            "both dropped it, both wrote another",
+            vec![("t2", &here)],
+            vec![("t3", &there)],
+            vec![("t2", &here), ("t3", &there)],
+        ),
+        (
+            "both finished it",
+            vec![("t1", &mine)],
+            vec![("t1", &theirs)],
+            vec![("t1", &theirs)],
+        ),
+        (
+            "finished here, dropped for another there",
+            vec![("t1", &mine)],
+            vec![("t3", &there)],
+            vec![("t1", &mine), ("t3", &there)],
+        ),
+        (
+            "dropped for another here, finished there",
+            vec![("t2", &here)],
+            vec![("t1", &theirs)],
+            vec![("t1", &theirs), ("t2", &here)],
+        ),
+    ];
+    for (what, local, remote, merged) in cases {
+        let clones = Clones::new("imports");
+        clones.share(&[(&at("t1"), &open)]);
+        for (clone, files) in [(&clones.vault, &local), (&clones.peer, &remote)]
+        {
+            fs::remove_file(clone.join(at("t1"))).unwrap();
+            for (id, text) in files {
+                write_file(&clone.join(at(id)), text);
+            }
+        }
+        write_file(&clones.vault.join("here.md"), "here\n");
+        write_file(&clones.peer.join("there.md"), "there\n");
+        clones.push_from_peer("remote edits");
+        clones.sync();
+
+        let mut left = Vec::new();
+        for id in ["t1", "t2", "t3"] {
+            if let Ok(text) = fs::read_to_string(clones.vault.join(at(id))) {
+                left.push((id, text));
+            }
+        }
+        // Both finished records say the same thing, so either one will do.
+        if what == "both finished it" {
+            assert!([&mine, &theirs].contains(&&left[0].1), "{what}");
+            left[0].1 = theirs.clone();
+        }
+        let left: Vec<(&str, &str)> =
+            left.iter().map(|(id, text)| (*id, text.as_str())).collect();
+        assert_eq!(left, merged, "{what}");
+        assert_eq!(clones.read("there.md"), "there\n", "{what}");
+        assert!(clones.journal("mac").is_empty(), "{what}");
+        assert!(!clones.vault.join("_conflicts").exists(), "{what}");
+    }
+}
+
 /// A crash or a failing commit after everything was written.
 #[test]
 fn vault_sync_retries_an_interrupted_merge_without_doubling_anything() {

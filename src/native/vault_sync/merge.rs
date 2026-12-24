@@ -3,7 +3,8 @@
 //! Git merges first, without committing. Then, before anything is written:
 //!
 //! 1. Conflicted notes are planned by block from their index stages, and
-//!    every other conflict keeps one whole version.
+//!    every other conflict keeps one whole version. The records of Keep
+//!    imports are Bob's own and have a rule of their own.
 //! 2. The result is audited against both parents, across notes, including
 //!    what Git merged on its own. A note where Git lost or doubled a task is
 //!    planned by block instead.
@@ -41,6 +42,7 @@ use crate::native::{
     conflict_journal::{
         self, Change, ChangeRecord, Journal, Opened, Place, Version,
     },
+    gkeep::imports,
     note_tasks::{self, NoteTaskSettings},
     ob::{self, ChildEnv},
     pref_journal::{self, CONFLICTS},
@@ -160,8 +162,10 @@ struct Merge<'a> {
 enum Outcome {
     /// Merged by the block planner.
     Note(String),
-    /// Two copies of an append-only record, joined.
+    /// A record of Bob's own, whose two copies became one.
     Record(Vec<u8>),
+    /// A record of Bob's own that nobody needs any more.
+    Gone,
     /// One whole version, with the reason a merge was not possible.
     Keep(Side, Option<String>),
 }
@@ -311,8 +315,12 @@ impl<'a> Merge<'a> {
             copies: BTreeMap::new(),
         };
         let mut held = BTreeMap::<String, Vec<SetAside>>::new();
+        self.merge_import_records(&mut plan)?;
         for conflict in &self.conflicts {
             let path = display_path(&conflict.path);
+            if plan.outcomes.contains_key(&path) {
+                continue;
+            }
             let outcome = self.settle(conflict, &path, &mut held)?;
             plan.outcomes.insert(path.clone(), outcome);
             plan.codes.insert(path, conflict.code.clone());
@@ -349,6 +357,50 @@ impl<'a> Merge<'a> {
         }
         self.record(&mut plan, held, audit)?;
         Ok(plan)
+    }
+
+    /// Settle the record of every Keep import that either side changed.
+    ///
+    /// When one record is dropped and another one is written, Git takes that
+    /// for a rename. Its result, its conflicts and even its index stages then
+    /// mix two records, so only what the two commits have counts here.
+    fn merge_import_records(&self, plan: &mut Plan) -> Result<(), CycleError> {
+        let paths = self
+            .changes
+            .iter()
+            .flat_map(BTreeMap::keys)
+            .collect::<BTreeSet<_>>();
+        for path in paths {
+            if !imports::is_import_record(path) {
+                continue;
+            }
+            let mut texts = Vec::new();
+            for blob in [
+                self.base_blob_at(path),
+                self.blob_at(path, Side::Local),
+                self.blob_at(path, Side::Remote),
+            ] {
+                texts.push(match blob {
+                    Some(blob) => Some(self.blobs.get(blob)?),
+                    None => None,
+                });
+            }
+            let text = |at: usize| texts[at].as_ref().map(|text| &text[..]);
+            let merged = imports::merge_record(text(0), text(1), text(2));
+            let staged = match self.index.get(path) {
+                Some(blob) => Some(self.blobs.get(blob)?),
+                None => None,
+            };
+            let is_conflicted = self.stages.contains_key(Path::new(path));
+            if !is_conflicted && staged.as_ref().map(|text| &text[..]) == merged
+            {
+                continue;
+            }
+            let outcome = merged
+                .map_or(Outcome::Gone, |text| Outcome::Record(text.to_vec()));
+            plan.outcomes.insert(path.clone(), outcome);
+        }
+        Ok(())
     }
 
     fn settle(
@@ -911,6 +963,7 @@ impl<'a> Merge<'a> {
                 self.hash(path, text.as_bytes()).map(Some)
             }
             Some(Outcome::Record(bytes)) => self.hash(path, bytes).map(Some),
+            Some(Outcome::Gone) => Ok(None),
         }
     }
 
@@ -1053,6 +1106,17 @@ impl<'a> Merge<'a> {
                 Outcome::Record(bytes) => {
                     write_planned_note(self.vault, relative, bytes)?;
                 }
+                Outcome::Gone => {
+                    git_success_os(
+                        self.vault,
+                        self.child_env,
+                        &["rm", "-q", "-f", "--ignore-unmatch", "--"]
+                            .map(OsStr::new),
+                        relative,
+                    )?;
+                    staged.insert(path.clone(), None);
+                    continue;
+                }
                 Outcome::Keep(side, _) => {
                     let version = match side {
                         Side::Local => "--ours",
@@ -1130,7 +1194,7 @@ impl<'a> Merge<'a> {
                 .filter(|event| event.record.path == *path)
                 .count();
             match outcome {
-                Outcome::Record(_) => {}
+                Outcome::Record(_) | Outcome::Gone => {}
                 Outcome::Note(_) if events == 0 => {
                     report.merged.push(path.clone());
                     report.log.push(format!(

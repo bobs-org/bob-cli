@@ -212,6 +212,7 @@ nav:
       - Capture:
           - Capture a task from anywhere on your Mac: guides/capture-from-your-mac.md
           - Drain Google Keep into tasks: guides/drain-google-keep.md
+          - Launch an agent from your phone: guides/launch-an-agent-from-your-phone.md
           - File email from your phone: guides/file-email-from-your-phone.md
           - Send email from Obsidian: guides/send-email-from-obsidian.md
           - Connect Google Calendar: guides/connect-google-calendar.md

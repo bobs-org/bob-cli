@@ -9,7 +9,7 @@ pub(crate) mod cli;
 mod config;
 mod doctor;
 mod images;
-mod imports;
+pub(in crate::native) mod imports;
 mod indicator;
 mod ledger;
 mod list;

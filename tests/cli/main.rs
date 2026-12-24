@@ -33,7 +33,10 @@ mod gap_notes_check;
 mod gap_notes_join;
 mod gap_notes_offer;
 mod gap_notes_sync;
+mod gkeep_drill;
 mod gkeep_queue;
+#[path = "../gkeep_support/mod.rs"]
+mod gkeep_support;
 mod help;
 mod help_options;
 mod highlights;

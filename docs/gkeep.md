@@ -687,6 +687,8 @@ one task in the note its [tags](#tags) name, with `#agent`, a block ID, and its
 `sase` block. The agent then starts from that task, as it does for a
 [request you type in Obsidian](agents.md#requests). The Keep note stays where it
 is until a [pull](#notes-for-agents) clears it.
+[Launch an agent from your phone](guides/launch-an-agent-from-your-phone.md) is the
+short version of this section.
 
 ````markdown
 - [ ] #task Rotate the relay key #agent
@@ -815,15 +817,20 @@ rate limit always exits 0; the backoff is the one `status` uses. After a reboot,
 The import record that names the block ID is on disk before the task is. The next
 run looks for that block ID beside the note's 💡 link in every vault note, so it
 finds the task after you edited, moved, or closed it, and finishes the record. When
-the task was never written, it is filed then. When its line lost the block ID or the
-link and nothing else proves the write, the run exits 1, names the record, and does
-not file a second task.
+the task was never written and its note has not changed since, it is filed then.
+
+When neither can be shown, the run exits 1, names the record, and does not file a second
+task. That happens when the task's line lost its block ID or its link, and when the
+note was edited before anybody knew whether the task got into it. Look for the task in
+the vault. If there is none, delete the named record, and the next run files the task.
 
 Titles come last. After a crash before that step the next run marks them, and after
 one behind it the next run finds the mark and only notes that it is Bob's.
 
 A [pull](#notes-for-agents) settles what a stopped sync left in the same way, and
-puts the record of a handed-over note in Git before it archives the note.
+puts the record of a handed-over note in Git before it archives the note. Two machines
+can settle the same record at once. [Vault sync](vault-git-sync.md#google-keep-import-history)
+makes one record of the two, and there is still one task.
 
 ## Status
 

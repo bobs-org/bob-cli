@@ -29,6 +29,7 @@ uses more than one surface appears in each matching group.
 - [Install a specific Bob release](../guides/install-a-tagged-release.md)
 - [Install everything with one command](../guides/install-everything.md)
 - [Keep Ready lanes under their cap](../guides/keep-ready-under-cap.md)
+- [Launch an agent from your phone](../guides/launch-an-agent-from-your-phone.md)
 - [Link emails to tasks](../guides/link-emails-to-tasks.md)
 - [Link related tasks](../guides/link-related-tasks.md)
 - [Plan an event you don't own](../guides/plan-events-you-dont-own.md)

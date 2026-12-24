@@ -508,6 +508,36 @@ pub(super) fn is_completed(file: &TransactionFile) -> bool {
         .all(|entry| entry.state == EntryState::Verified)
 }
 
+/// Whether this vault path is one of the files in the store.
+pub(in crate::native) fn is_import_record(path: &str) -> bool {
+    is_import_receipt_path(Path::new(path))
+}
+
+/// Merge what two machines made of one record: its text before they parted,
+/// here, and on the remote. `None` when the record goes.
+///
+/// Any machine can settle a run that stopped, so two of them can do it at
+/// once, and each names the digest of its own copy of the note. A finished
+/// record is right whoever wrote it: the task is in the vault. That also
+/// outranks a machine that dropped the record because it saw no task.
+pub(in crate::native) fn merge_record<'a>(
+    base: Option<&'a [u8]>,
+    local: Option<&'a [u8]>,
+    remote: Option<&'a [u8]>,
+) -> Option<&'a [u8]> {
+    if local == remote || remote == base {
+        return local;
+    }
+    if local == base {
+        return remote;
+    }
+    let is_finished = |text: &&[u8]| {
+        serde_json::from_slice(text).is_ok_and(|file| is_completed(&file))
+    };
+    let versions = || [local, remote].into_iter().flatten();
+    versions().find(is_finished).or_else(|| versions().next())
+}
+
 /// Verified `(id, fp)` pairs across the store.
 pub(super) fn verified_pairs(
     files: &[(PathBuf, TransactionFile)],
@@ -1184,6 +1214,54 @@ mod tests {
             "{}",
             error.message
         );
+    }
+
+    #[test]
+    fn a_finished_record_wins_a_merge() {
+        let record = |state: &str, digest: &str| {
+            serde_json::json!({
+                "schema_version": 1,
+                "transaction_id": "t1",
+                "destination": "dev.md",
+                "before_sha256": digest,
+                "entries": [{
+                    "id": "n1",
+                    "fp": "0123456789ab",
+                    "path": "dev.md",
+                    "block_digest": digest,
+                    "state": state,
+                }],
+            })
+            .to_string()
+            .into_bytes()
+        };
+        let [open, other, done, also] = [
+            record("prepared", "a"),
+            record("prepared", "b"),
+            record("verified", "a"),
+            record("verified", "b"),
+        ];
+        let [open, other, done, also] =
+            [&open, &other, &done, &also].map(|text| Some(text.as_slice()));
+        for (what, base, local, remote, kept) in [
+            ("both finished it", open, done, also, done),
+            ("only this one finished it", open, done, other, done),
+            ("only that one finished it", open, other, done, done),
+            ("finished here, dropped there", open, done, None, done),
+            ("dropped here, finished there", open, None, done, done),
+            ("nobody else touched it", open, done, open, done),
+            ("dropped here only", open, None, open, None),
+            ("dropped there only", open, open, None, None),
+            ("dropped by both", open, None, None, None),
+            ("new here", None, done, None, done),
+            ("new there", None, None, done, done),
+            ("changed by neither", open, open, open, open),
+        ] {
+            assert_eq!(merge_record(base, local, remote), kept, "{what}");
+        }
+        assert!(is_import_record(".bob/gkeep/imports/t1.json"));
+        assert!(!is_import_record(".bob/gkeep/migrate-tasks/t1.json"));
+        assert!(!is_import_record("dev.md"));
     }
 
     #[test]

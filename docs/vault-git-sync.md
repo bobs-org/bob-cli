@@ -146,6 +146,9 @@ under `_conflicts/`:
 | A Canvas, Base, binary, or other non-Markdown file | The preferred version |
 | A file one side deleted and the other changed | The changed file, on either side. The deletion is recorded |
 
+**Keep import records settle themselves.** See
+[Google Keep import history](#google-keep-import-history).
+
 **Every merge is audited.** Git can merge a note without a conflict and still lose a task,
 or keep it twice after two moves. Before committing, vault-sync compares the tasks in all
 changed notes with both parents. It looks for a missing task in every other changed note
@@ -882,8 +885,15 @@ only under `.obsidian`, so the vault root `.gitignore` also carries:
 !/.bob/gkeep/imports/*.json
 ```
 
+Any machine can finish or drop the record of an import that stopped halfway, so two can
+do it at once. Vault-sync then merges the record itself: a finished one wins over a
+dropped or an unfinished one, and two finished ones are equally good. It compares what
+each side has at that path and ignores Git's rename detection, which takes a new record
+for the old one under another name. Nothing is set aside, and no conflict is reported.
+
 Do not move or delete those files, and do not disable commits, to make a Keep
-import succeed. A bob-cli binary update cannot change vault ignore rules; the
+import succeed. The one exception is a record that an
+[import error names](gkeep.md#what-a-crash-leaves) and whose task is not in the vault. A bob-cli binary update cannot change vault ignore rules; the
 allowance has to reach each host through this Git sync workflow. After the
 change is on `origin/master`, `bob vault-sync` on the MacBook is the path that
 makes `bob gkeep pull` able to track a new receipt.
