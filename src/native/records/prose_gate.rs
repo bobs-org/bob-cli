@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Map, Value};
 
 use super::{
+    area::PlanVault,
     catalog::{staged_record, FolderIndex, IndexedRecord, RecordCatalog},
     context::{RecordContext, ResolvedRecordKind},
     fingerprint::{empty_record_fingerprint, record_fingerprint},
@@ -183,7 +184,7 @@ fn members(notes: &[IndexedRecord]) -> Vec<GroupingRecord> {
 pub(crate) fn plan_record_update(
     gate: Option<&ProseGate<'_>>,
     request: &PlanUpdateRequest<'_>,
-    vault: Option<&Path>,
+    vault: Option<PlanVault<'_>>,
 ) -> Result<RecordUpdatePlan, RecordUpdateError> {
     let mut plan = super::plan::plan_update_with_vault(*request, vault)?;
     let (Some(gate), Some(markdown)) = (gate, plan.markdown.as_deref()) else {

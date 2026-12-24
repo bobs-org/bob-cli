@@ -231,7 +231,7 @@ fn build_payload(
             now,
             agent: None,
         },
-        Some(vault),
+        Some(vault.into()),
     )
     .ok();
     let mapping = parse_frontmatter_mapping(contents);

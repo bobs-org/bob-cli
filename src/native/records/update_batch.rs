@@ -641,7 +641,7 @@ impl Batch<'_> {
                 now: self.now,
                 agent: None,
             },
-            Some(self.catalog.vault_root()),
+            Some(self.catalog.vault_root().into()),
         )
     }
 
@@ -699,7 +699,7 @@ impl Batch<'_> {
             .map(|note| (note.target.path.clone(), note.original.clone()))
             .collect();
         self.album = cli::plan_album_write_for_record(
-            self.vault,
+            self.vault.into(),
             &mut self.catalog,
             self.context,
             self.kind,

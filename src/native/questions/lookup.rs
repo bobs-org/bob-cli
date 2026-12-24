@@ -11,11 +11,11 @@ use serde::Serialize;
 
 use super::is_question_task;
 use crate::native::{
-    areas::report::nearest_area,
     config::{self, load_questions_config, PlanConfig},
     note_tasks::NoteTaskScan,
     pomodoro_homes::{DiskHomeSource, HomeResolver},
     projects::{frontmatter_is_record, parse_frontmatter},
+    records::root::storable_root,
     task_answer::content::{read_answer, Answer, TaskAnswer},
     vault_links::NoteIndex,
 };
@@ -42,6 +42,15 @@ pub(crate) struct RequestQuestion {
     /// `YYYY-MM-DD HH:MM` from the answer's lead.
     pub(crate) stamp: Option<String>,
     pub(crate) digest: Option<String>,
+}
+
+/// The root a question's answer is filed under when nobody names one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct TaskRoot {
+    /// Vault-relative path of the root note.
+    pub(super) path: PathBuf,
+    /// The notes whose frontmatter decided it, up to the top.
+    pub(super) decided_by: Vec<PathBuf>,
 }
 
 /// The `questions:` rules for one vault.
@@ -111,9 +120,34 @@ impl QuestionLookup {
         &self.album
     }
 
-    /// The area a task in `residence` belongs to.
-    pub(super) fn nearest_area(&mut self, residence: &Path) -> Option<PathBuf> {
-        nearest_area(&self.homes.resolve_note(residence))
+    /// The root parent of the task on `line` in `residence`: its own
+    /// `[root::]` note, or else the root of the note it lives in. When a
+    /// record cannot store that root, one sentence says why.
+    pub(super) fn task_root(
+        &mut self,
+        notes: &NoteIndex,
+        residence: &Path,
+        line_number: usize,
+        line: &str,
+    ) -> Result<TaskRoot, String> {
+        let home = self.homes.home_for_task(residence, line_number, line);
+        let path = storable_root(&home, notes, |path| {
+            fs::read_to_string(self.root.join(path)).ok()
+        })?;
+        Ok(TaskRoot {
+            path,
+            decided_by: home
+                .residence_chain
+                .into_iter()
+                .map(PathBuf::from)
+                .collect(),
+        })
+    }
+
+    /// Forget where every note lives, so that the next question sees a
+    /// project that has moved since.
+    pub(super) fn forget_homes(&mut self) {
+        self.homes = HomeResolver::new(DiskHomeSource::new(&self.root));
     }
 
     pub(crate) fn is_question(&mut self, residence: &Path, line: &str) -> bool {

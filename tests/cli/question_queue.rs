@@ -123,9 +123,9 @@ fn an_agent_answers_while_its_claim_is_queued() {
     assert_eq!(ok(athena, None, &["check"])["count"], 0);
 
     // Filing would give the task an ID of its own.
-    let filing = ["file", LOCATOR, "-t", "gateway"];
+    let filing = ["file", LOCATOR, "-r", "dev"];
     pending(athena, &filing);
-    pending(athena, &["file", LOCATOR, "-t", "gateway", "-d"]);
+    pending(athena, &["file", LOCATOR, "-r", "dev", "-d"]);
 
     athena.sync();
     mac.sync();
@@ -212,11 +212,11 @@ fn a_held_claim_is_in_the_way_and_not_a_missing_task() {
     athena.sync();
     pending(athena, &["answer", &locator, "Peas."]);
     pending(athena, &["list", "-t", &locator]);
-    pending(athena, &["file", &locator, "-a", "Peas.", "-t", "gateway"]);
+    pending(athena, &["file", &locator, "-a", "Peas.", "-r", "dev"]);
     // Any of the three may be the one that gets the queued ID.
     let listed = ok(athena, None, &["list"]);
     let unnamed = text(&listed["questions"][0], "locator");
-    pending(athena, &["file", &unnamed, "-a", "Peas.", "-t", "gateway"]);
+    pending(athena, &["file", &unnamed, "-a", "Peas.", "-r", "dev"]);
 }
 
 #[test]

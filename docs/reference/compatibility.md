@@ -68,9 +68,14 @@ Old top-level spellings remain as hidden aliases. See
 ## Capture-language revision
 
 `capture-parse` and `capture-complete` keep `schema_version: 1` and report the
-additive top-level `grammar: 62` revision. Clients can use it to distinguish
+additive top-level `grammar: 63` revision. Clients can use it to distinguish
 capture-language updates while continuing to read the same versioned JSON
-envelope. Grammar 62 lets a `>` transfer line merge into a record, a notebook,
+envelope. Grammar 63 is a breaking change: an answered question files under a
+root, so the bullet `root:: NOTE` replaces `topic:: NAME`. Most answers need
+neither, because the root of the question's own note is used by itself.
+`capture-parse` reports a `topic::` bullet as `invalid_question_answer`, and
+`capture-complete` offers `root` in the field and value menus.
+Grammar 62 lets a `>` transfer line merge into a record, a notebook,
 or a prose section, which grammar 61 refused. `capture-parse` reports those
 lines as mode `task_merge`, adds the destination kinds `notebook` and
 `note_bullet`, and reports `> @album/` as `incomplete` with the need `record`. The four

@@ -13,10 +13,11 @@ use chrono::NaiveDateTime;
 use serde::Serialize;
 
 use super::{
-    check::repair_command,
+    album::ALBUM_INVALID,
+    check::{likely_needs, repair_command},
     cli::{questions_off, refuse_agent},
     draft::{ClosingItem, DraftEdit, DraftFiling, UnfiledAnswer},
-    file::{plan_filing, FileInput, Form},
+    file::{plan_filing, FileInput, Form, Missing},
     lookup::{QuestionLookup, QuestionState},
     vault::{Question, QuestionNote, QuestionVault},
 };
@@ -93,6 +94,23 @@ struct UnfiledQuestion {
     question: Question,
     /// The command that files its answer. Null when it is not saved yet.
     fix: Option<String>,
+    /// The answer as the vault holds it now.
+    #[serde(skip)]
+    held: TaskAnswer,
+}
+
+impl UnfiledQuestion {
+    /// Make the fix ask for just what the form of the saved question misses.
+    fn fix_with(&mut self, vault: &QuestionVault, missing: &[Missing]) {
+        if self.fix.is_some() {
+            self.fix = Some(repair_command(
+                vault,
+                &self.question,
+                &self.held,
+                missing,
+            ));
+        }
+    }
 }
 
 /// Why there is no form.
@@ -268,7 +286,7 @@ pub(crate) fn unfiled_draft_closes(
     let index = finished.drop_filed(root, changes)?;
     let Finished {
         closes,
-        questions,
+        mut questions,
         broken,
     } = finished;
     if closes.is_empty() {
@@ -278,7 +296,7 @@ pub(crate) fn unfiled_draft_closes(
     let vault = QuestionVault::open(root.to_path_buf())?;
     let mut unfiled: Vec<UnfiledQuestion> = closes
         .iter()
-        .map(|close| close.describe(&vault, &questions, &index, now))
+        .map(|close| close.describe(&vault, &mut questions, &index, now))
         .collect();
     unfiled.sort_by(|left, right| {
         let place = |close: &UnfiledQuestion| {
@@ -305,6 +323,12 @@ pub(crate) fn unfiled_draft_closes(
         },
         _ => (None, None),
     };
+    // The bullets of a draft are no arguments of the command.
+    if let (Some(form), false) =
+        (&form, planned.is_some_and(|planned| planned.typed))
+    {
+        unfiled[0].fix_with(&vault, &form.missing);
+    }
     Ok(Some(UnfiledCloses {
         typed: planned.is_some_and(|planned| planned.typed),
         questions: unfiled,
@@ -329,12 +353,20 @@ pub(crate) fn unfiled_draft_answer(
     let found = vault.resolve_question(&mut questions, &typed.locator)?;
     let question = vault.describe(&questions, &found, now.date());
     let lines: Vec<&str> = found.contents.lines().collect();
-    let answer = read_answer(&lines, &found.scan, found.task.line_index);
+    let note = QuestionNote {
+        index: &found.note_index,
+        relative: &found.relative,
+        lines: &lines,
+        scan: &found.scan,
+    };
+    let needs = likely_needs(&mut questions, &note, &found.task, &question);
+    let held = read_answer(&lines, &found.scan, found.task.line_index);
     let (form, form_error) = split_form(&typed.form);
     Ok(UnfiledCloses {
         questions: vec![UnfiledQuestion {
-            fix: Some(repair_command(&vault, &question, &answer)),
+            fix: Some(repair_command(&vault, &question, &held, &needs)),
             question,
+            held,
         }],
         form,
         form_error,
@@ -390,7 +422,7 @@ impl UnfiledCloses {
                     error.message
                 ));
             }
-            Some(error) if self.typed => {
+            Some(error) if self.typed || error.code == ALBUM_INVALID => {
                 text.push_str(&format!("\n  {}", error.message));
             }
             _ => {}
@@ -564,7 +596,7 @@ impl Close<'_, '_> {
     fn describe(
         &self,
         vault: &QuestionVault,
-        questions: &QuestionLookup,
+        questions: &mut QuestionLookup,
         index: &NoteIndex,
         now: NaiveDateTime,
     ) -> UnfiledQuestion {
@@ -590,13 +622,15 @@ impl Close<'_, '_> {
             scan,
         };
         let question = vault.question(questions, &note, task, now.date());
-        let answer: TaskAnswer = read_answer(&lines, scan, task.line_index);
+        let held = read_answer(&lines, scan, task.line_index);
+        let fix = self.before.is_some().then(|| {
+            let needs = likely_needs(questions, &note, task, &question);
+            repair_command(vault, &question, &held, &needs)
+        });
         UnfiledQuestion {
-            fix: self
-                .before
-                .is_some()
-                .then(|| repair_command(vault, &question, &answer)),
+            fix,
             question,
+            held,
         }
     }
 }

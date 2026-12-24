@@ -1,4 +1,4 @@
-//! Menus for the bullets that answer a question: `answer::`, `topic::`, and
+//! Menus for the bullets that answer a question: `answer::`, `root::`, and
 //! `title::` beneath `!note:block-id`.
 //!
 //! They reuse the record menus' contexts and rows, so a client shows them
@@ -11,7 +11,9 @@ use super::{
         RecordCompletionMeta, RecordFieldCandidate, RecordValueCandidate,
         Replacement,
     },
-    records::{bullet_key_probe, query_matches, value_insert_text},
+    records::{
+        bullet_key_probe, note_suggestions, query_matches, value_insert_text,
+    },
 };
 use crate::native::{
     capture::route_label,
@@ -22,7 +24,10 @@ use crate::native::{
     },
     capture_links,
     questions::draft::QuestionInDraft,
-    records::{schema::effective_description, RecordType},
+    records::{
+        root::ROOT_FIELD, schema::effective_description, FieldKind,
+        RecordCatalog, RecordType,
+    },
 };
 
 /// The menu at the caret, or `None` when the caret is not in an answer.
@@ -38,52 +43,54 @@ pub(super) fn try_complete(
         return None;
     }
     let mut question = QuestionInDraft::find(request.bob_dir, &target)?;
-    let menu = topic_menu(request, &answer, &mut question)
-        .or_else(|| field_menu(request, &answer, &question));
+    let menu = root_menu(request, &answer, &question)
+        .or_else(|| field_menu(request, &answer, &mut question));
     Some(menu.unwrap_or_else(|| CaptureCompleteResult::empty(cursor)))
 }
 
-/// The topics, while the caret is in the value of `topic::`.
-fn topic_menu(
+/// The roots to file under, while the caret is in the value of `root::`.
+/// They are the rows of a record's root field, each typed as a note's name.
+fn root_menu(
     request: &CompleteRequest<'_>,
     answer: &QuestionAnswer,
-    question: &mut QuestionInDraft,
+    question: &QuestionInDraft,
 ) -> Option<CaptureCompleteResult> {
-    let topic = answer.topic.as_ref()?;
-    let (start, end) = topic.value_range;
-    let after_key = topic.key_range.1 + "::".len();
+    let root = answer.root.as_ref()?;
+    let (start, end) = root.value_range;
+    let after_key = root.key_range.1 + "::".len();
     if request.cursor < after_key || request.cursor > end {
         return None;
     }
     let album = question.album()?;
+    let field = album
+        .field(ROOT_FIELD)
+        .filter(|field| matches!(field.kind, FieldKind::Root))?;
     let query = request.raw_text.get(start..request.cursor).unwrap_or("");
-    let rows = question
-        .topics(&album)
+    let mut catalog = RecordCatalog::new(request.bob_dir);
+    let folder = catalog.folder(&album.dir);
+    let rows = note_suggestions(request.bob_dir, field, folder, query)
         .into_iter()
-        .filter(|topic| {
-            query_matches(query, &topic.key)
-                || query_matches(query, &topic.label)
-        })
-        .map(|topic| {
+        .map(|root| {
+            let name = root.insert.trim_matches(['[', ']']);
             let replacement = value_insert_text(
                 request.raw_text,
                 &(start..end),
-                &topic.key,
+                name,
                 None,
                 "",
             );
             RecordValueCandidate {
                 cursor_after: start + replacement.len(),
                 replacement,
-                value: topic.key,
-                display: topic.label,
-                kind: "choices",
-                count: Some(topic.records),
-                detail: None,
-                description: topic.description,
-                depth: None,
-                hue: None,
-                rule_effects: Vec::new(),
+                value: root.insert,
+                display: root.display,
+                kind: field.kind.kind_name(),
+                count: root.count,
+                detail: root.detail,
+                description: root.description,
+                depth: root.depth,
+                hue: root.hue,
+                rule_effects: root.rule_effects,
                 continuation: None,
             }
         })
@@ -93,7 +100,7 @@ fn topic_menu(
         replacement: Replacement { start, end },
         candidates: Candidates::RecordValue(rows),
         query: Some(query.to_owned()),
-        record: Some(meta(&album, Some("topic"))),
+        record: Some(meta(&album, Some(ROOT_FIELD))),
         ..CaptureCompleteResult::empty(request.cursor)
     })
 }
@@ -102,7 +109,7 @@ fn topic_menu(
 fn field_menu(
     request: &CompleteRequest<'_>,
     answer: &QuestionAnswer,
-    question: &QuestionInDraft,
+    question: &mut QuestionInDraft,
 ) -> Option<CaptureCompleteResult> {
     let line = capture_language::split_physical_lines(request.raw_text)
         .into_iter()
@@ -115,6 +122,8 @@ fn field_menu(
         None => (None, false),
     };
     let unanswered = current.is_none();
+    // Filing again leaves a record where it is.
+    let task_root = (!filed).then(|| question.task_root()).flatten();
     let mut fields = vec![
         Field {
             key: "answer",
@@ -126,13 +135,13 @@ fn field_menu(
             current,
         },
         Field {
-            key: "topic",
-            label: "Topic",
-            kind: "choices",
-            description: "What the answer is filed under.",
-            typed: answer.topic.is_some(),
-            required: !filed,
-            current: None,
+            key: ROOT_FIELD,
+            label: "Root",
+            kind: "root",
+            description: "The area or project the answer is filed under.",
+            typed: answer.root.is_some(),
+            required: !filed && task_root.is_none(),
+            current: task_root,
         },
         Field {
             key: "title",

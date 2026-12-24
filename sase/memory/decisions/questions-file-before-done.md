@@ -10,8 +10,9 @@ aliases:
   - answer zone
   - eight zones
 metadata:
-  status: accepted
+  status: superseded-in-part
   decided: 2026-12-22
+  superseded_by: decisions:question-answers-file-under-their-root
 ---
 
 **Applies to.** Every bob-cli command that can finish a task, including capture and
@@ -74,3 +75,7 @@ bob-plugins `89887cad`, `b8d4bdcd` and `d3570220`; sase-bob `68e4516` and `0f256
 
 Supersedes in part [[decisions:task-owned-sase-blocks]]: direct children now sit in eight
 writer zones, with the answer bullet second and the SASE block fourth.
+
+Superseded in part: a question no longer needs a topic to close, and records have none. An
+answer files under its task's root, and a complete question files on a bare close; see
+[[decisions:question-answers-file-under-their-root]].

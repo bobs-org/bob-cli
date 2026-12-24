@@ -4,8 +4,8 @@
 
 use crate::{
     question_closing::{
-        bob, capture, captured, file, refused, refused_as, status, ways,
-        IDLE_DAY, REQUIRED,
+        bob, capture, captured, file, refused, refused_as, status, uproot,
+        ways, IDLE_DAY, REQUIRED,
     },
     questions::{parse, Bob},
     support::*,
@@ -14,9 +14,17 @@ use serde_json::{json, Value};
 
 const PAIR_RECORD: &str = "question/how_do_i_pair.md";
 
-/// Make the form of the question `^id` complete: its record exists, and only
-/// the link to it was lost from the answer.
+/// Make the form of the question `^id` complete: it has an answer, and its
+/// note has a root.
 fn complete(bob: &Bob, id: &str) {
+    let locator = format!("dev:{id}");
+    if bob.question(&locator)["state"] == "unanswered" {
+        bob.ok(&["questions", "answer", &locator, "Port 8080."]);
+    }
+}
+
+/// File the question `^id`, and then lose the link to its record.
+fn file_and_unlink(bob: &Bob, id: &str) {
     file(bob, &format!("dev:{id}"));
     unlink(bob);
 }
@@ -59,8 +67,10 @@ fn a_complete_question_is_filed_and_done_in_one_write() {
     let report = captured(&bob, "!dev:pair");
     let filed = &report["question_filed"];
     assert_eq!(filed, &preview["question_filed"]);
-    assert_eq!(filed["action"], "updated");
+    assert_eq!(filed["action"], "filed");
     assert_eq!(filed["form"]["ready"], true);
+    assert_eq!(filed["form"]["root"]["link"], "[[dev]]");
+    assert_eq!(filed["form"]["root"]["source"], "task");
     // The draft did not write this answer, and a client can tell.
     assert_eq!(filed["form"]["answer"]["source"], "task");
     assert_eq!(filed["form"]["record"]["path"], PAIR_RECORD);
@@ -68,9 +78,11 @@ fn a_complete_question_is_filed_and_done_in_one_write() {
     assert_eq!(status(&bob, "dev.md", "pair"), 'x');
     let text = bob.read("dev.md");
     assert!(
-        text.contains("Filed. · [[question/how_do_i_pair|❓ record]]"),
+        text.contains("Run `bob pair`. · [[question/how_do_i_pair|❓ record]]"),
         "{text}"
     );
+    let record = bob.read(PAIR_RECORD);
+    assert!(record.contains("root: \"[[dev]]\"\n"), "{record}");
     assert_eq!(bob.ok(&["questions", "check"])["count"], 0);
 
     let twin = crate::question_closing::bob("bare-one-twin");
@@ -87,9 +99,8 @@ fn a_person_sees_what_a_bare_close_filed() {
     let output = bob.run_as(None, &["capture", "!dev:pair"]);
     assert_success(&output);
     assert!(
-        stdout(&output).contains(&format!(
-            "\n  answer updated as {PAIR_RECORD} · 📎 Gateway\n"
-        )),
+        stdout(&output)
+            .contains(&format!("\n  answer filed as {PAIR_RECORD} · Dev\n")),
         "{}",
         format_output(&output)
     );
@@ -98,12 +109,13 @@ fn a_person_sees_what_a_bare_close_filed() {
 #[test]
 fn the_answer_can_come_back_from_the_record() {
     let bob = bob("bare-record");
-    complete(&bob, "port");
+    file_and_unlink(&bob, "port");
     let text = bob.read("dev.md");
     let row = "\t- 🅰️ **ANSWER:** *2026-12-22 19:30* — Filed.\n";
     assert!(text.contains(row), "{text}");
     bob.write("dev.md", &text.replacen(row, "", 1));
     let report = captured(&bob, "!dev:port");
+    assert_eq!(report["question_filed"]["action"], "updated");
     let form = &report["question_filed"]["form"];
     assert_eq!(form["answer"]["source"], "record");
     assert_eq!(bob.question("dev:port")["answer"]["text"], "Filed.");
@@ -122,7 +134,7 @@ fn only_a_whole_item_files_a_complete_question() {
             let output = bob.run_as(None, &way.args);
             assert_success(&output);
             let report = parse(&output);
-            assert_eq!(report["question_filed"]["action"], "updated");
+            assert_eq!(report["question_filed"]["action"], "filed");
             assert_eq!(status(&bob, "dev.md", way.id), 'x', "{}", way.name);
             continue;
         }
@@ -159,7 +171,7 @@ fn a_filed_question_closes_without_another_filing() {
 #[test]
 fn a_difference_between_task_and_record_asks_as_before() {
     let bob = bob("bare-differs");
-    complete(&bob, "pair");
+    file_and_unlink(&bob, "pair");
     let record = bob
         .read(PAIR_RECORD)
         .replace("answer: \"Filed.\"", "answer: \"Edited later.\"");
@@ -182,8 +194,7 @@ fn two_questions_in_one_draft_refuse() {
         let bob = bob(&format!("bare-two-{name}"));
         complete(&bob, "pair");
         if name != "missing" {
-            file(&bob, "dev:port");
-            unlink(&bob);
+            complete(&bob, "port");
         }
         // Nothing in the preview may look filed.
         let preview = dry_run(&bob, &[], draft);
@@ -207,7 +218,7 @@ fn two_questions_in_one_draft_refuse() {
     // Bullets on one of them do not let the other through.
     let bob = bob("bare-two-bullets");
     complete(&bob, "pair");
-    let draft = "!dev:port\n- answer:: Port 8080.\n- topic:: gateway\n\n\
+    let draft = "!dev:port\n- answer:: Port 8080.\n- root:: home\n\n\
                  !dev:pair";
     let report = refused(&bob, &capture(&[], draft), 1);
     let questions = &report["question_close"]["questions"];
@@ -246,12 +257,30 @@ fn an_agent_cannot_file_with_a_bare_close() {
 fn a_task_that_stops_being_a_question_files_nothing() {
     let bob = bob("bare-retype");
     complete(&bob, "pair");
-    let record = bob.read(PAIR_RECORD);
     let report = captured(&bob, "@dev:pair #build\n\n!dev:pair");
     assert!(report["question_filed"].is_null(), "{report}");
     assert_eq!(status(&bob, "dev.md", "pair"), 'x');
     assert!(!bob.read("dev.md").contains("❓ record"));
-    assert_eq!(bob.read(PAIR_RECORD), record);
+    assert!(!bob.path("question").exists());
+}
+
+#[test]
+fn a_question_that_misses_something_is_asked_about() {
+    let bob = bob("bare-missing");
+    for (draft, missing) in [
+        ("!dev:port", json!(["answer"])),
+        ("!dev:next", json!(["answer"])),
+    ] {
+        let report = refused(&bob, &capture(&[], draft), 1);
+        assert_eq!(report["code"], REQUIRED);
+        let form = &report["question_close"]["form"];
+        assert_eq!(form["missing"], missing, "{draft}");
+    }
+    // An answered question asks only when nothing gives it a root.
+    uproot(&bob);
+    let report = refused(&bob, &capture(&[], "!dev:pair"), 1);
+    let form = &report["question_close"]["form"];
+    assert_eq!(form["missing"], json!(["root"]));
 }
 
 #[test]

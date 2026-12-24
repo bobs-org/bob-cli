@@ -2,6 +2,9 @@
 summary: >-
   A vault-root album parent requires a scalar area field; Area Cards paint
   slices at render time, and an omitted walk_by groups by area.
+metadata:
+  status: superseded-in-part
+  superseded_by: decisions:question-answers-file-under-their-root
 ---
 
 # Root Albums Hang From The Vault Root
@@ -55,3 +58,7 @@ track pages are wanted, or a second vault makes `root.md` configurable.
 `research:202612/choice_field_rules_and_root_albums/choice_field_rules_and_root_albums__final.md`;
 bob-cli `9893b7d5` (root identity and `values: area`) and `0a0445e6`
 (automatic area walks, `slices[]`, `--area`, and host-currency probes).
+
+Superseded in part: `area` is no longer the only choice. A root album has exactly one of a
+required `area` or a required `root` field, and walks by that field; see
+[[decisions:question-answers-file-under-their-root]].

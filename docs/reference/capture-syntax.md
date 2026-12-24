@@ -858,7 +858,7 @@ bob capture '!work:prep'
 ```text
 !sase_bob:pair
 - answer:: Run the pair command.
-- topic:: sase
+- root:: dev
 ```
 
 ## Adjustments, shifts, and session start

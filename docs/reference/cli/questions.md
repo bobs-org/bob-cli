@@ -33,7 +33,7 @@ Examples:
   bob questions answer sase_bob:pair-gateway 'Run the pair command.'
   bob questions answer sase_bob:pair-gateway 'Use the app.' -r 1a2b3c4d5e6f
   bob questions file sase_bob:pair-gateway -d          Show the filing form
-  bob questions file sase_bob:pair-gateway -t gateway  File the answer
+  bob questions file sase_bob:pair-gateway             File the answer
   bob questions check                        Find answers that need repair
 
 See docs/questions.md for what counts as a question and how answers work.
@@ -146,9 +146,11 @@ See docs/questions.md.
 File the answer of one question as a record
 
 ```text title="bob questions file --help"
-File a question's answer as a record in the questions album, and link the two both ways. The record, the album's index and topic list, and the question's note change in one write: if any part fails, nothing changes. The task's checkbox stays as it is.
+File a question's answer as a record in the questions album, and link the two both ways. The record, the album's index, and the question's note change in one write: if any part fails, nothing changes. The task's checkbox stays as it is.
 
-An answer already on the task is used as it stands. Filing the same question again updates its record and never makes a second one. --dry-run shows the form: the answer, the topics to choose from, the record, and what is still missing. Agents cannot file answers; they use `bob questions answer`.
+An answer already on the task is used as it stands, and it is filed under the root of the question's note: the area or project at the top of its chain. So an answered question needs no options. Name another root with --root, or when the note has none.
+
+Filing the same question again updates its record, leaves it under its root, and never makes a second one. --dry-run shows the form: the answer, the root, the record, and what is still missing. Agents cannot file answers; they use `bob questions answer`.
 
 Usage: bob questions file [OPTIONS] <LOCATOR>
 
@@ -181,22 +183,18 @@ Options:
   -n, --note <TEXT>
           Add one detail to the answer; repeat for more
 
+  -r, --root <ROOT>
+          The area or root project to file under, by note name, title, or link; defaults to the root of the question's note
+
   -T, --title <TITLE>
           The new record's title; defaults to the question. Needed only when another note has its filename
 
-  -t, --topic <TOPIC>
-          A topic's key or label, or the label of a new one; needed for a new record
-
-  -D, --topic-description <TEXT>
-          One sentence that says what the new topic covers
-
 Examples:
   bob questions file sase_bob:pair-gateway -d
-  bob questions file sase_bob:pair-gateway -t gateway
-  bob questions file sase_bob:pair-gateway -t gateway \
+  bob questions file sase_bob:pair-gateway
+  bob questions file sase_bob:pair-gateway -r dev
+  bob questions file sase_bob:pair-gateway \
     -a 'Run `bob pair` on athena.' -n 'Pairing is per device.'
-  bob questions file sase_bob:pair-gateway -t 'Phone setup' \
-    -D 'Getting Bob to work on a phone.'          (creates the topic)
 
 Locators:
   note:block-id, [[note#^block-id]], path#^block-id, or path@hex8[~N]

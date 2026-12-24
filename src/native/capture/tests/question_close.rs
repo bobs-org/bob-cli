@@ -58,7 +58,7 @@ fn a_bare_close_plans_one_filing_and_only_for_an_unfiled_question() {
         // The form of the refusal is the one that was planned first.
         ("!dev:port", 1),
         ("!dev:port\n\n!dev:pair\n\n!dev:plain", 1),
-        ("!dev:port\n- topic:: gateway", 1),
+        ("!dev:port\n- root:: dev", 1),
         // Finished with its parent, so only the last gate finds it.
         ("!dev:parent", 1),
     ] {

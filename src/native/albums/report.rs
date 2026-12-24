@@ -30,7 +30,7 @@ use crate::native::records::{
     fingerprint::{
         empty_record_fingerprint, parse_frontmatter_mapping, record_fingerprint,
     },
-    root::RootNode,
+    root::{RootNode, RootRow},
     schema::{
         album_label, album_schema_fingerprint, album_singular, FieldKind,
         RecordDiagnosticCode, RecordField, RecordType,
@@ -317,7 +317,7 @@ pub(crate) struct AlbumReport {
     pub(crate) counts: AlbumCounts,
     /// What a `root` field can be set to, in root order: `roots[]` rows.
     /// Filled when a discovered album has such a field.
-    pub(crate) roots: Vec<Value>,
+    pub(crate) roots: Vec<RootRow>,
     pub(crate) io_errors: Vec<String>,
 }
 
@@ -499,7 +499,7 @@ pub(crate) fn build_report(
     io_errors.extend(folder_io);
     let roots = areas
         .filter(|_| albums.iter().any(|entry| entry.root_field.is_some()))
-        .map(|areas| areas.roots().open().map(RootNode::to_json).collect())
+        .map(|areas| areas.roots().open().map(RootNode::row).collect())
         .unwrap_or_default();
     let mut report = AlbumReport {
         albums,

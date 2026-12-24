@@ -5,7 +5,7 @@
 //! ```text
 //! !sase_bob:pair-gateway
 //! - answer:: Run the pair command on athena.
-//! - topic:: sase
+//! - root:: sase
 //! - Pairing is per device.
 //! ```
 //!
@@ -67,19 +67,11 @@ impl AnswerTarget {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct QuestionAnswer {
     pub(crate) answer: Option<RecordFieldInput>,
-    pub(crate) topic: Option<RecordFieldInput>,
+    /// The note to file under. The task's root needs no bullet.
+    pub(crate) root: Option<RecordFieldInput>,
     pub(crate) title: Option<RecordFieldInput>,
     /// Plain bullets, in order.
     pub(crate) details: Vec<String>,
-}
-
-/// The topic a `topic::` value names.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct TypedTopic {
-    /// A topic's key or label, or the label of a new one.
-    pub(crate) name: String,
-    /// The new topic's sentence.
-    pub(crate) description: Option<String>,
 }
 
 /// One bullet that cannot be part of an answer.
@@ -100,22 +92,12 @@ impl QuestionAnswer {
     /// The given fields, in source order.
     pub(super) fn fields(&self) -> Vec<&RecordFieldInput> {
         let mut fields: Vec<&RecordFieldInput> =
-            [&self.answer, &self.topic, &self.title]
+            [&self.answer, &self.root, &self.title]
                 .into_iter()
                 .flatten()
                 .collect();
         fields.sort_by_key(|field| field.key_range);
         fields
-    }
-
-    /// The topic, or `None` when it is blank or not given.
-    pub(crate) fn typed_topic(&self) -> Option<TypedTopic> {
-        let value = given(&self.topic)?;
-        // `classify` already refused a quote that is not closed.
-        Some(typed_topic(value).unwrap_or_else(|_| TypedTopic {
-            name: value.to_owned(),
-            description: None,
-        }))
     }
 }
 
@@ -125,38 +107,6 @@ pub(crate) fn given(field: &Option<RecordFieldInput>) -> Option<&str> {
         .as_ref()
         .map(|field| field.value.as_str())
         .filter(|value| !value.is_empty())
-}
-
-/// Read `"Gateway" — Pairing devices with SASE` as a new topic and its
-/// sentence. Anything without a leading quote is one existing topic.
-fn typed_topic(value: &str) -> Result<TypedTopic, &'static str> {
-    let is_quote = |ch: char| matches!(ch, '"' | '“' | '”');
-    let Some(quoted) = value.strip_prefix(is_quote) else {
-        return Ok(TypedTopic {
-            name: value.to_owned(),
-            description: None,
-        });
-    };
-    const SHAPE: &str = "write a new topic as `- topic:: \"Name\" — What it \
-                         covers.`";
-    let (name, rest) = quoted.split_once(is_quote).ok_or(SHAPE)?;
-    if name.trim().is_empty() {
-        return Err(SHAPE);
-    }
-    let rest = rest.trim();
-    let sentence = ["—", "–", "--", "-"]
-        .iter()
-        .find_map(|dash| rest.strip_prefix(dash))
-        .map(str::trim);
-    match sentence {
-        None if !rest.is_empty() => Err(SHAPE),
-        sentence => Ok(TypedTopic {
-            name: name.trim().to_owned(),
-            description: sentence
-                .filter(|text| !text.is_empty())
-                .map(str::to_owned),
-        }),
-    }
 }
 
 /// A complete `!note:block-id` alone on its line with lines below it.
@@ -280,8 +230,19 @@ fn read(item: &CaptureItem<'_>, dependency: DependencyRef) -> AnswerClaim {
         };
         let slot = match field.key.to_ascii_lowercase().as_str() {
             "answer" => &mut answer.answer,
-            "topic" => &mut answer.topic,
+            "root" => &mut answer.root,
             "title" => &mut answer.title,
+            // Answers had a topic before they had a root.
+            "topic" => {
+                refuse(
+                    "answers now file under a root, and the task's own is \
+                     used by itself; remove this line, or name another one \
+                     with `- root:: NOTE`"
+                        .to_owned(),
+                    field.key_range,
+                );
+                continue;
+            }
             // `std::fs` is prose. `topc:: sase` is a misspelled field.
             _ if is_glued(bullet.body) => {
                 answer.details.push(bullet.body.trim().to_owned());
@@ -291,7 +252,7 @@ fn read(item: &CaptureItem<'_>, dependency: DependencyRef) -> AnswerClaim {
                 refuse(
                     format!(
                         "an answer has no `{}::` field; use `answer::`, \
-                         `topic::`, or `title::`",
+                         `root::`, or `title::`",
                         field.key
                     ),
                     field.key_range,
@@ -307,14 +268,6 @@ fn read(item: &CaptureItem<'_>, dependency: DependencyRef) -> AnswerClaim {
             continue;
         }
         *slot = Some(field);
-    }
-    if let Some(topic) = &answer.topic
-        && let Err(message) = typed_topic(&topic.value)
-    {
-        problems.push(AnswerProblem {
-            message: message.to_owned(),
-            range: topic.value_range,
-        });
     }
     // The clipboard is not read for an answer, so a `%c` would be filed as
     // those two letters.
@@ -353,36 +306,6 @@ pub(super) fn second_answer_error(first_line: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_quoted_topic_is_new_and_takes_a_sentence() {
-        let topic = |name: &str, description: Option<&str>| {
-            Ok(TypedTopic {
-                name: name.to_owned(),
-                description: description.map(str::to_owned),
-            })
-        };
-        for (value, wanted) in [
-            ("sase", topic("sase", None)),
-            ("📎 Gateway", topic("📎 Gateway", None)),
-            ("\"Gateway\"", topic("Gateway", None)),
-            ("\"Gateway\" — ", topic("Gateway", None)),
-            (
-                "\"Gateway\" — Pairing — and more.",
-                topic("Gateway", Some("Pairing — and more.")),
-            ),
-            ("“Gateway” - Pairing.", topic("Gateway", Some("Pairing."))),
-            (
-                "\"Gateway\" -- Pairing.",
-                topic("Gateway", Some("Pairing.")),
-            ),
-        ] {
-            assert_eq!(typed_topic(value), wanted, "{value}");
-        }
-        for value in ["\"Gateway", "\"\" — Pairing", "\"Gateway\" Pairing"] {
-            assert!(typed_topic(value).is_err(), "{value}");
-        }
-    }
 
     #[test]
     fn only_a_whole_task_with_bullets_is_looked_up() {

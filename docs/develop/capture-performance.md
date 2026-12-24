@@ -901,6 +901,38 @@ An earlier pass was discarded: a burst of other work put the baseline's own p95 
 Both binaries need a build directory of their own. With a shared `CARGO_BUILD_BUILD_DIR`,
 Cargo handed back one build for both, so compare their checksums before an A/B.
 
+### Answers under a root (bob-cli-15o.1.5)
+
+A [filing](../questions.md#root) now stores the root of its task, and the form lists every
+open root. Both come from the vault read that already opens the album. The first version
+read the whole vault twice more, to check the root and to plan the album's index, and that
+added about 100 ms to each filing. A plan can now take the areas and roots that its caller
+holds (`PlanVault` in `src/native/records/area.rs`), so one filing reads the vault once.
+
+Athena release A/B, 2026-12-24: `88ffba244` versus this phase, on two scratch vaults of about
+3,200 notes with 202 records, one album by topic and one by root, and a copy of the live
+config. Each row is 30 runs in random order, with a second copy of the baseline as a control.
+The host was busy, and no Mac run was made, so these are floors.
+
+| Dry run or menu | Before p50 / p95 (ms) | Control p95 (ms) | After p50 / p95 (ms) | stdout bytes |
+| --- | ---: | ---: | ---: | ---: |
+| `!dev:plain`, an ordinary close | 51.6 / 58.9 | 59.6 | 50.4 / 57.7 | same |
+| `!dev:filed`, a filed question | 64.2 / 81.0 | 81.9 | 62.2 / 75.3 | same |
+| `!dev:port`, no answer yet | 217.4 / 259.6 | 259.1 | 185.1 / 209.0 | 7134 → 25900 |
+| `!dev:pair`, refused for a topic before and filed now | 223.8 / 265.5 | 260.6 | 194.9 / 219.7 | 7788 → 26894 |
+| An answered question that lost its record link | 271.3 / 312.4 | 325.6 | 185.5 / 203.7 | 7901 → 26537 |
+| `bob questions file dev:pair -d` | 134.5 / 199.1 | 206.4 | 143.1 / 156.9 | 5238 → 24747 |
+| `bob questions check` | 75.9 / 84.7 | 82.8 | 74.3 / 81.8 | same |
+| `!dev:pair`, the field menu | 28.3 / 35.5 | 32.3 | 27.3 / 35.1 | 955 → 981 |
+| `- topic::` before, `- root::` now | 31.9 / 42.7 | 36.6 | 114.4 / 130.1 | 3197 → 33826 |
+| `- area::` before, `- root::` now, on a new record | 158.6 / 176.2 | 201.2 | 99.6 / 123.0 | 3390 → 34682 |
+
+**The 20% gate passes on every row but the `root::` menu of an answer.** Topics were a fixed
+list in the album, and roots are notes, so that menu has to read the vault, as the menu of an
+area field always did. It stays under the 150 ms preview budget here. The bytes grow with the
+number of open roots, which is 214 in this vault. The rows with a form are still over the
+preview budget, as they were before.
+
 ## Related
 
 - [Vault fact cache](vault-cache.md)

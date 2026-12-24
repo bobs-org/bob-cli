@@ -15,10 +15,9 @@ use chrono::NaiveDateTime;
 use serde::Serialize;
 
 use super::{
-    album::{choice_area_link, ranked_topics},
     cli::{questions_off, refuse_agent},
     close::FormError,
-    file::{plan_filing, topic_keys, FileAction, FileInput, Form, Missing},
+    file::{plan_filing, FileAction, FileInput, Form, Missing},
     lookup::{QuestionLookup, QuestionState},
     vault::{Question, QuestionVault},
 };
@@ -34,13 +33,13 @@ use crate::native::{
     collect_done::trailing_block_id_in_line,
     host_catalog::ReadDependencies,
     note_tasks::{self, BlockIdLookup, NoteTaskSettings},
-    projects::wikilink_path_target,
+    notebooks::scan::link_destination,
     records::{
         context::{RecordContext, RecordKindResolution},
-        RecordCatalog, RecordType,
+        RecordType,
     },
     task_answer::content::{read_answer, TaskAnswer},
-    vault_links::{LinkResolution, NoteIndex},
+    vault_links::NoteIndex,
 };
 
 /// Which `!note:block-id` tasks with bullets in `raw_text` are questions.
@@ -107,16 +106,6 @@ pub(crate) struct QuestionInDraft {
     found: ResolvedTask,
 }
 
-/// One topic an answer can go under.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct TopicChoice {
-    pub(crate) key: String,
-    pub(crate) label: String,
-    pub(crate) description: Option<String>,
-    /// How many answers are filed under it.
-    pub(crate) records: usize,
-}
-
 impl QuestionInDraft {
     /// The saved question `target` names, or `None` for any other task.
     pub(crate) fn find(root: &Path, target: &AnswerTarget) -> Option<Self> {
@@ -164,26 +153,21 @@ impl QuestionInDraft {
         }
     }
 
-    /// The topics of `album`, in the order the filing form lists them.
-    pub(crate) fn topics(&mut self, album: &RecordType) -> Vec<TopicChoice> {
-        let home = self.questions.nearest_area(&self.found.relative);
-        let mut catalog = RecordCatalog::new(&self.root);
-        ranked_topics(album, catalog.folder(&album.dir), None, |choice| {
-            let area =
-                choice_area_link(choice).and_then(wikilink_path_target).map(
-                    |area| self.found.note_index.resolve_detailed(None, &area),
-                );
-            let area = area.as_ref().and_then(LinkResolution::path);
-            (None, area.is_some() && area == home.as_deref())
-        })
-        .into_iter()
-        .map(|topic| TopicChoice {
-            key: topic.key,
-            label: topic.label,
-            description: topic.description,
-            records: topic.records,
-        })
-        .collect()
+    /// The note name of the root the answer is filed under when nobody
+    /// names one, or `None` when that root cannot be used.
+    pub(crate) fn task_root(&mut self) -> Option<String> {
+        let found = &self.found;
+        let line = found.contents.lines().nth(found.task.line_index)?;
+        let root = self
+            .questions
+            .task_root(
+                &found.note_index,
+                &found.relative,
+                found.task.line_index + 1,
+                line,
+            )
+            .ok()?;
+        Some(link_destination(&found.note_index, &root.path))
     }
 }
 
@@ -233,13 +217,11 @@ impl DraftFiling {
         answer: &QuestionAnswer,
         now: NaiveDateTime,
     ) -> Self {
-        let topic = answer.typed_topic();
         let input = FileInput {
             locator: locator(target),
             answer: given(&answer.answer).map(str::to_owned),
             details: answer.details.clone(),
-            topic: topic.as_ref().map(|topic| topic.name.clone()),
-            topic_description: topic.and_then(|topic| topic.description),
+            root: given(&answer.root).map(str::to_owned),
             title: given(&answer.title).map(str::to_owned),
             expect: None,
         };
@@ -316,9 +298,9 @@ impl FiledInDraft {
         match self.action {
             "unchanged" => format!("already filed as {path}"),
             action => {
-                let topic = self.form.topic.as_ref();
-                let topic = topic.map_or("", |topic| topic.label.as_str());
-                format!("{action} as {path} · {topic}")
+                let root = self.form.root.as_ref();
+                let root = root.map_or("", |root| root.title.as_str());
+                format!("{action} as {path} · {root}")
             }
         }
     }
@@ -377,7 +359,7 @@ impl DraftEdit {
         let eol = if draft.contains("\r\n") { "\r\n" } else { "\n" };
         let fields = [
             ("answer", &answer.answer),
-            ("topic", &answer.topic),
+            ("root", &answer.root),
             ("title", &answer.title),
         ];
         // New bullets go below the task, in the order of `fields`.
@@ -460,19 +442,7 @@ fn needed(form: &Form, key: &str, typed: Option<&str>) -> Option<String> {
                 .map(|difference| difference.record.clone())
                 .unwrap_or_default(),
         ),
-        "topic" if misses(Missing::Topic) => Some(
-            form.topics
-                .iter()
-                .find(|topic| topic.default)
-                .map(|topic| topic.key.clone())
-                .unwrap_or_default(),
-        ),
-        "topic" if misses(Missing::TopicDescription) => {
-            // Quotes mark a new topic. The sentence follows them.
-            let name = typed.unwrap_or_default().replace('"', "");
-            let name = name.trim_end_matches(['—', '–', '-', ' ']).trim();
-            Some(format!("\"{name}\" — "))
-        }
+        "root" if misses(Missing::Root) => Some(String::new()),
         "title" if misses(Missing::Title) => {
             Some(typed.unwrap_or_default().to_owned())
         }
@@ -484,12 +454,10 @@ fn needed(form: &Form, key: &str, typed: Option<&str>) -> Option<String> {
 fn hints(form: &Form) -> Vec<String> {
     let misses = |missing| form.missing.contains(&missing);
     let mut hints = Vec::new();
-    if misses(Missing::Topic) || misses(Missing::TopicDescription) {
-        let new = match form.new_topic.allowed {
-            true => ", or a new one as \"Name\" — What it covers.",
-            false => "",
-        };
-        hints.push(format!("topics: {}{new}", topic_keys(&form.topics)));
+    if misses(Missing::Root)
+        && let Some(problem) = &form.root_problem
+    {
+        hints.push(format!("root: {problem}"));
     }
     if misses(Missing::Title) {
         hints.push(match &form.record.taken_by {

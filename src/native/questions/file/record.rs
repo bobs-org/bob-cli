@@ -11,13 +11,12 @@ use chrono::NaiveDateTime;
 use super::{
     super::{
         album::{
-            album_invalid, AnswerAlbum, ChosenTopic, FiledRecord, ANSWER, AREA,
-            ASK, TOPIC,
+            album_invalid, AnswerAlbum, ChosenRoot, FiledRecord, ANSWER, ASK,
+            ROOT,
         },
         vault::QuestionVault,
     },
     merge::NewAnswer,
-    Form,
 };
 use crate::native::{
     agents::{requests, store::AgentsError},
@@ -180,13 +179,12 @@ fn stage_refused(album: &AnswerAlbum, error: StageError) -> AgentsError {
 }
 
 /// The fields this filing sets. What the record already says stays, except
-/// its answer and a topic the caller changed.
+/// its answer and a `new_root`.
 pub(super) fn record_fields(
     record: Option<&FiledRecord>,
     answer: &NewAnswer,
     question: &str,
-    topic: &ChosenTopic,
-    form: &Form,
+    new_root: Option<&ChosenRoot>,
 ) -> Vec<RecordFieldInput> {
     let field = |key: &str, value: &str| RecordFieldInput {
         key: key.to_owned(),
@@ -194,16 +192,8 @@ pub(super) fn record_fields(
         source_range: None,
     };
     let mut fields = Vec::new();
-    if record.and_then(|record| record.topic.as_ref()) != Some(&topic.key) {
-        fields.push(field(TOPIC, &topic.key));
-        // The topic's own rule sets the area. An answer under a topic
-        // without one goes to the question's area.
-        if topic.area.is_none()
-            && record.is_none()
-            && let Some(area) = &form.new_topic.area
-        {
-            fields.push(field(AREA, &area.link));
-        }
+    if let Some(root) = new_root {
+        fields.push(field(ROOT, &root.link));
     }
     if !record.is_some_and(|record| record.has_ask) {
         fields.push(field(ASK, question));

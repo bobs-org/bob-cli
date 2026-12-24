@@ -329,7 +329,7 @@ is created only for a `--pull-in` pick (docs/task-dependencies.md §12; \
 `plan.link_unblocked: false` turns linking off). The token must be the entire item: no body text, children, \
 `%`, `s:`, `$`, `#name`, `=`, `@@`, or forced destination flags. One \
 exception: a question task takes its answer as bullets below the token, \
-`- answer:: TEXT`, `- topic:: NAME`, `- title:: TEXT`, and plain `- TEXT` \
+`- answer:: TEXT`, `- root:: NOTE`, `- title:: TEXT`, and plain `- TEXT` \
 details (docs/questions.md). The note \
 locator works vault-wide exactly like `&note:block-id` \
 (`!projects/foo:bar`, `!\"Shopping List\":milk`). A bare `!` or partial \

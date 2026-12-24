@@ -279,7 +279,7 @@ impl QuestionVault {
     pub(super) fn visit_all_questions(
         &self,
         questions: &mut QuestionLookup,
-        visit: impl FnMut(&QuestionLookup, &QuestionNote<'_>, &NoteTask),
+        visit: impl FnMut(&mut QuestionLookup, &QuestionNote<'_>, &NoteTask),
     ) -> Result<Vec<String>, AgentsError> {
         let mut paths =
             requests::live_notes(self.root()).map_err(request_error)?;
@@ -296,7 +296,7 @@ impl QuestionVault {
         questions: &mut QuestionLookup,
         paths: &[PathBuf],
         may_match: impl Fn(&str) -> bool,
-        mut visit: impl FnMut(&QuestionLookup, &QuestionNote<'_>, &NoteTask),
+        mut visit: impl FnMut(&mut QuestionLookup, &QuestionNote<'_>, &NoteTask),
     ) -> Vec<String> {
         let root = self.root();
         let relatives: Vec<PathBuf> = paths

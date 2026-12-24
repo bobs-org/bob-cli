@@ -10,33 +10,29 @@ use chrono::NaiveDateTime;
 use chrono_tz::Tz;
 
 use super::{
+    area::PlanVault,
     catalog::RecordCatalog,
     cli::{
         album_read_dependencies, config_from_kind, final_record_postimage,
-        plan_album_write_with_edit, staged_album_files,
+        plan_album_write_for_record, staged_album_files,
     },
     context::{RecordContext, ResolvedRecordKind},
     plan::{
-        plan_create_with_identity, resolve_update_target, PlanUpdateRequest,
+        plan_create_in, resolve_update_target, PlanUpdateRequest,
         RecordCreatePlan, RecordCreateRequest, RecordPlanErrorCode,
     },
     prose_gate::{bound_album, plan_record_update, ProseGate},
     render::RecordNoteInput,
     schema::{RecordDiagnostic, RecordFieldInput},
 };
-use crate::native::{
-    capture::StagedTextFile,
-    host_catalog::{FileEdit, ReadDependencies},
-};
+use crate::native::{capture::StagedTextFile, host_catalog::ReadDependencies};
 
 /// What every staged record needs to know about its album.
 pub(crate) struct RecordStage<'a> {
-    pub(crate) vault: &'a std::path::Path,
+    /// The vault, with its areas and roots when the caller read them already.
+    pub(crate) vault: PlanVault<'a>,
     pub(crate) context: &'a RecordContext,
     pub(crate) kind: &'a ResolvedRecordKind,
-    /// The album note's own edit, when the same write changes its schema.
-    /// `context` and `kind` are read from the edited text.
-    pub(crate) album_edit: Option<&'a FileEdit>,
     pub(crate) now: NaiveDateTime,
     pub(crate) timezone: Option<Tz>,
 }
@@ -77,7 +73,8 @@ impl RecordStage<'_> {
         fields: &[RecordFieldInput],
         notes: &[RecordNoteInput],
     ) -> Result<RecordCreatePlan, StageError> {
-        plan_create_with_identity(
+        plan_create_in(
+            self.vault,
             RecordCreateRequest {
                 config: &config_from_kind(self.kind),
                 record_type: &self.kind.record_type().id,
@@ -87,7 +84,7 @@ impl RecordStage<'_> {
                 notes,
                 now: self.now,
                 timezone: self.timezone,
-                vault_root: self.vault,
+                vault_root: self.vault.root,
                 reserved_paths: &[],
                 agent: None,
             },
@@ -135,13 +132,13 @@ impl RecordStage<'_> {
             stem,
         )
         .map_err(|error| StageError::Invalid(error.message))?;
-        let original = fs::read_to_string(self.vault.join(&target.path))
+        let original = fs::read_to_string(self.vault.root.join(&target.path))
             .map_err(|error| {
-                StageError::Unreadable(format!(
-                    "read {}: {error}",
-                    target.path.display()
-                ))
-            })?;
+            StageError::Unreadable(format!(
+                "read {}: {error}",
+                target.path.display()
+            ))
+        })?;
         let gate = bound_album(self.context, self.kind)
             .map(|entry| ProseGate::open(&entry.declaration, catalog));
         let plan = plan_record_update(
@@ -185,12 +182,11 @@ impl RecordStage<'_> {
             .iter()
             .map(|original| (path.clone(), original.clone()))
             .collect();
-        let album = plan_album_write_with_edit(
+        let album = plan_album_write_for_record(
             self.vault,
             catalog,
             self.context,
             self.kind,
-            self.album_edit,
             &overlays,
             original.is_none().then_some(path.as_path()),
             &preimages,
@@ -201,15 +197,17 @@ impl RecordStage<'_> {
         let mut files = Vec::new();
         if original.as_ref() != Some(&markdown) {
             files.push(StagedTextFile {
-                target: self.vault.join(&path),
+                target: self.vault.root.join(&path),
                 target_existed: original.is_some(),
                 original_target: original.unwrap_or_default(),
                 updated_target: markdown.clone(),
             });
         }
-        files.extend(staged_album_files(self.vault, album.as_ref(), |other| {
-            other == path
-        }));
+        files.extend(staged_album_files(
+            self.vault.root,
+            album.as_ref(),
+            |other| other == path,
+        ));
         Ok(StagedRecord {
             path,
             markdown,

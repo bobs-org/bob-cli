@@ -186,7 +186,10 @@ mod type_marker;
 /// section of any of them. `@album/` is an unfinished line that needs a
 /// `record`, and the transfer kinds gain `notebook` and `note_bullet`. After
 /// `>`, a `/` opens an album's records and aliases `#` everywhere else.
-pub(crate) const GRAMMAR_REVISION: u32 = 62;
+/// Grammar 63 replaces the `topic::` bullet of an answered question by
+/// `root::`, the area or root project it is filed under. The task's own root
+/// needs no bullet, and `topic::` is refused as `invalid_question_answer`.
+pub(crate) const GRAMMAR_REVISION: u32 = 63;
 
 #[cfg(test)]
 mod tests;

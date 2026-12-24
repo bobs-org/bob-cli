@@ -1,112 +1,94 @@
-//! The album that keeps answers, and the topics a question can be filed
-//! under. The rules are `docs/questions.md` §Topics.
+//! The album that keeps answers, and the roots a question can be filed
+//! under. The rules are `docs/questions.md` §The root.
 
 use std::{
-    cmp::Reverse,
     fs,
     path::{Path, PathBuf},
 };
 
-use chrono::{NaiveDate, NaiveDateTime};
+use chrono::NaiveDateTime;
 use serde::Serialize;
-use serde_json::json;
 
 use crate::native::{
     agents::{requests::slash_path, store::AgentsError},
-    albums::{
-        registry::AlbumRegistry,
-        update::{
-            plan::{plan_single_op, UpdatePlanError},
-            protocol::Op,
-        },
-        AlbumIssueSeverity,
-    },
-    areas::{graph::build_area_graph, AreaGraph},
+    albums::{registry::AlbumRegistry, AlbumIssueSeverity},
     day_timezone,
-    host_catalog::FileEdit,
     notebooks::snapshot::VaultSnapshot,
     records::{
-        area::resolve_live_area_path_in,
+        area::{AreaLookup, PlanVault},
         catalog::RecordCatalog,
         context::{RecordContext, RecordKindResolution, ResolvedRecordKind},
+        root::{RootNote, RootRow, ROOT_FIELD},
         stage::RecordStage,
-        stem::normalize_stem,
-        FolderIndex, IndexedFieldValue, IndexedRecord, RecordChoice,
-        RecordScalar, RecordType, RecordValue,
+        FieldKind, IndexedFieldValue, IndexedRecord, RecordType,
     },
-    task_complete::successors::is_inbox_note,
-    vault_links::NoteIndex,
 };
 
-pub(super) const TOPIC: &str = "topic";
-pub(super) const AREA: &str = "area";
+pub(super) const ROOT: &str = ROOT_FIELD;
 pub(super) const ASK: &str = "ask";
 pub(super) const ANSWER: &str = "answer";
 
-/// The vault as filing sees it: the album, its schema, and every area.
+/// What answers were filed by before they had a root.
+const TOPIC: &str = "topic";
+
+/// The vault as filing sees it: the album, its schema, and every root.
 pub(super) struct AnswerAlbum {
-    snapshot: VaultSnapshot,
-    /// Every note of `snapshot`, for resolving links.
-    index: NoteIndex,
-    graph: AreaGraph,
+    /// Loaded once, for the album's schema and for its roots.
+    areas: AreaLookup,
     stem: String,
     context: RecordContext,
     kind: ResolvedRecordKind,
-    /// The edit that adds a new topic, when this album has one planned.
-    edit: Option<FileEdit>,
 }
 
-/// A life area a topic files under.
+/// One root the form offers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(super) struct TopicArea {
-    /// The link a record stores, such as `[[dev]]`.
-    pub(super) link: String,
-    /// Vault-relative path of the area note.
-    pub(super) note: String,
-    pub(super) title: String,
-}
-
-/// One topic the form offers.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(super) struct Topic {
-    pub(super) key: String,
-    pub(super) label: String,
-    pub(super) description: Option<String>,
-    /// The area the topic's own rule sets.
-    pub(super) area: Option<TopicArea>,
-    /// The topic belongs to the area the question's task lives in.
-    pub(super) own_area: bool,
+pub(super) struct OfferedRoot {
+    #[serde(flatten)]
+    pub(super) row: RootRow,
     /// How many records are filed under it.
     pub(super) records: usize,
-    /// The day the newest of them was created.
-    pub(super) last_used: Option<NaiveDate>,
-    /// The form starts on this topic. At most one topic is the default.
-    pub(super) default: bool,
 }
 
-/// Whether this question may create a topic, and where it would go.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(super) struct NewTopic {
-    pub(super) allowed: bool,
-    pub(super) area: Option<TopicArea>,
-    /// Why no topic can be created here; null when one can.
-    pub(super) reason: Option<String>,
+/// Where a filing's root came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum RootSource {
+    /// The caller named it.
+    Input,
+    /// The record already has it.
+    Record,
+    /// It is the task's root parent.
+    Task,
 }
 
-/// The topic a filing uses.
+/// The root a filing uses.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(super) struct ChosenTopic {
-    pub(super) key: String,
-    pub(super) label: String,
-    pub(super) description: Option<String>,
-    pub(super) area: Option<TopicArea>,
-    /// This filing creates the topic.
-    pub(super) new: bool,
+pub(super) struct ChosenRoot {
+    /// The link a record stores, such as `[[dev]]`.
+    pub(super) link: String,
+    /// Vault-relative path of the note.
+    pub(super) note: String,
+    pub(super) title: String,
+    pub(super) source: RootSource,
 }
+
+impl ChosenRoot {
+    fn new(root: RootNote, source: RootSource) -> Self {
+        Self {
+            note: slash_path(&root.path),
+            link: root.link,
+            title: root.title,
+            source,
+        }
+    }
+}
+
+/// The refusal of an album that cannot hold an answer.
+pub(super) const ALBUM_INVALID: &str = "question_album_invalid";
 
 pub(super) fn album_invalid(stem: &str, problem: &str) -> AgentsError {
     AgentsError::refused(
-        "question_album_invalid",
+        ALBUM_INVALID,
         format!("answers cannot be filed in {stem}.md: {problem}"),
     )
 }
@@ -121,18 +103,6 @@ impl AnswerAlbum {
                 format!("the vault could not be read completely: {error}"),
             ));
         }
-        let graph = build_area_graph(&snapshot);
-        let album = Self::from_snapshot(root, snapshot, graph, stem)?;
-        album.check_fields()?;
-        Ok(album)
-    }
-
-    fn from_snapshot(
-        root: &Path,
-        snapshot: VaultSnapshot,
-        graph: AreaGraph,
-        stem: &str,
-    ) -> Result<Self, AgentsError> {
         let context = RecordContext::from_registry(
             AlbumRegistry::from_snapshot(root, &snapshot),
         );
@@ -162,14 +132,12 @@ impl AnswerAlbum {
                 ));
             }
         };
+        check_fields(kind.record_type(), stem)?;
         Ok(Self {
-            index: snapshot.index(),
-            snapshot,
-            graph,
+            areas: AreaLookup::of(snapshot),
             stem: stem.to_owned(),
             context,
             kind,
-            edit: None,
         })
     }
 
@@ -177,7 +145,7 @@ impl AnswerAlbum {
         &self.stem
     }
 
-    /// Plan records as they are after this album's own edit.
+    /// Plan records in this album.
     pub(super) fn stage<'a>(
         &'a self,
         root: &'a Path,
@@ -187,10 +155,9 @@ impl AnswerAlbum {
             AgentsError::refused("config_invalid", error.to_string())
         })?;
         Ok(RecordStage {
-            vault: root,
+            vault: PlanVault::holding(root, &self.areas),
             context: &self.context,
             kind: &self.kind,
-            album_edit: self.edit.as_ref(),
             now,
             timezone,
         })
@@ -200,260 +167,102 @@ impl AnswerAlbum {
         self.kind.record_type()
     }
 
-    /// The four fields every answer uses, each of the kind Bob writes.
-    fn check_fields(&self) -> Result<(), AgentsError> {
-        use crate::native::records::FieldKind;
-        let is_right = |key: &str, kind: &FieldKind| match key {
-            TOPIC => matches!(kind, FieldKind::Choices(_)),
-            AREA => matches!(kind, FieldKind::Area),
-            _ => matches!(kind, FieldKind::Text),
-        };
-        for (key, wanted) in [
-            (TOPIC, "a list of choices"),
-            (AREA, "an area"),
-            (ASK, "text"),
-            (ANSWER, "text"),
-        ] {
-            let problem = match self.record_type().field(key) {
-                None => format!("its schema has no `{key}` field"),
-                Some(field) if field.list || !is_right(key, &field.kind) => {
-                    format!("its `{key}` field must hold one value: {wanted}")
-                }
-                Some(_) => continue,
-            };
-            return Err(album_invalid(
-                &self.stem,
-                &format!(
-                    "{problem}; `bob albums update {}` can change it",
-                    self.stem
-                ),
-            ));
-        }
-        Ok(())
-    }
-
-    fn choices(&self) -> &[RecordChoice] {
-        topic_choices(self.record_type())
-    }
-
-    fn area_at(&self, path: &Path) -> Option<TopicArea> {
-        let node = self.graph.areas.get(path)?;
-        Some(TopicArea {
-            link: format!("[[{}]]", node.link),
-            note: slash_path(path),
-            title: node.title.clone(),
-        })
-    }
-
-    /// The area `choice`'s own rule sets.
-    fn choice_area(&self, choice: &RecordChoice) -> Option<TopicArea> {
-        let link = choice_area_link(choice)?;
-        let path =
-            resolve_live_area_path_in(&self.snapshot, &self.index, link)?;
-        Some(TopicArea {
-            link: link.to_owned(),
-            ..self.area_at(&path)?
-        })
-    }
-
-    fn is_inbox(&self, path: &Path) -> bool {
-        self.snapshot
-            .contents(path)
-            .is_some_and(|contents| is_inbox_note(path, contents, &self.index))
-    }
-
-    /// Whether a question in the note `residence`, whose area is `home`,
-    /// can create a topic.
-    pub(super) fn new_topic(
-        &self,
-        residence: &Path,
-        home: Option<&Path>,
-    ) -> NewTopic {
-        let area = home.and_then(|path| self.area_at(path));
-        let inbox = [Some(residence), home]
-            .into_iter()
-            .flatten()
-            .find(|path| self.is_inbox(path));
-        let reason = match (inbox, &area) {
-            (Some(inbox), _) => Some(format!(
-                "{} is an inbox, and an inbox cannot be a topic's area",
-                slash_path(inbox)
-            )),
-            (None, None) => Some(
-                "its note belongs to no area, and a topic needs one".to_owned(),
-            ),
-            (None, Some(_)) => None,
-        };
-        NewTopic {
-            allowed: reason.is_none(),
-            area: area.filter(|_| reason.is_none()),
-            reason,
-        }
-    }
-
-    /// Every topic: the ones in the question's own area first, then the
-    /// most recently used. `current` is the topic the question is already
-    /// filed under.
-    pub(super) fn topics(
+    /// Every open root, in root order.
+    pub(super) fn roots(
         &self,
         catalog: &mut RecordCatalog,
-        home: Option<&Path>,
-        current: Option<&str>,
-    ) -> Vec<Topic> {
-        let home = home.map(slash_path);
-        let folder = catalog.folder(&self.record_type().dir);
-        ranked_topics(self.record_type(), folder, current, |choice| {
-            let area = self.choice_area(choice);
-            let own_area = area.is_some()
-                && area.as_ref().map(|area| &area.note) == home.as_ref();
-            (area, own_area)
-        })
-    }
-
-    /// The topic named `name`, by its key or its label.
-    pub(super) fn find_topic(&self, name: &str) -> Option<ChosenTopic> {
-        let wanted = normalize_stem(name)?;
-        let choices = self.choices();
-        let choice = choices
-            .iter()
-            .find(|choice| choice.value == wanted)
-            .or_else(|| {
-                choices.iter().find(|choice| {
-                    normalize_stem(&choice.label).as_ref() == Some(&wanted)
-                })
-            })?;
-        Some(ChosenTopic {
-            key: choice.value.clone(),
-            label: choice.label.clone(),
-            description: description(choice),
-            area: self.choice_area(choice),
-            new: false,
-        })
-    }
-
-    /// This album with a new topic whose rule sets `area`. Nothing is
-    /// written: the returned album carries the edit.
-    pub(super) fn with_topic(
-        &self,
-        root: &Path,
-        label: &str,
-        sentence: &str,
-        area: &TopicArea,
-        today: NaiveDate,
-    ) -> Result<(Self, ChosenTopic), AgentsError> {
-        let plan = plan_single_op(
-            root,
-            &self.snapshot,
-            self.context.registry(),
-            &self.stem,
-            Op::ChoiceAdd {
-                field: TOPIC.to_owned(),
-                label: label.trim().to_owned(),
-                emoji: None,
-                description: Some(Some(sentence.to_owned())),
-                rules: Some(json!({"set": {AREA: area.link}})),
-                parent: None,
-                position: None,
-                restore_value: None,
-            },
-            today,
-        )
-        .map_err(topic_refused)?;
-        let snapshot = self
-            .snapshot
-            .with_overlay([(plan.path.clone(), plan.after.clone())]);
-        let mut album = Self::from_snapshot(
-            root,
-            snapshot,
-            self.graph.clone(),
-            &self.stem,
-        )?;
-        album.edit = Some(FileEdit {
-            path: plan.path,
-            before: plan.before,
-            after: plan.after,
-        });
-        let topic = album.find_topic(label).ok_or_else(|| {
-            album_invalid(&self.stem, "the new topic was not added")
-        })?;
-        Ok((album, ChosenTopic { new: true, ..topic }))
-    }
-}
-
-/// The choices of an album's `topic` field.
-fn topic_choices(record_type: &RecordType) -> &[RecordChoice] {
-    use crate::native::records::FieldKind;
-    match record_type.field(TOPIC).map(|field| &field.kind) {
-        Some(FieldKind::Choices(choices)) => choices,
-        _ => &[],
-    }
-}
-
-/// The link a choice's own rule sets as its area, such as `[[dev]]`.
-pub(super) fn choice_area_link(choice: &RecordChoice) -> Option<&str> {
-    match choice.rules.set.get(AREA)? {
-        RecordValue::Scalar(RecordScalar::Link(link)) => Some(link),
-        _ => None,
-    }
-}
-
-/// Every topic of `record_type` in the order [`AnswerAlbum::topics`] says.
-/// `area_of` returns a topic's area, and whether it is the question's own.
-pub(super) fn ranked_topics(
-    record_type: &RecordType,
-    folder: &FolderIndex,
-    current: Option<&str>,
-    area_of: impl Fn(&RecordChoice) -> (Option<TopicArea>, bool),
-) -> Vec<Topic> {
-    let mut topics: Vec<Topic> = topic_choices(record_type)
-        .iter()
-        .map(|choice| {
-            let filed: Vec<&IndexedRecord> = folder
-                .notes()
-                .iter()
-                .filter(|note| {
-                    scalar(note, TOPIC) == Some(choice.value.as_str())
-                })
-                .collect();
-            let (area, own_area) = area_of(choice);
-            Topic {
-                key: choice.value.clone(),
-                label: choice.label.clone(),
-                description: description(choice),
-                own_area,
-                area,
-                records: filed.len(),
-                last_used: filed.into_iter().filter_map(created_day).max(),
-                default: false,
+    ) -> Vec<OfferedRoot> {
+        let outline = self.areas.as_context().roots();
+        let mut records = vec![0; outline.nodes().len()];
+        for note in catalog.folder(&self.record_type().dir).notes() {
+            let position =
+                scalar(note, ROOT).and_then(|link| outline.position(link));
+            if let Some(position) = position {
+                records[position] += 1;
             }
-        })
-        .collect();
-    topics.sort_by_key(|topic| (!topic.own_area, Reverse(topic.last_used)));
-    // Guessing a topic from another area would misfile the answer without
-    // anyone noticing, so then nothing is preselected.
-    let default = match current {
-        Some(current) => topics.iter().position(|topic| topic.key == current),
-        None => topics.iter().position(|topic| topic.own_area),
-    };
-    if let Some(topic) = default.and_then(|at| topics.get_mut(at)) {
-        topic.default = true;
+        }
+        outline
+            .nodes()
+            .iter()
+            .zip(records)
+            .filter(|(node, _)| node.open)
+            .map(|(node, records)| OfferedRoot {
+                row: node.row(),
+                records,
+            })
+            .collect()
     }
-    topics
+
+    /// The root the caller typed.
+    pub(super) fn named_root(
+        &self,
+        name: &str,
+    ) -> Result<ChosenRoot, AgentsError> {
+        let field = self
+            .record_type()
+            .field(ROOT)
+            .expect("`check_fields` found the root field");
+        self.areas
+            .find_root(field, name)
+            .map(|root| ChosenRoot::new(root, RootSource::Input))
+            .map_err(|refusal| {
+                AgentsError::refused(
+                    refusal.diagnostic_code(),
+                    refusal.message.clone(),
+                )
+            })
+    }
+
+    /// The root in a record's `link`, or `None` when its note is gone.
+    pub(super) fn stored_root(&self, link: &str) -> Option<ChosenRoot> {
+        let root = self.areas.stored_root(link)?;
+        Some(ChosenRoot::new(root, RootSource::Record))
+    }
+
+    /// The task's root parent, whose note is at `path`.
+    pub(super) fn task_root(&self, path: &Path) -> ChosenRoot {
+        ChosenRoot::new(self.areas.root_note(path), RootSource::Task)
+    }
 }
 
-fn topic_refused(error: UpdatePlanError) -> AgentsError {
-    AgentsError::refused(
-        "invalid_topic",
-        format!("the topic cannot be created: {}", error.message),
-    )
-}
-
-/// A choice's sentence. A broken one is stored behind a NUL.
-fn description(choice: &RecordChoice) -> Option<String> {
-    choice
-        .description
-        .clone()
-        .filter(|text| !text.starts_with('\0'))
+/// The fields every answer uses, each of the kind Bob writes.
+fn check_fields(
+    record_type: &RecordType,
+    stem: &str,
+) -> Result<(), AgentsError> {
+    if record_type.field(ROOT).is_none() && record_type.field(TOPIC).is_some() {
+        return Err(album_invalid(
+            stem,
+            "it still files answers by `topic`, and it has not been switched \
+             to `root` yet; until then a question stays open and keeps its \
+             answer",
+        ));
+    }
+    for (key, wanted) in [
+        (ROOT, "an area or root project (`values: root`)"),
+        (ASK, "text"),
+        (ANSWER, "text"),
+    ] {
+        let is_right = |kind: &FieldKind| match key {
+            ROOT => matches!(kind, FieldKind::Root),
+            _ => matches!(kind, FieldKind::Text),
+        };
+        let problem = match record_type.field(key) {
+            None => format!("its schema has no `{key}` field"),
+            Some(field) if field.list || !is_right(&field.kind) => {
+                format!("its `{key}` field must hold one value: {wanted}")
+            }
+            Some(_) => continue,
+        };
+        // `bob albums update` adds no root field: a root album has one from
+        // the start.
+        let fix = match key {
+            ROOT => "set it by hand in the album's frontmatter".to_owned(),
+            _ => format!("`bob albums update {stem}` can change it"),
+        };
+        return Err(album_invalid(stem, &format!("{problem}; {fix}")));
+    }
+    Ok(())
 }
 
 fn scalar<'a>(note: &'a IndexedRecord, key: &str) -> Option<&'a str> {
@@ -466,10 +275,6 @@ fn scalar<'a>(note: &'a IndexedRecord, key: &str) -> Option<&'a str> {
         })
 }
 
-fn created_day(note: &IndexedRecord) -> Option<NaiveDate> {
-    scalar(note, "created")?.get(..10)?.parse().ok()
-}
-
 /// What a record in the album says now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct FiledRecord {
@@ -477,7 +282,8 @@ pub(super) struct FiledRecord {
     pub(super) path: PathBuf,
     pub(super) stem: String,
     pub(super) title: String,
-    pub(super) topic: Option<String>,
+    /// The link in its `root` field.
+    pub(super) root: Option<String>,
     pub(super) has_ask: bool,
     pub(super) answer: Option<String>,
     pub(super) contents: String,
@@ -536,7 +342,7 @@ impl AnswerAlbum {
                 .and_then(|note| note.title.clone())
                 .unwrap_or_else(|| stem.clone()),
             stem,
-            topic: text(TOPIC),
+            root: text(ROOT),
             has_ask: text(ASK).is_some(),
             answer: text(ANSWER),
             contents,

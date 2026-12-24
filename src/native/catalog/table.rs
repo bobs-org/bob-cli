@@ -661,7 +661,7 @@ pub(crate) const ENTRIES: &[Row] = &[
             "questions-file",
             &["questions", "file"],
             "File an answer",
-            &["questions", "file", "answer", "record", "topic"],
+            &["questions", "file", "answer", "record", "root"],
             Policy::PreviewFirst,
             Some(DRY_RUN),
             60,

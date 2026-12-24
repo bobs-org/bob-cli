@@ -47,6 +47,10 @@ Probes:
                        values: root, walks it by root, counts a project's
                        record under its area, and lists roots[] in a
                        throwaway vault under the host's temp directory
+  question-root        bob questions file -d -f json returns form.root, the
+                       root of the question's own note, and is ready without
+                       any option in a throwaway vault under the host's temp
+                       directory
 
 Hosts are queried through the configured Tailscale SSH aliases athena, apollo,
 and mac. Each SSH attempt is limited to 10 seconds. An unreachable host is
@@ -377,6 +381,65 @@ esac
 exit 1
 PROBE
             ;;
+        question-root)
+            cat <<'PROBE'
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/bob-host-currency.XXXXXX") || exit 1
+trap 'rm -rf "$tmp"' EXIT
+vault=$tmp/vault
+mkdir -p "$vault" || exit 1
+printf '%s\n' 'types:' '  QUESTION: auto' 'questions:' '  type: QUESTION' \
+    '  album: probe' >"$tmp/config.yml" || exit 1
+printf '%s\n' '# Root' >"$vault/root.md" || exit 1
+printf '%s\n' '---' 'type: "[[area]]"' 'parent: "[[root]]"' '---' '' \
+    '# Dev' >"$vault/dev.md" || exit 1
+printf '%s\n' '---' 'type: "[[project]]"' 'parent: "[[dev]]"' '---' '' \
+    '# Tool' >"$vault/tool.md" || exit 1
+cat <<'NOTE' >"$vault/tool_sub.md" || exit 1
+---
+type: "[[project]]"
+parent: "[[tool]]"
+---
+# Tool sub
+
+- [ ] #task Does it work? [type:: QUESTION] ^ask
+	- 🅰️ **ANSWER:** *2026-01-01 08:00* — Yes.
+NOTE
+cat <<'ALBUM' >"$vault/probe.md" || exit 1
+---
+type: "[[album]]"
+parent: "[[root]]"
+summary: Probe question filing.
+tracks: false
+record:
+  noun: probe
+  fields:
+    root:
+      values: root
+      required: true
+      description: Area or root project.
+    ask:
+      required: true
+      description: The question.
+    answer:
+      description: The answer.
+---
+# Probe
+ALBUM
+out=$(BOB_CONFIG_FILE="$tmp/config.yml" BOB_DIR="$vault" \
+    XDG_STATE_HOME="$tmp/state" XDG_CACHE_HOME="$tmp/cache" \
+    BOB_VAULT_SYNC_LOCK_FILE="$tmp/sync.lock" BOB_VAULT_SYNC_NOTIFY=0 \
+    BOB_REF_JOBS_KICK=off BOB_GMAIL_KICK=off \
+    bob questions file -b "$vault" tool_sub:ask -d -f json 2>/dev/null) || exit 1
+case $out in
+    *'"ready":true'*) ;;
+    *) exit 1 ;;
+esac
+case $out in
+    *'"root":{"link":"[[tool]]"'*'"source":"task"'*) exit 0 ;;
+esac
+exit 1
+PROBE
+            ;;
         *)
             return 1
             ;;
@@ -392,12 +455,13 @@ probe_detail() {
         choice-field-rules) printf 'bob albums check and capture-parse support rules and always_sets' ;;
         root-albums) printf 'bob albums list reports root_album, walk_by_effective area, and slices[]' ;;
         root-field) printf 'bob albums list walks values: root by root and lists roots[]' ;;
+        question-root) printf "bob questions file -d returns form.root from the question's note" ;;
     esac
 }
 
 for probe in "${probes[@]}"; do
     if ! probe_body "$probe" >/dev/null; then
-        printf 'Unknown probe: %s (known: bold-drawer-read prose-type-read prose-extract-preview areas-vault-root choice-field-rules root-albums root-field)\n' "$probe" >&2
+        printf 'Unknown probe: %s (known: bold-drawer-read prose-type-read prose-extract-preview areas-vault-root choice-field-rules root-albums root-field question-root)\n' "$probe" >&2
         exit 2
     fi
 done

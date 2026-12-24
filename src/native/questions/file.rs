@@ -6,15 +6,13 @@
 //! plan in one guarded write, so a failure at any file leaves all of them as
 //! they were. The caller holds the vault lock.
 
-use std::path::Path;
-
-use chrono::{NaiveDate, NaiveDateTime};
+use chrono::NaiveDateTime;
 use serde::Serialize;
 
 use super::{
-    album::{AnswerAlbum, ChosenTopic, NewTopic, Topic},
+    album::{AnswerAlbum, ChosenRoot, FiledRecord, OfferedRoot, RootSource},
     answer::duplicate_answer,
-    lookup::QuestionLookup,
+    lookup::{QuestionLookup, TaskRoot},
     vault::QuestionVault,
 };
 use crate::native::{
@@ -27,7 +25,8 @@ use crate::native::{
     host_catalog::ReadDependencies,
     projects::catalog::reduce_links,
     records::{
-        catalog::RecordCatalog, stage::StagedRecord, stem::normalize_stem,
+        catalog::{read_frontmatter_head, RecordCatalog},
+        stage::StagedRecord,
     },
     task_answer::content::{
         read_answer, readable_text, render_record_link, Answer, AnswerDetail,
@@ -53,10 +52,8 @@ pub(super) struct FileInput {
     pub(super) answer: Option<String>,
     /// Added beneath the answer.
     pub(super) details: Vec<String>,
-    /// A topic's key or label, or the label of a new one.
-    pub(super) topic: Option<String>,
-    /// The new topic's sentence.
-    pub(super) topic_description: Option<String>,
+    /// The note name, title, or link of the root to file under.
+    pub(super) root: Option<String>,
     pub(super) title: Option<String>,
     /// The digest of the answer the caller read, or `none`.
     pub(super) expect: Option<String>,
@@ -67,8 +64,7 @@ pub(super) struct FileInput {
 #[serde(rename_all = "snake_case")]
 pub(super) enum Missing {
     Answer,
-    Topic,
-    TopicDescription,
+    Root,
     Title,
 }
 
@@ -132,9 +128,11 @@ pub(super) struct Form {
     pub(super) missing: Vec<Missing>,
     pub(super) answer: Option<FormAnswer>,
     pub(super) difference: Option<Difference>,
-    pub(super) topic: Option<ChosenTopic>,
-    pub(super) topics: Vec<Topic>,
-    pub(super) new_topic: NewTopic,
+    pub(super) root: Option<ChosenRoot>,
+    /// Why the task's own root cannot be used, while `root` is missing.
+    pub(super) root_problem: Option<String>,
+    /// Every root the caller can pick.
+    pub(super) roots: Vec<OfferedRoot>,
     pub(super) record: FormRecord,
     /// The files the write changes; empty until nothing is missing.
     pub(super) files: Vec<FileChange>,
@@ -207,9 +205,10 @@ pub(super) fn file_answer(
 ) -> Result<Filed, AgentsError> {
     let mut changed = String::new();
     for _ in 0..MAX_ATTEMPTS {
+        questions.forget_homes();
         let vault = &vault.with_queue()?;
         let filing = plan_filing(vault, questions, input, now)?;
-        refuse_incomplete(&filing, input)?;
+        refuse_incomplete(&filing)?;
         before_write();
         let action = FileAction::of(&filing.form, filing.staged.is_empty());
         if action == FileAction::Unchanged {
@@ -239,10 +238,7 @@ pub(super) fn file_answer(
 }
 
 /// Turn what a form still needs into a refusal that says how to give it.
-fn refuse_incomplete(
-    filing: &Filing,
-    input: &FileInput,
-) -> Result<(), AgentsError> {
+fn refuse_incomplete(filing: &Filing) -> Result<(), AgentsError> {
     let form = &filing.form;
     if form.missing.is_empty() {
         return Ok(());
@@ -268,17 +264,14 @@ fn refuse_incomplete(
             ),
         ));
     }
-    let topics = topic_keys(&form.topics);
     let needs: Vec<String> = form
         .missing
         .iter()
         .map(|missing| match missing {
             Missing::Answer => "an answer (--answer TEXT)".to_owned(),
-            Missing::Topic => format!("a topic (--topic: {topics})"),
-            Missing::TopicDescription => format!(
-                "a sentence for the new topic `{}` (--topic-description \
-                 TEXT), or an existing topic ({topics})",
-                input.topic.as_deref().unwrap_or_default().trim()
+            Missing::Root => format!(
+                "a root (--root ROOT), because {}",
+                form.root_problem.as_deref().unwrap_or("the task has none")
             ),
             Missing::Title => "a title with letters or digits for the \
                                filename (--title TEXT)"
@@ -301,6 +294,18 @@ thread_local! {
 
 /// Read everything filing needs and plan the whole write.
 pub(super) fn plan_filing(
+    vault: &QuestionVault,
+    questions: &mut QuestionLookup,
+    input: &FileInput,
+    now: NaiveDateTime,
+) -> Result<Filing, AgentsError> {
+    plan_filing_in(&mut None, vault, questions, input, now)
+}
+
+/// [`plan_filing`] for one of several questions. `album` keeps the opened
+/// album for the next one, since opening it reads the whole vault.
+pub(super) fn plan_filing_in(
+    album: &mut Option<AnswerAlbum>,
     vault: &QuestionVault,
     questions: &mut QuestionLookup,
     input: &FileInput,
@@ -329,18 +334,18 @@ pub(super) fn plan_filing(
     let question = question.as_ref().unwrap_or(&title);
     let planner = Planner { vault, now };
 
-    let album = AnswerAlbum::open(vault.root(), questions.album())?;
+    let album = match album {
+        Some(album) => album,
+        None => {
+            album.insert(AnswerAlbum::open(vault.root(), questions.album())?)
+        }
+    };
     let mut catalog = RecordCatalog::new(vault.root());
     let linked = held.as_ref().and_then(|held| {
         questions.record_path(&found.note_index, &found.relative, held)
     });
-    let place = planner.place(
-        &album,
-        &mut catalog,
-        linked.as_deref(),
-        &task,
-        &title,
-    )?;
+    let place =
+        planner.place(album, &mut catalog, linked.as_deref(), &task, &title)?;
     let record = place.record();
     if let Some(record) = record
         && input.title.is_some()
@@ -359,25 +364,20 @@ pub(super) fn plan_filing(
 
     let minute = task_log_stamp(now);
     let answer = NewAnswer::merge(held.as_ref(), record, input)?;
-    let home = questions.nearest_area(&found.relative);
-    let new_topic = album.new_topic(&found.relative, home.as_deref());
-    let topics = album.topics(
-        &mut catalog,
-        home.as_deref(),
-        record.and_then(|record| record.topic.as_deref()),
+    let of_task = questions.task_root(
+        &found.note_index,
+        &found.relative,
+        found.task.line_index + 1,
+        found
+            .contents
+            .lines()
+            .nth(found.task.line_index)
+            .unwrap_or_default(),
     );
-    let choice = choose_topic(
-        vault.root(),
-        &album,
-        input,
-        record.and_then(|record| record.topic.as_deref()),
-        &new_topic,
-        &topics,
-        now.date(),
-    )?;
+    let choice = choose_root(album, input, record, of_task.as_ref().ok())?;
     let missing: Vec<Missing> = [
         answer.missing.then_some(Missing::Answer),
-        choice.missing,
+        choice.is_none().then_some(Missing::Root),
         place.path().is_none().then_some(Missing::Title),
     ]
     .into_iter()
@@ -388,9 +388,12 @@ pub(super) fn plan_filing(
         missing,
         answer: answer.form(&minute),
         difference: answer.difference.clone(),
-        topic: choice.topic,
-        topics,
-        new_topic,
+        root: choice.as_ref().map(|choice| choice.root.clone()),
+        root_problem: match &choice {
+            None => of_task.as_ref().err().cloned(),
+            Some(_) => None,
+        },
+        roots: album.roots(&mut catalog),
         record: FormRecord {
             action: match record {
                 Some(_) => RecordAction::Update,
@@ -406,8 +409,7 @@ pub(super) fn plan_filing(
         },
         files: Vec::new(),
     };
-    let (true, Some(topic), Some(path)) =
-        (form.ready, &form.topic, place.path())
+    let (true, Some(choice), Some(path)) = (form.ready, &choice, place.path())
     else {
         return Ok(Filing {
             asked,
@@ -418,16 +420,11 @@ pub(super) fn plan_filing(
         });
     };
 
-    let fields = record_fields(record, &answer, question, topic, &form);
+    let new_root = (!choice.stored).then_some(&choice.root);
+    let fields = record_fields(record, &answer, question, new_root);
     let notes = record_notes(record, &answer, &task, &minute);
-    let staged = planner.stage(
-        choice.album.as_ref().unwrap_or(&album),
-        &mut catalog,
-        &title,
-        record,
-        &fields,
-        &notes,
-    )?;
+    let staged =
+        planner.stage(album, &mut catalog, &title, record, &fields, &notes)?;
     let link = match (&linked, &held) {
         // A link that already reaches the record keeps its spelling.
         (Some(_), Some(held)) => held.record_link.clone(),
@@ -453,6 +450,15 @@ pub(super) fn plan_filing(
         mut deps,
         ..
     } = staged;
+    if choice.root.source == RootSource::Task
+        && let Ok(of_task) = &of_task
+    {
+        // The project may move while the write is being prepared.
+        for note in &of_task.decided_by {
+            let head = read_frontmatter_head(&vault.root().join(note));
+            deps.insert_frontmatter(note.clone(), head.ok().flatten());
+        }
+    }
     let target = vault.root().join(&found.relative);
     if staged.iter().any(|file| file.target == target) {
         return Err(AgentsError::refused(
@@ -548,85 +554,54 @@ fn title_text(
     Ok(title.to_owned())
 }
 
-/// The topic a filing uses, or what is missing to know it.
-#[derive(Default)]
-struct TopicChoice {
-    topic: Option<ChosenTopic>,
-    /// The album with the new topic in it, when this filing creates one.
-    album: Option<AnswerAlbum>,
-    missing: Option<Missing>,
+/// The root a filing stores.
+struct RootChoice {
+    root: ChosenRoot,
+    /// The record has it already, however its link is spelled.
+    stored: bool,
 }
 
-/// `current` is the topic the record already has. It stays when the caller
-/// names none. A topic that exists is used as it is, so repeating the call
-/// that created it changes nothing.
-fn choose_topic(
-    root: &Path,
+/// The root the caller names, or else the one the record has, or else the
+/// task's. Filing again never moves a record by itself. `None` means that
+/// the caller has to name one.
+fn choose_root(
     album: &AnswerAlbum,
     input: &FileInput,
-    current: Option<&str>,
-    new_topic: &NewTopic,
-    topics: &[Topic],
-    today: NaiveDate,
-) -> Result<TopicChoice, AgentsError> {
-    let missing = |missing| {
-        Ok(TopicChoice {
-            missing: Some(missing),
-            ..TopicChoice::default()
-        })
-    };
-    let given = input.topic.as_deref().map(str::trim);
-    let Some(name) = given.or(current) else {
-        return missing(Missing::Topic);
-    };
-    if let Some(topic) = album.find_topic(name) {
-        return Ok(TopicChoice {
-            topic: Some(topic),
-            ..TopicChoice::default()
-        });
+    record: Option<&FiledRecord>,
+    of_task: Option<&TaskRoot>,
+) -> Result<Option<RootChoice>, AgentsError> {
+    let stored = record
+        .and_then(|record| record.root.as_deref())
+        .and_then(|link| album.stored_root(link));
+    if let Some(name) = &input.root {
+        // A client can send back the root it was shown. That is no edit,
+        // even when the project has moved under another one since.
+        if let Some(stored) = stored
+            && album
+                .stored_root(name)
+                .is_some_and(|named| named.note == stored.note)
+        {
+            return Ok(Some(RootChoice {
+                root: ChosenRoot {
+                    source: RootSource::Input,
+                    ..stored
+                },
+                stored: true,
+            }));
+        }
+        return Ok(Some(RootChoice {
+            root: album.named_root(name)?,
+            stored: false,
+        }));
     }
-    let Some(label) = given else {
-        // The album no longer has the record's topic.
-        return missing(Missing::Topic);
-    };
-    if normalize_stem(label).is_none() {
-        return Err(AgentsError::refused(
-            "invalid_topic",
-            "a topic's name needs letters or digits".to_owned(),
-        ));
-    }
-    let Some(area) = &new_topic.area else {
-        let reason = new_topic.reason.as_deref().unwrap_or_default();
-        return Err(AgentsError::refused(
-            "no_new_topic",
-            format!(
-                "there is no topic `{label}`, and this question cannot \
-                 create one: {reason}; use an existing topic ({}), or move \
-                 the question to another note first",
-                topic_keys(topics)
-            ),
-        ));
-    };
-    let sentence = input.topic_description.as_deref().map(str::trim);
-    let Some(sentence) = sentence.filter(|text| !text.is_empty()) else {
-        return missing(Missing::TopicDescription);
-    };
-    let (album, topic) =
-        album.with_topic(root, label, sentence, area, today)?;
-    Ok(TopicChoice {
-        topic: Some(topic),
-        album: Some(album),
-        missing: None,
+    Ok(match (stored, of_task) {
+        (Some(root), _) => Some(RootChoice { root, stored: true }),
+        (None, Some(root)) => Some(RootChoice {
+            root: album.task_root(&root.path),
+            stored: false,
+        }),
+        (None, None) => None,
     })
-}
-
-pub(super) fn topic_keys(topics: &[Topic]) -> String {
-    if topics.is_empty() {
-        return "the album has none yet".to_owned();
-    }
-    let keys: Vec<&str> =
-        topics.iter().map(|topic| topic.key.as_str()).collect();
-    format!("one of {}", keys.join(", "))
 }
 
 #[cfg(test)]

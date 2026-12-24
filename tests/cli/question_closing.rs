@@ -3,7 +3,7 @@
 //! The contract is `docs/questions.md` §Closing a question.
 
 use crate::{
-    question_filing::ALBUM,
+    question_filing::{ALBUM, TOPIC_ALBUM},
     questions::{parse, Bob, AGENT, QUESTIONS},
     support::*,
 };
@@ -56,6 +56,13 @@ pub(crate) const IDLE_DAY: &str = "\
 ## Pomodoros
 - [ ] ()
 \t- [[dev#^pair]]
+";
+
+/// The same for `^port`, which has no answer.
+const IDLE_PORT_DAY: &str = "\
+## Pomodoros
+- [ ] ()
+\t- [[dev#^port]]
 ";
 
 /// `^first` is planned, so finishing it offers the question it unblocks.
@@ -123,6 +130,14 @@ pub(crate) fn bob(name: &str) -> Bob {
     bob_with(name, &format!("{QUESTIONS}{AGENT}{CONFIG}"))
 }
 
+/// Take `dev.md` out of every area, so that its questions have no root.
+pub(crate) fn uproot(bob: &Bob) {
+    let text = bob.read("dev.md");
+    let loose = text.replace("type: \"[[area]]\"\n", "title: Dev\n");
+    assert_ne!(loose, text);
+    bob.write("dev.md", &loose);
+}
+
 /// The JSON of a run that must refuse and leave every note alone.
 pub(crate) fn refused(bob: &Bob, args: &[&str], exit: i32) -> Value {
     refused_as(bob, None, args, exit)
@@ -170,15 +185,7 @@ pub(crate) fn preview(bob: &Bob, args: &[&str]) -> Value {
 }
 
 pub(crate) fn file(bob: &Bob, locator: &str) {
-    bob.ok(&[
-        "questions",
-        "file",
-        locator,
-        "-a",
-        "Filed.",
-        "-t",
-        "gateway",
-    ]);
+    bob.ok(&["questions", "file", locator, "-a", "Filed."]);
 }
 
 pub(crate) fn status(bob: &Bob, note: &str, id: &str) -> char {
@@ -216,8 +223,10 @@ pub(crate) fn ways() -> Vec<Way> {
         title,
     };
     let pair = "How do I pair?";
+    let port = "Which port?";
     vec![
-        capture("toggle", &[], "!dev:pair", "pair", pair),
+        // It would file the answer that `pair` has.
+        capture("toggle", &[], "!dev:port", "port", port),
         capture("counted", &[], "x!1", "pair", pair),
         capture("sized", &[], "5x!1", "pair", pair),
         capture("wildcard", &[], "x!", "pair", pair),
@@ -228,10 +237,10 @@ pub(crate) fn ways() -> Vec<Way> {
             "pair",
             pair,
         ),
-        capture("subtask", &[], "!dev:parent", "port", "Which port?"),
+        capture("subtask", &[], "!dev:parent", "port", port),
         Way {
-            day: IDLE_DAY,
-            ..capture("took", &["-T", "1"], "!dev:pair", "pair", pair)
+            day: IDLE_PORT_DAY,
+            ..capture("took", &["-T", "1"], "!dev:port", "port", port)
         },
         Way {
             day: IDLE_DAY,
@@ -282,7 +291,7 @@ pub(crate) fn ways() -> Vec<Way> {
             exit: 2,
             day: DAY,
             id: "port",
-            title: "Which port?",
+            title: port,
         },
     ]
 }
@@ -331,24 +340,82 @@ fn every_way_to_finish_a_question_waits_for_its_answer() {
 #[test]
 fn a_refusal_describes_the_question_as_it_is_now() {
     let bob = bob("report");
+    uproot(&bob);
     let report = refused(&bob, &capture(&[], "!dev:pair"), 1);
     let close = &report["question_close"];
     let mut expected = bob.question("dev:pair");
-    expected["fix"] = json!("bob questions file 'dev:pair' -t TOPIC");
+    expected["fix"] = json!("bob questions file 'dev:pair' -r ROOT");
     assert_eq!(close["questions"], json!([expected]));
     assert_eq!(expected["lane"], "in_progress");
-    assert_eq!(close["form"]["missing"], json!(["topic"]));
+    assert_eq!(close["form"]["missing"], json!(["root"]));
     assert_eq!(
         report["error"],
         "a question becomes Done only after its answer is filed; file it \
          first, or cancel the question\n  \
          How do I pair? (dev.md) has an answer that is not filed: \
-         bob questions file 'dev:pair' -t TOPIC\n  \
+         bob questions file 'dev:pair' -r ROOT\n  \
          or add to the draft, under `!dev:pair`:\n    \
-         - topic:: gateway\n  \
-         topics: one of gateway, house, or a new one as \"Name\" — What it \
-         covers."
+         - root:: ROOT\n  \
+         root: the note is in no area or project — pick an area or a root \
+         project"
     );
+}
+
+/// A command asks for just what the question misses, so it runs as printed.
+#[test]
+fn a_refusal_prints_a_command_that_works() {
+    let accept = ["agents", "accept", "-a", "k3", "-f", "json"];
+    let draft = capture(&[], "!dev:port");
+    let taken = |bob: &Bob| {
+        bob.write("question/how_do_i_pair.md", "# Something else\n");
+    };
+    let keep = |_: &Bob| {};
+    let cases: [(&str, fn(&Bob), &[&str], i32, &str); 5] = [
+        ("answer", keep, &draft, 1, "'dev:port' -a ANSWER"),
+        ("both", uproot, &draft, 1, "'dev:port' -a ANSWER -r ROOT"),
+        ("nothing", keep, &accept, 2, "'dev:pair'"),
+        ("root", uproot, &accept, 2, "'dev:pair' -r ROOT"),
+        ("title", taken, &accept, 2, "'dev:pair' -T TITLE"),
+    ];
+    for (name, change, args, exit, wanted) in cases {
+        let bob = bob(&format!("command-{name}"));
+        change(&bob);
+        let report = refused(&bob, args, exit).to_string();
+        assert!(
+            report.contains(&format!("bob questions file {wanted}\"")),
+            "{name}: {report}"
+        );
+        let words: Vec<&str> = wanted
+            .split(' ')
+            .map(|word| match word.trim_matches('\'') {
+                "ANSWER" => "Yes.",
+                "ROOT" => "home",
+                "TITLE" => "Pairing",
+                word => word,
+            })
+            .collect();
+        bob.ok(&[&["questions", "file"], &words[..]].concat());
+        assert_success(&bob.run_as(None, args));
+    }
+}
+
+/// Filing waits for the album to switch, and the refusal says so.
+#[test]
+fn an_album_that_still_has_topics_leaves_the_question_open() {
+    let bob = bob("unswitched");
+    bob.write("question.md", TOPIC_ALBUM);
+    let report = refused(&bob, &capture(&[], "!dev:pair"), 1);
+    assert_eq!(report["code"], REQUIRED);
+    let close = &report["question_close"];
+    assert_eq!(close["form_error"]["code"], "question_album_invalid");
+    assert!(close["form"].is_null() && close["draft_edit"].is_null());
+    let message = report["error"].as_str().expect("message");
+    assert!(
+        message.contains("has not been switched to `root` yet"),
+        "{message}"
+    );
+    assert_eq!(bob.question("dev:pair")["state"], "answered");
+    captured(&bob, "!dev:plain");
 }
 
 #[test]
@@ -369,7 +436,7 @@ fn a_draft_that_finishes_several_questions_names_them_all() {
     assert!(
         both.contains(
             "Which port? (dev.md) has no answer: \
-             bob questions file 'dev:port' -a ANSWER -t TOPIC"
+             bob questions file 'dev:port' -a ANSWER"
         ),
         "{both}"
     );
@@ -385,12 +452,12 @@ fn a_draft_that_finishes_several_questions_names_them_all() {
 #[test]
 fn a_person_sees_the_question_in_a_dry_run() {
     let bob = bob("human");
-    let output = bob.run_as(None, &["capture", "-d", "!dev:pair"]);
+    let output = bob.run_as(None, &["capture", "-d", "!dev:port"]);
     assert_success(&output);
     let text = stdout(&output);
     assert!(
         text.contains("❓  a question becomes Done only")
-            && text.contains("bob questions file 'dev:pair' -t TOPIC"),
+            && text.contains("bob questions file 'dev:port' -a ANSWER"),
         "{text}"
     );
 }

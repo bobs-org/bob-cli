@@ -1054,7 +1054,7 @@ Examples:
   bob questions answer sase_bob:pair-gateway 'Run the pair command.'
   bob questions answer sase_bob:pair-gateway 'Use the app.' -r 1a2b3c4d5e6f
   bob questions file sase_bob:pair-gateway -d          Show the filing form
-  bob questions file sase_bob:pair-gateway -t gateway  File the answer
+  bob questions file sase_bob:pair-gateway             File the answer
   bob questions check                        Find answers that need repair
 
 See docs/questions.md for what counts as a question and how answers work.

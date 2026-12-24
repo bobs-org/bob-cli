@@ -17,6 +17,7 @@ use clap::{
 use serde_json::{json, Value};
 
 use super::{
+    area::PlanVault,
     catalog::RecordCatalog,
     check::{collect_orphan_records, AlbumMembership, TypeReport},
     context::{
@@ -731,7 +732,7 @@ fn execute_new(matches: &ArgMatches) -> i32 {
     // creation, or real write, so dry-run and commit share bytes and an
     // incomplete record never stages an album edit.
     let album = match plan_album_write_for_record(
-        &vault,
+        vault.as_path().into(),
         &mut catalog,
         &context,
         &kind,
@@ -989,7 +990,7 @@ fn execute_update(matches: &ArgMatches) -> i32 {
             now,
             agent: agent.as_ref(),
         },
-        Some(&vault),
+        Some(vault.as_path().into()),
     ) {
         Ok(plan) => plan,
         Err(error) => {
@@ -1018,7 +1019,7 @@ fn execute_update(matches: &ArgMatches) -> i32 {
     // Plan the album before the no-op early return so a no-op record
     // update still repairs a stale index. Index planning never writes.
     let album = match plan_album_write_for_record(
-        &vault,
+        vault.as_path().into(),
         &mut catalog,
         &context,
         &kind,
@@ -1433,7 +1434,7 @@ fn execute_update_envelope(
             now,
             agent: None,
         },
-        Some(vault),
+        Some(vault.into()),
     ) {
         Ok(plan) => plan,
         Err(error) => {
@@ -1459,7 +1460,7 @@ fn execute_update_envelope(
     // Plan the album before the no-op early return so a no-op record update
     // still repairs a stale index. Index planning never writes.
     let album = match plan_album_write_for_record(
-        vault,
+        vault.into(),
         &mut catalog,
         context,
         kind,
@@ -3248,37 +3249,10 @@ struct PlannedAlbumEdit {
 /// disk bytes of every updated record in `overlays`, and is empty for a
 /// create.
 pub(super) fn plan_album_write_for_record(
-    vault: &Path,
+    vault: PlanVault<'_>,
     catalog: &mut RecordCatalog,
     context: &RecordContext,
     kind: &ResolvedRecordKind,
-    overlays: &[(PathBuf, String)],
-    created_path: Option<&Path>,
-    preimages: &[(PathBuf, String)],
-) -> Result<Option<PlannedAlbumWrite>, String> {
-    plan_album_write_with_edit(
-        vault,
-        catalog,
-        context,
-        kind,
-        None,
-        overlays,
-        created_path,
-        preimages,
-    )
-}
-
-/// [`plan_album_write_for_record`] for a write that also edits the album
-/// note itself. `album_edit` is that edit, and `context` and `kind` come
-/// from its `after`. The planned index edit starts from the bytes on disk
-/// and carries both changes.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn plan_album_write_with_edit(
-    vault: &Path,
-    catalog: &mut RecordCatalog,
-    context: &RecordContext,
-    kind: &ResolvedRecordKind,
-    album_edit: Option<&FileEdit>,
     overlays: &[(PathBuf, String)],
     created_path: Option<&Path>,
     preimages: &[(PathBuf, String)],
@@ -3286,7 +3260,7 @@ pub(super) fn plan_album_write_with_edit(
     let RecordTypeSource::Album { path } = &kind.sourced.source;
     let record_type = kind.record_type();
     let album_relative = PathBuf::from(path);
-    let before = match fs::read_to_string(vault.join(&album_relative)) {
+    let before = match fs::read_to_string(vault.root.join(&album_relative)) {
         Ok(before) => before,
         Err(error) => {
             return Err(format!(
@@ -3294,14 +3268,7 @@ pub(super) fn plan_album_write_with_edit(
             ));
         }
     };
-    if album_edit.is_some_and(|edit| edit.before != before) {
-        return Err(format!(
-            "refusing to update records index in {path}: album changed on disk after planning"
-        ));
-    }
-    let album_text = album_edit.map_or(before.as_str(), |edit| &edit.after);
-    let declaration = match parse_album_declaration(&album_relative, album_text)
-    {
+    let declaration = match parse_album_declaration(&album_relative, &before) {
         Some(declaration) => declaration,
         None => {
             return Err(format!(
@@ -3325,11 +3292,12 @@ pub(super) fn plan_album_write_with_edit(
         ));
     }
     let folder = catalog.folder(&record_type.dir);
-    let album_areas = album_write::load_album_areas(vault, &declaration);
+    let album_areas =
+        album_write::album_reads_areas(&declaration).then(|| vault.areas());
     let areas = album_areas.as_ref().map(|lookup| lookup.as_context());
     let planned = album_write::plan_album_write(
         &declaration,
-        album_text,
+        &before,
         folder,
         overlays,
         context.prose_ready(kind),
@@ -3358,7 +3326,7 @@ pub(super) fn plan_album_write_with_edit(
             folder,
             overlays,
             created.clone(),
-            |relative| fs::read_to_string(vault.join(relative)).ok(),
+            |relative| fs::read_to_string(vault.root.join(relative)).ok(),
             areas,
         )
     });
@@ -3399,15 +3367,11 @@ pub(super) fn plan_album_write_with_edit(
         .iter()
         .map(|note| (note.relative_path.clone(), note.frontmatter.clone()))
         .collect();
-    let album_after = planned
-        .edit
-        .map(|edit| edit.after)
-        .or_else(|| album_edit.map(|edit| edit.after.clone()));
     Ok(Some(PlannedAlbumWrite {
         relative: album_relative,
-        edit: album_after.map(|after| PlannedAlbumEdit {
+        edit: planned.edit.map(|edit| PlannedAlbumEdit {
             before: before.clone(),
-            after,
+            after: edit.after,
         }),
         before,
         state: planned.state,

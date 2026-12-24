@@ -1482,15 +1482,15 @@ struct ValueProbe {
     insert_bullet: Option<String>,
 }
 
-struct SuggestedValue {
-    insert: String,
-    display: String,
-    count: Option<usize>,
-    detail: Option<String>,
-    description: Option<String>,
-    depth: Option<usize>,
-    hue: Option<Hue>,
-    rule_effects: Vec<RecordRuleEffect>,
+pub(super) struct SuggestedValue {
+    pub(super) insert: String,
+    pub(super) display: String,
+    pub(super) count: Option<usize>,
+    pub(super) detail: Option<String>,
+    pub(super) description: Option<String>,
+    pub(super) depth: Option<usize>,
+    pub(super) hue: Option<Hue>,
+    pub(super) rule_effects: Vec<RecordRuleEffect>,
 }
 
 /// Choices value suggestions in outline pre-order with breadcrumb detail.
@@ -2428,7 +2428,7 @@ fn link_suggestions(
 }
 
 /// Menu rows for an area or root field, whose values are vault notes.
-fn note_suggestions(
+pub(super) fn note_suggestions(
     bob_dir: &Path,
     field: &RecordField,
     folder: &FolderIndex,

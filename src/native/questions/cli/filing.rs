@@ -7,6 +7,7 @@ use serde_json::json;
 
 use super::{
     super::{
+        album::RootSource,
         check::{check_questions, CheckReport},
         file::{
             file_answer, plan_filing, AnswerSource, FileAction, FileInput,
@@ -22,6 +23,7 @@ use crate::native::{
     agent_signature::{agent_present, resolve_agent_for_records},
     agents::store::AgentsError,
     env as bob_env,
+    records::root::RootKind,
     style::{pad_right, terminal_width, truncate, Styler},
 };
 
@@ -69,23 +71,27 @@ pub(crate) fn file_command() -> ClapCommand {
         .about("File the answer of one question as a record")
         .long_about(
             "File a question's answer as a record in the questions album, and \
-             link the two both ways. The record, the album's index and topic \
-             list, and the question's note change in one write: if any part \
-             fails, nothing changes. The task's checkbox stays as it is.\n\n\
-             An answer already on the task is used as it stands. Filing the \
-             same question again updates its record and never makes a second \
-             one. --dry-run shows the form: the answer, the topics to choose \
-             from, the record, and what is still missing. Agents cannot file \
-             answers; they use `bob questions answer`.",
+             link the two both ways. The record, the album's index, and the \
+             question's note change in one write: if any part fails, nothing \
+             changes. The task's checkbox stays as it is.\n\n\
+             An answer already on the task is used as it stands, and it is \
+             filed under the root of the question's note: the area or \
+             project at the top of its chain. So an answered question needs \
+             no options. Name another root with --root, or when the note has \
+             none.\n\n\
+             Filing the same question again updates its record, leaves it \
+             under its root, and never makes a second one. --dry-run shows \
+             the form: the answer, the root, the record, and what is still \
+             missing. Agents cannot file answers; they use `bob questions \
+             answer`.",
         )
         .after_help(format!(
             "Examples:\n  \
              bob questions file sase_bob:pair-gateway -d\n  \
-             bob questions file sase_bob:pair-gateway -t gateway\n  \
-             bob questions file sase_bob:pair-gateway -t gateway \\\n    \
-             -a 'Run `bob pair` on athena.' -n 'Pairing is per device.'\n  \
-             bob questions file sase_bob:pair-gateway -t 'Phone setup' \\\n    \
-             -D 'Getting Bob to work on a phone.'          (creates the topic)\n\n\
+             bob questions file sase_bob:pair-gateway\n  \
+             bob questions file sase_bob:pair-gateway -r dev\n  \
+             bob questions file sase_bob:pair-gateway \\\n    \
+             -a 'Run `bob pair` on athena.' -n 'Pairing is per device.'\n\n\
              Locators:\n  \
              note:block-id, [[note#^block-id]], path#^block-id, or path@hex8[~N]\n\n\
              {ENVIRONMENT_HELP}\n  \
@@ -130,18 +136,14 @@ pub(crate) fn file_command() -> ClapCommand {
                 .action(ArgAction::Append)
                 .help("Add one detail to the answer; repeat for more"),
         )
+        .arg(text("root", 'r', "ROOT").help(
+            "The area or root project to file under, by note name, title, or \
+             link; defaults to the root of the question's note",
+        ))
         .arg(text("title", 'T', "TITLE").help(
             "The new record's title; defaults to the question. Needed only \
              when another note has its filename",
         ))
-        .arg(text("topic", 't', "TOPIC").help(
-            "A topic's key or label, or the label of a new one; needed for a \
-             new record",
-        ))
-        .arg(
-            text("topic-description", 'D', "TEXT")
-                .help("One sentence that says what the new topic covers"),
-        )
         .arg(
             Arg::new("locator")
                 .value_name("LOCATOR")
@@ -168,7 +170,7 @@ fn execute_check(matches: &ArgMatches) -> Result<Output, AgentsError> {
         Some(mut questions) => check_questions(
             &vault.for_reading()?,
             &mut questions,
-            bob_env::current_datetime().date(),
+            bob_env::current_datetime(),
         )?,
         None => CheckReport::default(),
     };
@@ -200,8 +202,7 @@ fn execute_file(matches: &ArgMatches) -> Result<Output, AgentsError> {
             .get_many::<String>("note")
             .map(|notes| notes.cloned().collect())
             .unwrap_or_default(),
-        topic: text("topic"),
-        topic_description: text("topic-description"),
+        root: text("root"),
         title: text("title"),
         expect: text("expect"),
     };
@@ -299,7 +300,7 @@ fn check_text(report: &CheckReport, styler: &Styler) -> String {
     out
 }
 
-/// What the answer, the topic, and the record are: the part a dry run and a
+/// What the answer, the root, and the record are: the part a dry run and a
 /// real run share.
 fn summary_text(form: &Form, question: &Question, styler: &Styler) -> String {
     let mut out = String::new();
@@ -331,16 +332,19 @@ fn summary_text(form: &Form, question: &Question, styler: &Styler) -> String {
         }
         row("", &styler.dim(&author));
     }
-    if let Some(topic) = &form.topic {
-        let area = topic
-            .area
-            .as_ref()
-            .map(|area| format!(" · {}", area.link))
-            .unwrap_or_default();
-        let new = if topic.new { " · new topic" } else { "" };
+    if let Some(root) = &form.root {
+        let source = match root.source {
+            RootSource::Input => "",
+            RootSource::Record => " · from the record",
+            RootSource::Task => " · from the task",
+        };
         row(
-            "topic",
-            &format!("{}{}", topic.label, styler.dim(&format!("{area}{new}"))),
+            "root",
+            &format!(
+                "{}{}",
+                root.title,
+                styler.dim(&format!(" · {}{source}", root.link))
+            ),
         );
     }
     if let Some(path) = &form.record.path {
@@ -362,7 +366,9 @@ fn form_text(form: &Form, question: &Question, styler: &Styler) -> String {
             difference.record,
         ));
     }
-    out.push_str(&topics_text(form, styler));
+    if form.missing.contains(&Missing::Root) {
+        out.push_str(&roots_text(form, styler));
+    }
     if form.missing.is_empty() {
         let verb = match form.record.action {
             RecordAction::Create => "Ready to file",
@@ -389,10 +395,10 @@ fn form_text(form: &Form, question: &Question, styler: &Styler) -> String {
                 "the answer to keep: -a TEXT".to_owned()
             }
             Missing::Answer => "an answer: -a TEXT".to_owned(),
-            Missing::Topic => "a topic: -t TOPIC".to_owned(),
-            Missing::TopicDescription => {
-                "a sentence for the new topic: -D TEXT".to_owned()
-            }
+            Missing::Root => match &form.root_problem {
+                Some(problem) => format!("a root: -r ROOT ({problem})"),
+                None => "a root: -r ROOT".to_owned(),
+            },
             Missing::Title => match &form.record.taken_by {
                 Some(taken) => format!(
                     "another title: -T TITLE ({taken} has this one's filename)"
@@ -405,53 +411,33 @@ fn form_text(form: &Form, question: &Question, styler: &Styler) -> String {
     out
 }
 
-fn topics_text(form: &Form, styler: &Styler) -> String {
-    let mut out = format!("{}\n", styler.bold("Topics"));
+/// The roots to pick from, by title, with the note name to type for each.
+fn roots_text(form: &Form, styler: &Styler) -> String {
+    let mut out = format!("{}\n", styler.bold("Roots"));
+    let name = |link: &str| link.trim_matches(['[', ']']).to_owned();
     let width = form
-        .topics
+        .roots
         .iter()
-        .map(|topic| topic.key.chars().count())
+        .map(|root| name(&root.row.link).chars().count())
         .max()
         .unwrap_or(0);
-    for topic in &form.topics {
-        let mark = match topic.default {
-            true => styler.green("●"),
-            false => styler.dim("○"),
-        };
-        let mut facts = vec![topic.label.clone()];
-        facts.extend(topic.area.as_ref().map(|area| area.link.clone()));
-        facts.push(match topic.records {
-            1 => "1 record".to_owned(),
-            count => format!("{count} records"),
-        });
+    for root in &form.roots {
+        let mut facts = vec![root.row.title.clone()];
+        // An area's nearest area is itself.
+        if root.row.kind == RootKind::Project {
+            facts.extend(root.row.area.clone());
+        }
+        match root.records {
+            0 => {}
+            1 => facts.push("1 record".to_owned()),
+            count => facts.push(format!("{count} records")),
+        }
         out.push_str(&format!(
-            "  {mark} {}  {}\n",
-            pad_right(&topic.key, width),
+            "  {}  {}\n",
+            pad_right(&name(&root.row.link), width),
             styler.dim(&facts.join(" · "))
         ));
-        if let Some(description) = &topic.description {
-            let room = terminal_width().saturating_sub(width + 6).max(24);
-            out.push_str(&format!(
-                "  {}{}\n",
-                " ".repeat(width + 4),
-                truncate(description, room)
-            ));
-        }
     }
-    let new_topic = match (&form.new_topic.area, &form.new_topic.reason) {
-        (Some(area), _) => {
-            format!("a new one goes under {}: -t LABEL -D TEXT", area.link)
-        }
-        (None, reason) => format!(
-            "no new one here: {}",
-            reason.as_deref().unwrap_or("no area")
-        ),
-    };
-    out.push_str(&format!(
-        "  {} {}\n",
-        styler.dim("+"),
-        styler.dim(&new_topic)
-    ));
     out
 }
 

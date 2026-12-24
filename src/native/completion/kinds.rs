@@ -73,6 +73,8 @@ pub(crate) enum Kind {
     AlbumRoot,
     /// A live non-inbox area note for `bob albums list -a`.
     AreaNote,
+    /// An open area or root project a record can be filed under.
+    RootNote,
     /// An area, project, or the vault root that can own a new album.
     AlbumParent,
     /// A parent allowed by the reference reparent command.
@@ -877,7 +879,7 @@ const TABLE: &[Entry] = &[
         kind: Kind::FreeText,
     },
     // Agents and Bryan copy a locator or a digest from `bob questions`, and
-    // answers, titles, and topics are prose.
+    // answers and titles are prose.
     Entry {
         path: &["questions", "answer"],
         arg: "locator",
@@ -920,17 +922,12 @@ const TABLE: &[Entry] = &[
     },
     Entry {
         path: &["questions", "file"],
+        arg: "root",
+        kind: Kind::RootNote,
+    },
+    Entry {
+        path: &["questions", "file"],
         arg: "title",
-        kind: Kind::FreeText,
-    },
-    Entry {
-        path: &["questions", "file"],
-        arg: "topic",
-        kind: Kind::FreeText,
-    },
-    Entry {
-        path: &["questions", "file"],
-        arg: "topic-description",
         kind: Kind::FreeText,
     },
     Entry {

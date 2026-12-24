@@ -78,41 +78,6 @@ pub(crate) struct UpdatePlan {
     pub(crate) index_state: &'static str,
 }
 
-/// Plan one operation on the album as `registry` read it, for a command that
-/// writes the result together with other notes.
-#[allow(clippy::result_large_err)] // Structured refusals retain actionable fields.
-pub(crate) fn plan_single_op(
-    vault: &Path,
-    snapshot: &VaultSnapshot,
-    registry: &AlbumRegistry,
-    stem: &str,
-    op: Op,
-    today: NaiveDate,
-) -> Result<UpdatePlan, UpdatePlanError> {
-    let expect = registry
-        .albums
-        .iter()
-        .map(|entry| &entry.declaration)
-        .find(|declaration| declaration.stem == stem)
-        .and_then(|declaration| {
-            Some(schema_fingerprint(
-                declaration.record_type.as_ref()?,
-                declaration.plural.as_deref(),
-                &declaration.walk_by_selection(),
-                &declaration.tracks,
-                declaration.prose.as_ref(),
-            ))
-        })
-        // An album without a schema is refused by name below.
-        .unwrap_or_default();
-    let envelope = Envelope {
-        expect,
-        ops: vec![op],
-        restorations: vec![None],
-    };
-    plan_update(vault, snapshot, registry, stem, &envelope, today)
-}
-
 /// Build a complete read-only plan from one snapshot, registry, and folder
 /// catalog. The planner never writes or performs Git/sync operations.
 #[allow(clippy::result_large_err)] // Structured refusals retain actionable fields.

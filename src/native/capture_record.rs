@@ -657,7 +657,7 @@ pub(crate) fn resolve_record_intents_with_catalog(
                             record_type,
                             &field_inputs,
                             today,
-                            Some(vault_root),
+                            Some(vault_root.into()),
                         );
                         let (stem, stem_source, path) =
                             resolved_destination(intent, record_type);
@@ -777,7 +777,7 @@ pub(crate) fn resolve_record_intents_with_catalog(
                         now,
                         agent: agent.as_ref(),
                     },
-                    Some(vault_root),
+                    Some(vault_root.into()),
                 ) {
                     Ok(plan) => {
                         if let Some(markdown) = plan.markdown.as_ref() {

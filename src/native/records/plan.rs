@@ -6,6 +6,7 @@
 //! notes.
 
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, HashSet},
     ops::Range,
     path::{Path, PathBuf},
@@ -17,7 +18,7 @@ use chrono_tz::Tz;
 use crate::native::task_log_stamp::task_log_stamp;
 
 use super::{
-    area::AreaLookup,
+    area::{AreaLookup, PlanVault},
     catalog::{FolderIndex, RecordCatalog, StemLookup},
     render::{
         apply_record_update, render_record_with_identity, RecordNoteInput,
@@ -198,6 +199,18 @@ pub(crate) fn plan_create_with_identity(
     catalog: &mut RecordCatalog,
     render_identity: RecordRenderIdentity,
 ) -> Result<RecordCreatePlan, RecordPlanError> {
+    let vault = PlanVault::from(request.vault_root);
+    plan_create_in(vault, request, catalog, render_identity)
+}
+
+/// [`plan_create_with_identity`] for a caller that may hold the vault's areas
+/// and roots already.
+pub(super) fn plan_create_in(
+    vault: PlanVault<'_>,
+    request: RecordCreateRequest<'_>,
+    catalog: &mut RecordCatalog,
+    render_identity: RecordRenderIdentity,
+) -> Result<RecordCreatePlan, RecordPlanError> {
     let Some(record_type) = request.config.record_type(request.record_type)
     else {
         let suggestions =
@@ -306,12 +319,8 @@ pub(crate) fn plan_create_with_identity(
     }
 
     let today = request.now.date();
-    let field_plan = plan_fields_with_vault(
-        record_type,
-        request.fields,
-        today,
-        Some(request.vault_root),
-    );
+    let field_plan =
+        plan_fields_with_vault(record_type, request.fields, today, Some(vault));
     let RecordFieldPlan {
         properties,
         missing,
@@ -380,13 +389,13 @@ pub(crate) fn plan_fields_with_vault(
     record_type: &RecordType,
     inputs: &[RecordFieldInput],
     today: chrono::NaiveDate,
-    vault: Option<&Path>,
+    vault: Option<PlanVault<'_>>,
 ) -> RecordFieldPlan {
     let has_note_input = record_type.fields.iter().any(|field| {
         field.kind.needs_vault_notes()
             && inputs.iter().any(|input| input.key == field.key)
     });
-    let mut areas = vault.filter(|_| has_note_input).map(AreaLookup::load);
+    let mut areas = vault.filter(|_| has_note_input).map(PlanVault::areas);
     let mut invalid = Vec::new();
     let mut rule_inputs = std::collections::HashMap::new();
 
@@ -407,7 +416,7 @@ pub(crate) fn plan_fields_with_vault(
                             if let Some(mut diagnostic) = note_value_error(
                                 field,
                                 &resolved,
-                                areas.as_ref(),
+                                areas.as_deref(),
                             ) {
                                 diagnostic.record_type =
                                     Some(record_type.id.clone());
@@ -584,11 +593,11 @@ fn note_value_error(
 /// The album stays usable when the project a rule names moves under another
 /// one, and capture reads one album without its rule checks, so this is the
 /// only place that stops the write.
-fn refuse_unusable_rule_roots(
+fn refuse_unusable_rule_roots<'a>(
     record_type: &RecordType,
     eval: &mut super::rules::CreateRuleEval,
-    vault: &Path,
-    areas: &mut Option<AreaLookup>,
+    vault: PlanVault<'a>,
+    areas: &mut Option<Cow<'a, AreaLookup>>,
 ) {
     for field in &record_type.fields {
         if !matches!(field.kind, FieldKind::Root)
@@ -599,7 +608,7 @@ fn refuse_unusable_rule_roots(
         let Some(value) = eval.values.get(&field.key) else {
             continue;
         };
-        let lookup = areas.get_or_insert_with(|| AreaLookup::load(vault));
+        let lookup = areas.get_or_insert_with(|| vault.areas());
         if let Some(mut diagnostic) =
             note_value_error(field, value, Some(lookup))
         {
@@ -1199,11 +1208,11 @@ pub(crate) fn plan_update(
 /// schema has an Area or Root field.
 pub(crate) fn plan_update_with_vault(
     request: PlanUpdateRequest<'_>,
-    vault: Option<&Path>,
+    vault: Option<PlanVault<'_>>,
 ) -> Result<RecordUpdatePlan, super::render::RecordUpdateError> {
     let record_type = &request.target.record_type;
     let areas =
-        vault.and_then(|path| AreaLookup::load_if_needed(path, record_type));
+        vault.and_then(|vault| AreaLookup::for_plan(vault, record_type));
     let snapshot = parse_update_snapshot(request.original);
     let title = snapshot
         .title
@@ -1255,7 +1264,7 @@ pub(crate) fn plan_update_with_vault(
                                 let error = note_value_error(
                                     field,
                                     &resolved,
-                                    areas.as_ref(),
+                                    areas.as_deref(),
                                 )
                                 .filter(|diagnostic| {
                                     diagnostic.code
@@ -1380,7 +1389,7 @@ pub(crate) fn plan_update_with_vault(
     for (key, value) in &rule_eval.cascaded {
         if let Some(field) = record_type.field(key)
             && let Some(mut diagnostic) =
-                note_value_error(field, value, areas.as_ref())
+                note_value_error(field, value, areas.as_deref())
         {
             diagnostic.record_type = Some(record_type.id.clone());
             invalid.push(diagnostic);

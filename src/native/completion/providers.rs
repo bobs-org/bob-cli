@@ -57,6 +57,7 @@ pub(crate) fn vault_lines(
         Kind::NotebookRoot => Some(notebook_roots(&context.bob_dir)),
         Kind::AlbumRoot => Some(album_roots(&context.bob_dir)),
         Kind::AreaNote => Some(area_notes(&context.bob_dir)),
+        Kind::RootNote => Some(root_notes(&context.bob_dir)),
         Kind::AlbumParent => Some(album_parents(&context.bob_dir)),
         Kind::ReparentParent => Some(reparent_parents(&context.bob_dir)),
         Kind::ReferenceNote => Some(reference_notes(context)),
@@ -907,6 +908,28 @@ fn album_roots(bob_dir: &Path) -> Vec<String> {
                 OsStr::new(&root),
                 &format!("albums in {root}"),
                 "album roots",
+                false,
+            )
+        })
+        .collect()
+}
+
+/// Every open root, in root order, as the note name a person types.
+fn root_notes(bob_dir: &Path) -> Vec<String> {
+    let lookup = crate::native::records::area::AreaLookup::load(bob_dir);
+    lookup
+        .completion_candidates(&crate::native::records::FieldKind::Root)
+        .into_iter()
+        .filter_map(|row| {
+            let help =
+                match row.detail.as_deref().or(row.description.as_deref()) {
+                    Some(text) => format!("{} · {text}", row.display),
+                    None => row.display.clone(),
+                };
+            protocol::candidate_line(
+                OsStr::new(row.insert.trim_matches(['[', ']'])),
+                &help,
+                "roots",
                 false,
             )
         })

@@ -11,7 +11,7 @@ tags:
 
 Some tasks are really questions, and what you want to keep is the answer. Give such a
 task the type `QUESTION`. Bob then holds it open until its answer is filed as a record,
-under a topic, with links both ways.
+under the area or project you asked it in, with links both ways.
 
 Use it for answers you will want again. A question that won't matter next week is an
 ordinary task.
@@ -32,7 +32,7 @@ You need three things:
     ```
 
 - **The album.** `question.md` is an [album](../records.md#creating-an-album) with the
-  fields `topic`, `area`, `ask`, and `answer`. See [the record](../questions.md#the-record)
+  fields `root`, `ask`, and `answer`. See [the record](../questions.md#the-record)
   for what each one holds.
 - **The same Bob everywhere.** Update `bob` and the plugins on every computer first. An
   older `bob` closes a question without asking.
@@ -83,37 +83,45 @@ In Obsidian, an open question that has an answer ends with an `ANSWERED` pill.
 
 ## 3. Close it
 
-Close the question as you would any task, then confirm its answer and its topic.
+Close the question as you would any task. Bob files the answer under the root of the
+question's note, so there is nothing to pick.
 
 ### In Obsidian
 
 Press `Ctrl+Enter` on the question. The
 [Answer Card](../reference/plugins/question-tasks.md#answer-card) opens with the answer and
-a suggested topic. Read it and press `Enter`. `Esc` keeps the question open.
+where it will be filed. Read it and press `Enter`. `Esc` keeps the question open.
 
 ### In a terminal or Mac Capture
 
-Write the topic under the task. Add `- answer:: …` too if there is no answer yet, or to
-replace the one that is there:
+Name the task. An answer that is there already is filed, and the question is done:
 
 ```bash
-bob capture '!work:port
-- topic:: gateway'
+bob capture '!work:port'
 ```
 
 ```text { .no-copy title="Output" }
 ✓ completed [ ] → [x] Which port does the gateway use?  work.md ^port
-  answer filed as question/which_port_does_the_gateway_use.md · Gateway
+  answer filed as question/which_port_does_the_gateway_use.md · Work
 ```
 
-### A new topic
+To write the answer as you close, or to replace the one that is there, put it under the
+task:
 
-A topic you don't have yet needs one sentence that says what it covers. The card asks for
-it. In a draft, write `- topic:: "Gateway" — How devices reach Bob.`
+```bash
+bob capture '!work:port
+- answer:: Port 8080.'
+```
+
+### Under another root
+
+A question you asked in one project can be about another. Add `- root:: NOTE` under the
+task, with the name of an area or a root project. If Bob can't tell where a question
+belongs, because it sits in an inbox, it asks you for that line.
 
 ## 4. Find it again
 
-Open `question.md`. Its index lists every record under its topic. The task links to its
+Open `question.md`. Its index lists every record under its area or project. The task links to its
 record with `❓ record`, and the record links back to the task.
 
 When you learn more, edit the record: it is the living copy. If you reopen the question
@@ -128,8 +136,10 @@ and close it again, Bob updates the same record.
 - **"A question becomes Done only after its answer is filed."** You closed it from a
   command, or together with other tasks. Close the question on its own, or run the command
   that Bob printed.
-- **The topic can't be created.** The question sits in an inbox, so Bob can't tell which
-  area the topic belongs to. Pick a topic that exists, or move the question first.
+- **Bob asks for a root.** The question sits in an inbox, or in a note with no area or
+  project above it. Name one with `- root:: …`, or move the question first.
+- **"It has not been switched to `root` yet."** Your question album still files by topic.
+  The question stays open and keeps its answer until the album has a `root` field.
 - **Another note has the record's filename.** Give the record a title of its own, on the
   card or with `- title:: …`.
 

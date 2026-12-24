@@ -1,15 +1,18 @@
 //! What is wrong with the vault's questions: `bob questions check`. The
 //! rules are `docs/questions.md` §Checking questions. Nothing here writes.
 
-use chrono::NaiveDate;
+use chrono::NaiveDateTime;
 use serde::Serialize;
 
 use super::{
+    album::ALBUM_INVALID,
+    file::{plan_filing_in, FileInput, Missing},
     lookup::{QuestionLookup, QuestionState},
-    vault::{Question, QuestionVault},
+    vault::{Question, QuestionNote, QuestionVault},
 };
 use crate::native::{
     agents::{requests::Lane, store::AgentsError},
+    note_tasks::NoteTask,
     task_answer::content::{read_answer, TaskAnswer},
     vault_task_loss::shell_quote,
 };
@@ -42,7 +45,8 @@ pub(super) struct Problem {
     pub(super) lane: &'static str,
 }
 
-/// Every problem, in note order, plus the notes that could not be read.
+/// Every problem, in note order, plus the notes that could not be read and
+/// what keeps every answer from being filed.
 #[derive(Debug, Default)]
 pub(super) struct CheckReport {
     pub(super) problems: Vec<Problem>,
@@ -54,10 +58,10 @@ pub(super) struct CheckReport {
 pub(super) fn check_questions(
     vault: &QuestionVault,
     questions: &mut QuestionLookup,
-    today: NaiveDate,
+    now: NaiveDateTime,
 ) -> Result<CheckReport, AgentsError> {
-    let mut problems = Vec::new();
-    let warnings =
+    let mut found = Vec::new();
+    let mut warnings =
         vault.visit_all_questions(questions, |questions, note, task| {
             let lane = Lane::of(task.status_symbol, task.status_type);
             if lane == Lane::Cancelled {
@@ -72,19 +76,87 @@ pub(super) fn check_questions(
                 }),
                 _ => None,
             };
-            let question = vault.question(questions, note, task, today);
-            problems.extend(problem(
-                vault,
-                &answer,
-                broken_link,
+            let question = vault.question(questions, note, task, now.date());
+            let Some((code, message)) =
+                problem(vault, &answer, broken_link, &question, lane)
+            else {
+                return;
+            };
+            found.push(Found {
+                code,
+                message,
+                needs: likely_needs(questions, note, task, &question),
+                answer,
                 question,
-                lane,
-            ));
+            });
         })?;
-    problems.sort_by(|left, right| {
-        (&left.note, left.line).cmp(&(&right.note, right.line))
+    found.sort_by(|left, right| {
+        (&left.question.note, left.question.line)
+            .cmp(&(&right.question.note, right.question.line))
     });
+    warnings.extend(plan_fixes(vault, questions, &mut found, now));
+    let problems = found
+        .into_iter()
+        .map(|found| found.into_problem(vault))
+        .collect();
     Ok(CheckReport { problems, warnings })
+}
+
+/// A problem whose fix is still being worked out.
+struct Found {
+    code: ProblemCode,
+    message: String,
+    question: Question,
+    answer: TaskAnswer,
+    /// What the caller has to give.
+    needs: Vec<Missing>,
+}
+
+impl Found {
+    fn into_problem(self, vault: &QuestionVault) -> Problem {
+        let question = self.question;
+        Problem {
+            code: self.code,
+            message: self.message,
+            fix: repair_command(vault, &question, &self.answer, &self.needs),
+            locator: question.locator,
+            block_id: question.block_id,
+            title: question.title,
+            note: question.note,
+            line: question.line,
+            lane: question.lane,
+        }
+    }
+}
+
+/// Plan the filing behind each fix, because only a plan sees everything that
+/// is missing, such as a title when the filename is taken. Returns why no
+/// answer can be filed at all, if that is so.
+fn plan_fixes(
+    vault: &QuestionVault,
+    questions: &mut QuestionLookup,
+    found: &mut [Found],
+    now: NaiveDateTime,
+) -> Option<String> {
+    let mut album = None;
+    for problem in found {
+        if problem.code == ProblemCode::DuplicateAnswer {
+            continue;
+        }
+        let input = FileInput {
+            locator: problem.question.locator.clone(),
+            ..FileInput::default()
+        };
+        match plan_filing_in(&mut album, vault, questions, &input, now) {
+            Ok(filing) => problem.needs = filing.form.missing,
+            Err(error) if error.code == ALBUM_INVALID => {
+                return Some(error.message);
+            }
+            // The likely needs stay.
+            Err(_) => {}
+        }
+    }
+    None
 }
 
 /// The one thing to fix first on `question`, if anything is wrong.
@@ -93,10 +165,10 @@ fn problem(
     vault: &QuestionVault,
     answer: &TaskAnswer,
     broken_link: Option<&str>,
-    question: Question,
+    question: &Question,
     lane: Lane,
-) -> Option<Problem> {
-    let (code, message) = match (question.state, broken_link) {
+) -> Option<(ProblemCode, String)> {
+    Some(match (question.state, broken_link) {
         (QuestionState::Filed, _) => return None,
         (QuestionState::DuplicateAnswer, _) => {
             let TaskAnswer::Duplicate(rows) = answer else {
@@ -133,27 +205,41 @@ fn problem(
             .to_owned(),
         ),
         (_, None) => return None,
-    };
-    let fix = repair_command(vault, &question, answer);
-    Some(Problem {
-        code,
-        message,
-        fix,
-        locator: question.locator,
-        block_id: question.block_id,
-        title: question.title,
-        note: question.note,
-        line: question.line,
-        lane: question.lane,
     })
 }
 
+/// What filing the answer of `question` most likely still needs. It opens no
+/// album, so a taken filename goes unseen: a form knows better.
+pub(super) fn likely_needs(
+    questions: &mut QuestionLookup,
+    note: &QuestionNote<'_>,
+    task: &NoteTask,
+    question: &Question,
+) -> Vec<Missing> {
+    let line = note.lines.get(task.line_index).copied().unwrap_or_default();
+    let answered = question
+        .answer
+        .as_ref()
+        .is_some_and(|answer| !answer.text.is_empty());
+    let has_root = questions
+        .task_root(note.index, note.relative, task.line_index + 1, line)
+        .is_ok();
+    [
+        (!answered).then_some(Missing::Answer),
+        (!has_root).then_some(Missing::Root),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
 /// The shell command that gets a question's `answer` filed. Words in capitals
-/// are for the caller to fill in.
+/// are for the caller to fill in, one for each of `needs`.
 pub(super) fn repair_command(
     vault: &QuestionVault,
     question: &Question,
     answer: &TaskAnswer,
+    needs: &[Missing],
 ) -> String {
     if let TaskAnswer::Duplicate(rows) = answer {
         let path = vault.root().join(&question.note);
@@ -165,12 +251,16 @@ pub(super) fn repair_command(
             shell_quote(&path.to_string_lossy())
         );
     }
-    let answer = match &question.answer {
-        Some(answer) if !answer.text.is_empty() => "",
-        _ => " -a ANSWER",
-    };
+    let options: String = needs
+        .iter()
+        .map(|need| match need {
+            Missing::Answer => " -a ANSWER",
+            Missing::Root => " -r ROOT",
+            Missing::Title => " -T TITLE",
+        })
+        .collect();
     format!(
-        "bob questions file {}{answer} -t TOPIC",
+        "bob questions file {}{options}",
         shell_quote(&question.short_locator())
     )
 }

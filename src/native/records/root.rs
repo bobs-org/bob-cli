@@ -15,7 +15,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use serde_json::{json, Value};
+use serde::Serialize;
 
 use crate::native::{
     areas::{AreaGraph, AreaNode},
@@ -61,11 +61,14 @@ pub(crate) fn root_field_count(record_type: &RecordType) -> usize {
         .count()
 }
 
+const PICK: &str = "pick an area or a root project";
+
 /// Why a link is not a usable root.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum RootProblem {
     Missing { stem: String },
     Ambiguous { stem: String },
+    AmbiguousTitle { title: String },
     Inbox { stem: String },
     VaultRoot,
     OtherNote { stem: String, kind: &'static str },
@@ -75,9 +78,9 @@ enum RootProblem {
 impl RootProblem {
     fn code(&self) -> RecordDiagnosticCode {
         match self {
-            Self::Missing { .. } | Self::Ambiguous { .. } => {
-                RecordDiagnosticCode::RootMissing
-            }
+            Self::Missing { .. }
+            | Self::Ambiguous { .. }
+            | Self::AmbiguousTitle { .. } => RecordDiagnosticCode::RootMissing,
             Self::Inbox { .. } => RecordDiagnosticCode::RootInboxForbidden,
             Self::VaultRoot | Self::OtherNote { .. } => {
                 RecordDiagnosticCode::RootInvalid
@@ -87,13 +90,15 @@ impl RootProblem {
     }
 
     fn message(&self) -> String {
-        const PICK: &str = "pick an area or a root project";
         match self {
             Self::Missing { stem } => {
                 format!("no note is named {stem:?} — {PICK}")
             }
             Self::Ambiguous { stem } => format!(
                 "two or more notes are named {stem:?} — write the note's vault path"
+            ),
+            Self::AmbiguousTitle { title } => format!(
+                "two or more roots are titled {title:?} — write the note's name"
             ),
             Self::Inbox { stem } => {
                 format!("{stem} is an inbox note — {PICK}")
@@ -136,6 +141,119 @@ pub(super) fn validate_root_link(
     checked.map_err(|problem| {
         RecordDiagnostic::value(field, problem.code(), problem.message())
     })
+}
+
+/// The root that work at `home` groups under, when a record can store it.
+/// Otherwise one sentence says why not. `contents` reads a note.
+///
+/// A home's root parent is its own root by definition, so only what a record
+/// needs on top is left to check.
+pub(crate) fn storable_root(
+    home: &Home,
+    index: &NoteIndex,
+    contents: impl FnOnce(&Path) -> Option<String>,
+) -> Result<PathBuf, String> {
+    if home.key.starts_with('@') {
+        return Err(format!("the note is in no area or project — {PICK}"));
+    }
+    let path = PathBuf::from(&home.root_parent);
+    let stem = stem_of(&home.root_parent);
+    if vault_root::is_vault_root_path(&home.root_parent) {
+        return Err(RootProblem::VaultRoot.message());
+    }
+    match contents(&path) {
+        None => Err(RootProblem::Missing { stem }.message()),
+        Some(text) if is_inbox_note(&path, &text, index) => {
+            Err(RootProblem::Inbox { stem }.message())
+        }
+        Some(_) => Ok(path),
+    }
+}
+
+/// An area or project that a record names as its root.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RootNote {
+    pub(crate) path: PathBuf,
+    /// The value a record stores, such as `[[dev]]`.
+    pub(crate) link: String,
+    pub(crate) title: String,
+}
+
+impl RootNote {
+    pub(super) fn at(
+        snapshot: &VaultSnapshot,
+        index: &NoteIndex,
+        path: &Path,
+    ) -> Self {
+        Self {
+            path: path.to_path_buf(),
+            link: format!("[[{}]]", scan::link_destination(index, path)),
+            title: note_title(snapshot, path),
+        }
+    }
+}
+
+/// The root that a typed `name` means: a note's name, path, or link, or else
+/// the title of one root in `outline`.
+pub(super) fn find_root(
+    snapshot: &VaultSnapshot,
+    index: &NoteIndex,
+    outline: &RootOutline,
+    field: &RecordField,
+    name: &str,
+) -> Result<RootNote, RecordDiagnostic> {
+    let target = link_target(name);
+    let stem = stem_of(&target);
+    let found = match index.resolve_detailed(None, &target) {
+        LinkResolution::Found(path) => {
+            let mut resolver = resolver(snapshot, index);
+            check_root_note(snapshot, index, &mut resolver, &path)
+                .map(|()| path)
+        }
+        LinkResolution::Ambiguous => Err(RootProblem::Ambiguous { stem }),
+        LinkResolution::Missing => {
+            let title = name.trim();
+            let wanted = title.to_lowercase();
+            let mut titled = outline
+                .nodes()
+                .iter()
+                .filter(|node| node.title.to_lowercase() == wanted);
+            match (titled.next(), titled.next()) {
+                (Some(node), None) => Ok(node.path.clone()),
+                (Some(_), Some(_)) => Err(RootProblem::AmbiguousTitle {
+                    title: title.to_owned(),
+                }),
+                (None, _) => Err(RootProblem::Missing { stem }),
+            }
+        }
+    };
+    found
+        .map(|path| RootNote::at(snapshot, index, &path))
+        .map_err(|problem| {
+            RecordDiagnostic::value(field, problem.code(), problem.message())
+        })
+}
+
+/// The root a record already stores. A project that has since moved under
+/// another one still counts, because only its own record can say so. `None`
+/// when the note is gone or can no longer be a root.
+pub(super) fn stored_root(
+    snapshot: &VaultSnapshot,
+    index: &NoteIndex,
+    link: &str,
+) -> Option<RootNote> {
+    let LinkResolution::Found(path) =
+        index.resolve_detailed(None, &link_target(link))
+    else {
+        return None;
+    };
+    let mut resolver = resolver(snapshot, index);
+    match check_root_note(snapshot, index, &mut resolver, &path) {
+        Ok(()) | Err(RootProblem::SubProject { .. }) => {
+            Some(RootNote::at(snapshot, index, &path))
+        }
+        Err(_) => None,
+    }
 }
 
 fn resolver<'a>(
@@ -212,10 +330,24 @@ pub(crate) struct RootArea {
     pub(crate) title: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RootKind {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum RootKind {
     Area,
     Project,
+}
+
+/// One row of a report's `roots[]`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct RootRow {
+    /// The value a record stores, such as `[[dev]]`.
+    pub(crate) link: String,
+    /// Vault-relative path of the note.
+    pub(crate) note: String,
+    pub(crate) title: String,
+    pub(crate) kind: RootKind,
+    /// The nearest area's title.
+    pub(crate) area: Option<String>,
 }
 
 impl RootNode {
@@ -224,18 +356,14 @@ impl RootNode {
         format!("[[{}]]", self.link)
     }
 
-    /// One row of a report's `roots[]`.
-    pub(crate) fn to_json(&self) -> Value {
-        json!({
-            "link": self.value(),
-            "note": path_string(&self.path),
-            "title": self.title,
-            "kind": match self.kind {
-                RootKind::Area => "area",
-                RootKind::Project => "project",
-            },
-            "area": self.area.as_ref().map(|area| &area.title),
-        })
+    pub(crate) fn row(&self) -> RootRow {
+        RootRow {
+            link: self.value(),
+            note: path_string(&self.path),
+            title: self.title.clone(),
+            kind: self.kind,
+            area: self.area.as_ref().map(|area| area.title.clone()),
+        }
     }
 }
 
@@ -447,6 +575,8 @@ pub(crate) fn completion_candidates(
 
 #[cfg(test)]
 mod tests {
+    use serde_json::{json, Value};
+
     use super::*;
     use crate::native::records::{
         area::{query_matches_area, AreaLookup},
@@ -661,6 +791,76 @@ mod tests {
     }
 
     #[test]
+    fn a_typed_root_is_a_note_name_a_link_or_a_title() {
+        let (_temp, lookup) = vault();
+        let find = |name: &str| {
+            lookup
+                .find_root(&field(), name)
+                .map(|root| (root.link, root.title))
+                .map_err(|error| (error.code, error.message))
+        };
+        for (name, link, title) in [
+            ("sase", "[[sase]]", "SASE"),
+            ("SASE.md", "[[sase]]", "SASE"),
+            ("[[sase|the project]]", "[[sase]]", "SASE"),
+            ("[[old]]", "[[old]]", "Attic"),
+            // No note has these names, so they are titles.
+            ("attic", "[[old]]", "Attic"),
+            (" Daily ", "[[gtd_daily]]", "Daily"),
+        ] {
+            let wanted = (link.to_owned(), title.to_owned());
+            assert_eq!(find(name), Ok(wanted), "{name}");
+        }
+        use RecordDiagnosticCode as Code;
+        for (name, code, says) in [
+            ("nowhere", Code::RootMissing, "no note is named \"nowhere\""),
+            ("", Code::RootMissing, "no note is named"),
+            ("twin", Code::RootMissing, "write the note's vault path"),
+            ("mac_inbox", Code::RootInboxForbidden, "is an inbox note"),
+            // Only a root's title counts, and a sub-project is none.
+            ("Goals", Code::RootMissing, "no note is named \"Goals\""),
+            ("sase_goals", Code::RootNotRoot, "use its root [[sase]]"),
+            ("root", Code::RootInvalid, "root.md is the vault root"),
+        ] {
+            let (found, message) = find(name).expect_err(name);
+            assert_eq!(found, code, "{name}");
+            assert!(message.contains(says), "{name}: {message}");
+        }
+    }
+
+    #[test]
+    fn two_roots_with_one_title_need_a_note_name() {
+        let (temp, _) = vault();
+        write(
+            temp.path(),
+            "attic.md",
+            "---\ntype: [[project]]\nparent: \"[[gtd]]\"\n---\n# Blog\n",
+        );
+        let lookup = AreaLookup::load(temp.path());
+        let error = lookup.find_root(&field(), "blog").expect_err("two");
+        assert_eq!(error.code, RecordDiagnosticCode::RootMissing);
+        assert!(error.message.contains("write the note's name"), "{error:?}");
+    }
+
+    #[test]
+    fn a_stored_root_counts_until_its_note_stops_being_one() {
+        let (_temp, lookup) = vault();
+        let stored = |link: &str| Some(lookup.stored_root(link)?.link);
+        for (link, wanted) in [
+            ("[[dev]]", Some("[[dev]]")),
+            ("[[old|Attic]]", Some("[[old]]")),
+            // It moved under another project after the record was written.
+            ("[[sase_goals]]", Some("[[sase_goals]]")),
+            ("[[nowhere]]", None),
+            ("[[inbox]]", None),
+            ("[[plain]]", None),
+            ("[[twin]]", None),
+        ] {
+            assert_eq!(stored(link).as_deref(), wanted, "{link}");
+        }
+    }
+
+    #[test]
     fn root_order_follows_each_area_with_its_root_projects_by_title() {
         let (_temp, lookup) = vault();
         let order = lookup.as_context().roots().nodes();
@@ -740,7 +940,7 @@ mod tests {
             .as_context()
             .roots()
             .open()
-            .map(RootNode::to_json)
+            .map(|node| json!(node.row()))
             .collect();
         let row = |note: &str| {
             rows.iter().find(|row| row["note"] == note).expect("row")

@@ -547,7 +547,10 @@ fn plan_record_update_item(
         )? {
         plan_beat_update(request, planner, record_context, &update)?
     } else {
-        records::plan_update_with_vault(update, Some(&request.bob_dir))
+        records::plan_update_with_vault(
+            update,
+            Some(request.bob_dir.as_path().into()),
+        )
     };
     let catalog = record_context.catalog_mut();
     let plan = match planned {
@@ -1103,14 +1106,17 @@ fn plan_beat_update(
     let record_type = &update.target.record_type;
     let declaration = staged_declaration(request, planner, record_type)?;
     let gate = ProseGate::open(&declaration, record_context.catalog_mut());
-    let planned =
-        plan_record_update(Some(&gate), update, Some(&request.bob_dir));
+    let planned = plan_record_update(
+        Some(&gate),
+        update,
+        Some(request.bob_dir.as_path().into()),
+    );
     if planned.as_ref().is_ok_and(|plan| plan.left_siblings)
         && !record_context.prose_binding_ready(&record_type.dir)
     {
         return Ok(records::plan_update_with_vault(
             *update,
-            Some(&request.bob_dir),
+            Some(request.bob_dir.as_path().into()),
         ));
     }
     Ok(planned)

@@ -737,7 +737,7 @@ fn rows_match_the_wire_contract() {
     );
     let completion = complete(&vault, draft, &["-D"]);
     assert_eq!(completion["schema_version"], 1);
-    assert_eq!(completion["grammar"], 62);
+    assert_eq!(completion["grammar"], 63);
     assert_eq!(completion["query"], "");
     assert!(completion["owner"].is_null(), "{completion}");
     assert_eq!(completion["picker"]["kind"], "wikilink_task");

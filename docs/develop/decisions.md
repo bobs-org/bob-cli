@@ -4848,9 +4848,74 @@ keymap-scope route, and text-control detection must be kept current.
 **Reopens when.** A panel needs `q` as a content key, `Ctrl+[` should type in
 fields, or a panel's Esc must do something other than back out.
 
-## Questions File Their Answer Before Done {#questions-file-before-done}
+## Question Answers File Under Their Task's Root {#question-answers-file-under-their-root}
 
 **Status:** Accepted
+
+A question's record stores one root link, taken from the task's root parent; a named or stored root wins over it, a complete question files on a bare close, and a root album has exactly one of area or root.
+
+**Applies to.** `bob questions file` and `check`, the close rule, and answers in capture
+drafts; root albums in bob-cli; the Answer Card, Area Cards, and Record walk in
+bob-plugins; Bob Mac Capture; and the vault's `question` album.
+
+**Claim.**
+
+1. **The root comes from the task.** A record stores one link, `root: "[[bob]]"`. It is the
+   task's [Root Parent](../reference/glossary.md#root-parent), found by the rule that already groups its time: the
+   note a `[root:: NOTE]` field names, or else the note the task lives in, followed up to
+   the root. An archived question has the same root as before.
+2. **A name wins, then the record.** Bob files under the root you name, or else the one the
+   record has, or else the task's. Filing again never moves a record, even after its
+   project moved. Only naming another root does.
+3. **No usable root, no guess.** An inbox, or a note in no area or project, gives no root.
+   Bob says why and asks for one.
+4. **Complete means done.** A bare `!note:id` files the answer and finishes the question in
+   one write when nothing is missing. Every other way to finish it still refuses, two
+   questions at once still refuse, and agents still never file.
+5. **One of two fields.** A [Root Album](../reference/glossary.md#root-album) has exactly one of a required `area`
+   (`values: area`) or a required `root` (`values: root`), and walks by it. Area Cards count
+   a `root` record under the nearest area at or above its root.
+
+**Why.** A topic had to be picked, and often invented and described, before a question could
+close. The task already says where it belongs, so the pick repeated what Bob knew. Two
+fields that say the same thing can also disagree, so one link replaces both. Rejected
+alternatives:
+
+- **Keep topics and create one for each root.** It fills the list this removes, and every
+  record would need a second change later.
+- **Drop `topic` and keep `area`.** Almost every answer lands in one `dev` pile.
+- **Keep `area` and add `root` as an ordinary link.** The fallback if the field kind had
+  been too big. It stores two fields for one fact, and Bob cannot check, walk, or group by
+  a plain link.
+- **Let `values: area` take projects.** It loosens `podcasts` and `quotes`, and a field
+  called `area` would hold a project.
+- **File under an inbox.** Nobody looks for an answer there.
+- **Keep topic filing beside this until the album switches.** Two filing paths in three
+  repositories, one of them only for the days in between (`filing_gap = pause`).
+
+**Cost.** Subjects finer than a project are gone, with the topic names, emoji, and pages. A
+project with `root: true`, named by `[root:: NOTE]` on the task, stands in for one. A bob
+older than `values: root` holds the album, so every computer is updated before the album
+switches, and an updated one files nothing until then. The CLI, the form's JSON, and the
+capture grammar (63) break.
+
+**Reopens when.** Bryan keeps naming another root than the task's, or one root grows too
+large to find an answer in.
+
+**Evidence.** Approved plan `plan:202612/question_root_field.md` (epic `bob-cli-15o.1`,
+`filing_gap = pause`, `skip_ready_card = no`);
+`research:202612/question_album_root_field/question_album_root_field__final.md` (option D);
+bob-cli `b36229fa8` (the field kind), `29cfb2e66` (walk, index, and slices) and
+`ee3c154d4` (the bare close); `docs/questions.md`, `docs/records.md`,
+`tests/cli/question_filing.rs`, `tests/cli/question_bare_close.rs`.
+
+Supersedes in part [Questions File Their Answer Before Done](#questions-file-before-done), whose cost was a topic for
+every question, and [Root Albums Hang From The Vault Root](#root-albums-hang-from-vault-root), which required `area`
+on every root album.
+
+## Questions File Their Answer Before Done {#questions-file-before-done}
+
+**Status:** Superseded in part by [Question Answers File Under Their Task's Root](#question-answers-file-under-their-root)
 
 A QUESTION task becomes Done only after its one answer bullet is filed as a linked record; agents answer but never file or close, naming never retypes a question, and the answer is an eighth writer zone.
 
@@ -4914,6 +4979,10 @@ bob-plugins `89887cad`, `b8d4bdcd` and `d3570220`; sase-bob `68e4516` and `0f256
 
 Supersedes in part [A Task Owns At Most One SASE Block, In Zone 3](#task-owned-sase-blocks): direct children now sit in eight
 writer zones, with the answer bullet second and the SASE block fourth.
+
+Superseded in part: a question no longer needs a topic to close, and records have none. An
+answer files under its task's root, and a complete question files on a bare close; see
+[Question Answers File Under Their Task's Root](#question-answers-file-under-their-root).
 
 ## READY Is Freshness-Gated With NEW and ROTTEN Review {#ready-is-freshness-gated}
 
@@ -6051,7 +6120,7 @@ Superseded in part: the walk order PRE → NEW → PROJECTS → PENDING → NEXT
 
 ## Root Albums Hang From The Vault Root {#root-albums-hang-from-vault-root}
 
-**Status:** Accepted
+**Status:** Superseded in part by [Question Answers File Under Their Task's Root](#question-answers-file-under-their-root)
 
 A vault-root album parent requires a scalar area field; Area Cards paint slices at render time, and an omitted walk_by groups by area.
 
@@ -6104,6 +6173,10 @@ track pages are wanted, or a second vault makes `root.md` configurable.
 `research:202612/choice_field_rules_and_root_albums/choice_field_rules_and_root_albums__final.md`;
 bob-cli `9893b7d5` (root identity and `values: area`) and `0a0445e6`
 (automatic area walks, `slices[]`, `--area`, and host-currency probes).
+
+Superseded in part: `area` is no longer the only choice. A root album has exactly one of a
+required `area` or a required `root` field, and walks by that field; see
+[Question Answers File Under Their Task's Root](#question-answers-file-under-their-root).
 
 ## Rotten Keeps Are Logged {#rotten-keeps-are-logged}
 

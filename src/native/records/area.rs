@@ -1,6 +1,7 @@
 //! Live area-field validation and completion over a vault snapshot.
 
 use std::{
+    borrow::Cow,
     path::{Path, PathBuf},
     sync::OnceLock,
 };
@@ -18,7 +19,7 @@ use crate::native::{
     vault_root,
 };
 
-use super::root::RootOutline;
+use super::root::{RootNote, RootOutline};
 
 /// Borrowed view of one snapshot's areas and roots, for grouping and
 /// reporting `FieldKind::Area` and `FieldKind::Root` fields without
@@ -64,6 +65,38 @@ impl<'a> AreaForest<'a> {
     }
 }
 
+/// The vault that a plan checks its values against. Reading the areas and
+/// roots means reading every note, so a plan does it only when it has to, and
+/// not at all when its caller holds them already.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PlanVault<'a> {
+    pub(crate) root: &'a Path,
+    held: Option<&'a AreaLookup>,
+}
+
+impl<'a> PlanVault<'a> {
+    /// The vault at `root`, whose areas and roots are in `areas`.
+    pub(crate) fn holding(root: &'a Path, areas: &'a AreaLookup) -> Self {
+        Self {
+            root,
+            held: Some(areas),
+        }
+    }
+
+    pub(crate) fn areas(self) -> Cow<'a, AreaLookup> {
+        match self.held {
+            Some(areas) => Cow::Borrowed(areas),
+            None => Cow::Owned(AreaLookup::load(self.root)),
+        }
+    }
+}
+
+impl<'a> From<&'a Path> for PlanVault<'a> {
+    fn from(root: &'a Path) -> Self {
+        Self { root, held: None }
+    }
+}
+
 /// Snapshot plus the area forest, loaded only when a schema has an Area or
 /// Root field so ordinary capture stays off this path.
 #[derive(Debug, Clone)]
@@ -77,7 +110,11 @@ pub(crate) struct AreaLookup {
 
 impl AreaLookup {
     pub(crate) fn load(vault: &Path) -> Self {
-        let snapshot = VaultSnapshot::load_read_only(vault);
+        Self::of(VaultSnapshot::load_read_only(vault))
+    }
+
+    /// The areas and roots of a snapshot this lookup keeps.
+    pub(crate) fn of(snapshot: VaultSnapshot) -> Self {
         let graph = build_area_graph(&snapshot);
         Self {
             snapshot,
@@ -109,17 +146,50 @@ impl AreaLookup {
         Self::needed_for(record_type).then(|| Self::load(vault))
     }
 
+    /// The lookup a plan reads for `vault`, when `record_type` needs one.
+    pub(crate) fn for_plan<'a>(
+        vault: PlanVault<'a>,
+        record_type: &RecordType,
+    ) -> Option<Cow<'a, Self>> {
+        Self::needed_for(record_type).then(|| vault.areas())
+    }
+
     pub(crate) fn validate_record_value(
         &self,
         field: &RecordField,
         value: &RecordValue,
     ) -> Result<(), RecordDiagnostic> {
-        validate_record_value(
+        validate_record_value(&self.snapshot, self.index(), field, value)
+    }
+
+    fn index(&self) -> &NoteIndex {
+        self.index.get_or_init(|| self.snapshot.index())
+    }
+
+    /// The root that a typed `name` means for `field`: a note's name, path,
+    /// or link, or else the title of one root.
+    pub(crate) fn find_root(
+        &self,
+        field: &RecordField,
+        name: &str,
+    ) -> Result<RootNote, RecordDiagnostic> {
+        super::root::find_root(
             &self.snapshot,
-            self.index.get_or_init(|| self.snapshot.index()),
+            self.index(),
+            self.as_context().roots(),
             field,
-            value,
+            name,
         )
+    }
+
+    /// The root that a record's stored `link` names, while it still is one.
+    pub(crate) fn stored_root(&self, link: &str) -> Option<RootNote> {
+        super::root::stored_root(&self.snapshot, self.index(), link)
+    }
+
+    /// What a record stores for the root note at `path`.
+    pub(crate) fn root_note(&self, path: &Path) -> RootNote {
+        RootNote::at(&self.snapshot, self.index(), path)
     }
 
     pub(crate) fn is_live_area_link(&self, link: &str) -> bool {

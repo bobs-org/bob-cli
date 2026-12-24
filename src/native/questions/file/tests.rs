@@ -31,27 +31,15 @@ record:
   label: Question
   dated_notes: true
   fields:
-    topic:
-      label: Topic
-      always_sets: [area]
-      values:
-        gateway:
-          label: Gateway
-          description: How devices reach Bob.
-          rules:
-            set:
-              area: \"[[dev]]\"
-      required: true
-    area:
-      label: Area
-      values: area
+    root:
+      label: Root
+      values: root
       required: true
     ask:
       label: Ask
       required: true
     answer:
       label: Answer
-walk_by: topic
 ---
 
 ## Records
@@ -76,6 +64,7 @@ impl Fixture {
         fs::create_dir(fixture.root()).expect("vault");
         fixture.write("root.md", "---\ntype: \"[[root]]\"\n---\n");
         fixture.write("dev.md", DEV);
+        fixture.write("home.md", "---\ntype: \"[[area]]\"\n---\n");
         fixture.write("question.md", ALBUM);
         fixture
     }
@@ -133,11 +122,10 @@ fn now() -> NaiveDateTime {
     "2026-12-22T19:30:00".parse().expect("time")
 }
 
-fn input(locator: &str, answer: Option<&str>, topic: &str) -> FileInput {
+fn input(locator: &str, answer: Option<&str>) -> FileInput {
     FileInput {
         locator: locator.to_owned(),
         answer: answer.map(str::to_owned),
-        topic: Some(topic.to_owned()),
         ..FileInput::default()
     }
 }
@@ -145,20 +133,19 @@ fn input(locator: &str, answer: Option<&str>, topic: &str) -> FileInput {
 #[test]
 fn a_failure_at_any_file_leaves_every_file_unchanged() {
     let fixture = Fixture::new();
-    let new_topic = FileInput {
+    let detailed = FileInput {
         details: vec!["A detail.".to_owned()],
-        topic_description: Some("Getting Bob to work on a phone.".to_owned()),
-        ..input("dev:port", Some("8080."), "Phone setup")
+        ..input("dev:port", Some("8080."))
     };
     // The first record also creates the album's folder. The second changes
-    // its neighbour's walk line, and it adds a topic.
+    // its neighbour's walk line.
     for (input, written) in [
         (
-            input("dev:pair", None, "gateway"),
+            input("dev:pair", None),
             vec!["question/how_do_i_pair_it.md", "question.md", "dev.md"],
         ),
         (
-            new_topic,
+            detailed,
             vec![
                 "question/which_port.md",
                 "question.md",
@@ -198,7 +185,7 @@ fn an_edit_during_the_write_is_kept() {
         let fixture = Fixture::new();
         let edits = Cell::new(0);
         let filed = fixture
-            .file(&input("dev:pair", None, "gateway"), || {
+            .file(&input("dev:pair", None), || {
                 if edits.replace(edits.get() + 1) == 0 {
                     fixture.write(note, &fixture.read(note).replace(old, new));
                 }
@@ -212,10 +199,53 @@ fn an_edit_during_the_write_is_kept() {
     }
 }
 
+/// Only the project's own note changes, which filing reads but never writes.
+#[test]
+fn a_project_moved_during_the_write_is_noticed() {
+    let project = |parent: &str| {
+        format!("---\nparent: \"[[{parent}]]\"\ntype: \"[[project]]\"\n---\n")
+    };
+    for (note, moved, root) in [
+        // The question's own note leaves its project.
+        ("sase_goals.md", "home", "[[sase_goals]]"),
+        // The note above it does.
+        ("sase.md", "home_lab", "[[home_lab]]"),
+    ] {
+        let fixture = Fixture::new();
+        fixture.write("home_lab.md", &project("home"));
+        fixture.write("sase.md", &project("dev"));
+        let ask = "- [ ] #task Ask? [type:: QUESTION] ^ask\n";
+        fixture.write("sase_goals.md", &format!("{}{ask}", project("sase")));
+        let runs = Cell::new(0);
+        let filed = fixture
+            .file(&input("sase_goals:ask", Some("Yes.")), || {
+                if runs.replace(runs.get() + 1) == 0 {
+                    let text = fixture.read(note);
+                    let (parent, _) =
+                        text.split_once("\"\ntype").expect("a parent");
+                    let text = text.replacen(
+                        parent,
+                        &format!("---\nparent: \"[[{moved}]]"),
+                        1,
+                    );
+                    fixture.write(note, &text);
+                }
+            })
+            .expect("filed");
+        assert_eq!(runs.get(), 2, "{note}");
+        let stored = filed.form.root.expect("root");
+        assert_eq!(stored.link, root, "{note}");
+        assert_eq!(stored.source, RootSource::Task);
+        let record = fixture.read("question/ask.md");
+        assert!(record.contains(&format!("root: \"{root}\"\n")), "{record}");
+        assert_eq!(fixture.records(), 1);
+    }
+}
+
 #[test]
 fn an_answer_filed_during_the_write_is_not_filed_again() {
     let fixture = Fixture::new();
-    let input = input("dev:pair", None, "gateway");
+    let input = input("dev:pair", None);
     let runs = Cell::new(0);
     let filed = fixture
         .file(&input, || {
@@ -233,7 +263,7 @@ fn a_vault_that_never_settles_is_left_alone() {
     let fixture = Fixture::new();
     let edits = Cell::new(0);
     let error = fixture
-        .file(&input("dev:pair", None, "gateway"), || {
+        .file(&input("dev:pair", None), || {
             edits.set(edits.get() + 1);
             fixture.write("dev.md", &format!("{DEV}- line {}\n", edits.get()));
         })
@@ -260,7 +290,7 @@ fn filing_gives_a_question_the_block_id_its_record_links_to() {
         .map(|question| question.locator.clone())
         .expect("a question without an ID");
     let filed = fixture
-        .file(&input(&key, Some("Yes."), "gateway"), || {})
+        .file(&input(&key, Some("Yes.")), || {})
         .expect("filed");
     let (_, id) = filed.locator.split_once("#^").expect("block ID");
     let note = fixture.read("dev.md");
@@ -285,7 +315,7 @@ fn a_note_keeps_its_own_style() {
     // The form sends the text back as it showed it, and that is no edit.
     let filed = FileInput {
         details: vec!["Or #home.".to_owned(), "Or me.".to_owned()],
-        ..input("dev:port", Some("Ask #athena."), "gateway")
+        ..input("dev:port", Some("Ask #athena."))
     };
     let first = fixture.file(&filed, || {}).expect("filed");
     assert_eq!(first.action, FileAction::Filed);

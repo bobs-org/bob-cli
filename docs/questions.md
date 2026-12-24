@@ -244,13 +244,14 @@ first.
 
 ```bash
 bob questions file sase_bob:pair -d                  # show the form, write nothing
-bob questions file sase_bob:pair -t gateway          # file the answer that is there
-bob questions file sase_bob:port -a 'Port 8080.' -t gateway -n 'Only on the tailnet.'
+bob questions file sase_bob:pair                     # file the answer that is there
+bob questions file sase_bob:port -a 'Port 8080.' -n 'Only on the tailnet.'
+bob questions file sase_bob:port -a 'Port 8080.' -r dev    # under another root
 ```
 
 Filing turns a question's answer into a record in `questions.album` and links the two
-both ways. One write changes all of it: the record, the album's index and topic list,
-the walk lines of the neighbouring records, and the answer bullet. **If any file cannot
+both ways. One write changes all of it: the record, the album's index, the walk lines of
+the neighbouring records, and the answer bullet. **If any file cannot
 be written, every file stays as it was.** The album's
 [track pages](records.md#album-tracks) are not part of the write; `bob albums sync`
 refreshes them as usual.
@@ -259,8 +260,7 @@ refreshes them as usual.
 | --- | --- |
 | `-a`/`--answer` | The answer, in one line. Without it, Bob files the answer on the task |
 | `-n`/`--note` | One more detail; repeat it for more. [Inert text](#what-stays-as-typed), like any answer |
-| `-t`/`--topic` | A [topic](#topics), by key or label. A new record needs one |
-| `-D`/`--topic-description` | The sentence that says what a new topic covers |
+| `-r`/`--root` | The [root](#root) to file under, by note name, title, or link. Without it, Bob uses the record's or the task's own |
 | `-T`/`--title` | The new record's title. The default is the question |
 | `-e`/`--expect` | Refuse unless the task's answer has this [digest](#digest). `none` means the task has no answer |
 | `-d`/`--dry-run` | Return [the form](#form) and write nothing |
@@ -282,8 +282,7 @@ refreshes them as usual.
 ```markdown
 ---
 title: "How do I pair the gateway?"
-topic: gateway
-area: "[[dev]]"
+root: "[[sase]]"
 ask: "How do I pair the gateway?"
 answer: "Run `bob pair` on athena."
 ---
@@ -294,10 +293,12 @@ answer: "Run `bob pair` on athena."
 - *2026-12-22 08:15 · 🤖 athena.k3* — Pairing is per device.
 ```
 
-The album needs all four fields: `topic` (a list of choices), `area` (an area), `ask`,
-and `answer` (text). If one is missing or has another kind, filing refuses with
-`question_album_invalid` and names it. `title` and `ask` are the question without its
-tags, fields, links, and block ID. The topic decides `area`.
+The album needs three fields: `root` (`values: root`), `ask`, and `answer` (text). If one
+is missing or has another kind, filing refuses with `question_album_invalid` and names
+it. `title` and `ask` are the question without its tags, fields, links, and block ID.
+
+An album that still has a `topic` field and no `root` is refused too: it has not been
+switched to `root` yet. Until it is, questions stay open and keep their answers.
 
 Under `## Notes`, one bullet links back to the task and each detail gets a bullet of its
 own. A detail keeps the time and the name of whoever wrote it.
@@ -315,23 +316,31 @@ matching title is never enough.
 - **The record is the living copy.** If its answer and the task's differ, the form
   starts from the record's and reports both. A real run refuses with `answer_differs`
   until `--answer` says which text to keep.
-- An `ask`, title, or note you edited in the record stays. Only the answer, a topic you
+- An `ask`, title, or note you edited in the record stays. Only the answer, a root you
   name, and details the record does not have yet are written.
-- Another `--topic` moves the record to that topic's area.
+- The record stays under its [root](#root), even when the question or its project has moved
+  since. Only `--root` moves it.
 - If an unrelated note already has the filename, Bob names it and asks for `--title`.
 
-## Topics {#topics}
+## The root {#root}
 
-The topics are the choices of the album's `topic` field. The form lists the ones in the
-question's own area first, then the most recently used. The first topic in that area is
-the default; when there is none, nothing is preselected. A default is only a
-suggestion: a real run of a new record always needs `--topic`.
+Every record is filed under one root: an area, or a project that is
+[its own root parent](pomodoro-homes.md#r2-root-parent). Bob picks the first of these that it
+can use:
 
-A name that no topic has creates one, in the same write as the record. It needs one
-sentence in `--topic-description`, and it gets a
-[rule](records.md#choice-field-rules) that sets its records' `area` to the area the question's note
-belongs to. A note in an [inbox](projects.md#inbox-routing) or in no area cannot create a topic
-(`no_new_topic`); use a topic that exists, or move the question first.
+1. The root you name.
+2. The root the record already has, if its note is still an area or a project.
+3. The task's own root parent: the note its `[root:: NOTE]` field names, or else the note
+   it lives in, followed up to the root. A question in the `done/` archive has the same
+   root it had before.
+
+So a question in `sase_bob.md`, a project under `sase`, is filed under `[[sase]]`, and
+nobody has to say so.
+
+Some questions have no root that a record can store. Their note is an
+[inbox](projects.md#inbox-routing), or it is in no area or project. The form then reports
+`root` as missing and says why in `root_problem`, and `--root` names one. The
+[field's own rules](records.md#root-fields) say which notes it takes.
 
 ## The form {#form}
 
@@ -342,17 +351,16 @@ and gets back what is still missing. A form with something missing exits 0.
 | Key | Meaning |
 | --- | --- |
 | `ready` | Nothing is missing: the same call without `-d` files the answer |
-| `missing[]` | `answer`, `topic`, `topic_description`, `title` |
+| `missing[]` | `answer`, `root`, `title` |
 | `answer` | Null, or `text`, `source`, `stamp`, `signer`, and `details[]` as this filing would leave them. `source` is `input`, `task`, or `record`. `stamp` is null for text that is new on the task |
 | `difference` | Null, or the two texts: `task` and `record` |
-| `topic` | The topic this call uses, or null: `key`, `label`, `description`, `area`, and `new` |
-| `topics[]` | Every topic in order: `key`, `label`, `description`, `area`, `own_area`, `records` (how many), `last_used` (a date or null), and `default` |
-| `new_topic` | `allowed`, the `area` a new topic would get, and the `reason` when none can be created |
+| `root` | The [root](#root) this call files under, or null: `link`, `note`, `title`, and `source`. `source` is `input`, `record`, or `task` |
+| `root_problem` | Null, or one sentence that says why the task's own root cannot be used. It is null when the call has another root |
+| `roots[]` | Every open root in [root order](records.md#root-fields): `link`, `note`, `title`, `kind` (`area` or `project`), `area` (the title of the nearest area, or null), and `records` (how many) |
 | `record` | `action` (`create` or `update`), `title`, `path`, `taken_by`, and `markdown`. `path` is null and `taken_by` names the note while the filename is taken. `markdown` is the whole record once the form is ready |
 | `files[]` | `path` and `action` of every file the write changes. Empty while something is missing, and when nothing would change |
 
-An area is `link`, `note`, and `title`. To protect an answer that arrives while the form
-is open, send the digest of the question's answer back with `--expect`.
+To protect an answer that arrives while the form is open, send the digest of the question's answer back with `--expect`.
 
 ## Closing a question {#closing}
 
@@ -363,21 +371,24 @@ misses nothing:
 ```text
 $ bob capture '!sase_bob:pair'
 ✓ completed [/] → [x] How do I pair the gateway?  sase_bob.md ^pair
-  answer updated as question/how_do_i_pair_the_gateway.md · 📎 Gateway
+  answer filed as question/how_do_i_pair_the_gateway.md · SASE
 ```
 
-A new record always needs a topic, so without bullets this finishes only a question that
-has a record and lost the link to it. In every other case, a command that would finish an
-unfiled question refuses with `question_answer_required` and changes no file:
+So an answered question needs nothing more, as long as its note has a [root](#root). In
+every other case, a command that would finish an unfiled question refuses with
+`question_answer_required` and changes no file:
 
 ```text
-$ bob capture '!sase_bob:pair'
+$ bob capture '!sase_bob:port'
 bob capture: a question becomes Done only after its answer is filed; file it first, or cancel the question
-  How do I pair the gateway? (sase_bob.md) has an answer that is not filed: bob questions file 'sase_bob:pair' -t TOPIC
-  or add to the draft, under `!sase_bob:pair`:
-    - topic:: gateway
-  topics: one of gateway, house, or a new one as "Name" — What it covers.
+  Which port does it use? (sase_bob.md) has no answer: bob questions file 'sase_bob:port' -a ANSWER
+  or add to the draft, under `!sase_bob:port`:
+    - answer:: ANSWER
 ```
+
+The printed command asks for just what is missing, in capitals: `-a ANSWER`, `-r ROOT`
+when the task's own root cannot be used, and `-T TITLE` when another note has the
+filename. Without any of them, it runs as it stands.
 
 File the answer and run the same command again, or [answer it in the draft](#drafts).
 
@@ -399,6 +410,7 @@ File the answer and run the same command again, or [answer it in the draft](#dra
 - Moving a question does not free it, in the same draft or in an earlier run. It
   [takes its type along](#what-counts-as-a-question-task).
 - A question the draft creates cannot be finished in that draft.
+- When the album cannot hold an answer, the refusal says what is wrong with it.
 - When `questions.type` can be read but the rest of the block is broken, Bob cannot tell
   what is filed. It refuses every question until the config is fixed.
 
@@ -410,15 +422,14 @@ change the answer, write bullets under `!note:block-id`:
 ```text
 !sase_bob:pair
 - answer:: Run the pair command on athena, then paste the code into settings.
-- topic:: sase
+- root:: dev
 - Pairing is per device.
 ```
 
 | Bullet | Same as this [filing](#filing) option |
 | --- | --- |
 | `- answer:: TEXT` | `--answer`. Leave it out to file the answer that is on the task; a written one replaces it |
-| `- topic:: sase` | `--topic` |
-| `- topic:: "Gateway" — Pairing devices with SASE` | `--topic` and `--topic-description`: a new [topic](#topics) and its sentence |
+| `- root:: dev` | `--root`. Leave it out to file under the task's own [root](#root) |
 | `- title:: TEXT` | `--title`, for when another note has the filename |
 | `- TEXT` | `--note`, one detail |
 
@@ -428,8 +439,8 @@ change the answer, write bullets under `!note:block-id`:
   capture refuses them with `invalid_task_complete`, as it always has.
 - **One draft answers one question.** A second one is refused.
 - The bullets are plain text. An unknown `key::`, a field written twice, an indented
-  bullet, and `%c` are refused with `invalid_question_answer`. A blank field counts as
-  not given.
+  bullet, and `%c` are refused with `invalid_question_answer`. So is `topic::`, which
+  answers no longer have. A blank field counts as not given.
 - An agent cannot answer this way, because [agents cannot file](#filing).
 
 When the answer was filed, with bullets or [without](#closing), the result has a
@@ -437,8 +448,10 @@ When the answer was filed, with bullets or [without](#closing), the result has a
 [form](#form). A dry run has it too. `form.answer.source` is `input` only when the draft
 wrote the answer. Otherwise a client can show the text before it files.
 
-[Completion](capture.md#completing-tasks-with) offers the field names and the album's
-topics. They are ordinary `record_field` and `record_value` menus.
+[Completion](capture.md#completing-tasks-with) offers the field names, and after `root::`
+the open roots with their record counts. They are ordinary `record_field` and
+`record_value` menus. The field menu marks `root` as required only when the task's own root
+cannot be used; otherwise `current` names the note it would use.
 
 #### The edit for the draft {#draft-edit}
 
@@ -448,15 +461,16 @@ the bullets, so that a client only has to apply them:
 | Key | Meaning |
 | --- | --- |
 | `replacement_range` | `start` and `end`, the bytes of the draft to replace |
-| `replacement` | The missing bullets, with the default topic filled in. A new topic without a sentence becomes `"Name" — ` |
+| `replacement` | The missing bullets, blank unless Bob has text to start from: the record's answer when it differs from the task's |
 | `cursor_after` | Where the caret goes: the first field to fill in, as a byte offset after the edit |
 
-Applied to `!sase_bob:pair` before it has an answer, with `|` for the caret:
+Applied to `!mac_inbox:pair`, which has no answer and sits in an inbox, with `|` for the
+caret:
 
 ```text
-!sase_bob:pair
+!mac_inbox:pair
 - answer:: |
-- topic:: sase
+- root:: 
 ```
 
 It is null unless exactly one question is missing something and a `!note:block-id` item
@@ -521,7 +535,7 @@ repair, each with the command that repairs it:
   ! How do I pair the gateway?
     it is done, but its answer was never filed
     dev.md:12
-    fix bob questions file 'dev:pair' -t TOPIC
+    fix bob questions file 'dev:pair'
 ```
 
 | Code | Problem |
@@ -530,8 +544,9 @@ repair, each with the command that repairs it:
 | `broken_record_link` | The answer's record link reaches no record in `questions.album` |
 | `duplicate_answer` | The question has two or more answers. The command opens the note; keep one |
 
-Words in capitals are yours to fill in. A cancelled question needs no record. The
-command is read-only. It exits 1 when it finds a problem and 0 when it finds none.
+Words in capitals are yours to fill in; a command without any runs as it stands. When the
+album cannot hold an answer, no command can work, and `warnings[]` says why. A cancelled
+question needs no record. The command is read-only. It exits 1 when it finds a problem and 0 when it finds none.
 
 ## Filing refusals {#filing-refusals}
 
@@ -541,15 +556,14 @@ command is read-only. It exits 1 when it finds a problem and 0 when it finds non
 | Code | Exit | Cause |
 | --- | --- | --- |
 | `agent_refused` | 2 | An agent ran it, with or without `-d` |
-| `form_incomplete` | 2 | An answer, a topic, or a new topic's sentence is missing |
+| `form_incomplete` | 2 | An answer, a root, or a title with letters or digits is missing |
 | `note_queue_pending` | 1 | The question gets its block ID from a change that is still queued or held. A dry run refuses too |
 | `answer_differs` | 2 | The task and its record give different answers |
 | `title_taken` | 2 | An unrelated note has the record's filename |
 | `title_fixed` | 2 | `--title` differs from the title of the record that is already filed |
 | `invalid_title` | 2 | `--title` is empty or has more than one line |
-| `invalid_topic` | 2 | The album refuses the new topic's name or sentence |
-| `no_new_topic` | 2 | The topic does not exist and this question cannot create one |
-| `question_album_invalid` | 2 | `questions.album` is not an album that can hold an answer |
+| `record_root_missing`, `record_root_inbox_forbidden`, `record_root_not_root`, `record_root_invalid` | 2 | `--root` names a note that [a root field](records.md#root-fields) does not take |
+| `question_album_invalid` | 2 | `questions.album` is not an album that can hold an answer, or it still files by topic |
 | `task_in_album` | 2 | The question sits in a record whose walk line this filing also rewrites |
 
 ## Without the block
