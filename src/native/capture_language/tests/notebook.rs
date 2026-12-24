@@ -158,8 +158,8 @@ fn assert_code(raw: &str, code: &str) {
 }
 
 #[test]
-fn grammar_revision_is_fifty_five() {
-    assert_eq!(GRAMMAR_REVISION, 60);
+fn grammar_revision_is_sixty_one() {
+    assert_eq!(GRAMMAR_REVISION, 61);
 }
 
 #[test]
@@ -690,7 +690,7 @@ fn teaching_refusals_name_the_marker() {
     assert_code("Keep @dev ~work:abc", "notebook_holds_no_tasks");
     assert_code("Keep @dev+parent#req", "notebook_marker_unsupported");
     assert_code("Keep @dev^idea@", "notebook_project_seal");
-    assert_code("@work+abc > @dev", "notebook_holds_no_tasks");
+    assert_code("@work+abc > @dev", "transfer_destination_notebook");
     assert_code("@dev+abc > @work", "notebook_holds_no_tasks");
     assert_code("New task < @dev+abc", "notebook_holds_no_tasks");
 }

@@ -57,6 +57,7 @@ pub(crate) mod task_sources;
 pub(crate) mod template;
 mod tokens;
 pub(crate) mod transfer;
+pub(crate) mod transfer_destination;
 mod type_marker;
 
 /// Revision of the capture grammar contract exposed to clients.
@@ -174,7 +175,12 @@ mod type_marker;
 /// both are ordinary capture text, and `capture-complete --goto` serves the
 /// Go To rows for a plain query. The rewrite-only aliases now mean one thing
 /// everywhere: an empty item start's `/` types `#` and `\` types `%`.
-pub(crate) const GRAMMAR_REVISION: u32 = 60;
+/// Grammar 61 lets a `>` transfer line claim its item before notebooks and
+/// records do. An album, record, notebook, or prose destination is refused
+/// by name; `@a+x > @album/record` used to file the whole line as a note in
+/// the record. `\>` still keeps the line as text and now drops its backslash
+/// in record and notebook text too.
+pub(crate) const GRAMMAR_REVISION: u32 = 61;
 
 #[cfg(test)]
 mod tests;

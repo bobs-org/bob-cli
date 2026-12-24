@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import math
 import os
@@ -18,7 +19,7 @@ import tempfile
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
 
 MEASURE_HELPER = r"""
@@ -110,6 +111,7 @@ LANES = (
     CaptureLane("parse-plain", "parse", "plain"),
     CaptureLane("parse-typed", "parse", "typed"),
     CaptureLane("parse-link", "parse", "link"),
+    CaptureLane("parse-transfer", "parse", "transfer"),
     CaptureLane("complete-hash", "complete", sigil="#"),
     CaptureLane("complete-eq", "complete", sigil="=#"),
     CaptureLane("complete-plus", "complete", sigil="+"),
@@ -146,6 +148,9 @@ LANES = (
     CaptureLane("complete-work-log", "complete", sigil="x th"),
     CaptureLane("complete-record-ref", "complete", "record_plus"),
     CaptureLane("complete-record-wikilink-note", "complete", "record_wikilink"),
+    # The destination slot of a `>` line that moves or merges a task.
+    CaptureLane("complete-transfer-route", "complete", "transfer_route"),
+    CaptureLane("complete-transfer-section", "complete", "transfer_section"),
     # Two or more `agents.machines` in config add the machine work.
     CaptureLane("complete-tag-chain", "complete", sigil="Fix sink %o:a"),
     CaptureLane(
@@ -161,6 +166,7 @@ LANES = (
     CaptureLane("dry-run-typed", "dry-run", "typed"),
     CaptureLane("dry-run-start", "dry-run", "start"),
     CaptureLane("dry-run-link", "dry-run", "link"),
+    CaptureLane("dry-run-transfer-section", "dry-run", "transfer"),
     CaptureLane("capture-related", "related", "related"),
     CaptureLane("capture-targets", "targets"),
     CaptureLane(
@@ -190,10 +196,16 @@ GOTO_FLAG = "--goto tasks"
 # Older binaries open Go To Tasks from a whole-draft sigil instead.
 GOTO_SIGILS = ("/", "\\")
 COMMIT_CACHE_DIRS = ("drawers", "relations")
+# How many dry runs may look for a task that merges into a section.
+TRANSFER_ATTEMPTS = 12
 
 
 class BenchError(Exception):
     """An actionable benchmark setup or command failure."""
+
+
+class CommandFailed(BenchError):
+    """A command ran and refused; the vault is unchanged."""
 
 
 @dataclass
@@ -225,6 +237,9 @@ class DiscoveredDrafts:
     record_comma: str
     record_plus: str
     record_wikilink: str
+    transfer: str
+    transfer_route: str
+    transfer_section: str
 
 
 def percentile(values: Sequence[float], quantile: float) -> float:
@@ -408,6 +423,27 @@ def first_link(rows: Sequence[dict]) -> Optional[Tuple[str, str, str]]:
     return None
 
 
+def transfer_attempts(
+    links: Sequence[dict], load: Callable[[str], List[dict]]
+) -> Iterator[Tuple[str, str, str]]:
+    """Yield a source, a destination route, and a section worth trying."""
+    for link in links:
+        found = first_link([link])
+        if found is None:
+            continue
+        source = f"@{found[0]}+{found[1]}"
+        for row in load(f"{source} > @"):
+            route = row.get("route")
+            if row.get("refused") or row.get("kind") not in ("area", "project"):
+                continue
+            if not isinstance(route, str) or not route or is_inbox_route(route):
+                continue
+            for section in load(f"{source} > @{route}#"):
+                name = section.get("replacement")
+                if isinstance(name, str) and name.strip():
+                    yield source, route, name.strip()
+
+
 def first_record_note_route(vault: Path, record_route: str) -> Optional[str]:
     """Pick an existing note inside a record album for record-note lanes."""
     album = vault / record_route
@@ -486,7 +522,7 @@ def invoke(
         finish(git_status(vault))
         if result.returncode != 0:
             summary = failure_summary(result.returncode, result.stdout, result.stderr)
-            raise BenchError(f"{label} failed:\n{summary}")
+            raise CommandFailed(f"{label} failed:\n{summary}")
         elapsed_ms = (time.perf_counter_ns() - start) / 1_000_000
         return MeasuredResult(result.stdout, result.stderr, result.returncode), Sample(
             elapsed_ms=elapsed_ms,
@@ -699,6 +735,8 @@ def lane_needs(lane: CaptureLane) -> Tuple[str, ...]:
         return ("goto",)
     if lane.draft_attr in ("record_comma", "record_plus", "record_wikilink"):
         return ("record_note",)
+    if lane.draft_attr in ("transfer", "transfer_route", "transfer_section"):
+        return ("transfer",)
     return ()
 
 
@@ -727,6 +765,9 @@ def discover_drafts(
     record_comma = ""
     record_plus = ""
     record_wikilink = ""
+    transfer = ""
+    transfer_route = ""
+    transfer_section = ""
 
     def load_payload(draft: str) -> dict:
         result, _ = complete(
@@ -782,6 +823,29 @@ def discover_drafts(
                 record_comma = f"@{note_route}\n- note ,"
                 record_plus = f"@{note_route}\n- note +"
                 record_wikilink = f"@{note_route}\n- note [[d"
+    if "transfer" in needed:
+        # Only a dry run knows whether a task can merge: a recurring task or
+        # one with dependents cannot.
+        attempts = transfer_attempts(load(":") + load("+"), load)
+        for source, target, section in itertools.islice(
+            attempts, TRANSFER_ATTEMPTS
+        ):
+            draft = f"{source} > @{target}#{section}"
+            try:
+                invoke(
+                    binary,
+                    dry_run_argv(draft),
+                    vault,
+                    env,
+                    measure=False,
+                    expected_status=expected_status,
+                )
+            except CommandFailed:
+                continue
+            transfer = draft
+            transfer_route = f"{source} > @"
+            transfer_section = f"{source} > @{target}#"
+            break
     if "type_name" in needed:
         type_name = first_string(load("#"), "replacement", "key", "name") or ""
         if type_name.startswith("#"):
@@ -827,6 +891,8 @@ def discover_drafts(
         missing.append("record route from capture-complete @")
     if "record_note" in needed and not record_comma:
         missing.append("existing record note in an album from capture-complete @")
+    if "transfer" in needed and not transfer:
+        missing.append("a task that merges into a note section with >")
     if missing:
         raise BenchError(
             "could not discover vault-specific capture ids ("
@@ -869,6 +935,9 @@ def discover_drafts(
         record_comma=record_comma,
         record_plus=record_plus,
         record_wikilink=record_wikilink,
+        transfer=transfer,
+        transfer_route=transfer_route,
+        transfer_section=transfer_section,
     )
 
 
@@ -913,7 +982,7 @@ def build_parser() -> argparse.ArgumentParser:
             "Bob CLI cache."
         ),
         epilog=(
-            "Lanes: parse-plain, parse-typed, parse-link, complete-hash, "
+            "Lanes: parse-plain, parse-typed, parse-link, parse-transfer, complete-hash, "
             "complete-eq, complete-plus, complete-colon, complete-slash, "
             "complete-at, complete-field-key, complete-caret, complete-amp, complete-tilde, "
             "complete-tilde-closed, complete-tilde-from-closed, "
@@ -921,10 +990,12 @@ def build_parser() -> argparse.ArgumentParser:
             "complete-wikilink-task-open-first, "
             "complete-wikilink-note, complete-wikilink-note-query, "
             "complete-record-ref, complete-record-wikilink-note, "
+            "complete-transfer-route, complete-transfer-section, "
             "complete-tag-chain, complete-machine-menu, "
             "complete-percent, complete-clip, rewrite-alias, "
             "rewrite-sase-shortcut, rewrite-record-comma, dry-run-plain, "
             "dry-run-routed, dry-run-typed, dry-run-start, dry-run-link, "
+            "dry-run-transfer-section, "
             "capture-related, capture-targets, parse-after-commit. "
             "Optional URL lanes: dry-run-article (base-compatible) and "
             "dry-run-video (requires YouTube support). "
@@ -939,6 +1010,8 @@ def build_parser() -> argparse.ArgumentParser:
             "not completable. complete-record-ref times `+` on a record note "
             "in the first record album; complete-record-wikilink-note times "
             "`[[d` on that note for comparison with complete-wikilink-note-query. "
+            "The transfer lanes time a `>` line that merges a task into a note "
+            "section, using the first task and section whose dry run succeeds. "
             "rewrite-record-comma times the comma "
             "alias on that same note. "
             "parse-after-commit deletes only the private copy of the drawer and "
@@ -1085,6 +1158,7 @@ def result_object(
             "record_comma": drafts.record_comma,
             "record_plus": drafts.record_plus,
             "record_wikilink": drafts.record_wikilink,
+            "transfer": drafts.transfer,
         },
         "lanes": lanes,
     }
@@ -1175,6 +1249,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     or binary_drafts.pomodoro_name != drafts.pomodoro_name
                     or binary_drafts.record_comma != drafts.record_comma
                     or binary_drafts.record_plus != drafts.record_plus
+                    or binary_drafts.transfer != drafts.transfer
                 ):
                     raise BenchError(
                         "binaries selected different capture drafts; benchmark "

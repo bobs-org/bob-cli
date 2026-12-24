@@ -832,6 +832,80 @@ fn resolve_record_route(
     RouteResolution::Literal
 }
 
+/// Whether the line opens with a usable album's record route. Its text is
+/// then that record's, even when the route's `^stem` looks like a task link.
+pub(super) fn opens_with_record_route(
+    parent: &RawLine<'_>,
+    policy: Option<&RecordRoutePolicy>,
+) -> bool {
+    let Some(policy) = policy else {
+        return false;
+    };
+    matches!(
+        find_record_route_token(parent.text, parent.start),
+        Some((route, RecordRoutePosition::RouteFirst))
+            if matches!(
+                resolve_record_route(&route, policy),
+                RouteResolution::Configured
+            )
+    )
+}
+
+/// What a `>` destination spelled `@dir/…` names.
+pub(super) enum RecordDestination {
+    /// A record of a usable album, by the address plain capture takes.
+    Record { address: String, creates: bool },
+    /// An album that cannot be used until something else is fixed.
+    Refused { code: &'static str, message: String },
+}
+
+/// Resolve a `@dir/…` destination token against the album policy. Returns
+/// `None` when `dir` is not an album, so the scan's own refusal stands.
+pub(super) fn record_destination(
+    text: &str,
+    range: (usize, usize),
+    policy: Option<&RecordRoutePolicy>,
+) -> Option<RecordDestination> {
+    let (dir, tail) = text.strip_prefix('@')?.split_once('/')?;
+    if !is_route_token(dir) {
+        return None;
+    }
+    let route = RecordRouteToken {
+        dir: dir.to_ascii_lowercase(),
+        stem: RecordRouteStem::None,
+        range,
+    };
+    match resolve_record_route(&route, policy?) {
+        RouteResolution::Configured => {}
+        RouteResolution::Refused(RecordClaim::Refused {
+            code,
+            message,
+            ..
+        }) if code != RECORD_FOLDER_NOT_RECORD_CODE => {
+            return Some(RecordDestination::Refused { code, message });
+        }
+        RouteResolution::Refused(_) | RouteResolution::Literal => return None,
+    }
+    // Anything glued after the stem (`#section`, `+id`) is not part of the
+    // address, and a stem plain capture would refuse falls back to the album.
+    let stem = tail.split(['#', '+', ':', '!']).next().unwrap_or_default();
+    let (stem, creates) = match stem.strip_prefix('^') {
+        Some(new) if is_valid_record_stem(new) => (stem, true),
+        None if is_addressable_update_stem(stem) => (stem, false),
+        _ => ("", true),
+    };
+    let (stem, creates) = if is_tracks_route_tail(stem.trim_start_matches('^'))
+    {
+        ("", true)
+    } else {
+        (stem, creates)
+    };
+    Some(RecordDestination::Record {
+        address: format!("@{}/{stem}", route.dir),
+        creates,
+    })
+}
+
 /// Classify one capture item as a record creation or a record-path
 /// refusal. Returns `None` when the item is not record-shaped (or no
 /// policy is configured), so the caller continues with ordinary task
@@ -1307,8 +1381,9 @@ fn parent_title(
     (trimmed.to_string(), Some((start, start + trimmed.len())))
 }
 
-/// Apply the same `\#` literal decoding the ordinary task parser applies,
-/// but only inside the title. Field values keep their authored bytes.
+/// Apply the same `\#` and transfer `\>` decoding the ordinary task parser
+/// applies, but only inside the title. Field values keep their authored
+/// bytes.
 fn decode_title_escapes(
     item: &CaptureItem<'_>,
     title: String,
@@ -1325,6 +1400,10 @@ fn decode_title_escapes(
             }
             _ => None,
         })
+        .chain(
+            super::transfer::escape_offset(item)
+                .filter(|offset| (start..end).contains(offset)),
+        )
         .filter_map(|absolute| {
             let relative = absolute.checked_sub(start)?;
             (title.as_bytes().get(relative) == Some(&b'\\')).then_some(relative)

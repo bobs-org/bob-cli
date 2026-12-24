@@ -9,14 +9,15 @@ use std::{
 use super::{
     capture_language::{
         candidate_notebook_route, candidate_notebook_routes,
-        discover_notebook_creates, DiscoveredNotebookCreate, NotebookRouteInfo,
-        NotebookRoutePolicy,
+        discover_notebook_creates, notebook::TasklessNote,
+        DiscoveredNotebookCreate, NotebookRouteInfo, NotebookRoutePolicy,
     },
     notebooks::scan::{derive_title, first_alias},
     notebooks::snapshot::VaultSnapshot,
     projects::{
-        frontmatter_is_area, frontmatter_is_notebook, frontmatter_is_project,
-        frontmatter_value, parse_frontmatter, wikilink_path_target,
+        frontmatter_is_album, frontmatter_is_area, frontmatter_is_notebook,
+        frontmatter_is_project, frontmatter_is_prose, frontmatter_value,
+        parse_frontmatter, wikilink_path_target,
     },
     vault_links::{LinkResolution, VaultLinkResolver},
 };
@@ -133,6 +134,11 @@ fn build_notebook_policy(
             continue;
         };
         if !frontmatter_is_notebook(&frontmatter) {
+            if frontmatter_is_album(&frontmatter) {
+                policy.insert_taskless(route, TasklessNote::Album);
+            } else if frontmatter_is_prose(&frontmatter) {
+                policy.insert_taskless(route, TasklessNote::Prose);
+            }
             continue;
         }
         let info = route_info(

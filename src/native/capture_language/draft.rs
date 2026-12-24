@@ -1411,12 +1411,21 @@ pub(crate) fn parse_capture_text_with_options(
             draft_global.as_ref().map(|global| global.route.as_str()),
         );
 
+    // A `>` line is a transfer whatever its destination, so transfers claim
+    // before notebooks and records.
     // Singleton parsing claims transfers and merge-ins exactly like the
     // draft parser but keeps ordinary items on the unfanned singleton parser.
     let mut item_outcomes = Vec::new();
     for item in &draft.items {
         refuse_misplaced_task_tag(item, options.sase_blocks)
             .map_err(|error| error.message)?;
+        if let Some(outcomes) =
+            parse_transfer_claim(item, forced_route, forced_section, &options)
+                .map_err(|error| error.message)?
+        {
+            item_outcomes.extend(outcomes);
+            continue;
+        }
         if let Some(outcomes) = super::notebook::claim_notebook_members(
             item,
             forced_route,
@@ -1447,7 +1456,7 @@ pub(crate) fn parse_capture_text_with_options(
             continue;
         }
         if let Some(outcomes) =
-            parse_transfer_claim(item, forced_route, forced_section, &options)
+            parse_escaped_transfer(item, forced_route, forced_section, &options)
                 .map_err(|error| error.message)?
         {
             item_outcomes.extend(outcomes);
@@ -2189,7 +2198,12 @@ fn parse_capture_item_members_inner<'a>(
 ) -> Result<Vec<ParsedCaptureItemOutcome<'a>>, CaptureItemParseError> {
     refuse_misplaced_task_tag(view, options.sase_blocks)?;
     let early_outcomes: Option<Vec<ParsedCaptureItemOutcome<'_>>> =
-        if let Some(outcomes) = super::notebook::claim_notebook_members(
+        // A `>` line is a transfer whatever its destination.
+        if let Some(outcomes) =
+            parse_transfer_claim(view, forced_route, forced_section, options)?
+        {
+            Some(outcomes)
+        } else if let Some(outcomes) = super::notebook::claim_notebook_members(
             view,
             forced_route,
             forced_section,
@@ -2207,9 +2221,12 @@ fn parse_capture_item_members_inner<'a>(
             claim_question_answer(view, forced_route, forced_section, options)?
         {
             Some(vec![outcome])
-        } else if let Some(outcomes) =
-            parse_transfer_claim(view, forced_route, forced_section, options)?
-        {
+        } else if let Some(outcomes) = parse_escaped_transfer(
+            view,
+            forced_route,
+            forced_section,
+            options,
+        )? {
             Some(outcomes)
         } else if let Some(outcomes) =
             parse_merge_claim(view, forced_route, forced_section, options)?
@@ -2260,170 +2277,184 @@ fn parse_capture_item_members_inner<'a>(
     Ok(outcomes)
 }
 
-/// Claim a transfer directive before target-run fan-out. Returns `None`
-/// when the shared scanner leaves the parent line unclaimed (or a forced
-/// destination keeps the line literal), so callers continue with ordinary
-/// item parsing.
+/// Claim a transfer directive before any other claim. Returns `None` when
+/// the shared scanner leaves the parent line unclaimed or escaped (or a
+/// forced destination keeps the line literal), so callers continue with
+/// ordinary item parsing.
 fn parse_transfer_claim<'a>(
     item: &CaptureItem<'a>,
     forced_route: Option<&str>,
     forced_section: Option<&str>,
     options: &CaptureParseOptions<'_>,
 ) -> Result<Option<Vec<ParsedCaptureItemOutcome<'a>>>, CaptureItemParseError> {
-    if forced_route.is_none()
-        && forced_section.is_none()
-        && !options.explicit_destination
+    use super::transfer::{TransferNeed, TransferScan};
+
+    if forced_route.is_some()
+        || forced_section.is_some()
+        || options.explicit_destination
     {
-        let Some(parent) = item.lines.first().map(|line| line.raw) else {
-            return Err(missing_text_error().into());
+        return Ok(None);
+    }
+    let scan = super::transfer_destination::scan_transfer_item(
+        item,
+        options.record_policy,
+        options.notebook_policy,
+    );
+    if matches!(scan, TransferScan::Unclaimed | TransferScan::Escaped { .. }) {
+        return Ok(None);
+    }
+    refuse_transfer_in_list(item)?;
+    if let TransferScan::Valid { sources, .. }
+    | TransferScan::Refused { sources, .. } = &scan
+    {
+        let destination = match &scan {
+            TransferScan::Valid { destination, .. } => Some((
+                destination.route.as_str(),
+                Some((destination.start, destination.end)),
+            )),
+            _ => None,
         };
-        let scan = super::transfer::scan_transfer_line(
-            &parent,
-            item.source,
-            item.lines.len() > 1,
-        );
-        if !matches!(&scan, super::transfer::TransferScan::Unclaimed) {
-            if let Some(list) = item.list.as_ref() {
-                let header = list
-                    .section
-                    .as_deref()
-                    .map(|section| format!("@{}#{section}", list.route))
-                    .unwrap_or_else(|| format!("@{}", list.route));
-                let marker = parent.text.trim();
-                let suggestion = format!(
-                    "give it its own item (a blank line, then `{marker}`)"
-                );
-                return Err(CaptureItemParseError::coded(
-                    "list_bullet_marker",
-                    super::project_tasks::list_bullet_marker_error(
-                        &header,
-                        &format!("{}.md", list.route),
-                        marker,
-                        &suggestion,
-                    ),
-                ));
-            }
-            match scan {
-                super::transfer::TransferScan::Unclaimed => unreachable!(),
-                super::transfer::TransferScan::Escaped {
-                    backslash_span,
-                    ..
-                } => {
-                    let mut escaped = item.source.to_string();
-                    escaped
-                        .replace_range(backslash_span.0..backslash_span.1, " ");
-                    let view = capture_item_source_view(item, &escaped);
-                    let outcomes = parse_capture_item_members_legacy(
-                        &view,
-                        &view,
-                        None,
-                        forced_route,
-                        forced_section,
-                        options,
-                    )?;
-                    return Ok(Some(
-                        outcomes
-                            .into_iter()
-                            .map(|outcome| {
-                                rebind_capture_item_declarations(
-                                    outcome,
-                                    item.source,
-                                )
-                            })
-                            .collect(),
-                    ));
-                }
-                super::transfer::TransferScan::Incomplete {
-                    need,
-                    message,
-                    ..
-                } => {
-                    let code = match need {
-                        super::transfer::TransferNeed::Destination => {
-                            "incomplete_transfer"
-                        }
-                        super::transfer::TransferNeed::Task => {
-                            "incomplete_transfer_task"
-                        }
-                        super::transfer::TransferNeed::BlockId => {
-                            "incomplete_transfer_block_id"
-                        }
-                        super::transfer::TransferNeed::Drawer => {
-                            "incomplete_transfer_drawer"
-                        }
-                        super::transfer::TransferNeed::Section => {
-                            "incomplete_transfer_section"
-                        }
-                    };
-                    return Err(CaptureItemParseError::coded(code, message));
-                }
-                super::transfer::TransferScan::Invalid {
-                    code,
-                    message,
-                    ..
-                } => {
-                    return Err(CaptureItemParseError::coded(code, message));
-                }
-                super::transfer::TransferScan::Valid {
+        if let Some(error) = super::notebook::first_notebook_task_route(
+            options.notebook_policy,
+            sources
+                .iter()
+                .map(|source| {
+                    (source.route.as_str(), Some((source.start, source.end)))
+                })
+                .chain(destination),
+            item.start,
+        ) {
+            return Err(error.into_parse_error());
+        }
+    }
+    match scan {
+        TransferScan::Unclaimed | TransferScan::Escaped { .. } => Ok(None),
+        TransferScan::Incomplete { need, message, .. } => {
+            let code = match need {
+                TransferNeed::Destination => "incomplete_transfer",
+                TransferNeed::Task => "incomplete_transfer_task",
+                TransferNeed::BlockId => "incomplete_transfer_block_id",
+                TransferNeed::Drawer => "incomplete_transfer_drawer",
+                TransferNeed::Section => "incomplete_transfer_section",
+            };
+            Err(CaptureItemParseError::coded(code, message))
+        }
+        TransferScan::Invalid { code, message, .. } => {
+            Err(CaptureItemParseError::coded(code, message))
+        }
+        TransferScan::Refused {
+            code,
+            message,
+            span,
+            ..
+        } => Err(CaptureItemParseError::coded_at(code, message, Some(span))),
+        TransferScan::Valid {
+            sources,
+            arrow,
+            destination,
+        } => {
+            let route = destination.route.clone();
+            let parsed = ParsedCaptureText {
+                body: String::new(),
+                clip: None,
+                route: Some(route),
+                kind: CaptureKind::Transfer {
                     sources,
                     arrow,
                     destination,
-                } => {
-                    if let Some(error) =
-                        super::notebook::first_notebook_task_route(
-                            options.notebook_policy,
-                            sources
-                                .iter()
-                                .map(|source| {
-                                    (
-                                        source.route.as_str(),
-                                        Some((source.start, source.end)),
-                                    )
-                                })
-                                .chain(std::iter::once((
-                                    destination.route.as_str(),
-                                    Some((destination.start, destination.end)),
-                                ))),
-                            item.start,
-                        )
-                    {
-                        return Err(error.into_parse_error());
-                    }
-                    let route = destination.route.clone();
-                    let parsed = ParsedCaptureText {
-                        body: String::new(),
-                        clip: None,
-                        route: Some(route),
-                        kind: CaptureKind::Transfer {
-                            sources,
-                            arrow,
-                            destination,
-                        },
-                        scheduled_offset: None,
-                        priority_level: None,
-                        fresh: None,
-                        task_tags: Vec::new(),
-                        snooze: None,
-                        sub_bullets: Vec::new(),
-                        dependencies: Vec::new(),
-                        blocked_tasks: Vec::new(),
-                        relations: Vec::new(),
-                        dependency_target: None,
-                        type_marker: None,
-                        merge_in: None,
-                        sase_block: super::sase_block::SaseBlockIntent::NoEdit,
-                    };
-                    return Ok(Some(vec![parsed_capture_item_outcome(
-                        item,
-                        parsed,
-                        Vec::new(),
-                        None,
-                    )]));
-                }
-            }
+                },
+                scheduled_offset: None,
+                priority_level: None,
+                fresh: None,
+                task_tags: Vec::new(),
+                snooze: None,
+                sub_bullets: Vec::new(),
+                dependencies: Vec::new(),
+                blocked_tasks: Vec::new(),
+                relations: Vec::new(),
+                dependency_target: None,
+                type_marker: None,
+                merge_in: None,
+                sase_block: super::sase_block::SaseBlockIntent::NoEdit,
+            };
+            Ok(Some(vec![parsed_capture_item_outcome(
+                item,
+                parsed,
+                Vec::new(),
+                None,
+            )]))
         }
     }
-    Ok(None)
+}
+
+/// Refuse a transfer-shaped bullet under a lone `@route` list header.
+fn refuse_transfer_in_list(
+    item: &CaptureItem<'_>,
+) -> Result<(), CaptureItemParseError> {
+    let Some(list) = item.list.as_ref() else {
+        return Ok(());
+    };
+    let header = list
+        .section
+        .as_deref()
+        .map(|section| format!("@{}#{section}", list.route))
+        .unwrap_or_else(|| format!("@{}", list.route));
+    let marker = item
+        .lines
+        .first()
+        .map(|line| line.raw.text.trim())
+        .unwrap_or_default();
+    let suggestion =
+        format!("give it its own item (a blank line, then `{marker}`)");
+    Err(CaptureItemParseError::coded(
+        "list_bullet_marker",
+        super::project_tasks::list_bullet_marker_error(
+            &header,
+            &format!("{}.md", list.route),
+            marker,
+            &suggestion,
+        ),
+    ))
+}
+
+/// Parse a line whose `\>` escapes its transfer arrow, once no notebook or
+/// record has claimed it. The backslash is blanked so offsets hold, and the
+/// arrow stays literal text.
+fn parse_escaped_transfer<'a>(
+    item: &CaptureItem<'a>,
+    forced_route: Option<&str>,
+    forced_section: Option<&str>,
+    options: &CaptureParseOptions<'_>,
+) -> Result<Option<Vec<ParsedCaptureItemOutcome<'a>>>, CaptureItemParseError> {
+    if forced_route.is_some()
+        || forced_section.is_some()
+        || options.explicit_destination
+    {
+        return Ok(None);
+    }
+    let Some(offset) = super::transfer::escape_offset(item) else {
+        return Ok(None);
+    };
+    refuse_transfer_in_list(item)?;
+    let mut escaped = item.source.to_string();
+    escaped.replace_range(offset..offset + 1, " ");
+    let view = capture_item_source_view(item, &escaped);
+    let outcomes = parse_capture_item_members_legacy(
+        &view,
+        &view,
+        None,
+        forced_route,
+        forced_section,
+        options,
+    )?;
+    Ok(Some(
+        outcomes
+            .into_iter()
+            .map(|outcome| {
+                rebind_capture_item_declarations(outcome, item.source)
+            })
+            .collect(),
+    ))
 }
 
 /// Claim a merge-in directive before target-run fan-out. Returns `None`

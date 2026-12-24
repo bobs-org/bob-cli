@@ -76,6 +76,11 @@ class BenchCaptureTests(unittest.TestCase):
             "    elif draft in ('+', ':'):\n"
             "        rows = [{'replacement': '@sase+deep-fix', 'route': 'sase',\n"
             "                 'block_id': 'deep-fix', 'requires_block_id': False}]\n"
+            "    elif draft.endswith(' > @'):\n"
+            "        rows = [{'replacement': 'lab', 'route': 'lab', 'kind': 'notebook'},\n"
+            "                {'replacement': 'work', 'route': 'work', 'kind': 'area'}]\n"
+            "    elif draft.endswith(' > @work#'):\n"
+            "        rows = [{'replacement': 'refused'}, {'replacement': 'ideas'}]\n"
             "    else:\n"
             "        rows = [{'replacement': draft}]\n"
             "    print(json.dumps({'ok': True, 'schema_version': 1, 'candidates': rows}))\n"
@@ -86,6 +91,9 @@ class BenchCaptureTests(unittest.TestCase):
             "elif argv[:1] == ['capture-rewrite']:\n"
             "    print(json.dumps({'ok': True, 'schema_version': 1, 'changed': True,\n"
             "                     'text': '#', 'rule': 'expand_sigil_alias'}))\n"
+            "elif argv[:1] == ['capture'] and argv[-1].endswith('#refused'):\n"
+            "    print(json.dumps({'ok': False, 'error': 'refused'}))\n"
+            "    raise SystemExit(2)\n"
             "elif argv[:1] == ['capture']:\n"
             "    print(json.dumps({'ok': True, 'schema_version': 1, 'items': [{}]}))\n"
             "elif argv[:1] == ['capture-related']:\n"
@@ -474,6 +482,11 @@ class BenchCaptureTests(unittest.TestCase):
         self.assertIn("complete-record-ref", help_text)
         self.assertIn("complete-record-wikilink-note", help_text)
         self.assertIn("complete-wikilink-note-query", help_text)
+        self.assertIn("parse-transfer", help_text)
+        self.assertIn(
+            "complete-transfer-route, complete-transfer-section", help_text
+        )
+        self.assertIn("dry-run-transfer-section", help_text)
         self.assertIn("DATE and BOB_NOW are unset", help_text)
 
     def test_status_change_reports_the_command_that_caused_it(self):
@@ -656,6 +669,80 @@ class BenchCaptureTests(unittest.TestCase):
             self.assertGreaterEqual(len(after_commit), 4)
             stripped = [row for row in after_commit if not row["drawers_existed"]]
             self.assertTrue(stripped, "parse-after-commit should strip drawer caches")
+
+    def run_transfer_lanes(self, root: Path, binary: Path):
+        return self.run_main(
+            {
+                "BOB_DIR": str(root / "vault"),
+                "HOME": str(root / "home"),
+                "XDG_CACHE_HOME": str(root / "xdg"),
+                "CACHE_LOG": str(root / "cache-log.jsonl"),
+            },
+            [
+                "--only",
+                "parse-transfer,complete-transfer-route,"
+                "complete-transfer-section,dry-run-transfer-section",
+                "--runs",
+                "1",
+                "--warmup",
+                "0",
+                "--bob",
+                str(binary),
+                "--json",
+            ],
+        )
+
+    def test_transfer_lanes_use_the_first_merge_that_dry_runs(self):
+        with tempfile.TemporaryDirectory(prefix="bob-cli-bench-capture-") as temp:
+            root = Path(temp)
+            self.make_vault(root)
+            binary = root / "bob"
+            self.make_fake_binary(binary)
+            result, stdout, stderr = self.run_transfer_lanes(root, binary)
+
+            self.assertEqual(result, 0, stderr)
+            payload = json.loads(stdout)
+            source = "@sase+deep-fix"
+            self.assertEqual(
+                payload["drafts"]["transfer"], f"{source} > @work#ideas"
+            )
+            self.assertEqual(
+                {
+                    name: lane[str(binary)]["argv"]
+                    for name, lane in payload["lanes"].items()
+                },
+                {
+                    "parse-transfer": list(
+                        bench_capture.parse_argv(f"{source} > @work#ideas")
+                    ),
+                    "complete-transfer-route": list(
+                        bench_capture.complete_argv(f"{source} > @")
+                    ),
+                    "complete-transfer-section": list(
+                        bench_capture.complete_argv(f"{source} > @work#")
+                    ),
+                    "dry-run-transfer-section": list(
+                        bench_capture.dry_run_argv(f"{source} > @work#ideas")
+                    ),
+                },
+            )
+
+    def test_transfer_lanes_name_what_the_vault_lacks(self):
+        with tempfile.TemporaryDirectory(prefix="bob-cli-bench-capture-") as temp:
+            root = Path(temp)
+            self.make_vault(root)
+            binary = root / "bob"
+            self.make_fake_binary(binary)
+            binary.write_text(
+                binary.read_text(encoding="utf-8").replace(
+                    ", {'replacement': 'ideas'}", ""
+                ),
+                encoding="utf-8",
+            )
+            result, _, stderr = self.run_transfer_lanes(root, binary)
+
+            self.assertNotEqual(result, 0)
+            self.assertIn("a task that merges into a note section with >", stderr)
 
     def test_goto_lane_uses_the_flag_and_falls_back_to_the_sigil(self):
         with tempfile.TemporaryDirectory(prefix="bob-cli-bench-capture-") as temp:

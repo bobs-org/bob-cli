@@ -98,6 +98,16 @@ pub(crate) struct NotebookRoutePolicy {
     /// Lexically discovered `@parent^id@ %n` items, in source order. Disk
     /// routes always win; these activate only after their creation item.
     creates: Vec<ProspectiveCreate>,
+    /// Lower-cased routes of the draft's album and prose notes, noted while
+    /// looking for notebooks so a `>` line can name what it cannot add to.
+    taskless: HashMap<String, TasklessNote>,
+}
+
+/// A note type, other than a notebook, that holds no tasks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TasklessNote {
+    Album,
+    Prose,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,6 +145,18 @@ impl NotebookRoutePolicy {
         let key = route.to_ascii_lowercase();
         self.routes.insert(key.clone(), info);
         self.sources.insert(key, source);
+    }
+
+    pub(crate) fn insert_taskless(
+        &mut self,
+        route: String,
+        note: TasklessNote,
+    ) {
+        self.taskless.insert(route.to_ascii_lowercase(), note);
+    }
+
+    pub(super) fn taskless(&self, route: &str) -> Option<TasklessNote> {
+        self.taskless.get(&route.to_ascii_lowercase()).copied()
     }
 
     pub(crate) fn get(&self, route: &str) -> Option<&NotebookRouteInfo> {
@@ -2128,6 +2150,27 @@ fn claim_forced_notebook<'a>(
     finish_notebook_claim(item, claim, clip, None).map(Some)
 }
 
+/// The text of a bullet under a notebook header, with a leading `\#` or a
+/// transfer `\>` escape decoded.
+fn list_note_body(item: &CaptureItem<'_>) -> String {
+    let Some(parent) = item.lines.first().map(|line| line.raw) else {
+        return String::new();
+    };
+    let mut text = parent.text.to_string();
+    if let Some(offset) = super::transfer::escape_offset(item) {
+        text.remove(offset - parent.start);
+    }
+    let body = text.trim();
+    if matches!(
+        scan_leading(parent.text, parent.start),
+        Some(SectionBulletHit::Escaped { .. })
+    ) {
+        super::section_bullet::unescape_escaped_body(body)
+    } else {
+        body.to_string()
+    }
+}
+
 fn claim_list_notebook<'a>(
     item: &CaptureItem<'a>,
     options: &CaptureParseOptions<'_>,
@@ -2297,24 +2340,8 @@ fn claim_list_notebook<'a>(
         header_range,
         options.priority_level_count,
     )?;
-    let body = item
-        .lines
-        .first()
-        .map(|line| line.raw.text.trim().to_string())
-        .unwrap_or_default();
-    let body = if matches!(
-        scan_leading(
-            item.lines.first().map(|line| line.raw.text).unwrap_or(""),
-            item.lines.first().map(|line| line.raw.start).unwrap_or(0),
-        ),
-        Some(SectionBulletHit::Escaped { .. })
-    ) {
-        super::section_bullet::unescape_escaped_body(&body)
-    } else {
-        body
-    };
     let claim = NotebookClaim {
-        body,
+        body: list_note_body(item),
         marker: RouteMarker {
             route,
             route_range: header_range,
@@ -3777,23 +3804,8 @@ pub(crate) fn editor_view_for_item(
                 ));
             }
         };
-        let body = item
-            .lines
-            .first()
-            .map(|line| line.raw.text.trim().to_string())
-            .unwrap_or_default();
-        let body = if matches!(
-            scan_leading(
-                item.lines.first().map(|line| line.raw.text).unwrap_or(""),
-                item.lines.first().map(|line| line.raw.start).unwrap_or(0),
-            ),
-            Some(SectionBulletHit::Escaped { .. })
-        ) {
-            super::section_bullet::unescape_escaped_body(&body)
-        } else {
-            body
-        };
-        let (mut body, trailing) = strip_trailing_caret_id(&body);
+        let (mut body, trailing) =
+            strip_trailing_caret_id(&list_note_body(item));
         if clip.is_some() {
             body = strip_clip_tokens(&body);
         }

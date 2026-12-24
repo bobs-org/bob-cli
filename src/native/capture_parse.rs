@@ -274,7 +274,7 @@ those refs. It never writes to the vault or reads the clipboard, and takes no \
 or `pending` (a '%c*' that no editor expanded, also a `clip_not_expanded` \
 error), `file` is true with a `!`, and `count` is given unless the clip is \
 saved.\n\n\
-Success JSON reports `grammar: 60` for the capture-language revision while \
+Success JSON reports `grammar: 61` for the capture-language revision while \
 `schema_version` stays 1. A marker-only `@route+id %o:<tag>` reports \
 `mode: \"task_tag\"` for a tag-only edit of one open existing task; bare \
 `@route+id` remains Ensure Next. Notes for that task beside the tag or a SASE \
@@ -6253,7 +6253,7 @@ record:
         let value = json("Call bank @Cash+");
         assert_eq!(value["ok"], true);
         assert_eq!(value["schema_version"], 1);
-        assert_eq!(value["grammar"], 60);
+        assert_eq!(value["grammar"], 61);
         assert_eq!(value["input"], "Call bank @Cash+");
         assert_eq!(value["body"], "Call bank");
         assert_eq!(value["mode"], "incomplete");
@@ -6327,7 +6327,7 @@ record:
         // "start a list" from it.
         let value = json("@sase");
         assert_eq!(value["ok"], true);
-        assert_eq!(value["grammar"], 60);
+        assert_eq!(value["grammar"], 61);
         assert_eq!(value["mode"], "note_pull");
         assert_eq!(value["route"], "sase");
         assert!(value["section"].is_null());
@@ -7186,7 +7186,7 @@ record:
     fn json_reports_merge_in_wire_shape_and_grammar_34() {
         let value = json("New task < @a+x @b+y");
         assert_eq!(value["ok"], true);
-        assert_eq!(value["grammar"], 60);
+        assert_eq!(value["grammar"], 61);
         assert_eq!(value["schema_version"], 1);
         assert_eq!(value["mode"], "task");
         let merge_in = value.get("merge_in").expect("merge_in");

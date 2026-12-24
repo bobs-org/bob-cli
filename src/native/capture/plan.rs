@@ -441,7 +441,10 @@ fn plan_capture_batch_inner(
             request.forced_route.as_deref(),
             request.forced_section.as_deref(),
             &options,
-        )?
+        )
+        .map_err(|error| {
+            super::transfer::prefer_missing_source(error, request, &options)
+        })?
     };
     parsed_draft
         .warnings

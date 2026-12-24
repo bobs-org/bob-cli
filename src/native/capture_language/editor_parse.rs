@@ -3277,11 +3277,26 @@ fn parse_editor_item_top_core<'a>(
     if let Some(caret_goto) = parse_editor_caret_goto_item(item) {
         return caret_goto;
     }
+    // A `>` line is a transfer whatever its destination, so it claims before
+    // notebooks and records. Record prose that holds a `>` is safe: the scan
+    // claims a line only when a task source is all that comes before the `>`.
+    let scan = super::transfer_destination::scan_transfer_item(
+        item,
+        options.record_policy,
+        options.notebook_policy,
+    );
+    let escape = match scan {
+        super::transfer::TransferScan::Unclaimed => None,
+        super::transfer::TransferScan::Escaped { backslash_span, .. } => {
+            Some(backslash_span)
+        }
+        claimed => {
+            return parse_editor_claimed_transfer(item, options, claimed);
+        }
+    };
     if let Some(view) = super::notebook::editor_view_for_item(item, options) {
         return notebook_editor_outcome(item, view);
     }
-    // Record creation claims before transfers: a record field value may
-    // hold `>`/`<` prose that must stay opaque.
     if let Some(view) = super::record::claim_editor_record(item, options) {
         return record_editor_outcome(item, view);
     }
@@ -3290,91 +3305,22 @@ fn parse_editor_item_top_core<'a>(
     if let Some(answer) = parse_editor_question_answer(item, options) {
         return answer;
     }
-    let transfer = item.lines.first().map(|parent| {
-        super::transfer::scan_transfer_line(
-            &parent.raw,
-            item.source,
-            item.lines.len() > 1,
-        )
-    });
-    if let Some(scan) = transfer {
-        match scan {
-            super::transfer::TransferScan::Unclaimed => {}
-            super::transfer::TransferScan::Escaped {
-                backslash_span, ..
-            } => {
-                let mut escaped = item.source.to_string();
-                escaped.replace_range(backslash_span.0..backslash_span.1, " ");
-                let lines = item
-                    .lines
-                    .iter()
-                    .map(|line| ItemLine {
-                        raw: RawLine {
-                            text: escaped
-                                .get(line.raw.start..line.raw.end)
-                                .unwrap_or(""),
-                            start: line.raw.start,
-                            end: line.raw.end,
-                        },
-                        line_number: line.line_number,
-                    })
-                    .collect();
-                let view = CaptureItem {
-                    source: escaped.as_str(),
-                    index: item.index,
-                    start: item.start,
-                    end: item.end,
-                    line_start: item.line_start,
-                    line_end: item.line_end,
-                    lines,
-                    list: item.list.clone(),
-                    sase_fences: item.sase_fences.clone(),
-                };
-                let outcome = parse_editor_item_without_transfer(
-                    &view,
-                    options,
-                    sase_has_tail_or_fence,
-                );
-                return EditorItemOutcome {
-                    item: outcome.item,
-                    declarations: remap_type_marker_declarations(
-                        outcome.declarations,
-                        item.source,
-                    ),
-                };
-            }
-            claimed => {
-                if let super::transfer::TransferScan::Valid {
-                    sources,
-                    destination,
-                    ..
-                } = &claimed
-                    && let Some(error) =
-                        super::notebook::first_notebook_task_route(
-                            options.notebook_policy,
-                            sources
-                                .iter()
-                                .map(|source| {
-                                    (
-                                        source.route.as_str(),
-                                        Some((source.start, source.end)),
-                                    )
-                                })
-                                .chain(std::iter::once((
-                                    destination.route.as_str(),
-                                    Some((destination.start, destination.end)),
-                                ))),
-                            item.start,
-                        )
-                {
-                    return notebook_editor_outcome(
-                        item,
-                        error.into_editor_view(),
-                    );
-                }
-                return parse_editor_transfer_item(item, claimed);
-            }
-        }
+    if let Some(backslash) = escape {
+        let mut escaped = item.source.to_string();
+        escaped.replace_range(backslash.0..backslash.1, " ");
+        let view = editor_item_view(item, &escaped);
+        let outcome = parse_editor_item_without_transfer(
+            &view,
+            options,
+            sase_has_tail_or_fence,
+        );
+        return EditorItemOutcome {
+            item: outcome.item,
+            declarations: remap_type_marker_declarations(
+                outcome.declarations,
+                item.source,
+            ),
+        };
     }
     if let Some(outcome) =
         parse_editor_merge_claim(item, options, sase_has_tail_or_fence)
@@ -3382,6 +3328,47 @@ fn parse_editor_item_top_core<'a>(
         return outcome;
     }
     parse_editor_item_without_transfer(item, options, sase_has_tail_or_fence)
+}
+
+/// Editor outcome for a claimed transfer. A notebook holds no tasks, so it
+/// cannot name a source, and a notebook this draft creates later cannot be
+/// the destination yet.
+fn parse_editor_claimed_transfer<'a>(
+    item: &CaptureItem<'a>,
+    options: &EditorParseOptions<'_>,
+    scan: super::transfer::TransferScan,
+) -> EditorItemOutcome<'a> {
+    use super::transfer::TransferScan;
+
+    if let TransferScan::Valid { sources, .. }
+    | TransferScan::Refused { sources, .. } = &scan
+    {
+        let destination = match &scan {
+            TransferScan::Valid { destination, .. } => Some((
+                destination.route.as_str(),
+                Some((destination.start, destination.end)),
+            )),
+            _ => None,
+        };
+        if item.list.is_none()
+            && let Some(error) = super::notebook::first_notebook_task_route(
+                options.notebook_policy,
+                sources
+                    .iter()
+                    .map(|source| {
+                        (
+                            source.route.as_str(),
+                            Some((source.start, source.end)),
+                        )
+                    })
+                    .chain(destination),
+                item.start,
+            )
+        {
+            return notebook_editor_outcome(item, error.into_editor_view());
+        }
+    }
+    parse_editor_transfer_item(item, scan)
 }
 
 fn masked_editor_source(source: &str, from: usize, to: usize) -> String {
@@ -4117,6 +4104,33 @@ fn parse_editor_transfer_item<'a>(
             message,
             span,
         } => {
+            diagnostics.push(Diagnostic {
+                severity: Severity::Error,
+                code,
+                message,
+                range: Some(span),
+                rewrite: None,
+            });
+            (EditorMode::Incomplete, None, None, None, Vec::new(), None)
+        }
+        TransferScan::Refused {
+            sources,
+            arrow,
+            code,
+            message,
+            span,
+        } => {
+            spans.extend(sources.iter().map(transfer_source_span));
+            spans.push(transfer_span(
+                arrow.start,
+                arrow.end,
+                SpanKind::TransferArrow,
+            ));
+            spans.push(transfer_span(
+                span.0,
+                span.1,
+                SpanKind::TransferDestination,
+            ));
             diagnostics.push(Diagnostic {
                 severity: Severity::Error,
                 code,

@@ -68,9 +68,17 @@ Old top-level spellings remain as hidden aliases. See
 ## Capture-language revision
 
 `capture-parse` and `capture-complete` keep `schema_version: 1` and report the
-additive top-level `grammar: 60` revision. Clients can use it to distinguish
+additive top-level `grammar: 61` revision. Clients can use it to distinguish
 capture-language updates while continuing to read the same versioned JSON
-envelope. Grammar 60 is a breaking change: whole-draft `/query` and `//query`
+envelope. Grammar 61 is a breaking change: a `>` transfer line claims its item
+before notebooks and records do, so `@a+x > @album/record` and
+`@a+x > some text @album/record` are refused where they used to file the whole
+line as a record note. `capture-parse` reports a refused destination as mode
+`incomplete` with a `transfer_destination_record`, `transfer_destination_album`,
+`transfer_destination_notebook`, or `transfer_destination_prose` diagnostic; a
+notebook destination was `notebook_holds_no_tasks` before. `\>` keeps the line as
+text, and record and notebook text now drop its backslash.
+Grammar 60 is a breaking change: whole-draft `/query` and `//query`
 are ordinary capture text, so `bob capture` files them instead of refusing them
 as Go To searches, and `capture-parse` no longer reports the `task_goto` and
 `note_goto` needs. `capture-complete --goto tasks|notes` serves those rows, with

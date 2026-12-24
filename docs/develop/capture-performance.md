@@ -56,6 +56,10 @@ from `capture-complete` before timing, so the same suite runs on any vault.
 to `/` or `\`, whichever opens `task_goto`. The lane keeps its name so old
 reports still compare, and an A/B of the two spellings times the same rows.
 `complete-star` uses `buy milk *` because a bare `*` is not completable.
+The four transfer lanes (`parse-transfer`, `complete-transfer-route`,
+`complete-transfer-section`, `dry-run-transfer-section`) time a `>` line that
+merges a task into a note section. The bench dry-runs up to 12 task and section
+pairs and keeps the first that merges.
 `complete-work-log` times a close summary (`x th`), the one lane that loads
 Log Recall.
 `complete-tag-chain`, `complete-machine-menu`, and `rewrite-sase-shortcut`

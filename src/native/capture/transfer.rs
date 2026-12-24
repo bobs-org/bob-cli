@@ -689,6 +689,78 @@ pub(super) fn resolve_transfer_note(
     }
 }
 
+/// A destination `>` cannot add to is refused while parsing, before any
+/// source is looked up. When a source does not exist either, report that
+/// instead: it is wrong wherever the task goes.
+pub(super) fn prefer_missing_source(
+    mut error: CaptureError,
+    request: &CaptureRequest,
+    options: &capture_language::CaptureParseOptions<'_>,
+) -> CaptureError {
+    let Some((index, code, refusal, sources)) =
+        capture_language::transfer_destination::first_refused_transfer(
+            &request.raw_text,
+            options,
+        )
+    else {
+        return error;
+    };
+    if error.code.as_deref() != Some(code) {
+        return error;
+    }
+    let Some(prefix) = error.message.strip_suffix(refusal.as_str()) else {
+        return error;
+    };
+    let Ok(snapshot) = super::batch_move::destination_snapshot(
+        &request.bob_dir,
+        &CaptureBatchPlanner::default(),
+    ) else {
+        return error;
+    };
+    let settings = note_tasks::read_settings(&request.bob_dir);
+    let draft = capture_language::split_capture_draft(&request.raw_text);
+    let missing = sources.iter().find_map(|source| {
+        // An earlier item may be what creates this task, and nothing is
+        // staged when a parse fails.
+        let named_earlier = draft.items.iter().take(index).any(|item| {
+            request.raw_text[item.start..item.end].contains(&source.block_id)
+        });
+        if named_earlier {
+            return None;
+        }
+        missing_source(&snapshot, &settings, source)
+            .map(|(code, message)| (code, message, (source.start, source.end)))
+    });
+    if let Some((code, message, span)) = missing {
+        error = CaptureError::usage_code(format!("{prefix}{message}"), code)
+            .with_item_span(index + 1, span);
+    }
+    error
+}
+
+/// The error a merge reports for a source whose note or task is not there.
+fn missing_source(
+    snapshot: &VaultSnapshot,
+    settings: &note_tasks::NoteTaskSettings,
+    source: &lexer::TransferSource,
+) -> Option<(&'static str, String)> {
+    let path = match resolve_transfer_note(snapshot, &source.route) {
+        Ok(path) => path,
+        Err(error) => return Some((error.code(), error.to_string())),
+    };
+    let contents = snapshot.notes.get(&path)?;
+    matches!(
+        note_tasks::scan(contents, settings).by_block_id(&source.block_id),
+        note_tasks::BlockIdLookup::Missing
+    )
+    .then(|| {
+        (
+            "task_not_found",
+            format!("no task `^{}` in `{}`", source.block_id, path.display()),
+        )
+    })
+}
+
 /// Refuse resolved duplicate source identities, catching aliases the
 /// lexical lower-cased route check cannot see.
 pub(super) fn refuse_resolved_duplicates(

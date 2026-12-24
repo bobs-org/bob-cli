@@ -2101,7 +2101,7 @@ fn transfer_completion_field_at(
     }
     match scan_transfer_line(&line, source, has_children) {
         TransferScan::Unclaimed | TransferScan::Escaped { .. } => None,
-        TransferScan::Invalid { .. } => {
+        TransferScan::Invalid { .. } | TransferScan::Refused { .. } => {
             Some(transfer_invalid_field_at(line, cursor))
         }
         TransferScan::Incomplete { sources, arrow, .. } => {

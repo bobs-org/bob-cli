@@ -1164,7 +1164,11 @@ fn transfer_merge_refusals_are_atomic_and_coded() {
             "drawer_near_duplicate",
         ),
         ("@inbox+bench", "@db#tasks", "merge_section_reserved"),
-        ("@inbox+bench", "@essay#causes", "merge_note_unsupported"),
+        (
+            "@inbox+bench",
+            "@essay#causes",
+            "transfer_destination_prose",
+        ),
         (
             "@inbox+needed",
             "@db#future-work",
@@ -1888,4 +1892,142 @@ fn transfer_merge_origins_cover_renamed_anchors_and_drawers() {
             assert!(line.get("origin").is_none(), "{section}");
         }
     }
+}
+
+/// The move vault plus an album with one record, a notebook, and a prose note.
+fn setup_typed_vault(
+    name: &str,
+) -> (TempDir, std::path::PathBuf, std::path::PathBuf) {
+    let fixture = setup_move_vault(name);
+    let vault = &fixture.1;
+    write_file(
+        &vault.join("question.md"),
+        "---\ntype: [[album]]\nparent: \"[[work]]\"\nsummary: Questions.\nrecord:\n  noun: question\n  label: Question\n  fields: {}\n---\n\n# Questions\n",
+    );
+    fs::create_dir(vault.join("question")).expect("album folder");
+    write_file(
+        &vault.join("question/disk_life.md"),
+        "---\nparent: \"[[question]]\"\ntype: \"[[record]]\"\ntitle: \"Disk life\"\ncreated: 2026-10-08T12:41:07-0400\n---\n\n## Notes\n\n- An old note\n",
+    );
+    write_file(
+        &vault.join("lab.md"),
+        "---\ntype: \"[[notebook]]\"\nparent: \"[[work]]\"\n---\n\n# Lab\n\n## Ideas\n\n- An idea\n",
+    );
+    write_file(
+        &vault.join("essay.md"),
+        "---\ntype: \"[[prose]]\"\nsummary: Essay.\n---\n\n# Essay\n\n## Drafts\n\nlede\n",
+    );
+    fixture
+}
+
+fn typed_snapshot(
+    vault: &Path,
+) -> (
+    std::collections::BTreeMap<String, Vec<u8>>,
+    std::collections::BTreeMap<String, Vec<u8>>,
+) {
+    (
+        markdown_snapshot(vault),
+        markdown_snapshot(&vault.join("question")),
+    )
+}
+
+#[test]
+fn transfer_to_a_note_without_tasks_writes_nothing() {
+    let (_temp, vault, day) = setup_typed_vault("transfer-typed-refusals");
+    let before = typed_snapshot(&vault);
+    for (draft, code, message) in [
+        (
+            "@inbox+bench > @question/disk_life",
+            "transfer_destination_record",
+            "`<text> @question/disk_life`",
+        ),
+        // A record that does not exist.
+        (
+            "@inbox+bench > @question/nope",
+            "transfer_destination_record",
+            "`<text> @question/nope`",
+        ),
+        // Text after the destination.
+        (
+            "@inbox+bench > @question/disk_life and more",
+            "transfer_destination_record",
+            "`<text> @question/disk_life`",
+        ),
+        (
+            "@inbox+bench > some text @question/disk_life",
+            "transfer_destination_marker",
+            "transfer destinations must use",
+        ),
+        (
+            "@inbox+bench > @question/",
+            "transfer_destination_record",
+            "",
+        ),
+        ("@inbox+bench > @question", "transfer_destination_album", ""),
+        (
+            "@inbox+bench > @lab#ideas",
+            "transfer_destination_notebook",
+            "",
+        ),
+        (
+            "@inbox+bench > @essay#drafts",
+            "transfer_destination_prose",
+            "",
+        ),
+        // A source that does not exist is the error to report.
+        (
+            "@inbox+gone > @question/disk_life",
+            "task_not_found",
+            "no task `^gone` in `inbox.md`",
+        ),
+        (
+            "@inbox+bench @inbox+gone > @lab",
+            "task_not_found",
+            "no task `^gone` in `inbox.md`",
+        ),
+        ("@gone+bench > @essay", "move_missing_note", "\"gone\""),
+        // Every item of a draft is refused together.
+        (
+            "Buy milk @work\n\n@inbox+gone > @question/disk_life",
+            "task_not_found",
+            "capture item 2 starting on line 3: no task `^gone`",
+        ),
+        // An earlier item creates this source, so it is not missing.
+        (
+            "Buy milk @inbox^gone\n\n@inbox+gone > @question/disk_life",
+            "transfer_destination_record",
+            "capture item 2 starting on line 3: `>` cannot add to a record",
+        ),
+    ] {
+        for dry_run in [true, false] {
+            let output = capture_json(&vault, &day, draft, dry_run);
+            assert!(!output.status.success(), "{}", format_output(&output));
+            let json = json_body(&output);
+            assert_eq!(json["code"], code, "{draft:?}: {json}");
+            assert!(
+                json["error"].as_str().unwrap().contains(message),
+                "{draft:?}: {json}"
+            );
+            assert_eq!(typed_snapshot(&vault), before, "{draft:?}");
+        }
+    }
+}
+
+#[test]
+fn escaped_transfer_arrow_reaches_the_record_as_text() {
+    let (_temp, vault, day) = setup_typed_vault("transfer-typed-escape");
+    let output = capture_json(
+        &vault,
+        &day,
+        "@inbox+bench \\> look @question/disk_life",
+        false,
+    );
+    assert_success(&output);
+    let record =
+        fs::read_to_string(vault.join("question/disk_life.md")).unwrap();
+    assert!(record.contains("@inbox+bench > look"), "{record}");
+    assert!(!record.contains('\\'), "{record}");
+    let inbox = fs::read_to_string(vault.join("inbox.md")).unwrap();
+    assert!(inbox.contains("- [ ] #task Benchmark"), "{inbox}");
 }

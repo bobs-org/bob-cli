@@ -1084,10 +1084,9 @@ fn editor_keyless_bullets_need_record_field() {
 }
 
 #[test]
-fn record_claims_before_transfer() {
-    // A `>` in the title stays title text; the record claims before the
-    // transfer parser can split it.
-    let parsed = strict("A > B @eat/").expect("record wins over transfer");
+fn record_title_keeps_a_greater_than_sign() {
+    // `A` is no task source, so the line is not a transfer.
+    let parsed = strict("A > B @eat/").expect("record title");
     assert!(matches!(parsed.kind, CaptureKind::RecordNote { .. }));
 }
 

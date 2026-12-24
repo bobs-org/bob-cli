@@ -4,11 +4,11 @@
 //! note (`@route`) or merges them into a task (`@route+id`), drawer
 //! (`@route+id#drawer`), or section (`@route#section`). Both the execution
 //! resolver (`draft.rs`) and the editor resolver (`editor_parse.rs`) must
-//! claim the same parent lines before target-run fan-out, so this module
-//! owns the single pure scanner they will call in the next phase.
+//! claim the same parent lines, so this module owns the single pure scanner.
 //!
-//! Both execution and editor parsing call this scanner before target-run
-//! fan-out, so a claimed transfer cannot fall through to ordinary capture.
+//! Both resolvers reach it through `transfer_destination::scan_transfer_item`,
+//! which runs before the notebook, record, and target-run claims. A claimed
+//! transfer therefore never falls through to ordinary capture.
 
 use super::markers::is_route_token;
 use super::model::{RawLine, Token};
@@ -115,6 +115,16 @@ pub(crate) enum TransferScan {
         message: String,
         span: (usize, usize),
     },
+    /// A claimed transfer to a note that `>` cannot add to. `span` covers
+    /// the destination. Only `transfer_destination::scan_transfer_item`
+    /// returns this, because naming the note's type takes the route policies.
+    Refused {
+        sources: Vec<TransferSource>,
+        arrow: TransferArrow,
+        code: &'static str,
+        message: String,
+        span: (usize, usize),
+    },
 }
 
 pub(crate) const TRANSFER_ARROW_SPACING_CODE: &str = "transfer_arrow_spacing";
@@ -179,6 +189,37 @@ pub(crate) fn scan_transfer_line(
         return try_glued_arrow(&tokens);
     };
     scan_with_arrow(&tokens, arrow_index, source, has_children)
+}
+
+/// The complete sources, the arrow, and the destination token of a claimed
+/// line, whatever the scan made of the destination.
+pub(super) fn claimed_parts<'a>(
+    parent: &RawLine<'a>,
+) -> Option<(Vec<TransferSource>, TransferArrow, Token<'a>)> {
+    let mut tokens = absolutize_and_merge(parent);
+    let index = find_standalone_arrow(&tokens)?;
+    let sources = tokens[..index]
+        .iter()
+        .map(|token| parse_complete_source(token).ok())
+        .collect::<Option<Vec<_>>>()?;
+    let arrow = TransferArrow {
+        start: tokens[index].start,
+        end: tokens[index].end,
+    };
+    (tokens.len() > index + 1)
+        .then(|| (sources, arrow, tokens.swap_remove(index + 1)))
+}
+
+/// Absolute offset of the backslash in an item's `\>` escape. A `\>` that
+/// no transfer could claim is plain text and has none.
+pub(super) fn escape_offset(
+    item: &super::model::CaptureItem<'_>,
+) -> Option<usize> {
+    let parent = item.lines.first()?.raw;
+    match scan_transfer_line(&parent, item.source, item.lines.len() > 1) {
+        TransferScan::Escaped { backslash_span, .. } => Some(backslash_span.0),
+        _ => None,
+    }
 }
 
 fn absolutize_and_merge<'a>(parent: &RawLine<'a>) -> Vec<Token<'a>> {

@@ -547,3 +547,283 @@ fn utf8_and_crlf_offsets_stay_on_char_boundaries() {
         (crlf_base + 7, crlf_base + 9)
     );
 }
+
+/// A vault with one note of each type that `>` can meet, and both parsers'
+/// reading of a draft against it.
+struct TypedVault(crate::native::test_dir::TestDir);
+
+impl TypedVault {
+    fn new() -> Self {
+        let dir = crate::native::test_dir::TestDir::new("bob-transfer-types-");
+        for (name, contents) in [
+            ("dev.md", "---\ntype: [[area]]\n---\n# Dev\n"),
+            ("work.md", "---\ntype: [[area]]\n---\n# Work\n"),
+            (
+                "question.md",
+                "---\ntype: [[album]]\nparent: \"[[dev]]\"\nsummary: Questions\nrecord:\n  noun: question\n  label: Question\n  fields:\n    size: {}\n---\n# Questions\n",
+            ),
+            (
+                "lab.md",
+                "---\ntype: [[notebook]]\nparent: \"[[dev]]\"\n---\n# Lab\n\n## Ideas\n",
+            ),
+            (
+                "essay.md",
+                "---\ntype: [[prose]]\n---\n# Essay\n\n## Drafts\n",
+            ),
+        ] {
+            std::fs::write(dir.join(name), contents).unwrap();
+        }
+        std::fs::create_dir(dir.join("areas")).unwrap();
+        Self(dir)
+    }
+
+    fn parse(
+        &self,
+        draft: &str,
+    ) -> (
+        Result<
+            super::super::ParsedCaptureDraft,
+            super::super::draft::TemplateCodedError,
+        >,
+        super::super::EditorParse,
+    ) {
+        let record_policy =
+            crate::native::capture_record::record_policy_for_draft(
+                &self.0, draft,
+            );
+        let notebook_policy =
+            crate::native::capture_notebooks::notebook_policy_for_draft(
+                &self.0, draft,
+            );
+        let strict = super::super::parse_capture_draft_with_options_coded(
+            draft,
+            None,
+            None,
+            &super::super::CaptureParseOptions {
+                record_policy: Some(&record_policy),
+                notebook_policy: Some(&notebook_policy),
+                recognize_lists: true,
+                ..super::super::CaptureParseOptions::routing_off()
+            },
+        );
+        let editor = super::super::parse_for_editor_with(
+            draft,
+            &super::super::EditorParseOptions {
+                record_policy: Some(&record_policy),
+                notebook_policy: Some(&notebook_policy),
+                ..super::super::EditorParseOptions::routing_off()
+            },
+        );
+        (strict, editor)
+    }
+
+    /// Assert that both parsers refuse item `item` of `draft` with one code
+    /// and one message, and return that message.
+    fn assert_refused(&self, draft: &str, item: usize, code: &str) -> String {
+        let (strict, editor) = self.parse(draft);
+        let error = strict.expect_err(draft);
+        assert_eq!(error.code, Some(code), "{draft:?}: {}", error.message);
+        let parsed = &editor.items[item];
+        let diagnostic = parsed
+            .diagnostics
+            .first()
+            .unwrap_or_else(|| panic!("{draft:?}: the editor accepts it"));
+        assert_eq!(diagnostic.code, code, "{draft:?}: {}", diagnostic.message);
+        assert!(
+            error.message.ends_with(&diagnostic.message),
+            "{draft:?}: {:?} != {:?}",
+            error.message,
+            diagnostic.message
+        );
+        assert!(editor.transfers.is_empty(), "{draft:?}");
+        assert!(editor.record_intents.is_empty(), "{draft:?}");
+        diagnostic.message.clone()
+    }
+}
+
+#[test]
+fn notes_without_tasks_are_refused_by_name_in_both_parsers() {
+    let vault = TypedVault::new();
+    for (destination, code, plain_capture) in [
+        (
+            "@question/disk_life",
+            "transfer_destination_record",
+            "`<text> @question/disk_life`",
+        ),
+        (
+            "@question/disk_life#evidence",
+            "transfer_destination_record",
+            "`<text> @question/disk_life`",
+        ),
+        (
+            "@question/disk_life and more",
+            "transfer_destination_record",
+            "`<text> @question/disk_life`",
+        ),
+        (
+            "@question/",
+            "transfer_destination_record",
+            "`<title> @question/`",
+        ),
+        (
+            "@question/^new",
+            "transfer_destination_record",
+            "`<title> @question/^new`",
+        ),
+        (
+            "@question/tracks",
+            "transfer_destination_record",
+            "`<title> @question/`",
+        ),
+        (
+            "@question",
+            "transfer_destination_album",
+            "`<title> @question/`",
+        ),
+        (
+            "@question#notes",
+            "transfer_destination_album",
+            "`<title> @question/`",
+        ),
+        ("@lab", "transfer_destination_notebook", "`<text> @lab`"),
+        (
+            "@lab#ideas",
+            "transfer_destination_notebook",
+            "`<text> @lab#ideas`",
+        ),
+        (
+            "@lab+note",
+            "transfer_destination_notebook",
+            "`<text> @lab+note`",
+        ),
+        (
+            "@essay",
+            "transfer_destination_prose",
+            "`<text> @essay#<section>`",
+        ),
+        (
+            "@essay#drafts",
+            "transfer_destination_prose",
+            "`<text> @essay#drafts`",
+        ),
+    ] {
+        let line = format!("@dev+noodle > {destination}");
+        for (draft, item) in [
+            (line.clone(), 0),
+            (format!("{line}\n- a child"), 0),
+            (format!("Buy milk @work\n\n{line}"), 1),
+            (format!("Buy milk @work\n- a child\n\n{line}\n\nMore"), 1),
+        ] {
+            let message = vault.assert_refused(&draft, item, code);
+            assert!(message.contains("`>` cannot add to"), "{message}");
+            assert!(message.ends_with(plain_capture), "{message}");
+        }
+    }
+}
+
+#[test]
+fn a_transfer_claims_before_notebooks_and_records() {
+    let vault = TypedVault::new();
+    for (draft, code) in [
+        // Prose after the arrow used to reach the record at the line's end.
+        (
+            "@dev+noodle > some text @question/disk_life",
+            TRANSFER_DESTINATION_MARKER_CODE,
+        ),
+        // `areas/` is a folder but no album, so `/` stays refused.
+        ("@dev+noodle > @areas/foo", TRANSFER_DESTINATION_MARKER_CODE),
+        (
+            "@dev+noodle>@question/disk_life",
+            TRANSFER_ARROW_SPACING_CODE,
+        ),
+        ("@dev:noodle > @question/", TRANSFER_SOURCE_MARKER_CODE),
+        ("@lab+note > @question/disk_life", "notebook_holds_no_tasks"),
+        ("@lab\n- @dev+noodle > @work", "list_bullet_marker"),
+        ("@work\n- @dev+noodle > @question/", "list_bullet_marker"),
+    ] {
+        vault.assert_refused(draft, 0, code);
+    }
+    let (strict, editor) = vault.parse("@dev+noodle > @work#ideas");
+    assert!(matches!(
+        strict.expect("area section").items[0].parsed.kind,
+        super::super::CaptureKind::Transfer { .. }
+    ));
+    assert_eq!(editor.mode, super::super::EditorMode::TaskMerge);
+}
+
+#[test]
+fn a_refused_destination_keeps_its_spans() {
+    let draft = "@dev+noodle > @question/disk_life";
+    let (_, editor) = TypedVault::new().parse(draft);
+    assert_eq!(editor.mode, super::super::EditorMode::Incomplete);
+    assert!(editor.needs.is_empty());
+    let spans = editor
+        .spans
+        .iter()
+        .map(|span| (span.kind, &draft[span.start..span.end]))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        spans,
+        [
+            (super::super::SpanKind::TransferSource, "@dev+noodle"),
+            (super::super::SpanKind::TransferArrow, ">"),
+            (
+                super::super::SpanKind::TransferDestination,
+                "@question/disk_life"
+            ),
+        ]
+    );
+    assert_eq!(editor.diagnostics[0].range, Some((14, draft.len())));
+}
+
+#[test]
+fn record_text_with_a_greater_than_sign_is_no_transfer() {
+    let vault = TypedVault::new();
+    for (draft, title) in [
+        ("Rating > 5 @question/", "Rating > 5"),
+        (
+            "called Bob > 3 times @question/disk_life",
+            "called Bob > 3 times",
+        ),
+        // The new record's own `^stem` is no task link.
+        ("@question/^ramen > five", "> five"),
+        (
+            "Size @question/\n- size:: > 5 or < 9 @dev+x > @work",
+            "Size",
+        ),
+        // Escaped arrows reach the record without the backslash.
+        (
+            "@dev+noodle \\> look @question/disk_life",
+            "@dev+noodle > look",
+        ),
+        ("@dev+noodle \\> look @question/", "@dev+noodle > look"),
+        // Any other `\\>` was never an escape.
+        ("so \\> look @question/", "so \\> look"),
+    ] {
+        let (strict, editor) = vault.parse(draft);
+        let strict = strict
+            .unwrap_or_else(|error| panic!("{draft:?}: {}", error.message));
+        let (super::super::CaptureKind::RecordNote { intent }
+        | super::super::CaptureKind::RecordUpdate { intent }) =
+            &strict.items[0].parsed.kind
+        else {
+            panic!("{draft:?}: {:?}", strict.items[0].parsed.kind);
+        };
+        assert_eq!(intent.title, title, "{draft:?}");
+        assert_eq!(editor.record_intents[0].1.title, title, "{draft:?}");
+        assert_eq!(editor.items[0].body, title, "{draft:?}");
+    }
+}
+
+#[test]
+fn an_escaped_arrow_reaches_a_notebook_list_as_text() {
+    let (strict, editor) =
+        TypedVault::new().parse("@lab\n- @dev+noodle \\> look");
+    let strict = strict.unwrap_or_else(|error| panic!("{}", error.message));
+    assert!(matches!(
+        strict.items[0].parsed.kind,
+        super::super::CaptureKind::NotebookNote { .. }
+    ));
+    assert_eq!(strict.items[0].parsed.body, "@dev+noodle > look");
+    assert_eq!(editor.items[0].body, "@dev+noodle > look");
+}
