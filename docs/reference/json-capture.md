@@ -5,16 +5,13 @@ description: Machine-readable capture and protocol contracts.
 
 # Capture JSON outputs
 
-For a successful `bob capture -f json`, read `captures[]` in order when
-present. Otherwise the top level holds the only item. A batch repeats the
-first item at the top level, so count it only once. Other commands are
-listed in [JSON outputs](json-outputs.md).
+In `bob capture -f json`, `captures[]` lists batch items in order.
+The top level repeats the first item or holds the only item.
 
 ## Capture and protocol helpers
 
-Parse/complete/rewrite never submit drafts. `capture-rewrite -C` can save a clip. ID/name helpers can write; `-d` previews.
-Template save/delete/clear mutate the shelf. Moving labels expose `moves_dependents`.
-
+Parse, complete and rewrite never submit drafts. `capture-rewrite -C` can save a clip.
+ID and name helpers write unless previewed with `-d`.
 
 | Command | Flag | Shape | Version | Contract |
 | --- | --- | --- | --- | --- |
@@ -225,14 +222,14 @@ agent group), and `task_tag_not_applicable` (`@work:prep %o:off`).
 
 ### SASE block recipes
 
-Grammar 54 keeps `schema_version: 1`. With `agents.machines` configured,
+With `agents.machines` configured,
 `%sase:<machine>` names one exact machine. The parser reports its token as a
 `sase_machine` span with the configured `hue`; the machine's name is removed
 from the payload, along with one separating space. `#`, `%`, `+`, and `{`
 directly after the colon start a recipe payload. A misspelled machine refuses
 with `unknown_sase_machine` and a suggested marker. Capture dry runs report
 the requested `machine` and include `machine` in `existing_sase_block` when a
-target already has a named recipe. The existing SASE payload projection stays in `schema_version: 1`.
+target already has a named recipe.
 `capture-parse` publishes each opaque
 payload line as a `sase_block_payload` span and the `%sase:` / `%sase!` /
 unfinished `%sase` marker as a `directive` span. `start` and `end` are zero-based,
@@ -534,22 +531,16 @@ on such a bullet, `owner` is that bullet: `kind: "new_task"`, the new note as
 `route`, and the bullet's `text`. Where a project line can own no relationship,
 `owner` is null and every row is disabled.
 
-An unnamed non-adjacent task carries two `draft_edits` with byte offsets into
-the original draft: one adds a suggested `^id` to the target line, and the
-other inserts the reference. The row also has `final_cursor` and
-`action_summary`. Bob reparses the edited draft and verifies that the
-reference still resolves to the intended target before returning the row.
-The edits are not in document order, and the target may follow the reference,
-so apply them from the last offset to the first. IDs are chosen around used IDs in the destination note, explicit IDs in the
-draft, and dangling `^id` references. A row that would add a duplicate
-relationship, create a dependency cycle, block a finished task, or name a line
-that cannot take an ID has an empty `replacement`, a `disabled_reason`, and no
-`draft_edits`, `final_cursor`, or `action_summary`.
+An unnamed non-adjacent task needs two `draft_edits` (add `^id`, insert
+reference), applied from highest to lowest original byte offset. The row
+includes `final_cursor` and `action_summary`. Bob verifies the edited target
+and avoids IDs used in the note, draft or dangling references. Duplicate
+relationships, cycles, blocking a finished task or an ineligible target
+produce an empty `replacement`, a `disabled_reason` and none of those three fields.
 
-Without `-D`, bare sigils keep the existing vault candidate list. A typed
-`&^`, `*^`, `~^`, or `~~^` query returns single-edit draft rows only and skips
-vault discovery; this also serves clients that have not started sending
-`-D`. Shell completion offers single-edit draft rows and omits splices.
+Without `-D`, bare sigils list vault candidates. Explicit `&^`, `*^`, `~^`
+or `~~^` queries return only single-edit draft rows. Shell completion
+omits multi-edit rows.
 With `-C`, `-D` adds no rows to `&`, `~`, or `~~`.
 Unexpanded `%t` templates never receive two-edit rows.
 
@@ -592,6 +583,12 @@ rows only, still checked against the vault. Without `-D`, or with `-C`, the
 response is unchanged. `omitted_closed_tasks` counts vault tasks only.
 
 Contract: [Link to a task in the same capture](../capture.md#draft-task-links).
+
+### Transfer completion
+
+After `>`, a candidate's [`consequence`](../capture.md#capture-complete-transfers)
+describes the move, merge or link. Album rows have a `continuation` for
+record selection. A new section has `creates: true`.
 
 ### Bank reports {#bank-reports}
 
@@ -827,8 +824,10 @@ Dry runs include these fields. See [Inbox routing](../capture.md#routing-inbox-t
 
 ### Reference jobs
 
-A URL that would queue a job without a named parent returns
+A new URL without a parent returns
 [`ref_parent_required`](../capture.md#saving-links-to-your-reading-queue).
+`ref.listen: true` records `%l`. For podcasts, audiobooks and videos,
+`ref.listen_hint` explains why the [job](../ref-jobs.md) skips narration.
 
 ### Mail-close results
 
@@ -839,8 +838,11 @@ matching `-C, --mail-close DIGEST`. See
 
 ### Question results
 
-Finishing a question adds
-[`question_close` or `question_filed`](../questions.md#drafts).
+[`question_filed`](../questions.md#drafts) reports the action and form,
+including in previews. An unfiled close that needs input returns
+`question_close`. A real attempt fails with `question_answer_required`.
+In `task_blocks`, the answer line carries `answer.text`. Other lines
+omit `answer`.
 
 ### Agent TODO results
 

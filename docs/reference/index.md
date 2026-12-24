@@ -28,12 +28,12 @@ Find a command, check a vault field, or look up a JSON response.
   ordering task contents, and renaming drawers.
 - [Task drawers](../task-drawers.md) for named groups of task notes, matching, and capture completion.
 - [Task anatomy](../task-anatomy.md) for list items under a `#task`.
-- [Task TODOs](../task-todos.md).
+- [Task TODOs](../task-todos.md) and [question tasks](../questions.md).
 - [Task birth and close minutes](../task-instants.md) for `created_at` and `closed_at`.
 - [Snoozed tasks](../snooze.md) for task links waiting outside Today, wake times, and notifications.
 - [Task log recall](../log-recall.md) for reusable Schedule, Work, Rotten, and Cancel Log phrases.
 - [Task archives](../task-archive.md) for retention, link repair, and restore.
-- [Agent notes](../agents.md) for delegated runs, request tags, and `bob agents`.
+- [Agent notes](../agents.md) for requests and runs.
 
 ## Notes and reading
 
@@ -44,13 +44,14 @@ Find a command, check a vault field, or look up a JSON response.
 - [Prose notes](../prose.md) for formatting, section numbering, and adoption.
 - [Note snapshots](../snapshots.md) for kept versions, comparisons, and PDF reading copies.
 - [Albums and record notes](../records.md) for album schemas, collections, and field validation.
-- [Reference imports](../highlights-create.md) for vault notes, Markdown, PDFs,
-  web pages, Spotify episodes, and Audible books.
-- [Meeting notes](../meeting-notes.md) for filing or replacing a reference note linked to a calendar task.
+- [Reference imports](../highlights-create.md) for notes, PDFs, articles,
+  Spotify episodes, Audible books and YouTube videos.
+- [Meeting notes](../meeting-notes.md) linked to calendar tasks.
 
 ## Integrations and versions
 
-- [Background work](../tick.md) for ordered sync steps, cadence, waits, and recovery.
+- [Google Keep](../gkeep.md) for imports and agent requests.
+- [Background work](../tick.md), [vault sync](../vault-git-sync.md) and [conflicts](../conflicts.md).
 - [JSON outputs](json-outputs.md) for machine-readable commands.
 - [Capture JSON outputs](json-capture.md) for capture and protocol helpers.
 - [Releases and versions](releases.md) for GitHub Releases, 0.x numbering,

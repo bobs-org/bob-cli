@@ -279,6 +279,10 @@ The documented workflows use these external-tool integrations:
   episode's metadata and text. `pandoc` is optional for saving its Markdown
   source and code/link catalog; missing Pandoc warns but does not block the PDF.
   No Spotify login is required; episode audio is never downloaded
+- Audible books and YouTube videos also use `curl` for metadata and artwork,
+  then `uv` and a browser for the PDF. YouTube imports work without an API
+  key. The optional `highlights.youtube` [settings](configuration.md)
+  control extra metadata
 - A narration frontend for `bob ref create --listen`, configured as
   `highlights.listen_command` (`sase listen render ...`). Installing Bob
   does not install one. The SASE plugin (`sase plugin install listen`)

@@ -2653,11 +2653,11 @@ those bytes stay part of the URL. One optional `<...>` wrapper around the URL
 is still accepted. Exact `URL %l` is a [directive](#directives) like `%c`; `--clip URL` and `-R 'URL %c'` keep the clipboard/task path. A non-URL
 bare `@` and prefixes such as `@sa` remain route completion, and completing a
 claimed `%l` never replaces it (a separate ` @sa` after `URL %l`
-still completes the parent). A marked item
-prints `queued … · Listen` with `· companion audio requested`; it needs a
-configured `highlights.listen_command`. `%l` on a Spotify episode still
-prints `· Listen` and sets `listen_hint` to the already-audio line, and
-the job is planned without listen. Inline intake files the PDF and MP3
+still completes the parent). A new article with `%l` prints
+`queued … · Listen` with `· companion audio requested`. Narration needs a
+configured `highlights.listen_command`. Spotify episodes, Audible books and
+[YouTube videos](highlights-create.md#youtube) ignore `%l` and explain why
+in `ref.listen_hint`. For narrated articles, inline intake files the PDF and MP3
 together, and a queued capture is paired by `bob ref scan -i` or the local
 timer. Unlike an explicit `ref create -L`, the shorthand never
 adds audio to existing captures: a marked duplicate, pending job, or
@@ -2668,9 +2668,9 @@ Anything more — an extra word, `#tag`, `%s`, `%p<N>`, `%c`, an operator, a chi
 line, task/destination flags beyond `-r`
 (`-s -t -S -c`, `--task-ref`), or a second `@route` — keeps the item a task.
 `-R` also keeps it a task. Hosts without a dot (`http://go/x`, `localhost`),
-IP literals, excluded hosts, and Spotify links that are not one episode
-(shows, music, audiobooks; see the
-[URL routing policy](ref.md#url-routing)) stay tasks too. An unresolvable
+IP literals and excluded hosts stay tasks too. For Spotify, Audible and
+YouTube, only [supported episode, book and video links](ref.md#url-routing)
+qualify. A YouTube channel or playlist alone stays a task. An unresolvable
 route fails the item with near-miss hints and the whole batch rolls back; it
 never silently creates a new note. A pasted blank-line-free block in which
 every line is a bare URL splits into one item per line, and each line is then
@@ -2713,13 +2713,12 @@ details above. `placement` is `"queued"` for `not_found`, `legacy`, and
 `route_label: ""`, and `task_line: ""`, plus an additive `ref` object with
 the classified URL, the library verdict, the canonical `parent: {route,
 label, kind, source, alias}` (including already-known URLs), the staged
-`job`, and the parent `fallback` on queued items. `ref.job` stays `null`
-until the commit, so every dry run has `job: null`. Marked references add
-`ref.listen: true`; when the URL is already known, `ref.listen_hint` gives
-the explicit `bob ref create ... -P ... -L` command because this shorthand
-never attaches audio or upgrades an existing job. `%l` on a Spotify episode
-plans the job without listen and sets `ref.listen_hint` to
-`Spotify episodes are already audio · %l ignored · to bind your own audio run: bob ref create <url> --audio FILE`.
+`job`, and the parent `fallback` on queued items. Only a real run that
+queues a new job includes `ref.job`. Previews omit the key.
+`ref.listen: true` records the marker. For `route_hint` values `podcast`,
+`audiobook` and `video`, `ref.listen_hint` explains why the job skips
+narration. For an already known article it gives the explicit
+`bob ref create ... -P ... -L` command. Capture never upgrades an existing job.
 `bob capture-parse` reports `ref_parent: {token, source}` on `ref` items
 outside `needs` (explicit token, inherited global route, or `mac_inbox`;
 source `explicit|global|default`), and a local route token keeps its ordinary

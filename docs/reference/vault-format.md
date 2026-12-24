@@ -103,8 +103,8 @@ Edit the human-owned inputs. Reconciliation and capture project the rest.
 | `keeps` | `[keeps:: N]` | Human keep streak on the current rung, 1–999. Reconcile lane raises clear it; automation never increments it. |
 | `unblocked` | `[unblocked:: YYYY-MM-DD]` | Machine WRITE on automatic Blocked → Ready recovery, unless a skip applies. |
 | `repeat` | `[repeat:: every day when done]` | [Rules](../recurring-tasks.md#rules-bob-understands) start with `every`. The first available date in order `due`, `scheduled`, `start` anchors the series. `when done` counts from the close date. Freshness flags PRE/POST checklists missing `when done`. See [recurrence marks](../date-marks.md#recurrence-not-a-date). |
-| `type` (`theme` legacy) | `[type:: NAME]` or `(type:: NAME)` (`[theme:: NAME]` / `(theme:: NAME)` still read) | Authored deliberate exception to the suggested type. Exactly one valid field across both keys sets the task; duplicates or an invalid value fall back to inheritance with a `repair` marker. Closed tasks keep the field as history. |
-| `root` | `[root:: NOTE]` or `(root:: NOTE)` | Authored as-if-residence home. Exactly one field whose value resolves to a note X attributes the task as if it lived in X; duplicates, invalid values, missing/ambiguous notes, and notes with no area or project are ignored with a stats lint. Closed tasks keep the field, and it keeps applying. |
+| `type` | `[type:: NAME]` or `(type:: NAME)` | Overrides inheritance. Bob also reads `theme` in either form. Duplicate or invalid fields restore inheritance and show `repair`. Closed tasks retain the field. |
+| `root` | `[root:: NOTE]` or `(root:: NOTE)` | Attributes work to NOTE, even after closure. Stats ignores and flags duplicate, invalid, missing or ambiguous targets and targets without an area or project. |
 
 Exact `#awaiting_reply` is the Gmail reply-hold tag. Near-misses such as
 `#awaiting_reply_old` never count. Bob inserts it after `#task`, or after
@@ -114,8 +114,7 @@ messages the line is Bryan's; reconcile never reasserts the tag or that
 date. See [Watch](../gmail.md#watch) and
 [Awaiting A Gmail Reply Is A Tagged Schedule Hold](../develop/decisions.md#gmail-reply-wait-is-a-tagged-hold).
 
-`start` on a task line is out of scope for date marks; Pomodoro entries use
-`[t:: 15m]` on the session row, not on the task.
+Session duration (`[t:: 15m]`) belongs on the Pomodoro row.
 
 Contract: [Date marks fields](../date-marks.md#fields-and-glyphs),
 [Freshness fields](../freshness.md#2-fields-overrides-and-config),
@@ -159,11 +158,15 @@ parentheses (`[[note#^id]] (<label>)`). An empty list deletes the line.
 Relations never block or count as Pomodoro Task Links. Committing configured
 labels cancels or completes their source, or merges it into the target.
 
-Other recognized managed direct children (closed registry): `❌ **CANCEL LOG**`,
-`🅰️ **ANSWER:**` ([the answer](../task-anatomy.md#answer)),
+Other managed children include `❌ **CANCEL LOG**`,
+`🅰️ **ANSWER:**` ([one answer per question](../questions.md)),
 `🧱 **BLOCKS:**`, frozen `🧱 **MOVED:**`, legacy `🧩 **Sub-projects:**` on `^prj` (retired),
 `🪢 **LINKS:**`, `🪢 **LINKED FROM:**`, `🗓️ **SCHEDULE LOG**`,
 `🛠️ **WORK LOG**`, `🥀 **ROTTEN LOG**`, `📬 **REOPEN LOG**`.
+
+A task can own one [`sase` fence](../capture.md#sase-recipes).
+`sase @apollo` selects a machine. The task's `#agent` tag requests a run.
+[Unfinished TODOs](../task-todos.md) can require confirmation.
 
 Contract: [Task dependency links](../task-dependencies.md).
 
@@ -223,17 +226,16 @@ Contract: [Today](../plan.md#today),
 
 ## Pending {#pending}
 
-Pending is the `[/]` (In Progress) lane: not done, not
-dependency-blocked, not `#hide`, not under `_templates` or `_conflicts`, and
-with no scheduled date after today. The dashboard *section* excludes
-Today and `dash.md`; `bob plan` counts the whole lane.
+Visible `[/]` tasks exclude blocked, hidden, future-scheduled, `_templates`
+and `_conflicts` rows. `bob plan` and `bob ready NOTE` count each once.
 
-If its agent is waiting on you, a task counts as
-[Review](../plan.md#the-review-lane) (cap 8) instead; its checkbox stays `[/]`.
+- [Review](../plan.md#the-review-lane) counts tasks whose linked agent
+  needs input, failed or returned work (default cap 8).
+- Pending counts the rest (default cap 10).
 
-The cap is 10 by default (`plan.max_pending`). Crossing it lints; it never
-refuses a capture. Daily review uses `freshness.pending_interval` (default
-1 day; `false` turns that lane walk off).
+The checkbox stays `[/]`. Dashboard sections exclude Today and `dash.md`.
+Caps only warn. Freshness treats both groups as Pending
+(`freshness.pending_interval`, default 1 day, `false` disables).
 
 Release (Alt+N) returns Pending to Ready and offers an optional Work Log
 summary.
@@ -284,16 +286,12 @@ catalog of the whole forest. Areas with valid child areas host descendant
 catalogs. Bob owns only the `> [!areas]` callout.
 Contract: [Areas](../areas.md).
 
-Optional `ready_cap: N` or `ready_cap: off` overrides
-`plan.max_ready_per_note` (default 5) for that note's whole Ready lane.
-Optional `task_refresh: N` overrides the Ready freshness interval for tasks
-that live here. Optional scalar `offclock: true` or `offclock: false` sets the
-clock default for tasks whose root walk reaches this note. A nearer area or
-project value wins; `false` ends inheritance and a deeper `true` can turn it
-back on. Blank or absent values inherit. Other values are invalid, resolve
-on-clock, and are reported as `note_offclock_invalid`. An area or project
-note may instead declare an `offclock_types:` list of effective task types,
-in block-list form:
+`ready_cap: N` or `ready_cap: off` overrides the per-note Ready cap (default 5).
+`task_refresh: N` overrides the Ready freshness interval for resident tasks.
+Areas and projects can set a [clock default](#task-clock-tags-and-note-defaults)
+with `offclock: true` or `false`. Blank or absent values inherit. Invalid
+values resolve on-clock with `note_offclock_invalid`. A type filter can
+also set the default.
 
 ```yaml
 offclock_types:
@@ -308,9 +306,9 @@ and is reported as `note_offclock_invalid` naming `offclock_types`. On other
 note kinds both keys are ignored and reported as `note_offclock_ignored`.
 Optional `project_name_aliases` lists extra capture/ref names for the stem.
 
-Optional `agent_instructions` lists quoted one-line instructions for agents on
-every task at or below the note. Nearer notes win, and the text may be
-published. Contract:
+Areas and projects accept `agent_instructions` as one string or a list of
+one-line instructions. Tasks inherit them through `parent`. Nearer notes
+win, and the text may be published. See
 [Agent instructions](../agents.md#agent-instructions).
 
 ### Task clock tags and note defaults
@@ -460,12 +458,17 @@ into a hand-written stub. See [Prose sections](../prose.md#prose-sections-extrac
 
 ### Album notes
 
-Albums are vault-root `type: "[[album]]"` notes; the stem names the folder
-and route. `record.noun` names the kind; `record.fields` is optional.
+Albums are vault-root `type: "[[album]]"` notes. The stem names the folder
+and route. `record.noun` names the kind.
 Choices accept `label`, `parent`, and `description`; records store keys, not paths.
 `walk_by` groups walks, `index_group_by` groups the index,
 `index_by` / `index_facets` control subgroups and facets, and
 `prose` names [its note](../records.md#prose-albums).
+
+With `parent: "[[root]]"`, a [root album](../records.md#root-albums) requires
+one scalar field without a default. `area` (`values: area`) links to a
+non-inbox area. `root` (`values: root`) also accepts projects that are
+their own root. Walks group by this field unless overridden.
 
 `bob albums sync` repairs `[!records]` indexes, owner `[!albums]` catalogs,
 and record walks in one guarded commit.
@@ -503,8 +506,8 @@ sign](../records.md#agent-signed-notes) `*STAMP · 🤖 HOST.NAME*`. Nested note
 stay unstamped.
 
 The first body line [links](../records.md#record-walk) previous/album/next
-in `walk_by` group order, otherwise title order; a single record links only to its
-album. Sync repairs missing and stale lines, leaving damaged lines untouched.
+in walk order. A lone record links only to its album. Sync repairs missing
+and stale lines, leaving damaged lines untouched.
 
 Capture's `@album/` creates records; `@album/stem` updates them. Writes refresh
 indexes; creates refresh walk lines. Tidy converts date-colon
@@ -555,14 +558,11 @@ Contract: [Task archive and restore](../task-archive.md).
 
 ### Inbox notes
 
-`inbox.md` at the vault root, plus area notes whose frontmatter `parent`
-resolves directly to it. This is a note relationship, not a folder hierarchy;
-projects and untyped children do not count. Default capture
-target is `mac_inbox.md`. `bob gkeep pull` drains into `gkeep_inbox.md`
-(`gkeep.target` can name another vault-relative note) unless a note's `#+name`
-tag names an area or project. Current inbox files
-set `ready_cap: off`. New captures here have no `fresh` stamp, so they
-surface in NEW.
+Inbox files are `inbox.md` and its direct area children. Ordinary capture
+defaults to `mac_inbox.md`. Keep tasks default to `gkeep_inbox.md`
+(`gkeep.target`) unless a [`#+name` tag](../gkeep.md#tags) selects an
+area or project. `ready_cap: off` exempts an inbox from the Ready cap.
+An unstamped Ready task normally appears in NEW.
 
 Ordinary capture does not create a `## Tasks` heading or an area/project
 type. Missing target notes are created when needed.

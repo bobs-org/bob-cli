@@ -33,10 +33,7 @@ bob plan -f json -b /path/to/synthetic-vault
 {"ok":true,"schema_version":3,"date":"2026-10-20","daily_file":"2026/20261020.md","status":"ok","caps":{"max_links":…,"max_next":…,"max_pending":…,"max_ready":…,"max_review":…},"today":{"count":0},"today_tasks":[],"today_roots":[],"links":{"count":0,"cap":…,"over":false,"off_clock":0},"next":{"count":0,"cap":…,"over":false},"pending":{"count":0,"cap":…,"over":false},"review":{"count":0,"cap":…,"over":false},"theme_names":[],"entries":[],"warnings":[]}
 ```
 
-`today_roots` sum to `today.count`; `hue` is null for `@unfiled`. `pending` leaves out
-the tasks that `review` counts, and `review` is null when the `agents:` config is
-invalid. See [Plan](../plan.md#lints).
-
+The counts in `today_roots` sum to `today.count`. The hue for `@unfiled` is null.
 
 ## Capture and protocol helpers
 
@@ -53,8 +50,9 @@ That page also lists [album](json-capture.md#album-reports),
 
 | Command | Flag | Shape | Version | Contract |
 | --- | --- | --- | --- | --- |
-| `bob plan` | `-f json` | Date, status, caps, Today tasks and root counts, lane counts (with the additive `review` lane), additive `snoozed` meter/forecast, and `warnings` | `schema_version: 3` | [Plan](../plan.md#snoozed-forecast) |
-| `bob ready` | `-f json` | Per-note Ready lane against `max_ready_per_note` | `schema_version: 1` | [Plan](../plan.md) |
+| `bob plan` | `-f json` | Date, status, caps, Today tasks and root counts, `next`, `review`, `pending`, `snoozed` forecast and `warnings` | `schema_version: 3` | [Plan](../plan.md#snoozed-forecast) |
+| `bob ready` | `-f json` | `notes[]` with Ready counts and caps, `totals`, `warnings` | `schema_version: 1` | [Ready cap per note](../plan.md#ready-cap-per-note) |
+| `bob ready NOTE` | `-f json` | One `note`, Ready `tasks[]` in line order, and `also` with counts for `next`, `review`, `pending`, `blocked`, and `recurring` | `schema_version: 1` | [Ready worklist](../plan.md#ready-cap-per-note) |
 | `bob freshness` and `bob freshness list` | `-f json` | Review queue (`config` stages/limits; per-row `base_tier`/`mail`/`keeps`/`decide`/`stage`/`stage_rank`/`stage_total`) | `schema_version: 17` | [Freshness](../freshness.md) |
 | `bob freshness seed` | `-f json` | Seed dry-run: stamped counts, buckets, skipped | `schema_version: 17` | [Freshness](../freshness.md) |
 | `bob gaps list` | `-f json` | `day_span`, `gaps[]`, `stale_empty` | `schema_version: 1` | [Gap Notes](../gap-notes.md#cli) |
@@ -67,8 +65,16 @@ That page also lists [album](json-capture.md#album-reports),
 | `bob stats show` | `-f json` | Metric details plus `day_spans` | `schema_version: 1` | [Stats](../stats.md), [Gap Time](../gap-time.md) |
 | `bob stats metrics` | `-f json` | Catalog with `gaps`/`coverage` | `schema_version: 1` | [Stats](../stats.md) |
 
-Do not copy the freshness `16` onto stored files: it is the command
-envelope version.
+**Counting In Progress tasks.** In `bob plan`, add `review.count` and
+`pending.count`. For one note, add `also.review` and `also.pending`.
+[Review](../plan.md#the-review-lane) counts visible `[/]` tasks whose linked
+agent is waiting for you. If the `agents:` configuration is invalid, `review`
+and `also.review` are `null` and Pending includes all visible `[/]` tasks.
+The [agent walk](../walks.md#a-agents) can include other checkboxes too.
+
+Freshness schema 17 describes the command response only. On a row with
+`tier: "gmail"`, `base_tier` gives the underlying review group and `mail`
+identifies the thread. Other rows have `mail: null`.
 
 ## Period notes
 
@@ -146,7 +152,7 @@ Theme fields: `themes`, `theme_refs`, `added_theme_refs`, `theme_hues`.
 | `bob task reroll` (alias `randomize`) | `-f json` | Re-roll plan and per-task outcomes | `schema_version: 1` | [Randomize](../randomize.md) |
 | `bob questions list` | `-f json` | `enabled`, `count`, `answered`, `questions[]`, `warnings[]`; `-t` returns one `question` with its full answer and digest | `schema_version: 1` | [Question tasks](../questions.md#json) |
 | `bob questions answer` | `-f json` | `changed`, `action` (`answered`, `replaced`, or `unchanged`), and `question` | `schema_version: 1` | [Question tasks](../questions.md#json) |
-| `bob questions file` | `-f json` | `dry_run`, `question`, and the `form` Obsidian and capture share; a real run adds `changed` and `action` (`filed`, `updated`, or `unchanged`) | `schema_version: 1` | [The form](../questions.md#form) |
+| `bob questions file` | `-f json` | `dry_run`, `question`, and `form`. A preview can succeed with `form.ready: false`. Check `form.missing[]` and `form.root` (null or a root with source `input`, `record`, or `task`). A write adds `changed` and `action` (`filed`, `updated`, or `unchanged`) | `schema_version: 1` | [The form](../questions.md#form) |
 | `bob questions check` | `-f json` | `enabled`, `count`, `problems[]` with `code` and `fix`, `warnings[]`; exits 1 when there are problems | `schema_version: 1` | [Checking questions](../questions.md#check) |
 | `bob query` | `-f json` (default is `paths`) | `engine`, `query_kind`, `format`, `paths`, `result`, and `warnings` | Unversioned | [Bob query](../dataview.md) |
 | `bob snooze` (`list`, `add`, `drop`, `wake`) | `-f json` | Queue rows (including `wake_notice_eligible`), add/drop results, and wake batches; deferred writes keep verb keys; list includes `wake_notice_version: 1` and canonical `vault_root`; wake receipts record the notification channel and vault identity | `schema_version: 1` | [Snoozed tasks](../snooze.md#cli) |
@@ -340,6 +346,11 @@ The [reference row](../ref.md#json-envelope) also carries `agent` and
 `agent_url` for the agent credited with producing the report. Each can
 be null. The hosted agent page is separate from the source URL.
 
+While a [reading task is queued](../highlights-ref-sync.md#queued-reading-tasks),
+`task.queued` is `true`. Its `path` and `link` identify the intended destination.
+Bob omits `queued` once the task is in the note. This flag is independent of
+the reference's reading state.
+
 | Command | Flag | Shape | Version | Contract |
 | --- | --- | --- | --- | --- |
 | `bob audible search` | `--json` / `-j` | Ranked hits plus `filed_stem`; empty `[]` exits 1 | Unversioned | [Audible](../highlights-create.md#audible) |
@@ -369,7 +380,7 @@ be null. The hosted agent page is separate from the source URL.
 | `bob gkeep doctor` | `-f json` | Adapter and credential diagnosis | `schema_version: 1` | [Bob Gkeep](../gkeep.md) |
 | `bob gkeep migrate-markers` | `-f json` | Marker-removal plan | `schema_version: 1` | [Bob Gkeep](../gkeep.md) |
 | `bob gkeep migrate-tasks` | `-f json` | Link-repair plan for open tasks | `schema_version: 1` | [Bob Gkeep](../gkeep.md) |
-| `bob gkeep pull` | `-f json` | Import report with each note's destination and tag route | `schema_version: 1` | [Bob Gkeep](../gkeep.md) |
+| `bob gkeep pull` | `-f json` | `target` is the configured inbox. Each entry in `notes[]` reports `state`, `action`, actual task `destination` or null, `written`, and `archive`. Agent notes can have `action: "leave"` or `"archive_only"`. See `summary.agents` for counts by state | `schema_version: 1` | [Keep JSON](../gkeep.md#json-output), [Notes for agents](../gkeep.md#notes-for-agents) |
 | `bob gkeep status` | `-f json` | Cached pull count, check state, inbox count; `keep.indicator`: `show`, `tone`, `count`, `reason`, `label`, `lines` | `schema_version: 1` | [Keep indicator](../gkeep.md#keep-indicator) |
 | `bob gkeep sync` | `-f json`; `-d` previews | Where each `##` note stands: `handed_over`, `queued`, `launched`, `refused`, `withdrawn`, `waiting`, `held`, `problem`, or `failed`, with its task, agent, or reason and the mark on its title; `skipped` when the run stopped early | `schema_version: 1` | [Keep sync](../gkeep.md#sync) |
 | `bob gmail` and `bob gmail list` | `-f json` (default is `table`) | Saved threads with `turn`/`turn_since` and active body-free `archive_receipts[]` keyed by account/thread; `-a` is the complete offline snapshot. Unsafe receipts are null with `diagnostics[]`, `ok: false`; `-r` adds nullable `new_messages` and `remote_error` | `schema_version: 1` | [List](../gmail.md#list) |

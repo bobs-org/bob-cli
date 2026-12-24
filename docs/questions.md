@@ -32,6 +32,41 @@ Add the type under `types:` too. Bob warns when it is missing there, or when the
 block is broken, in `bob types list` and in captures that read task types. A broken
 `album` does not stop Bob from protecting the type.
 
+### Answer album
+
+The switch above uses `question.md` at the vault root. Its records live in
+`question/`. The album needs a [root field](records.md#root-fields) and
+two text fields. For example, this frontmatter defines all three.
+
+```yaml
+---
+parent: "[[root]]"
+type: "[[album]]"
+title: Questions
+record:
+  noun: question
+  label: Question
+  dated_notes: true
+  fields:
+    root:
+      label: Root
+      description: The area or root project the question belongs to.
+      values: root
+      required: true
+    ask:
+      label: Question
+      description: What the task asks.
+      required: true
+    answer:
+      label: Answer
+      description: The accepted answer.
+---
+```
+
+`bob albums create root` starts an album with an `area` field. A question
+album uses `root` in its place. Only one of the two can appear in a
+[root album](records.md#root-albums).
+
 ## What counts as a question task
 
 A `#task` whose *effective* type is `questions.type`. The type can come from the

@@ -7,12 +7,14 @@ tags:
 
 # Drain Google Keep into tasks
 
-This guide drains Google Keep inbox notes into `gkeep_inbox.md` as Obsidian
-tasks. A note tagged `#+name` goes to that area or project note instead; see
-[Tags](../gkeep.md#tags). A note that also has `##` starts an agent; see
-[Launch an agent from your phone](launch-an-agent-from-your-phone.md). A note is
-archived in Keep only after its current content is verified in the vault. Keep never
-deletes the note.
+Import Keep notes as tasks in `gkeep_inbox.md` or [tag them](../gkeep.md#tags)
+with `#+name` for an area or project. `bob gkeep pull` archives each note only
+after it verifies the current content in the vault. It never deletes notes or
+starts agents.
+
+To send a task to an agent, set up
+[agent sync](launch-an-agent-from-your-phone.md) before pulling. Tag the note
+with `#+name` and end the line with `##`.
 
 ## Before you start
 
@@ -94,8 +96,8 @@ new checkbox lines.
 bob gkeep pull -b /path/to/vault
 ```
 
-Confirm the command exits 0 and `bob gkeep` reports `✓ Keep inbox is clear`
-(pinned or shared notes may remain). Pictures and drawings land in `img/`
+Confirm exit 0 and check `bob gkeep` for remaining pinned, shared, or
+[agent notes](../gkeep.md#notes-for-agents). Pictures and drawings land in `img/`
 as `- ![[img/YYYYMMDD_HHMMSS_keep.jpg|400]]` bullets under their task; press
 `Z` on one to open it. A Git vault also gets a scoped commit of
 the written notes, their pictures, and import receipts. A URL-only Keep note clips into the

@@ -31,9 +31,8 @@ You need three things:
       album: question
     ```
 
-- **The album.** `question.md` is an [album](../records.md#creating-an-album) with the
-  fields `root`, `ask`, and `answer`. See [the record](../questions.md#the-record)
-  for what each one holds.
+- **The album.** Use the [answer album frontmatter](../questions.md#answer-album)
+  in `question.md`. Check for `root`, `ask`, and `answer`.
 - **The same Bob everywhere.** Update `bob` and the plugins on every computer first. An
   older `bob` closes a question without asking.
 

@@ -4,8 +4,9 @@ Bob is a CLI for an Obsidian vault that uses `#task` checkboxes and a daily
 Pomodoro ledger. Basic capture and native queries run without desktop Obsidian.
 Dashboard badges, review keymaps, and the Task Card are provided by the custom
 Bob plugins; installing the CLI alone does not install that interface.
-Ready, Next, and Pending name task statuses ("lanes"). Pending is another
-name for In Progress (`[/]`), not a waiting or Blocked state.
+Ready, Next, and In Progress are task statuses. For planning, Bob splits
+In Progress (`[/]`) into [Review](plan.md#the-review-lane) when a linked
+agent is waiting for you, and Pending for the rest.
 
 ## Install and select a vault
 
@@ -208,8 +209,9 @@ bob ready
 `bob plan` reports today's types and Task Links plus Review/Pending/Next pressure.
 `bob freshness` shows the due review queue in PRE → GMAIL → NEW → PROJECTS →
 PENDING → NEXT → RECURRING → TICKLER → ROTTEN → POST order. These are review
-groups, separate from task statuses. GMAIL gathers due tasks linked to an
-email. A visible recurring occurrence joins RECURRING when the earliest of its
+groups. GMAIL gathers due Ready email tasks and due Next or Pending tasks
+with a newer reply. Freshness treats Review as Pending. A visible
+recurring occurrence joins RECURRING when the earliest of its
 `scheduled`, `due`, and `start` dates arrives; close it with `!` so Bob writes
 the next occurrence. Recurring tasks never receive a freshness confirmation
 date (`[fresh:: YYYY-MM-DD]`, a "stamp"). An ordinary Ready task with a stamp
@@ -231,8 +233,8 @@ completion. Hidden, blocked, and future-scheduled tasks stay out.
 `bob stats` is a separate read-only glance at derived daily metrics.
 `bob types` lists remembered Pomodoro names and their stable hues.
 
-Use `bob ready NOTE` for one note's
-worklist, or `bob ready --check` to exit 3 when notes are crowded.
+`bob ready NOTE` lists one note's Ready tasks. Its “also here” line counts
+Review and Pending separately. `bob ready --check` exits 3 for crowded notes.
 
 With the review plugins enabled in Obsidian, `]s` from outside the
 queue starts at PRE when PRE is due. `[S` / `]S` cycle occupied review
@@ -345,10 +347,12 @@ The path above is illustrative; use the actual note path Bob reports.
 | --- | --- |
 | `query`, `plan`, `ready`, `freshness list`, `stats`, capture discovery, `capture-complete`, `projects list` | Read local vault state |
 | `capture-parse` | Classify the draft read-only, consulting local notebook, record, Gmail, and type metadata as needed. `--no-ref` disables URL routing only; a successful parse does not guarantee a successful write |
-| `capture-rewrite` | Rewrite the draft in memory. It does not open the vault, the clipboard, or the URL routing config |
+| `capture-rewrite` | Suggest edits without submitting the draft. Some rules read config or note metadata. Only `-C` reads the clipboard to expand `%c*` and can [save a clip](capture.md#saved-clips) outside the vault |
 | `ref find`, `ref list`, `ref show`, `ref today --dry-run`, `ref jobs [list]`, `ref migrate-tasks`, `ref migrate-zorg` without `--write` | Inspect local references, jobs, or a migration plan without vault writes |
 | `capture`, `capture-task-id`, `capture-pomodoro-name`, `projects sync`, `task reconcile`, `freshness seed`, `ref today` | Write vault notes. `URL @route` queues a reference job. `capture --dry-run` previews offline. |
-| `vault-sync`, `nightly` | Reconcile the vault with Git, including commits, merges, and pushes |
+| `questions answer`, `questions file` | Add an answer to an open task or file it as a record. Both leave the checkbox alone. [Closing with `!note:id`](questions.md#closing) can file and finish in one write |
+| `vault-sync`, `nightly` | Reconcile the vault with Git, including commits, merges, and pushes. The enrolled machine applies [queued changes](vault-git-sync.md#note-queue) during sync |
+| `conflicts`, `conflicts resolve`, `conflicts undo` | List changes set aside by sync. [Resolve and undo](conflicts.md) can change notes and the conflict journal. `resolve -d` previews an answer. `undo` takes back the last answer on this machine |
 | `task archive` | Archive task blocks and repair links; in a Git vault, commit touched files and push |
 | `task move` | Move open tasks and repair vault references; `--dry-run` previews without state changes; live Git runs sync before/after and commit touched notes; `--offline` commits locally |
 | `task reroll` | Re-roll schedules; in a Git worktree, sync before/after and commit rewritten notes; `--offline` skips sync but still commits locally |
@@ -356,7 +360,8 @@ The path above is illustrative; use the actual note path Bob reports.
 | `gcal login`, `gcal logout` | Connect or remove Bob's isolated read-only Calendar grant through gog; login reuses a readable client, checks `~/Downloads`, and guides setup when needed. It chooses browser or SSH paste sign-in automatically; `-c` and `-m` override those choices; logout prints the Google revoke URL |
 | `gcal`, `gcal list`, `gcal doctor`, `gcal calendars` | Contact Google Calendar through gog to list a day's events, diagnose setup, or list calendars; none writes the vault |
 | `gcal sync` | Contact Google Calendar, then write one day's `## Events` rows and today's MEET Task Links into the daily note and append `.bob/gcal/<host>.jsonl`; commits are left to vault-sync; `-d` prints the diff without writing |
-| `gkeep list`, `gkeep pull` | Contact Keep; `pull` writes inbox tasks or intake PDFs, commits the Keep inbox note when tasks were written unless `--no-commit`, then archives verified Keep notes unless `--no-archive`; a clips-only pull skips that commit; `pull --dry-run` still contacts Keep and does not clip. A valid note `@route` chooses a clip's parent ahead of `-P` |
+| `gkeep list`, `gkeep pull` | Inspect Keep or import tasks and URL clips. [Tags](gkeep.md#tags) can change the destination. Pull commits task imports in Git unless `--no-commit`, then archives verified notes unless `--no-archive`. `pull -d` contacts Keep without importing |
+| `gkeep sync` | With `gkeep.sync: on`, [hand eligible notes](gkeep.md#sync) tagged `#+name` and `##` to agents and optionally mark Keep titles. `sync -d` previews. Pull clears unchanged notes after launch, refusal, or withdrawal |
 | `gkeep migrate-markers`, `gkeep migrate-tasks` | Rewrite Keep task Markdown and local import evidence offline, with no Keep credentials or network. `--dry-run` previews. In a Git vault, a live run commits changed notes and import evidence unless `--no-commit` |
 | `ref create`, `ref scan`, `ref sync` | Write PDFs and reference notes. `create` can [keep a version](snapshots.md#keeping-from-bob-ref-create) before printing or request narration with `--listen`. Its dry run can fetch URLs. Full scans can run a pre-scan hook. `scan -f json` prints one report. |
 | `ref jobs run` | Fetch queued links for their stored vaults, file references or queue PDFs, and write fallback tasks in the chosen parent if clipping fails |

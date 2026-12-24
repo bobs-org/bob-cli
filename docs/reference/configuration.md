@@ -75,20 +75,19 @@ record notes: its **value is written into the vault**
 ### `agents`
 
 - `agents.folder` defaults to `agents` for [agent notes](../agents.md#species).
-- `agents.writer` names the [dispatch host](../agents.md#writer-pin). Missing or
-  mismatched pins refuse claims, anchors, dispatch updates, and refusal writes
-  with `not_writer`. Manual binds need no pin.
-- `agents.machines` is an ordered list of launch targets. Each row has `name`
-  (a lowercase slug), `label`, `color` (a palette hue: blue, orange, aqua,
-  yellow, magenta, green, violet, or red), optional `key` (one letter of the
-  name), and optional `gateway_url` (a string Bob does not parse as a URL).
-  Names and keys are unique. When the list is present, `agents.writer` must
-  name a member. A malformed list never breaks `list`, `show`, or manual
-  binds; dispatch-origin writes refuse with `config_invalid`. Absent or null
-  leaves machine addressing off.
-- `agents.evidence_link_hosts` is an exact host allowlist for renderer-owned
-  evidence links. It defaults to `[github.com]`; list host names without a
-  scheme or port. An empty list disables evidence links.
+- `agents.writer` names the [default owner](../agents.md#writer-pin).
+  A task's `sase @machine` fence can select another configured host.
+  Dispatch updates follow the claim's `dispatch_host`.
+- `agents.machines` lists hosts. Each has `name` (lowercase
+  slug), `label`, `color` (blue, orange, aqua, yellow, magenta, green,
+  violet, or red), optional `key` (one letter from the name), and optional
+  `gateway_url` (string). Names and keys are unique. The writer must appear
+  and comes first in the menu. Omitted or `null` means single-host dispatch.
+- Dispatch refuses invalid settings (`config_invalid`), an unset writer or
+  unlisted host (`not_writer`), or a listed host acting on another's request
+  (`wrong_machine`). List, show, and manual binds need no ownership.
+- `agents.evidence_link_hosts` allows exact host names without scheme or port.
+  Default `[github.com]`. An empty list disables evidence links.
 
 ### `properties` and priority windows
 
@@ -205,7 +204,7 @@ Lane caps are reported, never enforced. Invalid `plan` exits 2 in `bob plan`/`bo
 | `plan.max_ready_per_note` | Integer, 1–999 | `5` | Soft Ready lane cap per area or project note; frontmatter `ready_cap` overrides it. |
 | `plan.max_review` | Positive integer | `8` | [REVIEW lane](../plan.md#the-review-lane) cap. |
 | `plan.link_unblocked` | Boolean | `true` | Offer recovered dependents as successors after a managed close; false only recovers them. |
-| `plan.exempt` | Sequence of nonempty strings | `[PLAN]` | Themes excluded from theme and link budgets. |
+| `plan.exempt` | List of nonempty strings | `[PLAN]` | Skip links when all session names are exempt. |
 | `plan.inventory_labels` | Sequence of nonempty strings | `[LATER, MISC, NEW FEATURES, SASE]` | Labels producing an inventory warning when used as open Task types. |
 | `plan.default_type` | Single task type name, `off`, or `null` | Unset | Last type suggestion after the task field, reading rule, and note defaults; `off` and `null` disable it. A name outside `types:` still applies, producing a `default_type_not_configured` lint in `bob plan`. |
 | `plan.reading_type` | Single task type name or `off` | `READ` | Type suggested for reading tasks; `off` disables the rule. `plan.reading_theme` remains a legacy alias. Setting both is a config error. |
@@ -245,10 +244,10 @@ See [task type suggestions](../task-types.md#pt12-type-vocabulary-and-display).
 
 | Key | Type | Default | Effect |
 | --- | --- | --- | --- |
-| `questions.type` | Task type name | Unset (off) | Marks [question tasks](../questions.md). |
-| `questions.album` | Album note name, no `.md` | Required | Keeps the answers. |
+| `questions.type` | Task type name | Required | Identifies [question tasks](../questions.md) by effective type. |
+| `questions.album` | Album stem | Required | [Answer records](../questions.md#the-record) need `root` (`values: root`), `ask` and `answer` (text). |
 
-Problems warn in `bob types list` and `bob capture`.
+Omitting `questions:` disables questions. `bob types list` and capture warn about configuration problems.
 
 ### `dependencies`
 
@@ -270,8 +269,7 @@ See [task dependency links](../task-dependencies.md#14-blocks-lines).
 | `relations.merge_labels` | List of relation labels | `[]` | Merge an open source into the target on commit; capture and `bob task merge` default to `merged into` ([merge labels](../task-relations.md#21-merge-labels)). |
 
 Invalid `linked_from_*` values [warn](../task-relations.md#12-kill-switch-outputs-and-warnings)
-and default to `true`. The source owns LINKS. Parking leaves the target
-Pending (In Progress) and unlinked today.
+and default to `true`. Parking leaves the target Pending and unlinked today.
 
 `null` or missing lists are empty; non-lists warn and disable that list.
 Invalid entries skip, duplicates collapse, shared keys warn and drop, `recurred from`/`recurred to`
@@ -362,7 +360,7 @@ Flag, key, then default. See [Meeting notes](../meeting-notes.md).
 | `gkeep.target` | Vault-relative `.md` path without `..` | `gkeep_inbox.md` | Destination for tasks without a `#+name`. |
 | `gkeep.timeout_secs` | Positive integer | `300` | Adapter timeout in seconds. |
 | `gkeep.check_interval` | `Nm` or `Nh` from `5m` to `24h`, or `off` (or `false`) | `30m` | Cache age at which `bob gkeep status -r` re-checks Keep; `off` stops automatic checks. |
-| `gkeep.sync` | `off` or `on` | `off` | Whether `bob gkeep sync` hands `##` notes to agents. |
+| `gkeep.sync` | `off` or `on` | `off` | Reserve [notes tagged `#+name` and `##`](../gkeep.md#notes-for-agents) for `bob gkeep sync`. |
 | `gkeep.marks` | `off` or `on` | `on` | Whether `sync` puts [marks on titles](../gkeep.md#title-marks). |
 
 `BOB_GKEEP_ADAPTER` replaces the adapter. See the
@@ -430,8 +428,8 @@ exit 2 before mutation. See [Snoozed tasks](../snooze.md).
 
 ### `notes`
 
-`notes.servers`: [server host labels](../vault-git-sync.md#conflict-policy)
-(default none).
+`notes.servers` lists hosts that [queue dispatch edits and reading tasks](../vault-git-sync.md#note-queue)
+for the enrolled machine (default none).
 
 ### `gaps`
 
