@@ -1130,7 +1130,7 @@ fn lex_row(
         let field_start = cursor;
         let first = row[cursor..].chars().next().expect("valid UTF-8");
         let (value, end, unterminated) = if first == '"' || first == '“' {
-            scan_quoted_field(row, cursor)
+            scan_quoted_field(row, cursor, |_, _| {})
         } else {
             let mut end = cursor;
             while end < row.len() && !is_row_space(row.as_bytes()[end]) {
@@ -1165,7 +1165,50 @@ fn unterminated_quote_issue(
     )
 }
 
-fn scan_quoted_field(row: &str, start: usize) -> (String, usize, bool) {
+/// The verbatim runs of a row field: where each lies in the decoded value,
+/// and its typed bytes in `raw`. A run is as long as its typed bytes, except
+/// an escape, which is one character typed as two. `None` when `raw` does
+/// not hold the field.
+pub(crate) fn field_bytes(
+    raw: &str,
+    field: &TemplateField,
+) -> Option<Vec<(Range<usize>, Range<usize>)>> {
+    let typed = raw.get(field.range.clone())?;
+    if typed == field.value {
+        return Some(vec![(0..typed.len(), field.range.clone())]);
+    }
+    if !typed.starts_with(['"', '“']) {
+        return None;
+    }
+    let mut runs: Vec<(Range<usize>, Range<usize>)> = Vec::new();
+    let mut at = 0;
+    let (value, _, _) = scan_quoted_field(typed, 0, |c, source| {
+        let value = at..at + c.len_utf8();
+        at = value.end;
+        let source =
+            field.range.start + source.start..field.range.start + source.end;
+        match runs.last_mut() {
+            Some((kept_value, kept))
+                if kept.end == source.start
+                    && kept_value.len() == kept.len()
+                    && value.len() == source.len() =>
+            {
+                kept_value.end = value.end;
+                kept.end = source.end;
+            }
+            _ => runs.push((value, source)),
+        }
+    });
+    (value == field.value).then_some(runs)
+}
+
+/// Read one quoted field. `copied` sees each character of its value with the
+/// bytes in `row` that spell it.
+fn scan_quoted_field(
+    row: &str,
+    start: usize,
+    mut copied: impl FnMut(char, Range<usize>),
+) -> (String, usize, bool) {
     let mut value = String::new();
     let mut cursor =
         start + row[start..].chars().next().expect("quote").len_utf8();
@@ -1177,13 +1220,16 @@ fn scan_quoted_field(row: &str, start: usize) -> (String, usize, bool) {
                 let next =
                     row[next_start..].chars().next().expect("valid UTF-8");
                 if next == '"' || next == '\\' {
+                    let end = next_start + next.len_utf8();
                     value.push(next);
-                    cursor = next_start + next.len_utf8();
+                    copied(next, cursor..end);
+                    cursor = end;
                     continue;
                 }
             }
             value.push(character);
-            cursor += character.len_utf8();
+            copied(character, cursor..next_start);
+            cursor = next_start;
             continue;
         }
         if (character == '"' || character == '”')
@@ -1194,6 +1240,7 @@ fn scan_quoted_field(row: &str, start: usize) -> (String, usize, bool) {
             return (value, end, false);
         }
         value.push(character);
+        copied(character, cursor..cursor + character.len_utf8());
         cursor += character.len_utf8();
     }
     (value, row.len(), true)

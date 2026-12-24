@@ -35,7 +35,7 @@ use super::{
 use mask::{Comment, MaskedLine};
 
 /// The marker word. A note without it needs no marker work at all.
-const WORD: &str = "TODO";
+pub(crate) const WORD: &str = "TODO";
 
 /// Longest [`TodoItem::excerpt`], in characters, `…` included.
 pub(crate) const MAX_EXCERPT_CHARS: usize = 120;

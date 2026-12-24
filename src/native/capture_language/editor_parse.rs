@@ -24,6 +24,9 @@ use super::req_bullets::{
     LevelGate as ReqLevelGate, ReqHost, ReqLine,
     FREE_LEVELS as REQ_FREE_LEVELS, LIST_FREE_LEVELS as REQ_LIST_FREE_LEVELS,
 };
+use super::todo_marks::{
+    holds_marker_word, without_front, CopiedLine, CopiedSlice,
+};
 use super::tokens::*;
 use crate::native::task_tags::TaskTagCatalog;
 use crate::native::url_routing::{classify_token, RoutingEntry};
@@ -93,6 +96,9 @@ pub(super) struct LineEditorParse<'a> {
     /// source order. The task-ID post-pass reads the last entry to span
     /// the ` :id` / ` ^id` token exactly.
     pub(super) body_tokens: Vec<Token<'a>>,
+    /// Where `body` was copied from. Empty unless the line holds the word
+    /// `TODO`.
+    pub(super) copied: Vec<CopiedSlice>,
     /// A trailing-run task ID stripped before marker extraction, so the
     /// spans above never cover it. `None` on lines that take no ID.
     pub(super) stripped_task_id: Option<StrippedTaskId<'a>>,
@@ -298,22 +304,33 @@ pub(super) fn parse_editor_line_with<'a>(
         .collect();
     // A consumed `\&`/`\*`/`\$` escape leaves the visible marker in task
     // text. Priority unescaping only applies in the terminal region.
-    let body = body_tokens
-        .iter()
-        .map(|token| {
-            let text = unescape_dependency_text(
-                token.text,
-                token.start,
-                &dependencies.escapes,
-            );
-            unescape_priority_text(
-                &text,
-                Some((token.start, token.end)),
-                &markers.priority_escapes,
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(" ");
+    let keeps_source = holds_marker_word(line_text);
+    let mut copied = Vec::new();
+    let mut body = String::new();
+    for (index, token) in body_tokens.iter().enumerate() {
+        if index > 0 {
+            body.push(' ');
+        }
+        let text = unescape_dependency_text(
+            token.text,
+            token.start,
+            &dependencies.escapes,
+        );
+        let text = unescape_priority_text(
+            &text,
+            Some((token.start, token.end)),
+            &markers.priority_escapes,
+        );
+        if keeps_source {
+            // An escape only ever drops the front of its token.
+            copied.push(CopiedSlice {
+                at: body.len(),
+                start: token.end - text.len(),
+                end: token.end,
+            });
+        }
+        body.push_str(&text);
+    }
 
     // `%o:<tag>` duplicate and conflict refusals against the tags the
     // owning line already carries use its writable body, matching the vault
@@ -377,6 +394,7 @@ pub(super) fn parse_editor_line_with<'a>(
     LineEditorParse {
         body,
         body_tokens,
+        copied,
         stripped_task_id,
         marker,
         marker_text,
@@ -385,6 +403,37 @@ pub(super) fn parse_editor_line_with<'a>(
         diagnostics,
         has_destination_marker,
         dependencies,
+    }
+}
+
+/// Remember where one line's text was copied from, when the line kept that.
+fn keep_copied_line(
+    lines: &mut Vec<CopiedLine>,
+    child: Option<usize>,
+    slices: Vec<CopiedSlice>,
+) {
+    if !slices.is_empty() {
+        lines.push(CopiedLine { child, slices });
+    }
+}
+
+/// Remember the literal text a `\<` put back at the end of the item's own
+/// line, which ends at `line_end` in the draft.
+fn keep_literal_tail(item: &mut EditorItemParse, line_end: usize, tail: &str) {
+    let slice = CopiedSlice {
+        at: item.body.len() - tail.len(),
+        start: line_end - tail.len(),
+        end: line_end,
+    };
+    match item
+        .copied_lines
+        .iter_mut()
+        .find(|line| line.child.is_none())
+    {
+        Some(line) => line.slices.push(slice),
+        None => {
+            keep_copied_line(&mut item.copied_lines, None, vec![slice]);
+        }
     }
 }
 
@@ -2376,6 +2425,7 @@ pub(super) fn parse_editor_task_link_item<'a>(
             req_markers: Vec::new(),
             has_clip: false,
             sase_block: super::sase_block::SaseBlockIntent::NoEdit,
+            copied_lines: Vec::new(),
         },
         declarations: Vec::new(),
     })
@@ -2447,6 +2497,7 @@ pub(super) fn parse_editor_caret_goto_item<'a>(
             req_markers: Vec::new(),
             has_clip: false,
             sase_block: super::sase_block::SaseBlockIntent::NoEdit,
+            copied_lines: Vec::new(),
         },
         declarations: Vec::new(),
     })
@@ -2673,6 +2724,7 @@ fn whole_item_bang<'a>(
             req_markers: Vec::new(),
             has_clip: false,
             sase_block: super::sase_block::SaseBlockIntent::NoEdit,
+            copied_lines: Vec::new(),
         },
         declarations: Vec::new(),
     }
@@ -2752,6 +2804,7 @@ pub(super) fn parse_editor_parent_task_item<'a>(
             req_markers: Vec::new(),
             has_clip: false,
             sase_block: super::sase_block::SaseBlockIntent::NoEdit,
+            copied_lines: Vec::new(),
         },
         declarations: Vec::new(),
     })
@@ -2852,6 +2905,7 @@ fn parse_editor_ref_item<'a>(
                 req_markers: Vec::new(),
                 has_clip: false,
                 sase_block: super::sase_block::SaseBlockIntent::NoEdit,
+                copied_lines: Vec::new(),
             },
             declarations: Vec::new(),
         });
@@ -2937,6 +2991,7 @@ fn parse_editor_ref_item<'a>(
                 req_markers: Vec::new(),
                 has_clip: false,
                 sase_block: super::sase_block::SaseBlockIntent::NoEdit,
+                copied_lines: Vec::new(),
             },
             declarations: Vec::new(),
         });
@@ -2996,6 +3051,7 @@ fn record_editor_outcome<'a>(
             req_markers: Vec::new(),
             has_clip: false,
             sase_block: super::sase_block::SaseBlockIntent::NoEdit,
+            copied_lines: Vec::new(),
         },
         declarations: Vec::new(),
     }
@@ -3073,6 +3129,7 @@ fn notebook_editor_outcome<'a>(
             req_markers: Vec::new(),
             has_clip: false,
             sase_block: super::sase_block::SaseBlockIntent::NoEdit,
+            copied_lines: Vec::new(),
         },
         declarations: Vec::new(),
     }
@@ -3167,6 +3224,7 @@ pub(super) fn parse_editor_item_top_inner<'a>(
                     req_markers: Vec::new(),
                     has_clip: false,
                     sase_block: super::sase_block::SaseBlockIntent::NoEdit,
+                    copied_lines: Vec::new(),
                 },
                 declarations: Vec::new(),
             }
@@ -3426,12 +3484,19 @@ fn parse_editor_merge_claim<'a>(
             let mut item_parse = outcome.item;
             if !tail_literal.is_empty() {
                 if item_parse.body.trim().is_empty() {
-                    item_parse.body = tail_literal;
+                    item_parse.body = tail_literal.clone();
                 } else {
                     item_parse.body = format!(
                         "{} {}",
                         item_parse.body.trim_end(),
                         tail_literal
+                    );
+                }
+                if holds_marker_word(&tail_literal) {
+                    keep_literal_tail(
+                        &mut item_parse,
+                        parent.end,
+                        &tail_literal,
                     );
                 }
             }
@@ -4214,6 +4279,7 @@ fn empty_editor_item(
         req_markers: Vec::new(),
         has_clip: false,
         sase_block: super::sase_block::SaseBlockIntent::NoEdit,
+        copied_lines: Vec::new(),
     }
 }
 
@@ -4721,6 +4787,7 @@ fn combine_editor_target_members<'a>(
         req_markers: Vec::new(),
         has_clip: members.iter().any(|outcome| outcome.item.has_clip),
         sase_block: super::sase_block::SaseBlockIntent::NoEdit,
+        copied_lines: first.item.copied_lines.clone(),
     };
     EditorItemOutcome { item, declarations }
 }
@@ -5833,6 +5900,7 @@ pub(super) fn list_refusal_item<'a>(
             req_markers: Vec::new(),
             has_clip: false,
             sase_block: super::sase_block::SaseBlockIntent::NoEdit,
+            copied_lines: Vec::new(),
         },
         declarations: Vec::new(),
     }
@@ -6050,6 +6118,8 @@ pub(super) fn parse_editor_list_item<'a>(
     let route = Some(list.route.clone());
     let section = if notes { list.section.clone() } else { None };
     let owner_body = parent_parse.body.clone();
+    let mut copied_lines = Vec::new();
+    keep_copied_line(&mut copied_lines, None, parent_parse.copied);
     if let Some(stripped) = parent_parse.stripped_task_id {
         let token = stripped.token;
         match stripped.lex {
@@ -6345,6 +6415,11 @@ pub(super) fn parse_editor_list_item<'a>(
         // one level higher than their lexical depth, mirroring the execution
         // parser and the equivalence invariant.
         let depth = authored.depth.shallower();
+        keep_copied_line(
+            &mut copied_lines,
+            Some(line.raw.start),
+            child_parse.copied,
+        );
         sub_bullets.push(super::clip_placement::with_line_clip(
             AuthoredSubBullet {
                 body: child_parse.body,
@@ -6450,6 +6525,7 @@ pub(super) fn parse_editor_list_item<'a>(
             req_markers,
             has_clip: false,
             sase_block: super::sase_block::SaseBlockIntent::NoEdit,
+            copied_lines,
         },
         declarations,
     }
@@ -7052,6 +7128,7 @@ pub(super) fn parse_editor_item_inner<'a>(
                 req_markers: Vec::new(),
                 has_clip: false,
                 sase_block: super::sase_block::SaseBlockIntent::NoEdit,
+                copied_lines: Vec::new(),
             },
             declarations: Vec::new(),
         };
@@ -7111,6 +7188,8 @@ pub(super) fn parse_editor_item_inner<'a>(
     let caret = classify_caret_item(item, parent_line, has_clip);
 
     let mut body = parent_parse.body;
+    let mut copied_lines = Vec::new();
+    keep_copied_line(&mut copied_lines, None, parent_parse.copied);
     let mut has_local_destination = parent_parse.has_destination_marker;
     if local_destination_marker.is_none() {
         local_destination_marker = parent_parse.marker_text.clone();
@@ -7449,15 +7528,20 @@ pub(super) fn parse_editor_item_inner<'a>(
             child_task_stripped.push(child_parse.stripped_task_id.clone());
             child_task_lines.push(line_number);
             child_move_hits.push(move_hit);
+            let mut copied = child_parse.copied;
             let (child_body, drawer) = match drawer_hit {
                 Some(super::drawer_bullet::DrawerBulletHit::Escaped {
                     ..
-                }) => (
-                    super::drawer_bullet::unescape_escaped_body(
+                }) => {
+                    let body = super::drawer_bullet::unescape_escaped_body(
                         &child_parse.body,
-                    ),
-                    None,
-                ),
+                    );
+                    copied = without_front(
+                        &copied,
+                        child_parse.body.len() - body.len(),
+                    );
+                    (body, None)
+                }
                 Some(super::drawer_bullet::DrawerBulletHit::Complete {
                     selector,
                     title,
@@ -7482,6 +7566,7 @@ pub(super) fn parse_editor_item_inner<'a>(
                 });
             }
             if !empty_bullet || id_pending {
+                keep_copied_line(&mut copied_lines, Some(raw.start), copied);
                 sub_bullets.push(super::clip_placement::with_line_clip(
                     AuthoredSubBullet {
                         body: child_body,
@@ -9288,6 +9373,7 @@ pub(super) fn parse_editor_item_inner<'a>(
             req_markers,
             has_clip: seen.clip,
             sase_block: super::sase_block::SaseBlockIntent::NoEdit,
+            copied_lines,
         },
         declarations,
     }

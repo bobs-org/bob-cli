@@ -83,6 +83,7 @@ mod parse_relation;
 mod parse_reqs;
 mod parse_snooze;
 mod parse_template;
+mod parse_todo_marks;
 mod plan_budget;
 mod pomodoro_adjust;
 mod pomodoro_chain;

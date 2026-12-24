@@ -28,6 +28,7 @@ use super::{
     capture_links, capture_task_wikilinks,
     pomodoro_themes::{ThemeLookup as ThemeCatalog, ThemeRef},
     style::Styler,
+    task_todos::display::TodoMark,
     url_routing::UrlRoutingPolicy,
 };
 
@@ -765,6 +766,11 @@ struct CaptureParseResult {
     #[serde(default, skip_serializing_if = "is_false")]
     ref_listen: bool,
     spans: Vec<CaptureParseSpan>,
+    /// Every unfinished TODO in the draft, on the bytes of `input`. A layer
+    /// of its own: marks may cross `spans` and never change them. Omitted
+    /// when there is none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    todo_marks: Vec<TodoMark>,
     diagnostics: Vec<Diagnostic>,
     /// Normalized authored-child bodies (source list marker and capture
     /// markers already removed) of every valid later physical line, in
@@ -1771,6 +1777,8 @@ impl CaptureParseResult {
         stamp_merge_spans(&mut spans, &masked_sase, &close_policy);
         stamp_successor_spans(&mut spans, &masked_sase, &close_policy);
         stamp_sase_payload_sources(&mut spans, &input);
+        let todo_marks =
+            capture_language::todo_marks::draft_marks(&input, &parse.items);
         let items = parse_items(&parse.items, &parse.transfers, &record_plans);
         let record = parse
             .items
@@ -1868,6 +1876,7 @@ impl CaptureParseResult {
             ref_parent,
             ref_listen,
             spans,
+            todo_marks,
             diagnostics,
             sub_bullets: sub_bullet_bodies(&sub_bullets),
             sub_bullet_depths,
@@ -1955,6 +1964,17 @@ impl CaptureParseResult {
                 })
             })
             .collect::<Vec<_>>();
+        let todo_marks = capture_language::todo_marks::template_marks(
+            &input,
+            &masked,
+            &analysis,
+            &parsed.items,
+            expanded_rows.iter().zip(&row_parses).filter_map(
+                |(instance, parse)| {
+                    Some((instance.as_ref()?, parse.as_ref()?.items.as_slice()))
+                },
+            ),
+        );
         let mut record_intents = Vec::new();
         let mut record_rows = std::collections::HashMap::new();
         let mut record_index = 0usize;
@@ -2451,6 +2471,7 @@ impl CaptureParseResult {
             ref_parent,
             ref_listen: parsed.ref_listen,
             spans,
+            todo_marks,
             diagnostics,
             sub_bullets: sub_bullet_bodies(&sub_bullets),
             sub_bullet_depths,
@@ -7327,5 +7348,119 @@ record:
             &raw[payloads[0].start..payloads[0].end],
             format!("#agent {SASE_GMAIL_URL}")
         );
+    }
+
+    /// Each mark of `raw` as the draft spells it: its header, then the parts
+    /// of its body.
+    fn todo_marks(raw: &str) -> Vec<Vec<&str>> {
+        parse(raw)
+            .todo_marks
+            .iter()
+            .map(|mark| {
+                std::iter::once(&mark.header_range)
+                    .chain(&mark.body_ranges)
+                    .map(|[start, end]| &raw[*start..*end])
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn todo_marks_only_add_their_own_field() {
+        let contract = "Ship 🚀 TODO: pick [[host]] %o:agent\n- [ ] TODO";
+        assert!(success_json(&parse(contract)).contains(concat!(
+            r#""todo_marks":[{"header_range":[10,15],"body_ranges":[[16,20]]},"#,
+            r#"{"header_range":[45,49],"body_ranges":[]}],"diagnostics":"#
+        )));
+        // A near miss of the same length must read the same in every other
+        // field: modes, bodies, spans, diagnostics, and their ranges.
+        for raw in [
+            contract,
+            "@work+ship %sase: TODO: verify\n- TODO: b",
+            "TODO: x @wo",
+            "TODO: x &work:other < @work+ship",
+            "Ship \\< TODO: x",
+            "@work+ship\n- \\#plan TODO: x\n- [x] TODO: y",
+            "@work+ship TODO: a @work+other",
+            "@work\n- TODO: a\r\n- [ ] TODO: b %o\n  - TODO: c %zz",
+            "TODO: Ship @work^np@\n- [x] TODO: a\n- **TODO: S**\n  - b",
+            "Meet {0} TODO: ask {{x}} %t\n\n\"Zoë TODO: a\"\n“b",
+        ] {
+            let marked = json(raw);
+            let mut unmarked = marked.clone();
+            let marks = unmarked
+                .as_object_mut()
+                .expect("object")
+                .remove("todo_marks");
+            assert!(marks.is_some(), "{raw:?}");
+            let near_miss = json(&raw.replace("TODO", "TADO"));
+            assert_eq!(near_miss.get("todo_marks"), None, "{raw:?}");
+            assert_eq!(
+                unmarked.to_string(),
+                near_miss.to_string().replace("TADO", "TODO"),
+                "{raw:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn template_text_is_marked_once_where_it_is_typed() {
+        assert_eq!(
+            parse("Meet {0} TODO: ask {1} now %t\n\nAnn, a\nBo, b").todo_marks,
+            [TodoMark {
+                header_range: [9, 14],
+                body_ranges: vec![[15, 18], [23, 26]],
+                faded: false,
+            }]
+        );
+        // The text after an escaped brace keeps its place.
+        assert_eq!(
+            todo_marks("Meet {{x}} TODO: ask {{y}} {0} %t\n\na\nb"),
+            [["TODO:", "ask {{y}}"]]
+        );
+        assert_eq!(
+            todo_marks("Meet {0} %t\n- [ ] TODO\n- TODO: b\n\na\nb"),
+            [vec!["TODO"], vec!["TODO:", "b"]]
+        );
+        // Before the first row, the definition speaks for itself.
+        assert_eq!(
+            todo_marks("Meet {0} TODO: ask {1} now %t"),
+            [["TODO:", "ask", "now"]]
+        );
+    }
+
+    #[test]
+    fn template_fields_are_marked_on_their_typed_bytes() {
+        // An accent and an escape sit before the marker, inside smart quotes.
+        let raw = "Meet {0} %t\n\n“Zoë \\\" TODO: a \\\" b”\nBo";
+        assert_eq!(todo_marks(raw), [["TODO:", "a \\\" b"]]);
+        let start = raw.find("TODO:").expect("marker");
+        assert_eq!(
+            parse(raw).todo_marks[0].header_range,
+            [start, start + "TODO:".len()]
+        );
+        // Used twice in the template, typed once in the row.
+        assert_eq!(
+            todo_marks("Meet {0} and {0} %t\n\n\"TODO: a\"\n\"Bo\""),
+            [["TODO:", "a"]]
+        );
+        // Text beside the field is another place, so it stays plain.
+        assert_eq!(
+            todo_marks("Meet {0} soon %t\n\n\"TODO: a\"\n\"Bo\""),
+            [["TODO:", "a"]]
+        );
+    }
+
+    #[test]
+    fn a_template_marker_put_together_from_parts_stays_plain() {
+        for raw in [
+            "Meet {0}: ask %t\n\nTODO\nTODO",
+            "Meet TO{0}: ask %t\n\nDO\nDO",
+            "Meet TODO{0}: ask %t\n\n(bo)\n(al)",
+            // Only one row reads the literal as a marker.
+            "Meet {0}TODO: ask %t\n\n-\nx",
+        ] {
+            assert_eq!(parse(raw).todo_marks, [], "{raw:?}");
+        }
     }
 }

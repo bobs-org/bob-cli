@@ -11594,6 +11594,51 @@ Album rows also carry `title`, optional `summary` and `owner`, and `breadcrumb`.
 Human output groups them under “Notebooks” and “Record folders”. Invalid album
 claims hide only their own routes; incomplete discovery hides all record routes.
 
+### TODO marks {#parse-todo-marks}
+
+A draft with an unfinished [TODO](task-todos.md) adds `todo_marks`, one entry
+per marker in draft order. For this draft:
+
+```text
+Ship 🚀 TODO: pick [[host]] %o:agent
+- [ ] TODO
+```
+
+```json
+"todo_marks": [
+  { "header_range": [10, 15], "body_ranges": [[16, 20]] },
+  { "header_range": [45, 49], "body_ranges": [] }
+]
+```
+
+The entries have the shape that [`bob capture-pomodoros --tasks`](#discovery-commands)
+uses, but every range here is a zero-based, half-open UTF-8 byte range of the whole
+unmodified `input`. `header_range` covers the marker, and `body_ranges` the parts of
+the text after it that a client warms. A header is always one unbroken run, no range
+crosses a line break, and no two ranges overlap. The marks are a layer of their own:
+they can overlap `spans` and never change them. The key is omitted when there is no
+mark, and terminal output does not mention it.
+
+Bob reads each item as the task text it would write, under the
+[TODO contract](task-todos.md):
+
+- **Counted:** task titles on any route, in a list, or for a Pomodoro; notes,
+  requirements, checklist rows, and drawer contents, under a new or an existing
+  task; the task rows of a new project note; and a valid SASE recipe, including a
+  draft that only edits the recipe.
+- **Left plain:** drawer names, moves, section and Pomodoro notes, record and
+  notebook drafts, Work Log lines, answer rows, and an unfinished or invalid recipe.
+  A title that says only `TODO` is prose.
+
+While a marker is still being typed, the text beside it keeps its marks. A TODO on a
+finished `- [x]` row of a new project note adds `"faded": true`. Parsing never opens
+the vault for this, so a custom Tasks global filter has no effect.
+
+In a [template draft](#template-drafts), a marker in the template's own text appears
+once, and only when every row agrees on it. A marker inside a row value points at its
+typed bytes, even in a quoted value with escapes. Placeholders stay plain, and so does
+a marker that only exists once a value is filled in.
+
 ### Template drafts
 
 See [Bulk templates](#bulk-templates) for the `%t` grammar. For
