@@ -457,6 +457,118 @@ class BenchCaptureTests(unittest.TestCase):
                 lanes["dry-run-routed"][str(binary)]["argv"][-1], "@sase new task"
             )
 
+    def make_note_binary(self, path: Path, **reply) -> None:
+        """A `bob` that previews the draft's note on the card of `work.md`."""
+        path.write_text(
+            f"#!{sys.executable}\n"
+            "import json, os, pathlib, sys\n"
+            f"reply = {reply!r}\n"
+            "vault = pathlib.Path(os.environ['BOB_DIR'])\n"
+            "assert (vault / 'work.md').is_file()\n"
+            "words = sys.argv[-1].split()\n"
+            "note = ' '.join(w for w in words if w[0] not in '@-')\n"
+            "note = reply.get('note', note)\n"
+            "rows = [{'text': '- [ ] #task Ship ^ship', 'change': 'unchanged'},\n"
+            "        {'text': '\\t- *2026-12-24 10:00* — ' + note,\n"
+            "         'change': reply.get('change', 'added')}]\n"
+            "block = {'relative_target': 'work.md', 'lines': rows,\n"
+            "         'created': reply.get('created', False)}\n"
+            "print(json.dumps({'ok': True,\n"
+            "                  'task_blocks': [block] * reply.get('cards', 1)}))\n",
+            encoding="utf-8",
+        )
+        path.chmod(0o755)
+
+    def run_note_edit(self, binary: Path, *flags: str, env=None):
+        return self.run_main(
+            env or {},
+            ["-b", str(binary), "-r", "1", "-w", "0", "-o", "dry-run-note-edit"]
+            + list(flags),
+        )
+
+    def test_note_edit_lane_checks_the_card_and_reports_only_sizes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            binary = root / "bob"
+            self.make_note_binary(binary)
+            secret = "@work+ship\n- TODO: a private plan"
+            for flags in ((), ("--link-draft", secret)):
+                result, stdout, stderr = self.run_note_edit(
+                    binary, "--json", "--note-vault", "45", *flags
+                )
+                self.assertEqual(result, 0, stderr)
+                report = json.loads(stdout)
+                lane = report["lanes"]["dry-run-note-edit"][str(binary)]
+                self.assertEqual(lane["target_lines"], 45)
+                self.assertEqual((lane["card_rows"], lane["added_rows"]), (2, 1))
+                self.assertEqual(lane["argv"][-1], "<link-draft>")
+                self.assertEqual(report["drafts"]["link"], "<link-draft>")
+                for private in ("private plan", "TODO: verify", "@work"):
+                    self.assertNotIn(private, stdout)
+            result, stdout, stderr = self.run_note_edit(
+                binary, "--note-vault", "45"
+            )
+            self.assertEqual(result, 0, stderr)
+            self.assertIn("target 45 lines, card 2 rows", stdout)
+            self.assertNotIn("@work", stdout)
+
+    def test_note_edit_lane_measures_a_real_target_of_the_chosen_size(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            vault = self.make_vault(root)
+            (vault / "work.md").write_text("one\ntwo\nthree", encoding="utf-8")
+            binary = root / "bob"
+            self.make_note_binary(binary)
+            env = {"BOB_DIR": str(vault), "XDG_CACHE_HOME": str(root / "cache")}
+            draft = ("--link-draft", "@work+ship TODO: verify")
+            result, stdout, stderr = self.run_note_edit(
+                binary, "-j", "--target-lines", "3", *draft, env=env
+            )
+            self.assertEqual(result, 0, stderr)
+            lane = json.loads(stdout)["lanes"]["dry-run-note-edit"]
+            self.assertEqual(lane[str(binary)]["target_lines"], 3)
+            result, _, stderr = self.run_note_edit(
+                binary, "--target-lines", "1014", *draft, env=env
+            )
+            self.assertEqual(result, 1)
+            self.assertIn("target has 3 lines, not 1014", stderr)
+            result, _, stderr = self.run_note_edit(binary, env=env)
+            self.assertEqual(result, 1)
+            self.assertIn("needs --link-draft or --note-vault", stderr)
+
+    def test_note_edit_lane_refuses_a_preview_without_the_note(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for reply, reason in (
+                ({"note": "something else"}, "does not show the new note"),
+                ({"change": "unchanged"}, "does not show the new note"),
+                ({"created": True}, "did not preview one existing task"),
+                ({"cards": 0}, "did not preview one existing task"),
+                ({"cards": 2}, "did not preview one existing task"),
+            ):
+                binary = root / "bob"
+                self.make_note_binary(binary, **reply)
+                result, stdout, stderr = self.run_note_edit(
+                    binary, "--note-vault", "45"
+                )
+                self.assertEqual((result, stdout), (1, ""), reply)
+                self.assertIn(reason, stderr)
+            result, _, stderr = self.run_note_edit(
+                binary, "--note-vault", "45", "--link-draft", "@work+ship"
+            )
+            self.assertEqual(result, 1)
+            self.assertIn("must add a note", stderr)
+
+    def test_note_text_is_what_the_last_line_adds(self):
+        for draft, text in (
+            ("@work+ship TODO: verify", "TODO: verify"),
+            ("TODO: verify @work+ship", "TODO: verify"),
+            ("@work+ship\n- one\n- TODO: two\n", "TODO: two"),
+            ("@work+ship", ""),
+            ("", ""),
+        ):
+            self.assertEqual(bench_capture.note_text(draft), text, draft)
+
     def test_failure_summary_reads_only_the_json_error(self):
         summary = bench_capture.failure_summary
         self.assertEqual(
@@ -497,6 +609,7 @@ class BenchCaptureTests(unittest.TestCase):
             help_text,
         )
         self.assertIn("dry-run-transfer-section", help_text)
+        self.assertIn("dry-run-note-edit files the --link-draft note", help_text)
         self.assertIn("DATE and BOB_NOW are unset", help_text)
 
     def test_status_change_reports_the_command_that_caused_it(self):

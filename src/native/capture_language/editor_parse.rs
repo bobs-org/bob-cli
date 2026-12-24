@@ -407,12 +407,14 @@ pub(super) fn parse_editor_line_with<'a>(
 }
 
 /// Remember where one line's text was copied from, when the line kept that.
+/// Call it in draft order: the item's own text, then each child.
 fn keep_copied_line(
     lines: &mut Vec<CopiedLine>,
     child: Option<usize>,
     slices: Vec<CopiedSlice>,
 ) {
     if !slices.is_empty() {
+        debug_assert!(lines.last().is_none_or(|last| last.child < child));
         lines.push(CopiedLine { child, slices });
     }
 }
@@ -425,14 +427,15 @@ fn keep_literal_tail(item: &mut EditorItemParse, line_end: usize, tail: &str) {
         start: line_end - tail.len(),
         end: line_end,
     };
-    match item
-        .copied_lines
-        .iter_mut()
-        .find(|line| line.child.is_none())
-    {
-        Some(line) => line.slices.push(slice),
-        None => {
-            keep_copied_line(&mut item.copied_lines, None, vec![slice]);
+    // The item's own text comes before its children.
+    match item.copied_lines.first_mut() {
+        Some(line) if line.child.is_none() => line.slices.push(slice),
+        _ => {
+            let line = CopiedLine {
+                child: None,
+                slices: vec![slice],
+            };
+            item.copied_lines.insert(0, line);
         }
     }
 }

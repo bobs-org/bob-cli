@@ -539,6 +539,8 @@ mod tests {
             graph_scan_counts: std::collections::BTreeMap::new(),
             #[cfg(test)]
             todo_reads: Vec::new(),
+            #[cfg(test)]
+            note_opens: Vec::new(),
             record_folders: Vec::new(),
             record_files_opened: 0,
             album_files: Vec::new(),

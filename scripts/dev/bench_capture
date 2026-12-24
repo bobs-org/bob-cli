@@ -185,10 +185,22 @@ ARTICLE_LANE = CaptureLane("dry-run-article", "dry-run", "article")
 CLIP_NOW_LANE = CaptureLane(
     "rewrite-clip-now", "rewrite-clip", sigil="Fix sink %c*"
 )
+# A note filed on an existing task. Its cost follows the size of the task's
+# note, so it checks the target and the preview before it times anything.
+NOTE_EDIT_LANE = CaptureLane("dry-run-note-edit", "dry-run", "link")
+NOTE_EDIT_DRAFT = "@work+ship TODO: verify"
 LANE_BY_NAME = {
     lane.name: lane
-    for lane in (*LANES, ARTICLE_LANE, VIDEO_LANE, CLIP_NOW_LANE)
+    for lane in (
+        *LANES,
+        ARTICLE_LANE,
+        VIDEO_LANE,
+        CLIP_NOW_LANE,
+        NOTE_EDIT_LANE,
+    )
 }
+# Stands in for a controlled draft in a report, which may be shared.
+WITHHELD_DRAFT = "<link-draft>"
 # What the stub clipboard prints for the lane that reads one.
 CLIP_TEXT = "assertion failed: left == right\nat tests/cli/capture/clip.rs:88\n"
 COMMAND_TIMEOUT_SECONDS = 180
@@ -1005,6 +1017,103 @@ def discover_drafts(
     )
 
 
+def note_text(draft: str) -> str:
+    """The text that the draft's last line adds, without its target."""
+    last = (draft.strip().splitlines() or [""])[-1].strip()
+    words = last.removeprefix("- ").split()
+    return " ".join(word for word in words if not word.startswith("@"))
+
+
+def check_note_edit(
+    binary: str,
+    draft: str,
+    vault: Path,
+    env: Dict[str, str],
+    *,
+    target_lines: Optional[int],
+    expected_status: Optional[str],
+) -> Dict[str, int]:
+    """Prove that `draft` previews a new note on an existing task's card.
+
+    The sizes it returns are safe to share: they hold no name and no text.
+    """
+    expected = note_text(draft)
+    if not expected:
+        raise BenchError("--link-draft must add a note for dry-run-note-edit")
+    result, _ = invoke(
+        binary,
+        dry_run_argv(draft),
+        vault,
+        env,
+        measure=False,
+        expected_status=expected_status,
+    )
+    try:
+        blocks = json.loads(result.stdout).get("task_blocks") or []
+    except (ValueError, AttributeError) as error:
+        raise BenchError("the note edit returned invalid JSON") from error
+    if len(blocks) != 1 or blocks[0].get("created"):
+        raise BenchError("the note edit did not preview one existing task")
+    rows = blocks[0]["lines"]
+    added = [row["text"] for row in rows if row["change"] == "added"]
+    if not any(text.endswith(expected) for text in added):
+        raise BenchError("the note edit's card does not show the new note")
+    target = vault / blocks[0]["relative_target"]
+    found = len(target.read_text(encoding="utf-8").splitlines())
+    if target_lines is not None and found != target_lines:
+        raise BenchError(
+            f"the note edit's target has {found} lines, not {target_lines}"
+        )
+    return {
+        "target_lines": found,
+        "card_rows": len(rows),
+        "added_rows": len(added),
+    }
+
+
+def make_note_vault(folder: Path, lines: int) -> Dict[str, str]:
+    """Build a vault whose `work.md` has `lines` lines, nearly all of them
+    sibling tasks, and return an environment that sees nothing else."""
+    vault = folder / "vault"
+    plugin = vault / ".obsidian/plugins/obsidian-tasks-plugin"
+    plugin.mkdir(parents=True)
+    settings = {
+        "globalFilter": "#task",
+        "statusSettings": {
+            "coreStatuses": [
+                {"symbol": " ", "name": "Todo", "type": "TODO"},
+                {"symbol": "x", "name": "Done", "type": "DONE"},
+            ],
+            "customStatuses": [],
+        },
+    }
+    (plugin / "data.json").write_text(json.dumps(settings), encoding="utf-8")
+    head = [
+        "---",
+        'type: "[[area]]"',
+        "---",
+        "## Tasks",
+        "- [ ] #task Ship ^ship",
+    ]
+    siblings = [
+        f"- [ ] #task Sibling {at:05d} waits its turn with a title of an "
+        f"ordinary length for a task ^s{at:05d}"
+        for at in range(lines - len(head))
+    ]
+    (vault / "work.md").write_text(
+        "\n".join(head + siblings) + "\n", encoding="utf-8"
+    )
+    config = folder / "config.yml"
+    config.write_text("plan:\n", encoding="utf-8")
+    subprocess.run(["git", "init", "--quiet", str(vault)], check=True)
+    env = os.environ.copy()
+    env.pop("BOB_DAY_FILE", None)
+    env["BOB_DIR"] = str(vault)
+    env["BOB_CONFIG_FILE"] = str(config)
+    env["XDG_CACHE_HOME"] = str(folder / "cache")
+    return env
+
+
 def selected_lanes(values: Optional[Sequence[str]]) -> Tuple[CaptureLane, ...]:
     if not values:
         return LANES
@@ -1065,11 +1174,16 @@ def build_parser() -> argparse.ArgumentParser:
             "capture-related, capture-targets, parse-after-commit. "
             "Optional URL lanes: dry-run-article (base-compatible) and "
             "dry-run-video (requires YouTube support). "
+            "Optional note lane: dry-run-note-edit files the --link-draft note on "
+            "an existing task. Before timing, it checks that the preview shows "
+            "that task's card with the new note, and it reports the size of the "
+            "target note but never the draft. "
             "Optional clipboard lane: rewrite-clip-now expands `%c*` from a "
             "stub clipboard (requires capture-rewrite --expand-clip); your own "
             "clipboard is never read. "
             "Vault-specific ids are taken from capture-complete before timing. "
-            "--link-draft supplies a controlled draft for parse-link and dry-run-link. "
+            "--link-draft supplies a controlled draft for parse-link, dry-run-link "
+            "and dry-run-note-edit. "
             "complete-slash times Go To Tasks: `--goto tasks`, or on an older "
             "binary `/` or `\\`, whichever opens task_goto, so an A/B may time "
             "two spellings of the same rows. complete-star uses 'buy milk *' because a bare `*` is "
@@ -1129,8 +1243,27 @@ def build_parser() -> argparse.ArgumentParser:
         "--link-draft",
         metavar="DRAFT",
         help=(
-            "use this controlled draft for parse-link and dry-run-link instead of discovering a "
-            "vault-specific task id"
+            "use this controlled draft for parse-link, dry-run-link and "
+            "dry-run-note-edit instead of discovering a vault-specific task id"
+        ),
+    )
+    parser.add_argument(
+        "--note-vault",
+        type=parse_positive_int,
+        metavar="LINES",
+        help=(
+            "benchmark a throwaway vault instead of BOB_DIR: work.md has LINES "
+            "lines, nearly all sibling tasks, and --link-draft defaults to "
+            f"'{NOTE_EDIT_DRAFT}'"
+        ),
+    )
+    parser.add_argument(
+        "--target-lines",
+        type=parse_positive_int,
+        metavar="LINES",
+        help=(
+            "stop unless the note that dry-run-note-edit changes has exactly "
+            "LINES lines (default with --note-vault: its size)"
         ),
     )
     parser.add_argument(
@@ -1172,8 +1305,10 @@ def result_object(
     samples: Dict[str, Dict[str, List[Sample]]],
     command_argvs: Dict[str, Dict[str, Tuple[str, ...]]],
     drafts: DiscoveredDrafts,
+    note_edits: Dict[str, Dict[str, int]],
 ) -> Dict[str, object]:
     lanes = {}
+    withheld = drafts.link if note_edits else None
     for lane in selected:
         lane_result = {}
         for binary in binaries:
@@ -1195,8 +1330,13 @@ def result_object(
                 "samples_peak_rss_bytes": rss,
                 "samples_stdout_bytes": sizes,
                 "samples_row_count": rows,
-                "argv": list(command_argvs[lane.name][binary]),
+                "argv": [
+                    WITHHELD_DRAFT if argument == withheld else argument
+                    for argument in command_argvs[lane.name][binary]
+                ],
             }
+            if lane == NOTE_EDIT_LANE:
+                lane_result[binary].update(note_edits[binary])
         lanes[lane.name] = lane_result
     return {
         "schema_version": 1,
@@ -1215,7 +1355,7 @@ def result_object(
             "video": drafts.video,
             "article": drafts.article,
             "start": drafts.start,
-            "link": drafts.link,
+            "link": WITHHELD_DRAFT if note_edits else drafts.link,
             "rewrite": drafts.rewrite,
             "related": drafts.related,
             "star": drafts.star,
@@ -1256,6 +1396,12 @@ def format_text(results: Dict[str, object]) -> str:
                 f"rss {format_rss(int(stats['peak_rss_bytes']))}, "
                 f"{int(stats['stdout_bytes'])} bytes, "
                 f"{int(stats['row_count'])} rows"
+                + (
+                    f", target {int(stats['target_lines'])} lines, "
+                    f"card {int(stats['card_rows'])} rows"
+                    if "target_lines" in stats
+                    else ""
+                )
             )
     return "\n".join(lines)
 
@@ -1265,9 +1411,27 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parser.parse_args(argv)
     if args.runs < 1:
         parser.error("--runs must be at least 1")
+    if args.note_vault is None:
+        return run(args, os.environ.copy())
+    if args.note_vault < 5:
+        parser.error("--note-vault must be at least 5")
+    args.link_draft = args.link_draft or NOTE_EDIT_DRAFT
+    if args.target_lines is None:
+        args.target_lines = args.note_vault
+    with tempfile.TemporaryDirectory(
+        prefix="bob-cli-bench-capture-vault-"
+    ) as folder:
+        return run(args, make_note_vault(Path(folder), args.note_vault))
+
+
+def run(args: argparse.Namespace, source_env: Dict[str, str]) -> int:
     try:
         selected = selected_lanes(args.only)
-        vault_text = os.environ.get("BOB_DIR", "").strip()
+        if NOTE_EDIT_LANE in selected and not args.link_draft:
+            raise BenchError(
+                "dry-run-note-edit needs --link-draft or --note-vault"
+            )
+        vault_text = source_env.get("BOB_DIR", "").strip()
         if not vault_text:
             raise BenchError("BOB_DIR must name the tracked Bob vault")
         vault = Path(vault_text).expanduser().resolve()
@@ -1275,7 +1439,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             raise BenchError(f"BOB_DIR is not a directory: {vault}")
         initial_status = git_status(vault)
         binaries = args.bob or ["bob"]
-        source_env = os.environ.copy()
         base_env = source_env.copy()
         base_env["BOB_DIR"] = str(vault)
         base_env.pop("DATE", None)
@@ -1288,6 +1451,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         }
         command_argvs: Dict[str, Dict[str, Tuple[str, ...]]] = {}
         drafts: Optional[DiscoveredDrafts] = None
+        note_edits: Dict[str, Dict[str, int]] = {}
         for binary in binaries:
             with tempfile.TemporaryDirectory(
                 prefix="bob-cli-bench-capture-cache-"
@@ -1327,6 +1491,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     raise BenchError(
                         "binaries selected different capture drafts; benchmark "
                         "stopped before comparing unlike commands"
+                    )
+                if NOTE_EDIT_LANE in selected:
+                    note_edits[binary] = check_note_edit(
+                        binary,
+                        drafts.link,
+                        vault,
+                        run_env,
+                        target_lines=args.target_lines,
+                        expected_status=initial_status,
                     )
                 for lane in selected:
                     # Binaries may spell Go To differently for the same rows,
@@ -1382,6 +1555,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             samples,
             command_argvs,
             drafts,
+            note_edits,
         )
         if args.json:
             print(json.dumps(results, indent=2, sort_keys=True))

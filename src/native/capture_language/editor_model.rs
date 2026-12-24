@@ -985,7 +985,8 @@ pub(crate) struct EditorItemParse {
     /// A `%c` on one of this item's lines files clipboard notes.
     pub(crate) has_clip: bool,
     /// Where the kept text of each line that holds the word `TODO` sits in
-    /// the draft. Empty for an item without one.
+    /// the draft, in draft order: the item's own text, then its children.
+    /// Empty for an item without one.
     pub(crate) copied_lines: Vec<super::todo_marks::CopiedLine>,
 }
 

@@ -928,17 +928,17 @@ fn record_update_lines(
     let after_depths = block_depths(&after_refs, 0, 0..after.len());
     let mut lines =
         pair_lines(&before, &before_depths, &after, &after_depths, false);
+    let original = NoteSnapshot::new(original, settings);
+    let updated = NoteSnapshot::new(updated, settings);
     annotate_req_lines(
         &mut lines,
-        Some(ReqSnapshot {
-            contents: original,
+        Some(BlockSide {
+            note: &original,
             start: 0,
-            settings,
         }),
-        Some(ReqSnapshot {
-            contents: updated,
+        Some(BlockSide {
+            note: &updated,
             start: 0,
-            settings,
         }),
     );
     lines

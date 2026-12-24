@@ -200,7 +200,17 @@ pub(crate) fn req_line_map(
     contents: &str,
     settings: &NoteTaskSettings,
 ) -> BTreeMap<usize, ReqLineJson> {
-    note_req_forest(contents, settings)
+    let scan = note_tasks::scan(contents, settings);
+    req_line_map_in(&line_spans(contents), &scan, settings)
+}
+
+/// [`req_line_map`] over a note that is already split and scanned.
+pub(crate) fn req_line_map_in(
+    lines: &[LineSpan<'_>],
+    scan: &NoteTaskScan,
+    settings: &NoteTaskSettings,
+) -> BTreeMap<usize, ReqLineJson> {
+    forest_for_note(lines, scan, settings)
         .into_iter()
         .map(|node| {
             (

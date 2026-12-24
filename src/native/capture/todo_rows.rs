@@ -12,7 +12,8 @@
 //! pill shows once per task: the task's block has it when there is one.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    cell::LazyCell,
+    collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
 };
 
@@ -31,6 +32,8 @@ pub(super) struct StagedTodos {
 
 struct StagedNote {
     text: String,
+    /// The byte offset where each line starts.
+    starts: Vec<usize>,
     scan: NoteTaskScan,
     todos: NoteTodos,
 }
@@ -54,21 +57,27 @@ impl StagedTodos {
     fn read(
         &mut self,
         path: &Path,
-        text: String,
+        text: &str,
         scan: NoteTaskScan,
         settings: &NoteTaskSettings,
     ) -> &StagedNote {
         #[cfg(test)]
         self.reads.push(path.to_path_buf());
-        let todos = NoteTodos::read(&text, Some(&scan), settings);
-        let note = StagedNote { text, scan, todos };
+        let ends = line_spans(text).into_iter().map(|line| line.end);
+        let note = StagedNote {
+            text: text.to_owned(),
+            starts: std::iter::once(0).chain(ends).collect(),
+            todos: NoteTodos::read(text, Some(&scan), settings),
+            scan,
+        };
         self.notes
             .entry(path.to_path_buf())
             .insert_entry(note)
             .into_mut()
     }
 
-    /// The note at `path`, whose final text is `text`.
+    /// The note at `path`, whose final text is `text`. This compares all of
+    /// a known note, so ask once per note, not once per task.
     fn note(
         &mut self,
         path: &Path,
@@ -80,7 +89,7 @@ impl StagedTodos {
             return &self.notes[path];
         }
         let scan = note_tasks::scan(text, settings);
-        self.read(path, text.to_owned(), scan, settings)
+        self.read(path, text, scan, settings)
     }
 
     /// Mark the final lines of `blocks`, which are all in the note at `path`.
@@ -89,7 +98,7 @@ impl StagedTodos {
     pub(super) fn mark_blocks<'a>(
         &mut self,
         path: &Path,
-        text: String,
+        text: &str,
         scan: NoteTaskScan,
         settings: &NoteTaskSettings,
         blocks: impl Iterator<Item = &'a mut TaskBlockJson>,
@@ -125,87 +134,113 @@ impl StagedTodos {
         bob_dir: &Path,
         settings: &NoteTaskSettings,
     ) {
+        let mut by_note: BTreeMap<PathBuf, Vec<NewTask>> = BTreeMap::new();
         for task in tasks {
-            let result = &mut items[task.item].result;
-            let Some(text) = planner.staged_text(&task.note) else {
+            by_note.entry(task.note.clone()).or_default().push(task);
+        }
+        let carded = LazyCell::new(|| carded_lines(blocks, bob_dir));
+        for (path, mut tasks) in by_note {
+            let Some(text) = planner.staged_text(&path) else {
                 continue;
             };
+            let in_note = LazyCell::new(|| mentions_todo(text));
             // Without rows only the task's own line shows, but its pill also
             // counts the TODOs beneath it.
-            let relevant = if result.preview_rows.is_empty() {
-                mentions_todo(text)
-            } else {
-                result
-                    .preview_rows
-                    .iter()
-                    .any(|row| mentions_todo(&row.text))
-            };
-            if !relevant {
+            tasks.retain(|task| {
+                let rows = &items[task.item].result.preview_rows;
+                if rows.is_empty() {
+                    *in_note
+                } else {
+                    rows.iter().any(|row| mentions_todo(&row.text))
+                }
+            });
+            if tasks.is_empty() {
                 continue;
             }
-            let note = self.note(&task.note, text, settings);
-            let found = match &task.found_by {
-                FoundBy::BlockId(id) => match note.scan.by_block_id(id) {
-                    BlockIdLookup::Found(found) => Some(found),
-                    _ => None,
-                },
-                FoundBy::Line(line) => note.scan.task_at(*line),
-            };
-            let Some(found) = found else {
-                continue;
-            };
-            let first = found.line_index;
-            let block: Vec<&str> =
-                task_block_text(text, first, found.block_end)
-                    .lines()
-                    .collect();
-            // A task block already shows the pill of each task in it.
-            let carded = |line: usize| {
-                blocks.iter().any(|block| {
-                    let rows = block.lines.iter().filter(|row| is_final(row));
-                    (block.line..block.line + rows.count())
-                        .contains(&(line + 1))
-                        && bob_dir.join(&block.relative_target) == task.note
-                })
-            };
-            let pill =
-                |line: usize| note.todos.pill(line).filter(|_| !carded(line));
-            if result.preview_rows.is_empty() {
-                if block.first() == Some(&result.task_line.as_str()) {
-                    result.task_line_todos = TaskLineTodosJson {
-                        marks: note.todos.marks(first, &result.task_line),
-                        pill: pill(first),
-                    };
-                }
-                continue;
-            }
-            let rows = &mut result.preview_rows;
-            let shown: Vec<&str> =
-                rows.iter().map(|row| row.text.as_str()).collect();
-            let lines = matching_lines(&shown, &block);
-            for (row, line) in rows.iter_mut().zip(lines) {
-                if let Some(line) = line.map(|line| first + line) {
-                    row.todo_marks = note.todos.marks(line, &row.text);
-                    row.todo = pill(line);
-                }
+            let note = self.note(&path, text, settings);
+            let carded = carded.get(&path);
+            for task in tasks {
+                let result = &mut items[task.item].result;
+                note.mark_new_task(&task.found_by, result, carded);
             }
         }
     }
 }
 
+impl StagedNote {
+    /// The lines from `first` down to the byte offset `end`.
+    fn lines(&self, first: usize, end: usize) -> Vec<&str> {
+        let start = self.starts.get(first).copied();
+        let block = start.and_then(|start| self.text.get(start..end));
+        block.unwrap_or_default().lines().collect()
+    }
+
+    /// Mark the rows of one new task. `carded` has the lines that the task
+    /// blocks of this note show.
+    fn mark_new_task(
+        &self,
+        found_by: &FoundBy,
+        result: &mut CaptureItemResult,
+        carded: Option<&HashSet<usize>>,
+    ) {
+        let found = match found_by {
+            FoundBy::BlockId(id) => match self.scan.by_block_id(id) {
+                BlockIdLookup::Found(found) => Some(found),
+                _ => None,
+            },
+            FoundBy::Line(line) => self.scan.task_at(*line),
+        };
+        let Some(found) = found else {
+            return;
+        };
+        let first = found.line_index;
+        let block = self.lines(first, found.block_end);
+        // A task block already shows the pill of each task in it.
+        let pill = |line: usize| {
+            let shown = carded.is_some_and(|lines| lines.contains(&line));
+            self.todos.pill(line).filter(|_| !shown)
+        };
+        if result.preview_rows.is_empty() {
+            if block.first() == Some(&result.task_line.as_str()) {
+                result.task_line_todos = TaskLineTodosJson {
+                    marks: self.todos.marks(first, &result.task_line),
+                    pill: pill(first),
+                };
+            }
+            return;
+        }
+        let rows = &mut result.preview_rows;
+        let shown: Vec<&str> =
+            rows.iter().map(|row| row.text.as_str()).collect();
+        let lines = matching_lines(&shown, &block);
+        for (row, line) in rows.iter_mut().zip(lines) {
+            if let Some(line) = line.map(|line| first + line) {
+                row.todo_marks = self.todos.marks(line, &row.text);
+                row.todo = pill(line);
+            }
+        }
+    }
+}
+
+/// The 0-based final lines that `blocks` show, by note.
+fn carded_lines(
+    blocks: &[TaskBlockJson],
+    bob_dir: &Path,
+) -> HashMap<PathBuf, HashSet<usize>> {
+    let mut lines: HashMap<PathBuf, HashSet<usize>> = HashMap::new();
+    for block in blocks {
+        // `line` is one-based.
+        let first = block.line - 1;
+        let rows = block.lines.iter().filter(|row| is_final(row)).count();
+        let note = bob_dir.join(&block.relative_target);
+        lines.entry(note).or_default().extend(first..first + rows);
+    }
+    lines
+}
+
 /// Whether a row of a block diff is a line of the final note.
 fn is_final(row: &BlockLineJson) -> bool {
     row.change != BlockLineChange::Removed
-}
-
-/// The lines of the task on `first`, down to the byte offset `end`.
-fn task_block_text(text: &str, first: usize, end: usize) -> &str {
-    let start = text
-        .split_inclusive('\n')
-        .take(first)
-        .map(str::len)
-        .sum::<usize>();
-    text.get(start..end).unwrap_or_default()
 }
 
 /// The line of `block` that each of `rows` shows. Both start with the task's

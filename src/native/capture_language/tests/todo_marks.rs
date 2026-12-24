@@ -445,3 +445,27 @@ fn each_item_of_a_batch_reads_on_its_own() {
         ]
     );
 }
+
+#[test]
+fn every_copied_line_is_found_in_draft_order() {
+    // The parser keeps lines in order, so each lookup can be a search.
+    let raw: String = (0..300)
+        .map(|at| match at % 3 {
+            0 => format!("\n- TODO: step {at}"),
+            1 => "\n- TODO: same".to_owned(),
+            _ => "\n- no marker".to_owned(),
+        })
+        .collect();
+    for title in ["Ship it", "TODO: ship it"] {
+        let raw = format!("{title}{raw}");
+        let lines = editor(&raw).items[0].copied_lines.clone();
+        assert!(lines.is_sorted_by(|a, b| a.child < b.child), "{lines:?}");
+        let typed: Vec<_> =
+            raw.match_indices("TODO:").map(|(at, _)| at).collect();
+        let found: Vec<_> = marks(&raw)
+            .iter()
+            .map(|mark| mark.header_range[0])
+            .collect();
+        assert_eq!(found, typed);
+    }
+}

@@ -30,6 +30,9 @@ pub(crate) struct CaptureBatchPlanner {
     /// New tasks without a block ID, followed by line through every later
     /// edit of their note.
     followed_tasks: Vec<FollowedTask>,
+    /// Every note this planner read from disk, one entry per read.
+    #[cfg(test)]
+    pub(super) note_opens: Vec<PathBuf>,
 }
 
 /// Where a new task without a block ID is now.
@@ -402,10 +405,15 @@ impl CaptureBatchPlanner {
 
     /// Original and current text for an already-loaded file that exists.
     pub(super) fn loaded_texts(&self, path: &Path) -> Option<(String, String)> {
-        let index = *self.by_path.get(path)?;
-        let file = &self.files[index];
+        let (original, current) = self.loaded(path)?;
+        Some((original.to_owned(), current.to_owned()))
+    }
+
+    /// [`loaded_texts`](Self::loaded_texts) without a copy.
+    pub(super) fn loaded(&self, path: &Path) -> Option<(&str, &str)> {
+        let file = &self.files[*self.by_path.get(path)?];
         file.present
-            .then(|| (file.original.clone(), file.current.clone()))
+            .then_some((file.original.as_str(), file.current.as_str()))
     }
 
     pub(super) fn overlay_notebook_snapshot(
@@ -716,6 +724,8 @@ impl CaptureBatchPlanner {
 
         let present = path.exists();
         let original = if present {
+            #[cfg(test)]
+            self.note_opens.push(path.to_path_buf());
             read_target(path)?
         } else {
             String::new()

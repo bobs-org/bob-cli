@@ -266,6 +266,19 @@ struct ListItem {
     row: usize,
 }
 
+#[cfg(test)]
+thread_local! {
+    static STRUCTURE_PASSES: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
+/// How many times this thread has read a text's structure, for the tests
+/// that keep repeated whole-note work out of the previews.
+#[cfg(test)]
+pub(crate) fn test_structure_passes() -> usize {
+    STRUCTURE_PASSES.get()
+}
+
 impl MarkdownIndex {
     /// Structural view for readers that do not need task status or ownership.
     pub(crate) fn parse(contents: &str) -> Self {
@@ -312,6 +325,8 @@ impl MarkdownIndex {
         range: Range<usize>,
         mut visit: impl FnMut(usize, &'a str) -> bool,
     ) {
+        #[cfg(test)]
+        STRUCTURE_PASSES.set(STRUCTURE_PASSES.get() + 1);
         let mut stack: Vec<ListItem> = Vec::new();
         let mut i = range.start;
         if i == 0

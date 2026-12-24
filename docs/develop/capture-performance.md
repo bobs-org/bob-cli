@@ -77,10 +77,56 @@ adds the letter that shows every clipboard row (`Fix sink %c`).
 into two bullets. A stub prints the text, so the lane never reads your clipboard,
 and any saved clip goes to a private state folder. It runs only with `--only`,
 because an older binary has no `--expand-clip`.
+`dry-run-note-edit` files a note on an existing task, the case that
+[grows with the task's note](#time-a-note-edit-on-a-large-note). It also runs
+only with `--only`.
 `complete-record-ref` times `+` on a note in the first record album from
 `capture-complete @`. `rewrite-record-comma` times the comma alias on that
 same note. `parse-after-commit` deletes only the private copy of the drawer and relation
 caches, then runs `capture-parse`.
+
+### Time a note edit on a large note
+
+A note filed on an existing task costs more in a longer note. To repeat that
+case at a fixed size, let the bench build the vault:
+
+```bash
+scripts/dev/bench_capture --json -w 2 -r 20 -o dry-run-note-edit \
+  --note-vault 1500 -b "$(command -v bob)" -b ./target/release/bob
+```
+
+`--note-vault LINES` makes a throwaway vault whose `work.md` has that many
+lines, nearly all of them sibling tasks. It ignores `BOB_DIR`, your config, and
+your cache. The draft is `@work+ship TODO: verify`; `--link-draft` replaces it.
+For a control without a marker, use `@work+ship TADO: verify`.
+
+To time a task in the real vault, name it with `--link-draft`, and give the
+length of its note with `--target-lines`:
+
+```bash
+BOB_DIR=~/bob scripts/dev/bench_capture --json -o dry-run-note-edit \
+  --link-draft '@route+task-id TODO: verify' --target-lines 1014
+```
+
+Before it times anything, the lane previews the draft once per binary. It stops
+unless the reply has exactly one card, for an existing task, with the new note
+as an added row, in a note of the length you gave. A project's own `^prj` task
+always stops it, because that card does not show the new note. The report adds
+`target_lines`, `card_rows`, and `added_rows`, and shows `<link-draft>` in
+place of the draft, so it holds no task ID and no note text.
+
+athena, release builds, 20 runs. The base is `2f94598b8`. The candidate reads
+the structure of each note once per preview instead of once per task in it:
+
+| Lines | Base p50 / p95 (ms) | Candidate p50 / p95 (ms) | Bytes, both |
+| ---: | ---: | ---: | ---: |
+| 45 | 10.4 / 12.3 | 10.0 / 13.3 | 1691 |
+| 335 | 37.2 / 40.3 | 18.1 / 21.4 | 1691 |
+| 1,014 | 185 / 193 | 39.9 / 43.0 | 1691 |
+| 1,500 | 368 / 382 | 54.5 / 60.2 | 1691 |
+
+What is left grows with the note and not with tasks × lines: planning the edit
+still scans the whole note several times.
 
 ## Frozen Mac budgets (accept 2026-12-03)
 
@@ -286,6 +332,8 @@ compare paired relative runs.
 | CLI `draft_related_stays_under_the_debug_perf_gate` wall-clock bound | capture-related | Replaced with a wide-vault same-title smoke (bob-cli-bo) |
 | Byte-identical default JSON unless a phase adds an opt-in | all | Holds: mention vectors, reconcile parity, dry-run-link bytes identical |
 | Bench `!note:id` dry-run before/after | dry-run `!` close | Existing lanes hold by construction (no bench draft contains a whole-item `!` close, so the offer code is unreachable there and their JSON stays byte-identical); new-lane paired numbers recorded above — over +20% on debug scratch vaults by the specified per-candidate planner cost, Mac p95 owed |
+| A note edit reads its note's structure equally often with 5 and with 80 sibling tasks, opens the note once, and reads its TODOs once | dry-run-note-edit | `an_edit_costs_the_same_reads_however_many_siblings_it_has` in `capture/tests/preview_todos.rs` |
+| Many task cards, or many marked new tasks, in one note add a fixed number of structure passes | dry-run-note-edit, dry-run-routed | `many_cards_read_each_note_text_once`, `marking_many_new_tasks_adds_one_reading_of_their_note` |
 | N vs 4N work counters < ~6× | mentions (`scan_mentions_counted`), `dependency_graph_counted`, link mirror (`scan_mention_sources_counted`) | Added by the mentions phase |
 | Zero drawer-catalog loads on plain drafts | parse-plain | Added by the caches phase |
 | First parse after commit rereads only written files | parse-after-commit | Added by the caches phase |

@@ -124,6 +124,9 @@ pub(super) struct PlannedCaptureBatch {
     /// per read.
     #[cfg(test)]
     pub(super) todo_reads: Vec<PathBuf>,
+    /// The notes the planner read from disk, one entry per read.
+    #[cfg(test)]
+    pub(super) note_opens: Vec<PathBuf>,
     /// Record-catalog folders loaded while planning this batch, plus the
     /// files opened for them. Library tests use these to prove that
     /// ordinary drafts never touch the record-index path, album drafts
@@ -1966,6 +1969,8 @@ fn plan_capture_batch_once(
         ),
         read_guards: std::mem::take(&mut planner.read_guards),
         questions,
+        #[cfg(test)]
+        note_opens: std::mem::take(&mut planner.note_opens),
         text_files: planner.into_staged_files()?,
         #[cfg(test)]
         record_folders,

@@ -6,6 +6,8 @@ pub(crate) mod section_number;
 use std::collections::BTreeSet;
 
 mod fences;
+#[cfg(test)]
+pub(crate) use fences::test_structure_passes;
 pub(crate) use fences::{
     after_list_marker, closes_fence, fence_marker, fenced_lines,
     has_unclosed_fence, leading_indentation_width, opener_info_start,

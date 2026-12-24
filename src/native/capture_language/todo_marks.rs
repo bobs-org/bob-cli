@@ -317,10 +317,10 @@ fn item_marks(
 /// Where the item's own text, or the child on the line at `child`, came
 /// from.
 fn copied(item: &EditorItemParse, child: Option<usize>) -> &[CopiedSlice] {
-    item.copied_lines
-        .iter()
-        .find(|line| line.child == child)
-        .map_or(&[], |line| &line.slices)
+    let lines = &item.copied_lines;
+    lines
+        .binary_search_by_key(&child, |line| line.child)
+        .map_or(&[], |at| &lines[at].slices)
 }
 
 /// The start of a stamped note. The minute never matters here.

@@ -5,8 +5,13 @@
 //! against its final block with the same line schema, depths, and Myers
 //! pairing, so this module owns those pieces. Serialized JSON stays
 //! identical for existing consumers.
+use std::cell::OnceCell;
+
 use super::*;
-use crate::native::task_todos::display::{TodoMark, TodoPill};
+use crate::native::{
+    task_reqs::ReqLineJson,
+    task_todos::display::{TodoMark, TodoPill},
+};
 
 /// One verbatim line of a block: `text` never carries a terminator, and
 /// `before` holds the old text only on `changed` rows.
@@ -40,7 +45,7 @@ pub(super) struct BlockLineJson {
     /// byte-identical. Clients draw the diamond from this object and
     /// never infer it from `[ ]`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) req: Option<crate::native::task_reqs::ReqLineJson>,
+    pub(super) req: Option<ReqLineJson>,
     /// Drawer annotation from the recognizer: the resolved drawer's title,
     /// key, header marker, and whether the header holds no notes. Present
     /// only on drawer header lines, so unrelated output stays
@@ -237,16 +242,35 @@ pub(super) fn attach_clip_marks(
 /// headline is 0, a list item counts its parent hops to the headline, a
 /// non-list continuation line gets its parent list item's depth + 1, and
 /// a blank line is 0. Mixed tabs and spaces work because parents come
-/// from [`nearest_shallower_list_item_parent`].
+/// from [`list_item_parents`]. A caller that shows several blocks of one
+/// note reads them from its [`NoteSnapshot`] instead.
 pub(crate) fn block_depths(
     lines: &[&str],
     headline: usize,
     range: std::ops::Range<usize>,
 ) -> Vec<usize> {
-    let joined = lines.join("\n");
-    let spans = line_spans(&joined);
-    let fenced =
-        crate::native::markdown::MarkdownIndex::parse(&joined).fenced_lines();
+    let index =
+        crate::native::markdown::MarkdownIndex::parse(&lines.join("\n"));
+    let fenced = index.fenced_lines();
+    let parents = list_item_parents(lines);
+    depths_from(
+        lines,
+        headline,
+        range,
+        |line| fenced.contains(&line),
+        |line| parents[line],
+    )
+}
+
+/// [`block_depths`] from facts that are already known: whether a line is in
+/// a fence, and its parent from [`list_item_parents`].
+fn depths_from(
+    lines: &[&str],
+    headline: usize,
+    range: std::ops::Range<usize>,
+    is_fenced: impl Fn(usize) -> bool,
+    parent_of: impl Fn(usize) -> Option<usize>,
+) -> Vec<usize> {
     let mut cache = BTreeMap::new();
     cache.insert(headline, 0);
     let mut depths = Vec::with_capacity(range.len());
@@ -260,37 +284,54 @@ pub(crate) fn block_depths(
             depths.push(0);
             continue;
         }
-        if !fenced.contains(&index) && list_item_body(text).is_some() {
+        let depth = if !is_fenced(index) && list_item_body(text).is_some() {
             let mut depth = 0;
             let mut cursor = index;
-            while let Some(parent) =
-                nearest_shallower_list_item_parent(&spans, cursor)
-            {
+            while let Some(parent) = parent_of(cursor) {
                 depth += 1;
                 if parent <= headline {
                     break;
                 }
                 cursor = parent;
             }
-            cache.insert(index, depth);
-            depths.push(depth);
+            depth
         } else {
-            let parent_depth =
-                nearest_shallower_list_item_parent(&spans, index)
-                    .map(|parent| {
-                        if parent == headline {
-                            0
-                        } else {
-                            cache.get(&parent).copied().unwrap_or(0)
-                        }
-                    })
-                    .unwrap_or(0);
-            let depth = parent_depth + 1;
-            cache.insert(index, depth);
-            depths.push(depth);
-        }
+            let parent = parent_of(index);
+            let above = parent.and_then(|parent| cache.get(&parent));
+            above.copied().unwrap_or(0) + 1
+        };
+        cache.insert(index, depth);
+        depths.push(depth);
     }
     depths
+}
+
+/// [`nearest_shallower_list_item_parent`] of every line at once. A blank line
+/// has none here, because no depth asks for it.
+fn list_item_parents(lines: &[&str]) -> Vec<Option<usize>> {
+    // The list items a later line can still be under, each indented further
+    // than the one before it.
+    let mut open: Vec<(usize, usize)> = Vec::new();
+    lines
+        .iter()
+        .enumerate()
+        .map(|(index, line)| {
+            if line.trim().is_empty() {
+                return None;
+            }
+            let indent = leading_spaces_or_tabs_len(line);
+            let is_item = list_item_body(line).is_some();
+            if is_item {
+                open.truncate(open.partition_point(|(at, _)| *at < indent));
+            }
+            let above = open.partition_point(|(at, _)| *at < indent);
+            let parent = above.checked_sub(1).map(|at| open[at].1);
+            if is_item {
+                open.push((indent, index));
+            }
+            parent
+        })
+        .collect()
 }
 
 /// Pair pre-batch lines against final lines. Each `Replace` run becomes
@@ -431,88 +472,172 @@ pub(super) fn pair_lines(
     rows
 }
 
-/// Snapshot the recognizer uses for one side of a block diff: the whole
-/// note text plus the 0-based start of this block inside it.
-#[derive(Clone, Copy)]
-pub(super) struct ReqSnapshot<'a> {
-    pub(super) contents: &'a str,
-    pub(super) start: usize,
-    pub(super) settings: &'a note_tasks::NoteTaskSettings,
+/// One text of a note as its block diffs read it. However many blocks of the
+/// note a capture shows, its lines and structure are read once, and each
+/// annotation map is built once, when a block first asks for it.
+pub(super) struct NoteSnapshot<'a> {
+    pub(super) text: &'a str,
+    /// The lines a block shows, as [`str::lines`] cuts them.
+    pub(super) lines: Vec<&'a str>,
+    pub(super) scan: note_tasks::NoteTaskScan,
+    settings: &'a note_tasks::NoteTaskSettings,
+    spans: Vec<LineSpan<'a>>,
+    parents: OnceCell<Vec<Option<usize>>>,
+    reqs: OnceCell<BTreeMap<usize, ReqLineJson>>,
+    drawers: OnceCell<BTreeMap<usize, DrawerLineJson>>,
+    answers: OnceCell<BTreeMap<usize, AnswerLineJson>>,
 }
 
-/// Map of 0-based note line index → drawer annotation, built from one
-/// recognizer pass over real task and `^prj` section headers (including
-/// empty headers). Task drawers win a shared line; every other line stays
-/// unmarked. Index-keyed, so duplicate text at unrelated depths annotates
-/// deterministically.
-pub(super) fn drawer_line_map(
-    contents: &str,
-    settings: &note_tasks::NoteTaskSettings,
-) -> BTreeMap<usize, DrawerLineJson> {
-    use crate::native::capture_drawers;
-    let mut map = BTreeMap::new();
-    for header in capture_drawers::project_h2_drawers(contents) {
-        map.insert(
-            header.line_index(),
-            DrawerLineJson {
-                title: header.title,
-                key: header.key,
-                marker: header.marker,
-                empty: header.entry_count == 0,
-            },
-        );
-    }
-    let scan = note_tasks::scan(contents, settings);
-    for task in scan.tasks() {
-        for header in capture_drawers::drawers(contents, task) {
-            map.insert(
-                header.line_index(),
-                DrawerLineJson {
-                    title: header.title,
-                    key: header.key,
-                    marker: header.marker,
-                    empty: header.entry_count == 0,
-                },
-            );
+impl<'a> NoteSnapshot<'a> {
+    pub(super) fn new(
+        text: &'a str,
+        settings: &'a note_tasks::NoteTaskSettings,
+    ) -> Self {
+        Self {
+            text,
+            lines: text.lines().collect(),
+            scan: note_tasks::scan(text, settings),
+            settings,
+            spans: line_spans(text),
+            parents: OnceCell::new(),
+            reqs: OnceCell::new(),
+            drawers: OnceCell::new(),
+            answers: OnceCell::new(),
         }
     }
-    map
+
+    /// The 0-based lines of `task`'s block, from its own line through its
+    /// `block_end` byte offset.
+    pub(super) fn block_range(
+        &self,
+        task: &note_tasks::NoteTask,
+    ) -> Option<std::ops::Range<usize>> {
+        let last = self
+            .spans
+            .binary_search_by_key(&task.block_end, |line| line.end)
+            .ok()?;
+        (last >= task.line_index).then_some(task.line_index..last + 1)
+    }
+
+    /// The lines of `range`, copied for a diff.
+    pub(super) fn block(&self, range: std::ops::Range<usize>) -> Vec<String> {
+        self.lines[range]
+            .iter()
+            .map(|line| line.to_string())
+            .collect()
+    }
+
+    /// [`block_depths`] of the block on `range`, which starts at its
+    /// headline. A line above `top` is never a parent.
+    fn depths(&self, range: std::ops::Range<usize>, top: usize) -> Vec<usize> {
+        let parents =
+            self.parents.get_or_init(|| list_item_parents(&self.lines));
+        depths_from(
+            &self.lines,
+            range.start,
+            range,
+            |line| self.scan.markdown.lines[line].fence.is_some(),
+            |line| parents[line].filter(|parent| *parent >= top),
+        )
+    }
+
+    /// The depths of a block in the note as the capture leaves it.
+    pub(super) fn final_depths(
+        &self,
+        range: std::ops::Range<usize>,
+    ) -> Vec<usize> {
+        self.depths(range, 0)
+    }
+
+    /// The depths of a before-block, which counts as a text of its own: the
+    /// list items above it are not in it.
+    pub(super) fn before_depths(
+        &self,
+        range: std::ops::Range<usize>,
+    ) -> Vec<usize> {
+        let top = range.start;
+        self.depths(range, top)
+    }
+
+    fn reqs(&self) -> &BTreeMap<usize, ReqLineJson> {
+        self.reqs.get_or_init(|| {
+            crate::native::task_reqs::req_line_map_in(
+                &self.spans,
+                &self.scan,
+                self.settings,
+            )
+        })
+    }
+
+    /// Drawer annotations by 0-based line, from one recognizer pass over
+    /// real task and `^prj` section headers (including empty headers). Task
+    /// drawers win a shared line; every other line stays unmarked.
+    /// Index-keyed, so duplicate text at unrelated depths annotates
+    /// deterministically.
+    fn drawers(&self) -> &BTreeMap<usize, DrawerLineJson> {
+        use crate::native::capture_drawers::{drawers_in, project_h2_drawers};
+        self.drawers.get_or_init(|| {
+            let markdown = &self.scan.markdown;
+            let in_tasks = self
+                .scan
+                .tasks()
+                .iter()
+                .flat_map(|task| drawers_in(&self.spans, markdown, task));
+            let mut map = BTreeMap::new();
+            for header in
+                project_h2_drawers(self.text).into_iter().chain(in_tasks)
+            {
+                map.insert(
+                    header.line_index(),
+                    DrawerLineJson {
+                        title: header.title,
+                        key: header.key,
+                        marker: header.marker,
+                        empty: header.entry_count == 0,
+                    },
+                );
+            }
+            map
+        })
+    }
+
+    /// Answer annotations by 0-based line.
+    fn answers(&self) -> &BTreeMap<usize, AnswerLineJson> {
+        use crate::native::task_answer;
+        self.answers.get_or_init(|| {
+            if !task_answer::may_hold_answer(self.text) {
+                return BTreeMap::new();
+            }
+            task_answer::answer_heads(&self.lines, &self.scan)
+                .into_iter()
+                .map(|(line, text)| {
+                    let text = text.to_owned();
+                    (line, AnswerLineJson { text })
+                })
+                .collect()
+        })
+    }
 }
 
-/// Map of 0-based note line index → answer annotation, built from one
-/// recognizer pass. A note without an answer is not scanned.
-fn answer_line_map(
-    contents: &str,
-    settings: &note_tasks::NoteTaskSettings,
-) -> BTreeMap<usize, AnswerLineJson> {
-    use crate::native::task_answer;
-    if !task_answer::may_hold_answer(contents) {
-        return BTreeMap::new();
-    }
-    let lines: Vec<&str> = contents.lines().collect();
-    task_answer::answer_heads(&lines, &note_tasks::scan(contents, settings))
-        .into_iter()
-        .map(|(line, text)| {
-            let text = text.to_owned();
-            (line, AnswerLineJson { text })
-        })
-        .collect()
+/// One side of a block diff: a note, and the 0-based line where the block
+/// starts in it.
+#[derive(Clone, Copy)]
+pub(super) struct BlockSide<'a> {
+    pub(super) note: &'a NoteSnapshot<'a>,
+    pub(super) start: usize,
 }
 
 /// Give each row the annotation of the note line it shows. Unchanged, added,
-/// and changed rows use the after snapshot; removed rows use the before
-/// snapshot.
-fn annotate_lines<T: Clone>(
+/// and changed rows use the after side; removed rows use the before side.
+fn annotate_lines<'a, T: Clone + 'a>(
     lines: &mut [BlockLineJson],
-    before: Option<ReqSnapshot<'_>>,
-    after: Option<ReqSnapshot<'_>>,
-    map: impl Fn(&str, &note_tasks::NoteTaskSettings) -> BTreeMap<usize, T>,
+    before: Option<BlockSide<'a>>,
+    after: Option<BlockSide<'a>>,
+    map: impl Fn(&'a NoteSnapshot<'a>) -> &'a BTreeMap<usize, T>,
     set: impl Fn(&mut BlockLineJson, Option<T>),
 ) {
-    let side = |snapshot: Option<ReqSnapshot<'_>>| {
-        snapshot.map(|snapshot| {
-            (snapshot.start, map(snapshot.contents, snapshot.settings))
-        })
+    let side = |side: Option<BlockSide<'a>>| {
+        side.map(|side| (side.start, map(side.note)))
     };
     let (before, after) = (side(before), side(after));
     let mut before_index = 0usize;
@@ -520,8 +645,8 @@ fn annotate_lines<T: Clone>(
     for row in lines {
         let removed = row.change == BlockLineChange::Removed;
         let (side, index) = match removed {
-            true => (&before, before_index),
-            false => (&after, after_index),
+            true => (before, before_index),
+            false => (after, after_index),
         };
         if let Some((start, map)) = side {
             set(row, map.get(&(start + index)).cloned());
@@ -538,39 +663,47 @@ fn annotate_lines<T: Clone>(
 /// Fill `drawer` from the recognizer.
 pub(super) fn annotate_drawer_lines(
     lines: &mut [BlockLineJson],
-    before: Option<ReqSnapshot<'_>>,
-    after: Option<ReqSnapshot<'_>>,
-) {
-    annotate_lines(lines, before, after, drawer_line_map, |row, drawer| {
-        row.drawer = drawer;
-    });
-}
-
-/// Fill `answer` from the recognizer.
-pub(super) fn annotate_answer_lines(
-    lines: &mut [BlockLineJson],
-    before: Option<ReqSnapshot<'_>>,
-    after: Option<ReqSnapshot<'_>>,
-) {
-    annotate_lines(lines, before, after, answer_line_map, |row, answer| {
-        row.answer = answer;
-    });
-}
-
-/// Fill `req` from the recognizer. Owner done → met and owner cancelled →
-/// moot follow from the snapshots.
-pub(super) fn annotate_req_lines(
-    lines: &mut [BlockLineJson],
-    before: Option<ReqSnapshot<'_>>,
-    after: Option<ReqSnapshot<'_>>,
+    before: Option<BlockSide<'_>>,
+    after: Option<BlockSide<'_>>,
 ) {
     annotate_lines(
         lines,
         before,
         after,
-        crate::native::task_reqs::req_line_map,
-        |row, req| row.req = req,
+        NoteSnapshot::drawers,
+        |row, drawer| {
+            row.drawer = drawer;
+        },
     );
+}
+
+/// Fill `answer` from the recognizer.
+pub(super) fn annotate_answer_lines(
+    lines: &mut [BlockLineJson],
+    before: Option<BlockSide<'_>>,
+    after: Option<BlockSide<'_>>,
+) {
+    annotate_lines(
+        lines,
+        before,
+        after,
+        NoteSnapshot::answers,
+        |row, answer| {
+            row.answer = answer;
+        },
+    );
+}
+
+/// Fill `req` from the recognizer. Owner done → met and owner cancelled →
+/// moot follow from the notes themselves.
+pub(super) fn annotate_req_lines(
+    lines: &mut [BlockLineJson],
+    before: Option<BlockSide<'_>>,
+    after: Option<BlockSide<'_>>,
+) {
+    annotate_lines(lines, before, after, NoteSnapshot::reqs, |row, req| {
+        row.req = req;
+    });
 }
 
 #[cfg(test)]
@@ -662,15 +795,13 @@ mod tests {
         ];
         annotate_req_lines(
             &mut lines,
-            Some(ReqSnapshot {
-                contents: before,
+            Some(BlockSide {
+                note: &NoteSnapshot::new(before, &settings),
                 start: 0,
-                settings: &settings,
             }),
-            Some(ReqSnapshot {
-                contents: after,
+            Some(BlockSide {
+                note: &NoteSnapshot::new(after, &settings),
                 start: 0,
-                settings: &settings,
             }),
         );
         assert_eq!(
@@ -706,10 +837,9 @@ mod tests {
         annotate_req_lines(
             &mut lines,
             None,
-            Some(ReqSnapshot {
-                contents: after,
+            Some(BlockSide {
+                note: &NoteSnapshot::new(after, &settings),
                 start: 0,
-                settings: &settings,
             }),
         );
         assert_eq!(
@@ -735,10 +865,9 @@ mod tests {
         annotate_req_lines(
             &mut lines,
             None,
-            Some(ReqSnapshot {
-                contents: after,
+            Some(BlockSide {
+                note: &NoteSnapshot::new(after, &settings),
                 start: 0,
-                settings: &settings,
             }),
         );
         assert_eq!(
@@ -823,15 +952,13 @@ mod tests {
         ];
         annotate_drawer_lines(
             &mut lines,
-            Some(ReqSnapshot {
-                contents: before,
+            Some(BlockSide {
+                note: &NoteSnapshot::new(before, &settings),
                 start: 0,
-                settings: &settings,
             }),
-            Some(ReqSnapshot {
-                contents: after,
+            Some(BlockSide {
+                note: &NoteSnapshot::new(after, &settings),
                 start: 0,
-                settings: &settings,
             }),
         );
         assert_eq!(
@@ -874,10 +1001,9 @@ mod tests {
         annotate_drawer_lines(
             &mut lines,
             None,
-            Some(ReqSnapshot {
-                contents: after,
+            Some(BlockSide {
+                note: &NoteSnapshot::new(after, &settings),
                 start: 0,
-                settings: &settings,
             }),
         );
         assert_eq!(
@@ -908,10 +1034,9 @@ mod tests {
         annotate_drawer_lines(
             &mut lines,
             None,
-            Some(ReqSnapshot {
-                contents: after,
+            Some(BlockSide {
+                note: &NoteSnapshot::new(after, &settings),
                 start: 0,
-                settings: &settings,
             }),
         );
         assert_eq!(
@@ -932,7 +1057,7 @@ mod tests {
         // column-zero bullet is a sibling task, never a drawer.
         let settings = settings();
         let contents = "- [ ] #task Owner ^ex\n- NOTES\n\t- old note\n";
-        assert!(drawer_line_map(contents, &settings).is_empty());
+        assert!(NoteSnapshot::new(contents, &settings).drawers().is_empty());
     }
 
     #[test]
@@ -962,14 +1087,12 @@ mod tests {
             BlockLineChange::Removed,
             None,
         ));
-        let snapshot = |contents| {
-            Some(ReqSnapshot {
-                contents,
-                start: 0,
-                settings: &settings,
-            })
-        };
-        annotate_answer_lines(&mut lines, snapshot(before), snapshot(after));
+        let (before, after) = (
+            NoteSnapshot::new(before, &settings),
+            NoteSnapshot::new(after, &settings),
+        );
+        let side = |note| Some(BlockSide { note, start: 0 });
+        annotate_answer_lines(&mut lines, side(&before), side(&after));
         let answers: Vec<_> = lines
             .iter()
             .map(|row| row.answer.as_ref().map(|answer| answer.text.as_str()))
@@ -987,9 +1110,111 @@ mod tests {
     }
 
     #[test]
-    fn a_note_without_an_answer_is_not_scanned_for_one() {
+    fn a_note_without_an_answer_has_no_marks() {
         let settings = settings();
         let contents = "- [ ] #task Owner ^ex\n\t- A note\n";
-        assert!(answer_line_map(contents, &settings).is_empty());
+        assert!(NoteSnapshot::new(contents, &settings).answers().is_empty());
+    }
+
+    /// Every text of up to `length` lines from `shapes`.
+    fn texts(shapes: &[&str], length: usize) -> Vec<String> {
+        let mut texts = vec![String::new()];
+        let mut longest = 0;
+        for _ in 0..length {
+            let shorter = longest..texts.len();
+            longest = texts.len();
+            for at in shorter {
+                for shape in shapes {
+                    texts.push(format!("{}{shape}", texts[at]));
+                }
+            }
+        }
+        texts
+    }
+
+    const SHAPES: [&str; 8] = [
+        "- item\n",
+        "\t- tab\n",
+        "  - two\r\n",
+        "\t\t* deep\n",
+        "  text\n",
+        "\n",
+        "\t```\n",
+        "- [ ] #task T\n",
+    ];
+
+    #[test]
+    fn parents_found_in_one_pass_match_the_search_per_line() {
+        for text in texts(&SHAPES, 4) {
+            let lines: Vec<&str> = text.lines().collect();
+            let spans = line_spans(&text);
+            for (index, parent) in list_item_parents(&lines).iter().enumerate()
+            {
+                if !lines[index].trim().is_empty() {
+                    let searched =
+                        nearest_shallower_list_item_parent(&spans, index);
+                    assert_eq!(*parent, searched, "line {index}: {text:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_shared_note_gives_the_depths_of_each_block_read_alone() {
+        let settings = settings();
+        for text in texts(&SHAPES, 4) {
+            let note = NoteSnapshot::new(&text, &settings);
+            for task in note.scan.tasks() {
+                let range = note.block_range(task).expect("block");
+                let start = range.start;
+                assert_eq!(
+                    note.final_depths(range.clone()),
+                    block_depths(&note.lines, start, range.clone()),
+                    "final {start}: {text:?}"
+                );
+                assert_eq!(
+                    note.before_depths(range.clone()),
+                    block_depths(&note.lines[range.clone()], 0, 0..range.len()),
+                    "before {start}: {text:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_note_is_read_once_for_all_its_blocks() {
+        use crate::native::markdown::test_structure_passes;
+        let settings = settings();
+        let passes = |tasks: usize| {
+            let text: String = (0..tasks)
+                .map(|at| {
+                    format!(
+                        "- [ ] #task T{at} ^t{at}\n\t- [ ] req\n\t- **D**\n\
+                         \t- 🅰️ **ANSWER:** yes\n"
+                    )
+                })
+                .collect();
+            let before = test_structure_passes();
+            let note = NoteSnapshot::new(&text, &settings);
+            for task in note.scan.tasks() {
+                let range = note.block_range(task).expect("block");
+                let block = note.block(range.clone());
+                let depths = note.final_depths(range.clone());
+                let mut rows = pair_lines(&[], &[], &block, &depths, true);
+                let side = Some(BlockSide {
+                    note: &note,
+                    start: range.start,
+                });
+                annotate_req_lines(&mut rows, None, side);
+                annotate_drawer_lines(&mut rows, None, side);
+                annotate_answer_lines(&mut rows, None, side);
+                assert!(rows[1].req.is_some(), "{rows:?}");
+                assert!(rows[2].drawer.is_some(), "{rows:?}");
+                assert!(rows[3].answer.is_some(), "{rows:?}");
+            }
+            test_structure_passes() - before
+        };
+        assert_eq!(passes(2), passes(50));
+        assert!(passes(50) <= 2, "one scan, and one for the sections");
     }
 }

@@ -7,8 +7,8 @@ use super::{
     *,
 };
 use crate::native::{
-    capture::request_context::RequestScope, env::TestEnvGuard, note_tasks,
-    task_todos,
+    capture::request_context::RequestScope, env::TestEnvGuard,
+    markdown::test_structure_passes, note_tasks, task_todos,
 };
 use serde_json::{json, Value};
 use std::ffi::OsStr;
@@ -219,16 +219,47 @@ impl Fixture {
 
     /// The notes whose TODOs one preview reads.
     fn reads(&self, draft: &str) -> Vec<String> {
+        self.work(draft).todo_reads
+    }
+
+    fn work(&self, draft: &str) -> Work {
         let _scope = RequestScope::enter();
         let request = self.request(draft, true);
+        let before = test_structure_passes();
         let batch = plan_capture_batch_with_sase_blocks(&request, None)
             .unwrap_or_else(|error| panic!("{draft}: {error:?}"));
-        let relative = |note: &PathBuf| {
-            let note = note.strip_prefix(&self.vault).expect("a vault note");
-            note.display().to_string()
+        let passes = test_structure_passes() - before;
+        let relative = |notes: &[PathBuf]| {
+            let mut notes: Vec<String> = notes
+                .iter()
+                .map(|note| {
+                    let note = note.strip_prefix(&self.vault);
+                    note.expect("a vault note").display().to_string()
+                })
+                .collect();
+            notes.sort();
+            notes
         };
-        batch.todo_reads.iter().map(relative).collect()
+        Work {
+            passes,
+            opens: relative(&batch.note_opens),
+            snapshot_reads: batch.snapshot_read_counts.values().sum(),
+            todo_reads: relative(&batch.todo_reads),
+        }
     }
+}
+
+/// What planning one preview read.
+#[derive(Debug, PartialEq, Eq)]
+struct Work {
+    /// How often it took any text apart into its Markdown structure.
+    passes: usize,
+    /// The notes the planner opened, one entry per read.
+    opens: Vec<String>,
+    /// The files the relation and dependency pass opened.
+    snapshot_reads: usize,
+    /// The notes whose TODOs it read, one entry per read.
+    todo_reads: Vec<String>,
 }
 
 /// What the detector says about a note on disk.
@@ -606,7 +637,7 @@ fn each_note_is_read_at_most_once() {
     // New tasks beside a card reuse that card's reading.
     let mixed = "@work+t1\n- TODO: more\n\nNew one @work\n- TODO: x\n\n\
                  Another @job\n- TODO: y\n\nThird @job^third\n- TODO: z";
-    assert_eq!(fx.reads(mixed), ["work.md", "job.md"]);
+    assert_eq!(fx.reads(mixed), ["job.md", "work.md"]);
     // A note full of TODOs costs nothing while none of them is shown.
     assert_eq!(fx.reads("New one @work\n- a note"), [""; 0]);
     assert_eq!(fx.reads("New one @job"), [""; 0]);
@@ -614,4 +645,197 @@ fn each_note_is_read_at_most_once() {
     let marked = fx.marks(&many);
     let pills = marked.iter().filter(|row| row.ends_with(" (2)"));
     assert_eq!(pills.count(), 60);
+}
+
+#[test]
+fn an_edit_costs_the_same_reads_however_many_siblings_it_has() {
+    let work = |siblings: usize| {
+        let rows: String = (0..siblings)
+            .map(|at| {
+                format!(
+                    "- [ ] #task Sibling {at} ^s{at}\n\t- TODO: {at}\n\
+                     \t- [ ] a requirement\n\t- **Notes**\n\t\t- a note\n"
+                )
+            })
+            .collect();
+        let note = format!("{AREA}- [ ] #task Ship ^ship\n{rows}");
+        let fx = Fixture::new(&[("work.md", &note)]);
+        fx.work("@work+ship\n- TODO: verify")
+    };
+    let few = work(5);
+    assert_eq!(few, work(80));
+    assert_eq!(few.opens, ["work.md"]);
+    assert_eq!(few.todo_reads, ["work.md"]);
+}
+
+#[test]
+fn marking_many_new_tasks_adds_one_reading_of_their_note() {
+    let work = |word: &str, target: &dyn Fn(usize) -> String, count: usize| {
+        let items: Vec<String> = (0..count)
+            .map(|at| format!("New {at} {}\n- {word}: {at}", target(at)))
+            .collect();
+        let fx = Fixture::new(&[("work.md", AREA)]);
+        fx.work(&items.join("\n\n"))
+    };
+    let named = |at: usize| format!("@work^n{at}");
+    let unnamed = |_: usize| "@work".to_owned();
+    for target in [&named as &dyn Fn(usize) -> String, &unnamed] {
+        let extra = |count: usize| {
+            let (marked, plain) =
+                (work("TODO", target, count), work("TADO", target, count));
+            assert_eq!(marked.opens, ["work.md"]);
+            assert_eq!(marked.opens, plain.opens);
+            assert_eq!(marked.snapshot_reads, plain.snapshot_reads);
+            assert_eq!(marked.todo_reads, ["work.md"]);
+            assert_eq!(plain.todo_reads, [""; 0]);
+            marked.passes - plain.passes
+        };
+        assert_eq!(extra(2), extra(24));
+        assert!(extra(24) <= 2, "{}", extra(24));
+    }
+}
+
+#[test]
+fn line_endings_and_equal_lines_move_no_marks() {
+    let edit = "Ship it @work\n- TODO: same\n- TODO: same\n\n\
+                Ship more @work\n- TODO: same\n\n@work+old\n- TODO: same";
+    let old = "- [ ] #task Old ^old\n\t- TODO: same\n\t- TODO: same";
+    let expected = |fx: &Fixture| {
+        let marked = fx.marks(edit);
+        let pills: Vec<_> =
+            marked.iter().filter(|row| row.ends_with(')')).collect();
+        assert_eq!(pills, ["b0.0 (3)", "i0.0 (2)", "i1.0 (1)"], "{marked:?}");
+        let marks = marked.iter().filter(|row| row.ends_with("TODO: <same>"));
+        assert_eq!(marks.count(), 6, "{marked:?}");
+    };
+    let lf = format!("{AREA}{old}");
+    for note in [
+        lf.clone(),
+        format!("{lf}\n"),
+        lf.replace('\n', "\r\n"),
+        format!("{lf}\n").replace('\n', "\r\n"),
+    ] {
+        expected(&Fixture::new(&[("work.md", &note)]));
+    }
+    // Two tasks that are equal down to the title keep their own counts.
+    let fx = Fixture::new(&[("work.md", &lf)]);
+    let twins =
+        "Ship it @work\n- TODO: a\n- TODO: b\n\nShip it @work\n- TODO: a";
+    let json = fx.run(twins, true);
+    let mut marked = Vec::new();
+    for (at, item) in list(&json["captures"]).iter().enumerate() {
+        for (row_at, row) in list(&item["preview_rows"]).iter().enumerate() {
+            describe(&mut marked, format!("i{at}.{row_at}"), row);
+        }
+    }
+    assert_eq!(
+        marked,
+        [
+            "i0.0 (2)",
+            "i0.1 TODO: <a>",
+            "i0.2 TODO: <b>",
+            "i1.0 (1)",
+            "i1.1 TODO: <a>",
+        ]
+    );
+    // Under an open comment, only the task that closes it can count.
+    let hidden = format!("%%\n{lf}");
+    let fx = Fixture::new(&[("work.md", &hidden)]);
+    assert_eq!(fx.marks("Ship it @work\n- TODO: same"), [""; 0]);
+}
+
+#[test]
+fn a_moved_task_takes_the_marks_of_a_later_edit() {
+    let work = format!(
+        "{AREA}- [ ] #task Else ^else\n- [ ] #task Ship ^ship\n\
+         \t- TODO: pick a host\n"
+    );
+    let fx = Fixture::new(&[("work.md", &work), ("job.md", AREA)]);
+    let (json, marked) = fx.capture(
+        "New one @job\n- TODO: first\n\n@work+ship > @job\n\n\
+         @job+ship\n- TODO: and a day",
+    );
+    let block = &json["task_blocks"][0];
+    assert_eq!(block["relative_target"], "job.md", "{json}");
+    assert_eq!(block["moved_from"]["relative_target"], "work.md", "{json}");
+    assert_eq!(
+        marked,
+        [
+            "b0.0 (2)",
+            "b0.1 TODO: <pick a host>",
+            "b0.2 TODO: <and a day>",
+            "i0.0 (1)",
+            "i0.1 TODO: <first>",
+        ]
+    );
+}
+
+#[test]
+fn a_task_that_moves_into_a_notebook_fades_where_it_was() {
+    let work = format!("{AREA}- [ ] #task Ship ^ship\n\t- TODO: pick a host\n");
+    let ideas = "---\ntype: \"[[notebook]]\"\n---\n\n# Notes\n";
+    let fx = Fixture::new(&[("work.md", &work), ("ideas.md", ideas)]);
+    let (json, marked) = fx.capture("@work+ship > @ideas");
+    // The closed source keeps its marker, faded. A notebook holds no tasks,
+    // so the text it gained is plain.
+    assert_eq!(marked, ["b0.3 ~TODO: <pick a host>"], "{json}");
+    assert!(fx.read("ideas.md").contains("TODO: pick a host"), "{json}");
+    let sections = json["section_blocks"].to_string();
+    assert!(sections.contains("TODO: pick a host"), "{json}");
+    assert!(!sections.contains("todo"), "{sections}");
+}
+
+#[test]
+fn a_described_relation_changes_no_count() {
+    let work = format!("{AREA}- [ ] #task Host ^host\n\t- TODO: its own\n");
+    let sentence = "TODO: words about the label.";
+    let journal = json!({
+        "v": 1, "ts": "2026-12-22T09:00:00+00:00", "host": "apollo",
+        "kind": "relation_label.describe", "key": "part of",
+        "name": "part of", "description": sentence, "via": "test",
+    });
+    let fx = Fixture::new(&[
+        ("work.md", &work),
+        (".bob/relations/apollo.jsonl", &format!("{journal}\n")),
+    ]);
+    let (json, marked) =
+        fx.capture("Ship it @work ~work:host|\"part of\"\n- TODO: pick a day");
+    let update = &json["relation_updates"][0];
+    assert_eq!(update["label_description"], sentence, "{json}");
+    assert_eq!(marked, ["i0.0 (1)", "i0.1 TODO: <pick a day>"], "{json}");
+}
+
+#[test]
+fn bobs_warning_rows_never_count() {
+    let vectors: Value = serde_json::from_str(include_str!(
+        "../../../../tests/fixtures/task_todos/vectors.json"
+    ))
+    .expect("vectors.json parses");
+    let case = list(&vectors["cases"])
+        .iter()
+        .find(|case| case["id"] == "TT41")
+        .expect("the shared Keep warning case");
+    let lines: Vec<&str> = list(&case["source_lines"])
+        .iter()
+        .map(|line| line.as_str().expect("line"))
+        .collect();
+    let fx =
+        Fixture::new(&[("work.md", &format!("{AREA}{}\n", lines.join("\n")))]);
+    let marked = fx.marks("@work+fix\n- a note");
+    assert_eq!(marked, ["b0.0 (1)", "b0.4 TODO: <mine>"]);
+
+    for marker in ["⚠️ AGENT:", "⚠️ **GMAIL ROUTE:**", "⚠️ **KEEP ROUTE:**"]
+    {
+        let work = format!(
+            "{AREA}- [ ] #task Ship ^ship\n\t- {marker} TODO: Bob's words\n\
+             \t\t- TODO: under them\n\t- TODO: mine\n"
+        );
+        let fx = Fixture::new(&[("work.md", &work)]);
+        let marked = fx.marks("@work+ship\n- TODO: one more");
+        assert_eq!(
+            marked,
+            ["b0.0 (2)", "b0.3 TODO: <mine>", "b0.4 TODO: <one more>"],
+            "{marker}"
+        );
+    }
 }

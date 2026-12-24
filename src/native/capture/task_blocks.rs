@@ -612,53 +612,60 @@ impl TaskBlockTracker {
     }
 
     /// Re-extract every tracked parent from its final staged text and diff
-    /// it against its pre-batch bytes. One scan per tracked note; Myers
-    /// runs once per note pair.
+    /// it against its pre-batch bytes. Each note text is read once, however
+    /// many of its tasks are tracked; Myers runs once per note pair.
     pub(super) fn finish(
         self,
         planner: &CaptureBatchPlanner,
         clip_lines: &super::clip_blocks::ClipLineTracker,
         todos: &mut StagedTodos,
     ) -> Vec<TaskBlockJson> {
-        let settings = self.settings.clone();
-        let merge_origins = self.merge_origins;
-        let tracked_all = self.tracked;
-        // Group tracked blocks by target so each note scans once, carrying
-        // the global first-touch ordinal so output restores batch order
-        // rather than path order.
+        let settings = &self.settings;
+        // A moved task's before-image is in the note it came from, which can
+        // be a tracked note too.
+        let mut originals: HashMap<PathBuf, NoteSnapshot<'_>> = HashMap::new();
+        for tracked in &self.tracked {
+            let origin = tracked.origin.as_ref().map(|origin| &origin.target);
+            for path in std::iter::once(&tracked.target).chain(origin) {
+                if !originals.contains_key(path)
+                    && let Some((original, _)) = planner.loaded(path)
+                {
+                    let snapshot = NoteSnapshot::new(original, settings);
+                    originals.insert(path.clone(), snapshot);
+                }
+            }
+        }
+        // Group tracked blocks by target so each final note is read once,
+        // carrying the global first-touch ordinal so output restores batch
+        // order rather than path order.
         let mut by_target: BTreeMap<PathBuf, Vec<(usize, TrackedTaskBlock)>> =
             BTreeMap::new();
-        for (ordinal, tracked) in tracked_all.into_iter().enumerate() {
+        for (ordinal, tracked) in self.tracked.into_iter().enumerate() {
             by_target
                 .entry(tracked.target.clone())
                 .or_default()
                 .push((ordinal, tracked));
         }
         let mut ordered: Vec<(usize, TaskBlockJson)> = Vec::new();
-        let mut origin_texts: HashMap<PathBuf, String> = HashMap::new();
-        let mut origin_scans: HashMap<PathBuf, note_tasks::NoteTaskScan> =
-            HashMap::new();
         for (target, group) in by_target {
             // `group` preserves first-touch order within the note because it
             // was built by iterating `tracked` in order.
-            let Some((original, final_text)) = planner.loaded_texts(&target)
+            let (Some(original), Some((_, final_text))) =
+                (originals.get(&target), planner.loaded(&target))
             else {
                 debug_assert!(false, "tracked task note was never loaded");
                 continue;
             };
-            let orig_lines: Vec<&str> = original.lines().collect();
-            let final_lines: Vec<&str> = final_text.lines().collect();
-            let (_, new_to_old) = line_maps(&orig_lines, &final_lines);
-            let orig_scan = note_tasks::scan(&original, &settings);
-            let final_scan = note_tasks::scan(&final_text, &settings);
+            let final_note = NoteSnapshot::new(final_text, settings);
+            let (_, new_to_old) = line_maps(&original.lines, &final_note.lines);
             let first_of_note = ordered.len();
             for (ordinal, tracked) in group {
                 let Some(final_task) =
-                    final_scan.task_at(tracked.current).or_else(|| {
+                    final_note.scan.task_at(tracked.current).or_else(|| {
                         // The forwarded line should be a task; fall back to
                         // a block-ID lookup before giving up.
                         tracked.block_id.as_deref().and_then(|id| {
-                            match final_scan.by_block_id(id) {
+                            match final_note.scan.by_block_id(id) {
                                 BlockIdLookup::Found(task) => Some(task),
                                 _ => None,
                             }
@@ -672,153 +679,39 @@ impl TaskBlockTracker {
                 // line) so a block-ID fallback still reports the right
                 // block.
                 let final_line = final_task.line_index;
-                let Some(final_range) =
-                    task_block_line_range(&final_text, final_task)
+                let Some(final_range) = final_note.block_range(final_task)
                 else {
                     debug_assert!(false, "task block range missing");
                     continue;
                 };
-                let final_block = final_range
-                    .clone()
-                    .map(|index| {
-                        final_lines
-                            .get(index)
-                            .copied()
-                            .unwrap_or("")
-                            .to_string()
-                    })
-                    .collect::<Vec<_>>();
                 let final_start = final_range.start;
-                let final_depths =
-                    block_depths(&final_lines, final_line, final_range.clone());
-                // Map the final task line back to the original.
-                let (before_block, before_start, created, before_note) =
-                    if let Some(origin) = tracked.origin.as_ref() {
-                        let origin_note = origin_texts
-                            .entry(origin.target.clone())
-                            .or_insert_with(|| {
-                                planner
-                                    .loaded_texts(&origin.target)
-                                    .map(|(original, _)| original)
-                                    .unwrap_or_default()
-                            })
-                            .clone();
-                        let scan = origin_scans
-                            .entry(origin.target.clone())
-                            .or_insert_with(|| {
-                                note_tasks::scan(&origin_note, &settings)
-                            });
-                        let (before, start) =
-                            match scan.by_block_id(&origin.block_id) {
-                                BlockIdLookup::Found(task) => {
-                                    task_block_line_range(&origin_note, task)
-                                        .map(|range| {
-                                            let start = range.start;
-                                            let lines = origin_note
-                                                .lines()
-                                                .skip(range.start)
-                                                .take(range.len())
-                                                .map(str::to_string)
-                                                .collect::<Vec<_>>();
-                                            (lines, start)
-                                        })
-                                }
-                                _ => None,
-                            }
-                            .unwrap_or_else(|| (Vec::new(), 0));
-                        (before, start, false, origin_note)
-                    } else {
-                        match new_to_old.get(&final_line) {
-                            Some(mapped) => {
-                                match orig_scan.task_at(*mapped) {
-                                    Some(orig_task) => {
-                                        match task_block_line_range(
-                                            &original, orig_task,
-                                        ) {
-                                            Some(range) => {
-                                                let start = range.start;
-                                                let before = range
-                                                    .map(|index| {
-                                                        orig_lines
-                                                            .get(index)
-                                                            .copied()
-                                                            .unwrap_or("")
-                                                            .to_string()
-                                                    })
-                                                    .collect::<Vec<_>>();
-                                                (
-                                                    before,
-                                                    start,
-                                                    false,
-                                                    original.clone(),
-                                                )
-                                            }
-                                            None => {
-                                                debug_assert!(
-                                            false,
-                                            "original task block range missing"
-                                        );
-                                                continue;
-                                            }
-                                        }
-                                    }
-                                    None => {
-                                        // Mapped to a non-task line: try the
-                                        // block-ID / identical fallbacks below.
-                                        match resolve_unmapped_before(
-                                            &original,
-                                            &orig_lines,
-                                            &orig_scan,
-                                            &final_lines,
-                                            final_line,
-                                            tracked.block_id.as_deref(),
-                                        ) {
-                                            Some((before, start, created)) => (
-                                                before,
-                                                start,
-                                                created,
-                                                original.clone(),
-                                            ),
-                                            None => {
-                                                debug_assert!(
-                                            false,
-                                            "mapped task line is not a task"
-                                        );
-                                                continue;
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            None => {
-                                match resolve_unmapped_before(
-                                    &original,
-                                    &orig_lines,
-                                    &orig_scan,
-                                    &final_lines,
-                                    final_line,
-                                    tracked.block_id.as_deref(),
-                                ) {
-                                    Some((before, start, created)) => (
-                                        before,
-                                        start,
-                                        created,
-                                        original.clone(),
-                                    ),
-                                    None => continue,
-                                }
-                            }
-                        }
-                    };
-                let before_refs =
-                    before_block.iter().map(String::as_str).collect::<Vec<_>>();
-                let before_depths = if created || before_block.is_empty() {
-                    Vec::new()
-                } else {
-                    // The before-block starts at its task line, so the
-                    // headline index is always 0 in the sliced block.
-                    block_depths(&before_refs, 0, 0..before_block.len())
+                let final_block = final_note.block(final_range.clone());
+                let final_depths = final_note.final_depths(final_range);
+                let before = match tracked.origin.as_ref() {
+                    Some(origin) => BeforeBlock::moved(
+                        originals.get(&origin.target),
+                        &origin.block_id,
+                    ),
+                    None => BeforeBlock::in_place(
+                        original,
+                        &final_note,
+                        new_to_old.get(&final_line).copied(),
+                        final_line,
+                        tracked.block_id.as_deref(),
+                    ),
                 };
+                let Some(BeforeBlock { side, created }) = before else {
+                    continue;
+                };
+                let (before_block, before_depths) = side
+                    .as_ref()
+                    .map(|(note, range)| {
+                        (
+                            note.block(range.clone()),
+                            note.before_depths(range.clone()),
+                        )
+                    })
+                    .unwrap_or_default();
                 let mut lines = pair_lines(
                     &before_block,
                     &before_depths,
@@ -831,7 +724,7 @@ impl TaskBlockTracker {
                 // Only lines actually landed from a merge are in the map;
                 // T's own rows, mirrors, tombstones, and Pomodoro lines
                 // stay without an origin. Deterministic for duplicate text.
-                if let Some(origins) = merge_origins.get(&target) {
+                if let Some(origins) = self.merge_origins.get(&target) {
                     let mut final_index = 0usize;
                     for row in lines.iter_mut() {
                         if row.change == BlockLineChange::Removed {
@@ -855,28 +748,17 @@ impl TaskBlockTracker {
                 // read the before note, every other row the final note.
                 // Pomodoro and record previews share this line model but
                 // never mark non-task headings.
-                let before_snapshot = (!created && !before_block.is_empty())
-                    .then_some(ReqSnapshot {
-                        contents: &before_note,
-                        start: before_start,
-                        settings: &settings,
-                    });
-                let after_snapshot = Some(ReqSnapshot {
-                    contents: &final_text,
-                    start: final_start,
-                    settings: &settings,
+                let before_side = side.map(|(note, range)| BlockSide {
+                    note,
+                    start: range.start,
                 });
-                annotate_req_lines(&mut lines, before_snapshot, after_snapshot);
-                annotate_drawer_lines(
-                    &mut lines,
-                    before_snapshot,
-                    after_snapshot,
-                );
-                annotate_answer_lines(
-                    &mut lines,
-                    before_snapshot,
-                    after_snapshot,
-                );
+                let after_side = Some(BlockSide {
+                    note: &final_note,
+                    start: final_start,
+                });
+                annotate_req_lines(&mut lines, before_side, after_side);
+                annotate_drawer_lines(&mut lines, before_side, after_side);
+                annotate_answer_lines(&mut lines, before_side, after_side);
                 ordered.push((
                     ordinal,
                     TaskBlockJson {
@@ -902,8 +784,8 @@ impl TaskBlockTracker {
             todos.mark_blocks(
                 &target,
                 final_text,
-                final_scan,
-                &settings,
+                final_note.scan,
+                settings,
                 ordered[first_of_note..].iter_mut().map(|(_, block)| block),
             );
         }
@@ -912,65 +794,115 @@ impl TaskBlockTracker {
     }
 }
 
-/// Resolve the before-block for a final task line with no whole-note
-/// mapping: a missing block ID means the parent was created by this
-/// batch; otherwise prefer the block-ID task, falling back to the
-/// nearest identical task line. `None` means skip the block.
-fn resolve_unmapped_before(
-    original: &str,
-    orig_lines: &[&str],
-    orig_scan: &note_tasks::NoteTaskScan,
-    final_lines: &[&str],
-    final_line: usize,
-    block_id: Option<&str>,
-) -> Option<(Vec<String>, usize, bool)> {
-    if let Some(id) = block_id {
-        match orig_scan.by_block_id(id) {
-            BlockIdLookup::Missing => return Some((Vec::new(), 0, true)),
-            BlockIdLookup::Found(task) => {
-                let Some(range) = task_block_line_range(original, task) else {
-                    debug_assert!(false, "original task block range missing");
-                    return None;
-                };
-                let start = range.start;
-                let before = range
-                    .map(|index| {
-                        orig_lines.get(index).copied().unwrap_or("").to_string()
-                    })
-                    .collect::<Vec<_>>();
-                return Some((before, start, false));
-            }
-            BlockIdLookup::Duplicate(_) | BlockIdLookup::NotATask { .. } => {
-                // Fall through to the identical-bytes search.
-            }
-        }
+/// What a tracked task looked like before the batch.
+struct BeforeBlock<'a> {
+    /// The note and the block's lines in it. A task without one is all new.
+    side: Option<(&'a NoteSnapshot<'a>, std::ops::Range<usize>)>,
+    created: bool,
+}
+
+impl<'a> BeforeBlock<'a> {
+    const CREATED: Self = Self {
+        side: None,
+        created: true,
+    };
+
+    /// `task`'s block in `note`.
+    fn of(
+        note: &'a NoteSnapshot<'a>,
+        task: &note_tasks::NoteTask,
+    ) -> Option<Self> {
+        let range = note.block_range(task);
+        debug_assert!(range.is_some(), "original task block range missing");
+        Some(Self {
+            side: Some((note, range?)),
+            created: false,
+        })
     }
-    let wanted = final_lines.get(final_line).copied();
-    let Some(found) =
-        find_moved_task_line(wanted, orig_lines, orig_scan, final_line)
-    else {
-        // An ID-less line with no pre-image is a task this batch
-        // created (dependency captures report new dependents without a
-        // user-authored ID): empty before, created after.
-        if block_id.is_none() {
-            return Some((Vec::new(), 0, true));
+
+    /// The before-image of a task that moved here from `source`. The move
+    /// explains it even when its old lines are not found.
+    fn moved(
+        source: Option<&'a NoteSnapshot<'a>>,
+        block_id: &str,
+    ) -> Option<Self> {
+        let side = source.and_then(|note| {
+            let BlockIdLookup::Found(task) = note.scan.by_block_id(block_id)
+            else {
+                return None;
+            };
+            Some((note, note.block_range(task)?))
+        });
+        Some(Self {
+            side,
+            created: false,
+        })
+    }
+
+    /// The before-image of the task on `final_line`, which `mapped` is in the
+    /// original when the whole-note diff kept the line. `None` means skip the
+    /// block.
+    fn in_place(
+        original: &'a NoteSnapshot<'a>,
+        final_note: &NoteSnapshot<'_>,
+        mapped: Option<usize>,
+        final_line: usize,
+        block_id: Option<&str>,
+    ) -> Option<Self> {
+        if let Some(task) = mapped.and_then(|line| original.scan.task_at(line))
+        {
+            return Self::of(original, task);
         }
-        debug_assert!(false, "task block has no before match");
-        return None;
-    };
-    let Some(orig_task) = orig_scan.task_at(found) else {
-        debug_assert!(false, "identical task line is not a task");
-        return None;
-    };
-    let Some(range) = task_block_line_range(original, orig_task) else {
-        debug_assert!(false, "original task block range missing");
-        return None;
-    };
-    let start = range.start;
-    let before = range
-        .map(|index| orig_lines.get(index).copied().unwrap_or("").to_string())
-        .collect::<Vec<_>>();
-    Some((before, start, false))
+        let wanted = final_note.lines.get(final_line).copied();
+        let before = Self::unmapped(original, wanted, final_line, block_id);
+        debug_assert!(
+            before.is_some() || mapped.is_none(),
+            "mapped task line is not a task"
+        );
+        before
+    }
+
+    /// The before-image of a task line with no whole-note mapping: a missing
+    /// block ID means the parent was created by this batch; otherwise prefer
+    /// the block-ID task, falling back to the nearest identical task line.
+    /// `None` means skip the block.
+    fn unmapped(
+        original: &'a NoteSnapshot<'a>,
+        wanted: Option<&str>,
+        final_line: usize,
+        block_id: Option<&str>,
+    ) -> Option<Self> {
+        if let Some(id) = block_id {
+            match original.scan.by_block_id(id) {
+                BlockIdLookup::Missing => return Some(Self::CREATED),
+                BlockIdLookup::Found(task) => return Self::of(original, task),
+                BlockIdLookup::Duplicate(_)
+                | BlockIdLookup::NotATask { .. } => {
+                    // Fall through to the identical-bytes search.
+                }
+            }
+        }
+        let Some(found) = find_moved_task_line(
+            wanted,
+            &original.lines,
+            &original.scan,
+            final_line,
+        ) else {
+            // An ID-less line with no pre-image is a task this batch
+            // created (dependency captures report new dependents without a
+            // user-authored ID): empty before, created after.
+            if block_id.is_none() {
+                return Some(Self::CREATED);
+            }
+            debug_assert!(false, "task block has no before match");
+            return None;
+        };
+        let Some(task) = original.scan.task_at(found) else {
+            debug_assert!(false, "identical task line is not a task");
+            return None;
+        };
+        Self::of(original, task)
+    }
 }
 
 /// Carry the refs to `target`'s tasks without a block ID through one more
@@ -1019,37 +951,6 @@ fn find_moved_task_line(
         .map(|task| task.line_index)
         .filter(|index| other_lines.get(*index).copied() == Some(wanted))
         .min_by_key(|index| index.abs_diff(hint))
-}
-
-/// Line range (0-based, end-exclusive) of a task's block in `contents`,
-/// from the task line through its `block_end` byte offset.
-fn task_block_line_range(
-    contents: &str,
-    task: &note_tasks::NoteTask,
-) -> Option<std::ops::Range<usize>> {
-    let mut end = 0usize;
-    let mut line_ends = Vec::new();
-    for segment in contents.split_inclusive('\n') {
-        end += segment.len();
-        line_ends.push(end);
-    }
-    // A file without a trailing newline leaves a final segment without
-    // `\n` in the loop above only when it contains `\n`; handle the
-    // trailing unterminated line the same way `note_lines` does.
-    if contents.is_empty() {
-        return None;
-    }
-    if !contents.ends_with('\n') && !line_ends.iter().any(|_| false) {
-        // split_inclusive already yielded the trailing segment, so the
-        // ends above are complete; this branch only documents parity.
-    }
-    let last = line_ends
-        .iter()
-        .position(|line_end| *line_end == task.block_end)?;
-    if last < task.line_index {
-        return None;
-    }
-    Some(task.line_index..last + 1)
 }
 
 /// One parent task in its final state, at batch level.
@@ -1199,8 +1100,10 @@ impl SectionBlockTracker {
                 capture_drawers::project_h2_drawers(&original);
             let final_drawers =
                 capture_drawers::project_h2_drawers(&final_text);
-            let original_lines: Vec<&str> = original.lines().collect();
-            let final_lines: Vec<&str> = final_text.lines().collect();
+            let original_note = NoteSnapshot::new(&original, &self.settings);
+            let final_note = NoteSnapshot::new(&final_text, &self.settings);
+            let original_lines = &original_note.lines;
+            let final_lines = &final_note.lines;
             for tracked in group {
                 let Some(final_range) =
                     tracked.lines(&final_text, &final_drawers)
@@ -1220,7 +1123,7 @@ impl SectionBlockTracker {
                     .collect::<Vec<_>>();
                 let final_start = final_range.start;
                 let final_depths =
-                    block_depths(&final_lines, final_start, final_range);
+                    block_depths(final_lines, final_start, final_range);
                 let before_range = tracked.lines(&original, &original_drawers);
                 let created = before_range.is_none();
                 let before_start =
@@ -1255,18 +1158,15 @@ impl SectionBlockTracker {
                     final_start,
                     clip_lines.marks_for(&target),
                 );
-                let before_snapshot = (!created).then_some(ReqSnapshot {
-                    contents: &original,
-                    start: before_start,
-                    settings: &self.settings,
-                });
                 annotate_req_lines(
                     &mut lines,
-                    before_snapshot,
-                    Some(ReqSnapshot {
-                        contents: &final_text,
+                    (!created).then_some(BlockSide {
+                        note: &original_note,
+                        start: before_start,
+                    }),
+                    Some(BlockSide {
+                        note: &final_note,
                         start: final_start,
-                        settings: &self.settings,
                     }),
                 );
                 ordered.push((
@@ -1443,11 +1343,10 @@ mod tests {
         let contents = "- [ ] #task A ^a\n\t- child\n\t- 🗓️ **SCHEDULE LOG**\n";
         let dir = tempfile::tempdir().expect("tempdir");
         let vault = write_vault(&dir, &[("sase.md", contents)]);
-        let scan =
-            note_tasks::scan(contents, &note_tasks::read_settings(&vault));
-        let task = scan.task_at(0).expect("task");
-        let range = task_block_line_range(contents, task).expect("range");
-        assert_eq!(range, 0..3);
+        let settings = note_tasks::read_settings(&vault);
+        let note = NoteSnapshot::new(contents, &settings);
+        let task = note.scan.task_at(0).expect("task");
+        assert_eq!(note.block_range(task), Some(0..3));
     }
 
     #[test]
@@ -1805,6 +1704,78 @@ mod tests {
         assert_eq!(block.lines[1].change, BlockLineChange::Unchanged);
         assert_eq!(block.lines[2].change, BlockLineChange::Added);
         let _ = target;
+    }
+
+    #[test]
+    fn many_cards_read_each_note_text_once() {
+        use crate::native::markdown::test_structure_passes;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let settings = note_tasks::read_settings(dir.path());
+        let task = |at: usize| {
+            format!("- [ ] #task T{at} ^t{at}\n\t- **Notes**\n\t\t- old\n")
+        };
+        // Every third card moved here from another note.
+        let is_moved = |at: usize| at % 3 == 2;
+        let passes = |cards: usize| {
+            let (home, source) =
+                (dir.path().join("home.md"), dir.path().join("source.md"));
+            let part = |moved: bool| -> String {
+                (0..cards)
+                    .filter(|at| is_moved(*at) == moved)
+                    .map(task)
+                    .collect()
+            };
+            std::fs::write(&home, part(false)).expect("write home");
+            std::fs::write(&source, part(true)).expect("write source");
+            let mut planner = CaptureBatchPlanner::default();
+            planner.ensure_loaded(&home).expect("load home");
+            planner.ensure_loaded(&source).expect("load source");
+            let text: String = (0..cards)
+                .map(|at| format!("{}\t- TODO: new {at}\n", task(at)))
+                .collect();
+            planner.stage(&home, text).expect("stage home");
+            planner.stage(&source, String::new()).expect("stage source");
+            let mut tracker = TaskBlockTracker::new(settings.clone());
+            tracker.tracked = (0..cards)
+                .map(|at| TrackedTaskBlock {
+                    target: home.clone(),
+                    relative_target: "home.md".to_owned(),
+                    route: "home".to_owned(),
+                    current: at * 4,
+                    block_id: Some(format!("t{at}")),
+                    roles: vec![TaskBlockRole::SubBullet],
+                    origin: is_moved(at).then(|| TrackedTaskBlockOrigin {
+                        target: source.clone(),
+                        block_id: format!("t{at}"),
+                        relative_target: "source.md".to_owned(),
+                        line: 1,
+                    }),
+                })
+                .collect();
+            let mut todos = StagedTodos::default();
+            let before = test_structure_passes();
+            let blocks = tracker.finish(
+                &planner,
+                &super::super::clip_blocks::ClipLineTracker::default(),
+                &mut todos,
+            );
+            let passes = test_structure_passes() - before;
+            assert_eq!(blocks.len(), cards);
+            for block in &blocks {
+                let changes: Vec<_> =
+                    block.lines.iter().map(|row| row.change).collect();
+                assert_eq!(changes[..3], [BlockLineChange::Unchanged; 3]);
+                assert_eq!(changes[3], BlockLineChange::Added);
+                assert!(block.lines[1].drawer.is_some(), "{block:?}");
+                assert_eq!(block.lines[0].todo.map(|pill| pill.count), Some(1));
+            }
+            assert_eq!(todos.reads, [home]);
+            passes
+        };
+        assert_eq!(passes(3), passes(60));
+        // Two originals and one final text, each with one scan and one pass
+        // for its sections.
+        assert!(passes(60) <= 6, "{}", passes(60));
     }
 
     #[test]
