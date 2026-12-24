@@ -15,8 +15,9 @@ use chrono::{DateTime, Utc};
 
 use super::{
     imports::{self, Handoff, Store, TaskKey},
-    ledger,
+    ledger::{self, Journal, Ledger},
     model::KeepNote,
+    plan::{self, Plan, PlanOptions},
     route::{NoteRoute, Routes},
     tags::{self, TagProblem},
     GkeepError,
@@ -34,6 +35,9 @@ use crate::native::{
     capture::list_item_body,
     note_tasks::{self, NoteTask, NoteTaskSettings},
 };
+
+/// Where finished tasks are archived. Nothing new is filed there.
+const DONE_DIR: &str = "done";
 
 /// The most runs one task is followed back through.
 const MAX_RUNS: usize = 16;
@@ -54,6 +58,10 @@ pub(super) enum Stage {
 pub(super) struct AgentTask {
     /// The vault note the task is in, or was written to when it is gone.
     pub(super) note: String,
+    /// The vault note that later text of the same Keep note belongs in:
+    /// beside the task, or where it was before it went to `done/`. `None`
+    /// when neither note is there any more.
+    pub(super) home: Option<String>,
     pub(super) handoff: Handoff,
     pub(super) progress: Progress,
 }
@@ -114,6 +122,14 @@ impl Withdrawal {
 pub(super) struct Stages(BTreeMap<String, Stage>);
 
 impl Stages {
+    #[cfg(test)]
+    pub(super) fn for_tests(
+        stages: impl IntoIterator<Item = (&'static str, Stage)>,
+    ) -> Self {
+        let stages = stages.into_iter();
+        Self(stages.map(|(id, stage)| (id.to_string(), stage)).collect())
+    }
+
     /// Work out the stage of every note for an agent. The vault is searched
     /// only when one of them was handed over.
     pub(super) fn read<'a>(
@@ -159,6 +175,45 @@ impl Stages {
     /// agent.
     pub(super) fn of(&self, id: &str) -> Option<&Stage> {
         self.0.get(id)
+    }
+
+    /// The task of the note with this Keep id, when it was handed over.
+    pub(super) fn task(&self, id: &str) -> Option<&AgentTask> {
+        match self.of(id)? {
+            Stage::WithAgent(task) => Some(task),
+            Stage::Waiting | Stage::Problem(_) => None,
+        }
+    }
+}
+
+/// A snapshot of Keep, read against everything the vault knows about it.
+pub(super) struct Reading {
+    pub(super) plan: Plan,
+    pub(super) routes: Routes,
+    pub(super) stages: Stages,
+}
+
+impl Reading {
+    /// What a pull with these options would make of `notes`.
+    pub(super) fn of(
+        bob_dir: &Path,
+        notes: &[KeepNote],
+        ledger: &Ledger,
+        journal: &Journal,
+        store: &Store,
+        options: &PlanOptions,
+    ) -> Result<Self, GkeepError> {
+        let routes = Routes::read(bob_dir, notes);
+        let live = notes.iter().filter(|note| !note.archived);
+        let stages = Stages::read(bob_dir, live, &routes, store)?;
+        let plan = plan::classify_with_imports(
+            notes, ledger, journal, store, &stages, options,
+        );
+        Ok(Self {
+            plan,
+            routes,
+            stages,
+        })
     }
 }
 
@@ -241,11 +296,17 @@ impl Tasks {
             }
         }
         for one in handed {
-            found.entry(one.id).or_insert_with(|| AgentTask {
+            let task = found.entry(one.id).or_insert_with(|| AgentTask {
                 note: one.written_to.to_string(),
+                home: None,
                 handoff: one.handoff.clone(),
                 progress: Progress::Withdrawn(Withdrawal::Gone),
             });
+            task.home = [task.note.as_str(), one.written_to]
+                .into_iter()
+                .filter(|note| !Path::new(note).starts_with(DONE_DIR))
+                .find(|note| self.vault.root.join(note).is_file())
+                .map(str::to_string);
         }
         Ok(found)
     }
@@ -286,6 +347,7 @@ impl Tasks {
                 {
                     let task = AgentTask {
                         note: relative.to_string(),
+                        home: None,
                         handoff: one.handoff.clone(),
                         progress,
                     };

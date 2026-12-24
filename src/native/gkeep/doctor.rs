@@ -1,6 +1,6 @@
 //! `bob gkeep doctor`: diagnose the Keep setup as a checklist.
 //!
-//! Sequential checks — config, account, token, adapter, Keep, target
+//! Sequential checks — config, account, token, adapter, Keep, sync, target
 //! note, and git — each give `ok`, `warn`, `fail`, or `skip`, plus a
 //! JSON report with `-f json`. Later checks skip with a reason when a
 //! prerequisite failed. Tokens never appear in any output.
@@ -9,11 +9,16 @@ use std::{fs, path::Path, process::Command, time::UNIX_EPOCH};
 
 use serde_json::json;
 
-use super::super::{config as bob_config, env as bob_env, ob, style::Styler};
+use super::super::{
+    config as bob_config, env as bob_env, ob, style::Styler,
+    vault_sync::hostname_slug, writer_pin,
+};
 use super::{
     adapter::AdapterClient,
     config::{derive_device_id, GkeepConfig, TokenShape},
-    ui, DoctorArgs, GkeepError,
+    plan::OVERDUE,
+    status_cache::{self, Observation, StatusCache},
+    sync, ui, DoctorArgs, GkeepError,
 };
 
 /// One checklist row.
@@ -59,8 +64,9 @@ pub(crate) fn run(args: &DoctorArgs) -> i32 {
         Ok(config) => config,
         Err(error) => {
             let mut checks = vec![config_fail_check(&error)];
-            for name in ["account", "uv", "token", "adapter", "keep", "target"]
-            {
+            for name in [
+                "account", "uv", "token", "adapter", "keep", "sync", "target",
+            ] {
                 checks.push(skipped(name, "no gkeep config"));
             }
             // The git check needs no config, so it still runs.
@@ -75,9 +81,13 @@ pub(crate) fn run(args: &DoctorArgs) -> i32 {
     checks.push(token_check);
     let (adapter_check, client) = adapter_check(&config);
     checks.push(adapter_check);
+    let mut stuck = 0;
     match (token, client) {
         (Some(master_token), Some(client)) => {
-            checks.push(keep_check(&config, &client, &master_token, &bob_dir));
+            let (check, found) =
+                keep_check(&config, &client, &master_token, &bob_dir);
+            checks.push(check);
+            stuck = found;
         }
         (None, _) => {
             checks.push(skipped("keep", "no working token"));
@@ -86,6 +96,7 @@ pub(crate) fn run(args: &DoctorArgs) -> i32 {
             checks.push(skipped("keep", "no working adapter"));
         }
     }
+    checks.push(sync_check(&config, stuck));
     checks.push(target_check(&config, &bob_dir));
     checks.push(git_check(&bob_dir));
     finish(args, checks)
@@ -309,28 +320,30 @@ fn uv_version() -> Option<String> {
 }
 
 /// The `keep` row: a `snapshot` proving reachability, with inbox and
-/// pinned counts plus the state-cache age.
+/// pinned counts plus the state-cache age. The number beside it is how many
+/// tagged notes have waited too long for a sync.
 fn keep_check(
     config: &GkeepConfig,
     client: &AdapterClient,
     master_token: &str,
     bob_dir: &Path,
-) -> Check {
+) -> (Check, usize) {
     let credentials =
         super::adapter::Credentials::from_config(config, master_token);
     let started_at = ui::now_utc();
     match client.snapshot(&credentials, false, None) {
         Ok(notes) => {
-            if let Some(observation) = super::status_cache::observe_default(
-                &notes, bob_dir, started_at, "doctor",
-            ) {
-                super::status_cache::StatusCache::record_observation(
+            let plan = status_cache::default_plan(config, &notes, bob_dir);
+            let mut stuck = 0;
+            if let Some(plan) = &plan {
+                stuck = plan.stuck(config.marks(), started_at);
+                StatusCache::record_observation(
                     config,
-                    observation,
+                    Observation::from_default_plan(plan, started_at, "doctor"),
                 );
             }
             let pinned = notes.iter().filter(|note| note.pinned).count();
-            Check {
+            let check = Check {
                 name: "keep",
                 status: CheckStatus::Ok,
                 summary: format!(
@@ -339,20 +352,102 @@ fn keep_check(
                     state_cache_summary(),
                 ),
                 hint: None,
-            }
+            };
+            (check, stuck)
         }
         Err(error) => {
-            super::status_cache::StatusCache::record_failure(
-                config, &error, started_at,
-            );
-            Check {
+            StatusCache::record_failure(config, &error, started_at);
+            let check = Check {
                 name: "keep",
                 status: CheckStatus::Fail,
                 summary: error.message().to_string(),
                 hint: error.hint().map(str::to_string),
-            }
+            };
+            (check, 0)
         }
     }
+}
+
+/// The `sync` row: whether tagged notes are handed to agents, by which host,
+/// and whether that still works. `stuck` notes have waited too long.
+fn sync_check(config: &GkeepConfig, stuck: usize) -> Check {
+    let check = |status, summary: String, hint: Option<String>| Check {
+        name: "sync",
+        status,
+        summary,
+        hint,
+    };
+    if !config.sync() {
+        return check(
+            CheckStatus::Skip,
+            "off · a pull files tagged notes as ordinary tasks".to_string(),
+            None,
+        );
+    }
+    let writer = match sync::configured_writer() {
+        Ok(Some(writer)) => writer,
+        Ok(None) => {
+            return check(
+                CheckStatus::Fail,
+                "on · agents.writer names no host to run it".to_string(),
+                Some("set agents.writer in the Bob config".to_string()),
+            );
+        }
+        Err(error) => {
+            return check(
+                CheckStatus::Fail,
+                format!("on · {}", error.message()),
+                error.hint().map(str::to_string),
+            );
+        }
+    };
+    let mut parts = vec!["on".to_string()];
+    let mut hint = None;
+    if writer_pin::host_slug(&writer) == hostname_slug() {
+        parts.push("this host hands notes over".to_string());
+        let now = ui::now_utc();
+        let last = StatusCache::load(config)
+            .last_sync_at
+            .as_deref()
+            .and_then(status_cache::parse_utc);
+        parts.push(last.map_or_else(
+            || "no good run yet".to_string(),
+            |last| {
+                let age = ui::format_age(now.timestamp(), last.timestamp());
+                if age == "now" {
+                    "last good run just now".to_string()
+                } else {
+                    format!("last good run {age} ago")
+                }
+            },
+        ));
+        if last.is_none_or(|last| now - last >= OVERDUE) {
+            hint = Some(
+                "run `bob gkeep sync` to see what stops it, and check that \
+                 your crontab runs it"
+                    .to_string(),
+            );
+        } else if stuck > 0 {
+            hint = Some("run `bob gkeep sync -d` to see why".to_string());
+        }
+    } else {
+        parts.push(format!("{writer} hands notes over"));
+        if stuck > 0 {
+            hint = Some(format!("run `bob gkeep doctor` on {writer}"));
+        }
+    }
+    if stuck > 0 {
+        parts.push(format!(
+            "{} waited over 30 minutes",
+            plural(stuck, "1 tagged note has", "tagged notes have")
+        ));
+    }
+    let status = if hint.is_some() {
+        CheckStatus::Warn
+    } else {
+        CheckStatus::Ok
+    };
+    check(status, parts.join(" · "), hint)
 }
 
 /// `1 in inbox` or `N in inbox`.

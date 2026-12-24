@@ -165,10 +165,24 @@ impl Mark {
 
 /// `Dec 23 20:14` in Bob's time zone.
 pub(super) fn clock(at: DateTime<Utc>) -> String {
-    const FORMAT: &str = "%b %-d %H:%M";
+    local(at, "%b %-d %H:%M")
+}
+
+/// Like [`clock`], but only `20:14` when that was today.
+pub(super) fn recent_clock(at: DateTime<Utc>, now: DateTime<Utc>) -> String {
+    const DAY: &str = "%Y-%m-%d";
+    if local(at, DAY) == local(now, DAY) {
+        local(at, "%H:%M")
+    } else {
+        clock(at)
+    }
+}
+
+/// `at` in Bob's time zone.
+fn local(at: DateTime<Utc>, format: &str) -> String {
     match bob_env::configured_timezone() {
-        Some(zone) => at.with_timezone(&zone).format(FORMAT).to_string(),
-        None => at.with_timezone(&chrono::Local).format(FORMAT).to_string(),
+        Some(zone) => at.with_timezone(&zone).format(format).to_string(),
+        None => at.with_timezone(&chrono::Local).format(format).to_string(),
     }
 }
 

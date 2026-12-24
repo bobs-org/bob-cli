@@ -14,7 +14,7 @@ Google Keep → Obsidian inbox drain: move every Keep inbox note into gkeep_inbo
 Usage: bob gkeep [OPTIONS] [COMMAND]
 
 Commands:
-  doctor           Check the Keep setup: config, token, adapter, Keep, and target note
+  doctor           Check the Keep setup: config, token, adapter, Keep, sync, and target note
   list             Show Keep inbox notes and gkeep_inbox.md tasks side by side (default)
   login            Exchange a Google sign-in cookie for a stored Keep master token
   migrate-markers  Remove Google Keep bookkeeping markers from task Markdown (offline)

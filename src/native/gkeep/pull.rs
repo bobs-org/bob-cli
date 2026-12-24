@@ -8,6 +8,11 @@
 //! Pictures follow the same rule (see `images`): they are saved before the
 //! note that links them, verified and committed with it, and a note whose
 //! picture could still be fetched later is held back instead of archived.
+//!
+//! A note for an agent is imported by nobody: `bob gkeep sync` hands it over.
+//! Once its agent has started, a pull only clears it out of Keep.
+
+mod report;
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -17,6 +22,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use chrono::{DateTime, Utc};
 use fs2::FileExt;
 use serde_json::json;
 
@@ -28,12 +34,14 @@ use super::{
     imports,
     ledger::{Journal, JournalEvent, JournalRecord, Ledger},
     model::{note_ref, ArchiveStatus, ArchiveTarget, KeepNote},
-    plan::{NoteState, Plan, PlanAction, PlanOptions, PlannedNote},
+    plan::{Plan, PlanAction, PlanOptions, PlannedNote},
     render::{
         display_title, render_note, render_note_with_fallback,
         render_repeat_video_note,
     },
     route::{NoteRoute, Routes},
+    stage::{Reading, Stages},
+    stage_report,
     status_cache::StatusCache,
     ui,
 };
@@ -188,6 +196,11 @@ struct Outcome {
     target: String,
     plan: Plan,
     routes: Routes,
+    stages: Stages,
+    /// Whether a sync marks titles.
+    marks: bool,
+    /// When Keep was asked.
+    started_at: DateTime<Utc>,
     clips: ClipSet,
     pictures: Pictures,
     written: Vec<WriteItem>,
@@ -200,13 +213,23 @@ impl Outcome {
         self.written.iter().any(|item| item.note.id == id)
     }
 
-    /// The vault-relative note `planned`'s task goes to: the one its tags
-    /// name, else the configured target.
+    /// The vault-relative note `planned`'s task goes to: beside the task its
+    /// agent got, else the one its tags name, else the configured target.
     fn destination(&self, planned: &PlannedNote) -> String {
-        self.routes
-            .of(&planned.note.id)
-            .destination()
+        let id = &planned.note.id;
+        self.stages
+            .task(id)
+            .and_then(|task| task.home.clone())
+            .or_else(|| self.routes.of(id).destination())
             .unwrap_or_else(|| self.target.clone())
+    }
+
+    /// The vault-relative note that has `planned`'s task once the run is over.
+    fn task_note(&self, planned: &PlannedNote) -> String {
+        match self.stages.task(&planned.note.id) {
+            Some(task) if !self.is_task(planned) => task.note.clone(),
+            _ => self.destination(planned),
+        }
     }
 
     /// Whether `planned` is filed as a task: a write, a permanent
@@ -235,32 +258,21 @@ impl Outcome {
         unwritten.count() + refused.count() + self.clips.failed_retryable()
     }
 
-    /// The notes this run writes, for the report's headline.
-    fn destinations(&self) -> String {
-        let named: BTreeSet<String> = self
-            .plan
-            .notes
-            .iter()
-            .filter(|planned| self.writes_task(planned))
-            .map(|planned| self.destination(planned))
-            .collect();
-        match named.len() {
-            0 => self.target.clone(),
-            1..=3 => named.into_iter().collect::<Vec<_>>().join(", "),
-            count => format!("{count} notes"),
-        }
-    }
-
     /// The note's title in a report row, without tags that were followed.
     fn title(&self, planned: &PlannedNote) -> String {
         let route = self.routes.of(&planned.note.id);
         truncate_title(&display_title(&route.task_note(&planned.note)))
     }
 
-    /// The ` → dev.md · 1 image · …` part of a written note's row.
-    fn written_suffix(&self, planned: &PlannedNote) -> String {
+    /// The `dev.md · revised · 1 image · …` part of a filed note's row.
+    fn filed(&self, planned: &PlannedNote) -> String {
+        let revised = if planned.action == PlanAction::WriteRevision {
+            " · revised"
+        } else {
+            ""
+        };
         format!(
-            " → {}{}{}",
+            "{}{revised}{}{}",
             self.destination(planned),
             self.pictures.row_suffix(&planned.note),
             self.remark(planned)
@@ -334,7 +346,7 @@ fn pull(args: &PullArgs) -> Result<i32, GkeepError> {
         })?;
     let bob_dir = args.bob_dir();
     if let Some(observation) = super::status_cache::observe_default(
-        &notes, &bob_dir, started_at, "pull",
+        &config, &notes, &bob_dir, started_at, "pull",
     ) {
         StatusCache::record_observation(&config, observation);
     }
@@ -383,11 +395,13 @@ fn pull(args: &PullArgs) -> Result<i32, GkeepError> {
         ids: args.id.clone(),
         limit: args.limit.map(|value| value as usize),
         routing: load_gkeep_routing(args.no_ref),
+        sync: config.sync(),
     };
-    let plan = super::plan::classify_with_imports(
-        &notes, &ledger, &journal, &store, &plan_opts,
-    );
-    let routes = Routes::read(&bob_dir, &notes);
+    let Reading {
+        plan,
+        routes,
+        stages,
+    } = Reading::of(&bob_dir, &notes, &ledger, &journal, &store, &plan_opts)?;
 
     // Select and remember Keep parents before clipping: `#+name`, note
     // `@route`, explicit `-P`, an interactive answer, then `gkeep_inbox`.
@@ -427,6 +441,9 @@ fn pull(args: &PullArgs) -> Result<i32, GkeepError> {
         target: config.target().replace('\\', "/"),
         plan,
         routes,
+        stages,
+        marks: config.marks(),
+        started_at,
         clips,
         pictures,
         written: Vec::new(),
@@ -448,7 +465,7 @@ fn pull(args: &PullArgs) -> Result<i32, GkeepError> {
             "",
             &batch::joined_markdown(&outcome.written),
         )?;
-        return Ok(print_dry_run(args, &outcome));
+        return Ok(report::print_dry_run(args, &outcome));
     }
 
     // The target note is needed only when something is going there. When
@@ -557,14 +574,17 @@ fn write_vault(
     for stuck in recovery.stuck {
         outcome.failures.add(stuck.dest, stuck.notes, stuck.error);
     }
-    outcome.plan = super::plan::classify_with_imports(
+    let reading = Reading::of(
+        bob_dir,
         run.notes,
         &scan_ledger(bob_dir)?,
         &read_journal()?,
         &recovery.store,
         plan_opts,
-    );
-    outcome.routes = Routes::read(bob_dir, run.notes);
+    )?;
+    outcome.plan = reading.plan;
+    outcome.routes = reading.routes;
+    outcome.stages = reading.stages;
 
     // Pictures go in before the receipts and the notes, so a link never
     // points at a missing file. Dropping this guard removes the ones no
@@ -603,10 +623,23 @@ fn write_vault(
         .filter(|note| outcome.failures.of(&note.id).is_none())
         .map(|note| (note.id.as_str(), note.content.fingerprint()))
         .collect();
+    // The receipt of a handoff counts whatever the note says by now: without
+    // it in Git, another machine could hand the note over again.
+    let cleared: BTreeSet<&str> = outcome
+        .plan
+        .notes
+        .iter()
+        .filter(|planned| planned.action.is_work())
+        .map(|planned| planned.note.id.as_str())
+        .collect();
     outcome.commit = writer.commit(
         &message,
         &mut batches,
-        |entry| settled.contains(&(entry.id.as_str(), entry.fp.clone())),
+        |entry| {
+            settled.contains(&(entry.id.as_str(), entry.fp.clone()))
+                || entry.handoff.is_some()
+                    && cleared.contains(entry.id.as_str())
+        },
         &mut outcome.failures,
     )?;
     let mut unverified = Vec::new();
@@ -731,7 +764,7 @@ fn render_write(
 ) -> WriteItem {
     let route = outcome.routes.of(&planned.note.id);
     let note = route.task_note(&planned.note);
-    let revision = matches!(planned.state, NoteState::Revised);
+    let revision = planned.action == PlanAction::WriteRevision;
     let block = match clip_fallback(planned, &outcome.clips) {
         Some(ClipOutcome::FailedPermanent { fallback, .. }) => {
             render_note_with_fallback(&note, indent, revision, fallback)
@@ -1381,6 +1414,7 @@ fn record_post_pull(
         .cloned()
         .collect();
     if let Some(observation) = super::status_cache::observe_default(
+        config,
         &remaining,
         bob_dir,
         ui::now_utc(),
@@ -1486,7 +1520,7 @@ fn finish_with_archive(run: &Run, outcome: &Outcome) -> i32 {
         if args.quiet {
             report_quiet_problems(outcome, &statuses);
         } else {
-            print_human_report(args, outcome, &statuses, ok);
+            report::print(args, outcome, &statuses, ok);
         }
         if let Some(error) = &adapter_error {
             ui::report_error("pull", error, "human");
@@ -1566,7 +1600,7 @@ fn append_journal(
             };
             records.push(JournalRecord {
                 status: Some(status.as_str().to_string()),
-                ..record(event, &planned.note, outcome.destination(planned))
+                ..record(event, &planned.note, outcome.task_note(planned))
             });
         }
     }
@@ -1578,220 +1612,9 @@ fn append_journal(
     }
 }
 
-/// The report for a pull with nothing to do, ` · 2 pinned stays in Keep`
-/// included.
-fn print_nothing_to_pull(plan: &Plan, dry_run: bool) {
-    let pinned = plan
-        .notes
-        .iter()
-        .filter(|item| matches!(item.state, NoteState::Pinned))
-        .count();
-    let mut line = format!(
-        "{} nothing to pull · Keep inbox is clear",
-        Styler::detect().success_prefix(dry_run)
-    );
-    if pinned > 0 {
-        line.push_str(&format!(" · {pinned} pinned stays in Keep"));
-    }
-    println!("{line}");
-}
-
-fn count_actionable(plan: &Plan) -> usize {
-    plan.notes
-        .iter()
-        .filter(|item| item.state.is_actionable())
-        .count()
-}
-
-fn print_dry_run(args: &PullArgs, outcome: &Outcome) -> i32 {
-    let is_json = args.format.is_json();
-    let plan = &outcome.plan;
-    let pictures = &outcome.pictures;
-    let styler = Styler::detect();
-    // A held note fails the preview as it would fail the pull, so `-d`
-    // answers whether downloads work.
-    let held = plan
-        .notes
-        .iter()
-        .filter_map(|planned| Some((planned, pictures.hold(planned)?)))
-        .collect::<Vec<_>>();
-    let exit_code = i32::from(!held.is_empty());
-    if args.quiet {
-        for (planned, hold) in &held {
-            eprintln!("bob gkeep pull: {}: {}", planned.note.id, hold.detail());
-        }
-        if !is_json || held.is_empty() {
-            return exit_code;
-        }
-    }
-    if is_json {
-        let statuses = ArchiveStatuses::new();
-        let report =
-            json_pull_report(args, outcome, &statuses, held.is_empty(), None);
-        println!("{report}");
-        return exit_code;
-    }
-    let actionable = count_actionable(plan);
-    if actionable == 0 {
-        print_nothing_to_pull(plan, true);
-        return 0;
-    }
-    println!(
-        "[dry-run] Google Keep → {} · {actionable} to pull",
-        outcome.destinations()
-    );
-    for planned in &plan.notes {
-        // URL-only rows lead with the display URL, not the note title.
-        let title = if matches!(planned.action, PlanAction::CreateRef) {
-            truncate_title(&report_display(planned))
-        } else {
-            outcome.title(planned)
-        };
-        if let Some(hold) = pictures.hold(planned) {
-            println!("  {} {title}  {}", styler.yellow("!"), hold.row());
-            continue;
-        }
-        let detail = match planned.action {
-            PlanAction::Skip => format!(
-                "skipped · {}",
-                planned.skip_reason.as_deref().unwrap_or("skipped")
-            ),
-            PlanAction::Write | PlanAction::WriteRevision => {
-                let suffix = outcome.written_suffix(planned);
-                if args.no_archive {
-                    format!("would write{suffix} · left in Keep (--no-archive)")
-                } else {
-                    format!("would write{suffix} · would archive")
-                }
-            }
-            PlanAction::ArchiveOnly => {
-                if args.no_archive {
-                    "already in vault · left in Keep (--no-archive)".to_string()
-                } else {
-                    "would archive · already in vault".to_string()
-                }
-            }
-            PlanAction::CreateRef => {
-                dry_ref_detail(planned, &outcome.clips, args)
-            }
-        };
-        let glyph = styler.dim("·");
-        println!("  {glyph} {title}  {detail}");
-    }
-    // The items come grouped by destination.
-    for items in outcome.written.chunk_by(|a, b| a.dest == b.dest) {
-        println!("Markdown to insert under ## Tasks in {}:", items[0].dest);
-        for line in batch::joined_markdown(items).lines() {
-            println!("{}", styler.dim(&format!("│ {line}")));
-        }
-    }
-    let would_clip = outcome.clips.reports.len();
-    if would_clip > 0 {
-        println!(
-            "{would_clip} link{} would be clipped into the reading queue",
-            if would_clip == 1 { "" } else { "s" },
-        );
-    }
-    let archived = if args.no_archive {
-        0
-    } else {
-        actionable - held.len()
-    };
-    let skipped = plan.notes.len() - actionable;
-    let prefix = if held.is_empty() {
-        styler.success_prefix(true)
-    } else {
-        format!("[dry-run] {}", styler.warning_prefix())
-    };
-    println!("{prefix} 0 written · {archived} archived · {skipped} skipped");
-    hint_held_notes(held.len());
-    exit_code
-}
-
-/// Name the way past pictures that keep failing to download.
-fn hint_held_notes(held: usize) {
-    if held > 0 {
-        eprintln!(
-            "warning {held} note{} in Keep until the images download; `bob gkeep pull -I` writes {} without them",
-            if held == 1 { " stays" } else { "s stay" },
-            if held == 1 { "it" } else { "them" },
-        );
-    }
-}
-
 pub(super) fn truncate_title(title: &str) -> String {
     let available = style::terminal_width().saturating_sub(40).max(20);
     style::truncate(title, available)
-}
-
-/// The dry-run detail for a URL-only note: the offline verdict for
-/// library hits, else the would-clip line, always naming the
-/// selected/planned parent.
-fn dry_ref_detail(
-    planned: &PlannedNote,
-    clips: &ClipSet,
-    args: &PullArgs,
-) -> String {
-    let archive_suffix = if args.no_archive {
-        " · left in Keep (--no-archive)"
-    } else {
-        " · would archive"
-    };
-    let Some(report) = clips.for_id(&planned.note.id) else {
-        return format!("would clip → reading queue{archive_suffix}");
-    };
-    let parent = report.parent.as_str();
-    if planned.titled_video_candidate {
-        return format!(
-            "Check video title → {parent} · otherwise task{archive_suffix}"
-        );
-    }
-    let ClipOutcome::WouldClip { verdict } = &report.outcome else {
-        return format!("would clip → {parent}");
-    };
-    match verdict.verdict {
-        crate::native::url_routing::Verdict::InLibrary => {
-            let title = verdict.title.as_deref().unwrap_or("untitled");
-            match verdict.reading_state.as_deref() {
-                Some(state) => format!(
-                    "already in library: {title} ({state}) → {parent}{archive_suffix}"
-                ),
-                None => {
-                    format!(
-                        "already in library: {title} → {parent}{archive_suffix}"
-                    )
-                }
-            }
-        }
-        crate::native::url_routing::Verdict::InIntake => {
-            let path = verdict.path.as_deref().unwrap_or("intake");
-            format!("already queued · {path} → {parent}{archive_suffix}")
-        }
-        crate::native::url_routing::Verdict::Legacy => {
-            let path = verdict.path.as_deref().unwrap_or("library");
-            format!(
-                "in your library as a legacy note ({path}) · a fresh copy would be clipped → {parent}{archive_suffix}"
-            )
-        }
-        crate::native::url_routing::Verdict::Unknown => {
-            let message = verdict.message.as_deref().unwrap_or("unreadable");
-            format!(
-                "would clip → {parent} · library check unavailable: {message}{archive_suffix}"
-            )
-        }
-        crate::native::url_routing::Verdict::NotFound => {
-            format!("would clip → {parent}{archive_suffix}")
-        }
-    }
-}
-
-/// Display URL for a planned ref note without a clip report.
-fn report_display(planned: &PlannedNote) -> String {
-    planned
-        .ref_intent
-        .as_ref()
-        .map(|intent| intent.display.clone())
-        .unwrap_or_else(|| display_title(&planned.note))
 }
 
 /// Why a note was not archived, or `None` when it was.
@@ -1807,336 +1630,6 @@ fn not_archived(status: ArchiveStatus, detail: Option<&str>) -> Option<String> {
             .unwrap_or("adapter error"),
     };
     Some(format!("NOT archived: {reason}"))
-}
-
-fn print_human_report(
-    args: &PullArgs,
-    outcome: &Outcome,
-    statuses: &ArchiveStatuses,
-    ok: bool,
-) {
-    let plan = &outcome.plan;
-    let styler = Styler::detect();
-    let actionable = count_actionable(plan);
-    if actionable == 0 && ok {
-        print_nothing_to_pull(plan, false);
-        return;
-    }
-    println!(
-        "Google Keep → {} · {actionable} to pull",
-        outcome.destinations()
-    );
-    println!();
-    for planned in &plan.notes {
-        let id = planned.note.id.as_str();
-        let status = statuses
-            .get(id)
-            .map(|(status, detail)| (*status, detail.as_deref()));
-        let refused =
-            status.and_then(|(status, detail)| not_archived(status, detail));
-        let title = outcome.title(planned);
-        match planned.action {
-            PlanAction::Skip => {
-                let reason =
-                    planned.skip_reason.as_deref().unwrap_or("skipped");
-                println!("  {} {title}  skipped · {reason}", styler.dim("·"));
-            }
-            PlanAction::ArchiveOnly => {
-                let (glyph, detail) = match (refused, status) {
-                    (Some(refused), _) => (styler.red("✗"), refused),
-                    (None, Some(_)) => (
-                        styler.green("✓"),
-                        "archived · already in vault".to_string(),
-                    ),
-                    (None, None) if args.no_archive => (
-                        styler.dim("·"),
-                        "left in Keep (--no-archive)".to_string(),
-                    ),
-                    (None, None) => {
-                        (styler.dim("·"), "would archive".to_string())
-                    }
-                };
-                println!("  {glyph} {title}  {detail}");
-            }
-            PlanAction::CreateRef => {
-                print_human_ref_row(args, outcome, planned, statuses, &styler);
-            }
-            PlanAction::Write | PlanAction::WriteRevision => {
-                if let Some(hold) = outcome.pictures.hold(planned) {
-                    println!(
-                        "  {} {title}  {}",
-                        styler.yellow("!"),
-                        hold.row()
-                    );
-                    continue;
-                }
-                if !outcome.is_written(id) {
-                    println!(
-                        "  {} {title}  {}",
-                        styler.red("✗"),
-                        outcome.not_written(id)
-                    );
-                    continue;
-                }
-                // An edit during the pull is routine; the next pull adds it.
-                let glyph = match status {
-                    Some((ArchiveStatus::Changed, _)) => styler.yellow("!"),
-                    _ if refused.is_some() => styler.red("✗"),
-                    _ => styler.green("✓"),
-                };
-                let archive = refused.unwrap_or_else(|| {
-                    match status {
-                        _ if args.no_archive => "left in Keep (--no-archive)",
-                        Some((ArchiveStatus::AlreadyArchived, _)) => {
-                            "already archived"
-                        }
-                        Some(_) => "archived",
-                        None => "archiving skipped",
-                    }
-                    .to_string()
-                });
-                println!(
-                    "  {glyph} {title}  written{} · {archive}",
-                    outcome.written_suffix(planned)
-                );
-            }
-        }
-    }
-    println!();
-    let archived = statuses
-        .values()
-        .filter(|(status, _)| status.is_success())
-        .count();
-    let skipped = plan
-        .notes
-        .iter()
-        .filter(|item| matches!(item.action, PlanAction::Skip))
-        .count();
-    let prefix = if ok {
-        styler.success_prefix(false)
-    } else {
-        styler.warning_prefix()
-    };
-    let written = &outcome.written;
-    let mut summary = format!(
-        "{prefix} {} written{}",
-        written.len(),
-        outcome
-            .pictures
-            .summary_suffix(written.iter().map(|item| &item.note)),
-    );
-    let clipped = outcome.clips.clipped();
-    if clipped > 0 {
-        summary.push_str(&format!(" · {clipped} clipped"));
-    }
-    summary.push_str(&format!(" · {archived} archived · {skipped} skipped"));
-    if let Some(sha) = &outcome.commit {
-        let short: String = sha.chars().take(7).collect();
-        summary.push_str(&format!(" · vault commit {short}"));
-    }
-    println!("{summary}");
-    let held = plan
-        .notes
-        .iter()
-        .filter(|planned| outcome.pictures.hold(planned).is_some());
-    hint_held_notes(held.count());
-    // Changed notes get the documented next-pull hint on stderr.
-    let changed = statuses
-        .values()
-        .filter(|(status, _)| *status == ArchiveStatus::Changed)
-        .count();
-    if changed > 0 {
-        eprintln!(
-            "warning {changed} note{} changed while pulling; {} in Keep and the next pull adds the revision",
-            if changed == 1 { "" } else { "s" },
-            if changed == 1 { "it stays" } else { "they stay" },
-        );
-    }
-}
-
-/// One human row for a URL-only note: the display URL, the clip
-/// outcome, and the archive suffix.
-fn print_human_ref_row(
-    args: &PullArgs,
-    outcome: &Outcome,
-    planned: &PlannedNote,
-    statuses: &ArchiveStatuses,
-    styler: &Styler,
-) {
-    let id = planned.note.id.as_str();
-    let display = truncate_title(&report_display(planned));
-    let suffix = if args.no_archive {
-        " · left in Keep (--no-archive)".to_string()
-    } else {
-        match statuses.get(id) {
-            Some((status, detail)) => {
-                let refused = not_archived(*status, detail.as_deref());
-                format!(" · {}", refused.as_deref().unwrap_or("archived"))
-            }
-            None => " · archiving skipped".to_string(),
-        }
-    };
-    // Why the task that replaces a clip is not in the vault.
-    let unwritten = (!outcome.is_written(id)).then(|| outcome.not_written(id));
-    let filed = format!(
-        " → {}{}",
-        outcome.destination(planned),
-        outcome.remark(planned)
-    );
-    let Some(report) = outcome.clips.for_id(id) else {
-        println!("  {} {display}  clip skipped", styler.dim("·"),);
-        return;
-    };
-    let parent = report.parent.as_str();
-    let listen_suffix = if report.intent.listen {
-        " · Listen"
-    } else {
-        ""
-    };
-    let podcast_listen =
-        report.intent.listen && report.intent.route_hint == RouteHint::Podcast;
-    let audiobook_listen = report.intent.listen
-        && report.intent.route_hint == RouteHint::Audiobook;
-    let video_listen =
-        report.intent.listen && report.intent.route_hint == RouteHint::Video;
-    let already_audio_listen =
-        podcast_listen || audiobook_listen || video_listen;
-    let no_listen_hint = if already_audio_listen {
-        let hint = if audiobook_listen {
-            crate::native::highlights_ref::audible::listen_ignored_hint()
-        } else if video_listen {
-            crate::native::highlights_ref::youtube::listen_ignored_hint()
-                .to_string()
-        } else {
-            crate::native::highlights_ref::spotify::SpotifyEpisode::listen_ignored_hint(
-                &report.intent.cleaned,
-            )
-        };
-        format!(" · {hint}")
-    } else if report.intent.listen {
-        match &report.outcome {
-            ClipOutcome::AlreadyInLibrary { .. }
-            | ClipOutcome::AlreadyQueued { .. } => format!(
-                " · no new listen job was queued · to attach audio run: bob ref create {} -P {parent} -L",
-                shell_quote_clip_url(&report.intent.cleaned),
-            ),
-            _ => String::new(),
-        }
-    } else {
-        String::new()
-    };
-    match &report.outcome {
-        ClipOutcome::Created {
-            pdf, note, intake, ..
-        } => {
-            let audio_suffix = if already_audio_listen {
-                no_listen_hint.as_str()
-            } else if report.intent.listen {
-                " · companion audio requested"
-            } else {
-                ""
-            };
-            match intake {
-                CreatedIntake::Ingested { .. } => {
-                    let note = note.as_deref().unwrap_or("ref note");
-                    println!(
-                        "  {} {display}{listen_suffix}  filed → {pdf} → {note} → {parent}{audio_suffix}{suffix}",
-                        styler.green("✓"),
-                    );
-                }
-                CreatedIntake::Queued { reason, detail } => {
-                    if reason == "incomplete" {
-                        let detail = if detail.is_empty() {
-                            "stopped after moving into lib/".to_string()
-                        } else {
-                            detail.clone()
-                        };
-                        println!(
-                            "  {} {display}{listen_suffix}  incomplete → {pdf} (stopped after moving into lib/; bob ref scan finishes it: {detail}) → {parent}{audio_suffix}{suffix}",
-                            styler.green("✓"),
-                        );
-                    } else {
-                        let queued = if detail.is_empty() {
-                            reason.clone()
-                        } else {
-                            format!("{reason}: {detail}")
-                        };
-                        println!(
-                            "  {} {display}{listen_suffix}  queued → {pdf} ({queued}) → {parent}{audio_suffix}{suffix}",
-                            styler.green("✓"),
-                        );
-                    }
-                }
-            }
-        }
-        ClipOutcome::AlreadyInLibrary { note } => {
-            println!(
-                "  {} {display}{listen_suffix}  already in library · {note} → {parent}{no_listen_hint}{suffix}",
-                styler.green("✓"),
-            );
-        }
-        ClipOutcome::AlreadyQueued { pdf } => {
-            println!(
-                "  {} {display}{listen_suffix}  already queued · {pdf} → {parent}{no_listen_hint}{suffix}",
-                styler.green("✓"),
-            );
-        }
-        ClipOutcome::FailedRetryable { kind, .. } => {
-            println!(
-                "  {} {display}  clip failed ({kind}) · left in Keep for the next pull",
-                styler.yellow("!"),
-            );
-        }
-        ClipOutcome::FailedPermanent { kind, .. } => {
-            if let Some(unwritten) = unwritten {
-                println!(
-                    "  {} {display}  clip failed ({kind}) · {unwritten}",
-                    styler.red("✗"),
-                );
-                return;
-            }
-            println!(
-                "  {} {display}  clip failed ({kind}) · written as a task with a ⚠️ note{filed}{suffix}",
-                styler.green("✓"),
-            );
-        }
-        ClipOutcome::TitleMismatch => {
-            if let Some(unwritten) = unwritten {
-                println!(
-                    "  {} {display}  title mismatch · {unwritten}",
-                    styler.red("✗"),
-                );
-                return;
-            }
-            println!(
-                "  {} {display}  title mismatch · written as a task{filed}{suffix}",
-                styler.green("✓"),
-            );
-        }
-        ClipOutcome::RepeatTimestamp { note, seconds, .. } => {
-            if let Some(unwritten) = unwritten {
-                println!(
-                    "  {} {display}{listen_suffix}  repeat timestamp · {unwritten}",
-                    styler.red("✗"),
-                );
-                return;
-            }
-            let stamp =
-                crate::native::highlights_ref::youtube::format_timestamp(
-                    *seconds,
-                );
-            println!(
-                "  {} {display}{listen_suffix}  repeat timestamp ({stamp}) · task linked to {note}{filed}{no_listen_hint}{suffix}",
-                styler.green("✓"),
-            );
-        }
-        ClipOutcome::WouldClip { .. } => {
-            println!(
-                "  {} {display}{listen_suffix}  would clip → {parent}",
-                styler.dim("·"),
-            );
-        }
-    }
 }
 
 /// The per-note `clip` object for a URL-only note, with the
@@ -2252,9 +1745,7 @@ fn json_pull_report(
             let (archive, detail) = match statuses.get(id) {
                 Some((status, detail)) => (status.as_str(), detail.clone()),
                 None => (
-                    if matches!(planned.action, PlanAction::Skip)
-                        || args.no_archive
-                    {
+                    if !planned.action.is_work() || args.no_archive {
                         "not_requested"
                     } else {
                         "not_attempted"
@@ -2276,6 +1767,8 @@ fn json_pull_report(
                 "state": planned.state.as_str(),
                 "action": planned.action.as_str(),
                 "skip_reason": planned.skip_reason,
+                "stuck": planned.is_stuck(outcome.marks, outcome.started_at),
+                "handoff": stage_report::json(outcome.stages.task(id)),
                 "destination": outcome
                     .is_task(planned)
                     .then(|| outcome.destination(planned)),
@@ -2285,11 +1778,7 @@ fn json_pull_report(
                 "images": pictures.json(planned, dry),
             });
             // A note that was filed before has nothing left to route.
-            if !matches!(planned.action, PlanAction::ArchiveOnly)
-                && !matches!(
-                    planned.state,
-                    NoteState::Empty | NoteState::Archived
-                )
+            if planned.is_unfiled()
                 && let Some(route) = outcome.routes.of(id).json(&planned.note)
             {
                 note["route"] = route;
@@ -2331,6 +1820,7 @@ fn json_pull_report(
             "archived": archived,
             "skipped": skipped,
             "failed": outcome.failed(statuses),
+            "agents": plan.summary.agents,
             "refs": {
                 "clipped": clips.count("created"),
                 "already_in_library": clips.count("already_in_library"),

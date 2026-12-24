@@ -6,11 +6,21 @@
 //! separate pending (archive only) from revised and new (write, then
 //! archive). Explicit `-i` selection overrides the pinned and shared
 //! skips; nothing overrides empty or archived.
+//!
+//! A note for an agent then follows its [`Stage`] instead: one that was
+//! handed over is never imported again, and one that a sync should hand over
+//! is left for it. `-i` imports a note that no sync has taken yet.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use chrono::{DateTime, TimeDelta, Utc};
+use serde::Serialize;
+
 use super::ledger::{Journal, Ledger};
+use super::marks::{Mark, MarkKind};
 use super::model::{note_ref, KeepNote};
+use super::stage::{Progress, Stage, Stages};
+use super::status_cache::parse_utc;
 use super::GkeepError;
 use crate::native::config::ConfigError;
 use crate::native::url_routing::{
@@ -29,7 +39,13 @@ pub(super) struct PlanOptions {
     /// URL routing policy for the R5 URL-only rule. `None` disables
     /// reference classification (`-R`, or routing off in config).
     pub(super) routing: Option<UrlRoutingPolicy>,
+    /// `gkeep.sync`: notes for agents are left for `bob gkeep sync`. When it
+    /// is off, nothing would ever pick them up, so they are imported.
+    pub(super) sync: bool,
 }
+
+/// How long a sync may take to get to a note before something is wrong.
+pub(super) const OVERDUE: TimeDelta = TimeDelta::minutes(30);
 
 /// Load gkeep URL routing. `no_ref` (`-R`) disables it. A `gkeep: false`
 /// toggle disables it silently. A config error is returned so the caller
@@ -54,6 +70,21 @@ pub(super) enum NoteState {
     New,
     Pending,
     Revised,
+    /// Tagged for an agent, and no sync has taken it yet.
+    Waiting,
+    /// Handed over, and no agent has started.
+    Queued,
+    /// Its agent started.
+    Launched,
+    /// Handed over, and no agent took it.
+    Refused,
+    /// Handed over, and its task was closed or changed before an agent
+    /// started.
+    Withdrawn,
+    /// Tagged for an agent with tags that cannot be used.
+    Problem,
+    /// Its title says it was handed over, and the vault does not know it.
+    Held,
     Empty,
     Pinned,
     Shared,
@@ -66,6 +97,13 @@ impl NoteState {
             Self::New => "new",
             Self::Pending => "pending",
             Self::Revised => "revised",
+            Self::Waiting => "waiting",
+            Self::Queued => "queued",
+            Self::Launched => "launched",
+            Self::Refused => "refused",
+            Self::Withdrawn => "withdrawn",
+            Self::Problem => "problem",
+            Self::Held => "held",
             Self::Empty => "empty",
             Self::Pinned => "pinned",
             Self::Shared => "shared",
@@ -73,9 +111,12 @@ impl NoteState {
         }
     }
 
-    /// `new`, `pending`, and `revised` notes drive writes or archives.
-    pub(super) fn is_actionable(self) -> bool {
-        matches!(self, Self::New | Self::Pending | Self::Revised)
+    /// Whether the note was handed to an agent, however that went.
+    pub(super) fn is_with_agent(self) -> bool {
+        matches!(
+            self,
+            Self::Queued | Self::Launched | Self::Refused | Self::Withdrawn
+        )
     }
 }
 
@@ -86,6 +127,8 @@ pub(super) enum PlanAction {
     WriteRevision,
     ArchiveOnly,
     CreateRef,
+    /// Leave it in Keep: it is an agent's, or on its way to one.
+    Leave,
     Skip,
 }
 
@@ -96,8 +139,19 @@ impl PlanAction {
             Self::WriteRevision => "write_revision",
             Self::ArchiveOnly => "archive_only",
             Self::CreateRef => "create_ref",
+            Self::Leave => "leave",
             Self::Skip => "skip",
         }
+    }
+
+    /// Whether a pull does something with the note.
+    pub(super) fn is_work(self) -> bool {
+        !matches!(self, Self::Leave | Self::Skip)
+    }
+
+    /// Whether a pull puts the note's content in the vault.
+    pub(super) fn is_import(self) -> bool {
+        self.is_work() && self != Self::ArchiveOnly
     }
 }
 
@@ -122,6 +176,42 @@ pub(super) struct PlannedNote {
     pub(super) titled_video_candidate: bool,
 }
 
+impl PlannedNote {
+    /// Whether the note's tags still have to be followed. The others are
+    /// filed already, or never will be.
+    pub(super) fn is_unfiled(&self) -> bool {
+        match self.state {
+            NoteState::New
+            | NoteState::Revised
+            | NoteState::Waiting
+            | NoteState::Problem
+            | NoteState::Held
+            | NoteState::Pinned
+            | NoteState::Shared => true,
+            NoteState::Launched | NoteState::Refused | NoteState::Withdrawn => {
+                self.action == PlanAction::WriteRevision
+            }
+            NoteState::Pending
+            | NoteState::Queued
+            | NoteState::Empty
+            | NoteState::Archived => false,
+        }
+    }
+
+    /// Whether a sync should have got to this note long ago. A problem shows
+    /// up as a mark, unless `marks` are off.
+    pub(super) fn is_stuck(&self, marks: bool, now: DateTime<Utc>) -> bool {
+        let missed = match self.state {
+            NoteState::Waiting => true,
+            NoteState::Problem => marks && self.note.mark().is_none(),
+            _ => false,
+        };
+        missed
+            && parse_utc(&self.note.edited)
+                .is_some_and(|edited| now - edited >= OVERDUE)
+    }
+}
+
 /// The classified plan plus per-state counts.
 #[derive(Debug, Clone)]
 pub(super) struct Plan {
@@ -137,6 +227,27 @@ pub(super) struct PlanSummary {
     pub(super) revised: usize,
     pub(super) skipped: usize,
     pub(super) archived: usize,
+    pub(super) agents: AgentSummary,
+}
+
+/// How many notes for agents have got how far.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub(super) struct AgentSummary {
+    pub(super) waiting: usize,
+    pub(super) queued: usize,
+    pub(super) launched: usize,
+    pub(super) refused: usize,
+    pub(super) withdrawn: usize,
+    pub(super) problem: usize,
+    pub(super) held: usize,
+}
+
+impl Plan {
+    /// How many notes a sync should have got to long ago.
+    pub(super) fn stuck(&self, marks: bool, now: DateTime<Utc>) -> usize {
+        let stuck = |planned: &&PlannedNote| planned.is_stuck(marks, now);
+        self.notes.iter().filter(stuck).count()
+    }
 }
 
 /// Test convenience wrapper: classify without vault import history.
@@ -147,7 +258,7 @@ pub(super) fn classify(
     journal: &Journal,
     opts: &PlanOptions,
 ) -> Plan {
-    classify_with_imports(notes, ledger, journal, &[], opts)
+    classify_with_imports(notes, ledger, journal, &[], &Stages::default(), opts)
 }
 
 /// Classify `notes` against combined import history.
@@ -160,12 +271,13 @@ pub(super) fn classify(
 /// Notes are ordered oldest first by Keep `created`, ties broken by id.
 /// Explicit `-i` values narrow the plan and lift pinned/shared skips;
 /// callers validate unresolvable values first. `limit` keeps the first N
-/// actionable notes; skips and archived notes are always kept.
+/// notes that a pull does something with; the others are always kept.
 pub(super) fn classify_with_imports(
     notes: &[KeepNote],
     ledger: &Ledger,
     journal: &Journal,
     imports: &[(std::path::PathBuf, super::imports::TransactionFile)],
+    stages: &Stages,
     opts: &PlanOptions,
 ) -> Plan {
     let mut order: Vec<usize> = (0..notes.len()).collect();
@@ -180,21 +292,18 @@ pub(super) fn classify_with_imports(
         .filter(|index| selected.as_ref().is_none_or(|set| set.contains(index)))
         .map(|index| {
             let explicit = selected.is_some();
-            classify_one_with_imports(
-                &notes[index],
-                explicit,
-                ledger,
-                journal,
-                imports,
-                opts,
-            )
+            let note = &notes[index];
+            let planned = classify_one_with_imports(
+                note, explicit, ledger, journal, imports, opts,
+            );
+            follow_stage(planned, stages.of(&note.id), explicit, opts.sync)
         })
         .collect();
 
     if let Some(limit) = opts.limit {
         let mut kept_actionable = 0;
         planned.retain(|planned| {
-            if !planned.state.is_actionable() {
+            if !planned.action.is_work() {
                 return true;
             }
             if kept_actionable < limit {
@@ -212,6 +321,13 @@ pub(super) fn classify_with_imports(
             NoteState::New => summary.new += 1,
             NoteState::Pending => summary.pending += 1,
             NoteState::Revised => summary.revised += 1,
+            NoteState::Waiting => summary.agents.waiting += 1,
+            NoteState::Queued => summary.agents.queued += 1,
+            NoteState::Launched => summary.agents.launched += 1,
+            NoteState::Refused => summary.agents.refused += 1,
+            NoteState::Withdrawn => summary.agents.withdrawn += 1,
+            NoteState::Problem => summary.agents.problem += 1,
+            NoteState::Held => summary.agents.held += 1,
             NoteState::Archived => summary.archived += 1,
             NoteState::Empty | NoteState::Pinned | NoteState::Shared => {
                 summary.skipped += 1;
@@ -317,6 +433,56 @@ fn classify_one_with_imports(
         planned.ref_intent = Some(classified.intent);
         planned.ref_route = classified.route;
         planned.titled_video_candidate = classified.titled_video_candidate;
+    }
+    planned
+}
+
+/// What changes for `planned` because it is, or was, for an agent.
+///
+/// A receipt that hands the note over decides on every machine. Text that no
+/// receipt covers was typed later, so it is still imported, but not before
+/// the agent has started: until then the note may change again.
+fn follow_stage(
+    mut planned: PlannedNote,
+    stage: Option<&Stage>,
+    selected: bool,
+    sync: bool,
+) -> PlannedNote {
+    if planned.action == PlanAction::Skip {
+        return planned;
+    }
+    let is_new = planned.state == NoteState::New;
+    let looks_handed_over = planned
+        .note
+        .mark()
+        .map(Mark::kind)
+        .is_some_and(MarkKind::needs_receipt);
+    planned.state = match stage {
+        Some(Stage::WithAgent(task)) => match &task.progress {
+            Progress::Queued => NoteState::Queued,
+            Progress::Launched(_) => NoteState::Launched,
+            Progress::Refused { .. } => NoteState::Refused,
+            Progress::Withdrawn(_) => NoteState::Withdrawn,
+        },
+        // It was imported before it got its tags, or Bryan named it.
+        _ if selected || !is_new => return planned,
+        // It is a copy, or this vault is behind.
+        _ if looks_handed_over => NoteState::Held,
+        Some(Stage::Waiting) if sync => NoteState::Waiting,
+        Some(Stage::Problem(_)) if sync => NoteState::Problem,
+        _ => return planned,
+    };
+    if matches!(
+        planned.state,
+        NoteState::Queued
+            | NoteState::Held
+            | NoteState::Waiting
+            | NoteState::Problem
+    ) {
+        planned.action = PlanAction::Leave;
+        planned.ref_intent = None;
+        planned.ref_route = None;
+        planned.titled_video_candidate = false;
     }
     planned
 }
@@ -649,8 +815,11 @@ fn created_key(note: &KeepNote) -> i64 {
 
 #[cfg(test)]
 mod tests {
+    use super::super::imports;
     use super::super::ledger::{JournalEvent, JournalRecord, LedgerEntry};
     use super::super::model::{KeepContent, KeepNoteKind};
+    use super::super::stage::{AgentTask, Launch, Withdrawal};
+    use super::super::tags::{TagProblem, TagProblemKind};
     use super::*;
 
     fn note(id: &str, created: &str) -> KeepNote {
@@ -1232,6 +1401,7 @@ mod tests {
             &ledger,
             &journal,
             &imported,
+            &Stages::default(),
             &opts,
         );
         assert_eq!(states(&plan), vec![("n1", "revised", "write_revision")]);
@@ -1242,9 +1412,165 @@ mod tests {
             &ledger,
             &journal,
             &listed,
+            &Stages::default(),
             &opts,
         );
         assert_eq!(states(&plan), vec![("n1", "pending", "archive_only")]);
+    }
+
+    /// What a pull makes of one note at this stage: with the switch on,
+    /// with it off, and with `-i`.
+    fn at_stage(
+        note: &KeepNote,
+        stage: Option<Stage>,
+        imports: &[(std::path::PathBuf, imports::TransactionFile)],
+    ) -> [(&'static str, &'static str); 3] {
+        let (ledger, journal, off) = empty_plan();
+        let stages = Stages::for_tests(stage.map(|stage| ("n1", stage)));
+        let on = PlanOptions {
+            sync: true,
+            ..off.clone()
+        };
+        let named = PlanOptions {
+            ids: vec!["n1".to_string()],
+            ..on.clone()
+        };
+        [on, off, named].map(|options| {
+            let plan = classify_with_imports(
+                std::slice::from_ref(note),
+                &ledger,
+                &journal,
+                imports,
+                &stages,
+                &options,
+            );
+            let planned = &plan.notes[0];
+            (planned.state.as_str(), planned.action.as_str())
+        })
+    }
+
+    fn with_agent(progress: Progress) -> Option<Stage> {
+        Some(Stage::WithAgent(AgentTask {
+            note: "dev.md".to_string(),
+            home: Some("dev.md".to_string()),
+            handoff: imports::Handoff {
+                block_id: "fix-it".to_string(),
+                machine: "athena".to_string(),
+                at: "2026-09-27T21:20:00Z".to_string(),
+            },
+            progress,
+        }))
+    }
+
+    #[test]
+    fn a_handed_over_note_is_never_new_again() {
+        let handed = note("n1", "2026-09-27T21:14:03Z");
+        let receipt = receipt_with(&handed, Some(vec![]));
+        let mut edited = handed.clone();
+        edited.content.text.push_str(" and more");
+        let launch = Launch {
+            agent: "bob-cli-15k".to_string(),
+            machine: "athena".to_string(),
+            at: parse_utc("2026-09-27T21:30:00Z").expect("a time"),
+        };
+        let refused = Progress::Refused {
+            reason: "daily cap".to_string(),
+            fix: None,
+        };
+        for (progress, state, same, changed) in [
+            (Progress::Queued, "queued", "leave", "leave"),
+            (
+                Progress::Launched(launch),
+                "launched",
+                "archive_only",
+                "write_revision",
+            ),
+            (refused, "refused", "archive_only", "write_revision"),
+            (
+                Progress::Withdrawn(Withdrawal::Gone),
+                "withdrawn",
+                "archive_only",
+                "write_revision",
+            ),
+        ] {
+            let stage = with_agent(progress);
+            assert_eq!(
+                at_stage(&handed, stage.clone(), &receipt),
+                [(state, same); 3]
+            );
+            assert_eq!(
+                at_stage(&edited, stage.clone(), &receipt),
+                [(state, changed); 3]
+            );
+            // A pin still holds it, unless it is asked for by name.
+            let mut pinned = handed.clone();
+            pinned.pinned = true;
+            assert_eq!(
+                at_stage(&pinned, stage, &receipt),
+                [("pinned", "skip"), ("pinned", "skip"), (state, same)]
+            );
+        }
+    }
+
+    #[test]
+    fn a_note_on_its_way_to_an_agent_is_left_for_the_sync() {
+        let new = ("new", "write");
+        let waiting = note("n1", "2026-09-27T21:14:03Z");
+        let problem = || {
+            Some(Stage::Problem(TagProblem::new(
+                TagProblemKind::TwoProjects,
+                "Two projects",
+                "keep one",
+            )))
+        };
+        assert_eq!(at_stage(&waiting, None, &[]), [new; 3]);
+        assert_eq!(
+            at_stage(&waiting, Some(Stage::Waiting), &[]),
+            [("waiting", "leave"), new, new]
+        );
+        assert_eq!(
+            at_stage(&waiting, problem(), &[]),
+            [("problem", "leave"), new, new]
+        );
+        // It was a task before it got its tags.
+        let receipt = receipt_with(&waiting, Some(vec![]));
+        assert_eq!(
+            at_stage(&waiting, Some(Stage::Waiting), &receipt),
+            [("pending", "archive_only"); 3]
+        );
+
+        // A mark that no receipt explains holds it, tagged or not.
+        let mut marked = waiting;
+        marked.content.title = "⏳ Queued Sep 27 21:20 — Fix it".to_string();
+        let marked = marked.without_mark();
+        let held = ("held", "leave");
+        assert_eq!(at_stage(&marked, None, &[]), [held, held, new]);
+        assert_eq!(
+            at_stage(&marked, Some(Stage::Waiting), &[]),
+            [held, held, new]
+        );
+    }
+
+    #[test]
+    fn a_limit_counts_only_the_notes_a_pull_acts_on() {
+        let (ledger, journal, opts) = empty_plan();
+        let notes = ["a", "b", "c"].map(|id| note(id, "2026-09-27T21:14:03Z"));
+        let plan = classify_with_imports(
+            &notes,
+            &ledger,
+            &journal,
+            &[],
+            &Stages::for_tests([("a", Stage::Waiting)]),
+            &PlanOptions {
+                limit: Some(1),
+                sync: true,
+                ..opts
+            },
+        );
+        assert_eq!(
+            states(&plan),
+            vec![("a", "waiting", "leave"), ("b", "new", "write")]
+        );
     }
 
     #[test]
@@ -1257,6 +1583,7 @@ mod tests {
             &ledger,
             &journal,
             &older,
+            &Stages::default(),
             &opts,
         );
         assert_eq!(states(&plan), vec![("n1", "pending", "archive_only")]);

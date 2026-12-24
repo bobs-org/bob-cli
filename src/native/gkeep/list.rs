@@ -1,13 +1,15 @@
 //! `bob gkeep list`: the Keep/vault reconciliation view (default subcommand).
 //!
-//! Two sections side by side: the Keep inbox (classified per note into
-//! `new`/`pending`/`revised` skips) and the open tasks in the target
-//! note, plus a footer naming the next command. `-s vault` reads no
-//! config and makes no adapter call, so it stays fast enough for
-//! widgets; a Keep failure still prints the vault section and exits 1.
+//! Two sections side by side: the Keep inbox (each note as `new`,
+//! `pending`, `revised`, a skip, or how far its agent has got) and the open
+//! tasks in the target note, plus a footer naming the next command.
+//! `-s vault` reads no config and makes no adapter call, so it stays fast
+//! enough for widgets; a Keep failure still prints the vault section and
+//! exits 1.
 
 use std::{collections::BTreeMap, fs, path::PathBuf, sync::LazyLock};
 
+use chrono::{DateTime, Utc};
 use regex::Regex;
 use serde_json::{json, Value};
 
@@ -18,9 +20,11 @@ use super::{
     images::copy_count,
     ledger::{Journal, Ledger, VaultTask},
     model::{KeepNote, KeepNoteKind},
-    plan::{NoteState, Plan, PlanAction, PlanOptions},
+    plan::{NoteState, Plan, PlanAction, PlanOptions, PlannedNote},
     render::{display_title, note_counts},
     route::{NoteRoute, Routes},
+    stage::{AgentTask, Progress, Reading, Stages},
+    stage_report,
     ui::{format_age, report_error, warn},
 };
 use super::{GkeepError, ListArgs};
@@ -114,16 +118,28 @@ pub(crate) fn run(args: &ListArgs) -> i32 {
             None
         }
     };
-    let plan = super::plan::classify_with_imports(
+    let reading = Reading::of(
+        &bob_dir,
         &visible,
         &vault.ledger,
         &vault.journal,
         &vault.store_files,
         &PlanOptions {
             routing,
+            sync: config.sync(),
             ..PlanOptions::default()
         },
     );
+    let Reading {
+        plan,
+        routes,
+        stages,
+    } = match reading {
+        Ok(reading) => reading,
+        Err(error) => {
+            return report_error("list", &error, args.error_format());
+        }
+    };
     let fetched_at = super::ui::now_utc()
         .format("%Y-%m-%dT%H:%M:%SZ")
         .to_string();
@@ -131,6 +147,8 @@ pub(crate) fn run(args: &ListArgs) -> i32 {
         account: config.email().to_string(),
         fetched_at,
         plan,
+        marks: config.marks(),
+        now: started_at,
     };
     super::status_cache::StatusCache::record_observation(
         &config,
@@ -138,10 +156,10 @@ pub(crate) fn run(args: &ListArgs) -> i32 {
             &keep.plan, started_at, "list",
         ),
     );
-    let routes = read_routes(&bob_dir, &keep.plan);
     let hints = KeepHints {
         refs: ref_hint_map(&bob_dir, &keep.plan, &routes),
         routes,
+        stages,
     };
 
     if args.format.is_json() {
@@ -163,6 +181,9 @@ struct KeepView {
     account: String,
     fetched_at: String,
     plan: Plan,
+    /// Whether a sync marks titles.
+    marks: bool,
+    now: DateTime<Utc>,
 }
 
 /// Offline verdicts for notes a pull would clip: note id to
@@ -176,19 +197,16 @@ type RefHints =
 struct KeepHints {
     refs: RefHints,
     routes: Routes,
+    stages: Stages,
 }
 
-/// Read the tags of every note that is not in the vault yet. A pending or
-/// archived note has already been filed, and an empty one never will be.
-fn read_routes(bob_dir: &std::path::Path, plan: &Plan) -> Routes {
-    let unfiled = plan.notes.iter().filter(|planned| match planned.state {
-        NoteState::New
-        | NoteState::Revised
-        | NoteState::Pinned
-        | NoteState::Shared => true,
-        NoteState::Pending | NoteState::Empty | NoteState::Archived => false,
-    });
-    Routes::read(bob_dir, unfiled.map(|planned| &planned.note))
+impl KeepHints {
+    /// Where the tags of a note send it, if it still has to go anywhere.
+    fn route(&self, planned: &PlannedNote) -> Option<&NoteRoute> {
+        planned
+            .is_unfiled()
+            .then(|| self.routes.of(&planned.note.id))
+    }
 }
 
 /// Offline library verdicts plus the planned parent for every `CreateRef`
@@ -373,8 +391,7 @@ fn print_keep_table(keep: &KeepView, hints: &KeepHints, styler: &Styler) {
                 .refs
                 .get(&planned.note.id)
                 .map(|(_, _, _, parent, _)| parent.clone());
-            let route = hints.routes.of(&planned.note.id);
-            KeepRow::new(planned.note.clone(), planned, parent, route)
+            KeepRow::new(planned, parent, hints, keep.now)
         })
         .collect();
     let inbox = rows
@@ -426,11 +443,15 @@ fn print_keep_table(keep: &KeepView, hints: &KeepHints, styler: &Styler) {
     for row in &rows {
         let state_text = style::pad_right(row.state.as_str(), state_width);
         let state = match row.state {
-            NoteState::New => styler.green(&state_text),
-            NoteState::Pending | NoteState::Revised => {
-                styler.yellow(&state_text)
-            }
-            NoteState::Empty
+            NoteState::New | NoteState::Launched => styler.green(&state_text),
+            NoteState::Waiting | NoteState::Queued => styler.cyan(&state_text),
+            NoteState::Pending
+            | NoteState::Revised
+            | NoteState::Refused
+            | NoteState::Problem
+            | NoteState::Held => styler.yellow(&state_text),
+            NoteState::Withdrawn
+            | NoteState::Empty
             | NoteState::Pinned
             | NoteState::Shared
             | NoteState::Archived => styler.dim(&state_text),
@@ -443,6 +464,11 @@ fn print_keep_table(keep: &KeepView, hints: &KeepHints, styler: &Styler) {
             row.note_cell(available, styler),
         );
     }
+    let stuck = keep.plan.stuck(keep.marks, keep.now);
+    if let Some(line) = stage_report::overdue(stuck) {
+        println!();
+        println!("  {}", styler.yellow(&line));
+    }
 }
 
 /// One Keep table row, precomputed for width layout.
@@ -453,28 +479,43 @@ struct KeepRow {
     state: NoteState,
     title: String,
     route: RouteCell,
+    /// What a narrow terminal shows instead of `route`.
+    short_route: Option<RouteCell>,
     hints: String,
 }
 
 impl KeepRow {
     fn new(
-        note: KeepNote,
-        planned: &super::plan::PlannedNote,
+        planned: &PlannedNote,
         ref_parent: Option<Option<String>>,
-        route: &NoteRoute,
+        keep_hints: &KeepHints,
+        now: DateTime<Utc>,
     ) -> Self {
-        let now = super::ui::now_utc().timestamp();
+        let note = &planned.note;
+        let route = keep_hints.route(planned);
+        let task = keep_hints
+            .stages
+            .task(&note.id)
+            .filter(|_| planned.state.is_with_agent());
         let age = match note.created_local() {
-            Some(created) => format_age(now, created.timestamp()),
+            Some(created) => format_age(now.timestamp(), created.timestamp()),
             None => "—".to_string(),
         };
         let kind = match note.kind {
             KeepNoteKind::Note => "note",
             KeepNoteKind::List => "list",
         };
-        let counts = note_counts(&note);
+        let counts = note_counts(note);
         let mut hints = Vec::new();
-        hints.extend(route.hint().map(str::to_string));
+        hints.extend(match planned.state {
+            NoteState::Waiting => Some(stage_report::NOT_TAKEN.to_string()),
+            NoteState::Held => Some(stage_report::HELD.to_string()),
+            _ if task.is_some() && route.is_some() => {
+                Some("edited since".to_string())
+            }
+            _ => None,
+        });
+        hints.extend(route.and_then(NoteRoute::hint).map(str::to_string));
         if let Some(parent) = ref_parent {
             if planned.titled_video_candidate {
                 let target =
@@ -528,8 +569,13 @@ impl KeepRow {
             age,
             kind,
             state: planned.state,
-            title: display_title(&note),
-            route: RouteCell::new(route),
+            title: display_title(note),
+            route: match (task, route) {
+                (Some(task), _) => RouteCell::of_task(task, now, true),
+                (None, Some(route)) => RouteCell::new(route),
+                (None, None) => RouteCell::None,
+            },
+            short_route: task.map(|task| RouteCell::of_task(task, now, false)),
             hints: if hints.is_empty() {
                 String::new()
             } else {
@@ -539,15 +585,25 @@ impl KeepRow {
     }
 
     /// The NOTE cell: the title, where the note goes, then dim hints. A
-    /// narrow terminal shortens the title before it hides the destination.
+    /// narrow terminal shortens the title before it hides the destination, but
+    /// an agent's task goes before the title does.
     fn note_cell(&self, available: usize, styler: &Styler) -> String {
-        let route = self.route.text();
+        let fits = |cell: &RouteCell| {
+            style::display_width(&self.title)
+                + style::display_width(cell.text())
+                <= available
+        };
+        let cell = match &self.short_route {
+            Some(short) if !fits(&self.route) => short,
+            _ => &self.route,
+        };
+        let route = cell.text();
         let plain = format!("{}{route}{}", self.title, self.hints);
         if style::display_width(&plain) <= available {
             return format!(
                 "{}{}{}",
                 self.title,
-                self.route.paint(styler),
+                cell.paint(styler),
                 styler.dim(&self.hints)
             );
         }
@@ -563,20 +619,22 @@ impl KeepRow {
         } else {
             String::new()
         };
-        format!("{title}{}{}", self.route.paint(styler), styler.dim(&hints))
+        format!("{title}{}{}", cell.paint(styler), styler.dim(&hints))
     }
 }
 
 /// The least of a title worth keeping beside its destination.
 const MIN_TITLE_WIDTH: usize = 12;
 
-/// Where a note's tags send it, as the NOTE cell shows it. The text starts
-/// with its own two-space gap.
+/// Where a note's tags send it, or what became of its task, as the NOTE cell
+/// shows it. The text starts with its own two-space gap.
 #[derive(Debug)]
 enum RouteCell {
     None,
     To(String),
     Problem(String),
+    /// Nothing to do, and nothing to look at.
+    Over(String),
 }
 
 impl RouteCell {
@@ -599,10 +657,37 @@ impl RouteCell {
         }
     }
 
+    /// The agent and when it started, and then the task `with_link`.
+    fn of_task(task: &AgentTask, now: DateTime<Utc>, with_link: bool) -> Self {
+        let link = if with_link {
+            let link = stage_report::task_link(&task.note, &task.handoff);
+            format!(" · {link}")
+        } else {
+            String::new()
+        };
+        match &task.progress {
+            Progress::Queued => {
+                let queued = stage_report::queued(&task.handoff, now);
+                Self::To(format!("  ⏳ {queued}{link}"))
+            }
+            Progress::Launched(launch) => {
+                let started = stage_report::started(launch);
+                Self::To(format!("  🤖 {started}{link}"))
+            }
+            Progress::Refused { reason, fix } => {
+                let why = stage_report::refused(reason, fix.as_deref());
+                Self::Problem(format!("  ⚠️ {why}{link}"))
+            }
+            Progress::Withdrawn(withdrawal) => {
+                Self::Over(format!("  {}{link}", withdrawal.describe().1))
+            }
+        }
+    }
+
     fn text(&self) -> &str {
         match self {
             Self::None => "",
-            Self::To(text) | Self::Problem(text) => text,
+            Self::To(text) | Self::Problem(text) | Self::Over(text) => text,
         }
     }
 
@@ -611,6 +696,7 @@ impl RouteCell {
             Self::None => String::new(),
             Self::To(text) => styler.cyan(text),
             Self::Problem(text) => styler.yellow(text),
+            Self::Over(text) => styler.dim(text),
         }
     }
 }
@@ -770,9 +856,13 @@ fn display_path(path: &std::path::Path) -> String {
 /// anything is actionable, else the all-clear line.
 fn footer(plan: &Plan) -> String {
     let summary = &plan.summary;
-    let actionable = summary.new + summary.pending + summary.revised;
-    if actionable == 0 {
-        let mut line = "✓ Keep inbox is clear".to_string();
+    let agents = stage_report::counts(&summary.agents);
+    if !plan.notes.iter().any(|planned| planned.action.is_work()) {
+        let mut line = if agents.is_empty() {
+            "✓ Keep inbox is clear".to_string()
+        } else {
+            format!("✓ nothing to pull · {}", agents.join(" · "))
+        };
         let pinned = plan
             .notes
             .iter()
@@ -801,6 +891,7 @@ fn footer(plan: &Plan) -> String {
     if summary.revised > 0 {
         parts.push(format!("{} revised", summary.revised));
     }
+    parts.extend(agents);
     for state in [NoteState::Pinned, NoteState::Shared] {
         let count = plan
             .notes
@@ -858,6 +949,10 @@ fn print_json(
                         "kind": kind,
                         "title": display_title(&planned.note),
                         "state": planned.state.as_str(),
+                        "stuck": planned.is_stuck(keep.marks, keep.now),
+                        "handoff": stage_report::json(
+                            hints.stages.task(&planned.note.id),
+                        ),
                         "pinned": planned.note.pinned,
                         "shared": planned.note.shared,
                         "archived": planned.note.archived,
@@ -890,9 +985,8 @@ fn print_json(
                         note["clip"] = clip;
                     }
                     if let Some(route) = hints
-                        .routes
-                        .of(&planned.note.id)
-                        .json(&planned.note)
+                        .route(planned)
+                        .and_then(|route| route.json(&planned.note))
                     {
                         note["route"] = route;
                     }
@@ -959,15 +1053,8 @@ fn print_json(
             "tasks": tasks,
         })
     };
-    let (new, pending, revised, skipped) = keep
-        .map(|(keep, _)| {
-            (
-                keep.plan.summary.new,
-                keep.plan.summary.pending,
-                keep.plan.summary.revised,
-                keep.plan.summary.skipped,
-            )
-        })
+    let counts = keep
+        .map(|(keep, _)| keep.plan.summary.clone())
         .unwrap_or_default();
     let document = json!({
         "schema_version": 1,
@@ -975,10 +1062,11 @@ fn print_json(
         "keep": keep_value,
         "vault": vault_value,
         "summary": {
-            "new": new,
-            "pending": pending,
-            "revised": revised,
-            "skipped": skipped,
+            "new": counts.new,
+            "pending": counts.pending,
+            "revised": counts.revised,
+            "skipped": counts.skipped,
+            "agents": counts.agents,
             "duplicates": vault.ledger.duplicates().len(),
         },
     });

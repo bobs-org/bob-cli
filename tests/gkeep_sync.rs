@@ -14,7 +14,8 @@ use std::{
 
 use fs2::FileExt;
 use gkeep_support::{
-    error_response, note, stderr, stdout, FakeAdapter, GkeepEnv, NoteBuilder,
+    error_response, note, ping_ok, stderr, stdout, FakeAdapter, GkeepEnv,
+    NoteBuilder,
 };
 use serde_json::{json, Value};
 
@@ -195,10 +196,51 @@ impl Sync {
     /// An agent claims the relay note's task.
     fn claim(&self, stem: &str) {
         self.agent(stem, "state: claimed\n");
+        self.give("Rotate the relay key", stem);
+    }
+
+    /// Link an agent on the task in `dev.md` with this title.
+    fn give(&self, title: &str, stem: &str) {
         self.change_task(
-            "- [ ] #task Rotate the relay key #agent",
-            &format!("- [/] #task Rotate the relay key {}", link(stem)),
+            &format!("- [ ] #task {title} #agent"),
+            &format!("- [/] #task {title} {}", link(stem)),
         );
+    }
+
+    /// Record why no agent takes the task with this block ID in `dev.md`.
+    fn refuse(&self, block_id: &str, reason: &str, fix: &str) {
+        let refused = self
+            .env
+            .command()
+            .args(["agents", "refuse", "--origin", "dispatch"])
+            .args(["--task", &format!("dev.md#^{block_id}")])
+            .args(["--reason", reason, "--fix", fix])
+            .env("HOSTNAME", "athena")
+            .output()
+            .expect("run bob agents refuse");
+        assert!(refused.status.success(), "{}", stderr(&refused));
+    }
+
+    /// Run a pull that must succeed and return what it prints.
+    fn pull(&self, args: &[&str], env: &[(&str, &str)]) -> String {
+        let out = self.bob(&[&["pull"], args].concat(), env);
+        assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+        stdout(&out)
+    }
+
+    /// The first note in the JSON that a pull prints.
+    fn pulled(&self, args: &[&str], env: &[(&str, &str)]) -> Value {
+        let text = self.pull(&[&["-f", "json"], args].concat(), env);
+        let document: Value =
+            serde_json::from_str(&text).expect("a JSON document");
+        document["notes"][0].clone()
+    }
+
+    /// Whether the relay note is out of the Keep inbox.
+    fn is_archived(&self) -> bool {
+        let notes = self.fake.keep_notes();
+        let relay = notes.iter().find(|note| note["id"] == "relay");
+        relay.expect("the relay note")["archived"] == true
     }
 
     fn commits(&self) -> usize {
@@ -795,13 +837,453 @@ fn a_note_that_has_a_task_is_never_handed_over() {
 }
 
 #[test]
-fn a_pull_does_not_import_a_handed_over_note_again() {
+fn a_pull_never_imports_a_note_for_an_agent() {
     let sync = Sync::new("bob-sync-pull", vec![relay()]);
+    let other = sync.outside("mac").display().to_string();
+    // The Mac has the vault, and nothing that only athena knows.
+    let mac = |now| {
+        [
+            ("HOSTNAME", "mac"),
+            ("XDG_STATE_HOME", other.as_str()),
+            ("BOB_NOW", now),
+        ]
+    };
+    let before = sync.commits();
+    let report = sync.pull(&[], &mac("2026-09-27T21:20:00+00:00"));
+    assert_eq!(
+        report,
+        "Google Keep → nothing to import · 1 waiting\n\
+         \n\
+         Left in Keep\n  · Rotate the relay key   not picked up yet\n\
+         \n\
+         ✓ 0 imported · 0 archived · 1 left in Keep\n"
+    );
+    assert_eq!(sync.commits(), before);
+    assert!(sync.tasks().is_empty());
+
     sync.sync(0, &[], &[]);
-    let out = sync.bob(&["pull"], &[]);
-    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let handed_over = sync.commits();
+    // Its text can still change while no agent has it.
+    sync.fake.edit_note("relay", |note| {
+        note["content"]["text"] = json!("#sase #+dev\nNever mind.");
+    });
+    for env in [mac(LATER[0].1), mac("2026-09-28T08:00:00+00:00")] {
+        for args in [&[][..], &["-i", "relay"]] {
+            let note = sync.pulled(args, &env);
+            assert_eq!(note["state"], "queued");
+            assert_eq!(note["action"], "leave");
+            assert_eq!(note["archive"], "not_requested");
+            assert_eq!(note["destination"], Value::Null);
+            assert_eq!(note["handoff"]["block_id"], "rotate-relay-key");
+            assert_eq!(note["handoff"]["destination"], "dev.md");
+        }
+    }
+    let report = sync.pull(&[], &mac("2026-09-28T08:00:00+00:00"));
+    assert!(
+        report.contains("queued Sep 27 22:00 · no agent yet\n"),
+        "{report}"
+    );
+    sync.fake.edit_note("relay", |note| {
+        note["content"]["text"] =
+            json!("#sase #+dev\nCheck the runbook first.");
+    });
+    assert!(!sync.is_archived());
+
+    sync.claim("bob-cli-15k");
+    sync.agent("bob-cli-15k", RUNNING);
+    let report = sync.pull(&["-d"], &mac(LATER[0].1));
+    assert_eq!(
+        report,
+        "[dry-run] Google Keep → nothing to import · 1 already with an agent\n\
+         \n\
+         Would archive, not import · an agent already has it\n  \
+         🤖 Rotate the relay key   bob-cli-15k @apollo · Sep 27 22:05 · dev#^rotate-relay-key\n\
+         \n\
+         [dry-run] ✓ would import 0 · archive 1 · leave 0 in Keep\n"
+    );
+    let report = sync.pull(&["-n"], &mac(LATER[0].1));
+    assert!(
+        report.contains("Not imported · an agent already has it\n"),
+        "{report}"
+    );
+    assert!(!sync.is_archived());
+    let note = sync.pulled(&[], &mac(LATER[0].1));
+    assert_eq!(note["state"], "launched");
+    assert_eq!(note["action"], "archive_only");
+    assert_eq!(note["archive"], "archived");
+    assert_eq!(note["written"], false);
+    assert_eq!(note["handoff"]["agent"], "bob-cli-15k");
+    assert_eq!(note["handoff"]["launched_at"], "2026-09-27T22:05:00Z");
+    assert!(sync.is_archived());
+    assert_eq!(sync.commits(), handed_over);
     assert_eq!(sync.tasks().len(), 1);
-    assert_eq!(sync.fake.keep_notes()[0]["archived"], true);
+    assert_eq!(sync.entries().len(), 1);
+    let report = sync.pull(&[], &mac(LATER[0].1));
+    assert_eq!(report, "ok nothing to pull · Keep inbox is clear\n");
+}
+
+#[test]
+fn a_pull_sorts_its_notes_by_what_became_of_them() {
+    let sync = Sync::new(
+        "bob-sync-groups",
+        vec![
+            note("Call the dentist").id("dentist"),
+            note("Buy wood screws #+bob").id("screws"),
+            relay_titled("Pager jumps when I resize").id("pager"),
+            relay(),
+            relay_titled("Speed up bank import").id("bank"),
+            relay_titled("Rename the backups").id("backups"),
+            relay_titled("Try the new font").id("font"),
+            relay_titled("Sort the photos")
+                .id("photos")
+                .text("#sase #+bbo"),
+            relay_titled("Just typed")
+                .id("typed")
+                .edited("2026-09-27T21:59:30Z"),
+            relay_titled("⏳ Queued Sep 26 20:00 — A copy").id("copy"),
+            note("Wi-Fi password").id("wifi").pinned(),
+        ],
+    );
+    sync.sync(0, &[], &[]);
+    sync.agent(
+        "bob-cli-15k",
+        &RUNNING.replace("host: apollo", "host: athena"),
+    );
+    sync.give("Pager jumps when I resize", "bob-cli-15k");
+    sync.claim("tailnet-3p");
+    sync.agent("tailnet-3p", RUNNING);
+    sync.refuse("rename-backups", "daily cap of 12 reached", "raise it");
+    sync.change_task(
+        "- [ ] #task Try the new font",
+        "- [x] #task Try the new font",
+    );
+
+    let preview = sync.pull(&["-d"], &LATER);
+    for line in [
+        "[dry-run] Google Keep → 2 to import · 2 already with an agent · 1 not launched · 1 withdrawn · 2 waiting · 1 needs a fix · 1 held",
+        "Would import",
+        "  · Buy wood screws              bob.md · would archive",
+        "Would archive, not import · an agent already has these",
+        "Would archive, not import · no agent started",
+        "Would stay in Keep",
+        "[dry-run] ✓ would import 2 · archive 6 · leave 5 in Keep",
+    ] {
+        assert!(preview.lines().any(|have| have == line), "{line}\n{preview}");
+    }
+    let report = sync.pull(&["--no-commit"], &LATER);
+    assert_eq!(report, GROUPS);
+    // What is left is left again.
+    let report = sync.pull(&[], &LATER);
+    assert!(
+        report.starts_with(
+            "Google Keep → nothing to import · 2 waiting · 1 needs a fix · 1 held\n"
+        ),
+        "{report}"
+    );
+    assert!(
+        report.ends_with("✓ 0 imported · 0 archived · 5 left in Keep\n"),
+        "{report}"
+    );
+}
+
+const GROUPS: &str = "\
+Google Keep → 2 to import · 2 already with an agent · 1 not launched · 1 withdrawn · 2 waiting · 1 needs a fix · 1 held
+
+Imported
+  ✓ Call the dentist             gkeep_inbox.md · archived
+  ✓ Buy wood screws              bob.md · archived
+
+Archived, not imported · an agent already has these
+  🤖 Pager jumps when I resize   bob-cli-15k · Sep 27 22:05 · dev#^pager-jumps-when
+  🤖 Rotate the relay key        tailnet-3p @apollo · Sep 27 22:05 · dev#^rotate-relay-key
+
+Archived, not imported · no agent started
+  ⚠️ Rename the backups          Not launched: daily cap of 12 reached · raise it · dev#^rename-backups
+  · Try the new font             task closed before an agent started · dev#^try-font
+
+Left in Keep
+  ⏳ Speed up bank import        queued 22:00 · no agent yet
+  · A copy                       its title is marked, but this vault has no task for it
+  ⚠️ Sort the photos             No project \"bbo\" · did you mean bob (project · bob.md)?
+  · Just typed                   not picked up yet
+  · Wi-Fi password               pinned
+  `bob gkeep pull -i REF` imports one as an ordinary task
+
+✓ 2 imported · 6 archived · 5 left in Keep
+";
+
+#[test]
+fn text_from_after_the_handoff_is_filed_beside_the_task() {
+    type Change = fn(&Sync);
+    let changes: [(&str, &str, Change); 4] = [
+        ("where it was", "dev.md", |_| {}),
+        ("moved", "bob.md", |sync| {
+            let dev = sync.read("dev.md");
+            let at = dev.find("- [/] #task").expect("the task");
+            sync.write("bob.md", &format!("## Tasks\n\n{}", &dev[at..]));
+            sync.write("dev.md", &dev[..at]);
+        }),
+        ("done and archived", "dev.md", |sync| {
+            let dev = sync.read("dev.md");
+            let at = dev.find("- [/] #task").expect("the task");
+            let done = dev[at..].replace("- [/]", "- [x]");
+            sync.write("done/dev_done.md", &done);
+            sync.write("dev.md", &dev[..at]);
+        }),
+        ("gone, and its note too", "gkeep_inbox.md", |sync| {
+            fs::remove_file(sync.env.vault().join("dev.md")).expect("remove");
+        }),
+    ];
+    for (what, home, change) in changes {
+        let sync = Sync::new("bob-sync-revised", vec![relay()]);
+        sync.sync(0, &[], &[]);
+        sync.claim("bob-cli-15k");
+        sync.agent("bob-cli-15k", RUNNING);
+        change(&sync);
+        sync.fake.edit_note("relay", |note| {
+            note["content"]["text"] = json!("#sase #+dev\nAnd the pager.");
+            note["edited"] = json!("2026-09-27T22:06:00Z");
+        });
+        let wide = [LATER[0], ("COLUMNS", "200")];
+        let list = sync.bob(&["list", "-s", "keep"], &wide);
+        assert!(stdout(&list).contains("edited since"), "{what}");
+        let report = sync.pull(&[], &LATER);
+        assert!(
+            report.starts_with("Google Keep → 1 to import\n"),
+            "{what}: {report}"
+        );
+        assert!(
+            report.contains(&format!("{home} · revised")),
+            "{what}: {report}"
+        );
+        assert!(sync.is_archived(), "{what}");
+        let text = sync.read(home);
+        let revised =
+            format!("- [ ] #task Rotate the relay key · revised {LINK} {BORN}");
+        assert!(text.contains(&revised), "{what}: {text}");
+        assert!(!text.contains("#agent"), "{what}: {text}");
+        if home != "gkeep_inbox.md" {
+            let block = "\t```sase\n\tAnd the pager.\n\t```\n";
+            assert!(text.contains(block), "{what}: {text}");
+        }
+        // No sync takes the new task for a request, or files it again.
+        assert_eq!(sync.entries().len(), 2, "{what}");
+        assert_eq!(sync.json(&[], &LATER)["notes"], json!([]), "{what}");
+    }
+}
+
+#[test]
+fn a_named_note_can_always_be_imported() {
+    let ordinary = |id: &str, title: &str, text: &str| {
+        relay_titled(title).id(id).text(text)
+    };
+    for (what, note, state, home) in [
+        ("waiting", relay(), "waiting", "dev.md"),
+        (
+            "problem",
+            ordinary("relay", "Rotate the relay key", "#sase #+bbo"),
+            "problem",
+            "gkeep_inbox.md",
+        ),
+        (
+            "held",
+            ordinary("relay", &marked(QUEUED), "#sase #+dev"),
+            "held",
+            "dev.md",
+        ),
+    ] {
+        let sync = Sync::new("bob-sync-way-out", vec![note]);
+        let left = sync.pulled(&[], &[]);
+        assert_eq!(left["state"], state, "{what}");
+        assert_eq!(left["action"], "leave", "{what}");
+        let taken = sync.pulled(&["-i", "relay"], &[]);
+        assert_eq!(taken["state"], "new", "{what}");
+        assert_eq!(taken["action"], "write", "{what}");
+        assert_eq!(taken["destination"], home, "{what}");
+        assert!(sync.is_archived(), "{what}");
+        let text = sync.read(home);
+        assert!(text.contains("- [ ] #task Rotate the relay key"), "{text}");
+        assert!(!text.contains(" #agent "), "{text}");
+    }
+}
+
+#[test]
+fn a_pull_with_the_switch_off_takes_what_a_sync_never_will() {
+    let sync = Sync::new("bob-sync-mac-off", vec![relay()]);
+    sync.configure("", "  writer: athena\n");
+    assert_eq!(sync.pulled(&[], &[])["state"], "new");
+    assert!(sync.is_archived());
+    sync.configure("  sync: on\n", "  writer: athena\n");
+    assert_eq!(sync.json(&[], &[])["notes"], json!([]));
+
+    // With `-n` the note stays, and still no agent starts on it.
+    let sync = Sync::new("bob-sync-mac-off-kept", vec![relay()]);
+    sync.configure("", "  writer: athena\n");
+    sync.pull(&["-n"], &[]);
+    sync.configure("  sync: on\n", "  writer: athena\n");
+    assert_eq!(
+        sync.standing(&[], &[]),
+        ("problem".to_string(), "already_task".to_string())
+    );
+    let note = sync.pulled(&[], &[]);
+    assert_eq!(note["state"], "pending");
+    assert_eq!(note["archive"], "archived");
+    assert_eq!(sync.tasks().len(), 1);
+}
+
+#[test]
+fn a_note_that_no_sync_gets_to_names_the_doctor() {
+    let sync = Sync::new("bob-sync-stuck", vec![relay()]);
+    let line =
+        "1 note has waited over 30 minutes for a sync · run `bob gkeep doctor` on athena\n";
+    let at = |now| [("BOB_NOW", now), ("HOSTNAME", "mac")];
+    let early = at("2026-09-27T21:43:00+00:00");
+    let late = at("2026-09-27T21:45:00+00:00");
+    assert!(!sync.pull(&[], &early).contains("doctor"));
+    assert_eq!(sync.pulled(&[], &early)["stuck"], false);
+    let report = sync.pull(&[], &late);
+    assert!(report.contains(line), "{report}");
+    assert!(
+        report.contains("`bob gkeep pull -i 682fbae` imports it"),
+        "{report}"
+    );
+    assert_eq!(sync.pulled(&[], &late)["stuck"], true);
+    let list = stdout(&sync.bob(&["list", "-s", "keep"], &late));
+    assert!(list.contains(line), "{list}");
+
+    // On the Mac, the doctor points at athena. There, it says what is wrong.
+    sync.fake.respond("ping", &ping_ok());
+    let doctor = |env: &[(&str, &str)]| {
+        let out = sync.bob(&["doctor", "-f", "json"], env);
+        let document: Value =
+            serde_json::from_str(&stdout(&out)).expect("a JSON document");
+        let checks = document["checks"].as_array().expect("checks").clone();
+        let check = checks.iter().find(|check| check["name"] == "sync");
+        let check = check.expect("the sync check");
+        ["status", "summary", "hint"]
+            .map(|key| check[key].as_str().unwrap_or_default().to_string())
+    };
+    assert_eq!(
+        doctor(&late),
+        [
+            "warn",
+            "on · athena hands notes over · 1 tagged note has waited over 30 minutes",
+            "run `bob gkeep doctor` on athena"
+        ]
+    );
+    let [status, summary, hint] = doctor(&[]);
+    assert_eq!(status, "warn");
+    assert_eq!(
+        summary,
+        "on · this host hands notes over · no good run yet · 1 tagged note has waited over 30 minutes"
+    );
+    assert!(hint.contains("your crontab"), "{hint}");
+
+    // A run by hand is no sign of a crontab.
+    sync.sync(0, &["-d"], &[]);
+    sync.sync(0, &["-i", "relay"], &[]);
+    let [_, summary, _] = doctor(&LATER);
+    assert_eq!(summary, "on · this host hands notes over · no good run yet");
+    sync.sync(0, &[], &[]);
+    let [status, summary, _] = doctor(&LATER);
+    assert_eq!(status, "ok");
+    assert_eq!(
+        summary,
+        "on · this host hands notes over · last good run 10m ago"
+    );
+    let [status, _, _] = doctor(&[("BOB_NOW", "2026-09-27T22:30:00+00:00")]);
+    assert_eq!(status, "warn");
+
+    sync.configure("  sync: on\n", "");
+    let [status, summary, _] = doctor(&LATER);
+    assert_eq!(status, "fail");
+    assert_eq!(summary, "on · agents.writer names no host to run it");
+    sync.configure("", "  writer: athena\n");
+    let [status, summary, _] = doctor(&LATER);
+    assert_eq!(status, "skip");
+    assert_eq!(summary, "off · a pull files tagged notes as ordinary tasks");
+}
+
+#[test]
+fn list_and_status_say_how_far_each_note_has_got() {
+    let sync = Sync::new("bob-sync-list", vec![relay()]);
+    let list_at = |width: &str, env: &[(&str, &str)]| {
+        let env = [&[("COLUMNS", width)], env].concat();
+        let text = stdout(&sync.bob(&["list", "-s", "keep"], &env));
+        let row = text.lines().find(|line| line.contains("Rotate the relay"));
+        let row = row.expect("the relay row").to_string();
+        (row, text.lines().last().expect("a footer").to_string())
+    };
+    let list = |env: &[(&str, &str)]| list_at("200", env);
+    let status = |env: &[(&str, &str)]| {
+        let out = sync.bob(&["status", "-f", "json"], env);
+        let document: Value =
+            serde_json::from_str(&stdout(&out)).expect("a JSON document");
+        document["keep"].clone()
+    };
+    let (row, footer) = list(&[]);
+    assert!(row.contains("  waiting  "), "{row}");
+    assert!(
+        row.ends_with("→ dev.md  🤖  not picked up yet  +2 lines"),
+        "{row}"
+    );
+    assert_eq!(footer, "✓ nothing to pull · 1 waiting");
+    assert_eq!(status(&[])["agents"]["waiting"], 1);
+
+    sync.sync(0, &[], &[]);
+    let (row, footer) = list(&LATER);
+    assert!(row.contains("  queued  "), "{row}");
+    assert!(
+        row.contains(
+            "  ⏳ queued 22:00 · no agent yet · dev#^rotate-relay-key"
+        ),
+        "{row}"
+    );
+    assert_eq!(footer, "✓ nothing to pull · 1 waiting");
+    assert_eq!(status(&LATER)["agents"]["queued"], 1);
+
+    sync.claim("bob-cli-15k");
+    sync.agent("bob-cli-15k", RUNNING);
+    let (row, footer) = list(&LATER);
+    assert!(row.contains("  launched  "), "{row}");
+    assert!(
+        row.contains(
+            "  🤖 bob-cli-15k @apollo · Sep 27 22:05 · dev#^rotate-relay-key"
+        ),
+        "{row}"
+    );
+    assert_eq!(footer, "1 already with an agent  →  bob gkeep pull");
+    // Without room for everything, the task goes before the title does.
+    let (row, _) = list_at("100", &LATER);
+    assert!(
+        row.contains(
+            "Rotate the relay key  🤖 bob-cli-15k @apollo · Sep 27 22:05"
+        ),
+        "{row}"
+    );
+    assert!(!row.contains("dev#^"), "{row}");
+    let out = sync.bob(&["list", "-s", "keep", "-f", "json"], &LATER);
+    let document: Value =
+        serde_json::from_str(&stdout(&out)).expect("a JSON document");
+    let note = &document["keep"]["notes"][0];
+    assert_eq!(note["state"], "launched");
+    assert_eq!(note["handoff"]["agent"], "bob-cli-15k");
+    assert_eq!(note["handoff"]["launched_on"], "apollo");
+    assert_eq!(note["handoff"]["destination"], "dev.md");
+    assert!(note.get("route").is_none(), "{note}");
+    assert_eq!(document["summary"]["agents"]["launched"], 1);
+
+    // Notes that agents have are nothing to pull, so nothing asks for it.
+    let keep = status(&LATER);
+    assert_eq!(
+        keep["agents"],
+        json!({"waiting": 0, "queued": 0, "launched": 1, "problem": 0})
+    );
+    assert_eq!(keep["pull"]["total"], 0);
+    assert_eq!(keep["indicator"]["show"], false);
+    assert_eq!(keep["indicator"]["reason"], "clear");
+    let text = stdout(&sync.bob(&["status"], &LATER));
+    assert!(text.contains("✓ clear · 1 with an agent"), "{text}");
 }
 
 #[test]
@@ -1014,11 +1496,12 @@ fn a_mark_never_makes_a_note_look_edited() {
     let document: Value =
         serde_json::from_str(&stdout(&out)).expect("a JSON document");
     let note = &document["keep"]["notes"][0];
-    assert_eq!(note["state"], "pending", "{document:#}");
+    assert_eq!(note["state"], "queued", "{document:#}");
     assert_eq!(note["title"], "Rotate the relay key");
     let before = sync.commits();
-    let out = sync.bob(&["pull"], &[]);
-    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    sync.claim("bob-cli-15k");
+    sync.agent("bob-cli-15k", RUNNING);
+    assert_eq!(sync.pulled(&[], &LATER)["action"], "archive_only");
     assert_eq!(sync.tasks().len(), 1);
     assert_eq!(sync.entries().len(), 1);
     assert_eq!(sync.commits(), before);
@@ -1032,8 +1515,7 @@ fn a_mark_never_makes_a_note_look_edited() {
     );
     sync.sync(0, &[], &[]);
     assert_eq!(sync.title(), marked("⚠️ No project \"bbo\""));
-    let out = sync.bob(&["pull"], &[]);
-    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    sync.pull(&["-i", "relay"], &[]);
     let inbox = sync.read("gkeep_inbox.md");
     assert!(
         inbox.contains("- [ ] #task Rotate the relay key"),
@@ -1046,17 +1528,11 @@ fn a_mark_never_makes_a_note_look_edited() {
 fn a_refused_note_says_why_until_an_agent_starts() {
     let sync = Sync::new("bob-sync-refused", vec![relay()]);
     sync.sync(0, &[], &[]);
-    let refused = sync
-        .env
-        .command()
-        .args(["agents", "refuse", "--origin", "dispatch"])
-        .args(["--task", "dev.md#^rotate-relay-key"])
-        .args(["--reason", "daily cap of 12 reached (see [[dev]])"])
-        .args(["--fix", "raise it"])
-        .env("HOSTNAME", "athena")
-        .output()
-        .expect("run bob agents refuse");
-    assert!(refused.status.success(), "{}", stderr(&refused));
+    sync.refuse(
+        "rotate-relay-key",
+        "daily cap of 12 reached (see [[dev]])",
+        "raise it",
+    );
     let mark = "⚠️ Not launched: daily cap of 12 reached (see [[dev]])";
     for _ in 0..2 {
         // It needs a person, so every run shows it.

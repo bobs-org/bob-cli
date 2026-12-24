@@ -290,17 +290,29 @@ fn sync(args: &SyncArgs) -> Result<Finished, GkeepError> {
             outcome.title_error = Some(error);
         }
     }
+    // One note by hand says nothing about the crontab.
+    if !by_hand && outcome.exit_code() == 0 {
+        StatusCache::record_sync(&config, started_at);
+    }
     Ok(Finished::Done(Box::new(outcome)))
+}
+
+/// The host that starts agents, as `agents.writer` names it.
+pub(super) fn configured_writer() -> Result<Option<String>, GkeepError> {
+    let agents = bob_config::load_agents_config(&bob_config::config_path())
+        .map_err(|error| GkeepError::setup("config", error.to_string()))?;
+    match agents.writer {
+        WriterPin::Invalid(message) => {
+            Err(GkeepError::setup("config", message))
+        }
+        writer => Ok(writer.host().map(str::to_string)),
+    }
 }
 
 /// This host's name, when it is the one that starts agents.
 fn require_writer() -> Result<String, GkeepError> {
-    let agents = bob_config::load_agents_config(&bob_config::config_path())
-        .map_err(|error| GkeepError::setup("config", error.to_string()))?;
-    if let WriterPin::Invalid(message) = &agents.writer {
-        return Err(GkeepError::setup("config", message.clone()));
-    }
-    writer_pin::check_writer("agents.writer", agents.writer.host()).map_err(
+    let writer = configured_writer()?;
+    writer_pin::check_writer("agents.writer", writer.as_deref()).map_err(
         |refusal| GkeepError::setup("not_writer", refusal.message()),
     )?;
     Ok(hostname_slug())
@@ -419,9 +431,9 @@ fn record_observation(
     bob_dir: &Path,
     started_at: DateTime<Utc>,
 ) {
-    if let Some(observation) =
-        status_cache::observe_default(notes, bob_dir, started_at, COMMAND)
-    {
+    if let Some(observation) = status_cache::observe_default(
+        config, notes, bob_dir, started_at, COMMAND,
+    ) {
         StatusCache::record_observation(config, observation);
     }
 }
@@ -492,6 +504,8 @@ impl Run<'_> {
             &history.ledger,
             &history.journal,
             &history.store,
+            // A sync has its own idea of where these notes stand.
+            &Stages::default(),
             &options,
         );
         let stages = Stages::read(

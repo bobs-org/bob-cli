@@ -104,7 +104,7 @@ pub(crate) fn run(args: &LoginArgs) -> i32 {
     };
     let bob_dir = bob_env::bob_dir();
     if let Some(observation) = super::status_cache::observe_default(
-        &notes, &bob_dir, started_at, "login",
+        &config, &notes, &bob_dir, started_at, "login",
     ) {
         super::status_cache::StatusCache::record_observation(
             &config,

@@ -22,10 +22,8 @@ use super::{
     config::GkeepConfig,
     ledger::{Journal, Ledger},
     model::KeepNote,
-    plan::{
-        classify_with_imports, load_gkeep_routing, NoteState, Plan, PlanAction,
-        PlanOptions,
-    },
+    plan::{load_gkeep_routing, NoteState, Plan, PlanAction, PlanOptions},
+    stage::Reading,
     ui, GkeepError,
 };
 use crate::native::env as bob_env;
@@ -48,6 +46,9 @@ pub(super) struct CacheDoc {
     pub(super) failure: Option<Failure>,
     pub(super) last_contact_at: Option<String>,
     pub(super) budget: Option<Budget>,
+    /// When the last good `bob gkeep sync` on this host started.
+    #[serde(default)]
+    pub(super) last_sync_at: Option<String>,
 }
 
 /// One default-pull observation.
@@ -57,6 +58,21 @@ pub(super) struct Observation {
     pub(super) source: String,
     pub(super) pull: PullCounts,
     pub(super) stays: StayCounts,
+    #[serde(default)]
+    pub(super) agents: AgentCounts,
+}
+
+/// Notes for agents, which `pull` never counts.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub(super) struct AgentCounts {
+    /// Tagged, and not handed over yet.
+    pub(super) waiting: usize,
+    /// Handed over, and no agent has started.
+    pub(super) queued: usize,
+    /// An agent started.
+    pub(super) launched: usize,
+    /// No agent comes for it the way it is.
+    pub(super) problem: usize,
 }
 
 /// Actionable Keep counts: a partition of `total`.
@@ -145,6 +161,11 @@ impl StatusCache {
         ));
     }
 
+    /// Remember that a whole sync went well.
+    pub(super) fn record_sync(config: &GkeepConfig, at: DateTime<Utc>) {
+        warn_write(record_sync_at(&status_dir(), config, at));
+    }
+
     /// Mark the cached count stale without clearing it.
     pub(super) fn invalidate(config: &GkeepConfig, at: DateTime<Utc>) {
         warn_write(invalidate_at(&status_dir(), config, at));
@@ -168,6 +189,7 @@ impl Observation {
         let mut pinned = 0;
         let mut shared = 0;
         let mut empty = 0;
+        let mut agents = AgentCounts::default();
         for planned in &plan.notes {
             if matches!(planned.action, PlanAction::CreateRef) {
                 links += 1;
@@ -180,6 +202,13 @@ impl Observation {
                 NoteState::Pinned => pinned += 1,
                 NoteState::Shared => shared += 1,
                 NoteState::Empty => empty += 1,
+                NoteState::Waiting => agents.waiting += 1,
+                NoteState::Queued => agents.queued += 1,
+                NoteState::Launched => agents.launched += 1,
+                NoteState::Refused
+                | NoteState::Withdrawn
+                | NoteState::Problem
+                | NoteState::Held => agents.problem += 1,
                 NoteState::Archived => {}
             }
         }
@@ -198,18 +227,30 @@ impl Observation {
                 shared,
                 empty,
             },
+            agents,
         }
     }
 }
 
-/// Scan the vault the way `list` does (no warnings) and classify with
-/// default options plus default gkeep URL routing.
+/// Count what a default pull would do, for the cache.
 pub(super) fn observe_default(
+    config: &GkeepConfig,
     notes: &[KeepNote],
     bob_dir: &Path,
     started_at: DateTime<Utc>,
     source: &str,
 ) -> Option<Observation> {
+    let plan = default_plan(config, notes, bob_dir)?;
+    Some(Observation::from_default_plan(&plan, started_at, source))
+}
+
+/// Scan the vault the way `list` does (no warnings) and classify with
+/// default options plus default gkeep URL routing.
+pub(super) fn default_plan(
+    config: &GkeepConfig,
+    notes: &[KeepNote],
+    bob_dir: &Path,
+) -> Option<Plan> {
     let ledger = Ledger::scan(bob_dir).ok()?;
     let store_files = super::imports::read_all(bob_dir).ok()?;
     let journal_path = bob_env::bob_cli_state_dir()
@@ -217,17 +258,14 @@ pub(super) fn observe_default(
         .join("journal.jsonl");
     let journal = Journal::read(&journal_path).ok()?;
     let routing = load_gkeep_routing(false).unwrap_or(None);
-    let plan = classify_with_imports(
-        notes,
-        &ledger,
-        &journal,
-        &store_files,
-        &PlanOptions {
-            routing,
-            ..PlanOptions::default()
-        },
-    );
-    Some(Observation::from_default_plan(&plan, started_at, source))
+    let options = PlanOptions {
+        routing,
+        sync: config.sync(),
+        ..PlanOptions::default()
+    };
+    Reading::of(bob_dir, notes, &ledger, &journal, &store_files, &options)
+        .ok()
+        .map(|reading| reading.plan)
 }
 
 pub(super) fn status_dir() -> PathBuf {
@@ -293,6 +331,7 @@ fn empty_doc(config: &GkeepConfig) -> CacheDoc {
         failure: None,
         last_contact_at: None,
         budget: None,
+        last_sync_at: None,
     }
 }
 
@@ -479,6 +518,18 @@ fn begin_check_at(
     })
 }
 
+fn record_sync_at(
+    dir: &Path,
+    config: &GkeepConfig,
+    at: DateTime<Utc>,
+) -> io::Result<()> {
+    with_lock(dir, || {
+        let mut doc = load_doc(dir, config);
+        doc.last_sync_at = Some(fmt_utc(at));
+        write_doc(dir, &doc)
+    })
+}
+
 fn invalidate_at(
     dir: &Path,
     config: &GkeepConfig,
@@ -521,6 +572,7 @@ mod tests {
                 pending: 0,
             },
             stays: StayCounts::default(),
+            agents: AgentCounts::default(),
         }
     }
 
@@ -754,6 +806,75 @@ mod tests {
         assert_eq!(observation.pull.total, 3);
         assert_eq!(observation.stays.pinned, 1);
         assert_eq!(observation.source, "list");
+    }
+
+    #[test]
+    fn notes_for_agents_are_counted_apart() {
+        let states = [
+            (NoteState::Waiting, PlanAction::Leave),
+            (NoteState::Queued, PlanAction::Leave),
+            (NoteState::Launched, PlanAction::ArchiveOnly),
+            (NoteState::Launched, PlanAction::WriteRevision),
+            (NoteState::Refused, PlanAction::ArchiveOnly),
+            (NoteState::Withdrawn, PlanAction::ArchiveOnly),
+            (NoteState::Problem, PlanAction::Leave),
+            (NoteState::Held, PlanAction::Leave),
+        ];
+        let plan = Plan {
+            notes: states
+                .into_iter()
+                .map(|(state, action)| planned(sample_note("n"), state, action))
+                .collect(),
+            summary: PlanSummary::default(),
+        };
+        let observation = Observation::from_default_plan(
+            &plan,
+            ts("2026-10-31T10:00:00Z"),
+            "pull",
+        );
+        assert_eq!(observation.pull, PullCounts::default());
+        assert_eq!(observation.stays, StayCounts::default());
+        assert_eq!(
+            observation.agents,
+            AgentCounts {
+                waiting: 1,
+                queued: 1,
+                launched: 2,
+                problem: 4,
+            }
+        );
+    }
+
+    #[test]
+    fn a_cache_from_before_agents_still_loads() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let stamp = "2026-10-31T10:00:00Z";
+        record_observation_at(
+            dir.path(),
+            &config(),
+            sample_observation(stamp, 2),
+        )
+        .expect("record");
+        let path = dir.path().join("status.json");
+        let mut old: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).expect("read"))
+                .expect("a document");
+        old.as_object_mut().expect("object").remove("last_sync_at");
+        old["observation"]
+            .as_object_mut()
+            .expect("object")
+            .remove("agents");
+        fs::write(&path, old.to_string()).expect("write");
+        assert_eq!(
+            load_doc(dir.path(), &config()).observation,
+            Some(sample_observation(stamp, 2))
+        );
+
+        record_sync_at(dir.path(), &config(), ts("2026-10-31T11:00:00Z"))
+            .expect("record a sync");
+        let doc = load_doc(dir.path(), &config());
+        assert_eq!(doc.last_sync_at.as_deref(), Some("2026-10-31T11:00:00Z"));
+        assert!(doc.observation.is_some());
     }
 
     #[test]

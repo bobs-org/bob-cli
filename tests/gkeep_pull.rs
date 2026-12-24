@@ -167,9 +167,7 @@ fn normal_pull_writes_verifies_commits_and_archives() {
     );
     let body = stdout(&out);
     assert!(body.contains("Google Keep"), "{body}");
-    assert!(body.contains("written"), "{body}");
-    assert!(body.contains("archived"), "{body}");
-    assert!(body.contains("ok 2 written"), "{body}");
+    assert!(body.contains("✓ 2 imported · 2 archived"), "{body}");
 
     let target = read_target(env.vault());
     assert!(target.contains("Call dentist about crown"), "{target}");
@@ -284,7 +282,7 @@ fn second_pull_after_success_is_archive_only_with_no_duplicate_write() {
     assert_eq!(after_second, after_first, "no duplicate write");
     assert_eq!(after_second.matches("Call dentist").count(), count_first);
     assert!(
-        stdout(&second).contains("already in vault"),
+        stdout(&second).contains("already in the vault"),
         "{}",
         stdout(&second)
     );
@@ -321,7 +319,7 @@ fn dry_run_previews_exact_markdown_without_writing_or_archiving() {
     assert_eq!(dry.status.code(), Some(0), "{}", stderr(&dry));
     let dry_out = stdout(&dry);
     assert!(dry_out.contains("[dry-run]"), "{dry_out}");
-    assert!(dry_out.contains("would write"), "{dry_out}");
+    assert!(dry_out.contains("Would import"), "{dry_out}");
     assert!(dry_out.contains("Markdown to insert"), "{dry_out}");
     // Dry run writes nothing and makes no archive call.
     assert_eq!(read_target(env.vault()), before);
@@ -399,7 +397,7 @@ fn no_archive_writes_but_leaves_notes_then_next_pull_archives_only() {
         "archive-only writes nothing"
     );
     assert!(
-        stdout(&second).contains("already in vault"),
+        stdout(&second).contains("already in the vault"),
         "{}",
         stdout(&second)
     );
@@ -1559,7 +1557,7 @@ fn url_only_pdf_note_clips_and_archives_without_task() {
         "clip row:\n{body}"
     );
     assert!(
-        body.contains("0 written · 1 clipped · 1 archived · 0 skipped"),
+        body.contains("✓ 0 imported · 1 clipped · 1 archived"),
         "summary:\n{body}"
     );
     // The vault gains the intake PDF but no task.
@@ -1583,7 +1581,7 @@ fn url_only_pdf_note_clips_and_archives_without_task() {
     let out = run_pull(&env, &fake, &state, &[], &curl_env(&curl, &root, &log));
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     assert!(
-        stdout(&out).contains("archived · already in vault"),
+        stdout(&out).contains("already in the vault"),
         "repull:\n{}",
         stdout(&out)
     );

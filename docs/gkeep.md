@@ -16,7 +16,8 @@ write without archiving, then `bob gkeep pull` to write and archive.
 setup. `bob gkeep status` prints the cached count of notes a pull would take
 plus the open `gkeep_inbox.md` task count, for status bars and scripts.
 `bob gkeep sync` hands notes tagged `#sase` to agents and shows on each note's
-title how far it has got (see [Sync](#sync)). Tests
+title how far it has got (see [Sync](#sync)); a pull then clears those notes out of
+Keep without importing them. Tests
 never touch live Keep: set `BOB_GKEEP_ADAPTER` to a fake adapter.
 For running Keep pulls as part of scheduled background work, see the
 [`bob tick` contract](tick.md).
@@ -75,7 +76,7 @@ spawn with any executable speaking the same protocol, which is the test hook.
 The pipeline is: snapshot Keep, scan combined import history (vault
 `.bob/gkeep/imports/` receipts plus legacy `%%gkeep:…%%` markers plus the
 append-only journal), classify each note (new / pending / revised /
-skipped), and render new and revised notes as marker-free Markdown blocks.
+skipped, or how far its [agent](#sync) has got), and render new and revised notes as marker-free Markdown blocks.
 The blocks are grouped by the note they go to. Each group is one batch with
 its own import record: persist the prepared record before installing the
 note's new bytes, append the blocks with a durable atomic write, re-read and
@@ -186,10 +187,22 @@ first 7 hex digits of `sha256(id)`; it is shown in `list` and accepted by
 | `new` | Not in the vault; a pull writes it, then archives it |
 | `pending` | Already in the vault with the same content; a pull archives only |
 | `revised` | In the vault with older content; a pull writes the revision, then archives |
+| `waiting` | [Tagged](#tags) for an agent, and no `bob gkeep sync` has taken it yet; a pull leaves it |
+| `queued` | Handed over, and no agent has started; a pull leaves it |
+| `launched` | An agent started on it; a pull archives only |
+| `refused` | Handed over, and no agent took it; a pull archives only |
+| `withdrawn` | Handed over, and its task was closed, removed, or lost its `#agent` before an agent started; a pull archives only |
+| `problem` | Tagged for an agent with [tags that cannot be used](#tag-problems); a pull leaves it |
+| `held` | Its title has a [mark](#title-marks) that no import record explains: it is a copy, or this vault is behind; a pull leaves it |
 | `empty` | No title, text, items, or attachments; skipped |
 | `pinned` | Pinned; skipped unless `--include-pinned` or selected with `-i` |
 | `shared` | Shared with collaborators, or [not known to be private](#shared-notes); skipped unless `--include-shared` or selected with `-i` |
 | `archived` | Already archived (only with `--all`) |
+
+`waiting` and `problem` need `gkeep.sync: on`. While it is off on this machine,
+those notes are `new`, because [a pull files them](#what-a-pull-does-with-tags).
+A handed-over note is never `new` again, on any machine, and one that is also pinned
+or shared shows as that. [Notes for agents](#notes-for-agents) says what a pull does.
 
 Keep `NOTE` hints: `+N lines` for extra text lines (`+1 line`
 singular), `☐ n ☑ m` for list items, `🖼 n` for pictures and drawings a pull
@@ -207,10 +220,26 @@ A [tagged](#tags) note also shows what its tags say, right after the title:
 | `⚠️ No project "bbo"` | The tags cannot be used; see [Tag problems](#tag-problems) |
 | `#sase needs #+project` | A dim hint: this tag does nothing by itself |
 
-When a row is too wide, the title gets shorter before the destination does.
+A note that was handed over shows its agent and its task there instead:
+
+| Cell | Meaning |
+| --- | --- |
+| `⏳ queued 20:31 · no agent yet · dev#^speed-up-bank` | When its task was filed. Another day has its date |
+| `🤖 tailnet-3p @apollo · Dec 23 21:02 · dev#^rotate-relay-key` | The agent, where it runs unless that is here, and when it started |
+| `⚠️ Not launched: daily cap of 12 reached · dev#^rename-backups` | Why no agent took it |
+| `task closed before an agent started · dev#^try-font` | Why none will |
+
+The dim hint `edited since` follows when the note has text its task does not have,
+and `not picked up yet` when it is `waiting`.
+
+When a row is too wide, the title gets shorter before the destination does, but an
+agent's task is left out first.
 Pinned and shared notes show their tags too, but `STATE` still decides whether
 they leave Keep. Notes that are already in the vault (`pending`, `archived`)
 show no destination.
+
+A yellow line under the table says when notes have
+[waited too long](#notes-that-are-stuck) for a sync.
 
 The vault table has `AGE`, `STATUS`, and `TASK` columns, oldest first by
 `[created::…]` date then line; rows without a date go last, in file order.
@@ -230,7 +259,8 @@ multiple matches (including an empty `-i ""`) exit 2 listing the candidates.
 The footer names non-zero state counts (`N new · M pending · K revised`,
 skipped states only when non-zero) and the next command to run
 (`→ bob gkeep pull`), or the all-clear `✓ Keep inbox is clear` with
-`· N pinned stays in Keep` / `· N shared stays in Keep` suffixes as needed.
+`· N pinned stays in Keep` / `· N shared stays in Keep` suffixes as needed. When
+only notes for agents are left, it reads `✓ nothing to pull · 1 waiting`.
 
 ### Shared notes
 
@@ -293,6 +323,11 @@ at the start of the recipe. It adds nothing when the recipe already starts with
 
 ### What a pull does with tags
 
+With `gkeep.sync: on`, a pull leaves notes with `#sase` and a `#+name` in Keep, and
+so does it with `#sase` notes that have a tag problem: they are for
+[`bob gkeep sync`](#sync). [Notes for agents](#notes-for-agents) has the rules.
+For every other note, for a note named with `-i`, and while `gkeep.sync` is off:
+
 | Note | What the pull files |
 | --- | --- |
 | No tags | A task in `gkeep.target` |
@@ -318,7 +353,7 @@ reading task's parent. With `#sase` the note is always a task, never a clip.
 ### Tag problems
 
 Each problem has a stable `kind`, a short title, and a hint that says how to fix
-it. The hint is in the JSON. A problem never blocks an import: the task lands in
+it. The hint is in the JSON. When a pull imports such a note, the task lands in
 `gkeep.target`, and its first child is the title and hint:
 
 ```markdown
@@ -365,26 +400,89 @@ candidates, an invalid `-P` fails before any clip, even if those notes have
 valid routes of their own. Without a reference candidate (including with
 `--no-ref`), `-P` is unused. See the parent-selection rules below for prompts.
 `-q, --quiet` prints only errors. `-l, --limit N` takes the first N
-actionable notes, oldest first.
+notes that the pull would write or archive, oldest first.
 A per-host pull lock serializes concurrent pulls (exit 1 when held); dry runs
 take no lock.
 
-Each written row names the note that got the task, and the first line names
-them all:
+The report has one group for each thing that can become of a note, and leaves out
+empty groups. An imported row names the note that got the task:
 
 ```text
-Google Keep → dev.md, gkeep_inbox.md · 3 to pull
+Google Keep → 2 to import · 2 already with an agent · 1 not launched · 1 waiting
 
-  ✓ Fix the gate  written → dev.md · archived
-  ✓ Rotate the relay key  written → dev.md · add #agent to start its agent · archived
-  ✓ Ship it #+bbo  written → gkeep_inbox.md · ⚠️ No project "bbo" · archived
+Imported
+  ✓ Call the dentist             gkeep_inbox.md · archived
+  ✓ Buy wood screws              dev.md · archived
 
-ok 3 written · 3 archived · 0 skipped · vault commit 3f9c2e1
+Archived, not imported · an agent already has these
+  🤖 Pager jumps when I resize   bob-cli-15k · Dec 23 20:14 · bob#^pager-jumps-when
+  🤖 Rotate the relay key        tailnet-3p @apollo · Dec 23 21:02 · dev#^rotate-relay-key
+
+Archived, not imported · no agent started
+  ⚠️ Rename the backups          Not launched: daily cap of 12 reached · dev#^rename-backups
+
+Left in Keep
+  ⏳ Speed up bank import        queued 20:31 · no agent yet
+  · Wi-Fi password               pinned
+
+✓ 2 imported · 5 archived · 2 left in Keep · vault commit 3f9c2e1
 ```
 
-When one note can't be written, its row reads
+| Group | Notes |
+| --- | --- |
+| `Imported` | The task, or the clip of a URL-only note, is in the vault. `revised` marks text from an edit |
+| `Archived, not imported · already in the vault` | An earlier run imported it |
+| `Archived, not imported · an agent already has these` | An agent started on it |
+| `Archived, not imported · no agent started` | It was refused or withdrawn. The row says why |
+| `Left in Keep` | Everything else, and every note that something went wrong with |
+
+`-d` prints the same groups with `Would`, and `-n` says `Not imported` instead of
+`Archived, not imported`. A pull that finds nothing but pinned, shared, and empty notes
+prints one line: `ok nothing to pull · Keep inbox is clear`.
+
+When one note can't be written, its row under `Left in Keep` reads
 `NOT written to dev.md (vault) · left in Keep for the next pull`, the error is
 printed once on stderr, and the rest of the pull goes ahead.
+
+### Notes for agents
+
+A pull never imports a note that was handed to an agent, on any machine. The import
+record in the vault says that it was handed over, and
+[its task](#how-far-a-note-has-got) says the rest:
+
+| State | What a pull does |
+| --- | --- |
+| `waiting`, `problem`, `held` | Leaves it in Keep |
+| `queued` | Leaves it in Keep, even with `-i`. It can still change |
+| `launched` | Archives it |
+| `refused` | Archives it and says why no agent took it. The task has the same reason |
+| `withdrawn` | Archives it: nothing will start |
+
+**Text you add later is not lost.** When a note changed after it was handed over, a
+pull files it as a `· revised` task once the agent has started, or once none will,
+and then archives the note. That task goes beside the first one, or where the first
+one was before it went to `done/`. It has its recipe and no `#agent`, so nothing
+starts until you add one.
+
+**The way out.** `bob gkeep pull -i REF` imports a `waiting`, `problem`, or `held`
+note as an ordinary task without `#agent`, and archives it. No agent starts on it
+after that.
+
+#### Notes that are stuck
+
+A sync should reach a tagged note within minutes. When one has been `waiting` for 30
+minutes since its last edit, or has a problem and still no mark, `pull` and `list` say
+so in yellow and name the host to look at:
+
+```text
+  1 note has waited over 30 minutes for a sync · run `bob gkeep doctor` on athena
+  `bob gkeep pull -i 3f9c2e1` imports it as an ordinary task
+```
+
+`bob gkeep doctor` has a `sync` check. It warns when no good run has started on the
+`agents.writer` host in the last 30 minutes, and on every host when tagged notes have
+waited that long. A run with `-i` does not count as a good run. The check fails when
+`gkeep.sync` is on and `agents.writer` names no host.
 
 ### URL-only notes go to the reading queue
 
@@ -565,12 +663,15 @@ Notes without pictures are never held up by a picture failure. A held note
 reads, and the run ends with a hint naming `-I`:
 
 ```text
-Google Keep → gkeep_inbox.md · 2 to pull
+Google Keep → 2 to import
 
-  ✓ Use for "Slop that alters joke"!  written → gkeep_inbox.md · 1 image · archived
-  ! Receipt  image download failed (network) · left in Keep for the next pull
+Imported
+  ✓ Use for "Slop that alters joke"!   gkeep_inbox.md · 1 image · archived
 
-warning 1 written · 1 image · 1 archived · 0 skipped
+Left in Keep
+  ! Receipt                            image download failed (network) · left in Keep for the next pull
+
+warning 1 imported · 1 image · 1 archived · 1 left in Keep
 warning 1 note stays in Keep until the images download; `bob gkeep pull -I` writes it without them
 ```
 
@@ -585,7 +686,7 @@ work, and it exits 1 when a note would be held.
 one task in the note its [tags](#tags) name, with `#agent`, a block ID, and its
 `sase` block. The agent then starts from that task, as it does for a
 [request you type in Obsidian](agents.md#requests). The Keep note stays where it
-is.
+is until a [pull](#notes-for-agents) clears it.
 
 ````markdown
 - [ ] #task Rotate the relay key #agent
@@ -721,9 +822,8 @@ not file a second task.
 Titles come last. After a crash before that step the next run marks them, and after
 one behind it the next run finds the mark and only notes that it is Bob's.
 
-A later `bob gkeep pull` archives a handed-over note without importing it again, as
-long as the note has not changed since. A note you edited afterwards is filed as a
-`· revised` task without `#agent`.
+A [pull](#notes-for-agents) settles what a stopped sync left in the same way, and
+puts the record of a handed-over note in Git before it archives the note.
 
 ## Status
 
@@ -752,7 +852,7 @@ Times are Bob's local clock.
 
 The Keep count is the actionable set of a default pull (no `-i`, `-p`, `-S`,
 `-l`, or `-R`), classified by the same planner `list` uses, so a Keep count
-of 0 is exactly `✓ Keep inbox is clear`. It is a partition:
+of 0 means there is nothing for you to pull. It is a partition:
 
 | Field | Counts |
 | --- | --- |
@@ -762,7 +862,19 @@ of 0 is exactly `✓ Keep inbox is clear`. It is a partition:
 | `pending` | Already imported; a pull only archives them |
 
 `stays` (`pinned`, `shared`, `empty`) lists notes a default pull leaves in
-Keep; they are not part of `total`. The inbox count is the top-level tasks
+Keep; they are not part of `total`. Neither are notes for agents, not even the ones
+that a pull would archive, so they never show the [indicator](#keep-indicator).
+`agents` counts them:
+
+| Field | Counts |
+| --- | --- |
+| `waiting` | Tagged, and not handed over yet |
+| `queued` | Handed over, and no agent has started |
+| `launched` | An agent started |
+| `problem` | No agent comes for it the way it is: `problem`, `held`, `refused`, and `withdrawn` notes |
+
+The human line has them as `2 with an agent · 1 waiting for an agent · 1 needs a
+look`. The inbox count is the top-level tasks
 (lines with the `#task` global filter) in `gkeep.target` whose status is not
 `x`, `X`, or `-`; blocked `[?]`, next `[*]`, and in-progress `[/]` tasks
 count, and untagged checklist children never do. It is read from the target
@@ -841,6 +953,7 @@ added) carries no note titles, bodies, or secrets:
     "source": "status",
     "pull": {"total": 3, "new": 1, "links": 1, "revised": 0, "pending": 1},
     "stays": {"pinned": 1, "shared": 0, "empty": 0},
+    "agents": {"waiting": 0, "queued": 1, "launched": 2, "problem": 0},
     "error": null,
     "indicator": {
       "show": true, "tone": "fresh", "count": 3, "reason": "fresh",
@@ -872,8 +985,8 @@ added) carries no note titles, bodies, or secrets:
   `null` when automatic checks will not run (`check_interval: off`, `auth`,
   `unconfigured`). Clients schedule from it and never re-implement backoff.
 - `source` names the command that produced the observation (`status`, `list`,
-  `pull`, `sync`, `doctor`, `login`). `pull` and `stays` are `null` until an
-  observation exists.
+  `pull`, `sync`, `doctor`, `login`). `pull`, `stays`, and `agents` are `null`
+  until an observation exists.
 - `error` is `null` when `ok`, else `{kind, message, hint, since, failures}`
   with one scrubbed message line.
 - `indicator` is bob's Keep visibility rule (see [Keep indicator](#keep-indicator)).
@@ -956,6 +1069,7 @@ table.
 | K12 | rate_limited with a prior total 4, checked 30 h ago                          | false · null · null · unknown      | —                                                                                                         |
 | K13 | locked with a prior total 2, checked 14:02                                   | true · stale · 2 · stale           | `Google Keep · 2 notes to pull, as of 14:02` (lines contain the two locked lines)                         |
 | K14 | ok, total 3, `checked_at` 10 min in the future                               | false · null · null · unknown      | —                                                                                                         |
+| K15 | ok, total 0, 2 notes `launched`, checked 14:26                               | false · null · null · clear        | —                                                                                                         |
 
 ### The status cache
 
@@ -963,7 +1077,8 @@ The cache is `${XDG_STATE_HOME:-~/.local/state}/bob-cli/gkeep/status.json`
 (directory `0700`, file `0600`, written by temp file plus rename). It is
 host-local, never in the vault, and never holds a token. It stores the
 observation, the last failure and its count, the invalidation time, the last
-contact time, and the day's automatic-check budget, and it is keyed to the
+contact time, the day's automatic-check budget, and when the last good sync
+started, and it is keyed to the
 account, device id, token command, and target, so changing any of them starts
 a fresh, unverified cache. `status.lock` serializes writers, so a slow check
 can never overwrite a newer pull result, and `status-check.lock` is the
@@ -1244,7 +1359,9 @@ Every JSON document carries `schema_version: 1`.
     "account": "bryanbugyi34@gmail.com", "fetched_at": "2026-09-27T21:14:03Z",
     "notes": [{
       "id": "…", "ref": "3f9c2e1", "kind": "note|list",
-      "title": "…", "state": "new|pending|revised|empty|pinned|shared|archived",
+      "title": "…",
+      "state": "new|pending|revised|waiting|queued|launched|refused|withdrawn|problem|held|empty|pinned|shared|archived",
+      "stuck": false, "handoff": {…} | null,
       "pinned": false, "shared": false, "archived": false,
       "labels": ["errands"], "created": "2026-09-27T21:14:03Z",
       "edited": "…Z", "url": "https://keep.google.com/…|null",
@@ -1267,9 +1384,26 @@ Every JSON document carries `schema_version: 1`.
     "created": "2026-09-27|null",
     "keep_id": "…|null", "keep_state": "new|…|null"
   }]} | null,
-  "summary": {"new": 0, "pending": 0, "revised": 0, "skipped": 0, "duplicates": 0}
+  "summary": {"new": 0, "pending": 0, "revised": 0, "skipped": 0, "duplicates": 0,
+    "agents": {"waiting": 0, "queued": 0, "launched": 0, "refused": 0,
+      "withdrawn": 0, "problem": 0, "held": 0}}
 }
 ```
+
+`handoff` is there when the note was handed to an agent, whatever its `state`:
+
+```json
+{
+  "destination": "dev.md", "block_id": "rotate-relay-key",
+  "machine": "apollo", "handed_over_at": "2026-12-23T20:02:00Z"
+  // launched: "agent": "bob-cli-15k", "launched_at": "2026-12-23T20:14:00Z",
+  //   "launched_on": "apollo"
+  // refused: "detail": "daily cap of 12 reached", "hint": "…|null"
+  // withdrawn: "reason": "closed|gone|untagged", "detail": "…"
+}
+```
+
+`stuck` says that a sync should have [got to the note](#notes-that-are-stuck) by now.
 
 `attachments` counts every attachment; `images` counts the pictures a pull
 would copy. `route` says what the note's [tags](#tags) mean: `task` is the
@@ -1288,9 +1422,10 @@ generic error document instead. A missing target in JSON gives `tasks: []`.
   "target": "gkeep_inbox.md", "commit": "<40-char-sha>|null",
   "notes": [{
     "id": "…", "ref": "3f9c2e1", "title": "…",
-    "state": "new|pending|revised|empty|pinned|shared|archived",
-    "action": "write|write_revision|archive_only|create_ref|skip",
+    "state": "new|pending|revised|waiting|queued|launched|refused|withdrawn|problem|held|empty|pinned|shared|archived",
+    "action": "write|write_revision|archive_only|create_ref|leave|skip",
     "skip_reason": "empty|pinned|shared|archived|null",
+    "stuck": false, "handoff": {…} | null,
     "destination": "dev.md|null", "written": true,
     "archive": "archived|already_archived|changed|missing|error|not_requested|not_attempted",
     "detail": "…|null",
@@ -1308,6 +1443,8 @@ generic error document instead. A missing target in JSON gives `tasks: []`.
   }],
   "markdown": "…|null",
   "summary": {"written": 0, "archived": 0, "skipped": 0, "failed": 0,
+    "agents": {"waiting": 0, "queued": 0, "launched": 0, "refused": 0,
+      "withdrawn": 0, "problem": 0, "held": 0},
     "refs": {"clipped": 0, "already_in_library": 0, "already_queued": 0,
       "failed_retryable": 0, "failed_permanent": 0},
     "images": {"copied": 0, "failed_retryable": 0, "failed_permanent": 0}},
@@ -1322,8 +1459,11 @@ already in the vault). `error` appears when the adapter fails during archive or 
 destination could not be written. With several failures it is the adapter's, else
 the first destination's; each note left behind has its own reason in `detail`.
 `markdown` is every inserted block (also on archive failure), grouped by
-destination in name order; it is `null` when nothing was written. `skip_reason` is `empty|pinned|shared|archived|null`. The `archive`
-values mean: `not_requested` for skipped notes and whenever archiving is
+destination in name order; it is `null` when nothing was written. The action `leave`
+is for a [note for an agent](#notes-for-agents) that stays in Keep; `skip_reason` is
+`null` on it. `handoff` and `stuck` are as in `list -f json`, and `summary.agents`
+counts notes by `state`. The `archive`
+values mean: `not_requested` for skipped and left notes and whenever archiving is
 disabled with `-n` (including dry runs); `not_attempted` for dry runs with
 archiving enabled and whenever archiving was never reached; the rest as
 listed. `-q -f json` prints nothing on success.
@@ -1394,7 +1534,8 @@ written. `-q -f json` prints nothing on success.
 `doctor -f json` reports `{ok, checks[]}` with
 `checks[]: {name, status: "ok|warn|fail|skip", summary, hint}` where `hint`
 may be `null` and `ok` is false (with exit 1) when any check fails. Check
-names are `config|account|token|adapter|keep|target|git`.
+names are `config|account|uv|token|adapter|keep|sync|target|git`. The
+[`sync` check](#notes-that-are-stuck) is `skip` while `gkeep.sync` is off.
 
 ## Security
 
@@ -1414,13 +1555,14 @@ Rich text and reminders are not carried into the vault. Audio and other
 files stay in Google Keep (a `📎` summary line plus OCR text is all that lands
 in the task). Keep may serve a picture smaller than the original; the pull
 keeps it and warns. The live media endpoint is checked only by Bryan's own
-runs, never by tests. There is no scheduled runner: draining the inbox is a manual
-`bob gkeep pull`, not a `bob nightly` step, and `bob gkeep sync` runs only when you
-or your crontab start it. Google throttling surfaces as a
+runs, never by tests. Bob has no daemon of his own: `bob gkeep sync` is made for your
+crontab on the `agents.writer` host, and draining the inbox is a `bob gkeep pull` that
+you run, or that [`bob tick`](tick.md) runs once you give its `gkeep` step an interval.
+Google throttling surfaces as a
 `rate_limit` error within seconds: the adapter retries HTTP 429 at most
 three times (2 s, then 4 s) and treats rate-limit 403s as `rate_limit`,
-not `auth`. `bob gkeep status` only observes: it never pulls on its own, so
-the no-scheduled-runner rule still holds. A [title mark](#title-marks) is only as
+not `auth`. `bob gkeep status` only observes: it never pulls on its own. A
+[title mark](#title-marks) is only as
 fresh as the last `bob gkeep sync`, and putting one on sets the note's edit time.
 
 ## Environment

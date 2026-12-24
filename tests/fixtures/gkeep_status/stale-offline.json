@@ -23,6 +23,12 @@
       "shared": 0,
       "empty": 0
     },
+    "agents": {
+      "waiting": 0,
+      "queued": 0,
+      "launched": 0,
+      "problem": 0
+    },
     "error": {
       "kind": "network",
       "message": "down",

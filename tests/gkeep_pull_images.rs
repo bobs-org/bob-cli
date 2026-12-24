@@ -264,11 +264,11 @@ fn pull_copies_pictures_and_drawings_in_keep_order() {
 
     let body = stdout(&out);
     assert!(
-        body.contains("written → gkeep_inbox.md · 2 images · archived"),
+        body.contains("gkeep_inbox.md · 2 images · archived"),
         "{body}"
     );
     assert!(
-        body.contains("ok 1 written · 2 images · 1 archived"),
+        body.contains("✓ 1 imported · 2 images · 1 archived"),
         "{body}"
     );
 
@@ -356,7 +356,7 @@ fn retryable_failure_holds_only_its_own_note_until_the_next_pull() {
     let body = stdout(&out);
     assert!(
         body.contains(
-            "! Receipt  image download failed (network) · left in Keep for the next pull"
+            "! Receipt        image download failed (network) · left in Keep for the next pull"
         ),
         "{body}"
     );
@@ -486,7 +486,7 @@ fn permanent_failures_write_the_task_with_a_warning_and_archive() {
     let body = stdout(&out);
     assert!(
         body.contains(
-            "written → gkeep_inbox.md · ⚠️ 1 image stays in Google Keep (gone) · archived"
+            "gkeep_inbox.md · ⚠️ 1 image stays in Google Keep (gone) · archived"
         ),
         "{body}"
     );
@@ -547,7 +547,7 @@ fn dry_run_previews_the_embed_and_leaves_the_vault_byte_identical() {
     assert_eq!(out.status.code(), Some(0), "{}", report(&out));
     let body = stdout(&out);
     assert!(
-        body.contains("would write → gkeep_inbox.md · 1 image · would archive"),
+        body.contains("gkeep_inbox.md · 1 image · would archive"),
         "{body}"
     );
     assert!(body.contains(EMBED), "{body}");

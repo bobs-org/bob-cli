@@ -172,8 +172,8 @@ fn tagged_notes_land_in_the_notes_they_name() {
 
     let dry = stdout(&pull.expect(0, &["-d"], &[]));
     for line in [
-        "Google Keep → bob.md, dev.md, gkeep_inbox.md · 3 to pull",
-        "Fix the gate  would write → dev.md · would archive",
+        "Google Keep → 3 to import",
+        "Fix the gate   dev.md · would archive",
         "Markdown to insert under ## Tasks in bob.md:",
         "Markdown to insert under ## Tasks in dev.md:",
         "Markdown to insert under ## Tasks in gkeep_inbox.md:",
@@ -260,7 +260,7 @@ fn tagged_notes_land_in_the_notes_they_name() {
     // The next pull knows them all by their receipts.
     let again = pull.expect(0, &[], &[]);
     assert!(
-        stdout(&again).contains("already in vault"),
+        stdout(&again).contains("already in the vault"),
         "{}",
         report(&again)
     );
@@ -295,7 +295,7 @@ fn an_agents_note_files_its_recipe_without_a_request() {
     let body = stdout(&out);
     assert!(
         body.contains(
-            "Fix the flaky test  written → bob.md · add #agent to start its agent · archived"
+            "Fix the flaky test     bob.md · add #agent to start its agent · archived"
         ),
         "{body}"
     );
@@ -322,9 +322,7 @@ fn a_bad_tag_files_in_the_inbox_and_says_why() {
     let out = pull.expect(0, &[], &[]);
     let body = stdout(&out);
     assert!(
-        body.contains(
-            "written → gkeep_inbox.md · ⚠️ No project \"bbo\" · archived"
-        ),
+        body.contains("gkeep_inbox.md · ⚠️ No project \"bbo\" · archived"),
         "{body}"
     );
     let inbox = pull.read(INBOX);
@@ -421,7 +419,7 @@ fn a_failed_destination_does_not_stop_the_others() {
         let out = pull.expect(1, &[], &[(&fault, "dev.md")]);
         let body = report(&out);
         assert!(
-            body.contains("Fix the gate  NOT written to dev.md (vault)"),
+            body.contains("Fix the gate   NOT written to dev.md (vault)"),
             "{step}: {body}"
         );
         assert_eq!(

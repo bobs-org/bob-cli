@@ -23,6 +23,7 @@ mod pull;
 pub(crate) mod render;
 pub(crate) mod route;
 mod stage;
+mod stage_report;
 mod status;
 mod status_cache;
 mod sync;

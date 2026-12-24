@@ -26,8 +26,8 @@ use super::{
     ledger::{is_open_status, read_target_tasks_with_imports},
     pull::pull_lock_path,
     status_cache::{
-        fmt_utc, observe_default, parse_utc, status_dir, CacheDoc, Failure,
-        PullCounts, StatusCache, StayCounts,
+        fmt_utc, observe_default, parse_utc, status_dir, AgentCounts, CacheDoc,
+        Failure, PullCounts, StatusCache, StayCounts,
     },
     ui, GkeepError, StatusArgs,
 };
@@ -355,7 +355,7 @@ fn run_check(
             return;
         }
     };
-    match observe_default(&notes, bob_dir, started_at, "status") {
+    match observe_default(config, &notes, bob_dir, started_at, "status") {
         Some(observation) => {
             StatusCache::record_observation(config, observation);
         }
@@ -491,6 +491,7 @@ pub(super) struct KeepView {
     pub(super) source: Option<String>,
     pub(super) pull: Option<PullCounts>,
     pub(super) stays: Option<StayCounts>,
+    pub(super) agents: Option<AgentCounts>,
     pub(super) error: Option<ErrorView>,
     pub(super) indicator: IndicatorView,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -528,6 +529,7 @@ fn unconfigured_view(
                 source: None,
                 pull: None,
                 stays: None,
+                agents: None,
                 error: None,
                 indicator: IndicatorView::hidden("unconfigured"),
                 refresh: refresh.map(refresh_view),
@@ -604,6 +606,7 @@ impl View {
                     source: observation.map(|o| o.source.clone()),
                     pull: observation.map(|o| o.pull.clone()),
                     stays: observation.map(|o| o.stays.clone()),
+                    agents: observation.map(|o| o.agents.clone()),
                     error: doc.failure.as_ref().map(|failure| ErrorView {
                         kind: failure.kind.clone(),
                         message: failure.message.clone(),
@@ -674,6 +677,23 @@ fn pull_text(pull: &PullCounts) -> Vec<String> {
     parts
 }
 
+fn agents_text(agents: &AgentCounts) -> Vec<String> {
+    let look = if agents.problem == 1 {
+        "needs a look"
+    } else {
+        "need a look"
+    };
+    [
+        (agents.launched, "with an agent"),
+        (agents.waiting + agents.queued, "waiting for an agent"),
+        (agents.problem, look),
+    ]
+    .into_iter()
+    .filter(|(count, _)| *count > 0)
+    .map(|(count, label)| format!("{count} {label}"))
+    .collect()
+}
+
 fn ago(now: DateTime<Utc>, then: &str) -> Option<String> {
     let then = parse_utc(then)?;
     let secs = (now - then).num_seconds();
@@ -727,6 +747,7 @@ fn human(view: &View, clock: &Clock, styler: &Styler) -> String {
                 if pull.total == 0 {
                     parts = vec![styler.green("✓ clear")];
                 }
+                parts.extend(keep.agents.iter().flat_map(agents_text));
                 parts.append(&mut stays);
                 parts
             });
@@ -839,6 +860,7 @@ mod tests {
             failure: None,
             last_contact_at: None,
             budget: None,
+            last_sync_at: None,
         }
     }
 
@@ -858,6 +880,7 @@ mod tests {
                 shared: 0,
                 empty: 0,
             },
+            agents: AgentCounts::default(),
         }
     }
 
@@ -1208,6 +1231,12 @@ mod tests {
         assert_eq!(keep["source"], "list");
         assert_eq!(keep["pull"]["total"], 3);
         assert_eq!(keep["stays"]["pinned"], 1);
+        assert_eq!(
+            keep["agents"],
+            serde_json::json!({
+                "waiting": 0, "queued": 0, "launched": 0, "problem": 0
+            })
+        );
         assert!(keep["error"].is_null());
         assert_eq!(keep["refresh"]["ran"], false);
         assert_eq!(keep["refresh"]["skipped"], "fresh");
@@ -1261,6 +1290,26 @@ mod tests {
             "{clear}"
         );
         assert!(!clear.contains("bob gkeep pull"), "{clear}");
+
+        let mut agents = doc_observed("2026-10-31T13:56:00Z");
+        if let Some(observation) = &mut agents.observation {
+            observation.pull = PullCounts::default();
+            observation.agents = AgentCounts {
+                waiting: 1,
+                queued: 1,
+                launched: 3,
+                problem: 1,
+            };
+        }
+        let agents = text(&agents, None);
+        assert!(
+            agents.contains(
+                "✓ clear · 3 with an agent · 2 waiting for an agent · 1 needs \
+                 a look · 1 pinned stays   checked 4m ago"
+            ),
+            "{agents}"
+        );
+        assert!(!agents.contains("bob gkeep pull"), "{agents}");
 
         let mut offline = doc_observed("2026-10-31T14:02:00Z");
         offline.observation.as_mut().expect("obs").started_at =

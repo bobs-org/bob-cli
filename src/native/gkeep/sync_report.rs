@@ -1,16 +1,15 @@
 //! What `bob gkeep sync` prints.
 
-use chrono::SecondsFormat;
 use serde_json::{json, Value};
 
 use super::{
     batch::{self, WriteItem},
-    imports::Handoff,
-    marks::{self, Mark},
+    marks::Mark,
     model::note_ref,
     pull,
     render::display_title,
-    stage::{AgentTask, Launch, Progress},
+    stage::{AgentTask, Progress},
+    stage_report::{add_agent_task, add_task, place, refused, started},
     sync::{Candidate, Outcome, Reason, Skipped, Standing},
     tags::TagProblem,
     ui, GkeepError, SyncArgs,
@@ -19,7 +18,6 @@ use crate::native::{
     note_tasks::{self, NoteTaskSettings},
     style::{self, Styler},
     task_todos::block_todo_count,
-    vault_sync::hostname_slug,
 };
 
 const HEADLINE: &str = "Google Keep → agents";
@@ -122,7 +120,7 @@ pub(super) fn print(args: &SyncArgs, outcome: &Outcome) -> i32 {
     for id in &outcome.unverified {
         eprintln!("bob gkeep sync: verification failed for {id}");
     }
-    let code = report.exit_code();
+    let code = outcome.exit_code();
     if args.format.is_json() {
         if !args.quiet || code != 0 {
             println!("{}", report.json(code == 0));
@@ -131,6 +129,24 @@ pub(super) fn print(args: &SyncArgs, outcome: &Outcome) -> i32 {
         report.print_human();
     }
     code
+}
+
+impl Outcome {
+    /// The exit code of a run that came out like this.
+    pub(super) fn exit_code(&self) -> i32 {
+        let failures = self.failures.errors();
+        let unread = i32::from(!self.unverified.is_empty());
+        failures
+            .map(|error| error.exit_code().max(1))
+            .max()
+            .unwrap_or(0)
+            .max(unread)
+            .max(i32::from(
+                self.title_error
+                    .as_ref()
+                    .is_some_and(|error| !retries(error)),
+            ))
+    }
 }
 
 impl<'a> Row<'a> {
@@ -215,22 +231,6 @@ impl Report<'_> {
         self.rows
             .iter()
             .filter(|row| !self.args.id.is_empty() || !row.is_old_news())
-    }
-
-    fn exit_code(&self) -> i32 {
-        let failures = self.outcome.failures.errors();
-        let unread = i32::from(!self.outcome.unverified.is_empty());
-        failures
-            .map(|error| error.exit_code().max(1))
-            .max()
-            .unwrap_or(0)
-            .max(unread)
-            .max(i32::from(
-                self.outcome
-                    .title_error
-                    .as_ref()
-                    .is_some_and(|error| !retries(error)),
-            ))
     }
 
     /// `1 handed over · 1 launched · 1 needs a fix`.
@@ -367,10 +367,7 @@ impl Report<'_> {
                 Progress::Queued => place(&task.note, &task.handoff, styler),
                 Progress::Launched(launch) => started(launch),
                 Progress::Refused { reason, fix } => {
-                    let fix = fix.iter().map(String::as_str);
-                    let parts: Vec<&str> =
-                        [reason.as_str()].into_iter().chain(fix).collect();
-                    format!("Not launched: {}", parts.join(" · "))
+                    refused(reason, fix.as_deref())
                 }
                 Progress::Withdrawn(withdrawal) => {
                     styler.dim(withdrawal.describe().1)
@@ -440,28 +437,7 @@ impl Report<'_> {
                     .pictures
                     .json(&row.candidate.planned, self.args.dry_run);
             }
-            Verdict::WithAgent(task) => {
-                add_task(&mut value, &task.note, Some(&task.handoff));
-                match &task.progress {
-                    Progress::Queued => {}
-                    Progress::Launched(launch) => {
-                        value["agent"] = json!(launch.agent);
-                        value["launched_at"] = json!(launch
-                            .at
-                            .to_rfc3339_opts(SecondsFormat::Secs, true));
-                        value["launched_on"] = json!(launch.machine);
-                    }
-                    Progress::Refused { reason, fix } => {
-                        value["detail"] = json!(reason);
-                        value["hint"] = json!(fix);
-                    }
-                    Progress::Withdrawn(withdrawal) => {
-                        let (code, text) = withdrawal.describe();
-                        value["reason"] = json!(code);
-                        value["detail"] = json!(text);
-                    }
-                }
-            }
+            Verdict::WithAgent(task) => add_agent_task(&mut value, task),
             Verdict::Failed { dest, detail } => {
                 value["destination"] = json!(dest);
                 value["detail"] = json!(detail);
@@ -474,38 +450,10 @@ impl Report<'_> {
     }
 }
 
-/// `dev#^rotate-relay · @apollo`.
-fn place(dest: &str, handoff: &Handoff, styler: &Styler) -> String {
-    let note = dest.strip_suffix(".md").unwrap_or(dest);
-    format!(
-        "{} · @{}",
-        styler.cyan(&format!("{note}#^{}", handoff.block_id)),
-        handoff.machine
-    )
-}
-
-/// `tailnet-3p @apollo · Dec 23 20:14`. The machine is left out here at home.
-fn started(launch: &Launch) -> String {
-    let machine = launch
-        .elsewhere(&hostname_slug())
-        .map(|machine| format!(" @{machine}"))
-        .unwrap_or_default();
-    format!("{}{machine} · {}", launch.agent, marks::clock(launch.at))
-}
-
 /// Whether the next sync can do better on its own. A title is only
 /// decoration, so an outage is no failure.
 fn retries(error: &GkeepError) -> bool {
     matches!(error.kind(), "network" | "timeout" | "rate_limit")
-}
-
-fn add_task(value: &mut Value, dest: &str, handoff: Option<&Handoff>) {
-    value["destination"] = json!(dest);
-    if let Some(handoff) = handoff {
-        value["block_id"] = json!(handoff.block_id);
-        value["machine"] = json!(handoff.machine);
-        value["handed_over_at"] = json!(handoff.at);
-    }
 }
 
 fn add_reason(value: &mut Value, reason: &Reason) {

@@ -287,6 +287,7 @@ fn joined(parts: Vec<String>) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::status_cache::AgentCounts;
     use super::*;
     use chrono::FixedOffset;
 
@@ -363,6 +364,7 @@ mod tests {
             source: None,
             pull,
             stays,
+            agents: None,
             error,
             indicator: IndicatorView::hidden("unknown"),
             refresh: None,
@@ -710,18 +712,46 @@ mod tests {
                 first_line: None,
                 lines: None,
             },
+            // Only notes that agents have: nothing for Bryan to do.
+            Case {
+                id: "K15",
+                configured: true,
+                keep: KeepView {
+                    agents: Some(AgentCounts {
+                        launched: 2,
+                        ..AgentCounts::default()
+                    }),
+                    ..keep(
+                        "ok",
+                        true,
+                        false,
+                        Some(CHECKED_1426),
+                        Some(pull(0, 0, 0, 0, 0)),
+                        Some(stays(0, 0, 0)),
+                        None,
+                        None,
+                    )
+                },
+                show: false,
+                tone: None,
+                count: None,
+                reason: "clear",
+                label: None,
+                first_line: None,
+                lines: None,
+            },
         ]
     }
 
     #[test]
-    fn k1_through_k14_match_the_conformance_table() {
+    fn k1_through_k15_match_the_conformance_table() {
         let clock = clock();
         let seen: Vec<_> = cases().into_iter().map(|case| case.id).collect();
         assert_eq!(
             seen,
             [
                 "K1", "K2", "K3", "K4", "K5", "K6", "K7", "K8", "K9", "K10",
-                "K11", "K12", "K13", "K14"
+                "K11", "K12", "K13", "K14", "K15"
             ]
         );
         for case in cases() {
