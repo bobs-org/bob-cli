@@ -273,6 +273,9 @@ fn show_ready(request: &ReadyRequest) -> Result<ReadySuccess, ReadyError> {
                     .get(entry.path.as_str())
                     .copied()
                     .unwrap_or(0),
+                review: scan.review_counts.as_ref().map(|counts| {
+                    counts.get(entry.path.as_str()).copied().unwrap_or(0)
+                }),
                 blocked: scan
                     .blocked_counts
                     .get(entry.path.as_str())
@@ -524,6 +527,7 @@ fn worklist_json(
     value["also"] = json!({
         "next": also.next,
         "pending": also.pending,
+        "review": also.review,
         "blocked": also.blocked,
         "recurring": also.recurring,
     });

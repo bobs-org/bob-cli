@@ -1,5 +1,5 @@
 //! The REVIEW lane in `bob plan` and `bob walks`: conformance vectors, the
-//! REVIEW + PENDING sum, lints, and human output.
+//! REVIEW + PENDING sum, lints, and human output, plus the `bob ready` split.
 
 use crate::support::*;
 use serde_json::{json, Value};
@@ -275,6 +275,42 @@ fn reconcile_reports_the_review_meter() {
     assert!(
         human.contains("REVIEW – · PENDING 3/10")
             && human.contains("1 plan warning (run bob plan)"),
+        "{human}"
+    );
+}
+
+/// `bob ready NOTE` splits one note's `[/]` rows by the same rule, and leaves
+/// other notes' rows out.
+#[test]
+fn ready_worklist_splits_review_from_pending() {
+    let vault = returned_vault("bob-cli-review-lane-ready", 2, 3);
+    let work = fs::read_to_string(vault.dir().join("work.md")).unwrap();
+    for note in ["work.md", "other.md"] {
+        vault.note(note, &format!("---\ntype: \"[[area]]\"\n---\n{work}"));
+    }
+    let also = |vault: &Vault| -> Value {
+        let output = vault.run(&["ready", "work", "-f", "json"]);
+        let report: Value =
+            serde_json::from_str(stdout(&output).trim()).expect("ready JSON");
+        report["also"].clone()
+    };
+    assert_eq!(
+        also(&vault),
+        json!({"next": 0, "review": 2, "pending": 3, "blocked": 0, "recurring": 0})
+    );
+    let human = stdout(&vault.run(&["ready", "work"]));
+    assert!(
+        human.contains("also here: 0 next · 2 review · 3 pending · 0 blocked"),
+        "{human}"
+    );
+
+    // An invalid config hides the lane, and every `[/]` row is PENDING.
+    vault.config("agents:\n  folder: 7\n");
+    assert_eq!(also(&vault)["review"], Value::Null);
+    assert_eq!(also(&vault)["pending"], 5);
+    let human = stdout(&vault.run(&["ready", "work"]));
+    assert!(
+        human.contains("also here: 0 next · – review · 5 pending"),
         "{human}"
     );
 }

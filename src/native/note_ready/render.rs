@@ -23,7 +23,10 @@ const MAX_NAME_WIDTH: usize = 24;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct AlsoHere {
     pub(crate) next: u32,
+    /// Without the REVIEW rows.
     pub(crate) pending: u32,
+    /// `None` is an unavailable lane, never a zero.
+    pub(crate) review: Option<u32>,
     pub(crate) blocked: u32,
     pub(crate) recurring: u32,
 }
@@ -533,9 +536,12 @@ pub(crate) fn render_worklist(
         output.push('\n');
     }
 
+    let review = also
+        .review
+        .map_or_else(|| "\u{2013}".to_string(), |count| count.to_string());
     let _ = writeln!(
         output,
-        "\n  also here: {} next \u{b7} {} pending \u{b7} {} blocked \u{b7} \u{21bb} {} recurring",
+        "\n  also here: {} next \u{b7} {review} review \u{b7} {} pending \u{b7} {} blocked \u{b7} \u{21bb} {} recurring",
         also.next, also.pending, also.blocked, also.recurring,
     );
     match entry.state {
@@ -652,6 +658,7 @@ mod tests {
             ready_details: Vec::new(),
             next_counts: Default::default(),
             pending_counts: Default::default(),
+            review_counts: Default::default(),
             blocked_counts: Default::default(),
         }
     }
@@ -795,6 +802,7 @@ mod tests {
         let also = AlsoHere {
             next: 1,
             pending: 1,
+            review: Some(3),
             blocked: 2,
             recurring: 0,
         };
@@ -806,7 +814,12 @@ mod tests {
         assert!(output.contains("sase_remote.md:21"), "{output}");
         assert!(output.contains("^machines"), "{output}");
         assert!(output.contains("fresh 1d"), "{output}");
-        assert!(output.contains("also here: 1 next"), "{output}");
+        assert!(
+            output.contains(
+                "also here: 1 next \u{b7} 3 review \u{b7} 1 pending \u{b7} 2 blocked"
+            ),
+            "{output}"
+        );
         assert!(output.contains("room for 3 more"), "{output}");
     }
 
@@ -823,6 +836,7 @@ mod tests {
         let also = AlsoHere {
             next: 0,
             pending: 0,
+            review: None,
             blocked: 0,
             recurring: 0,
         };

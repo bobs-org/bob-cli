@@ -10,7 +10,9 @@ use super::{evaluate, CapSource, LaneRow, NoteInput, Report};
 use crate::native::{
     config::{self, ConfigError},
     freshness::scan::{row_bucket, scan, RowCtx},
+    plan_budget::review::is_in_review,
     projects::walk_typed_notes,
+    walks::agents::AgentNotes,
 };
 
 /// Scan failures: I/O-like errors exit 1, usage errors (invalid
@@ -58,9 +60,13 @@ pub(crate) struct ScanReport {
     pub(crate) ready_details: Vec<ReadyDetail>,
     /// NEXT/PENDING lane rows per note path, for the worklist `also
     /// here` line (the snapshot's `NEXT_QUERY`/`PENDING_QUERY` rows,
-    /// the same engine queries as `bob plan`).
+    /// the same engine queries as `bob plan`). PENDING leaves out the
+    /// REVIEW rows.
     pub(crate) next_counts: HashMap<String, u32>,
     pub(crate) pending_counts: HashMap<String, u32>,
+    /// REVIEW rows per note path. `None` when an invalid `agents:`
+    /// config hides the lane; every `[/]` row is then PENDING.
+    pub(crate) review_counts: Option<HashMap<String, u32>>,
     /// Open blocked tasks per note path, for the worklist
     /// `also here` line.
     pub(crate) blocked_counts: HashMap<String, u32>,
@@ -158,20 +164,31 @@ fn scan_inner(
 
     let report = evaluate(&notes, &rows, default_cap, default_source, true);
 
-    // NEXT/PENDING/blocked rows per note for the worklist `also here`
-    // line, all from the one freshness snapshot (no extra vault
-    // passes). The overview skips them.
-    let (next_counts, pending_counts, blocked_counts) = if details {
-        (
-            count_by_path(&snapshot.next),
-            count_by_path(&snapshot.pending),
-            count_by_path(
-                snapshot.open.iter().filter(|row| row.task.is_blocked),
-            ),
-        )
-    } else {
-        (HashMap::new(), HashMap::new(), HashMap::new())
-    };
+    // Lane and blocked rows per note for the worklist `also here`
+    // line, all from the one freshness snapshot. Only REVIEW reads
+    // more: the agent notes that `[/]` rows link. The overview skips
+    // them.
+    let mut next_counts = HashMap::new();
+    let mut pending_counts = HashMap::new();
+    let mut review_counts = None;
+    let mut blocked_counts = HashMap::new();
+    if details {
+        let mut notes = config::load_agents_config(&config::config_path())
+            .ok()
+            .map(|agents| AgentNotes::new(bob_dir, &agents.folder));
+        let (review, pending): (Vec<_>, Vec<_>) =
+            snapshot.pending.iter().partition(|row| {
+                notes.as_mut().is_some_and(|notes| {
+                    is_in_review(bob_dir, &row.task, notes)
+                })
+            });
+        next_counts = count_by_path(&snapshot.next);
+        pending_counts = count_by_path(pending);
+        review_counts = notes.is_some().then(|| count_by_path(review));
+        blocked_counts = count_by_path(
+            snapshot.open.iter().filter(|row| row.task.is_blocked),
+        );
+    }
 
     Ok(ScanReport {
         report,
@@ -181,6 +198,7 @@ fn scan_inner(
         ready_details,
         next_counts,
         pending_counts,
+        review_counts,
         blocked_counts,
     })
 }

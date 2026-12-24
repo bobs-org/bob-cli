@@ -1066,8 +1066,9 @@ crowded, still printing the report (JSON included).
 
 `bob ready NOTE` lists one note's lane tasks in file order with
 `path:line` references, `new` / `rotten Nd` / `fresh Nd` labels, and
-`^block-id` markers, plus an `also here` line (next, pending,
-blocked, recurring) and a make-room footer. NOTE resolves as a vault
+`^block-id` markers, plus an `also here` line (next, review,
+pending, blocked, recurring) and a make-room footer. That line splits the
+note's `[/]` tasks as [REVIEW](#the-review-lane) does. NOTE resolves as a vault
 path (with or without `.md`), then an exact stem, then a
 case-insensitive stem. An ambiguous stem exits 2 listing every
 candidate; an unknown or non-area/project note exits 2 with up to
@@ -1080,7 +1081,9 @@ JSON adds `ok: true`, `schema_version: 1`, `definition:
 carries `notes` (every eligible and exempt note, regardless of
 `-a`); the worklist carries `note`, `tasks` (`path`, `line`,
 `text`, `block_id`, `bucket`, `fresh_on`), and `also` (`next`,
-`pending`, `blocked`, `recurring`). Errors use
+`pending`, `review`, `blocked`, `recurring`). `also.pending` leaves out the
+tasks that `also.review` counts, and `also.review` is `null` when an invalid
+`agents:` config makes REVIEW unavailable. Errors use
 `{ok: false, schema_version: 1, error: {code, message}}`.
 
 Human output (no ANSI without a TTY or with `NO_COLOR`, same glyphs
