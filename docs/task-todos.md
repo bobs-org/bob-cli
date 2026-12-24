@@ -140,6 +140,10 @@ To compare two versions of a marker, compare the header and the whole body.
   [follows the link](task-link-marks.md#after-the-link), or sits in its chip.
 - **In a Tasks query.** The task's row shows the task line's pill.
 - **On an armed task.** The task line's own pill becomes `⚠ TODO 2`.
+- **In the capture panel's agenda.** The same marks and pill, on task titles, notes,
+  requirements, checklist rows, and recipe lines, and on the titles under
+  **Later today**. The panel paints what
+  [`bob capture-pomodoros --tasks`](capture.md#discovery-commands) finds.
 - **In `bob agents requests`.** `TODO 2` follows the task's title.
 
 A closed task, an unresolved link, a count of zero, and an unknown count all show

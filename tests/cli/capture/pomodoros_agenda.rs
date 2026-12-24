@@ -1256,6 +1256,70 @@ fn agenda_snoozed_rows_golden() {
 }
 
 #[test]
+fn agenda_todo_marks_golden() {
+    let temp = TempDir::new("bob-cli-pomodoros-agenda-todos");
+    let vault = temp.path().join("vault");
+    let day_file = vault.join("2026/20260828.md");
+    let config = agenda_config(&temp);
+    write_blocked_tasks_settings(&vault);
+    write_file(
+        &vault.join("tasks.md"),
+        concat!(
+            "- [*] #task Set up the fleet ^fleet\n",
+            "\t- [ ] TODO(bryan): pick a host [created_at:: 2026-08-27T09:15]\n",
+            "\t- *2026-08-27 17:12* \u{2014} TODO: athena + apollo configured\n",
+            "\t- [x] #task Old step\n",
+            "\t\t- TODO: already shipped\n",
+            "- [*] #task TODO: name the release #agent [created:: 2026-08-27] ^release\n",
+            "- [*] #task TODO: call the bank [created:: 2026-08-27] ^bank\n",
+        ),
+    );
+    write_file(
+        &day_file,
+        concat!(
+            "# 2026-08-28\n\n",
+            "## Pomodoros\n",
+            "- [ ] (0900-0930) \u{2014} FIX\n",
+            "\t- TODO: a session note belongs to no task\n",
+            "\t- [[tasks#^fleet]]\n",
+            "\t- [[tasks#^release]]\n\n",
+            "## Snoozed\n",
+            "- **1530** [[tasks#^bank]]\n",
+        ),
+    );
+
+    let json = agenda_json_with_config(&vault, &day_file, &[], Some(&config));
+    assert_eq!(json["schema_version"], 1);
+    let entry = &json["pomodoros"][0];
+    assert!(entry["notes"][0].get("todo_marks").is_none());
+    assert_eq!(
+        entry["items"][0]["todo"],
+        serde_json::json!({ "count": 2, "armed": false })
+    );
+    assert_eq!(
+        entry["items"][1]["todo"],
+        serde_json::json!({ "count": 1, "armed": true })
+    );
+    let row = &json["snoozed"]["rows"][0];
+    assert_eq!(row["title"], "TODO: call the bank");
+    assert_eq!(
+        row["todo_marks"],
+        serde_json::json!([{ "header_range": [0, 5], "body_ranges": [[6, 19]] }])
+    );
+    assert_eq!(
+        row["todo"],
+        serde_json::json!({ "count": 1, "armed": false })
+    );
+    check_golden_with_config(
+        "agenda-todo-marks",
+        &vault,
+        &day_file,
+        &[],
+        Some(&config),
+    );
+}
+
+#[test]
 fn agenda_snoozed_history_golden_matches_latest_resolved_wake() {
     let temp = TempDir::new("bob-cli-pomodoros-agenda-snoozed-history");
     let vault = temp.path().join("vault");

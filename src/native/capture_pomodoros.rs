@@ -466,7 +466,7 @@ fn list_capture_pomodoros(
         )
     });
     let snoozed = agenda_notes
-        .as_ref()
+        .as_mut()
         .zip(snooze_clock.as_ref())
         .zip(snoozed_view.as_ref())
         .map(|((notes, clock), view)| {

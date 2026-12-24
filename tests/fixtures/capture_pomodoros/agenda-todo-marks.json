@@ -1,0 +1,309 @@
+{
+  "completed_summary": {
+    "count": 0,
+    "minutes": 0
+  },
+  "count": 1,
+  "date": "2026-08-28",
+  "day_file": "/Users/test/bob/vault/2026/20260828.md",
+  "day_span": {
+    "as_of": "2026-08-28T09:10:00-04:00",
+    "coverage_bp": 10000,
+    "date": "2026-08-28",
+    "display": {
+      "coverage": "100%",
+      "gaps": "0m",
+      "open": "10m",
+      "span": "10m",
+      "summary": "Day span 09:00 to 09:10, 10 minutes: 10 minutes tracked, 100 percent; 0 minutes in 0 gaps; running since 09:00, 10 minutes so far.",
+      "tracked": "10m"
+    },
+    "gaps": {
+      "count": 0,
+      "minutes": 0,
+      "numbered": 0
+    },
+    "live": {
+      "kind": "running",
+      "line": 4,
+      "minutes": 10,
+      "since": "09:00"
+    },
+    "quality": "ok",
+    "segments": [
+      {
+        "clock": "off_clock",
+        "end": "09:10",
+        "hue": null,
+        "kind": "session",
+        "line": 4,
+        "minutes": 10,
+        "name": "FIX",
+        "running": true,
+        "start": "09:00"
+      }
+    ],
+    "span": {
+      "end": "09:10",
+      "minutes": 10,
+      "start": "09:00"
+    },
+    "state": "running",
+    "tracked": {
+      "minutes": 10,
+      "off_clock": 10,
+      "overlap": 0,
+      "worked": 0
+    },
+    "version": 1,
+    "warnings": []
+  },
+  "headline": null,
+  "intentions": [],
+  "max_task_link_count": 2,
+  "ok": true,
+  "plan_budget": {
+    "links": {
+      "cap": 10,
+      "count": 2,
+      "off_clock": 0,
+      "over": false
+    },
+    "status": "ok"
+  },
+  "pomodoros": [
+    {
+      "child_count": 3,
+      "ends_at": "2026-08-28T09:30",
+      "homes": {
+        "chip": "unfiled",
+        "hue": null,
+        "kind": "work",
+        "label": "unfiled",
+        "off_clock": true,
+        "parts": [
+          {
+            "area": "@unfiled",
+            "area_label": "unfiled",
+            "hue": null,
+            "key": "@unfiled",
+            "kind": "bucket",
+            "label": "unfiled",
+            "share": 100,
+            "tasks": 2
+          }
+        ],
+        "state": "forecast",
+        "untracked": true
+      },
+      "is_current": true,
+      "items": [
+        {
+          "block_id": "fleet",
+          "block_link": "[[tasks#^fleet]]",
+          "index": 1,
+          "ledger_depth": 1,
+          "ledger_line": 6,
+          "ledger_notes": [],
+          "line": 1,
+          "lines": [
+            {
+              "depth": 1,
+              "kind": "bullet",
+              "log": null,
+              "req": {
+                "created_at": "2026-08-27T09:15",
+                "depth": 1,
+                "state": "pending"
+              },
+              "status_symbol": null,
+              "text": "[ ] TODO(bryan): pick a host",
+              "todo_marks": [
+                {
+                  "body_ranges": [
+                    [
+                      17,
+                      28
+                    ]
+                  ],
+                  "header_range": [
+                    4,
+                    16
+                  ]
+                }
+              ]
+            },
+            {
+              "depth": 1,
+              "kind": "bullet",
+              "log": null,
+              "status_symbol": null,
+              "text": "*2026-08-27 17:12* — TODO: athena + apollo configured",
+              "todo_marks": [
+                {
+                  "body_ranges": [
+                    [
+                      29,
+                      55
+                    ]
+                  ],
+                  "header_range": [
+                    23,
+                    28
+                  ]
+                }
+              ]
+            },
+            {
+              "depth": 1,
+              "kind": "task",
+              "log": null,
+              "status_symbol": "x",
+              "text": "Old step"
+            },
+            {
+              "depth": 2,
+              "kind": "bullet",
+              "log": null,
+              "status_symbol": null,
+              "text": "TODO: already shipped",
+              "todo_marks": [
+                {
+                  "body_ranges": [
+                    [
+                      6,
+                      21
+                    ]
+                  ],
+                  "faded": true,
+                  "header_range": [
+                    0,
+                    5
+                  ]
+                }
+              ]
+            }
+          ],
+          "lines_truncated": 0,
+          "marker": "plain",
+          "relative_target": "tasks.md",
+          "resolution": "resolved",
+          "status_name": "Next",
+          "status_symbol": "*",
+          "status_type": "ON_HOLD",
+          "text": "Set up the fleet",
+          "todo": {
+            "armed": false,
+            "count": 2
+          },
+          "warning": null
+        },
+        {
+          "block_id": "release",
+          "block_link": "[[tasks#^release]]",
+          "index": 2,
+          "ledger_depth": 1,
+          "ledger_line": 7,
+          "ledger_notes": [],
+          "line": 6,
+          "lines": [],
+          "lines_truncated": 0,
+          "marker": "plain",
+          "relative_target": "tasks.md",
+          "resolution": "resolved",
+          "status_name": "Next",
+          "status_symbol": "*",
+          "status_type": "ON_HOLD",
+          "text": "TODO: name the release #agent",
+          "todo": {
+            "armed": true,
+            "count": 1
+          },
+          "todo_marks": [
+            {
+              "body_ranges": [
+                [
+                  6,
+                  29
+                ]
+              ],
+              "header_range": [
+                0,
+                5
+              ]
+            }
+          ],
+          "warning": null
+        }
+      ],
+      "line": 4,
+      "name": "FIX",
+      "notes": [
+        {
+          "depth": 1,
+          "kind": "bullet",
+          "log": null,
+          "status_symbol": null,
+          "text": "TODO: a session note belongs to no task"
+        }
+      ],
+      "off_clock": true,
+      "placeholder": false,
+      "ref": "4:5671af9f",
+      "retired_link_count": 0,
+      "role": "current",
+      "selectable": true,
+      "slug": "fix",
+      "start_token": "=fix",
+      "starts_at": "2026-08-28T09:00",
+      "state": "open",
+      "status_symbol": " ",
+      "task_link_count": 2,
+      "themes": [
+        {
+          "hue": "blue",
+          "hue_source": "hash",
+          "key": "fix",
+          "name": "FIX"
+        }
+      ],
+      "time_range": "0900-0930",
+      "tracked": false
+    }
+  ],
+  "relative_day_file": "2026/20260828.md",
+  "schema_version": 1,
+  "snoozed": {
+    "next_wake_at": "2026-08-28T15:30:00-04:00",
+    "rows": [
+      {
+        "block_id": "bank",
+        "notes": [],
+        "route": "tasks.md",
+        "state": "asleep",
+        "target": "1530",
+        "title": "TODO: call the bank",
+        "todo": {
+          "armed": false,
+          "count": 1
+        },
+        "todo_marks": [
+          {
+            "body_ranges": [
+              [
+                6,
+                19
+              ]
+            ],
+            "header_range": [
+              0,
+              5
+            ]
+          }
+        ],
+        "wake_at": "2026-08-28T15:30:00-04:00"
+      }
+    ]
+  },
+  "warnings": []
+}

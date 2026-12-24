@@ -14148,6 +14148,29 @@ unchanged for older clients, and `text` keeps the `[c] ` lead before the
 reach it. The idle agenda draws the
 diamond from this annotation and never infers a requirement from `[ ]`.
 
+A display line with an unfinished [TODO](task-todos.md) adds `todo_marks`, one
+entry per marker in order. An item carries the same key for its `text`, and a
+Snoozed row for its `title`:
+
+```json
+{
+  "text": "*2026-12-23 17:12* — TODO: athena + apollo configured",
+  "todo_marks": [{ "header_range": [23, 28], "body_ranges": [[29, 55]] }]
+}
+```
+
+`header_range` covers the marker, and `body_ranges` the parts of the text after it
+that a client warms. Both are half-open UTF-8 byte ranges into that text. A mark in
+a closed task adds `"faded": true`. Items and Snoozed rows with at least one TODO
+also add `todo: {count, armed}` for the pill. `count` covers the whole task,
+including lines past the 150-line cut, and `armed` is true on an open task tagged
+`#agent`. All of these keys are omitted when there is nothing to show.
+
+Bob follows the TODO contract exactly, so a client needs no detector. A session or
+ledger note belongs to no `#task` and never has a mark, and neither does an embedded
+checkbox that is not a `#task`. Bob also leaves the marks out when it cannot place
+them on a cleaned title with certainty.
+
 With `--tasks`, the top level also includes `snoozed`, with `rows` and
 `next_wake_at`. The block is present even when the daily note has no Snoozed
 section; then `rows` is empty and `next_wake_at` is null. Each row is an

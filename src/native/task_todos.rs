@@ -13,6 +13,7 @@
 
 pub(crate) mod card;
 pub(crate) mod confirm;
+pub(crate) mod display;
 mod mask;
 
 use std::{collections::HashMap, ops::Range};
@@ -411,7 +412,12 @@ fn is_bob_warning(line: &str) -> bool {
 
 /// A list row's checkbox mark and the text after the box.
 fn checkbox(line: &str) -> Option<(char, &str)> {
-    let rest = list_item_body(line)?.strip_prefix('[')?;
+    checkbox_lead(list_item_body(line)?)
+}
+
+/// [`checkbox`] of a row's text, without its bullet.
+fn checkbox_lead(body: &str) -> Option<(char, &str)> {
+    let rest = body.strip_prefix('[')?;
     let mark = rest.chars().next()?;
     let rest = rest[mark.len_utf8()..].strip_prefix(']')?;
     (rest.is_empty() || rest.starts_with([' ', '\t']))
