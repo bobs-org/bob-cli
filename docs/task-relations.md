@@ -1329,7 +1329,8 @@ relabel can cancel it again.
 ### CL2 Config
 
 *Status: implemented; chezmoi enables `duplicate of` and `superseded by`,
-both with `dependents: move` ([MD2](#md2-config)).*
+both with `dependents: move` ([MD2](#md2-config)), and `obsoleted by`,
+which frees dependents.*
 
 The config lives in chezmoi `home/dot_config/bob/config.yml`. bob's
 built-in default is `[]`.
@@ -1342,8 +1343,12 @@ relations:
   # is phrased from ("S duplicate of T" cancels S). Matched like relation
   # labels (case, spacing, trailing colon ignored). Empty cancels nothing.
   cancel_labels:
-    - duplicate of
-    - superseded by
+    - label: duplicate of
+      dependents: move
+    - label: superseded by
+      dependents: move
+    - label: obsoleted by
+      dependents: free
   # Committing a link with one of these labels merges the task the label is
   # phrased from ("S merged into T" merges S into T). Matched like cancel
   # labels. Empty disables only the label trigger; `>` still merges and writes
@@ -1363,6 +1368,9 @@ relations:
   older than the long-form parser skips any mapping with
   `expected a string`, so an outdated bob makes a long-form label
   link-only.
+- **Choosing a label.** Use `superseded by` when T replaces S, so tasks
+  waiting on S should wait on T; use `obsoleted by` when T makes S
+  unnecessary, so those tasks are freed.
 - **Parsing fails toward fewer effects, never toward a silent
   close-and-free.**
   - A missing key, `null`, or `[]` is a valid empty policy.
@@ -1688,6 +1696,8 @@ relations:
       dependents: move
     - label: superseded by
       dependents: move
+    - label: obsoleted by
+      dependents: free
     # - merged into
   # Committing a link with one of these labels also completes (marks Done) the task
   # the label is phrased from ("S implemented by T" completes S), exactly as
@@ -2984,6 +2994,8 @@ relations:
       dependents: move
     - label: superseded by
       dependents: move
+    - label: obsoleted by
+      dependents: free
   complete_labels:
     - label: implemented by
       dependents: move
