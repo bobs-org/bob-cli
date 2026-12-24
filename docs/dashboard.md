@@ -68,6 +68,49 @@ unavailable render nothing there, and the dash keeps its always-on chip.
 BLOCKED is informational and has no cap. Its count stays available for navigation and
 uses the same informational accent as PROJECTS and REFERENCES regardless of its size.
 
+## REVIEW section
+
+The REVIEW badge opens `dash#REVIEW Tasks`. `dash.md` is your own vault note and does not
+ship with Bob, so add that section by hand with the three edits below. Until then the
+dashboard lists returned tasks under PENDING, while the daily REVIEW and PENDING badges
+already count them apart.
+
+**1. Add the badge.** In the script at the top of `dash.md`, find
+`for (const lane of ["pending", "next"]) {` and replace that line with:
+
+```js
+for (const lane of ["review", "pending", "next"]) {
+```
+
+**2. Add the section.** Paste this above `### PENDING Tasks`:
+
+````markdown
+### REVIEW Tasks
+
+```tasks
+status.type is IN_PROGRESS
+filter by function globalThis.app?.plugins?.plugins?.["bob-ledger-tools"]?.api?.isInReview?.(task) === true
+filter by function globalThis.app?.plugins?.plugins?.["bob-ledger-tools"]?.api?.isToday?.(task) !== true
+filter by function globalThis.app?.plugins?.plugins?.["bob-ledger-tools"]?.api?.isSnoozedToday?.(task) !== true
+sort by created
+```
+````
+
+**3. Take those tasks out of PENDING.** In the `### PENDING Tasks` block, add this line
+right after `status.type is IN_PROGRESS`:
+
+```text
+filter by function globalThis.app?.plugins?.plugins?.["bob-ledger-tools"]?.api?.isInReview?.(task) !== true
+```
+
+The Work row then shows REVIEW between TODAY and PENDING, and no In Progress task is
+listed in more than one of the three sections.
+
+The edits do no harm with a `bob-ledger-tools` older than 1.210.0, which has no
+`isInReview`: the badge is missing, REVIEW is empty, and PENDING lists every task. A
+headless `bob query` of these blocks has no plugin to ask, so it gives the same lists.
+Use `bob plan` for the count.
+
 ## Child pages
 
 Root-level notes with hierarchy from frontmatter `parent: "[[dash]]"`:

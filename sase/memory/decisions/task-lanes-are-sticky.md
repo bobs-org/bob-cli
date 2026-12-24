@@ -15,6 +15,7 @@ metadata:
   superseded_by:
     - decisions/projects-block-from-prj-line
     - decisions/task-decay-is-one-ladder
+    - decisions/review-is-read-from-the-agent
 ---
 
 **Applies to.** bob-cli, bob-plugins, Bob Mac Capture, vault.
@@ -75,3 +76,7 @@ is now project-wide — see [[decisions/projects-block-from-prj-line]].
 Superseded in part: "only release lowers Next or Pending" and the rejection
 of age-based Next decay — consent-based ladder steps are not age-based — see
 [[decisions/task-decay-is-one-ladder]].
+
+Superseded in part: claim 8's labels no longer call every `[/]` task PENDING; one whose
+agent waits on Bryan is labelled REVIEW, and its symbol, name, and type stay — see
+[[decisions/review-is-read-from-the-agent]].

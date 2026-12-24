@@ -6018,6 +6018,57 @@ that removes rows from the walk.
 [Gmail Tasks Walk In Their Own Group](#gmail-tasks-walk-in-their-own-group) retires only the list of nine groups
 here: `walk` and `tier` now cover ten, with GMAIL between PRE and NEW in NEW's red.
 
+## Review Is Read From The Agent {#review-is-read-from-the-agent}
+
+**Status:** Accepted
+
+REVIEW is the `[/]` tasks whose linked agent waits on Bryan, computed when Bob reads the agent note; it is never a stored checkbox, tag, or field, and PENDING is the rest.
+
+**Applies to.** bob-cli `bob plan`, `bob walks` (`w`), and `bob task reconcile`; the
+bob-ledger-tools REVIEW badge, rows, and `api.isInReview`; the bob-navigation-hotkeys lane
+notices and Task Card; the REVIEW section of `dash.md`.
+
+**Claim.**
+
+1. **REVIEW is a lane Bob reads.** A task is in REVIEW when it is `[/]`, visible in its
+   lane, and its own line links an agent that waits on Bryan by the one rule in
+   [Agent Walk Counts Waiting Tasks](#agent-walk-counts-waiting-tasks). Failed and asking runs count too.
+2. **Nothing is stored.** No checkbox symbol, tag, or field marks REVIEW, and an agent's
+   return never writes the task line. The task leaves REVIEW when the run is answered or
+   the task is closed.
+3. **PENDING is the rest.** REVIEW + PENDING always equals the visible `[/]` tasks. If Bob
+   cannot tell, the task stays in PENDING. An invalid `agents:` config makes REVIEW
+   unavailable, never 0.
+4. **The limit only warns.** `plan.max_review` (default 8) colors the badge and adds a
+   warning. It never blocks a launch.
+
+**Why.** Bryan asked for a "needs review" task status that is set when an agent returns.
+PENDING mixed moving work with work stuck on him: 41 of the 54 `[/]` tasks on 2026-12-24
+had an agent waiting. He approved a lane instead of a status. Rejected alternatives:
+
+- **A stored `[R]` checkbox.** Each return, about 30 a day, would write a task line that he
+  also edits in his morning review. Many places list the open checkboxes by hand, and one
+  that missed the new symbol would drop the task without an error. It is also a second copy
+  of a fact the agent note holds, as in [Today Is Read From The Ledger, Never Written To Tasks](#today-is-read-from-the-ledger).
+- **Returned runs only.** Failed runs also wait on Bryan, and `]a` already visits them.
+- **Declined and unknown runs too.** `]a` skips them, so the badge would promise stops the
+  walk does not make.
+
+**Cost.** Raw Markdown still says `[/]`, and Bryan cannot mark a task as needing review by
+hand. Two engines must stay equal; vectors L1-L12 pin both. A headless `bob query` cannot
+list the lane.
+
+Evidence: `research:202612/needs_review_lane/needs_review_lane__final.md`; approved plan
+`plan:202612/needs_review_lane_1.md` (epic `bob-cli-15t.1`, `memory_review_record = yes`);
+bob-cli `0a33d1212`; bob-plugins `858d5ba2`, `b5b60dc4`, and `b16f41f8`; `docs/plan.md`
+"The REVIEW lane"; `tests/fixtures/walks/review-lane.json`.
+
+**Reopens when.** The raw `[/]` misleads Bryan where the plugins do not run. The badge,
+limit, and section would stay, and only the membership test would change.
+
+Partly supersedes [Next And Pending Are Sticky Lanes; Only Blocked Is Derived](#task-lanes-are-sticky): it retires only the label rule in
+claim 8, that dash and chip labels call every `[/]` task PENDING.
+
 ## Review Walk Is Tiered With Daily Lane Review {#review-walk-is-tiered}
 
 **Status:** Superseded in part by [Recurring Occurrences Walk When Due](#recurring-occurrences-walk-when-due)
@@ -7380,7 +7431,7 @@ prerequisites instead of raising them
 
 ## Next And Pending Are Sticky Lanes; Only Blocked Is Derived {#task-lanes-are-sticky}
 
-**Status:** Superseded in part by [Projects Block Their Tasks From The ^prj Line](#projects-block-from-prj-line), [Task Decay Is One Ladder](#task-decay-is-one-ladder)
+**Status:** Superseded in part by [Projects Block Their Tasks From The ^prj Line](#projects-block-from-prj-line), [Task Decay Is One Ladder](#task-decay-is-one-ladder), [Review Is Read From The Agent](#review-is-read-from-the-agent)
 
 Linking raises Ready to Next and an =x close sets In Progress (PENDING); no unlink, hooks run, or capture drop lowers them; only Alt+N release returns a task to Ready; Blocked stays derived.
 
@@ -7442,6 +7493,10 @@ is now project-wide — see [Projects Block Their Tasks From The ^prj Line](#pro
 Superseded in part: "only release lowers Next or Pending" and the rejection
 of age-based Next decay — consent-based ladder steps are not age-based — see
 [Task Decay Is One Ladder](#task-decay-is-one-ladder).
+
+Superseded in part: claim 8's labels no longer call every `[/]` task PENDING; one whose
+agent waits on Bryan is labelled REVIEW, and its symbol, name, and type stay — see
+[Review Is Read From The Agent](#review-is-read-from-the-agent).
 
 ## Task Lines Carry Their Birth And Close Minutes {#task-lines-carry-birth-and-close-minutes}
 
