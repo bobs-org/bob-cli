@@ -171,6 +171,8 @@ pub(super) fn plan_relation_merges(
             drawer_catalog: &drawers,
             relation_policy,
             successor_labels: ctx.successor_labels(),
+            signer: None,
+            record_folder: None,
         };
         let before = snapshot.clone();
         let mut plan =

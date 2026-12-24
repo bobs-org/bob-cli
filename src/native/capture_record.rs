@@ -869,103 +869,128 @@ pub(crate) fn record_note_inputs_with_sections(
         let Some(section) = group.section.clone() else {
             continue;
         };
-        let matches_selector = if let Some(selector) = &group.section_selector {
-            let key =
-                super::capture_project_note::normalize_project_section_title(
-                    &if selector.exact {
-                        section.to_string()
-                    } else {
-                        section.replace('-', " ")
-                    },
-                );
-            headings
-                .iter()
-                .filter(|heading| {
-                    super::capture_project_note::normalize_project_section_title(
-                        &heading.title,
-                    ) == key
-                })
-                .collect::<Vec<_>>()
-        } else {
-            let key =
-                super::capture_project_note::normalize_project_section_title(
-                    &section,
-                );
-            headings
-                .iter()
-                .filter(|heading| {
-                    super::capture_project_note::normalize_project_section_title(
-                        &heading.title,
-                    ) == key
-                })
-                .collect::<Vec<_>>()
-        };
-        if matches_selector.len() > 1 {
-            let lines = matches_selector
+        // A section without a selector keeps the title it already has.
+        let exact = group
+            .section_selector
+            .as_ref()
+            .is_none_or(|selector| selector.exact);
+        let place = resolve_record_section(
+            &headings,
+            &section,
+            exact,
+            &record_target_label(intent),
+            "capture",
+        )
+        .map_err(|refusal| RecordParseIssue {
+            code: refusal.code,
+            message: refusal.message,
+            range: group.section_range.map(|(start, end)| start..end),
+        })?;
+        group.section = Some(place.title);
+    }
+    Ok(record_note_inputs_expanded(&resolved, clip_rows, hits))
+}
+
+/// The `##` section of one record that a selector names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RecordSection {
+    /// The heading as the record has it, or the title a write creates.
+    pub(crate) title: String,
+    /// The heading's line, or `None` when the record has no such section.
+    pub(crate) line_index: Option<usize>,
+}
+
+/// Why a selector names no single record section.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RecordSectionRefusal {
+    pub(crate) code: &'static str,
+    pub(crate) message: String,
+}
+
+/// Find or name the section a record bullet goes to. A quoted (`exact`)
+/// selector is taken as written; any other reads each hyphen as a space and
+/// refuses a near miss. `label` names the record, and `retry` the action to
+/// repeat once two equal headings are told apart.
+pub(crate) fn resolve_record_section(
+    headings: &[super::capture_language::notebook::NotebookSection],
+    section: &str,
+    exact: bool,
+    label: &str,
+    retry: &str,
+) -> Result<RecordSection, RecordSectionRefusal> {
+    use super::{
+        capture_language::place,
+        capture_project_note::normalize_project_section_title,
+    };
+
+    let key = if exact {
+        normalize_project_section_title(section)
+    } else {
+        normalize_project_section_title(&section.replace('-', " "))
+    };
+    let matches = headings
+        .iter()
+        .filter(|heading| {
+            normalize_project_section_title(&heading.title) == key
+        })
+        .collect::<Vec<_>>();
+    match matches.as_slice() {
+        [] => {}
+        [heading] => {
+            return Ok(RecordSection {
+                title: heading.title.clone(),
+                line_index: Some(heading.line_index),
+            });
+        }
+        [first, ..] => {
+            let lines = matches
                 .iter()
                 .map(|heading| (heading.line_index + 1).to_string())
                 .collect::<Vec<_>>()
                 .join(" and ");
-            let title = matches_selector[0].title.as_str();
-            let range = group.section_range.map(|(start, end)| start..end);
-            return Err(RecordParseIssue {
+            return Err(RecordSectionRefusal {
                 code: "record_section_ambiguous",
                 message: format!(
-                    "{} has {} sections titled “{title}” (lines {lines}); rename one, then capture again",
-                    record_target_label(intent),
-                    matches_selector.len(),
+                    "{label} has {} sections titled “{}” (lines {lines}); rename one, then {retry} again",
+                    matches.len(),
+                    first.title,
                 ),
-                range,
             });
         }
-        if let Some(heading) = matches_selector.first() {
-            group.section = Some(heading.title.clone());
-            continue;
-        }
-        let Some(selector) = &group.section_selector else {
-            continue;
-        };
-        if !selector.exact {
-            let places = headings
-                .iter()
-                .map(|heading| {
-                    super::capture_language::place::PlaceCandidate::from_heading(
-                        &heading.title,
-                        heading.line_index,
-                    )
-                })
-                .collect::<Vec<_>>();
-            if let Some(near) =
-                super::capture_language::place::find_key_near_duplicate(
-                    &places, &section,
-                )
-            {
-                let created = super::capture_language::place::format_notebook_section_create_title(&section);
-                let suggestion =
-                    if super::capture_language::place::is_place_slug(&near.slug)
-                    {
-                        format!("#{}", near.slug)
-                    } else {
-                        format!("#\"{}\"", near.title.replace('"', "\\\""))
-                    };
-                return Err(RecordParseIssue {
-                    code: "record_section_near_miss",
-                    message: format!(
-                        "did you mean `{suggestion}`? write `#\"{created}\"` to create {created}"
-                    ),
-                    range: group
-                        .section_range
-                        .map(|(start, end)| start..end),
-                });
-            }
-            group.section = Some(
-                super::capture_language::place::format_notebook_section_create_title(
-                    &section,
-                ),
-            );
-        }
     }
-    Ok(record_note_inputs_expanded(&resolved, clip_rows, hits))
+    if exact {
+        return Ok(RecordSection {
+            title: section.to_owned(),
+            line_index: None,
+        });
+    }
+    let places = headings
+        .iter()
+        .map(|heading| {
+            place::PlaceCandidate::from_heading(
+                &heading.title,
+                heading.line_index,
+            )
+        })
+        .collect::<Vec<_>>();
+    let created = place::format_notebook_section_create_title(section);
+    if let Some(near) = place::find_key_near_duplicate(&places, section) {
+        let suggestion = if place::is_place_slug(&near.slug) {
+            format!("#{}", near.slug)
+        } else {
+            format!("#\"{}\"", near.title.replace('"', "\\\""))
+        };
+        return Err(RecordSectionRefusal {
+            code: "record_section_near_miss",
+            message: format!(
+                "did you mean `{suggestion}`? write `#\"{created}\"` to create {created}"
+            ),
+        });
+    }
+    Ok(RecordSection {
+        title: created,
+        line_index: None,
+    })
 }
 
 fn record_target_label(intent: &RecordNoteIntent) -> String {
@@ -1297,6 +1322,7 @@ pub(crate) fn record_note_inputs_expanded(
             text: expand_text(&intent.title, hits, base),
             children: Vec::new(),
             section: false,
+            nested: Vec::new(),
         });
     }
     if let Some(rows) = clip_rows.get(&intent.parent_source.ordinal) {
@@ -1336,6 +1362,7 @@ pub(crate) fn record_note_inputs_expanded(
                     text: expand_text(&line.text, hits, line.range.0),
                     children,
                     section: false,
+                    nested: Vec::new(),
                 });
             }
         }

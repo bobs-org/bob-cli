@@ -19,12 +19,14 @@ use crate::native::note_stamp::{
 /// prefix. `children` are nested bullet texts without any indent or `- `
 /// prefix. `section` records whether capture admitted this as an explicit
 /// bold section header, so ordinary bold prose with nested detail stays a
-/// note.
+/// note. `nested` holds finished lines written as they are beneath the last
+/// bullet this note renders; a task merge copies a task's notes this way.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RecordNoteInput {
     pub(crate) text: String,
     pub(crate) children: Vec<String>,
     pub(crate) section: bool,
+    pub(crate) nested: Vec<String>,
 }
 
 impl RecordNoteInput {
@@ -33,6 +35,7 @@ impl RecordNoteInput {
             text: text.into(),
             children: Vec::new(),
             section: false,
+            nested: Vec::new(),
         }
     }
 
@@ -44,7 +47,14 @@ impl RecordNoteInput {
             text: text.into(),
             children,
             section: true,
+            nested: Vec::new(),
         }
+    }
+
+    /// The same note with finished lines beneath its last bullet.
+    pub(crate) fn with_nested(mut self, nested: Vec<String>) -> Self {
+        self.nested = nested;
+        self
     }
 }
 
@@ -275,7 +285,17 @@ fn render_note_bullet(
     for child in &note.children {
         lines.push(format!("  - {child}"));
     }
+    lines.extend(note.nested.iter().cloned());
     lines
+}
+
+/// The unstamped bullets a named section receives.
+fn render_section_bullets(note: &RecordNoteInput) -> Vec<String> {
+    note.children
+        .iter()
+        .map(|child| format!("- {child}"))
+        .chain(note.nested.iter().cloned())
+        .collect()
 }
 
 /// Render a new record note. Creation order is parent (when resolved), type,
@@ -348,11 +368,7 @@ pub(crate) fn render_record_with_identity(
         if is_section_note(note) {
             let title = note.text.clone();
             let normalized = normalize_project_section_title(&title);
-            let rendered_children: Vec<String> = note
-                .children
-                .iter()
-                .map(|child| format!("- {child}"))
-                .collect();
+            let rendered_children = render_section_bullets(note);
             if let Some(&index) = section_index.get(&normalized) {
                 sections[index].1.extend(rendered_children);
             } else {
@@ -1630,11 +1646,7 @@ fn append_section_bullets(
 ) {
     let title = section_note.text.clone();
     let normalized = normalize_project_section_title(&title);
-    let rendered: Vec<String> = section_note
-        .children
-        .iter()
-        .map(|child| format!("- {child}"))
-        .collect();
+    let rendered = render_section_bullets(section_note);
     if rendered.is_empty() {
         return;
     }
@@ -2695,6 +2707,7 @@ mod tests {
                         "croissant".to_owned(),
                     ],
                     section: false,
+                    nested: Vec::new(),
                 },
                 RecordNoteInput::section(
                     "Future Work",
@@ -2753,6 +2766,7 @@ mod tests {
             text: "First visit".to_owned(),
             children: vec!["oat latte".to_owned()],
             section: false,
+            nested: Vec::new(),
         }]);
         assert!(
             nested.body.contains(

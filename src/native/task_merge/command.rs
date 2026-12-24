@@ -13,11 +13,15 @@ use clap::{Arg, ArgAction, Command as ClapCommand};
 use serde_json::{json, Value};
 
 use crate::native::{
+    agent_signature::{
+        resolve_agent_for_records, AgentSignature, AgentWarning,
+    },
     capture_drawers,
     capture_language::DrawerSelector,
     collect_done::link_repair_markdown_files,
     config::{self, PlanConfig},
     env as bob_env, note_tasks, pomodoro,
+    records::{FolderIndex, RecordCatalog},
     style::Styler,
     task_command_shell::{self, TaskCommandShell},
     task_complete::SuccessorSelection,
@@ -31,7 +35,8 @@ use crate::native::{
 };
 
 use super::{
-    plan::plan_task_merge,
+    note_place::record_album_folder,
+    plan::{plan_task_merge, target_display},
     question::target_is_question,
     summary::{headline, source_counts},
     types::{
@@ -83,17 +88,44 @@ struct Report {
     post_sync: Option<Value>,
     mode: &'static str,
     error: Option<(String, String, String)>,
+    /// Why a record note carries no agent name.
+    agent_warnings: Vec<AgentWarning>,
+}
+
+/// What a record destination needs beyond the note snapshot.
+struct RecordFacts {
+    folder: FolderIndex,
+    signer: Option<AgentSignature>,
+    warnings: Vec<AgentWarning>,
+}
+
+impl RecordFacts {
+    /// `None` for every other destination, which then reads nothing.
+    fn read(
+        vault: &Path,
+        snapshot: &VaultSnapshot,
+        note_index: &NoteIndex,
+        target: &MergeContainer,
+    ) -> Option<Self> {
+        let directory = record_album_folder(snapshot, note_index, target)?;
+        let (signer, warnings) = resolve_agent_for_records();
+        Some(Self {
+            folder: RecordCatalog::new(vault).folder(&directory).clone(),
+            signer,
+            warnings,
+        })
+    }
 }
 
 pub(crate) fn build_cli() -> ClapCommand {
     ClapCommand::new(COMMAND_NAME)
-        .about("Fold tasks into a task, drawer, or note section")
-        .long_about("Merge one or more source tasks into a destination-shaped container: another task, one of its drawers, or a note's H2 section. Sources retire as cancelled tombstones with a merged-into link and keep their notes; the destination receives a copy. A reading task sent to a section is linked there instead: the section gets one link to the reference, and the task stays as it is. A live run uses the task maintenance lock, guarded writes, a scoped commit, and vault sync; --dry-run prints the same plan without changing the vault.")
-        .after_help("Examples:\n  bob task merge -i db:upgrade inbox:bench\n                                 Fold one task into ^upgrade\n  bob task merge -i db:upgrade -D 'future work' inbox:bench\n                                 Fold into ^upgrade's FUTURE WORK drawer\n  bob task merge -i dev -s 'Future Work' mac_inbox:ws-proto\n                                 Fold into dev.md's ## Future Work\n  bob task merge -d -f json -i db:upgrade inbox:bench\n                                 Preview the same merge as JSON\n\nA task locator is note:block-id or [[note#^block-id]]. Quote capture drafts that use >: bob capture '@a+x > @c'.")
+        .about("Fold tasks into a task, drawer, record, or note section")
+        .long_about("Merge one or more source tasks into a destination-shaped container: another task, one of its drawers, a record, or a section of an area, project, record, or prose note. Sources retire as cancelled tombstones with a merged-into link and keep their notes; the destination receives a copy. A reading task sent to a section is linked there instead: the section gets one link to the reference, and the task stays as it is.\n\nA record without --section takes its ## Notes, dated when its album dates notes. Records and prose notes hold no tasks, so checkboxes copied into one become plain bullets.\n\nA live run uses the task maintenance lock, guarded writes, a scoped commit, and vault sync; --dry-run prints the same plan without changing the vault.")
+        .after_help("Examples:\n  bob task merge -i db:upgrade inbox:bench\n                                 Fold one task into ^upgrade\n  bob task merge -i db:upgrade -D 'future work' inbox:bench\n                                 Fold into ^upgrade's FUTURE WORK drawer\n  bob task merge -i dev -s 'Future Work' mac_inbox:ws-proto\n                                 Fold into dev.md's ## Future Work\n  bob task merge -i question/disk_life inbox:watch-disk\n                                 Fold into a record's ## Notes\n  bob task merge -i essay -s Ideas inbox:drafts\n                                 Fold into a prose note's Ideas section\n  bob task merge -d -f json -i db:upgrade inbox:bench\n                                 Preview the same merge as JSON\n\nA task locator is note:block-id or [[note#^block-id]]. Quote capture drafts that use >: bob capture '@a+x > @c'.")
         .disable_help_flag(true)
-        .arg(Arg::new("into").long("into").short('i').value_name("TASK|NOTE").required(true).help("A task, or a note when --section is given"))
+        .arg(Arg::new("into").long("into").short('i').value_name("TASK|NOTE").required(true).help("A task, a record, or another note with --section"))
         .arg(Arg::new("drawer").long("drawer").short('D').value_name("TITLE").conflicts_with("section").help("T's drawer, exact title; created if missing"))
-        .arg(Arg::new("section").long("section").short('s').value_name("TITLE").conflicts_with("drawer").help("The note's H2, created if missing"))
+        .arg(Arg::new("section").long("section").short('s').value_name("TITLE").conflicts_with("drawer").help("A section of the note, created if missing"))
         .arg(Arg::new("dry-run").long("dry-run").short('d').action(ArgAction::SetTrue).help("Plan and print only; never lock, sync, create, or write"))
         .arg(Arg::new("format").long("format").short('f').value_name("FORMAT").value_parser(["human", "json"]).default_value("human").help("Output format: human or json"))
         .arg(Arg::new("help").long("help").short('h').action(ArgAction::Help).help("Show help"))
@@ -145,6 +177,7 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
             "sync"
         },
         error: None,
+        agent_warnings: Vec::new(),
     };
     let pull_in = match matches
         .get_one::<String>("pull-in")
@@ -180,6 +213,7 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
             section_raw.as_deref(),
             &source_texts,
             pull_in.as_ref(),
+            &mut report.agent_warnings,
         ) {
             Ok((plan, choice)) => {
                 report.plan = Some(plan);
@@ -285,21 +319,23 @@ fn merge_container(
             },
         });
     }
-    let Some(locator) = parse_task_locator(into_raw) else {
-        return Err(MergeError::new(
-            "merge_into_note_without_section",
-            "a note holds tasks; use `bob task move -t dev`, or name a section with -s",
-        ));
-    };
-    Ok(MergeContainer::Task(locator))
+    Ok(match parse_task_locator(into_raw) {
+        Some(locator) => MergeContainer::Task(locator),
+        None => MergeContainer::Note {
+            note: unwrap_link(into_raw).to_string(),
+        },
+    })
+}
+
+fn unwrap_link(raw: &str) -> &str {
+    let text = raw.trim();
+    text.strip_prefix("[[")
+        .and_then(|text| text.strip_suffix("]]"))
+        .unwrap_or(text)
 }
 
 fn note_query(raw: &str) -> String {
-    let text = raw.trim();
-    let inner = text
-        .strip_prefix("[[")
-        .and_then(|s| s.strip_suffix("]]"))
-        .unwrap_or(text);
+    let inner = unwrap_link(raw);
     if let Some((note, _)) = inner.split_once("#^") {
         return note.trim().to_string();
     }
@@ -417,6 +453,7 @@ fn merge_context<'a>(
     relation_policy: &'a MergeRelationPolicy,
     successor_labels: &'a [config::relations::CancelLabel],
     (sources, target): (&[TaskLocator], &MergeContainer),
+    record: Option<&'a RecordFacts>,
     plan_config: &OnceCell<PlanConfig>,
 ) -> (MergeContext<'a>, PathBuf) {
     let daily_abs = pomodoro::day_file_for(vault);
@@ -451,6 +488,10 @@ fn merge_context<'a>(
         drawer_catalog,
         relation_policy: *relation_policy,
         successor_labels,
+        signer: record
+            .and_then(|record| record.signer.as_ref())
+            .map(|signer| signer.name.as_str()),
+        record_folder: record.map(|record| &record.folder),
     };
     (context, daily_rel)
 }
@@ -462,6 +503,7 @@ fn plan_once(
     section_raw: Option<&str>,
     source_texts: &[String],
     pull_in: Option<&PullIn>,
+    agent_warnings: &mut Vec<AgentWarning>,
 ) -> Result<(MergePlan, String), (String, String, String)> {
     let scan = scan_vault(vault).map_err(|error| {
         ("plan".to_string(), "merge_scan_failed".to_string(), error)
@@ -484,6 +526,11 @@ fn plan_once(
     let drawer_catalog =
         capture_drawers::load_drawer_catalog(vault).unwrap_or_default();
     let note_index = NoteIndex::from_paths(scan.snapshot.notes.keys().cloned());
+    let record =
+        RecordFacts::read(vault, &scan.snapshot, &note_index, &container);
+    if let Some(record) = &record {
+        agent_warnings.clone_from(&record.warnings);
+    }
     let (context, _) = merge_context(
         &scan.snapshot,
         vault,
@@ -493,6 +540,7 @@ fn plan_once(
         &relation_policy,
         &relation_settings.successor_labels,
         (&sources, &container),
+        record.as_ref(),
         &OnceCell::new(),
     );
     let request = MergeRequest {
@@ -645,6 +693,15 @@ fn execute_live(
                 .unwrap_or_default();
         let note_index =
             NoteIndex::from_paths(scan.snapshot.notes.keys().cloned());
+        let record = RecordFacts::read(
+            &report.vault,
+            &scan.snapshot,
+            &note_index,
+            &container,
+        );
+        if let Some(record) = &record {
+            report.agent_warnings.clone_from(&record.warnings);
+        }
         let (context, _) = merge_context(
             &scan.snapshot,
             &report.vault,
@@ -654,6 +711,7 @@ fn execute_live(
             &relation_policy,
             &relation_settings.successor_labels,
             (&sources, &container),
+            record.as_ref(),
             &plan_config,
         );
         let initial = MergeRequest {
@@ -900,7 +958,13 @@ fn merge_subject(plan: &MergePlan) -> String {
                 .unwrap_or(&fallback);
             if record.target.kind == "section" {
                 let section = record.target.section.as_deref().unwrap_or("");
-                format!("{stem}#{section}")
+                // A record's folder says which album it belongs to.
+                let note = if record.target.note_kind.is_some() {
+                    display_relative(&record.target.path.with_extension(""))
+                } else {
+                    stem.to_string()
+                };
+                format!("{note}#{section}")
             } else if let Some(block) = record.target.block_id.as_deref() {
                 format!("{stem}#^{block}")
             } else {
@@ -960,6 +1024,13 @@ fn print_report(report: &Report) {
         return;
     }
     let styler = Styler::detect();
+    for warning in &report.agent_warnings {
+        eprintln!(
+            "{COMMAND_NAME}: {}: {}",
+            styler.warning_prefix(),
+            warning.message
+        );
+    }
     if let Some((_, _, message)) = &report.error
         && report.plan.is_none()
     {
@@ -1009,12 +1080,21 @@ fn print_report(report: &Report) {
         })
         .unwrap_or_default();
     let headline = headline(&plan.records, report.dry_run);
+    let note_target = plan
+        .records
+        .first()
+        .map(|record| &record.target)
+        .filter(|target| target.note_kind.is_some())
+        .map(target_display);
+    let destination = match note_target {
+        // The note's own title says more than its section and path would.
+        Some(name) => format!("{name}  {target_path}"),
+        None => format!("“{target_label}” · {target_path}{container_suffix}"),
+    };
     println!(
         "{}",
-        styler.bold(&format!(
-            "⤵ {} “{target_label}” · {target_path}{container_suffix}",
-            capitalize_first(&headline)
-        ))
+        styler
+            .bold(&format!("⤵ {} {destination}", capitalize_first(&headline)))
     );
     for record in &plan.records {
         if record.is_reading {
@@ -1056,6 +1136,9 @@ fn print_report(report: &Report) {
                 }
                 "prerequisite_left" | "successor_orphaned" => {
                     println!("  ⚠ {}", consequence.text);
+                }
+                "checkboxes_plain" => {
+                    println!("  ℹ {}", consequence.text);
                 }
                 _ => {}
             }
@@ -1227,7 +1310,11 @@ fn json_document(report: &Report) -> Value {
         "dry_run": report.dry_run,
         "merges": merges,
         "pull_in": {"choice": report.pull_choice, "offer_count": offer_count, "picked_count": picked_count},
-        "warnings": [],
+        "warnings": report
+            .agent_warnings
+            .iter()
+            .map(|warning| json!({"field": null, "code": warning.code, "message": warning.message}))
+            .collect::<Vec<_>>(),
         "repaired_files": repaired,
         "git": {
             "mode": report.mode,

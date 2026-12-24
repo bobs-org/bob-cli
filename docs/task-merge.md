@@ -1,16 +1,17 @@
 # Merge tasks into a task, drawer, or section
 
 Merging folds one or more source tasks into a destination-shaped container:
-another task, one of its drawers, or a note's H2 section. The destination
-decides the shape: a bare note holds tasks, so `>` to a bare note moves them
-(see [Move open tasks between notes](task-move.md)); `>` to a task, drawer,
-or section merges the sources into it. Capture `<` merges sources into the
-task its own line creates (see
+another task, one of its drawers, a section of a note, or an album record. The
+destination decides the shape: a bare area or project note holds tasks, so `>`
+to one moves them (see [Move open tasks between notes](task-move.md)); `>` to a
+task, drawer, or section merges the sources into it.
+[Records and prose notes](#notes) hold no tasks, so what lands there is plain
+notes. `bob task merge` writes to them; capture `>` does not yet. Capture `<`
+merges sources into the task its own line creates (see
 [Capture syntax](reference/capture-syntax.md#merge-in)). A
 [reading task](#readings) sent to a section is linked there instead and stays
-open. Split is the
-inverse: it turns notes back into tasks (see [Split bullets out into
-tasks](task-split.md)). Merge labels committed through capture `~` / `~~`
+open. Split is the inverse: it turns notes back into tasks (see [Split bullets
+out into tasks](task-split.md)). Merge labels committed through capture `~` / `~~`
 or the Obsidian Links stage run this same engine (see [Task
 relations](task-relations.md#21-merge-labels)).
 
@@ -73,14 +74,38 @@ or highlights, the outcome is `unchanged` and nothing is written. Two readings
 of one reference on the same line share one bullet. One line can merge
 ordinary tasks and link readings; the bullets land in typed order.
 
+### Records and prose notes take plain notes {#notes}
+
+> A task sent to a record or a prose section becomes a note there. The bullet
+> has the shape that plain capture gives a note in that place, and every
+> checkbox copied beneath it becomes a plain bullet. The source is cancelled as
+> in any merge.
+
+These notes hold facts and prose, never tasks, and `bob records check` reports a
+checkbox in a record. So a copied row loses its box by the same test that check
+uses:
+
+| Copied row | Becomes |
+| --- | --- |
+| `- [ ] x`, `- [x] x`, any other status | `- x` |
+| `- [-] x` | `- ~~x~~` |
+| a finished `#task` row | its cleaned title, without fields |
+| `1. [ ] x` | `1. x` |
+| a req with `[created_at:: …]` | `- *YYYY-MM-DD HH:MM* — x` |
+| a checkbox inside a code block | unchanged |
+
+A `checkboxes_plain` info line reports how many rows changed. Area and project
+sections and task drawers keep their checkboxes.
+
 Vocabulary used below:
 
 - **S** is a source task.
 - **T** is the target task.
 - **P** is the parent (owner) of the bullets being split (split docs only).
-- A **container** is T itself, one of T's drawers, or a note's H2 section.
+- A **container** is T itself, one of T's drawers, a section of a note, or a
+  record, which stands for its `## Notes`.
 
-A bare note holds tasks, so `>` to a bare note **moves** them (identity kept,
+A bare area or project holds tasks, so `>` to one **moves** them (identity kept,
 links repaired, no back-pointer). A task, a task's drawer, or a note's
 section holds notes, so `>` to any of these **merges** the sources into it
 (S's notes are copied, S retires as a cancelled tombstone that keeps them,
@@ -153,10 +178,31 @@ A different named drawer moves to the next occurrence.
   - This is deliberately stricter than `@c#Prefix` section bullets, which
     accept a prefix, match eligible headings at any level in any note, and
     [create a missing section](capture.md#creating-a-missing-section).
-    Merges need an eligible H2 on an area or project note.
+    An area or project merge needs an eligible H2.
+- **Record (`-i album/record`, with or without `-s`):**
+  - The section is found as a [`- #section` group](records.md#capture) in a
+    record capture finds it, with the same refusals for a near miss, a tie,
+    and a section that Bob writes. A missing section is created, titled as
+    capture titles it.
+  - With no section, the container is `## Notes`. A missing one goes where
+    capture puts it, before the record's other sections. `-s notes` names the
+    same place, except when the record has its own lowercase `## notes`.
+  - In `## Notes`, the title bullet is dated, and signed by an agent, when the
+    album has [`dated_notes`](records.md). Other sections take a bare bullet.
+  - The album's records index is staged in the same write, as a plain record
+    capture stages it.
+  - The record must exist. An address under an album never falls back to
+    another note with that name.
+- **Prose section (`-i note -s section`):** the section is found, created, and
+  refused as `@note#section` does it, at any heading level. The title bullet is
+  plain, with no `[created::…]`.
+- In records and prose, `-s '"Exact Title"'` forces creation with the exact
+  text.
 - **Section provenance:**
   - Sections have no task endpoint, so S gets a Cancel Log entry
     `*YYYY-MM-DD HH:MM* — 📥 merged into [[c#Section]]` instead of a relation.
+    The link names the heading that the merge wrote to, so a bare record gives
+    `[[album/record#Notes]]`.
   - A section merge is refused when S has open dependents
     (`merge_section_has_dependents`), because there is no task for them to
     wait on.
@@ -170,7 +216,11 @@ A different named drawer moves to the next occurrence.
     at the container's child indentation, with children one level below it.
   - Relative indentation is preserved. When the two notes use different
     indent units, leading list indentation is converted unit for unit.
-    Fenced-code content is only re-based.
+    Fenced-code content is only re-based. In a record or prose note, a code
+    block's own indent is converted with the note that holds it, so it stays
+    inside that note.
+  - Records nest with two spaces. Prose uses the note's own indent unit, or a
+    tab.
   - With several sources, each one is a separate group, in typed order,
     appended after the container's existing entries.
 
@@ -196,11 +246,21 @@ are:
 | `merge_dependency_cycle` | re-pointing a dependent would create a cycle |
 | `merge_section_has_dependents` | a section merge's S has open dependents |
 | `merge_section_near_duplicate` | the section name nearly matches an existing heading |
-| `merge_section_reserved` | the section name is reserved or structural |
+| `merge_section_reserved` | the section name is reserved, structural, or blank |
+| `merge_into_note_without_section` | an area or project is named with no section |
+| `prose_holds_no_tasks` | a prose note is named with no section |
+| `album_holds_no_tasks` | an album is named instead of one of its records |
+| `record_not_found` | the album has no such record; the message offers the nearest one |
+| `merge_creates_no_record` | the address is `album/^new` |
+| `merge_note_unsupported` | the note takes no merge: a reference, daily, bank, mail, archive, track, notebook, root, or untyped note |
+| `record_section_near_miss`, `record_section_ambiguous`, `section_near_miss`, `section_reserved` | the section refusals of plain capture into a record or prose note |
+| `album_schema_invalid` | the record's album has a broken `record:` schema |
 | `merge_sase_block_invalid` | A task destination or an open source participating in a task-destination merge has duplicate, unclosed, extra-info, or ambiguously indented direct SASE recipe ownership |
 | `merge_sase_block_conflict` | A task destination and its open sources contain different SASE recipes (machine and payload); make both identical or clear one |
 | `duplicate_answer` | T would adopt an answer from a source that holds two; remove one first |
 | `ambiguous_drawer`, `reserved_drawer`, `drawer_near_duplicate` | the existing drawer-resolver codes |
+
+A destination that takes no merge is refused before the sources are read.
 
 S **may** be nested (its tombstone stays in place) and may live in the same
 note as T.
@@ -210,7 +270,9 @@ note as T.
 - **Re-runs.** When S is cancelled and its LINKS line already holds this
   merge label to this T (or, for a section, its Cancel Log already holds
   this entry), that source's outcome is `unchanged`. It costs zero writes
-  and exits 0. A whole-`unchanged` run makes no commit.
+  and exits 0. A whole-`unchanged` run makes no commit. A retry resolves the
+  destination as the first run did, so a bare record and its `-s notes` count
+  as one place, and so do a section's slug and its title.
 - **Linked readings.** A reading is `unchanged` when the section already links
   its reference. A reading that an earlier Bob cancelled into the same section
   stays `unchanged` too, by its Cancel Log.
@@ -223,10 +285,11 @@ note as T.
 ## 7. Write order
 
 1. T's note.
-2. Dependents' notes.
-3. Other link-repaired notes.
-4. The daily note.
-5. S's notes, last.
+2. The album note, when T is a record whose index changes.
+3. Dependents' notes.
+4. Other link-repaired notes.
+5. The daily note.
+6. S's notes, last.
 
 A failure after T leaves S open and intact: a visible duplicate, never a
 loss. Capture inherits this order from `CaptureBatchPlanner`'s
@@ -256,17 +319,25 @@ bob task merge [OPTIONS] -i <TASK|NOTE> [-D TITLE | -s TITLE] <TASK>...
   -D, --drawer TITLE           T's drawer, exact title; created if missing (^prj: H2, Title Case)
   -d, --dry-run                Plan and print only; never locks, syncs, mints, creates, or writes
   -f, --format human|json      Default: human
-  -i, --into TASK|NOTE         a task, or a note when -s is given
+  -i, --into TASK|NOTE         a task, a record, or another note with -s
   -o, --offline                Skip both sync cycles; commit locally
   -p, --pull-in PICKS          all, none, or offer numbers/keys — same parser as capture
   -r, --retry-timeout SECONDS  Lock wait and re-plan budget
-  -s, --section TITLE          the note's H2, created if missing
+  -s, --section TITLE          a section of the note, created if missing
+```
+
+```text
+bob task merge -i question/disk_life inbox:watch-disk    # its ## Notes
+bob task merge -i question/disk_life -s Evidence inbox:watch-disk
+bob task merge -i essay -s Ideas inbox:drafts
 ```
 
 - **Teaching misuse.**
   - `merge -i dev` without `-s` is refused (`merge_into_note_without_section`)
     with "a note holds tasks; use `bob task move -t dev`, or name a section
     with -s".
+  - `merge -i essay` without `-s` is refused (`prose_holds_no_tasks`) with "a
+    prose note holds no tasks; name a section: @essay#…".
   - `move -t dev:upgrade` is refused (`move_to_task`) with "to fold tasks
     into dev:upgrade, use `bob task merge -i dev:upgrade …`".
 - **Shared shell:** every verb takes the maintenance lock, pre-syncs (skipped
@@ -284,13 +355,16 @@ bob task merge [OPTIONS] -i <TASK|NOTE> [-D TITLE | -s TITLE] <TASK>...
   offers use snake_case field names; absent optional fields are omitted.
   - **`merges[]`** (`MergeRecord`, shared with capture):
     - `source{path, block_id, line, title}`;
-    - `target{path, block_id?, title?, drawer?, section?, kind, line?, created, status_symbol?, status_name?}`;
+    - `target{path, block_id?, title?, drawer?, section?, kind, note_kind?, line?, created, status_symbol?, status_name?}`;
       `line` is the 1-based post-merge line, `created` is true when the merge
       created the drawer or section, or when the container is a task created
       by this item or an earlier item of the same draft (so the two-item `>`
       equivalent reports it too), and
       `status_symbol`/`status_name` report the target's final status for
-      `task` and `drawer` kinds;
+      `task` and `drawer` kinds. For a [record or prose note](#notes), `kind`
+      is `section`, `section` is the heading as written (`Notes` for a bare
+      record), `note_kind` is `record` or `prose`, and `title` is the note's
+      title with its album's emoji. Other sections omit both;
     - `label`, `outcome` (`merged`, `linked`, `unchanged`, or `already_closed`),
       `previous_status`, `previous_status_name`, `status_symbol`, `status_name`
       (the source's status after the merge: `-`, Cancelled, using the vault's names).
@@ -304,7 +378,8 @@ bob task merge [OPTIONS] -i <TASK|NOTE> [-D TITLE | -s TITLE] <TASK>...
       reports which endpoint waits on the other);
     - `links_pruned`, `consequences[]` (`{kind, tone, text, keys}` with titled
       Bob-authored sentences, never keys), `offers[]`. The kind `notes_kept`
-      says that a linked reading's own notes stay with its task;
+      says that a linked reading's own notes stay with its task, and
+      `checkboxes_plain` counts the rows that lost their boxes;
     - `message` (Bob-authored, byte-identical).
   - The top level adds `pull_in` (capture's shape).
 - **Human output.** Coloured with the capture styler. A dry run says
@@ -327,6 +402,14 @@ A linked reading looks like this:
   ℹ 2 notes stay with “How long until the root disk fails?”
 ```
 
+A record or prose note is named by its title, then the section and path:
+
+```text
+⤵ Merged 1 task into ❓ How long will the disk last? › Notes  question/disk_life.md
+  ⊘ Watch the disk   inbox.md:7 · Next → Cancelled · 2 notes copied
+  ℹ 1 checkbox becomes a plain bullet
+```
+
 When a live run leaves offers unpicked, it prints one hint naming the
 capture that links T later (`bob capture '@db:upgrade'`).
 
@@ -345,6 +428,8 @@ clients render them.
 | link header | `⤵ Linked N reading(s) in “T” · c.md › CONTAINER` / `Would link …`; with tasks on the same line, `Merged N task(s) and linked N reading(s) into …`; with nothing to write, `Already linked in …` |
 | reading row | `🔗 S  path:line · stays Status` |
 | reading `message`, unchanged | `Already linked in “T”` |
+| merge or link header (record, prose) | `⤵ Merged N task(s) into EMOJI TITLE › SECTION  path.md`, with the same verbs as the rows above |
+| plain bullets row | `ℹ N checkboxes become plain bullets` (singular `1 checkbox becomes a plain bullet`) |
 | kept notes row | `ℹ N notes stay with “S”` (singular `1 note stays`) |
 | dependent row | `⛓ “D” now waits on “T”` (from `consequences[]`, titles never keys) |
 | prune/offer row | `◌ ENTRY link removed  offer N: link “T” under ENTRY` |
@@ -407,7 +492,7 @@ Property tests (Rust) must hold for merge, split, and many-source move:
 
 Each MG row names the preimage, the gesture, and the byte-exact postimage
 expectation. The implementation tests live in
-`src/native/task_merge/tests.rs`.
+`src/native/task_merge/tests.rs` and `src/native/task_merge/tests/notes.rs`.
 
 | ID | Covers | Preimage → gesture → postimage |
 | --- | --- | --- |
@@ -451,6 +536,15 @@ expectation. The implementation tests live in
 | MG38 | Mixed line | Tasks merge and readings link in typed order; two readings of one reference share a bullet; kept notes are reported |
 | MG39 | What a reading is | A legacy `^ref` tracker is linked by path and title; a task that only mentions a reference, or whose reference is missing, merges |
 | MG40 | Readings elsewhere | Task and drawer targets merge and cancel a reading; a reading already merged into the section by an earlier Bob stays `unchanged` |
+| MG41 | Bare record | The title bullet lands in `## Notes`, created before other sections when missing, with children nested by two spaces; dated and signed only when the album dates notes; the target reports `note_kind` and `title` |
+| MG42 | Record section | A bare bullet in the section that capture would pick or create; `-s notes` equals the bare record; near misses, ties, and blank titles refuse |
+| MG43 | Prose section | A plain bullet in an existing section at any level or a created one; line endings are kept |
+| MG44 | Checkboxes | Every form becomes a plain bullet in records and prose, code blocks keep their bytes and stay inside their note, and one info line counts the rows; an area section keeps its boxes |
+| MG45 | Notes that take no merge | Albums, `^new`, missing records, bare prose, bare areas, and unsupported types each refuse with their own message and code |
+| MG46 | Retry by another name | Provenance names the written heading; a retry by path, stem, alias, slug, or title is `unchanged` with zero writes |
+| MG47 | Reading into a record or prose | One bullet with the reading's link, dated in a dated `## Notes`; the task stays open; a re-run is `unchanged` |
+| MG48 | Album index | The index is written after the record and before the source, and left alone when it is current |
+| MG49 | Several sources into a note | Bullets land in typed order, each with its own children and count |
 
 The current test names for those vectors are:
 
@@ -496,6 +590,15 @@ The current test names for those vectors are:
 | MG38 | `mg38_one_line_merges_tasks_and_links_readings_in_typed_order` |
 | MG39 | `mg39_what_reference_sync_reads_decides_what_is_a_reading` |
 | MG40 | `mg40_tasks_drawers_and_earlier_section_merges_treat_a_reading_as_a_task` |
+| MG41 | `mg41_a_bare_record_takes_dated_and_signed_notes`, `merge_into_a_record_writes_the_title_a_capture_would`, `merge_into_a_note_reports_the_note_and_its_section` |
+| MG42 | `mg42_a_record_section_takes_undated_notes` |
+| MG43 | `mg43_a_prose_section_takes_plain_notes` |
+| MG44 | `mg44_records_and_prose_take_no_checkboxes`, `each_checkbox_form_becomes_a_plain_bullet`, `a_moved_code_block_follows_its_note_and_keeps_its_own_lines` |
+| MG45 | `mg45_a_note_that_takes_no_merge_says_what_to_name`, `merge_refuses_a_note_that_takes_no_tasks_before_writing` |
+| MG46 | `mg46_a_retry_finds_the_same_place_however_it_is_named`, `merge_into_a_record_or_prose_section_passes_every_check` |
+| MG47 | `mg47_a_reading_is_linked_in_a_record_or_prose_note` |
+| MG48 | `mg48_the_album_index_lands_between_the_record_and_the_source` |
+| MG49 | `mg49_several_sources_land_in_typed_order` |
 
 Merge-line origin coverage is pinned by
 `merge_origins_mark_only_inserted_req_blocks_after_notes_scoop` for one and two

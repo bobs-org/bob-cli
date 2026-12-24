@@ -255,6 +255,58 @@ pub(super) fn plan_bullet_insertion(
     })
 }
 
+/// The section of a note that a bullet selector names, for writers outside
+/// capture that must agree with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NamedSection {
+    /// The heading as the note has it, or the title a write creates.
+    pub(crate) title: String,
+    /// The lines under the heading, up to the next one. `None` when the
+    /// note has no such section.
+    pub(crate) body: Option<std::ops::Range<usize>>,
+}
+
+/// Find the section that [`insert_bullets_in_section`] writes to, or refuse
+/// as it would.
+pub(crate) fn find_bullet_section(
+    contents: &str,
+    selector: &str,
+    exact: bool,
+    note_label: &str,
+) -> Result<NamedSection, CaptureError> {
+    let note = BulletNote::scan(contents);
+    let section = note.target(Some(selector), exact);
+    let heading_line = section
+        .heading_end
+        .and_then(|_| section.start_line.checked_sub(1));
+    let heading = note
+        .headings
+        .iter()
+        .find(|heading| Some(heading.line_index) == heading_line);
+    match heading {
+        Some(heading) => Ok(NamedSection {
+            title: heading.title.to_string(),
+            body: Some(section.start_line..section.end_line),
+        }),
+        None => Ok(NamedSection {
+            title: plan_new_section(&note, selector, exact, note_label)?.title,
+            body: None,
+        }),
+    }
+}
+
+/// Write one block of bullets where `@note#selector` capture writes them.
+pub(crate) fn insert_bullets_in_section(
+    contents: &str,
+    block: &str,
+    selector: &str,
+    exact: bool,
+    note_label: &str,
+) -> Result<String, CaptureError> {
+    plan_bullet_insertion(contents, block, Some(selector), exact, note_label)
+        .map(|insertion| insertion.updated)
+}
+
 /// One note's headings, scanned once for matching and refusals.
 struct BulletNote<'a> {
     contents: &'a str,

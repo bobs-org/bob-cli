@@ -7,6 +7,7 @@ use std::{
 };
 
 use super::super::{
+    capture::leading_whitespace,
     collect_done::{
         self, block_id_occurrences_in_text, is_simple_markdown_destination,
         next_available_block_id, repair_dependency_metadata,
@@ -194,15 +195,75 @@ pub(crate) fn rebase_fragment(
     if source_indent == destination_indent && !convert_units {
         return fragment.to_string();
     }
+    rebase_lines(
+        fragment,
+        (source_indent, destination_indent),
+        convert_units.then_some((source_unit, destination_unit)),
+        false,
+    )
+}
+
+/// [`rebase_fragment`] with converted units, moving each code block along
+/// with the note that holds it. Only a block's own indent changes: its lines
+/// keep their bytes from that indent on.
+pub(crate) fn rebase_fragment_with_fences(
+    fragment: &str,
+    source_indent: &str,
+    destination_indent: &str,
+    source_unit: &str,
+    destination_unit: &str,
+) -> String {
+    rebase_lines(
+        fragment,
+        (source_indent, destination_indent),
+        Some((source_unit, destination_unit)),
+        true,
+    )
+}
+
+fn rebase_lines(
+    fragment: &str,
+    (source_indent, destination_indent): (&str, &str),
+    units: Option<(&str, &str)>,
+    move_fences: bool,
+) -> String {
+    let convert = |indent: &str| match units {
+        Some((source_unit, destination_unit)) => {
+            convert_indent(indent, source_unit, destination_unit)
+        }
+        None => indent.to_string(),
+    };
     let lines: Vec<&str> = fragment.split_inclusive('\n').collect();
     // Use the shared physical-line index so nested/list-owned fences have
     // the same extent here as they do in readers and link repair. Only the
     // fragment's outer container prefix is replaced below; indentation
     // inside a fence is opaque.
-    let fenced = markdown::MarkdownIndex::parse(fragment).fenced_lines();
+    let markdown = markdown::MarkdownIndex::parse(fragment);
+    let fenced = markdown.fenced_lines();
+    let mut fences = markdown.fences.iter().peekable();
     let mut result = String::with_capacity(fragment.len());
     for (index, line) in lines.iter().enumerate() {
         let (content, ending) = split_line_ending(line);
+        if move_fences && fenced.contains(&index) {
+            while fences.next_if(|fence| fence.end_line <= index).is_some() {}
+            let indent = fences
+                .peek()
+                .and_then(|fence| lines.get(fence.open_line))
+                .map_or("", |open| leading_whitespace(open));
+            if let Some(rest) = content.strip_prefix(indent) {
+                let relative =
+                    indent.strip_prefix(source_indent).unwrap_or(indent);
+                result.push_str(destination_indent);
+                result.push_str(&convert(relative));
+                result.push_str(rest);
+                result.push_str(ending);
+                continue;
+            }
+            if content.trim().is_empty() {
+                result.push_str(line);
+                continue;
+            }
+        }
         if content.trim().is_empty() {
             if fenced.contains(&index) {
                 let relative =
@@ -220,10 +281,10 @@ pub(crate) fn rebase_fragment(
             .unwrap_or(content.len());
         let indent = &content[..indent_len];
         let relative = indent.strip_prefix(source_indent).unwrap_or(indent);
-        let relative = if convert_units && !fenced.contains(&index) {
-            convert_indent(relative, source_unit, destination_unit)
-        } else {
+        let relative = if fenced.contains(&index) {
             relative.to_string()
+        } else {
+            convert(relative)
         };
         result.push_str(destination_indent);
         result.push_str(&relative);

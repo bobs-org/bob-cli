@@ -1094,3 +1094,421 @@ fn merge_links_a_reading_in_a_section_and_leaves_its_task_alone() {
         "{mixed}"
     );
 }
+
+const QUESTION_ALBUM: &str = concat!(
+    "---\ntype: \"[[album]]\"\nparent: \"[[dev]]\"\nemoji: ❓\n",
+    "summary: Open questions.\n",
+    "record:\n  noun: question\n  label: Question\n  dated_notes: true\n",
+    "  fields:\n    status:\n      required: true\n",
+    "      values:\n        open: \"Open\"\n",
+    "---\n\n# Questions\n",
+);
+
+const DISK_LIFE: &str = concat!(
+    "---\nparent: \"[[question]]\"\ntype: \"[[record]]\"\n",
+    "title: How long will the disk last?\nstatus: open\n",
+    "created: 2026-10-01T09:00\n---\n",
+);
+
+const ESSAY: &str = concat!(
+    "---\ntype: \"[[prose]]\"\nparent: \"[[dev]]\"\ntitle: On disks\n",
+    "summary: Why disks fill.\nsection_numbers: false\n---\n\nOpening.\n\n- One\n  - Two\n\n## Causes\n\nLogs grow.\n",
+);
+
+/// A vault with a dated album, an undated one, a prose note, and a source
+/// that holds every kind of checkbox.
+struct NoteVault {
+    temp: TempDir,
+    vault: PathBuf,
+}
+
+impl NoteVault {
+    fn new(name: &str) -> Self {
+        let temp = TempDir::new(name);
+        init_vault_sync_pair(&temp);
+        let vault = merge_vault(&temp);
+        let this = Self { temp, vault };
+        write_blocked_tasks_settings(&this.vault);
+        this.write("day.md", "## Pomodoros\n");
+        this.write("question.md", QUESTION_ALBUM);
+        this.write("question/disk_life.md", DISK_LIFE);
+        this.write(
+            "idea.md",
+            &QUESTION_ALBUM
+                .replace("question", "idea")
+                .replace("  dated_notes: true\n", ""),
+        );
+        this.write(
+            "idea/raid.md",
+            &DISK_LIFE
+                .replace("[[question]]", "[[idea]]")
+                .replace("How long will the disk last?", "RAID"),
+        );
+        this.write("essay.md", ESSAY);
+        this.write(
+            "inbox.md",
+            concat!(
+                "---\ntype: [[area]]\n---\n\n## Tasks\n\n",
+                "- [ ] #task Watch the disk ^watch\n",
+                "\t- [ ] Ask Ana\n",
+                "\t\t- [x] She has a graph\n",
+                "\t- [-] Buy a bigger one\n",
+                "\t1. [ ] Read the logs\n",
+                "\t- Example:\n",
+                "\t\t```\n\t\t- [ ] sample\n\t\t```\n",
+                "- [ ] #task Clean up ^clean\n",
+                "- [ ] #task #ref [[ref/papers/harbor|Harbor cranes]] ^ref-harbor\n",
+            ),
+        );
+        this.write(
+            "ref/papers/harbor.md",
+            "---\ntype: [[ref]]\ntitle: Harbor cranes\n---\n# Harbor cranes\n",
+        );
+        write_file(
+            &this.temp.path().join("config.yml"),
+            "agent:\n  name_env:\n    - BOB_TEST_AGENT_NAME\n",
+        );
+        git_in(&this.vault, ["add", "-A"]);
+        git_in(&this.vault, ["commit", "-q", "-m", "fixture"]);
+        assert_exit(&this.bob(&["albums", "sync"], None), 0);
+        this
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        write_file(&self.vault.join(name), text);
+    }
+
+    fn read(&self, name: &str) -> String {
+        fs::read_to_string(self.vault.join(name))
+            .unwrap_or_else(|error| panic!("read {name}: {error}"))
+    }
+
+    /// Run `bob` at a fixed minute, as the named agent when there is one.
+    fn bob(&self, args: &[&str], agent: Option<&str>) -> Output {
+        let day = self.vault.join("day.md");
+        let mut command = configured(&self.temp, &self.vault, &[], Some(&day));
+        let mut plain = bob_command();
+        for (key, value) in command
+            .env("BOB_NOW", "2026-12-24 10:15:00")
+            .env("BOB_CONFIG_FILE", self.temp.path().join("config.yml"))
+            .env("HOSTNAME", "apollo")
+            .get_envs()
+        {
+            match value {
+                Some(value) => plain.env(key, value),
+                None => plain.env_remove(key),
+            };
+        }
+        match agent {
+            Some(name) => plain.env("BOB_TEST_AGENT_NAME", name),
+            None => plain.env_remove("BOB_TEST_AGENT_NAME"),
+        };
+        plain.args(args).output().expect("run bob")
+    }
+
+    fn merge(&self, args: &[&str]) -> Output {
+        self.bob(&[&["task", "merge", "-o"], args].concat(), None)
+    }
+
+    fn merge_json(&self, args: &[&str]) -> serde_json::Value {
+        let output = self.merge(&[&["-f", "json"], args].concat());
+        assert_exit(&output, 0);
+        parse_json(&output)
+    }
+
+    /// Bob's own checks accept the notes and have nothing to rewrite.
+    fn assert_clean(&self) {
+        let checked = |args: &[&str]| {
+            let output = self.bob(args, None);
+            assert_exit(&output, 0);
+            output
+        };
+        let records = parse_json(&checked(&["records", "check", "-f", "json"]));
+        for album in records["types"].as_array().expect("record types") {
+            assert_eq!(album["findings"], serde_json::json!([]), "{album}");
+        }
+        checked(&["prose", "format", "--all", "--check"]);
+        let prose = parse_json(&checked(&["prose", "-f", "json"]));
+        for note in prose["notes"].as_array().expect("prose notes") {
+            assert_eq!(note["findings"], serde_json::json!([]), "{note}");
+        }
+        // Track pages wait for `bob albums sync`, as they do after a capture.
+        let albums = parse_json(&checked(&["albums", "check", "-f", "json"]));
+        for album in albums["albums"].as_array().expect("albums") {
+            for issue in album["issues"].as_array().expect("album issues") {
+                let code = issue["code"].as_str().expect("issue code");
+                assert!(
+                    code == "album_tracks_stale"
+                        || code.ends_with("_description_missing"),
+                    "{issue}"
+                );
+            }
+        }
+        assert_reconcile_no_changes(&reconcile_dry(
+            &self.vault,
+            &self.vault.join("day.md"),
+        ));
+    }
+}
+
+/// What `^watch` leaves beneath its title in a note that holds no tasks.
+const WATCH_NOTES: &str = concat!(
+    "  - Ask Ana\n",
+    "    - She has a graph\n",
+    "  - ~~Buy a bigger one~~\n",
+    "  1. Read the logs\n",
+    "  - Example:\n",
+    "    ```\n    - [ ] sample\n    ```\n",
+);
+
+#[test]
+fn merge_into_a_record_or_prose_section_passes_every_check() {
+    for (into, path, body, link) in [
+        (
+            &["-i", "question/disk_life"][..],
+            "question/disk_life.md",
+            format!(
+                "\n## Notes\n\n- *2026-12-24 10:15* — Watch the disk\n{WATCH_NOTES}"
+            ),
+            "question/disk_life#Notes",
+        ),
+        (
+            &["-i", "question/disk_life", "-s", "raw evidence"],
+            "question/disk_life.md",
+            format!("\n## Raw Evidence\n\n- Watch the disk\n{WATCH_NOTES}"),
+            "question/disk_life#Raw Evidence",
+        ),
+        (
+            &["-i", "idea/raid"],
+            "idea/raid.md",
+            format!("\n## Notes\n\n- Watch the disk\n{WATCH_NOTES}"),
+            "idea/raid#Notes",
+        ),
+        (
+            &["-i", "essay", "-s", "causes"],
+            "essay.md",
+            format!(
+                "\n## Causes\n\n- Watch the disk\n{WATCH_NOTES}\nLogs grow.\n"
+            ),
+            "essay#Causes",
+        ),
+        (
+            &["-i", "essay", "-s", "Loose Ends"],
+            "essay.md",
+            format!("\n## Loose Ends\n\n- Watch the disk\n{WATCH_NOTES}"),
+            "essay#Loose Ends",
+        ),
+    ] {
+        let vault = NoteVault::new("bob-task-merge-notes");
+        vault.assert_clean();
+        let before = vault.read(path);
+        let args = [into, &["inbox:watch"]].concat();
+        let dry = vault.merge_json(&[&["-d"], &args[..]].concat());
+        assert_eq!(vault.read(path), before, "{into:?}");
+        let live = vault.merge_json(&args);
+        assert_eq!(dry["merges"], live["merges"], "{into:?}");
+
+        let after = vault.read(path);
+        assert!(after.ends_with(&body), "{after}");
+        let inbox = vault.read("inbox.md");
+        assert!(
+            inbox.contains(&format!(
+                "\t\t- *2026-12-24 10:15* — 📥 merged into [[{link}]]\n"
+            )),
+            "{inbox}"
+        );
+        // The source keeps its own boxes.
+        assert!(inbox.contains("\t- [ ] Ask Ana\n"), "{inbox}");
+        vault.assert_clean();
+
+        let again = vault.merge_json(&args);
+        assert_eq!(again["merges"][0]["outcome"], "unchanged", "{into:?}");
+        assert_eq!(again["applied_paths"], serde_json::json!([]));
+        assert_eq!(vault.read(path), after);
+        assert_eq!(vault.read("inbox.md"), inbox);
+    }
+}
+
+#[test]
+fn merge_into_a_record_writes_the_title_a_capture_would() {
+    let targets = [
+        ("one", "question/disk_life", None),
+        ("two", "question/disk_life", Some("Evidence")),
+        ("three", "idea/raid", None),
+        ("four", "idea/raid", Some("Next Steps")),
+    ];
+    let inbox = "---\ntype: [[area]]\n---\n\n## Tasks\n\n";
+    let inbox = targets.iter().fold(inbox.to_string(), |inbox, (id, ..)| {
+        format!("{inbox}- [ ] #task Look at {id} ^{id}\n")
+    });
+    for agent in [None, Some("scout")] {
+        let merged = NoteVault::new("bob-task-merge-parity-merge");
+        let captured = NoteVault::new("bob-task-merge-parity-capture");
+        for (id, record, section) in targets {
+            merged.write("inbox.md", &inbox);
+            captured.write("inbox.md", &inbox);
+            let source = format!("inbox:{id}");
+            let mut args = vec!["task", "merge", "-o", "-i", record];
+            args.extend(section.iter().flat_map(|title| ["-s", *title]));
+            args.push(&source);
+            assert_exit(&merged.bob(&args, agent), 0);
+
+            let draft = match section {
+                None => format!("@{record} Look at {id}"),
+                Some(title) => {
+                    let slug = title.to_lowercase().replace(' ', "-");
+                    format!("@{record}\n- #{slug}\n  - Look at {id}")
+                }
+            };
+            assert_exit(&captured.bob(&["capture", &draft], agent), 0);
+        }
+        merged.assert_clean();
+        captured.write("inbox.md", &merged.read("inbox.md"));
+        let files = |vault: &NoteVault| {
+            tree_files(&vault.vault)
+                .into_iter()
+                .map(|(path, bytes)| {
+                    let path = path.strip_prefix(&vault.vault).expect("a note");
+                    let text = String::from_utf8_lossy(&bytes).into_owned();
+                    (path.to_path_buf(), text)
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(files(&merged), files(&captured), "{agent:?}");
+        let signed = merged.read("question/disk_life.md");
+        assert_eq!(signed.contains("scout* — Look at one\n"), agent.is_some());
+        assert!(signed.contains("\n- Look at two\n"), "{signed}");
+    }
+}
+
+#[test]
+fn merge_into_a_note_reports_the_note_and_its_section() {
+    let vault = NoteVault::new("bob-task-merge-note-report");
+    let text =
+        |output: Output| String::from_utf8_lossy(&output.stdout).into_owned();
+    let record = ["-i", "question/disk_life"];
+    let preview =
+        text(vault.merge(&[&["-d"], &record[..], &["inbox:watch"]].concat()));
+    assert!(
+        preview.starts_with(
+            "⤵ Would merge 1 task into ❓ How long will the disk last? › Notes  question/disk_life.md\n"
+        ),
+        "{preview}"
+    );
+    assert!(
+        preview.contains("ℹ 4 checkboxes become plain bullets"),
+        "{preview}"
+    );
+    let link = text(
+        vault.merge(&[&["-d"], &record[..], &["inbox:ref-harbor"]].concat()),
+    );
+    assert!(
+        link.starts_with(
+            "⤵ Would link 1 reading in ❓ How long will the disk last? › Notes  question/disk_life.md\n"
+        ),
+        "{link}"
+    );
+
+    let json = vault.merge_json(&[&record[..], &["inbox:ref-harbor"]].concat());
+    let target = &json["merges"][0]["target"];
+    assert_eq!(target["path"], "question/disk_life.md");
+    assert_eq!(target["kind"], "section");
+    assert_eq!(target["note_kind"], "record");
+    assert_eq!(target["title"], "❓ How long will the disk last?");
+    assert_eq!(target["section"], "Notes");
+    assert_eq!(json["merges"][0]["outcome"], "linked");
+    let inbox = vault.read("inbox.md");
+    assert!(inbox.contains("- [ ] #task #ref "), "{inbox}");
+    vault.assert_clean();
+
+    let prose =
+        vault.merge_json(&["-d", "-i", "essay", "-s", "causes", "inbox:clean"]);
+    let target = &prose["merges"][0]["target"];
+    assert_eq!(target["note_kind"], "prose");
+    assert_eq!(target["title"], "On disks");
+    assert_eq!(target["section"], "Causes");
+    let area = vault.merge_json(&[
+        "-d",
+        "-i",
+        "dev",
+        "-s",
+        "Future Work",
+        "inbox:watch",
+    ]);
+    let target = &area["merges"][0]["target"];
+    assert!(target.get("note_kind").is_none(), "{target}");
+    assert!(target.get("title").is_none(), "{target}");
+}
+
+#[test]
+fn merge_refuses_a_note_that_takes_no_tasks_before_writing() {
+    let vault = NoteVault::new("bob-task-merge-note-refusals");
+    let paths = [
+        "inbox.md",
+        "question.md",
+        "question/disk_life.md",
+        "essay.md",
+    ];
+    let before = paths.map(|path| vault.read(path));
+    for (into, code, message) in [
+        (
+            &["-i", "essay"][..],
+            "prose_holds_no_tasks",
+            "a prose note holds no tasks; name a section: @essay#…",
+        ),
+        (
+            &["-i", "question"],
+            "album_holds_no_tasks",
+            "question is an album; pick a record: @question/…",
+        ),
+        (
+            &["-i", "question/disk_lif"],
+            "record_not_found",
+            "record `disk_lif` does not exist in question; did you mean `@question/disk_life`?",
+        ),
+        (
+            &["-i", "question/^new"],
+            "merge_creates_no_record",
+            "> adds to an existing record; create it first, then merge",
+        ),
+        (
+            &["-i", "ref/papers/harbor", "-s", "Notes"],
+            "merge_note_unsupported",
+            "ref/papers/harbor is a reference note, so a merge cannot add to it; name a task, a record, or a section of an area, project, or prose note",
+        ),
+    ] {
+        let args = [&["-f", "json"], into, &["inbox:watch"]].concat();
+        let output = vault.merge(&args);
+        assert_exit(&output, 1);
+        let error = &parse_json(&output)["error"];
+        assert_eq!(error["code"], code, "{error}");
+        assert_eq!(error["message"], message);
+    }
+    assert_eq!(paths.map(|path| vault.read(path)), before);
+}
+
+#[test]
+fn merge_moves_a_question_task_with_its_answer_into_a_record() {
+    let vault = NoteVault::new("bob-task-merge-question-source");
+    vault.write(
+        "inbox.md",
+        concat!(
+            "---\ntype: [[area]]\n---\n\n## Tasks\n\n",
+            "- [ ] #task Why is it full? [type:: QUESTION] ^why\n",
+            "\t- 🅰️ **ANSWER:** *2026-12-22 19:30* — Logs\n",
+            "\t- Asked by Ana\n",
+        ),
+    );
+    vault.merge_json(&["-i", "question/disk_life", "inbox:why"]);
+    let record = vault.read("question/disk_life.md");
+    assert!(
+        record.contains("- *2026-12-24 10:15* — Why is it full?\n"),
+        "{record}"
+    );
+    assert!(
+        record.contains("  - *2026-12-22 19:30* — Logs\n"),
+        "{record}"
+    );
+    assert!(record.contains("  - Asked by Ana\n"), "{record}");
+    vault.assert_clean();
+}

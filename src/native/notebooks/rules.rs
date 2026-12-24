@@ -86,17 +86,24 @@ pub(crate) fn is_checkbox_line(line: &str) -> bool {
 /// fenced examples, and inline code are not task rows; the same predicate is
 /// used by notebook capture before a staged write can commit.
 pub(crate) fn contains_checkbox_rows(contents: &str) -> bool {
+    !checkbox_rows(contents).is_empty()
+}
+
+/// 1-based lines of the live checkbox rows in a note's body. Frontmatter and
+/// fenced code, at any list depth, hold none.
+pub(crate) fn checkbox_rows(contents: &str) -> Vec<usize> {
     let lines = physical_lines(contents);
-    let frontmatter_end =
-        crate::native::markdown::strictly_closed_frontmatter_end(&lines);
-    let scan_start = frontmatter_end.map_or(0, |end| end + 1);
+    let body_start =
+        crate::native::markdown::strictly_closed_frontmatter_end(&lines)
+            .map_or(0, |end| end + 1);
     let fenced =
-        crate::native::markdown::fenced_lines(&lines, scan_start..lines.len());
-    lines.iter().enumerate().any(|(index, line)| {
-        !frontmatter_end.is_some_and(|end| index <= end)
-            && !fenced.contains(&index)
-            && is_checkbox_line(line)
-    })
+        crate::native::markdown::fenced_lines(&lines, body_start..lines.len());
+    (body_start..lines.len())
+        .filter(|index| {
+            !fenced.contains(index) && is_checkbox_line(lines[*index])
+        })
+        .map(|index| index + 1)
+        .collect()
 }
 
 fn ordered_marker_len(line: &str) -> Option<usize> {

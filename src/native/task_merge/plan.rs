@@ -6,6 +6,7 @@ use std::{
 };
 
 use super::super::{
+    capture::sections::{line_spans, markdown_headings},
     capture_task_toggle::set_task_line_status,
     freshness::stamp_fresh,
     note_tasks,
@@ -21,6 +22,7 @@ use super::super::{
 };
 use super::{
     containers,
+    note_place::{note_place, NotePlace},
     payload::{prepare_task_merge, validate_merge_request},
     reading::reading_link,
     retirement::{
@@ -30,8 +32,8 @@ use super::{
     types::{
         format_merge_origin, DailyNoteReadState, MergeConsequence,
         MergeContainer, MergeContext, MergeError, MergeGesture,
-        MergeLineOrigin, MergeOffer, MergeOutcome, MergePlan, MergeRecord,
-        MergeRequest, MergeTargetDescriptor, MergeTaskDescriptor,
+        MergeLineOrigin, MergeNoteKind, MergeOffer, MergeOutcome, MergePlan,
+        MergeRecord, MergeRequest, MergeTargetDescriptor, MergeTaskDescriptor,
         PreparedMerge,
     },
 };
@@ -70,6 +72,8 @@ pub(crate) fn plan_task_merge_with_selected_freshness(
         ));
     }
     let label = normalize_merge_label(&request.label)?;
+    // A destination that can take no merge says so before any source does.
+    let place = note_place(snapshot, &request.target, context)?;
     validate_merge_request(snapshot, request, context)?;
     let target_identity = target_identity(snapshot, &request.target, context)?;
 
@@ -147,6 +151,7 @@ pub(crate) fn plan_task_merge_with_selected_freshness(
     let target = target_descriptor(
         snapshot,
         &request.target,
+        place.as_ref(),
         prepared.as_ref(),
         context,
     )?;
@@ -449,9 +454,25 @@ fn rebase_pruned_slot(
 fn target_descriptor(
     snapshot: &VaultSnapshot,
     target: &MergeContainer,
+    place: Option<&NotePlace<'_>>,
     prepared: Option<&PreparedMerge>,
     context: &MergeContext<'_>,
 ) -> Result<MergeTargetDescriptor, MergeError> {
+    if let Some(place) = place {
+        return Ok(MergeTargetDescriptor {
+            path: place.path.clone(),
+            block_id: None,
+            title: Some(place.title.clone()),
+            drawer: None,
+            section: Some(place.section.clone()),
+            kind: "section".to_string(),
+            note_kind: Some(place.kind()),
+            line: None,
+            created: prepared.is_some() && place.body.is_none(),
+            status_symbol: None,
+            status_name: None,
+        });
+    }
     match target {
         MergeContainer::Task(locator) | MergeContainer::Drawer(locator, _) => {
             let located = containers::resolve_task(snapshot, locator, context)?;
@@ -473,7 +494,8 @@ fn target_descriptor(
                         );
                     ("drawer", Some(title), created)
                 }
-                MergeContainer::Section { .. } => unreachable!(),
+                MergeContainer::Section { .. }
+                | MergeContainer::Note { .. } => unreachable!(),
             };
             Ok(MergeTargetDescriptor {
                 path: located.path,
@@ -486,12 +508,17 @@ fn target_descriptor(
                 drawer,
                 section: None,
                 kind: kind.to_string(),
+                note_kind: None,
                 line: None,
                 created,
                 status_symbol: Some(located.task.status_symbol),
                 status_name: Some(located.task.status_name.clone()),
             })
         }
+        MergeContainer::Note { note } => Err(MergeError::new(
+            "merge_container_failed",
+            format!("`{note}` names no section"),
+        )),
         MergeContainer::Section { note, selector } => {
             let index = context
                 .note_index
@@ -531,6 +558,7 @@ fn target_descriptor(
                 drawer: None,
                 section: Some(title),
                 kind: "section".to_string(),
+                note_kind: None,
                 line: None,
                 created,
                 status_symbol: None,
@@ -549,7 +577,9 @@ fn target_identity(
         MergeContainer::Task(locator) | MergeContainer::Drawer(locator, _) => {
             locator
         }
-        MergeContainer::Section { .. } => return Ok(None),
+        MergeContainer::Section { .. } | MergeContainer::Note { .. } => {
+            return Ok(None);
+        }
     };
     let located = containers::resolve_task(snapshot, locator, context)?;
     Ok(Some((
@@ -779,6 +809,11 @@ fn build_records(
             if kept_notes > 0 {
                 consequences.push(notes_kept(&source_title, kept_notes));
             }
+            let plain_checkboxes =
+                prepared_source.map_or(0, |source| source.plain_checkboxes);
+            if plain_checkboxes > 0 {
+                consequences.push(checkboxes_plain(plain_checkboxes));
+            }
             let (status_symbol, status_name) = if is_reading {
                 (
                     source.located.task.status_symbol,
@@ -988,7 +1023,26 @@ fn notes_kept(source_title: &str, count: usize) -> MergeConsequence {
     }
 }
 
-fn target_display(target: &MergeTargetDescriptor) -> String {
+fn checkboxes_plain(count: usize) -> MergeConsequence {
+    MergeConsequence {
+        kind: "checkboxes_plain".to_string(),
+        tone: "info".to_string(),
+        text: if count == 1 {
+            "1 checkbox becomes a plain bullet".to_string()
+        } else {
+            format!("{count} checkboxes become plain bullets")
+        },
+        keys: Vec::new(),
+    }
+}
+
+/// What the messages call the target.
+pub(super) fn target_display(target: &MergeTargetDescriptor) -> String {
+    if target.note_kind.is_some()
+        && let (Some(title), Some(section)) = (&target.title, &target.section)
+    {
+        return format!("{title} › {section}");
+    }
     target
         .title
         .clone()
@@ -1128,6 +1182,21 @@ fn target_line(
     context: &MergeContext<'_>,
 ) -> Option<usize> {
     let contents = staged.get(&target.path)?;
+    if let Some(kind) = target.note_kind {
+        let section = target.section.as_deref()?;
+        let lines = line_spans(contents);
+        let mut headings = markdown_headings(&lines);
+        headings.retain(|heading| {
+            heading.title.trim() == section.trim()
+                && (kind == MergeNoteKind::Prose || heading.level == 2)
+        });
+        // Capture prefers any deeper heading to a title.
+        return headings
+            .iter()
+            .find(|heading| heading.level != 1)
+            .or(headings.first())
+            .map(|heading| heading.line_index + 1);
+    }
     if target.kind == "section" {
         let section = target.section.as_deref()?;
         for (index, line) in contents.lines().enumerate() {

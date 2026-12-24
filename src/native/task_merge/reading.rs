@@ -11,9 +11,7 @@ use std::{
 
 use super::{
     super::{
-        capture,
-        capture_language::DrawerSelector,
-        markdown,
+        capture, markdown,
         ref_residence::{ref_note_title, resolve_ref_link, wikilink_note},
         ref_tasks::{
             find_trackers, has_caret_ref, has_ref_token, parse_task_file_fact,
@@ -45,7 +43,7 @@ pub(super) fn reading_link(
     source: &LocatedTask,
     target: &MergeContainer,
 ) -> Option<ReadingLink> {
-    if !matches!(target, MergeContainer::Section { .. }) {
+    if !target.is_note() {
         return None;
     }
     let contents = snapshot.notes.get(&source.path)?;
@@ -138,13 +136,12 @@ fn tracker_link(
 /// to one of its headings or highlights counts.
 pub(super) fn is_linked_in_section(
     snapshot: &VaultSnapshot,
-    note: &str,
-    selector: &DrawerSelector,
+    target: &MergeContainer,
     reading: &ReadingLink,
     context: &MergeContext<'_>,
 ) -> bool {
     let Some((contents, section)) =
-        containers::existing_section(snapshot, note, selector, context)
+        containers::existing_section(snapshot, target, context)
     else {
         return false;
     };
@@ -154,8 +151,7 @@ pub(super) fn is_linked_in_section(
     lines
         .iter()
         .enumerate()
-        .skip(section.line_index() + 1)
-        .take_while(|(_, line)| line.end <= section.block_end)
+        .filter(|(index, _)| section.contains(index))
         .filter(|(index, line)| {
             let indent = capture::leading_whitespace(line.text).len();
             !fenced.contains(index)

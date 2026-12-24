@@ -1,21 +1,24 @@
-use std::path::PathBuf;
+use std::{ops::Range, path::PathBuf};
 
 use super::{
     super::{
         capture, capture_drawers, capture_language, capture_project_note,
-        projects,
         task_locator::{self, LocatedTask, TaskLocator},
         task_move::VaultSnapshot,
         vault_links::LinkResolution,
     },
+    note_place::{note_place, NotePlace},
     types::{
         locator_text, MergeContainer, MergeContext, MergeError,
         PreparedContainer, PreparedContainerKind,
     },
 };
 
-pub(super) struct ResolvedDestination {
+pub(super) struct ResolvedDestination<'a> {
     pub(super) container: PreparedContainer,
+    /// Set for a record or prose note, which writes through its own place
+    /// instead of at `insertion_offset`.
+    pub(super) place: Option<NotePlace<'a>>,
     pub(super) contents: String,
     pub(super) title_indent: String,
     pub(super) child_indent: String,
@@ -23,11 +26,14 @@ pub(super) struct ResolvedDestination {
     pub(super) warning: Option<String>,
 }
 
-pub(super) fn resolve_destination(
-    snapshot: &VaultSnapshot,
+pub(super) fn resolve_destination<'a>(
+    snapshot: &'a VaultSnapshot,
     container: &MergeContainer,
     context: &MergeContext<'_>,
-) -> Result<ResolvedDestination, MergeError> {
+) -> Result<ResolvedDestination<'a>, MergeError> {
+    if let Some(place) = note_place(snapshot, container, context)? {
+        return Ok(note_destination(place));
+    }
     match container {
         MergeContainer::Task(locator) => {
             let target = resolve_task(snapshot, locator, context)?;
@@ -46,6 +52,34 @@ pub(super) fn resolve_destination(
         MergeContainer::Section { note, selector } => {
             section_container(snapshot, note, selector, context)
         }
+        MergeContainer::Note { note } => Err(MergeError::new(
+            "merge_container_failed",
+            format!("`{note}` names no section"),
+        )),
+    }
+}
+
+/// Copied notes nest beneath the title bullet with the note's own indent.
+fn note_destination(place: NotePlace<'_>) -> ResolvedDestination<'_> {
+    let child_unit = place.child_unit();
+    ResolvedDestination {
+        container: PreparedContainer {
+            path: place.path.clone(),
+            kind: PreparedContainerKind::Section {
+                title: place.section.clone(),
+                created: place.body.is_none(),
+            },
+            block_id: None,
+            title: Some(place.section.clone()),
+            insertion_offset: 0,
+            empty_heading: false,
+        },
+        contents: place.contents.to_string(),
+        title_indent: String::new(),
+        child_indent: child_unit.clone(),
+        child_unit,
+        warning: None,
+        place: Some(place),
     }
 }
 
@@ -65,7 +99,7 @@ pub(super) fn resolve_task(
 fn task_container(
     snapshot: &VaultSnapshot,
     target: LocatedTask,
-) -> Result<ResolvedDestination, MergeError> {
+) -> Result<ResolvedDestination<'static>, MergeError> {
     if !target.task.status_type.is_open() {
         return Err(MergeError::new(
             "merge_target_closed",
@@ -103,6 +137,7 @@ fn task_container(
         title_indent: String::new(),
         child_unit,
         warning: None,
+        place: None,
     })
 }
 
@@ -111,7 +146,7 @@ fn drawer_container(
     target: LocatedTask,
     selector: &capture_language::DrawerSelector,
     context: &MergeContext<'_>,
-) -> Result<ResolvedDestination, MergeError> {
+) -> Result<ResolvedDestination<'static>, MergeError> {
     let contents = note_contents(snapshot, &target.path)?;
     let route = target
         .path
@@ -204,10 +239,12 @@ fn drawer_container(
         child_indent,
         child_unit,
         warning,
+        place: None,
     })
 }
 
-/// The area or project note that a section destination names.
+/// The area or project note that a section destination names. Every other
+/// kind of note is settled by [`note_place`] before this.
 fn section_note<'a>(
     snapshot: &'a VaultSnapshot,
     note: &str,
@@ -232,36 +269,49 @@ fn section_note<'a>(
         }
     };
     let original = note_contents(snapshot, &path)?;
-    let frontmatter =
-        projects::parse_frontmatter(original).ok_or_else(|| {
-            MergeError::new(
-                "merge_section_reserved",
-                "sections can only be merged into area or project notes",
-            )
-        })?;
-    if !projects::frontmatter_is_area(&frontmatter)
-        && !projects::frontmatter_is_project(&frontmatter)
-    {
-        return Err(MergeError::new(
-            "merge_section_reserved",
-            "sections can only be merged into area or project notes",
-        ));
-    }
     Ok((path, original))
 }
 
-/// The section a destination names, with its note's text, unless the merge
-/// would have to create or refuse it.
+/// The section a destination names: its note's text and the lines under its
+/// heading, unless the merge would have to create or refuse it.
 pub(super) fn existing_section<'a>(
     snapshot: &'a VaultSnapshot,
-    note: &str,
-    selector: &capture_language::DrawerSelector,
+    target: &MergeContainer,
     context: &MergeContext<'_>,
-) -> Option<(&'a str, capture_drawers::Drawer)> {
+) -> Option<(&'a str, Range<usize>)> {
+    if let Some(place) = note_place(snapshot, target, context).ok()? {
+        return Some((place.contents, place.body?));
+    }
+    let MergeContainer::Section { note, selector } = target else {
+        return None;
+    };
     let (_, contents) = section_note(snapshot, note, context).ok()?;
     let drawers = capture_drawers::project_h2_drawers(contents);
     let section = resolve_section_title(&drawers, selector).ok()?.existing?;
-    Some((contents, section))
+    let lines = capture::line_spans(contents);
+    let end = lines
+        .iter()
+        .position(|line| line.end > section.block_end)
+        .unwrap_or(lines.len());
+    Some((contents, section.line_index() + 1..end))
+}
+
+/// The note and heading that a merge into `target` records on its source.
+pub(super) fn section_identity(
+    snapshot: &VaultSnapshot,
+    target: &MergeContainer,
+    context: &MergeContext<'_>,
+) -> Result<Option<(PathBuf, String)>, MergeError> {
+    if let Some(place) = note_place(snapshot, target, context)? {
+        return Ok(Some((place.path, place.section)));
+    }
+    let MergeContainer::Section { note, selector } = target else {
+        return Ok(None);
+    };
+    let (path, contents) = section_note(snapshot, note, context)?;
+    let drawers = capture_drawers::project_h2_drawers(contents);
+    let title = resolve_section_title(&drawers, selector)?.title;
+    Ok(Some((path, title)))
 }
 
 fn section_container(
@@ -269,7 +319,7 @@ fn section_container(
     note: &str,
     selector: &capture_language::DrawerSelector,
     context: &MergeContext<'_>,
-) -> Result<ResolvedDestination, MergeError> {
+) -> Result<ResolvedDestination<'static>, MergeError> {
     let (path, original) = section_note(snapshot, note, context)?;
     let drawers = capture_drawers::project_h2_drawers(original);
     let title = resolve_section_title(&drawers, selector)?;
@@ -312,6 +362,7 @@ fn section_container(
         child_indent: unit.clone(),
         child_unit: unit,
         warning: None,
+        place: None,
     })
 }
 
@@ -413,20 +464,6 @@ fn resolve_section_title(
         title,
         existing: None,
     })
-}
-
-/// Resolve a section selector to the title the container writer would use.
-/// Retirement classification uses this to recognize a completed section
-/// merge when the original request used a slug.
-pub(crate) fn section_selector_title(
-    contents: &str,
-    selector: &capture_language::DrawerSelector,
-) -> Result<String, MergeError> {
-    resolve_section_title(
-        &capture_drawers::project_h2_drawers(contents),
-        selector,
-    )
-    .map(|title| title.title)
 }
 
 fn note_contents<'a>(

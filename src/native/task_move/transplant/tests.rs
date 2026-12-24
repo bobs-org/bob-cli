@@ -51,6 +51,40 @@ fn rebases_tabs_to_spaces_but_preserves_fenced_fragment_indentation() {
 }
 
 #[test]
+fn a_moved_code_block_follows_its_note_and_keeps_its_own_lines() {
+    let fragment = concat!(
+        "\t- Child\n",
+        "\t\t- Deeper\n",
+        "\t\t\t```make\n",
+        "\t\t\tall:\n",
+        "\t\t\t\t\techo\n",
+        "\n",
+        "\t\t\t```\n",
+        "\t\t- After\n",
+        "\t\t  ~~~\n",
+        "\t\t  - [ ] x\n",
+        "\t\t  ~~~\n",
+    );
+    let rebased = rebase_fragment_with_fences(fragment, "\t", "  ", "\t", "  ");
+    assert_eq!(
+        rebased,
+        concat!(
+            "  - Child\n",
+            "    - Deeper\n",
+            "      ```make\n",
+            "      all:\n",
+            "      \t\techo\n",
+            "\n",
+            "      ```\n",
+            "    - After\n",
+            "      ~~~\n",
+            "      - [ ] x\n",
+            "      ~~~\n",
+        )
+    );
+}
+
+#[test]
 fn rebases_a_task_owned_sase_fence_only_at_its_outer_container() {
     let fragment = concat!(
         "  - [ ] #task Parent ^parent\r\n",

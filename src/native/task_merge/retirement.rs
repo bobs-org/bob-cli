@@ -311,11 +311,9 @@ pub(crate) fn classify_source(
     {
         return Ok((SourceOutcome::Unchanged, SourceDisposition::Closed));
     }
-    if let MergeContainer::Section { note, selector } = target
-        && let Some(reading) = reading::reading_link(snapshot, &located, target)
-    {
+    if let Some(reading) = reading::reading_link(snapshot, &located, target) {
         let outcome = if reading::is_linked_in_section(
-            snapshot, note, selector, &reading, context,
+            snapshot, target, &reading, context,
         ) {
             SourceOutcome::AlreadyLinked
         } else {
@@ -347,14 +345,9 @@ fn matches_merge_edge(
             &relation_label_key(label),
             context,
         ),
-        MergeContainer::Section { note, selector } => Ok(section_log_matches(
-            snapshot,
-            &located.path,
-            &located.task.line_index,
-            note,
-            selector,
-            context,
-        )),
+        MergeContainer::Section { .. } | MergeContainer::Note { .. } => {
+            Ok(section_log_matches(snapshot, located, target, context))
+        }
     }
 }
 
@@ -521,38 +514,30 @@ fn source_links_match(
 
 fn section_log_matches(
     snapshot: &VaultSnapshot,
-    source_path: &Path,
-    source_line: &usize,
-    note: &str,
-    selector: &super::super::capture_language::DrawerSelector,
+    source: &LocatedTask,
+    target: &MergeContainer,
     context: &MergeContext<'_>,
 ) -> bool {
-    let Some(contents) = snapshot.notes.get(source_path) else {
+    let Some(contents) = snapshot.notes.get(&source.path) else {
         return false;
     };
-    let scan = note_tasks::scan(contents, context.task_settings);
-    let Some(task) = scan
-        .tasks()
-        .iter()
-        .find(|task| task.line_index == *source_line)
+    let Ok(Some((note, heading))) =
+        super::containers::section_identity(snapshot, target, context)
     else {
         return false;
     };
-    let Ok(note_path) = section_note_path(snapshot, note, context) else {
-        return false;
-    };
-    let Some(note_contents) = snapshot.notes.get(&note_path) else {
-        return false;
-    };
-    let Ok(heading) =
-        super::containers::section_selector_title(note_contents, selector)
-    else {
-        return false;
-    };
-    let note_target =
-        note_path.with_extension("").to_string_lossy().into_owned();
-    let reason = section_provenance_reason(&note_target, &heading);
-    cancel_log_has_reason(contents, task.line_index, task.block_end, &reason)
+    let reason = section_provenance_reason(&note_target(&note), &heading);
+    cancel_log_has_reason(
+        contents,
+        source.task.line_index,
+        source.task.block_end,
+        &reason,
+    )
+}
+
+/// The link target of a note at `path`.
+fn note_target(path: &Path) -> String {
+    path.with_extension("").to_string_lossy().into_owned()
 }
 
 /// Match one dated reason only inside this task's direct managed Cancel Log.
@@ -596,27 +581,6 @@ fn cancel_log_has_reason(
                 !date.is_empty() && entry_reason == reason
             })
     })
-}
-
-fn section_note_path(
-    snapshot: &VaultSnapshot,
-    note: &str,
-    context: &MergeContext<'_>,
-) -> Result<PathBuf, MergeError> {
-    let index = context
-        .note_index
-        .with_additional(snapshot.notes.keys().cloned());
-    match index.resolve_detailed(None, note) {
-        LinkResolution::Found(path) => Ok(path),
-        LinkResolution::Ambiguous => Err(MergeError::new(
-            "ambiguous_note",
-            format!("`{note}` matches more than one note"),
-        )),
-        LinkResolution::Missing => Err(MergeError::new(
-            "task_not_found",
-            format!("no note matches `{note}`"),
-        )),
-    }
 }
 
 /// Stage relation provenance for one source: `merged into [[T]]` on S
@@ -914,7 +878,7 @@ fn insert_links_line(
 pub(crate) fn stage_section_provenance(
     staged: &mut BTreeMap<PathBuf, String>,
     source: &(PathBuf, String),
-    note: &str,
+    note: &Path,
     heading: &str,
     context: &MergeContext<'_>,
 ) -> Result<(), MergeError> {
@@ -935,10 +899,7 @@ pub(crate) fn stage_section_provenance(
             format!("no task `^{}` in `{}`", source.1, source.0.display()),
         ));
     };
-    let note_path = section_note_path_from_staged(staged, note, context)?;
-    let note_target =
-        note_path.with_extension("").to_string_lossy().into_owned();
-    let reason = section_provenance_reason(&note_target, heading);
+    let reason = section_provenance_reason(&note_target(note), heading);
     if cancel_log_has_reason(
         &contents,
         task.line_index,
@@ -957,25 +918,6 @@ pub(crate) fn stage_section_provenance(
     );
     staged.insert(source.0.clone(), edited.content);
     Ok(())
-}
-
-fn section_note_path_from_staged(
-    staged: &BTreeMap<PathBuf, String>,
-    note: &str,
-    context: &MergeContext<'_>,
-) -> Result<PathBuf, MergeError> {
-    let index = context.note_index.with_additional(staged.keys().cloned());
-    match index.resolve_detailed(None, note) {
-        LinkResolution::Found(path) => Ok(path),
-        LinkResolution::Ambiguous => Err(MergeError::new(
-            "ambiguous_note",
-            format!("`{note}` matches more than one note"),
-        )),
-        LinkResolution::Missing => Err(MergeError::new(
-            "task_not_found",
-            format!("no note matches `{note}`"),
-        )),
-    }
 }
 
 /// Compose `plan_task_cancel` for one source over the staged bytes.
@@ -1154,27 +1096,23 @@ pub(crate) fn apply_retirement(
     // endpoint for them to wait on.
     let move_ctx = move_context(context);
     let dependents = find_open_dependents(&staged, &sources, &move_ctx);
-    let section_heading = match &request.target {
-        MergeContainer::Section {
-            note: _,
-            selector: _,
-        } => {
-            let container = prepared.container.as_ref().ok_or_else(|| {
-                MergeError::new(
-                    "merge_container_failed",
-                    "section container was not prepared",
-                )
-            })?;
-            match &container.kind {
-                super::types::PreparedContainerKind::Section {
-                    title, ..
-                } => Some(title.clone()),
-                _ => None,
+    let section = if request.target.is_note() {
+        let container = prepared.container.as_ref().ok_or_else(|| {
+            MergeError::new(
+                "merge_container_failed",
+                "section container was not prepared",
+            )
+        })?;
+        match &container.kind {
+            super::types::PreparedContainerKind::Section { title, .. } => {
+                Some((container.path.clone(), title.clone()))
             }
+            _ => None,
         }
-        _ => None,
+    } else {
+        None
     };
-    if section_heading.is_some() && !dependents.is_empty() {
+    if section.is_some() && !dependents.is_empty() {
         let first = &dependents[0];
         let message = if let Some(block_id) = &first.block_id {
             format!(
@@ -1288,15 +1226,14 @@ pub(crate) fn apply_retirement(
             for (path, text) in plan.recovery_file_postimages {
                 staged.insert(path, text);
             }
-        } else if let MergeContainer::Section { note, .. } = &request.target {
-            let heading = section_heading.clone().unwrap_or_default();
+        } else if let Some((note, heading)) = &section {
             // Capture the untouched display form for the log before
             // staging, so the reason matches the resolver's spelling.
             stage_section_provenance(
                 &mut staged,
                 &identity,
                 note,
-                &heading,
+                heading,
                 context,
             )?;
             // The provenance step already wrote the section Cancel Log

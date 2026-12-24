@@ -5,7 +5,7 @@
 //! frontmatter delimiter. Missing folders are empty and are never created.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     fs::{self, File},
     io::{BufRead, BufReader},
     path::{Component, Path, PathBuf},
@@ -158,6 +158,33 @@ impl RecordCatalog {
 }
 
 impl FolderIndex {
+    /// Index the notes of `directory` that a planner's snapshot holds.
+    pub(crate) fn from_notes(
+        directory: &str,
+        notes: &BTreeMap<PathBuf, String>,
+    ) -> Self {
+        let mut folder = empty_folder(directory, Vec::new(), true);
+        for (path, markdown) in notes {
+            if path.parent() != Some(Path::new(directory)) {
+                continue;
+            }
+            let Some(stem) = path.file_stem().and_then(|stem| stem.to_str())
+            else {
+                continue;
+            };
+            folder.notes.push(staged_record(
+                path.clone(),
+                stem.to_owned(),
+                markdown,
+            ));
+            folder.occupants.push(OccupiedRecordPath {
+                relative_path: path.clone(),
+                stem: stem.to_owned(),
+            });
+        }
+        folder
+    }
+
     pub(crate) fn directory(&self) -> &str {
         &self.directory
     }

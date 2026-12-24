@@ -794,8 +794,8 @@ pub(super) fn plan_explicit_merge(
     use crate::native::{
         task_locator::TaskLocator,
         task_merge::{
-            plan_task_merge_with_selected_freshness, target_is_question,
-            DailyNoteReadState, MergeContext, MergeGesture,
+            names_record_or_prose, plan_task_merge_with_selected_freshness,
+            target_is_question, DailyNoteReadState, MergeContext, MergeGesture,
             MergeRelationPolicy, MergeRequest,
         },
     };
@@ -809,6 +809,13 @@ pub(super) fn plan_explicit_merge(
         .map_err(|error| CaptureError::io(error.to_string()))?
         .to_path_buf();
     let note_index = NoteIndex::from_paths(snapshot.notes.keys().cloned());
+    // Section cards and signing cover area and project sections only.
+    if names_record_or_prose(snapshot, &note_index, &target) {
+        return Err(CaptureError::usage_code(
+            "> cannot add to a record or prose note yet; use `bob task merge -i NOTE -s SECTION`",
+            "merge_note_unsupported",
+        ));
+    }
     let drawers = capture_drawers::load_drawer_catalog(&request.bob_dir)
         .unwrap_or_default();
     // A task target this draft created is the merged req's creation
@@ -854,6 +861,8 @@ pub(super) fn plan_explicit_merge(
             linked_from_mentions: ctx.linked_from_mentions_enabled(),
         },
         successor_labels: ctx.successor_labels(),
+        signer: None,
+        record_folder: None,
     };
     let merge_request = MergeRequest {
         sources,
@@ -875,7 +884,8 @@ pub(super) fn plan_explicit_merge(
                 request.bob_dir.join(format!("{}.md", locator.note));
             !planner.task_was_created(&target_path, &locator.block_id)
         }
-        crate::native::task_merge::MergeContainer::Section { .. } => true,
+        crate::native::task_merge::MergeContainer::Section { .. }
+        | crate::native::task_merge::MergeContainer::Note { .. } => true,
     };
     let mut plan = plan_task_merge_with_selected_freshness(
         snapshot,
@@ -910,7 +920,8 @@ pub(super) fn plan_explicit_merge(
     // Section destinations render as section_blocks, which carry no line
     // origins. Task and drawer targets render as task_blocks with origins.
     let merge_line_origins = match &merge_request.target {
-        crate::native::task_merge::MergeContainer::Section { .. } => Vec::new(),
+        crate::native::task_merge::MergeContainer::Section { .. }
+        | crate::native::task_merge::MergeContainer::Note { .. } => Vec::new(),
         _ => plan.merge_line_origins,
     };
     Ok((

@@ -486,28 +486,18 @@ impl TypeReport {
 
     fn check_checkboxes(&mut self, note: &IndexedRecord, contents: &str) {
         let file = note.relative_path.display().to_string();
-        let lines = rules::physical_lines(contents);
-        let body_start = rules::body_start_line(contents);
-        let mut fence = None;
-        for (index, line) in lines.iter().enumerate() {
-            let line_number = index + 1;
-            if line_number < body_start || rules::track_fence(line, &mut fence)
-            {
-                continue;
-            }
-            if fence.is_none() && rules::is_checkbox_line(line) {
-                self.errors += 1;
-                self.findings.push(Finding {
-                    severity: "error",
-                    code: "record_checkbox",
-                    file: Some(file.clone()),
-                    field: None,
-                    line: Some(line_number),
-                    message: format!(
-                        "checkbox on line {line_number}; records hold facts, never tasks"
-                    ),
-                });
-            }
+        for line_number in rules::checkbox_rows(contents) {
+            self.errors += 1;
+            self.findings.push(Finding {
+                severity: "error",
+                code: "record_checkbox",
+                file: Some(file.clone()),
+                field: None,
+                line: Some(line_number),
+                message: format!(
+                    "checkbox on line {line_number}; records hold facts, never tasks"
+                ),
+            });
         }
     }
 }
@@ -864,7 +854,7 @@ mod tests {
         write(&vault.join("body.md"), "---\ntype: [[area]]\n---\n# Body\n");
         write(
             &vault.join("eat/wrong.md"),
-            "---\nparent: \"[[body]]\"\ntype: \"[[record]]\"\ntitle: Wrong\nstatus: liked\n---\n# Wrong\n\n- [ ] book a table\n\n```\n- [ ] fenced example\n```\n",
+            "---\nparent: \"[[body]]\"\ntype: \"[[record]]\"\ntitle: Wrong\nstatus: liked\n---\n# Wrong\n\n- [ ] book a table\n\n```\n- [ ] fenced example\n```\n\n- Nested:\n  - Deeper:\n    ```\n    - [ ] fenced example\n    ```\n",
         );
         let mut catalog = RecordCatalog::new(vault);
         let folder = catalog.folder("eat");

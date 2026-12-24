@@ -394,12 +394,7 @@ pub(crate) fn is_bound_on_disk(
     vault: &Path,
     declaration: &AlbumDeclaration,
 ) -> bool {
-    let Some(target) = declaration
-        .prose
-        .as_ref()
-        .filter(|block| block.valid)
-        .and_then(|block| block.note.as_deref())
-    else {
+    let Some(target) = bound_note(declaration) else {
         return false;
     };
     let resolved = VaultLinkResolver::new(vault)
@@ -408,6 +403,32 @@ pub(crate) fn is_bound_on_disk(
         fs::read_to_string(vault.join(note))
             .is_ok_and(|text| prose::is_prose_note(note, &text))
     })
+}
+
+/// [`is_bound_on_disk`], read from a planner's snapshot.
+pub(crate) fn is_bound_in(
+    notes: &BTreeMap<PathBuf, String>,
+    index: &NoteIndex,
+    declaration: &AlbumDeclaration,
+) -> bool {
+    let Some(target) = bound_note(declaration) else {
+        return false;
+    };
+    let resolved =
+        index.resolve_detailed(Some(Path::new(&declaration.path)), target);
+    resolved.path().is_some_and(|note| {
+        notes
+            .get(note)
+            .is_some_and(|text| prose::is_prose_note(note, text))
+    })
+}
+
+fn bound_note(declaration: &AlbumDeclaration) -> Option<&str> {
+    declaration
+        .prose
+        .as_ref()
+        .filter(|block| block.valid)
+        .and_then(|block| block.note.as_deref())
 }
 
 type NoteProblem = (&'static str, String);

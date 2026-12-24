@@ -17,7 +17,7 @@ Usage: bob task <COMMAND>
 
 Commands:
   archive        Move done and canceled tasks from area and project notes
-  merge          Fold tasks into a task, drawer, or note section
+  merge          Fold tasks into a task, drawer, record, or note section
   move           Move open tasks between notes and repair vault links
   reconcile      Reconcile statuses from the Pomodoro ledger and dependencies
   relate         Add or relabel relations between tasks
@@ -77,10 +77,14 @@ options:
 
 ## bob task merge
 
-Fold tasks into a task, drawer, or note section
+Fold tasks into a task, drawer, record, or note section
 
 ```text title="bob task merge --help"
-Merge one or more source tasks into a destination-shaped container: another task, one of its drawers, or a note's H2 section. Sources retire as cancelled tombstones with a merged-into link and keep their notes; the destination receives a copy. A reading task sent to a section is linked there instead: the section gets one link to the reference, and the task stays as it is. A live run uses the task maintenance lock, guarded writes, a scoped commit, and vault sync; --dry-run prints the same plan without changing the vault.
+Merge one or more source tasks into a destination-shaped container: another task, one of its drawers, a record, or a section of an area, project, record, or prose note. Sources retire as cancelled tombstones with a merged-into link and keep their notes; the destination receives a copy. A reading task sent to a section is linked there instead: the section gets one link to the reference, and the task stays as it is.
+
+A record without --section takes its ## Notes, dated when its album dates notes. Records and prose notes hold no tasks, so checkboxes copied into one become plain bullets.
+
+A live run uses the task maintenance lock, guarded writes, a scoped commit, and vault sync; --dry-run prints the same plan without changing the vault.
 
 Usage: bob task merge [OPTIONS] --into <TASK|NOTE> <TASK>...
 
@@ -90,13 +94,13 @@ Arguments:
 
 Options:
   -i, --into <TASK|NOTE>
-          A task, or a note when --section is given
+          A task, a record, or another note with --section
 
   -D, --drawer <TITLE>
           T's drawer, exact title; created if missing
 
   -s, --section <TITLE>
-          The note's H2, created if missing
+          A section of the note, created if missing
 
   -d, --dry-run
           Plan and print only; never lock, sync, create, or write
@@ -128,6 +132,10 @@ Examples:
                                  Fold into ^upgrade's FUTURE WORK drawer
   bob task merge -i dev -s 'Future Work' mac_inbox:ws-proto
                                  Fold into dev.md's ## Future Work
+  bob task merge -i question/disk_life inbox:watch-disk
+                                 Fold into a record's ## Notes
+  bob task merge -i essay -s Ideas inbox:drafts
+                                 Fold into a prose note's Ideas section
   bob task merge -d -f json -i db:upgrade inbox:bench
                                  Preview the same merge as JSON
 

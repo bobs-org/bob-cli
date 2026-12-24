@@ -15,6 +15,8 @@ use crate::native::{
     vault_links::{LinkResolution, NoteIndex},
 };
 
+mod notes;
+
 fn snapshot(notes: &[(&str, &str)]) -> VaultSnapshot {
     VaultSnapshot::from_notes(
         notes
@@ -92,6 +94,8 @@ fn prepare_with(
         drawer_catalog: &catalog,
         relation_policy: MergeRelationPolicy::default(),
         successor_labels: &[],
+        signer: None,
+        record_folder: None,
     };
     prepare_task_merge(snapshot, request, &context)
 }
@@ -125,6 +129,8 @@ fn plan_with_policy(
         drawer_catalog: &catalog,
         relation_policy,
         successor_labels,
+        signer: None,
+        record_folder: None,
     };
     plan_task_merge(snapshot, request, &context)
 }
@@ -245,6 +251,8 @@ fn assert_planner_invariants(
         drawer_catalog: &catalog,
         relation_policy: MergeRelationPolicy::default(),
         successor_labels: &[],
+        signer: None,
+        record_folder: None,
     };
     let first = plan_task_merge(before, request, &context)
         .unwrap_or_else(|error| panic!("{case}: {error:?}"));
@@ -324,7 +332,8 @@ fn assert_planner_invariants(
                 .unwrap_or_else(|error| panic!("{case}: {error:?}"))
                 .path
         }
-        MergeContainer::Section { note, .. } => {
+        MergeContainer::Section { note, .. }
+        | MergeContainer::Note { note } => {
             match note_index.resolve_detailed(None, note) {
                 LinkResolution::Found(path) => path,
                 LinkResolution::Ambiguous | LinkResolution::Missing => {
@@ -1224,7 +1233,7 @@ fn section_resolver_uses_existing_headings_and_refuses_structural_titles() {
 
     for title in ["Notebooks", "Albums", "Projects"] {
         let catalog_note = format!(
-            "## {title}\n\n> [!{}]\n>\n> - row\n",
+            "---\ntype: [[area]]\n---\n## {title}\n\n> [!{}]\n>\n> - row\n",
             title.to_ascii_lowercase()
         );
         let catalog_snapshot = snapshot(&[
@@ -2046,6 +2055,8 @@ fn retire_with_policies(
         drawer_catalog: &catalog,
         relation_policy,
         successor_labels,
+        signer: None,
+        record_folder: None,
     };
     let prepared = prepare_task_merge(snapshot, request, &context)?;
     let target = match &request.target {
@@ -2058,7 +2069,7 @@ fn retire_with_policies(
             .map_err(|error| MergeError::new(error.code, error.message))?;
             Some((located.path, located.task.block_id.unwrap_or_default()))
         }
-        MergeContainer::Section { .. } => None,
+        MergeContainer::Section { .. } | MergeContainer::Note { .. } => None,
     };
     apply_retirement(snapshot, &prepared, request, target, &context)
 }
@@ -2093,6 +2104,8 @@ fn classify(
         drawer_catalog: &catalog,
         relation_policy: MergeRelationPolicy::default(),
         successor_labels: &[],
+        signer: None,
+        record_folder: None,
     };
     let request = MergeRequest {
         sources: vec![locator(source)],

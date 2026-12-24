@@ -27,6 +27,7 @@ use super::{
         task_status_hooks::after_list_marker,
     },
     containers::{self, ResolvedDestination},
+    plain_rows::drop_checkboxes,
     reading::{reading_link, ReadingLink},
     types::{
         locator_text, MergeContext, MergeError, MergeRequest, PreparedMerge,
@@ -420,6 +421,7 @@ pub(crate) fn validate_merge_request(
                 moved_lines: 0,
                 moved_notes: 0,
                 kept_notes: 0,
+                plain_checkboxes: 0,
             },
             start_offset: line_start_offset(&lines, located.task.line_index),
             located,
@@ -553,6 +555,7 @@ pub(crate) fn prepare_task_merge(
             moved_lines: 0,
             moved_notes: 0,
             kept_notes: 0,
+            plain_checkboxes: 0,
         };
         let start_offset =
             line_start_offset(&source_lines, located.task.line_index);
@@ -663,7 +666,7 @@ pub(crate) fn prepare_task_merge(
     let raw_payloads = if task_destination {
         build_req_payloads(&sources, &destination)
     } else {
-        build_payloads(&sources, &destination)
+        build_payloads(&sources, &destination, context)
     };
     // Merge copies payloads and retires sources in place: every source
     // anchor is retained, so no inbound link (body or owned field) is
@@ -704,16 +707,26 @@ pub(crate) fn prepare_task_merge(
         payload_dependency_count += repaired.dependency_count;
         Ok::<_, MergeError>(repaired.contents)
     };
+    let mut plain_checkboxes = Vec::with_capacity(raw_payloads.len());
     for raw in &raw_payloads {
         let source = &sources[raw.source_index];
+        let mut contents = if source.reading.is_some() {
+            raw.contents.clone()
+        } else {
+            copy_text(source, &raw.contents)?
+        };
+        if destination.place.is_some() {
+            let (plain, count) =
+                drop_checkboxes(&contents, context.task_settings, |line| {
+                    is_copied_task_row(line, context.task_settings)
+                });
+            contents = plain;
+            plain_checkboxes.push((raw.source_index, count));
+        }
         prepared_payloads.push(PreparedPayload {
             source_index: raw.source_index,
             source_path: raw.source_path.clone(),
-            contents: if source.reading.is_some() {
-                raw.contents.clone()
-            } else {
-                copy_text(source, &raw.contents)?
-            },
+            contents,
         });
     }
     let adopted_answer = sources
@@ -811,6 +824,13 @@ pub(crate) fn prepare_task_merge(
             updated = write.updated;
         }
         (updated, origins)
+    } else if let Some(place) = &destination.place {
+        let blocks: Vec<String> = prepared_payloads
+            .iter()
+            .map(|payload| payload.contents.clone())
+            .collect();
+        // A section card carries no line origins.
+        (place.write(&blocks, context)?, Vec::new())
     } else {
         let fragments: Vec<String> = prepared_payloads
             .iter()
@@ -866,6 +886,12 @@ pub(crate) fn prepare_task_merge(
         });
     }
     let mut postimages = BTreeMap::new();
+    if let Some(place) = &destination.place
+        && let Some((album, index)) =
+            place.album_index(snapshot, &destination_postimage, context)?
+    {
+        postimages.insert(album, index);
+    }
     if snapshot
         .notes
         .get(&destination.container.path)
@@ -880,6 +906,9 @@ pub(crate) fn prepare_task_merge(
         warnings.push(warning);
     }
     let insertion_dest = Some(destination.container.path.clone());
+    for (index, count) in plain_checkboxes {
+        sources[index].prepared.plain_checkboxes = count;
+    }
     let sources = sources.into_iter().map(|source| source.prepared).collect();
 
     Ok(PreparedMerge {
@@ -1097,7 +1126,8 @@ fn relative_answer(
 
 fn build_payloads(
     sources: &[SourceWork],
-    destination: &ResolvedDestination,
+    destination: &ResolvedDestination<'_>,
+    context: &MergeContext<'_>,
 ) -> Vec<RawPayload> {
     let ending = transplant::document_line_ending(&destination.contents);
     let mut payloads = Vec::new();
@@ -1109,18 +1139,32 @@ fn build_payloads(
             .reading
             .as_ref()
             .map_or(source.prepared.title.as_str(), |reading| &reading.link);
+        let head = destination.place.as_ref().map_or_else(
+            || head.to_string(),
+            |place| place.bullet_text(head, context),
+        );
         let mut group = format!("{}- {head}{ending}", destination.title_indent);
         for (fragment, source_unit) in &source.payload.fragments {
             let child_indent = first_fragment_indent(fragment)
                 .unwrap_or_else(|| source_unit.clone());
-            let rebased = transplant::rebase_fragment(
-                fragment,
-                &child_indent,
-                &destination.child_indent,
-                source_unit,
-                &destination.child_unit,
-                true,
-            );
+            let rebased = if destination.place.is_some() {
+                transplant::rebase_fragment_with_fences(
+                    fragment,
+                    &child_indent,
+                    &destination.child_indent,
+                    source_unit,
+                    &destination.child_unit,
+                )
+            } else {
+                transplant::rebase_fragment(
+                    fragment,
+                    &child_indent,
+                    &destination.child_indent,
+                    source_unit,
+                    &destination.child_unit,
+                    true,
+                )
+            };
             if !group.ends_with('\n') {
                 group.push_str(ending);
             }
@@ -1141,7 +1185,7 @@ fn build_payloads(
 /// relative destination unit.
 fn build_req_payloads(
     sources: &[SourceWork],
-    destination: &ResolvedDestination,
+    destination: &ResolvedDestination<'_>,
 ) -> Vec<RawPayload> {
     let mut payloads = Vec::new();
     for (source_index, source) in sources.iter().enumerate() {
@@ -1563,7 +1607,8 @@ fn target_task(
         | super::types::MergeContainer::Drawer(locator, _) => {
             containers::resolve_task(snapshot, locator, context).map(Some)
         }
-        super::types::MergeContainer::Section { .. } => Ok(None),
+        super::types::MergeContainer::Section { .. }
+        | super::types::MergeContainer::Note { .. } => Ok(None),
     }
 }
 

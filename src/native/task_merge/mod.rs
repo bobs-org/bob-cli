@@ -5,7 +5,9 @@
 
 mod command;
 mod containers;
+mod note_place;
 mod payload;
+mod plain_rows;
 mod plan;
 mod question;
 mod reading;
@@ -18,6 +20,7 @@ mod tests;
 
 // The planner integration phase will consume this preparation entry point.
 pub(crate) use command::{build_cli, run};
+pub(crate) use note_place::names_record_or_prose;
 #[allow(unused_imports)]
 pub(crate) use payload::prepare_task_merge;
 // Source eligibility shared with capture's `<` picker and pending context.
@@ -43,9 +46,9 @@ pub(crate) use summary::headline;
 #[allow(unused_imports)]
 pub(crate) use types::{
     format_merge_origin, DailyNoteReadState, MergeConsequence, MergeContainer,
-    MergeContext, MergeError, MergeGesture, MergeLineOrigin, MergeOffer,
-    MergeOutcome, MergePlan, MergeRecord, MergeRelationPolicy, MergeRequest,
-    MergeTargetDescriptor, MergeTaskDescriptor, PayloadInsertion,
+    MergeContext, MergeError, MergeGesture, MergeLineOrigin, MergeNoteKind,
+    MergeOffer, MergeOutcome, MergePlan, MergeRecord, MergeRelationPolicy,
+    MergeRequest, MergeTargetDescriptor, MergeTaskDescriptor, PayloadInsertion,
     PreparedContainer, PreparedContainerKind, PreparedMerge, PreparedPayload,
     PreparedSource, SourceDisposition,
 };

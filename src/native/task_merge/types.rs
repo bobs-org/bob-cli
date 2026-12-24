@@ -11,6 +11,7 @@ use super::super::{
     capture_language::DrawerSelector,
     config::relations::CancelLabel,
     note_tasks::NoteTaskSettings,
+    records::FolderIndex,
     task_complete::SuccessorSelection,
     task_locator::{LocatedTask, TaskLocator},
     task_move::transplant::{RenameRecord, RepairedFile},
@@ -35,6 +36,26 @@ pub(crate) enum MergeContainer {
         note: String,
         selector: DrawerSelector,
     },
+    /// A note named without a section. A record files it under `## Notes`;
+    /// every other note refuses and says what to name.
+    Note {
+        note: String,
+    },
+}
+
+impl MergeContainer {
+    /// Whether this is a place in a note rather than a task or its drawer.
+    pub(crate) fn is_note(&self) -> bool {
+        matches!(self, Self::Section { .. } | Self::Note { .. })
+    }
+}
+
+/// The kinds of note that hold no tasks and still take a merge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum MergeNoteKind {
+    Record,
+    Prose,
 }
 
 /// The complete input to the pure merge engine.
@@ -101,6 +122,12 @@ pub(crate) struct MergeContext<'a> {
     pub(crate) relation_policy: MergeRelationPolicy,
     /// Configured successor labels, already normalized by the caller.
     pub(crate) successor_labels: &'a [CancelLabel],
+    /// The agent that signs a dated record note. `None` when a person runs
+    /// the merge.
+    pub(crate) signer: Option<&'a str>,
+    /// The destination record's album folder as the vault holds it
+    /// ([`super::record_album_folder`]). `None` indexes the snapshot's notes.
+    pub(crate) record_folder: Option<&'a FolderIndex>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -141,6 +168,8 @@ pub(crate) struct PreparedSource {
     pub(crate) moved_notes: usize,
     /// Notes that stay with a linked reading.
     pub(crate) kept_notes: usize,
+    /// Copied checkbox rows written as plain bullets.
+    pub(crate) plain_checkboxes: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -265,6 +294,9 @@ pub(crate) struct MergeTargetDescriptor {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) section: Option<String>,
     pub(crate) kind: String,
+    /// Set for a record or prose note, together with the note's `title`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) note_kind: Option<MergeNoteKind>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) line: Option<usize>,
     pub(crate) created: bool,

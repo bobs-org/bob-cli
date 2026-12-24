@@ -397,71 +397,78 @@ pub(crate) fn resolve_route_head(
         }
         Err(error) => return Err(error),
     };
-    if let Some(declaration) = parse_album_declaration(&note_path, &head) {
-        let mut findings = declaration.findings.clone();
-        match declaration.parent.as_deref() {
-            None => push_finding(
-                &mut findings,
-                "album_parent_missing",
-                AlbumIssueSeverity::Error,
-                &declaration.path,
-                None,
-                Some("parent".to_owned()),
-                "album needs exactly one parent link to an area, a project, or the vault root",
-            ),
-            Some(raw) if multi_parent(raw) => push_finding(
-                &mut findings,
-                "album_parent_ambiguous",
-                AlbumIssueSeverity::Error,
-                &declaration.path,
-                None,
-                Some("parent".to_owned()),
-                "album names multiple parents; keep exactly one area, project, or vault-root link",
-            ),
-            Some(raw) if wikilink_path_target(raw).is_none() => push_finding(
-                &mut findings,
-                "album_parent_missing",
-                AlbumIssueSeverity::Error,
-                &declaration.path,
-                None,
-                Some("parent".to_owned()),
-                "album parent must be one wikilink to an area, a project, or the vault root",
-            ),
-            Some(raw) if is_unquoted_parent(raw) => push_finding(
-                &mut findings,
-                "album_parent_unquoted",
-                AlbumIssueSeverity::Warning,
-                &declaration.path,
-                None,
-                Some("parent".to_owned()),
-                "quote the parent as `\"[[stem]]\"`; bare `[[stem]]` parses as a nested list",
-            ),
-            Some(_) => {}
-        }
-        add_root_area_identity_findings(&mut findings, &declaration);
-        let valid = declaration.record_type.is_some() && !has_errors(&findings);
-        if valid {
-            let record_type = declaration.record_type.expect("checked above");
-            return Ok(RouteResolution::AlbumValid {
-                record_type: SourcedRecordType {
-                    record_type,
-                    source: RecordTypeSource::Album {
-                        path: declaration.path,
-                    },
-                },
-                health: DiscoveryHealth::TargetOnly,
-            });
-        }
-        return Ok(RouteResolution::AlbumInvalid {
-            paths: vec![declaration.path],
-            findings,
+    Ok(match parse_album_declaration(&note_path, &head) {
+        Some(declaration) => resolve_declaration(declaration),
+        None => RouteResolution::Unclaimed {
             health: DiscoveryHealth::TargetOnly,
-        });
-    }
-
-    Ok(RouteResolution::Unclaimed {
-        health: DiscoveryHealth::TargetOnly,
+        },
     })
+}
+
+/// Judge one album by its own note: whether its schema can take records.
+/// Findings that need the rest of the vault stay with [`AlbumRegistry`].
+pub(crate) fn resolve_declaration(
+    declaration: AlbumDeclaration,
+) -> RouteResolution {
+    let mut findings = declaration.findings.clone();
+    match declaration.parent.as_deref() {
+        None => push_finding(
+            &mut findings,
+            "album_parent_missing",
+            AlbumIssueSeverity::Error,
+            &declaration.path,
+            None,
+            Some("parent".to_owned()),
+            "album needs exactly one parent link to an area, a project, or the vault root",
+        ),
+        Some(raw) if multi_parent(raw) => push_finding(
+            &mut findings,
+            "album_parent_ambiguous",
+            AlbumIssueSeverity::Error,
+            &declaration.path,
+            None,
+            Some("parent".to_owned()),
+            "album names multiple parents; keep exactly one area, project, or vault-root link",
+        ),
+        Some(raw) if wikilink_path_target(raw).is_none() => push_finding(
+            &mut findings,
+            "album_parent_missing",
+            AlbumIssueSeverity::Error,
+            &declaration.path,
+            None,
+            Some("parent".to_owned()),
+            "album parent must be one wikilink to an area, a project, or the vault root",
+        ),
+        Some(raw) if is_unquoted_parent(raw) => push_finding(
+            &mut findings,
+            "album_parent_unquoted",
+            AlbumIssueSeverity::Warning,
+            &declaration.path,
+            None,
+            Some("parent".to_owned()),
+            "quote the parent as `\"[[stem]]\"`; bare `[[stem]]` parses as a nested list",
+        ),
+        Some(_) => {}
+    }
+    add_root_area_identity_findings(&mut findings, &declaration);
+    let valid = declaration.record_type.is_some() && !has_errors(&findings);
+    if valid {
+        let record_type = declaration.record_type.expect("checked above");
+        return RouteResolution::AlbumValid {
+            record_type: SourcedRecordType {
+                record_type,
+                source: RecordTypeSource::Album {
+                    path: declaration.path,
+                },
+            },
+            health: DiscoveryHealth::TargetOnly,
+        };
+    }
+    RouteResolution::AlbumInvalid {
+        paths: vec![declaration.path],
+        findings,
+        health: DiscoveryHealth::TargetOnly,
+    }
 }
 
 fn paths_equal(left: &Path, right: &Path) -> bool {
@@ -783,25 +790,16 @@ fn add_checkbox_findings(
     let Some(contents) = contents else {
         return;
     };
-    let lines = rules::physical_lines(contents);
-    let body_start = rules::body_start_line(contents);
-    let mut fence = None;
-    for (index, line) in lines.iter().enumerate() {
-        let line_number = index + 1;
-        if line_number < body_start || rules::track_fence(line, &mut fence) {
-            continue;
-        }
-        if fence.is_none() && rules::is_checkbox_line(line) {
-            push_finding(
-                findings,
-                "album_checkbox",
-                AlbumIssueSeverity::Error,
-                path,
-                Some(line_number),
-                None,
-                "albums hold no checkbox rows; move tasks to the owner area or project",
-            );
-        }
+    for line_number in rules::checkbox_rows(contents) {
+        push_finding(
+            findings,
+            "album_checkbox",
+            AlbumIssueSeverity::Error,
+            path,
+            Some(line_number),
+            None,
+            "albums hold no checkbox rows; move tasks to the owner area or project",
+        );
     }
 }
 

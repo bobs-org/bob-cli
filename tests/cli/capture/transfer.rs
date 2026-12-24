@@ -1164,6 +1164,7 @@ fn transfer_merge_refusals_are_atomic_and_coded() {
             "drawer_near_duplicate",
         ),
         ("@inbox+bench", "@db#tasks", "merge_section_reserved"),
+        ("@inbox+bench", "@essay#causes", "merge_note_unsupported"),
         (
             "@inbox+needed",
             "@db#future-work",
@@ -1177,6 +1178,10 @@ fn transfer_merge_refusals_are_atomic_and_coded() {
         let mut text = fs::read_to_string(vault.join("db.md")).unwrap();
         text.push_str("- [-] #task Closed target ^closed\n");
         write_file(&vault.join("db.md"), &text);
+        write_file(
+            &vault.join("essay.md"),
+            "---\ntype: [[prose]]\n---\n### Causes\n",
+        );
         let before = markdown_snapshot(&vault);
         let output = capture_json(
             &vault,
