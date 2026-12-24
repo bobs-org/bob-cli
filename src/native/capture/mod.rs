@@ -94,6 +94,7 @@ mod note_pull;
 pub(crate) mod notebook_bullets;
 mod notebook_create;
 mod notebook_note;
+pub(crate) mod notebook_place;
 mod offer_verdicts;
 mod open_notes;
 mod output;

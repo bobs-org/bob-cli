@@ -1,4 +1,4 @@
-//! Records and prose notes as merge destinations.
+//! Records, notebooks, and prose notes as merge destinations.
 //!
 //! These notes hold no tasks, so a merge writes where plain capture into the
 //! same note writes, in the shape that capture uses. Area and project
@@ -21,6 +21,7 @@ use super::{
         },
         capture::{
             self,
+            notebook_place::{self, NotebookSectionPlace},
             sections::{find_bullet_section, insert_bullets_in_section},
             CaptureError,
         },
@@ -45,24 +46,42 @@ use super::{
         vault_links::{LinkResolution, NoteIndex},
         vault_root::is_vault_root_path,
     },
-    types::{MergeContainer, MergeContext, MergeError, MergeNoteKind},
+    types::{
+        MergeContainer, MergeContext, MergeError, MergeNoteKind,
+        PreparedContainer, PreparedContainerKind,
+    },
 };
 
 /// The record section that receives notes when none is named.
 const RECORD_NOTES: &str = "Notes";
 
-/// One place in a record or prose note that a merge writes to.
+/// One place in a note without tasks that a merge writes to.
 #[derive(Debug, Clone)]
 pub(super) struct NotePlace<'a> {
     pub(super) path: PathBuf,
     pub(super) contents: &'a str,
-    /// The note's display title, with its album's emoji.
+    /// The note's display title, with its emoji as pickers show it.
     pub(super) title: String,
-    /// The section as the note has it, or as the merge creates it.
-    pub(super) section: String,
-    /// The lines under the heading; `None` when the merge creates it.
+    pub(super) spot: NoteSpot,
+    /// The lines that hold the place's notes; `None` when the merge creates
+    /// its section.
     pub(super) body: Option<Range<usize>>,
     shape: NoteShape,
+}
+
+/// Which part of the note takes the merge.
+#[derive(Debug, Clone)]
+pub(super) enum NoteSpot {
+    /// A section as the note has it, or as the merge creates it.
+    Section(String),
+    /// Above a notebook's first section.
+    TopLevel,
+    /// Beneath the notebook note on this line.
+    Beneath {
+        block_id: String,
+        line: usize,
+        indent: String,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -71,6 +90,7 @@ enum NoteShape {
         record_type: Box<RecordType>,
         album: PathBuf,
     },
+    Notebook,
     Prose(DrawerSelector),
 }
 
@@ -82,11 +102,12 @@ enum NoteHome {
         path: PathBuf,
         album: PathBuf,
     },
+    Notebook(PathBuf),
     Prose(PathBuf),
 }
 
-/// Where a merge into a record or prose note writes. `None` for a task, a
-/// drawer, or an area or project section.
+/// Where a merge into a record, notebook, or prose note writes. `None` for a
+/// task, a drawer, or an area or project section.
 ///
 /// The first run and its retry both come through here, so they always agree
 /// on the note and its heading.
@@ -103,6 +124,16 @@ pub(super) fn note_place<'a>(
             (note.as_str(), Some(literal_selector(selector)))
         }
         MergeContainer::Note { note } => (note.as_str(), None),
+        MergeContainer::NoteBullet(parent) => {
+            let home = note_home(snapshot, context.note_index, &parent.note)?;
+            let NoteHome::Notebook(path) = home else {
+                return Err(MergeError::new(
+                    "notebook_parent_not_found",
+                    format!("{} is not a notebook", parent.note),
+                ));
+            };
+            return beneath_note(snapshot, path, &parent.block_id).map(Some);
+        }
     };
     let (note, fragment) = split_address(address);
     let home = note_home(snapshot, context.note_index, note)?;
@@ -137,14 +168,42 @@ pub(super) fn note_place<'a>(
         NoteHome::Record { path, album } => {
             record_place(snapshot, path, album, selector.as_ref()).map(Some)
         }
+        NoteHome::Notebook(path) => {
+            notebook_place(snapshot, path, selector.as_ref()).map(Some)
+        }
         NoteHome::Prose(path) => {
             prose_place(snapshot, path, selector).map(Some)
         }
     }
 }
 
-/// Whether `target` is a record or prose note, or a section of one.
-pub(crate) fn names_record_or_prose(
+/// Read `note:id` as the vault does. It names a task everywhere but in a
+/// notebook, which holds none: there it names the note to file beneath.
+pub(crate) fn settle_container(
+    snapshot: &VaultSnapshot,
+    note_index: &NoteIndex,
+    target: MergeContainer,
+) -> MergeContainer {
+    let names_notebook = |note: &str| {
+        matches!(
+            note_index.resolve_detailed(None, note),
+            LinkResolution::Found(path)
+                if snapshot
+                    .notes
+                    .get(&path)
+                    .is_some_and(|contents| is_notebook(contents))
+        )
+    };
+    match target {
+        MergeContainer::Task(locator) if names_notebook(&locator.note) => {
+            MergeContainer::NoteBullet(locator)
+        }
+        target => target,
+    }
+}
+
+/// Whether `target` is a place in a record, notebook, or prose note.
+pub(crate) fn names_taskless_note(
     snapshot: &VaultSnapshot,
     note_index: &NoteIndex,
     target: &MergeContainer,
@@ -163,7 +222,7 @@ pub(crate) fn record_album_folder(
 ) -> Option<String> {
     match target_home(snapshot, note_index, target)? {
         NoteHome::Record { album, .. } => Some(route(&album)),
-        NoteHome::Tasks | NoteHome::Prose(_) => None,
+        NoteHome::Tasks | NoteHome::Notebook(_) | NoteHome::Prose(_) => None,
     }
 }
 
@@ -172,19 +231,73 @@ fn target_home(
     note_index: &NoteIndex,
     target: &MergeContainer,
 ) -> Option<NoteHome> {
-    let (MergeContainer::Section { note, .. } | MergeContainer::Note { note }) =
-        target
-    else {
-        return None;
+    let note = match target {
+        MergeContainer::Section { note, .. }
+        | MergeContainer::Note { note } => split_address(note).0,
+        MergeContainer::NoteBullet(parent) => &parent.note,
+        MergeContainer::Task(_) | MergeContainer::Drawer(..) => return None,
     };
-    note_home(snapshot, note_index, split_address(note).0).ok()
+    note_home(snapshot, note_index, note).ok()
 }
 
 impl NotePlace<'_> {
     pub(super) fn kind(&self) -> MergeNoteKind {
         match self.shape {
             NoteShape::Record { .. } => MergeNoteKind::Record,
+            NoteShape::Notebook => MergeNoteKind::Notebook,
             NoteShape::Prose(_) => MergeNoteKind::Prose,
+        }
+    }
+
+    /// The place's `target.kind` in reports.
+    pub(super) fn target_kind(&self) -> &'static str {
+        match self.spot {
+            NoteSpot::Section(_) => "section",
+            NoteSpot::TopLevel => "notebook",
+            NoteSpot::Beneath { .. } => "note_bullet",
+        }
+    }
+
+    pub(super) fn section(&self) -> Option<&str> {
+        match &self.spot {
+            NoteSpot::Section(title) => Some(title),
+            NoteSpot::TopLevel | NoteSpot::Beneath { .. } => None,
+        }
+    }
+
+    /// The ID of the note that this place is beneath.
+    pub(super) fn parent_id(&self) -> Option<&str> {
+        match &self.spot {
+            NoteSpot::Beneath { block_id, .. } => Some(block_id),
+            NoteSpot::Section(_) | NoteSpot::TopLevel => None,
+        }
+    }
+
+    pub(super) fn container(&self) -> PreparedContainer {
+        PreparedContainer {
+            path: self.path.clone(),
+            kind: match &self.spot {
+                NoteSpot::Section(title) => PreparedContainerKind::Section {
+                    title: title.clone(),
+                    created: self.body.is_none(),
+                },
+                NoteSpot::TopLevel => PreparedContainerKind::Notebook,
+                NoteSpot::Beneath { .. } => PreparedContainerKind::NoteBullet,
+            },
+            block_id: self.parent_id().map(str::to_string),
+            title: self.section().map(str::to_string),
+            // The place writes itself.
+            insertion_offset: 0,
+            empty_heading: false,
+        }
+    }
+
+    /// The indent of the title bullet, one `unit` below the note it is
+    /// beneath.
+    pub(super) fn title_indent(&self, unit: &str) -> String {
+        match &self.spot {
+            NoteSpot::Beneath { indent, .. } => format!("{indent}{unit}"),
+            NoteSpot::Section(_) | NoteSpot::TopLevel => String::new(),
         }
     }
 
@@ -192,7 +305,7 @@ impl NotePlace<'_> {
     pub(super) fn child_unit(&self) -> String {
         match self.shape {
             NoteShape::Record { .. } => "  ".to_string(),
-            NoteShape::Prose(_) => {
+            NoteShape::Notebook | NoteShape::Prose(_) => {
                 let lines = capture::line_spans(self.contents);
                 capture::dominant_indent_unit(&lines)
                     .unwrap_or("\t")
@@ -201,20 +314,27 @@ impl NotePlace<'_> {
         }
     }
 
-    /// The title bullet's text: dated and signed where the album dates the
-    /// record's own notes, and bare everywhere else.
-    pub(super) fn bullet_text(
+    /// The title bullet: dated and signed where the album dates the record's
+    /// own notes, stamped `[created::…]` where a notebook stamps its notes,
+    /// and bare everywhere else.
+    pub(super) fn bullet_line(
         &self,
         text: &str,
         context: &MergeContext<'_>,
     ) -> String {
-        match &self.shape {
-            NoteShape::Record { record_type, .. }
+        match (&self.shape, &self.spot) {
+            (NoteShape::Record { record_type, .. }, _)
                 if record_type.dated_notes && self.is_record_notes() =>
             {
-                stamp_note_text(text, &context.stamp, context.signer)
+                let text =
+                    stamp_note_text(text, &context.stamp, context.signer);
+                format!("- {text}")
             }
-            _ => text.to_string(),
+            (
+                NoteShape::Notebook,
+                NoteSpot::Section(_) | NoteSpot::TopLevel,
+            ) => notebook_place::note_line(text, context.today),
+            _ => format!("- {text}"),
         }
     }
 
@@ -245,6 +365,29 @@ impl NotePlace<'_> {
                         "merge_container_failed",
                         format!("{}: {}", self.path.display(), error.message),
                     )
+                })
+            }
+            NoteShape::Notebook => {
+                let rows = blocks
+                    .iter()
+                    .map(|block| block.trim_end().lines().map(str::to_string))
+                    .map(Iterator::collect::<Vec<_>>);
+                Ok(match &self.spot {
+                    NoteSpot::Beneath { line, .. } => {
+                        let rows = rows.flatten().collect::<Vec<_>>();
+                        notebook_place::insert_sub_notes(
+                            self.contents,
+                            *line,
+                            &rows,
+                        )
+                    }
+                    NoteSpot::Section(_) | NoteSpot::TopLevel => {
+                        notebook_place::insert_notes(
+                            self.contents,
+                            self.notebook_section().as_ref(),
+                            &rows.collect::<Vec<_>>(),
+                        )
+                    }
                 })
             }
             NoteShape::Prose(selector) => {
@@ -328,17 +471,27 @@ impl NotePlace<'_> {
     }
 
     fn is_record_notes(&self) -> bool {
-        self.section.trim() == RECORD_NOTES
+        self.section()
+            .is_some_and(|title| title.trim() == RECORD_NOTES)
+    }
+
+    fn notebook_section(&self) -> Option<NotebookSectionPlace> {
+        self.section().map(|title| NotebookSectionPlace {
+            title: title.to_string(),
+            // A section's notes start below its heading.
+            heading_line: self.body.as_ref().map(|body| body.start - 1),
+        })
     }
 
     fn record_note(&self, block: &str) -> RecordNoteInput {
         let mut lines = block.trim_end().lines();
         let head = lines.next().unwrap_or_default();
         let text = head.strip_prefix("- ").unwrap_or(head).to_string();
-        let note = if self.is_record_notes() {
-            RecordNoteInput::bullet(text)
-        } else {
-            RecordNoteInput::section(self.section.clone(), vec![text])
+        let note = match self.section() {
+            Some(title) if !self.is_record_notes() => {
+                RecordNoteInput::section(title.to_string(), vec![text])
+            }
+            _ => RecordNoteInput::bullet(text),
         };
         note.with_nested(lines.map(str::to_string).collect())
     }
@@ -408,6 +561,9 @@ fn note_home(
     if let Some(album) = path.parent().and_then(|dir| album_note(snapshot, dir))
     {
         return Ok(NoteHome::Record { path, album });
+    }
+    if is_notebook(contents) {
+        return Ok(NoteHome::Notebook(path));
     }
     let is_prose = projects::parse_frontmatter(contents)
         .is_some_and(|frontmatter| frontmatter_is_prose(&frontmatter));
@@ -574,7 +730,7 @@ fn record_place<'a>(
             Some(emoji) => format!("{emoji} {title}"),
             None => title,
         },
-        section,
+        spot: NoteSpot::Section(section),
         body: line_index.map(|line| record_section_body(contents, line)),
         shape: NoteShape::Record {
             record_type: Box::new(record_type),
@@ -582,6 +738,76 @@ fn record_place<'a>(
         },
         path,
     })
+}
+
+/// A notebook's top level, or one of its sections.
+fn notebook_place<'a>(
+    snapshot: &'a VaultSnapshot,
+    path: PathBuf,
+    selector: Option<&DrawerSelector>,
+) -> Result<NotePlace<'a>, MergeError> {
+    let contents = note_contents(snapshot, &path)?;
+    let section = selector
+        .map(|selector| {
+            notebook_place::resolve_section(
+                contents,
+                &route(&path),
+                &selector.text,
+                selector.exact,
+            )
+        })
+        .transpose()
+        .map_err(section_refusal)?;
+    let (spot, body) = match section {
+        None => (
+            NoteSpot::TopLevel,
+            Some(notebook_place::note_region(contents, None)),
+        ),
+        Some(section) => (
+            NoteSpot::Section(section.title),
+            section
+                .heading_line
+                .map(|line| notebook_place::note_region(contents, Some(line))),
+        ),
+    };
+    Ok(NotePlace {
+        title: notebook_title(&path, contents),
+        path,
+        contents,
+        spot,
+        body,
+        shape: NoteShape::Notebook,
+    })
+}
+
+/// The notes beneath the notebook note `^block_id`.
+fn beneath_note<'a>(
+    snapshot: &'a VaultSnapshot,
+    path: PathBuf,
+    block_id: &str,
+) -> Result<NotePlace<'a>, MergeError> {
+    let contents = note_contents(snapshot, &path)?;
+    let (line, indent) =
+        notebook_place::find_notebook_parent(contents, block_id, &route(&path))
+            .map_err(section_refusal)?;
+    Ok(NotePlace {
+        title: notebook_title(&path, contents),
+        path,
+        contents,
+        spot: NoteSpot::Beneath {
+            block_id: block_id.to_string(),
+            line,
+            indent,
+        },
+        body: Some(notebook_place::note_block(contents, line)),
+        shape: NoteShape::Notebook,
+    })
+}
+
+fn notebook_title(path: &Path, contents: &str) -> String {
+    let alias = first_alias(contents);
+    let title = derive_title(contents, alias.as_deref(), &stem(path));
+    format!("📓 {title}")
 }
 
 fn prose_place(
@@ -619,7 +845,7 @@ fn prose_place(
         path,
         contents,
         title,
-        section: section.title,
+        spot: NoteSpot::Section(section.title),
         body: section.body,
         shape: NoteShape::Prose(selector),
     })
@@ -652,14 +878,6 @@ fn unsupported_note(
 ) -> MergeError {
     let name = route(path);
     let kind = describe_note(path, contents);
-    if kind == "a notebook" {
-        return MergeError::new(
-            "merge_note_unsupported",
-            format!(
-                "{name} is a notebook, and a merge cannot add to one yet; write the note with `bob capture '@{name} …'`"
-            ),
-        );
-    }
     let mut resolver = HomeResolver::new(IndexedHomeSource::from_notes(
         index,
         &snapshot.notes,
@@ -680,7 +898,7 @@ fn unsupported_note(
         Some(home) => {
             format!("name a task or section of its home, @{}", route(&home))
         }
-        None => "name a task, a record, or a section of an area, project, or prose note".to_string(),
+        None => "name a task, a record, a notebook, or a section of an area, project, or prose note".to_string(),
     };
     MergeError::new(
         "merge_note_unsupported",
@@ -694,9 +912,6 @@ fn describe_note(path: &Path, contents: &str) -> String {
         return "the vault root".to_string();
     }
     let frontmatter = projects::parse_frontmatter(contents);
-    if frontmatter.as_ref().is_some_and(frontmatter_is_notebook) {
-        return "a notebook".to_string();
-    }
     let folder = path
         .components()
         .next()
@@ -742,6 +957,15 @@ fn holds_tasks(contents: &str) -> bool {
     })
 }
 
+/// Whether a note is a notebook. An area or project always holds tasks.
+pub(super) fn is_notebook(contents: &str) -> bool {
+    projects::parse_frontmatter(contents).is_some_and(|frontmatter| {
+        frontmatter_is_notebook(&frontmatter)
+            && !frontmatter_is_area(&frontmatter)
+            && !frontmatter_is_project(&frontmatter)
+    })
+}
+
 fn is_album(contents: &str) -> bool {
     projects::parse_frontmatter(contents)
         .is_some_and(|frontmatter| frontmatter_is_album(&frontmatter))
@@ -762,6 +986,9 @@ fn album_note(snapshot: &VaultSnapshot, folder: &Path) -> Option<PathBuf> {
 
 fn section_refusal(error: CaptureError) -> MergeError {
     const CODES: &[&str] = &[
+        "notebook_parent_not_found",
+        "notebook_section_ambiguous",
+        "notebook_section_near_miss",
         "section_near_miss",
         "section_reserved",
         "section_unwritable",

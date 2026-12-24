@@ -16,8 +16,8 @@ use super::{
 
 pub(super) struct ResolvedDestination<'a> {
     pub(super) container: PreparedContainer,
-    /// Set for a record or prose note, which writes through its own place
-    /// instead of at `insertion_offset`.
+    /// Set for a note that holds no tasks, which writes through its own
+    /// place instead of at `insertion_offset`.
     pub(super) place: Option<NotePlace<'a>>,
     pub(super) contents: String,
     pub(super) title_indent: String,
@@ -52,31 +52,25 @@ pub(super) fn resolve_destination<'a>(
         MergeContainer::Section { note, selector } => {
             section_container(snapshot, note, selector, context)
         }
-        MergeContainer::Note { note } => Err(MergeError::new(
-            "merge_container_failed",
-            format!("`{note}` names no section"),
-        )),
+        MergeContainer::Note { note }
+        | MergeContainer::NoteBullet(TaskLocator { note, .. }) => {
+            Err(MergeError::new(
+                "merge_container_failed",
+                format!("`{note}` names no section"),
+            ))
+        }
     }
 }
 
 /// Copied notes nest beneath the title bullet with the note's own indent.
 fn note_destination(place: NotePlace<'_>) -> ResolvedDestination<'_> {
     let child_unit = place.child_unit();
+    let title_indent = place.title_indent(&child_unit);
     ResolvedDestination {
-        container: PreparedContainer {
-            path: place.path.clone(),
-            kind: PreparedContainerKind::Section {
-                title: place.section.clone(),
-                created: place.body.is_none(),
-            },
-            block_id: None,
-            title: Some(place.section.clone()),
-            insertion_offset: 0,
-            empty_heading: false,
-        },
+        container: place.container(),
         contents: place.contents.to_string(),
-        title_indent: String::new(),
-        child_indent: child_unit.clone(),
+        child_indent: format!("{title_indent}{child_unit}"),
+        title_indent,
         child_unit,
         warning: None,
         place: Some(place),
@@ -296,22 +290,21 @@ pub(super) fn existing_section<'a>(
     Some((contents, section.line_index() + 1..end))
 }
 
-/// The note and heading that a merge into `target` records on its source.
-pub(super) fn section_identity(
+/// The link that a merge into `target` leaves on its source. See
+/// [`PreparedContainer::provenance_link`].
+pub(super) fn provenance_link(
     snapshot: &VaultSnapshot,
     target: &MergeContainer,
     context: &MergeContext<'_>,
-) -> Result<Option<(PathBuf, String)>, MergeError> {
+) -> Result<Option<String>, MergeError> {
     if let Some(place) = note_place(snapshot, target, context)? {
-        return Ok(Some((place.path, place.section)));
+        return Ok(place.container().provenance_link());
     }
-    let MergeContainer::Section { note, selector } = target else {
+    if !target.is_note() {
         return Ok(None);
-    };
-    let (path, contents) = section_note(snapshot, note, context)?;
-    let drawers = capture_drawers::project_h2_drawers(contents);
-    let title = resolve_section_title(&drawers, selector)?.title;
-    Ok(Some((path, title)))
+    }
+    let destination = resolve_destination(snapshot, target, context)?;
+    Ok(destination.container.provenance_link())
 }
 
 fn section_container(

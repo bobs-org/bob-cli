@@ -1,6 +1,6 @@
-//! Merges into records and prose notes (`docs/task-merge.md` §4).
+//! Merges into records, notebooks, and prose notes (`docs/task-merge.md` §4).
 
-use super::*;
+use super::{super::note_place::settle_container, *};
 use crate::native::notebooks::rules::contains_checkbox_rows;
 
 const ALBUM: &str = concat!(
@@ -42,6 +42,21 @@ const ESSAY: &str = concat!(
     "Some text.\n",
 );
 
+const LAB: &str = concat!(
+    "---\naliases:\n- Bench\ntype: \"[[notebook]]\"\n---\n",
+    "# Lab\n\n",
+    "- Old note [created::2026-10-01] ^old\n",
+    "  - Detail ^detail\n\n",
+    "## Ideas\n\n",
+    "- First idea [created::2026-10-02]\n",
+);
+
+/// What `^watch` becomes at the top level or in a section of a notebook.
+const STAMPED: &str = concat!(
+    "- Watch the disk [created::2026-11-03]\n",
+    "  - Ask Ana\n    - She has a graph\n",
+);
+
 const TASK: &str =
     "- [ ] #task Watch the disk ^watch\n\t- Ask Ana\n\t\t- She has a graph\n";
 
@@ -53,7 +68,12 @@ fn vault(record: &str) -> VaultSnapshot {
         ("question.md", ALBUM),
         ("question/disk_life.md", &record),
         ("essay.md", ESSAY),
+        ("lab.md", LAB),
     ])
+}
+
+fn beneath(parent: &str) -> MergeContainer {
+    MergeContainer::NoteBullet(locator(parent))
 }
 
 fn note(address: &str) -> MergeContainer {
@@ -251,7 +271,7 @@ fn mg43_a_prose_section_takes_plain_notes() {
 }
 
 #[test]
-fn mg44_records_and_prose_take_no_checkboxes() {
+fn mg44_notes_without_tasks_take_no_checkboxes() {
     let task = concat!(
         "- [ ] #task Watch the disk ^watch\n",
         "\t- [ ] Open\n",
@@ -291,9 +311,16 @@ fn mg44_records_and_prose_take_no_checkboxes() {
         "        - [ ] deep sample\n",
         "        ```\n",
     );
-    for (target, path) in [
-        (note("question/disk_life"), "question/disk_life.md"),
-        (section("essay", "causes"), "essay.md"),
+    let deeper = plain
+        .lines()
+        .map(|line| format!("  {line}\n"))
+        .collect::<String>();
+    for (target, path, plain) in [
+        (note("question/disk_life"), "question/disk_life.md", plain),
+        (section("essay", "causes"), "essay.md", plain),
+        (note("lab"), "lab.md", plain),
+        (section("lab", "ideas"), "lab.md", plain),
+        (beneath("lab:old"), "lab.md", &deeper),
     ] {
         let plan = plan(&before, &request(&["tasks:watch"], target))
             .expect("merge checkboxes");
@@ -326,7 +353,6 @@ fn mg45_a_note_that_takes_no_merge_says_what_to_name() {
     for (path, text) in [
         ("other/disk_lfe.md", "---\ntype: [[area]]\n---\n"),
         ("root.md", "# Root\n"),
-        ("lab.md", "---\ntype: [[notebook]]\n---\n# Lab\n"),
         ("loose.md", "Just text\n"),
         (
             "ref/harbor.md",
@@ -398,12 +424,17 @@ fn mg45_a_note_that_takes_no_merge_says_what_to_name() {
         (
             section("root", "notes"),
             "merge_note_unsupported",
-            "root is the vault root, so a merge cannot add to it; name a task, a record, or a section of an area, project, or prose note",
+            "root is the vault root, so a merge cannot add to it; name a task, a record, a notebook, or a section of an area, project, or prose note",
         ),
         (
-            note("lab"),
-            "merge_note_unsupported",
-            "lab is a notebook, and a merge cannot add to one yet; write the note with `bob capture '@lab …'`",
+            note("lab#Ideas"),
+            "merge_into_note_without_section",
+            "name the section on its own: -i lab -s 'Ideas'",
+        ),
+        (
+            beneath("dev:old"),
+            "notebook_parent_not_found",
+            "dev is not a notebook",
         ),
     ];
     for (target, code, message) in cases {
@@ -437,9 +468,11 @@ fn mg45_a_note_that_takes_no_merge_says_what_to_name() {
         "- [ ] #task Waits ^waits\n\t- ⛓️ **DEPENDS ON:** [[tasks#^watch]]\n"
             .to_string(),
     );
-    let error = plan(&before, &request(&["tasks:watch"], disk))
-        .expect_err("a dependent has no task to wait on");
-    assert_eq!(error.code, "merge_section_has_dependents");
+    for target in [disk, note("lab"), beneath("lab:old")] {
+        let error = plan(&before, &request(&["tasks:watch"], target))
+            .expect_err("a dependent has no task to wait on");
+        assert_eq!(error.code, "merge_section_has_dependents");
+    }
 }
 
 #[test]
@@ -483,6 +516,26 @@ fn mg46_a_retry_finds_the_same_place_however_it_is_named() {
             "essay#Open Questions",
             vec![section("essay", "open-questions")],
         ),
+        (
+            note("lab"),
+            "lab",
+            vec![note("lab"), note("Lab.md"), note("lab|Bench")],
+        ),
+        (
+            section("lab", "ideas"),
+            "lab#Ideas",
+            vec![section("lab", "IDEAS"), section("lab", "\"Ideas\"")],
+        ),
+        (
+            section("lab", "open-questions"),
+            "lab#Open Questions",
+            vec![section("lab", "Open Questions")],
+        ),
+        (
+            beneath("lab:old"),
+            "lab#^old",
+            vec![beneath("lab:old"), beneath("[[Lab#^old]]")],
+        ),
     ] {
         let first = plan(&before, &request(&["tasks:watch"], first))
             .expect("first run");
@@ -503,13 +556,17 @@ fn mg46_a_retry_finds_the_same_place_however_it_is_named() {
                 target.section, first.records[0].target.section,
                 "{label}"
             );
-            assert!(!target.created && target.line.is_some(), "{label}");
+            assert!(!target.created, "{label}");
+            assert_eq!(target.line.is_none(), link == "lab", "{label}");
+            let place = match link.split_once('#') {
+                Some((_, place)) => format!(" › {place}"),
+                None => String::new(),
+            };
             assert_eq!(
                 again.records[0].message,
                 format!(
-                    "Already merged into “{} › {}”",
+                    "Already merged into “{}{place}”",
                     target.title.as_deref().expect("note title"),
-                    target.section.as_deref().expect("section"),
                 )
             );
         }
@@ -524,7 +581,7 @@ fn mg46_a_retry_finds_the_same_place_however_it_is_named() {
 }
 
 #[test]
-fn mg47_a_reading_is_linked_in_a_record_or_prose_note() {
+fn mg47_a_reading_is_linked_in_a_note_without_tasks() {
     let mut before = vault("");
     before
         .notes
@@ -548,6 +605,21 @@ fn mg47_a_reading_is_linked_in_a_record_or_prose_note() {
             section("essay", "causes"),
             "essay.md",
             format!("- {link}\n"),
+        ),
+        (
+            note("lab"),
+            "lab.md",
+            format!("\n- {link} [created::2026-11-03]\n"),
+        ),
+        (
+            section("lab", "ideas"),
+            "lab.md",
+            format!("\n- {link} [created::2026-11-03]\n"),
+        ),
+        (
+            beneath("lab:old"),
+            "lab.md",
+            format!("  - Detail ^detail\n  - {link}\n"),
         ),
     ] {
         let request = request(&["reads:ref-harbor"], target);
@@ -629,5 +701,193 @@ fn mg49_several_sources_land_in_typed_order() {
         );
         assert_eq!(plan.records[0].consequences.len(), 1);
         assert!(plan.records[1].consequences.is_empty());
+    }
+}
+
+#[test]
+fn mg50_a_notebook_takes_stamped_notes() {
+    let detail = "  - Detail ^detail\n";
+    let top = LAB.replace(detail, &format!("{detail}\n{STAMPED}"));
+    for (target, expected) in [
+        (note("lab"), top.clone()),
+        (section("lab", "ideas"), format!("{LAB}\n{STAMPED}")),
+        (
+            section("lab", "open questions"),
+            format!("{LAB}\n## Open Questions\n\n{STAMPED}"),
+        ),
+        (
+            section("lab", "\"idea\""),
+            format!("{LAB}\n## idea\n\n{STAMPED}"),
+        ),
+    ] {
+        let label = format!("{target:?}");
+        assert_eq!(merged(&vault(""), target, "lab.md"), expected, "{label}");
+    }
+    // With no note yet, a YAML list is not taken for one, and children nest
+    // with a tab because there is no indentation to match.
+    let mut before = vault("");
+    let empty = "---\naliases:\n- Bench\ntype: \"[[notebook]]\"\n---\n";
+    before
+        .notes
+        .insert(PathBuf::from("lab.md"), empty.to_string());
+    assert_eq!(
+        merged(&before, note("lab"), "lab.md"),
+        format!("{empty}\n{}", STAMPED.replace("  ", "\t"))
+    );
+    before
+        .notes
+        .insert(PathBuf::from("lab.md"), LAB.replace('\n', "\r\n"));
+    assert_eq!(
+        merged(&before, note("lab"), "lab.md"),
+        top.replace('\n', "\r\n")
+    );
+
+    for (lab, title, code) in [
+        (LAB, "idea", "notebook_section_near_miss"),
+        (LAB, " ", "merge_section_reserved"),
+        (
+            "---\ntype: \"[[notebook]]\"\n---\n## A\n\n## A\n",
+            "a",
+            "notebook_section_ambiguous",
+        ),
+    ] {
+        before
+            .notes
+            .insert(PathBuf::from("lab.md"), lab.to_string());
+        let error =
+            plan(&before, &request(&["tasks:watch"], section("lab", title)))
+                .expect_err(code);
+        assert_eq!(error.code, code, "{}", error.message);
+    }
+}
+
+#[test]
+fn mg51_a_notebook_note_takes_unstamped_notes_beneath_it() {
+    let detail = "  - Detail ^detail\n";
+    let nested = |indent: &str| {
+        STAMPED
+            .replace(" [created::2026-11-03]", "")
+            .lines()
+            .map(|line| format!("{indent}{line}\n"))
+            .collect::<String>()
+    };
+    for (parent, indent) in [("lab:old", "  "), ("lab:detail", "    ")] {
+        assert_eq!(
+            merged(&vault(""), beneath(parent), "lab.md"),
+            LAB.replace(detail, &format!("{detail}{}", nested(indent))),
+            "{parent}"
+        );
+    }
+
+    // `note:id` is a task everywhere but in a notebook.
+    let before = vault("");
+    let index = NoteIndex::from_paths(before.notes.keys().cloned());
+    let settle = |address: &str| {
+        let task = MergeContainer::Task(locator(address));
+        settle_container(&before, &index, task)
+    };
+    assert_eq!(settle("lab:old"), beneath("lab:old"));
+    for address in ["tasks:watch", "nowhere:x"] {
+        assert_eq!(settle(address), MergeContainer::Task(locator(address)));
+    }
+
+    let mut stray = before.clone();
+    stray.notes.insert(
+        PathBuf::from("lab.md"),
+        format!("{LAB}- [ ] #task Stray ^stray\n"),
+    );
+    for (parent, message) in [
+        ("lab:odl", "no note ^odl in lab.md — did you mean ^old?"),
+        ("lab:gone", "no note ^gone in lab.md"),
+        (
+            "lab:stray",
+            "no note ^stray in lab.md: tasks cannot parent notebook notes — use @lab",
+        ),
+    ] {
+        let error = plan(&stray, &request(&["tasks:watch"], beneath(parent)))
+            .expect_err(parent);
+        assert_eq!(error.code, "notebook_parent_not_found");
+        assert_eq!(error.message, message);
+    }
+}
+
+#[test]
+fn mg52_a_notebook_target_reports_its_place() {
+    for (target, kind, section, parent, line) in [
+        (note("lab"), "notebook", None, None, None),
+        (
+            section("lab", "ideas"),
+            "section",
+            Some("Ideas"),
+            None,
+            Some(11),
+        ),
+        (
+            beneath("lab:old"),
+            "note_bullet",
+            None,
+            Some("old"),
+            Some(8),
+        ),
+    ] {
+        let plan = plan(&vault(""), &request(&["tasks:watch"], target))
+            .unwrap_or_else(|error| panic!("{kind}: {error:?}"));
+        let target = &plan.records[0].target;
+        assert_eq!(target.note_kind, Some(MergeNoteKind::Notebook));
+        assert_eq!(target.title.as_deref(), Some("📓 Lab"));
+        assert_eq!(target.kind, kind);
+        assert_eq!(target.section.as_deref(), section);
+        assert_eq!(target.block_id.as_deref(), parent);
+        assert_eq!((target.line, target.created), (line, false), "{kind}");
+        assert_eq!(
+            plan.write_order,
+            [PathBuf::from("lab.md"), PathBuf::from("tasks.md")]
+        );
+    }
+}
+
+#[test]
+fn mg53_several_sources_stay_apart_in_a_notebook() {
+    let mut before = vault("");
+    before.notes.insert(
+        PathBuf::from("tasks.md"),
+        format!("{TASK}\n- [ ] #task Clean up ^clean\n\t- [ ] Script it\n"),
+    );
+    let sources = ["tasks:clean", "tasks:watch"];
+    let clean = "- Clean up [created::2026-11-03]\n  - Script it\n";
+    let created = plan(&before, &request(&sources, section("lab", "later")))
+        .expect("merge both into a new section");
+    assert_eq!(
+        created.postimages[Path::new("lab.md")],
+        format!("{LAB}\n## Later\n\n{clean}\n{STAMPED}")
+    );
+    let nested = plan(&before, &request(&sources, beneath("lab:old")))
+        .expect("merge both beneath a note");
+    assert!(nested.postimages[Path::new("lab.md")].contains(concat!(
+        "  - Detail ^detail\n",
+        "  - Clean up\n    - Script it\n",
+        "  - Watch the disk\n    - Ask Ana\n      - She has a graph\n",
+        "\n## Ideas\n",
+    )));
+}
+
+#[test]
+fn mg54_a_task_in_a_notebook_is_no_source() {
+    let mut before = vault("");
+    before.notes.insert(
+        PathBuf::from("lab.md"),
+        format!("{LAB}\n- [ ] #task Stray ^stray\n"),
+    );
+    for target in [section("dev", "ideas"), note("question/disk_life")] {
+        let error = plan(&before, &request(&["lab:stray"], target.clone()))
+            .expect_err("a stray task");
+        assert_eq!(error.code, "notebook_holds_no_tasks");
+        assert_eq!(
+            error.message,
+            "lab is a notebook and holds no tasks; move ^stray out first with `bob task move -t NOTE lab:stray`"
+        );
+        let error = plan(&before, &request(&["lab:old"], target))
+            .expect_err("a note bullet");
+        assert_eq!(error.code, "not_a_task");
     }
 }

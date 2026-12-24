@@ -36,17 +36,24 @@ pub(crate) enum MergeContainer {
         note: String,
         selector: DrawerSelector,
     },
-    /// A note named without a section. A record files it under `## Notes`;
-    /// every other note refuses and says what to name.
+    /// A note named without a section. A record files it under `## Notes`
+    /// and a notebook above its first section; every other note refuses and
+    /// says what to name.
     Note {
         note: String,
     },
+    /// The notebook note to file beneath. Its locator reads like a task's, so
+    /// callers with a vault tell them apart with `settle_container`.
+    NoteBullet(TaskLocator),
 }
 
 impl MergeContainer {
     /// Whether this is a place in a note rather than a task or its drawer.
     pub(crate) fn is_note(&self) -> bool {
-        matches!(self, Self::Section { .. } | Self::Note { .. })
+        matches!(
+            self,
+            Self::Section { .. } | Self::Note { .. } | Self::NoteBullet(_)
+        )
     }
 }
 
@@ -55,6 +62,7 @@ impl MergeContainer {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum MergeNoteKind {
     Record,
+    Notebook,
     Prose,
 }
 
@@ -175,8 +183,18 @@ pub(crate) struct PreparedSource {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PreparedContainerKind {
     Task,
-    Drawer { title: String, created: bool },
-    Section { title: String, created: bool },
+    Drawer {
+        title: String,
+        created: bool,
+    },
+    Section {
+        title: String,
+        created: bool,
+    },
+    /// The notes above a notebook's first section.
+    Notebook,
+    /// The notes beneath the notebook note that `block_id` names.
+    NoteBullet,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -187,6 +205,26 @@ pub(crate) struct PreparedContainer {
     pub(crate) title: Option<String>,
     pub(crate) insertion_offset: usize,
     pub(crate) empty_heading: bool,
+}
+
+impl PreparedContainer {
+    /// What a retired source's Cancel Log links, such as `lab#Ideas`. `None`
+    /// for a task or its drawer, which get a relation instead.
+    pub(crate) fn provenance_link(&self) -> Option<String> {
+        let note = self.path.with_extension("").to_string_lossy().into_owned();
+        match &self.kind {
+            PreparedContainerKind::Task
+            | PreparedContainerKind::Drawer { .. } => None,
+            PreparedContainerKind::Section { title, .. } => {
+                Some(format!("{note}#{title}"))
+            }
+            PreparedContainerKind::Notebook => Some(note),
+            PreparedContainerKind::NoteBullet => {
+                let block_id = self.block_id.as_deref()?;
+                Some(format!("{note}#^{block_id}"))
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -294,7 +332,8 @@ pub(crate) struct MergeTargetDescriptor {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) section: Option<String>,
     pub(crate) kind: String,
-    /// Set for a record or prose note, together with the note's `title`.
+    /// Set for a record, notebook, or prose note, together with the note's
+    /// `title`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) note_kind: Option<MergeNoteKind>,
     #[serde(skip_serializing_if = "Option::is_none")]

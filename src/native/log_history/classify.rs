@@ -65,7 +65,7 @@ pub(crate) fn machine_writers() -> Vec<MachineWriter> {
             LogKind::Cancel,
             "section_provenance_reason",
             "src/native/task_merge/retirement.rs",
-            section_provenance_reason("target", "heading"),
+            section_provenance_reason("target#heading"),
         ),
         writer(
             LogKind::Schedule,

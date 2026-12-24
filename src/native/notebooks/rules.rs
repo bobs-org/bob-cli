@@ -89,20 +89,30 @@ pub(crate) fn contains_checkbox_rows(contents: &str) -> bool {
     !checkbox_rows(contents).is_empty()
 }
 
-/// 1-based lines of the live checkbox rows in a note's body. Frontmatter and
-/// fenced code, at any list depth, hold none.
+/// 1-based lines of the live checkbox rows in a note's body.
 pub(crate) fn checkbox_rows(contents: &str) -> Vec<usize> {
+    live_lines(contents)
+        .into_iter()
+        .filter(|(_, line)| is_checkbox_line(line))
+        .map(|(number, _)| number)
+        .collect()
+}
+
+/// A note's body lines with their 1-based numbers, without frontmatter and
+/// without fenced code at any list depth.
+pub(crate) fn live_lines(contents: &str) -> Vec<(usize, &str)> {
     let lines = physical_lines(contents);
     let body_start =
         crate::native::markdown::strictly_closed_frontmatter_end(&lines)
             .map_or(0, |end| end + 1);
     let fenced =
         crate::native::markdown::fenced_lines(&lines, body_start..lines.len());
-    (body_start..lines.len())
-        .filter(|index| {
-            !fenced.contains(index) && is_checkbox_line(lines[*index])
-        })
-        .map(|index| index + 1)
+    lines
+        .into_iter()
+        .enumerate()
+        .skip(body_start)
+        .filter(|(index, _)| !fenced.contains(index))
+        .map(|(index, line)| (index + 1, line))
         .collect()
 }
 
@@ -143,16 +153,12 @@ fn bracket_status(after_marker: &str) -> bool {
     after_status.is_empty() || after_status.starts_with(char::is_whitespace)
 }
 
-/// Collect checkbox findings for every applicable line.
+/// Collect checkbox findings for every [live line](live_lines).
 pub(crate) fn checkbox_findings(
-    body_lines: &[(usize, &str)],
+    live_lines: &[(usize, &str)],
 ) -> Vec<NotebookIssue> {
     let mut issues = Vec::new();
-    let mut fence = None;
-    for (line_number, line) in body_lines {
-        if track_fence(line, &mut fence) {
-            continue;
-        }
+    for (line_number, line) in live_lines {
         if is_checkbox_line(line) {
             issues.push(NotebookIssue::error(
                 "notebook_checkbox",
@@ -221,21 +227,14 @@ pub(crate) fn mask_inline_code_and_wikilinks(line: &str) -> String {
     chars.into_iter().collect()
 }
 
-/// The trailing `^block-id` anchor outside fenced code, with its line.
+/// The trailing `^block-id` anchor of each [live line](live_lines).
 /// Each line is masked first (inline code and wikilinks are prose), then
 /// only the trailing anchor counts, using
 /// `collect_done::is_block_id_byte`'s character rule (alphanumerics and
-/// `-`). Mid-prose carets, `[[nb#^x]]` destinations, and fenced examples
-/// yield nothing.
-pub(crate) fn block_ids_outside_fences(
-    body_lines: &[(usize, &str)],
-) -> Vec<(usize, String)> {
+/// `-`). Mid-prose carets and `[[nb#^x]]` destinations yield nothing.
+pub(crate) fn block_ids(live_lines: &[(usize, &str)]) -> Vec<(usize, String)> {
     let mut found = Vec::new();
-    let mut fence = None;
-    for (line_number, line) in body_lines {
-        if track_fence(line, &mut fence) {
-            continue;
-        }
+    for (line_number, line) in live_lines {
         let visible = mask_inline_code_and_wikilinks(line);
         if let Some(id) =
             crate::native::collect_done::trailing_block_id_in_line(&visible)
@@ -247,9 +246,9 @@ pub(crate) fn block_ids_outside_fences(
 }
 
 pub(crate) fn duplicate_block_id_findings(
-    body_lines: &[(usize, &str)],
+    live_lines: &[(usize, &str)],
 ) -> Vec<NotebookIssue> {
-    let ids = block_ids_outside_fences(body_lines);
+    let ids = block_ids(live_lines);
     let mut counts: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     for (line, id) in ids {
         counts.entry(id).or_default().push(line);
@@ -276,7 +275,7 @@ pub(crate) fn duplicate_block_id_findings(
 /// indented lines belong to that note until the next column-zero item
 /// or heading.
 pub(crate) fn shape_findings(
-    body_lines: &[(usize, &str)],
+    live_lines: &[(usize, &str)],
     first_bullet_line: Option<usize>,
     first_h2_line: Option<usize>,
     h1_lines: &[usize],
@@ -316,12 +315,8 @@ pub(crate) fn shape_findings(
         }
     }
 
-    let mut fence = None;
     let mut seen_bullet_region = false;
-    for (line_number, line) in body_lines {
-        if track_fence(line, &mut fence) {
-            continue;
-        }
+    for (line_number, line) in live_lines {
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
@@ -502,12 +497,7 @@ mod tests {
     use super::*;
 
     fn ids(lines: &[&str]) -> Vec<(usize, String)> {
-        let body: Vec<(usize, &str)> = lines
-            .iter()
-            .enumerate()
-            .map(|(index, line)| (index + 1, *line))
-            .collect();
-        block_ids_outside_fences(&body)
+        block_ids(&live_lines(&lines.join("\n")))
     }
 
     #[test]
@@ -537,11 +527,19 @@ mod tests {
 
     #[test]
     fn fenced_anchors_are_ignored() {
-        assert!(ids(&["```md", "- fenced ^dup", "```", "- real ^dup"])
-            .iter()
-            .all(|(_, id)| id == "dup"));
-        let fenced_only: Vec<(usize, &str)> =
-            vec![(1, "```md"), (2, "- fenced ^dup"), (3, "```")];
-        assert!(block_ids_outside_fences(&fenced_only).is_empty());
+        for fenced in [
+            &["```md", "- fenced ^dup", "```", "- real ^dup"][..],
+            &[
+                "- a",
+                "\t- b",
+                "\t\t```",
+                "\t\t- [ ] ^dup",
+                "\t\t```",
+                "- ^dup",
+            ],
+        ] {
+            assert_eq!(ids(fenced), [(fenced.len(), "dup".to_string())]);
+            assert!(checkbox_rows(&fenced.join("\n")).is_empty());
+        }
     }
 }

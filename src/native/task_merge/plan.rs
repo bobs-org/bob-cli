@@ -6,7 +6,10 @@ use std::{
 };
 
 use super::super::{
-    capture::sections::{line_spans, markdown_headings},
+    capture::{
+        notebook_place::find_notebook_parent,
+        sections::{line_spans, markdown_headings},
+    },
     capture_task_toggle::set_task_line_status,
     freshness::stamp_fresh,
     note_tasks,
@@ -15,7 +18,7 @@ use super::super::{
     task_complete::successors::{
         self as successors, DayView, SuccessorPlacement, SuccessorTarget,
     },
-    task_locator::{self, LocatedTask},
+    task_locator::{self, LocatedTask, TaskLocator},
     task_move::VaultSnapshot,
     task_status_hooks::{logical_lines, scan_pomodoros},
     vault_links::LinkResolution,
@@ -461,11 +464,11 @@ fn target_descriptor(
     if let Some(place) = place {
         return Ok(MergeTargetDescriptor {
             path: place.path.clone(),
-            block_id: None,
+            block_id: place.parent_id().map(str::to_string),
             title: Some(place.title.clone()),
             drawer: None,
-            section: Some(place.section.clone()),
-            kind: "section".to_string(),
+            section: place.section().map(str::to_string),
+            kind: place.target_kind().to_string(),
             note_kind: Some(place.kind()),
             line: None,
             created: prepared.is_some() && place.body.is_none(),
@@ -495,7 +498,8 @@ fn target_descriptor(
                     ("drawer", Some(title), created)
                 }
                 MergeContainer::Section { .. }
-                | MergeContainer::Note { .. } => unreachable!(),
+                | MergeContainer::Note { .. }
+                | MergeContainer::NoteBullet(_) => unreachable!(),
             };
             Ok(MergeTargetDescriptor {
                 path: located.path,
@@ -515,10 +519,13 @@ fn target_descriptor(
                 status_name: Some(located.task.status_name.clone()),
             })
         }
-        MergeContainer::Note { note } => Err(MergeError::new(
-            "merge_container_failed",
-            format!("`{note}` names no section"),
-        )),
+        MergeContainer::Note { note }
+        | MergeContainer::NoteBullet(TaskLocator { note, .. }) => {
+            Err(MergeError::new(
+                "merge_container_failed",
+                format!("`{note}` names no section"),
+            ))
+        }
         MergeContainer::Section { note, selector } => {
             let index = context
                 .note_index
@@ -577,7 +584,9 @@ fn target_identity(
         MergeContainer::Task(locator) | MergeContainer::Drawer(locator, _) => {
             locator
         }
-        MergeContainer::Section { .. } | MergeContainer::Note { .. } => {
+        MergeContainer::Section { .. }
+        | MergeContainer::Note { .. }
+        | MergeContainer::NoteBullet(_) => {
             return Ok(None);
         }
     };
@@ -1039,9 +1048,13 @@ fn checkboxes_plain(count: usize) -> MergeConsequence {
 /// What the messages call the target.
 pub(super) fn target_display(target: &MergeTargetDescriptor) -> String {
     if target.note_kind.is_some()
-        && let (Some(title), Some(section)) = (&target.title, &target.section)
+        && let Some(title) = &target.title
     {
-        return format!("{title} › {section}");
+        return match (&target.section, &target.block_id) {
+            (Some(section), _) => format!("{title} › {section}"),
+            (None, Some(parent)) => format!("{title} › ^{parent}"),
+            (None, None) => title.clone(),
+        };
     }
     target
         .title
@@ -1183,6 +1196,11 @@ fn target_line(
 ) -> Option<usize> {
     let contents = staged.get(&target.path)?;
     if let Some(kind) = target.note_kind {
+        if let Some(parent) = target.block_id.as_deref() {
+            return find_notebook_parent(contents, parent, "")
+                .ok()
+                .map(|(line, _)| line + 1);
+        }
         let section = target.section.as_deref()?;
         let lines = line_spans(contents);
         let mut headings = markdown_headings(&lines);

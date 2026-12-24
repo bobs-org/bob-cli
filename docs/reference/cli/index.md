@@ -79,7 +79,7 @@ Every `bob` command, generated from the same help text `bob --help` prints.
 | [`bob tags list`](tags.md#bob-tags-list) | List the task-tag catalog (default) |
 | [`bob task`](task.md) | Task maintenance: archive, merge, move, reconcile, reroll, split, tidy, and more |
 | [`bob task archive`](task.md#bob-task-archive) | Move done and canceled tasks from area and project notes |
-| [`bob task merge`](task.md#bob-task-merge) | Fold tasks into a task, drawer, record, or note section |
+| [`bob task merge`](task.md#bob-task-merge) | Fold tasks into a task, drawer, record, notebook, or section |
 | [`bob task move`](task.md#bob-task-move) | Move open tasks between notes and repair vault links |
 | [`bob task reconcile`](task.md#bob-task-reconcile) | Reconcile statuses from the Pomodoro ledger and dependencies |
 | [`bob task relate`](task.md#bob-task-relate) | Add or relabel relations between tasks |

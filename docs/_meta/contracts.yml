@@ -124,7 +124,7 @@ groups:
         summary: "`bob task archive` eligibility, holds, pairing, link repair, guarded writes, preview, JSON, and Git behavior"
         order: 34
       - stem: task-merge
-        summary: "`bob task merge` folding tasks into a task, drawer, record, or section, merge labels, and guarded writes"
+        summary: "`bob task merge` folding tasks into a task, drawer, record, notebook, or section, merge labels, and guarded writes"
         order: 35
       - stem: task-split
         summary: "`bob task split` promoting bullets into tasks, stubs, mentions, and conformance vectors"

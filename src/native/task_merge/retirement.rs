@@ -101,9 +101,10 @@ pub(crate) fn normalize_merge_label(raw: &str) -> Result<String, MergeError> {
     })
 }
 
-/// Canonical section provenance reason for a note plus heading.
-pub(crate) fn section_provenance_reason(note: &str, heading: &str) -> String {
-    format!("📥 merged into [[{note}#{heading}]]")
+/// The Cancel Log reason for a source merged into a note. `link` names the
+/// place that took it, such as `dev#Future Work`, `lab`, or `lab#^idea`.
+pub(crate) fn section_provenance_reason(link: &str) -> String {
+    format!("📥 merged into [[{link}]]")
 }
 
 /// Collect a source's own open prerequisites (retained, not
@@ -345,7 +346,9 @@ fn matches_merge_edge(
             &relation_label_key(label),
             context,
         ),
-        MergeContainer::Section { .. } | MergeContainer::Note { .. } => {
+        MergeContainer::Section { .. }
+        | MergeContainer::Note { .. }
+        | MergeContainer::NoteBullet(_) => {
             Ok(section_log_matches(snapshot, located, target, context))
         }
     }
@@ -521,23 +524,18 @@ fn section_log_matches(
     let Some(contents) = snapshot.notes.get(&source.path) else {
         return false;
     };
-    let Ok(Some((note, heading))) =
-        super::containers::section_identity(snapshot, target, context)
+    let Ok(Some(link)) =
+        super::containers::provenance_link(snapshot, target, context)
     else {
         return false;
     };
-    let reason = section_provenance_reason(&note_target(&note), &heading);
+    let reason = section_provenance_reason(&link);
     cancel_log_has_reason(
         contents,
         source.task.line_index,
         source.task.block_end,
         &reason,
     )
-}
-
-/// The link target of a note at `path`.
-fn note_target(path: &Path) -> String {
-    path.with_extension("").to_string_lossy().into_owned()
 }
 
 /// Match one dated reason only inside this task's direct managed Cancel Log.
@@ -873,13 +871,12 @@ fn insert_links_line(
 }
 
 /// Stage section provenance: a Cancel Log entry
-/// `*stamp* — 📥 merged into [[note#Heading]]` on S, creating the log
-/// when absent. The same reason is never added twice.
+/// `*stamp* — 📥 merged into [[link]]` on S, creating the log when absent.
+/// The same reason is never added twice.
 pub(crate) fn stage_section_provenance(
     staged: &mut BTreeMap<PathBuf, String>,
     source: &(PathBuf, String),
-    note: &Path,
-    heading: &str,
+    link: &str,
     context: &MergeContext<'_>,
 ) -> Result<(), MergeError> {
     let contents = staged.get(&source.0).cloned().ok_or_else(|| {
@@ -899,7 +896,7 @@ pub(crate) fn stage_section_provenance(
             format!("no task `^{}` in `{}`", source.1, source.0.display()),
         ));
     };
-    let reason = section_provenance_reason(&note_target(note), heading);
+    let reason = section_provenance_reason(link);
     if cancel_log_has_reason(
         &contents,
         task.line_index,
@@ -1103,12 +1100,7 @@ pub(crate) fn apply_retirement(
                 "section container was not prepared",
             )
         })?;
-        match &container.kind {
-            super::types::PreparedContainerKind::Section { title, .. } => {
-                Some((container.path.clone(), title.clone()))
-            }
-            _ => None,
-        }
+        container.provenance_link()
     } else {
         None
     };
@@ -1226,16 +1218,10 @@ pub(crate) fn apply_retirement(
             for (path, text) in plan.recovery_file_postimages {
                 staged.insert(path, text);
             }
-        } else if let Some((note, heading)) = &section {
-            // Capture the untouched display form for the log before
-            // staging, so the reason matches the resolver's spelling.
-            stage_section_provenance(
-                &mut staged,
-                &identity,
-                note,
-                heading,
-                context,
-            )?;
+        } else if let Some(link) = &section {
+            // The link was read before staging, so the reason matches the
+            // resolver's spelling.
+            stage_section_provenance(&mut staged, &identity, link, context)?;
             // The provenance step already wrote the section Cancel Log
             // entry; cancelling with an empty reason keeps the status
             // change without adding the same reason twice.

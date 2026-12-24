@@ -20,7 +20,7 @@ mod tests;
 
 // The planner integration phase will consume this preparation entry point.
 pub(crate) use command::{build_cli, run};
-pub(crate) use note_place::names_record_or_prose;
+pub(crate) use note_place::names_taskless_note;
 #[allow(unused_imports)]
 pub(crate) use payload::prepare_task_merge;
 // Source eligibility shared with capture's `<` picker and pending context.

@@ -333,7 +333,8 @@ fn assert_planner_invariants(
                 .path
         }
         MergeContainer::Section { note, .. }
-        | MergeContainer::Note { note } => {
+        | MergeContainer::Note { note }
+        | MergeContainer::NoteBullet(TaskLocator { note, .. }) => {
             match note_index.resolve_detailed(None, note) {
                 LinkResolution::Found(path) => path,
                 LinkResolution::Ambiguous | LinkResolution::Missing => {
@@ -2069,7 +2070,9 @@ fn retire_with_policies(
             .map_err(|error| MergeError::new(error.code, error.message))?;
             Some((located.path, located.task.block_id.unwrap_or_default()))
         }
-        MergeContainer::Section { .. } | MergeContainer::Note { .. } => None,
+        MergeContainer::Section { .. }
+        | MergeContainer::Note { .. }
+        | MergeContainer::NoteBullet(_) => None,
     };
     apply_retirement(snapshot, &prepared, request, target, &context)
 }

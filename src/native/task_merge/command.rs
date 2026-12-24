@@ -35,7 +35,7 @@ use crate::native::{
 };
 
 use super::{
-    note_place::record_album_folder,
+    note_place::{record_album_folder, settle_container},
     plan::{plan_task_merge, target_display},
     question::target_is_question,
     summary::{headline, source_counts},
@@ -119,11 +119,11 @@ impl RecordFacts {
 
 pub(crate) fn build_cli() -> ClapCommand {
     ClapCommand::new(COMMAND_NAME)
-        .about("Fold tasks into a task, drawer, record, or note section")
-        .long_about("Merge one or more source tasks into a destination-shaped container: another task, one of its drawers, a record, or a section of an area, project, record, or prose note. Sources retire as cancelled tombstones with a merged-into link and keep their notes; the destination receives a copy. A reading task sent to a section is linked there instead: the section gets one link to the reference, and the task stays as it is.\n\nA record without --section takes its ## Notes, dated when its album dates notes. Records and prose notes hold no tasks, so checkboxes copied into one become plain bullets.\n\nA live run uses the task maintenance lock, guarded writes, a scoped commit, and vault sync; --dry-run prints the same plan without changing the vault.")
-        .after_help("Examples:\n  bob task merge -i db:upgrade inbox:bench\n                                 Fold one task into ^upgrade\n  bob task merge -i db:upgrade -D 'future work' inbox:bench\n                                 Fold into ^upgrade's FUTURE WORK drawer\n  bob task merge -i dev -s 'Future Work' mac_inbox:ws-proto\n                                 Fold into dev.md's ## Future Work\n  bob task merge -i question/disk_life inbox:watch-disk\n                                 Fold into a record's ## Notes\n  bob task merge -i essay -s Ideas inbox:drafts\n                                 Fold into a prose note's Ideas section\n  bob task merge -d -f json -i db:upgrade inbox:bench\n                                 Preview the same merge as JSON\n\nA task locator is note:block-id or [[note#^block-id]]. Quote capture drafts that use >: bob capture '@a+x > @c'.")
+        .about("Fold tasks into a task, drawer, record, notebook, or section")
+        .long_about("Merge one or more source tasks into a destination-shaped container: another task, one of its drawers, a record, a notebook, or a section of an area, project, record, notebook, or prose note. Sources retire as cancelled tombstones with a merged-into link and keep their notes; the destination receives a copy. A reading task sent to a section is linked there instead: the section gets one link to the reference, and the task stays as it is.\n\nA record without --section takes its ## Notes, dated when its album dates notes. A notebook without --section takes a top-level note, and note:id names the notebook note to file beneath. Records, notebooks, and prose notes hold no tasks, so checkboxes copied into one become plain bullets.\n\nA live run uses the task maintenance lock, guarded writes, a scoped commit, and vault sync; --dry-run prints the same plan without changing the vault.")
+        .after_help("Examples:\n  bob task merge -i db:upgrade inbox:bench\n                                 Fold one task into ^upgrade\n  bob task merge -i db:upgrade -D 'future work' inbox:bench\n                                 Fold into ^upgrade's FUTURE WORK drawer\n  bob task merge -i dev -s 'Future Work' mac_inbox:ws-proto\n                                 Fold into dev.md's ## Future Work\n  bob task merge -i question/disk_life inbox:watch-disk\n                                 Fold into a record's ## Notes\n  bob task merge -i lab inbox:try-ligase\n                                 Fold into a notebook as a top-level note\n  bob task merge -i lab:cloning inbox:try-ligase\n                                 Fold beneath the notebook note ^cloning\n  bob task merge -i essay -s Ideas inbox:drafts\n                                 Fold into a prose note's Ideas section\n  bob task merge -d -f json -i db:upgrade inbox:bench\n                                 Preview the same merge as JSON\n\nA task locator is note:block-id or [[note#^block-id]]. Quote capture drafts that use >: bob capture '@a+x > @c'.")
         .disable_help_flag(true)
-        .arg(Arg::new("into").long("into").short('i').value_name("TASK|NOTE").required(true).help("A task, a record, or another note with --section"))
+        .arg(Arg::new("into").long("into").short('i').value_name("TASK|NOTE").required(true).help("A task, a record, a notebook or its note:id, or another note with --section"))
         .arg(Arg::new("drawer").long("drawer").short('D').value_name("TITLE").conflicts_with("section").help("T's drawer, exact title; created if missing"))
         .arg(Arg::new("section").long("section").short('s').value_name("TITLE").conflicts_with("drawer").help("A section of the note, created if missing"))
         .arg(Arg::new("dry-run").long("dry-run").short('d').action(ArgAction::SetTrue).help("Plan and print only; never lock, sync, create, or write"))
@@ -526,6 +526,7 @@ fn plan_once(
     let drawer_catalog =
         capture_drawers::load_drawer_catalog(vault).unwrap_or_default();
     let note_index = NoteIndex::from_paths(scan.snapshot.notes.keys().cloned());
+    let container = settle_container(&scan.snapshot, &note_index, container);
     let record =
         RecordFacts::read(vault, &scan.snapshot, &note_index, &container);
     if let Some(record) = &record {
@@ -693,6 +694,8 @@ fn execute_live(
                 .unwrap_or_default();
         let note_index =
             NoteIndex::from_paths(scan.snapshot.notes.keys().cloned());
+        let container =
+            settle_container(&scan.snapshot, &note_index, container);
         let record = RecordFacts::read(
             &report.vault,
             &scan.snapshot,

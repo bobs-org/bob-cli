@@ -1115,8 +1115,15 @@ const ESSAY: &str = concat!(
     "summary: Why disks fill.\nsection_numbers: false\n---\n\nOpening.\n\n- One\n  - Two\n\n## Causes\n\nLogs grow.\n",
 );
 
-/// A vault with a dated album, an undated one, a prose note, and a source
-/// that holds every kind of checkbox.
+const LAB: &str = concat!(
+    "---\nparent: \"[[dev]]\"\ntype: \"[[notebook]]\"\n",
+    "summary: Bench notes.\n---\n\n# Lab\n\n",
+    "- Old note [created::2026-10-01] ^old\n  - Detail\n\n",
+);
+const LAB_IDEAS: &str = "## Ideas\n\n- First idea [created::2026-10-02]\n";
+
+/// A vault with a dated album, an undated one, a notebook, a prose note, and
+/// a source that holds every kind of checkbox.
 struct NoteVault {
     temp: TempDir,
     vault: PathBuf,
@@ -1145,6 +1152,7 @@ impl NoteVault {
                 .replace("How long will the disk last?", "RAID"),
         );
         this.write("essay.md", ESSAY);
+        this.write("lab.md", &format!("{LAB}{LAB_IDEAS}"));
         this.write(
             "inbox.md",
             concat!(
@@ -1171,6 +1179,7 @@ impl NoteVault {
         git_in(&this.vault, ["add", "-A"]);
         git_in(&this.vault, ["commit", "-q", "-m", "fixture"]);
         assert_exit(&this.bob(&["albums", "sync"], None), 0);
+        assert_exit(&this.bob(&["notebooks", "sync"], None), 0);
         this
     }
 
@@ -1227,6 +1236,11 @@ impl NoteVault {
         for album in records["types"].as_array().expect("record types") {
             assert_eq!(album["findings"], serde_json::json!([]), "{album}");
         }
+        let notebooks =
+            parse_json(&checked(&["notebooks", "check", "-f", "json"]));
+        assert_eq!(notebooks["counts"]["notebooks"], 1, "{notebooks}");
+        assert_eq!(notebooks["counts"]["errors"], 0, "{notebooks}");
+        assert_eq!(notebooks["counts"]["warnings"], 0, "{notebooks}");
         checked(&["prose", "format", "--all", "--check"]);
         let prose = parse_json(&checked(&["prose", "-f", "json"]));
         for note in prose["notes"].as_array().expect("prose notes") {
@@ -1262,7 +1276,11 @@ const WATCH_NOTES: &str = concat!(
 );
 
 #[test]
-fn merge_into_a_record_or_prose_section_passes_every_check() {
+fn merge_into_a_note_without_tasks_passes_every_check() {
+    let deeper_notes = WATCH_NOTES
+        .lines()
+        .map(|line| format!("  {line}\n"))
+        .collect::<String>();
     for (into, path, body, link) in [
         (
             &["-i", "question/disk_life"][..],
@@ -1298,6 +1316,39 @@ fn merge_into_a_record_or_prose_section_passes_every_check() {
             format!("\n## Loose Ends\n\n- Watch the disk\n{WATCH_NOTES}"),
             "essay#Loose Ends",
         ),
+        (
+            &["-i", "lab"],
+            "lab.md",
+            format!(
+                "{LAB}- Watch the disk [created::2026-12-24]\n{WATCH_NOTES}\n{LAB_IDEAS}"
+            ),
+            "lab",
+        ),
+        (
+            &["-i", "lab", "-s", "ideas"],
+            "lab.md",
+            format!(
+                "{LAB}{LAB_IDEAS}\n- Watch the disk [created::2026-12-24]\n{WATCH_NOTES}"
+            ),
+            "lab#Ideas",
+        ),
+        (
+            &["-i", "lab", "-s", "Next Steps"],
+            "lab.md",
+            format!(
+                "{LAB}{LAB_IDEAS}\n## Next Steps\n\n- Watch the disk [created::2026-12-24]\n{WATCH_NOTES}"
+            ),
+            "lab#Next Steps",
+        ),
+        (
+            &["-i", "lab:old"],
+            "lab.md",
+            format!(
+                "{}\n  - Watch the disk\n{deeper_notes}\n{LAB_IDEAS}",
+                LAB.trim_end()
+            ),
+            "lab#^old",
+        ),
     ] {
         let vault = NoteVault::new("bob-task-merge-notes");
         vault.assert_clean();
@@ -1330,12 +1381,16 @@ fn merge_into_a_record_or_prose_section_passes_every_check() {
 }
 
 #[test]
-fn merge_into_a_record_writes_the_title_a_capture_would() {
+fn merge_into_a_note_writes_the_title_a_capture_would() {
     let targets = [
         ("one", "question/disk_life", None),
         ("two", "question/disk_life", Some("Evidence")),
         ("three", "idea/raid", None),
         ("four", "idea/raid", Some("Next Steps")),
+        ("five", "lab", None),
+        ("six", "lab", Some("Ideas")),
+        ("seven", "lab", Some("Next Steps")),
+        ("eight", "lab:old", None),
     ];
     let inbox = "---\ntype: [[area]]\n---\n\n## Tasks\n\n";
     let inbox = targets.iter().fold(inbox.to_string(), |inbox, (id, ..)| {
@@ -1344,20 +1399,21 @@ fn merge_into_a_record_writes_the_title_a_capture_would() {
     for agent in [None, Some("scout")] {
         let merged = NoteVault::new("bob-task-merge-parity-merge");
         let captured = NoteVault::new("bob-task-merge-parity-capture");
-        for (id, record, section) in targets {
+        for (id, note, section) in targets {
             merged.write("inbox.md", &inbox);
             captured.write("inbox.md", &inbox);
             let source = format!("inbox:{id}");
-            let mut args = vec!["task", "merge", "-o", "-i", record];
+            let mut args = vec!["task", "merge", "-o", "-i", note];
             args.extend(section.iter().flat_map(|title| ["-s", *title]));
             args.push(&source);
             assert_exit(&merged.bob(&args, agent), 0);
 
+            let route = note.replace(':', "+");
             let draft = match section {
-                None => format!("@{record} Look at {id}"),
+                None => format!("@{route} Look at {id}"),
                 Some(title) => {
                     let slug = title.to_lowercase().replace(' ', "-");
-                    format!("@{record}\n- #{slug}\n  - Look at {id}")
+                    format!("@{route}\n- #{slug}\n  - Look at {id}")
                 }
             };
             assert_exit(&captured.bob(&["capture", &draft], agent), 0);
@@ -1378,6 +1434,12 @@ fn merge_into_a_record_writes_the_title_a_capture_would() {
         let signed = merged.read("question/disk_life.md");
         assert_eq!(signed.contains("scout* — Look at one\n"), agent.is_some());
         assert!(signed.contains("\n- Look at two\n"), "{signed}");
+        let lab = merged.read("lab.md");
+        assert!(
+            lab.contains("\n- Look at five [created::2026-12-24]\n"),
+            "{lab}"
+        );
+        assert!(lab.contains("\n  - Look at eight\n"), "{lab}");
     }
 }
 
@@ -1427,6 +1489,34 @@ fn merge_into_a_note_reports_the_note_and_its_section() {
     assert_eq!(target["note_kind"], "prose");
     assert_eq!(target["title"], "On disks");
     assert_eq!(target["section"], "Causes");
+    for (into, headline, place) in [
+        (&["-i", "lab"][..], "📓 Lab  lab.md", ["notebook", "", ""]),
+        (
+            &["-i", "lab", "-s", "ideas"],
+            "📓 Lab › Ideas  lab.md",
+            ["section", "Ideas", ""],
+        ),
+        (
+            &["-i", "[[lab#^old]]"],
+            "📓 Lab › ^old  lab.md",
+            ["note_bullet", "", "old"],
+        ),
+    ] {
+        let args = [&["-d"], into, &["inbox:watch"]].concat();
+        let preview = text(vault.merge(&args));
+        assert!(
+            preview.starts_with(&format!(
+                "⤵ Would merge 1 task into {headline}\n"
+            )),
+            "{preview}"
+        );
+        let json = vault.merge_json(&args);
+        let target = &json["merges"][0]["target"];
+        assert_eq!(target["note_kind"], "notebook");
+        assert_eq!(target["title"], "📓 Lab");
+        let field = |name: &str| target[name].as_str().unwrap_or_default();
+        assert_eq!(["kind", "section", "block_id"].map(field), place);
+    }
     let area = vault.merge_json(&[
         "-d",
         "-i",
@@ -1445,6 +1535,7 @@ fn merge_refuses_a_note_that_takes_no_tasks_before_writing() {
     let vault = NoteVault::new("bob-task-merge-note-refusals");
     let paths = [
         "inbox.md",
+        "lab.md",
         "question.md",
         "question/disk_life.md",
         "essay.md",
@@ -1474,7 +1565,17 @@ fn merge_refuses_a_note_that_takes_no_tasks_before_writing() {
         (
             &["-i", "ref/papers/harbor", "-s", "Notes"],
             "merge_note_unsupported",
-            "ref/papers/harbor is a reference note, so a merge cannot add to it; name a task, a record, or a section of an area, project, or prose note",
+            "ref/papers/harbor is a reference note, so a merge cannot add to it; name a task, a record, a notebook, or a section of an area, project, or prose note",
+        ),
+        (
+            &["-i", "lab", "-s", "idea"],
+            "notebook_section_near_miss",
+            "no section `idea` in lab.md — did you mean `#ideas`? Write `#\"Idea\"` to create it",
+        ),
+        (
+            &["-i", "lab:odl"],
+            "notebook_parent_not_found",
+            "no note ^odl in lab.md — did you mean ^old?",
         ),
     ] {
         let args = [&["-f", "json"], into, &["inbox:watch"]].concat();

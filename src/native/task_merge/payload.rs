@@ -27,6 +27,7 @@ use super::{
         task_status_hooks::after_list_marker,
     },
     containers::{self, ResolvedDestination},
+    note_place::is_notebook,
     plain_rows::drop_checkboxes,
     reading::{reading_link, ReadingLink},
     types::{
@@ -96,7 +97,30 @@ fn retirement_refusal(
             context.task_settings,
             context.note_index,
         )
+        .or_else(|| notebook_source_refusal(snapshot, located, block_id))
     })
+}
+
+/// A notebook holds no checkboxes, so a stray task there cannot stay behind
+/// as a cancelled one.
+fn notebook_source_refusal(
+    snapshot: &VaultSnapshot,
+    located: &LocatedTask,
+    block_id: &str,
+) -> Option<MergeError> {
+    if !located.task.status_type.is_open()
+        || !is_notebook(note_contents(snapshot, &located.path).ok()?)
+    {
+        return None;
+    }
+    let route = located.path.with_extension("");
+    let route = route.display();
+    Some(MergeError::new(
+        "notebook_holds_no_tasks",
+        format!(
+            "{route} is a notebook and holds no tasks; move ^{block_id} out first with `bob task move -t NOTE {route}:{block_id}`"
+        ),
+    ))
 }
 
 /// An open project anchor cannot be merged while its project still owns open
@@ -1139,11 +1163,11 @@ fn build_payloads(
             .reading
             .as_ref()
             .map_or(source.prepared.title.as_str(), |reading| &reading.link);
-        let head = destination.place.as_ref().map_or_else(
-            || head.to_string(),
-            |place| place.bullet_text(head, context),
+        let bullet = destination.place.as_ref().map_or_else(
+            || format!("- {head}"),
+            |place| place.bullet_line(head, context),
         );
-        let mut group = format!("{}- {head}{ending}", destination.title_indent);
+        let mut group = format!("{}{bullet}{ending}", destination.title_indent);
         for (fragment, source_unit) in &source.payload.fragments {
             let child_indent = first_fragment_indent(fragment)
                 .unwrap_or_else(|| source_unit.clone());
@@ -1608,7 +1632,8 @@ fn target_task(
             containers::resolve_task(snapshot, locator, context).map(Some)
         }
         super::types::MergeContainer::Section { .. }
-        | super::types::MergeContainer::Note { .. } => Ok(None),
+        | super::types::MergeContainer::Note { .. }
+        | super::types::MergeContainer::NoteBullet(_) => Ok(None),
     }
 }
 

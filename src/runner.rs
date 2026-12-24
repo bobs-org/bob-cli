@@ -294,7 +294,7 @@ const TASK_MEMBERS: &[Member] = &[
     },
     Member {
         name: "merge",
-        about: "Fold tasks into a task, drawer, record, or note section",
+        about: "Fold tasks into a task, drawer, record, notebook, or section",
         leaf: Leaf {
             native_command: NativeCommand::TaskMerge,
             script_command: None,

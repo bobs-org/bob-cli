@@ -6,7 +6,7 @@ Usage: bob task <COMMAND>
 
 Commands:
   archive        Move done and canceled tasks from area and project notes
-  merge          Fold tasks into a task, drawer, record, or note section
+  merge          Fold tasks into a task, drawer, record, notebook, or section
   move           Move open tasks between notes and repair vault links
   reconcile      Reconcile statuses from the Pomodoro ledger and dependencies
   relate         Add or relabel relations between tasks

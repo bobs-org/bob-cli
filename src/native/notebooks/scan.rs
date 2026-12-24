@@ -299,22 +299,8 @@ pub(crate) fn analyze(snapshot: &VaultSnapshot) -> Analysis {
             }
         }
 
-        // Body rules.
-        let body_start = rules::body_start_line(&body);
-        let lines = rules::physical_lines(&body);
-        // body_lines: (line_number, line) for lines at/after body_start.
-        let body_lines: Vec<(usize, &str)> = lines
-            .iter()
-            .enumerate()
-            .filter_map(|(index, line)| {
-                let number = index + 1;
-                if number >= body_start {
-                    Some((number, *line))
-                } else {
-                    None
-                }
-            })
-            .collect();
+        // Body rules. Fenced code holds no notes, sections, or checkboxes.
+        let body_lines = rules::live_lines(&body);
         issues.extend(rules::checkbox_findings(&body_lines));
         issues.extend(rules::duplicate_block_id_findings(&body_lines));
 
@@ -915,11 +901,7 @@ fn analyze_body(
     let mut first_bullet = None;
     let mut first_h2 = None;
     let mut sections: Vec<(usize, String)> = Vec::new();
-    let mut fence = None;
     for (number, line) in body_lines {
-        if rules::track_fence(line, &mut fence) {
-            continue;
-        }
         let trimmed_start = line.trim_start();
         if trimmed_start.starts_with("# ") || trimmed_start == "#" {
             h1_lines.push(*number);
@@ -944,7 +926,6 @@ fn analyze_body(
     // Count notes per region: pre-H2 region + each H2 region.
     // Only column-zero bullets count; nested detail never increments.
     let mut counts: Vec<usize> = vec![0; sections.len() + 1];
-    let mut fence = None;
     // Map line number -> region index.
     let region_for_line = |number: usize| -> usize {
         let mut region = 0;
@@ -956,9 +937,6 @@ fn analyze_body(
         region
     };
     for (number, line) in body_lines {
-        if rules::track_fence(line, &mut fence) {
-            continue;
-        }
         if is_column_bullet(line) {
             // Exclude checkbox lines from note counts? They are errors;
             // still count them as notes so counts stay stable? The contract
@@ -983,11 +961,7 @@ fn analyze_body(
 fn latest_created_date(body_lines: &[(usize, &str)]) -> Option<String> {
     let mut latest: Option<NaiveDate> = None;
     let mut latest_raw: Option<String> = None;
-    let mut fence = None;
     for (_, line) in body_lines {
-        if rules::track_fence(line, &mut fence) {
-            continue;
-        }
         for date in extract_created_dates(line) {
             if latest.is_none_or(|current| date > current) {
                 latest = Some(date);

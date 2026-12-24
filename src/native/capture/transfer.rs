@@ -866,7 +866,7 @@ pub(super) fn plan_explicit_merge(
     use crate::native::{
         task_locator::TaskLocator,
         task_merge::{
-            names_record_or_prose, plan_task_merge_with_selected_freshness,
+            names_taskless_note, plan_task_merge_with_selected_freshness,
             target_is_question, DailyNoteReadState, MergeContext, MergeGesture,
             MergeRelationPolicy, MergeRequest,
         },
@@ -882,9 +882,9 @@ pub(super) fn plan_explicit_merge(
         .to_path_buf();
     let note_index = NoteIndex::from_paths(snapshot.notes.keys().cloned());
     // Section cards and signing cover area and project sections only.
-    if names_record_or_prose(snapshot, &note_index, &target) {
+    if names_taskless_note(snapshot, &note_index, &target) {
         return Err(CaptureError::usage_code(
-            "> cannot add to a record or prose note yet; use `bob task merge -i NOTE -s SECTION`",
+            "> cannot add to a record, notebook, or prose note yet; use `bob task merge -i NOTE -s SECTION`",
             "merge_note_unsupported",
         ));
     }
@@ -957,7 +957,8 @@ pub(super) fn plan_explicit_merge(
             !planner.task_was_created(&target_path, &locator.block_id)
         }
         crate::native::task_merge::MergeContainer::Section { .. }
-        | crate::native::task_merge::MergeContainer::Note { .. } => true,
+        | crate::native::task_merge::MergeContainer::Note { .. }
+        | crate::native::task_merge::MergeContainer::NoteBullet(_) => true,
     };
     let mut plan = plan_task_merge_with_selected_freshness(
         snapshot,
@@ -993,7 +994,10 @@ pub(super) fn plan_explicit_merge(
     // origins. Task and drawer targets render as task_blocks with origins.
     let merge_line_origins = match &merge_request.target {
         crate::native::task_merge::MergeContainer::Section { .. }
-        | crate::native::task_merge::MergeContainer::Note { .. } => Vec::new(),
+        | crate::native::task_merge::MergeContainer::Note { .. }
+        | crate::native::task_merge::MergeContainer::NoteBullet(_) => {
+            Vec::new()
+        }
         _ => plan.merge_line_origins,
     };
     Ok((
