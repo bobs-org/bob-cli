@@ -45,6 +45,7 @@ use crate::native::{
     agent_instructions::{self, AgentInstructions},
     agent_tags,
     capture::list_item_body,
+    done_archive::is_archive_path,
     env as bob_env,
     note_stamp::{classify_note_text, strip_note_stamp, NoteLead},
     note_tasks::{
@@ -57,6 +58,7 @@ use crate::native::{
         wikilink_path_target,
     },
     questions::lookup::{QuestionLookup, RequestQuestion},
+    relation_labels::Prefs,
     task_anatomy::{self, AnatomyRole, AnatomyRow},
     task_answer::answer_lines,
     task_reqs::{self, ReqNode},
@@ -143,8 +145,12 @@ pub(crate) struct Request {
     pub(crate) status_symbol: String,
     /// Why a Blocked task is held; null on every other lane.
     pub(crate) blocked_reason: Option<&'static str>,
-    /// The lane allows dispatch: Ready, Next, or In Progress.
+    /// The lane allows dispatch: Ready, Next, or In Progress. An archived
+    /// task never does.
     pub(crate) eligible: bool,
+    /// The task is in the `done/` archive, where Bob only reads it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) archived: bool,
     /// The request mode: a retired family tag wins over `#agent` even when
     /// it comes second; otherwise the live `#agent` tag, or null.
     pub(crate) mode: Option<&'static str>,
@@ -686,7 +692,12 @@ struct Vault<'a> {
     settings: &'a NoteTaskSettings,
     agents_folder: &'a str,
     machine_routing: MachineRouting,
+    /// The live notes.
     note_index: NoteIndex,
+    /// The notes in `done/`, listed by the first name that no live note has.
+    archive_index: Option<Result<NoteIndex, RequestError>>,
+    /// The relation label journal, read by the first label.
+    label_prefs: Option<Prefs>,
     /// Resolves mail links the way the Gmail watch does: over every note,
     /// not only the live ones.
     mail_resolver: VaultLinkResolver,
@@ -724,6 +735,24 @@ pub(crate) fn live_notes(root: &Path) -> Result<Vec<PathBuf>, RequestError> {
     Ok(paths)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How often this thread listed a `done/` archive for requests.
+    pub(super) static ARCHIVE_LISTINGS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
+/// Index of the notes in the `done/` archive, which [`live_notes`] skips.
+fn archived_notes(root: &Path) -> Result<NoteIndex, RequestError> {
+    #[cfg(test)]
+    ARCHIVE_LISTINGS.with(|count| count.set(count.get() + 1));
+    let paths = task_status_hooks::archived_markdown_files(root)
+        .map_err(|error| RequestError::io(format!("read done/: {error}")))?;
+    Ok(NoteIndex::from_paths(
+        paths.iter().map(|path| relative_of(root, path)),
+    ))
+}
+
 fn relative_of(root: &Path, path: &Path) -> PathBuf {
     path.strip_prefix(root).unwrap_or(path).to_path_buf()
 }
@@ -753,6 +782,8 @@ impl<'a> Vault<'a> {
             note_index: NoteIndex::from_paths(
                 paths.iter().map(|path| relative_of(root, path)),
             ),
+            archive_index: None,
+            label_prefs: None,
             mail_resolver: VaultLinkResolver::new(root),
             mail_notes: HashMap::new(),
             today: bob_env::current_datetime().date(),
@@ -763,6 +794,26 @@ impl<'a> Vault<'a> {
             questions: None,
             warnings: Vec::new(),
         }
+    }
+
+    /// Resolve a note name to a live note or, only when none matches, to one
+    /// in the `done/` archive. Writers never call this: they resolve among
+    /// the live notes alone, so an archived task stays read-only.
+    fn resolve_note(
+        &mut self,
+        from: Option<&Path>,
+        name: &str,
+    ) -> Result<LinkResolution, RequestError> {
+        let live = self.note_index.resolve_detailed(from, name);
+        if live != LinkResolution::Missing {
+            return Ok(live);
+        }
+        let root = self.root;
+        self.archive_index
+            .get_or_insert_with(|| archived_notes(root))
+            .as_ref()
+            .map(|index| index.resolve_detailed(from, name))
+            .map_err(Clone::clone)
     }
 
     /// The question state of `task`, or `None` for any other task. A broken
@@ -946,13 +997,32 @@ pub(crate) fn scan_requests<'a>(
     Ok(RequestScan { requests, warnings })
 }
 
-/// The record for exactly one task named by `locator`, tagged or not.
+/// Which notes a `--task` locator may name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    Live,
+    /// The `done/` archive too, when no live note matches.
+    Archive,
+}
+
+/// The record for exactly one task named by `locator`, tagged or not, live or
+/// archived.
 pub(crate) fn request_for_task<'a>(
     notes: impl Into<Notes<'a>>,
     agents_folder: &str,
     locator: &str,
 ) -> Result<(Request, Vec<String>), RequestError> {
-    located_request(notes.into(), agents_folder, locator, false)
+    located_request(notes.into(), agents_folder, locator, Reach::Archive, false)
+        .map(|(request, _, warnings)| (request, warnings))
+}
+
+/// [`request_for_task`] among the live notes only, for the guarded file reads.
+fn live_request_for_task(
+    notes: Notes<'_>,
+    agents_folder: &str,
+    locator: &str,
+) -> Result<(Request, Vec<String>), RequestError> {
+    located_request(notes, agents_folder, locator, Reach::Live, false)
         .map(|(request, _, warnings)| (request, warnings))
 }
 
@@ -963,13 +1033,14 @@ pub(crate) fn request_with_mail<'a>(
     agents_folder: &str,
     locator: &str,
 ) -> Result<(Request, Vec<MailEntry>, Vec<String>), RequestError> {
-    located_request(notes.into(), agents_folder, locator, true)
+    located_request(notes.into(), agents_folder, locator, Reach::Archive, true)
 }
 
 fn located_request(
     notes: Notes<'_>,
     agents_folder: &str,
     locator: &str,
+    reach: Reach,
     with_mail: bool,
 ) -> Result<(Request, Vec<MailEntry>, Vec<String>), RequestError> {
     let root = notes.root();
@@ -980,8 +1051,11 @@ fn located_request(
         .map_err(|error| RequestError::refused(error.code, error.message))?;
     let mut vault =
         Vault::new(notes, &settings, agents_folder, &paths, routing);
-    let (relative, contents) =
-        read_located_note(notes, &vault.note_index, &parsed)?;
+    let found = match reach {
+        Reach::Live => vault.note_index.resolve_detailed(None, parsed.note()),
+        Reach::Archive => vault.resolve_note(None, parsed.note())?,
+    };
+    let (relative, contents) = read_located_note(notes, found, &parsed)?;
     let note = NoteView::new(&contents, &settings);
     let task = parsed
         .find(&relative, &note, &settings)
@@ -1468,7 +1542,8 @@ pub(crate) fn resolve_task_among<'a>(
     let parsed = ParsedLocator::parse(locator)?;
     let note_index =
         NoteIndex::from_paths(paths.iter().map(|path| relative_of(root, path)));
-    let (relative, contents) = read_located_note(notes, &note_index, &parsed)?;
+    let found = note_index.resolve_detailed(None, parsed.note());
+    let (relative, contents) = read_located_note(notes, found, &parsed)?;
     let (task, scan) = {
         let note = NoteView::new(&contents, settings);
         let task = parsed
@@ -1522,7 +1597,8 @@ pub(crate) fn resolve_guarded_task<'a>(
     let paths = live_notes(root)?;
     let note_index =
         NoteIndex::from_paths(paths.iter().map(|path| relative_of(root, path)));
-    let (relative, contents) = read_located_note(notes, &note_index, &parsed)?;
+    let found = note_index.resolve_detailed(None, parsed.note());
+    let (relative, contents) = read_located_note(notes, found, &parsed)?;
     let path = slash_path(&relative);
     let keyed = matches!(parsed, ParsedLocator::Keyed { .. });
     let stale = |detail: String| RequestError {
@@ -1605,13 +1681,13 @@ fn closed_task(path: &str, task: &NoteTask) -> RequestError {
     )
 }
 
-/// Resolve the locator's note through `note_index` and read it.
+/// Read the note that the locator's name was `found` to mean.
 fn read_located_note(
     notes: Notes<'_>,
-    note_index: &NoteIndex,
+    found: LinkResolution,
     parsed: &ParsedLocator,
 ) -> Result<(PathBuf, String), RequestError> {
-    let relative = match note_index.resolve_detailed(None, parsed.note()) {
+    let relative = match found {
         LinkResolution::Found(path) => path,
         LinkResolution::Ambiguous => {
             return Err(RequestError::refused(
@@ -1884,6 +1960,7 @@ impl Vault<'_> {
     ) -> Request {
         let line = note.line(task.line_index);
         let lane = task_lane(task);
+        let archived = is_archive_path(relative);
         let owned = note.request_rows(task.line_index);
         let links = line_links(line);
         let agent_prefix = format!("{}/", self.agents_folder);
@@ -1936,7 +2013,8 @@ impl Vault<'_> {
             lane: lane.as_str(),
             status_symbol: task.status_symbol.to_string(),
             blocked_reason,
-            eligible: lane.is_eligible(),
+            eligible: lane.is_eligible() && !archived,
+            archived,
             mode: agent_tags::request_mode(line),
             parent_chain,
             machine: self

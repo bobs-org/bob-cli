@@ -1,6 +1,6 @@
 //! Vault-local link facts shared by inline parts and managed relations.
 
-use std::path::Path;
+use std::{collections::HashMap, path::Path};
 
 use serde::Serialize;
 
@@ -10,7 +10,11 @@ use super::{
     Vault,
 };
 use crate::native::{
-    agents::links::agent_link_spans, note_tasks::BlockIdLookup,
+    agents::links::agent_link_spans,
+    done_archive::is_archive_path,
+    note_tasks::BlockIdLookup,
+    relation_labels::{self, relation_label_key, Prefs},
+    task_relations::{parse::relation_entries_by_offset, RelationEntryKind},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -31,6 +35,9 @@ pub(super) struct Target {
     chain_stems: Vec<String>,
     agent_stems: Vec<String>,
     mail: bool,
+    /// The note is in the `done/` archive.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    archived: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -43,6 +50,16 @@ pub(super) struct Relation {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 struct RelationTarget {
     display: String,
+    /// As stored. On a Linked From line it is the other task's label, read
+    /// from that task's side.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    label: Option<String>,
+    /// The one sentence that says what the label means.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    label_description: Option<String>,
+    /// A generated `💬 mentions` entry. It never has a label.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    mention: bool,
     #[serde(flatten)]
     target: Target,
 }
@@ -67,6 +84,8 @@ impl Vault<'_> {
                     return None;
                 }
                 let line = note.line(row.line_index);
+                let mut entries: HashMap<_, _> =
+                    relation_entries_by_offset(line).into_iter().collect();
                 let targets = line_links(line)
                     .into_iter()
                     .filter_map(|link| {
@@ -77,7 +96,20 @@ impl Vault<'_> {
                             raw,
                             link.alias.unwrap_or_default(),
                         )?;
-                        Some(RelationTarget { display, target })
+                        let entry = entries.remove(&link.start);
+                        let mention = entry.as_ref().is_some_and(|entry| {
+                            entry.kind == RelationEntryKind::Mention
+                        });
+                        let label = entry.and_then(|entry| entry.label);
+                        Some(RelationTarget {
+                            display,
+                            label_description: label
+                                .as_deref()
+                                .and_then(|label| self.label_sentence(label)),
+                            label,
+                            mention,
+                            target,
+                        })
                     })
                     .collect();
                 Some(Relation {
@@ -87,6 +119,29 @@ impl Vault<'_> {
                 })
             })
             .collect()
+    }
+
+    /// The sentence for a relation label. The first label reads the journal;
+    /// nothing here scans the vault for the label catalog.
+    fn label_sentence(&mut self, label: &str) -> Option<String> {
+        let root = self.root;
+        let warnings = &mut self.warnings;
+        let prefs = self.label_prefs.get_or_insert_with(|| {
+            match relation_labels::load_prefs(root) {
+                Ok((prefs, found)) => {
+                    warnings.extend(found);
+                    prefs
+                }
+                Err(error) => {
+                    warnings.push(format!(
+                        "relation label descriptions are left out: {error}"
+                    ));
+                    Prefs::default()
+                }
+            }
+        });
+        relation_labels::label_description(prefs, &relation_label_key(label))
+            .map(str::to_owned)
     }
 
     /// A link's display text and target, or `None` for an agent link.
@@ -162,16 +217,23 @@ impl Vault<'_> {
             chain_stems: Vec::new(),
             agent_stems: Vec::new(),
             mail,
+            archived: false,
         };
-        let path = match self.note_index.resolve_detailed(Some(relative), name)
-        {
-            LinkResolution::Found(path) => path,
-            LinkResolution::Ambiguous => {
+        let path = match self.resolve_note(Some(relative), name) {
+            Ok(LinkResolution::Found(path)) => path,
+            Ok(LinkResolution::Ambiguous) => {
                 target.kind = "ambiguous";
                 return target;
             }
-            LinkResolution::Missing => return target,
+            Ok(LinkResolution::Missing) => return target,
+            Err(error) => {
+                if !self.warnings.contains(&error.message) {
+                    self.warnings.push(error.message);
+                }
+                return target;
+            }
         };
+        target.archived = is_archive_path(&path);
         target.mail |= self.is_mail(&path);
         target.path = Some(slash_path(&path));
         target.stem = path

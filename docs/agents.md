@@ -563,6 +563,13 @@ is normalized cleanly (parent traversal, hidden, and out-of-vault paths
 refused); a missing note exits 2 (`task_not_found`), and an out-of-range or
 non-task line exits 2 (`not_a_task`). Neither form writes the vault.
 
+When no live note matches, `-t` also looks in the [`done/` archive](task-archive.md),
+by path or by note name. A live note always wins, even one that no longer has the
+block ID. The record then has `archived: true` and is never eligible, whatever its
+lane. Agents can only read an archived task: the list never shows it, and
+`-n PATH -l N`, [file reads](#guarded-task-image-reads), `anchor`, `bind`, and
+`refuse` see live notes only and answer `task_not_found`.
+
 Each record carries:
 
 | Key | Meaning |
@@ -577,7 +584,8 @@ Each record carries:
 | `intent_digest` | `digest` computed without managed `⚠️ AGENT:` child rows and [filed copies](#refuse) of them, the task's [answer](task-anatomy.md#answer) and its details, the task line's own trailing block ID, and agent links; equals `digest` when the block has none of them |
 | `lane`, `status_symbol` | Lane word and the raw checkbox symbol |
 | `blocked_reason` | For `blocked` only, the [blocked-marks](blocked-marks.md) key: `dep`, `prj`, `awaiting`, `repeat`, `priority`, `date`; `stale` when no reason holds; `unknown` when a `dependsOn` id matches no task |
-| `eligible` | The lane allows dispatch |
+| `eligible` | The lane allows dispatch; always false for an archived task |
+| `archived` | `true` when `-t` found the task in the `done/` archive; otherwise absent |
 | `mode` | `agent` from `#agent`; `agent_plan` or `agent_research` when any retired tag is on the line, even second; otherwise null. Retired values are refusal signals, not launch modes |
 | `parent_chain[]` | The residence note, then each `parent` up to the root: `stem`, `path`, `kind` (`area`, `project`, `notebook`, `album`, `record`, or `note`), `project_name_aliases[]`, frontmatter `sase_project` or null, and, on an area or project note that sets it, [`agent_instructions`](#agent-instructions) |
 | `machine` | Request ownership: `name` is the named machine or default, `source` is `block` or `default`, `known` says whether the name is configured, `owner` is the machine that may write dispatch state, and `owned` says whether that owner is this host. An unknown explicit name falls back to the default owner so only that host writes the refusal row |
@@ -606,7 +614,10 @@ Read `snapshot.relations` for the task's Depends On, Blocks, Links, and
 Linked From lines. Each line carries its authored or generated origin and
 its targets in order. Each target includes display text and the same local
 resolution facts as an inline link, including the lane and agent stems for
-a task. Moved history and legacy Sub-projects lines stay out.
+a task. Moved history and legacy Sub-projects lines stay out. A labelled link
+adds its [`label` and the label's sentence](task-relations.md), and a generated
+Linked From entry for a text mention says `mention: true` instead. Links reach
+tasks in the `done/` archive too, and such a target has `archived: true`.
 
 An embed points to a numbered entry in `snapshot.attachments`. For example,
 a note containing only `![[vid/demo.mp4|400]]` has an embed part pointing

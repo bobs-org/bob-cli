@@ -11,11 +11,10 @@ use sha2::{Digest, Sha256};
 
 use super::super::ownership::MachineRouting;
 use super::{
-    attachments::Attachment, block_digest, image_target, note_tasks,
-    request_for_task, resolve_export_image, resolve_task,
-    task_image_candidates, Notes, Request, RequestError, RequestExport,
-    TaskImageCandidate, DIGEST_LEN, EXIT_STALE_INTENT,
-    MAX_REQUEST_ATTACHMENT_BYTES,
+    attachments::Attachment, block_digest, image_target, live_request_for_task,
+    note_tasks, resolve_export_image, resolve_task, task_image_candidates,
+    Notes, Request, RequestError, RequestExport, TaskImageCandidate,
+    DIGEST_LEN, EXIT_STALE_INTENT, MAX_REQUEST_ATTACHMENT_BYTES,
 };
 
 #[derive(Clone, Copy)]
@@ -63,7 +62,7 @@ impl ExportKind {
             ));
         }
         let (request, warnings) =
-            request_for_task(notes, agents_folder, locator)?;
+            live_request_for_task(notes, agents_folder, locator)?;
         let routing = MachineRouting::load().map_err(|error| {
             RequestError::refused(error.code, error.message)
         })?;
@@ -106,7 +105,7 @@ impl ExportKind {
 
         // A fresh snapshot repeats resolution of every authored spelling,
         // including basename lookups and extensionless Markdown clips.
-        let (after, _) = request_for_task(notes, agents_folder, locator)?;
+        let (after, _) = live_request_for_task(notes, agents_folder, locator)?;
         if after.digest != current {
             return Err(stale_request(&after, &current));
         }

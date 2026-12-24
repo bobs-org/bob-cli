@@ -445,6 +445,25 @@ pub(crate) fn accepted_links_spans(line: &str) -> Option<Vec<BlockLinkSpan>> {
     Some(relevant_spans(line, header.label_end))
 }
 
+/// Every entry of an accepted LINKS or LINKED FROM line, each with the byte
+/// offset of its opening `[[`. Empty for any other line, malformed included.
+pub(crate) fn relation_entries_by_offset(
+    line: &str,
+) -> Vec<(usize, RelationEntry)> {
+    let Some(Ok(header)) = parse_header(line) else {
+        return Vec::new();
+    };
+    let entries = match header.kind {
+        LineKind::Links => parse_links_entries(line, &header),
+        LineKind::LinkedFrom => parse_linked_from_entries(line, &header),
+    };
+    relevant_spans(line, header.label_end)
+        .into_iter()
+        .map(|span| span.open)
+        .zip(entries.unwrap_or_default())
+        .collect()
+}
+
 fn relevant_spans(line: &str, label_end: usize) -> Vec<BlockLinkSpan> {
     block_link_spans(line)
         .into_iter()

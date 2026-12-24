@@ -185,7 +185,7 @@ accept `-f json` and return `ok`; all use `schema_version: 1` except
 | Command | Result |
 | --- | --- |
 | `bob agents requests` | Schema 3: open tasks tagged `#agent`, or a retired `#agent_plan` / `#agent_research` tag, in `requests[]`, plus `warnings[]`. `mode` reports a retired spelling even when `#agent` comes first. Each request includes its `machine`, structured `sase_block` state, the [TODOs](../task-todos.md#json) still in the task as `todo_count` and `todos[]`, and `question`: a [question task's](../questions.md#requests) answer state without its text, or null. `count` includes Blocked tasks. `eligible` counts only Ready, Next, and In Progress tasks. |
-| `bob agents requests -t LOCATOR` or `bob agents requests -n PATH -l N` | Schema 3: one `request` and `warnings[]`. [Targeted lookups](../agents.md#requests) also accept untagged or closed tasks; a closed task has `todo_count` 0. `PATH` is vault-relative and lines start at 1. |
+| `bob agents requests -t LOCATOR` or `bob agents requests -n PATH -l N` | Schema 3: one `request` and `warnings[]`. [Targeted lookups](../agents.md#requests) also accept untagged or closed tasks; a closed task has `todo_count` 0. `-t` also reads a task in the `done/` archive, with `archived: true` and `eligible: false`. `PATH` is vault-relative and lines start at 1. |
 | `bob agents requests -t LOCATOR -f json -m` | Schema 3: one `request`, `warnings[]`, and the saved emails the task links in [`mail[]`](#agent-request-mail). |
 | `bob agents requests -t LOCATOR -f json -a N -e DIGEST` | Schema 3 with one `request`, one bounded `attachment`, and `warnings[]`. Errors also use schema 3. |
 | `bob agents requests -t LOCATOR -f json -i N -e DIGEST` | Schema 3: one `request`, one bounded `image`, and `warnings[]`; errors also use schema 3. |
@@ -264,6 +264,18 @@ to a task adds `locator`, `title`, and `lane`. Its `agent_stems` come from
 the agent links on that task line. Each `relations[].targets[]` item
 contains these same fields plus `display` (alias or note stem) directly
 on the item. Paths and routing facts are local data.
+
+When no live note matches a link, Bob looks in the `done/` archive. A target
+found there has `archived: true`; on any other target the key is absent.
+
+Three more keys can appear on a `links` or `linked-from` target. Each is absent
+when it has nothing to say, and always on a line Bob cannot parse:
+
+| Key | Value |
+| --- | --- |
+| `label` | The [relation label](../task-relations.md) as the line spells it. On `linked-from` it is the other task's label, read from that task's side. |
+| `label_description` | The label's one sentence, when it has one. “It” is the task that holds the link. |
+| `mention` | `true` for a generated `💬 mentions` entry, which never has a `label`. |
 
 Each attachment has `n`, `kind`, lowercase `ext`, `status`, and `owners`
 (distinct `title` or row IDs in source order). Local files can also supply

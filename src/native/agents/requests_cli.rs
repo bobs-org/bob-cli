@@ -52,7 +52,9 @@ pub(crate) fn requests_command() -> ClapCommand {
              excludes Done and Cancelled tasks. Changes that a server has \
              queued count as made, and such a record says queued.\n\n\
              Use --task or --note with --line to report one task, even if \
-             untagged or closed. On the request owner machine, combine \
+             untagged or closed. When no live note matches, --task also \
+             looks in the done/ archive, where a task is only ever read. \
+             On the request owner machine, combine \
              --task, --format json, and --expect with either --attachment-index \
              or --image-index to read one file up to 16 MiB. Add --mail to \
              --task to also read the saved emails that task links. This \
@@ -155,7 +157,7 @@ pub(crate) fn requests_command() -> ClapCommand {
                 .value_name("LOCATOR")
                 .conflicts_with("note")
                 .conflicts_with("line")
-                .help("Report this one task, tagged or not"),
+                .help("Report this one task, tagged or not, live or archived"),
         )
 }
 

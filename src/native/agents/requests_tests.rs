@@ -2062,7 +2062,9 @@ fn relations_follow_owned_managed_lines_and_resolve_like_inline_links() {
     assert_eq!(relations[2]["targets"][0]["kind"], "ambiguous");
     assert_eq!(relations[2]["targets"][1]["mail"], true);
     assert_eq!(relations[2]["targets"][1]["kind"], "note");
-    assert_eq!(relations[3]["targets"], json!([targets[1]]));
+    let mut mentioned = targets[1].clone();
+    mentioned["mention"] = json!(true);
+    assert_eq!(relations[3]["targets"], json!([mentioned]));
     assert_eq!(snapshot["attachments"], json!([]));
 }
 
