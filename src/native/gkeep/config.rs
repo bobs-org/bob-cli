@@ -29,6 +29,7 @@ pub(crate) struct GkeepConfig {
     timeout_secs: u64,
     check_interval: CheckInterval,
     sync: bool,
+    marks: bool,
 }
 
 /// How often an automatic `bob gkeep status -r` may contact Keep.
@@ -214,6 +215,7 @@ impl GkeepConfig {
             timeout_secs,
             check_interval,
             sync: settings.sync.unwrap_or(false),
+            marks: settings.marks.unwrap_or(true),
         })
     }
 
@@ -249,6 +251,12 @@ impl GkeepConfig {
         self.sync
     }
 
+    /// Whether `bob gkeep sync` shows on a note's title how far it has got.
+    /// It does unless `gkeep.marks` is `off`.
+    pub(crate) fn marks(&self) -> bool {
+        self.marks
+    }
+
     /// The command `login` pipes a fresh token into.
     pub(crate) fn token_store_command(&self) -> &str {
         &self.token_store_command
@@ -275,6 +283,7 @@ impl GkeepConfig {
             timeout_secs,
             check_interval: DEFAULT_CHECK_INTERVAL,
             sync: false,
+            marks: true,
         }
     }
 

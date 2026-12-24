@@ -12,6 +12,8 @@ use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use super::marks::Mark;
+
 /// Adapter protocol version spoken over stdin/stdout.
 pub(crate) const ADAPTER_PROTOCOL_VERSION: u8 = 1;
 
@@ -72,9 +74,44 @@ pub(crate) struct KeepNote {
     pub(crate) edited: String,
     #[serde(default)]
     pub(crate) url: Option<String>,
+    /// Bob's own mark on the title. `content` never has it.
+    #[serde(skip)]
+    pub(crate) marked: Option<Marked>,
+}
+
+/// A mark that is on a note's title in Keep.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Marked {
+    mark: Mark,
+    /// The whole title, exactly as Keep has it.
+    title: String,
 }
 
 impl KeepNote {
+    /// The note as it was before Bob marked it. Every note Bob reads comes
+    /// through here, so nothing has to look for marks later.
+    pub(crate) fn without_mark(mut self) -> Self {
+        if let Some((mark, rest)) = Mark::split(&self.content.title) {
+            let rest = rest.to_string();
+            let title = std::mem::replace(&mut self.content.title, rest);
+            self.marked = Some(Marked { mark, title });
+        }
+        self
+    }
+
+    /// Bob's mark on the title in Keep.
+    pub(crate) fn mark(&self) -> Option<&Mark> {
+        self.marked.as_ref().map(|marked| &marked.mark)
+    }
+
+    /// The title exactly as Keep has it, mark included.
+    pub(crate) fn live_title(&self) -> &str {
+        match &self.marked {
+            Some(marked) => &marked.title,
+            None => &self.content.title,
+        }
+    }
+
     /// Every attachment's Keep id, or `None` when any is unknown.
     pub(crate) fn attachment_ids(&self) -> Option<Vec<String>> {
         self.attachments
@@ -220,11 +257,22 @@ impl ArchiveTarget {
     pub(crate) fn for_note(note: &KeepNote) -> Self {
         Self {
             id: note.id.clone(),
-            expect: note.content.clone(),
+            expect: KeepContent {
+                title: note.live_title().to_string(),
+                ..note.content.clone()
+            },
             expect_attachments: note.attachments.len(),
             expect_attachment_ids: note.attachment_ids(),
         }
     }
+}
+
+/// One title the adapter should change, if it still is `expect_title`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct RetitleTarget {
+    pub(crate) id: String,
+    pub(crate) expect_title: String,
+    pub(crate) title: String,
 }
 
 /// The pictures to download from one note.
@@ -258,6 +306,16 @@ pub(crate) struct ArchiveRequest {
     #[serde(flatten)]
     pub(crate) auth: AdapterAuth,
     pub(crate) notes: Vec<ArchiveTarget>,
+}
+
+/// A `retitle` request: change titles that are still as Bob read them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct RetitleRequest {
+    pub(crate) protocol: u8,
+    pub(crate) op: &'static str,
+    #[serde(flatten)]
+    pub(crate) auth: AdapterAuth,
+    pub(crate) notes: Vec<RetitleTarget>,
 }
 
 /// An `exchange` request: trade a sign-in cookie for a master token.
@@ -304,6 +362,39 @@ pub(crate) struct ArchiveResponse {
     pub(crate) ok: bool,
     #[serde(default)]
     pub(crate) results: Vec<ArchiveResult>,
+}
+
+/// One per-note title edit outcome.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub(crate) struct RetitleResult {
+    pub(crate) id: String,
+    pub(crate) status: RetitleStatus,
+    #[serde(default)]
+    pub(crate) detail: Option<String>,
+}
+
+/// What came of one title edit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum RetitleStatus {
+    /// The title in Keep is the new one.
+    Retitled,
+    /// Somebody changed the title first.
+    Changed,
+    /// The note is gone or in the trash.
+    Missing,
+    /// The note is shared, or may be.
+    Shared,
+    /// Keep did not take the new title.
+    Error,
+}
+
+/// A `retitle` success response.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub(crate) struct RetitleResponse {
+    pub(crate) ok: bool,
+    #[serde(default)]
+    pub(crate) results: Vec<RetitleResult>,
 }
 
 /// One attachment's download: a file in `out_dir`, or an error.

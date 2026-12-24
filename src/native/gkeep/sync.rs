@@ -10,6 +10,9 @@
 //! the next run finds the task instead of filing a second one. Only the
 //! `agents.writer` host runs this, and never an agent.
 //!
+//! The title of each note says how far it has got. Those marks are the last
+//! thing a run writes, and nothing but decoration: see [`super::titles`].
+//!
 //! The command is made for cron. It never prompts, a busy moment is not a
 //! failure, and Keep has to be out of reach for a while before a run says so
 //! with its exit code.
@@ -29,15 +32,18 @@ use super::{
     images::Pictures,
     imports::{self, Handoff, ImportEntry, Store},
     ledger::{Journal, JournalEvent, JournalRecord, Ledger},
-    model::KeepNote,
+    marks::{Mark, MarkKind},
+    model::{KeepNote, RetitleResult, RetitleStatus, RetitleTarget},
     plan::{self, NoteState, Plan, PlanAction, PlanOptions, PlannedNote},
     pull,
     render::{display_title, render_note},
-    route::{NoteRoute, Routes},
+    route::Routes,
+    stage::{AgentTask, Progress, Stage, Stages},
     status,
     status_cache::{self, StatusCache},
     sync_report,
     tags::{self, TagProblem, TagProblemKind},
+    titles::{Edit, Titles, Wanted},
     ui, GkeepError, SyncArgs,
 };
 use crate::native::{
@@ -85,8 +91,8 @@ pub(super) enum Standing {
     HandOver,
     /// An interrupted run may have filed it. Only recovery can tell.
     Unsettled,
-    /// An earlier run handed it over, to the task in `dest`.
-    WithAgent { dest: String, handoff: Handoff },
+    /// An earlier run handed it over.
+    WithAgent(AgentTask),
     /// A later run hands it over.
     Waiting(Reason),
     /// It is never handed over the way it is.
@@ -114,6 +120,11 @@ pub(super) struct Outcome {
     pub(super) unverified: Vec<String>,
     pub(super) failures: Failures,
     pub(super) commit: Option<String>,
+    /// Keep id to the mark its title got from this run, or `None` for one
+    /// that lost its mark. A dry run has the ones it would change.
+    pub(super) marked: BTreeMap<String, Option<Mark>>,
+    /// Why some titles are not up to date.
+    pub(super) title_error: Option<GkeepError>,
 }
 
 /// A run that had nothing to answer for and stopped early. It exits 0.
@@ -217,7 +228,7 @@ fn sync(args: &SyncArgs) -> Result<Finished, GkeepError> {
     };
     let history = History::read(&bob_dir)?;
     let routes = Routes::read(&bob_dir, &notes);
-    let candidates = run.candidates(&history, &routes);
+    let candidates = run.candidates(&history, &routes)?;
     // Pictures come first, outside the vault lock. A note that an interrupted
     // run may have filed needs its own as well, in case it did not.
     let pictures = Pictures::download(
@@ -236,6 +247,14 @@ fn sync(args: &SyncArgs) -> Result<Finished, GkeepError> {
     };
     if args.dry_run {
         run.preview(&mut outcome)?;
+        if config.marks() {
+            let edits = run.title_edits(&outcome, &history.journal);
+            outcome.marked = edits
+                .into_iter()
+                .filter(Edit::is_due)
+                .map(|edit| (edit.id, edit.mark))
+                .collect();
+        }
         return Ok(Finished::Done(Box::new(outcome)));
     }
 
@@ -244,20 +263,33 @@ fn sync(args: &SyncArgs) -> Result<Finished, GkeepError> {
     let child_env = ob::child_env();
     let git =
         pull::is_git_worktree(&bob_dir, &child_env)?.then_some(&child_env);
-    if writing.is_empty()
-        && history.unfinished().is_empty()
-        && !run.owes_commit(&history.store, git)?
+    if !writing.is_empty()
+        || !history.unfinished().is_empty()
+        || run.owes_commit(&history.store, git)?
     {
-        return Ok(Finished::Done(Box::new(outcome)));
+        let Some(vault) = wait_for_vault()? else {
+            return Ok(Finished::Skipped(Skipped::busy("vault maintenance")));
+        };
+        run.write_vault(&mut outcome, &history, &writing, git)?;
+        drop(vault);
+        journal(&outcome);
+        // Count again, now that the new tasks are in the vault.
+        record_observation(&config, &notes, &bob_dir, started_at);
     }
-    let Some(vault) = wait_for_vault()? else {
-        return Ok(Finished::Skipped(Skipped::busy("vault maintenance")));
-    };
-    run.write_vault(&mut outcome, &history, &writing, git)?;
-    drop(vault);
-    journal(&outcome);
-    // Count again, now that the new tasks are in the vault.
-    record_observation(&config, &notes, &bob_dir, started_at);
+    // Every task is in the vault and committed by now.
+    if config.marks() {
+        let edits = run.title_edits(&outcome, &history.journal);
+        let updated = run.update_titles(&mut outcome, &edits, |due| {
+            let label = show_progress.then_some("Updating titles in Keep");
+            client.retitle(&creds, due, label)
+        });
+        if let Err(error) = updated {
+            // The status badge shows it, and a rate limit has to be waited
+            // out.
+            StatusCache::record_failure(&config, &error, ui::now_utc());
+            outcome.title_error = Some(error);
+        }
+    }
     Ok(Finished::Done(Box::new(outcome)))
 }
 
@@ -446,23 +478,31 @@ struct Run<'a> {
 
 impl Run<'_> {
     /// The notes this run is about, oldest first, and where each one stands.
-    fn candidates(&self, history: &History, routes: &Routes) -> Vec<Candidate> {
+    fn candidates(
+        &self,
+        history: &History,
+        routes: &Routes,
+    ) -> Result<Vec<Candidate>, GkeepError> {
         let options = PlanOptions {
             ids: self.args.id.clone(),
             ..PlanOptions::default()
         };
-        plan::classify_with_imports(
+        let plan = plan::classify_with_imports(
             self.notes,
             &history.ledger,
             &history.journal,
             &history.store,
             &options,
-        )
-        .notes
-        .into_iter()
-        .filter_map(|mut planned| {
-            let route = routes.of(&planned.note.id);
-            let standing = self.standing(&planned.note, route, history)?;
+        );
+        let stages = Stages::read(
+            self.bob_dir,
+            plan.notes.iter().map(|planned| &planned.note),
+            routes,
+            &history.store,
+        )?;
+        let candidates = plan.notes.into_iter().filter_map(|mut planned| {
+            let stage = stages.of(&planned.note.id);
+            let standing = self.standing(&planned.note, stage, history)?;
             // A sync has its own idea of what is new.
             if matches!(standing, Standing::HandOver | Standing::Unsettled) {
                 planned.state = NoteState::New;
@@ -470,39 +510,46 @@ impl Run<'_> {
                 planned.skip_reason = None;
             }
             Some(Candidate { planned, standing })
-        })
-        .collect()
+        });
+        Ok(candidates.collect())
     }
 
-    /// Where `note` stands, or `None` when it does not ask for an agent.
+    /// Where `note` stands, or `None` when it has nothing to do with agents.
     fn standing(
         &self,
         note: &KeepNote,
-        route: &NoteRoute,
+        stage: Option<&Stage>,
         history: &History,
     ) -> Option<Standing> {
         let held =
             |code, text: &str| Some(Standing::Held(Reason::new(code, text)));
-        let agent = tags::read(note).agent();
-        if !agent || matches!(route, NoteRoute::Plain { .. }) {
-            // Only a note named with `-i` needs to hear why nothing happens.
-            let missing = if agent {
-                "#sase needs #+project"
-            } else {
-                "no #sase tag"
-            };
-            return (!self.args.id.is_empty())
-                .then(|| held("not_tagged", missing))
-                .flatten();
-        }
-        if let Some((entry, handoff)) =
-            imports::handoff_of(&history.store, &note.id)
-        {
-            return Some(Standing::WithAgent {
-                dest: entry.path.clone(),
-                handoff: handoff.clone(),
-            });
-        }
+        // A half-typed tag is not a problem yet.
+        let quiet = status_cache::parse_utc(&note.edited)
+            .is_some_and(|edited| self.started_at - edited >= QUIET);
+        let mark = note.mark().map(Mark::kind);
+        let stage = match stage {
+            Some(Stage::WithAgent(task)) => {
+                return Some(Standing::WithAgent(task.clone()));
+            }
+            Some(stage) => stage,
+            None => {
+                // Bryan gave up on the tags that Bob complained about.
+                let outdated = quiet
+                    && !note.shared
+                    && !note.pinned
+                    && mark == Some(MarkKind::Problem);
+                let missing = if tags::read(note).agent() {
+                    "#sase needs #+project"
+                } else {
+                    "no #sase tag"
+                };
+                // Otherwise only a note named with `-i` needs to hear why
+                // nothing happens.
+                return (outdated || !self.args.id.is_empty())
+                    .then(|| held("not_tagged", missing))
+                    .flatten();
+            }
+        };
         if note.shared {
             return held("shared", "shared notes never start an agent");
         }
@@ -512,7 +559,8 @@ impl Run<'_> {
         if note.archived {
             return held("archived", "archived");
         }
-        if is_marked(note) {
+        // Without a receipt, such a note is a copy or the vault is behind.
+        if mark.is_some_and(MarkKind::needs_receipt) {
             return held("marked", "its title starts with one of Bob's marks");
         }
         if history
@@ -526,9 +574,6 @@ impl Run<'_> {
         {
             return Some(Standing::Unsettled);
         }
-        // A half-typed tag is not a problem yet, so this comes first.
-        let quiet = status_cache::parse_utc(&note.edited)
-            .is_some_and(|edited| self.started_at - edited >= QUIET);
         if !quiet {
             return Some(Standing::Waiting(Reason::new(
                 "recent_edit",
@@ -542,9 +587,9 @@ impl Run<'_> {
                 "add #agent in Obsidian",
             )));
         }
-        Some(match route {
-            NoteRoute::Problem(problem) => Standing::Problem(problem.clone()),
-            NoteRoute::Plain { .. } | NoteRoute::To(_) => Standing::HandOver,
+        Some(match stage {
+            Stage::Problem(problem) => Standing::Problem(problem.clone()),
+            Stage::Waiting | Stage::WithAgent(_) => Standing::HandOver,
         })
     }
 
@@ -640,7 +685,7 @@ impl Run<'_> {
         }
         let history = History::with_store(self.bob_dir, recovery.store)?;
         outcome.routes = Routes::read(self.bob_dir, self.notes);
-        outcome.candidates = self.candidates(&history, &outcome.routes);
+        outcome.candidates = self.candidates(&history, &outcome.routes)?;
 
         // A picture is in the vault before the task that shows it. Dropping
         // this guard removes the ones no task shows in the end.
@@ -740,9 +785,143 @@ impl Run<'_> {
         });
         Ok(items.collect())
     }
+
+    /// The titles that do not say how far their notes have got.
+    fn title_edits(&self, outcome: &Outcome, journal: &Journal) -> Vec<Edit> {
+        let mut titles = Titles::read(journal);
+        outcome
+            .candidates
+            .iter()
+            .filter_map(|candidate| {
+                let wanted = self.wanted_mark(outcome, candidate);
+                titles.edit(&candidate.planned.note, &wanted)
+            })
+            .collect()
+    }
+
+    /// The mark that says how far a note has got, as far as this run knows.
+    fn wanted_mark(&self, outcome: &Outcome, candidate: &Candidate) -> Wanted {
+        let note = &candidate.planned.note;
+        // Everybody would see a mark on a shared note.
+        if note.shared || outcome.failures.of(&note.id).is_some() {
+            return Wanted::AsIs;
+        }
+        let queued = |handoff: &Handoff| {
+            status_cache::parse_utc(&handoff.at).and_then(Mark::queued)
+        };
+        let mark = if let Some(item) = outcome.written_for(&note.id) {
+            item.handoff.as_ref().and_then(queued)
+        } else {
+            match &candidate.standing {
+                Standing::WithAgent(task) => match &task.progress {
+                    Progress::Queued => queued(&task.handoff),
+                    Progress::Launched(launch) => {
+                        let elsewhere = launch.elsewhere(self.machine);
+                        Mark::launched(&launch.agent, elsewhere, launch.at)
+                    }
+                    Progress::Refused { reason, .. } => Mark::refused(reason),
+                    Progress::Withdrawn(_) => None,
+                },
+                Standing::Problem(problem) => Mark::problem(&problem.title),
+                // Its tags work, or it has none any more.
+                Standing::Waiting(Reason { code: "image", .. })
+                | Standing::Held(Reason {
+                    code: "not_tagged", ..
+                }) => return Wanted::NoProblem,
+                _ => None,
+            }
+        };
+        mark.map_or(Wanted::AsIs, Wanted::Mark)
+    }
+
+    /// Make `edits` through `retitle`, and journal the ones that Keep took. A
+    /// title that was changed meanwhile, or a note that is gone or shared by
+    /// now, is left alone.
+    fn update_titles(
+        &self,
+        outcome: &mut Outcome,
+        edits: &[Edit],
+        retitle: impl FnOnce(
+            Vec<RetitleTarget>,
+        ) -> Result<Vec<RetitleResult>, GkeepError>,
+    ) -> Result<(), GkeepError> {
+        let due: Vec<RetitleTarget> = edits
+            .iter()
+            .filter(|edit| edit.is_due())
+            .map(Edit::target)
+            .collect();
+        let results = if due.is_empty() {
+            Vec::new()
+        } else {
+            retitle(due)?
+        };
+        let status =
+            |edit: &Edit| results.iter().find(|result| result.id == edit.id);
+        let taken: Vec<&Edit> = edits
+            .iter()
+            .filter(|edit| {
+                !edit.is_due()
+                    || status(edit).is_some_and(|result| {
+                        result.status == RetitleStatus::Retitled
+                    })
+            })
+            .collect();
+        batch::fail_if_injected("BOB_GKEEP_TEST_FAIL_AFTER_RETITLE", "")?;
+        let ts = pull::current_ts();
+        let records: Vec<JournalRecord> = taken
+            .iter()
+            .filter_map(|edit| {
+                let candidate = outcome.candidate(&edit.id)?;
+                let path = outcome.task_note(candidate).unwrap_or_default();
+                Some(edit.record(&ts, &candidate.planned.note, path))
+            })
+            .collect();
+        append_journal(&records);
+        for edit in taken.into_iter().filter(|edit| edit.is_due()) {
+            outcome.marked.insert(edit.id.clone(), edit.mark.clone());
+        }
+        let refused: Vec<&RetitleResult> = results
+            .iter()
+            .filter(|result| result.status == RetitleStatus::Error)
+            .collect();
+        let Some(first) = refused.first() else {
+            return Ok(());
+        };
+        let detail = first.detail.as_deref().unwrap_or("no reason given");
+        let titles = match refused.len() {
+            1 => "1 title".to_string(),
+            count => format!("{count} titles"),
+        };
+        Err(GkeepError::runtime(
+            "retitle",
+            format!("Keep did not take {titles}: {detail}"),
+        )
+        .with_hint("`gkeep.marks: off` in the config turns title marks off"))
+    }
 }
 
 impl Outcome {
+    /// The task this run wrote for a note, or would write.
+    pub(super) fn written_for(&self, id: &str) -> Option<&WriteItem> {
+        self.written.iter().find(|item| item.note.id == id)
+    }
+
+    fn candidate(&self, id: &str) -> Option<&Candidate> {
+        self.candidates
+            .iter()
+            .find(|candidate| candidate.planned.note.id == id)
+    }
+
+    /// The vault note that has the task of `candidate`.
+    fn task_note(&self, candidate: &Candidate) -> Option<String> {
+        let id = &candidate.planned.note.id;
+        match (self.written_for(id), &candidate.standing) {
+            (Some(item), _) => Some(item.dest.clone()),
+            (None, Standing::WithAgent(task)) => Some(task.note.clone()),
+            (None, _) => None,
+        }
+    }
+
     /// The notes to file, by destination, oldest first within each. A note an
     /// earlier failure holds back is left out and recorded.
     fn by_destination(&mut self) -> BTreeMap<String, Vec<PlannedNote>> {
@@ -842,20 +1021,8 @@ fn to_write(
     }
 }
 
-/// Whether the title starts the way Bob marks a note that has a task. Without
-/// a receipt it is a copy, or the vault has not caught up.
-fn is_marked(note: &KeepNote) -> bool {
-    let title = display_title(note);
-    ["⏳ Queued ", "🤖 "]
-        .iter()
-        .any(|mark| title.starts_with(mark))
-}
-
 /// Journal the new tasks. The receipts are the real record.
 fn journal(outcome: &Outcome) {
-    if outcome.written.is_empty() {
-        return;
-    }
     let ts = pull::current_ts();
     let records: Vec<JournalRecord> = outcome
         .written
@@ -870,7 +1037,15 @@ fn journal(outcome: &Outcome) {
             )
         })
         .collect();
-    if let Err(error) = Journal::append(&pull::journal_path(), &records) {
+    append_journal(&records);
+}
+
+/// The journal is this host's memory. Losing a line of it is no failure.
+fn append_journal(records: &[JournalRecord]) {
+    if records.is_empty() {
+        return;
+    }
+    if let Err(error) = Journal::append(&pull::journal_path(), records) {
         ui::warn(&format!("append the gkeep journal: {error}"));
     }
 }

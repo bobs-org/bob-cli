@@ -23,11 +23,10 @@ use super::{
     },
     ledger,
     model::KeepNote,
-    render::encode_source_url,
     GkeepError,
 };
 use crate::native::{
-    agent_tags, capture, collect_done, env as bob_env, note_tasks, ob,
+    agent_tags, capture, env as bob_env, note_tasks, ob,
     task_settle::SettleContext,
 };
 
@@ -811,26 +810,16 @@ fn handed_over(
     bob_dir: &Path,
     file: &TransactionFile,
 ) -> Result<bool, GkeepError> {
-    let tasks: Vec<(&str, String)> = file
+    let tasks: Vec<_> = file
         .entries
         .iter()
         .filter(|entry| entry.state == EntryState::Prepared)
-        .filter_map(|entry| {
-            let handoff = entry.handoff.as_ref()?;
-            let link = format!("]({} ", encode_source_url(entry.url.as_ref()?));
-            Some((handoff.block_id.as_str(), link))
-        })
+        .filter_map(ImportEntry::task_key)
         .collect();
     if tasks.is_empty() {
         return Ok(false);
     }
-    ledger::any_line(bob_dir, |line| {
-        tasks.iter().any(|(block_id, link)| {
-            line.contains(link.as_str())
-                && collect_done::trailing_block_id_in_line(line).as_deref()
-                    == Some(block_id)
-        })
-    })
+    ledger::any_line(bob_dir, |line| tasks.iter().any(|key| key.is_on(line)))
     .map_err(|error| {
         GkeepError::runtime(
             "vault",

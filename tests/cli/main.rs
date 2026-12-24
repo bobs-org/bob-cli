@@ -33,6 +33,7 @@ mod gap_notes_check;
 mod gap_notes_join;
 mod gap_notes_offer;
 mod gap_notes_sync;
+mod gkeep_queue;
 mod help;
 mod help_options;
 mod highlights;

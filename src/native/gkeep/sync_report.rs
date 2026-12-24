@@ -1,13 +1,16 @@
 //! What `bob gkeep sync` prints.
 
+use chrono::SecondsFormat;
 use serde_json::{json, Value};
 
 use super::{
     batch::{self, WriteItem},
     imports::Handoff,
+    marks::{self, Mark},
     model::note_ref,
     pull,
     render::display_title,
+    stage::{AgentTask, Launch, Progress},
     sync::{Candidate, Outcome, Reason, Skipped, Standing},
     tags::TagProblem,
     ui, GkeepError, SyncArgs,
@@ -16,6 +19,7 @@ use crate::native::{
     note_tasks::{self, NoteTaskSettings},
     style::{self, Styler},
     task_todos::block_todo_count,
+    vault_sync::hostname_slug,
 };
 
 const HEADLINE: &str = "Google Keep → agents";
@@ -28,10 +32,8 @@ enum Verdict<'a> {
         dest: String,
         detail: String,
     },
-    WithAgent {
-        dest: &'a str,
-        handoff: &'a Handoff,
-    },
+    /// An earlier run handed it over.
+    WithAgent(&'a AgentTask),
     Waiting(Reason),
     Held(&'a Reason),
     Problem(&'a TagProblem),
@@ -43,7 +45,12 @@ impl Verdict<'_> {
         match self {
             Self::HandedOver(_) => "handed_over",
             Self::Failed { .. } => "failed",
-            Self::WithAgent { .. } => "with_agent",
+            Self::WithAgent(task) => match task.progress {
+                Progress::Queued => "queued",
+                Progress::Launched(_) => "launched",
+                Progress::Refused { .. } => "refused",
+                Progress::Withdrawn(_) => "withdrawn",
+            },
             Self::Waiting(_) => "waiting",
             Self::Held(_) => "held",
             Self::Problem(_) => "problem",
@@ -57,6 +64,9 @@ struct Row<'a> {
     verdict: Verdict<'a>,
     /// Unfinished TODOs in a task this run wrote.
     todos: usize,
+    /// The mark this run changed the title to, or `None` inside for a mark
+    /// it took off.
+    marked: Option<&'a Option<Mark>>,
 }
 
 struct Report<'a> {
@@ -104,6 +114,11 @@ pub(super) fn print(args: &SyncArgs, outcome: &Outcome) -> i32 {
     for error in outcome.failures.errors() {
         ui::report_error("sync", error, "human");
     }
+    if let Some(error) = &outcome.title_error
+        && !retries(error)
+    {
+        ui::report_error("sync", error, "human");
+    }
     for id in &outcome.unverified {
         eprintln!("bob gkeep sync: verification failed for {id}");
     }
@@ -125,7 +140,7 @@ impl<'a> Row<'a> {
         settings: &NoteTaskSettings,
     ) -> Self {
         let id = &candidate.planned.note.id;
-        let written = outcome.written.iter().find(|item| item.note.id == *id);
+        let written = outcome.written_for(id);
         let verdict = if let Some((dest, error)) = outcome.failures.of(id) {
             Verdict::Failed {
                 dest: dest.clone(),
@@ -148,9 +163,7 @@ impl<'a> Row<'a> {
                     text: "an interrupted run has to be settled first"
                         .to_string(),
                 }),
-                Standing::WithAgent { dest, handoff } => {
-                    Verdict::WithAgent { dest, handoff }
-                }
+                Standing::WithAgent(task) => Verdict::WithAgent(task),
                 Standing::Waiting(reason) => Verdict::Waiting(reason.clone()),
                 Standing::Held(reason) => Verdict::Held(reason),
                 Standing::Problem(problem) => Verdict::Problem(problem),
@@ -166,7 +179,26 @@ impl<'a> Row<'a> {
             candidate,
             verdict,
             todos,
+            marked: outcome.marked.get(id),
         }
+    }
+
+    /// Bob's mark on the title when the run is over.
+    fn mark(&self) -> Option<&Mark> {
+        match self.marked {
+            Some(mark) => mark.as_ref(),
+            None => self.candidate.planned.note.mark(),
+        }
+    }
+
+    /// Whether the row says nothing new. A note that is with its agent is old
+    /// news once its title says so.
+    fn is_old_news(&self) -> bool {
+        let Verdict::WithAgent(task) = &self.verdict else {
+            return false;
+        };
+        self.marked.is_none()
+            && !matches!(task.progress, Progress::Refused { .. })
     }
 }
 
@@ -178,6 +210,13 @@ impl Report<'_> {
             .count()
     }
 
+    /// The rows to print. Asking for a note with `-i` shows it either way.
+    fn shown(&self) -> impl Iterator<Item = &Row<'_>> {
+        self.rows
+            .iter()
+            .filter(|row| !self.args.id.is_empty() || !row.is_old_news())
+    }
+
     fn exit_code(&self) -> i32 {
         let failures = self.outcome.failures.errors();
         let unread = i32::from(!self.outcome.unverified.is_empty());
@@ -186,9 +225,15 @@ impl Report<'_> {
             .max()
             .unwrap_or(0)
             .max(unread)
+            .max(i32::from(
+                self.outcome
+                    .title_error
+                    .as_ref()
+                    .is_some_and(|error| !retries(error)),
+            ))
     }
 
-    /// `1 handed over · 1 needs a fix`.
+    /// `1 handed over · 1 launched · 1 needs a fix`.
     fn headline(&self) -> String {
         let handed = if self.args.dry_run {
             "to hand over"
@@ -201,13 +246,27 @@ impl Report<'_> {
         } else {
             "need a fix"
         };
+        let shown = |state: &str| {
+            self.shown()
+                .filter(|row| row.verdict.state() == state)
+                .count()
+        };
         let parts: Vec<String> = [
             (self.count("handed_over"), handed),
             (self.count("failed"), "failed"),
+            (shown("queued"), "queued"),
+            (shown("launched"), "launched"),
+            (self.count("refused"), "not launched"),
             (problems, fix),
             (self.count("waiting"), "waiting"),
             (self.count("held"), "left alone"),
-            (self.count("with_agent"), "already with an agent"),
+            (self.count("withdrawn"), "withdrawn"),
+            (
+                self.count("queued") + self.count("launched")
+                    - shown("queued")
+                    - shown("launched"),
+                "already with an agent",
+            ),
         ]
         .into_iter()
         .filter(|(count, _)| *count > 0)
@@ -224,14 +283,8 @@ impl Report<'_> {
         let styler = Styler::detect();
         let prefix = if self.args.dry_run { "[dry-run] " } else { "" };
         println!("{prefix}{HEADLINE} · {}", self.headline());
-        // A note that is with its agent is old news, unless it was asked for.
         let shown: Vec<(&Row, String)> = self
-            .rows
-            .iter()
-            .filter(|row| {
-                !matches!(row.verdict, Verdict::WithAgent { .. })
-                    || !self.args.id.is_empty()
-            })
+            .shown()
             .map(|row| (row, pull::truncate_title(&self.title(row))))
             .collect();
         let width = shown
@@ -246,16 +299,30 @@ impl Report<'_> {
             let title = style::pad_right(&title, width);
             let detail = self.detail(row, &styler);
             // An emoji is two columns wide, so the other glyphs get a space.
+            let quiet = || format!("{} ", styler.dim("·"));
             let glyph = match &row.verdict {
                 Verdict::HandedOver(_) => "⏳".to_string(),
                 Verdict::Problem(_) => "⚠️".to_string(),
-                Verdict::WithAgent { .. } => "🤖".to_string(),
+                Verdict::WithAgent(task) => match task.progress {
+                    Progress::Queued => "⏳".to_string(),
+                    Progress::Launched(_) => "🤖".to_string(),
+                    Progress::Refused { .. } => "⚠️".to_string(),
+                    Progress::Withdrawn(_) => quiet(),
+                },
                 Verdict::Failed { .. } => format!("{} ", styler.red("✗")),
-                Verdict::Waiting(_) | Verdict::Held(_) => {
-                    format!("{} ", styler.dim("·"))
-                }
+                Verdict::Waiting(_) | Verdict::Held(_) => quiet(),
             };
             println!("  {glyph} {title}   {detail}");
+        }
+        if let Some(error) = &self.outcome.title_error
+            && retries(error)
+        {
+            let line = format!(
+                "Titles in Keep are not up to date: {} · the next sync \
+                 retries",
+                error.message()
+            );
+            println!("\n{}", styler.dim(&line));
         }
         if !self.args.dry_run {
             return;
@@ -279,7 +346,7 @@ impl Report<'_> {
     }
 
     fn detail(&self, row: &Row, styler: &Styler) -> String {
-        match &row.verdict {
+        let mut detail = match &row.verdict {
             Verdict::HandedOver(item) => {
                 let mut detail =
                     item.handoff.as_ref().map_or_else(String::new, |handoff| {
@@ -296,15 +363,29 @@ impl Report<'_> {
             Verdict::Failed { dest, .. } => {
                 format!("NOT written to {dest} · the next sync retries")
             }
-            Verdict::WithAgent { dest, handoff } => {
-                place(dest, handoff, styler)
-            }
+            Verdict::WithAgent(task) => match &task.progress {
+                Progress::Queued => place(&task.note, &task.handoff, styler),
+                Progress::Launched(launch) => started(launch),
+                Progress::Refused { reason, fix } => {
+                    let fix = fix.iter().map(String::as_str);
+                    let parts: Vec<&str> =
+                        [reason.as_str()].into_iter().chain(fix).collect();
+                    format!("Not launched: {}", parts.join(" · "))
+                }
+                Progress::Withdrawn(withdrawal) => {
+                    styler.dim(withdrawal.describe().1)
+                }
+            },
             Verdict::Waiting(reason) => styler.dim(&reason.text),
             Verdict::Held(reason) => styler.dim(&reason.text),
             Verdict::Problem(problem) => {
                 format!("{} · {}", problem.title, problem.hint)
             }
+        };
+        if row.marked == Some(&None) {
+            detail.push_str(&styler.dim(" · mark taken off"));
         }
+        detail
     }
 
     fn json(&self, ok: bool) -> Value {
@@ -319,11 +400,15 @@ impl Report<'_> {
                 .iter()
                 .map(|row| self.note_json(row))
                 .collect::<Vec<_>>(),
+            "title_error": self.outcome.title_error.as_ref().map(error_json),
             "markdown": (!self.outcome.written.is_empty())
                 .then(|| batch::joined_markdown(&self.outcome.written)),
             "summary": {
                 "handed_over": self.count("handed_over"),
-                "with_agent": self.count("with_agent"),
+                "queued": self.count("queued"),
+                "launched": self.count("launched"),
+                "refused": self.count("refused"),
+                "withdrawn": self.count("withdrawn"),
                 "waiting": self.count("waiting"),
                 "held": self.count("held"),
                 "problems": self.count("problem"),
@@ -343,6 +428,8 @@ impl Report<'_> {
             "ref": note_ref(&note.id),
             "title": self.title(row),
             "state": row.verdict.state(),
+            "mark": row.mark().map(Mark::text),
+            "mark_changed": row.marked.is_some(),
         });
         match &row.verdict {
             Verdict::HandedOver(item) => {
@@ -353,8 +440,27 @@ impl Report<'_> {
                     .pictures
                     .json(&row.candidate.planned, self.args.dry_run);
             }
-            Verdict::WithAgent { dest, handoff } => {
-                add_task(&mut value, dest, Some(handoff));
+            Verdict::WithAgent(task) => {
+                add_task(&mut value, &task.note, Some(&task.handoff));
+                match &task.progress {
+                    Progress::Queued => {}
+                    Progress::Launched(launch) => {
+                        value["agent"] = json!(launch.agent);
+                        value["launched_at"] = json!(launch
+                            .at
+                            .to_rfc3339_opts(SecondsFormat::Secs, true));
+                        value["launched_on"] = json!(launch.machine);
+                    }
+                    Progress::Refused { reason, fix } => {
+                        value["detail"] = json!(reason);
+                        value["hint"] = json!(fix);
+                    }
+                    Progress::Withdrawn(withdrawal) => {
+                        let (code, text) = withdrawal.describe();
+                        value["reason"] = json!(code);
+                        value["detail"] = json!(text);
+                    }
+                }
             }
             Verdict::Failed { dest, detail } => {
                 value["destination"] = json!(dest);
@@ -376,6 +482,21 @@ fn place(dest: &str, handoff: &Handoff, styler: &Styler) -> String {
         styler.cyan(&format!("{note}#^{}", handoff.block_id)),
         handoff.machine
     )
+}
+
+/// `tailnet-3p @apollo · Dec 23 20:14`. The machine is left out here at home.
+fn started(launch: &Launch) -> String {
+    let machine = launch
+        .elsewhere(&hostname_slug())
+        .map(|machine| format!(" @{machine}"))
+        .unwrap_or_default();
+    format!("{}{machine} · {}", launch.agent, marks::clock(launch.at))
+}
+
+/// Whether the next sync can do better on its own. A title is only
+/// decoration, so an outage is no failure.
+fn retries(error: &GkeepError) -> bool {
+    matches!(error.kind(), "network" | "timeout" | "rate_limit")
 }
 
 fn add_task(value: &mut Value, dest: &str, handoff: Option<&Handoff>) {

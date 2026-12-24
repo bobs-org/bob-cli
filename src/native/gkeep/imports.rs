@@ -33,8 +33,10 @@ use std::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use super::render::encode_source_url;
 use crate::native::{
-    capture_block_ids::is_valid_block_id, vault_git::IgnoreQuiet,
+    capture_block_ids::is_valid_block_id,
+    collect_done::trailing_block_id_in_line, vault_git::IgnoreQuiet,
 };
 
 /// Import-store schema version.
@@ -96,6 +98,21 @@ pub(super) struct Handoff {
     pub(super) at: String,
 }
 
+/// What tells a handed-over task from every other line in the vault, wherever
+/// it moves: its block ID, with the note's 💡 link on the same line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct TaskKey<'a> {
+    block_id: &'a str,
+    link: String,
+}
+
+impl TaskKey<'_> {
+    pub(super) fn is_on(&self, line: &str) -> bool {
+        line.contains(&self.link)
+            && trailing_block_id_in_line(line).as_deref() == Some(self.block_id)
+    }
+}
+
 /// One import entry: prepared (with intended block) or verified receipt.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct ImportEntry {
@@ -123,6 +140,15 @@ pub(super) struct ImportEntry {
 }
 
 impl ImportEntry {
+    /// How to find the task this entry handed over. `None` for any other
+    /// import, and for a note without a URL.
+    pub(super) fn task_key(&self) -> Option<TaskKey<'_>> {
+        Some(TaskKey {
+            block_id: &self.handoff.as_ref()?.block_id,
+            link: format!("]({} ", encode_source_url(self.url.as_ref()?)),
+        })
+    }
+
     /// The vault copies this import made, as `(path, sha256)`.
     pub(super) fn copies(&self) -> impl Iterator<Item = (&str, &str)> {
         self.attachments

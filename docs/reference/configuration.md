@@ -362,6 +362,7 @@ Flag, key, then default. See [Meeting notes](../meeting-notes.md).
 | `gkeep.timeout_secs` | Positive integer | `300` | Adapter timeout in seconds. |
 | `gkeep.check_interval` | `Nm` or `Nh` from `5m` to `24h`, or `off` (or `false`) | `30m` | Cache age at which `bob gkeep status -r` re-checks Keep; `off` stops automatic checks. |
 | `gkeep.sync` | `off` or `on` | `off` | Whether `bob gkeep sync` hands `#sase` notes to agents. |
+| `gkeep.marks` | `off` or `on` | `on` | Whether `sync` puts [marks on titles](../gkeep.md#title-marks). |
 
 `BOB_GKEEP_ADAPTER` replaces the adapter. See the
 [Google Keep contract](../gkeep.md#configuration).
@@ -501,7 +502,7 @@ on whitespace without shell quoting.
 | `BOB_VAULT_SYNC_STATE_FILE` | `$XDG_STATE_HOME/bob-cli/vault-sync.json`, else `$HOME/.local/state/bob-cli/vault-sync.json` | Vault-sync status JSON path. |
 | `BOB_CLI_USE_SCRIPT` | Native Rust path | Exact value `1` selects an embedded shell compatibility implementation where supported. See [compatibility shims](compatibility.md#compatibility-shims). |
 | `BOB_MAX_THREADS` | One per CPU | Positive integer caps parallel scan workers, including the `bob ref scan --jobs` default. |
-| `BOB_PROGRESS` | Progress only on TTY stderr | Exact `1` also enables progress on non-TTY stderr, including `bob ref create` fetch/capture/compose and `bob gkeep` spinners. Non-TTY progress uses lines; TTY spinners still redraw. |
+| `BOB_PROGRESS` | Progress only on TTY stderr | Exact `1` also enables progress on non-TTY stderr, including `bob ref create` fetch/capture/compose and `bob gkeep` spinners. Non-TTY progress uses lines. |
 | `BOB_RUN_RECEIPT` | No receipt | JSON receipt path with an existing parent directory, for every command including script-backed commands and quiet-EPIPE exit 0: `{"schema_version":1,"exit_code":N,"finished_at":"<RFC3339>"}`. Writes atomically through a same-directory temporary file. Failure warns once on stderr without changing the exit code. Panic and unhandled signals produce no receipt. |
 
 ### Capture and query adapters
@@ -556,7 +557,7 @@ See [capture command reference](cli/capture.md) and
 | `BOB_GMAIL_CONSENT_SECS` | 600 seconds | Positive integer override for the interactive Google consent window. |
 | `BOB_GMAIL_GOG` | `gmail.gog`, then `gog` on `PATH`, then `~/.local/bin/gog`, `/opt/homebrew/bin/gog`, `/usr/local/bin/gog` | Highest-priority executable override for `bob gmail`; tests point this at a fake. Must be gog ≥ v0.44.0. |
 | `BOB_GMAIL_KICK` | Eligible capture starts the background linker | Exact values `off`, `0`, or `false` suppress both enqueue and worker launch. URLs remain available to explicit `bob gmail link` runs. |
-| `BOB_GMAIL_LINK_WORKER` | Unset | Internal launch marker: `1` makes `bob gmail link` drain the host-local capture queue under its single-worker lock. Set by capture, unneeded for manual linking. |
+| `BOB_GMAIL_LINK_WORKER` | Unset | Internal launch marker: `1` makes `bob gmail link` drain the host-local capture queue under its single-worker lock. Set by capture. |
 
 See [reference jobs](../ref-jobs.md), [reference intake](../highlights-ref-sync.md),
 [web article capture](../highlights-clip.md#hosts-and-browsers), and the
@@ -580,7 +581,7 @@ Plugin source precedence: `--repo`, enclosing bob-plugins checkout,
 `BOB_PLUGINS_DIR`, then `~/projects/github/bobs-org/bob-plugins`.
 `--no-pull` skips the default repository refresh. `plugins.sync` controls
 which ids deploy; a missing list exits 2. Sync copies files without enabling
-plugins in Obsidian. See [plugin deployment](../plugins.md#sync).
+plugins in Obsidian.
 
 ## Other runtime environment
 
@@ -591,7 +592,7 @@ plugins in Obsidian. See [plugin deployment](../plugins.md#sync).
 | `XDG_STATE_HOME` | Base for Bob's mutable state; defaults to `$HOME/.local/state`. |
 | `XDG_CACHE_HOME` | Base for Bob's local cache; defaults to `$HOME/.cache`. |
 | `XDG_DATA_HOME` | Base for SASE Listen audio discovery and shell-completion data; defaults to `$HOME/.local/share`. |
-| `XDG_RUNTIME_DIR` | Runtime location for the shared vault-sync lock when it exists; otherwise Bob uses `/tmp`. |
+| `XDG_RUNTIME_DIR` | Location of the shared vault-sync lock when it exists, else `/tmp`. |
 | `DATE` | Optional clock fallback after `BOB_NOW`: an ISO date/time, or a command whose output accepts Bob's date-time format. A command runs in `timezone` when set. |
 | `TZ` | Time zone for the operating system's local clock and calendar formatting. |
 | `NO_COLOR` | Any set value disables ANSI colors in terminal output. Wins over `CLICOLOR_FORCE`. |

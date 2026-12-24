@@ -227,6 +227,9 @@ fn sync_command() -> ClapCommand {
              A note is handed over once, ever, and only after two minutes \
              without an edit. Shared, pinned, and archived notes are left \
              alone, and so is a note that already has a task.\n\n\
+             The note's title then shows how far it has got: ⏳ queued, 🤖 \
+             started, ⚠️ not launched, or ⚠️ with a tag to fix. Take a mark \
+             off and it stays off. gkeep.marks: off leaves titles alone.\n\n\
              Made for cron on the agents.writer host: other hosts and \
              agents are refused, nothing prompts, and gkeep.sync has to be \
              on. -i hands over one note while it is off.",
@@ -247,7 +250,7 @@ fn sync_command() -> ClapCommand {
 }
 
 fn sync_after_help() -> &'static str {
-    "Exit status is 0 when nothing went wrong, including a run that stopped early because gkeep.sync is off, another Bob run is busy, or Google is limiting requests. A network failure or a locked token exits 0 until it has lasted 15 minutes, then 1. A task that could not be written exits 1. A wrong host, an agent, or a bad config exits 2.\n\nExamples:\n  bob gkeep sync --dry-run\n  bob gkeep sync\n  bob gkeep sync -i 3f9c2e1\n  bob gkeep sync -d -i 3f9c2e1\n  bob gkeep sync -f json\n  bob gkeep sync -q\n\nEnvironment:\n  BOB_DIR            Bob vault root; defaults to ~/bob\n  BOB_CONFIG_FILE    gkeep config; defaults to ~/.config/bob/config.yml\n  BOB_GKEEP_ADAPTER  adapter executable replacing `uv run --script …`"
+    "Exit status is 0 when nothing went wrong, including a run that stopped early because gkeep.sync is off, another Bob run is busy, or Google is limiting requests. A network failure or a locked token exits 0 until it has lasted 15 minutes, then 1. A task that could not be written exits 1, and so does a title that Keep did not take; a title that has to wait for the network does not. A wrong host, an agent, or a bad config exits 2.\n\nExamples:\n  bob gkeep sync --dry-run\n  bob gkeep sync\n  bob gkeep sync -i 3f9c2e1\n  bob gkeep sync -d -i 3f9c2e1\n  bob gkeep sync -f json\n  bob gkeep sync -q\n\nEnvironment:\n  BOB_DIR            Bob vault root; defaults to ~/bob\n  BOB_CONFIG_FILE    gkeep config; defaults to ~/.config/bob/config.yml\n  BOB_GKEEP_ADAPTER  adapter executable replacing `uv run --script …`"
 }
 
 fn max_age_arg() -> Arg {

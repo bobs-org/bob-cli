@@ -626,6 +626,7 @@ mod tests {
             url: Some(
                 "https://keep.google.com/u/0/#NOTE/note-abc-1".to_string(),
             ),
+            marked: None,
         }
     }
 

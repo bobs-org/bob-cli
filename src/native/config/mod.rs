@@ -284,6 +284,9 @@ pub(crate) struct GkeepSettings {
     pub(crate) check_interval: Option<String>,
     /// `gkeep.sync`: whether `bob gkeep sync` hands tagged notes to agents.
     pub(crate) sync: Option<bool>,
+    /// `gkeep.marks`: whether `sync` shows on a Keep title how far its note
+    /// has got.
+    pub(crate) marks: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -757,6 +760,8 @@ struct RawGkeep {
     check_interval: Option<serde_yaml::Value>,
     #[serde(default)]
     sync: Option<serde_yaml::Value>,
+    #[serde(default)]
+    marks: Option<serde_yaml::Value>,
 }
 
 pub(crate) fn parse_priority_property(
@@ -885,6 +890,7 @@ pub(crate) fn parse_gkeep_config(
         timeout_secs: raw.timeout_secs,
         check_interval,
         sync: gmail::parse_off_on("gkeep.sync", raw.sync, path)?,
+        marks: gmail::parse_off_on("gkeep.marks", raw.marks, path)?,
     })
 }
 
@@ -1710,6 +1716,7 @@ gkeep:
   timeout_secs: 300
   check_interval: 30m
   sync: on
+  marks: off
   future_key: ignored
 "#,
             Path::new("/config.yml"),
@@ -1729,38 +1736,39 @@ gkeep:
                 timeout_secs: Some(300),
                 check_interval: Some("30m".to_string()),
                 sync: Some(true),
+                marks: Some(false),
             }
         );
     }
 
     #[test]
-    fn gkeep_sync_is_off_or_on() {
-        for (text, expected) in [
-            ("sync: on", Some(true)),
-            ("sync: \"off\"", Some(false)),
-            ("sync: ~", None),
-            ("email: a@b.c", None),
-        ] {
+    fn gkeep_switches_are_off_or_on() {
+        for (text, expected) in
+            [("on", Some(true)), ("\"off\"", Some(false)), ("~", None)]
+        {
             let settings = parse_gkeep_config(
-                &format!("gkeep:\n  {text}\n"),
+                &format!("gkeep:\n  sync: {text}\n  marks: {text}\n"),
                 Path::new("/config.yml"),
             )
-            .expect("valid sync switch");
+            .expect("valid switches");
             assert_eq!(settings.sync, expected, "{text}");
+            assert_eq!(settings.marks, expected, "{text}");
         }
-        for text in ["sync: true", "sync: yes", "sync: 1", "sync: ON"] {
-            let error = parse_gkeep_config(
-                &format!("gkeep:\n  {text}\n"),
-                Path::new("/config.yml"),
-            )
-            .expect_err("anything else fails");
-            assert!(
-                error.message().contains(
-                    "gkeep.sync in /config.yml must be 'off' or 'on'"
-                ),
-                "{text}: {}",
-                error.message()
-            );
+        for key in ["sync", "marks"] {
+            for text in ["true", "yes", "1", "ON"] {
+                let error = parse_gkeep_config(
+                    &format!("gkeep:\n  {key}: {text}\n"),
+                    Path::new("/config.yml"),
+                )
+                .expect_err("anything else fails");
+                let expected =
+                    format!("gkeep.{key} in /config.yml must be 'off' or 'on'");
+                assert!(
+                    error.message().contains(&expected),
+                    "{key}: {text}: {}",
+                    error.message()
+                );
+            }
         }
     }
 

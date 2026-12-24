@@ -12,6 +12,7 @@ BOB_GKEEP_TEST_BEFORE_RENAME: "Fault-injection hook used by Keep pull tests befo
 BOB_GKEEP_TEST_FAIL_AFTER_COMMIT: "Fault-injection hook used by Keep pull tests after the Git commit."
 BOB_GKEEP_TEST_FAIL_AFTER_PREPARE: "Fault-injection hook used by Keep pull tests after preparing a receipt."
 BOB_GKEEP_TEST_FAIL_AFTER_RECEIPT: "Fault-injection hook used by Keep pull tests after writing the receipt."
+BOB_GKEEP_TEST_FAIL_AFTER_RETITLE: "Fault-injection hook used by Keep sync tests after changing titles in Keep."
 BOB_GKEEP_TEST_FAIL_AFTER_TARGET: "Fault-injection hook used by Keep pull tests after writing a destination note."
 BOB_GKEEP_TEST_FAIL_AFTER_VERIFY: "Fault-injection hook used by Keep pull tests after verifying a destination note."
 BOB_GKEEP_TEST_VAULT_WAIT_MS: "Debug-build override that shortens how long a Keep sync waits for the vault lock in tests."

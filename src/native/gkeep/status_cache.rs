@@ -543,6 +543,7 @@ mod tests {
             created: "2026-10-31T12:00:00Z".to_string(),
             edited: "2026-10-31T12:00:00Z".to_string(),
             url: None,
+            marked: None,
         }
     }
 

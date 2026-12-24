@@ -672,6 +672,7 @@ mod tests {
             created: created.to_string(),
             edited: created.to_string(),
             url: None,
+            marked: None,
         }
     }
 
@@ -696,6 +697,8 @@ mod tests {
             status: None,
             url: None,
             parent: None,
+            mark: None,
+            over: None,
         }
     }
 
@@ -830,6 +833,8 @@ mod tests {
             status: None,
             url: Some("https://example.com/post".to_string()),
             parent: None,
+            mark: None,
+            over: None,
         }
     }
 

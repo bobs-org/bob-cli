@@ -15,7 +15,8 @@ write without archiving, then `bob gkeep pull` to write and archive.
 `bob gkeep login` is the one-time setup; `bob gkeep doctor` diagnoses the
 setup. `bob gkeep status` prints the cached count of notes a pull would take
 plus the open `gkeep_inbox.md` task count, for status bars and scripts.
-`bob gkeep sync` hands notes tagged `#sase` to agents (see [Sync](#sync)). Tests
+`bob gkeep sync` hands notes tagged `#sase` to agents and shows on each note's
+title how far it has got (see [Sync](#sync)). Tests
 never touch live Keep: set `BOB_GKEEP_ADAPTER` to a fake adapter.
 For running Keep pulls as part of scheduled background work, see the
 [`bob tick` contract](tick.md).
@@ -141,6 +142,7 @@ gkeep:
   timeout_secs: 300 # optional adapter timeout
   check_interval: 30m # optional; `status -r` re-checks Keep when the cache is older (5m–24h, or off)
   sync: off # optional; `on` lets `bob gkeep sync` hand #sase notes to agents; default off
+  marks: on # optional; `off` keeps `bob gkeep sync` from changing titles in Keep; default on
 ```
 
 Parsing follows the `highlights` pattern exactly: a missing file gives the
@@ -150,8 +152,9 @@ validates: `email` must contain `@`; `device_id` must be 1–16 hex digits;
 rejected); `timeout_secs` must be greater than 0; `check_interval` must be
 `Nm` or `Nh` between `5m` and `24h`, or `off` (YAML `false` also means off).
 `check_interval` only governs `bob gkeep status -r`; see [Status](#status).
-`sync` is `off` or `on` and nothing else. `bob gkeep sync` also needs
-`agents.writer`; see [Sync](#sync).
+`sync` and `marks` are `off` or `on` and nothing else. `bob gkeep sync` also needs
+`agents.writer`; see [Sync](#sync). `marks: off` stops [title marks](#title-marks)
+and changes nothing else.
 
 The default device id is `hex(sha256("bob-gkeep-device:" +
 lowercase(email)))[..16]`, so every host presents one stable Android device
@@ -613,7 +616,7 @@ you can try one note first. `-q, --quiet` prints only errors.
 | Was imported before, by a pull or an older Bob | Never handed over: `Already a task · add #agent in Obsidian` |
 | Is shared, or [not known to be private](#shared-notes) | Never handed over |
 | Is pinned or archived | Left alone |
-| Its title starts with `⏳ Queued` or `🤖` | Left alone: those are Bob's own marks, so the note is a copy |
+| Its title has a `⏳`, `🤖`, or `⚠️ Not launched` [mark](#title-marks), and no import record knows it | Left alone: it is a copy of a note that was handed over, or this vault is behind |
 | Has no `#sase`, or no `#+name` | Not a note for an agent; not in the report |
 
 `-i` picks notes. It does not lift any of these rules, not even for a shared or
@@ -624,11 +627,65 @@ A picture that can never be copied leaves its `⚠️` line in the task, as in a
 the agent.
 
 ```text
-Google Keep → agents · 1 handed over · 1 needs a fix · 2 already with an agent
+Google Keep → agents · 1 handed over · 1 launched · 1 needs a fix · 2 already with an agent
 
-  ⏳ Rotate the relay key   dev#^rotate-relay-key · @apollo · 1 TODO
-  ⚠️ Fix the pager          No project "bbo" · did you mean bob (project · bob.md)?
+  ⏳ Rotate the relay key        dev#^rotate-relay-key · @apollo · 1 TODO
+  🤖 Pager jumps when I resize   bob-cli-15k · Dec 23 20:14
+  ⚠️ Fix the pager               No project "bbo" · did you mean bob (project · bob.md)?
 ```
+
+A note that is with its agent has a row in the run that marks it. After that it is
+only counted, unless you ask for it with `-i`. A refused note has a row every time.
+
+### How far a note has got
+
+An import record says that a note was handed over. Its task says the rest. Bob finds
+the task by its block ID and its 💡 link in any vault note, `done/` included, and
+then reads the note of the agent linked on it. A claim or a refusal that a server has
+queued for the Mac already counts.
+
+| State | Meaning |
+| --- | --- |
+| `queued` | The task is open and asks for an agent, or has one that has not started |
+| `launched` | The task's agent started: its note has a `launched_at`. A redo does not take that back |
+| `refused` | The task has a `⚠️ AGENT:` row, or its agent failed before it started |
+| `withdrawn` | The task was closed or removed, or lost its `#agent`, before an agent started |
+
+When the task is closed or gone where it was written, Bob looks for another copy, and
+the one that got furthest counts.
+
+### Title marks
+
+After its work in the vault is committed, `sync` puts a mark in front of the note's
+title, so your phone shows how far it has got:
+
+| Title in Keep | Meaning |
+| --- | --- |
+| `⏳ Queued Dec 23 20:02 — Rotate the relay key` | The task is filed. The time is when that happened |
+| `🤖 bob-cli-15k · Dec 23 20:14 — Rotate the relay key` | The agent `bob-cli-15k` started then. ` @apollo` follows its name when it runs on another machine than the writer host |
+| `⚠️ Not launched: daily cap of 12 reached — Rotate the relay key` | The task is filed and no agent took it |
+| `⚠️ No project "bbo" — Rotate the relay key` | Nothing is filed: the note has this [tag problem](#tag-problems) |
+
+Times are in Bob's time zone. A note without a title gets the mark alone.
+
+- **A mark is only a display.** The vault decides what happens to a note. Every
+  command reads the title without the mark, so a mark never makes a note look edited,
+  never reaches a task, and never hides a tag.
+- **Each mark is written once.** Take one off and it stays off. The note gets its
+  next mark when it gets further.
+- **`🤖` is the last one.** Neither a redo nor a failure changes it. A refused note
+  that an agent takes after all does get its `🤖`.
+- **A `⚠️` about tags goes away** once you fix the tags or remove them, two minutes
+  after your last edit.
+- **Bob edits a title only if it is still the one he read.** If you changed it in the
+  meantime, the next run marks the new one. An edit of the text does not matter. A
+  shared note's title is never touched, because others would see it.
+- A title counts as marked only in exactly these forms. `⚠️ Boiler — call the
+  plumber` is yours.
+
+`gkeep.marks: off` leaves all titles alone, marked ones included. A Bob from before
+title marks takes a mark for an edit and imports the note again as `· revised`, so
+upgrade every host that runs pulls first.
 
 ### When it runs
 
@@ -660,6 +717,9 @@ finds the task after you edited, moved, or closed it, and finishes the record. W
 the task was never written, it is filed then. When its line lost the block ID or the
 link and nothing else proves the write, the run exits 1, names the record, and does
 not file a second task.
+
+Titles come last. After a crash before that step the next run marks them, and after
+one behind it the next run finds the mark and only notes that it is Bob's.
 
 A later `bob gkeep pull` archives a handed-over note without importing it again, as
 long as the note has not changed since. A note you edited afterwards is filed as a
@@ -1043,7 +1103,8 @@ history neither suppresses an import nor authorizes archival.
 indented}]}` serializes with `serde_json::to_string` in exactly that field
 order; `fp` is the first 12 lowercase hex digits of its SHA-256. Attachment
 OCR text is excluded, because it can arrive asynchronously and must not make
-a note look revised.
+a note look revised. The `title` is the one without a [title mark](#title-marks),
+for the same reason.
 
 **Ledger (legacy markers).** A scan over every `.md` file in the vault,
 including `done/`, skipping the always-excluded note directories. A cheap
@@ -1058,22 +1119,31 @@ one history entry, not a duplicate warning.
 
 **Journal.** `$XDG_STATE_HOME/bob-cli/gkeep/journal.jsonl` (directory `0700`,
 file `0600`), append-only and fsynced per batch. Records look like
-`{"ts","event":"written"|"ref_created"|"archived"|"archive_refused","id","ref","fp","path","commit","status","url","parent"}`.
-It never stores note bodies. `path` is the note the task went to. A `written` record acts as a lower-priority
+`{"ts","event":"written"|"ref_created"|"archived"|"archive_refused"|"marked","id","ref","fp","path","commit","status","url","parent"}`.
+It never stores note bodies. `path` is the note the task went to. A `marked` record
+is a [title mark](#title-marks) that `sync` changed on this host: `mark` is the new
+one, or absent when it was taken off, and `over` is the one it replaced. When the
+last recorded mark is missing from the title, you took it off. `path` is empty for a
+note without a task. A `written` record acts as a lower-priority
 ledger entry: the backstop for a task whose marker was deleted during triage
 while the note was still in Keep. A `ref_created` record (with the intake
 PDF or existing ref note in `path`, the clipped URL in `url`, and the
 selected canonical route in `parent`) covers a clipped link the same way: a
 re-pull archives it without clipping or re-prompting again, recovering the
 parent for reports. Older journal lines carry no `parent` and still load. An
-older bob reading a newer journal counts `ref_created` lines as corrupt and
-warns.
+older bob reading a newer journal counts `ref_created` and `marked` lines as
+corrupt and warns.
 
 **Archive guard.** Every archive target carries the note's content plus its
 live attachment count (`expect_attachments`) and, when Keep named them, its
 attachment ids (`expect_attachment_ids`). The adapter refuses the archive
 with `changed` when any of them differs, so an attachment added or swapped
-mid-pull keeps the note in Keep.
+mid-pull keeps the note in Keep. The title it compares is the whole one, mark
+included.
+
+**Title guard.** The adapter's `retitle` op takes `{"id", "expect_title", "title"}`
+per note and answers `retitled`, `changed` (the title is no longer `expect_title`),
+`missing` (gone or in the trash), `shared`, or `error`. It never looks at the body.
 
 **Presentation.** A legacy marker stays authoritative for its task.
 Otherwise the task's generated 💡 link is matched to the exact emitted URL
@@ -1150,6 +1220,8 @@ stdout.
 `bob gkeep sync` exits 0 when it stopped early on purpose, and when a note waits
 or needs a fix. It exits 1 when a task could not be written or committed, when
 Google rejects the sign-in, and when Keep has been out of reach for 15 minutes. A
+[title](#title-marks) that has to wait for the network or a rate limit is no failure;
+one that Keep did not take for another reason exits 1, with every task in place. A
 host that is not `agents.writer` exits 2 with `kind: "not_writer"`, and an agent
 exits 2 with `kind: "agent_request_refused"`. See [When it runs](#when-it-runs).
 
@@ -1278,28 +1350,41 @@ as `detail`, and the top-level `error` object.
   "commit": "<40-char-sha>|null",
   "notes": [{
     "id": "…", "ref": "3f9c2e1", "title": "…",
-    "state": "handed_over|with_agent|waiting|held|problem|failed"
-    // handed_over and with_agent:
+    "state": "handed_over|queued|launched|refused|withdrawn|waiting|held|problem|failed",
+    "mark": "⏳ Queued Dec 23 20:02|null", "mark_changed": true
+    // handed_over, queued, launched, refused, and withdrawn:
     // "destination": "dev.md", "block_id": "rotate-relay-key",
     // "machine": "apollo", "handed_over_at": "2026-12-23T20:02:00Z"
     // handed_over: "todos": 0, "images": [as in `pull -f json`]
+    // launched: "agent": "bob-cli-15k", "launched_at": "2026-12-23T20:14:00Z",
+    //   "launched_on": "apollo"
+    // refused: "detail": "daily cap of 12 reached", "hint": "…|null"
+    // withdrawn: "reason": "closed|gone|untagged", "detail": "…"
     // waiting: "reason": "recent_edit|image|unfinished", "detail": "…"
     // held: "reason": "shared|pinned|archived|marked|not_tagged", "detail": "…"
     // problem: "problem": {"kind": "unknown_project", "title": "…", "hint": "…"}
     // failed: "destination": "dev.md", "detail": "…"
   }],
   "markdown": "…|null",
-  "summary": {"handed_over": 0, "with_agent": 0, "waiting": 0, "held": 0,
-    "problems": 0, "failed": 0},
+  "title_error": {"kind": "…", "message": "…", "hint": "…|null"} | null,
+  "summary": {"handed_over": 0, "queued": 0, "launched": 0, "refused": 0,
+    "withdrawn": 0, "waiting": 0, "held": 0, "problems": 0, "failed": 0},
   "error": {"kind": "…", "message": "…", "hint": "…|null"}
 }
 ```
 
-`notes` has every note with `#sase` and a `#+name`. With `-i` it has the named
-notes, and one without those tags is `held` with `not_tagged`. In a dry run,
-`handed_over` means it would be, and `markdown` is the preview. `with_agent` is a
-note an earlier run handed over; `destination` is where its task was first written.
-`machine` is always a name, the writer host for a note without `#@machine`.
+`notes` has every note with `#sase` and a `#+name`, every note that was handed over
+and is still in Keep, and in the run that takes a stale `⚠️` off a note without tags,
+that note. With `-i` it has the named notes, and one without those tags is `held` with
+`not_tagged`. In a dry run, `handed_over` means it would be, and `markdown` is the
+preview. `destination` is where the task is now. A `gone` task has the note it was
+written to. `machine` is always a name, the writer host for a note without
+`#@machine`; `launched_on` is where the agent really ran.
+
+`mark` is the [mark](#title-marks) on the title after the run, `mark_changed` says
+whether this run changed it (or a dry run would), and `title` never has the mark.
+`title_error` says why some titles are not up to date, whether or not that is a
+failure.
 `unfinished` means an interrupted run may have filed the note already; a dry run
 leaves that for the next real run to settle. `error` is there only when a task could not be
 written. `-q -f json` prints nothing on success.
@@ -1335,8 +1420,8 @@ or your crontab start it. Google throttling surfaces as a
 `rate_limit` error within seconds: the adapter retries HTTP 429 at most
 three times (2 s, then 4 s) and treats rate-limit 403s as `rate_limit`,
 not `auth`. `bob gkeep status` only observes: it never pulls on its own, so
-the no-scheduled-runner rule still holds. A handed-over note keeps its title in
-Keep, so only `bob gkeep sync` and Obsidian show that an agent has it.
+the no-scheduled-runner rule still holds. A [title mark](#title-marks) is only as
+fresh as the last `bob gkeep sync`, and putting one on sets the note's edit time.
 
 ## Environment
 

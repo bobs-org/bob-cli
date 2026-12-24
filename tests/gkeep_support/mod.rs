@@ -544,7 +544,7 @@ impl FakeAdapter {
 /// `null` stands for a cache that lost them, which the real adapter reports
 /// as shared.
 const KEEP_SCRIPT: &str = r#"
-import json, sys
+import json, os, sys
 
 path = sys.argv[1]
 request = json.load(sys.stdin)
@@ -586,7 +586,30 @@ def archive():
     reply({"ok": True, "results": results})
 
 
-ops = {"snapshot": snapshot, "archive": archive}
+def retitle():
+    results = []
+    for target in request["notes"]:
+        note = next((n for n in keep["notes"] if n["id"] == target["id"]), None)
+        if note is None:
+            status = "missing"
+        elif note.get("shared") or note.get("collaborators", []) != []:
+            status = "shared"
+        elif note["content"]["title"] == target["title"]:
+            status = "retitled"
+        elif note["content"]["title"] != target["expect_title"]:
+            status = "changed"
+        else:
+            note["content"]["title"] = target["title"]
+            # Keep counts a new title as an edit, whoever made it.
+            note["edited"] = os.environ.get("BOB_NOW", note["edited"])
+            status = "retitled"
+        results.append({"id": target["id"], "status": status})
+    with open(path, "w") as file:
+        json.dump(keep, file)
+    reply({"ok": True, "results": results})
+
+
+ops = {"snapshot": snapshot, "archive": archive, "retitle": retitle}
 op = ops.get(request["op"])
 if op is None:
     message = "fake Keep: no response for op " + request["op"]

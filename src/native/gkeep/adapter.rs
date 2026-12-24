@@ -16,7 +16,8 @@ use super::{
         AdapterAuth, ArchiveRequest, ArchiveResponse, ArchiveResult,
         ArchiveTarget, ExchangeRequest, ExchangeResponse, KeepNote,
         MediaRequest, MediaResponse, MediaResult, MediaRow, PingRequest,
-        PingResponse, SnapshotRequest, SnapshotResponse,
+        PingResponse, RetitleRequest, RetitleResponse, RetitleResult,
+        RetitleTarget, SnapshotRequest, SnapshotResponse,
         ADAPTER_PROTOCOL_VERSION,
     },
     ui::Spinner,
@@ -155,7 +156,8 @@ impl AdapterClient {
         })
     }
 
-    /// List Home notes, plus Archive when `include_archived` is set.
+    /// List Home notes, plus Archive when `include_archived` is set. Bob's
+    /// own marks are taken off the titles here.
     pub(crate) fn snapshot(
         &self,
         credentials: &Credentials,
@@ -177,7 +179,11 @@ impl AdapterClient {
                     format!("parse the snapshot response: {error}"),
                 )
             })?;
-        Ok(snapshot.notes)
+        Ok(snapshot
+            .notes
+            .into_iter()
+            .map(KeepNote::without_mark)
+            .collect())
     }
 
     /// Download pictures into `out_dir`, one result per attachment.
@@ -237,6 +243,32 @@ impl AdapterClient {
                 )
             })?;
         Ok(archive.results)
+    }
+
+    /// Change the titles that are still as Bob read them, in one guarded
+    /// call. The rest of a note does not matter.
+    pub(crate) fn retitle(
+        &self,
+        credentials: &Credentials,
+        notes: Vec<RetitleTarget>,
+        spinner_label: Option<&str>,
+    ) -> Result<Vec<RetitleResult>, GkeepError> {
+        let request = RetitleRequest {
+            protocol: ADAPTER_PROTOCOL_VERSION,
+            op: "retitle",
+            auth: credentials.auth(),
+            notes,
+        };
+        let (value, stderr_text) = self.run_request(&request, spinner_label)?;
+        let response = into_result(value, &stderr_text)?;
+        let retitle: RetitleResponse = serde_json::from_value(response)
+            .map_err(|error| {
+                GkeepError::runtime(
+                    "protocol",
+                    format!("parse the retitle response: {error}"),
+                )
+            })?;
+        Ok(retitle.results)
     }
 
     /// Trade a sign-in cookie for a master token.
@@ -741,7 +773,7 @@ mod tests {
                  \"gkeepapi\":\"0.17.1\",\"gpsoauth\":\"2.0.0\"}}';;\n\
                  *'\"op\":\"exchange\"'*) printf '%s' \
                  '{{\"ok\":true,\"master_token\":\"aas_et/new\"}}';;\n\
-                 *'\"op\":\"archive\"'*) printf '%s' \
+                 *'\"op\":\"archive\"'*|*'\"op\":\"retitle\"'*) printf '%s' \
                  '{{\"ok\":true,\"results\":[]}}';;\n\
                  *) printf '%s' \
                  '{{\"ok\":true,\"account\":\"{TEST_EMAIL}\",\"notes\":[]}}';;\n\
@@ -763,6 +795,10 @@ mod tests {
             .archive(&credentials, &[], None)
             .expect("archive succeeds");
         assert_request_protocol(&stdin_path, "archive");
+        client
+            .retitle(&credentials, Vec::new(), None)
+            .expect("retitle succeeds");
+        assert_request_protocol(&stdin_path, "retitle");
         let token = client
             .exchange(TEST_EMAIL, "oauth2_4/cookie", "3f9c0a1b2c3d4e5f", None)
             .expect("exchange succeeds");

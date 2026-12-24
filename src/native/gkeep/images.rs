@@ -817,6 +817,7 @@ mod tests {
             created: "2026-12-14T09:00:00Z".to_string(),
             edited: "2026-12-14T09:00:00Z".to_string(),
             url: None,
+            marked: None,
         }
     }
 

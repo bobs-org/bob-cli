@@ -42,7 +42,7 @@ use super::{
 };
 
 /// Separates the reason from the fix inside a refusal row.
-const REASON_FIX_SEPARATOR: &str = " · ";
+pub(crate) const REASON_FIX_SEPARATOR: &str = " · ";
 
 /// Raw `bob agents refuse` input.
 #[derive(Debug, Clone, PartialEq, Eq)]

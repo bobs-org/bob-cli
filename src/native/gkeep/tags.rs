@@ -19,6 +19,7 @@ use std::{borrow::Cow, ops::Range};
 
 use serde_json::{json, Value};
 
+use super::marks::Mark;
 use super::model::{AttachmentKind, KeepContent, KeepItem, KeepNote};
 use super::render::{is_normalized_blank, strip_bullet_marker};
 use crate::native::capture::is_route_token;
@@ -144,9 +145,14 @@ impl TagProblem {
         title: impl Into<String>,
         hint: impl Into<String>,
     ) -> Self {
+        let title = title.into();
+        debug_assert!(
+            Mark::problem(&title).is_some(),
+            "{title:?} needs its shape in `marks`"
+        );
         Self {
             kind,
-            title: title.into(),
+            title,
             hint: hint.into(),
         }
     }
@@ -712,6 +718,7 @@ mod tests {
             created: "2026-12-23T21:14:03Z".to_string(),
             edited: "2026-12-23T21:14:03Z".to_string(),
             url: None,
+            marked: None,
         }
     }
 
@@ -749,7 +756,6 @@ mod tests {
         match read(note) {
             TagRead::Problem { problem, .. } => {
                 assert!(!problem.hint.is_empty());
-                assert!(!problem.title.contains('—'));
                 (problem.kind, problem.title)
             }
             other => panic!("expected a problem, got {other:?}"),

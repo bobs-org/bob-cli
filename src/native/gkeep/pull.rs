@@ -1251,6 +1251,8 @@ fn append_ref_created(
         status: None,
         url,
         parent,
+        mark: None,
+        over: None,
     };
     if let Err(error) = Journal::append(&journal_path(), &[record]) {
         ui::warn(&format!("append the gkeep journal: {error}"));

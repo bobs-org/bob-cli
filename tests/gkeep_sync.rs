@@ -157,6 +157,50 @@ impl Sync {
         self.fake.op_count("snapshot")
     }
 
+    /// The relay note's title in Keep.
+    fn title(&self) -> String {
+        let notes = self.fake.keep_notes();
+        let relay = notes.iter().find(|note| note["id"] == "relay");
+        relay.expect("the relay note")["content"]["title"]
+            .as_str()
+            .expect("a title")
+            .to_string()
+    }
+
+    /// Give the relay note this title, as Bryan would on a phone.
+    fn retitle(&self, title: &str) {
+        self.fake.edit_note("relay", |note| {
+            note["content"]["title"] = json!(title);
+        });
+    }
+
+    /// Change the relay note's task in `dev.md`.
+    fn change_task(&self, from: &str, to: &str) {
+        let dev = self.read("dev.md");
+        assert!(dev.contains(from), "{from} in {dev}");
+        self.write("dev.md", &dev.replacen(from, to, 1));
+    }
+
+    /// Write the note of an agent, with these facts on top of the ones that
+    /// every agent has.
+    fn agent(&self, stem: &str, facts: &str) {
+        self.write(
+            &format!("agents/2026/{stem}.md"),
+            &format!(
+                "---\nparent: \"[[dev]]\"\nagent: {stem}\nrun: run-{stem}\n{facts}content: agent-authored\n---\n<!-- bob:agent:begin v1 -->\n> [!info] ● Agent\n<!-- bob:agent:end -->\n"
+            ),
+        );
+    }
+
+    /// An agent claims the relay note's task.
+    fn claim(&self, stem: &str) {
+        self.agent(stem, "state: claimed\n");
+        self.change_task(
+            "- [ ] #task Rotate the relay key #agent",
+            &format!("- [/] #task Rotate the relay key {}", link(stem)),
+        );
+    }
+
     fn commits(&self) -> usize {
         gkeep_support::git_rev_list_count(self.env.vault())
     }
@@ -224,6 +268,16 @@ impl Sync {
     }
 }
 
+/// The link to an agent's note, as its task has it.
+fn link(stem: &str) -> String {
+    format!("[[agents/2026/{stem}|🤖 {stem}]]")
+}
+
+/// The relay note's title with this mark on it.
+fn marked(mark: &str) -> String {
+    format!("{mark} — Rotate the relay key")
+}
+
 /// The relay note's task, as `dev.md` gets it.
 fn relay_task() -> String {
     format!(
@@ -265,13 +319,14 @@ fn a_quiet_note_becomes_one_armed_task() {
     assert_eq!(sync.commits(), before + 1);
     assert!(sync.is_clean());
 
-    // Keep is only read, and the note is never handed over again.
-    assert_eq!(sync.fake.call_count(), sync.asked());
+    // Only the title changes in Keep, and the note is never handed over again.
+    assert_eq!(sync.fake.call_count(), sync.asked() + 1);
     let again = sync.sync(0, &[], &[]);
     assert!(
         again.contains("agents · 1 already with an agent"),
         "{again}"
     );
+    assert_eq!(sync.fake.op_count("retitle"), 1);
     assert_eq!(sync.tasks().len(), 1);
     assert_eq!(sync.commits(), before + 1);
 }
@@ -320,7 +375,7 @@ fn an_edit_after_the_handoff_files_nothing_more() {
     sync.fake.edit_note("relay", |note| {
         note["content"]["text"] = json!("#sase #+bob\nDo something else.");
     });
-    assert_eq!(sync.standing(&[], &[]).0, "with_agent");
+    assert_eq!(sync.standing(&[], &[]).0, "queued");
     assert_eq!(sync.tasks().len(), 1);
 }
 
@@ -572,9 +627,11 @@ fn a_crash_after_any_step_still_files_one_task() {
             entries[0]["handoff"]["block_id"], "rotate-relay-key",
             "{step}"
         );
+        // The title waits until everything is in the vault.
+        assert_eq!(sync.fake.op_count("retitle"), 0, "{step}");
         // A preview neither settles nor repeats what the crash left.
         let preview = sync.standing(&["-d"], &[]).0;
-        assert!(["waiting", "with_agent"].contains(&&*preview), "{step}");
+        assert!(["waiting", "queued"].contains(&&*preview), "{step}");
 
         sync.sync(0, &[], &[]);
         let dev = sync.read("dev.md");
@@ -586,7 +643,8 @@ fn a_crash_after_any_step_still_files_one_task() {
         assert!(sync.is_clean(), "{step}");
         assert_eq!(sync.commits(), before + 1, "{step}");
 
-        assert_eq!(sync.standing(&[], &[]).0, "with_agent", "{step}");
+        assert_eq!(sync.title(), marked("⏳ Queued Sep 27 22:00"), "{step}");
+        assert_eq!(sync.standing(&[], &[]).0, "queued", "{step}");
         assert_eq!(sync.commits(), before + 1, "{step}");
     }
 }
@@ -595,22 +653,22 @@ fn a_crash_after_any_step_still_files_one_task() {
 fn a_crash_is_settled_however_the_task_was_changed_since() {
     // The task as Obsidian may leave it before the next run.
     type Change = fn(&Sync);
-    let changes: [(&str, Change); 4] = [
-        ("reworded and closed", |sync| {
+    let changes: [(&str, &str, Change); 4] = [
+        ("reworded and closed", "withdrawn", |sync| {
             let dev = sync.read("dev.md").replace(
                 "- [ ] #task Rotate the relay key",
                 "- [x] #task Done",
             );
             sync.write("dev.md", &dev);
         }),
-        ("moved, so its note is as it was", |sync| {
+        ("moved, so its note is as it was", "queued", |sync| {
             let dev = sync.read("dev.md");
             let at = dev.find("\n- [ ] #task").expect("the task");
             let task = &dev[at..];
             sync.write("bob.md", &format!("{}{task}", sync.read("bob.md")));
             gkeep_support::git(sync.env.vault(), &["checkout", "dev.md"]);
         }),
-        ("archived with its note gone", |sync| {
+        ("archived with its note gone", "queued", |sync| {
             fs::create_dir_all(sync.env.vault().join("done")).expect("mkdir");
             fs::rename(
                 sync.env.vault().join("dev.md"),
@@ -618,7 +676,7 @@ fn a_crash_is_settled_however_the_task_was_changed_since() {
             )
             .expect("move the note");
         }),
-        ("the Keep note was edited too", |sync| {
+        ("the Keep note was edited too", "queued", |sync| {
             sync.write("dev.md", &format!("{}\nMore.\n", sync.read("dev.md")));
             sync.fake.edit_note("relay", |note| {
                 note["content"]["title"] = json!("Rotate both relay keys");
@@ -626,16 +684,12 @@ fn a_crash_is_settled_however_the_task_was_changed_since() {
         }),
     ];
     for step in &STEPS[1..4] {
-        for (what, change) in changes {
+        for (what, state, change) in changes {
             let sync = Sync::new("bob-sync-changed", vec![relay()]);
             sync.sync(1, &[], &[(*step, "crash")]);
             change(&sync);
             assert_eq!(sync.tasks().len(), 1, "{what}, {step}");
-            assert_eq!(
-                sync.standing(&[], &[]).0,
-                "with_agent",
-                "{what}, {step}"
-            );
+            assert_eq!(sync.standing(&[], &[]).0, state, "{what}, {step}");
             assert_eq!(sync.tasks().len(), 1, "{what}, {step}");
             let entries = sync.entries();
             assert_eq!(entries.len(), 1, "{what}, {step}");
@@ -693,7 +747,7 @@ fn pinned_and_marked_notes_are_left_alone() {
         ),
         (
             "started",
-            relay_titled("🤖 bob-cli-15k · Sep 27 — Rotate"),
+            relay_titled("🤖 bob-cli-15k · Sep 27 20:14 — Rotate"),
             "marked",
         ),
     ] {
@@ -703,6 +757,7 @@ fn pinned_and_marked_notes_are_left_alone() {
             assert_eq!(sync.standing(args, &[]), expected, "{text}");
         }
         assert!(sync.entries().is_empty(), "{text}");
+        assert_eq!(sync.fake.op_count("retitle"), 0, "{text}");
     }
 }
 
@@ -726,7 +781,8 @@ fn a_note_that_has_a_task_is_never_handed_over() {
         "{report}"
     );
     let already = ("problem".to_string(), "already_task".to_string());
-    assert_eq!(sync.standing(&["-i", "relay"], &[]), already);
+    let later = [("BOB_NOW", "2026-09-27T22:02:00+00:00")];
+    assert_eq!(sync.standing(&["-i", "relay"], &later), already);
 
     // Only a marker from an old version of bob knows it.
     let sync = Sync::new("bob-sync-marker", vec![relay()]);
@@ -874,4 +930,443 @@ fn a_named_note_hears_why_nothing_happens() {
     }
     let report = sync.sync(2, &["-i", "nope"], &[]);
     assert!(report.contains("unknown note id: nope"), "{report}");
+}
+
+const QUEUED: &str = "⏳ Queued Sep 27 22:00";
+const STARTED: &str = "🤖 bob-cli-15k @apollo · Sep 27 22:05";
+/// The facts of an agent that started five minutes after the handoff.
+const RUNNING: &str = "state: running\nhost: apollo\nlaunched_at: \"2026-09-27T22:05:00+00:00\"\n";
+const LATER: [(&str, &str); 1] = [("BOB_NOW", "2026-09-27T22:10:00+00:00")];
+
+#[test]
+fn the_title_says_how_far_a_note_has_got() {
+    let sync = Sync::new("bob-sync-title", vec![relay()]);
+    let document = sync.json(&[], &[]);
+    assert_eq!(document["notes"][0]["title"], "Rotate the relay key");
+    assert_eq!(document["notes"][0]["mark"], QUEUED);
+    assert_eq!(document["notes"][0]["mark_changed"], true);
+    assert_eq!(document["title_error"], Value::Null);
+    assert_eq!(sync.title(), marked(QUEUED));
+    assert_eq!(
+        sync.fake.only_request("retitle")["notes"],
+        json!([{
+            "id": "relay",
+            "expect_title": "Rotate the relay key",
+            "title": marked(QUEUED),
+        }])
+    );
+
+    // A claim is not a start.
+    sync.claim("bob-cli-15k");
+    let document = sync.json(&[], &LATER);
+    assert_eq!(document["notes"][0]["state"], "queued");
+    assert_eq!(document["notes"][0]["mark"], QUEUED);
+    assert_eq!(document["notes"][0]["mark_changed"], false);
+    assert_eq!(sync.fake.op_count("retitle"), 1);
+
+    sync.agent("bob-cli-15k", RUNNING);
+    let report = sync.sync(0, &["-d"], &LATER);
+    assert!(
+        report.contains("[dry-run] Google Keep → agents · 1 launched\n"),
+        "{report}"
+    );
+    assert_eq!(sync.title(), marked(QUEUED));
+    let report = sync.sync(0, &[], &LATER);
+    assert!(report.contains("→ agents · 1 launched\n"), "{report}");
+    assert!(
+        report.contains(
+            "  🤖 Rotate the relay key   bob-cli-15k @apollo · Sep 27 22:05\n"
+        ),
+        "{report}"
+    );
+    assert_eq!(sync.title(), marked(STARTED));
+    let report = sync.sync(0, &[], &LATER);
+    assert!(report.contains("· 1 already with an agent\n"), "{report}");
+    let document = sync.json(&["-i", "relay"], &LATER);
+    let note = &document["notes"][0];
+    assert_eq!(note["state"], "launched");
+    assert_eq!(note["agent"], "bob-cli-15k");
+    assert_eq!(note["launched_at"], "2026-09-27T22:05:00Z");
+    assert_eq!(note["launched_on"], "apollo");
+    assert_eq!(document["summary"]["launched"], 1);
+
+    // A redo hands the task to a run that has not started. That is not news.
+    sync.agent("bob-cli-15k", &format!("{RUNNING}next: bob-cli-15k--2\n"));
+    sync.agent("bob-cli-15k--2", "state: claimed\n");
+    sync.change_task(&link("bob-cli-15k"), &link("bob-cli-15k--2"));
+    assert_eq!(sync.standing(&[], &LATER).0, "launched");
+    sync.agent(
+        "bob-cli-15k--2",
+        "state: running\nhost: athena\nlaunched_at: \"2026-09-27T22:09:00Z\"\n",
+    );
+    assert_eq!(sync.standing(&[], &LATER).0, "launched");
+    assert_eq!(sync.title(), marked(STARTED));
+    assert_eq!(sync.fake.op_count("retitle"), 2);
+    assert_eq!(sync.tasks().len(), 1);
+}
+
+#[test]
+fn a_mark_never_makes_a_note_look_edited() {
+    let sync = Sync::new("bob-sync-mark-pull", vec![relay()]);
+    sync.sync(0, &[], &[]);
+    assert_eq!(sync.title(), marked(QUEUED));
+    let out = sync.bob(&["list", "-s", "keep", "-f", "json"], &[]);
+    let document: Value =
+        serde_json::from_str(&stdout(&out)).expect("a JSON document");
+    let note = &document["keep"]["notes"][0];
+    assert_eq!(note["state"], "pending", "{document:#}");
+    assert_eq!(note["title"], "Rotate the relay key");
+    let before = sync.commits();
+    let out = sync.bob(&["pull"], &[]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(sync.tasks().len(), 1);
+    assert_eq!(sync.entries().len(), 1);
+    assert_eq!(sync.commits(), before);
+    assert_eq!(sync.fake.keep_notes()[0]["archived"], true);
+    assert_eq!(sync.title(), marked(QUEUED));
+
+    // A pull files a note that has a problem without the mark.
+    let sync = Sync::new(
+        "bob-sync-mark-problem",
+        vec![relay().text("Check it.\n#sase #+bbo")],
+    );
+    sync.sync(0, &[], &[]);
+    assert_eq!(sync.title(), marked("⚠️ No project \"bbo\""));
+    let out = sync.bob(&["pull"], &[]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let inbox = sync.read("gkeep_inbox.md");
+    assert!(
+        inbox.contains("- [ ] #task Rotate the relay key"),
+        "{inbox}"
+    );
+    assert_eq!(sync.fake.keep_notes()[0]["archived"], true);
+}
+
+#[test]
+fn a_refused_note_says_why_until_an_agent_starts() {
+    let sync = Sync::new("bob-sync-refused", vec![relay()]);
+    sync.sync(0, &[], &[]);
+    let refused = sync
+        .env
+        .command()
+        .args(["agents", "refuse", "--origin", "dispatch"])
+        .args(["--task", "dev.md#^rotate-relay-key"])
+        .args(["--reason", "daily cap of 12 reached (see [[dev]])"])
+        .args(["--fix", "raise it"])
+        .env("HOSTNAME", "athena")
+        .output()
+        .expect("run bob agents refuse");
+    assert!(refused.status.success(), "{}", stderr(&refused));
+    let mark = "⚠️ Not launched: daily cap of 12 reached (see [[dev]])";
+    for _ in 0..2 {
+        // It needs a person, so every run shows it.
+        let report = sync.sync(0, &[], &LATER);
+        assert!(report.contains("→ agents · 1 not launched\n"), "{report}");
+        assert!(
+            report.contains(
+                "  ⚠️ Rotate the relay key   Not launched: daily cap of 12 reached (see [[dev]]) · raise it\n"
+            ),
+            "{report}"
+        );
+        assert_eq!(sync.title(), marked(mark));
+    }
+    assert_eq!(sync.fake.op_count("retitle"), 2);
+    let document = sync.json(&[], &LATER);
+    assert_eq!(document["notes"][0]["state"], "refused");
+    assert_eq!(document["notes"][0]["hint"], "raise it");
+
+    // An agent takes it after all, and dies before it starts.
+    sync.claim("bob-cli-15k");
+    let dev = sync.read("dev.md");
+    let row = dev.lines().find(|line| line.contains("⚠️ AGENT:"));
+    let row = format!("{}\n", row.expect("the refusal"));
+    sync.change_task(&row, "");
+    sync.agent("bob-cli-15k", "state: failed\nreason: no such model\n");
+    let document = sync.json(&[], &LATER);
+    assert_eq!(document["notes"][0]["state"], "refused");
+    assert_eq!(document["notes"][0]["detail"], "no such model");
+    assert_eq!(sync.title(), marked("⚠️ Not launched: no such model"));
+
+    // Another try does start, and that is the last word.
+    sync.agent("bob-cli-15k", RUNNING);
+    assert_eq!(sync.standing(&[], &LATER).0, "launched");
+    assert_eq!(sync.title(), marked(STARTED));
+    sync.agent(
+        "bob-cli-15k",
+        &RUNNING.replace("state: running", "state: failed"),
+    );
+    assert_eq!(sync.standing(&[], &LATER).0, "launched");
+    assert_eq!(sync.title(), marked(STARTED));
+}
+
+#[test]
+fn a_mark_that_was_taken_off_stays_off() {
+    let sync = Sync::new("bob-sync-off-title", vec![relay()]);
+    sync.sync(0, &[], &[]);
+    sync.retitle("Rotate the relay key");
+    for _ in 0..2 {
+        let document = sync.json(&[], &LATER);
+        assert_eq!(document["notes"][0]["state"], "queued");
+        assert_eq!(document["notes"][0]["mark"], Value::Null);
+    }
+    assert_eq!(sync.title(), "Rotate the relay key");
+    // The next mark is another one.
+    sync.claim("bob-cli-15k");
+    sync.agent("bob-cli-15k", RUNNING);
+    sync.sync(0, &[], &LATER);
+    assert_eq!(sync.title(), marked(STARTED));
+    sync.retitle("Rotate the relay key");
+    sync.sync(0, &[], &LATER);
+    assert_eq!(sync.title(), "Rotate the relay key");
+    assert_eq!(sync.fake.op_count("retitle"), 2);
+}
+
+#[test]
+fn a_problem_mark_lasts_as_long_as_the_problem() {
+    let sync =
+        Sync::new("bob-sync-warn", vec![relay().text("Go\n#sase #+bbo")]);
+    let text = |text: &str, edited: &str| {
+        sync.fake.edit_note("relay", |note| {
+            note["content"]["text"] = json!(text);
+            note["edited"] = json!(edited);
+        });
+    };
+    let at = |time| [("BOB_NOW", time)];
+    let unknown = marked("⚠️ No project \"bbo\"");
+    sync.sync(0, &[], &[]);
+    assert_eq!(sync.title(), unknown);
+    // Bob's own edit is an edit too, and it changes nothing.
+    sync.sync(0, &[], &at("2026-09-27T22:01:00+00:00"));
+    sync.sync(0, &[], &at("2026-09-27T22:03:00+00:00"));
+    assert_eq!(sync.title(), unknown);
+    assert_eq!(sync.fake.op_count("retitle"), 1);
+
+    // Another problem, then one that was fixed half a minute ago.
+    text("Go\n#sase #+bob #+dev", "2026-09-27T22:04:00Z");
+    sync.sync(0, &[], &at("2026-09-27T22:06:00+00:00"));
+    assert_eq!(sync.title(), marked("⚠️ Two projects"));
+    text("Go", "2026-09-27T22:07:00Z");
+    let document = sync.json(&[], &at("2026-09-27T22:07:30+00:00"));
+    assert_eq!(document["notes"], json!([]));
+    assert_eq!(sync.title(), marked("⚠️ Two projects"));
+
+    // The tags are gone, so the warning goes as well.
+    let report = sync.sync(0, &[], &at("2026-09-27T22:09:00+00:00"));
+    assert!(
+        report
+            .contains("Rotate the relay key   no #sase tag · mark taken off\n"),
+        "{report}"
+    );
+    assert_eq!(sync.title(), "Rotate the relay key");
+    let document = sync.json(&[], &at("2026-09-27T22:12:00+00:00"));
+    assert_eq!(document["notes"], json!([]));
+
+    // Good tags replace a warning with the next mark.
+    text("Go\n#sase #+bob #+dev", "2026-09-27T22:12:00Z");
+    sync.sync(0, &[], &at("2026-09-27T22:14:00+00:00"));
+    text("Go\n#sase #+dev", "2026-09-27T22:15:00Z");
+    sync.sync(0, &[], &at("2026-09-27T22:17:00+00:00"));
+    assert_eq!(sync.title(), marked("⏳ Queued Sep 27 22:17"));
+    assert_eq!(sync.tasks().len(), 1);
+}
+
+#[test]
+fn an_untitled_note_gets_a_mark_for_a_title() {
+    let sync = Sync::new(
+        "bob-sync-untitled",
+        vec![relay_titled("").text("#sase #+bbo Rotate it")],
+    );
+    sync.sync(0, &[], &[]);
+    assert_eq!(sync.title(), "⚠️ No project \"bbo\"");
+    sync.fake.edit_note("relay", |note| {
+        note["content"]["text"] = json!("#sase #+dev Rotate it");
+    });
+    let late = [("BOB_NOW", "2026-09-27T22:02:00+00:00")];
+    assert_eq!(sync.standing(&[], &late).0, "handed_over");
+    assert_eq!(sync.title(), "⏳ Queued Sep 27 22:02");
+    let dev = sync.read("dev.md");
+    assert!(dev.contains("- [ ] #task Rotate it #agent"), "{dev}");
+}
+
+#[test]
+fn some_titles_are_never_touched() {
+    // Pinned, with a problem: it is left alone altogether.
+    let sync = Sync::new(
+        "bob-sync-untouched",
+        vec![relay().text("#sase #+bbo").pinned()],
+    );
+    sync.sync(0, &[], &[]);
+    // A mark on a shared note would reach other people.
+    sync.fake.edit_note("relay", |note| {
+        note["pinned"] = json!(false);
+        note["content"]["text"] = json!("#sase #+dev");
+    });
+    sync.configure("  sync: on\n  marks: off\n", "  writer: athena\n");
+    assert_eq!(sync.standing(&[], &[]).0, "handed_over");
+    sync.sync(0, &[], &[]);
+    assert_eq!(sync.fake.op_count("retitle"), 0);
+    sync.configure("  sync: on\n", "  writer: athena\n");
+    sync.fake.edit_note("relay", |note| {
+        note["collaborators"] = json!(["someone@example.com"]);
+    });
+    assert_eq!(sync.standing(&[], &[]).0, "queued");
+    assert_eq!(sync.fake.op_count("retitle"), 0);
+    // The switch was all that held the mark back.
+    sync.fake
+        .edit_note("relay", |note| note["collaborators"] = json!([]));
+    sync.sync(0, &[], &[]);
+    assert_eq!(sync.title(), marked(QUEUED));
+
+    sync.configure("  marks: maybe\n", "  writer: athena\n");
+    let report = sync.sync(2, &[], &[]);
+    assert!(report.contains("gkeep.marks in"), "{report}");
+}
+
+#[test]
+fn a_title_edited_meanwhile_is_left_for_the_next_run() {
+    let sync = Sync::new("bob-sync-race", vec![relay()]);
+    for status in ["changed", "missing", "shared"] {
+        sync.fake.respond(
+            "retitle",
+            &json!({
+                "ok": true,
+                "results": [{"id": "relay", "status": status}],
+            })
+            .to_string(),
+        );
+        let document = sync.json(&[], &[]);
+        assert_eq!(document["notes"][0]["mark"], Value::Null, "{status}");
+        assert_eq!(document["title_error"], Value::Null, "{status}");
+    }
+    sync.fake.clear_response("retitle");
+    sync.retitle("Rotate both relay keys");
+    sync.sync(0, &[], &[]);
+    assert_eq!(sync.title(), format!("{QUEUED} — Rotate both relay keys"));
+}
+
+#[test]
+fn a_crash_after_the_title_edit_costs_nothing() {
+    let sync = Sync::new("bob-sync-title-crash", vec![relay()]);
+    let crash = [("BOB_GKEEP_TEST_FAIL_AFTER_RETITLE", "crash")];
+    sync.sync(1, &[], &crash);
+    assert_eq!(sync.title(), marked(QUEUED));
+    assert_eq!(sync.tasks().len(), 1);
+    assert!(sync.is_clean());
+    let document = sync.json(&[], &[]);
+    assert_eq!(document["notes"][0]["mark"], QUEUED);
+    assert_eq!(document["notes"][0]["mark_changed"], false);
+    // That run learned whose mark it is, so taking it off works.
+    sync.retitle("Rotate the relay key");
+    sync.sync(0, &[], &[]);
+    assert_eq!(sync.title(), "Rotate the relay key");
+    assert_eq!(sync.fake.op_count("retitle"), 1);
+}
+
+#[test]
+fn a_title_that_keep_does_not_take_never_costs_the_task() {
+    // An outage is nobody's problem.
+    let sync = Sync::new("bob-sync-title-down", vec![relay()]);
+    sync.fake
+        .respond("retitle", &error_response("network", "no route"));
+    let report = sync.sync(0, &[], &[]);
+    assert!(report.contains("· 1 handed over\n"), "{report}");
+    assert!(
+        report.contains(
+            "Titles in Keep are not up to date: no route · the next sync retries\n"
+        ),
+        "{report}"
+    );
+    assert_eq!(sync.sync(0, &["-q"], &[]), "stdout:\n\nstderr:\n");
+    let document = sync.json(&[], &[]);
+    assert_eq!(document["ok"], true);
+    assert_eq!(document["title_error"]["kind"], "network");
+    // A rate limit holds for every request.
+    sync.fake
+        .respond("retitle", &error_response("rate_limit", "slow down"));
+    sync.sync(0, &[], &[]);
+    assert_eq!(sync.json(&[], &[])["skipped"]["reason"], "rate_limited");
+    sync.fake.clear_response("retitle");
+    let clear = [("BOB_NOW", "2026-09-28T06:00:00+00:00")];
+    sync.sync(0, &[], &clear);
+    assert_eq!(sync.title(), marked(QUEUED));
+
+    // Anything else is a failure with a way out.
+    let sync = Sync::new("bob-sync-title-refused", vec![relay()]);
+    sync.fake.respond(
+        "retitle",
+        &json!({
+            "ok": true,
+            "results": [{
+                "id": "relay",
+                "status": "error",
+                "detail": "title did not persist after sync",
+            }],
+        })
+        .to_string(),
+    );
+    let report = sync.sync(1, &["-q"], &[]);
+    assert!(
+        report.contains(
+            "Keep did not take 1 title: title did not persist after sync"
+        ),
+        "{report}"
+    );
+    assert!(report.contains("gkeep.marks: off"), "{report}");
+    assert_eq!(sync.tasks().len(), 1);
+    assert!(sync.is_clean());
+}
+
+#[test]
+fn a_task_is_followed_wherever_it_goes() {
+    type Change = fn(&Sync);
+    let changes: [(&str, (&str, &str), Change); 8] = [
+        ("moved", ("queued", ""), |sync| {
+            let dev = sync.read("dev.md");
+            let at = dev.find("- [ ] #task").expect("the task");
+            sync.write("bob.md", &format!("## Tasks\n\n{}", &dev[at..]));
+            sync.write("dev.md", &dev[..at]);
+        }),
+        ("closed", ("withdrawn", "closed"), |sync| {
+            sync.change_task("- [ ] #task", "- [x] #task");
+        }),
+        ("closed, with a copy to do", ("queued", ""), |sync| {
+            sync.write("bob.md", &sync.read("dev.md"));
+            sync.change_task("- [ ] #task", "- [x] #task");
+        }),
+        ("canceled in the archive", ("withdrawn", "closed"), |sync| {
+            let dev = sync.read("dev.md").replace("- [ ]", "- [-]");
+            sync.write("done/dev_done.md", &dev);
+            sync.write("dev.md", "## Tasks\n");
+        }),
+        ("removed", ("withdrawn", "gone"), |sync| {
+            sync.write("dev.md", "## Tasks\n");
+        }),
+        ("no task any more", ("withdrawn", "gone"), |sync| {
+            sync.change_task("- [ ] #task ", "- ");
+        }),
+        ("without its tag", ("withdrawn", "untagged"), |sync| {
+            sync.change_task(" #agent", "");
+        }),
+        ("done by its agent and archived", ("launched", ""), |sync| {
+            sync.claim("bob-cli-15k");
+            sync.agent(
+                "bob-cli-15k",
+                &RUNNING.replace("state: running", "state: accepted"),
+            );
+            let dev = sync.read("dev.md").replace("- [/]", "- [x]");
+            sync.write("done/dev_done.md", &dev);
+            sync.write("dev.md", "## Tasks\n");
+        }),
+    ];
+    for (what, (state, reason), change) in changes {
+        let sync = Sync::new("bob-sync-follow", vec![relay()]);
+        sync.sync(0, &[], &[]);
+        change(&sync);
+        let expected = (state.to_string(), reason.to_string());
+        assert_eq!(sync.standing(&[], &LATER), expected, "{what}");
+        // Nothing is filed again, and only a start is worth a new mark.
+        let mark = if state == "launched" { STARTED } else { QUEUED };
+        assert_eq!(sync.title(), marked(mark), "{what}");
+        assert_eq!(sync.entries().len(), 1, "{what}");
+    }
 }

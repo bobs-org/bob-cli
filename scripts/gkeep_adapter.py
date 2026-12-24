@@ -15,6 +15,9 @@ Ops:
   per attachment; one failure never fails the batch.
 - ``archive``: archive notes whose current content still matches the
   ``expect`` object Rust sent back, in one guarded transaction.
+- ``retitle``: change the title of notes whose title is still
+  ``expect_title``, in one guarded transaction. It never touches a shared
+  note, or one in the trash.
 - ``exchange``: trade a Google sign-in cookie for a Keep master token.
 
 Run ``python3 -m py_compile`` plus ``--self-test`` via ``just check-adapter``.
@@ -443,6 +446,29 @@ def decide_archive(
         )
         if live_ids != sorted(expect_attachment_ids):
             return ("changed", False)
+    return ("proceed", True)
+
+
+def decide_retitle(
+    note: object | None, expect_title: str, title: str
+) -> tuple[str, bool]:
+    """Decide one note's title edit before syncing.
+
+    Returns ``(status, should_edit)`` where ``status`` is ``"proceed"`` when
+    the title can be changed, else a final per-note status. Only the title is
+    compared: an edit of the body is no reason to leave the title alone.
+    """
+    if note is None:
+        return ("missing", False)
+    if getattr(note, "trashed", False) or getattr(note, "deleted", False):
+        return ("missing", False)
+    if is_shared(note):
+        return ("shared", False)
+    live = getattr(note, "title", None) or ""
+    if live == title:
+        return ("retitled", False)
+    if live != expect_title:
+        return ("changed", False)
     return ("proceed", True)
 
 
@@ -1172,6 +1198,65 @@ def op_archive(request: dict) -> dict:
     return {"ok": True, "results": results}
 
 
+def op_retitle(request: dict) -> dict:
+    """Change titles that are still as expected, guarded per note."""
+    auth = require_auth(request)
+    targets = request.get("notes")
+    if not isinstance(targets, list):
+        raise AdapterFail("protocol", "retitle request needs a notes list")
+    for target in targets:
+        if (
+            not isinstance(target, dict)
+            or not target.get("id")
+            or not isinstance(target.get("expect_title"), str)
+            or not isinstance(target.get("title"), str)
+        ):
+            raise AdapterFail(
+                "protocol",
+                "each retitle target needs an id, an expect_title, and a title",
+            )
+    try:
+        keep, secrets = connect(auth)
+        try:
+            pending: list[tuple[str, str]] = []
+            results: list[dict] = []
+            for target in targets:
+                note = keep.get(target["id"])  # type: ignore[union-attr]
+                status, proceed = decide_retitle(
+                    note, target["expect_title"], target["title"]
+                )
+                if proceed:
+                    note.title = target["title"]  # type: ignore[union-attr]
+                    pending.append((target["id"], target["title"]))
+                else:
+                    results.append({"id": target["id"], "status": status})
+            if pending:
+                keep.sync()  # type: ignore[union-attr]
+                keep.sync()  # type: ignore[union-attr]
+            for note_id, title in pending:
+                fresh = keep.get(note_id)  # type: ignore[union-attr]
+                if fresh is not None and getattr(fresh, "title", None) == title:
+                    results.append({"id": note_id, "status": "retitled"})
+                else:
+                    results.append(
+                        {
+                            "id": note_id,
+                            "status": "error",
+                            "detail": "title did not persist after sync",
+                        }
+                    )
+            save_state(keep, auth["state_path"])
+        except AdapterFail:
+            raise
+        except Exception as exc:  # noqa: BLE001 - classified below
+            raise _report_internal(exc, secrets) from exc
+    except AdapterFail:
+        raise
+    except Exception as exc:  # noqa: BLE001 - classified below
+        raise _report_internal(exc, [auth["master_token"]]) from exc
+    return {"ok": True, "results": results}
+
+
 def op_exchange(request: dict) -> dict:
     """Trade a Google sign-in cookie for a Keep master token."""
     for key in ("email", "oauth_token", "device_id"):
@@ -1205,6 +1290,7 @@ OPS = {
     "snapshot": op_snapshot,
     "media": op_media,
     "archive": op_archive,
+    "retitle": op_retitle,
     "exchange": op_exchange,
 }
 
@@ -1942,6 +2028,147 @@ def _self_test_gkeepapi_sharing(check) -> None:  # type: ignore[no-untyped-def]
     check("a note with no collaborators field is shared", is_shared(object()) is True)
 
 
+def _self_test_gkeepapi_retitle(check) -> None:  # type: ignore[no-untyped-def]
+    """``retitle`` with the real library: no network and no account."""
+    import gkeepapi
+
+    stamps = {
+        "kind": "notes#timestamps",
+        "created": "2026-12-14T21:30:12.000000Z",
+        "updated": "2026-12-14T21:30:12.000000Z",
+    }
+
+    def node(node_id, kind, parent, **fields):
+        return {
+            "id": node_id,
+            "serverId": f"s-{node_id}",
+            "kind": "notes#node",
+            "type": kind,
+            "parentId": parent,
+            "timestamps": dict(stamps),
+            "nodeSettings": {
+                "newListItemPlacement": "BOTTOM",
+                "graveyardState": "EXPANDED",
+                "checkedListItemsPolicy": "GRAVEYARD",
+            },
+            "annotationsGroup": {"kind": "notes#annotationsGroup"},
+            "sortValue": "1",
+            **fields,
+        }
+
+    def note(note_id, **fields):
+        return [
+            node(note_id, "NOTE", "root", **{"title": note_id, **fields}),
+            node(f"{note_id}-text", "LIST_ITEM", note_id, text="body", checked=False),
+        ]
+
+    class Server:
+        """A Keep that takes edits, except for the titles it is told to keep."""
+
+        def __init__(self):
+            self.nodes = {}
+            self.sent = []
+            self.stubborn = set()
+
+        def add(self, rows):
+            self.nodes.update({row["id"]: row for row in rows})
+
+        def changes(self, target_version=None, nodes=None, labels=None):
+            edits = [dict(edit) for edit in nodes or []]
+            self.sent.extend(edits)
+            for edit in edits:
+                kept = self.nodes[edit["id"]]
+                if edit["id"] not in self.stubborn:
+                    kept.update(edit)
+            return {
+                "toVersion": "v1",
+                "truncated": False,
+                "nodes": list(self.nodes.values()),
+            }
+
+    server = Server()
+    peer = {"email": "peer@example.invalid", "role": "W"}
+    server.add(note("plain"))
+    server.add(note("shared", roleInfo=[peer]))
+    server.add(note("stubborn"))
+    server.add(note("untitled", title=""))
+    server.add(note("wrong"))
+    server.stubborn.add("stubborn")
+    path = os.path.join(tempfile.mkdtemp(), "state.json")
+
+    class OfflineKeep(gkeepapi.Keep):
+        def authenticate(self, _email, _token, state=None, sync=True, device_id=None):
+            self._keep_api = server
+            if state is not None:
+                self.restore(state)
+            self._sync_notes()
+
+    def retitle(*rows):
+        """One adapter run. Returns each note's status."""
+        _SHARING.clear()
+        server.sent.clear()
+        response = op_retitle(
+            {
+                "protocol": 1,
+                "op": "retitle",
+                "email": "t@example.com",
+                "master_token": "secret",
+                "device_id": "d",
+                "state_path": path,
+                "notes": [
+                    {"id": note_id, "expect_title": expect, "title": title}
+                    for note_id, expect, title in rows
+                ],
+            }
+        )
+        return {row["id"]: row["status"] for row in response["results"]}
+
+    real_keep = gkeepapi.Keep
+    gkeepapi.Keep = OfflineKeep
+    try:
+        # The body changed after Bob read the note. That is no reason to stop.
+        server.nodes["plain-text"]["text"] = "body, edited on the phone"
+        check(
+            "retitle outcomes",
+            retitle(
+                ("plain", "plain", "⏳ plain"),
+                ("shared", "shared", "⏳ shared"),
+                ("stubborn", "stubborn", "⏳ stubborn"),
+                ("untitled", "", "⏳"),
+                ("wrong", "what it was", "⏳ what it was"),
+                ("gone", "gone", "⏳ gone"),
+            )
+            == {
+                "plain": "retitled",
+                "shared": "shared",
+                "stubborn": "error",
+                "untitled": "retitled",
+                "wrong": "changed",
+                "gone": "missing",
+            },
+        )
+        titles = {key: row.get("title") for key, row in server.nodes.items()}
+        check("retitle changes the title in Keep", titles["plain"] == "⏳ plain")
+        check("retitle marks an untitled note", titles["untitled"] == "⏳")
+        check(
+            "retitle leaves the others alone",
+            (titles["shared"], titles["wrong"]) == ("shared", "wrong"),
+        )
+        check(
+            "retitle sends no note bodies",
+            {row["id"] for row in server.sent} == {"plain", "stubborn", "untitled"}
+            and server.nodes["plain-text"]["text"] == "body, edited on the phone",
+        )
+        check(
+            "a title that is there already is not sent again",
+            retitle(("plain", "plain", "⏳ plain")) == {"plain": "retitled"}
+            and not server.sent,
+        )
+    finally:
+        gkeepapi.Keep = real_keep
+        _SHARING.clear()
+
+
 def self_test() -> int:
     """Exercise the offline paths: no network and no Keep account."""
     failures: list[str] = []
@@ -2017,6 +2244,40 @@ def self_test() -> int:
         decide_archive(listing, expect) == ("already_archived", False),
     )
     check("decide_archive missing", decide_archive(None, expect)[0] == "missing")
+
+    check("decide_retitle missing", decide_retitle(None, "a", "b")[0] == "missing")
+    for flag in ("trashed", "deleted"):
+        gone = StubNote("a", "")
+        setattr(gone, flag, True)
+        check(
+            f"decide_retitle {flag}",
+            decide_retitle(gone, "a", "b") == ("missing", False),
+        )
+    # Nothing is known about who has this note, so it counts as shared.
+    check(
+        "decide_retitle shared",
+        decide_retitle(StubNote("a", ""), "a", "b") == ("shared", False),
+    )
+    for label, rows in (
+        ("no list", None),
+        ("no title", [{"id": "n", "expect_title": "a"}]),
+        ("no expect_title", [{"id": "n", "title": "a"}]),
+        ("no id", [{"expect_title": "a", "title": "b"}]),
+    ):
+        try:
+            op_retitle(
+                {
+                    "email": "t@example.com",
+                    "master_token": "secret",
+                    "device_id": "d",
+                    "state_path": "/nonexistent/state.json",
+                    "notes": rows,
+                }
+            )
+            check(f"retitle request with {label}", False)
+        except AdapterFail as exc:
+            check(f"retitle request with {label}", exc.kind == "protocol")
+
     guarded = StubList("Hardware store", items)
     guarded_expect = content_of(guarded)
     check(
@@ -2176,6 +2437,7 @@ def self_test() -> int:
     if gkeepapi_patch_error is None:
         _self_test_gkeepapi_blobs(check)
         _self_test_gkeepapi_sharing(check)
+        _self_test_gkeepapi_retitle(check)
 
     check("_parent_alive self", _parent_alive(os.getpid()) is True)
     import subprocess

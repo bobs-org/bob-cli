@@ -357,6 +357,7 @@ mod tests {
             created: "2026-12-23T21:14:03Z".to_string(),
             edited: "2026-12-23T21:14:03Z".to_string(),
             url: None,
+            marked: None,
         }
     }
 

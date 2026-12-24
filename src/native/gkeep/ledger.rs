@@ -183,7 +183,7 @@ pub(super) fn any_line(
 
 /// Call `visit` with every `.md` file under `dir` until it breaks, skipping
 /// the always-excluded note directories.
-fn visit_notes(
+pub(super) fn visit_notes(
     dir: &Path,
     visit: &mut impl FnMut(&Path) -> io::Result<ControlFlow<()>>,
 ) -> io::Result<ControlFlow<()>> {
@@ -240,7 +240,8 @@ fn scan_file(bob_dir: &Path, path: &Path, entries: &mut Vec<LedgerEntry>) {
 /// A journal event. `written` and `ref_created` feed the planner;
 /// `archived` and `archive_refused` are audit history for `pull`. An
 /// older bob reading a newer journal sees `ref_created` lines as
-/// corrupt and warns (they count toward the skipped-line total).
+/// corrupt and warns (they count toward the skipped-line total), and
+/// `marked` lines the same way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum JournalEvent {
@@ -248,6 +249,8 @@ pub(super) enum JournalEvent {
     RefCreated,
     Archived,
     ArchiveRefused,
+    /// `sync` changed Bob's mark on the note's title.
+    Marked,
 }
 
 /// One journal line. It never stores note bodies.
@@ -271,6 +274,12 @@ pub(super) struct JournalRecord {
     /// Older journal lines carry none and still load.
     #[serde(default)]
     pub(super) parent: Option<String>,
+    /// The mark a `marked` record put on; absent when it took one off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) mark: Option<String>,
+    /// The mark that was on the title before a `marked` record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) over: Option<String>,
 }
 
 impl JournalRecord {
@@ -293,6 +302,8 @@ impl JournalRecord {
             status: None,
             url: None,
             parent: None,
+            mark: None,
+            over: None,
         }
     }
 }
@@ -863,6 +874,8 @@ mod tests {
                 status: None,
                 url: None,
                 parent: None,
+                mark: None,
+                over: None,
             },
             JournalRecord {
                 ts: "2026-09-28T00:00:02Z".to_string(),
@@ -875,6 +888,8 @@ mod tests {
                 status: Some("archived".to_string()),
                 url: None,
                 parent: None,
+                mark: None,
+                over: None,
             },
         ];
         Journal::append(&path, &records).expect("append");
@@ -918,6 +933,8 @@ mod tests {
             status: None,
             url: Some("https://example.com/post".to_string()),
             parent: None,
+            mark: None,
+            over: None,
         });
         assert!(journal.has_ref("n1", "0123456789ab"));
         assert!(!journal.has_ref("n1", "ffffffffffff"));
@@ -975,6 +992,8 @@ mod tests {
             status: None,
             url: None,
             parent: None,
+            mark: None,
+            over: None,
         }];
         Journal::append(&path, &records).expect("append");
         let journal = Journal::read(&path).expect("read back");
