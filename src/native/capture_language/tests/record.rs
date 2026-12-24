@@ -808,6 +808,175 @@ fn prose_punctuation_stays_literal() {
     }
 }
 
+/// Slash words, each with an ordinary word of the same byte length.
+const SLASH_WORDS: [(&str, &str); 4] = [
+    ("/fix", "afix"),
+    ("//cash", "aacash"),
+    ("/usr/bin", "ausrabin"),
+    ("/", "z"),
+];
+
+#[test]
+fn slash_words_stay_literal_in_record_titles() {
+    for (word, _) in SLASH_WORDS {
+        for (raw, title) in [
+            (format!("Ramen {word} @eat/"), format!("Ramen {word}")),
+            (format!("@eat/ Ramen {word}"), format!("Ramen {word}")),
+            (format!("{word} Ramen @eat/"), format!("{word} Ramen")),
+            (format!("@eat/ {word} Ramen"), format!("{word} Ramen")),
+            (format!("{word} @eat/"), word.to_string()),
+            (format!("@eat/ {word}"), word.to_string()),
+        ] {
+            assert_record_title(&raw, &title, "eat");
+            let editor = editor_parse(&raw);
+            assert_eq!(editor.mode, EditorMode::RecordNote, "{raw}");
+            assert_eq!(editor.body, title, "{raw}");
+            assert!(editor.needs.is_empty(), "{raw}: {:?}", editor.needs);
+            assert!(
+                editor.diagnostics.is_empty(),
+                "{raw}: {:?}",
+                editor.diagnostics
+            );
+        }
+    }
+}
+
+#[test]
+fn slash_words_stay_literal_in_record_notes() {
+    for (word, _) in SLASH_WORDS {
+        let raw = format!(
+            "@eat/ Ramen\n- Try {word}\n  - Nested {word} here\n- {word} first"
+        );
+        let parsed =
+            strict(&raw).unwrap_or_else(|error| panic!("{raw}: {error}"));
+        let CaptureKind::RecordNote { intent } = &parsed.kind else {
+            panic!("{raw}: not a record note: {:?}", parsed.kind);
+        };
+        let lines = &intent.notes[0].lines;
+        assert_eq!(lines[0].text, format!("Try {word}"), "{raw}");
+        assert_eq!(
+            lines[0].children[0].text,
+            format!("Nested {word} here"),
+            "{raw}"
+        );
+        assert_eq!(lines[1].text, format!("{word} first"), "{raw}");
+        let editor = editor_parse(&raw);
+        assert_eq!(editor.mode, EditorMode::RecordNote, "{raw}");
+        assert!(
+            editor.diagnostics.is_empty(),
+            "{raw}: {:?}",
+            editor.diagnostics
+        );
+    }
+}
+
+#[test]
+fn slash_words_stay_literal_in_an_update_parent_line() {
+    for (word, _) in SLASH_WORDS {
+        for raw in [
+            format!("@eat/ninja_sushi Try {word}"),
+            format!("Try {word} @eat/ninja_sushi"),
+        ] {
+            let parsed =
+                strict(&raw).unwrap_or_else(|error| panic!("{raw}: {error}"));
+            let CaptureKind::RecordUpdate { intent } = &parsed.kind else {
+                panic!("{raw}: not a record update: {:?}", parsed.kind);
+            };
+            assert_eq!(intent.title, format!("Try {word}"), "{raw}");
+            assert_eq!(
+                intent.update_stem.as_deref(),
+                Some("ninja_sushi"),
+                "{raw}"
+            );
+            let editor = editor_parse(&raw);
+            assert_eq!(editor.mode, EditorMode::RecordUpdate, "{raw}");
+            assert!(
+                editor.diagnostics.is_empty(),
+                "{raw}: {:?}",
+                editor.diagnostics
+            );
+        }
+    }
+}
+
+#[test]
+fn slash_words_read_like_ordinary_words_beside_a_record_route() {
+    // A slash word no longer hides the route the way a task marker does, so
+    // text on both sides of the route leaves it mid-line, as any word would.
+    for (word, plain) in SLASH_WORDS {
+        for shape in [
+            "WORD @eat/",
+            "@eat/ WORD",
+            "WORD @eat/ Ramen",
+            "Ramen @eat/ WORD",
+            "WORD @eat/^nagi",
+            "@eat/^nagi WORD",
+            "WORD @eat/ninja_sushi",
+            "@eat/ninja_sushi WORD",
+            "@eat/ Ramen\n- WORD",
+        ] {
+            let slash_raw = shape.replace("WORD", word);
+            let plain_raw = shape.replace("WORD", plain);
+            let slash = strict(&slash_raw)
+                .unwrap_or_else(|error| panic!("{slash_raw}: {error}"));
+            let ordinary = strict(&plain_raw)
+                .unwrap_or_else(|error| panic!("{plain_raw}: {error}"));
+            assert_eq!(
+                std::mem::discriminant(&slash.kind),
+                std::mem::discriminant(&ordinary.kind),
+                "{slash_raw}"
+            );
+            assert_eq!(slash.route, ordinary.route, "{slash_raw}");
+            assert_eq!(
+                slash.body,
+                ordinary.body.replace(plain, word),
+                "{slash_raw}"
+            );
+
+            let slash = editor_parse(&slash_raw);
+            let ordinary = editor_parse(&plain_raw);
+            assert_eq!(slash.mode, ordinary.mode, "{slash_raw}");
+            assert_eq!(slash.route, ordinary.route, "{slash_raw}");
+            assert_eq!(slash.needs, ordinary.needs, "{slash_raw}");
+            let ranges = |item: &EditorItemParse| {
+                item.spans
+                    .iter()
+                    .map(|span| (span.start, span.end, span.kind))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(ranges(&slash), ranges(&ordinary), "{slash_raw}");
+            assert!(slash.diagnostics.is_empty(), "{slash_raw}");
+        }
+    }
+}
+
+#[test]
+fn real_markers_beside_slash_words_still_refuse() {
+    for (raw, marker) in [
+        ("Ramen /fix %n @eat/", "%n"),
+        ("%n @eat/ Ramen /fix", "%n"),
+        ("@eat/ Ramen\n- Try /fix :abc", ":abc"),
+        ("@eat/ninja_sushi Try /fix =3", "=3"),
+    ] {
+        let policy = configured_policy();
+        let error = parse_capture_draft_with_options_coded(
+            raw,
+            None,
+            None,
+            &strict_options(Some(&policy)),
+        )
+        .expect_err("a real marker refuses");
+        assert_eq!(error.code, Some(RECORD_MARKER_UNSUPPORTED_CODE), "{raw}");
+        let (start, end) = error.span.expect("marker span");
+        assert_eq!(&raw[start..end], marker, "{raw}");
+        let editor = editor_parse(raw);
+        assert_eq!(
+            editor.diagnostics[0].code, RECORD_MARKER_UNSUPPORTED_CODE,
+            "{raw}"
+        );
+    }
+}
+
 #[test]
 fn editor_spans_cover_route_stem_and_fields() {
     let item = editor_parse("@eat/^nagi-shop Ramen\n- location:: Clark");

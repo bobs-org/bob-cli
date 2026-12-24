@@ -2068,13 +2068,6 @@ fn classify_region_token(token: &str) -> Option<String> {
     if is_session_close_token(token) {
         return marker(token);
     }
-    // `/query` Go To searches.
-    if token.starts_with('/')
-        && token.len() > 1
-        && token.bytes().filter(|byte| *byte == b'/').count() == 1
-    {
-        return marker(token);
-    }
     None
 }
 

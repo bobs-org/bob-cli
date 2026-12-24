@@ -3206,6 +3206,64 @@ fn capture_record_ref_literals_and_plus_one_stay_prose() {
 }
 
 #[test]
+fn capture_record_keeps_slash_words_as_note_text() {
+    let (_temp, vault, config) = complete_fixture();
+    let draft = "Ramen Nagi @eat/\n- status:: liked\n- category:: Ramen\n- Try /fix\n- Split //cash\n- See /usr/bin";
+
+    let parsed = capture_parse(&vault, &config, draft);
+    assert_success(&parsed);
+    let parsed = json_output(&parsed);
+    assert_eq!(parsed["mode"], "record_note", "{parsed}");
+    assert!(parsed.get("goto").is_none_or(Value::is_null), "{parsed}");
+    assert!(
+        parsed["diagnostics"]
+            .as_array()
+            .is_none_or(|diagnostics| diagnostics.is_empty()),
+        "{parsed}"
+    );
+    assert!(
+        !parsed.to_string().contains("record_marker_unsupported"),
+        "{parsed}"
+    );
+
+    let dry = capture(&vault, &config, &["--dry-run", "-f", "json", draft])
+        .output()
+        .expect("dry-run slash words");
+    assert_success(&dry);
+    let dry_json = json_output(&dry);
+    assert_eq!(dry_json["kind"], "record_note");
+    assert_eq!(dry_json["relative_target"], "eat/ramen_nagi.md");
+    assert!(!vault.join("eat").exists(), "dry-run creates no folder");
+    let markdown = dry_json["note_files"][0]["markdown"]
+        .as_str()
+        .expect("markdown");
+    for text in ["Try /fix", "Split //cash", "See /usr/bin"] {
+        assert!(
+            markdown.contains(&format!("- *2026-10-07 13:40* — {text}\n")),
+            "{text}: {markdown}"
+        );
+    }
+
+    let committed = capture(&vault, &config, &["-f", "json", draft])
+        .output()
+        .expect("commit slash words");
+    assert_success(&committed);
+    assert_eq!(
+        fs::read_to_string(vault.join("eat/ramen_nagi.md"))
+            .expect("read committed record"),
+        markdown
+    );
+
+    // A real task marker on the same line still refuses the record.
+    let marked = draft.replace("Try /fix", "Try /fix %n");
+    let refused = capture_parse(&vault, &config, &marked);
+    assert_eq!(
+        json_output(&refused)["diagnostics"][0]["code"],
+        "record_marker_unsupported"
+    );
+}
+
+#[test]
 fn capture_record_ref_stale_target_refuses_on_commit() {
     let temp = TempDir::new("bob-cli-capture-record-ref-stale");
     let config = write_records_config(&temp);

@@ -3285,8 +3285,7 @@ token `@<route>^<block-id>`. `<route>` uses today's route charset and is
 matched lower-cased, as minting resolves it. `<block-id>` is non-empty and
 passes `[A-Za-z0-9-]+`. The token has no body text at either edge, no `@`
 seal, `#section`, `#type`, `%s`, `%p`, `%` directive, `=` suffix, `+`/`:`
-separator, children, second item, or `@@` declaration. This is the same
-whole-draft rule `/` and `//` use.
+separator, children, second item, or `@@` declaration.
 
 | Draft | Reading |
 | --- | --- |
@@ -3338,10 +3337,10 @@ count):
 A missing route is `missing_note`.
 
 `bob capture` (and `--dry-run`) refuses a claimed draft before any other item
-parser — beside the T3 `/` and T4 `//` checks, before the `&` dependency
-scan — so the whole batch rolls back and forced flags such as `-r` and `-s`
-change nothing. No vault file changes. The teaching error (T5) keeps the
-usual `capture item 1 starting on line L: …` prefix and reads
+parser, before the `&` dependency scan, so the whole batch rolls back and
+forced flags such as `-r` and `-s` change nothing. No vault file changes. The
+teaching error (T5) keeps the usual
+`capture item 1 starting on line L: …` prefix and reads
 `` `@bob^intention-rollovers` opens bob.md at ^intention-rollovers in
 Obsidian — it never captures; add task text after the ID to create a task
 with this ID `` (on a notebook route the kind word is `note`). The quoted
