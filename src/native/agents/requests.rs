@@ -1600,7 +1600,7 @@ pub(crate) fn resolve_guarded_task<'a>(
     let found = note_index.resolve_detailed(None, parsed.note());
     let (relative, contents) = read_located_note(notes, found, &parsed)?;
     let path = slash_path(&relative);
-    let keyed = matches!(parsed, ParsedLocator::Keyed { .. });
+    let keyed = matches!(parsed, ParsedLocator::Keyed(_));
     let stale = |detail: String| RequestError {
         code: "digest_mismatch",
         message: format!(
@@ -1719,7 +1719,7 @@ fn read_located_note(
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ParsedLocator {
     Block { note: String, block_id: String },
-    Keyed { note: String, key: String },
+    Keyed(TaskKey),
 }
 
 impl ParsedLocator {
@@ -1761,14 +1761,8 @@ impl ParsedLocator {
         if let Some((note, id)) = value.rsplit_once("#^") {
             return block(note, id).ok_or_else(invalid);
         }
-        if let Some((note, key)) = value.rsplit_once('@')
-            && is_digest_key(key)
-            && !note.trim().is_empty()
-        {
-            return Ok(Self::Keyed {
-                note: note.trim().to_string(),
-                key: key.to_string(),
-            });
+        if let Some(key) = TaskKey::parse(value) {
+            return Ok(Self::Keyed(key));
         }
         let (note, id) = value.rsplit_once(':').ok_or_else(invalid)?;
         block(note, id.strip_prefix('^').unwrap_or(id)).ok_or_else(invalid)
@@ -1776,7 +1770,8 @@ impl ParsedLocator {
 
     fn note(&self) -> &str {
         match self {
-            Self::Block { note, .. } | Self::Keyed { note, .. } => note,
+            Self::Block { note, .. } => note,
+            Self::Keyed(key) => &key.note,
         }
     }
 
@@ -1812,27 +1807,56 @@ impl ParsedLocator {
                     format!("no task with block ID ^{block_id} in {path}"),
                 )),
             },
-            Self::Keyed { key, .. } => {
-                let wanted = format!("{path}@{key}");
-                let found = note
-                    .scan
-                    .tasks()
-                    .iter()
-                    .filter(|task| task.block_id.is_none())
-                    .find(|task| {
-                        stable_key(relative, &note.scan, task, settings) == wanted
-                    });
-                found.ok_or_else(|| {
-                    RequestError::refused(
-                        "task_not_found",
-                        format!(
-                            "no task in {path} has stable key @{key}; the line \
-                             changed since the key was read"
-                        ),
-                    )
+            Self::Keyed(key) => {
+                key.find(relative, &note.scan, settings).ok_or_else(|| {
+                    RequestError::refused("task_not_found", key.missing(&path))
                 })
             }
         }
+    }
+}
+
+/// The stable key of a task that has no block ID: `note@hex8`, or
+/// `note@hex8~N` for the Nth task in the note with the same text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TaskKey {
+    /// The note as the caller names it.
+    pub(crate) note: String,
+    key: String,
+}
+
+impl TaskKey {
+    /// `None` when `value` has no digest after its last `@`.
+    pub(crate) fn parse(value: &str) -> Option<Self> {
+        let (note, key) = value.trim().rsplit_once('@')?;
+        let note = note.trim();
+        (is_digest_key(key) && !note.is_empty()).then(|| Self {
+            note: note.to_string(),
+            key: key.to_string(),
+        })
+    }
+
+    /// The task this key names in the note at `relative`.
+    pub(crate) fn find<'n>(
+        &self,
+        relative: &Path,
+        scan: &'n NoteTaskScan,
+        settings: &NoteTaskSettings,
+    ) -> Option<&'n NoteTask> {
+        let wanted = format!("{}@{}", slash_path(relative), self.key);
+        scan.tasks()
+            .iter()
+            .filter(|task| task.block_id.is_none())
+            .find(|task| stable_key(relative, scan, task, settings) == wanted)
+    }
+
+    /// The refusal for a key that names no task in the note at `path`.
+    pub(crate) fn missing(&self, path: &str) -> String {
+        format!(
+            "no task in {path} has stable key @{}; the line changed since \
+             the key was read",
+            self.key
+        )
     }
 }
 

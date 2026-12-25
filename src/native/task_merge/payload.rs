@@ -27,7 +27,7 @@ use super::{
         task_status_hooks::after_list_marker,
     },
     containers::{self, ResolvedDestination},
-    note_place::is_notebook,
+    note_place::{is_notebook, landing_lines},
     plain_rows::drop_checkboxes,
     reading::{reading_link, ReadingLink},
     types::{
@@ -446,6 +446,7 @@ pub(crate) fn validate_merge_request(
                 moved_notes: 0,
                 kept_notes: 0,
                 plain_checkboxes: 0,
+                landing_line: None,
             },
             start_offset: line_start_offset(&lines, located.task.line_index),
             located,
@@ -580,6 +581,7 @@ pub(crate) fn prepare_task_merge(
             moved_notes: 0,
             kept_notes: 0,
             plain_checkboxes: 0,
+            landing_line: None,
         };
         let start_offset =
             line_start_offset(&source_lines, located.task.line_index);
@@ -763,6 +765,8 @@ pub(crate) fn prepare_task_merge(
         })
         .transpose()?;
 
+    // Where each source's new bullet starts in the destination's postimage.
+    let mut landings = Vec::with_capacity(prepared_payloads.len());
     let (destination_postimage, insertion_origins) = if task_destination {
         let target = target_task.as_ref().ok_or_else(|| {
             MergeError::new("merge_container_failed", "task target is missing")
@@ -824,6 +828,7 @@ pub(crate) fn prepare_task_merge(
             offset += line_count;
         }
         let mut updated = write.updated;
+        let req_heads = origins.len();
         if let Some((source, answer)) = &adopted_answer {
             let write = task_block_layout::insert_answer(
                 &updated,
@@ -847,14 +852,22 @@ pub(crate) fn prepare_task_merge(
             });
             updated = write.updated;
         }
+        // The adopted answer, last in `origins`, is not a landing.
+        landings.extend(
+            origins[..req_heads]
+                .iter()
+                .map(|origin| Some(origin.start_line)),
+        );
         (updated, origins)
     } else if let Some(place) = &destination.place {
         let blocks: Vec<String> = prepared_payloads
             .iter()
             .map(|payload| payload.contents.clone())
             .collect();
+        let written = place.write(&blocks, context)?;
+        landings = landing_lines(place.contents, &written, &blocks);
         // A section card carries no line origins.
-        (place.write(&blocks, context)?, Vec::new())
+        (written, Vec::new())
     } else {
         let fragments: Vec<String> = prepared_payloads
             .iter()
@@ -894,6 +907,7 @@ pub(crate) fn prepare_task_merge(
                 start_line: *landing,
                 line_count: prepared.contents.lines().count().max(1),
             });
+            landings.push(Some(*landing));
         }
         (postimage, origins)
     };
@@ -932,6 +946,9 @@ pub(crate) fn prepare_task_merge(
     let insertion_dest = Some(destination.container.path.clone());
     for (index, count) in plain_checkboxes {
         sources[index].prepared.plain_checkboxes = count;
+    }
+    for (payload, landing) in prepared_payloads.iter().zip(landings) {
+        sources[payload.source_index].prepared.landing_line = landing;
     }
     let sources = sources.into_iter().map(|source| source.prepared).collect();
 

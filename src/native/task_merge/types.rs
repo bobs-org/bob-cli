@@ -183,6 +183,9 @@ pub(crate) struct PreparedSource {
     pub(crate) kept_notes: usize,
     /// Copied checkbox rows written as plain bullets.
     pub(crate) plain_checkboxes: usize,
+    /// Zero-based line of this source's new bullet in the destination's
+    /// postimage. `None` when it wrote none.
+    pub(crate) landing_line: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -320,7 +323,12 @@ pub(crate) enum MergeOutcome {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct MergeTaskDescriptor {
     pub(crate) path: PathBuf,
+    /// Empty for a source named by its stable key.
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub(crate) block_id: String,
+    /// The stable key (`path@hex8[~N]`) that named a source with no ID.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) key: Option<String>,
     pub(crate) line: usize,
     pub(crate) title: String,
 }
@@ -402,6 +410,14 @@ pub(crate) struct MergeRecord {
     /// retiring. The outcome alone cannot say so once it is `unchanged`.
     #[serde(skip)]
     pub(crate) is_reading: bool,
+    /// Zero-based line of the new bullet in the target note's postimage, and
+    /// of the cancelled original in the source note's. `None` when this merge
+    /// wrote no bullet or cancelled nothing. Settling can move both, so
+    /// `bob task merge` reports them only after it has settled the notes.
+    #[serde(skip)]
+    pub(crate) landing_line: Option<usize>,
+    #[serde(skip)]
+    pub(crate) retired_line: Option<usize>,
 }
 
 impl From<&LocatedTask> for SourceDisposition {

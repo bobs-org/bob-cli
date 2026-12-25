@@ -5,6 +5,8 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use sha2::{Digest, Sha256};
+
 use crate::native::env as bob_env;
 
 pub(super) const TOOL: &str = "task-status-hooks";
@@ -182,6 +184,18 @@ impl PlannedWrite {
             InputState::Present { bytes, .. } => bytes,
             InputState::Missing => &[],
         }
+    }
+
+    /// The `write_images[]` row that command reports share. `path` is the
+    /// file as the report names it. A hash is `null` for a missing file.
+    pub(crate) fn image(&self, path: &str) -> serde_json::Value {
+        let sha256 = |bytes: &[u8]| hex::encode(Sha256::digest(bytes));
+        serde_json::json!({
+            "path": path,
+            "before_sha256":
+                (!self.is_create()).then(|| sha256(self.original_bytes())),
+            "after_sha256": self.proposed_bytes.as_deref().map(sha256),
+        })
     }
 
     pub(crate) fn proposed_bytes_or_empty(&self) -> &[u8] {

@@ -1,10 +1,13 @@
 //! CLI coverage for `bob task merge` and `bob task move -t`.
 
 use std::{
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
     process::{Command, Output},
 };
+
+use sha2::{Digest, Sha256};
 
 use crate::support::*;
 
@@ -1826,4 +1829,332 @@ fn a_merge_writes_the_configured_label() {
     let again = vault.merge_json(&args);
     assert_eq!(again["merges"][0]["outcome"], "unchanged");
     assert_eq!(again["applied_paths"], serde_json::json!([]));
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    hex::encode(Sha256::digest(bytes))
+}
+
+/// The stable key of a task in `inbox.md` that has no ID.
+fn inbox_key(text: &str) -> String {
+    format!("inbox.md@{}", &sha256(text.as_bytes())[..8])
+}
+
+/// The vault's files by relative path.
+fn vault_files(vault: &NoteVault) -> BTreeMap<PathBuf, Vec<u8>> {
+    tree_files(&vault.vault)
+        .into_iter()
+        .map(|(path, bytes)| {
+            let path = path.strip_prefix(&vault.vault).expect("a vault path");
+            (path.to_path_buf(), bytes)
+        })
+        .collect()
+}
+
+/// Every kind of destination that takes a source with no ID.
+const NOTE_PLACES: &[&[&str]] = &[
+    &["-i", "dev", "-s", "future-work"],
+    &["-i", "dev", "-s", "Someday"],
+    &["-i", "inbox", "-s", "Ideas"],
+    &["-i", "question/disk_life"],
+    &["-i", "question/disk_life", "-s", "Evidence"],
+    &["-i", "idea/raid"],
+    &["-i", "essay", "-s", "causes"],
+    &["-i", "lab"],
+    &["-i", "lab", "-s", "ideas"],
+    &["-i", "lab:old"],
+];
+
+#[test]
+fn a_task_with_no_id_files_like_one_with_an_id() {
+    let with = NoteVault::new("bob-task-merge-with-ids");
+    let without = NoteVault::new("bob-task-merge-without-ids");
+    let inbox = with.read("inbox.md");
+    let ids = ["watch", "clean", "ref-harbor"];
+    let strip = |text: &str| {
+        ids.iter().fold(text.to_string(), |text, id| {
+            text.replace(&format!(" ^{id}"), "")
+        })
+    };
+    let locators = ids.map(|id| format!("inbox:{id}"));
+    let keys = [
+        inbox_key("Watch the disk"),
+        inbox_key("Clean up"),
+        inbox_key("[[ref/papers/harbor|Harbor cranes]]"),
+    ];
+    let temporary = |text: &str| text.contains("bob-merge-source");
+    for into in NOTE_PLACES {
+        with.write("inbox.md", &inbox);
+        without.write("inbox.md", &strip(&inbox));
+        let args = |sources: &[String; 3]| {
+            into.iter()
+                .map(|arg| arg.to_string())
+                .chain(sources.iter().cloned())
+                .collect::<Vec<_>>()
+        };
+        let (named, keyed) = (args(&locators), args(&keys));
+        let named = named.iter().map(String::as_str).collect::<Vec<_>>();
+        let keyed = keyed.iter().map(String::as_str).collect::<Vec<_>>();
+
+        let before = vault_files(&without);
+        let dry = without.merge_json(&[&["-d"], &keyed[..]].concat());
+        let human = without.merge(&[&["-d"], &keyed[..]].concat());
+        assert!(!temporary(&format_output(&human)), "{into:?}");
+        assert!(before == vault_files(&without), "a dry run wrote: {into:?}");
+        let expected = with.merge_json(&named);
+        let mut live = without.merge_json(&keyed);
+        assert!(!temporary(&live.to_string()), "{live}");
+        for field in ["merges", "planned_paths", "write_images"] {
+            assert_eq!(dry[field], live[field], "{into:?} {field}");
+        }
+        assert_eq!(live["planned_paths"], expected["planned_paths"]);
+        assert_eq!(live["summary"], expected["summary"]);
+
+        // The reports differ only in how they name the sources.
+        for (index, key) in keys.iter().enumerate() {
+            let source = live["merges"][index]["source"]
+                .as_object_mut()
+                .expect("a source");
+            assert!(!source.contains_key("block_id"), "{source:?}");
+            let shown = source.remove("key");
+            assert_eq!(shown, Some(serde_json::json!(key)));
+            source.insert("block_id".into(), ids[index].into());
+        }
+        assert_eq!(live["merges"], expected["merges"], "{into:?}");
+
+        // So do the notes.
+        let stripped = vault_files(&with)
+            .into_iter()
+            .map(|(path, bytes)| {
+                let text = String::from_utf8(bytes).expect("UTF-8");
+                (path, strip(&text))
+            })
+            .collect::<BTreeMap<_, _>>();
+        let filed = vault_files(&without);
+        for (path, bytes) in &filed {
+            let text = std::str::from_utf8(bytes).expect("UTF-8");
+            assert!(!temporary(text), "{into:?} {}", path.display());
+            assert_eq!(text, stripped[path], "{into:?} {}", path.display());
+        }
+        assert_eq!(filed.len(), stripped.len(), "{into:?}");
+
+        let again = without.merge_json(&keyed);
+        for merge in again["merges"].as_array().expect("merges") {
+            assert_eq!(merge["outcome"], "unchanged", "{into:?} {merge}");
+            assert!(merge.get("landing").is_none(), "{merge}");
+            assert!(merge.get("retired").is_none(), "{merge}");
+        }
+        assert_eq!(again["planned_paths"], serde_json::json!([]));
+        assert_eq!(again["write_images"], serde_json::json!([]));
+        assert!(filed == vault_files(&without), "a repeat wrote: {into:?}");
+    }
+    without.assert_clean();
+    let log = git_in(&without.vault, ["log", "-p", "--all"]);
+    assert!(!temporary(&String::from_utf8_lossy(&log.stdout)));
+}
+
+#[test]
+fn a_repeated_key_never_files_an_equal_task() {
+    let vault = NoteVault::new("bob-task-merge-twins");
+    let twin = "- [ ] #task Clean up\n";
+    vault.write(
+        "inbox.md",
+        &format!("---\ntype: [[area]]\n---\n\n## Tasks\n\n{twin}{twin}"),
+    );
+    let key = inbox_key("Clean up");
+    let args = ["-f", "json", "-i", "dev", "-s", "future-work", &key];
+    let first = vault.merge(&args);
+    assert_exit(&first, 0);
+    assert_eq!(parse_json(&first)["merges"][0]["outcome"], "merged");
+    let filed = vault_files(&vault);
+    for _ in 0..2 {
+        // Bob settles the cancelled twin below the open one, which then has
+        // this key.
+        let again = vault.merge(&args);
+        assert_exit(&again, 1);
+        let error = &parse_json(&again)["error"];
+        assert_eq!(error["code"], "merge_source_twin_filed", "{error}");
+        assert!(filed == vault_files(&vault), "a repeat wrote");
+    }
+    let dev = vault.read("dev.md");
+    assert_eq!(dev.matches("- Clean up").count(), 1, "{dev}");
+}
+
+#[test]
+fn a_merge_reports_what_it_writes_and_where() {
+    let vault = NoteVault::new("bob-task-merge-report");
+    let day = concat!(
+        "## Pomodoros\n\n- [ ] (0900-0930) — BUILD\n",
+        "\t- [[inbox#^clean]]\n",
+    );
+    // The section is below the tasks, so settling them moves it.
+    let inbox = format!("{}\n## Ideas\n\n- one\n", vault.read("inbox.md"));
+    let tasks: &[&[&str]] = &[
+        &["-i", "db:upgrade"],
+        &["-i", "db:upgrade", "-D", "Fresh"],
+        &["-i", "inbox:watch"],
+    ];
+    for into in NOTE_PLACES.iter().chain(tasks) {
+        vault.write("inbox.md", &inbox);
+        vault.write("day.md", day);
+        let args = [into, &["inbox:clean"][..]].concat();
+        let dry = vault.merge_json(&[&["-d"], &args[..]].concat());
+        let before = vault_files(&vault);
+        let live = vault.merge_json(&args);
+        let after = vault_files(&vault);
+        for field in ["merges", "planned_paths", "write_images"] {
+            assert_eq!(dry[field], live[field], "{into:?} {field}");
+        }
+
+        // Exactly the files that changed, with their hashes.
+        let changed = after
+            .iter()
+            .filter(|(path, bytes)| before.get(*path) != Some(bytes))
+            .map(|(path, _)| path.to_str().expect("a path"))
+            .collect::<BTreeSet<_>>();
+        let listed = |field: &str| {
+            live[field]
+                .as_array()
+                .expect(field)
+                .iter()
+                .map(|path| path.as_str().expect("a path"))
+                .collect::<Vec<_>>()
+        };
+        let planned = listed("planned_paths");
+        assert_eq!(planned.iter().copied().collect::<BTreeSet<_>>(), changed);
+        assert_eq!(planned.len(), changed.len(), "{planned:?}");
+        assert_eq!(planned, listed("applied_paths"), "{into:?}");
+        assert!(planned.contains(&"day.md"), "{planned:?}");
+        let images = planned
+            .iter()
+            .map(|path| {
+                serde_json::json!({
+                    "path": path,
+                    "before_sha256": sha256(&before[Path::new(path)]),
+                    "after_sha256": sha256(&after[Path::new(path)]),
+                })
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(live["write_images"], serde_json::json!(images));
+
+        // Every line is the line in the file as it is now.
+        let merge = &live["merges"][0];
+        let line = |place: &serde_json::Value| {
+            let path = place["path"].as_str().expect("a path");
+            let line = place["line"].as_u64().expect("a line") as usize;
+            let text = std::str::from_utf8(&after[Path::new(path)]);
+            let text = text.expect("UTF-8").lines().nth(line - 1);
+            text.expect("a line of the note").to_string()
+        };
+        let landing = &merge["landing"];
+        assert_eq!(landing["path"], merge["target"]["path"]);
+        assert_eq!(landing["text"], line(landing), "{into:?}");
+        assert!(line(landing).contains("Clean up"), "{landing}");
+        assert!(!line(landing).contains("[-]"), "{landing}");
+        assert_eq!(merge["retired"]["path"], "inbox.md");
+        let retired = line(&merge["retired"]);
+        assert!(retired.starts_with("- [-] #task Clean up "), "{retired}");
+        let target = &merge["target"];
+        if target.get("line").is_some() {
+            let named = match target["section"].as_str() {
+                Some(section) => format!("## {section}"),
+                None => format!(
+                    "^{}",
+                    target["block_id"].as_str().expect("a block ID")
+                ),
+            };
+            assert!(line(target).ends_with(&named), "{into:?} {target}");
+        } else {
+            assert_eq!(target["kind"], "notebook", "{target}");
+        }
+    }
+}
+
+#[test]
+fn a_summary_says_what_a_merge_did_in_one_sentence() {
+    let vault = NoteVault::new("bob-task-merge-summary");
+    let inbox = vault.read("inbox.md");
+    let disk = "❓ How long will the disk last?";
+    for (into, place) in [
+        (&["-i", "db:upgrade"][..], "“Upgrade Postgres”".to_string()),
+        (
+            &["-i", "db:upgrade", "-D", "FUTURE WORK"],
+            "“Upgrade Postgres” › FUTURE WORK".to_string(),
+        ),
+        (
+            &["-i", "dev", "-s", "future-work"],
+            "dev › Future Work".to_string(),
+        ),
+        (&["-i", "question/disk_life"], format!("{disk} › Notes")),
+        (&["-i", "lab"], "📓 Lab".to_string()),
+        (&["-i", "lab:old"], "📓 Lab › ^old".to_string()),
+    ] {
+        vault.write("inbox.md", &inbox);
+        let clean = [into, &["inbox:clean"]].concat();
+        let both = [into, &["inbox:clean", "inbox:watch"]].concat();
+        let summary = |args: &[&str]| vault.merge_json(args)["summary"].clone();
+        let dry = |args: &[&str]| summary(&[&["-d"], args].concat());
+        assert_eq!(dry(&both), format!("Merge 2 tasks into {place}"));
+        assert_eq!(dry(&clean), format!("Merge 1 task into {place}"));
+        assert_eq!(summary(&clean), format!("Merged 1 task into {place}"));
+        assert_eq!(summary(&clean), format!("Already merged into {place}"));
+        // The task that is already there is not news.
+        assert_eq!(summary(&both), format!("Merged 1 task into {place}"));
+    }
+    let reading = ["-i", "dev", "-s", "future-work", "inbox:ref-harbor"];
+    assert_eq!(
+        vault.merge_json(&reading)["summary"],
+        "Linked 1 reading in dev › Future Work"
+    );
+    assert_eq!(
+        vault.merge_json(&reading)["summary"],
+        "Already linked in dev › Future Work"
+    );
+}
+
+#[test]
+fn a_refused_or_failed_merge_has_no_summary() {
+    let vault = NoteVault::new("bob-task-merge-no-summary");
+    vault.write("inbox.md", &vault.read("inbox.md").replace(" ^clean", ""));
+    let before = vault_files(&vault);
+    let clean = inbox_key("Clean up");
+    let stale = inbox_key("Clean up now");
+    for (args, code) in [
+        (["-i", "db:upgrade", &clean], "merge_source_needs_id"),
+        (["-i", "lab", &stale], "task_not_found"),
+        (["-i", "dev", &clean], "merge_into_note_without_section"),
+    ] {
+        for dry in [&[][..], &["-d"]] {
+            let args = [&["-f", "json"], dry, &args[..]].concat();
+            let refused = vault.merge(&args);
+            assert_exit(&refused, 1);
+            let json = parse_json(&refused);
+            assert_eq!(json["error"]["code"], code, "{json}");
+            assert!(json.get("summary").is_none(), "{json}");
+            assert_eq!(json["planned_paths"], serde_json::json!([]));
+        }
+    }
+    assert!(before == vault_files(&vault), "a refusal wrote");
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |mode| {
+            fs::set_permissions(&vault.vault, fs::Permissions::from_mode(mode))
+                .expect("set the vault's mode");
+        };
+        mode(0o555);
+        let failed =
+            vault.merge(&["-f", "json", "-r", "0", "-i", "lab", &clean]);
+        mode(0o755);
+        assert_exit(&failed, 1);
+        let json = parse_json(&failed);
+        assert_eq!(json["error"]["stage"], "apply", "{json}");
+        assert!(json.get("summary").is_none(), "{json}");
+        assert_eq!(json["applied_paths"], serde_json::json!([]));
+        assert_eq!(
+            json["planned_paths"],
+            serde_json::json!(["lab.md", "inbox.md"])
+        );
+    }
 }

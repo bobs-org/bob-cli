@@ -5,6 +5,7 @@
 
 mod command;
 mod containers;
+mod keyed;
 mod note_place;
 mod note_sections;
 mod payload;

@@ -90,7 +90,7 @@ Usage: bob task merge [OPTIONS] --into <TASK|NOTE> <TASK>...
 
 Arguments:
   <TASK>...
-          Source task locators in typed order
+          Source tasks in typed order: note:block-id, or note@hex8[~N] with no ID
 
 Options:
   -i, --into <TASK|NOTE>
@@ -140,10 +140,17 @@ Examples:
                                  Fold beneath the notebook note ^cloning
   bob task merge -i essay -s Ideas inbox:drafts
                                  Fold into a prose note's Ideas section
+  bob task merge -i dev -s Ideas inbox@4f1c09ab
+                                 Fold a task that has no block ID
   bob task merge -d -f json -i db:upgrade inbox:bench
                                  Preview the same merge as JSON
 
-A task locator is note:block-id or [[note#^block-id]]. Quote capture drafts that use >: bob capture '@a+x > @c'.
+A task locator is note:block-id or [[note#^block-id]]. A source with no block
+ID can go anywhere but a task or drawer, by its stable key: note@hex8, or
+note@hex8~N for the Nth task with the same text. The hex8 is the first 8 hex
+digits of the SHA-256 of the task's text without its tag and fields.
+
+Quote capture drafts that use >: bob capture '@a+x > @c'.
 ```
 
 ## bob task move

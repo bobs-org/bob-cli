@@ -529,7 +529,9 @@ fn source_links_match(
     Ok(false)
 }
 
-fn section_log_matches(
+/// Whether `source`'s Cancel Log records a merge into the place that
+/// `target` names in a note.
+pub(super) fn section_log_matches(
     snapshot: &VaultSnapshot,
     source: &LocatedTask,
     target: &MergeContainer,

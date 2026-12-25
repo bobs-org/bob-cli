@@ -550,6 +550,35 @@ impl NotePlace<'_> {
     }
 }
 
+/// The zero-based line in `after` where each of `blocks` starts, given that
+/// writing them into `before` was one insertion below the notes it followed.
+/// The writers of these notes return only the text.
+pub(super) fn landing_lines(
+    before: &str,
+    after: &str,
+    blocks: &[String],
+) -> Vec<Option<usize>> {
+    let old = before.lines().collect::<Vec<_>>();
+    let new = after.lines().collect::<Vec<_>>();
+    // Matching from the top first puts the insertion after an equal bullet.
+    let mut next = old
+        .iter()
+        .zip(&new)
+        .take_while(|(old, new)| old == new)
+        .count();
+    blocks
+        .iter()
+        .map(|block| {
+            let block = block.trim_end();
+            let head = block.lines().next()?;
+            let line =
+                next + new[next..].iter().position(|line| *line == head)?;
+            next = line + block.lines().count();
+            Some(line)
+        })
+        .collect()
+}
+
 /// An address without its alias, split at the heading a pasted link names.
 fn split_address(address: &str) -> (&str, Option<&str>) {
     let address = address

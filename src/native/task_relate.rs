@@ -9,7 +9,6 @@ use std::{
 
 use clap::{Arg, ArgAction, Command as ClapCommand};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 
 use crate::native::{
     capture::{
@@ -441,10 +440,6 @@ fn display_paths(vault: &Path, paths: &[PathBuf]) -> Vec<String> {
         .collect()
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
-    hex::encode(Sha256::digest(bytes))
-}
-
 fn planned_paths(report: &Report) -> Vec<String> {
     report
         .prepared
@@ -458,20 +453,7 @@ fn write_image_value(vault: &Path, output: &PlannedWrite) -> Value {
         .into_iter()
         .next()
         .unwrap_or_default();
-    let before_sha256 = if output.is_create() {
-        Value::Null
-    } else {
-        Value::String(sha256_hex(output.original_bytes()))
-    };
-    let after_sha256 = match output.proposed_bytes.as_ref() {
-        Some(bytes) => Value::String(sha256_hex(bytes)),
-        None => Value::Null,
-    };
-    json!({
-        "path": path,
-        "before_sha256": before_sha256,
-        "after_sha256": after_sha256,
-    })
+    output.image(&path)
 }
 
 fn write_images(report: &Report) -> Vec<Value> {
@@ -712,6 +694,7 @@ mod tests {
     use crate::native::collect_done::link_repair_markdown_files;
     use crate::native::env::TestEnvGuard;
     use serde_json::json;
+    use sha2::{Digest, Sha256};
     use std::{
         ffi::OsStr,
         fs, io,
@@ -720,6 +703,10 @@ mod tests {
             Arc,
         },
     };
+
+    fn sha256_hex(bytes: &[u8]) -> String {
+        hex::encode(Sha256::digest(bytes))
+    }
 
     const NOW: &str = "2026-11-02 10:20:00";
     const TASK_SETTINGS: &str = concat!(

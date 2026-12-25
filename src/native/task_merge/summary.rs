@@ -25,16 +25,48 @@ pub(crate) struct TransferCopy {
 /// destination holds no tasks, or a source is a reading. `None` for the rest.
 pub(crate) fn transfer_copy(records: &[MergeRecord]) -> Option<TransferCopy> {
     let target = &records.first()?.target;
+    let (_, readings) = counts(records);
+    (target.note_kind.is_some() || readings > 0)
+        .then(|| merge_copy(records))
+        .flatten()
+}
+
+/// One sentence for what a merge did, or would do, into any destination.
+/// Sources that an earlier run already merged count only when there is
+/// nothing else to say. `None` without sources.
+pub(super) fn merge_summary(
+    records: &[MergeRecord],
+    dry_run: bool,
+) -> Option<String> {
+    let written = records
+        .iter()
+        .filter(|record| record.outcome != MergeOutcome::Unchanged)
+        .cloned()
+        .collect::<Vec<_>>();
+    match merge_copy(&written) {
+        Some(copy) if dry_run => Some(copy.preview),
+        Some(copy) => Some(copy.committed),
+        None => merge_copy(records).map(|copy| copy.unchanged),
+    }
+}
+
+/// The copy for any merge. A task is named by its title in quotes, and a
+/// section of an area or project by its note.
+fn merge_copy(records: &[MergeRecord]) -> Option<TransferCopy> {
+    let target = &records.first()?.target;
     let (tasks, readings) = counts(records);
-    if target.note_kind.is_none() && readings == 0 {
-        return None;
-    }
-    let mut place = target_display(target);
-    if target.note_kind.is_none()
-        && let Some(note) = target.path.file_stem()
-    {
-        place = format!("{} › {place}", note.to_string_lossy());
-    }
+    let place = if target.note_kind.is_some() {
+        target_display(target)
+    } else if target.kind == "section" {
+        let note = target.path.file_stem().unwrap_or_default();
+        format!("{} › {}", note.to_string_lossy(), target_display(target))
+    } else {
+        let title = target_display(target);
+        match &target.drawer {
+            Some(drawer) => format!("“{title}” › {drawer}"),
+            None => format!("“{title}”"),
+        }
+    };
     let headline = |merge: &str, link: &str| {
         let merged = format!("{merge} {}", noun(tasks, "task"));
         let linked = format!("{link} {}", noun(readings, "reading"));

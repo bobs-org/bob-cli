@@ -355,6 +355,7 @@ pub(crate) fn plan_task_merge_with_selected_freshness(
     }
 
     enrich_target_lines(&mut records, &staged, context);
+    locate_bullets(&mut records, prepared.as_ref(), &staged, context);
     let merge_line_origins =
         forward_insertion_origins(prepared.as_ref(), &staged);
     // Merge never retargets inbound links: source anchors are retained in
@@ -366,26 +367,9 @@ pub(crate) fn plan_task_merge_with_selected_freshness(
         .into_iter()
         .filter(|(path, contents)| snapshot.notes.get(path) != Some(contents))
         .map(|(path, contents)| {
-            let before = snapshot.notes.get(&path).map(String::as_str);
-            let subject = crate::native::intentions::fields::canonical_subject(
-                &path.to_string_lossy(),
-            );
-            let carried = match before {
-                Some(before) => {
-                    crate::native::periods::note::carry_rewrite_digests(
-                        before, &contents, subject,
-                    )
-                    .map_err(|error| {
-                        MergeError::new(
-                            "merge_digest_carry",
-                            format!(
-                                "could not carry draft digests in {}: {error}",
-                                path.display()
-                            ),
-                        )
-                    })?
-                }
-                None => contents.clone(),
+            let carried = match snapshot.notes.get(&path) {
+                Some(before) => carry_draft_digests(&path, before, &contents)?,
+                None => contents,
             };
             Ok((path, carried))
         })
@@ -426,6 +410,27 @@ pub(crate) fn plan_task_merge_with_selected_freshness(
         read_paths,
         merge_line_origins,
     })
+}
+
+/// Keep the draft state of a canonical note that this merge rewrites.
+pub(super) fn carry_draft_digests(
+    path: &Path,
+    before: &str,
+    after: &str,
+) -> Result<String, MergeError> {
+    let subject = crate::native::intentions::fields::canonical_subject(
+        &path.to_string_lossy(),
+    );
+    crate::native::periods::note::carry_rewrite_digests(before, after, subject)
+        .map_err(|error| {
+            MergeError::new(
+                "merge_digest_carry",
+                format!(
+                    "could not carry draft digests in {}: {error}",
+                    path.display()
+                ),
+            )
+        })
 }
 
 /// Rebase a pruned slot onto the final staged daily note using its ledger
@@ -807,6 +812,7 @@ fn build_records(
                 source: MergeTaskDescriptor {
                     path: source.located.path.clone(),
                     block_id: identity.block_id,
+                    key: None,
                     line: source.located.line,
                     title: source_title,
                 },
@@ -830,6 +836,8 @@ fn build_records(
                 offers: Vec::new(),
                 message,
                 is_reading,
+                landing_line: None,
+                retired_line: None,
             }
         })
         .collect()
@@ -1061,12 +1069,107 @@ fn enrich_target_lines(
     }
 }
 
-/// Forward insertion extents from `PreparedMerge::postimages` coordinates
-/// to the final staged coordinates after retirement, mirror, dependency,
-/// and offer edits. Uses actual Myers edit mapping with deterministic
-/// Replace pairing: Equal runs map directly, Replace pairs the first
-/// `min(old, new)` lines, Deletes drop, Inserts gain no origin. Never
+/// Find each source's new bullet and its cancelled original in the staged
+/// notes.
+fn locate_bullets(
+    records: &mut [MergeRecord],
+    prepared: Option<&PreparedMerge>,
+    staged: &BTreeMap<PathBuf, String>,
+    context: &MergeContext<'_>,
+) {
+    let Some(prepared) = prepared else {
+        return;
+    };
+    let forward = prepared
+        .insertion_dest
+        .as_ref()
+        .and_then(|dest| ForwardedLines::new(prepared, staged, dest));
+    for record in records {
+        let Some(source) = prepared.sources.iter().find(|source| {
+            source.path == record.source.path
+                && source.block_id == record.source.block_id
+        }) else {
+            continue;
+        };
+        record.landing_line = source
+            .landing_line
+            .zip(forward.as_ref())
+            .and_then(|(line, forward)| forward.line(line));
+        if record.outcome == MergeOutcome::Merged {
+            record.retired_line =
+                staged.get(&source.path).and_then(|contents| {
+                    note_tasks::scan(contents, context.task_settings)
+                        .tasks()
+                        .iter()
+                        .find(|task| {
+                            task.block_id.as_deref()
+                                == Some(source.block_id.as_str())
+                        })
+                        .map(|task| task.line_index)
+                });
+        }
+    }
+}
+
+/// Where the lines of one note's `PreparedMerge` postimage are after
+/// retirement, mirror, dependency, and offer edits. Uses actual Myers edit
+/// mapping with deterministic Replace pairing: Equal runs map directly,
+/// Replace pairs the first `min(old, new)` lines, Deletes drop. Never
 /// searches payload text or source titles.
+enum ForwardedLines {
+    Unchanged,
+    Moved(BTreeMap<usize, usize>),
+}
+
+impl ForwardedLines {
+    fn new(
+        prepared: &PreparedMerge,
+        staged: &BTreeMap<PathBuf, String>,
+        path: &Path,
+    ) -> Option<Self> {
+        let old_text = prepared.postimages.get(path)?;
+        let new_text = staged.get(path)?;
+        if old_text == new_text {
+            return Some(Self::Unchanged);
+        }
+        let old_lines: Vec<&str> = old_text.lines().collect();
+        let new_lines: Vec<&str> = new_text.lines().collect();
+        let mut moved = BTreeMap::new();
+        for op in similar::capture_diff_slices(
+            similar::Algorithm::Myers,
+            &old_lines,
+            &new_lines,
+        ) {
+            let (old_index, new_index, len) = match op {
+                similar::DiffOp::Equal {
+                    old_index,
+                    new_index,
+                    len,
+                } => (old_index, new_index, len),
+                similar::DiffOp::Replace {
+                    old_index,
+                    old_len,
+                    new_index,
+                    new_len,
+                } => (old_index, new_index, old_len.min(new_len)),
+                similar::DiffOp::Delete { .. }
+                | similar::DiffOp::Insert { .. } => continue,
+            };
+            moved.extend((0..len).map(|at| (old_index + at, new_index + at)));
+        }
+        Some(Self::Moved(moved))
+    }
+
+    fn line(&self, line: usize) -> Option<usize> {
+        match self {
+            Self::Unchanged => Some(line),
+            Self::Moved(moved) => moved.get(&line).copied(),
+        }
+    }
+}
+
+/// Forward insertion extents from `PreparedMerge::postimages` coordinates to
+/// the final staged coordinates.
 fn forward_insertion_origins(
     prepared: Option<&PreparedMerge>,
     staged: &BTreeMap<PathBuf, String>,
@@ -1080,84 +1183,30 @@ fn forward_insertion_origins(
     if prepared.insertion_origins.is_empty() {
         return Vec::new();
     }
-    let Some(old_text) = prepared.postimages.get(dest) else {
+    let Some(forward) = ForwardedLines::new(prepared, staged, dest) else {
         return Vec::new();
     };
-    let Some(new_text) = staged.get(dest) else {
-        return Vec::new();
-    };
-    if old_text == new_text {
-        return prepared
-            .insertion_origins
-            .iter()
-            .flat_map(|insertion| {
-                let origin = format_merge_origin(
-                    &insertion.source_path,
-                    &insertion.source_block_id,
-                );
-                (insertion.start_line
-                    ..insertion.start_line + insertion.line_count)
-                    .map(move |old_line| MergeLineOrigin {
-                        path: dest.clone(),
-                        line: old_line,
-                        origin: origin.clone(),
-                    })
-            })
-            .collect();
-    }
-    let old_lines: Vec<&str> = old_text.lines().collect();
-    let new_lines: Vec<&str> = new_text.lines().collect();
-    let mut old_to_new: BTreeMap<usize, usize> = BTreeMap::new();
-    for op in similar::capture_diff_slices(
-        similar::Algorithm::Myers,
-        &old_lines,
-        &new_lines,
-    ) {
-        match op {
-            similar::DiffOp::Equal {
-                old_index,
-                new_index,
-                len,
-            } => {
-                for offset in 0..len {
-                    old_to_new.insert(old_index + offset, new_index + offset);
-                }
-            }
-            similar::DiffOp::Replace {
-                old_index,
-                old_len,
-                new_index,
-                new_len,
-            } => {
-                for offset in 0..old_len.min(new_len) {
-                    old_to_new.insert(old_index + offset, new_index + offset);
-                }
-            }
-            similar::DiffOp::Delete { .. } | similar::DiffOp::Insert { .. } => {
-            }
-        }
-    }
     let mut out = Vec::new();
     for insertion in &prepared.insertion_origins {
         let origin = format_merge_origin(
             &insertion.source_path,
             &insertion.source_block_id,
         );
-        for old_line in
-            insertion.start_line..insertion.start_line + insertion.line_count
-        {
-            if let Some(new_line) = old_to_new.get(&old_line) {
-                out.push(MergeLineOrigin {
-                    path: dest.clone(),
-                    line: *new_line,
-                    origin: origin.clone(),
-                });
+        let lines =
+            insertion.start_line..insertion.start_line + insertion.line_count;
+        out.extend(lines.filter_map(|line| forward.line(line)).map(|line| {
+            MergeLineOrigin {
+                path: dest.clone(),
+                line,
+                origin: origin.clone(),
             }
-        }
+        }));
     }
-    out.sort_by(|left, right| {
-        (left.path.clone(), left.line).cmp(&(right.path.clone(), right.line))
-    });
+    if matches!(forward, ForwardedLines::Moved(_)) {
+        out.sort_by(|left, right| {
+            (&left.path, left.line).cmp(&(&right.path, right.line))
+        });
+    }
     out
 }
 

@@ -242,6 +242,29 @@ A different named drawer moves to the next occurrence.
   - With several sources, each one is a separate group, in typed order,
     appended after the container's existing entries.
 
+### Sources without a block ID {#no-id}
+
+A merge into a task or its drawer links back to its source, so that source needs
+a block ID. A merge into a note leaves no such link. There `bob task merge` also
+takes a source by its stable key, the one that [`bob agents`](agents.md) reports:
+
+- `note@hex8`, where `hex8` is the start of the SHA-256 of the task's text
+  without `#task`, fields, or a block ID;
+- `note@hex8~N` for the Nth task without an ID in that note with the same text.
+
+The merge writes what it would write for a source with an ID, and the source
+still has no ID afterwards. Four rules keep a key from naming the wrong task:
+
+- A key whose text no longer matches is refused (`task_not_found`).
+- A task that has a block ID is never named by a key.
+- The same command again is `unchanged`, or refused, and never files twice.
+- Cancelling one of two equal tasks can pass its key to the other. So when a
+  cancelled task with the same text, in the same note, was already merged into
+  this place, an open one is refused (`merge_source_twin_filed`). Give it a block
+  ID to merge it there too.
+
+Capture `>` and `<` take block IDs only.
+
 ## 5. Refusals
 
 Every refusal refuses the whole operation, before any write. Refusals that
@@ -253,6 +276,8 @@ are:
 | Code | Refused when |
 | --- | --- |
 | `merge_source_closed` | S is closed, unless it is already merged into this same T (see §6) |
+| `merge_source_needs_id` | S is named by its [stable key](#no-id) and the destination is a task or a drawer |
+| `merge_source_twin_filed` | S is named by its stable key, and an equal task in its note is already merged into this place |
 | `merge_source_recurring` | S is a recurring task |
 | `merge_target_recurring` | T is a recurring task; merge into its Notes drawer instead so the source does not recur forever |
 | `merge_project_open_work` | S is an open `^prj` whose project still has open resident tasks or open direct sub-projects; cancel the project first (it takes its work with it) or move its tasks out |
@@ -294,7 +319,8 @@ note as T.
   and exits 0. A whole-`unchanged` run makes no commit. A retry resolves the
   destination as the first run did, so a bare record and its `-s notes` count
   as one place, and so do a section's slug and its title. The report names the
-  heading or drawer as the note has it, not as it was typed.
+  heading or drawer as the note has it, not as it was typed. A source named by its
+  [stable key](#no-id) follows the same rule.
 - **Linked readings.** A reading is `unchanged` when the section already links
   its reference. A reading that an earlier Bob cancelled into the same section
   stays `unchanged` too, by its Cancel Log.
@@ -348,12 +374,16 @@ bob task merge [OPTIONS] -i <TASK|NOTE> [-D TITLE | -s TITLE] <TASK>...
   -s, --section TITLE          a section of the note, created if missing; '"Title"' is exact
 ```
 
+Each source is `note:block-id`, `[[note#^block-id]]`, or, for a task
+[without an ID](#no-id), `note@hex8[~N]`.
+
 ```text
 bob task merge -i question/disk_life inbox:watch-disk    # its ## Notes
 bob task merge -i question/disk_life -s Evidence inbox:watch-disk
 bob task merge -i lab inbox:try-ligase                   # a top-level note
 bob task merge -i lab:cloning inbox:try-ligase           # beneath ^cloning
 bob task merge -i essay -s Ideas inbox:drafts
+bob task merge -i dev -s Ideas inbox@4f1c09ab            # a task with no ID
 ```
 
 - **Teaching misuse.**
@@ -378,11 +408,15 @@ bob task merge -i essay -s Ideas inbox:drafts
   `error{stage, code, message, hint}`. Merge records, targets, sources, and
   offers use snake_case field names; absent optional fields are omitted.
   - **`merges[]`** (`MergeRecord`, shared with capture):
-    - `source{path, block_id, line, title}`;
+    - `source{path, block_id?, key?, line, title}`; `line` is where the source was
+      before the merge. A source named by its [stable key](#no-id) has `key`, in
+      full (`inbox.md@4f1c09ab`), and no `block_id`. Every other source has
+      `block_id` and no `key`;
     - `target{path, block_id?, title?, drawer?, section?, kind, note_kind?, line?, created, status_symbol?, status_name?}`;
-      `line` is the 1-based post-merge line, `created` is true when the merge
-      created the drawer or section, or when the container is a task created
-      by this item or an earlier item of the same draft (so the two-item `>`
+      `line` is the 1-based post-merge line, after Bob has settled the note
+      (`bob task merge` only; capture reports it before settling), `created` is
+      true when the merge created the drawer or section, or when the container is a
+      task created by this item or an earlier item of the same draft (so the two-item `>`
       equivalent reports it too), and
       `status_symbol`/`status_name` report the target's final status for
       `task` and `drawer` kinds. For a [note without tasks](#notes),
@@ -408,8 +442,25 @@ bob task merge -i essay -s Ideas inbox:drafts
       Bob-authored sentences, never keys), `offers[]`. The kind `notes_kept`
       says that a linked reading's own notes stay with its task, and
       `checkboxes_plain` counts the rows that lost their boxes;
-    - `message` (Bob-authored, byte-identical).
-  - The top level adds `pull_in` (capture's shape).
+    - `message` (Bob-authored, byte-identical);
+    - `landing{path, line, text}`, from `bob task merge` only: the bullet that this
+      merge wrote for the source, in the note as Bob settles it. `text` is that
+      whole line, indent included. Omitted when it wrote none;
+    - `retired{path, line}`, from `bob task merge` only: where the cancelled source
+      is in its settled note. Omitted for a source that this merge did not cancel,
+      such as a linked reading or one that was already merged.
+  - The top level adds `pull_in` (capture's shape) and three fields for a client
+    that shows, applies, and undoes a merge:
+    - `planned_paths[]`: every file the run writes, in write order, on dry and live
+      runs. It is empty when there is nothing to write or the merge is refused;
+    - `write_images[]`: `{path, before_sha256, after_sha256}` for each of those
+      files, in the shape that
+      [`bob task relate`](task-relations.md#md9-bob-task-relate) uses. The hashes
+      are lowercase SHA-256 of the whole file, and `null` for a missing file;
+    - `summary`: one sentence for the whole merge, for every destination
+      ([wording](#10-canonical-copy)). Omitted when the merge is refused, or when
+      a live run could not write all of it. A failed commit or sync keeps it,
+      because the notes are written.
 - **Human output.** Coloured with the capture styler. A dry run says
   _Would …_. Merge output looks like this:
 
@@ -489,6 +540,7 @@ clients render them.
 | transfer_destination_prose | `a prose note holds no tasks; name a section: @essay#…` |
 | transfer_destination_notebook | `lab is a notebook, and its notes have no drawers; name the note or a section: @lab+… or @lab#…` |
 | `transfer_copy` | `Merge N task(s) into PLACE`, `Link N reading(s) in PLACE`, or both on one line; `Merged` and `Linked` after the write; `Already merged into PLACE`. PLACE is `EMOJI TITLE › SECTION`, or `note › SECTION` for a reading in an area or project |
+| `summary` | The same sentences for every destination: `Merge …` on a dry run, `Merged …` after the write, and `Already merged into PLACE` when nothing was left to do. A source that was already there is not counted. PLACE is also `“T”` for a task, `“T” › DRAWER` for its drawer, and `note › SECTION` for a section of an area or project |
 | transfer_arrow_spacing | `put spaces around >: @a+x > @c` |
 | shell_ate_transfer_arrow | `your shell ate “>”: quote the draft (bob capture '@a+x > @c') and delete the empty file “@c”` |
 | nav merge strip | `⤵ Merges “S” into “T” · copies N notes · cancels “S” · N dependent(s) now wait on “T” · offers “T” under ENTRY` |
@@ -527,7 +579,7 @@ Property tests (Rust) must hold for merge, split, and many-source move:
 
 Each MG row names the preimage, the gesture, and the byte-exact postimage
 expectation. The implementation tests live in
-`src/native/task_merge/tests.rs` and `src/native/task_merge/tests/notes.rs`.
+`src/native/task_merge/tests.rs` and the files in `src/native/task_merge/tests/`.
 
 | ID | Covers | Preimage → gesture → postimage |
 | --- | --- | --- |
@@ -592,6 +644,11 @@ expectation. The implementation tests live in
 | MG59 | Section with a subheading | The bullet lands where a capture into the same section puts one: above the first subheading, after the last top-level bullet, or right under a heading with none |
 | MG60 | Repeat's report | A re-run names the section or drawer as the note spells it, for tasks and readings |
 | MG61 | Configured label | `bob task merge` writes the first of `relations.merge_labels` on S and T, and a re-run is `unchanged` |
+| MG62 | Source without an ID | Named by its stable key, it leaves in every note what the same source with an ID leaves, minus that ID; the report has `key` instead of `block_id`; no temporary ID shows in a note, report, or commit; a re-run is `unchanged` |
+| MG63 | Equal sources without IDs | Each key files one task, a batch files both, and no repeat of a key files the other twin into the same place |
+| MG64 | Key refusals | Task and drawer destinations, a stale key, and a source named twice refuse before writes; messages name the task by its title; an unusable destination is reported first |
+| MG65 | What a merge reports | `planned_paths` and `write_images` match the files that changed; `landing`, `retired`, and `target.line` name the right lines after settling; a dry run equals the live run |
+| MG66 | Summary | One sentence per destination and tense; merged sources are not counted again; a refused or failed merge has none |
 
 The current test names for those vectors are:
 
@@ -658,6 +715,11 @@ The current test names for those vectors are:
 | MG59 | `a_merge_into_a_section_lands_where_a_capture_does` |
 | MG60 | `a_repeated_merge_names_the_heading_it_wrote_to` |
 | MG61 | `a_merge_writes_the_configured_label` |
+| MG62 | `a_keyed_source_plans_what_its_id_would`, `a_task_with_no_id_files_like_one_with_an_id`, `a_vault_that_holds_the_temporary_id_is_left_alone` |
+| MG63 | `equal_tasks_are_never_filed_twice`, `a_repeated_key_never_files_an_equal_task` |
+| MG64 | `a_keyed_refusal_names_the_task_by_its_title`, `a_refused_or_failed_merge_has_no_summary` |
+| MG65 | `a_merge_reports_what_it_writes_and_where`, `a_landing_follows_an_equal_bullet` |
+| MG66 | `a_summary_says_what_a_merge_did_in_one_sentence`, `a_refused_or_failed_merge_has_no_summary` |
 
 Merge-line origin coverage is pinned by
 `merge_origins_mark_only_inserted_req_blocks_after_notes_scoop` for one and two

@@ -28,19 +28,22 @@ use crate::native::{
     task_complete::SuccessorSelection,
     task_locator::TaskLocator,
     task_move::{transplant::RepairedFile, VaultSnapshot},
+    task_settle::{settle_plan_notes, SettledNotes},
     task_status_hooks_write::{
-        apply_plan, capture_required, planned_write, ApplyOutcome,
-        ApplySession, InputKind, InputSnapshot, ReasonCode, WritePlan,
+        apply_plan, capture_required, planned_write, refuse_agent_requests,
+        ApplyOutcome, ApplySession, InputKind, InputSnapshot, ReasonCode,
+        WritePlan,
     },
     vault_links::NoteIndex,
 };
 
 use super::{
+    keyed::{KeyedSources, SourceName},
     note_place::{record_album_folder, settle_container},
     plan::{plan_task_merge, target_display},
     question::target_is_question,
     retirement::configured_merge_label,
-    summary::{capitalize_first, headline, source_counts},
+    summary::{capitalize_first, headline, merge_summary, source_counts},
     types::{
         DailyNoteReadState, MergeContainer, MergeContext, MergeError,
         MergeGesture, MergeOutcome, MergePlan, MergeRecord,
@@ -80,6 +83,10 @@ struct Report {
     dry_run: bool,
     offline: bool,
     plan: Option<MergePlan>,
+    /// The files that `plan` writes, in write order, and their
+    /// `write_images[]` rows.
+    planned: Vec<String>,
+    write_images: Vec<Value>,
     pull_choice: Option<String>,
     applied: Vec<String>,
     deferred: Vec<String>,
@@ -91,6 +98,53 @@ struct Report {
     error: Option<(String, String, String)>,
     /// Why a record note carries no agent name.
     agent_warnings: Vec<AgentWarning>,
+}
+
+impl Report {
+    fn set_plan(&mut self, plan: MergePlan, write_plan: &WritePlan) {
+        self.plan = Some(plan);
+        let paths = write_plan
+            .outputs
+            .iter()
+            .map(|output| output.path.clone())
+            .collect::<Vec<_>>();
+        self.planned = display_paths(&self.vault, &paths);
+        self.write_images = self
+            .planned
+            .iter()
+            .zip(&write_plan.outputs)
+            .map(|(path, output)| output.image(path))
+            .collect();
+    }
+
+    /// The report's `summary`. A live run whose write failed has none, and
+    /// a failed commit or sync leaves the merge done.
+    fn summary(&self) -> Option<String> {
+        let wrote = match &self.error {
+            None => true,
+            Some((stage, _, _)) => stage == "commit" || stage == "post_sync",
+        };
+        if !wrote {
+            return None;
+        }
+        merge_summary(&self.plan.as_ref()?.records, self.dry_run)
+    }
+}
+
+/// The merge as the command line asks for it.
+struct MergeArgs<'a> {
+    into: &'a str,
+    drawer: Option<&'a str>,
+    section: Option<&'a str>,
+    sources: &'a [String],
+    pull_in: Option<&'a PullIn>,
+}
+
+/// Why a run stops: the stage, code, and message of the report's `error`.
+type Failure = (String, String, String);
+
+fn plan_failure(error: MergeError) -> Failure {
+    ("plan".into(), error.code.into(), error.message)
 }
 
 /// What a record destination needs beyond the note snapshot.
@@ -130,7 +184,7 @@ pub(crate) fn build_cli() -> ClapCommand {
     ClapCommand::new(COMMAND_NAME)
         .about("Fold tasks into a task, drawer, record, notebook, or section")
         .long_about("Merge one or more source tasks into a destination-shaped container: another task, one of its drawers, a record, a notebook, or a section of an area, project, record, notebook, or prose note. Sources retire as cancelled tombstones with a merged-into link and keep their notes; the destination receives a copy. A reading task sent to a section is linked there instead: the section gets one link to the reference, and the task stays as it is.\n\nA record without --section takes its ## Notes, dated when its album dates notes. A notebook without --section takes a top-level note, and note:id names the notebook note to file beneath. Records, notebooks, and prose notes hold no tasks, so checkboxes copied into one become plain bullets.\n\nA live run uses the task maintenance lock, guarded writes, a scoped commit, and vault sync; --dry-run prints the same plan without changing the vault.")
-        .after_help("Examples:\n  bob task merge -i db:upgrade inbox:bench\n                                 Fold one task into ^upgrade\n  bob task merge -i db:upgrade -D 'future work' inbox:bench\n                                 Fold into ^upgrade's FUTURE WORK drawer\n  bob task merge -i dev -s 'Future Work' mac_inbox:ws-proto\n                                 Fold into dev.md's ## Future Work\n  bob task merge -i question/disk_life inbox:watch-disk\n                                 Fold into a record's ## Notes\n  bob task merge -i lab inbox:try-ligase\n                                 Fold into a notebook as a top-level note\n  bob task merge -i lab:cloning inbox:try-ligase\n                                 Fold beneath the notebook note ^cloning\n  bob task merge -i essay -s Ideas inbox:drafts\n                                 Fold into a prose note's Ideas section\n  bob task merge -d -f json -i db:upgrade inbox:bench\n                                 Preview the same merge as JSON\n\nA task locator is note:block-id or [[note#^block-id]]. Quote capture drafts that use >: bob capture '@a+x > @c'.")
+        .after_help("Examples:\n  bob task merge -i db:upgrade inbox:bench\n                                 Fold one task into ^upgrade\n  bob task merge -i db:upgrade -D 'future work' inbox:bench\n                                 Fold into ^upgrade's FUTURE WORK drawer\n  bob task merge -i dev -s 'Future Work' mac_inbox:ws-proto\n                                 Fold into dev.md's ## Future Work\n  bob task merge -i question/disk_life inbox:watch-disk\n                                 Fold into a record's ## Notes\n  bob task merge -i lab inbox:try-ligase\n                                 Fold into a notebook as a top-level note\n  bob task merge -i lab:cloning inbox:try-ligase\n                                 Fold beneath the notebook note ^cloning\n  bob task merge -i essay -s Ideas inbox:drafts\n                                 Fold into a prose note's Ideas section\n  bob task merge -i dev -s Ideas inbox@4f1c09ab\n                                 Fold a task that has no block ID\n  bob task merge -d -f json -i db:upgrade inbox:bench\n                                 Preview the same merge as JSON\n\nA task locator is note:block-id or [[note#^block-id]]. A source with no block\nID can go anywhere but a task or drawer, by its stable key: note@hex8, or\nnote@hex8~N for the Nth task with the same text. The hex8 is the first 8 hex\ndigits of the SHA-256 of the task's text without its tag and fields.\n\nQuote capture drafts that use >: bob capture '@a+x > @c'.")
         .disable_help_flag(true)
         .arg(Arg::new("into").long("into").short('i').value_name("TASK|NOTE").required(true).help("A task, a record, a notebook or its note:id, or another note with --section"))
         .arg(Arg::new("drawer").long("drawer").short('D').value_name("TITLE").conflicts_with("section").help("T's drawer, exact title; created if missing"))
@@ -141,7 +195,7 @@ pub(crate) fn build_cli() -> ClapCommand {
         .arg(Arg::new("offline").long("offline").short('o').action(ArgAction::SetTrue).help("Skip both sync cycles; commit locally without pushing"))
         .arg(Arg::new("pull-in").long("pull-in").short('p').value_name("PICKS").help("all, none, or a comma list of offer numbers and keys"))
         .arg(Arg::new("retry-timeout").long("retry-timeout").short('r').value_name("SECONDS").value_parser(clap::value_parser!(u64)).default_value("60").help("Lock wait and re-plan budget after concurrent edits; 0 fails fast"))
-        .arg(Arg::new("sources").value_name("TASK").required(true).num_args(1..).help("Source task locators in typed order"))
+        .arg(Arg::new("sources").value_name("TASK").required(true).num_args(1..).help("Source tasks in typed order: note:block-id, or note@hex8[~N] with no ID"))
 }
 
 pub(crate) fn run(args: Vec<OsString>) -> i32 {
@@ -171,6 +225,8 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
         dry_run,
         offline,
         plan: None,
+        planned: Vec::new(),
+        write_images: Vec::new(),
         pull_choice: None,
         applied: Vec::new(),
         deferred: Vec::new(),
@@ -214,38 +270,21 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
         .get_many::<String>("sources")
         .map(|values| values.cloned().collect())
         .unwrap_or_default();
+    let merge = MergeArgs {
+        into: &into_raw,
+        drawer: drawer_raw.as_deref(),
+        section: section_raw.as_deref(),
+        sources: &source_texts,
+        pull_in: pull_in.as_ref(),
+    };
     if dry_run {
-        match plan_once(
-            &report.vault,
-            &into_raw,
-            drawer_raw.as_deref(),
-            section_raw.as_deref(),
-            &source_texts,
-            pull_in.as_ref(),
-            &mut report.agent_warnings,
-        ) {
-            Ok((plan, choice)) => {
-                report.plan = Some(plan);
-                if report.pull_choice.is_none() {
-                    report.pull_choice = Some(choice);
-                }
-            }
-            Err((stage, code, message)) => {
-                report.error = Some((stage, code, message));
-            }
+        if let Err(error) = preview(&mut report, &merge) {
+            report.error = Some(error);
         }
         print_report(&report);
         return if report.error.is_some() { 1 } else { 0 };
     }
-    execute_live(
-        &mut report,
-        &into_raw,
-        drawer_raw.as_deref(),
-        section_raw.as_deref(),
-        &source_texts,
-        pull_in.as_ref(),
-        retry,
-    )
+    execute_live(&mut report, &merge, retry)
 }
 
 fn pull_choice_name(picks: &PullIn) -> String {
@@ -366,22 +405,19 @@ pub(super) fn section_selector(raw: &str) -> DrawerSelector {
     }
 }
 
-fn parse_sources(raws: &[String]) -> Result<Vec<TaskLocator>, MergeError> {
-    let mut sources = Vec::with_capacity(raws.len());
-    for raw in raws {
-        match parse_task_locator(raw) {
-            Some(locator) => sources.push(locator),
-            None => {
-                return Err(MergeError::new(
+fn parse_sources(raws: &[String]) -> Result<Vec<SourceName>, MergeError> {
+    raws.iter()
+        .map(|raw| {
+            SourceName::parse(raw).ok_or_else(|| {
+                MergeError::new(
                     "task_not_found",
                     format!(
-                        "`{raw}` is not a task locator; use note:block-id or [[note#^block-id]]"
+                        "`{raw}` is not a task locator; use note:block-id, [[note#^block-id]], or note@key"
                     ),
-                ));
-            }
-        }
-    }
-    Ok(sources)
+                )
+            })
+        })
+        .collect()
 }
 
 fn initial_selection(pull_in: Option<&PullIn>) -> SuccessorSelection {
@@ -458,7 +494,7 @@ fn finalize_selection(
 
 #[allow(clippy::too_many_arguments)]
 fn merge_context<'a>(
-    snapshot: &'a VaultSnapshot,
+    snapshot: &VaultSnapshot,
     vault: &Path,
     task_settings: &'a note_tasks::NoteTaskSettings,
     note_index: &'a NoteIndex,
@@ -510,25 +546,20 @@ fn merge_context<'a>(
     (context, daily_rel)
 }
 
-fn plan_once(
+/// Plan the merge over the vault as it is now. The scan holds the bytes that
+/// the write must still find.
+fn plan_merge(
     vault: &Path,
-    into_raw: &str,
-    drawer_raw: Option<&str>,
-    section_raw: Option<&str>,
-    source_texts: &[String],
-    pull_in: Option<&PullIn>,
+    args: &MergeArgs<'_>,
+    plan_config: &OnceCell<PlanConfig>,
     agent_warnings: &mut Vec<AgentWarning>,
-) -> Result<(MergePlan, String), (String, String, String)> {
-    let scan = scan_vault(vault).map_err(|error| {
+) -> Result<(Scan, MergePlan), Failure> {
+    let mut scan = scan_vault(vault).map_err(|error| {
         ("plan".to_string(), "merge_scan_failed".to_string(), error)
     })?;
-    let container = merge_container(into_raw, drawer_raw, section_raw)
-        .map_err(|error| {
-            ("plan".to_string(), error.code.to_string(), error.message)
-        })?;
-    let sources = parse_sources(source_texts).map_err(|error| {
-        ("plan".to_string(), error.code.to_string(), error.message)
-    })?;
+    let container = merge_container(args.into, args.drawer, args.section)
+        .map_err(plan_failure)?;
+    let names = parse_sources(args.sources).map_err(plan_failure)?;
     let task_settings = note_tasks::read_settings(vault);
     let relation_settings =
         config::load_relations_config(&config::config_path())
@@ -546,6 +577,15 @@ fn plan_once(
     if let Some(record) = &record {
         agent_warnings.clone_from(&record.warnings);
     }
+    // A keyed source never reaches a task, the only target that can be a
+    // question.
+    let with_ids = names
+        .iter()
+        .filter_map(|name| match name {
+            SourceName::Id(locator) => Some(locator.clone()),
+            SourceName::Key(_) => None,
+        })
+        .collect::<Vec<_>>();
     let (context, _) = merge_context(
         &scan.snapshot,
         vault,
@@ -554,63 +594,64 @@ fn plan_once(
         &drawer_catalog,
         &relation_policy,
         &relation_settings.successor_labels,
-        (&sources, &container),
+        (&with_ids, &container),
         record.as_ref(),
-        &OnceCell::new(),
+        plan_config,
     );
+    let (sources, keyed) =
+        KeyedSources::plant(&mut scan.snapshot, &names, &container, &context)
+            .map_err(plan_failure)?;
     let request = MergeRequest {
         sources,
         target: container,
         label: configured_merge_label(&relation_settings.merge_labels),
         gesture: MergeGesture::Explicit,
-        selection: initial_selection(pull_in),
+        selection: initial_selection(args.pull_in),
     };
-    let probe = plan_task_merge(&scan.snapshot, &request, &context).map_err(
-        |error| ("plan".to_string(), error.code.to_string(), error.message),
+    let plan = |request: &MergeRequest| {
+        plan_task_merge(&scan.snapshot, request, &context)
+            .map_err(|error| plan_failure(keyed.explain(error)))
+    };
+    let probe = plan(&request)?;
+    let selection =
+        finalize_selection(args.pull_in, &probe).map_err(plan_failure)?;
+    let planned = if selection == request.selection {
+        probe
+    } else {
+        plan(&MergeRequest {
+            selection,
+            ..request
+        })?
+    };
+    let planned = keyed.finish(planned).map_err(plan_failure)?;
+    Ok((scan, planned))
+}
+
+/// Plan for `--dry-run`, with the refusal that a live run would meet at its
+/// first write.
+fn preview(report: &mut Report, args: &MergeArgs<'_>) -> Result<(), Failure> {
+    let (scan, mut plan) = plan_merge(
+        &report.vault,
+        args,
+        &OnceCell::new(),
+        &mut report.agent_warnings,
     )?;
-    let selection = finalize_selection(pull_in, &probe).map_err(|error| {
-        ("plan".to_string(), error.code.to_string(), error.message)
-    })?;
-    if selection == request.selection {
-        let write_plan =
-            build_write_plan(vault, &scan, &probe).map_err(|error| {
-                ("plan".to_string(), "write_plan_failed".to_string(), error)
-            })?;
-        crate::native::task_status_hooks_write::refuse_agent_requests(
-            &write_plan,
-        )
+    let write_plan = build_write_plan(&report.vault, &scan, &mut plan)
         .map_err(|error| {
-            (
-                "plan".to_string(),
-                error.reason.as_str().to_string(),
-                error.message,
-            )
-        })?;
-        let choice = pull_choice_for_report(pull_in);
-        return Ok((probe, choice));
-    }
-    let final_request = MergeRequest {
-        selection,
-        ..request
-    };
-    let plan = plan_task_merge(&scan.snapshot, &final_request, &context)
-        .map_err(|error| {
-            ("plan".to_string(), error.code.to_string(), error.message)
-        })?;
-    let write_plan =
-        build_write_plan(vault, &scan, &plan).map_err(|error| {
             ("plan".to_string(), "write_plan_failed".to_string(), error)
         })?;
-    crate::native::task_status_hooks_write::refuse_agent_requests(&write_plan)
-        .map_err(|error| {
-            (
-                "plan".to_string(),
-                error.reason.as_str().to_string(),
-                error.message,
-            )
-        })?;
-    let choice = pull_choice_for_report(pull_in);
-    Ok((plan, choice))
+    refuse_agent_requests(&write_plan).map_err(|error| {
+        (
+            "plan".to_string(),
+            error.reason.as_str().to_string(),
+            error.message,
+        )
+    })?;
+    report.set_plan(plan, &write_plan);
+    report
+        .pull_choice
+        .get_or_insert_with(|| pull_choice_for_report(args.pull_in));
+    Ok(())
 }
 
 fn pull_choice_for_report(pull_in: Option<&PullIn>) -> String {
@@ -620,15 +661,7 @@ fn pull_choice_for_report(pull_in: Option<&PullIn>) -> String {
     }
 }
 
-fn execute_live(
-    report: &mut Report,
-    into_raw: &str,
-    drawer_raw: Option<&str>,
-    section_raw: Option<&str>,
-    source_texts: &[String],
-    pull_in: Option<&PullIn>,
-    retry: u64,
-) -> i32 {
+fn execute_live(report: &mut Report, args: &MergeArgs<'_>, retry: u64) -> i32 {
     let shell = match TaskCommandShell::start(
         &report.vault,
         Duration::from_secs(retry),
@@ -670,108 +703,21 @@ fn execute_live(
     let mut partial = false;
     let plan_config = OnceCell::new();
     loop {
-        let scan = match scan_vault(&report.vault) {
-            Ok(scan) => scan,
-            Err(error) => {
-                report.error =
-                    Some(("plan".into(), "merge_scan_failed".into(), error));
-                break;
-            }
-        };
-        let container = match merge_container(into_raw, drawer_raw, section_raw)
-        {
-            Ok(container) => container,
-            Err(error) => {
-                report.error =
-                    Some(("plan".into(), error.code.into(), error.message));
-                break;
-            }
-        };
-        let sources = match parse_sources(source_texts) {
-            Ok(sources) => sources,
-            Err(error) => {
-                report.error =
-                    Some(("plan".into(), error.code.into(), error.message));
-                break;
-            }
-        };
-        let task_settings = note_tasks::read_settings(&report.vault);
-        let relation_settings =
-            config::load_relations_config(&config::config_path())
-                .unwrap_or_default();
-        let relation_policy = MergeRelationPolicy {
-            linked_from_lines: relation_settings.linked_from_lines,
-            linked_from_mentions: relation_settings.linked_from_mentions,
-        };
-        let drawer_catalog =
-            capture_drawers::load_drawer_catalog(&report.vault)
-                .unwrap_or_default();
-        let note_index =
-            NoteIndex::from_paths(scan.snapshot.notes.keys().cloned());
-        let container =
-            settle_container(&scan.snapshot, &note_index, container);
-        let record = RecordFacts::read(
+        let (scan, mut plan) = match plan_merge(
             &report.vault,
-            &scan.snapshot,
-            &note_index,
-            &container,
-        );
-        if let Some(record) = &record {
-            report.agent_warnings.clone_from(&record.warnings);
-        }
-        let (context, _) = merge_context(
-            &scan.snapshot,
-            &report.vault,
-            &task_settings,
-            &note_index,
-            &drawer_catalog,
-            &relation_policy,
-            &relation_settings.successor_labels,
-            (&sources, &container),
-            record.as_ref(),
+            args,
             &plan_config,
-        );
-        let initial = MergeRequest {
-            sources,
-            target: container,
-            label: configured_merge_label(&relation_settings.merge_labels),
-            gesture: MergeGesture::Explicit,
-            selection: initial_selection(pull_in),
-        };
-        let probe = match plan_task_merge(&scan.snapshot, &initial, &context) {
-            Ok(plan) => plan,
+            &mut report.agent_warnings,
+        ) {
+            Ok(planned) => planned,
             Err(error) => {
-                report.error =
-                    Some(("plan".into(), error.code.into(), error.message));
+                report.error = Some(error);
                 break;
             }
         };
-        let selection = match finalize_selection(pull_in, &probe) {
-            Ok(selection) => selection,
-            Err(error) => {
-                report.error =
-                    Some(("plan".into(), error.code.into(), error.message));
-                break;
-            }
-        };
-        let plan = if selection == initial.selection {
-            probe
-        } else {
-            let final_request = MergeRequest {
-                selection,
-                ..initial
-            };
-            match plan_task_merge(&scan.snapshot, &final_request, &context) {
-                Ok(plan) => plan,
-                Err(error) => {
-                    report.error =
-                        Some(("plan".into(), error.code.into(), error.message));
-                    break;
-                }
-            }
-        };
-        report.pull_choice = Some(pull_choice_for_report(pull_in));
-        let write_plan = match build_write_plan(&report.vault, &scan, &plan) {
+        report.pull_choice = Some(pull_choice_for_report(args.pull_in));
+        let write_plan = match build_write_plan(&report.vault, &scan, &mut plan)
+        {
             Ok(plan) => plan,
             Err(error) => {
                 report.error =
@@ -779,11 +725,10 @@ fn execute_live(
                 break;
             }
         };
+        report.set_plan(plan, &write_plan);
         if write_plan.outputs.is_empty() {
-            report.plan = Some(plan);
             break;
         }
-        report.plan = Some(plan.clone());
         let rescan_root = report.vault.clone();
         let mut session = ApplySession::production(Box::new(move || {
             link_repair_markdown_files(&rescan_root)
@@ -878,22 +823,25 @@ fn execute_live(
     }
 }
 
+/// Settle every staged note before staging, so a later reconcile plans
+/// nothing note-local, and move the plan's reported lines with it.
 fn build_write_plan(
     vault: &Path,
     scan: &Scan,
-    plan: &MergePlan,
+    plan: &mut MergePlan,
 ) -> Result<WritePlan, String> {
-    // Settle every staged note before staging so a later reconcile plans
-    // nothing note-local.
-    let mut settled = plan.postimages.clone();
-    crate::native::task_settle::settle_plan_postimages(vault, &mut settled);
+    let settled = settle_plan_notes(vault, &plan.postimages);
+    for record in &mut plan.records {
+        settle_lines(record, &settled);
+    }
+    plan.postimages.clone_from(&settled.notes);
     let order: BTreeMap<&PathBuf, usize> = plan
         .write_order
         .iter()
         .enumerate()
         .map(|(index, path)| (path, index))
         .collect();
-    let mut postimages = settled.iter().collect::<Vec<_>>();
+    let mut postimages = settled.notes.iter().collect::<Vec<_>>();
     postimages.sort_by(|(left, _), (right, _)| {
         order
             .get(*left)
@@ -915,10 +863,12 @@ fn build_write_plan(
                     relative.display()
                 )
             })?;
-        outputs.push(
+        let output =
             planned_write(path, input, contents.as_bytes().to_vec(), true)
-                .map_err(|error| error.message())?,
-        );
+                .map_err(|error| error.message())?;
+        if output.original_bytes() != contents.as_bytes() {
+            outputs.push(output);
+        }
     }
     Ok(WritePlan {
         vault_path: vault.to_path_buf(),
@@ -929,6 +879,22 @@ fn build_write_plan(
         scan_paths: scan.scan_paths.clone(),
         outputs,
     })
+}
+
+/// Follow a record's lines into the settled notes.
+fn settle_lines(record: &mut MergeRecord, settled: &SettledNotes) {
+    let target = &record.target.path;
+    record.target.line = record
+        .target
+        .line
+        .and_then(|line| settled.line(target, line.checked_sub(1)?))
+        .map(|line| line + 1);
+    record.landing_line = record
+        .landing_line
+        .and_then(|line| settled.line(target, line));
+    record.retired_line = record
+        .retired_line
+        .and_then(|line| settled.line(&record.source.path, line));
 }
 
 fn scan_vault(vault: &Path) -> Result<Scan, String> {
@@ -1259,8 +1225,8 @@ fn json_document(report: &Report) -> Value {
             plan.records
                 .iter()
                 .map(|record| {
-                    json!({
-                        "source": {"path": display_relative(&record.source.path), "block_id": record.source.block_id, "line": record.source.line, "title": record.source.title},
+                    let mut row = json!({
+                        "source": record.source,
                         "target": record.target,
                         "label": record.label,
                         "outcome": record.outcome,
@@ -1278,7 +1244,19 @@ fn json_document(report: &Report) -> Value {
                         "consequences": record.consequences,
                         "offers": record.offers,
                         "message": record.message,
-                    })
+                    });
+                    if let Some(line) = record.landing_line {
+                        let text = plan
+                            .postimages
+                            .get(&record.target.path)
+                            .and_then(|text| text.lines().nth(line));
+                        row["landing"] = json!({"path": record.target.path, "line": line + 1, "text": text});
+                    }
+                    if let Some(line) = record.retired_line {
+                        row["retired"] =
+                            json!({"path": record.source.path, "line": line + 1});
+                    }
+                    row
                 })
                 .collect::<Vec<_>>()
         })
@@ -1314,11 +1292,13 @@ fn json_document(report: &Report) -> Value {
             )
         })
         .unwrap_or((0, 0));
-    json!({
+    let mut document = json!({
         "schema_version": 1,
         "ok": report.error.is_none(),
         "dry_run": report.dry_run,
         "merges": merges,
+        "planned_paths": report.planned,
+        "write_images": report.write_images,
         "pull_in": {"choice": report.pull_choice, "offer_count": offer_count, "picked_count": picked_count},
         "warnings": report
             .agent_warnings
@@ -1336,7 +1316,11 @@ fn json_document(report: &Report) -> Value {
         "deferred_paths": report.deferred,
         "recovery_directory": report.recovery,
         "error": report.error.as_ref().map(|(stage, code, message)| json!({"stage": stage, "code": code, "message": message, "hint": null})),
-    })
+    });
+    if let Some(summary) = report.summary() {
+        document["summary"] = json!(summary);
+    }
+    document
 }
 
 fn print_clap_error(error: clap::Error) -> i32 {

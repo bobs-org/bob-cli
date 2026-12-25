@@ -15,6 +15,7 @@ use crate::native::{
     vault_links::{LinkResolution, NoteIndex},
 };
 
+mod keyed;
 mod notes;
 
 fn snapshot(notes: &[(&str, &str)]) -> VaultSnapshot {
