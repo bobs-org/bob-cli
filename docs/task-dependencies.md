@@ -319,6 +319,10 @@ search row, and a footer of
   An authoritative Warm cache with zero tasks still counts as ready;
   open-buffer tasks participate and no vault fallback runs merely
   because the task array is empty.
+- Task rows from paths containing the exact `_conflicts` segment are
+  excluded from the cache and vault pool. The edited owner note still
+  supplies its own text for CURRENT, including same-note links; copies
+  open in other tabs stay out of the pool.
 - Open editor buffers override the cache for their notes, so unsaved
   edits count.
 - If the cache isn't ready, the stage opens immediately from open
@@ -544,6 +548,9 @@ The hand edit is left for reconcile to fold.
 [?] Make appt w/ Rahway Hospital for CT scan!
     ⛓ depends on  ( ○ Launch swarm to find hospital )  ( ○ Run e2e on sase-8v ↗ sase_bug_bash )  ＋   waiting on 2
 ```
+
+Rows inside a saved `_conflicts/` copy stay plain Markdown. Their links
+are visible but do not become replacement widgets or live task chips.
 
 ### 7.1 Chip anatomy
 
@@ -934,6 +941,7 @@ is `↗ note` for a cross-note target, else absent. Text cuts at about
 | DC10 | four Done targets | `✓×4` collapsed | `✓ all clear` |
 | DC11 | no open targets, one Done | `✓` chip | `✓ all clear` |
 | DC12 | 60-character description | text cut at about 40 characters, full text in the tooltip | `waiting on 1` |
+| DC13 | live prerequisite plus stamped twins in two `_conflicts/` copies | one live chip | `waiting on 1` |
 
 ### 11.6 SL — successor-link vectors
 
@@ -5491,7 +5499,9 @@ JS twin and pinned by the same vectors.
 
 - **Data.** A reverse index `id → open dependents`, built from the
   in-memory Tasks memo (`dependsOn` / `id`, the same source as the
-  Depends-On chips).
+  Depends-On chips). Tasks rows whose path contains the exact
+  `_conflicts` segment are removed before the memo reaches this index,
+  so a copy cannot add a dependent or hide a live dependent's 🔑 badge.
   - It is shared infrastructure, so later features can reuse it:
     review cards and the close preview.
   - Chips render the **live** set in the stored line's order. A live
@@ -5712,6 +5722,7 @@ surrounds it. `verdict` is one of `accept(n)` (a line with n entries),
 | BC13 | 60-character description | cut at about 40; full text in the tooltip |
 | BC14 | `toggle-dependency-chips` | toggles Depends-On and BLOCKS rows together |
 | BC15 | malformed or not-a-line BLOCKS row | no chips |
+| BC16 | live owner and dependent repeated in two `_conflicts/` copies | one live chip; only the live dependent contributes the 🔑 | `frees 1` |
 
 ### 14.17 Moved lines
 

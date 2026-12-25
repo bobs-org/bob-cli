@@ -14,6 +14,8 @@ The code is `src/native/conflicts/`.
 
 ## What counts
 
+A saved copy under `_conflicts/` is a record; its tasks never appear as links, chips, or counts.
+
 | Source | `cause` | What is listed |
 | --- | --- | --- |
 | Two machines changed the same thing | `merge` | The change that is not in the note, one row per task, line, or file |

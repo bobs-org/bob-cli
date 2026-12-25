@@ -516,9 +516,12 @@ bob-ledger-tools keeps a raw-text relation index and publishes it as
   `**BACKLINKS`. When mentions are enabled, notes that already passed
   the `#^` filter are scanned for mention occurrences even without a
   relation glyph. The scan includes `done/`, as read-only sources.
+  Paths with an exact `_conflicts` segment are never admitted as
+  sources, editor overlays, or resolved targets.
 - **Updates.** Reparse per file on `metadataCache.changed`, and handle
   vault `delete` and `rename`. Overlay the active editor's unsaved
-  text, so a just-typed entry shows at the target before save.
+  text, so a just-typed entry shows at the target before save. Conflict
+  copies remain excluded after updates and renames.
 - **Publishing.** Forward (`S → [(T, label)]`) and reverse
   (`T → [(S, label)]`) maps are published together under one
   generation, so a count and its rows never disagree. Targets resolve
@@ -940,6 +943,7 @@ The executable cases live in `tests/fixtures/relation_labels/vectors.json`
 | LC12 | `toggle-dependency-chips` | toggles both relation rows with the dependency rows |
 | LC13 | malformed or not-a-line row | no chips |
 | LC14 | an entry typed in the editor before save | the target's chip row updates in the same session |
+| LC15 | LINKS and a distinct text mention in a saved conflict copy | neither source appears in live relation chips after scan, update, create, or editor overlay |
 
 ## 16. Label vocabulary
 
@@ -2531,6 +2535,7 @@ Extend as needed; never renumber.
 | MN23 | S has an uncertain condition (duplicate id, malformed LINKS/Depends-On, unclosed fence)                   | existing entries naming S kept; S never newly added                                                           |
 | MN24 | `bob relations reverse` touches T's mirror while S mentions T                                             | T's mention entry survives                                                                                    |
 | MN25 | aliased link `[[#^t\|the old plan]]` in a child bullet                                                    | one mention; JS quote shows `⟦the old plan⟧`                                                                  |
+| MN26 | a copy under an exact `_conflicts` segment mentions a live task | no mention source is indexed |
 
 ### Shared vectors
 
