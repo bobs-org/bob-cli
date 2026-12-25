@@ -123,7 +123,7 @@ pub(super) fn note_place<'a>(
             return Ok(None);
         }
         MergeContainer::Section { note, selector } => {
-            (note.as_str(), Some(literal_selector(selector)))
+            (note.as_str(), Some(selector.clone()))
         }
         MergeContainer::Note { note } => (note.as_str(), None),
         MergeContainer::NoteBullet(parent) => {
@@ -547,22 +547,6 @@ impl NotePlace<'_> {
             _ => RecordNoteInput::bullet(text),
         };
         note.with_nested(lines.map(str::to_string).collect())
-    }
-}
-
-/// `-s '"Title"'` asks for that exact title, as `#"Title"` does in capture.
-fn literal_selector(selector: &DrawerSelector) -> DrawerSelector {
-    let quoted = selector
-        .text
-        .trim()
-        .strip_prefix('"')
-        .and_then(|text| text.strip_suffix('"'));
-    match quoted {
-        Some(text) if !selector.exact => DrawerSelector {
-            text: text.to_string(),
-            exact: true,
-        },
-        _ => selector.clone(),
     }
 }
 

@@ -21,7 +21,6 @@ use super::super::{
     task_locator::{self, LocatedTask, TaskLocator},
     task_move::VaultSnapshot,
     task_status_hooks::{logical_lines, scan_pomodoros},
-    vault_links::LinkResolution,
 };
 use super::{
     containers,
@@ -491,10 +490,12 @@ fn target_descriptor(
                             } => Some((title.clone(), *created)),
                             _ => None,
                         })
-                        .map_or_else(
-                            || (selector.text.clone(), false),
-                            |(title, created)| (title, created),
-                        );
+                        .unwrap_or_else(|| {
+                            let title = containers::existing_drawer_title(
+                                snapshot, &located, selector, context,
+                            );
+                            (title.unwrap_or(selector.text.clone()), false)
+                        });
                     ("drawer", Some(title), created)
                 }
                 MergeContainer::Section { .. }
@@ -527,47 +528,18 @@ fn target_descriptor(
             ))
         }
         MergeContainer::Section { note, selector } => {
-            let index = context
-                .note_index
-                .with_additional(snapshot.notes.keys().cloned());
-            let path = match index.resolve_detailed(None, note) {
-                LinkResolution::Found(path) => path,
-                LinkResolution::Ambiguous => {
-                    return Err(MergeError::new(
-                        "ambiguous_note",
-                        format!("`{note}` matches more than one note"),
-                    ));
-                }
-                LinkResolution::Missing => {
-                    return Err(MergeError::new(
-                        "task_not_found",
-                        format!("no note matches `{note}`"),
-                    ));
-                }
-            };
-            let (title, created) = prepared
-                .and_then(|prepared| prepared.container.as_ref())
-                .and_then(|container| match &container.kind {
-                    super::types::PreparedContainerKind::Section {
-                        title,
-                        created,
-                    } => Some((title.clone(), *created)),
-                    _ => None,
-                })
-                .map_or_else(
-                    || (selector.text.clone(), false),
-                    |(title, created)| (title, created),
-                );
+            let (path, _, section) =
+                containers::area_section(snapshot, note, selector, context)?;
             Ok(MergeTargetDescriptor {
                 path,
                 block_id: None,
                 title: None,
                 drawer: None,
-                section: Some(title),
+                section: Some(section.title),
                 kind: "section".to_string(),
                 note_kind: None,
                 line: None,
-                created,
+                created: prepared.is_some() && section.existing.is_none(),
                 status_symbol: None,
                 status_name: None,
             })

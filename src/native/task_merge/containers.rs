@@ -135,6 +135,71 @@ fn task_container(
     })
 }
 
+fn resolve_drawer(
+    contents: &str,
+    target: &LocatedTask,
+    selector: &capture_language::DrawerSelector,
+    context: &MergeContext<'_>,
+) -> Result<
+    (
+        capture_drawers::DrawerResolved,
+        capture_drawers::DrawerScope,
+    ),
+    MergeError,
+> {
+    let route = target
+        .path
+        .with_extension("")
+        .to_string_lossy()
+        .into_owned();
+    let block_id = target.task.block_id.as_deref();
+    let (resolved, scope) =
+        if capture_drawers::is_prj_parent(contents, &target.task) {
+            let resolved = capture_drawers::resolve_h2_for_write(
+                &capture_drawers::project_h2_drawers(contents),
+                &selector.text,
+                selector.exact,
+                context.drawer_catalog,
+                &route,
+                block_id,
+            );
+            (resolved, capture_drawers::DrawerScope::ProjectSection)
+        } else {
+            let resolved = capture_drawers::resolve_drawer_for_write(
+                &capture_drawers::drawers(contents, &target.task),
+                &selector.text,
+                selector.exact,
+                context.drawer_catalog,
+                &route,
+                block_id,
+                capture_drawers::DrawerScope::Task,
+            );
+            (resolved, capture_drawers::DrawerScope::Task)
+        };
+    resolved
+        .map(|resolved| (resolved, scope))
+        .map_err(|error| MergeError::new(error.code, error.message))
+}
+
+/// The title of `target`'s drawer as the note has it. `None` when it has no
+/// such drawer.
+pub(super) fn existing_drawer_title(
+    snapshot: &VaultSnapshot,
+    target: &LocatedTask,
+    selector: &capture_language::DrawerSelector,
+    context: &MergeContext<'_>,
+) -> Option<String> {
+    let contents = note_contents(snapshot, &target.path).ok()?;
+    let (resolved, _) =
+        resolve_drawer(contents, target, selector, context).ok()?;
+    match resolved.outcome {
+        capture_drawers::DrawerResolveOutcome::Existing { drawer } => {
+            Some(drawer.title)
+        }
+        capture_drawers::DrawerResolveOutcome::Create { .. } => None,
+    }
+}
+
 fn drawer_container(
     snapshot: &VaultSnapshot,
     target: LocatedTask,
@@ -142,38 +207,8 @@ fn drawer_container(
     context: &MergeContext<'_>,
 ) -> Result<ResolvedDestination<'static>, MergeError> {
     let contents = note_contents(snapshot, &target.path)?;
-    let route = target
-        .path
-        .with_extension("")
-        .to_string_lossy()
-        .into_owned();
     let (resolved, scope) =
-        if capture_drawers::is_prj_parent(contents, &target.task) {
-            let drawers = capture_drawers::project_h2_drawers(contents);
-            let resolved = capture_drawers::resolve_h2_for_write(
-                &drawers,
-                &selector.text,
-                selector.exact,
-                context.drawer_catalog,
-                &route,
-                target.task.block_id.as_deref(),
-            )
-            .map_err(|error| MergeError::new(error.code, error.message))?;
-            (resolved, capture_drawers::DrawerScope::ProjectSection)
-        } else {
-            let drawers = capture_drawers::drawers(contents, &target.task);
-            let resolved = capture_drawers::resolve_drawer_for_write(
-                &drawers,
-                &selector.text,
-                selector.exact,
-                context.drawer_catalog,
-                &route,
-                target.task.block_id.as_deref(),
-                capture_drawers::DrawerScope::Task,
-            )
-            .map_err(|error| MergeError::new(error.code, error.message))?;
-            (resolved, capture_drawers::DrawerScope::Task)
-        };
+        resolve_drawer(contents, &target, selector, context)?;
     let warning = resolved.warning.clone();
     let (contents, drawer, created) =
         capture_drawers::ensure_drawer(contents, &target.task, &resolved)
@@ -266,6 +301,19 @@ fn section_note<'a>(
     Ok((path, original))
 }
 
+/// The section that a merge into an area or project writes to, with its note.
+pub(super) fn area_section<'a>(
+    snapshot: &'a VaultSnapshot,
+    note: &str,
+    selector: &capture_language::DrawerSelector,
+    context: &MergeContext<'_>,
+) -> Result<(PathBuf, &'a str, SectionTitle), MergeError> {
+    let (path, contents) = section_note(snapshot, note, context)?;
+    let drawers = capture_drawers::project_h2_drawers(contents);
+    let section = resolve_section_title(&drawers, selector)?;
+    Ok((path, contents, section))
+}
+
 /// The section a destination names: its note's text and the lines under its
 /// heading, unless the merge would have to create or refuse it.
 pub(super) fn existing_section<'a>(
@@ -279,9 +327,9 @@ pub(super) fn existing_section<'a>(
     let MergeContainer::Section { note, selector } = target else {
         return None;
     };
-    let (_, contents) = section_note(snapshot, note, context).ok()?;
-    let drawers = capture_drawers::project_h2_drawers(contents);
-    let section = resolve_section_title(&drawers, selector).ok()?.existing?;
+    let (_, contents, section) =
+        area_section(snapshot, note, selector, context).ok()?;
+    let section = section.existing?;
     let lines = capture::line_spans(contents);
     let end = lines
         .iter()
@@ -313,9 +361,8 @@ fn section_container(
     selector: &capture_language::DrawerSelector,
     context: &MergeContext<'_>,
 ) -> Result<ResolvedDestination<'static>, MergeError> {
-    let (path, original) = section_note(snapshot, note, context)?;
-    let drawers = capture_drawers::project_h2_drawers(original);
-    let title = resolve_section_title(&drawers, selector)?;
+    let (path, original, title) =
+        area_section(snapshot, note, selector, context)?;
     let mut contents = original.to_string();
     let mut created = false;
     let drawer = if let Some(drawer) = title.existing {
@@ -334,7 +381,10 @@ fn section_container(
             })?
     };
     let (insertion_offset, empty_heading) =
-        capture_drawers::h2_insert_position(&contents, &drawer);
+        capture::sections::bullet_slot_below_heading(
+            &contents,
+            drawer.line_index(),
+        );
     let unit = capture::dominant_indent_unit(&capture::line_spans(&contents))
         .unwrap_or("\t")
         .to_string();

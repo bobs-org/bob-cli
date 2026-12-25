@@ -279,6 +279,24 @@ pub(super) fn plan_bullet_insertion(
     })
 }
 
+/// The byte offset where plain capture writes a bullet below the heading on
+/// `heading_line`: after the last top-level bullet above the next heading of
+/// any level. The flag is set when there is no such bullet, and the offset is
+/// then the heading's own end.
+pub(crate) fn bullet_slot_below_heading(
+    contents: &str,
+    heading_line: usize,
+) -> (usize, bool) {
+    let lines = line_spans(contents);
+    let end_line = markdown_headings(&lines)
+        .iter()
+        .map(|heading| heading.line_index)
+        .find(|line| *line > heading_line)
+        .unwrap_or(lines.len());
+    last_bullet_block_insert_index_in_range(&lines, heading_line + 1, end_line)
+        .map_or((lines[heading_line].end, true), |offset| (offset, false))
+}
+
 /// The section of a note that a bullet selector names, for writers outside
 /// capture that must agree with it.
 #[derive(Debug, Clone, PartialEq, Eq)]

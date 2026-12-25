@@ -100,7 +100,7 @@ Options:
           T's drawer, exact title; created if missing
 
   -s, --section <TITLE>
-          A section of the note, created if missing
+          A section of the note, created if missing; '"Title"' keeps its exact spelling
 
   -d, --dry-run
           Plan and print only; never lock, sync, create, or write

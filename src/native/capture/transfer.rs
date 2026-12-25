@@ -1023,9 +1023,9 @@ pub(super) fn plan_explicit_merge(
     CaptureError,
 > {
     use crate::native::task_merge::{
-        plan_task_merge_with_selected_freshness, target_is_question,
-        transfer_copy, DailyNoteReadState, MergeContext, MergeGesture,
-        MergeRelationPolicy, MergeRequest,
+        configured_merge_label, plan_task_merge_with_selected_freshness,
+        target_is_question, transfer_copy, DailyNoteReadState, MergeContext,
+        MergeGesture, MergeRelationPolicy, MergeRequest,
     };
     let locator = |path: &Path, id: &str| TaskLocator {
         note: path.with_extension("").to_string_lossy().replace('\\', "/"),
@@ -1090,11 +1090,7 @@ pub(super) fn plan_explicit_merge(
     let merge_request = MergeRequest {
         sources,
         target,
-        label: ctx
-            .merge_labels()
-            .first()
-            .map(|label| label.name.clone())
-            .unwrap_or_else(|| "merged into".to_string()),
+        label: configured_merge_label(ctx.merge_labels()),
         gesture: MergeGesture::Explicit,
         // Capture maps draft-global numbers to stable keys before this pass.
         // The engine alone applies the selected target once at its lost-link slot.

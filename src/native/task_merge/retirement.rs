@@ -19,6 +19,7 @@ use std::{
 use super::{
     super::{
         capture_pomodoros,
+        config::relations::CancelLabel,
         dependent_moves::{
             absorb_plain_links_between, dependent_waits_on,
             find_open_dependents, plan_dependent_moves, remove_blocks_entry,
@@ -86,12 +87,25 @@ pub(crate) struct RetirementReports {
     pub(crate) warnings: Vec<String>,
 }
 
+/// The label of a merge that nobody typed a label for, when the config names
+/// none.
+const DEFAULT_MERGE_LABEL: &str = "merged into";
+
+/// The label that `>`, `<`, and `bob task merge` write: the first of
+/// `relations.merge_labels`, or `merged into`.
+pub(crate) fn configured_merge_label(merge_labels: &[CancelLabel]) -> String {
+    merge_labels.first().map_or_else(
+        || DEFAULT_MERGE_LABEL.to_string(),
+        |label| label.name.clone(),
+    )
+}
+
 /// Normalize the caller-supplied merge label with the shared relation
 /// rules. An empty label falls back to `merged into`.
 pub(crate) fn normalize_merge_label(raw: &str) -> Result<String, MergeError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return Ok("merged into".to_string());
+        return Ok(DEFAULT_MERGE_LABEL.to_string());
     }
     normalize_relation_label(trimmed).map_err(|error| {
         MergeError::new(
@@ -872,7 +886,8 @@ fn insert_links_line(
 
 /// Stage section provenance: a Cancel Log entry
 /// `*stamp* — 📥 merged into [[link]]` on S, creating the log when absent.
-/// The same reason is never added twice.
+/// The same reason is never added twice. It writes S's close as well, so
+/// [`cancel_source`] must come first.
 pub(crate) fn stage_section_provenance(
     staged: &mut BTreeMap<PathBuf, String>,
     source: &(PathBuf, String),
@@ -1219,12 +1234,10 @@ pub(crate) fn apply_retirement(
                 staged.insert(path, text);
             }
         } else if let Some(link) = &section {
-            // The link was read before staging, so the reason matches the
-            // resolver's spelling.
-            stage_section_provenance(&mut staged, &identity, link, context)?;
-            // The provenance step already wrote the section Cancel Log
-            // entry; cancelling with an empty reason keeps the status
-            // change without adding the same reason twice.
+            // Cancel before logging: the log writer closes the line too, and
+            // cancelling a closed task leaves its links under today's
+            // Pomodoros. The empty reason leaves the entry to that writer,
+            // which creates a missing Cancel Log.
             let daily_preimage = staged.get(&context.daily_path).cloned();
             let plan =
                 cancel_source(&mut staged, &identity, "", context, None)?;
@@ -1240,6 +1253,9 @@ pub(crate) fn apply_retirement(
             for (path, text) in plan.recovery_file_postimages {
                 staged.insert(path, text);
             }
+            // The link was read before staging, so the reason matches the
+            // resolver's spelling.
+            stage_section_provenance(&mut staged, &identity, link, context)?;
         }
         remove_cancelled_prerequisite_mirrors(&mut staged, &identity, context);
         let repointed_here: Vec<String> = dependents

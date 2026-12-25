@@ -39,6 +39,7 @@ use super::{
     note_place::{record_album_folder, settle_container},
     plan::{plan_task_merge, target_display},
     question::target_is_question,
+    retirement::configured_merge_label,
     summary::{capitalize_first, headline, source_counts},
     types::{
         DailyNoteReadState, MergeContainer, MergeContext, MergeError,
@@ -50,7 +51,6 @@ use super::{
 const COMMAND_NAME: &str = "bob task merge";
 const TOOL_NAME: &str = "task-merge";
 const DEFAULT_RETRY_TIMEOUT_SECS: u64 = 60;
-const MERGE_LABEL_FALLBACK: &str = "merged into";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Format {
@@ -134,7 +134,7 @@ pub(crate) fn build_cli() -> ClapCommand {
         .disable_help_flag(true)
         .arg(Arg::new("into").long("into").short('i').value_name("TASK|NOTE").required(true).help("A task, a record, a notebook or its note:id, or another note with --section"))
         .arg(Arg::new("drawer").long("drawer").short('D').value_name("TITLE").conflicts_with("section").help("T's drawer, exact title; created if missing"))
-        .arg(Arg::new("section").long("section").short('s').value_name("TITLE").conflicts_with("drawer").help("A section of the note, created if missing"))
+        .arg(Arg::new("section").long("section").short('s').value_name("TITLE").conflicts_with("drawer").help("A section of the note, created if missing; '\"Title\"' keeps its exact spelling"))
         .arg(Arg::new("dry-run").long("dry-run").short('d').action(ArgAction::SetTrue).help("Plan and print only; never lock, sync, create, or write"))
         .arg(Arg::new("format").long("format").short('f').value_name("FORMAT").value_parser(["human", "json"]).default_value("human").help("Output format: human or json"))
         .arg(Arg::new("help").long("help").short('h').action(ArgAction::Help).help("Show help"))
@@ -319,13 +319,9 @@ fn merge_container(
                 format!("no note matches `{into_raw}`"),
             ));
         }
-        let exact = is_quoted_literal(into_raw);
         return Ok(MergeContainer::Section {
             note,
-            selector: DrawerSelector {
-                text: section.to_string(),
-                exact,
-            },
+            selector: section_selector(section),
         });
     }
     Ok(match parse_task_locator(into_raw) {
@@ -357,9 +353,17 @@ fn note_query(raw: &str) -> String {
     inner.trim().to_string()
 }
 
-fn is_quoted_literal(raw: &str) -> bool {
-    let text = raw.trim();
-    text.starts_with('"') && text.ends_with('"') && text.len() >= 2
+/// Read `-s TITLE` as capture reads `#TITLE`: `-s '"Title"'` asks for that
+/// exact title, and any other text is a slug or a title in any case.
+pub(super) fn section_selector(raw: &str) -> DrawerSelector {
+    let quoted = raw
+        .trim()
+        .strip_prefix('"')
+        .and_then(|text| text.strip_suffix('"'));
+    DrawerSelector {
+        text: quoted.unwrap_or(raw).to_string(),
+        exact: quoted.is_some(),
+    }
 }
 
 fn parse_sources(raws: &[String]) -> Result<Vec<TaskLocator>, MergeError> {
@@ -557,7 +561,7 @@ fn plan_once(
     let request = MergeRequest {
         sources,
         target: container,
-        label: MERGE_LABEL_FALLBACK.to_string(),
+        label: configured_merge_label(&relation_settings.merge_labels),
         gesture: MergeGesture::Explicit,
         selection: initial_selection(pull_in),
     };
@@ -730,7 +734,7 @@ fn execute_live(
         let initial = MergeRequest {
             sources,
             target: container,
-            label: MERGE_LABEL_FALLBACK.to_string(),
+            label: configured_merge_label(&relation_settings.merge_labels),
             gesture: MergeGesture::Explicit,
             selection: initial_selection(pull_in),
         };

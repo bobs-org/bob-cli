@@ -1613,3 +1613,217 @@ fn merge_moves_a_question_task_with_its_answer_into_a_record() {
     assert!(record.contains("  - Asked by Ana\n"), "{record}");
     vault.assert_clean();
 }
+
+#[test]
+fn a_filed_task_leaves_today_and_reconcile_changes_nothing() {
+    let day = concat!(
+        "## Pomodoros\n\n- [ ] (0900-0930) — BUILD\n",
+        "\t- [[inbox#^watch]]\n\t- [[inbox#^clean]]\n",
+    );
+    for (into, capture) in [
+        (&["-i", "dev", "-s", "future-work"][..], "@dev#future-work"),
+        (&["-i", "dev", "-s", "Someday"], "@dev#someday"),
+        (&["-i", "lab"], "@lab"),
+        (&["-i", "lab", "-s", "ideas"], "@lab#ideas"),
+        (&["-i", "question/disk_life"], "@question/disk_life"),
+        (&["-i", "essay", "-s", "causes"], "@essay#causes"),
+    ] {
+        for from_capture in [false, true] {
+            let vault = NoteVault::new("bob-task-merge-today");
+            vault.write("day.md", day);
+            // Bob settles the fixture first, so the merge owns any change.
+            let reconcile = || {
+                let args = ["task", "reconcile", "-r", "0"];
+                assert_exit(&vault.bob(&args, None), 0);
+                tree_files(&vault.vault)
+            };
+            reconcile();
+            if from_capture {
+                let draft = format!("@inbox+watch > {capture}");
+                assert_exit(&vault.bob(&["capture", &draft], None), 0);
+            } else {
+                let args = [into, &["inbox:watch"]].concat();
+                let dry = vault.merge_json(&[&["-d"], &args[..]].concat());
+                let live = vault.merge_json(&args);
+                assert_eq!(dry["merges"], live["merges"], "{into:?}");
+                let merge = &live["merges"][0];
+                assert_eq!(merge["links_pruned"], 1, "{merge}");
+                assert!(
+                    merge["consequences"]
+                        .as_array()
+                        .expect("consequences")
+                        .iter()
+                        .any(|row| row["text"]
+                            == "“Watch the disk” leaves BUILD"),
+                    "{merge}"
+                );
+                let applied = live["applied_paths"].to_string();
+                assert!(applied.contains("\"day.md\""), "{applied}");
+            }
+            assert_eq!(
+                vault.read("day.md"),
+                day.replace("\t- [[inbox#^watch]]\n", ""),
+                "{into:?} from_capture={from_capture}"
+            );
+            let inbox = vault.read("inbox.md");
+            assert_eq!(inbox.matches("📥 merged into").count(), 1, "{inbox}");
+            let filed = tree_files(&vault.vault);
+            assert!(
+                filed == reconcile(),
+                "reconcile changed the vault: {into:?} from_capture={from_capture}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_quoted_section_keeps_its_spelling_in_every_note_type() {
+    for (into, path, title_case) in [
+        ("dev", "dev.md", "Tools For Ios"),
+        ("lab", "lab.md", "Tools For iOS"),
+        ("essay", "essay.md", "Tools For iOS"),
+        (
+            "question/disk_life",
+            "question/disk_life.md",
+            "Tools For iOS",
+        ),
+    ] {
+        let vault = NoteVault::new("bob-task-merge-quoted");
+        let args = ["-i", into, "-s", "\"ideas for iOS\"", "inbox:clean"];
+        let json = vault.merge_json(&args);
+        let target = &json["merges"][0]["target"];
+        assert_eq!(target["section"], "ideas for iOS", "{into}");
+        assert_eq!(target["created"], true, "{into}");
+        let note = vault.read(path);
+        assert!(note.contains("\n## ideas for iOS\n\n- "), "{note}");
+        let again = vault.merge_json(&args);
+        assert_eq!(again["merges"][0]["outcome"], "unchanged", "{into}");
+
+        let args = ["-i", into, "-s", "tools for iOS", "inbox:watch"];
+        vault.merge_json(&args);
+        let note = vault.read(path);
+        assert!(note.contains(&format!("\n## {title_case}\n\n- ")), "{note}");
+    }
+
+    // Quotes also ask for a heading that a near miss would refuse.
+    let vault = NoteVault::new("bob-task-merge-quoted-near-miss");
+    let refused = vault.merge(&[
+        "-f",
+        "json",
+        "-i",
+        "dev",
+        "-s",
+        "Future",
+        "inbox:clean",
+    ]);
+    assert_exit(&refused, 1);
+    let code = &parse_json(&refused)["error"]["code"];
+    assert_eq!(code, "merge_section_near_duplicate");
+    vault.merge_json(&["-i", "dev", "-s", "\"Future\"", "inbox:clean"]);
+    let dev = vault.read("dev.md");
+    assert!(dev.ends_with("\n## Future\n\n- Clean up\n"), "{dev}");
+}
+
+#[test]
+fn a_merge_into_a_section_lands_where_a_capture_does() {
+    let vault = NoteVault::new("bob-task-merge-placement");
+    let area = "---\ntype: [[area]]\n---\n\n";
+    let source = format!("{area}## Tasks\n\n- [ ] #task Clean up ^clean\n");
+    for (before, after) in [
+        (
+            "## Ideas\n\n- one\n\t- child\n",
+            "\n### Later\n\n- two\n\n## Next\n",
+        ),
+        ("## Ideas\n\n- one\n", "\nProse.\n\n#### Deep\n\n- two\n"),
+        ("## Ideas\n\n", "\n### Later\n\n- two\n"),
+        ("## Ideas\n\n", "\nProse.\n\n### Later\n"),
+        (
+            "## Ideas\n\n- one\n",
+            "\n```\n### Not a heading\n```\n\n### Later\n\n- two\n",
+        ),
+    ] {
+        // The blank line below an empty section's heading is the writer's.
+        let empty = before == "## Ideas\n\n";
+        let body = if empty { "## Ideas\n" } else { before };
+        let note = format!("{area}{body}{after}");
+        vault.write("dev.md", &note);
+        vault.write("inbox.md", &source);
+        vault.merge_json(&["-i", "dev", "-s", "ideas", "inbox:clean"]);
+        let merged = vault.read("dev.md");
+        assert_eq!(merged, format!("{area}{before}- Clean up\n{after}"));
+
+        vault.write("dev.md", &note);
+        let capture = vault.bob(&["capture", "@dev#ideas Clean up"], None);
+        assert_exit(&capture, 0);
+        let captured = vault.read("dev.md");
+        assert_eq!(merged, captured.replace(" [created::2026-12-24]", ""));
+    }
+}
+
+#[test]
+fn a_repeated_merge_names_the_heading_it_wrote_to() {
+    let vault = NoteVault::new("bob-task-merge-repeat");
+    vault.write(
+        "db.md",
+        concat!(
+            "---\ntype: [[area]]\n---\n\n## Tasks\n\n",
+            "- [ ] #task Upgrade Postgres ^upgrade\n",
+            "\t- **Future Work**\n\t\t- Try logical replication\n",
+        ),
+    );
+    for (args, field, heading) in [
+        (
+            ["-i", "dev", "-s", "future-work", "inbox:watch"],
+            "section",
+            "Future Work",
+        ),
+        (
+            ["-i", "dev", "-s", "future-work", "inbox:ref-harbor"],
+            "section",
+            "Future Work",
+        ),
+        (
+            ["-i", "db:upgrade", "-D", "future work", "inbox:clean"],
+            "drawer",
+            "Future Work",
+        ),
+    ] {
+        let first = vault.merge_json(&args);
+        let again = vault.merge_json(&args);
+        assert_ne!(first["merges"][0]["outcome"], "unchanged", "{args:?}");
+        assert_eq!(again["merges"][0]["outcome"], "unchanged", "{args:?}");
+        for run in [&first, &again] {
+            let target = &run["merges"][0]["target"];
+            assert_eq!(target[field], heading, "{args:?}");
+            assert_eq!(target["created"], false, "{args:?}");
+        }
+        let text = vault.merge(&args);
+        let text = String::from_utf8_lossy(&text.stdout);
+        let headline = text.lines().next().expect("a headline");
+        assert!(headline.contains(&format!(" › {heading}")), "{headline}");
+    }
+}
+
+#[test]
+fn a_merge_writes_the_configured_label() {
+    let vault = NoteVault::new("bob-task-merge-label");
+    write_file(
+        &vault.temp.path().join("config.yml"),
+        "relations:\n  merge_labels:\n    - folded into\n    - merged into\n",
+    );
+    let args = ["-i", "db:upgrade", "inbox:clean"];
+    let dry = vault.merge_json(&[&["-d"], &args[..]].concat());
+    let live = vault.merge_json(&args);
+    assert_eq!(dry["merges"], live["merges"]);
+    assert_eq!(live["merges"][0]["label"], "folded into");
+    let inbox = vault.read("inbox.md");
+    assert!(
+        inbox.contains("🪢 **LINKS:** folded into [[db#^upgrade]]"),
+        "{inbox}"
+    );
+    let db = vault.read("db.md");
+    assert!(db.contains("[[inbox#^clean]] (folded into)"), "{db}");
+    let again = vault.merge_json(&args);
+    assert_eq!(again["merges"][0]["outcome"], "unchanged");
+    assert_eq!(again["applied_paths"], serde_json::json!([]));
+}

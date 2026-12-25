@@ -46,8 +46,8 @@ pub(crate) use reading::is_reading;
 #[allow(unused_imports)]
 pub(crate) use retirement::{
     apply_retirement, classify_source, closed_source_refusal,
-    normalize_merge_label, overlapping_effect_keys, section_provenance_reason,
-    RetirementReports, SourceOutcome,
+    configured_merge_label, normalize_merge_label, overlapping_effect_keys,
+    section_provenance_reason, RetirementReports, SourceOutcome,
 };
 // One wording for `bob task merge` and capture.
 pub(crate) use summary::{

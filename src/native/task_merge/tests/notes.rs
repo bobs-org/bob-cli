@@ -1,6 +1,9 @@
 //! Merges into records, notebooks, and prose notes (`docs/task-merge.md` §4).
 
-use super::{super::note_place::settle_container, *};
+use super::{
+    super::{command::section_selector, note_place::settle_container},
+    *,
+};
 use crate::native::notebooks::rules::contains_checkbox_rows;
 
 const ALBUM: &str = concat!(
@@ -85,10 +88,7 @@ fn note(address: &str) -> MergeContainer {
 fn section(address: &str, title: &str) -> MergeContainer {
     MergeContainer::Section {
         note: address.to_string(),
-        selector: DrawerSelector {
-            text: title.to_string(),
-            exact: false,
-        },
+        selector: section_selector(title),
     }
 }
 

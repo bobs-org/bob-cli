@@ -173,9 +173,10 @@ A different named drawer moves to the next occurrence.
     refused (`merge_section_near_duplicate`, copy "did you mean
     ## Future Work?").
   - Otherwise `## Title Case` is appended at the end of the note.
-  - `#"Exact Title"` forces creation with the exact text.
-  - The CLI's `-s TITLE` matches exactly (case-insensitive) and creates the
-    section as typed, like `--drawer`.
+  - The bullet goes where `@c#section` capture puts one: after the last
+    top-level bullet above the next heading of any level, so a subheading and
+    what it holds stay below it. A section with no such bullet takes it right
+    under the heading.
   - This is deliberately stricter than `@c#Prefix` section bullets, which
     accept a prefix, match eligible headings at any level in any note, and
     [create a missing section](capture.md#creating-a-missing-section).
@@ -207,14 +208,19 @@ A different named drawer moves to the next occurrence.
   - `notebook:id` names a note, because a notebook has no tasks to name. The
     title bullet goes beneath that note, after what it already holds, and
     carries no stamp.
-- In records, notebooks, and prose, `-s '"Exact Title"'` forces creation with
-  the exact text.
+- **Quotes mean exact, in every note.** `#"ideas for iOS"` in capture and
+  `-s '"ideas for iOS"'` on the command line name that title: an existing
+  heading matches in any case, and a missing one is created exactly as quoted,
+  even next to a near miss. Without quotes the text can be a slug, and a missing
+  section is created in Title Case (`## Ideas For Ios` in an area).
 - **Section provenance:**
   - Sections have no task endpoint, so S gets a Cancel Log entry
     `*YYYY-MM-DD HH:MM* — 📥 merged into [[c#Section]]` instead of a relation.
     The link names the heading that the merge wrote to, so a bare record gives
     `[[album/record#Notes]]`. A notebook gives `[[lab]]` at its top level and
     `[[lab#^id]]` beneath a note.
+  - The cancel comes before that entry, and in the same write S leaves today's
+    open Pomodoros, as in a task merge. Nothing is offered in its place.
   - A section merge is refused when S has open dependents
     (`merge_section_has_dependents`), because there is no task for them to
     wait on.
@@ -287,7 +293,8 @@ note as T.
   this entry), that source's outcome is `unchanged`. It costs zero writes
   and exits 0. A whole-`unchanged` run makes no commit. A retry resolves the
   destination as the first run did, so a bare record and its `-s notes` count
-  as one place, and so do a section's slug and its title.
+  as one place, and so do a section's slug and its title. The report names the
+  heading or drawer as the note has it, not as it was typed.
 - **Linked readings.** A reading is `unchanged` when the section already links
   its reference. A reading that an earlier Bob cancelled into the same section
   stays `unchanged` too, by its Cancel Log.
@@ -338,7 +345,7 @@ bob task merge [OPTIONS] -i <TASK|NOTE> [-D TITLE | -s TITLE] <TASK>...
   -o, --offline                Skip both sync cycles; commit locally
   -p, --pull-in PICKS          all, none, or offer numbers/keys — same parser as capture
   -r, --retry-timeout SECONDS  Lock wait and re-plan budget
-  -s, --section TITLE          a section of the note, created if missing
+  -s, --section TITLE          a section of the note, created if missing; '"Title"' is exact
 ```
 
 ```text
@@ -580,6 +587,11 @@ expectation. The implementation tests live in
 | MG54 | Source in a notebook | A stray `#task` refuses `notebook_holds_no_tasks`, and a note bullet is `not_a_task` |
 | MG55 | Capture `>` into a note | Each destination writes what `bob task merge` writes, alone and in a draft whose earlier item changed the same note; the dry run equals the capture, and a re-run is `unchanged` |
 | MG56 | Capture `>` refusals | Both parsers and the capture give one message and code, before any write; a missing source is reported first |
+| MG57 | Source linked in Today | A section, notebook, record, or prose merge removes the source's links under today's open Pomodoros in the same write, reports `links_pruned`, and offers nothing; `bob task reconcile` then changes no file. Capture `>` does the same |
+| MG58 | Quoted section | `-s '"Title"'` creates that spelling in every note type, near miss or not; without quotes a missing section is Title Case |
+| MG59 | Section with a subheading | The bullet lands where a capture into the same section puts one: above the first subheading, after the last top-level bullet, or right under a heading with none |
+| MG60 | Repeat's report | A re-run names the section or drawer as the note spells it, for tasks and readings |
+| MG61 | Configured label | `bob task merge` writes the first of `relations.merge_labels` on S and T, and a re-run is `unchanged` |
 
 The current test names for those vectors are:
 
@@ -641,6 +653,11 @@ The current test names for those vectors are:
 | MG54 | `mg54_a_task_in_a_notebook_is_no_source` |
 | MG55 | `a_task_merges_into_every_kind_of_note`, `a_reading_is_linked_in_every_kind_of_note_and_stays_open`, `a_later_item_sees_what_an_earlier_item_changed`, `a_signed_capture_signs_a_dated_record_note` |
 | MG56 | `notes_that_take_no_merge_are_refused_before_any_write`, `destinations_that_hold_no_tasks_are_refused_alike_in_both_parsers`, `an_album_address_without_a_record_needs_one_in_both_parsers` |
+| MG57 | `a_filed_task_leaves_today_and_reconcile_changes_nothing` |
+| MG58 | `a_quoted_section_keeps_its_spelling_in_every_note_type` |
+| MG59 | `a_merge_into_a_section_lands_where_a_capture_does` |
+| MG60 | `a_repeated_merge_names_the_heading_it_wrote_to` |
+| MG61 | `a_merge_writes_the_configured_label` |
 
 Merge-line origin coverage is pinned by
 `merge_origins_mark_only_inserted_req_blocks_after_notes_scoop` for one and two
