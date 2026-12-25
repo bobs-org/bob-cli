@@ -4,7 +4,7 @@
 //! destination (and its `done_tasks` archive) at execution, allocates the
 //! final `^ref-<slug>` against fresh bytes, combines the reading line with
 //! optional pre-formatted child bullets, and writes through capture's
-//! `insert_task_line` + `write_staged_files` (Tasks-section placement,
+//! `insert_task_line` + `write_staged_files_guarded` (Tasks-section placement,
 //! no-section behavior, child placement, and line endings preserved).
 //! Bounded retries cover only true preimage mismatches; permission/IO
 //! errors propagate.
@@ -25,11 +25,14 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
-use crate::native::capture::{insert_task_line, Placement, StagedTextFile};
+use crate::native::capture::{
+    insert_task_line, write_staged_files_guarded, Placement, StagedTextFile,
+};
 use crate::native::collect_done::{
     trailing_block_id_in_line, used_block_ids, ArchivePairIndex,
 };
 use crate::native::note_queue::Queue;
+use crate::native::task_settle::SettleContext;
 
 use super::line::ReadingIdentity;
 
@@ -108,8 +111,14 @@ pub(crate) fn insert_ref_task_with_preferred_id(
             crate::native::capture::validate_target_parent(destination)
                 .map_err(|e| e.message.clone())?;
         }
-        let (updated, placement) =
-            with_block(bob_dir, destination, current.as_deref(), &block);
+        let settle = SettleContext::for_vault(bob_dir);
+        let (updated, placement) = with_block(
+            &settle,
+            bob_dir,
+            destination,
+            current.as_deref(),
+            &block,
+        );
         if placement == Placement::Unchanged {
             return Ok(InsertedRefTask {
                 block_id,
@@ -123,9 +132,9 @@ pub(crate) fn insert_ref_task_with_preferred_id(
             original_target: current.unwrap_or_default(),
             updated_target: updated,
         };
-        match crate::native::capture::write_staged_files(std::slice::from_ref(
-            &staged,
-        )) {
+        match write_staged_files_guarded(std::slice::from_ref(&staged), || {
+            settle.check_reads()
+        }) {
             Ok(()) => {
                 return Ok(InsertedRefTask {
                     block_id,
@@ -226,8 +235,9 @@ pub(crate) fn reading_block(
 ///
 /// The note is settled too: the reading task lands grouped with badges and the
 /// local future-schedule Blocked rule applied, so a later reconcile plans
-/// nothing note-local.
+/// nothing note-local. The caller guards what `settle` reads.
 pub(crate) fn with_block(
+    settle: &SettleContext,
     bob_dir: &Path,
     destination: &Path,
     contents: Option<&str>,
@@ -243,10 +253,7 @@ pub(crate) fn with_block(
     let settled = destination
         .strip_prefix(bob_dir)
         .ok()
-        .map(|relative| {
-            crate::native::task_settle::SettleContext::for_vault(bob_dir)
-                .settle_written_note(relative, &updated)
-        })
+        .map(|relative| settle.settle_written_note(relative, &updated))
         .filter(|settled| settled.changed)
         .map(|settled| settled.contents)
         .unwrap_or(updated);

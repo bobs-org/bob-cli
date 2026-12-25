@@ -107,7 +107,6 @@ pub(super) struct BatchWriter<'a> {
     /// Set when the run commits what it writes.
     git: Option<&'a ob::ChildEnv>,
     settings: note_tasks::NoteTaskSettings,
-    settle: SettleContext,
 }
 
 /// A batch that is in its note, with its receipt on disk.
@@ -143,7 +142,6 @@ impl<'a> BatchWriter<'a> {
             bob_dir,
             git,
             settings: note_tasks::read_settings(bob_dir),
-            settle: SettleContext::for_vault(bob_dir),
         }
     }
 
@@ -220,7 +218,8 @@ impl<'a> BatchWriter<'a> {
     }
 
     /// Prepare the receipt and swap the note, retrying once with the note's
-    /// new content when someone saved it in between.
+    /// new content when someone saved it in between, or changed what decides
+    /// how its tasks are grouped.
     fn install(
         &self,
         dest: &str,
@@ -243,7 +242,8 @@ impl<'a> BatchWriter<'a> {
                 capture::dominant_indent_unit(&capture::line_spans(&text))
                     .unwrap_or("\t");
             let items = render(&text, indent)?;
-            let after = self.insert(dest, &text, &items);
+            let settle = SettleContext::for_vault(self.bob_dir);
+            let after = insert(&settle, dest, &text, &items);
             refuse_agent_requests(self.command, &text, &after)?;
             let file = TransactionFile {
                 schema_version: imports::SCHEMA_VERSION,
@@ -284,7 +284,7 @@ impl<'a> BatchWriter<'a> {
                 let _ = fs::remove_file(&temp);
                 read_error("re-read", path, &error)
             })?;
-            if current == before {
+            if current == before && settle.check_reads().is_ok() {
                 let renamed = finish_rename(&temp, path);
                 if renamed.is_ok() || !temp.exists() {
                     // The note links the pictures now, even if syncing its
@@ -316,21 +316,6 @@ impl<'a> BatchWriter<'a> {
             }
             before = current;
             receipt = Some(prepared);
-        }
-    }
-
-    /// `text` with the tasks in place. Settling groups them with badges and
-    /// applies the local future-schedule Blocked rule, so a later reconcile
-    /// plans nothing note-local.
-    fn insert(&self, dest: &str, text: &str, items: &[WriteItem]) -> String {
-        let (inserted, _) =
-            capture::insert_task_line(text, &joined_markdown(items));
-        let settled =
-            self.settle.settle_written_note(Path::new(dest), &inserted);
-        if settled.changed {
-            settled.contents
-        } else {
-            inserted
         }
     }
 
@@ -613,6 +598,25 @@ fn verified_entries(
     file.entries
         .iter()
         .filter(|entry| entry.state == EntryState::Verified)
+}
+
+/// `text` with the tasks in place. Settling groups them with badges and
+/// applies the local future-schedule Blocked rule, so a later reconcile plans
+/// nothing note-local.
+fn insert(
+    settle: &SettleContext,
+    dest: &str,
+    text: &str,
+    items: &[WriteItem],
+) -> String {
+    let (inserted, _) =
+        capture::insert_task_line(text, &joined_markdown(items));
+    let settled = settle.settle_written_note(Path::new(dest), &inserted);
+    if settled.changed {
+        settled.contents
+    } else {
+        inserted
+    }
 }
 
 /// Which unfinished batches a command settles.

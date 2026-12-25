@@ -83,7 +83,7 @@ impl PartialEq for FileIdentity {
 
 impl Eq for FileIdentity {}
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum InputState {
     Missing,
     Present {
@@ -92,7 +92,7 @@ pub(crate) enum InputState {
     },
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct InputSnapshot {
     pub path: PathBuf,
     pub kind: InputKind,
@@ -138,20 +138,7 @@ impl InputSnapshot {
     }
 
     pub(crate) fn matches(&self, other: &Self) -> bool {
-        match (&self.state, &other.state) {
-            (InputState::Missing, InputState::Missing) => true,
-            (
-                InputState::Present {
-                    identity: left_id,
-                    bytes: left_bytes,
-                },
-                InputState::Present {
-                    identity: right_id,
-                    bytes: right_bytes,
-                },
-            ) => left_id == right_id && left_bytes == right_bytes,
-            _ => false,
-        }
+        self.state == other.state
     }
 }
 

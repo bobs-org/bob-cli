@@ -101,6 +101,7 @@ mod highlights_ref;
 pub(crate) mod host_catalog;
 pub(crate) mod host_paths;
 pub(crate) mod human_bytes;
+mod lane_facts;
 mod ledger_place;
 mod log_history;
 mod markdown;

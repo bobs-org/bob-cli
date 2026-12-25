@@ -173,11 +173,23 @@ pub(crate) fn waiting_on(
     task: &RichTask,
     notes: &mut AgentNotes,
 ) -> Waiting {
-    let line = &task.original_markdown;
+    if !matches!(task.status_symbol.as_str(), " " | "*" | "/" | "?") {
+        return Waiting::No;
+    }
+    waiting_on_line(bob_dir, &task.path, &task.original_markdown, notes)
+}
+
+/// [`waiting_on`] for the line of an open task in the note at `path`, for a
+/// writer whose line is not on disk yet.
+pub(crate) fn waiting_on_line(
+    bob_dir: &Path,
+    path: &str,
+    line: &str,
+    notes: &mut AgentNotes,
+) -> Waiting {
     if !line.contains("[[")
-        || !matches!(task.status_symbol.as_str(), " " | "*" | "/" | "?")
         || !has_task_tag(line)
-        || !is_live_note(bob_dir, &task.path)
+        || !is_live_note(bob_dir, path)
     {
         return Waiting::No;
     }
@@ -239,19 +251,41 @@ enum Reading {
     Unreadable,
 }
 
+/// The text of the vault note at a relative path, or `None` when it cannot be
+/// read.
+type ReadNote<'a> = Box<dyn Fn(&Path) -> Option<String> + 'a>;
+
 /// Linked agent notes, each read at most once.
-pub(crate) struct AgentNotes {
-    /// Canonical, so [`Self::read`] can refuse symlinks and case variants.
-    root: Option<PathBuf>,
+pub(crate) struct AgentNotes<'a> {
     folder: String,
+    read: ReadNote<'a>,
     readings: HashMap<String, Reading>,
 }
 
-impl AgentNotes {
+impl AgentNotes<'static> {
+    /// Notes as they are on disk.
     pub(crate) fn new(bob_dir: &Path, folder: &str) -> Self {
+        // Canonical, so the read can refuse symlinks and case variants.
+        let root: Option<PathBuf> = fs::canonicalize(bob_dir).ok();
+        Self::reading_with(folder, move |note| {
+            let path = root.as_ref()?.join(note);
+            (fs::canonicalize(&path).ok()? == path)
+                .then(|| fs::read_to_string(&path).ok())
+                .flatten()
+        })
+    }
+}
+
+impl<'a> AgentNotes<'a> {
+    /// Notes as `read` gives them. It must refuse a symlink and a path whose
+    /// case differs from the file's.
+    pub(crate) fn reading_with(
+        folder: &str,
+        read: impl Fn(&Path) -> Option<String> + 'a,
+    ) -> Self {
         Self {
-            root: fs::canonicalize(bob_dir).ok(),
             folder: folder.to_owned(),
+            read: Box::new(read),
             readings: HashMap::new(),
         }
     }
@@ -260,7 +294,7 @@ impl AgentNotes {
         let note = link.note_path();
         if !self.readings.contains_key(note) {
             let reading = if self.is_agent_note(note) {
-                self.read(note)
+                (self.read)(Path::new(&format!("{note}.md")))
                     .map_or(Reading::Unreadable, |text| read_run(&text))
             } else {
                 Reading::Settled
@@ -281,13 +315,6 @@ impl AgentNotes {
                     && year.bytes().all(|byte| byte.is_ascii_digit())
                     && validate_stem(stem).is_ok()
             })
-    }
-
-    fn read(&self, note: &str) -> Option<String> {
-        let path = self.root.as_ref()?.join(format!("{note}.md"));
-        (fs::canonicalize(&path).ok()? == path)
-            .then(|| fs::read_to_string(&path).ok())
-            .flatten()
     }
 }
 

@@ -1409,6 +1409,13 @@ pub(super) fn plan_pending(
     // guarded write.
     let mut structural_files = reconcile_touched;
     structural_files.extend(line_rewrite_files);
+    // The scanned notes and the config are guarded already. An agent note the
+    // scan did not have, usually a missing one, is one more input.
+    let lanes = LaneFacts::with_notes(&request.bob_dir, |note| {
+        let file = files.iter().find(|file| file.relative_path == note)?;
+        Some(file.contents.clone())
+    })
+    .with_config(&captured_config.snapshot);
     let mut compose = compose_outputs(
         &files,
         &changes,
@@ -1420,10 +1427,13 @@ pub(super) fn plan_pending(
             daily_contents: &daily_contents,
             normalized_daily_contents: &normalized_daily,
             settings: &settings,
+            layout: lanes.layout(),
+            agents: &|note, line| lanes.answer(note, line),
         },
         &structural_files,
         &pre_reconcile,
     );
+    push_new_inputs(&mut inputs, lanes.reads());
     if closed_sort_changed {
         if let Some(output) = compose.outputs.iter_mut().find(|output| {
             output.path == daily_path

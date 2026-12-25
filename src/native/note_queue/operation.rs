@@ -22,6 +22,7 @@ use crate::native::{
     note_tasks::NoteTaskSettings,
     pref_journal::NOTE_QUEUE,
     ref_tasks,
+    task_status_hooks_write::InputSnapshot,
     vault_block_merge::{self, Anchor, Block, BlockUnit, Edit, Excerpt, Side},
     vault_rewrite,
 };
@@ -343,6 +344,8 @@ pub(in crate::native) enum Plan {
         /// The zero-based line of the task before, unless it is new, and
         /// after.
         lines: (Option<usize>, usize),
+        /// Files outside the change that decided how its note is grouped.
+        reads: Vec<InputSnapshot>,
     },
     /// The note has it already: somebody made it by hand, or it was queued
     /// or delivered twice.
@@ -442,6 +445,7 @@ pub(in crate::native) fn plan(
         path,
         block: wanted,
         lines: (Some(was), line),
+        reads: Vec::new(),
     }
 }
 

@@ -30,9 +30,9 @@ use crate::native::{
     task_move::{transplant::RepairedFile, VaultSnapshot},
     task_settle::{settle_plan_notes, SettledNotes},
     task_status_hooks_write::{
-        apply_plan, capture_required, planned_write, refuse_agent_requests,
-        ApplyOutcome, ApplySession, InputKind, InputSnapshot, ReasonCode,
-        WritePlan,
+        apply_plan, capture_required, planned_write, push_new_inputs,
+        refuse_agent_requests, ApplyOutcome, ApplySession, InputKind,
+        InputSnapshot, ReasonCode, WritePlan,
     },
     vault_links::NoteIndex,
 };
@@ -830,7 +830,7 @@ fn build_write_plan(
     scan: &Scan,
     plan: &mut MergePlan,
 ) -> Result<WritePlan, String> {
-    let settled = settle_plan_notes(vault, &plan.postimages);
+    let (settled, reads) = settle_plan_notes(vault, &plan.postimages);
     for record in &mut plan.records {
         settle_lines(record, &settled);
     }
@@ -870,12 +870,14 @@ fn build_write_plan(
             outputs.push(output);
         }
     }
+    let mut inputs = scan.inputs.clone();
+    push_new_inputs(&mut inputs, reads);
     Ok(WritePlan {
         vault_path: vault.to_path_buf(),
         vault_canonical: vault
             .canonicalize()
             .unwrap_or_else(|_| vault.to_path_buf()),
-        inputs: scan.inputs.clone(),
+        inputs,
         scan_paths: scan.scan_paths.clone(),
         outputs,
     })

@@ -39,7 +39,8 @@ use crate::native::{
     },
     task_settle,
     task_status_hooks_write::{
-        capture_optional, planned_write, CaptureError, InputKind, WritePlan,
+        capture_optional, planned_write, push_new_inputs, CaptureError,
+        InputKind, InputSnapshot, WritePlan,
     },
     vault_links::NoteIndex,
 };
@@ -746,7 +747,9 @@ pub(super) fn build(
             &mut postimages,
             &moves,
         )?;
-        settle_live_postimages(&config.bob_dir, &mut postimages);
+        // These lines are for the report. The write plan settles again, and
+        // guards what that read.
+        let _ = settle_live_postimages(&config.bob_dir, &mut postimages);
         for (path, contents) in &postimages {
             staged.notes.insert(path.clone(), contents.clone());
         }
@@ -1205,16 +1208,17 @@ fn locate_task_line(
 fn settle_live_postimages(
     vault: &Path,
     postimages: &mut BTreeMap<PathBuf, String>,
-) {
+) -> Vec<InputSnapshot> {
     let mut live: BTreeMap<PathBuf, String> = postimages
         .iter()
         .filter(|(path, _)| !is_archive_path(path))
         .map(|(path, contents)| (path.clone(), contents.clone()))
         .collect();
-    task_settle::settle_plan_postimages(vault, &mut live);
+    let reads = task_settle::settle_plan_postimages(vault, &mut live);
     for (path, contents) in live {
         postimages.insert(path, contents);
     }
+    reads
 }
 
 fn capture_error(relative: &Path, error: CaptureError) -> Failure {
@@ -1245,7 +1249,7 @@ fn make_write_plan(
         .map(|movement| movement.source_path.clone())
         .collect();
     let mut settled = postimages.clone();
-    settle_live_postimages(&config.bob_dir, &mut settled);
+    let lane_reads = settle_live_postimages(&config.bob_dir, &mut settled);
     let mut paths: Vec<_> = settled.iter().collect();
     paths.sort_by(|(left, _), (right, _)| {
         output_rank(left, &destinations, &sources)
@@ -1318,6 +1322,7 @@ fn make_write_plan(
             })?,
         );
     }
+    push_new_inputs(&mut inputs, lane_reads);
     Ok(WritePlan {
         vault_path: config.bob_dir.clone(),
         vault_canonical: config

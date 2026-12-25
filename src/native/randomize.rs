@@ -21,7 +21,9 @@ use clap::{
 use serde_json::json;
 
 use super::{
-    config, env as bob_env, ob, pomodoro,
+    config, env as bob_env,
+    lane_facts::LaneFacts,
+    ob, pomodoro,
     randomize_plan::{self, NoteSnapshot, Plan, PlanContext, Reroll},
     style::{display_width, pad_right, sparkline, Styler},
     task_log_stamp::task_log_stamp,
@@ -31,8 +33,8 @@ use super::{
     },
     task_status_hooks_write::{
         apply_plan, capture_optional, capture_required, planned_write,
-        ApplyOutcome, ApplySession, CaptureError, InputKind, InputSnapshot,
-        ReasonCode, WritePlan,
+        push_new_inputs, ApplyOutcome, ApplySession, CaptureError, InputKind,
+        InputSnapshot, ReasonCode, WritePlan,
     },
     vault_sync::{self, CycleReport},
 };
@@ -837,10 +839,11 @@ fn plan_and_apply(
             report.fail("plan", message, None);
             1
         })?;
-        let plan = plan_once(report, &scan, property).map_err(|failure| {
-            report.fail("plan", failure.message, failure.hint.as_deref());
-            1
-        })?;
+        let (plan, _) =
+            plan_once(report, &scan, property).map_err(|failure| {
+                report.fail("plan", failure.message, failure.hint.as_deref());
+                1
+            })?;
         report.plan = Some(plan);
         return Ok(Vec::new());
     }
@@ -851,22 +854,24 @@ fn plan_and_apply(
             report.fail("plan", message, None);
             1
         })?;
-        let plan = plan_once(report, &scan, property).map_err(|failure| {
-            report.fail("plan", failure.message, failure.hint.as_deref());
-            1
-        })?;
+        let (plan, lane_reads) =
+            plan_once(report, &scan, property).map_err(|failure| {
+                report.fail("plan", failure.message, failure.hint.as_deref());
+                1
+            })?;
         if plan.rerolls.is_empty() {
             report.plan = Some(plan);
             return Ok(Vec::new());
         }
-        let write_plan = match build_write_plan(report, &scan, &plan) {
-            Ok(write_plan) => write_plan,
-            Err(message) => {
-                report.fail("apply", message, None);
-                report.plan = Some(plan);
-                return Err(1);
-            }
-        };
+        let write_plan =
+            match build_write_plan(report, &scan, &plan, lane_reads) {
+                Ok(write_plan) => write_plan,
+                Err(message) => {
+                    report.fail("apply", message, None);
+                    report.plan = Some(plan);
+                    return Err(1);
+                }
+            };
         let mut session = ApplySession::production(Box::new(|| Ok(Vec::new())));
         session.tool = RANDOMIZE_TOOL;
         match apply_plan(&write_plan, &session) {
@@ -958,13 +963,15 @@ fn plan_and_apply(
 /// Scan-free plan over one snapshot set, plus the Blocked registry
 /// check. Fails before any write when new Blocked statuses appear or
 /// when a cutoff plus a configured roll leaves the representable date
-/// range.
+/// range. The snapshots returned with the plan are the files grouping read,
+/// for the write to check again.
 fn plan_once(
     report: &Report,
     scan: &Scan,
     property: &config::PriorityProperty,
-) -> Result<Plan, PlanFailure> {
+) -> Result<(Plan, Vec<InputSnapshot>), PlanFailure> {
     let settings = read_tasks_settings(&report.vault);
+    let lanes = LaneFacts::new(&report.vault);
     let context = PlanContext {
         today: report.today,
         until: report.until,
@@ -975,6 +982,8 @@ fn plan_once(
         tasks_settings: &settings,
         daily_path: report.daily_path.as_path(),
         daily_contents: scan.daily_contents.as_deref(),
+        layout: lanes.layout(),
+        agents: &|note, line| lanes.answer(note, line),
     };
     let plan = randomize_plan::plan_notes(&scan.snapshots, &context).map_err(
         |message| PlanFailure {
@@ -991,13 +1000,14 @@ fn plan_once(
             ),
         })?;
     }
-    Ok(plan)
+    Ok((plan, lanes.reads()))
 }
 
 fn build_write_plan(
     report: &Report,
     scan: &Scan,
     plan: &Plan,
+    lane_reads: Vec<InputSnapshot>,
 ) -> Result<WritePlan, String> {
     let vault_canonical = report
         .vault
@@ -1022,17 +1032,17 @@ fn build_write_plan(
         .map_err(|error| error.message())
         .map(|write| outputs.push(write))?;
     }
+    let mut inputs: Vec<InputSnapshot> = scan
+        .inputs
+        .iter()
+        .filter(|input| plan.notes.iter().any(|note| note.path == input.path))
+        .cloned()
+        .collect();
+    push_new_inputs(&mut inputs, lane_reads);
     Ok(WritePlan {
         vault_path: report.vault.clone(),
         vault_canonical,
-        inputs: scan
-            .inputs
-            .iter()
-            .filter(|input| {
-                plan.notes.iter().any(|note| note.path == input.path)
-            })
-            .cloned()
-            .collect(),
+        inputs,
         scan_paths: Vec::new(),
         outputs,
     })
@@ -1822,4 +1832,98 @@ fn json_document(report: &Report) -> serde_json::Value {
         "recovery_directory": report.recovery_directory,
         "error": error,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+    use crate::native::env::TestEnvGuard;
+
+    /// Planning reads the section switch and the linked agent notes, so the
+    /// write refuses once one of them has changed.
+    #[test]
+    fn a_plan_goes_stale_with_its_lane_facts() {
+        for changed in ["", "agent", "config"] {
+            let temp = tempfile::tempdir().unwrap();
+            let vault = temp.path().join("vault");
+            let config = temp.path().join("config.yml");
+            let _env = TestEnvGuard::set(&[
+                ("BOB_CONFIG_FILE", Some(config.as_os_str())),
+                ("XDG_STATE_HOME", Some(temp.path().as_os_str())),
+            ]);
+            fs::write(&config, "plan:\n  split_lane_sections: true\n").unwrap();
+            let agent = vault.join("agents/2026/k1.md");
+            fs::create_dir_all(agent.parent().unwrap()).unwrap();
+            let run = "---\nagent: k1\nrun: run-k1\nevidence: 1\nstate: ";
+            fs::write(&agent, format!("{run}review\n---\n")).unwrap();
+            // A rolled task becomes Blocked, so the vault must have a status
+            // for it.
+            let settings =
+                vault.join(".obsidian/plugins/obsidian-tasks-plugin/data.json");
+            fs::create_dir_all(settings.parent().unwrap()).unwrap();
+            fs::write(
+                &settings,
+                r#"{"statusSettings": {"customStatuses": [
+                    {"symbol": "?", "name": "Blocked", "type": "ON_HOLD",
+                     "nextStatusSymbol": " ", "availableAsCommand": true}
+                ]}}"#,
+            )
+            .unwrap();
+            let note = vault.join("plants.md");
+            let before = concat!(
+                "---\ntype: \"[[area]]\"\n---\n## Tasks\n\n",
+                "- [ ] #task Roll [priority:: high] [scheduled:: 2026-09-10] ^roll\n",
+                "- [/] #task Check [[agents/2026/k1|🤖 k1]] ^check\n",
+            );
+            fs::write(&note, before).unwrap();
+
+            let today = NaiveDate::from_ymd_opt(2026, 9, 28).unwrap();
+            let mut report = Report::new(
+                OutputFormat::Human,
+                false,
+                true,
+                0,
+                RunParams {
+                    today,
+                    until: today,
+                    stamp: "2026-09-28 12:00".to_string(),
+                    seed: 1,
+                    selected: None,
+                },
+                &vault,
+                &vault.join("2026/20260928.md"),
+            );
+            let scan = scan_vault(&mut report).unwrap();
+            let property = config::test_property();
+            let (plan, reads) = plan_once(&report, &scan, &property)
+                .unwrap_or_else(|failure| panic!("{}", failure.message));
+            assert!(plan.notes[0].updated.contains("### Review\n"));
+            let write = build_write_plan(&report, &scan, &plan, reads).unwrap();
+            match changed {
+                "agent" => {
+                    fs::write(&agent, format!("{run}running\n---\n")).unwrap();
+                }
+                "config" => fs::write(&config, "plan: {}\n").unwrap(),
+                _ => {}
+            }
+
+            let mut session =
+                ApplySession::production(Box::new(|| Ok(Vec::new())));
+            session.quiet_period = Duration::ZERO;
+            let applied = apply_plan(&write, &session);
+            if changed.is_empty() {
+                assert!(applied.is_ok());
+                assert_eq!(
+                    fs::read_to_string(&note).unwrap(),
+                    plan.notes[0].updated
+                );
+            } else {
+                let reason = applied.unwrap_err().reason;
+                assert_eq!(reason, ReasonCode::VaultChanged, "{changed}");
+                assert_eq!(fs::read_to_string(&note).unwrap(), before);
+            }
+        }
+    }
 }

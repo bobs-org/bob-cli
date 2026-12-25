@@ -11,6 +11,7 @@ use crate::native::capture_language::draft_refs::{
 use crate::native::questions::draft::question_policy_for_draft;
 use crate::native::task_instants::stamp_birth;
 use crate::native::task_log_stamp::task_log_stamp;
+use crate::native::task_settle::SettleContext;
 use crate::native::task_todos::confirm::mentions_todo;
 use chrono::NaiveDateTime;
 use std::collections::HashSet;
@@ -3505,20 +3506,12 @@ fn settle_capture_notes(
     type_agreement: &mut [TypeAgreementJson],
     move_choice: &mut super::move_choice::MoveChoiceReport,
 ) -> Result<(), CaptureError> {
-    let context = crate::native::task_settle::SettleContext::for_vault(bob_dir);
-    let changed_notes = planner
-        .files
-        .iter()
-        .filter(|file| {
-            file.present
-                && file.current != file.original
-                && file
-                    .path
-                    .extension()
-                    .is_some_and(|extension| extension == "md")
-        })
-        .map(|file| (file.path.clone(), file.current.clone()))
-        .collect::<Vec<_>>();
+    let changed_notes = planner.changed_notes();
+    let staged = changed_notes.iter();
+    let context = SettleContext::with_staged_files(
+        bob_dir,
+        staged.map(|(path, text)| (path.as_path(), text.as_str())),
+    );
 
     // Settle each note, collecting the post-settle map plus contents so
     // every emitted 1-based coordinate can be forwarded. Keys are absolute
@@ -3544,6 +3537,7 @@ fn settle_capture_notes(
         relative_names.insert(target.clone(), relative_display);
         planner.stage(&target, settled.contents)?;
     }
+    planner.guard_settle(&context);
     if maps.is_empty() {
         return Ok(());
     }

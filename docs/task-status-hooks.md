@@ -933,10 +933,14 @@ are plain child headings owned by title and shape: a heading directly under a
 `Tasks` container (or under an authored topic inside one) is managed if and
 only if its title is exactly `Next & In Progress`, `Blocked`,
 `Done & Canceled`, or one of the split titles `Review`, `In Progress`, and `Next`,
-**and** its body holds only movable task blocks and blank lines. A container that
-already has a split group, or the six-chip badge row that goes with them, keeps the
-split layout. `bob capture` section completion, `bob capture-sections`, and `@route#`
-placement skip these headings:
+**and** its body holds only movable task blocks and blank lines. `bob capture`
+section completion, `bob capture-sections`, and `@route#` placement skip these
+headings.
+
+### One section or three
+
+Started tasks come in two layouts. The **joined** layout puts Next and In
+Progress tasks under one heading:
 
 ```markdown
 # Project
@@ -963,16 +967,83 @@ Project context.
 - [-] #task Superseded option
 ```
 
+The **split** layout gives each lane its own heading, and its own chip in the
+badge row:
+
+```markdown
+## Tasks
+[`⚪ 1 open`](#Project#Tasks) · [`🔵 1 review`](#Project#Tasks#Review) · [`🟡 1 wip`](#Project#Tasks#In%20Progress) · [`🟢 1 next`](#Project#Tasks#Next) · `🔴 0 blocked` · `✅ 0 done/canceled`
+
+- [ ] #task Later idea ^idea
+
+### Review
+
+- [/] #task Check the draft [[agents/2026/k1|🤖 k1]] ^check
+
+### In Progress
+
+- [/] #task Finish implementation ^finish
+
+### Next
+
+- [*] #task Read the proposal ^read
+```
+
+`plan.split_lane_sections` in the [Bob config](reference/configuration.md#plan)
+chooses the layout:
+
+| Value | Effect |
+| --- | --- |
+| absent or `null` | Each container keeps the layout it has. A split heading, or the six-chip badge row, means split. A container with neither is joined. |
+| `true` | Three sections. A joined container is converted. |
+| `false` | One section. A split container is converted back. |
+
+A container is converted when something next writes its note, or by the next
+`bob task reconcile`, which looks at every note.
+
+A `[/]` task belongs in `Review` while an agent that its own line links waits
+on you, by the same rule as the
+[REVIEW lane](plan.md#the-review-lane). Bob reads this from the agent note, not
+from the task:
+
+- One waiting agent is enough, whatever the others are doing.
+- With no agent link, or only agents that do not wait, the task goes to
+  `In Progress`.
+- When Bob cannot tell, because a linked agent note is missing, unreadable, or
+  damaged, or the `agents` block is invalid, a task under `Review` stays there
+  and any other goes to `In Progress`.
+
+So the layout of a note depends on the note, the agent notes its `[/]` tasks
+link, and the config. Nothing is remembered between runs. An agent that starts
+or stops waiting moves its task at the next reconcile, and `bob tick` runs
+reconcile when an agent note or the config changes.
+
+An invalid or unreadable switch never converts anything. Writers print one
+warning and keep each container's layout, and `bob plan` exits 2. Only the
+switch itself counts here: a mistake in another `plan` key does not turn it
+off, and a mistake in the switch does not reset the other keys. An existing
+config file that cannot be read still fails `bob task reconcile`, as before.
+
+Every command that groups tasks follows the same rules: reconcile, capture,
+`bob task archive`, `reroll`, `move`, `split` and `merge`, `bob snooze`, the
+`bob ref` commands, and Gmail and Keep imports. They check the config and the
+agent notes they read again just before writing, and plan again or refuse when
+one has changed. The exception is the merge in `bob vault-sync`, which always
+keeps the layout and leaves tasks where they are.
+
+### Groups and the badge row
+
 A group exists only while it holds a task: empty groups are never emitted,
-and group order stays fixed (`Next & In Progress`, `Blocked`,
-`Done & Canceled`), so a returning group always lands in the same place. A
+and group order stays fixed (`Next & In Progress`, or `Review`, `In Progress`
+and `Next`, then `Blocked` and `Done & Canceled`), so a returning group always
+lands in the same place. A
 container is decorated (badge row plus groups) if and only if it holds at
 least one groupable task (Next, In Progress, Blocked, Done, or Canceled).
 When it holds none, the badge row and every group heading go, and any Ready
-task found inside an old group returns to the intake. Nothing is remembered
-between runs: the layout is a pure function of note content.
+task found inside an old group returns to the intake.
 
-The badge row has four fixed-order chips: open, next/wip, blocked, and
+The badge row has fixed-order chips: open, next/wip, blocked, and
+done/canceled, or in the split layout open, review, wip, next, blocked, and
 done/canceled. Counts are per-container and non-recursive: the open chip counts
 root task blocks that remain in that container's intake, while the other chips
 count that container's generated status groups. A chip whose group does not
@@ -983,9 +1054,9 @@ counted heading using Obsidian's nested heading path form, such as
 contains `#`, the whole row is rendered as unlinked code-span chips because
 that path cannot be represented safely.
 
-The row is recognized by its exact generated grammar: four fixed-order
-code-span chips (`open`, `next/wip`, `blocked`, `done/canceled`), each
-optionally wrapped in a heading link, joined by `·`. On every grouping
+The row is recognized by its exact generated grammar: the four or six
+fixed-order code-span chips above, each optionally wrapped in a heading link,
+joined by `·`. On every grouping
 rewrite, duplicate or relocated rows in the intake are regenerated into the
 slot directly beneath the `Tasks` or authored-topic heading, so a capture
 that temporarily lands above the row is self-healed on the next run. An
@@ -1039,6 +1110,8 @@ after a randomize run this command has nothing left to change in those
 notes. `bob capture` keeps adding Ready tasks to the intake before
 generated group headings; a later `bob task reconcile` run moves that task
 only if its final status becomes Next, In Progress, Blocked, Done, or Canceled.
+
+### Retired links to completed tasks
 
 For each bullet beneath an open or completed Pomodoro that contains a block
 link resolving unambiguously to a completed Tasks task, the command retires
@@ -1541,14 +1614,17 @@ Task under an unstarted placeholder. The value is an RFC 3339 timestamp.
       "original_heading_line": 12,
       "heading_ancestry": ["Alpha", "Tasks"],
       "open": 1,
-      "next_and_in_progress": 2,
+      "next_and_in_progress": 3,
+      "review": 1,
+      "in_progress": 1,
+      "next": 1,
       "blocked": 1,
       "done_and_canceled": 1,
-      "moved_block_count": 4,
+      "moved_block_count": 1,
       "moved_blocks": [
         {
           "original_line": 17,
-          "destination": "next_and_in_progress"
+          "destination": "review"
         }
       ]
     }
@@ -1747,6 +1823,12 @@ reported from the pre-move source. It now includes containers that returned
 to a plain layout, with all group counts at 0. Its `open` count is the number
 of root task blocks emitted into that container's intake after the transform,
 including recovered or structurally ineligible tasks that remain there.
+`next_and_in_progress` is always the total of started tasks. In the
+[split layout](#one-section-or-three) `review`, `in_progress`, and `next` divide
+that total, and a moved block's `destination` is one of those names. In the
+joined layout the three are `null`, and the `destination` is
+`next_and_in_progress`. The other destinations are `intake`, `blocked`, and
+`done_and_canceled`.
 `grouping_warnings` contains safe-to-report container diagnostics; warnings do
 not by themselves make `ok` false.
 `dependency_projection_updates` lists every reconciled field, target-id, and

@@ -1,6 +1,7 @@
 //! Staged batch planning and shared plan/detail types.
 use super::*;
 use crate::native::notebooks::VaultSnapshot;
+use crate::native::task_settle::SettleContext;
 use std::collections::HashSet;
 
 #[derive(Default)]
@@ -164,6 +165,32 @@ impl CaptureBatchPlanner {
             .files
             .entry(path.to_path_buf())
             .or_insert(original);
+    }
+
+    /// The Markdown notes this capture changes, by absolute path.
+    pub(super) fn changed_notes(&self) -> Vec<(PathBuf, String)> {
+        self.files
+            .iter()
+            .filter(|file| {
+                file.present
+                    && file.current != file.original
+                    && file
+                        .path
+                        .extension()
+                        .is_some_and(|extension| extension == "md")
+            })
+            .map(|file| (file.path.clone(), file.current.clone()))
+            .collect()
+    }
+
+    /// Refuse the commit when a file that decided how a note is grouped
+    /// changes. One that is not text decided nothing.
+    pub(super) fn guard_settle(&mut self, settle: &SettleContext) {
+        for read in settle.reads() {
+            if let Ok(text) = read.utf8_contents() {
+                self.guard_merge_read(&read.path, text);
+            }
+        }
     }
 
     /// Refuse the commit when anything a question's filing read changes.
@@ -1939,6 +1966,38 @@ mod move_order_tests {
             .into_staged_files()
             .expect_err("cyclic move ordering refuses");
         assert!(error.message.contains("ordering contains a cycle"));
+    }
+
+    /// Settling reads the section switch and the linked agent notes, so the
+    /// commit refuses once one of them has changed.
+    #[test]
+    fn settle_guards_refuse_changed_lane_facts() {
+        const SPLIT: &str = "plan:\n  split_lane_sections: true\n";
+        let dir = tempfile::tempdir().expect("temp vault");
+        let config = dir.path().join("config.yml");
+        let _env = crate::native::env::TestEnvGuard::set(&[(
+            "BOB_CONFIG_FILE",
+            Some(config.as_os_str()),
+        )]);
+        let agent = dir.path().join("agents/2026/k1.md");
+        fs::create_dir_all(agent.parent().unwrap()).unwrap();
+        let note = concat!(
+            "---\ntype: \"[[area]]\"\n---\n## Tasks\n\n",
+            "- [/] #task Check [[agents/2026/k1|🤖 k1]] ^check\n",
+        );
+        for (path, changed) in [(&config, "plan: {}\n"), (&agent, "gone\n")] {
+            fs::write(&config, SPLIT).unwrap();
+            fs::write(&agent, "no run\n").unwrap();
+            let settle = SettleContext::for_vault(dir.path());
+            settle.settle_written_note(Path::new("plants.md"), note);
+            let mut planner = CaptureBatchPlanner::default();
+            planner.guard_settle(&settle);
+            let guards = &planner.read_guards;
+            guards.validate(dir.path()).expect("nothing changed");
+            fs::write(path, changed).unwrap();
+            let error = guards.validate(dir.path()).expect_err("it changed");
+            assert_eq!(error.typed, Some(CaptureFailureKind::NoteChanged));
+        }
     }
 
     #[test]

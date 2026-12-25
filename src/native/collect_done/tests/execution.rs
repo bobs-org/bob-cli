@@ -274,6 +274,82 @@ fn stale_plan_is_rebuilt_without_losing_the_concurrent_edit() {
     assert_eq!(report.exit.applied_paths.len(), 2);
 }
 
+/// The section switch and a linked agent note decide where tasks go, so a
+/// plan that read them is stale once they change.
+#[test]
+fn changed_lane_facts_rebuild_the_plan() {
+    let agent = |state: &str| {
+        format!(
+            "---\nagent: k1\nrun: run-k1\nstate: {state}\nevidence: 1\n---\n"
+        )
+    };
+    let split = "plan:\n  split_lane_sections: true\n";
+    for (name, target, changed, lane) in [
+        (
+            "agent",
+            "agents/2026/k1.md",
+            agent("running"),
+            "In Progress",
+        ),
+        ("config", "config.yml", "plan: {}\n".to_string(), "Review"),
+        (
+            "joined",
+            "config.yml",
+            "plan:\n  split_lane_sections: false\n".to_string(),
+            "Next & In Progress",
+        ),
+    ] {
+        let vault = TempDir::new("bob-cli-archive-exec-lanes");
+        let scratch = TempDir::new("bob-cli-archive-exec-lanes-scratch");
+        let _lock = lock_env(scratch.path());
+        // The config sits in the scratch folder, the agent note in the vault.
+        let config = scratch.path().join("config.yml");
+        let _config = bob_env::TestEnvGuard::set(&[(
+            "BOB_CONFIG_FILE",
+            Some(config.as_os_str()),
+        )]);
+        fs::write(&config, split).unwrap();
+        let agent_note = vault.path().join("agents/2026/k1.md");
+        fs::create_dir_all(agent_note.parent().unwrap()).unwrap();
+        fs::write(&agent_note, agent("review")).unwrap();
+        let source = vault.path().join("work.md");
+        let body = concat!(
+            "## Tasks\n\n### Review\n\n",
+            "- [/] #task Check [[agents/2026/k1|🤖 k1]] ^check\n",
+            "- [x] #task done one ^one\n",
+        );
+        fs::write(&source, area_note(body)).unwrap();
+
+        let target = if name == "agent" {
+            agent_note.clone()
+        } else {
+            scratch.path().join(target)
+        };
+        let attempts = Rc::new(Cell::new(0usize));
+        let seen = attempts.clone();
+        let mut hooks =
+            hooks(&scratch.path().join("state"), move |session, n| {
+                seen.set(n + 1);
+                if n == 0 {
+                    let target = target.clone();
+                    let changed = changed.clone();
+                    session.before_preflight = Some(Box::new(move || {
+                        fs::write(&target, &changed).unwrap();
+                    }));
+                }
+            });
+
+        let mut report = report_for(&vault, false);
+        execute_standalone(&mut report, &mut hooks);
+
+        assert_eq!(report.exit.outcome, Outcome::Applied, "{:?}", report.exit);
+        assert_eq!(attempts.get(), 2, "{name}: one rebuild");
+        let text = fs::read_to_string(&source).unwrap();
+        assert!(text.contains(&format!("### {lane}\n")), "{name}:\n{text}");
+        assert!(!text.contains("done one"), "{name}:\n{text}");
+    }
+}
+
 #[test]
 fn exhausted_retry_budget_writes_nothing() {
     let vault = fixture("bob-cli-archive-exec-exhausted");

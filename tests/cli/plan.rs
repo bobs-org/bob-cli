@@ -728,6 +728,55 @@ fn plan_rejects_invalid_config_with_exit_2() {
 }
 
 #[test]
+fn plan_alone_rejects_a_bad_lane_section_switch() {
+    let temp = TempDir::new("bob-cli-plan-bad-switch");
+    let vault = vault_dir(&temp);
+    let daily = vault.join("2026/20260930.md");
+    write_file(&daily, "# 2026-09-30\n\n## Pomodoros\n");
+    let config = temp.path().join("config.yml");
+    let run = |args: &[&str]| {
+        bob_command()
+            .args(args)
+            .env("BOB_CONFIG_FILE", &config)
+            .env("BOB_DIR", &vault)
+            .env("BOB_DAY_FILE", &daily)
+            .output()
+            .expect("run bob")
+    };
+
+    write_file(
+        &config,
+        "plan:\n  max_next: 3\n  split_lane_sections: \"yes\"\n",
+    );
+    let refused = run(&["plan"]);
+    assert_eq!(refused.status.code(), Some(2), "{}", stderr(&refused));
+    assert!(
+        stderr(&refused).contains("plan.split_lane_sections"),
+        "{}",
+        stderr(&refused)
+    );
+    // Reconcile warns, and still uses the other settings of the block.
+    let reconciled = run(&["task", "reconcile", "-d", "-f", "json"]);
+    assert_success(&reconciled);
+    assert!(
+        stderr(&reconciled).contains("plan.split_lane_sections"),
+        "{}",
+        stderr(&reconciled)
+    );
+    let report: serde_json::Value =
+        serde_json::from_slice(&reconciled.stdout).expect("reconcile JSON");
+    assert_eq!(report["plan_budget"]["caps"]["max_next"], 3, "{report}");
+
+    for value in ["true", "false", "~"] {
+        write_file(
+            &config,
+            &format!("plan:\n  split_lane_sections: {value}\n"),
+        );
+        assert_success(&run(&["plan"]));
+    }
+}
+
+#[test]
 fn plan_help_lists_options_alphabetically() {
     let output = bob_command()
         .arg("plan")

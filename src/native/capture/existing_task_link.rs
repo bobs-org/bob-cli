@@ -7,6 +7,7 @@ use super::*;
 use crate::native::capture_pomodoros_agenda;
 use crate::native::capture_task_toggle::PomodoroLinkTarget;
 use crate::native::style::Styler;
+use crate::native::task_settle::SettleContext;
 use chrono::NaiveDate;
 use serde::Serialize;
 use std::path::Path;
@@ -91,21 +92,12 @@ pub(crate) fn link_existing_task(
     // leaves byte-identical notes (status groups, badge row,
     // future-schedule `[?]`). Dry-run reports the settled outcome.
     {
-        let context =
-            crate::native::task_settle::SettleContext::for_vault(bob_dir);
-        let changed_notes = planner
-            .files
-            .iter()
-            .filter(|file| {
-                file.present
-                    && file.current != file.original
-                    && file
-                        .path
-                        .extension()
-                        .is_some_and(|extension| extension == "md")
-            })
-            .map(|file| (file.path.clone(), file.current.clone()))
-            .collect::<Vec<_>>();
+        let changed_notes = planner.changed_notes();
+        let staged = changed_notes.iter();
+        let context = SettleContext::with_staged_files(
+            bob_dir,
+            staged.map(|(path, text)| (path.as_path(), text.as_str())),
+        );
         for (target_path, contents) in changed_notes {
             let relative =
                 target_path.strip_prefix(bob_dir).unwrap_or(&target_path);
@@ -122,6 +114,7 @@ pub(crate) fn link_existing_task(
             }
             planner.stage(&target_path, settled.contents)?;
         }
+        planner.guard_settle(&context);
     }
     let human_details =
         format_human_pomodoro_link_details(&planned.result, styler);

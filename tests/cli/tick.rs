@@ -890,6 +890,30 @@ fn projects_and_tasks_change_gates_skip_and_invalidate() {
     assert!(ran(&r).contains(&"projects"));
     assert!(ran(&r).contains(&"tasks"));
 
+    // Lane sections depend on linked agent notes and on their switch. Each
+    // change reopens the step once.
+    let lanes = Fixture::new();
+    let agent = lanes.path("vault/agents/2026/k1.md");
+    fs::create_dir_all(agent.parent().unwrap()).unwrap();
+    fs::write(&agent, "---\nagent: k1\nstate: running\n---\n").unwrap();
+    lanes.json(T0, &[]);
+    let expect = |now: &str, runs: bool| {
+        let r = lanes.json(&format!("2026-11-18T{now}:00Z"), &[]);
+        assert_eq!(ran(&r).contains(&"tasks"), runs, "{now}");
+        let reason = if runs { "changed" } else { "unchanged" };
+        assert_eq!(step(&r, "tasks")["gate"]["reason"], reason, "{now}");
+    };
+    expect("10:15", false);
+    fs::write(&agent, "---\nagent: k1\nstate: review\n---\n").unwrap();
+    expect("10:30", true);
+    expect("10:45", false);
+    let config = lanes.path("config.yml");
+    let text = fs::read_to_string(&config).unwrap();
+    let split = format!("{text}plan:\n  split_lane_sections: true\n");
+    fs::write(&config, split).unwrap();
+    expect("11:00", true);
+    expect("11:15", false);
+
     // The Bob-local date is part of the fingerprint.
     let date = Fixture::new();
     date.json(T0, &[]);

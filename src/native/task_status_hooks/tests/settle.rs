@@ -78,6 +78,8 @@ fn reconcile_composition_matches_pure_settle_for_every_vector() {
                 daily_contents,
                 normalized_daily_contents: daily_contents,
                 settings: &settings,
+                layout: LayoutChoice::Keep,
+                agents: &|_, _| AgentAnswer::Unknown,
             },
             &BTreeSet::new(),
             &BTreeMap::new(),

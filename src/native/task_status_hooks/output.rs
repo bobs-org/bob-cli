@@ -693,12 +693,18 @@ pub(super) fn print_grouped_task_sections(
     );
     for section in &result.grouped_task_sections {
         let heading = section.heading_ancestry.join(" > ");
+        let started = match (section.review, section.in_progress, section.next)
+        {
+            (Some(review), Some(in_progress), Some(next)) => format!(
+                "review {review} \u{b7} in progress {in_progress} \u{b7} next {next}"
+            ),
+            _ => format!("next/in progress {}", section.next_and_in_progress),
+        };
         println!(
-            "    {}  {}  open {} \u{b7} next/in progress {} \u{b7} blocked {} \u{b7} done/canceled {} \u{b7} moved {}",
+            "    {}  {}  open {} \u{b7} {started} \u{b7} blocked {} \u{b7} done/canceled {} \u{b7} moved {}",
             styler.cyan(&section.path),
             heading,
             section.open,
-            section.next_and_in_progress,
             section.blocked,
             section.done_and_canceled,
             section.moved_block_count

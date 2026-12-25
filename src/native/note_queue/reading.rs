@@ -14,7 +14,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use serde::{Deserialize, Serialize};
@@ -36,6 +36,7 @@ use crate::native::{
         with_block, LocatedRefTask, ReadingIdentity, RefTaskIndex, Selected,
     },
     task_dependencies::raw_wikilink_spans,
+    task_settle::SettleContext,
     vault_block_merge::{self, BlockUnit},
     vault_rewrite,
 };
@@ -211,8 +212,15 @@ fn make(
     };
     let id = free_id(vault, change, insert, &path, text.as_deref())?;
     let block = reading_block(insert.line(), &id, &insert.children());
+    let staged = evidence.planned_notes().into_iter();
+    let settle = SettleContext::with_staged(
+        vault,
+        staged
+            .filter_map(|(path, text)| Some((PathBuf::from(path), text?)))
+            .collect(),
+    );
     let (after, _) =
-        with_block(vault, &vault.join(&path), text.as_deref(), &block);
+        with_block(&settle, vault, &vault.join(&path), text.as_deref(), &block);
 
     let is_moved = id != reserved || path != change.target.path;
     let mut files = BTreeMap::from([(path.clone(), after)]);
@@ -249,6 +257,7 @@ fn make(
     Ok(Plan::Make {
         block: task.excerpt.text,
         lines: (None, task.excerpt.line - 1),
+        reads: settle.reads(),
         files: files
             .into_iter()
             .map(|(path, text)| (path, text.into_bytes()))
@@ -381,6 +390,7 @@ fn take_over(
             files: vec![(insert.reference.clone(), contents.into_bytes())],
             block: task.line.clone(),
             lines: (Some(task.line_index), task.line_index),
+            reads: Vec::new(),
         },
         _ => Plan::Done {
             path: task.path.clone(),

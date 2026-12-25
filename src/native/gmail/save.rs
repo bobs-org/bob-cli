@@ -25,7 +25,7 @@ use super::{
 };
 use crate::native::{
     attachments::journal as attachment_journal,
-    capture::{self, CaptureFailureKind, StagedTextFile},
+    capture::{self, CaptureError, CaptureFailureKind, StagedTextFile},
     env as bob_env, ob, parent_notes,
     pref_journal::{self, Namespace},
     style::Styler,
@@ -775,11 +775,14 @@ pub(crate) fn plan_prepared_saves_with_parent_links(
 /// Install the shared save planner's images and write its mail notes together
 /// with caller-owned staged edits. Any failed text batch removes only images
 /// created by this attempt, preserving the save transaction's rollback rule.
+/// `validate_reads` checks the files the batch was planned from but does not
+/// write.
 pub(crate) fn write_prepared_batch(
     vault: &Path,
     works: &BTreeMap<(String, String), PreparedSave>,
     plans: &[StagedSaveNote],
     staged: &[StagedTextFile],
+    validate_reads: impl Fn() -> Result<(), CaptureError>,
 ) -> Result<Vec<(PathBuf, String)>, GmailError> {
     validate_write_targets(vault, plans, works, staged)?;
     for file in staged {
@@ -803,7 +806,9 @@ pub(crate) fn write_prepared_batch(
         }
     }
 
-    if let Err(error) = capture::write_staged_files(staged) {
+    if let Err(error) =
+        capture::write_staged_files_guarded(staged, validate_reads)
+    {
         cleanup_created_images(vault, &created_images);
         let kind = if error.typed == Some(CaptureFailureKind::NoteChanged) {
             "note_changed"

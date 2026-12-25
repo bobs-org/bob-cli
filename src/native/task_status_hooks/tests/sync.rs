@@ -1453,6 +1453,80 @@ fn archive_inventory_change_after_plan_invalidates_apply() {
     let _ = daily;
 }
 
+/// The layout switch and the linked agent notes are inputs of the plan, even
+/// of one that changes nothing.
+#[test]
+fn lane_facts_changed_after_plan_invalidate_apply() {
+    const AGENT: &str = "agents/2026/k1.md";
+    let agent = |state: &str| {
+        format!(
+            "---\nagent: k1\nrun: run-k1\nstate: {state}\nevidence: 1\n---\n"
+        )
+    };
+    let settled = concat!(
+        "---\ntype: \"[[area]]\"\n---\n## Tasks\n\n",
+        "- [/] #task Check [[agents/2026/k1|🤖 k1]] ^check\n",
+    );
+    for (name, has_agent) in
+        [("agent", true), ("config", true), ("appears", false)]
+    {
+        for is_no_op in [false, true] {
+            let at = format!("{name}, no-op: {is_no_op}");
+            let (temp, vault, _daily, _guard) = live_request_vault();
+            let config = temp.path().join("config.yml");
+            let split = "plan:\n  split_lane_sections: true\n";
+            std::fs::write(&config, split).expect("config");
+            std::fs::create_dir_all(vault.join("agents/2026"))
+                .expect("agents folder");
+            if has_agent {
+                std::fs::write(vault.join(AGENT), agent("review"))
+                    .expect("agent note");
+            }
+            let plants = vault.join("plants.md");
+            std::fs::write(&plants, settled).expect("area note");
+            let request = Request {
+                bob_dir: vault.clone(),
+                dry_run: false,
+                retry_timeout: Duration::ZERO,
+            };
+            if is_no_op {
+                sync_task_statuses(&request).expect("settle the vault");
+                let text = std::fs::read_to_string(&plants).unwrap();
+                let lane = if has_agent { "Review" } else { "In Progress" };
+                assert!(text.contains(&format!("### {lane}\n")), "{at}");
+            }
+            let before = std::fs::read_to_string(&plants).unwrap();
+
+            let pending = plan_pending(&request).expect("plan");
+            assert_eq!(
+                pending.outputs.is_empty(),
+                is_no_op,
+                "{at}: {:?}",
+                pending.outputs
+            );
+            match name {
+                "config" => std::fs::write(&config, "plan: {}\n"),
+                _ => std::fs::write(vault.join(AGENT), agent("running")),
+            }
+            .expect("change a lane fact");
+
+            let error = apply_pending_live(
+                &request,
+                &pending,
+                &RetryEnv::production_clocks(),
+                LockPollBudget {
+                    window: Duration::ZERO,
+                    overall_remaining: Duration::ZERO,
+                },
+                &mut LockTimings::default(),
+            )
+            .expect_err(&at);
+            assert_eq!(error.reason.as_deref(), Some("vault_changed"), "{at}");
+            assert_eq!(std::fs::read_to_string(&plants).unwrap(), before);
+        }
+    }
+}
+
 #[test]
 fn captured_archive_byte_change_after_plan_invalidates_apply() {
     let (_temp, vault, _daily, _guard) = live_request_vault();

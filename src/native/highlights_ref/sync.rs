@@ -2564,13 +2564,11 @@ fn execute_routed_intents(
             // Settle the routed note before staging: annotation tasks land
             // grouped with badges and the local future-schedule Blocked
             // rule applied, so a later reconcile plans nothing note-local.
+            let settle = crate::native::task_settle::SettleContext::for_vault(
+                &config.bob_dir,
+            );
             let settled = intent.path.strip_prefix(&config.bob_dir).ok().map(
-                |relative| {
-                    crate::native::task_settle::SettleContext::for_vault(
-                        &config.bob_dir,
-                    )
-                    .settle_written_note(relative, &rendered)
-                },
+                |relative| settle.settle_written_note(relative, &rendered),
             );
             let updated_target = settled
                 .filter(|settled| settled.changed)
@@ -2582,8 +2580,9 @@ fn execute_routed_intents(
                 original_target: current.clone().unwrap_or_default(),
                 updated_target,
             };
-            match crate::native::capture::write_staged_files(
+            match crate::native::capture::write_staged_files_guarded(
                 std::slice::from_ref(&staged),
+                || settle.check_reads(),
             ) {
                 Ok(()) => {
                     for (processed_id, identity, anchor) in missing_keys {

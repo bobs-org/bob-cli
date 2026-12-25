@@ -21,6 +21,7 @@ use crate::native::{
     config,
     conflict_journal::{self, Reply},
     conflicts::{self, note_name, Change, Evidence},
+    lane_facts::check_reads,
     ob::{self, ChildEnv},
     pref_journal::{Namespace, CONFLICTS, NOTE_QUEUE},
     vault_rewrite::{self, FileChange},
@@ -378,7 +379,15 @@ pub(in crate::native) fn drain(writer: Writer<'_>) -> Result<Drained, String> {
                 continue;
             }
             Plan::Done { path } => (path, Vec::new()),
-            Plan::Make { path, files, .. } => (path, files),
+            Plan::Make {
+                path, files, reads, ..
+            } => {
+                if let Err(error) = check_reads(&reads) {
+                    drained.failed.push(failure(error.message));
+                    continue;
+                }
+                (path, files)
+            }
         };
         let seen = queue
             .hold(&change.event)

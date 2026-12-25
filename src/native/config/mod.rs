@@ -68,7 +68,10 @@ pub(crate) use meetings::{
     load_meetings_config, parse_meetings_config, MeetingsConfig,
 };
 pub(crate) use notes::{load_notes_config, NotesConfig};
-pub(crate) use plan::{load_plan_config, parse_plan_config, PlanConfig};
+pub(crate) use plan::{
+    load_plan_config, parse_lane_settings, parse_plan_config, PlanConfig,
+    SplitLaneSections,
+};
 #[allow(unused_imports)]
 pub(crate) use plugins::{
     load_plugins_config, parse_plugins_config, PluginsConfig,

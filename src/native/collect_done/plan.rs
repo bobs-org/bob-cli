@@ -6,10 +6,12 @@ use super::super::agents::{
     note::parse_note,
     residence::{plan_agent_residence, MovedBoundTask},
 };
+use super::super::lane_facts::LaneFacts;
 use super::super::task_status_groups::Grouping;
 use super::super::task_status_hooks::{parse_tasks, task_group_classification};
 use super::super::task_status_hooks_write::{
-    planned_remove, planned_write, InputSnapshot, PlannedWrite, WritePlan,
+    planned_remove, planned_write, push_new_inputs, InputSnapshot,
+    PlannedWrite, WritePlan,
 };
 use super::super::vault_links::NoteIndex;
 use super::health::{collect_diagnostics, Diagnostics};
@@ -783,7 +785,8 @@ fn plan_from_pairs(
         &blocked_sources,
         &renames,
     )?;
-    apply_same_write_grouping(captured, &mut files, &mut link_repairs)?;
+    let lane_reads =
+        apply_same_write_grouping(captured, &mut files, &mut link_repairs)?;
     let warnings =
         plan_archived_agent_notes(captured, &mut files, &mut link_repairs);
     verify_planned_postimages(
@@ -794,7 +797,9 @@ fn plan_from_pairs(
         &blocked_sources,
         &renames,
     )?;
-    let write_plan = write_plan_for(captured, &files, &link_repairs, &renames)?;
+    let mut write_plan =
+        write_plan_for(captured, &files, &link_repairs, &renames)?;
+    push_new_inputs(&mut write_plan.inputs, lane_reads);
     grandfathered.sort();
     holds.sort_by(|left, right| {
         left.relative_path
@@ -1460,13 +1465,42 @@ fn archive_block_inventory(
 /// Only grouping-eligible notes are rearranged, and only when the source is
 /// already changed (moves, metadata, or link repair). A changed postimage is
 /// marked structural so the guarded writer applies its quiet period.
+///
+/// Returns the files that decided a layout or a lane and were not captured
+/// with the vault, for the write plan to check again.
 fn apply_same_write_grouping(
     captured: &CapturedInputs,
     files: &mut [FilePlan],
     link_repairs: &mut [LinkRepairPlan],
-) -> io::Result<()> {
+) -> io::Result<Vec<InputSnapshot>> {
     let classification = task_group_classification(&captured.settings);
-    let grouping = Grouping::keep(&classification);
+    let staged: BTreeMap<PathBuf, String> = files
+        .iter()
+        .filter(|file| file.writes_source())
+        .map(|file| (&file.relative_source_path, &file.source_contents))
+        .chain(
+            link_repairs
+                .iter()
+                .map(|repair| (&repair.relative_path, &repair.contents)),
+        )
+        .map(|(path, contents)| (path.clone(), contents.clone()))
+        .collect();
+    let lanes = LaneFacts::with_notes(&captured.vault, |note| {
+        staged
+            .get(note)
+            .or_else(|| captured.contents.get(note))
+            .cloned()
+    });
+    let group = |note: &Path, contents: &str| {
+        super::super::task_status_groups::transform(
+            contents,
+            &Grouping {
+                classification: &classification,
+                layout: lanes.layout(),
+                agents: &|line| lanes.answer(note, line),
+            },
+        )
+    };
     for file in files.iter_mut() {
         if !file.writes_source() {
             continue;
@@ -1492,10 +1526,7 @@ fn apply_same_write_grouping(
         ) {
             continue;
         }
-        let grouped = super::super::task_status_groups::transform(
-            &file.source_contents,
-            &grouping,
-        );
+        let grouped = group(&file.relative_source_path, &file.source_contents);
         if grouped.contents != file.source_contents {
             file.source_contents = grouped.contents;
             file.source_structural = true;
@@ -1515,16 +1546,13 @@ fn apply_same_write_grouping(
         ) {
             continue;
         }
-        let grouped = super::super::task_status_groups::transform(
-            &repair.contents,
-            &grouping,
-        );
+        let grouped = group(&repair.relative_path, &repair.contents);
         if grouped.contents != repair.contents {
             repair.contents = grouped.contents;
             repair.structural_regrouping = true;
         }
     }
-    Ok(())
+    Ok(lanes.reads())
 }
 
 /// Validate every final postimage before any write is installed.

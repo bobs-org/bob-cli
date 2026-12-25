@@ -535,8 +535,11 @@ without a minute. Ordinary closes dated another day and the tasks a
 ### Settle: every changed note leaves grouped
 
 Capture settles every Markdown note it changes in the same write. That covers
-the status groups and the badge row on eligible area and project notes, plus the
-local future-schedule `[?]` rule. Dry-run previews the settled bytes. Every
+the status groups and the badge row on eligible area and project notes, in the
+[layout](task-status-hooks.md#one-section-or-three) that
+`plan.split_lane_sections` asks for, plus the local future-schedule `[?]` rule.
+Capture writes nothing and reports `note_changed` when the config or an agent
+note it read for this changes before the write. Dry-run previews the settled bytes. Every
 emitted line coordinate is post-settle: `parent_line`, `task_blocks`,
 `section_blocks`, `open_notes`, `inbox_route` moved lines, `project_note` moved
 and successor lines, and the jump landing. See

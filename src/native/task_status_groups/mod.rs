@@ -86,14 +86,11 @@ pub(crate) enum LayoutChoice {
     /// row of its own means split, and without either it is joined.
     Keep,
     /// Every container gets this one.
-    #[cfg_attr(not(test), allow(dead_code))]
-    // For `plan.split_lane_sections`.
     Use(Layout),
 }
 
 /// Whether an agent linked on a `[/]` task's own line waits on Bryan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))] // Writers answer Unknown so far.
 pub(crate) enum AgentAnswer {
     Waiting,
     /// No agent is linked, or every linked one is known not to wait.
@@ -276,7 +273,6 @@ pub(crate) struct GroupedSection {
     pub next_and_in_progress: usize,
     /// The same tasks by lane. `None` in the joined layout, which does not
     /// tell them apart.
-    #[cfg_attr(not(test), allow(dead_code))] // For reconcile's JSON.
     pub lanes: Option<LaneCounts>,
     pub blocked: usize,
     pub done_and_canceled: usize,
@@ -285,7 +281,6 @@ pub(crate) struct GroupedSection {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))] // For reconcile's JSON.
 pub(crate) struct LaneCounts {
     pub review: usize,
     pub in_progress: usize,

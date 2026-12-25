@@ -18,7 +18,7 @@ use super::super::pomodoro_themes::swatch_name;
 use super::{
     super::{
         capture_pomodoros::homes_chip_suffix,
-        config::{self, ConfigError, PlanConfig},
+        config::{self, ConfigError, PlanConfig, SplitLaneSections},
         env as bob_env, pomodoro,
         pomodoro_themes::Catalog as ThemeCatalog,
         style::Styler,
@@ -188,6 +188,9 @@ fn show_plan(request: &PlanRequest) -> Result<PlanSuccess, PlanError> {
                 }
             }
         })?;
+    if let SplitLaneSections::Invalid(message) = config.split_lane_sections {
+        return Err(PlanError::InvalidConfig(message));
+    }
 
     let day_file = pomodoro::day_file_for(&request.bob_dir);
     let relative_day_file = relative_day_file(&day_file, &request.bob_dir);

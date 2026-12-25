@@ -197,17 +197,18 @@ Lane caps are reported, never enforced. Invalid `plan` exits 2 in `bob plan`/`bo
 
 | Key | Type | Default | Effect |
 | --- | --- | --- | --- |
-| `plan.max_links` | Positive integer | `10` | Maximum distinct on-clock Task Links in today's open Pomodoros; off-clock links are uncapped. |
+| `plan.max_links` | Positive integer | `10` | Distinct on-clock Task Links in today's open Pomodoros; off-clock links are uncapped. |
 | `plan.max_next` | Positive integer | `15` | NEXT lane cap. |
 | `plan.max_pending` | Positive integer | `10` | PENDING lane cap. |
 | `plan.max_ready` | Positive integer | `100` | Dashboard READY backlog cap. |
-| `plan.max_ready_per_note` | Integer, 1–999 | `5` | Soft Ready lane cap per area or project note; frontmatter `ready_cap` overrides it. |
+| `plan.max_ready_per_note` | Integer, 1–999 | `5` | Soft Ready cap per area or project note; `ready_cap` overrides it. |
 | `plan.max_review` | Positive integer | `8` | [REVIEW lane](../plan.md#the-review-lane) cap. |
 | `plan.link_unblocked` | Boolean | `true` | Offer recovered dependents as successors after a managed close; false only recovers them. |
 | `plan.exempt` | List of nonempty strings | `[PLAN]` | Omit exempt names from `theme_names`. Skip links only for wholly exempt Pomodoros. |
-| `plan.inventory_labels` | Sequence of nonempty strings | `[LATER, MISC, NEW FEATURES, SASE]` | Labels producing an inventory warning when used as open Task types. |
-| `plan.default_type` | Single task type name, `off`, or `null` | Unset | Last type suggestion after the task field, reading rule, and note defaults; `off` and `null` disable it. A name outside `types:` still applies, producing a `default_type_not_configured` lint in `bob plan`. |
-| `plan.reading_type` | Single task type name or `off` | `READ` | Type suggested for reading tasks; `off` disables the rule. `plan.reading_theme` remains a legacy alias. Setting both is a config error. |
+| `plan.split_lane_sections` | Boolean | Unset | [One section or three](../task-status-hooks.md#one-section-or-three) for started tasks; unset keeps each layout. |
+| `plan.inventory_labels` | Sequence of nonempty strings | `[LATER, MISC, NEW FEATURES, SASE]` | Labels that warn as open Task types. |
+| `plan.default_type` | Single task type name, `off`, or `null` | Unset | Last type suggestion after the task field, reading rule, and note defaults; `off` and `null` disable it. An unconfigured name applies with a lint. |
+| `plan.reading_type` | Single task type name or `off` | `READ` | Type suggested for reading tasks; `off` disables the rule. Not alongside its legacy alias `plan.reading_theme`. |
 
 See [plan configuration contract](../plan.md#config) and
 [dependency successor offers](../task-dependencies.md#12-successor-offers).

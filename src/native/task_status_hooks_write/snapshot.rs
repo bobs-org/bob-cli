@@ -106,6 +106,19 @@ pub(crate) fn snapshot_for_path<'a>(
     })
 }
 
+/// Add the files a plan read on the way to its stale-input check. A path
+/// that is there already keeps its first snapshot.
+pub(crate) fn push_new_inputs(
+    inputs: &mut Vec<InputSnapshot>,
+    reads: Vec<InputSnapshot>,
+) {
+    for read in reads {
+        if snapshot_for_path(inputs, &read.path).is_none() {
+            inputs.push(read);
+        }
+    }
+}
+
 pub(super) fn recapture(
     input: &InputSnapshot,
 ) -> Result<InputSnapshot, CaptureError> {

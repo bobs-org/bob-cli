@@ -821,7 +821,10 @@ fn plan_classic_promotion(
     // Settle every staged note, as `bob task move` does: the cut parent's
     // Tasks section needs its status groups and badge row recounted, so a
     // later reconcile plans nothing note-local.
-    crate::native::task_settle::settle_plan_postimages(
+    //
+    // What this reads needs no guard of its own: an overwrite plans again
+    // right before it writes, and refuses when the result differs.
+    let _ = crate::native::task_settle::settle_plan_postimages(
         &config.bob_dir,
         &mut postimages,
     );

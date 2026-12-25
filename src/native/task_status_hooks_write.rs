@@ -25,7 +25,8 @@ pub(crate) use model::{
 };
 pub(crate) use preflight::{verify_quiet_without_sleep, wait_quiet_period};
 pub(crate) use snapshot::{
-    capture_optional, capture_required, planned_write, snapshot_for_path,
+    capture_optional, capture_required, planned_write, push_new_inputs,
+    snapshot_for_path,
 };
 // Archive rename-following is the first production caller.
 #[cfg_attr(not(test), allow(unused_imports))]

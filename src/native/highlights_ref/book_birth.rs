@@ -35,11 +35,13 @@ use crate::native::books::{
 };
 use crate::native::config as bob_config;
 use crate::native::env as bob_env;
+use crate::native::lane_facts::check_reads;
 use crate::native::notebooks::snapshot::VaultSnapshot;
 use crate::native::parent_notes::{ParentError, ResolvedParent};
 use crate::native::ref_tasks::{
     managed_embed_line, LocatedRefTask, RefTaskDiagnostic,
 };
+use crate::native::task_status_hooks_write::InputSnapshot;
 use crate::native::vault_links::NoteIndex;
 
 #[cfg(test)]
@@ -96,6 +98,8 @@ pub(super) struct BookBirth {
     pub project_preimage: Option<Vec<u8>>,
     pub parent_preimage: Option<Vec<u8>>,
     pub chapters_preimage: Option<Vec<u8>>,
+    /// Files that decided how the new project's tasks are grouped.
+    pub settle_reads: Vec<InputSnapshot>,
 }
 
 /// Overlay a books birth onto the classic reading-task plan.
@@ -259,6 +263,7 @@ pub(super) fn overlay_book_birth(
             )));
         }
     };
+    let mut settle_reads = Vec::new();
     if adopt_existing {
         if let Some(existing) = project_preimage.as_ref() {
             let existing_text = String::from_utf8_lossy(existing).into_owned();
@@ -278,7 +283,7 @@ pub(super) fn overlay_book_birth(
     } else {
         // Fresh births settle before parent planning so the overlay,
         // preview, and write all share production bytes.
-        settle_birth_plan(config, &mut birth_plan);
+        settle_reads = settle_birth_plan(config, &mut birth_plan);
     }
 
     let index = NoteIndex::from_paths(notes.keys().cloned());
@@ -374,6 +379,7 @@ pub(super) fn overlay_book_birth(
         project_preimage,
         parent_preimage,
         chapters_preimage,
+        settle_reads,
     }))
 }
 
@@ -441,6 +447,9 @@ pub(super) fn execute_book_birth(
             "chapters.json",
         )?;
     }
+    check_reads(&birth.settle_reads).map_err(|error| {
+        CommandError::new(format!("{}; refusing book birth", error.message))
+    })?;
 
     let mut staged: Vec<StagedWrite> = Vec::new();
     let result = (|| {
@@ -550,13 +559,17 @@ pub(super) fn book_birth_preview_id() -> &'static str {
 /// previews, JSON, and writes all show the same settled bytes. Adopted
 /// projects keep their existing bytes and are never re-settled. When the
 /// settled project line changes, the plan's task lines follow the written
-/// bytes.
-fn settle_birth_plan(config: &Config, plan: &mut BookBirthPlan) {
+/// bytes. Returns the files that decided the grouping.
+fn settle_birth_plan(
+    config: &Config,
+    plan: &mut BookBirthPlan,
+) -> Vec<InputSnapshot> {
+    let settle =
+        crate::native::task_settle::SettleContext::for_vault(&config.bob_dir);
     let settled =
-        crate::native::task_settle::SettleContext::for_vault(&config.bob_dir)
-            .settle_written_note(&plan.project_path, &plan.project_contents);
+        settle.settle_written_note(&plan.project_path, &plan.project_contents);
     if !settled.changed {
-        return;
+        return settle.reads();
     }
     plan.project_contents = settled.contents.clone();
     for line in settled.contents.lines() {
@@ -573,6 +586,7 @@ fn settle_birth_plan(config: &Config, plan: &mut BookBirthPlan) {
             chapter.task_line = line.to_string();
         }
     }
+    settle.reads()
 }
 
 /// Read-only dry-run preview of the full birth plan for `bob ref create`.

@@ -18,7 +18,8 @@
 use std::fs;
 use std::path::Path;
 
-use crate::native::capture::StagedTextFile;
+use crate::native::capture::{write_staged_files_guarded, StagedTextFile};
+use crate::native::task_settle::SettleContext;
 
 use super::line::stamp_close_date_any_id;
 use super::line::strip_blockquote_prefix;
@@ -111,13 +112,11 @@ pub(crate) fn edit_reading_task_checkbox(
             });
         }
         let updated = splice_line(&contents, index, &flipped);
+        let settle = SettleContext::for_vault(bob_dir);
         let updated = destination
             .strip_prefix(bob_dir)
             .ok()
-            .map(|relative| {
-                crate::native::task_settle::SettleContext::for_vault(bob_dir)
-                    .settle_written_note(relative, &updated)
-            })
+            .map(|relative| settle.settle_written_note(relative, &updated))
             .filter(|settled| settled.changed)
             .map(|settled| settled.contents)
             .unwrap_or(updated);
@@ -127,9 +126,9 @@ pub(crate) fn edit_reading_task_checkbox(
             original_target: contents,
             updated_target: updated,
         };
-        match crate::native::capture::write_staged_files(std::slice::from_ref(
-            &staged,
-        )) {
+        match write_staged_files_guarded(std::slice::from_ref(&staged), || {
+            settle.check_reads()
+        }) {
             Ok(()) => {
                 return Ok(EditedReadingTask {
                     line_index: index,

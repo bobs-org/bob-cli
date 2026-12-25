@@ -629,6 +629,7 @@ fn made(
             .unwrap_or_default(),
         files,
         lines: (Some(line), line),
+        reads: Vec::new(),
     })
 }
 

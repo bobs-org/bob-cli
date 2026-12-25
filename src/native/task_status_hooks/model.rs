@@ -249,7 +249,12 @@ pub(super) struct GroupedTaskSectionReport {
     pub(super) original_heading_line: usize,
     pub(super) heading_ancestry: Vec<String>,
     pub(super) open: usize,
+    /// Every started task: the total of the three lanes below.
     pub(super) next_and_in_progress: usize,
+    /// One count per lane, or null while the three share one section.
+    pub(super) review: Option<usize>,
+    pub(super) in_progress: Option<usize>,
+    pub(super) next: Option<usize>,
     pub(super) blocked: usize,
     pub(super) done_and_canceled: usize,
     pub(super) moved_block_count: usize,
@@ -536,7 +541,7 @@ pub(super) struct ApplyReport {
     pub(super) recovery_directory: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub(super) struct ComposeContext<'a> {
     pub(super) daily_path: &'a Path,
     pub(super) daily_relative_path: Option<&'a Path>,
@@ -545,6 +550,9 @@ pub(super) struct ComposeContext<'a> {
     pub(super) daily_contents: &'a str,
     pub(super) normalized_daily_contents: &'a str,
     pub(super) settings: &'a TasksSettings,
+    pub(super) layout: LayoutChoice,
+    /// Whether an agent waits on a task, given its note and its line.
+    pub(super) agents: &'a dyn Fn(&Path, &str) -> AgentAnswer,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

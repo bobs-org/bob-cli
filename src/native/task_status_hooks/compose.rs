@@ -83,7 +83,6 @@ pub(super) fn compose_outputs(
     };
 
     let classification = task_group_classification(ctx.settings);
-    let grouping = Grouping::keep(&classification);
     let mut grouped_task_sections = Vec::new();
     let mut grouping_warnings = Vec::new();
     let mut structural_files = BTreeSet::new();
@@ -103,11 +102,16 @@ pub(super) fn compose_outputs(
         } else {
             ctx.daily_relative_path.unwrap_or(Path::new(""))
         };
+        let agents = |line: &str| (ctx.agents)(&file.relative_path, line);
         let transformed = settle_note(
             &file.relative_path,
             input,
             ctx.today,
-            &grouping,
+            &Grouping {
+                classification: &classification,
+                layout: ctx.layout,
+                agents: &agents,
+            },
             daily_relative,
         );
         grouped_task_sections.extend(
@@ -270,6 +274,9 @@ pub(super) fn grouped_section_report(
         heading_ancestry: section.heading_ancestry.clone(),
         open: section.open,
         next_and_in_progress: section.next_and_in_progress,
+        review: section.lanes.map(|lanes| lanes.review),
+        in_progress: section.lanes.map(|lanes| lanes.in_progress),
+        next: section.lanes.map(|lanes| lanes.next),
         blocked: section.blocked,
         done_and_canceled: section.done_and_canceled,
         moved_block_count: section.moved_block_count,

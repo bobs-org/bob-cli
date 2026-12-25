@@ -2,7 +2,10 @@ use super::*;
 
 use serde_json::Value;
 
-use crate::native::task_status_groups::{AgentAnswer, Layout, LayoutChoice};
+use crate::native::{
+    env::TestEnvGuard,
+    task_status_groups::{AgentAnswer, Layout, LayoutChoice},
+};
 
 /// Fixture proof shared by every command-settle writer test: settle the
 /// writer's staged postimages exactly the way the command does, then prove
@@ -20,7 +23,7 @@ pub(crate) fn assert_command_settle_holds(
 ) -> bool {
     let temp = tempfile::tempdir().expect("settle fixture vault");
     let before = postimages.clone();
-    settle_plan_postimages(temp.path(), postimages);
+    let _ = settle_plan_postimages(temp.path(), postimages);
     let changed = postimages != &before;
     let again = SettleContext::for_vault(temp.path());
     for (relative, contents) in postimages.iter() {
@@ -358,10 +361,10 @@ fn settled_notes_follow_a_line_that_was_regrouped() {
         ),
         (PathBuf::from("plain.md"), "One\nTwo\n".to_owned()),
     ]);
-    let settled = settle_plan_notes(temp.path(), &planned);
+    let (settled, _) = settle_plan_notes(temp.path(), &planned);
 
     let mut same = planned.clone();
-    settle_plan_postimages(temp.path(), &mut same);
+    let _ = settle_plan_postimages(temp.path(), &mut same);
     assert_eq!(settled.notes, same, "both settle the same bytes");
     assert_ne!(settled.notes[&area], planned[&area], "the fixture regroups");
     for line in [5, 6] {
@@ -372,4 +375,50 @@ fn settled_notes_follow_a_line_that_was_regrouped() {
         );
     }
     assert_eq!(settled.line(Path::new("plain.md"), 1), Some(1));
+}
+
+/// The config is opened for a note that is grouped, an agent note for a task
+/// that links it, and a note the write stages is not opened at all.
+#[test]
+fn a_context_reads_only_what_grouping_needs() {
+    let temp = tempfile::tempdir().expect("vault");
+    let config = temp.path().join("bob.yml");
+    let _env =
+        TestEnvGuard::set(&[("BOB_CONFIG_FILE", Some(config.as_os_str()))]);
+    std::fs::write(&config, "plan:\n  split_lane_sections: true\n")
+        .expect("config");
+    let agent = "agents/2026/k1.md";
+    let run = "---\nagent: k1\nrun: run-k1\nstate: review\nevidence: 1\n---\n";
+    let area = concat!(
+        "---\ntype: [[area]]\n---\n## Tasks\n\n",
+        "- [/] #task Check [[agents/2026/k1|🤖 k1]] ^check\n",
+    );
+    let settle = |context: &SettleContext, path: &str, text: &str| {
+        context.settle_written_note(Path::new(path), text).contents
+    };
+
+    let context = SettleContext::for_vault(temp.path());
+    settle(
+        &context,
+        "plain.md",
+        "- [/] #task Check [[agents/2026/k1]]\n",
+    );
+    assert_eq!(context.reads().len(), 0, "nothing is grouped");
+    let missing = settle(&context, "plants.md", area);
+    assert!(missing.contains("### In Progress\n"), "{missing}");
+    assert_eq!(context.reads().len(), 2, "the config and the agent note");
+
+    let staged = BTreeMap::from([(PathBuf::from(agent), run.to_owned())]);
+    let context = SettleContext::with_staged(temp.path(), staged);
+    let waiting = settle(&context, "plants.md", area);
+    assert!(waiting.contains("### Review\n"), "{waiting}");
+    assert_eq!(context.reads().len(), 1, "the config");
+
+    let file = temp.path().join("agents/2026/k1.md");
+    let context =
+        SettleContext::with_staged_files(temp.path(), [(file.as_path(), run)]);
+    assert_eq!(settle(&context, "plants.md", area), waiting);
+    context.check_reads().expect("nothing changed");
+    std::fs::write(&config, "plan: {}\n").expect("change the config");
+    context.check_reads().expect_err("the config changed");
 }

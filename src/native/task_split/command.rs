@@ -28,9 +28,9 @@ use crate::native::{
     task_reqs,
     task_settle::{settle_plan_notes, SettledNotes},
     task_status_hooks_write::{
-        apply_plan, capture_required, planned_write, refuse_agent_requests,
-        ApplyOutcome, ApplySession, InputKind, InputSnapshot, ReasonCode,
-        WritePlan,
+        apply_plan, capture_required, planned_write, push_new_inputs,
+        refuse_agent_requests, ApplyOutcome, ApplySession, InputKind,
+        InputSnapshot, ReasonCode, WritePlan,
     },
     task_todos::{
         card::ArmGesture,
@@ -701,7 +701,7 @@ fn build_write_plan(
 ) -> Result<(WritePlan, SettledNotes), String> {
     // Settle every staged note before staging so a later reconcile plans
     // nothing note-local.
-    let settled = settle_plan_notes(vault, &plan.postimages);
+    let (settled, reads) = settle_plan_notes(vault, &plan.postimages);
     let destination = plan.tasks.first().map(|task| PathBuf::from(&task.path));
     let mut postimages = settled.notes.iter().collect::<Vec<_>>();
     postimages.sort_by(|(left, _), (right, _)| {
@@ -734,12 +734,14 @@ fn build_write_plan(
                 .map_err(|error| error.message())?,
         );
     }
+    let mut inputs = scan.inputs.clone();
+    push_new_inputs(&mut inputs, reads);
     let write_plan = WritePlan {
         vault_path: vault.to_path_buf(),
         vault_canonical: vault
             .canonicalize()
             .unwrap_or_else(|_| vault.to_path_buf()),
-        inputs: scan.inputs.clone(),
+        inputs,
         scan_paths: scan.scan_paths.clone(),
         outputs,
     };

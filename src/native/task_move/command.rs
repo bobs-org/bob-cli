@@ -25,9 +25,9 @@ use crate::native::{
     task_command_shell::{self, TaskCommandShell},
     task_settle::{settle_plan_notes, SettledNotes},
     task_status_hooks_write::{
-        apply_plan, capture_required, planned_write, refuse_agent_requests,
-        ApplyOutcome, ApplySession, CaptureError, InputKind, InputSnapshot,
-        ReasonCode, WritePlan,
+        apply_plan, capture_required, planned_write, push_new_inputs,
+        refuse_agent_requests, ApplyOutcome, ApplySession, CaptureError,
+        InputKind, InputSnapshot, ReasonCode, WritePlan,
     },
     task_theme::parse_task_theme,
     task_todos::{
@@ -1456,7 +1456,7 @@ fn build_write_plan(
     // link-repaired notes land grouped with badges and the local
     // future-schedule Blocked rule applied, so a later reconcile plans
     // nothing note-local. Restore shares this pipeline.
-    let settled = settle_plan_notes(&report.vault, &plan.postimages);
+    let (settled, reads) = settle_plan_notes(&report.vault, &plan.postimages);
     let source = plan.moves.first().map(|item| item.source_path.as_path());
     let dest = plan.moves.first().map(|item| item.dest_path.as_path());
     let mut postimages: Vec<_> = settled.notes.iter().collect();
@@ -1492,13 +1492,15 @@ fn build_write_plan(
                 .map_err(|error| error.message())?,
         );
     }
+    let mut inputs = scan.inputs.clone();
+    push_new_inputs(&mut inputs, reads);
     let write_plan = WritePlan {
         vault_path: report.vault.clone(),
         vault_canonical: report
             .vault
             .canonicalize()
             .unwrap_or_else(|_| report.vault.clone()),
-        inputs: scan.inputs.clone(),
+        inputs,
         scan_paths: scan.scan_paths.clone(),
         outputs,
     };

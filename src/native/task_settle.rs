@@ -1,8 +1,10 @@
-//! Pure note-local task settlement shared by reconcile and note writers.
+//! Note-local task settlement shared by reconcile and note writers.
 //!
 //! Settlement applies the local future-schedule Blocked rule, then the
-//! status-group and badge transform for grouping-eligible notes. It does not
-//! inspect the vault, resolve dependencies, read the clock, or write files.
+//! status-group and badge transform for grouping-eligible notes.
+//! [`settle_note`] is pure: it does not inspect the vault, resolve
+//! dependencies, read the clock, or write files. [`SettleContext`] gives a
+//! writer what the transform needs from outside the note.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -11,13 +13,16 @@ use chrono::NaiveDate;
 use similar::{Algorithm, DiffOp};
 
 use super::{
+    capture::CaptureError,
     freshness::placement::prune_unblocked,
+    lane_facts::{check_reads, LaneFacts},
     ledger_place, pomodoro as native_pomodoro,
     task_status_groups::{
         self, GroupedSection, Grouping, GroupingWarning, TaskClassification,
         TransformOutput,
     },
     task_status_hooks::{self, grouping_eligible_relative_note},
+    task_status_hooks_write::InputSnapshot,
 };
 
 /// Result of the pure note-local settle pass. Line-map keys and values are
@@ -31,18 +36,32 @@ pub(crate) struct SettleOutput {
     pub(crate) warnings: Vec<GroupingWarning>,
 }
 
-/// Configuration shared by the writers settling several notes in one write.
-/// Construct once per command so the Tasks settings, daily path, and date are
-/// stable across every staged note.
-#[derive(Debug, Clone)]
+/// What the notes settled in one write share. Construct one per write, so
+/// the Tasks settings, daily path, date, lane layout, and agent answers are
+/// the same for every staged note.
+///
+/// The layout and the answers come from files the write may not touch. The
+/// writer checks [`Self::reads`] with its other inputs, or calls
+/// [`Self::check_reads`] just before it replaces a note.
 pub(crate) struct SettleContext {
     today: NaiveDate,
     classification: TaskClassification,
     daily_path: PathBuf,
+    lanes: LaneFacts<'static>,
 }
 
 impl SettleContext {
     pub(crate) fn for_vault(vault: &Path) -> Self {
+        Self::with_staged(vault, BTreeMap::new())
+    }
+
+    /// Like [`Self::for_vault`], for a write that may also stage agent notes.
+    /// `staged` has final text by vault-relative path, and an agent note in
+    /// it is read from there instead of from disk.
+    pub(crate) fn with_staged(
+        vault: &Path,
+        staged: BTreeMap<PathBuf, String>,
+    ) -> Self {
         let daily_path = native_pomodoro::day_file_for(vault);
         let daily_relative = daily_path
             .strip_prefix(vault)
@@ -59,7 +78,25 @@ impl SettleContext {
                 &settings,
             ),
             daily_path: daily_relative,
+            lanes: LaneFacts::with_notes(vault, move |note| {
+                staged.get(note).cloned()
+            }),
         }
+    }
+
+    /// [`Self::with_staged`] for final text by full path.
+    pub(crate) fn with_staged_files<'f>(
+        vault: &Path,
+        files: impl IntoIterator<Item = (&'f Path, &'f str)>,
+    ) -> Self {
+        let staged = files
+            .into_iter()
+            .filter_map(|(path, text)| {
+                let note = path.strip_prefix(vault).ok()?;
+                Some((note.to_path_buf(), text.to_owned()))
+            })
+            .collect();
+        Self::with_staged(vault, staged)
     }
 
     /// Settle a staged note by its vault-relative path.
@@ -68,39 +105,54 @@ impl SettleContext {
         relative_path: &Path,
         contents: &str,
     ) -> SettleOutput {
+        let agents = |line: &str| self.lanes.answer(relative_path, line);
+        // Only a note that is grouped needs the config.
+        let grouping = if grouping_eligible_relative_note(
+            relative_path,
+            contents,
+            &self.daily_path,
+        ) {
+            Grouping {
+                classification: &self.classification,
+                layout: self.lanes.layout(),
+                agents: &agents,
+            }
+        } else {
+            Grouping::keep(&self.classification)
+        };
         settle_note(
             relative_path,
             contents,
             self.today,
-            &Grouping::keep(&self.classification),
+            &grouping,
             &self.daily_path,
         )
     }
 
-    /// Settle every staged note in a writer's postimage map before staging.
-    /// Keys are vault-relative paths. Settled notes pass through unchanged,
-    /// so composing this into a writer is idempotent.
-    pub(crate) fn settle_postimages(
-        &self,
-        postimages: &mut BTreeMap<PathBuf, String>,
-    ) {
-        for (relative, contents) in postimages.iter_mut() {
-            let settled = self.settle_written_note(relative, contents);
-            if settled.changed {
-                *contents = settled.contents;
-            }
-        }
+    /// The files outside the write that decided a layout or an agent answer
+    /// so far, for the writer's stale-input check.
+    pub(crate) fn reads(&self) -> Vec<InputSnapshot> {
+        self.lanes.reads()
+    }
+
+    /// Refuse when one of [`Self::reads`] has changed.
+    pub(crate) fn check_reads(&self) -> Result<(), CaptureError> {
+        check_reads(&self.lanes.reads())
     }
 }
 
 /// Settle every staged note in a writer's postimage map before staging.
-/// Builds one [`SettleContext`] per call so the Tasks settings, daily path,
-/// and date stay stable across every staged note in the write.
+/// Settled notes pass through unchanged, so composing this into a writer is
+/// idempotent. Returns the files the writer must add to its stale-input
+/// check.
+#[must_use = "the write must refuse when one of these files changes"]
 pub(crate) fn settle_plan_postimages(
     vault: &Path,
     postimages: &mut BTreeMap<PathBuf, String>,
-) {
-    SettleContext::for_vault(vault).settle_postimages(postimages);
+) -> Vec<InputSnapshot> {
+    let (settled, reads) = settle_plan_notes(vault, postimages);
+    *postimages = settled.notes;
+    reads
 }
 
 /// Every note a write stages, settled, and where its lines went.
@@ -123,12 +175,13 @@ impl SettledNotes {
 }
 
 /// [`settle_plan_postimages`] for a writer that must follow a planned line
-/// into the final note, because settling may regroup its tasks.
+/// into the final note, because settling may regroup its tasks. The files are
+/// apart from the notes, so a writer cannot overlook them.
 pub(crate) fn settle_plan_notes(
     vault: &Path,
     planned: &BTreeMap<PathBuf, String>,
-) -> SettledNotes {
-    let context = SettleContext::for_vault(vault);
+) -> (SettledNotes, Vec<InputSnapshot>) {
+    let context = SettleContext::with_staged(vault, planned.clone());
     let mut notes = planned.clone();
     let mut moved = BTreeMap::new();
     for (relative, contents) in &mut notes {
@@ -138,7 +191,7 @@ pub(crate) fn settle_plan_notes(
             moved.insert(relative.clone(), settled.line_map);
         }
     }
-    SettledNotes { notes, moved }
+    (SettledNotes { notes, moved }, context.reads())
 }
 
 /// Settle note-local state without reading the filesystem or clock.

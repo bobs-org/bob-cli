@@ -753,6 +753,54 @@ fn target_race_once_replans_and_succeeds() {
     assert!(after.contains("intruder-once"), "{after}");
 }
 
+/// The target does not change, but the agent of one of its tasks stops waiting
+/// before the swap. The retry files that task by the new state.
+#[test]
+fn an_agent_race_replans_the_lanes_of_the_target() {
+    let (env, fake, state, _token) = setup("bob-cli-gkeep-pull-agent-race");
+    let m = note("Racy agent")
+        .id("note-a1")
+        .created("2026-09-27T21:14:03Z")
+        .build();
+    fake.respond("snapshot", &snapshot_ok("bryanbugyi34@gmail.com", vec![m]));
+    fake.respond("archive", &archive_ok(vec![("note-a1", "archived")]));
+    let config = fs::read_to_string(env.config()).unwrap();
+    fs::write(
+        env.config(),
+        format!("{config}plan:\n  split_lane_sections: true\n"),
+    )
+    .unwrap();
+    let agent = env.vault().join("agents/2026/k1.md");
+    fs::create_dir_all(agent.parent().unwrap()).unwrap();
+    let run = "---\nagent: k1\nrun: run-k1\nevidence: 1\nstate: review\n---\n";
+    fs::write(&agent, run).unwrap();
+    fs::write(
+        env.vault().join("gkeep_inbox.md"),
+        concat!(
+            "---\ntype: \"[[area]]\"\n---\n## Tasks\n\n### Review\n\n",
+            "- [/] #task Check [[agents/2026/k1|🤖 k1]] ^check\n",
+        ),
+    )
+    .unwrap();
+    // Change it only once: the retry sees a stable file and succeeds.
+    let hook = format!(
+        "! grep -q review '{0}' || sed -i.bak s/review/running/ '{0}'",
+        agent.display()
+    );
+    let out = run_pull(
+        &env,
+        &fake,
+        &state,
+        &[],
+        &[("BOB_GKEEP_TEST_BEFORE_RENAME", hook.as_str())],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let after = read_target(env.vault());
+    assert!(after.contains("Racy agent"), "{after}");
+    assert!(after.contains("### In Progress\n"), "{after}");
+    assert!(!after.contains("### Review\n"), "{after}");
+}
+
 #[test]
 fn quiet_success_is_silent_and_target_race_aborts() {
     let (env, fake, state, _token) = setup("bob-cli-gkeep-pull-quiet");

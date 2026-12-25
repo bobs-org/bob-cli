@@ -846,6 +846,7 @@ plan:
   max_review: 8 # open In Progress tasks whose agent is waiting on you (see above)
   link_unblocked: true # offer a closed planned task's unblocked dependents, project residents, and project pull-ins (docs/task-dependencies.md §12); false recovers only
   keep_moving: true # offer a leaf project's ready tasks when you close its last task planned today (docs/task-dependencies.md §12.15); false turns off only these offers
+  # split_lane_sections: true # a section each for Review, In Progress, and Next tasks; false joins them; unset keeps what each note has
   exempt: [PLAN] # open entries whose names never list as types and whose links never count
   inventory_labels: [LATER, MISC, NEW FEATURES, SASE] # open labels that are storage, not types
   reading_type: READ # type suggested for reading tasks; off disables the rule
@@ -857,7 +858,7 @@ defaults above, shared by Rust and JavaScript. Unknown keys stay
 ignored.
 
 **Validation.** Caps are integers ≥ 1 (`max_ready_per_note` is
-`1–999`), `link_unblocked` and `keep_moving` are booleans,
+`1–999`), `link_unblocked`, `keep_moving`, and `split_lane_sections` are booleans,
 and the lists hold non-empty strings. The retired `max_themes` and `strict` keys stay
 silently ignored, like the retired `max_now`. `reading_type` is a single task type name (default
 `READ`); `off` disables the reading-task suggestion rule. The legacy
@@ -877,6 +878,9 @@ loaders keep their independence.
   warning paths: close-time recovery still runs, and offering stays on.
 - An invalid `keep_moving` falls back to `true` through the same warning
   paths: the keep-moving trigger stays on.
+- An invalid `split_lane_sections` exits 2 in `bob plan` alone. Everywhere
+  else the other keys stay in force, and commands that group tasks warn and
+  [keep each section's layout](task-status-hooks.md#one-section-or-three).
 - Capture completion omits the plan-creation hint.
 - The native tmux meter silently uses defaults. Obsidian budget surfaces
   use defaults and flag invalid config in their feedback. Invalid plan config

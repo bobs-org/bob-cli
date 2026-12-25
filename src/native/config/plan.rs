@@ -25,6 +25,21 @@ pub(crate) struct PlanConfig {
     /// the effective-type rule, so every reader that can type a task also
     /// knows which type Pomodoro naming must keep.
     pub(crate) question_type: Option<String>,
+    pub(crate) split_lane_sections: SplitLaneSections,
+}
+
+/// `plan.split_lane_sections`: whether Review, In Progress and Next tasks get
+/// a section each. A bad value never fails the block, because readers that
+/// fall back to defaults would then lose every other plan setting.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) enum SplitLaneSections {
+    /// Absent or null: each `Tasks` section keeps the layout it has.
+    #[default]
+    Unset,
+    Set(bool),
+    /// Not a boolean. The message names the key and the file. `bob plan`
+    /// refuses it, and grouping warns and treats it as unset.
+    Invalid(String),
 }
 
 impl Default for PlanConfig {
@@ -48,6 +63,7 @@ impl Default for PlanConfig {
             reading_theme: Some("READ".to_string()),
             default_type: None,
             question_type: None,
+            split_lane_sections: SplitLaneSections::Unset,
         }
     }
 }
@@ -103,6 +119,60 @@ impl PlanConfig {
 
     pub(crate) fn question_type(&self) -> Option<&str> {
         self.question_type.as_deref()
+    }
+}
+
+/// The settings that decide how notes are grouped.
+pub(crate) struct LaneSettings {
+    pub(crate) split_lane_sections: SplitLaneSections,
+    /// `agents.folder`, or `None` when the `agents` block is invalid.
+    pub(crate) agents_folder: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct RawLaneSettings {
+    #[serde(default)]
+    plan: Option<serde_yaml::Value>,
+    #[serde(default)]
+    agents: Option<serde_yaml::Value>,
+}
+
+/// These settings alone, so a mistake in another one does not change how
+/// notes are grouped. A capture preview runs this on every keystroke, so it
+/// parses the text once.
+pub(crate) fn parse_lane_settings(text: &str, path: &Path) -> LaneSettings {
+    match serde_yaml::from_str::<RawLaneSettings>(text) {
+        Ok(config) => LaneSettings {
+            split_lane_sections: split_lane_sections(
+                config.plan.as_ref(),
+                path,
+            ),
+            agents_folder: super::agents::agents_config(config.agents, path)
+                .ok()
+                .map(|agents| agents.folder),
+        },
+        Err(error) => LaneSettings {
+            split_lane_sections: SplitLaneSections::Invalid(format!(
+                "parse {}: {error}",
+                path.display()
+            )),
+            agents_folder: None,
+        },
+    }
+}
+
+fn split_lane_sections(
+    plan: Option<&serde_yaml::Value>,
+    path: &Path,
+) -> SplitLaneSections {
+    match plan.and_then(|plan| plan.get("split_lane_sections")) {
+        None | Some(serde_yaml::Value::Null) => SplitLaneSections::Unset,
+        Some(serde_yaml::Value::Bool(split)) => SplitLaneSections::Set(*split),
+        Some(other) => SplitLaneSections::Invalid(format!(
+            "plan.split_lane_sections in {} must be a boolean; got {}",
+            path.display(),
+            render_scalar(other)
+        )),
     }
 }
 
@@ -336,6 +406,7 @@ pub(crate) fn parse_plan_config(
         reading_theme,
         default_type,
         question_type: defaults.question_type,
+        split_lane_sections: split_lane_sections(Some(&plan), path),
     })
 }
 

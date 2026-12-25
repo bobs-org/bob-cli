@@ -156,7 +156,15 @@ pub(crate) fn parse_agents_config(
     let root: RawAgentsRoot = serde_yaml::from_str(text).map_err(|error| {
         ConfigError::Invalid(format!("parse {}: {error}", path.display()))
     })?;
-    let Some(agents) = root.agents else {
+    agents_config(root.agents, path)
+}
+
+/// The `agents` block of a config that is already parsed.
+pub(super) fn agents_config(
+    agents: Option<serde_yaml::Value>,
+    path: &Path,
+) -> Result<AgentsConfig, ConfigError> {
+    let Some(agents) = agents else {
         return Ok(AgentsConfig::default());
     };
     if agents.is_null() {

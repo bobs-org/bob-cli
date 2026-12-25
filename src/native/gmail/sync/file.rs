@@ -54,12 +54,15 @@ use crate::native::{
         save::{self, PreparedSave, SaveEventFacts, StagedSaveNote},
         GmailError,
     },
+    lane_facts::check_reads,
     ob, pref_journal,
     task_log_stamp::task_log_stamp,
     task_move::{
         plan_task_move, IdCollisionPolicy, MovePlacement, MoveRequest,
         MoveSelector, VaultSnapshot,
     },
+    task_settle::SettleContext,
+    task_status_hooks_write::InputSnapshot,
     vault_sync,
 };
 
@@ -684,6 +687,8 @@ struct AttemptPlan {
     destinations: BTreeMap<ThreadKey, Destination>,
     plans: Vec<StagedSaveNote>,
     staged: Vec<StagedTextFile>,
+    /// Files outside the batch that decided how its notes are grouped.
+    settle_reads: Vec<InputSnapshot>,
     task_commit_paths: Vec<PathBuf>,
     auxiliary_commit_paths: Vec<PathBuf>,
     enrollment_events: Vec<EnrollmentEvent>,
@@ -1795,9 +1800,13 @@ fn build_attempt(
     // postimages, keeping replay ownership proofs exact. Reported task rows
     // resolve through each note's settle line map so post-regroup addresses
     // stay exact.
+    let settle = SettleContext::with_staged_files(
+        vault,
+        staged
+            .iter()
+            .map(|file| (file.target.as_path(), file.updated_target.as_str())),
+    );
     let settle_maps: BTreeMap<PathBuf, BTreeMap<usize, usize>> = {
-        let settle =
-            crate::native::task_settle::SettleContext::for_vault(vault);
         let mut maps = BTreeMap::new();
         for file in staged.iter_mut() {
             let is_markdown = file
@@ -1870,6 +1879,7 @@ fn build_attempt(
         destinations,
         plans,
         staged,
+        settle_reads: settle.reads(),
         task_commit_paths,
         auxiliary_commit_paths: auxiliary.commit_paths,
         enrollment_events,
@@ -3022,6 +3032,7 @@ fn persist_attempt(
         &plan.works,
         &plan.plans,
         &plan.staged,
+        || check_reads(&plan.settle_reads),
     ) {
         Ok(paths) => paths,
         Err(error) => {
@@ -6814,7 +6825,10 @@ mod tests {
             original_target: "stale bytes\n".to_string(),
             updated_target: "new bytes\n".to_string(),
         }];
-        let error = save::write_prepared_batch(vault, &works, &plans, &staged)
+        let error =
+            save::write_prepared_batch(vault, &works, &plans, &staged, || {
+                Ok(())
+            })
             .expect_err("stale preimage refuses the batch");
         assert_eq!(error.kind(), "note_changed");
         assert!(

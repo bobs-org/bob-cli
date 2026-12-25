@@ -21,15 +21,20 @@ const POMODORO_MARKER: &str = "🍅";
 
 use super::{
     capture_pomodoros, collect_done, config as bob_config, env as bob_env,
-    is_always_excluded_note_directory_name, ob, plan_budget,
-    pomodoro as native_pomodoro, projects,
+    is_always_excluded_note_directory_name,
+    lane_facts::LaneFacts,
+    ob, plan_budget, pomodoro as native_pomodoro, projects,
     style::{display_width, pad_right, Styler},
-    task_status_groups::{GroupedSection, GroupingWarning, TaskClassification},
+    task_status_groups::{
+        AgentAnswer, GroupedSection, GroupingWarning, LayoutChoice,
+        TaskClassification,
+    },
     task_status_hooks_write::{
         apply_reconcile_plan, capture_optional, capture_required, new_run_id,
-        planned_write, snapshot_for_path, verify_quiet_without_sleep,
-        wait_quiet_period, ApplyError, ApplyOutcome, ApplySession,
-        CaptureError, InputKind, InputSnapshot, WritePlan,
+        planned_write, push_new_inputs, snapshot_for_path,
+        verify_quiet_without_sleep, wait_quiet_period, ApplyError,
+        ApplyOutcome, ApplySession, CaptureError, InputKind, InputSnapshot,
+        WritePlan,
     },
     vault_links::{target_to_markdown_path, NoteIndex},
 };
@@ -154,7 +159,10 @@ Pomodoros. If a block ID matches multiple task lines, canceled-reference \
 removal requires every match to have a recognized CANCELLED status.\n\n\
 After final checkbox and daily structural changes are composed, eligible \
 area/project Tasks sections are grouped into generated child headings: \
-Next & In Progress, Blocked, and Done & Canceled. Ready [ ] tasks and \
+Next & In Progress, Blocked, and Done & Canceled. With \
+plan.split_lane_sections in the Bob config, Review, In Progress, and Next \
+replace the first, and a [/] task is under Review while an agent it links \
+waits on you. Ready [ ] tasks and \
 introductory prose stay in the unheaded intake where ordinary capture adds \
 new tasks. Decorated containers carry a linked status-count badge row, authored \
 topic headings keep their local context, generated groups exist \

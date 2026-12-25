@@ -19,7 +19,7 @@ use super::config::{self, PriorityProperty};
 use super::note_tasks::{self, NoteTask};
 use super::pomodoro;
 use super::task_fields;
-use super::task_status_groups::{self, Grouping};
+use super::task_status_groups::{self, AgentAnswer, Grouping, LayoutChoice};
 use super::task_status_hooks::{self, TasksSettings};
 
 /// One vault note as read from disk.
@@ -34,7 +34,7 @@ pub(crate) struct NoteSnapshot {
 /// when it parses, else the current date); `until` is both the due cutoff
 /// and the base the windows roll from. `stamp` is the run's one formatted
 /// write minute, shared by every Schedule entry this run writes.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub(crate) struct PlanContext<'a> {
     pub(crate) today: NaiveDate,
     pub(crate) until: NaiveDate,
@@ -45,6 +45,10 @@ pub(crate) struct PlanContext<'a> {
     pub(crate) tasks_settings: &'a TasksSettings,
     pub(crate) daily_path: &'a Path,
     pub(crate) daily_contents: Option<&'a str>,
+    /// How `Tasks` sections file the lanes.
+    pub(crate) layout: LayoutChoice,
+    /// Whether an agent waits on a task, given its note and its line.
+    pub(crate) agents: &'a dyn Fn(&Path, &str) -> AgentAnswer,
 }
 
 /// Why a task was skipped. The left-alone group (`Next`, `InProgress`,
@@ -566,7 +570,11 @@ fn plan_note(
             task_status_hooks::task_group_classification(ctx.tasks_settings);
         let transformed = task_status_groups::transform(
             &current,
-            &Grouping::keep(&classification),
+            &Grouping {
+                classification: &classification,
+                layout: ctx.layout,
+                agents: &|line| (ctx.agents)(&snapshot.relative_path, line),
+            },
         );
         for warning in &transformed.warnings {
             plan.grouping_warnings.push(PlanGroupingWarning {
@@ -688,6 +696,8 @@ mod tests {
             tasks_settings: settings,
             daily_path,
             daily_contents,
+            layout: LayoutChoice::Keep,
+            agents: &|_, _| AgentAnswer::Unknown,
         }
     }
 
@@ -939,6 +949,8 @@ mod tests {
             tasks_settings: &settings,
             daily_path: &daily_path,
             daily_contents: Some(&daily_contents),
+            layout: LayoutChoice::Keep,
+            agents: &|_, _| AgentAnswer::Unknown,
         };
         let plan = plan_notes(
             &[
@@ -1007,6 +1019,8 @@ mod tests {
             tasks_settings: &settings,
             daily_path: &daily_path,
             daily_contents: Some(daily),
+            layout: LayoutChoice::Keep,
+            agents: &|_, _| AgentAnswer::Unknown,
         };
         let plan = plan_notes(
             &[

@@ -902,7 +902,12 @@ fn settle_changed_notes(
     snapshot: &InputSnapshot,
     files: &mut [FilePostimage],
 ) {
-    let context = SettleContext::for_vault(root);
+    let staged = files
+        .iter()
+        .map(|file| (file.path.clone(), file.contents.clone()))
+        .collect();
+    // The snapshot has every note and the config, and its check covers them.
+    let context = SettleContext::with_staged(root, staged);
     for file in files.iter_mut() {
         if snapshot.notes.get(&file.path) == Some(&file.contents) {
             continue;

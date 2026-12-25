@@ -264,6 +264,12 @@ Contract: [Lanes (NEXT and PENDING)](../plan.md#lanes-next-and-pending),
 Residence is the file that holds the checkbox line. A Task Link or embed
 elsewhere never moves the task.
 
+### Tasks sections
+
+Bob files area and project tasks under
+[generated headings](../task-status-hooks.md#status-grouping), started tasks in
+one section or three.
+
 ### Area notes
 
 Frontmatter `type: "[[area]]"`. An ongoing sphere of responsibility with no
