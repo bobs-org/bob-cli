@@ -536,9 +536,15 @@ Only dispatch writes the reserved states and the sparse dispatch keys, so a
 manual bind's chip keeps to the table's first rows. A dispatch `reason` also
 joins `failed`, `declined`, and `dropped` (`✕ Failed · launch failed`); the
 tooltip carries the whole reason. A `running` note with `observed_at` reads
-`● Running · 12m` while that sighting is at most 3 minutes old, then
-`◌ Checking · seen 4m ago`. Clicking a dispatch chip opens the view-only
+`● Running · 12m` while that sighting is at most 25 minutes old, then
+`◌ Checking · seen 26m ago`. Clicking a dispatch chip opens the view-only
 Agent Card.
+
+A [change to the task](#task-changes) during the run ends the chip in a pencil until
+the agent has read it (`● Running · 12m ✎`). `✎ not sent` in amber means that it could
+not go to the bead, and `✓ Review · 1 change missed` that it came too late for the run.
+The Agent Card gives the counts, the times, and the reason
+([Changing a task while its agent works](reference/plugins/agent-task-changes.md)).
 
 With a valid `agents.machines` list, a chip also names the machine: `● Running on
 apollo · 12m`. A dispatch note names its `dispatch_host`, or the default machine
