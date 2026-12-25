@@ -162,6 +162,7 @@ fn minted_ids_land_after_the_companion() {
     let f = Fixture::new("bob-cli-birth-minted");
     f.write("job.md", "- [ ] #task Cleanup ^cleanup\n");
     f.write("sase_blog.md", "- [ ] #task Ship the sase blog ^prj\n");
+    describe_relation_labels(&f.vault, &["next step"]);
 
     // `*`: the new blocker is minted an ID and a Tasks `[id::]`.
     let json = f.capture("Ask Kelly *job:cleanup");

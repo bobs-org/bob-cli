@@ -8,8 +8,9 @@ summary:
   .bob/relations/<host>.jsonl; fold is last-writer-wins and bob is the only
   writer."
 metadata:
-  status: accepted
+  status: superseded-in-part
   decided: 2026-10-24
+  superseded_by: decisions:relation-labels-carry-descriptions
 ---
 
 **Applies to.** bob-cli, Bob Mac Capture, and Obsidian plugins that hide,
@@ -48,3 +49,7 @@ note rewrite, not a journal-only alias. Writers serialize through bob under
 
 **Reopens when.** Concurrent host folds mis-order clocks often enough to need
 a vector clock, or preferences must live outside the vault.
+
+Superseded in part: the journal also holds `relation_label.describe` events, and a rename
+moves or clears a label's sentence apart from its hidden state; see
+[[decisions:relation-labels-carry-descriptions]].

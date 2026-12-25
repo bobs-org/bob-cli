@@ -45,6 +45,8 @@ fn setup(
             "duplicate of",
             "superseded by",
             "implemented by",
+            "implements",
+            "see",
             "verified by",
         ],
     );

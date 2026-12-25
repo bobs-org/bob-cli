@@ -15,7 +15,7 @@ use std::{
 
 use super::{
     dependencies::DependencyContext,
-    output::{CaptureWarning, StructuredCaptureWarning},
+    output::{CaptureError, CaptureWarning, StructuredCaptureWarning},
     plan::PlannedCaptureItem,
     ParsedRelation,
 };
@@ -86,7 +86,17 @@ impl LabelFacts {
                 return Ok(linked);
             }
         }
-        Ok(self.catalog(ctx)?.link_count(key) > 0)
+        let catalog = self.catalog(ctx)?;
+        if catalog.link_count(key) > 0 {
+            return Ok(true);
+        }
+        // A note nobody could read may hold the link, so "no links" is not
+        // proved.
+        if catalog.missed_notes() || !ctx.catalog().complete() {
+            return Err("relation label catalog: some notes could not be read"
+                .to_string());
+        }
+        Ok(false)
     }
 
     fn standing(
@@ -124,78 +134,109 @@ pub(super) enum OneOffForm {
     Hide,
 }
 
-/// One warning per typed label that still needs a sentence, in typed order.
+/// One label typed in a relation, and where the draft has it.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct TypedLabel<'a> {
+    pub(super) relation: &'a ParsedRelation,
+    /// The one-based item and the relation's byte range. `None` when the
+    /// draft does not spell the relation: `bob task relate` hands over typed
+    /// items, and a template row is expanded text.
+    pub(super) place: Option<(usize, (usize, usize))>,
+}
+
+/// Refuse the first New label, in typed order. Otherwise return one warning
+/// per Known, visible label that has no sentence.
 ///
 /// `||` on a label anywhere in the draft makes it one-off for the whole
 /// draft, so it needs none. Missing evidence never blocks a capture: when
 /// the journal or the catalog cannot be read, the label goes through with a
 /// plain warning instead of a verdict.
-pub(super) fn undescribed_label_warnings<'a>(
+pub(super) fn check_label_descriptions<'a>(
     facts: &LabelFacts,
     ctx: &DependencyContext,
-    relations: impl IntoIterator<Item = &'a ParsedRelation>,
+    relations: impl IntoIterator<Item = TypedLabel<'a>>,
     one_off_form: OneOffForm,
-) -> Vec<CaptureWarning> {
+) -> Result<Vec<CaptureWarning>, CaptureError> {
     let mut one_off = BTreeSet::new();
     let mut typed = Vec::new();
-    for relation in relations {
+    for TypedLabel { relation, place } in relations {
         let Some(label) = relation.label.as_deref() else {
             continue;
         };
         let key = relation_label_key(label);
         if relation.hidden {
             one_off.insert(key);
-        } else if !typed.iter().any(|(_, known)| *known == key) {
-            typed.push((label, key));
+        } else if !typed.iter().any(|(_, known, _)| *known == key) {
+            typed.push((label, key, place));
         }
     }
-    typed
-        .into_iter()
-        .filter(|(_, key)| !one_off.contains(key))
-        .filter_map(|(label, key)| {
-            let describe =
-                format!("bob relations describe {} \"…\"", shell_word(label));
-            let (code, message) =
-                match facts.standing(ctx, &key) {
-                    Ok(Standing::Fixed | Standing::Described) => return None,
-                    Ok(Standing::Known) if facts.is_hidden(&key) => return None,
-                    Ok(Standing::Known) => (
-                        "relation_label_missing_description",
-                        format!(
-                            "“{label}” has no description yet · add one: {describe}"
+    let mut warnings = Vec::new();
+    for (label, key, place) in typed {
+        if one_off.contains(&key) {
+            continue;
+        }
+        match facts.standing(ctx, &key) {
+            Ok(Standing::Fixed | Standing::Described) => {}
+            Ok(Standing::Known) if facts.is_hidden(&key) => {}
+            Ok(Standing::Known) => {
+                warnings.push(CaptureWarning::Structured(
+                    StructuredCaptureWarning {
+                        code: "relation_label_missing_description",
+                        label: Some(label.to_string()),
+                        count: None,
+                        message: format!(
+                            "“{label}” has no description yet · add one: {}",
+                            describe_command(label)
                         ),
-                    ),
-                    Ok(Standing::New) => {
-                        let once = match one_off_form {
-                            OneOffForm::Pipes => {
-                                "type || before the label".to_string()
-                            }
-                            OneOffForm::Hide => format!(
-                                "bob relations hide {} --allow-unused",
-                                shell_word(label)
-                            ),
-                        };
-                        (
-                            "relation_label_undescribed",
-                            format!(
-                                "“{label}” is a new relation label with no description · add one: {describe} · or use it once: {once}"
-                            ),
-                        )
-                    }
-                    Err(error) => {
-                        return Some(CaptureWarning::Text(format!(
-                            "could not check whether “{label}” has a description: {error}"
-                        )));
-                    }
-                };
-            Some(CaptureWarning::Structured(StructuredCaptureWarning {
-                code,
-                label: Some(label.to_string()),
-                count: None,
-                message,
-            }))
-        })
-        .collect()
+                    },
+                ));
+            }
+            Ok(Standing::New) => {
+                return Err(undescribed_label_error(
+                    label,
+                    place,
+                    one_off_form,
+                ));
+            }
+            Err(error) => warnings.push(CaptureWarning::Text(format!(
+                "could not check whether “{label}” has a description: {error}"
+            ))),
+        }
+    }
+    Ok(warnings)
+}
+
+fn describe_command(label: &str) -> String {
+    format!("bob relations describe {} \"…\"", shell_word(label))
+}
+
+/// The refusal for a New label: its name, its place in the draft when the
+/// draft spells it, and both ways forward.
+fn undescribed_label_error(
+    label: &str,
+    place: Option<(usize, (usize, usize))>,
+    one_off_form: OneOffForm,
+) -> CaptureError {
+    let once = match one_off_form {
+        OneOffForm::Pipes => "type || before the label".to_string(),
+        OneOffForm::Hide => {
+            format!("bob relations hide {} --allow-unused", shell_word(label))
+        }
+    };
+    let mut extra = serde_json::Map::new();
+    extra.insert("label".to_string(), label.into());
+    let error = CaptureError::usage_code(
+        format!(
+            "“{label}” is a new relation label with no description · add one: {} · or use it once: {once}",
+            describe_command(label)
+        ),
+        "relation_label_undescribed",
+    )
+    .with_extra(extra);
+    match place {
+        Some((item, span)) => error.with_item_span(item, span),
+        None => error,
+    }
 }
 
 /// Give every reported link the sentence for its label. Runs after the last
@@ -289,12 +330,14 @@ mod tests {
         }
     }
 
-    /// `(code, label)` per warning; a plain warning has the code `text`.
-    fn verdicts(
+    const NEW: &str = "relation_label_undescribed";
+    const MISSING: &str = "relation_label_missing_description";
+
+    fn check(
         fixture: &Fixture,
         facts: &LabelFacts,
         labels: &[(&str, bool)],
-    ) -> Vec<(String, String)> {
+    ) -> Result<Vec<CaptureWarning>, CaptureError> {
         let ctx = DependencyContext::new(
             &fixture.vault,
             chrono::NaiveDate::from_ymd_opt(2026, 12, 23).expect("date"),
@@ -303,15 +346,49 @@ mod tests {
             .iter()
             .map(|(label, hidden)| relation(label, *hidden))
             .collect::<Vec<_>>();
-        undescribed_label_warnings(facts, &ctx, &relations, OneOffForm::Pipes)
-            .into_iter()
-            .map(|warning| match warning {
-                CaptureWarning::Structured(warning) => {
-                    (warning.code.to_string(), warning.label.expect("label"))
-                }
-                other => ("text".to_string(), other.message().into_owned()),
-            })
-            .collect()
+        check_label_descriptions(
+            facts,
+            &ctx,
+            relations.iter().map(|relation| TypedLabel {
+                relation,
+                place: None,
+            }),
+            OneOffForm::Pipes,
+        )
+    }
+
+    /// `(code, label)` per warning, or for the one refusal; a plain warning
+    /// has the code `text`.
+    fn verdicts(
+        fixture: &Fixture,
+        facts: &LabelFacts,
+        labels: &[(&str, bool)],
+    ) -> Vec<(String, String)> {
+        match check(fixture, facts, labels) {
+            Ok(warnings) => warnings
+                .into_iter()
+                .map(|warning| match warning {
+                    CaptureWarning::Structured(warning) => (
+                        warning.code.to_string(),
+                        warning.label.expect("label"),
+                    ),
+                    other => ("text".to_string(), other.message().into_owned()),
+                })
+                .collect(),
+            Err(error) => {
+                let label = error.extra().expect("details")["label"]
+                    .as_str()
+                    .expect("label");
+                vec![(
+                    error.code().expect("code").to_string(),
+                    label.to_string(),
+                )]
+            }
+        }
+    }
+
+    fn verdict(code: &str, label: &str) -> (String, String) {
+        (code.to_string(), label.to_string())
     }
 
     #[test]
@@ -329,10 +406,7 @@ mod tests {
                     ("duplicate of", false),
                 ],
             ),
-            [(
-                "relation_label_missing_description".to_string(),
-                "duplicate of".to_string()
-            )]
+            [verdict(MISSING, "duplicate of")]
         );
         assert!(facts.catalog.get().is_none(), "no label needed the scan");
         assert_eq!(test_note_scan_count(&fixture.vault.join("a.md")), 0);
@@ -343,47 +417,78 @@ mod tests {
         let fixture = fixture();
         let facts = LabelFacts::new(&fixture.vault);
         assert_eq!(
+            verdicts(&fixture, &facts, &[("see", false), ("See", false)]),
+            [verdict(MISSING, "see")]
+        );
+        assert_eq!(
             verdicts(
                 &fixture,
                 &facts,
-                &[("grows from", false), ("see", false), ("Grows From", false)],
+                &[("see", false), ("grows from", false), ("follows", false)],
             ),
-            [
-                (
-                    "relation_label_undescribed".to_string(),
-                    "grows from".to_string()
-                ),
-                (
-                    "relation_label_missing_description".to_string(),
-                    "see".to_string()
-                ),
-            ]
+            [verdict(NEW, "grows from")],
+            "the first new label refuses the batch"
         );
         assert_eq!(test_note_scan_count(&fixture.vault.join("a.md")), 1);
+    }
+
+    #[test]
+    fn a_refusal_names_its_place_when_the_draft_has_one() {
+        let fixture = fixture();
+        let facts = LabelFacts::new(&fixture.vault);
+        let ctx = DependencyContext::new(
+            &fixture.vault,
+            chrono::NaiveDate::from_ymd_opt(2026, 12, 23).expect("date"),
+        );
+        let typed = relation("grows from", false);
+        let refuse = |place, form| {
+            check_label_descriptions(
+                &facts,
+                &ctx,
+                [TypedLabel {
+                    relation: &typed,
+                    place,
+                }],
+                form,
+            )
+            .expect_err("a new label refuses")
+        };
+        let error = refuse(Some((2, (8, 30))), OneOffForm::Pipes);
+        assert_eq!(
+            serde_json::to_value(error.extra()).expect("details"),
+            serde_json::json!({
+                "label": "grows from",
+                "item": 2,
+                "span": {"start": 8, "end": 30},
+            })
+        );
+        assert!(error.message.ends_with("type || before the label"));
+
+        let error = refuse(None, OneOffForm::Hide);
+        assert_eq!(
+            serde_json::to_value(error.extra()).expect("details"),
+            serde_json::json!({"label": "grows from"})
+        );
+        assert!(error
+            .message
+            .ends_with("bob relations hide \"grows from\" --allow-unused"));
     }
 
     #[test]
     fn the_last_scan_settles_labels_until_a_note_changes() {
         let fixture = fixture();
         let note = fixture.vault.join("a.md");
-        let typed = [("see", false), ("grows from", false)];
-        let new = |label: &str| {
-            ("relation_label_undescribed".to_string(), label.to_string())
-        };
-        let known = |label: &str| {
-            (
-                "relation_label_missing_description".to_string(),
-                label.to_string(),
-            )
-        };
-        // The verdicts, and whether they took a catalog load.
-        let check = || {
+        // The verdict, and whether it took a catalog load.
+        let check = |label: &str| {
             let facts = LabelFacts::new(&fixture.vault);
-            let got = verdicts(&fixture, &facts, &typed);
+            let got = verdicts(&fixture, &facts, &[(label, false)]);
             (got, facts.catalog.get().is_some())
         };
+        let known = |label: &str| vec![verdict(MISSING, label)];
+        let new = |label: &str| vec![verdict(NEW, label)];
         Catalog::load(&fixture.vault).expect("first scan");
-        assert_eq!(check(), (vec![known("see"), new("grows from")], false));
+        assert_eq!(check("see"), (known("see"), false));
+        assert_eq!(check("grows from"), (new("grows from"), false));
         assert_eq!(test_note_scan_count(&note), 1);
 
         // A new note can hold the label's first link. `see` still has its
@@ -394,18 +499,20 @@ mod tests {
             "- [ ] #task C ^c\n  - 🪢 **LINKS:** grows from [[b#^b]]\n",
         )
         .expect("write a new note");
-        assert_eq!(check(), (vec![known("see"), known("grows from")], true));
-        assert_eq!(check(), (vec![known("see"), known("grows from")], false));
+        assert_eq!(check("see"), (known("see"), false));
+        assert_eq!(check("grows from"), (known("grows from"), true));
+        assert_eq!(check("grows from"), (known("grows from"), false));
 
         // Notes that are gone or changed prove nothing.
         std::fs::remove_file(&added).expect("delete the note");
         std::fs::write(&note, "- [ ] #task A ^a\n").expect("drop the link");
-        assert_eq!(check(), (vec![new("see"), new("grows from")], true));
+        assert_eq!(check("see"), (new("see"), true));
+        assert_eq!(check("grows from"), (new("grows from"), false));
 
         // Nor does a note bob just wrote, until it is read again.
         mark_scan_paths_stale(&fixture.vault, &[PathBuf::from("a.md")]);
-        assert_eq!(check(), (vec![new("see"), new("grows from")], true));
-        assert_eq!(check(), (vec![new("see"), new("grows from")], false));
+        assert_eq!(check("see"), (new("see"), true));
+        assert_eq!(check("see"), (new("see"), false));
     }
 
     #[test]
@@ -419,6 +526,32 @@ mod tests {
         )
         .is_empty());
         assert!(facts.catalog.get().is_none());
+    }
+
+    #[test]
+    fn a_note_nobody_could_read_leaves_the_label_in_doubt() {
+        let fixture = fixture();
+        std::fs::write(
+            fixture.vault.join("torn.md"),
+            b"- [ ] #task T ^t\n  - \xff **LINKS:** grows from [[b#^b]]\n",
+        )
+        .expect("write a note that is not text");
+        let typed = [("see", false), ("grows from", false)];
+        // The second pass has a cached scan, which must not settle it either.
+        for _ in 0..2 {
+            let facts = LabelFacts::new(&fixture.vault);
+            assert_eq!(
+                verdicts(&fixture, &facts, &typed),
+                [
+                    verdict(MISSING, "see"),
+                    (
+                        "text".to_string(),
+                        "could not check whether “grows from” has a description: relation label catalog: some notes could not be read"
+                            .to_string()
+                    ),
+                ]
+            );
+        }
     }
 
     #[test]
@@ -439,10 +572,7 @@ mod tests {
                     "could not check whether “grows from” has a description: catalog: gone"
                         .to_string()
                 ),
-                (
-                    "relation_label_missing_description".to_string(),
-                    "duplicate of".to_string()
-                ),
+                verdict(MISSING, "duplicate of"),
             ]
         );
 

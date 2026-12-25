@@ -15,6 +15,7 @@ fn setup(name: &str) -> (TempDir, std::path::PathBuf, std::path::PathBuf) {
     write_blocked_tasks_settings(&vault);
     let day = vault.join("day.md");
     write_file(&day, DAY);
+    describe_relation_labels(&vault, &["see"]);
     (temp, vault, day)
 }
 

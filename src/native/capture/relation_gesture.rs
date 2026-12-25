@@ -1381,6 +1381,10 @@ mod tests {
     #[test]
     fn relabel_and_unchanged_match_capture() {
         let vault = Vault::new(plain_config());
+        crate::native::capture::tests::describe_labels(
+            &vault.path,
+            &["follow-up of"],
+        );
         vault.write(
             "a.md",
             concat!(

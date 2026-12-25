@@ -34,7 +34,7 @@ use super::{
     LabelSpelling, MAX_LABEL_WARNINGS,
 };
 
-pub(crate) const CACHE_VERSION: u32 = 3;
+pub(crate) const CACHE_VERSION: u32 = 4;
 const SNAPSHOT_TTL_SECS: u64 = 60;
 const MAX_SCAN_WORKERS: usize = 8;
 /// Below this many notes each, a worker thread costs more than it saves.
@@ -95,16 +95,20 @@ struct ScanCache {
     #[serde(default)]
     warnings: Vec<String>,
     #[serde(default)]
+    missed_notes: bool,
+    #[serde(default)]
     stale_paths: BTreeSet<String>,
 }
 
 impl ScanCache {
-    /// Whether the note's file still matches what the scan read.
+    /// Whether the note's file still matches what the scan read. A note it
+    /// could not read never does.
     fn is_unchanged(&self, vault: &Path, relative: &str) -> bool {
         !self.stale_paths.contains(relative)
             && self.files.get(relative).is_some_and(|note| {
-                fingerprint(&vault.join(relative))
-                    == Some((note.mtime_ns, note.size))
+                !note.unread
+                    && fingerprint(&vault.join(relative))
+                        == Some((note.mtime_ns, note.size))
             })
     }
 }
@@ -116,6 +120,18 @@ struct CachedNote {
     labels: Vec<LabelSpelling>,
     warnings: Vec<String>,
     malformed_count: usize,
+    /// The note's text could not be read, so `labels` proves nothing.
+    #[serde(default)]
+    unread: bool,
+}
+
+/// One scan's label rows.
+#[derive(Debug)]
+pub(crate) struct LabelScan {
+    pub(crate) records: BTreeMap<String, LabelRecord>,
+    pub(crate) warnings: Vec<String>,
+    /// Some note was not read, so a label without a row may still be in use.
+    pub(crate) missed_notes: bool,
 }
 
 fn read_cache(vault: &Path, cache_path: &Path) -> Option<ScanCache> {
@@ -191,9 +207,7 @@ impl LinkProbe {
 
 /// Scan the vault into label rows in sorted path order, plus bounded
 /// walk warnings.
-pub(crate) fn load_scan(
-    vault: &Path,
-) -> io::Result<(BTreeMap<String, LabelRecord>, Vec<String>)> {
+pub(crate) fn load_scan(vault: &Path) -> io::Result<LabelScan> {
     load_scan_with_refresh(vault, false, None)
 }
 
@@ -204,7 +218,7 @@ pub(crate) fn load_scan(
 pub(crate) fn load_scan_of(
     vault: &Path,
     note_paths: Vec<PathBuf>,
-) -> io::Result<(BTreeMap<String, LabelRecord>, Vec<String>)> {
+) -> io::Result<LabelScan> {
     load_scan_with_refresh(vault, false, Some(note_paths))
 }
 
@@ -212,9 +226,7 @@ pub(crate) fn load_scan_of(
 /// made outside Bob even when the cached scan is still inside its TTL.
 /// Existing cache entries stay in place and are refreshed only when their
 /// parsed facts actually differ.
-pub(crate) fn load_scan_fresh(
-    vault: &Path,
-) -> io::Result<(BTreeMap<String, LabelRecord>, Vec<String>)> {
+pub(crate) fn load_scan_fresh(vault: &Path) -> io::Result<LabelScan> {
     load_scan_with_refresh(vault, true, None)
 }
 
@@ -222,7 +234,7 @@ fn load_scan_with_refresh(
     vault: &Path,
     force_refresh: bool,
     walked: Option<Vec<PathBuf>>,
-) -> io::Result<(BTreeMap<String, LabelRecord>, Vec<String>)> {
+) -> io::Result<LabelScan> {
     let cache_path = cache_path(vault);
     let mut cache =
         read_cache(vault, &cache_path).unwrap_or_else(|| ScanCache {
@@ -232,6 +244,7 @@ fn load_scan_with_refresh(
             files: BTreeMap::new(),
             records: BTreeMap::new(),
             warnings: Vec::new(),
+            missed_notes: false,
             stale_paths: BTreeSet::new(),
         });
     if !force_refresh
@@ -240,13 +253,19 @@ fn load_scan_with_refresh(
         && cache.last_scan_unix > 0
         && now_unix().saturating_sub(cache.last_scan_unix) < SNAPSHOT_TTL_SECS
     {
-        return Ok((cache.records, cache.warnings));
+        return Ok(LabelScan {
+            records: cache.records,
+            warnings: cache.warnings,
+            missed_notes: cache.missed_notes,
+        });
     }
     let (mut relative_paths, mut warnings) = walked.map_or_else(
         || capture_dependency_tasks::vault_note_paths(vault),
         |note_paths| (note_paths, Vec::new()),
     );
     relative_paths.sort();
+    // The walk warns only about places it could not read.
+    let mut missed_notes = !warnings.is_empty();
     let previous = std::mem::take(&mut cache.files);
     let mut next = BTreeMap::new();
     let mut cache_dirty = cache.last_scan_unix == 0;
@@ -260,6 +279,7 @@ fn load_scan_with_refresh(
         let absolute = vault.join(relative);
         let Some((mtime_ns, size)) = found else {
             cache_dirty = true;
+            missed_notes = true;
             push_warning(
                 &mut warnings,
                 &mut malformed,
@@ -272,25 +292,25 @@ fn load_scan_with_refresh(
         };
         let key = display_relative(relative);
         let stale = cache.stale_paths.contains(&key);
-        let note = if force_refresh || stale {
-            let scanned = scan_note(&absolute, relative, mtime_ns, size)?;
-            if previous.get(&key) != Some(&scanned) {
-                cache_dirty = true;
+        let note = match previous.get(&key) {
+            Some(note)
+                if !force_refresh
+                    && !stale
+                    && !note.unread
+                    && note.mtime_ns == mtime_ns
+                    && note.size == size =>
+            {
+                note.clone()
             }
-            scanned
-        } else {
-            match previous.get(&key) {
-                Some(note)
-                    if note.mtime_ns == mtime_ns && note.size == size =>
-                {
-                    note.clone()
-                }
-                _ => {
+            known => {
+                let scanned = scan_note(&absolute, relative, mtime_ns, size)?;
+                if known != Some(&scanned) {
                     cache_dirty = true;
-                    scan_note(&absolute, relative, mtime_ns, size)?
                 }
+                scanned
             }
         };
+        missed_notes |= note.unread;
         warnings.extend(
             note.warnings
                 .iter()
@@ -321,6 +341,7 @@ fn load_scan_with_refresh(
     cache.last_scan_unix = now_unix();
     cache.records = rows.clone();
     cache.warnings = warnings.clone();
+    cache.missed_notes = missed_notes;
     if cache_dirty {
         if let Ok(text) = serde_json::to_string(&cache)
             && collect_done::atomic_write(&cache_path, &text).is_ok()
@@ -334,7 +355,11 @@ fn load_scan_with_refresh(
         // often a full rescan (and so this sweep) runs.
         sweep_catalog_cache(&cache.vault);
     }
-    Ok((rows, warnings))
+    Ok(LabelScan {
+        records: rows,
+        warnings,
+        missed_notes,
+    })
 }
 
 fn now_unix() -> u64 {
@@ -364,6 +389,7 @@ fn scan_note(
                     display_relative(relative)
                 )],
                 malformed_count: 1,
+                unread: true,
             });
         }
     };
@@ -375,6 +401,7 @@ fn scan_note(
             labels: Vec::new(),
             warnings: Vec::new(),
             malformed_count: 0,
+            unread: false,
         });
     }
     let Ok(text) = std::str::from_utf8(&contents) else {
@@ -387,6 +414,7 @@ fn scan_note(
                 display_relative(relative)
             )],
             malformed_count: 1,
+            unread: true,
         });
     };
     let lines: Vec<&str> = text.lines().collect();
@@ -437,6 +465,7 @@ fn scan_note(
         labels,
         warnings,
         malformed_count: malformed,
+        unread: false,
     })
 }
 

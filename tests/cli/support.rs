@@ -783,8 +783,8 @@ pub(crate) fn blocked_tasks_settings_json(extra_custom_status: &str) -> String {
     )
 }
 
-/// Give each relation label a sentence, so captures that use it do not warn
-/// that it has none.
+/// Give each relation label a sentence, so captures that use it neither
+/// refuse nor warn that it has none.
 pub(crate) fn describe_relation_labels(vault: &Path, labels: &[&str]) {
     let events = labels
         .iter()

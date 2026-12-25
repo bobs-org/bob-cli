@@ -55,7 +55,7 @@ fn relation_scan_marks_only_written_paths_and_unchanged_sweep_skips_writes() {
     )
     .expect("write second relation note");
 
-    let (initial, _) = scan::load_scan(vault.path()).expect("cold scan");
+    let initial = scan::load_scan(vault.path()).expect("cold scan").records;
     assert!(initial.contains_key("inspired by"));
     let one_reads = scan::test_note_scan_count(&one);
     let two_reads = scan::test_note_scan_count(&two);
@@ -66,7 +66,7 @@ fn relation_scan_marks_only_written_paths_and_unchanged_sweep_skips_writes() {
     )
     .expect("edit first relation note");
     scan::mark_stale(vault.path(), &[PathBuf::from("one.md")]);
-    let (updated, _) = scan::load_scan(vault.path()).expect("refresh scan");
+    let updated = scan::load_scan(vault.path()).expect("refresh scan").records;
     assert!(!updated.contains_key("inspired by"));
     assert!(updated.contains_key("motivated by"));
     assert_eq!(scan::test_note_scan_count(&one), one_reads + 1);
@@ -360,6 +360,7 @@ fn vector_catalog(labels: &[UsedLabel], events: &[FoldEvent]) -> Catalog {
         records,
         prefs: fold(events),
         warnings: Vec::new(),
+        missed_notes: false,
     };
     catalog.add_journal_only_keys();
     catalog
@@ -550,6 +551,7 @@ fn vector_ranks_match_prefix_then_substring() {
             records: rows,
             prefs,
             warnings: Vec::new(),
+            missed_notes: false,
         };
         let filter = match case.hidden.as_str() {
             "only" => HiddenFilter::Only,
@@ -613,6 +615,36 @@ fn inverse_phrases_match_the_shared_vectors() {
 
 /// Enough notes that the fingerprint pass splits across worker threads.
 #[test]
+fn an_unread_note_is_read_again_until_it_can_be() {
+    let vault = tempfile::tempdir().expect("vault");
+    let cache = tempfile::tempdir().expect("cache");
+    let _env = isolate_catalog_env(cache.path());
+    let note = vault.path().join("a.md");
+    let link = "- [ ] #task A ^a\n  - 🪢 **LINKS:** see [[b#^b]]\n";
+    // Not text: the marker is there, the label is not readable.
+    fs::write(&note, [link.as_bytes(), &[0xff]].concat()).expect("write note");
+    let scan = || {
+        scan::load_scan_of(vault.path(), vec![PathBuf::from("a.md")])
+            .expect("scan")
+    };
+    for reads in 1..=2 {
+        let found = scan();
+        assert!(found.missed_notes);
+        assert!(found.records.is_empty());
+        assert_eq!(scan::test_note_scan_count(&note), reads);
+    }
+    // Inside its TTL, the snapshot still says so.
+    assert!(scan::load_scan(vault.path()).expect("cached").missed_notes);
+
+    fs::write(&note, link).expect("repair note");
+    let found = scan();
+    assert!(!found.missed_notes);
+    assert_eq!(found.records["see"].count, 1);
+    scan();
+    assert_eq!(scan::test_note_scan_count(&note), 3);
+}
+
+#[test]
 fn a_large_vault_keeps_each_note_with_its_own_facts() {
     let vault = tempfile::tempdir().expect("vault");
     let cache = tempfile::tempdir().expect("cache");
@@ -629,13 +661,14 @@ fn a_large_vault_keeps_each_note_with_its_own_facts() {
         write(index, if index % 2 == 0 { "see" } else { "extends" });
     }
     let counts = |note_paths: Option<Vec<std::path::PathBuf>>| {
-        let (records, warnings) = match note_paths {
+        let scan = match note_paths {
             Some(note_paths) => scan::load_scan_of(vault.path(), note_paths),
             None => scan::load_scan(vault.path()),
         }
         .expect("scan");
-        assert!(warnings.is_empty(), "{warnings:?}");
-        records
+        assert!(scan.warnings.is_empty(), "{:?}", scan.warnings);
+        assert!(!scan.missed_notes);
+        scan.records
             .into_iter()
             .map(|(key, record)| (key, record.count))
             .collect::<Vec<_>>()

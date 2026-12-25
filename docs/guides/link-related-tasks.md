@@ -63,15 +63,17 @@ on the incoming side; the stored label stays as authored.
 `bob relations` shows each label's inverse and what the label means. See the
 [relation label rules](../task-relations.md#32-labels).
 
-Give each label you reuse one sentence, so the right one is easy to pick
-later. Write it from the source task's side: "it" is the task that holds the
-link.
+Bob asks what a new label means before you first use it, so the right one is
+easy to pick later. Obsidian and Mac Capture ask as you link. On the command
+line, describe the label first. Write one sentence from the source task's
+side: "it" is the task that holds the link.
 
 ```bash
 bob relations describe "builds on" "It starts from the other task's result."
 ```
 
-Run it again to replace the sentence. See [Describing a
+Run it again to replace the sentence. For wording you will use only once,
+type `||` instead of `|`; that label needs no sentence. See [Describing a
 label](../task-relations.md#rv11-describing-a-label).
 
 ## What a relation changes

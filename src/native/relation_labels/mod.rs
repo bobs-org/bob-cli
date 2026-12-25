@@ -29,7 +29,7 @@ pub(crate) use journal::{load_prefs, Prefs};
 pub(crate) use scan::test_note_scan_count;
 pub(crate) use scan::{
     load_scan, load_scan_fresh, load_scan_of,
-    mark_stale as mark_scan_paths_stale, LinkProbe,
+    mark_stale as mark_scan_paths_stale, LabelScan, LinkProbe,
 };
 pub(crate) use standing::{
     fixed_description, label_description, standing, Standing,
@@ -94,14 +94,15 @@ pub(crate) struct Catalog {
     records: BTreeMap<String, LabelRecord>,
     prefs: Prefs,
     warnings: Vec<String>,
+    missed_notes: bool,
 }
 
 impl Catalog {
     pub(crate) fn load(vault: &Path) -> io::Result<Self> {
-        let (records, mut warnings) = load_scan(vault)?;
+        let mut scan = load_scan(vault)?;
         let (prefs, journal_warnings) = load_prefs(vault)?;
-        warnings.extend(journal_warnings);
-        Ok(Self::from_scan(records, prefs, warnings))
+        scan.warnings.extend(journal_warnings);
+        Ok(Self::from_scan(scan, prefs))
     }
 
     /// The catalog over a journal, and a complete vault walk if there is
@@ -112,31 +113,28 @@ impl Catalog {
         prefs: Prefs,
         note_paths: Option<Vec<PathBuf>>,
     ) -> io::Result<Self> {
-        let (records, warnings) = match note_paths {
+        let scan = match note_paths {
             Some(note_paths) => load_scan_of(vault, note_paths)?,
             None => load_scan(vault)?,
         };
-        Ok(Self::from_scan(records, prefs, warnings))
+        Ok(Self::from_scan(scan, prefs))
     }
 
     /// Relation rename plans must inspect the current vault, even when an
     /// unchanged scan is still inside its normal cache TTL.
     pub(crate) fn load_fresh(vault: &Path) -> io::Result<Self> {
-        let (records, mut warnings) = load_scan_fresh(vault)?;
+        let mut scan = load_scan_fresh(vault)?;
         let (prefs, journal_warnings) = load_prefs(vault)?;
-        warnings.extend(journal_warnings);
-        Ok(Self::from_scan(records, prefs, warnings))
+        scan.warnings.extend(journal_warnings);
+        Ok(Self::from_scan(scan, prefs))
     }
 
-    fn from_scan(
-        records: BTreeMap<String, LabelRecord>,
-        prefs: Prefs,
-        warnings: Vec<String>,
-    ) -> Self {
+    fn from_scan(scan: LabelScan, prefs: Prefs) -> Self {
         let mut catalog = Self {
-            records,
+            records: scan.records,
             prefs,
-            warnings,
+            warnings: scan.warnings,
+            missed_notes: scan.missed_notes,
         };
         catalog.add_journal_only_keys();
         catalog
@@ -221,6 +219,11 @@ impl Catalog {
 
     pub(crate) fn warnings(&self) -> &[String] {
         &self.warnings
+    }
+
+    /// Some note was not read, so a label with no links here may have one.
+    pub(crate) fn missed_notes(&self) -> bool {
+        self.missed_notes
     }
 
     /// Rows for a query with a hidden filter, in bob's documented

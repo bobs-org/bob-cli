@@ -1,8 +1,8 @@
 //! Batch/item planning and capture formatting helpers.
 use super::keep_moving_net::KeepMovingTrace;
 use super::label_facts::{
-    describe_relation_updates, undescribed_label_warnings, LabelFacts,
-    OneOffForm,
+    check_label_descriptions, describe_relation_updates, LabelFacts,
+    OneOffForm, TypedLabel,
 };
 use super::*;
 use crate::native::capture_language::draft_refs::{
@@ -704,17 +704,24 @@ fn plan_capture_batch_once(
     // Clip provenance for block rows; idle unless an item carries `%c`.
     let mut clip_lines = super::clip_blocks::ClipLineTracker::default();
     // Every typed relation of the batch, project rows included. Links bob
-    // writes on its own never pass through here. The verdict comes before
-    // anything is staged; its advice is reported after what the labels do.
+    // writes on its own never pass through here. A new label without a
+    // sentence refuses the whole batch, before anything is staged; other
+    // advice is reported after what the labels do.
     let label_facts = LabelFacts::new(&request.bob_dir);
-    let label_warnings = undescribed_label_warnings(
+    let label_warnings = check_label_descriptions(
         &label_facts,
         &dependency_ctx,
-        parsed_items
-            .iter()
-            .flat_map(|item| typed_relations(&item.parsed)),
+        parsed_items.iter().flat_map(|item| {
+            typed_relations(&item.parsed).map(|relation| TypedLabel {
+                relation,
+                place: relation
+                    .span
+                    .filter(|_| item.template_row.is_none())
+                    .map(|span| (item.index + 1, span)),
+            })
+        }),
         one_off_form,
-    );
+    )?;
     // Reserve every explicit draft ID before any mint runs, so an
     // earlier minted ID can never take a later item's authored `^id`.
     for (relative, id) in &draft_plan.explicit_reserves {

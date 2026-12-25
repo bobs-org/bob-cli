@@ -4421,10 +4421,11 @@ hiding an already-hidden label is a silent no-op. A failed journal
 append never fails the capture — it warns with the exact
 `bob relations hide` retry command instead.
 
-A label can carry [one sentence](task-relations.md#rv11-describing-a-label)
-that says what it means. Using a label that has none still writes the link,
-and adds a warning with the `bob relations describe` command to run. A
-one-off label needs no sentence.
+A label carries [one sentence](task-relations.md#rv11-describing-a-label)
+that says what it means. A new label needs one before its first use: without
+it, the capture refuses with `relation_label_undescribed` and writes nothing.
+Describe the label with `bob relations describe`, or type `||` to use it
+once. A label already in use still links without a sentence, and warns.
 
 **Guards.** A `~` / `~~` token is a directive only when it sits in the
 same leading or trailing run as `&` / `*`, whitespace-delimited. A
@@ -4448,7 +4449,9 @@ written, so it must be editable: the refusal set is the same as
 non-task targets, and id-less targets are refused with a teaching
 error.
 
-**Refusals.** A relation after `x` is an `operator_relation_error`.
+**Refusals.** A new label with no sentence is
+`relation_label_undescribed`. A relation after `x` is an
+`operator_relation_error`.
 Suffixed owners (`#name`, `=…`, `!`) keep the existing "must be bare"
 refusal. A relation-only item cannot carry `%p<N>` or `%s<N>`
 (`relationship_needs_text`); a header `%c` files clip notes on the owner.
@@ -4634,10 +4637,11 @@ Also,
 action: hide|already_hidden}`, pre-capture counts, omitted when
 empty), plus a `hides_existing_relation_label` warning object
 (`{code, label, count, message}`) when a one-off hides a visible
-existing label. A typed label with no sentence adds a
-`relation_label_undescribed` (new label) or
-`relation_label_missing_description` (label already in use) warning
-object, `{code, label, message}`. Mention mirrors reuse `linked_from_line_updates[]`
+existing label. A label in use that has no sentence adds a
+`relation_label_missing_description` warning object,
+`{code, label, message}`; a new one refuses with
+`relation_label_undescribed` and `label`, plus `item` and `span` when the
+draft spells it. Mention mirrors reuse `linked_from_line_updates[]`
 (`mentions_added` / `mentions_removed`) and
 `minted_relation_block_ids[]` (`reason: "mention"`); a draft with no
 task block links is byte-identical to today. See [Task relations](task-relations.md#12-kill-switch-outputs-and-warnings).
@@ -10488,7 +10492,7 @@ refusal errors include their stable `template_*` code. `code` also appears on
 `ref_parent_required`,
 move-choice refusal codes, `mail_close_confirmation_required`,
 `mail_close_confirmation_mismatch`, `question_answer_required`,
-`agent_todo_confirmation_required`,
+`relation_label_undescribed`, `agent_todo_confirmation_required`,
 `agent_todo_confirmation_mismatch`, `copy_template_unset`,
 `copy_template_invalid`, `copy_needs_task`, and `copy_needs_block_id`.
 

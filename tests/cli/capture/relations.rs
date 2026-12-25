@@ -177,6 +177,7 @@ fn assert_no_fresh_or_lane_change(text: &str, previous: &str) {
 #[test]
 fn lx1_new_task_to_archived_skips_mirror_without_mint() {
     let (_temp, vault, day) = setup("bob-cli-rel-lx1");
+    describe_relation_labels(&vault, &["follow-up of"]);
     write_file(
         &vault.join("done/bob_done.md"),
         "- [x] #task Capture * blocks existing tasks ^capture-star\n",
@@ -241,6 +242,7 @@ fn lx1_new_task_to_archived_skips_mirror_without_mint() {
 #[test]
 fn lx2_from_relation_mints_new_task_and_writes_both_sides() {
     let (_temp, vault, day) = setup("bob-cli-rel-lx2");
+    describe_relation_labels(&vault, &["next step"]);
     write_file(
         &vault.join("sase_blog.md"),
         "- [ ] #task Ship the sase blog ^prj\n",
@@ -322,6 +324,7 @@ fn lx2_from_relation_mints_new_task_and_writes_both_sides() {
 #[test]
 fn lx3_existing_owner_relabel_and_unchanged_rerun() {
     let (_temp, vault, day) = setup("bob-cli-rel-lx3");
+    describe_relation_labels(&vault, &["next", "see"]);
     write_file(
         &vault.join("bob.md"),
         "- [ ] #task Fix retries ^fix-retries\n",
@@ -387,6 +390,7 @@ fn lx3_existing_owner_relabel_and_unchanged_rerun() {
 #[test]
 fn human_from_lines_name_the_source() {
     let (_temp, vault, day) = setup("bob-cli-rel-from-human");
+    describe_relation_labels(&vault, &["next", "see"]);
     write_file(&vault.join("bob.md"), "- [ ] #task Fix retries ^fix\n");
     write_file(&vault.join("sase.md"), "- [ ] #task Retry design ^design\n");
     for (label, line) in [
@@ -741,6 +745,7 @@ fn lx13_relation_is_inert() {
 #[test]
 fn lx14_duplicate_noop_and_conflicting_labels_refuse() {
     let (_temp, vault, day) = setup("bob-cli-rel-lx14");
+    describe_relation_labels(&vault, &["a", "b"]);
     write_file(
         &vault.join("job.md"),
         concat!("- [ ] #task One ^t1\n", "- [ ] #task Two ^t2\n",),
@@ -1361,6 +1366,7 @@ fn lx19_plain_link_is_subsumed_by_existing_dependency() {
 #[test]
 fn lx20_labeled_relation_is_allowed_beside_dependency() {
     let (_temp, vault, day) = setup("bob-cli-rel-lx20");
+    describe_relation_labels(&vault, &["see"]);
     write_file(&vault.join("mac_inbox.md"), "- [ ] #task Owner ^owner\n");
     write_file(
         &vault.join("job.md"),

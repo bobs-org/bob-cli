@@ -330,7 +330,9 @@ exactly (`hidden: true`, `hidden_count`). A `||` probe keeps both pipes and
 sets `one_off: true`.
 
 [Label sentences](../task-relations.md#rv11-describing-a-label) add `description`,
-`undescribed`, `needs_description`, `did_you_mean`, and `label_description`.
+`undescribed`, `needs_description`, `did_you_mean`, and `label_description`. A
+new label without one refuses with `relation_label_undescribed`, carrying
+`label`, `item`, and `span`.
 
 ### Album reports {#album-reports}
 

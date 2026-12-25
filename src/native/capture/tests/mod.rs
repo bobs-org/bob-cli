@@ -55,6 +55,33 @@ fn insert_bullet_line(
     insert_bullet_line_with(contents, bullet_line, section_prefix, false)
 }
 
+/// Give each relation label a sentence, so a draft may use it.
+pub(in crate::native::capture) fn describe_labels(
+    vault: &Path,
+    labels: &[&str],
+) {
+    let events = labels
+        .iter()
+        .map(|label| {
+            let event = serde_json::json!({
+                "v": 1,
+                "ts": "2026-10-01T09:00:00-04:00",
+                "host": "fixture",
+                "kind": "relation_label.describe",
+                "key": label,
+                "name": label,
+                "description": format!("What {label} means."),
+                "via": "test",
+            });
+            format!("{event}\n")
+        })
+        .collect::<String>();
+    let journal = vault.join(".bob/relations/fixture.jsonl");
+    std::fs::create_dir_all(journal.parent().expect("journal folder"))
+        .expect("create journal folder");
+    std::fs::write(journal, events).expect("write label journal");
+}
+
 mod agent_signature;
 mod album_index;
 mod assembly;

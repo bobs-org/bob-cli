@@ -140,6 +140,7 @@ fn list_children_need_a_pick_until_the_marker_is_complete() {
 fn finished_list_children_write_like_the_ordinary_task() {
     let temp = TempDir::new("bob-cli-capture-list-children-write");
     let vault = vault(&temp);
+    describe_relation_labels(&vault, &["see"]);
     for (list, plain) in TWINS {
         for token in ["&work:wo", "*work:wo", "~work:wo|see"] {
             let raw = format!("{list}{token}");

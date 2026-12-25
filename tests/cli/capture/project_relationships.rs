@@ -28,6 +28,7 @@ fn setup() -> (TempDir, PathBuf) {
         "## Pomodoros\n- [ ] (1000-1030) Work\n",
     );
     write_blocked_tasks_settings(&vault);
+    describe_relation_labels(&vault, &["after", "related to", "see"]);
     (temp, vault)
 }
 

@@ -657,6 +657,7 @@ fn dependency_and_blocking_relationships_apply_to_each_target() {
 fn relation_labels_apply_to_each_target_and_complete_a_picked_source_once() {
     let (_temp, vault, day) = setup("bob-cli-capture-multi-target-relations");
     write_relation_settings(&vault);
+    describe_relation_labels(&vault, &["related to"]);
     let note = vault.join("cash.md");
     let source = vault.join("other.md");
     let config = vault.join("config.yml");

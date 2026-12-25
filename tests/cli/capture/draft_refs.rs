@@ -13,6 +13,7 @@ fn setup() -> (TempDir, std::path::PathBuf) {
     fs::create_dir_all(&vault).expect("create vault");
     write_file(&vault.join("bob.md"), "# Bob\n");
     write_blocked_tasks_settings(&vault);
+    describe_relation_labels(&vault, &["starts after"]);
     (temp, vault)
 }
 

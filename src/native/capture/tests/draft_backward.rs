@@ -190,6 +190,7 @@ const HOME: &str = "---\ntype: \"[[area]]\"\n---\n\n## Tasks\n\n\
 pub(super) fn home_fixture() -> draft_forward::Fixture {
     let fixture = draft_forward::fixture();
     std::fs::write(fixture.vault.join("home.md"), HOME).expect("home note");
+    describe_labels(&fixture.vault, &["see"]);
     fixture
 }
 

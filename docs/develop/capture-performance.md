@@ -841,8 +841,8 @@ The notes add about 3 ms to a tag's dry run, well inside the 150 ms preview budg
 
 ### Relation label descriptions (bob-cli-15m.1.2)
 
-The label menu shows each label's sentence, and a preview warns when a typed label
-[has none](../task-relations.md#rv11-describing-a-label). The label journal settles a
+The label menu shows each label's sentence, and a preview checks whether a typed label
+[has one](../task-relations.md#rv11-describing-a-label). The label journal settles a
 described label. For any other label, Bob asks the last vault scan whether a link uses it.
 
 Athena release A/B, 2026-12-24: `abfa8a940` versus this phase, on a clean clone of the

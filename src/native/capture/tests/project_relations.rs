@@ -30,6 +30,7 @@ const LABELS: &str = "relations:
 fn relation_fixture() -> Fixture {
     let fixture = project_fixture();
     std::fs::write(&fixture.config, LABELS).expect("config");
+    describe_labels(&fixture.vault, &["needs", "part of", "x", "y"]);
     fixture
 }
 
@@ -193,6 +194,7 @@ fn every_spelling_of_links_between_new_tasks_stages_the_same_notes() {
                     format!("relations: {{linked_from_lines: {mirrors}}}"),
                 )
                 .expect("config");
+                describe_labels(&fixture.vault, &["needs", "part of"]);
                 let draft = draft(lines);
                 let batch = planned(&fixture, &draft);
                 assert_eq!(batch.graph_builds, 0, "{draft}");
@@ -772,6 +774,12 @@ fn one_off_labels_hide_after_the_commit() {
                 path.starts_with(fixture.vault.join(".bob/relations"))
             })
             .map(|(_, bytes)| String::from_utf8(bytes).expect("journal"))
+            .flat_map(|text| {
+                text.lines()
+                    .filter(|line| line.contains("relation_label.hide"))
+                    .map(str::to_string)
+                    .collect::<Vec<_>>()
+            })
             .collect::<String>()
     };
     for (draft, labels) in [

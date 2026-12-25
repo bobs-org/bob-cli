@@ -1201,9 +1201,9 @@ Every `schema_version` stays 1; JSON grows additively.
   the exact retry command; the capture still succeeds. A dry run previews
   all of this and writes nothing. `relation_updates[]` carries
   `label_description`, the sentence for `label`, when there is one. A typed
-  label without a sentence adds a warning
-  ([RV11](#rv11-describing-a-label)). `bob task relate -f json` reports both
-  the same way.
+  label without a sentence adds a warning, and a new one refuses the capture
+  ([RV11](#rv11-describing-a-label)). `bob task relate` follows the same
+  rules.
 - **Cancel labels** ([§17](#17-cancel-labels)): additive
   `cancels_source` / `configured` row flags, `relation_cancel`,
   `relation_cancels[]`, `cancel_effect`, and the
@@ -1289,7 +1289,7 @@ of committing half a rewrite.
 Shipped. One ranker
 and one key shared through byte-for-byte vectors, a read-only
 journal fold, `api.relationLabels` v1 with desktop-only
-hide/unhide/rename writes through bob, and the nav relation-label
+describe/hide/unhide/rename writes through bob, and the nav relation-label
 stage with the card's keys and copy.
 
 ### RV10 Reversing a label
@@ -1409,31 +1409,43 @@ A visible Known label is `undescribed`. Standing never depends on whether
 the label has a list row, because a described label has one before its first
 link.
 
-**Using a label without one.** `bob capture`, its dry run, and
-`bob task relate` look at each label typed in a relation, a new project's
-task rows included. The link is always written. A label that still needs a
-sentence adds one `{code, label, message}` warning per batch, after the
-warnings that say what the labels did:
+**Using a label without one.** A new label needs a sentence before its
+first use. `bob capture`, its dry run, and `bob task relate` check each label
+typed in a relation, a new project's task rows included:
 
-| Standing | Warning code |
-| --- | --- |
-| Fixed or Described | None |
-| Known, hidden | None |
-| Known, visible | `relation_label_missing_description` |
-| New | `relation_label_undescribed` |
+| Standing | Result | Code |
+| --- | --- | --- |
+| Fixed or Described | Goes through | None |
+| Known, hidden | Goes through | None |
+| Known, visible | Goes through with one warning per batch | `relation_label_missing_description` |
+| New | Refuses the whole batch and writes nothing | `relation_label_undescribed` |
 
-The message gives the `bob relations describe` command. For a New label it
-also gives the one-off way out: `||` in a capture, or
+The warning is `{code, label, message}`, after the warnings that say what
+the labels did. Its message gives the `bob relations describe` command.
+
+The refusal is about the first New label in typed order. Its message gives
+both ways forward: the `bob relations describe` command, or using the label
+once. That is `||` in a capture, and
 `bob relations hide LABEL --allow-unused` for `bob task relate`, whose label
 takes no pipes.
 
+| Command | Exit | Refusal JSON |
+| --- | --- | --- |
+| `bob capture` | 2 | `{ok: false, error, code, label, item?, span?}` |
+| `bob task relate` | 1 | `error {stage: "plan", code, message, details: {label}}` |
+
+`item` is the one-based draft item, and `span` is the relation's
+`{start, end}` byte range in the draft. Both are absent for a template row,
+which is expanded text.
+
 - A label typed with `||` anywhere in the draft is one-off for the whole
-  draft, so neither warning appears for it.
-- When the journal or the catalog cannot be read, the label goes through
-  with a plain warning that it could not be checked.
+  draft, so it neither warns nor refuses.
+- Missing evidence never blocks a link. When the journal or a note cannot be
+  read and nothing else settles the label, it goes through with a plain
+  warning that it could not be checked.
 - Only typed relations are checked. Links written by hand,
   `bob task reconcile`, a recurring task's next occurrence, and meeting
-  notes never warn.
+  notes never warn or refuse.
 - The journal is read once per batch. A label that the journal and the
   config cannot settle is looked up in the last scan. The vault is scanned
   again, at most once, only when a note has changed since.
@@ -3548,7 +3560,8 @@ draft.
 - **Refusals:** id-less source or target (`relate_missing_block_id`,
   because nav prompts for ids first), and every capture refusal code
   unchanged. `question_answer_required` carries `question_close` in
-  `error.details`.
+  `error.details`, and `relation_label_undescribed` carries `label` there
+  ([RV11](#rv11-describing-a-label)).
 - **Capability probe:** `bob task relate --help` exits 0.
 
 ### MD vector index

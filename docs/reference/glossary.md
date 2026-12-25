@@ -2185,6 +2185,8 @@ the source task's 🪢 **LINKS:** line and mirrored on the target task's generat
 (`(💬 mentions)` entries), which are not relations. Add one with Capture `~` / `~~` or the Task Card `l` / `⇧L`
 gestures. A relation is distinct from a Pomodoro [Task Link](#task-link): it never blocks a task,
 counts as a Pomodoro Task Link, or changes its schedule, priority, or freshness.
+A reusable label carries a one-sentence description, required before its first use, while
+a one-off label carries none.
 An unlabelled relation is a plain link, and a plain link and a [Task Dependency Link](#task-dependency-link)
 never join the same task pair in either direction: adding a dependency absorbs the plain
 link, and only an explicit Task Card stage gesture releases a dependency into a plain link.
