@@ -23,7 +23,7 @@ This file is the contract both implementations cite. The Rust side is
 `src/native/freshness/` (`placement.rs`, `state.rs`) with the
 `freshness:` config block in `src/native/config/freshness.rs`; the
 JavaScript mirror is `api.freshness` in bob-ledger-tools (top-level
-api v3, freshness namespace v15; it advertises the `gmailTier`,
+api v3, freshness namespace v16; it advertises the `gmailTier`, `inReviewTier`,
 `recurringTier`, and `checklistStages` capabilities plus the `markUnblockedLine` method). The
 bob-ledger-tools JavaScript tests use the conformance vectors below verbatim.
 
@@ -589,7 +589,8 @@ work. In practice:
   that day. `]a` covers it. The REVIEW lane counts every waiting `[/]` task, due or not,
   so it can be larger than this group.
 - **If Bob cannot tell, the row stays in PENDING.** That covers a missing or damaged
-  agent note and an invalid `agents:` config. With `pending_interval: false` no PENDING
+  agent note and an invalid `agents:` config. In Obsidian it also covers notes that
+  are still loading. With `pending_interval: false` no PENDING
   row is due, so there is no REVIEW group.
 
 The machine name is `in_review`, and every label says REVIEW. `review` is already a group
@@ -706,7 +707,7 @@ Reference conformance compares tag-only #ref and legacy ^ref tasks against an ot
 
 Schema history is historical: schemas 6–12 accepted a project and/or reference cadence, and schemas 7–12 included a REFERENCES tier. Schema 18 adds the REVIEW group (`by_tier.in_review`, `in_review_due`, and per-row `agent`); it breaks readers that expect `pending` to count every due In Progress task. Schema 17 adds the GMAIL group (`by_tier.gmail`, `gmail_due`, and per-row `base_tier` and `mail`); it breaks readers that expect a due email task's `tier` to be its base group. Schema 16 adds checklist stages (`config.pre_stages` / `post_stages`; per-row `stage`, `stage_rank`, `stage_total`; PRE/POST sort by stage). Schema 15 adds per-rung decay limits and lane `decide`. Schema 14 adds `returned_by` / `unblocked_on` for the unblock tickler. Schema 13 removes the reference-specific fields and redistributes those tasks through the ordinary evaluator. Schema 12 re-keyed ref review identity from exact ^ref to the #ref tag; schema 11 added recurring, schema 10 renamed returned to tickler, schema 9 added PRE/POST, schema 8 removed the decay calendar gate, and earlier schemas introduced tracker and project fields. Those historical shapes do not describe current output. The shared seed envelope advances with the schema constant; seed behavior is unchanged.
 
-Bob-ledger-tools keeps top-level api v3 and advances api.freshness.version to 15. The current namespace advertises trackerReview, gmailTier, recurringTier, checklistTiers, `checklistStages`, and `markUnblockedLine`; it no longer advertises referenceReview or refTagIdentity. Queue entries carry `stage`, `stageIndex`, `stageRank`, and `stageTotal`, while `config()` exposes normalized `preStages` and `postStages`. `reviewEntryView()` supplies the same uppercase stage detail to the footer and navigation landing toasts, with a stage-local count only for stages with multiple due rows; a narrow footer drops that count before shortening the stage name. JS writers call `api.freshness.markUnblockedLine` (namespace ≥ v12). When it is missing, they recover without the field and `console.warn`. Since v15 they also carry `baseTier` and, on GMAIL rows, `mail` (`note`, `who`, `turnSince`, `reply`); v14 and earlier have no GMAIL group and keep each email task in its base tier. Namespace v15 has no REVIEW group: its queue, counts, and footer keep each waiting row in PENDING. Public config/count fallbacks match warm snapshots. Navigation may present a REFERENCES entry only when explicitly marked as legacy from a freshness namespace <=10; the new producer never creates one, and the compatibility path preserves old loaded-provider rows until plugin reload.
+Bob-ledger-tools keeps top-level api v3 and advances api.freshness.version to 16. The current namespace advertises trackerReview, gmailTier, inReviewTier, recurringTier, checklistTiers, `checklistStages`, and `markUnblockedLine`; it no longer advertises referenceReview or refTagIdentity. Queue entries carry `stage`, `stageIndex`, `stageRank`, and `stageTotal`, while `config()` exposes normalized `preStages` and `postStages`. `reviewEntryView()` supplies the same uppercase stage detail to the footer and navigation landing toasts, with a stage-local count only for stages with multiple due rows; a narrow footer drops that count before shortening the stage name. JS writers call `api.freshness.markUnblockedLine` (namespace ≥ v12). When it is missing, they recover without the field and `console.warn`. Since v15 they also carry `baseTier` and, on GMAIL rows, `mail` (`note`, `who`, `turnSince`, `reply`); v14 and earlier have no GMAIL group and keep each email task in its base tier. Since v16 REVIEW rows carry `agent` (`note`, `name`, `group`, `since`) and `linkCh`, the UTF-16 column of that agent's link (0 for the line's first), and counts have `inReviewDue`. Agent changes regroup the queue while you walk it. v15 has no REVIEW group: its queue, counts, and footer keep each waiting row in PENDING. Public config/count fallbacks match warm snapshots. Navigation may present a REFERENCES entry only when explicitly marked as legacy from a freshness namespace <=10; the new producer never creates one, and the compatibility path preserves old loaded-provider rows until plugin reload.
 
 Dashboard freshness.reviewModel NEW/ROTTEN chips still project memoized evaluated states onto the existing visible Ready pool. Hidden review-only rows never feed a badge for a section that excludes them. The status bar footer, ]s, and CLI use the full review counts. The desktop walker footer shows its `s` review panel only while `s` is the active bracket walk (a quiet dot on the selector's `s` marks due commitments off-`s`); it shows nonempty groups in walk order with short labels WIP for PENDING, RECUR for RECURRING, and TICKS for TICKLER; it splits TICKLER from ROTTEN so the commitment/upkeep boundary is visible. With nothing due the `s` panel reads `⟳ Review clear` instead of hiding. The desktop footer paints each group and the current tier in that tier's own color, marks the commitments/upkeep boundary with a hairline divider, and drops groups from the end of the walk (marked `…`) when space runs out. Dashboard ROTTEN chips still fold TICKLER plus ROTTEN. Review r/N and TIER i/M are queue positions, not completed-task counts. Jump notices and CLI output use full tier names. `bob walks` reports the same `s` attention fact (commitments > 0); see [Walk attention](walks.md).
 
@@ -2082,7 +2083,9 @@ There is no freshness trial: no ritual change, release, or tuning waits on a tri
   in Obsidian, and bob-navigation-hotkeys 2.122.0 answers its rows by base tier.
 - 2026-12-25: `bob freshness` and `bob walks` gather due PENDING tasks whose agent waits
   on Bryan in REVIEW, between PROJECTS and PENDING (schema 18). The rows, dates, and
-  answers stay the same.
+  answers stay the same. bob-ledger-tools 1.213.0 (freshness namespace v16,
+  `inReviewTier`) shows the group in Obsidian, and bob-navigation-hotkeys 2.131.0
+  walks it.
 
 ## 14. Keep-streak rollout, rollback, and calibration
 
