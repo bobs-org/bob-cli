@@ -24,7 +24,9 @@ use super::{
 use crate::native::{
     gmail::body::inert_single_line,
     note_queue::{
-        dispatch::{task_at, AnchorTask, ClaimTask, RefuseTask, Twin},
+        dispatch::{
+            task_at, AnchorTask, ClaimTask, RefuseTask, Twin, TAKES_EDITS,
+        },
         enqueue::{self, Draft, Enqueued, Route},
         operation::{self, Operation},
         projection::Projection,
@@ -221,6 +223,7 @@ impl Edit<'_> {
             key: request.to_owned(),
             block: Some(report.block_id.clone()),
             operation: Operation::ClaimTask(ClaimTask {
+                version: TAKES_EDITS,
                 before: self.block(before, settings)?,
                 after: self.block(self.after, settings)?,
                 intent_digest: now.digest,

@@ -89,6 +89,14 @@ pub(crate) struct Pickup {
     pub(crate) entry: String,
 }
 
+impl Pickup {
+    /// Whether this row of a Work Log is the entry.
+    pub(crate) fn is_on(&self, line: &str) -> bool {
+        line.contains(self.stamp.as_str())
+            && line.trim_end().ends_with(self.entry.as_str())
+    }
+}
+
 /// The dispatch identity of a claim-mode bind, raw.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct ClaimInput {
@@ -581,10 +589,9 @@ pub(crate) fn link_agent(
         replaced: links.iter().map(|span| span.stem().to_owned()).collect(),
         work_log: None,
     };
-    let is_logged = requests::block_lines(contents, task).iter().any(|line| {
-        line.contains(pickup.stamp.as_str())
-            && line.trim_end().ends_with(pickup.entry.as_str())
-    });
+    let is_logged = requests::block_lines(contents, task)
+        .iter()
+        .any(|line| pickup.is_on(line));
     if is_logged {
         return linked;
     }

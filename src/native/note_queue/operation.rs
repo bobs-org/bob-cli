@@ -35,13 +35,16 @@ const INSERT_READING: &str = "insert_reading";
 /// The types of change this Bob can make.
 pub(super) fn supported() -> BTreeMap<String, Vec<u64>> {
     [
-        EDIT_TASK,
-        ANCHOR_TASK,
-        CLAIM_TASK,
-        REFUSE_TASK,
-        INSERT_READING,
+        (EDIT_TASK, vec![1]),
+        (ANCHOR_TASK, vec![1]),
+        (
+            CLAIM_TASK,
+            vec![dispatch::ASKS_ABOUT_EDITS, dispatch::TAKES_EDITS],
+        ),
+        (REFUSE_TASK, vec![1]),
+        (INSERT_READING, vec![1]),
     ]
-    .map(|kind| (kind.to_string(), vec![1]))
+    .map(|(kind, versions)| (kind.to_string(), versions))
     .into()
 }
 
@@ -81,21 +84,45 @@ pub(super) enum Reading {
 }
 
 impl Operation {
+    pub(super) fn kind(&self) -> &'static str {
+        match self {
+            Self::EditTask(_) => EDIT_TASK,
+            Self::AnchorTask(_) => ANCHOR_TASK,
+            Self::ClaimTask(_) => CLAIM_TASK,
+            Self::RefuseTask(_) => REFUSE_TASK,
+            Self::InsertReading(_) => INSERT_READING,
+        }
+    }
+
+    fn version(&self) -> u64 {
+        match self {
+            Self::ClaimTask(claim) => claim.version,
+            Self::EditTask(_)
+            | Self::AnchorTask(_)
+            | Self::RefuseTask(_)
+            | Self::InsertReading(_) => 1,
+        }
+    }
+
+    /// The same change in a version of its type that this Bob can make.
+    pub(super) fn in_version(mut self, version: u64) -> Self {
+        if let Self::ClaimTask(claim) = &mut self {
+            claim.version = version;
+        }
+        self
+    }
+
     pub(super) fn to_value(&self) -> Value {
-        let (kind, body) = match self {
-            Self::EditTask(edit) => (EDIT_TASK, serde_json::json!(edit)),
-            Self::AnchorTask(anchor) => {
-                (ANCHOR_TASK, serde_json::json!(anchor))
-            }
-            Self::ClaimTask(claim) => (CLAIM_TASK, serde_json::json!(claim)),
-            Self::RefuseTask(refuse) => {
-                (REFUSE_TASK, serde_json::json!(refuse))
-            }
-            Self::InsertReading(insert) => {
-                (INSERT_READING, serde_json::json!(insert))
-            }
+        let body = match self {
+            Self::EditTask(edit) => serde_json::json!(edit),
+            Self::AnchorTask(anchor) => serde_json::json!(anchor),
+            Self::ClaimTask(claim) => serde_json::json!(claim),
+            Self::RefuseTask(refuse) => serde_json::json!(refuse),
+            Self::InsertReading(insert) => serde_json::json!(insert),
         };
-        let mut value = serde_json::json!({"type": kind, "v": 1});
+        let mut value = serde_json::json!({
+            "type": self.kind(), "v": self.version(),
+        });
         if let (Value::Object(all), Value::Object(body)) = (&mut value, body) {
             all.extend(body);
         }
@@ -128,7 +155,7 @@ impl Operation {
             _ => serde_json::from_value(body).map(Self::EditTask),
         };
         match known {
-            Ok(operation) => Reading::Known(operation),
+            Ok(operation) => Reading::Known(operation.in_version(version)),
             Err(error) => Reading::Broken(error.to_string()),
         }
     }

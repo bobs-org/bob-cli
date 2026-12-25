@@ -5,10 +5,12 @@
 //! again, by the same functions, with the block ID, link and time that the
 //! server gave it. The machine that makes it does not claim anything itself.
 //!
-//! What a request asks for is its condition. A task that asks for something
-//! else by now, is closed, or belongs to another machine is left alone, and
-//! so is one that Bob would have to guess. The agent note is only ever
-//! touched to say where a task that moved is now.
+//! A task that is closed or belongs to another machine by now is left alone,
+//! and so is one that Bob would have to guess. What the request asked for is
+//! a condition too, except for a claim. Its agent has been started, and an
+//! edit does not make it another task, so the claim goes onto the task as it
+//! is. Only the first version of a claim still asks. The agent note is only
+//! ever touched to say where a task that moved is now.
 
 use std::path::Path;
 
@@ -94,11 +96,20 @@ pub(in crate::native) struct AnchorTask {
     pub(in crate::native) twin: Twin,
 }
 
+/// The version of a claim that is held when its task asks for something else
+/// by the time it arrives.
+pub(super) const ASKS_ABOUT_EDITS: u64 = 1;
+/// The version that goes onto the task whatever it asks for by then.
+pub(in crate::native) const TAKES_EDITS: u64 = 2;
+
 /// Link an agent on a task's line in place of the request, raise the lane,
 /// and log the pickup.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::native) struct ClaimTask {
+    /// The `v` of the operation. All versions have the same fields.
+    #[serde(skip)]
+    pub(in crate::native) version: u64,
     pub(in crate::native) before: String,
     pub(in crate::native) after: String,
     pub(in crate::native) intent_digest: String,
@@ -411,7 +422,9 @@ fn claimed(
     if !is_linked {
         check_open(change, &found)?;
         check_owner(change, &found)?;
-        check_intent(change, &found, &claim.intent_digest)?;
+        if claim.version < TAKES_EDITS {
+            check_intent(change, &found, &claim.intent_digest)?;
+        }
         if linked != claim.replaces {
             return hold(format!(
                 "The task got another agent before {}'s change arrived.",
@@ -445,6 +458,24 @@ fn claimed(
             .contents
     };
     made(evidence, &found, after, also, false)
+}
+
+/// Whether the task of a claim has the link and the pickup, whatever else was
+/// edited in it before or since.
+pub(super) fn is_claimed(
+    evidence: &Evidence<'_>,
+    record: &ChangeRecord,
+    claim: &ClaimTask,
+) -> bool {
+    let Ok((_, block)) = operation::find(evidence, record) else {
+        return false;
+    };
+    let mut lines = block.excerpt.text.lines();
+    let line = lines.next().unwrap_or_default();
+    let is_linked = agent_link_spans(line, configured_folder())
+        .iter()
+        .any(|span| format!("{}.md", span.note_path()) == claim.agent_note);
+    is_linked && lines.any(|line| claim.pickup.is_on(line))
 }
 
 /// The agent note with its links to the note its task has moved to.

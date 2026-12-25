@@ -72,6 +72,21 @@ impl Fleet {
         }
     }
 
+    /// Have the Mac say what it can make as an older Bob on it would, until
+    /// its next sync.
+    pub(crate) fn mac_can_only_make(&self, operations: Value) {
+        let mac = &self.mac;
+        let mut old = mac.stream("mac").pop().expect("an enrollment");
+        assert_eq!(old["kind"], "enrolled");
+        assert_ne!(old["operations"], operations);
+        old["after"] = json!([old["event"]]);
+        old["event"] = json!("e-older");
+        old["operations"] = operations;
+        mac.append(&old);
+        git_in(&mac.vault, ["commit", "-q", "-am", "an older bob"]);
+        git_in(&mac.vault, ["push", "-q", "origin", "master"]);
+    }
+
     /// The Mac is enrolled, and every clone knows.
     pub(crate) fn enrolled(name: &str) -> Self {
         let fleet = Self::new(name);
@@ -123,7 +138,7 @@ impl Host {
         status["note_queue"].clone()
     }
 
-    fn warnings(&self) -> String {
+    pub(crate) fn warnings(&self) -> String {
         self.status()["warnings"]
             .as_array()
             .expect("warnings")
@@ -270,7 +285,7 @@ fn the_mac_makes_a_change_only_after_its_enrollment_went_round() {
     assert_eq!(
         status["machines"][0]["operations"],
         json!({
-            "anchor_task": [1], "claim_task": [1], "edit_task": [1],
+            "anchor_task": [1], "claim_task": [1, 2], "edit_task": [1],
             "insert_reading": [1], "refuse_task": [1],
         })
     );
@@ -663,21 +678,14 @@ fn a_change_from_a_later_bob_waits_for_an_update() {
 fn an_updated_bob_publishes_what_it_can_do_now() {
     let fleet = Fleet::enrolled("updated");
     let mac = &fleet.mac;
-    let path = ".bob/note-queue/mac.jsonl";
-    // What an older bob would have written.
-    let mut old = mac.stream("mac").remove(0);
-    let now = old["operations"].clone();
-    old["operations"] = json!({"edit_task": [1]});
-    assert_ne!(old["operations"], now);
-    mac.write(path, &format!("{old}\n"));
-    git_in(&mac.vault, ["commit", "-q", "-am", "an older bob"]);
-    git_in(&mac.vault, ["push", "-q", "origin", "master"]);
+    let now = mac.stream("mac")[0]["operations"].clone();
+    fleet.mac_can_only_make(json!({"edit_task": [1]}));
     mac.sync();
     let enrolled = mac.stream("mac");
-    assert_eq!(enrolled.len(), 2);
-    assert_eq!(enrolled[1]["after"], json!([enrolled[0]["event"]]));
-    assert_eq!(enrolled[1]["installation"], enrolled[0]["installation"]);
-    assert_eq!(enrolled[1]["operations"], now);
+    assert_eq!(enrolled.len(), 3);
+    assert_eq!(enrolled[2]["after"], json!([enrolled[1]["event"]]));
+    assert_eq!(enrolled[2]["installation"], enrolled[1]["installation"]);
+    assert_eq!(enrolled[2]["operations"], now);
     assert_eq!(mac.status()["enrollment"], "active");
 
     // The host name follows the network. The machine stays the same.
@@ -958,7 +966,7 @@ fn the_status_panel_names_the_machine_and_what_is_queued() {
     let text = panel(apollo);
     for expected in [
         "note_queue: active\n  enrolled: mac [i-",
-        "can make anchor_task v1, claim_task v1, edit_task v1, insert_reading v1, refuse_task v1\n  pending: 1, oldest from 2026-12-22T09:00:00-05:00\n",
+        "can make anchor_task v1, claim_task v1,2, edit_task v1, insert_reading v1, refuse_task v1\n  pending: 1, oldest from 2026-12-22T09:00:00-05:00\n",
         "    - edit_task from apollo to garden: queued [q-1]\n",
     ] {
         assert!(text.contains(expected), "{expected:?} in\n{text}");

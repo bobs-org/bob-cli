@@ -818,13 +818,118 @@ fn a_dropped_claim_uses_its_request_up() {
     assert_eq!(made.matches("picked up").count(), 1);
 }
 
+/// Which versions the claims queued on this host have.
+fn claim_versions(host: &Host) -> Vec<u64> {
+    host.stream(host.name)
+        .iter()
+        .filter(|event| event["operation"]["type"] == "claim_task")
+        .map(|event| event["operation"]["v"].as_u64().unwrap())
+        .collect()
+}
+
+/// A Mac with a Bob from before the second version of a claim.
+fn with_an_old_mac(fleet: &Fleet) {
+    fleet.mac_can_only_make(json!({
+        "anchor_task": [1], "claim_task": [1], "edit_task": [1],
+        "insert_reading": [1], "refuse_task": [1],
+    }));
+    fleet.athena.sync();
+}
+
+const BEDS_LINE: &str = "- [ ] #task Water the beds #agent ^water-beds\n";
+
 #[test]
-fn an_edit_that_came_first_is_asked_about() {
+fn a_claim_lands_on_a_task_that_was_edited_first() {
     let fleet = fleet("edited");
-    let (mac, athena) = (&fleet.mac, &fleet.athena);
-    let reason = |report: Value| text(only(&report), "reason");
+    let (mac, athena, apollo) = (&fleet.mac, &fleet.athena, &fleet.apollo);
+    let beds = "garden.md#^water-beds";
+    assert_eq!(claim(athena, beds, "bob-7", ONE)["queued"], true);
+    assert_eq!(claim_versions(athena), [2]);
+    let edited = "- [ ] #task Water both beds twice #agent ^water-beds\n\t- [ ] Not at noon\n";
+    mac.write("garden.md", &GARDEN.replace(BEDS_LINE, edited));
+    // Athena hears of the edit first. The task is still its agent's.
+    mac.sync();
+    athena.sync();
+    let record = task(athena, beds);
+    assert_eq!(record["queued"], true);
+    assert_eq!(record["snapshot"]["title"], "Water both beds twice");
+    assert_eq!(record["agent_links"][0]["stem"], "bob-7");
+    assert_eq!(titles(athena), ["Order seed trays", "Rake the path"]);
+    assert_eq!(claim(athena, beds, "bob-7", ONE)["changed"], false);
+
+    athena.sync();
+    mac.sync();
+    let made = "- [/] #task Water both beds twice [[agents/2026/bob-7|🤖 bob-7]] ^water-beds
+\t- [ ] Not at noon
+\t- 🛠️ **WORK LOG**
+\t\t- *2026-12-22 09:00* — 🤖 bob-7 picked up
+";
+    let garden = GARDEN.replace(BEDS_LINE, made);
+    assert_eq!(mac.read("garden.md"), garden);
+    assert!(items(&mac.conflicts()).is_empty());
+    for host in [athena, apollo] {
+        host.sync();
+        assert_eq!(host.read("garden.md"), garden);
+        assert_eq!(host.status()["pending"], 0);
+    }
+    let again = claim(athena, beds, "bob-7", ONE);
+    assert_eq!(again["changed"], false);
+    assert_eq!(again.get("queued"), None);
+    assert_eq!(claim_versions(athena), [2]);
+}
+
+#[test]
+fn an_edit_a_claim_and_a_log_line_all_stay() {
+    let fleet = fleet("all-three");
+    let (mac, athena, apollo) = (&fleet.mac, &fleet.athena, &fleet.apollo);
     claim(athena, "garden.md#^water-beds", "bob-7", ONE);
     athena.sync();
+    let log =
+        "\t- 🛠️ **WORK LOG**\n\t\t- *2026-12-22 08:30* — Filled the can\n";
+    apollo.write(
+        "garden.md",
+        &GARDEN.replace(BEDS_LINE, &format!("{BEDS_LINE}{log}")),
+    );
+    apollo.sync();
+    let edited =
+        "- [ ] #task Water both beds #agent ^water-beds\n\t- Mind the peas\n";
+    mac.write("garden.md", &GARDEN.replace(BEDS_LINE, edited));
+    mac.sync();
+    let made =
+        "- [/] #task Water both beds [[agents/2026/bob-7|🤖 bob-7]] ^water-beds
+\t- Mind the peas
+\t- 🛠️ **WORK LOG**
+\t\t- *2026-12-22 09:00* — 🤖 bob-7 picked up
+\t\t- *2026-12-22 08:30* — Filled the can
+";
+    let garden = GARDEN.replace(BEDS_LINE, made);
+    assert_eq!(mac.read("garden.md"), garden);
+    for host in [mac, athena, apollo] {
+        host.sync();
+        assert_eq!(host.read("garden.md"), garden, "{}", host.name);
+        assert!(items(&host.conflicts()).is_empty(), "{}", host.name);
+    }
+}
+
+/// The Mac is updated while a claim in the old version is on its way.
+#[test]
+fn a_claim_for_an_old_mac_is_queued_once_and_asks_about_an_edit() {
+    let fleet = fleet("old-mac");
+    let (mac, athena) = (&fleet.mac, &fleet.athena);
+    let reason = |report: Value| text(only(&report), "reason");
+    let beds = "garden.md#^water-beds";
+    with_an_old_mac(&fleet);
+    assert_eq!(claim(athena, beds, "bob-7", ONE)["queued"], true);
+    assert_eq!(claim_versions(athena), [1]);
+    assert_eq!(athena.read("garden.md"), GARDEN, "it is never written here");
+    athena.sync();
+    // Updated, it says so first and makes changes with the next sync.
+    mac.sync();
+    athena.sync();
+    assert_eq!(athena.status()["changes"][0]["stage"], "queued");
+    assert_eq!(claim(athena, beds, "bob-7", ONE)["changed"], false);
+    assert_eq!(claim_versions(athena), [1], "both versions are one claim");
+
     let edited = GARDEN.replace("Water the beds", "Water the beds twice");
     mac.write("garden.md", &edited);
     mac.sync();
@@ -832,14 +937,61 @@ fn an_edit_that_came_first_is_asked_about() {
         reason(mac.conflicts()),
         "The task was edited before athena's change arrived."
     );
+    athena.sync();
+    assert_eq!(
+        refused(athena, &claim_args(beds, "bob-7", ONE)),
+        is(PENDING),
+        "nor does a new version of it go around the question"
+    );
+    assert_eq!(claim_versions(athena), [1]);
     // Put back, it can be made after all, and only once.
     mac.write("garden.md", GARDEN);
     resolve(mac, "retry");
     mac.sync();
     let made = mac.read("garden.md");
     assert_eq!(made.matches("bob-7 picked up").count(), 1, "{made}");
+    athena.sync();
+    assert_eq!(claim(athena, beds, "bob-7", ONE)["changed"], false);
+    claim(athena, "garden.md#^rake-path", "bob-8", TWO);
+    assert_eq!(claim_versions(athena), [1, 2]);
+}
+
+/// The Mac went back to an older Bob after the claim was queued.
+#[test]
+fn an_older_mac_leaves_a_new_claim_alone_and_everybody_says_so() {
+    let fleet = fleet("older-mac");
+    let (mac, athena) = (&fleet.mac, &fleet.athena);
+    claim(athena, "garden.md#^water-beds", "bob-7", ONE);
+    athena.sync();
+    git_in(&mac.vault, ["pull", "-q", "--ff-only", "origin", "master"]);
+    with_an_old_mac(&fleet);
+    let status = athena.status();
+    assert_eq!(status["changes"][0]["stage"], "unsupported");
+    assert_eq!(status["changes"][0]["version"], 2);
+    assert_eq!(
+        athena.warnings(),
+        "Bob on mac is too old for 1 change (claim_task version 2); update it there"
+    );
+    assert_eq!(titles(athena), ["Order seed trays", "Rake the path"]);
+    // From now on it gets what it can make.
+    claim(athena, "garden.md#^rake-path", "bob-8", TWO);
+    assert_eq!(claim_versions(athena), [2, 1]);
+    assert_eq!(athena.read("garden.md"), GARDEN);
 
     athena.sync();
+    mac.sync();
+    mac.sync();
+    let made = mac.read("garden.md");
+    assert_eq!(made.matches("picked up").count(), 2, "{made}");
+    assert_eq!(mac.warnings(), "");
+}
+
+#[test]
+fn a_task_that_was_closed_or_deleted_first_is_asked_about() {
+    let fleet = fleet("closed");
+    let (mac, athena) = (&fleet.mac, &fleet.athena);
+    let reason = |report: Value| text(only(&report), "reason");
+    let made = GARDEN.to_string();
     claim(athena, "garden.md#^rake-path", "bob-8", TWO);
     athena.sync();
     let done = made.replace("- [ ] #task Rake", "- [x] #task Rake");

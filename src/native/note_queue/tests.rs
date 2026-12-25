@@ -20,7 +20,7 @@ use crate::native::{
     vault_rewrite::{self, FaultPoint},
 };
 
-const NOON: &str = "2026-12-22T12:00:00-05:00";
+pub(super) const NOON: &str = "2026-12-22T12:00:00-05:00";
 const GARDEN: &str = "# Garden\n\n- [ ] #task Order seed trays ^trays\n\t- Two sizes\n- [ ] #task Water the beds ^beds\n";
 const TRAYS: &str = "- [ ] #task Order seed trays ^trays\n\t- Two sizes";
 const BEDS: &str = "- [ ] #task Water the beds ^beds";
@@ -110,8 +110,19 @@ impl Vault {
         self.publish();
     }
 
-    fn queue(&self) -> Queue {
+    pub(super) fn queue(&self) -> Queue {
         Queue::read(&self.root).unwrap()
+    }
+
+    /// What the enrolled machine would say of itself with another Bob.
+    pub(super) fn say(&self, enrolled: &Enrolled) {
+        conflict_journal::append_to(
+            &self.root,
+            NOTE_QUEUE,
+            &enrolled.host,
+            std::slice::from_ref(enrolled),
+        )
+        .unwrap();
     }
 
     pub(super) fn append(&self, changes: &[Queued]) {
@@ -180,7 +191,7 @@ fn delivered(id: &str, after: &[String]) -> Delivered {
     Delivered::new(id, after, "i-mac", "garden.md", "mac", NOON)
 }
 
-fn enrolled(installation: &str, after: &[&Enrolled]) -> Enrolled {
+pub(super) fn enrolled(installation: &str, after: &[&Enrolled]) -> Enrolled {
     Enrolled::new(
         installation,
         after.iter().map(|it| it.event.clone()).collect(),
@@ -488,31 +499,20 @@ fn a_server_queues_only_what_the_enrolled_machine_ever_knew() {
     let vault = vault();
     let mut old = enrolled("i-mac", &[]);
     old.operations.clear();
-    old.host = "mac".to_string();
-    let write = |enrolled: &Enrolled| {
-        conflict_journal::append_to(
-            &vault.root,
-            NOTE_QUEUE,
-            "mac",
-            std::slice::from_ref(enrolled),
-        )
-        .unwrap();
-    };
-    write(&old);
+    vault.say(&old);
     assert_eq!(vault.route("apollo", "garden.md"), Route::Direct);
-    let mut new = enrolled("i-mac", &[&old]);
-    new.host = "mac".to_string();
-    write(&new);
+    let new = enrolled("i-mac", &[&old]);
+    vault.say(&new);
     assert_eq!(vault.route("apollo", "garden.md"), Route::Queue);
     // Back to an older bob: the change waits, and is not written directly.
     let downgraded = Enrolled::new(
         "i-mac",
         vec![new.event.clone()],
         BTreeMap::new(),
-        "mac",
+        "i-mac",
         NOON,
     );
-    write(&downgraded);
+    vault.say(&downgraded);
     assert_eq!(vault.route("apollo", "garden.md"), Route::Queue);
 }
 

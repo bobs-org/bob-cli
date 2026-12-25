@@ -348,7 +348,9 @@ the sync after that, once it has seen its enrollment on the remote.
   queue. A listed machine cannot enroll, and a machine that is not on the list has no right
   to make changes because of that.
 - A server starts to queue a type of change once an enrolled machine has said that it can make
-  it. Until then it writes the note itself.
+  it. Until then it writes the note itself. It queues the newest
+  [version](#queue-records) which that machine can make, so an older Bob there gets
+  changes it knows.
 - A second machine is refused. `--replace` takes over. When two machines enrolled without
   knowing of each other, neither makes changes until one of them runs `enroll --replace`.
 - A new host name or an updated Bob is published by the next sync. Changes pause for that
@@ -391,10 +393,12 @@ both are there or neither is.
 | --- | --- |
 | The note already has the change | It counts as delivered |
 | The note was saved a moment ago, or the commit failed | The next sync tries again |
-| The type or version is new to this Bob | It stays queued until Bob is updated there |
+| The type or version is new to this Bob | It stays queued until Bob is updated there, and [status](#when-nothing-moves) says so |
 | `agents.writer` is not set on this machine, or its `agents:` settings are wrong | Dispatch changes stay queued until that is fixed |
-| The task is gone, closed, or edited in the same words, or its ID is not unique | It is [held](#held-changes) |
-| A dispatch change, and the task asks for something else, went to another machine, got another agent, or looks the same as a different number of tasks than before | It is held |
+| The task is gone or closed, or its ID is not unique | It is [held](#held-changes) |
+| The same words were edited | An `edit_task` is held |
+| The task asks for something else than before | A claim is made on the task as it is now, and every edited word stays. An anchor, a refusal, and a version 1 claim are held |
+| A dispatch change, and the task went to another machine, got another agent, or looks the same as a different number of tasks than before | It is held |
 | The new block ID of a task for an agent is taken, or the agent note is gone or about another request | It is held |
 | The ID of a new reading task is taken | The task gets another one, and its reference says so in the same commit |
 | A reading task was added in the meantime | That one is taken over |
@@ -442,14 +446,15 @@ skips it.
 
 | Field of `queued` | Meaning |
 | --- | --- |
-| `event` | The change, `q-…`. A server that queues the same change again gets the same ID |
+| `event` | The change, `q-…`. A server that queues the same change again gets the same ID, in any version |
 | `seq` | Counts the changes of this host |
 | `after` | IDs of changes that have to be in the notes first. Every pending change to the same task is one. Among equal tasks without an ID, so is every pending change to any of them |
 | `target` | `path` of the note, and `block`, the task's `^id` without the caret. `block` is null for a refusal under a task without an ID |
 | `operation` | `type`, `v`, and what that version needs |
 
-Every type is at version 1. All but `insert_reading` have `before` and `after`: the task with
-everything under it, as it was and as it should be.
+`claim_task` has versions 1 and 2, and every other type has version 1. All but
+`insert_reading` have `before` and `after`: the task with everything under it, as it was and
+as it should be.
 
 | `type` | What it does | Other fields |
 | --- | --- | --- |
@@ -459,9 +464,19 @@ everything under it, as it was and as it should be.
 | `refuse_task` | Makes `row` the task's only refusal row, or removes the row when `row` is null | `intent_digest`, `twin`, `row` |
 | `insert_reading` | Adds the reading task of a reference under the block ID in `target` | `block`, `reference`, `reading`, `preferred_id`, `is_reopened`, `creates_note` |
 
-The condition of the three for agents is `intent_digest`, [what the task asks for](agents.md#requests).
-They are the same edit again on the task as it is now, with the ID, the link, and the time
-that the server reported.
+The three for agents are the same edit again on the task as it is now, with the ID, the link,
+and the time that the server reported. `intent_digest` is [what the task asked for](agents.md#requests)
+when the change was queued:
+
+- `anchor_task` and `refuse_task` are held when the task asks for something else by now. An
+  anchor needs the text to tell equal tasks apart.
+- `claim_task` version 2 does not look at it. The task is known by its block ID, and its agent
+  has been started, so an edit is no reason to ask. All other conditions stay: the ID is
+  unique, the task is open and still belongs to that server, no other agent was linked, and
+  the agent note is about this request.
+- `claim_task` version 1 has the same fields and is held like the other two. Servers queue it
+  while the enrolled machine knows no newer one. One that is on its way when Bob is updated
+  there stays a version 1 claim.
 
 | Field | Meaning |
 | --- | --- |

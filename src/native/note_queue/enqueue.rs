@@ -11,7 +11,7 @@ use super::{
     event::{self, Target},
     installation,
     operation::{self, Operation},
-    Applier, Queue, Queued, State,
+    Applier, Queue, Queued, State, Streams,
 };
 use crate::native::{
     config, conflict_journal::short_id, conflicts::note_name,
@@ -55,14 +55,8 @@ pub(in crate::native) fn route(
     let servers = config::load_notes_config(&config::config_path())
         .map_err(|error| error.to_string())?
         .servers;
-    let value = operation.to_value();
-    let (kind, version) = operation::kind(&value);
     let is_queueing = servers.iter().any(|server| server == host)
-        && queue
-            .streams
-            .enrolled
-            .iter()
-            .any(|enrolled| enrolled.can_make(kind, version));
+        && version(&queue.streams, operation.kind()).is_some();
     if is_queueing {
         return Ok(Route::Queue);
     }
@@ -84,6 +78,27 @@ pub(in crate::native) fn route(
     })
 }
 
+/// The version in which a change of this type is queued: the newest one that
+/// the enrolled machine can make. A machine that can make none any more has to
+/// be updated anyway, so then it is the newest one that any ever could.
+/// `None` when nobody ever could make such a change.
+fn version(streams: &Streams, kind: &str) -> Option<u64> {
+    let standing = streams.standing();
+    let versions = operation::supported().remove(kind)?;
+    let newest = |known: &dyn Fn(u64) -> bool| {
+        versions.iter().copied().filter(|it| known(*it)).max()
+    };
+    newest(&|version| {
+        !standing.is_empty()
+            && standing.iter().all(|it| it.can_make(kind, version))
+    })
+    .or_else(|| {
+        newest(&|version| {
+            streams.enrolled.iter().any(|it| it.can_make(kind, version))
+        })
+    })
+}
+
 /// A change somebody wants queued.
 pub(in crate::native) struct Draft<'a> {
     /// What makes this change the same one when its writer tries again, such
@@ -93,6 +108,7 @@ pub(in crate::native) struct Draft<'a> {
     /// Changes that have to be in the notes first. Pending changes to the
     /// same task are added, and to one that could be taken for it.
     pub(in crate::native) after: Vec<String>,
+    /// In any version. It is queued in one that can be made.
     pub(in crate::native) operation: Operation,
 }
 
@@ -104,15 +120,15 @@ pub(in crate::native) enum Enqueued {
     Known(Queued),
 }
 
-/// The change as `host` queues it.
+/// The change as `host` queues it. Its ID does not depend on the version, so
+/// trying again after the enrolled machine was updated finds the first one.
 pub(in crate::native) fn enqueue(
     queue: &Queue,
     host: &str,
     ts: &str,
     draft: Draft<'_>,
 ) -> Enqueued {
-    let operation = draft.operation.to_value();
-    let (kind, _) = operation::kind(&operation);
+    let kind = draft.operation.kind();
     let id = short_id("q", &format!("{host} {kind} {}", draft.key));
     let queued = &queue.streams.queued;
     if let Some(known) = queued.iter().find(|change| change.event == id) {
@@ -147,7 +163,11 @@ pub(in crate::native) fn enqueue(
         seq: last.unwrap_or_default() + 1,
         after,
         target: draft.target,
-        operation,
+        operation: match version(&queue.streams, kind) {
+            Some(version) => draft.operation.in_version(version),
+            None => draft.operation,
+        }
+        .to_value(),
     })
 }
 

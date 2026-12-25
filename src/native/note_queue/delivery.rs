@@ -11,6 +11,7 @@ use std::{
 };
 
 use super::{
+    dispatch,
     event::{Delivered, Enrolled},
     installation,
     operation::{self, Operation, Plan},
@@ -639,6 +640,12 @@ fn split_by_effect(
             Some(Operation::InsertReading(insert)) => {
                 reading::is_made(vault, &insert)
             }
+            // It may have gone onto other words than its writer knew.
+            Some(Operation::ClaimTask(claim)) => dispatch::is_claimed(
+                &evidence,
+                &records[&made.change.event],
+                &claim,
+            ),
             _ => evidence.is_settled(&records[&made.change.event]),
         }
     }))

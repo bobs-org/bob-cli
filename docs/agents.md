@@ -929,8 +929,13 @@ bob agents refuse -t garden.md#^water-beds -r 'not open for dispatch' -F 'add Ga
   `dispatch_host` is the server.
 - **Anchor, then claim.** A claim of a task without a block ID queues an anchor
   first.
+- **Edited tasks.** A claim goes onto its task as it is when the enrolled machine
+  syncs, so whatever you edit in the meantime stays and needs no answer. An anchor
+  or a refusal is held after such an edit. So is a claim that was queued while the
+  enrolled machine had a Bob without [`claim_task` version 2](vault-git-sync.md#queue-records).
 - **Retries.** The same command again queues nothing new, before and after the
-  change is made. A claim logs one pickup, with the time of the first try.
+  change is made, and after Bob is updated on the enrolled machine. A claim logs
+  one pickup, with the time of the first try.
 - **By hand.** A bind without `-s claimed` is never queued. It writes the note.
 
 ### Reading what is queued {#queued-reads}
@@ -950,7 +955,7 @@ block ID it was given, and the answer goes straight into the note.
 ### When a change has to wait {#queued-waits}
 
 A queued change can be [held](vault-git-sync.md#held-changes) for an answer, for
-example because somebody edited the task first. Its effect is then not in what the
+example because somebody closed the task first. Its effect is then not in what the
 commands see.
 
 | Situation | What happens |
@@ -963,7 +968,7 @@ commands see.
 | Another claim of the task is still queued | Exit 2 (`request_conflict`), unless `-U` names its agent |
 | The claim was dismissed | `requests` leaves the request out, and the same claim exits 2 (`request_conflict`) |
 
-Once somebody edits what the task asks for, it is a new request and is listed again.
+Once somebody edits what such a task asks for, it is a new request and is listed again.
 When a claimed task has moved to another note, its agent note follows it.
 
 ## JSON {#json}

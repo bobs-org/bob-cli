@@ -7,10 +7,12 @@ use serde_json::{json, Value};
 
 use super::{
     super::{
-        operation::{Operation, Plan},
+        delivery,
+        enqueue::{self, Draft, Enqueued, Route},
+        operation::{self, Operation, Plan},
         projection::Projection,
-        tests::{queued, vault, Vault},
-        Queued, Target,
+        tests::{enrolled, queued, vault, Vault, NOON},
+        Queued, State, Target,
     },
     *,
 };
@@ -73,7 +75,12 @@ const ALONE: Twin = Twin {
 };
 
 fn claim() -> Queued {
+    claim_in(TAKES_EDITS)
+}
+
+fn claim_in(version: u64) -> Queued {
     let operation = Operation::ClaimTask(ClaimTask {
+        version,
         before: format!("{BED} ^weed-bed"),
         after: format!(
             "- [/] #task Weed a bed {LINK} ^weed-bed\n\t- 🛠️ **WORK LOG**\n\t\t- *2026-12-22 09:00* — 🤖 bob-7 picked up"
@@ -204,12 +211,7 @@ fn a_claim_needs_its_own_agent_note_and_an_owner() {
         outcome(&vault, &claim()),
         Err("agents/2026/bob-7 no longer exists.".to_string())
     );
-    let note = |request: &str| {
-        format!(
-            "---\ntype: \"[[agent]]\"\nagent: bob-7\nstate: running\nrequest: {request}\n---\n"
-        )
-    };
-    vault.put(AGENT_NOTE, &note("another"));
+    vault.put(AGENT_NOTE, &agent_note("another"));
     assert_eq!(
         outcome(&vault, &claim()),
         Err("agents/2026/bob-7 is no longer about this request.".to_string())
@@ -236,10 +238,197 @@ fn a_claim_needs_its_own_agent_note_and_an_owner() {
     );
 }
 
+fn agent_note(request: &str) -> String {
+    format!(
+        "---\ntype: \"[[agent]]\"\nagent: bob-7\nrun: {request}\nstate: running\nrequest: {request}\n---\n"
+    )
+}
+
+#[test]
+fn a_claim_takes_an_edit_and_nothing_else() {
+    let edited =
+        "- [ ] #task Weed both beds #agent ^weed-bed\n\t- Mind the peas\n";
+    let with = |text: &str| {
+        let vault = garden(text);
+        vault.put(AGENT_NOTE, &agent_note(ONE));
+        outcome(&vault, &claim())
+    };
+    let made = format!(
+        "- [/] #task Weed both beds {LINK} ^weed-bed\n\t- Mind the peas\n\t- 🛠️ **WORK LOG**\n\t\t- *2026-12-22 09:00* — 🤖 bob-7 picked up\n"
+    );
+    assert_eq!(with(edited), Ok(made.clone()));
+    let vault = garden(&made);
+    assert!(matches!(vault.plan(&claim()), Plan::Done { .. }));
+    // Taking the tag away does not take the agent away.
+    assert_eq!(with(&edited.replace(" #agent", "")), Ok(made));
+
+    let before = "before apollo's change arrived.";
+    for (text, reason) in [
+        (
+            edited.replace("[ ]", "[x]"),
+            format!("The task was completed {before}"),
+        ),
+        (
+            edited.replace("[ ]", "[-]"),
+            format!("The task was cancelled {before}"),
+        ),
+        (
+            edited.replace("#agent", "#agent [[agents/2026/mine|🤖 mine]]"),
+            format!("The task got another agent {before}"),
+        ),
+        (
+            edited.replace(" ^weed-bed", ""),
+            "The task is no longer in garden.".to_string(),
+        ),
+        (
+            format!("{edited}{edited}"),
+            "2 tasks in garden have its ID.".to_string(),
+        ),
+    ] {
+        assert_eq!(with(&text), Err(reason));
+    }
+    let vault = garden(edited);
+    assert_eq!(
+        outcome(&vault, &claim()),
+        Err("agents/2026/bob-7 no longer exists.".to_string())
+    );
+    vault.put(AGENT_NOTE, &agent_note("another"));
+    assert_eq!(
+        outcome(&vault, &claim()),
+        Err("agents/2026/bob-7 is no longer about this request.".to_string())
+    );
+    vault.put(AGENT_NOTE, &agent_note(ONE));
+    assert_eq!(
+        outcome(&vault, &claim_in(ASKS_ABOUT_EDITS)),
+        Err(format!("The task was edited {before}"))
+    );
+    let config = vault.temp.path().join("config.yml");
+    fs::write(&config, "agents:\n  writer: athena\n").unwrap();
+    assert_eq!(
+        outcome(&vault, &claim()),
+        Err(format!("The request went to athena {before}"))
+    );
+    // A version from a later Bob is nothing to ask about.
+    assert_eq!(vault.plan(&claim_in(TAKES_EDITS + 1)), Plan::Newer);
+}
+
+#[test]
+fn a_claim_is_queued_in_a_version_the_enrolled_machine_knows() {
+    let vault = garden(&format!("{BED} ^weed-bed\n"));
+    let Some(operation) = operation::known(&claim()) else {
+        panic!("this Bob knows it");
+    };
+    let machine = |name: &str, after: &[&_], versions: &[u64]| {
+        let mut machine = enrolled(name, after);
+        let nth = vault.queue().streams.enrolled.len();
+        machine.event = format!("e-{nth}");
+        machine
+            .operations
+            .insert("claim_task".to_string(), versions.to_vec());
+        machine
+    };
+    let queue = || {
+        let route = {
+            let state = vault.temp.path().join("apollo");
+            let _guard = crate::native::env::TestEnvGuard::set(&[(
+                "XDG_STATE_HOME",
+                Some(state.as_os_str()),
+            )]);
+            enqueue::route(
+                &vault.root,
+                &vault.queue(),
+                "apollo",
+                "garden.md",
+                &operation,
+            )
+        };
+        assert_eq!(route, Ok(Route::Queue));
+        let draft = Draft {
+            key: ONE,
+            target: claim().target,
+            after: Vec::new(),
+            operation: operation.clone(),
+        };
+        enqueue::enqueue(&vault.queue(), "apollo", NOON, draft)
+    };
+    let new = || match queue() {
+        Enqueued::New(change) => change,
+        Enqueued::Known(change) => panic!("it has {change:?}"),
+    };
+    let version = |change: &Queued| operation::kind(&change.operation).1;
+
+    let old = machine("mac", &[], &[1]);
+    vault.say(&old);
+    let first = new();
+    assert_eq!(version(&first), 1);
+    let updated = machine("mac", &[&old], &[1, 2]);
+    vault.say(&updated);
+    let second = new();
+    assert_eq!(version(&second), 2);
+    assert_eq!(second.event, first.event, "both are one claim");
+    // Back to the older Bob, and then to one that makes no claims at all.
+    let older = machine("mac", &[&updated], &[1]);
+    vault.say(&older);
+    assert_eq!(version(&new()), 1);
+    let oldest = machine("mac", &[&older], &[]);
+    vault.say(&oldest);
+    assert_eq!(version(&new()), 2);
+    // Two that compete: either may win.
+    let mac = machine("mac", &[&oldest], &[1, 2]);
+    vault.say(&mac);
+    let studio = machine("studio", &[], &[1]);
+    vault.say(&studio);
+    assert_eq!(version(&new()), 1);
+
+    // Queued once, it stays as it was queued.
+    vault.append(&[first.clone()]);
+    vault.say(&machine("mac", &[&mac, &studio], &[1, 2]));
+    assert_eq!(queue(), Enqueued::Known(first));
+}
+
+/// The push was rejected, and the merge that followed took the claim out of a
+/// task whose words its writer never knew.
+#[test]
+fn a_claim_that_a_merge_took_out_of_other_words_is_not_forgotten() {
+    let edited = "- [ ] #task Weed both beds #agent ^weed-bed\n";
+    let vault = garden(edited);
+    vault.put(AGENT_NOTE, &agent_note(ONE));
+    vault.enroll();
+    vault.append(&[Queued {
+        after: Vec::new(),
+        ..claim()
+    }]);
+    let made = || delivery::unpublished(&vault.root, &vault.env).unwrap();
+    assert_eq!(delivery::drain(vault.writer()).unwrap().made.len(), 1);
+    assert!(vault.read("garden.md").contains(LINK));
+    let before = made();
+    assert_eq!(before.len(), 1);
+    assert!(delivery::keep(vault.writer(), made()).unwrap().is_empty());
+    // More words change nothing about it.
+    let more = vault.read("garden.md").replace("both beds", "all beds");
+    vault.put("garden.md", &more);
+    vault.commit();
+    assert_eq!(made().len(), 1);
+
+    vault.put("garden.md", edited);
+    vault.commit();
+    assert_eq!(made().len(), 0);
+    let said = delivery::keep(vault.writer(), before).unwrap();
+    assert_eq!(said.len(), 1, "{said:?}");
+    let queue = vault.queue();
+    assert_eq!(queue.changes()[0].1, State::Held);
+}
+
 /// The claim cannot be made, because its agent note is not there. Whatever
 /// became of its task, that task is not asked for a second time.
 #[test]
 fn a_request_is_spoken_for_wherever_it_went() {
+    for version in [ASKS_ABOUT_EDITS, TAKES_EDITS] {
+        is_spoken_for(&claim_in(version));
+    }
+}
+
+fn is_spoken_for(claim: &Queued) {
     let other = "- [ ] #task Mow the lawn #agent ^mow-lawn";
     let edited = "- [ ] #task Weed both beds #agent";
     for (what, garden_text, shed, listed) in [
@@ -263,7 +452,7 @@ fn a_request_is_spoken_for_wherever_it_went() {
     ] {
         let vault = garden(&format!("{garden_text}\n{other}\n"));
         vault.put("shed.md", &format!("# Shed\n\n{shed}\n"));
-        vault.append(&[anchor(ALONE), claim()]);
+        vault.append(&[anchor(ALONE), claim.clone()]);
         let projection = Projection::read(&vault.root, &vault.env).unwrap();
         let scan = scan_requests(
             Notes::with(&vault.root, Some(&projection)),
