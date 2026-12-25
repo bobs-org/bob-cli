@@ -507,9 +507,11 @@ nothing, because there is no agent to show yet.
 
 A missing, not-yet-indexed, or damaged note (no `agent`, `run`, `state`, or
 `evidence`), or a state the plugin does not know, shows a neutral
-`⋯ no status` chip instead of a guess. A closed owner line (`[x]` or `[-]`)
-shows no chip; its link stays. The shape and word carry the state; color only
-tints.
+`⋯ no status` chip instead of a guess. A done owner line (`[x]`) shows no chip.
+A canceled one (`[-]`) shows `◌ stopping` while its dispatch run is unfinished
+([Canceling a task with an agent](reference/plugins/agent-stops.md)) and no chip
+after that. The link stays either way. The shape and word carry the state; color
+only tints.
 
 ## Agent walk {#agent-walk}
 
