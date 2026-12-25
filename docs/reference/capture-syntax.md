@@ -50,7 +50,7 @@ unknown alphabetic options fail. `--` makes `-o` and `--flag` text.
 | [`^route:block-id ~note:id`](#tilde-existing) | Relate an existing owner |
 | [`!` / `!query`](#bang-picker) | **Picker:** choose a task to complete |
 | [`!note:block-id`](#bang-complete) | Complete a task, optionally recording past work with `-T` |
-| [`- answer::`](#bang-answer) | File an answer, optionally under `- root::` |
+| [`- answer::`](#bang-answer) | Answer and close a question |
 | [`+[N]`](#plus-adjust) | Extend today's timed Pomodoro |
 | [`-[N]`](#minus-adjust) | Shorten today's timed Pomodoro |
 | [`++[N]`](#plus-plus-shift) | Shift the session later |
@@ -76,7 +76,7 @@ unknown alphabetic options fail. `--` makes `-o` and `--flag` text.
 | [`@route+block-id`](#plus-child) | Child bullet under a task |
 | [`@route+id %o:<tag>`](#plus-tag-existing) | Tag an existing task |
 | [`@route+id @route+id`](#plus-child-target-run) | Apply capture to a target run |
-| [`@a+x @b+y > @c` / `@a+x @b+y > @c+id` / `@a+x > @c+id#drawer` / `@a+x > @c#section` / `@a+x > @album/record`](#transfer) | Move, merge, or link a reading |
+| [`@a+x @b+y > @c` / `@a+x @b+y > @c+id` / `@a+x > @c+id#drawer` / `@a+x > @c#section` / `@a+x > @album/record`](#transfer) | Move, merge or link |
 | [`T < @a+x @b+y`](#merge-in) | Merge into the new task |
 | [`@route+block-id#drawer`](#plus-child-section) | Child inside a task drawer |
 | [`- #drawer` / `- #Section`](#drawer-bullets) | Drawer, or notebook section under `@nb`/`%n` |
@@ -86,11 +86,11 @@ unknown alphabetic options fail. `--` makes `-o` and `--flag` text.
 | [`%n`](#trailing-hash) | Pomodoro note, or notebook with `@parent^id@` |
 | [`%f` / `%f0`](#percent-fresh) | Fresh Next, or fresh Ready P0 that skips today's walk |
 | [`%s` / `%s<N>`](#percent-schedule) | Schedule N days ahead; checkbox tasks start Blocked |
-| [`%sase:` / `%sase!`](#sase-block) | Set, route (`%sase:machine`), or clear a recipe |
+| [`%sase:` / `%sase!`](#sase-block) | Set or clear a recipe |
 | [`%z<when>`](#percent-snooze) | Snooze until later today |
 | [`%p` / `%p<N>`](#percent-priority) | Set priority and roll scheduled date |
 | [`%o:<tag>`](#percent-tag) | Add a catalog tag |
-| [`%c` / `%c<N>`](#percent-clipboard) | Clipboard, file (`%c!`), expand now (`%c*`), saved clip (`%c:name`) |
+| [`%c` / `%c<N>`](#percent-clipboard) | Clipboard, history or saved clips |
 | [`#<type>`](#hash-type) | Type a task or retype its target |
 
 Draft-local targets (`&-` / `&^id`, `*-` / `*^id`, `~-` / `~^id`, `~~-` / `~~^id`) name same-capture tasks; see [draft-local references](json-capture.md#draft-local-refs).
@@ -298,18 +298,18 @@ Contract: [Command-line options](../capture.md#command-line-options) and
 
 #### Inbox task destinations
 
-For each `inbox_route` candidate, `-i N=note` or `--inbox-route KEY=note`
-moves its top-level task block. `-i N=` keeps one, `-i keep` all unanswered.
-Example for Ready task `^triage` in `mac_inbox.md`.
+Preview a status change for `inbox_route` candidates. Linking Ready
+task `^triage` makes it Next.
 
 ```bash
 bob capture --dry-run -f json -- '@mac_inbox:triage'
 bob capture --dry-run -i 'mac_inbox.md#^triage=work' -- '@mac_inbox:triage'
 ```
 
-The second preview links and moves together. Unanswered candidates stay put.
-New tasks and unchanged blocks offer nothing. Destinations exclude inboxes.
-Stale keys or refused moves abort the batch.
+`-i N=note` or `--inbox-route KEY=note` moves the top-level block outside
+the inboxes. Omit `--dry-run` to commit. Unanswered tasks stay put.
+`-i N=` keeps one, `-i keep` all unanswered. Stale keys or refused
+moves abort the batch.
 
 Contract: [Routing inbox tasks out](../capture.md#routing-inbox-tasks-out).
 
@@ -358,9 +358,9 @@ Contract: [Saving links to your reading queue](../capture.md#saving-links-to-you
 
 ### `URL %l` {#url-listen}
 
-`%l` requests companion audio. The parent can come from `@route`, `-r` or
-`@@route`. [Spotify episodes, Audible books and YouTube videos](../ref.md#url-routing)
-ignore `%l`. Duplicates get no new audio job.
+`%l` requests narration. New jobs require `@route`, `-r` or `@@route`.
+[Supported Spotify, Audible and YouTube links](../ref.md#url-routing) ignore
+`%l`. Duplicates get no new job.
 
 ```bash
 bob capture --dry-run 'https://example.com/article %l @work'
@@ -561,8 +561,9 @@ Contract: [Picking any open task with ':'](../capture.md#picking-any-open-task-w
 
 ### Go To Tasks {#slash-picker}
 
-Mac Capture's `Ctrl-F` searches open tasks (`task_goto`). `-C` selects
-closed tasks. `/fix` is ordinary draft text.
+Mac Capture opens search with `Ctrl-F` (empty draft) or `Ctrl-Shift-F`
+(any draft). `/fix` is ordinary text. CLI `task_goto` searches open
+tasks, or closed tasks with `-C`.
 
 ```bash
 bob capture-complete -g tasks -c 3 -f json -- 'fix'
@@ -572,8 +573,9 @@ Contract: [Go To Tasks](../capture.md#going-to-a-task-with).
 
 ### Go To Notes {#double-slash-picker}
 
-A second `Ctrl-F` searches notes (`note_goto`). `//cash` is ordinary draft text.
-`-A` selects archived notes. Both searches use a UTF-8 byte cursor.
+`Ctrl-F` in task search switches to notes (`note_goto`). `//cash` is
+ordinary text. CLI `-A` selects archived notes. Both commands take
+a UTF-8 byte offset for `-c`.
 
 ```bash
 bob capture-complete -g notes -c 4 -f json -- 'cash'
@@ -635,7 +637,7 @@ bob capture 'Review the intake queue @work^queue &work:prep'
 - [?] #task Review the intake queue [created::2026-10-20] [id:: work__queue] [dependsOn:: work__prep] ^queue
 ```
 
-The managed Depends-On child determines the field.
+Bob derives `dependsOn` from the Depends-On bullet.
 
 ```markdown
 - [?] #task Review the intake queue [created_at:: 2026-10-20T12:00] [created::2026-10-20] [id:: work__queue] [dependsOn:: work__prep] ^queue
@@ -824,11 +826,11 @@ Contract: [Completing tasks with '!'](../capture.md#completing-tasks-with).
 
 `!note:block-id` occupies its own line. Only [questions](#bang-answer)
 accept child bullets. Completion unblocks eligible dependents, retires
-today's Task Links and advances [recurrence](../recurring-tasks.md#done-planning).
+today's open Pomodoro links and advances [recurrence](../recurring-tasks.md#done-planning).
 
 [`-T` / `--took`](../capture.md#recording-a-past-pomodoro-with-took) needs one
 nonrecurring `!` item, one live link under a planned Pomodoro today and no
-running session. `3` records 15 minutes, `0` skips recording.
+running session. `3` records 15 minutes. `0` removes the link without recording time.
 
 ```bash
 bob capture --dry-run -T 3 -- '!work:prep'
@@ -850,9 +852,9 @@ bob capture '!work:prep'
 
 ### `- answer::` {#bang-answer}
 
-`!note:id` [files a complete answer](../questions.md#drafts) and closes the
-question together. `answer::` supplies or replaces the answer. `root::`
-overrides the default root or supplies one for an inbox task.
+`!note:id` [files the answer and closes the question](../questions.md#drafts)
+when the form is complete. `answer::` supplies or replaces the answer.
+`root::` sets the filing destination when needed.
 
 ```text
 !sase_bob:pair
@@ -1365,9 +1367,9 @@ targets  @work+one · @work+two
 
 ### `>` transfer {#transfer}
 
-Quote `>` to prevent shell redirection. One or more `@route+id` sources
-precede the arrow. [Readings](../task-merge.md#readings) sent to notes or
-sections stay open and leave a link.
+Quote the draft to prevent shell redirection. Merges cancel source tasks.
+Sections, records and notebooks receive reference links and leave
+[reading tasks](../task-merge.md#readings) unchanged.
 
 ```bash
 bob capture '@inbox+bench @work+pgdump > @db'
@@ -1382,7 +1384,7 @@ bob capture '@mac_inbox+ws-proto > @dev#future-work'
 ```
 
 ```text { .no-copy title="Shapes" }
-@a+x @b+y > @c        move to an area, project, or inbox
+@a+x @b+y > @c        move to an area (including an inbox area) or an open project (wip or waiting)
 @a+x @b+y > @c+id     merge into a task
 @a+x > @c+id#drawer   merge into a drawer
 @a+x > @c#section     merge into an area, project, or prose section
@@ -1466,10 +1468,9 @@ Contract: [Task Link toggle](../capture.md#task-link-toggle).
 
 ### `@route+block-id!` {#plus-toggle}
 
-Toggle the Pomodoro Task Link. Linking raises Ready and tasks blocked
-only by their own prerequisites to Next. Other Blocked tasks stay unlinked.
-Unlinking preserves the lane. Only Pending can offer `starts after`
-successors when its last link leaves Today.
+Linking promotes Ready to Next. A Blocked task can link as Next if Bob
+can drop its own prerequisites. Unlinking preserves status. Removing
+the last Today link from `[/]` can offer configured successors.
 
 ```bash
 bob capture '@work+outline!'
@@ -1581,10 +1582,10 @@ Contract: [Tags (`%o:`)](../capture.md#tags).
 
 ### `%sase:` / `%sase!` {#sase-block}
 
-A `%sase:` tail or `sase` child fence stores a recipe. `%o:agent` before
-the recipe requests dispatch. With [machines](../capture.md#machine-menu)
-configured, the name touches the colon. A space starts literal recipe text.
-`@route+id %sase!` clears the recipe.
+A `%sase:` tail or `sase` child fence stores a recipe. A configured
+[machine name](../capture.md#machine-menu) goes immediately after the colon.
+A space starts recipe text. Put `%o:agent` before the recipe to request dispatch.
+`@route+id %sase!` clears the recipe unless this would redirect a live request.
 
 ```text
 @work+prep %sase: #plan
@@ -1603,13 +1604,15 @@ Contract: [Directives (`%`)](../capture.md#directives).
 
 ### `%c` / `%c<N>` {#percent-clipboard}
 
-One clip per line. `%c` inserts clipboard content below its line or replaces
-a lone `- %c`. `%c3` includes two history values.
-[`%c!`](../capture.md#clipboard-as-a-file) files text.
+One marker per line. `%c` inserts clipboard content below its line or replaces
+a lone `- %c`. `%c3` adds two history entries.
+[`%c!`](../capture.md#clipboard-as-a-file) saves text as a linked file.
 Editors [expand `%c*`](../capture.md#expand-a-clip-while-you-type) into bullets or
 a [saved clip](../capture.md#saved-clips) (`%c:<name>`) before submission.
-`--clip` adds a marker to an item without clips. `--no-clip` skips live
-reads in previews and refuses live clips on submission. Saved clips work.
+Submitting an unexpanded `%c*` fails with `clip_not_expanded`.
+`--clip` adds a parent marker only to items without clips.
+`--no-clip` skips live reads in previews
+and refuses live clips on submission. Saved clips work.
 Paths import to `img/`, `vid/`, or `file/`. `50%` stays prose.
 
 ```bash

@@ -55,14 +55,14 @@ Contract: [Task type suggestions](../task-types.md#pt13-task-type-suggestions),
 
 | Checkbox | Glyph | Lane name | Tasks type | Who writes it |
 | --- | --- | --- | --- | --- |
-| `[ ]` | ○ | Ready | `TODO` | Default for a new unscheduled task. Alt+N on Next/Pending returns here. |
+| `[ ]` | ○ | Ready | `TODO` | Default for a new unscheduled task. Alt+N on Next or In Progress returns here. |
 | `[*]` | ● | Next | `ON_HOLD` | Linking a Ready task under today's open Pomodoros, or Alt+N commit. Sticky. |
-| `[/]` | ◑ | In Progress, also called Pending or WIP | `IN_PROGRESS` | An `=x` in-progress close outcome, or Obsidian Alt+[ / Alt+]. Sticky. |
+| `[/]` | ◑ | In Progress (WIP) | `IN_PROGRESS` | An in-progress Pomodoro close outcome, or Obsidian Alt+[ / Alt+]. Sticky. |
 | `[?]` | ? | Blocked | `ON_HOLD` | Derived: open Depends-On targets, a future `scheduled` date, or a blocked project. |
 | `[x]` / `[X]` | ✓ | Done | `DONE` | Completion (`!note:id`, `x!`, Obsidian Done). |
 | `[-]` | ⊘ | Cancelled | `CANCELLED` | Cancel gesture. |
 
-Next and Pending do not fall back to Ready when their Task Links disappear.
+Next and In Progress keep their status when their Task Links disappear.
 Only an explicit release (Alt+N, or the Task Card lane row) lowers them.
 Blocked overrides every lane while its reason holds, then recovery returns
 the task to its derived rank.
@@ -104,7 +104,7 @@ Edit the human-owned inputs. Reconciliation and capture project the rest.
 | `unblocked` | `[unblocked:: YYYY-MM-DD]` | Machine WRITE on automatic Blocked → Ready recovery, unless a skip applies. |
 | `repeat` | `[repeat:: every day when done]` | [Rules](../recurring-tasks.md#rules-bob-understands) start with `every`. The first available date in order `due`, `scheduled`, `start` anchors the series. `when done` counts from the close date. Freshness flags PRE/POST checklists missing `when done`. See [recurrence marks](../date-marks.md#recurrence-not-a-date). |
 | `type` | `[type:: NAME]` or `(type:: NAME)` | Overrides inheritance. Bob also reads `theme` in either form. Duplicate or invalid fields restore inheritance and show `repair`. Closed tasks retain the field. |
-| `root` | `[root:: NOTE]` or `(root:: NOTE)` | Attributes work to NOTE, even after closure. Stats ignores and flags duplicate, invalid, missing or ambiguous targets and targets without an area or project. |
+| `root` | `[root:: NOTE]` or `(root:: NOTE)` | Attributes work as if the task lived in NOTE, even after closure. Stats ignores and flags duplicate or invalid fields and missing, ambiguous or unfiled targets. A subproject still counts under its root and triggers a warning. |
 
 Exact `#awaiting_reply` is the Gmail reply-hold tag. Near-misses such as
 `#awaiting_reply_old` never count. Bob inserts it after `#task`, or after
@@ -165,7 +165,8 @@ Other managed children include `❌ **CANCEL LOG**`,
 `🛠️ **WORK LOG**`, `🥀 **ROTTEN LOG**`, `📬 **REOPEN LOG**`.
 
 A task can own one [`sase` fence](../capture.md#sase-recipes).
-`sase @apollo` selects a machine. The task's `#agent` tag requests a run.
+An opener such as `sase @apollo` selects a configured machine.
+The task's `#agent` tag requests a run.
 [Unfinished TODOs](../task-todos.md) can require confirmation.
 
 Contract: [Task dependency links](../task-dependencies.md).
@@ -207,7 +208,7 @@ DST minutes.
 
 | Reading | What it is | Stored as |
 | --- | --- | --- |
-| Lane | Ready / Next / Pending / Blocked / Done / Cancelled | Checkbox symbol (see above). |
+| Status | Ready / Next / In Progress / Blocked / Done / Cancelled | Checkbox symbol (see above). |
 | Freshness | Whether a human has confirmed the task as written, and whether that confirmation is still due | `[fresh::]`, `[refresh::]`, `[keeps::]`, `[unblocked::]`. Never a lane change. |
 | Today | Open tasks with a dedicated Task Link under today's **open** Pomodoros | Computed at read time. The 🍅 mark is display-only. |
 
@@ -224,20 +225,22 @@ Contract: [Today](../plan.md#today),
 [Task freshness](../freshness.md),
 [Review walk](../develop/decisions.md#review-walk-is-tiered).
 
-## Pending {#pending}
+## Review and Pending {#pending}
 
-Visible `[/]` tasks exclude blocked, hidden, future-scheduled, `_templates`
-and `_conflicts` rows. `bob plan` and `bob ready NOTE` count each once.
+`bob plan` counts visible In Progress (`[/]`) tasks across the vault.
+`bob ready NOTE` counts them in one note. Both exclude dependency-blocked
+tasks, `#hide`, future schedules, `_templates` and `_conflicts`.
 
-- [Review](../plan.md#the-review-lane) counts tasks whose linked agent
+- [Review](../plan.md#the-review-lane) counts tasks whose own line links an agent that
   needs input, failed or returned work (default cap 8).
 - Pending counts the rest (default cap 10).
 
-The checkbox stays `[/]`. Dashboard sections exclude Today and `dash.md`.
-Caps only warn. Freshness treats both groups as Pending
+The checkbox stays `[/]`. Dashboard sections also exclude `dash.md`, tasks
+linked to Today and tasks snoozed for today. Caps only warn.
+Freshness treats both groups as Pending
 (`freshness.pending_interval`, default 1 day, `false` disables).
 
-Release (Alt+N) returns Pending to Ready and offers an optional Work Log
+Release (Alt+N) returns In Progress to Ready and offers an optional Work Log
 summary.
 
 Contract: [Lanes (NEXT and PENDING)](../plan.md#lanes-next-and-pending).
@@ -286,8 +289,10 @@ catalog of the whole forest. Areas with valid child areas host descendant
 catalogs. Bob owns only the `> [!areas]` callout.
 Contract: [Areas](../areas.md).
 
-`ready_cap: N` or `ready_cap: off` overrides the per-note Ready cap (default 5).
-`task_refresh: N` overrides the Ready freshness interval for resident tasks.
+`ready_cap: N` (1–999) overrides the per-note Ready cap (default 5).
+`off` or `false` disables it.
+`task_refresh: N` sets the Ready review interval in days for tasks here
+unless the task has its own `refresh` field.
 Areas and projects can set a [clock default](#task-clock-tags-and-note-defaults)
 with `offclock: true` or `false`. Blank or absent values inherit. Invalid
 values resolve on-clock with `note_offclock_invalid`. A type filter can
@@ -307,8 +312,8 @@ note kinds both keys are ignored and reported as `note_offclock_ignored`.
 Optional `project_name_aliases` lists extra capture/ref names for the stem.
 
 Areas and projects accept `agent_instructions` as one string or a list of
-one-line instructions. Tasks inherit them through `parent`. Nearer notes
-win, and the text may be published. See
+one-line instructions. Bob includes instructions from every area and project
+in the task's `parent` chain, nearest first. The text may be published. See
 [Agent instructions](../agents.md#agent-instructions).
 
 ### Task clock tags and note defaults
@@ -465,10 +470,12 @@ Choices accept `label`, `parent`, and `description`; records store keys, not pat
 `index_by` / `index_facets` control subgroups and facets, and
 `prose` names [its note](../records.md#prose-albums).
 
-With `parent: "[[root]]"`, a [root album](../records.md#root-albums) requires
-one scalar field without a default. `area` (`values: area`) links to a
-non-inbox area. `root` (`values: root`) also accepts projects that are
-their own root. Walks group by this field unless overridden.
+With `parent: "[[root]]"`, a [root album](../records.md#root-albums) needs
+exactly one of these fields, marked `required: true`, with a single value
+and no default. Walks group by that field unless overridden.
+
+- `area` (`values: area`) links to a non-inbox area.
+- `root` (`values: root`) also accepts projects that are their own root.
 
 `bob albums sync` repairs `[!records]` indexes, owner `[!albums]` catalogs,
 and record walks in one guarded commit.
@@ -558,7 +565,8 @@ Contract: [Task archive and restore](../task-archive.md).
 
 ### Inbox notes
 
-Inbox files are `inbox.md` and its direct area children. Ordinary capture
+Inbox files are the vault's `inbox.md` and area notes whose `parent` links
+directly to it. Ordinary capture
 defaults to `mac_inbox.md`. Keep tasks default to `gkeep_inbox.md`
 (`gkeep.target`) unless a [`#+name` tag](../gkeep.md#tags) selects an
 area or project. `ready_cap: off` exempts an inbox from the Ready cap.

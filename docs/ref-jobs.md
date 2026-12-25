@@ -20,13 +20,16 @@ pending → clipping → ingested | clipped | already in library | already queue
                   ↘ stuck (the fallback write itself failed)
 ```
 
-The worker tries once. Even a retryable failure triggers fallback.
-`ingested` (human `filed`) means intake filed the PDF and reference note.
-Normally it also wrote the reading task. A server with an enrolled machine
-[queues the reading task](highlights-ref-sync.md#queued-reading-tasks)
-for that machine's next sync. `bob ref show` reports `queued by <host>`
-until the task arrives. When intake
-cannot run, the PDF stays in `xlib/` (`clipped` / queued with a reason)
+The worker tries to clip once. Even a retryable clip failure triggers
+fallback. A later run retries a stuck fallback without clipping again.
+
+`ingested` (shown as `filed`) means intake filed the PDF and reference note.
+Normally it also wrote the reading task. A configured server can
+[queue the reading task](highlights-ref-sync.md#queued-reading-tasks)
+for an enrolled machine to add during vault sync. `bob ref show` reports
+`queued by <host>` while it waits or points to `bob conflicts` if held.
+
+When intake cannot run, the PDF stays in `xlib/` (`clipped` / queued with a reason)
 and a later `bob ref scan -i` files it; the `bob-ref-intake` timer
 drains that queue on athena and apollo. An incomplete ingest leaves the
 PDF in `lib/` without its note (`clipped` with reason `incomplete`); a
@@ -116,10 +119,12 @@ route still files.
 (`schema_version` stays 1; jobs written by an older `bob` omit it and
 the worker uses the source's inbox instead: `capture` →
 `mac_inbox`). `bob ref jobs` shows it as `→ <parent>` on pending and
-clipping rows and as `parent` in `-f json`. A job carries `listen: true`
-only when it will request companion audio. Otherwise the key is absent.
-Spotify episodes, Audible books and YouTube videos ignore `%l`, even
-when the capture preview records `ref.listen: true`.
+clipping rows and as `parent` in `-f json`.
+
+The stored job includes `listen: true` only for a companion audio request.
+`bob ref jobs -f json` omits `listen`. Spotify episodes and short links,
+Audible books and YouTube videos ignore `%l`, even when the capture preview
+records `ref.listen: true`.
 
 `fallback.task_line` is the exact line capture would have written for
 the item with routing off, so its `created` date and `created_at` minute

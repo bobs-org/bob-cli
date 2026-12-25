@@ -7,14 +7,11 @@ tags:
 
 # Drain Google Keep into tasks
 
-Import Keep notes as tasks in `gkeep_inbox.md` or [tag them](../gkeep.md#tags)
-with `#+name` for an area or project. `bob gkeep pull` archives each note only
-after it verifies the current content in the vault. It never deletes notes or
-starts agents.
-
-To send a task to an agent, set up
-[agent sync](launch-an-agent-from-your-phone.md) before pulling. Tag the note
-with `#+name` and end the line with `##`.
+Import Keep notes into `gkeep_inbox.md` or [tag them](../gkeep.md#tags)
+with `#+name` for an area or project. By default, `bob gkeep pull` archives
+verified imports. For agent requests, enable
+[agent sync](launch-an-agent-from-your-phone.md) on every machine before pulling.
+End the task with `#+name ##`. Pull alone never starts agents.
 
 ## Before you start
 
@@ -77,18 +74,16 @@ or `-i REF`. `bob gkeep list -s vault` skips the network.
 bob gkeep pull -d -b /path/to/vault
 ```
 
-The dry run prints the exact Markdown a pull would write and changes
-nothing. It still snapshots Keep, and it downloads each note's pictures to a
-temporary directory to preview their embeds, then discards them. Confirm the
-previewed task text.
+Check the previewed Markdown. The dry run reads Keep, can refresh the
+status cache and downloads pictures temporarily. It imports and archives nothing.
 
 ```bash
 bob gkeep pull -n -b /path/to/vault
 ```
 
-`-n` writes and verifies tasks, then leaves notes in Keep. Open
-`gkeep_inbox.md`, and any other note the report names after `→`, and confirm the
-new checkbox lines.
+`-n` imports tasks and eligible [URL clips](save-link-to-reading-queue.md)
+and leaves the notes in Keep. In Git, Bob commits task imports, pictures
+and receipts. Check the new tasks in the notes named after `→`.
 
 ## 4. Pull and archive
 
@@ -96,13 +91,11 @@ new checkbox lines.
 bob gkeep pull -b /path/to/vault
 ```
 
-Confirm exit 0 and check `bob gkeep` for remaining pinned, shared, or
+This pull archives verified imports and can import new notes too.
+Confirm exit 0. Run `bob gkeep -b /path/to/vault` to check for pinned, shared or
 [agent notes](../gkeep.md#notes-for-agents). Pictures and drawings land in `img/`
 as `- ![[img/YYYYMMDD_HHMMSS_keep.jpg|400]]` bullets under their task; press
-`Z` on one to open it. A Git vault also gets a scoped commit of
-the written notes, their pictures, and import receipts. A URL-only Keep note clips into the
-reading queue during this pull instead of becoming a task; see
-[Save a link to your reading queue](save-link-to-reading-queue.md).
+`Z` on one to open it.
 
 ## See the count in Obsidian
 

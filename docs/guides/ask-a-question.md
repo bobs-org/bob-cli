@@ -20,6 +20,10 @@ ordinary task.
 
 You need three things:
 
+- **The same Bob everywhere.** Update `bob` and the plugins on every computer first. An
+  older `bob` closes a question without asking.
+- **The album.** Add the [answer album frontmatter](../questions.md#answer-album)
+  to `question.md` beside `root.md`.
 - **The switch.** Add the type and the block to
   [Bob's config](../reference/configuration.md):
 
@@ -30,11 +34,6 @@ You need three things:
       type: QUESTION
       album: question
     ```
-
-- **The album.** Use the [answer album frontmatter](../questions.md#answer-album)
-  in `question.md`. Check for `root`, `ask`, and `answer`.
-- **The same Bob everywhere.** Update `bob` and the plugins on every computer first. An
-  older `bob` closes a question without asking.
 
 In Obsidian, turn on **Bob Ledger Tools**, **Bob Navigation Hotkeys**, and **Task Status
 Cycler**.

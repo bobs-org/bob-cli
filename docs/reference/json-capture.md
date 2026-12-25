@@ -5,13 +5,14 @@ description: Machine-readable capture and protocol contracts.
 
 # Capture JSON outputs
 
-In `bob capture -f json`, `captures[]` lists batch items in order.
-The top level repeats the first item or holds the only item.
+On success, `bob capture -f json` puts a single item at the top level.
+For a batch, read `captures[]` in order and count the first item only
+once. Bob repeats it at the top level.
 
 ## Capture and protocol helpers
 
 Parse, complete and rewrite never submit drafts. `capture-rewrite -C` can save a clip.
-ID and name helpers write unless previewed with `-d`.
+ID and name helpers can write notes. `-d` previews their changes.
 
 | Command | Flag | Shape | Version | Contract |
 | --- | --- | --- | --- | --- |
@@ -223,11 +224,11 @@ agent group), and `task_tag_not_applicable` (`@work:prep %o:off`).
 ### SASE block recipes
 
 With `agents.machines` configured,
-`%sase:<machine>` names one exact machine. The parser reports its token as a
+`%sase:<machine>` matches a full name ignoring ASCII case. The parser reports its token as a
 `sase_machine` span with the configured `hue`; the machine's name is removed
 from the payload, along with one separating space. `#`, `%`, `+`, and `{`
-directly after the colon start a recipe payload. A misspelled machine refuses
-with `unknown_sase_machine` and a suggested marker. Capture dry runs report
+directly after the colon start a recipe payload. An unknown machine name
+returns `unknown_sase_machine` and can suggest a correction. Capture dry runs report
 the requested `machine` and include `machine` in `existing_sase_block` when a
 target already has a named recipe.
 `capture-parse` publishes each opaque
@@ -531,8 +532,9 @@ on such a bullet, `owner` is that bullet: `kind: "new_task"`, the new note as
 `route`, and the bullet's `text`. Where a project line can own no relationship,
 `owner` is null and every row is disabled.
 
-An unnamed non-adjacent task needs two `draft_edits` (add `^id`, insert
-reference), applied from highest to lowest original byte offset. The row
+An unnamed target other than the previous task needs two `draft_edits`
+(add `^id`, insert reference). Apply them from highest to lowest original
+byte offset. The row
 includes `final_cursor` and `action_summary`. Bob verifies the edited target
 and avoids IDs used in the note, draft or dangling references. Duplicate
 relationships, cycles, blocking a finished task or an ineligible target
@@ -586,9 +588,9 @@ Contract: [Link to a task in the same capture](../capture.md#draft-task-links).
 
 ### Transfer completion
 
-After `>`, a candidate's [`consequence`](../capture.md#capture-complete-transfers)
-describes the move, merge or link. Album rows have a `continuation` for
-record selection. A new section has `creates: true`.
+After `>`, a candidate's optional [`consequence`](../capture.md#capture-complete-transfers)
+describes the proposed move, merge or link. Album rows have a `continuation` for
+record selection. A proposed new section has `creates: true`.
 
 ### Bank reports {#bank-reports}
 
@@ -824,8 +826,9 @@ Dry runs include these fields. See [Inbox routing](../capture.md#routing-inbox-t
 
 ### Reference jobs
 
-A new URL without a parent returns
+An eligible URL that would queue a job needs a named parent or capture returns
 [`ref_parent_required`](../capture.md#saving-links-to-your-reading-queue).
+Previews omit `ref.job` even with `placement: "queued"`.
 `ref.listen: true` records `%l`. For podcasts, audiobooks and videos,
 `ref.listen_hint` explains why the [job](../ref-jobs.md) skips narration.
 
@@ -839,8 +842,9 @@ matching `-C, --mail-close DIGEST`. See
 ### Question results
 
 [`question_filed`](../questions.md#drafts) reports the action and form,
-including in previews. An unfiled close that needs input returns
-`question_close`. A real attempt fails with `question_answer_required`.
+including in previews. If an answer would remain unfiled, the preview
+returns `question_close`. Submitting that draft fails with
+`question_answer_required` and includes `question_close`.
 In `task_blocks`, the answer line carries `answer.text`. Other lines
 omit `answer`.
 

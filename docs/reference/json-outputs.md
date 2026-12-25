@@ -33,7 +33,7 @@ bob plan -f json -b /path/to/synthetic-vault
 {"ok":true,"schema_version":3,"date":"2026-10-20","daily_file":"2026/20261020.md","status":"ok","caps":{"max_links":…,"max_next":…,"max_pending":…,"max_ready":…,"max_review":…},"today":{"count":0},"today_tasks":[],"today_roots":[],"links":{"count":0,"cap":…,"over":false,"off_clock":0},"next":{"count":0,"cap":…,"over":false},"pending":{"count":0,"cap":…,"over":false},"review":{"count":0,"cap":…,"over":false},"theme_names":[],"entries":[],"warnings":[]}
 ```
 
-The counts in `today_roots` sum to `today.count`. The hue for `@unfiled` is null.
+The sum of `today_roots[].tasks` equals `today.count`. The hue for `@unfiled` is null.
 
 ## Capture and protocol helpers
 
@@ -52,7 +52,7 @@ That page also lists [album](json-capture.md#album-reports),
 | --- | --- | --- | --- | --- |
 | `bob plan` | `-f json` | Date, status, caps, Today tasks and root counts, `next`, `review`, `pending`, `snoozed` forecast and `warnings` | `schema_version: 3` | [Plan](../plan.md#snoozed-forecast) |
 | `bob ready` | `-f json` | `notes[]` with Ready counts and caps, `totals`, `warnings` | `schema_version: 1` | [Ready cap per note](../plan.md#ready-cap-per-note) |
-| `bob ready NOTE` | `-f json` | One `note`, Ready `tasks[]` in line order, and `also` with counts for `next`, `review`, `pending`, `blocked`, and `recurring` | `schema_version: 1` | [Ready worklist](../plan.md#ready-cap-per-note) |
+| `bob ready NOTE` | `-f json` | One `note`, counted Ready `tasks[]` in line order (excludes recurring tasks and `^prj`), and `also` with counts for `next`, `review`, `pending`, `blocked` and `recurring` | `schema_version: 1` | [Ready worklist](../plan.md#ready-cap-per-note) |
 | `bob freshness` and `bob freshness list` | `-f json` | Review queue (`config` stages/limits; per-row `base_tier`/`mail`/`keeps`/`decide`/`stage`/`stage_rank`/`stage_total`) | `schema_version: 17` | [Freshness](../freshness.md) |
 | `bob freshness seed` | `-f json` | Seed dry-run: stamped counts, buckets, skipped | `schema_version: 17` | [Freshness](../freshness.md) |
 | `bob gaps list` | `-f json` | `day_span`, `gaps[]`, `stale_empty` | `schema_version: 1` | [Gap Notes](../gap-notes.md#cli) |
@@ -65,16 +65,17 @@ That page also lists [album](json-capture.md#album-reports),
 | `bob stats show` | `-f json` | Metric details plus `day_spans` | `schema_version: 1` | [Stats](../stats.md), [Gap Time](../gap-time.md) |
 | `bob stats metrics` | `-f json` | Catalog with `gaps`/`coverage` | `schema_version: 1` | [Stats](../stats.md) |
 
-**Counting In Progress tasks.** In `bob plan`, add `review.count` and
-`pending.count`. For one note, add `also.review` and `also.pending`.
-[Review](../plan.md#the-review-lane) counts visible `[/]` tasks whose linked
-agent is waiting for you. If the `agents:` configuration is invalid, `review`
-and `also.review` are `null` and Pending includes all visible `[/]` tasks.
+**Counting In Progress tasks.** [Review](../plan.md#the-review-lane) counts
+visible `[/]` tasks whose own line links an agent waiting for you.
+Pending counts the rest. To count both, add `review.count` and
+`pending.count` in `bob plan`, or `also.review` and `also.pending` in
+`bob ready NOTE`. If Bob cannot load the agent configuration, `review`
+and `also.review` are `null`. Use the Pending count alone in that case.
 The [agent walk](../walks.md#a-agents) can include other checkboxes too.
 
 Freshness schema 17 describes the command response only. On a row with
-`tier: "gmail"`, `base_tier` gives the underlying review group and `mail`
-identifies the thread. Other rows have `mail: null`.
+`tier: "gmail"`, `base_tier` gives the underlying review group and `mail.note`
+identifies the saved mail note. Other rows have `mail: null`.
 
 ## Period notes
 
@@ -347,8 +348,8 @@ The [reference row](../ref.md#json-envelope) also carries `agent` and
 be null. The hosted agent page is separate from the source URL.
 
 While a [reading task is queued](../highlights-ref-sync.md#queued-reading-tasks),
-`task.queued` is `true`. Its `path` and `link` identify the intended destination.
-Bob omits `queued` once the task is in the note. This flag is independent of
+`task.queued` is `true`. `task.path` and `task.link` identify the intended destination.
+Bob omits `task.queued` once the task is in the note. This flag is independent of
 the reference's reading state.
 
 | Command | Flag | Shape | Version | Contract |
@@ -380,7 +381,7 @@ the reference's reading state.
 | `bob gkeep doctor` | `-f json` | Adapter and credential diagnosis | `schema_version: 1` | [Bob Gkeep](../gkeep.md) |
 | `bob gkeep migrate-markers` | `-f json` | Marker-removal plan | `schema_version: 1` | [Bob Gkeep](../gkeep.md) |
 | `bob gkeep migrate-tasks` | `-f json` | Link-repair plan for open tasks | `schema_version: 1` | [Bob Gkeep](../gkeep.md) |
-| `bob gkeep pull` | `-f json` | `target` is the configured inbox. Each entry in `notes[]` reports `state`, `action`, actual task `destination` or null, `written`, and `archive`. Agent notes can have `action: "leave"` or `"archive_only"`. See `summary.agents` for counts by state | `schema_version: 1` | [Keep JSON](../gkeep.md#json-output), [Notes for agents](../gkeep.md#notes-for-agents) |
+| `bob gkeep pull` | `-f json` | `target` is the configured inbox. Each entry in `notes[]` reports `state`, `action`, `written` and `archive`. `destination` names the planned task note, even in a preview. It is null for `leave` and `archive_only`. For a task already handed off, see `handoff.destination`. `summary.agents` counts requests by state | `schema_version: 1` | [Keep JSON](../gkeep.md#json-output), [Notes for agents](../gkeep.md#notes-for-agents) |
 | `bob gkeep status` | `-f json` | Cached pull count, check state, inbox count; `keep.indicator`: `show`, `tone`, `count`, `reason`, `label`, `lines` | `schema_version: 1` | [Keep indicator](../gkeep.md#keep-indicator) |
 | `bob gkeep sync` | `-f json`; `-d` previews | Where each `##` note stands: `handed_over`, `queued`, `launched`, `refused`, `withdrawn`, `waiting`, `held`, `problem`, or `failed`, with its task, agent, or reason and the mark on its title; `skipped` when the run stopped early | `schema_version: 1` | [Keep sync](../gkeep.md#sync) |
 | `bob gmail` and `bob gmail list` | `-f json` (default is `table`) | Saved threads with `turn`/`turn_since` and active body-free `archive_receipts[]` keyed by account/thread; `-a` is the complete offline snapshot. Unsafe receipts are null with `diagnostics[]`, `ok: false`; `-r` adds nullable `new_messages` and `remote_error` | `schema_version: 1` | [List](../gmail.md#list) |

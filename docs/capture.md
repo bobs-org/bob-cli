@@ -2653,24 +2653,28 @@ those bytes stay part of the URL. One optional `<...>` wrapper around the URL
 is still accepted. Exact `URL %l` is a [directive](#directives) like `%c`; `--clip URL` and `-R 'URL %c'` keep the clipboard/task path. A non-URL
 bare `@` and prefixes such as `@sa` remain route completion, and completing a
 claimed `%l` never replaces it (a separate ` @sa` after `URL %l`
-still completes the parent). A new article with `%l` prints
-`queued … · Listen` with `· companion audio requested`. Narration needs a
-configured `highlights.listen_command`. Spotify episodes, Audible books and
-[YouTube videos](highlights-create.md#youtube) ignore `%l` and explain why
-in `ref.listen_hint`. For narrated articles, inline intake files the PDF and MP3
-together, and a queued capture is paired by `bob ref scan -i` or the local
-timer. Unlike an explicit `ref create -L`, the shorthand never
-adds audio to existing captures: a marked duplicate, pending job, or
-library hit queues nothing and shows `no new listen job was queued · to
-attach audio run: bob ref create <URL> -P <parent> -L`.
+still completes the parent).
+
+`· Listen` means Bob saw the marker. A new article shows `would queue` in a
+preview and `queued` on submission, with `· companion audio requested` in
+both cases. Narration needs a configured `highlights.listen_command`.
+Inline intake files the PDF and MP3 together. If intake waits, `bob ref scan -i`
+or the local timer pairs them later.
+
+Spotify episodes and short links, Audible books and
+[YouTube videos](highlights-create.md#youtube) still show `· Listen` but
+ignore `%l`. For a duplicate article, pending job or library hit, `%l`
+queues nothing. Bob suggests `bob ref create <URL> -L` to attach audio,
+including `-P <parent>` when you supplied a parent.
 
 Anything more — an extra word, `#tag`, `%s`, `%p<N>`, `%c`, an operator, a child
 line, task/destination flags beyond `-r`
 (`-s -t -S -c`, `--task-ref`), or a second `@route` — keeps the item a task.
 `-R` also keeps it a task. Hosts without a dot (`http://go/x`, `localhost`),
-IP literals and excluded hosts stay tasks too. For Spotify, Audible and
-YouTube, only [supported episode, book and video links](ref.md#url-routing)
-qualify. A YouTube channel or playlist alone stays a task. An unresolvable
+IP literals and excluded hosts stay tasks too. [Supported links](ref.md#url-routing)
+include Spotify episodes and short links, Audible books and individual YouTube
+videos. The worker resolves Spotify short links and requires an episode.
+A YouTube channel or playlist alone stays a task. An unresolvable
 route fails the item with near-miss hints and the whole batch rolls back; it
 never silently creates a new note. A pasted blank-line-free block in which
 every line is a bare URL splits into one item per line, and each line is then
@@ -2712,13 +2716,15 @@ details above. `placement` is `"queued"` for `not_found`, `legacy`, and
 (no new job). Reference items report `routed: false`, `route: null`,
 `route_label: ""`, and `task_line: ""`, plus an additive `ref` object with
 the classified URL, the library verdict, the canonical `parent: {route,
-label, kind, source, alias}` (including already-known URLs), the staged
-`job`, and the parent `fallback` on queued items. Only a real run that
-queues a new job includes `ref.job`. Previews omit the key.
-`ref.listen: true` records the marker. For `route_hint` values `podcast`,
-`audiobook` and `video`, `ref.listen_hint` explains why the job skips
-narration. For an already known article it gives the explicit
-`bob ref create ... -P ... -L` command. Capture never upgrades an existing job.
+label, kind, source, alias}` (including already-known URLs), and the
+parent `fallback` on queued items. Only a real run that queues a new job
+includes `ref.job`. Previews omit the key even with `placement: "queued"`.
+
+With `%l`, `ref.listen: true` records the marker. For `route_hint` values
+`podcast`, `audiobook` and `video`, `ref.listen_hint` explains why Bob skips
+narration. For an unchanged article it gives the explicit `bob ref create`
+command. Capture never upgrades an existing job.
+
 `bob capture-parse` reports `ref_parent: {token, source}` on `ref` items
 outside `needs` (explicit token, inherited global route, or `mac_inbox`;
 source `explicit|global|default`), and a local route token keeps its ordinary

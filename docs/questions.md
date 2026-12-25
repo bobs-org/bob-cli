@@ -34,9 +34,11 @@ block is broken, in `bob types list` and in captures that read task types. A bro
 
 ### Answer album
 
-The switch above uses `question.md` at the vault root. Its records live in
-`question/`. The album needs a [root field](records.md#root-fields) and
-two text fields. For example, this frontmatter defines all three.
+With `album: question`, Bob reads `question.md` beside the vault's
+`root.md` and files records in `question/`. The album needs three
+single-value fields. The [root field](records.md#root-fields) identifies
+the area or root project. The text fields `ask` and `answer` hold the
+question and its answer. This frontmatter defines all three.
 
 ```yaml
 ---
@@ -63,9 +65,10 @@ record:
 ---
 ```
 
-`bob albums create root` starts an album with an `area` field. A question
-album uses `root` in its place. Only one of the two can appear in a
-[root album](records.md#root-albums).
+[Creating an album](records.md#creating-an-album) with `root` as the parent
+generates an `area` field. For a new question album, replace that field
+with the `root` definition above and add `ask` and `answer`. A
+[root album](records.md#root-albums) cannot use both `area` and `root`.
 
 ## What counts as a question task
 
