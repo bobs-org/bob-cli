@@ -1,7 +1,7 @@
 //! Output composition and task-grouping eligibility.
 use std::io;
 
-use super::super::task_settle::settle_note;
+use super::super::{task_settle::settle_note, task_status_groups::Grouping};
 use super::*;
 
 pub(super) fn compose_outputs(
@@ -83,6 +83,7 @@ pub(super) fn compose_outputs(
     };
 
     let classification = task_group_classification(ctx.settings);
+    let grouping = Grouping::keep(&classification);
     let mut grouped_task_sections = Vec::new();
     let mut grouping_warnings = Vec::new();
     let mut structural_files = BTreeSet::new();
@@ -106,7 +107,7 @@ pub(super) fn compose_outputs(
             &file.relative_path,
             input,
             ctx.today,
-            &classification,
+            &grouping,
             daily_relative,
         );
         grouped_task_sections.extend(

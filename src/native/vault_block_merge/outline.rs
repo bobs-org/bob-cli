@@ -6,7 +6,7 @@
 //! here as they do to every other Bob reader.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     ops::Range,
 };
 
@@ -17,7 +17,7 @@ use crate::native::{
         self, classify_task_child_with_filter_and_gmail_folder,
         ManagedLinkKind, ManagedLogKind, TaskChildKind,
     },
-    task_status_groups::{self, TITLE_ACTIVE, TITLE_BLOCKED, TITLE_CLOSED},
+    task_status_groups, task_status_hooks,
 };
 
 /// Marks a stored line (or indent) that does not start with its container's
@@ -67,6 +67,9 @@ pub(super) enum Role {
     Link(ManagedLinkKind),
     /// A generated status-group heading under a Tasks heading.
     Lane,
+    /// A topic of Bryan's under a Tasks heading that has a lane's title. It
+    /// holds more than the tasks Bob files, so none of it is generated.
+    LaneNamesake,
 }
 
 #[derive(Debug, Clone)]
@@ -176,6 +179,7 @@ impl Outline {
             sections: vec![(0, ROOT)],
             items: HashMap::new(),
             blanks: None,
+            lanes: None,
         };
         builder.build();
         let mut outline = Self {
@@ -303,6 +307,13 @@ struct Builder<'a> {
     items: HashMap<usize, usize>,
     /// Blank lines waiting for the node they precede.
     blanks: Option<Range<usize>>,
+    /// Lines of the lane headings, read when the first candidate comes up.
+    lanes: Option<Lanes>,
+}
+
+struct Lanes {
+    titled: BTreeSet<usize>,
+    owned: BTreeSet<usize>,
 }
 
 impl Builder<'_> {
@@ -418,15 +429,36 @@ impl Builder<'_> {
         }
         let parent = self.sections.last().expect("root section").1;
         let node = self.push(Kind::Section(level), parent, at..at + 1);
-        let lane = [TITLE_ACTIVE, TITLE_BLOCKED, TITLE_CLOSED].contains(&title)
-            && self.sections.iter().any(|(_, open)| {
-                self.nodes[*open].title.eq_ignore_ascii_case("Tasks")
-            });
+        let under_tasks = self.sections.iter().any(|(_, open)| {
+            task_status_groups::is_tasks_title(&self.nodes[*open].title)
+        });
         self.nodes[node].title = title.to_string();
-        if lane {
-            self.nodes[node].role = Role::Lane;
+        if under_tasks {
+            let lanes = self.lanes();
+            self.nodes[node].role = if lanes.owned.contains(&at) {
+                Role::Lane
+            } else if lanes.titled.contains(&at) {
+                Role::LaneNamesake
+            } else {
+                Role::Plain
+            };
         }
         self.sections.push((level, node));
+    }
+
+    fn lanes(&mut self) -> &Lanes {
+        self.lanes.get_or_insert_with(|| {
+            let text = self.lines.join("\n");
+            Lanes {
+                titled: task_status_groups::reserved_group_heading_lines(&text),
+                owned: task_status_groups::owned_group_heading_lines(
+                    &text,
+                    &task_status_hooks::task_group_classification(
+                        self.settings,
+                    ),
+                ),
+            }
+        })
     }
 
     fn classify_item(

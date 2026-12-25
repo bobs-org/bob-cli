@@ -1,0 +1,51 @@
+A topic of the author's with a lane's name is no lane, so deleting it against an edit is a disagreement.
+@@ base
+## Tasks
+
+- [ ] #task Buy a rake ^rake
+
+### Review
+
+Things to look at on Friday.
+
+- [ ] #task Count the pots ^pots
+
+### Next & In Progress
+
+- [/] #task Dig the beds ^beds
+@@ local
+## Tasks
+
+- [ ] #task Buy a rake ^rake
+
+### Next & In Progress
+
+- [/] #task Dig the beds ^beds
+@@ remote
+## Tasks
+
+- [ ] #task Buy a rake ^rake
+
+### Review
+
+Things to look at on Friday evening.
+
+- [ ] #task Count the pots ^pots
+
+### Next & In Progress
+
+- [/] #task Dig the beds ^beds
+@@ merged
+## Tasks
+
+- [ ] #task Buy a rake ^rake
+
+### Review
+
+Things to look at on Friday evening.
+
+### Next & In Progress
+
+- [/] #task Dig the beds ^beds
+@@ set aside
+local Deletion Text "Things to look at on Friday evening."

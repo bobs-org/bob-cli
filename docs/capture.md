@@ -10201,9 +10201,10 @@ Append `#<section-prefix>` or a bare `#` to an `@route` token, as in
 a task. It renders as `- <text> [created::YYYY-MM-DD]` and is placed in a
 non-`Tasks` section whose heading title starts with the prefix (compared case
 insensitively), or any non-`Tasks` section when the marker is a bare `#`. The
-`Next & In Progress`, `Blocked`, and `Done & Canceled` status-group headings
-`bob task reconcile` generates under a `Tasks` heading belong to that Tasks
-section. They are never bullet targets, so `@note#` and `@note#Bl` skip them. The
+status-group headings `bob task reconcile` generates under a `Tasks` heading belong to
+that Tasks section: `Review`, `In Progress`, `Next`, `Next & In Progress`, `Blocked`,
+and `Done & Canceled`. They are never bullet targets, so `@note#` and `@note#Bl` skip
+them. A section with one of these titles anywhere else is a normal target. The
 bob-written `## Notebooks` catalog heading is skipped the same way (see
 [the catalog](notebooks.md#the-catalog)): section completion omits it, and a
 selector that can only mean it (`@note#notebooks`) refuses with
@@ -14231,9 +14232,9 @@ claims, and shadowed aliases); other omissions remain silent. See
 [`docs/projects.md`](projects.md) §"External names (`project_name_aliases`)".
 
 `capture-sections` lists each parsed ATX heading (H1-H6) except a heading
-titled exactly `Tasks` and the generated `Next & In Progress`, `Blocked`, and
-`Done & Canceled` status-group headings below a `Tasks` heading, in document
-order. It ignores headings in YAML
+titled exactly `Tasks` and the generated status-group headings below a `Tasks` heading
+(`Review`, `In Progress`, `Next`, `Next & In Progress`, `Blocked`, and
+`Done & Canceled`), in document order. It ignores headings in YAML
 frontmatter and fenced code blocks. Route input is normalized to lowercase,
 and a missing note successfully returns an empty list. JSON output has `ok`,
 the normalized `route`, `count`, and an ordered `sections` array whose entries

@@ -170,6 +170,28 @@ fn fixtures_merge_as_written() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
 }
 
+/// A merge leaves a note alone that one side had not grouped, so the damage an
+/// older Bob did to separate lanes survives it. The next grouping undoes it.
+#[test]
+fn grouping_repairs_a_merge_with_an_older_engine() {
+    let fixture = fixtures()
+        .into_iter()
+        .find(|fixture| fixture.name == "older_engine_groups_meet_edits")
+        .expect("the fixture exists");
+    let [base, local, remote] =
+        ["base", "local", "remote"].map(|name| fixture.text(name));
+    let merged = merge(base, local, remote, MergePolicy::default())
+        .expect("the note merges");
+    let repaired = task_status_groups::transform(
+        &merged.text,
+        &Grouping::keep(&task_status_hooks::task_group_classification(
+            &SETTINGS,
+        )),
+    );
+    assert_eq!(repaired.warnings, []);
+    assert_eq!(repaired.contents, remote);
+}
+
 /// Naming the machines the other way round changes labels and nothing else.
 #[test]
 fn fixtures_do_not_depend_on_which_side_is_local() {
@@ -684,7 +706,9 @@ impl Garden {
         }
         task_status_groups::transform(
             &text,
-            &task_status_hooks::task_group_classification(&SETTINGS),
+            &Grouping::keep(&task_status_hooks::task_group_classification(
+                &SETTINGS,
+            )),
         )
         .contents
     }

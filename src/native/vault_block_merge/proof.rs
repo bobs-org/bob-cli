@@ -470,9 +470,14 @@ impl Lines {
     fn add(&mut self, node: &Node) {
         // A drawer or log header is not content. Both sides may open the same
         // log while one of them deletes another, which a count cannot tell
-        // from a loss; the entries under the header are counted.
+        // from a loss; the entries under the header are counted. So is
+        // whatever makes a heading with a lane's title an authored one, which
+        // can change on either side while the heading stays the same.
         if node.is_generated()
-            || matches!(node.role, Role::Drawer(_) | Role::Log(_))
+            || matches!(
+                node.role,
+                Role::Drawer(_) | Role::Log(_) | Role::LaneNamesake
+            )
         {
             return;
         }

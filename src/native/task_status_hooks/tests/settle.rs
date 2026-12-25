@@ -1,5 +1,5 @@
 use super::*;
-use crate::native::task_settle::settle_note;
+use crate::native::{task_settle::settle_note, task_status_groups::Grouping};
 
 #[test]
 fn reconcile_composition_matches_pure_settle_for_every_vector() {
@@ -64,7 +64,7 @@ fn reconcile_composition_matches_pure_settle_for_every_vector() {
             &relative_path,
             &input,
             today,
-            &classification,
+            &Grouping::keep(&classification),
             &daily_relative,
         );
         let composed = compose_outputs(

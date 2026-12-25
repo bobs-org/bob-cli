@@ -1,9 +1,18 @@
 //! Pure Markdown transform that groups Tasks-section task blocks by status.
 //!
 //! This module does not read the filesystem, mutate task statuses, resolve
-//! links, or write files. Classification is supplied by the caller.
-//! Integration in a later phase is the first production caller; unit tests
-//! exercise the API until then.
+//! links, or write files. The caller supplies the classification, the lane
+//! layout and what is known about linked agents, in one [`Grouping`].
+//!
+//! A container's generated groups come in two layouts. [`Layout::Joined`]
+//! files Next and In Progress tasks under one heading, and [`Layout::Split`]
+//! gives Review, In Progress and Next a heading each. Both are always read,
+//! whatever [`LayoutChoice`] says to write, so machines that disagree about
+//! the layout never take each other's headings for authored topics.
+//!
+//! An engine that knows only the joined layout does: it reads `### Review` as
+//! a topic and groups inside it. [`owned_group`] accepts exactly that shape,
+//! and the next rewrite puts its tasks back.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -11,6 +20,9 @@ use std::ops::Range;
 
 use super::markdown;
 
+pub(crate) const TITLE_REVIEW: &str = "Review";
+pub(crate) const TITLE_IN_PROGRESS: &str = "In Progress";
+pub(crate) const TITLE_NEXT: &str = "Next";
 pub(crate) const TITLE_ACTIVE: &str = "Next & In Progress";
 pub(crate) const TITLE_BLOCKED: &str = "Blocked";
 pub(crate) const TITLE_CLOSED: &str = "Done & Canceled";
@@ -22,20 +34,102 @@ pub(crate) const TITLE_CLOSED: &str = "Done & Canceled";
 /// one in its slot, and the emitter never writes them.
 const LEGACY_GROUP_MARKER_PREFIX: &str = "bob:task-status-group:v1:";
 
-/// Shared badge-row grammar: the four fixed-order `(emoji, label)` chips.
-/// Both the emitter (`render_badges`) and the recognizer (`is_badge_row`)
-/// iterate this table so the two cannot drift apart.
-const BADGE_CHIPS: [(&str, &str); 4] = [
-    ("⚪", "open"),
-    ("🔵", "next/wip"),
-    ("🔴", "blocked"),
-    ("🟢", "done/canceled"),
+/// One generated count: its emoji, its label, and the group it links to. The
+/// open count belongs to the container itself.
+type BadgeChip = (&'static str, &'static str, Option<GroupKind>);
+
+const JOINED_CHIPS: &[BadgeChip] = &[
+    ("⚪", "open", None),
+    ("🔵", "next/wip", Some(GroupKind::Active)),
+    ("🔴", "blocked", Some(GroupKind::Blocked)),
+    ("🟢", "done/canceled", Some(GroupKind::Closed)),
 ];
+
+const SPLIT_CHIPS: &[BadgeChip] = &[
+    ("⚪", "open", None),
+    ("🔵", "review", Some(GroupKind::Review)),
+    ("🟡", "wip", Some(GroupKind::InProgress)),
+    ("🟢", "next", Some(GroupKind::Next)),
+    ("🔴", "blocked", Some(GroupKind::Blocked)),
+    ("✅", "done/canceled", Some(GroupKind::Closed)),
+];
+
+/// How one container files its started tasks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Layout {
+    /// `Next & In Progress` holds them all.
+    Joined,
+    /// `Review`, `In Progress` and `Next` hold one lane each.
+    Split,
+}
+
+impl Layout {
+    /// The badge row's chips in order. The emitter and the recognizer both
+    /// iterate this table, so the two cannot drift apart. The groups come in
+    /// the same order as their chips.
+    fn chips(self) -> &'static [BadgeChip] {
+        match self {
+            Self::Joined => JOINED_CHIPS,
+            Self::Split => SPLIT_CHIPS,
+        }
+    }
+
+    fn groups(self) -> impl Iterator<Item = GroupKind> {
+        self.chips().iter().filter_map(|(_, _, group)| *group)
+    }
+}
+
+/// Which layout to write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LayoutChoice {
+    /// Each container keeps the layout it has. A split heading or a six-chip
+    /// row of its own means split, and without either it is joined.
+    Keep,
+    /// Every container gets this one.
+    #[cfg_attr(not(test), allow(dead_code))]
+    // For `plan.split_lane_sections`.
+    Use(Layout),
+}
+
+/// Whether an agent linked on a `[/]` task's own line waits on Bryan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))] // Writers answer Unknown so far.
+pub(crate) enum AgentAnswer {
+    Waiting,
+    /// No agent is linked, or every linked one is known not to wait.
+    NotWaiting,
+    /// Bob could not tell. A task under Review stays there, and any other is
+    /// In Progress.
+    Unknown,
+}
+
+/// What the transform needs to know besides the note.
+#[derive(Clone, Copy)]
+pub(crate) struct Grouping<'a> {
+    pub(crate) classification: &'a TaskClassification,
+    pub(crate) layout: LayoutChoice,
+    /// The answer for one task, given its line. Asked only about `[/]` roots
+    /// that go to a split layout.
+    pub(crate) agents: &'a dyn Fn(&str) -> AgentAnswer,
+}
+
+impl<'a> Grouping<'a> {
+    /// Keep every container's layout, and leave tasks where they are when
+    /// only an agent could say otherwise.
+    pub(crate) fn keep(classification: &'a TaskClassification) -> Self {
+        Self {
+            classification,
+            layout: LayoutChoice::Keep,
+            agents: &|_| AgentAnswer::Unknown,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StatusBucket {
     Ready,
-    NextAndInProgress,
+    Next,
+    InProgress,
     Blocked,
     DoneAndCanceled,
     OtherOpen,
@@ -43,53 +137,38 @@ pub(crate) enum StatusBucket {
 }
 
 impl StatusBucket {
-    fn destination(self) -> Destination {
-        match self {
-            Self::NextAndInProgress => Destination::Active,
-            Self::Blocked => Destination::Blocked,
-            Self::DoneAndCanceled => Destination::Closed,
-            Self::Ready | Self::OtherOpen | Self::Unknown => {
-                Destination::Intake
-            }
-        }
-    }
-
     fn is_groupable(self) -> bool {
         !matches!(self, Self::Ready | Self::OtherOpen | Self::Unknown)
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Destination {
-    Intake,
-    Active,
-    Blocked,
-    Closed,
-}
-
-impl Destination {
-    fn group(self) -> Option<GroupKind> {
-        match self {
-            Self::Active => Some(GroupKind::Active),
-            Self::Blocked => Some(GroupKind::Blocked),
-            Self::Closed => Some(GroupKind::Closed),
-            Self::Intake => None,
-        }
-    }
-}
-
+/// A generated group, in the order an engine writes them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum GroupKind {
+    Review,
+    InProgress,
+    Next,
+    /// Next and In Progress in one group, only in the joined layout.
     Active,
     Blocked,
     Closed,
 }
 
 impl GroupKind {
-    const ALL: [Self; 3] = [Self::Active, Self::Blocked, Self::Closed];
+    const ALL: [Self; 6] = [
+        Self::Review,
+        Self::InProgress,
+        Self::Next,
+        Self::Active,
+        Self::Blocked,
+        Self::Closed,
+    ];
 
     fn title(self) -> &'static str {
         match self {
+            Self::Review => TITLE_REVIEW,
+            Self::InProgress => TITLE_IN_PROGRESS,
+            Self::Next => TITLE_NEXT,
             Self::Active => TITLE_ACTIVE,
             Self::Blocked => TITLE_BLOCKED,
             Self::Closed => TITLE_CLOSED,
@@ -108,6 +187,18 @@ impl GroupKind {
             _ => None,
         }
     }
+
+    /// Whether only the split layout has this group.
+    fn is_split(self) -> bool {
+        matches!(self, Self::Review | Self::InProgress | Self::Next)
+    }
+}
+
+/// Whether `title` names a lane that only the split layout has. Unlike
+/// `Next & In Progress`, these are ordinary words, so they name a lane only
+/// below a Tasks heading ([`is_tasks_title`]).
+pub(crate) fn is_split_lane_title(title: &str) -> bool {
+    GroupKind::from_title(title).is_some_and(GroupKind::is_split)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -181,11 +272,24 @@ pub(crate) struct GroupedSection {
     pub original_heading_line: usize,
     pub heading_ancestry: Vec<String>,
     pub open: usize,
+    /// All started tasks, whichever groups hold them.
     pub next_and_in_progress: usize,
+    /// The same tasks by lane. `None` in the joined layout, which does not
+    /// tell them apart.
+    #[cfg_attr(not(test), allow(dead_code))] // For reconcile's JSON.
+    pub lanes: Option<LaneCounts>,
     pub blocked: usize,
     pub done_and_canceled: usize,
     pub moved_block_count: usize,
     pub moved_blocks: Vec<MovedBlock>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))] // For reconcile's JSON.
+pub(crate) struct LaneCounts {
+    pub review: usize,
+    pub in_progress: usize,
+    pub next: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -197,6 +301,9 @@ pub(crate) struct MovedBlock {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DestinationLabel {
     Intake,
+    Review,
+    InProgress,
+    Next,
     NextAndInProgress,
     Blocked,
     DoneAndCanceled,
@@ -206,6 +313,9 @@ impl DestinationLabel {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Intake => "intake",
+            Self::Review => "review",
+            Self::InProgress => "in_progress",
+            Self::Next => "next",
             Self::NextAndInProgress => "next_and_in_progress",
             Self::Blocked => "blocked",
             Self::DoneAndCanceled => "done_and_canceled",
@@ -213,13 +323,16 @@ impl DestinationLabel {
     }
 }
 
-impl Destination {
-    fn label(self) -> DestinationLabel {
-        match self {
-            Self::Intake => DestinationLabel::Intake,
-            Self::Active => DestinationLabel::NextAndInProgress,
-            Self::Blocked => DestinationLabel::Blocked,
-            Self::Closed => DestinationLabel::DoneAndCanceled,
+impl From<Option<GroupKind>> for DestinationLabel {
+    fn from(group: Option<GroupKind>) -> Self {
+        match group {
+            None => Self::Intake,
+            Some(GroupKind::Review) => Self::Review,
+            Some(GroupKind::InProgress) => Self::InProgress,
+            Some(GroupKind::Next) => Self::Next,
+            Some(GroupKind::Active) => Self::NextAndInProgress,
+            Some(GroupKind::Blocked) => Self::Blocked,
+            Some(GroupKind::Closed) => Self::DoneAndCanceled,
         }
     }
 }
@@ -262,7 +375,8 @@ impl TaskClassification {
         if matches!(
             bucket,
             StatusBucket::Ready
-                | StatusBucket::NextAndInProgress
+                | StatusBucket::Next
+                | StatusBucket::InProgress
                 | StatusBucket::Blocked
                 | StatusBucket::OtherOpen
         ) {
@@ -277,8 +391,8 @@ impl TaskClassification {
     fn standard(global_filter: impl Into<String>) -> Self {
         Self::new(global_filter)
             .with_symbol(' ', StatusBucket::Ready)
-            .with_symbol('*', StatusBucket::NextAndInProgress)
-            .with_symbol('/', StatusBucket::NextAndInProgress)
+            .with_symbol('*', StatusBucket::Next)
+            .with_symbol('/', StatusBucket::InProgress)
             .with_symbol('?', StatusBucket::Blocked)
             .with_symbol('x', StatusBucket::DoneAndCanceled)
             .with_symbol('X', StatusBucket::DoneAndCanceled)
@@ -304,8 +418,10 @@ impl TaskClassification {
             ) {
                 classification.open_statuses.insert(symbol);
             }
-            let bucket = if symbol == next_symbol || symbol == wip_symbol {
-                StatusBucket::NextAndInProgress
+            let bucket = if symbol == next_symbol {
+                StatusBucket::Next
+            } else if symbol == wip_symbol {
+                StatusBucket::InProgress
             } else if symbol == blocked_symbol {
                 StatusBucket::Blocked
             } else if symbol == ready_symbol {
@@ -328,8 +444,8 @@ impl TaskClassification {
             .entry('X')
             .or_insert(StatusBucket::DoneAndCanceled);
         for (symbol, bucket) in [
-            (next_symbol, StatusBucket::NextAndInProgress),
-            (wip_symbol, StatusBucket::NextAndInProgress),
+            (next_symbol, StatusBucket::Next),
+            (wip_symbol, StatusBucket::InProgress),
             (blocked_symbol, StatusBucket::Blocked),
             (ready_symbol, StatusBucket::Ready),
         ] {
@@ -371,9 +487,8 @@ impl TaskClassification {
 }
 
 /// Zero-based line indexes of the status-group headings the reconciler
-/// reserves: a `Next & In Progress`, `Blocked`, or `Done & Canceled` heading
-/// anywhere below a `Tasks` heading. Capture never offers or targets them as
-/// bullet sections.
+/// reserves: a heading with a group title of either layout, anywhere below a
+/// `Tasks` heading. Capture never offers or targets them as bullet sections.
 pub(crate) fn reserved_group_heading_lines(contents: &str) -> BTreeSet<usize> {
     let lines = source_lines(contents);
     if lines.is_empty() {
@@ -404,9 +519,59 @@ fn collect_reserved_group_heading_lines(
     }
 }
 
-pub(crate) fn transform(
+/// Zero-based line indexes of the group headings that are Bob's to rewrite:
+/// a group title below a `Tasks` heading, with only the content Bob files
+/// there. A topic that happens to have a group's title and holds anything
+/// else is authored, and is not listed.
+pub(crate) fn owned_group_heading_lines(
     contents: &str,
     classification: &TaskClassification,
+) -> BTreeSet<usize> {
+    let lines = source_lines(contents);
+    let heading_mask = heading_mask(&lines);
+    let flats = discover_headings(&lines, &heading_mask);
+    let tree = build_tree(contents.len(), flats);
+    let ctx = TransformCtx {
+        contents,
+        lines: &lines,
+        mask: &heading_mask,
+        grouping: &Grouping::keep(classification),
+    };
+    let mut owned = BTreeSet::new();
+    collect_owned_group_heading_lines(&tree, false, &ctx, &mut owned);
+    owned
+}
+
+fn collect_owned_group_heading_lines(
+    nodes: &[HeadingNode],
+    under_tasks: bool,
+    ctx: &TransformCtx<'_>,
+    owned: &mut BTreeSet<usize>,
+) {
+    for node in nodes {
+        match GroupKind::from_title(&node.title).filter(|_| under_tasks) {
+            Some(kind) => {
+                if let Ok(group) = owned_group(node, kind, ctx) {
+                    owned.extend(
+                        std::iter::once(&group)
+                            .chain(&group.nested)
+                            .map(|group| group.node.heading_line - 1),
+                    );
+                }
+            }
+            None => collect_owned_group_heading_lines(
+                &node.children,
+                under_tasks || is_tasks_title(&node.title),
+                ctx,
+                owned,
+            ),
+        }
+    }
+}
+
+pub(crate) fn transform(
+    contents: &str,
+    grouping: &Grouping<'_>,
 ) -> TransformOutput {
     let lines = source_lines(contents);
     if lines.is_empty() {
@@ -429,7 +594,7 @@ pub(crate) fn transform(
         contents,
         lines: &lines,
         mask: &heading_mask,
-        classification,
+        grouping,
     };
     visit_tasks_roots(
         &tree,
@@ -459,7 +624,7 @@ struct TransformCtx<'a> {
     contents: &'a str,
     lines: &'a [SourceLine<'a>],
     mask: &'a BTreeSet<usize>,
-    classification: &'a TaskClassification,
+    grouping: &'a Grouping<'a>,
 }
 
 fn visit_tasks_roots(
@@ -565,7 +730,11 @@ fn rewrite_container(
         };
     }
 
-    let plan = grouping_plan(&parsed);
+    let layout = match ctx.grouping.layout {
+        LayoutChoice::Use(layout) => layout,
+        LayoutChoice::Keep => parsed.layout(),
+    };
+    let plan = grouping_plan(&parsed, layout, ctx.grouping.agents);
     let body = emit_grouped_body(
         node,
         ctx.contents,
@@ -586,9 +755,22 @@ fn rewrite_container(
                 original_heading_line: node.heading_line,
                 heading_ancestry: node.ancestry.clone(),
                 open: plan.open_count,
-                next_and_in_progress: plan.counts[0],
-                blocked: plan.counts[1],
-                done_and_canceled: plan.counts[2],
+                next_and_in_progress: [
+                    GroupKind::Review,
+                    GroupKind::InProgress,
+                    GroupKind::Next,
+                    GroupKind::Active,
+                ]
+                .map(|kind| plan.count(kind))
+                .iter()
+                .sum(),
+                lanes: (layout == Layout::Split).then(|| LaneCounts {
+                    review: plan.count(GroupKind::Review),
+                    in_progress: plan.count(GroupKind::InProgress),
+                    next: plan.count(GroupKind::Next),
+                }),
+                blocked: plan.count(GroupKind::Blocked),
+                done_and_canceled: plan.count(GroupKind::Closed),
                 moved_block_count: plan.moved_blocks.len(),
                 moved_blocks: plan.moved_blocks.clone(),
             },
@@ -664,21 +846,30 @@ impl<'a> ClassifiedChildren<'a> {
             | ClassifiedChild::NestedTasks(node) => {
                 node.heading_span.start == child.heading_span.start
             }
-            ClassifiedChild::Group { .. } => false,
+            ClassifiedChild::Group(_) => false,
         })
     }
 
     fn has_groups(&self) -> bool {
         self.items
             .iter()
-            .any(|item| matches!(item, ClassifiedChild::Group { .. }))
+            .any(|item| matches!(item, ClassifiedChild::Group(_)))
+    }
+
+    fn groups(&self) -> impl Iterator<Item = &OwnedGroup<'a>> {
+        self.items.iter().filter_map(|item| match item {
+            ClassifiedChild::Group(group) => Some(group),
+            ClassifiedChild::Authored(_) | ClassifiedChild::NestedTasks(_) => {
+                None
+            }
+        })
     }
 
     fn authored(&self) -> impl Iterator<Item = &'a HeadingNode> + '_ {
         self.items.iter().filter_map(|item| match item {
             ClassifiedChild::Authored(node)
             | ClassifiedChild::NestedTasks(node) => Some(*node),
-            ClassifiedChild::Group { .. } => None,
+            ClassifiedChild::Group(_) => None,
         })
     }
 }
@@ -686,10 +877,51 @@ impl<'a> ClassifiedChildren<'a> {
 enum ClassifiedChild<'a> {
     Authored(&'a HeadingNode),
     NestedTasks(&'a HeadingNode),
-    Group {
-        kind: GroupKind,
-        node: &'a HeadingNode,
-    },
+    Group(OwnedGroup<'a>),
+}
+
+/// A generated group that holds only what Bob files there.
+struct OwnedGroup<'a> {
+    kind: GroupKind,
+    node: &'a HeadingNode,
+    /// Groups that an engine without the split layout made in here.
+    nested: Vec<OwnedGroup<'a>>,
+}
+
+/// Read the group under a heading with a group's title, or say why Bob may
+/// not rewrite it.
+fn owned_group<'a>(
+    node: &'a HeadingNode,
+    kind: GroupKind,
+    ctx: &TransformCtx<'_>,
+) -> Result<OwnedGroup<'a>, GroupingSkipCode> {
+    let mut nested: Vec<OwnedGroup<'a>> = Vec::new();
+    for child in &node.children {
+        let inner = GroupKind::from_title(&child.title)
+            .filter(|inner| kind.is_split() && !inner.is_split())
+            .ok_or(GroupingSkipCode::AuthoredHeadingInGroup)?;
+        if nested.iter().any(|group| group.kind == inner) {
+            return Err(GroupingSkipCode::DuplicateGroupHeading);
+        }
+        nested.push(owned_group(child, inner, ctx)?);
+    }
+    match group_marker_state(node, ctx.lines) {
+        MarkerState::Valid | MarkerState::Missing => {}
+        MarkerState::Mismatch => {
+            return Err(GroupingSkipCode::RenamedMarkedHeading);
+        }
+        MarkerState::Malformed => {
+            return Err(GroupingSkipCode::MalformedOwnership);
+        }
+    }
+    let body = group_body(node, ctx.lines);
+    if badge_row_in_span(ctx.lines, body.clone()) {
+        return Err(GroupingSkipCode::MisplacedBadgeRow);
+    }
+    if !holds_only_movable_tasks(node, body, ctx) {
+        return Err(GroupingSkipCode::OwnershipCollision);
+    }
+    Ok(OwnedGroup { kind, node, nested })
 }
 
 fn classify_children<'a>(
@@ -699,7 +931,7 @@ fn classify_children<'a>(
     let mut items = Vec::new();
     let mut fail = None;
     let warnings = Vec::new();
-    let mut seen_groups = BTreeMap::new();
+    let mut seen_groups = BTreeSet::new();
 
     if let Some(code) = stray_marker_in_exclusive(node, ctx.lines) {
         fail = Some(code);
@@ -712,46 +944,20 @@ fn classify_children<'a>(
         }
 
         if let Some(kind) = GroupKind::from_title(&child.title) {
-            let misplaced_here =
-                badge_row_in_span(ctx.lines, child.body_span.clone());
-            if misplaced_here {
-                fail = Some(GroupingSkipCode::MisplacedBadgeRow);
-            }
-            if !child.children.is_empty() {
-                fail = Some(GroupingSkipCode::AuthoredHeadingInGroup);
-                continue;
-            }
-            match group_marker_state(child, ctx.lines) {
-                MarkerState::Valid(found) if found != kind => {
-                    fail = Some(GroupingSkipCode::RenamedMarkedHeading);
-                }
-                MarkerState::Mismatch => {
-                    fail = Some(GroupingSkipCode::RenamedMarkedHeading);
-                }
-                MarkerState::Malformed => {
-                    fail = Some(GroupingSkipCode::MalformedOwnership);
-                }
-                MarkerState::Valid(_) | MarkerState::Missing => {
-                    if adoptable_group_body(child, ctx) {
-                        if seen_groups
-                            .insert(kind, child.heading_line)
-                            .is_some()
-                        {
-                            fail =
-                                Some(GroupingSkipCode::DuplicateGroupHeading);
-                        }
-                        items
-                            .push(ClassifiedChild::Group { kind, node: child });
-                    } else if !misplaced_here {
-                        fail = Some(GroupingSkipCode::OwnershipCollision);
+            match owned_group(child, kind, ctx) {
+                Ok(group) => {
+                    if !seen_groups.insert(kind) {
+                        fail = Some(GroupingSkipCode::DuplicateGroupHeading);
                     }
+                    items.push(ClassifiedChild::Group(group));
                 }
+                Err(code) => fail = Some(code),
             }
             continue;
         }
 
         match group_marker_state(child, ctx.lines) {
-            MarkerState::Valid(_)
+            MarkerState::Valid
             | MarkerState::Mismatch
             | MarkerState::Malformed => {
                 fail = Some(GroupingSkipCode::RenamedMarkedHeading);
@@ -774,6 +980,7 @@ mod parse;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use emit::is_tasks_title;
 use emit::*;
 use parse::*;
 pub(crate) use parse::{is_badge_row, is_legacy_badge_marker};

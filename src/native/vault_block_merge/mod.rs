@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     note_tasks::NoteTaskSettings,
-    task_status_groups::{self, TaskClassification},
+    task_status_groups::{self, Grouping, TaskClassification},
     task_status_hooks,
 };
 
@@ -303,6 +303,10 @@ struct Regrouping {
 }
 
 /// `None` when the note is grouped already, or has nothing to group.
+///
+/// A merge asks neither the config nor the agents. Every container keeps its
+/// layout and every task its lane, so both machines rebuild the same note, and
+/// the next reconcile files what an agent's return moved.
 fn regrouping(text: &str, settings: &NoteTaskSettings) -> Option<Regrouping> {
     regrouping_with(
         text,
@@ -314,7 +318,8 @@ fn regrouping_with(
     text: &str,
     classification: &TaskClassification,
 ) -> Option<Regrouping> {
-    let rebuilt = task_status_groups::transform(text, classification);
+    let rebuilt =
+        task_status_groups::transform(text, &Grouping::keep(classification));
     rebuilt.changed.then(|| Regrouping {
         moves_nothing: rebuilt.warnings.is_empty()
             && rebuilt

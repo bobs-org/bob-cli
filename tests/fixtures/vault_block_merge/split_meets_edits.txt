@@ -1,0 +1,89 @@
+One side gives each lane its own heading while the other edits, closes and adds tasks.
+@@ base
+## Tasks
+[`⚪ 1 open`](#Tasks) · [`🔵 3 next/wip`](#Tasks#Next%20&%20In%20Progress) · [`🔴 1 blocked`](#Tasks#Blocked) · `🟢 0 done/canceled`
+
+- [ ] #task Buy a rake ^rake
+
+### Next & In Progress
+
+- [/] #task Mend the gate [[agents/2026/gate-1|🤖 gate-1]] ^gate
+	- Use the long nails
+- [/] #task Dig the beds ^beds
+- [*] #task Order seeds ^seeds
+	- Two packets
+
+### Blocked
+
+- [?] #task Fit the hose ^hose
+@@ local
+## Tasks
+[`⚪ 1 open`](#Tasks) · [`🔵 1 review`](#Tasks#Review) · [`🟡 1 wip`](#Tasks#In%20Progress) · [`🟢 1 next`](#Tasks#Next) · [`🔴 1 blocked`](#Tasks#Blocked) · `✅ 0 done/canceled`
+
+- [ ] #task Buy a rake ^rake
+
+### Review
+
+- [/] #task Mend the gate [[agents/2026/gate-1|🤖 gate-1]] ^gate
+	- Use the long nails
+
+### In Progress
+
+- [/] #task Dig the beds ^beds
+
+### Next
+
+- [*] #task Order seeds ^seeds
+	- Two packets
+
+### Blocked
+
+- [?] #task Fit the hose ^hose
+@@ remote
+## Tasks
+[`⚪ 1 open`](#Tasks) · [`🔵 3 next/wip`](#Tasks#Next%20&%20In%20Progress) · [`🔴 1 blocked`](#Tasks#Blocked) · [`🟢 1 done/canceled`](#Tasks#Done%20&%20Canceled)
+
+- [ ] #task Buy a rake ^rake
+
+### Next & In Progress
+
+- [/] #task Mend the gate [[agents/2026/gate-1|🤖 gate-1]] ^gate
+	- Use the long nails
+	- And two hinges
+- [*] #task Order bean seeds ^seeds
+	- Three packets
+- [*] #task Sharpen the shears ^shears
+
+### Blocked
+
+- [?] #task Fit the hose ^hose
+
+### Done & Canceled
+
+- [x] #task Dig the beds [completion:: 2026-12-20] ^beds
+@@ merged
+## Tasks
+[`⚪ 1 open`](#Tasks) · [`🔵 1 review`](#Tasks#Review) · `🟡 0 wip` · [`🟢 2 next`](#Tasks#Next) · [`🔴 1 blocked`](#Tasks#Blocked) · [`✅ 1 done/canceled`](#Tasks#Done%20&%20Canceled)
+
+- [ ] #task Buy a rake ^rake
+
+### Review
+
+- [/] #task Mend the gate [[agents/2026/gate-1|🤖 gate-1]] ^gate
+	- Use the long nails
+	- And two hinges
+
+### Next
+
+- [*] #task Order bean seeds ^seeds
+	- Three packets
+- [*] #task Sharpen the shears ^shears
+
+### Blocked
+
+- [?] #task Fit the hose ^hose
+
+### Done & Canceled
+
+- [x] #task Dig the beds [completion:: 2026-12-20] ^beds
+@@ set aside

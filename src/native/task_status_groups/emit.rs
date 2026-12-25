@@ -2,102 +2,116 @@
 use super::*;
 
 pub(super) struct GroupingPlan<'a> {
+    pub(super) layout: Layout,
     pub(super) intake_staying: Vec<DirectPiece<'a>>,
     pub(super) recovered: Vec<&'a TaskBlock<'a>>,
     pub(super) groups: BTreeMap<GroupKind, Vec<&'a TaskBlock<'a>>>,
     pub(super) open_count: usize,
-    pub(super) counts: [usize; 3],
     pub(super) moved_blocks: Vec<MovedBlock>,
+}
+
+impl<'a> GroupingPlan<'a> {
+    fn tasks(&self, kind: GroupKind) -> &[&'a TaskBlock<'a>] {
+        self.groups.get(&kind).map_or(&[], Vec::as_slice)
+    }
+
+    pub(super) fn count(&self, kind: GroupKind) -> usize {
+        self.tasks(kind).len()
+    }
 }
 
 pub(super) fn grouping_plan<'a>(
     parsed: &'a ParsedContainer<'a>,
+    layout: Layout,
+    agents: &dyn Fn(&str) -> AgentAnswer,
 ) -> GroupingPlan<'a> {
+    let mut intake_staying = Vec::new();
     let mut recovered = Vec::new();
     let mut groups: BTreeMap<GroupKind, Vec<&TaskBlock<'a>>> = BTreeMap::new();
-    for kind in GroupKind::ALL {
-        groups.insert(kind, Vec::new());
-    }
     let mut moved_blocks = Vec::new();
+    let mut file = |task: &'a TaskBlock<'a>, kind: GroupKind| {
+        groups.entry(kind).or_default().push(task);
+    };
 
-    let mut document_tasks = Vec::new();
     for piece in &parsed.intake {
-        if let DirectPiece::Task(task) = piece {
-            document_tasks.push((Destination::Intake, task));
+        let group = piece.task().filter(|task| task.movable).and_then(|task| {
+            Some((task, destination(task, None, layout, agents)?))
+        });
+        match (group, piece) {
+            (Some((task, kind)), _) => {
+                moved_blocks.push(moved(task, Some(kind)));
+                file(task, kind);
+            }
+            (None, DirectPiece::Badges(_)) => {}
+            (None, _) => intake_staying.push(piece.clone()),
         }
     }
-    for kind in GroupKind::ALL {
-        if let Some(group) = parsed.groups.get(&kind) {
-            for piece in &group.pieces {
-                if let DirectPiece::Task(task) = piece {
-                    document_tasks.push((Destination::from_group(kind), task));
-                }
+    for source in &parsed.groups {
+        for task in source.pieces.iter().filter_map(DirectPiece::task) {
+            let kind = destination(task, Some(source.kind), layout, agents);
+            if source.nested || kind != Some(source.kind) {
+                moved_blocks.push(moved(task, kind));
+            }
+            match kind {
+                Some(kind) => file(task, kind),
+                None => recovered.push(task),
             }
         }
     }
 
-    for (source, task) in document_tasks {
-        let dest = if task.movable {
-            task.bucket.destination()
-        } else {
-            source
-        };
-        if dest != source {
-            moved_blocks.push(MovedBlock {
-                original_line: task.start_line,
-                destination: dest.label(),
-            });
-        }
-        match dest.group() {
-            Some(kind) => groups.get_mut(&kind).expect("group slot").push(task),
-            None => {
-                if source != Destination::Intake && task.movable {
-                    recovered.push(task);
-                }
-            }
-        }
-    }
-
-    let mut intake_staying = Vec::new();
-    for piece in &parsed.intake {
-        match piece {
-            DirectPiece::Task(task) if task.movable => {
-                if task.bucket.destination() == Destination::Intake {
-                    intake_staying.push(piece.clone());
-                }
-            }
-            DirectPiece::Task(_) | DirectPiece::Other { .. } => {
-                intake_staying.push(piece.clone());
-            }
-            DirectPiece::Badges => {}
-        }
-    }
-
-    let counts = [
-        groups.get(&GroupKind::Active).map_or(0, Vec::len),
-        groups.get(&GroupKind::Blocked).map_or(0, Vec::len),
-        groups.get(&GroupKind::Closed).map_or(0, Vec::len),
-    ];
     let open_count =
         intake_staying.iter().filter_map(DirectPiece::task).count()
             + recovered.len();
 
     GroupingPlan {
+        layout,
         intake_staying,
         recovered,
         groups,
         open_count,
-        counts,
         moved_blocks,
     }
 }
 
-impl Destination {
-    fn from_group(kind: GroupKind) -> Self {
-        match kind {
-            GroupKind::Active => Self::Active,
-            GroupKind::Blocked => Self::Blocked,
-            GroupKind::Closed => Self::Closed,
+fn moved(task: &TaskBlock<'_>, to: Option<GroupKind>) -> MovedBlock {
+    MovedBlock {
+        original_line: task.start_line,
+        destination: to.into(),
+    }
+}
+
+/// The group a task belongs in, or `None` for the intake.
+fn destination(
+    task: &TaskBlock<'_>,
+    from: Option<GroupKind>,
+    layout: Layout,
+    agents: &dyn Fn(&str) -> AgentAnswer,
+) -> Option<GroupKind> {
+    match (task.bucket, layout) {
+        (
+            StatusBucket::Ready
+            | StatusBucket::OtherOpen
+            | StatusBucket::Unknown,
+            _,
+        ) => None,
+        (StatusBucket::Blocked, _) => Some(GroupKind::Blocked),
+        (StatusBucket::DoneAndCanceled, _) => Some(GroupKind::Closed),
+        (StatusBucket::Next | StatusBucket::InProgress, Layout::Joined) => {
+            Some(GroupKind::Active)
+        }
+        (StatusBucket::Next, Layout::Split) => Some(GroupKind::Next),
+        (StatusBucket::InProgress, Layout::Split) => {
+            let line = task.raw.lines().next().unwrap_or_default();
+            let review = match agents(line) {
+                AgentAnswer::Waiting => true,
+                AgentAnswer::NotWaiting => false,
+                AgentAnswer::Unknown => from == Some(GroupKind::Review),
+            };
+            Some(if review {
+                GroupKind::Review
+            } else {
+                GroupKind::InProgress
+            })
         }
     }
 }
@@ -138,9 +152,8 @@ pub(super) fn emit_grouped_body(
     }
 
     if emit_decorations {
-        for kind in GroupKind::ALL {
-            let tasks = plan.groups.get(&kind).map_or(&[][..], Vec::as_slice);
-            if tasks.is_empty() {
+        for kind in plan.layout.groups() {
+            if plan.count(kind) == 0 {
                 continue;
             }
             let group = emit_group(node.level + 1, kind, plan, newline);
@@ -167,19 +180,15 @@ fn render_badges(
     plan: &GroupingPlan<'_>,
     newline: &str,
 ) -> String {
-    let counts = [
-        (plan.open_count, None),
-        (plan.counts[0], Some(GroupKind::Active)),
-        (plan.counts[1], Some(GroupKind::Blocked)),
-        (plan.counts[2], Some(GroupKind::Closed)),
-    ];
     let linked = !node.ancestry.iter().any(|segment| segment.contains('#'));
-    let row = super::BADGE_CHIPS
+    let row = plan
+        .layout
+        .chips()
         .iter()
-        .zip(counts.iter())
-        .map(|((emoji, label), (count, group))| {
+        .map(|(emoji, label, group)| {
+            let count = group.map_or(plan.open_count, |kind| plan.count(kind));
             let label = format!("`{emoji} {count} {label}`");
-            if !linked || (group.is_some() && *count == 0) {
+            if !linked || (group.is_some() && count == 0) {
                 return label;
             }
             let anchor = match group {
@@ -259,7 +268,7 @@ fn emit_intake(plan: &GroupingPlan<'_>, newline: &str) -> String {
                 push_task(&mut buf, task.raw, newline);
                 last_was_task = true;
             }
-            DirectPiece::Badges => {}
+            DirectPiece::Badges(_) => {}
         }
     }
     if !inserted_recovered {
@@ -283,8 +292,7 @@ fn emit_group(
     let hashes = "#".repeat(level);
     let mut buf =
         format!("{hashes} {title}{newline}{newline}", title = kind.title(),);
-    let tasks = plan.groups.get(&kind).map_or(&[][..], Vec::as_slice);
-    for task in tasks {
+    for task in plan.tasks(kind) {
         push_task(&mut buf, task.raw, newline);
     }
     buf
@@ -470,7 +478,7 @@ pub(super) fn apply_final_newline(output: &mut String, original: &str) {
     }
 }
 
-pub(super) fn is_tasks_title(title: &str) -> bool {
+pub(crate) fn is_tasks_title(title: &str) -> bool {
     title.eq_ignore_ascii_case("Tasks")
 }
 

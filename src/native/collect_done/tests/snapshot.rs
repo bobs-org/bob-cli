@@ -7,6 +7,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+use super::super::super::task_status_groups::Grouping;
 use super::super::super::task_status_hooks_write::{
     apply_plan, new_run_id, ApplySession,
 };
@@ -156,7 +157,7 @@ fn link_only_repairs_regroup_eligible_sources_and_preserve_notebook_catalog() {
         );
     let grouped = super::super::super::task_status_groups::transform(
         &observer,
-        &classification,
+        &Grouping::keep(&classification),
     )
     .contents;
     let stale_observer = grouped.replace(
@@ -595,7 +596,7 @@ fn grouping_rearranges_source_and_second_run_is_noop() {
     );
     let grouped = super::super::super::task_status_groups::transform(
         &ungrouped,
-        &classification,
+        &Grouping::keep(&classification),
     )
     .contents;
     assert!(grouped.contains("### Done & Canceled"), "{grouped}");

@@ -14,7 +14,7 @@ use super::{
     freshness::placement::prune_unblocked,
     ledger_place, pomodoro as native_pomodoro,
     task_status_groups::{
-        self, GroupedSection, GroupingWarning, TaskClassification,
+        self, GroupedSection, Grouping, GroupingWarning, TaskClassification,
         TransformOutput,
     },
     task_status_hooks::{self, grouping_eligible_relative_note},
@@ -72,7 +72,7 @@ impl SettleContext {
             relative_path,
             contents,
             self.today,
-            &self.classification,
+            &Grouping::keep(&self.classification),
             &self.daily_path,
         )
     }
@@ -142,14 +142,17 @@ pub(crate) fn settle_plan_notes(
 }
 
 /// Settle note-local state without reading the filesystem or clock.
-/// `relative_path` and `daily_path` are vault-relative paths.
+/// `relative_path` and `daily_path` are vault-relative paths. `grouping`
+/// carries the lane layout and what is known about linked agents; its agent
+/// answers are asked about each task's line as the schedule rule left it.
 pub(crate) fn settle_note(
     relative_path: &Path,
     contents: &str,
     today: NaiveDate,
-    classification: &TaskClassification,
+    grouping: &Grouping<'_>,
     daily_path: &Path,
 ) -> SettleOutput {
+    let classification = grouping.classification;
     let scheduled = settle_local_schedules(contents, today, classification);
     let daily =
         task_status_hooks::canonical_daily_date(relative_path).is_some();
@@ -163,7 +166,7 @@ pub(crate) fn settle_note(
         locally_settled,
         daily_path,
     ) {
-        task_status_groups::transform(locally_settled, classification)
+        task_status_groups::transform(locally_settled, grouping)
     } else {
         TransformOutput {
             contents: locally_settled.to_string(),

@@ -11,8 +11,8 @@ use std::{
 
 use super::{
     bob::{
-        apply_bob_task_rows, apply_scheduled_lanes, is_snapshot_lane_title,
-        take_project_outcome, BobTaskContext, ProjectOutcome,
+        apply_bob_task_rows, apply_scheduled_lanes, take_project_outcome,
+        BobTaskContext, LaneScope, ProjectOutcome,
     },
     classify::{
         source_identity, ClassifiedNote, ContentRole, NoteKind, SourceLoader,
@@ -1580,10 +1580,13 @@ fn finalize_bob_sections(
     omitted_closed: u64,
     include_closed: bool,
 ) -> u64 {
-    let mut omitted_sections = prune_bob_blocks(preamble);
+    let mut omitted_sections = prune_bob_blocks(preamble, LaneScope::default());
     let mut retained: Vec<SnapshotSection> = Vec::with_capacity(sections.len());
     for mut section in std::mem::take(sections) {
-        omitted_sections += prune_bob_blocks(&mut section.blocks);
+        omitted_sections += prune_bob_blocks(
+            &mut section.blocks,
+            LaneScope::below(&section.heading),
+        );
         let title = plain_inline_text(&section.heading.content);
         if title == TITLE_CLOSED {
             omitted_sections += 1;
@@ -1594,7 +1597,7 @@ fn finalize_bob_sections(
             }
             continue;
         }
-        if is_snapshot_lane_title(&title) {
+        if LaneScope::default().is_lane(&section.heading) {
             section.heading.class = HeadingClass::Lane;
         }
         if title == "Tasks" && !has_task(&section.blocks) {
@@ -1617,7 +1620,9 @@ fn finalize_bob_sections(
     omitted_sections
 }
 
-fn prune_bob_blocks(blocks: &mut Vec<Block>) -> u64 {
+/// `lanes` is the scope the blocks are in. Blocks nested in one of them, such
+/// as an embedded note, start their own.
+fn prune_bob_blocks(blocks: &mut Vec<Block>, mut lanes: LaneScope) -> u64 {
     for block in blocks.iter_mut() {
         match block {
             Block::Task(task) => {
@@ -1626,7 +1631,7 @@ fn prune_bob_blocks(blocks: &mut Vec<Block>) -> u64 {
                     prune_bob_inlines(&mut chip.content);
                 }
                 let mut children = std::mem::take(&mut task.children);
-                prune_bob_blocks(&mut children);
+                prune_bob_blocks(&mut children, LaneScope::default());
                 task.children = children;
             }
             Block::Paragraph(inlines) | Block::EmptyState(inlines) => {
@@ -1638,7 +1643,7 @@ fn prune_bob_blocks(blocks: &mut Vec<Block>) -> u64 {
             Block::List { items, .. } => {
                 for item in items {
                     prune_bob_inlines(&mut item.content);
-                    prune_bob_blocks(&mut item.children);
+                    prune_bob_blocks(&mut item.children, LaneScope::default());
                 }
             }
             Block::LabeledRow { label, items } => {
@@ -1666,22 +1671,21 @@ fn prune_bob_blocks(blocks: &mut Vec<Block>) -> u64 {
             | Block::LiveQuery { blocks }
             | Block::Compact { blocks }
             | Block::Quote { blocks } => {
-                prune_bob_blocks(blocks);
+                prune_bob_blocks(blocks, LaneScope::default());
             }
             Block::Callout { title, blocks, .. } => {
                 prune_bob_inlines(title);
-                prune_bob_blocks(blocks);
+                prune_bob_blocks(blocks, LaneScope::default());
             }
             _ => {}
         }
     }
 
     for block in blocks.iter_mut() {
-        if let Block::Heading(heading) = block {
-            let title = plain_inline_text(&heading.content);
-            if is_snapshot_lane_title(&title) {
-                heading.class = HeadingClass::Lane;
-            }
+        if let Block::Heading(heading) = block
+            && lanes.is_lane(heading)
+        {
+            heading.class = HeadingClass::Lane;
         }
     }
 
@@ -1734,7 +1738,7 @@ fn prune_bob_inlines(inlines: &mut [Inline]) {
                     inner.as_mut(),
                     Block::Paragraph(Vec::new()),
                 )];
-                prune_bob_blocks(&mut nested);
+                prune_bob_blocks(&mut nested, LaneScope::default());
                 **inner = nested.into_iter().next().expect("embedded block");
             }
             Inline::Link { label, .. }
@@ -4895,6 +4899,196 @@ parent: \"[[area]]\"\n\
             &output,
         );
         assert_transclusion_golden(&output, "bob-generated-badge-row");
+    }
+
+    /// The headings of a snapshot in order, and whether each is a lane.
+    fn heading_lanes(projection: &SnapshotProjection) -> Vec<(String, bool)> {
+        let read = |heading: &SnapshotHeading| {
+            (
+                plain_inline_text(&heading.content),
+                heading.class == HeadingClass::Lane,
+            )
+        };
+        let below = |blocks: &[Block]| {
+            blocks
+                .iter()
+                .filter_map(|block| match block {
+                    Block::Heading(heading) => Some(read(heading)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut found = below(&projection.view.preamble);
+        for section in &projection.view.sections {
+            found.push(read(&section.heading));
+            found.extend(below(&section.blocks));
+        }
+        found
+    }
+
+    fn expect_lanes(
+        projection: &SnapshotProjection,
+        expected: &[(&str, bool)],
+    ) {
+        let expected = expected
+            .iter()
+            .map(|(title, lane)| ((*title).to_string(), *lane))
+            .collect::<Vec<_>>();
+        assert_eq!(heading_lanes(projection), expected);
+    }
+
+    #[test]
+    fn split_lanes_are_lanes_and_scheduled_follows_the_last_one() {
+        let note = |blocked: &str| {
+            format!(
+                "---\ntype: [[area]]\n---\n\
+# Some Title\n\
+## Tasks\n\
+[`⚪ 1 open`](#Some%20Title#Tasks) · [`🔵 1 review`](#Some%20Title#Tasks#Review) · [`🟡 1 wip`](#Some%20Title#Tasks#In%20Progress) · [`🟢 1 next`](#Some%20Title#Tasks#Next) · [`🔴 1 blocked`](#Some%20Title#Tasks#Blocked) · `✅ 0 done/canceled`\n\
+- [ ] Ready row #task ^ready\n\
+### Kitchen\n\
+- [ ] Counter row #task ^counter\n\
+#### Next\n\
+- [*] Fix the tap #task ^tap\n\
+### Review\n\
+- [/] Returned row #task ^returned\n\
+### In Progress\n\
+- [/] Running row #task ^running\n\
+### Next\n\
+- [*] Upcoming row #task ^upcoming\n\
+### Blocked\n\
+{blocked}- [?] Date only [scheduled:: 2026-10-17] #task ^tickler\n\
+## Notes\n\
+Prose.\n"
+            )
+        };
+        let directory = vault(&[
+            ("Host.md", &note("- [?] No date #task ^mystery\n")),
+            ("Dated.md", &note("")),
+        ]);
+        let projection = project_bob(&directory, "Host.md", false, true);
+        expect_lanes(
+            &projection,
+            &[
+                ("Tasks", false),
+                ("Kitchen", false),
+                ("Next", true),
+                ("Review", true),
+                ("In Progress", true),
+                ("Next", true),
+                ("Waiting on", true),
+                ("Scheduled", true),
+                ("This week", false),
+                ("Notes", false),
+            ],
+        );
+        let output = markdown(&projection);
+        for chip in ["⚪", "🔵", "🟡", "🟢", "🔴", "✅"] {
+            assert!(!output.contains(chip), "{chip} survived in {output}");
+        }
+
+        // The emptied Blocked lane keeps its place in front of Scheduled
+        // until it is dropped, so the order is the same without it.
+        let dated = project_bob(&directory, "Dated.md", false, true);
+        let titles = heading_lanes(&dated);
+        assert_eq!(titles[5], ("Next".to_string(), true));
+        assert_eq!(titles[6], ("Scheduled".to_string(), true));
+    }
+
+    #[test]
+    fn scheduled_follows_the_last_active_lane_without_a_blocked_one() {
+        // A future-dated task that was marked Blocked where it stood, before
+        // Bob filed it.
+        let directory = vault(&[(
+            "Host.md",
+            "---\ntype: [[area]]\n---\n\
+# Host\n\
+## Tasks\n\
+### Review\n\
+- [/] Returned row #task ^returned\n\
+### In Progress\n\
+- [/] Running row #task ^running\n\
+- [?] Date only [scheduled:: 2026-10-17] #task ^tickler\n\
+### Next\n\
+- [*] Upcoming row #task ^upcoming\n\
+## Review\n\
+- [/] Reviewed on Friday #task ^friday\n\
+### Next\n\
+- [*] A next step #task ^step\n",
+        )]);
+        let projection = project_bob(&directory, "Host.md", false, true);
+        expect_lanes(
+            &projection,
+            &[
+                ("Tasks", false),
+                ("Review", true),
+                ("In Progress", true),
+                ("Next", true),
+                ("Scheduled", true),
+                ("This week", false),
+                ("Review", false),
+                ("Next", false),
+            ],
+        );
+    }
+
+    #[test]
+    fn lane_words_outside_tasks_are_ordinary_headings() {
+        let directory = vault(&[
+            (
+                "Host.md",
+                "---\ntype: [[project]]\n---\n\
+# Host\n\
+## Review\n\
+Prose about the review.\n\
+### In Progress\n\
+More prose.\n\
+## Tasks\n\
+- [ ] Ready row #task ^ready\n\
+- [?] Date only [scheduled:: 2026-10-17] #task ^tickler\n\
+\n\
+![[Other]]\n\
+## Next\n\
+Plans.\n",
+            ),
+            ("Other.md", "# Other\n\n## Review\n\nEmbedded prose.\n"),
+        ]);
+        let projection = project_bob(&directory, "Host.md", false, true);
+        // Without any lane, Scheduled ends the Tasks section.
+        expect_lanes(
+            &projection,
+            &[
+                ("Review", false),
+                ("In Progress", false),
+                ("Tasks", false),
+                ("Scheduled", true),
+                ("This week", false),
+                ("Next", false),
+            ],
+        );
+        fn embedded(blocks: &[Block]) -> Vec<HeadingClass> {
+            blocks
+                .iter()
+                .flat_map(|block| match block {
+                    Block::Embed { blocks, .. } => blocks
+                        .iter()
+                        .filter_map(|block| match block {
+                            Block::Heading(heading) => Some(heading.class),
+                            _ => None,
+                        })
+                        .collect(),
+                    _ => Vec::new(),
+                })
+                .collect()
+        }
+        let classes = projection
+            .view
+            .sections
+            .iter()
+            .flat_map(|section| embedded(&section.blocks))
+            .collect::<Vec<_>>();
+        assert!(!classes.is_empty());
+        assert!(classes.iter().all(|class| *class == HeadingClass::Normal));
     }
 
     #[test]

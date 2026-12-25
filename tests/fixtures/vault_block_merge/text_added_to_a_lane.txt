@@ -1,0 +1,48 @@
+One side writes text in a lane while the other empties the lane.
+@@ base
+## Tasks
+[`⚪ 1 open`](#Tasks) · [`🔵 1 review`](#Tasks#Review) · `🟡 0 wip` · `🟢 0 next` · `🔴 0 blocked` · `✅ 0 done/canceled`
+
+- [ ] #task Buy a rake ^rake
+
+### Review
+
+- [/] #task Mend the gate [[agents/2026/gate-1|🤖 gate-1]] ^gate
+	- Use the long nails
+@@ local
+## Tasks
+[`⚪ 1 open`](#Tasks) · [`🔵 1 review`](#Tasks#Review) · `🟡 0 wip` · `🟢 0 next` · `🔴 0 blocked` · `✅ 0 done/canceled`
+
+- [ ] #task Buy a rake ^rake
+
+### Review
+
+Ask about the hinges.
+
+- [/] #task Mend the gate [[agents/2026/gate-1|🤖 gate-1]] ^gate
+	- Use the long nails
+@@ remote
+## Tasks
+[`⚪ 1 open`](#Tasks) · `🔵 0 review` · `🟡 0 wip` · `🟢 0 next` · `🔴 0 blocked` · [`✅ 1 done/canceled`](#Tasks#Done%20&%20Canceled)
+
+- [ ] #task Buy a rake ^rake
+
+### Done & Canceled
+
+- [x] #task Mend the gate [[agents/2026/gate-1|🤖 gate-1]] ^gate
+	- Use the long nails
+@@ merged
+## Tasks
+[`⚪ 1 open`](#Tasks) · `🔵 0 review` · `🟡 0 wip` · `🟢 0 next` · `🔴 0 blocked` · [`✅ 1 done/canceled`](#Tasks#Done%20&%20Canceled)
+
+- [ ] #task Buy a rake ^rake
+
+### Review
+
+Ask about the hinges.
+
+### Done & Canceled
+
+- [x] #task Mend the gate [[agents/2026/gate-1|🤖 gate-1]] ^gate
+	- Use the long nails
+@@ set aside

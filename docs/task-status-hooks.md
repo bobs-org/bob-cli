@@ -931,9 +931,11 @@ with introductory prose and new ordinary captures. Decorated containers also
 get a generated status-count badge row before the intake. The generated groups
 are plain child headings owned by title and shape: a heading directly under a
 `Tasks` container (or under an authored topic inside one) is managed if and
-only if its title is exactly `Next & In Progress`, `Blocked`, or
-`Done & Canceled` **and** its body holds only movable task blocks and blank
-lines. `bob capture` section completion, `bob capture-sections`, and `@route#`
+only if its title is exactly `Next & In Progress`, `Blocked`,
+`Done & Canceled`, or one of the split titles `Review`, `In Progress`, and `Next`,
+**and** its body holds only movable task blocks and blank lines. A container that
+already has a split group, or the six-chip badge row that goes with them, keeps the
+split layout. `bob capture` section completion, `bob capture-sections`, and `@route#`
 placement skip these headings:
 
 ```markdown

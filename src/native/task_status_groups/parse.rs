@@ -7,7 +7,7 @@ use super::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum MarkerState {
-    Valid(GroupKind),
+    Valid,
     Mismatch,
     Malformed,
     Missing,
@@ -23,7 +23,7 @@ pub(super) fn group_marker_state(
     match parse_group_marker(lines[line_index].content) {
         Some(Ok(kind)) => {
             if GroupKind::from_title(&node.title) == Some(kind) {
-                MarkerState::Valid(kind)
+                MarkerState::Valid
             } else {
                 MarkerState::Mismatch
             }
@@ -42,25 +42,27 @@ fn parse_group_marker(line: &str) -> Option<Result<GroupKind, ()>> {
     }
 }
 
-/// Whether `line` is a generated status-count badge row.
+/// Whether `line` is a generated status-count badge row of either layout.
+pub(crate) fn is_badge_row(line: &str) -> bool {
+    badge_row_layout(line).is_some()
+}
+
+/// The layout whose generated status-count badge row `line` is.
 ///
-/// The row identifies itself by its strict generated grammar: four
+/// The row identifies itself by its strict generated grammar: the layout's
 /// fixed-order chips joined by `" · "`, each an unlinked `` `{emoji} {n}
 /// {label}` `` code span or a linked `` [`{emoji} {n} {label}`]({anchor}) ``
 /// chip. Trailing whitespace (and any stray `\r`) is ignored; leading
 /// content is not, so prose look-alikes and list items never match.
-pub(crate) fn is_badge_row(line: &str) -> bool {
-    let line = line.trim_end();
-    let chips: Vec<&str> = line.split(" \u{b7} ").collect();
-    if chips.len() != 4 {
-        return false;
-    }
-    for (chip, (emoji, label)) in chips.iter().zip(super::BADGE_CHIPS.iter()) {
-        if !is_badge_chip(chip, emoji, label) {
-            return false;
-        }
-    }
-    true
+fn badge_row_layout(line: &str) -> Option<Layout> {
+    let found: Vec<&str> = line.trim_end().split(" \u{b7} ").collect();
+    [Layout::Joined, Layout::Split].into_iter().find(|layout| {
+        let chips = layout.chips();
+        found.len() == chips.len()
+            && found.iter().zip(chips).all(|(chip, (emoji, label, _))| {
+                is_badge_chip(chip, emoji, label)
+            })
+    })
 }
 
 fn is_badge_chip(chip: &str, emoji: &str, label: &str) -> bool {
@@ -160,28 +162,22 @@ pub(super) fn badge_row_in_span(
     })
 }
 
-pub(super) fn adoptable_group_body(
+/// Whether nothing but whole task blocks and blank lines is in `body`, the
+/// tasks filed directly under a group heading.
+pub(super) fn holds_only_movable_tasks(
     node: &HeadingNode,
+    body: Range<usize>,
     ctx: &TransformCtx<'_>,
 ) -> bool {
-    if !node.children.is_empty() {
-        return false;
-    }
-    let body_start = group_body_start(node, ctx.lines);
-    let Ok(pieces) = parse_direct_pieces(
-        ctx,
-        body_start..node.body_span.end,
-        node,
-        &mut Vec::new(),
-        false,
-        false,
-    ) else {
+    let Ok(pieces) =
+        parse_direct_pieces(ctx, body, node, &mut Vec::new(), false, false)
+    else {
         return false;
     };
     pieces.iter().all(|piece| match piece {
         DirectPiece::Task(task) => task.movable,
         DirectPiece::Other { raw, .. } => raw.chars().all(char::is_whitespace),
-        DirectPiece::Badges => false,
+        DirectPiece::Badges(_) => false,
     })
 }
 
@@ -202,12 +198,18 @@ fn exclusive_spans(node: &HeadingNode) -> Vec<Range<usize>> {
 
 pub(super) struct ParsedContainer<'a> {
     pub(super) intake: Vec<DirectPiece<'a>>,
-    pub(super) groups: BTreeMap<GroupKind, ParsedGroup<'a>>,
+    /// In document order.
+    pub(super) groups: Vec<ParsedGroup<'a>>,
     pub(super) item_warnings: Vec<GroupingWarning>,
     pub(super) has_badges: bool,
 }
 
+/// The tasks directly under one group heading.
 pub(super) struct ParsedGroup<'a> {
+    /// The container's own group they are in, also when nested deeper.
+    pub(super) kind: GroupKind,
+    /// Under a second heading inside that group, so its tasks always move.
+    pub(super) nested: bool,
     pub(super) pieces: Vec<DirectPiece<'a>>,
 }
 
@@ -218,11 +220,25 @@ impl<'a> ParsedContainer<'a> {
     }
 
     fn iter_tasks(&self) -> impl Iterator<Item = &TaskBlock<'a>> {
-        self.intake.iter().filter_map(DirectPiece::task).chain(
-            self.groups.values().flat_map(|group| {
-                group.pieces.iter().filter_map(DirectPiece::task)
-            }),
-        )
+        self.intake
+            .iter()
+            .chain(self.groups.iter().flat_map(|group| &group.pieces))
+            .filter_map(DirectPiece::task)
+    }
+
+    /// The layout this container has. Its own headings and badge row decide,
+    /// never a topic's below it, and one sign of the split layout outweighs
+    /// what a joined engine left beside it.
+    pub(super) fn layout(&self) -> Layout {
+        let split = self.groups.iter().any(|group| group.kind.is_split())
+            || self.intake.iter().any(|piece| {
+                matches!(piece, DirectPiece::Badges(Some(Layout::Split)))
+            });
+        if split {
+            Layout::Split
+        } else {
+            Layout::Joined
+        }
     }
 }
 
@@ -246,27 +262,28 @@ pub(super) fn parse_container_regions<'a>(
     }
     let has_badges = intake
         .iter()
-        .any(|piece| matches!(piece, DirectPiece::Badges));
+        .any(|piece| matches!(piece, DirectPiece::Badges(_)));
 
-    let mut groups = BTreeMap::new();
-    for item in &classified.items {
-        let ClassifiedChild::Group {
-            kind,
-            node: group_node,
-        } = item
-        else {
-            continue;
-        };
-        let body_start = group_body_start(group_node, ctx.lines);
-        let pieces = parse_direct_pieces(
-            ctx,
-            body_start..group_node.body_span.end,
-            node,
-            &mut item_warnings,
-            true,
-            false,
-        )?;
-        groups.insert(*kind, ParsedGroup { pieces });
+    let mut groups = Vec::new();
+    for group in classified.groups() {
+        let inner = group.nested.iter().map(|inner| (inner.node, true));
+        for (heading, nested) in
+            std::iter::once((group.node, false)).chain(inner)
+        {
+            let pieces = parse_direct_pieces(
+                ctx,
+                group_body(heading, ctx.lines),
+                node,
+                &mut item_warnings,
+                true,
+                false,
+            )?;
+            groups.push(ParsedGroup {
+                kind: group.kind,
+                nested,
+                pieces,
+            });
+        }
     }
 
     Ok(ParsedContainer {
@@ -277,29 +294,43 @@ pub(super) fn parse_container_regions<'a>(
     })
 }
 
-fn group_body_start(node: &HeadingNode, lines: &[SourceLine<'_>]) -> usize {
-    let Some(index) = first_nonblank_line_index(node, lines) else {
-        return node.body_span.start;
-    };
-    if parse_group_marker(lines[index].content).is_some() {
-        lines[index].byte_range.end
-    } else {
-        node.body_span.start
-    }
+/// The bytes directly under a group heading, after the one generated line
+/// that may come first: a legacy ownership comment, or the badge row a joined
+/// engine gives a split heading it took for a topic.
+pub(super) fn group_body(
+    node: &HeadingNode,
+    lines: &[SourceLine<'_>],
+) -> Range<usize> {
+    let end = node
+        .children
+        .first()
+        .map_or(node.body_span.end, |child| child.section_span.start);
+    let start = first_nonblank_line_index(node, lines)
+        .filter(|&index| {
+            let line = lines[index].content;
+            parse_group_marker(line).is_some()
+                || (is_split_lane_title(&node.title)
+                    && badge_row_layout(line) == Some(Layout::Joined))
+        })
+        .map_or(node.body_span.start, |index| lines[index].byte_range.end);
+    start..end
 }
 
 #[derive(Clone)]
 pub(super) enum DirectPiece<'a> {
     Task(TaskBlock<'a>),
-    Other { raw: &'a str },
-    Badges,
+    Other {
+        raw: &'a str,
+    },
+    /// A generated row. `None` for a legacy comment, which has no layout.
+    Badges(Option<Layout>),
 }
 
 impl<'a> DirectPiece<'a> {
     pub(super) fn task(&self) -> Option<&TaskBlock<'a>> {
         match self {
             Self::Task(task) => Some(task),
-            Self::Other { .. } | Self::Badges => None,
+            Self::Other { .. } | Self::Badges(_) => None,
         }
     }
 }
@@ -326,7 +357,7 @@ fn parse_direct_pieces<'a>(
     let lines = ctx.lines;
     let contents = ctx.contents;
     let mask = ctx.mask;
-    let classification = ctx.classification;
+    let classification = ctx.grouping.classification;
     let line_range = line_range_for_bytes(lines, span.clone());
     let mut pieces = Vec::new();
     let mut cursor = span.start;
@@ -347,9 +378,10 @@ fn parse_direct_pieces<'a>(
         // marker branch. A badge row is a plain paragraph line: it is only
         // claimed outside masked spans, so a fenced look-alike survives as
         // prose.
-        if is_legacy_badge_marker(line.content)
-            || (!mask.contains(&index) && is_badge_row(line.content))
-        {
+        let row = (!mask.contains(&index))
+            .then(|| badge_row_layout(line.content))
+            .flatten();
+        if row.is_some() || is_legacy_badge_marker(line.content) {
             if !allow_badges {
                 return Err(GroupingSkipCode::MisplacedBadgeRow);
             }
@@ -360,7 +392,7 @@ fn parse_direct_pieces<'a>(
                 line.byte_range.start,
             );
             let end = line.byte_range.end.min(span.end);
-            pieces.push(DirectPiece::Badges);
+            pieces.push(DirectPiece::Badges(row));
             cursor = end;
             index += 1;
             continue;

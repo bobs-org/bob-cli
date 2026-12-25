@@ -596,6 +596,11 @@ fn group_by<'a, K: std::hash::Hash + Eq>(
 }
 
 fn roles_agree(old: &Node, new: &Node) -> bool {
+    // A lane is its title. One that emptied and another that took its place
+    // are two lanes, and what a side wrote in the first is not for the second.
+    if old.role == Role::Lane && new.role == Role::Lane {
+        return old.title == new.title;
+    }
     let fixed = |role: &Role| {
         matches!(
             role,

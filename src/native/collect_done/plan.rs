@@ -6,6 +6,7 @@ use super::super::agents::{
     note::parse_note,
     residence::{plan_agent_residence, MovedBoundTask},
 };
+use super::super::task_status_groups::Grouping;
 use super::super::task_status_hooks::{parse_tasks, task_group_classification};
 use super::super::task_status_hooks_write::{
     planned_remove, planned_write, InputSnapshot, PlannedWrite, WritePlan,
@@ -1465,6 +1466,7 @@ fn apply_same_write_grouping(
     link_repairs: &mut [LinkRepairPlan],
 ) -> io::Result<()> {
     let classification = task_group_classification(&captured.settings);
+    let grouping = Grouping::keep(&classification);
     for file in files.iter_mut() {
         if !file.writes_source() {
             continue;
@@ -1492,7 +1494,7 @@ fn apply_same_write_grouping(
         }
         let grouped = super::super::task_status_groups::transform(
             &file.source_contents,
-            &classification,
+            &grouping,
         );
         if grouped.contents != file.source_contents {
             file.source_contents = grouped.contents;
@@ -1515,7 +1517,7 @@ fn apply_same_write_grouping(
         }
         let grouped = super::super::task_status_groups::transform(
             &repair.contents,
-            &classification,
+            &grouping,
         );
         if grouped.contents != repair.contents {
             repair.contents = grouped.contents;

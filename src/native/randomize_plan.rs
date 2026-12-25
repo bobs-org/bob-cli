@@ -19,7 +19,7 @@ use super::config::{self, PriorityProperty};
 use super::note_tasks::{self, NoteTask};
 use super::pomodoro;
 use super::task_fields;
-use super::task_status_groups;
+use super::task_status_groups::{self, Grouping};
 use super::task_status_hooks::{self, TasksSettings};
 
 /// One vault note as read from disk.
@@ -564,8 +564,10 @@ fn plan_note(
     ) {
         let classification =
             task_status_hooks::task_group_classification(ctx.tasks_settings);
-        let transformed =
-            task_status_groups::transform(&current, &classification);
+        let transformed = task_status_groups::transform(
+            &current,
+            &Grouping::keep(&classification),
+        );
         for warning in &transformed.warnings {
             plan.grouping_warnings.push(PlanGroupingWarning {
                 path: display.clone(),

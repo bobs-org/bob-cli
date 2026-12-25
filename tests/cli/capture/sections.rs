@@ -1149,6 +1149,43 @@ fn capture_sections_json_skips_generated_status_groups() {
 }
 
 #[test]
+fn capture_sections_skips_split_lanes_and_lists_sections_of_the_same_name() {
+    let temp = TempDir::new("bob-cli-capture-sections-split-lanes");
+    let vault = temp.path().join("vault");
+    write_file(
+        &vault.join("notes.md"),
+        concat!(
+            "## Review\n\nkeep me\n\n",
+            "## Tasks\n",
+            "`⚪ 0 open` · [`🔵 1 review`](#Tasks#Review) · [`🟡 1 wip`](#Tasks#In%20Progress) · [`🟢 1 next`](#Tasks#Next) · `🔴 0 blocked` · `✅ 0 done/canceled`\n\n",
+            "### Review\n\n- [/] #task Returned ^returned\n\n",
+            "### In Progress\n\n- [/] #task Running ^running\n\n",
+            "### Next\n\n- [*] #task Upcoming ^upcoming\n\n",
+            "### Ideas\n\nkeep me\n",
+        ),
+    );
+
+    let output = bob_command()
+        .args(["capture-sections", "-r", "notes", "-f", "json", "-b"])
+        .arg(&vault)
+        .output()
+        .expect("run bob capture-sections split lanes");
+
+    assert_success(&output);
+    let json: serde_json::Value = serde_json::from_str(stdout(&output).trim())
+        .unwrap_or_else(|error| {
+            panic!("stdout should be JSON: {error}\n{}", format_output(&output))
+        });
+    assert_eq!(
+        json["sections"],
+        serde_json::json!([
+            {"title": "Review", "level": 2},
+            {"title": "Ideas", "level": 3},
+        ])
+    );
+}
+
+#[test]
 fn capture_sections_missing_note_returns_empty_json() {
     let temp = TempDir::new("bob-cli-capture-sections-missing");
     let vault = temp.path().join("vault");

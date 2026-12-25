@@ -77,7 +77,9 @@ use crate::native::task_dependencies::parse::{
     parse_dependency_line, DependencyLine,
 };
 use crate::native::task_fields::{inline_fields, parse_strict_calendar_date};
-use crate::native::task_status_groups::{TITLE_ACTIVE, TITLE_BLOCKED};
+use crate::native::task_status_groups::{
+    is_split_lane_title, is_tasks_title, TITLE_ACTIVE, TITLE_BLOCKED,
+};
 
 /// Lane title for dependency-blocked `[?]` rows after the Scheduled split.
 pub(crate) const TITLE_WAITING_ON: &str = "Waiting on";
@@ -881,13 +883,48 @@ pub(crate) fn apply_scheduled_lanes(
     }
 }
 
-/// True when `title` is a Bob snapshot lane heading, including the
-/// Waiting on / Scheduled split of the source Blocked lane.
-pub(crate) fn is_snapshot_lane_title(title: &str) -> bool {
-    matches!(
-        title,
-        TITLE_ACTIVE | TITLE_BLOCKED | TITLE_WAITING_ON | TITLE_SCHEDULED
-    )
+/// Tells which headings in one list of blocks are Bob snapshot lanes, among
+/// them the Waiting on / Scheduled split of the source Blocked lane.
+///
+/// `Review`, `In Progress` and `Next` are ordinary titles too, so they name a
+/// lane only below a Tasks heading. Feed every heading of the list, in order.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct LaneScope {
+    /// Rank of the Tasks heading that is open, 0 when the list is its body.
+    tasks: Option<usize>,
+}
+
+impl LaneScope {
+    /// The scope of the blocks under `heading`.
+    pub(crate) fn below(heading: &SnapshotHeading) -> Self {
+        Self {
+            tasks: is_tasks_title(&flatten_label(&heading.content))
+                .then_some(0),
+        }
+    }
+
+    pub(crate) fn is_lane(&mut self, heading: &SnapshotHeading) -> bool {
+        let title = flatten_label(&heading.content);
+        self.is_active_lane(heading)
+            || matches!(
+                title.as_str(),
+                TITLE_BLOCKED | TITLE_WAITING_ON | TITLE_SCHEDULED
+            )
+    }
+
+    /// Whether `heading` is a lane of started tasks.
+    fn is_active_lane(&mut self, heading: &SnapshotHeading) -> bool {
+        let title = flatten_label(&heading.content);
+        let rank = heading_rank(heading.level);
+        if self.tasks.is_some_and(|open| rank <= open) {
+            self.tasks = None;
+        }
+        if self.tasks.is_none() && is_tasks_title(&title) {
+            self.tasks = Some(rank);
+        }
+        title == TITLE_ACTIVE
+            || (self.tasks.is_some() && is_split_lane_title(&title))
+    }
 }
 
 struct ExtractedScheduled {
@@ -1077,6 +1114,7 @@ fn insertion_point(
     let mut active = None;
     consider_blocks(
         preamble,
+        LaneScope::default(),
         InsertLocation::Preamble,
         preamble.first().and_then(block_source),
         &mut waiting,
@@ -1085,6 +1123,7 @@ fn insertion_point(
     for (index, section) in sections.iter().enumerate() {
         consider_blocks(
             &section.blocks,
+            LaneScope::below(&section.heading),
             InsertLocation::Section(index),
             Some(&section.source),
             &mut waiting,
@@ -1124,6 +1163,7 @@ fn insertion_point(
 
 fn consider_blocks(
     blocks: &[Block],
+    mut scope: LaneScope,
     location: InsertLocation,
     source: Option<&SourceIdentity>,
     waiting: &mut Option<InsertionPoint>,
@@ -1134,6 +1174,7 @@ fn consider_blocks(
             continue;
         };
         let title = flatten_label(&heading.content);
+        let is_active = scope.is_active_lane(heading);
         let Some(source) = source.or_else(|| heading_source(heading)) else {
             continue;
         };
@@ -1145,7 +1186,7 @@ fn consider_blocks(
         };
         if title == TITLE_WAITING_ON || title == TITLE_BLOCKED {
             *waiting = Some(point);
-        } else if title == TITLE_ACTIVE {
+        } else if is_active {
             *active = Some(point);
         }
     }

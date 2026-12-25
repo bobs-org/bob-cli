@@ -690,9 +690,9 @@ Append '#<section-prefix>' or a bare '#' to an @route token (such as \
 '@notes#Ideas' or '@notes#') to capture an ordinary bullet instead. It renders \
 as '- <body> [created::YYYY-MM-DD]' and is placed in a non-Tasks section whose \
 heading title starts with the prefix (compared case insensitively), or any \
-non-Tasks section for a bare '#'. The Next & In Progress, Blocked, and \
-Done & Canceled status-group headings bob task reconcile generates under a \
-Tasks heading belong to that Tasks section and are never bullet targets. A \
+non-Tasks section for a bare '#'. The Review, In Progress, Next, \
+Next & In Progress, Blocked, and Done & Canceled status-group headings bob \
+task reconcile generates under a Tasks heading belong to that Tasks section and are never bullet targets. A \
 matching non-H1 section is preferred; a \
 matching H1 heading is used only when no non-H1 heading matches. When no \
 heading matches the prefix, capture adds '## Title' at the end of the note and \

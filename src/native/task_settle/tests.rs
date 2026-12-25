@@ -2,6 +2,8 @@ use super::*;
 
 use serde_json::Value;
 
+use crate::native::task_status_groups::{AgentAnswer, Layout, LayoutChoice};
+
 /// Fixture proof shared by every command-settle writer test: settle the
 /// writer's staged postimages exactly the way the command does, then prove
 /// a follow-up reconcile plans nothing note-local.
@@ -86,28 +88,89 @@ pub(crate) fn text(value: &Value) -> String {
     result
 }
 
-#[test]
-fn settle_vectors_pin_bytes_maps_and_skip_codes() {
-    let vectors = fixture();
-    assert_eq!(vectors["version"], 1);
+/// The layout a case asks for. A case without one keeps what the note has.
+fn layout(case: &Value) -> LayoutChoice {
+    match case["layout"].as_str() {
+        None | Some("keep") => LayoutChoice::Keep,
+        Some("split") => LayoutChoice::Use(Layout::Split),
+        Some("joined") => LayoutChoice::Use(Layout::Joined),
+        Some(other) => panic!("{}: layout {other:?}", case["id"]),
+    }
+}
+
+/// What a case says about the agents on a task's line, by the task's block
+/// ID. A task it does not list has an unknown answer.
+fn agent_answer(case: &Value, line: &str) -> AgentAnswer {
+    let id = task_status_hooks::trailing_block_id(line).unwrap_or_default();
+    match case["agents"][id.as_str()].as_str() {
+        None | Some("unknown") => AgentAnswer::Unknown,
+        Some("waiting") => AgentAnswer::Waiting,
+        Some("not_waiting") => AgentAnswer::NotWaiting,
+        Some(other) => panic!("{}: agent answer {other:?}", case["id"]),
+    }
+}
+
+/// Settle `contents` as the note of `case`.
+fn settle_case(
+    vectors: &Value,
+    case: &Value,
+    contents: &str,
+    layout: LayoutChoice,
+) -> SettleOutput {
     let today = NaiveDate::parse_from_str(
         vectors["today"].as_str().expect("today"),
         "%Y-%m-%d",
     )
     .expect("valid vector date");
-    let daily_path =
-        Path::new(vectors["daily_path"].as_str().expect("daily_path"));
-    let classification = classification(&vectors["classification"]);
+    settle_note(
+        Path::new(case["path"].as_str().expect("path")),
+        contents,
+        today,
+        &Grouping {
+            classification: &classification(&vectors["classification"]),
+            layout,
+            agents: &|line| agent_answer(case, line),
+        },
+        Path::new(vectors["daily_path"].as_str().expect("daily_path")),
+    )
+}
+
+/// With unchanged facts, keep leaves every conversion alone, whichever way
+/// the note was converted before.
+#[test]
+fn keep_leaves_every_conversion_byte_identical() {
+    let vectors = fixture();
+    let mut layouts = BTreeSet::new();
+    for case in vectors["cases"].as_array().expect("cases") {
+        let mut now = text(&case["input"]);
+        for to in [Layout::Split, Layout::Joined, Layout::Split] {
+            let to = LayoutChoice::Use(to);
+            let converted = settle_case(&vectors, case, &now, to);
+            now = converted.contents;
+            for again in [LayoutChoice::Keep, to] {
+                let again = settle_case(&vectors, case, &now, again);
+                assert_eq!(again.contents, now, "{} {to:?}", case["id"]);
+                assert!(!again.changed, "{} {to:?}", case["id"]);
+            }
+            layouts.extend(
+                converted
+                    .grouped_sections
+                    .iter()
+                    .map(|section| section.lanes.is_some()),
+            );
+        }
+    }
+    assert_eq!(layouts, BTreeSet::from([false, true]), "both were written");
+}
+
+#[test]
+fn settle_vectors_pin_bytes_maps_and_skip_codes() {
+    let vectors = fixture();
+    assert_eq!(vectors["version"], 2);
 
     for case in vectors["cases"].as_array().expect("cases") {
         let input = text(&case["input"]);
-        let result = settle_note(
-            Path::new(case["path"].as_str().expect("path")),
-            &input,
-            today,
-            &classification,
-            daily_path,
-        );
+        let result = settle_case(&vectors, case, &input, layout(case));
         let expected = &case["expect"];
         assert_eq!(
             result.contents,
@@ -178,7 +241,7 @@ fn canonical_daily_settle_sorts_closed_pomodoros_and_non_daily_does_not() {
         Path::new("2026/20261204.md"),
         input,
         today,
-        &classification,
+        &Grouping::keep(&classification),
         Path::new("2026/20261204.md"),
     );
     assert_eq!(
@@ -201,7 +264,7 @@ fn canonical_daily_settle_sorts_closed_pomodoros_and_non_daily_does_not() {
         Path::new("notes/meeting.md"),
         input,
         today,
-        &classification,
+        &Grouping::keep(&classification),
         Path::new("2026/20261204.md"),
     );
     assert_eq!(ordinary.contents, input);

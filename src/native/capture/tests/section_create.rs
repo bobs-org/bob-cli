@@ -185,6 +185,45 @@ fn near_misses_of_task_headings_refuse_until_quoted() {
     );
 }
 
+/// `Review`, `In Progress` and `Next` name lanes only below Tasks. A note's
+/// own section with one of these titles stays a target like any other.
+#[test]
+fn split_lane_titles_are_managed_only_under_tasks() {
+    let split = "## Tasks\n### Review\n- [/] #task a\n### In Progress\n- [/] #task b\n### Next\n- [*] #task c\n";
+    for (selector, title) in [
+        ("review", "Review"),
+        ("in-progress", "In Progress"),
+        ("Next", "Next"),
+    ] {
+        let error = refused(split, selector, false);
+        assert_eq!(error.code(), Some("section_reserved"), "{selector}");
+        assert!(
+            error.message.contains(&format!("`#\"{title}\"`")),
+            "{}",
+            error.message
+        );
+        // Quoted, or without the lanes, it is a section of the note's own.
+        for (contents, selector, exact) in
+            [(split, title, true), ("Intro\n", selector, false)]
+        {
+            let insertion = created(contents, selector, exact);
+            assert_eq!(insertion.created_section.as_deref(), Some(title));
+            assert_eq!(
+                insertion.updated,
+                format!("{contents}\n## {title}\n\n{BULLET}\n")
+            );
+            let again = plan_bullet(&insertion.updated, Some(title), false)
+                .expect("the new section is a target");
+            assert_eq!(again.created_section, None);
+            assert!(
+                again.updated.starts_with(contents),
+                "nothing goes in a lane: {}",
+                again.updated
+            );
+        }
+    }
+}
+
 #[test]
 fn quoted_hints_are_only_offered_when_they_would_create() {
     // The open fence makes every new heading unreadable, quoted or not.

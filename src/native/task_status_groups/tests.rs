@@ -2,13 +2,15 @@
 use super::*;
 
 fn grouped(input: &str) -> TransformOutput {
-    transform(input, &TaskClassification::standard("#task"))
+    transform(
+        input,
+        &Grouping::keep(&TaskClassification::standard("#task")),
+    )
 }
 
 fn assert_idempotent(input: &str) {
     let once = grouped(input);
-    let twice =
-        transform(&once.contents, &TaskClassification::standard("#task"));
+    let twice = grouped(&once.contents);
     assert_eq!(once.contents, twice.contents, "second pass changed bytes");
     assert!(!twice.changed, "second pass reported a change");
 }
@@ -603,7 +605,7 @@ fn custom_terminal_statuses_and_registry_precedence() {
 - [E] #task empty
 - [Z] #task unknown
 ";
-    let result = transform(input, &classification);
+    let result = transform(input, &Grouping::keep(&classification));
     assert!(result.contents.contains("- [D] #task custom-done"));
     assert!(result.contents.contains("- [C] #task custom-cancelled"));
     let closed = result.contents.split(TITLE_CLOSED).nth(1).unwrap();
@@ -620,7 +622,7 @@ fn custom_terminal_statuses_and_registry_precedence() {
 fn empty_global_filter_accepts_all_checkbox_tasks() {
     let classification = TaskClassification::standard("");
     let input = "## Tasks\n\n- [*] no tag needed\n- [ ] ready also\n";
-    let result = transform(input, &classification);
+    let result = transform(input, &Grouping::keep(&classification));
     assert!(result.contents.contains(TITLE_ACTIVE));
     assert!(result.contents.contains("- [*] no tag needed"));
     assert!(result.contents.contains("- [ ] ready also"));
@@ -1707,4 +1709,432 @@ fn reserved_group_heading_lines_follows_lowercase_tasks_container() {
         reserved,
         BTreeSet::from([heading_line_index(contents, TITLE_BLOCKED)])
     );
+}
+
+fn standard() -> TaskClassification {
+    TaskClassification::standard("#task")
+}
+
+/// Write `input` in one layout, with `^waiting…` tasks waiting on Bryan and
+/// every other agent known not to.
+fn written(input: &str, layout: LayoutChoice) -> TransformOutput {
+    transform(
+        input,
+        &Grouping {
+            classification: &standard(),
+            layout,
+            agents: &|line| {
+                if line.contains("^waiting") {
+                    AgentAnswer::Waiting
+                } else {
+                    AgentAnswer::NotWaiting
+                }
+            },
+        },
+    )
+}
+
+const SPLIT: LayoutChoice = LayoutChoice::Use(Layout::Split);
+const JOINED: LayoutChoice = LayoutChoice::Use(Layout::Joined);
+
+#[test]
+fn split_layout_reports_each_lane_and_the_same_total() {
+    let input = GOLDEN_INPUT.replace(
+        "- [*] #task Review the implementation ^review\n",
+        "- [*] #task Review the implementation ^review\n- [/] #task Returned ^waiting\n",
+    );
+    let split = written(&input, SPLIT);
+    let [section] = split.grouped_sections.as_slice() else {
+        panic!("{split:#?}");
+    };
+    assert_eq!(section.next_and_in_progress, 3);
+    assert_eq!(
+        section.lanes,
+        Some(LaneCounts {
+            review: 1,
+            in_progress: 1,
+            next: 1,
+        })
+    );
+    assert_eq!(
+        section
+            .moved_blocks
+            .iter()
+            .map(|block| (block.original_line, block.destination.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            (6, "in_progress"),
+            (8, "next"),
+            (9, "review"),
+            (10, "blocked"),
+            (11, "done_and_canceled"),
+            (12, "done_and_canceled"),
+        ]
+    );
+
+    let joined = written(&split.contents, JOINED);
+    let [section] = joined.grouped_sections.as_slice() else {
+        panic!("{joined:#?}");
+    };
+    assert_eq!(section.next_and_in_progress, 3);
+    assert_eq!(section.lanes, None);
+    assert!(section
+        .moved_blocks
+        .iter()
+        .all(|block| block.destination == DestinationLabel::NextAndInProgress));
+}
+
+#[test]
+fn agents_are_asked_only_about_started_tasks_in_a_split_layout() {
+    let input = concat!(
+        "## Tasks\n\n",
+        "- [ ] #task Ready ^ready\n",
+        "- [*] #task Next ^next\n",
+        "- [/] #task Started ^started\n",
+        "\t- [/] #task Nested ^nested\n",
+        "- [?] #task Blocked ^blocked\n",
+        "- [x] #task Done ^done\n",
+        "\n## Notes\n\n- [/] #task Elsewhere ^elsewhere\n",
+    );
+    let ask = |layout| {
+        let asked = std::cell::RefCell::new(Vec::new());
+        transform(
+            input,
+            &Grouping {
+                classification: &standard(),
+                layout,
+                agents: &|line| {
+                    asked.borrow_mut().push(line.to_string());
+                    AgentAnswer::Unknown
+                },
+            },
+        );
+        asked.into_inner()
+    };
+    assert_eq!(ask(SPLIT), ["- [/] #task Started ^started"]);
+    assert_eq!(ask(JOINED), [""; 0]);
+    assert_eq!(ask(LayoutChoice::Keep), [""; 0]);
+}
+
+#[test]
+fn is_badge_row_reads_both_grammars_and_no_mix_of_them() {
+    let split = "`⚪ 1 open` · [`🔵 2 review`](#Tasks#Review) · `🟡 0 wip` · `🟢 0 next` · `🔴 0 blocked` · `✅ 12 done/canceled`";
+    assert!(is_badge_row(split));
+    assert!(is_badge_row(&format!("{split}  \r")));
+    for wrong in [
+        // The joined row's label or emoji in a split row.
+        split.replace("🔵 2 review", "🔵 2 next/wip"),
+        split.replace("✅", "🟢"),
+        split.replace(" · `🟡 0 wip`", ""),
+        split.replace("`🟡 0 wip` · `🟢 0 next`", "`🟢 0 next` · `🟡 0 wip`"),
+        split.replace("🔵 2 review", "🔵 review"),
+        format!("{split} · `⚪ 1 open`"),
+        format!("- {split}"),
+    ] {
+        assert!(!is_badge_row(&wrong), "{wrong}");
+    }
+}
+
+#[test]
+fn split_titles_are_reserved_only_under_tasks() {
+    let contents = "\
+## Review
+
+- [/] #task Ordinary
+
+### Next
+
+Ordinary.
+
+## Tasks
+
+### Review
+
+### In Progress
+
+### Kitchen
+
+#### Next
+
+### Review notes
+";
+    let line = |heading: &str| {
+        contents
+            .lines()
+            .position(|line| line == heading)
+            .expect("heading")
+    };
+    let expected = BTreeSet::from([
+        line("### Review"),
+        line("### In Progress"),
+        line("#### Next"),
+    ]);
+    assert_eq!(reserved_group_heading_lines(contents), expected);
+    assert_eq!(owned_group_heading_lines(contents, &standard()), expected);
+}
+
+#[test]
+fn a_heading_with_a_lane_title_is_owned_only_with_what_bob_files_there() {
+    let owned = |body: &str| {
+        let contents = format!("## Tasks\n\n### Review\n\n{body}");
+        owned_group_heading_lines(&contents, &standard())
+            .into_iter()
+            .map(|line| contents.lines().nth(line).unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    let task = "- [/] #task Started ^started\n";
+    assert_eq!(owned(""), ["### Review"]);
+    assert_eq!(owned(task), ["### Review"]);
+    assert_eq!(
+        owned(&format!("{task}\n#### Next & In Progress\n\n{task}")),
+        ["### Review", "#### Next & In Progress"]
+    );
+    for body in [
+        "On Friday.\n",
+        "- A plain bullet\n",
+        "1. [/] #task Ordered\n",
+        "#### Notes\n",
+        "#### Next\n",
+        "#### Blocked\n\nText.\n",
+    ] {
+        assert_eq!(owned(body), [""; 0], "{body:?}");
+        assert_eq!(owned(&format!("{task}\n{body}")), [""; 0], "{body:?}");
+    }
+}
+
+/// What an engine without the split layout made of a split note. The text is
+/// that engine's real output (bob at `5284715`), from a note with one task
+/// closed and one added since the split.
+const REGROUPED_BY_JOINED_ENGINE: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/task_status_groups/split.regrouped-by-joined-engine.md"
+));
+
+/// The task blocks of a note, children included, and its other lines without
+/// blanks and generated ones.
+fn authored(contents: &str) -> (Vec<String>, Vec<String>) {
+    let (mut blocks, mut rest) = (Vec::<String>::new(), Vec::new());
+    let mut in_task = false;
+    let generated = reserved_group_heading_lines(contents);
+    for (index, line) in contents.lines().enumerate() {
+        if line.starts_with("- [") {
+            in_task = true;
+            blocks.push(String::new());
+        } else if !line.is_empty() && !line.starts_with(['\t', ' ']) {
+            in_task = false;
+        }
+        if in_task {
+            let block = blocks.last_mut().expect("a task opened the block");
+            block.push_str(line);
+            block.push('\n');
+        } else if !line.is_empty()
+            && !is_badge_row(line)
+            && !generated.contains(&index)
+        {
+            rest.push(line.to_string());
+        }
+    }
+    for block in &mut blocks {
+        block.truncate(block.trim_end().len());
+    }
+    blocks.sort();
+    (blocks, rest)
+}
+
+#[test]
+fn a_joined_engines_groups_are_taken_apart_without_losing_anything() {
+    let before = authored(REGROUPED_BY_JOINED_ENGINE);
+    assert_eq!(before.0.len(), 8);
+    assert!(before.0.iter().any(|block| block.contains("%model small")));
+    for (layout, rows) in [(LayoutChoice::Keep, 1), (SPLIT, 1), (JOINED, 1)] {
+        let repaired = written(REGROUPED_BY_JOINED_ENGINE, layout);
+        assert_eq!(repaired.warnings, []);
+        assert_eq!(authored(&repaired.contents), before, "{layout:?}");
+        let found = repaired.contents.lines().filter(|line| is_badge_row(line));
+        assert_eq!(found.count(), rows, "{layout:?}");
+        assert!(!repaired.contents.contains("####"), "{layout:?}");
+        assert!(!written(&repaired.contents, layout).changed, "{layout:?}");
+    }
+}
+
+#[test]
+fn a_nested_group_counts_as_moved_even_when_its_lane_is_right() {
+    let input = concat!(
+        "## Tasks\n\n### Next\n\n#### Next & In Progress\n\n",
+        "- [*] #task Write ^write\n",
+    );
+    let repaired = grouped(input);
+    assert_eq!(repaired.grouped_sections[0].moved_block_count, 1);
+    assert!(repaired
+        .contents
+        .contains("### Next\n\n- [*] #task Write ^write\n"));
+}
+
+mod generated_notes {
+    use super::*;
+    use proptest::prelude::*;
+
+    const SYMBOLS: [char; 7] = [' ', '*', '/', '?', 'x', '-', 'P'];
+    const SPLIT_TITLES: [&str; 3] =
+        [TITLE_REVIEW, TITLE_IN_PROGRESS, TITLE_NEXT];
+    const JOINED_TITLES: [&str; 3] =
+        [TITLE_ACTIVE, TITLE_BLOCKED, TITLE_CLOSED];
+
+    /// Tasks as `(status, agent waits, has children)`.
+    type Tasks = Vec<(usize, bool, bool)>;
+
+    fn tasks() -> impl Strategy<Value = Tasks> {
+        prop::collection::vec(
+            (0..SYMBOLS.len(), any::<bool>(), any::<bool>()),
+            0..3,
+        )
+    }
+
+    /// One container: its intake, the joined groups beside the split ones, and
+    /// for each split group its own tasks and the joined groups inside it.
+    #[derive(Debug, Clone)]
+    struct Container {
+        intake: Tasks,
+        split: Vec<Option<(Tasks, [Option<Tasks>; 3])>>,
+        joined: [Option<Tasks>; 3],
+        row: usize,
+    }
+
+    fn container() -> impl Strategy<Value = Container> {
+        let groups = || prop::array::uniform3(prop::option::of(tasks()));
+        (
+            tasks(),
+            prop::collection::vec(prop::option::of((tasks(), groups())), 3),
+            groups(),
+            0..3usize,
+        )
+            .prop_map(|(intake, split, joined, row)| Container {
+                intake,
+                split,
+                joined,
+                row,
+            })
+    }
+
+    struct Writer {
+        text: String,
+        next: usize,
+    }
+
+    impl Writer {
+        fn tasks(&mut self, tasks: &Tasks) {
+            for (symbol, waits, children) in tasks {
+                let id = self.next;
+                self.next += 1;
+                let name = if *waits { "waiting" } else { "task" };
+                self.text.push_str(&format!(
+                    "- [{}] #task Number {id} ^{name}-{id}\n",
+                    SYMBOLS[*symbol]
+                ));
+                if *children {
+                    self.text.push_str(&format!(
+                        "\t- Detail {id}\n\t\t- [/] #task Below {id}\n\n\t- After a gap {id}\n"
+                    ));
+                }
+            }
+            self.text.push('\n');
+        }
+
+        fn heading(&mut self, level: usize, title: &str) {
+            self.text
+                .push_str(&format!("{} {title}\n\n", "#".repeat(level)));
+        }
+
+        fn joined(&mut self, level: usize, groups: &[Option<Tasks>; 3]) {
+            for (title, group) in JOINED_TITLES.iter().zip(groups) {
+                if let Some(group) = group {
+                    self.heading(level, title);
+                    self.tasks(group);
+                }
+            }
+        }
+
+        fn container(
+            &mut self,
+            level: usize,
+            title: &str,
+            content: &Container,
+        ) {
+            self.heading(level, title);
+            self.text.push_str(match content.row {
+                0 => "",
+                1 => "`⚪ 9 open` · `🔵 9 next/wip` · `🔴 9 blocked` · `🟢 9 done/canceled`\n\n",
+                _ => "`⚪ 9 open` · `🔵 9 review` · `🟡 9 wip` · `🟢 9 next` · `🔴 9 blocked` · `✅ 9 done/canceled`\n\n",
+            });
+            self.text.push_str(&format!("About {title}.\n\n"));
+            self.tasks(&content.intake);
+            for (title, group) in SPLIT_TITLES.iter().zip(&content.split) {
+                if let Some((own, nested)) = group {
+                    self.heading(level + 1, title);
+                    self.tasks(own);
+                    self.joined(level + 2, nested);
+                }
+            }
+            self.joined(level + 1, &content.joined);
+        }
+    }
+
+    fn write(tasks: &Container, topic: &Container) -> String {
+        let mut writer = Writer {
+            text: String::from("# Note\n\n"),
+            next: 0,
+        };
+        writer.container(2, "Tasks", tasks);
+        writer.container(3, "Kitchen", topic);
+        writer.heading(2, TITLE_REVIEW);
+        writer.text.push_str("Not a lane.\n");
+        writer.text
+    }
+
+    proptest! {
+        /// Whatever mix of layouts a note holds, no conversion loses, repeats
+        /// or edits a task or a line of text, and keep then changes nothing.
+        #[test]
+        fn every_conversion_preserves_the_note(
+            tasks in container(),
+            topic in container(),
+            crlf in any::<bool>(),
+        ) {
+            let mut note = write(&tasks, &topic);
+            let before = authored(&note);
+            if crlf {
+                note = note.replace('\n', "\r\n");
+            }
+            for order in [
+                [LayoutChoice::Keep, SPLIT, JOINED],
+                [JOINED, SPLIT, LayoutChoice::Keep],
+            ] {
+                let mut now = note.clone();
+                for layout in order {
+                    let output = written(&now, layout);
+                    prop_assert_eq!(&output.warnings, &[]);
+                    now = output.contents;
+                    if crlf {
+                        prop_assert!(!now.replace("\r\n", "").contains('\n'));
+                    }
+                    let plain = now.replace("\r\n", "\n");
+                    prop_assert_eq!(&authored(&plain), &before);
+                    for again in [layout, LayoutChoice::Keep] {
+                        let again = written(&now, again);
+                        prop_assert_eq!(&again.contents, &now);
+                    }
+                    // Without the agents, every task still stays put.
+                    prop_assert_eq!(&grouped(&now).contents, &now);
+                    if layout == JOINED {
+                        for title in SPLIT_TITLES {
+                            let lane = format!("### {title}\n");
+                            prop_assert!(!plain.contains(&lane));
+                        }
+                    } else if layout == SPLIT {
+                        prop_assert!(!plain.contains(TITLE_ACTIVE));
+                    }
+                }
+            }
+        }
+    }
 }

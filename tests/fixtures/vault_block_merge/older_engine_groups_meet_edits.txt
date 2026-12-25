@@ -1,0 +1,120 @@
+A machine that does not know the separate lanes groups inside them while the other edits.
+@@ base
+## Tasks
+[`⚪ 1 open`](#Tasks) · [`🔵 1 review`](#Tasks#Review) · [`🟡 1 wip`](#Tasks#In%20Progress) · [`🟢 1 next`](#Tasks#Next) · [`🔴 1 blocked`](#Tasks#Blocked) · `✅ 0 done/canceled`
+
+- [ ] #task Buy a rake ^rake
+
+### Review
+
+- [/] #task Mend the gate [[agents/2026/gate-1|🤖 gate-1]] ^gate
+	- Use the long nails
+
+### In Progress
+
+- [/] #task Dig the beds ^beds
+
+### Next
+
+- [*] #task Order seeds ^seeds
+	- Two packets
+
+### Blocked
+
+- [?] #task Fit the hose ^hose
+@@ local
+## Tasks
+[`⚪ 1 open`](#Tasks) · `🔵 0 next/wip` · [`🔴 1 blocked`](#Tasks#Blocked) · `🟢 0 done/canceled`
+
+[`⚪ 1 open`](#Tasks) · [`🔵 1 review`](#Tasks#Review) · [`🟡 1 wip`](#Tasks#In%20Progress) · [`🟢 1 next`](#Tasks#Next) · [`🔴 1 blocked`](#Tasks#Blocked) · `✅ 0 done/canceled`
+
+- [ ] #task Buy a rake ^rake
+
+### Review
+[`⚪ 0 open`](#Tasks#Review) · [`🔵 1 next/wip`](#Tasks#Review#Next%20&%20In%20Progress) · `🔴 0 blocked` · `🟢 0 done/canceled`
+
+#### Next & In Progress
+
+- [/] #task Mend the gate [[agents/2026/gate-1|🤖 gate-1]] ^gate
+	- Use the long nails
+
+### In Progress
+[`⚪ 0 open`](#Tasks#In%20Progress) · [`🔵 1 next/wip`](#Tasks#In%20Progress#Next%20&%20In%20Progress) · `🔴 0 blocked` · `🟢 0 done/canceled`
+
+#### Next & In Progress
+
+- [/] #task Dig the beds ^beds
+
+### Next
+[`⚪ 0 open`](#Tasks#Next) · [`🔵 1 next/wip`](#Tasks#Next#Next%20&%20In%20Progress) · `🔴 0 blocked` · `🟢 0 done/canceled`
+
+#### Next & In Progress
+
+- [*] #task Order seeds ^seeds
+	- Two packets
+
+### Blocked
+
+- [?] #task Fit the hose ^hose
+@@ remote
+## Tasks
+[`⚪ 2 open`](#Tasks) · [`🔵 1 review`](#Tasks#Review) · [`🟡 1 wip`](#Tasks#In%20Progress) · [`🟢 1 next`](#Tasks#Next) · [`🔴 1 blocked`](#Tasks#Blocked) · `✅ 0 done/canceled`
+
+- [ ] #task Buy a rake ^rake
+- [ ] #task Oil the shears ^oil
+
+### Review
+
+- [/] #task Mend the gate [[agents/2026/gate-1|🤖 gate-1]] ^gate
+	- Use the long nails
+	- And two hinges
+
+### In Progress
+
+- [/] #task Dig the beds ^beds
+
+### Next
+
+- [*] #task Order bean seeds ^seeds
+	- Three packets
+
+### Blocked
+
+- [?] #task Fit the hose ^hose
+@@ merged
+## Tasks
+[`⚪ 1 open`](#Tasks) · `🔵 0 next/wip` · [`🔴 1 blocked`](#Tasks#Blocked) · `🟢 0 done/canceled`
+
+[`⚪ 2 open`](#Tasks) · [`🔵 1 review`](#Tasks#Review) · [`🟡 1 wip`](#Tasks#In%20Progress) · [`🟢 1 next`](#Tasks#Next) · [`🔴 1 blocked`](#Tasks#Blocked) · `✅ 0 done/canceled`
+
+- [ ] #task Buy a rake ^rake
+- [ ] #task Oil the shears ^oil
+
+### Review
+[`⚪ 0 open`](#Tasks#Review) · [`🔵 1 next/wip`](#Tasks#Review#Next%20&%20In%20Progress) · `🔴 0 blocked` · `🟢 0 done/canceled`
+
+#### Next & In Progress
+
+- [/] #task Mend the gate [[agents/2026/gate-1|🤖 gate-1]] ^gate
+	- Use the long nails
+	- And two hinges
+
+### In Progress
+[`⚪ 0 open`](#Tasks#In%20Progress) · [`🔵 1 next/wip`](#Tasks#In%20Progress#Next%20&%20In%20Progress) · `🔴 0 blocked` · `🟢 0 done/canceled`
+
+#### Next & In Progress
+
+- [/] #task Dig the beds ^beds
+
+### Next
+[`⚪ 0 open`](#Tasks#Next) · [`🔵 1 next/wip`](#Tasks#Next#Next%20&%20In%20Progress) · `🔴 0 blocked` · `🟢 0 done/canceled`
+
+#### Next & In Progress
+
+- [*] #task Order bean seeds ^seeds
+	- Three packets
+
+### Blocked
+
+- [?] #task Fit the hose ^hose
+@@ set aside

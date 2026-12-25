@@ -445,6 +445,14 @@ impl<'a> Weave<'a> {
             }
             block.text = text;
         }
+        // One side wrote its own text in a lane, so the merged heading holds
+        // more than Bob files there.
+        if [ours, theirs]
+            .iter()
+            .any(|node| node.role == Role::LaneNamesake)
+        {
+            self.blocks[index].role = Role::LaneNamesake;
+        }
         if text_competes {
             self.held.push(Held {
                 block: index,
