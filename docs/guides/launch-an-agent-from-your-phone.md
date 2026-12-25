@@ -34,16 +34,16 @@ with `##`:
 ```text
 Rotate the relay key
 Last done in June.
-#+tailnet #@apollo #plan Check the runbook first. ##
+#+fleet #@apollo #plan Check the runbook first. ##
 ```
 
 | Tag | Meaning |
 | --- | --- |
 | `##` | An agent does this |
-| `#+tailnet` | The area or project the task belongs to: its file name or one of its `project_name_aliases` |
+| `#+fleet` | The area or project the task belongs to: its file name or one of its `project_name_aliases` |
 | `#@apollo` | The machine the agent runs on. Leave it out for the default one |
 
-What comes before `#+tailnet` is the task: the first line names it, and the rest
+What comes before `#+fleet` is the task: the first line names it, and the rest
 become its notes. What comes after it is the agent's recipe, without the tags. Here
 that is `#plan Check the runbook first.`
 
@@ -57,7 +57,7 @@ names it without the first `#`:
 | You type | Label in Keep |
 | --- | --- |
 | `##` | `#` |
-| `#+tailnet` | `+tailnet` |
+| `#+fleet` | `+fleet` |
 | `#@apollo` | `@apollo` |
 | `#plan` | `plan` |
 

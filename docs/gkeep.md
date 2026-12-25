@@ -225,7 +225,7 @@ A note that was handed over shows its agent and its task there instead:
 | Cell | Meaning |
 | --- | --- |
 | `⏳ queued 20:31 · no agent yet · dev#^speed-up-bank` | When its task was filed. Another day has its date |
-| `🤖 tailnet-3p @apollo · Dec 23 21:02 · dev#^rotate-relay-key` | The agent, where it runs unless that is here, and when it started |
+| `🤖 fleet-3p @apollo · Dec 23 21:02 · fleet#^rotate-relay-key` | The agent, where it runs unless that is here, and when it started |
 | `⚠️ Not launched: daily cap of 12 reached · dev#^rename-backups` | Why no agent took it |
 | `task closed before an agent started · dev#^try-font` | Why none will |
 
@@ -289,7 +289,7 @@ pull` files the task there, and [`bob gkeep sync`](#sync) starts the agent.
 ```text
 Rotate the relay key
 Last done in June.
-#+tailnet #@apollo #plan Check the runbook first. ##
+#+fleet #@apollo #plan Check the runbook first. ##
 ```
 
 **What a tag looks like.** It is a whole word, in any case, with whitespace or the
@@ -344,11 +344,12 @@ and a `#@machine` stays in the text. `#sase`, the tag before `##`, is ordinary t
 now. A Bob from before `##` files such a note as an ordinary task and archives it, so
 upgrade every host that runs pulls first.
 
-**The `+project` in the recipe.** An alias such as `tailnet` finds `dev.md`, but
-SASE would then run the agent in that note's own project. So Bob puts `+tailnet`
-at the start of the recipe, in front of any macros he moved there. It adds nothing
-when the recipe already starts with `+`, or when the note's `sase_project:` is that
-name.
+**The `+project` in the recipe.** A file name adds nothing: for `#+fleet`, SASE finds
+the project from `fleet.md`. An alias can name a different project, and SASE would
+still run the agent in that note's own one. So for `#+tailnet`, an alias of
+`fleet.md`, Bob puts `+tailnet` at the start of the recipe, in front of any macros he
+moved there. It adds nothing when the recipe already starts with `+`, or when the
+note's `sase_project:` is that name.
 
 ### What a pull does with tags
 
@@ -369,7 +370,7 @@ For every other note, for a note named with `-i`, and while `gkeep.sync` is off:
 ````markdown
 - [ ] #task Rotate the relay key [created_at:: 2026-10-10T08:42] [created::2026-10-10]
   ```sase @apollo
-  +tailnet #plan Check the runbook first.
+  #plan Check the runbook first.
   ```
   - Last done in June.
 ````
@@ -447,7 +448,7 @@ Imported
 
 Archived, not imported · an agent already has these
   🤖 Pager jumps when I resize   bob-cli-15k · Dec 23 20:14 · bob#^pager-jumps-when
-  🤖 Rotate the relay key        tailnet-3p @apollo · Dec 23 21:02 · dev#^rotate-relay-key
+  🤖 Rotate the relay key        fleet-3p @apollo · Dec 23 21:02 · fleet#^rotate-relay-key
 
 Archived, not imported · no agent started
   ⚠️ Rename the backups          Not launched: daily cap of 12 reached · dev#^rename-backups
@@ -726,7 +727,7 @@ short version of this section.
       [💡](https://keep.google.com/u/0/#NOTE/example "Open in Google Keep")
       [created_at:: 2026-12-23T19:58] [created::2026-12-23] ^rotate-relay-key
   ```sase @apollo
-  +tailnet #plan Check the runbook first.
+  #plan Check the runbook first.
   ```
   - Last done in June.
 ````
@@ -1414,9 +1415,9 @@ Every JSON document carries `schema_version: 1`.
       // only on notes a pull would clip:
       // "clip": {"url": "…", "display": "…", "verdict": "not_found|…"}
       // only on tagged notes, one of:
-      // "route": {"note": "dev.md", "matched": "stem|alias:tailnet",
+      // "route": {"note": "fleet.md", "matched": "stem|alias:tailnet",
       //   "task": "…", "agent": false, "hint": "…"}
-      // "route": {"note": "dev.md", "matched": "…", "task": "…",
+      // "route": {"note": "fleet.md", "matched": "…", "task": "…",
       //   "agent": true, "machine": "apollo|null", "recipe": "…"}
       // "route": {"problem": {"kind": "unknown_project", "title": "…", "hint": "…"}}
       // "route": {"hint": "## needs #+project"}
@@ -1437,7 +1438,7 @@ Every JSON document carries `schema_version: 1`.
 
 ```json
 {
-  "destination": "dev.md", "block_id": "rotate-relay-key",
+  "destination": "fleet.md", "block_id": "rotate-relay-key",
   "machine": "apollo", "handed_over_at": "2026-12-23T20:02:00Z"
   // launched: "agent": "bob-cli-15k", "launched_at": "2026-12-23T20:14:00Z",
   //   "launched_on": "apollo"
@@ -1536,7 +1537,7 @@ as `detail`, and the top-level `error` object.
     "state": "handed_over|queued|launched|refused|withdrawn|waiting|held|problem|failed",
     "mark": "⏳ Queued Dec 23 20:02|null", "mark_changed": true
     // handed_over, queued, launched, refused, and withdrawn:
-    // "destination": "dev.md", "block_id": "rotate-relay-key",
+    // "destination": "fleet.md", "block_id": "rotate-relay-key",
     // "machine": "apollo", "handed_over_at": "2026-12-23T20:02:00Z"
     // handed_over: "todos": 0, "images": [as in `pull -f json`]
     // launched: "agent": "bob-cli-15k", "launched_at": "2026-12-23T20:14:00Z",
