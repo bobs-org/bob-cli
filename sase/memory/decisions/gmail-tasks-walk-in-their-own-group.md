@@ -6,8 +6,9 @@ aliases:
   - gmail review group
   - ten-group walk
 metadata:
-  status: accepted
+  status: superseded-in-part
   decided: 2026-12-22
+  superseded_by: decisions:review-walks-in-its-own-group
 ---
 
 **Applies to.** bob-cli `bob freshness` (schema 17 and later) and `bob walks`; the
@@ -60,3 +61,6 @@ Blocked, snoozed or planned-today tasks in the walk.
 Partly supersedes [[decisions:recurring-occurrences-walk-when-due]] and
 [[decisions:review-attention-follows-the-walk]]: it retires only their list of nine
 groups.
+
+Superseded in part by [[decisions:review-walks-in-its-own-group]]: only the list of ten
+groups is retired. The walk now has eleven, with REVIEW between PROJECTS and PENDING.

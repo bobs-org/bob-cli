@@ -19,7 +19,7 @@ groups follow in walk order, then the `✓ upkeep/budget today` meter. To fit th
 status bar it uses short tier labels — `WIP` for PENDING (WIP is an official alias of
 the Pending status), `RECUR` for RECURRING, `TICKS` for TICKLER — explained in its
 tooltip. Each group, and the current tier's context, wears that tier's own color, except that GMAIL
-shares NEW's red and wears a small envelope; a hairline divider separates the commitment groups from ROTTEN and POST; and as space
+shares NEW's red and wears a small envelope, and REVIEW shares TICKLER's blue and wears an eye; a hairline divider separates the commitment groups from ROTTEN and POST; and as space
 runs out it drops groups from the end of the walk (marking the cut with `…`), then
 detail, hint, and meter, except on rows with the `Alt+P` chip, where the meter goes first.
 Clicking jumps to the next due task like `]s`. It is a read-only projection: it never

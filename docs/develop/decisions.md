@@ -3065,7 +3065,7 @@ outside `[scheduled::]`.
 
 ## Gmail Tasks Walk In Their Own Group {#gmail-tasks-walk-in-their-own-group}
 
-**Status:** Accepted
+**Status:** Superseded in part by [Review Walks In Its Own Group](#review-walks-in-its-own-group)
 
 Due email tasks walk in GMAIL, after PRE and before NEW; the group only regroups, answers follow the row's base group, and the status-bar envelope stays as it was.
 
@@ -3119,6 +3119,9 @@ Blocked, snoozed or planned-today tasks in the walk.
 Partly supersedes [Recurring Occurrences Walk When Due](#recurring-occurrences-walk-when-due) and
 [Review Attention Follows The ]s Walk](#review-attention-follows-the-walk): it retires only their list of nine
 groups.
+
+Superseded in part by [Review Walks In Its Own Group](#review-walks-in-its-own-group): only the list of ten
+groups is retired. The walk now has eleven, with REVIEW between PROJECTS and PENDING.
 
 ## Hidden Walk Marks Refresh On Show {#hidden-walk-marks-refresh-on-show}
 
@@ -3497,6 +3500,58 @@ projects must not launch, or title edits get in the way of typing.
 The task and its recipe follow [A Task Owns At Most One SASE Block, In Zone 3](#task-owned-sase-blocks).
 
 Superseded in part by [Double Hash Launches A Keep Note](#double-hash-launches-a-keep-note): `##` replaces `#sase`, and tags no longer count as a group. The first `#+name` splits the note, and an unclear `##` asks. Claims 3 to 7 stay, and so does the rest of claim 2.
+
+## Lane Sections Follow The Lanes {#lane-sections-follow-the-lanes}
+
+**Status:** Accepted
+
+With `plan.split_lane_sections` on, area and project notes keep Review, In Progress, and Next tasks under separate headings; only a task's place is stored, and an agent Bob cannot read never moves it out of Review.
+
+**Applies to.** Every writer that groups a `Tasks` section: bob-cli reconcile, capture,
+the task commands, and imports; the bob-ledger-tools task settle. Also `bob vault-sync`
+and the task-status-cycler open-line keys, which read the headings.
+
+**Claim.**
+
+1. **One heading per lane.** In the split layout, started tasks sit under `Review`,
+   `In Progress`, and `Next`, in that order, before `Blocked` and `Done & Canceled`.
+   Authored topics keep their tasks and get the same groups one level deeper.
+2. **Only the task's place is stored.** The line stays `[/]`, with no tag or field. The
+   section is a snapshot, like the badge counts beside it, and catches up when Bob next
+   groups the note. An agent's return alone triggers no editor write.
+3. **Stay put when Bob cannot tell.** If a linked agent note is missing, damaged, or not
+   indexed yet, a task under Review stays there; any other `[/]` goes to In Progress. The
+   live walk and badge still use live facts.
+4. **The switch has three states.** `plan.split_lane_sections: true` splits, `false`
+   joins, and unset keeps the layout each container has. An invalid or unreadable switch
+   never converts anything. `bob vault-sync` always keeps.
+5. **Every writer understands both layouts before any writer converts.** Never let one
+   writer force split while another forces joined. To go back, remove the key, confirm
+   that every writer keeps, and only then set `false`.
+
+**Why.** Bryan asked for Next, In Progress, and Review tasks to have their own H3 sections
+in area and project files. Rejected alternatives:
+
+- **Headings drawn only by the plugin.** He asked for the sections in the files, and a
+  drawn heading is not in the file.
+- **Switching without a check.** An older bob reads `### Review` as an authored topic. It
+  can leave the six-chip row behind as prose and nest a second set of groups inside the
+  new headings.
+
+**Cost.** A section can lag the badge until the next reconcile. The layout of a note now
+depends on its linked agent notes and the config, so writers must check both again just
+before they write. Two engines must stay equal; shared settle vectors pin them. The new
+titles are reserved under a `Tasks` heading.
+
+Evidence: approved plan `plan:202612/better_review_lane.md` (epic `bob-cli-16k.1`);
+bob-cli `77eacbfde` and `263377a62`; bob-plugins `298b48a2`; "One section or three" in
+`docs/task-status-hooks.md`; `tests/fixtures/task_settle/vectors.json`.
+
+**Reopens when.** The split layout becomes the default and the switch can go, or a lagging
+section misleads Bryan.
+
+Partly supersedes [Review Is Read From The Agent](#review-is-read-from-the-agent): "nothing is stored" no
+longer covers a task's section. Still no checkbox, tag, or field marks REVIEW.
 
 ## Mac bob Comes From CI Builds {#mac-bob-comes-from-ci-builds}
 
@@ -6149,7 +6204,7 @@ here: `walk` and `tier` now cover ten, with GMAIL between PRE and NEW in NEW's r
 
 ## Review Is Read From The Agent {#review-is-read-from-the-agent}
 
-**Status:** Accepted
+**Status:** Superseded in part by [Lane Sections Follow The Lanes](#lane-sections-follow-the-lanes)
 
 REVIEW is the `[/]` tasks whose linked agent waits on Bryan, computed when Bob reads the agent note; it is never a stored checkbox, tag, or field, and PENDING is the rest.
 
@@ -6197,6 +6252,9 @@ limit, and section would stay, and only the membership test would change.
 
 Partly supersedes [Next And Pending Are Sticky Lanes; Only Blocked Is Derived](#task-lanes-are-sticky): it retires only the label rule in
 claim 8, that dash and chip labels call every `[/]` task PENDING.
+
+Superseded in part by [Lane Sections Follow The Lanes](#lane-sections-follow-the-lanes): "nothing is stored" no
+longer covers a task's section in its note. Still no checkbox, tag, or field marks REVIEW.
 
 ## Review Walk Is Tiered With Daily Lane Review {#review-walk-is-tiered}
 
@@ -6297,6 +6355,55 @@ gating claims stand; only the review ritual order is superseded in part).
 Amended in place 2026-10-07 at Bryan's request: the RETURNED walk tier is renamed TICKLER (machine tier `tickler`, footer label TICKS); the Ready state stays `resurfaced`.
 
 Superseded in part: the walk order PRE → NEW → PROJECTS → PENDING → NEXT → TICKLER → REFERENCES → ROTTEN → POST; "recurring, daily-note, hidden, dependency-blocked, future-scheduled, and Today-linked tasks are in no tier except as PRE/POST checklist rows"; the REFERENCES tier; occupancy and frontmatter-`scheduled` PROJECTS gating; and the rejected alternative "Lifting the recurring exclusion for every task", now narrowed so recurring rows still never enter NEW or ROTTEN — see [Recurring Occurrences Walk When Due](#recurring-occurrences-walk-when-due).
+
+## Review Walks In Its Own Group {#review-walks-in-its-own-group}
+
+**Status:** Accepted
+
+Due `[/]` tasks whose agent waits on Bryan walk in REVIEW, after PROJECTS and before PENDING; the group only regroups PENDING rows, and answers follow the row's base group.
+
+**Applies to.** bob-cli `bob freshness` (schema 18 and later) and `bob walks`; the
+bob-ledger-tools review queue and footer (freshness namespace v16 and later); the
+bob-navigation-hotkeys review keys; Bob Mac Capture's idle-agenda `s` mark.
+
+**Claim.**
+
+1. **The walk has eleven groups:** PRE → GMAIL → NEW → PROJECTS → REVIEW → PENDING → NEXT
+   → RECURRING → TICKLER → ROTTEN → POST. REVIEW is a commitment group.
+2. **REVIEW regroups; it never adds.** Groups are worked out by the older rules first,
+   GMAIL included. A row still in PENDING moves when its agent waits by the one rule in
+   [Agent Walk Counts Waiting Tasks](#agent-walk-counts-waiting-tasks). No other group gives up a row. What is
+   due, and the total, do not change.
+3. **Answers follow the base group.** `base_tier` stays `pending`, so keep counting,
+   decay, and Alt+F, Alt+N, and Alt+P act as they do on a PENDING row.
+4. **If Bob cannot tell, the row stays in PENDING.** An agent that returns after the task
+   was confirmed that day does not bring it back; `]a` covers it.
+5. **The machine name is `in_review`; the label is REVIEW.** It shares TICKLER's blue, and
+   an eye tells them apart.
+
+**Why.** Bryan asked for tasks that need review to walk in their own group. In the plan's
+example, 41 of the 49 PENDING stops waited on him and 8 were still moving. The place,
+approved in the plan review, is the order the badges and dashboard use, and finished work
+gets an answer before work that is still moving. Rejected alternatives:
+
+- **Right after PENDING,** as `bob-cli-16d` first proposed. The walk would then disagree
+  with the badges and the dashboard.
+- **The machine name `review`.** The agent walk already uses it for its own group, which
+  is painted green, so REVIEW would have looked like NEXT.
+
+**Cost.** Two engines must agree on agent facts as well as task lines. REVIEW answers fall
+outside the PENDING keep rate. The REVIEW badge counts every waiting task, due or not, so
+it can be larger than the group.
+
+Evidence: approved plan `plan:202612/better_review_lane.md` (epic `bob-cli-16k.1`,
+`walk_place = before_pending`); bob-cli `080a0cad1`; bob-plugins `84fcf1c7` and
+`f46b0923`; bob-mac-capture `a9de7354`; vectors IR1–IR16 in `docs/freshness.md`.
+
+**Reopens when.** REVIEW rows need answers of their own, or Bryan wants a task he already
+confirmed today to walk again when its agent returns.
+
+Partly supersedes [Gmail Tasks Walk In Their Own Group](#gmail-tasks-walk-in-their-own-group): it retires only the
+list of ten groups.
 
 ## Root Albums Hang From The Vault Root {#root-albums-hang-from-vault-root}
 

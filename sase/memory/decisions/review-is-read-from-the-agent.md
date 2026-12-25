@@ -8,8 +8,9 @@ aliases:
   - read-time review
   - needs review status
 metadata:
-  status: accepted
+  status: superseded-in-part
   decided: 2026-12-24
+  superseded_by: decisions:lane-sections-follow-the-lanes
 ---
 
 **Applies to.** bob-cli `bob plan`, `bob walks` (`w`), and `bob task reconcile`; the
@@ -56,3 +57,6 @@ limit, and section would stay, and only the membership test would change.
 
 Partly supersedes [[decisions:task-lanes-are-sticky]]: it retires only the label rule in
 claim 8, that dash and chip labels call every `[/]` task PENDING.
+
+Superseded in part by [[decisions:lane-sections-follow-the-lanes]]: "nothing is stored" no
+longer covers a task's section in its note. Still no checkbox, tag, or field marks REVIEW.
