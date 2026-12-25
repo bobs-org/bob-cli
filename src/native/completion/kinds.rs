@@ -1032,6 +1032,26 @@ const TABLE: &[Entry] = &[
     },
     Entry {
         path: &["agents", "update"],
+        arg: "task-changes-at",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["agents", "update"],
+        arg: "task-changes-missed",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["agents", "update"],
+        arg: "task-changes-read-at",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["agents", "update"],
+        arg: "task-changes-sent",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["agents", "update"],
         arg: "verify",
         kind: Kind::FreeText,
     },

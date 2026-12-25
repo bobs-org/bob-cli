@@ -22,13 +22,14 @@ use serde_json::{json, Map, Value};
 
 use super::{
     model::{
-        parse_gate_id, AgentOrigin, AgentOutcome, AgentSize, AgentState,
-        AgentVisibility, HostOutcome, SCHEMA_VERSION,
+        parse_gate_id, AgentFacts, AgentOrigin, AgentOutcome, AgentSize,
+        AgentState, AgentVisibility, HostOutcome, TaskChangesReason,
+        TaskChangesState, SCHEMA_VERSION,
     },
     note::{
         apply_update, parse_note, relink_evidence, AgentNote, ChangeRequest,
         Evidence, EvidenceInput, EvidenceLink, RelinkEntry, RunFacts,
-        UpdateError, UpdateRequest,
+        TaskChanges, UpdateError, UpdateRequest,
     },
     ownership::MachineRouting,
     store::{
@@ -146,7 +147,10 @@ pub(crate) fn update_command() -> ClapCommand {
              dropped, a --reason, --observed-at, the host-attested \
              --host-outcome, --host-commits, and --host-artifacts, and \
              the sparse --size, --visibility, --next, --progress, \
-             --report-artifact, and --gate-id keys. See docs/agents.md.",
+             --report-artifact, and --gate-id keys. The --task-changes-* \
+             options and --task-block-changed record what became of the \
+             changes made to the task during the run; they add no timeline \
+             entry. See docs/agents.md.",
         )
         .after_help(format!(
             "Examples:\n  \
@@ -156,7 +160,9 @@ pub(crate) fn update_command() -> ClapCommand {
              bob agents update -a bob-cli-k3 -r 202612141833 -e 'asked a question' -f json\n  \
              bob agents update -a sase-k3 -r 6f1c… -O dispatch -q 6f1c… -s held -R changed\n  \
              bob agents update -a sase-k3 -r 6f1c… -O dispatch -q 6f1c… -s running \\\n    \
-             -w 2026-12-15T10:02:00-05:00 -H athena -M opus -l 2026-12-15T10:00:00-05:00\n\n\
+             -w 2026-12-15T10:02:00-05:00 -H athena -M opus -l 2026-12-15T10:00:00-05:00\n  \
+             bob agents update -a sase-k3 -r 6f1c… -O dispatch -q 6f1c… -c sent -N 2 \\\n    \
+             -u 2026-12-15T10:19:00-05:00\n\n\
              Evidence JSON (-E @FILE, FILE, or - for stdin):\n  \
              [\"<sha>\", \"<url>\"]  or  {{\"evidence\": [...]}}  or  \
              {{\"no_evidence\": \"<reason>\"}}\n\n\
@@ -368,6 +374,75 @@ pub(crate) fn update_command() -> ClapCommand {
                 .help("One-line return summary; empty clears it"),
         )
         .arg(
+            dispatch_arg("task-block-changed")
+                .short('k')
+                .value_name("BOOL")
+                .value_parser(value_parser!(bool))
+                .help(
+                    "Whether the task's sase block changed since the run \
+                     started; false clears it",
+                ),
+        )
+        .arg(
+            dispatch_arg("task-changes-at")
+                .short('u')
+                .value_name("RFC3339")
+                .help(
+                    "When the last change to the task went to the bead; \
+                     empty clears it",
+                ),
+        )
+        .arg(
+            dispatch_arg("task-changes-missed")
+                .short('m')
+                .value_name("N")
+                .value_parser(value_parser!(u32))
+                .help("Changes the run returned without; 0 clears it"),
+        )
+        .arg(
+            dispatch_arg("task-changes-read-at")
+                .short('D')
+                .value_name("RFC3339")
+                .help(
+                    "When the agent had read every change sent; empty clears \
+                     it",
+                ),
+        )
+        .arg(
+            dispatch_arg("task-changes-reason")
+                .short('W')
+                .value_name("CODE")
+                .value_parser(clearable_words(
+                    TaskChangesReason::ALL.map(TaskChangesReason::as_str),
+                ))
+                .help(
+                    "Why a change could not go to the bead, with state \
+                     blocked or missed; empty clears it",
+                ),
+        )
+        .arg(
+            dispatch_arg("task-changes-sent")
+                .short('N')
+                .value_name("N")
+                .value_parser(value_parser!(u32))
+                .help(
+                    "Changes to the task sent to the bead during the run; 0 \
+                     clears it",
+                ),
+        )
+        .arg(
+            dispatch_arg("task-changes-state")
+                .short('c')
+                .value_name("STATE")
+                .value_parser(clearable_words(
+                    TaskChangesState::ALL.map(TaskChangesState::as_str),
+                ))
+                .help(
+                    "How far the changes to the task got; empty clears it \
+                     and the reason",
+                ),
+        )
+        .arg(
             Arg::new("verify")
                 .long("verify")
                 .short('v')
@@ -484,6 +559,18 @@ pub(super) fn parse(
 /// `--origin dispatch`.
 fn dispatch_arg(id: &'static str) -> Arg {
     Arg::new(id).long(id).requires("origin")
+}
+
+/// These words, or an empty one that clears the fact.
+fn clearable_words<const N: usize>(
+    words: [&'static str; N],
+) -> PossibleValuesParser {
+    PossibleValuesParser::new(
+        words
+            .into_iter()
+            .map(PossibleValue::new)
+            .chain([PossibleValue::new("").hide(true)]),
+    )
 }
 
 pub(super) fn agent_arg() -> Arg {
@@ -701,7 +788,7 @@ fn execute_list(matches: &ArgMatches) -> i32 {
 
 pub(super) fn list_row_json(located: &Located, note: &AgentNote) -> Value {
     let facts = &note.facts;
-    json!({
+    let view = json!({
         "stem": located.stem,
         "path": located.relative,
         "agent": facts.agent,
@@ -730,7 +817,8 @@ pub(super) fn list_row_json(located: &Located, note: &AgentNote) -> Value {
         "progress": facts.progress,
         "report_artifact": facts.report_artifact,
         "gate_id": facts.gate_id,
-    })
+    });
+    with_task_changes(view, facts)
 }
 
 fn list_text(
@@ -866,7 +954,7 @@ pub(super) fn note_json(located: &Located, note: &AgentNote) -> Value {
         .iter()
         .map(|entry| json!({"at": entry.at(), "text": entry.text()}))
         .collect();
-    json!({
+    let view = json!({
         "stem": located.stem,
         "path": located.relative,
         "parent": facts.parent,
@@ -906,7 +994,48 @@ pub(super) fn note_json(located: &Located, note: &AgentNote) -> Value {
         "evidence_links": evidence_links,
         "no_evidence": no_evidence,
         "timeline": timeline,
-    })
+    });
+    with_task_changes(view, facts)
+}
+
+/// Add what became of changes to the task to a view of its agent's note.
+fn with_task_changes(mut view: Value, facts: &AgentFacts) -> Value {
+    view["task_changes_sent"] = json!(facts.task_changes_sent);
+    view["task_changes_at"] = json!(facts.task_changes_at);
+    view["task_changes_read_at"] = json!(facts.task_changes_read_at);
+    view["task_changes_state"] = json!(facts.task_changes_state);
+    view["task_changes_missed"] = json!(facts.task_changes_missed);
+    view["task_changes_reason"] = json!(facts.task_changes_reason);
+    view["task_block_changed"] = json!(facts.task_block_changed);
+    view
+}
+
+/// `read · 2 sent · last 2026-12-15 10:19 · read 2026-12-15 10:21`.
+fn task_changes_text(facts: &AgentFacts) -> Option<String> {
+    let at = |label: &str, at: &Option<String>| {
+        at.as_deref()
+            .map(|at| format!("{label} {}", short_instant(at)))
+    };
+    let parts = [
+        facts.task_changes_state.as_ref().map(|state| {
+            match &facts.task_changes_reason {
+                Some(reason) => format!("{state} ({reason})"),
+                None => state.clone(),
+            }
+        }),
+        facts.task_changes_sent.map(|sent| format!("{sent} sent")),
+        facts
+            .task_changes_missed
+            .map(|missed| format!("{missed} missed")),
+        at("last", &facts.task_changes_at),
+        at("read", &facts.task_changes_read_at),
+        (facts.task_block_changed == Some(true))
+            .then(|| "sase block changed".to_owned()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>();
+    (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
 fn show_text(located: &Located, note: &AgentNote, styler: &Styler) -> String {
@@ -962,6 +1091,7 @@ fn show_text(located: &Located, note: &AgentNote, styler: &Styler) -> String {
         ("progress", facts.progress.clone()),
         ("report_artifact", facts.report_artifact.clone()),
         ("gate_id", facts.gate_id.clone()),
+        ("task_changes", task_changes_text(facts)),
         (
             "changes",
             note.change_request
@@ -1440,7 +1570,32 @@ fn update_request_with_hosts(
             host_commits: count("host-commits"),
             host_artifacts: count("host-artifacts"),
         },
+        task_changes: TaskChanges {
+            sent: count("task-changes-sent"),
+            at: clearable_instant_arg(matches, "task-changes-at")?,
+            read_at: clearable_instant_arg(matches, "task-changes-read-at")?,
+            // An empty word is no state and no reason, which clears it.
+            state: text("task-changes-state")
+                .map(|word| TaskChangesState::parse(&word)),
+            missed: count("task-changes-missed"),
+            reason: text("task-changes-reason")
+                .map(|word| TaskChangesReason::parse(&word)),
+            block_changed: matches
+                .get_one::<bool>("task-block-changed")
+                .copied(),
+        },
     })
+}
+
+/// [`instant_arg`] for a fact that an empty value clears.
+fn clearable_instant_arg(
+    matches: &ArgMatches,
+    key: &str,
+) -> Result<Option<String>, AgentsError> {
+    match matches.get_one::<String>(key) {
+        Some(raw) if raw.trim().is_empty() => Ok(Some(String::new())),
+        _ => instant_arg(matches, key),
+    }
 }
 
 /// An RFC 3339 instant option, trimmed and validated.

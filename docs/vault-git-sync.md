@@ -37,8 +37,10 @@ The full cycle is:
    (see [Conflict policy](#conflict-policy)).
 7. On the enrolled machine, make the changes servers have queued
    (see [Note queue](#note-queue)).
-8. Push, retrying bounded non-fast-forward races. Every retry repeats steps 6 and 7.
-9. Write the status record used by `bob vault-sync status`.
+8. On a machine listed for agents, touch one file if steps 1, 6 or 7 brought in a change
+   to a task of an agent (see [Agent task marker](#agent-task-marker)).
+9. Push, retrying bounded non-fast-forward races. Every retry repeats steps 6 to 8.
+10. Write the status record used by `bob vault-sync status`.
 
 The command shares the `bob_sync.lock` maintenance lock with `bob nightly`, live
 `bob task reconcile` and `bob task tidy -a` runs, `bob task reroll`,
@@ -787,6 +789,39 @@ Apple-signed `/bin/sh` instead of the ad-hoc `bob` binary that `cargo install` r
 
 Bob Mac Capture also runs `bob vault-sync -q` when the Refs panel opens (throttled to one pull per 5 s) and before a ⌘R refresh, so references pushed from athena or apollo show up without waiting for the LaunchAgent.
 
+## Agent task marker
+
+A program that acts on tasks of agents can watch one file instead of reading the vault
+over and over. A sync touches this empty file when it brings in a change to such a task:
+
+```text
+${XDG_STATE_HOME:-~/.local/state}/bob-cli/agent-tasks-changed
+```
+
+Only the file's time means anything. Bob does not know who watches it. Such a program
+should still read the vault now and then, because a touch can be missed.
+
+A sync compares each live note before and after what it brings in. A note counts when a
+task that has `#agent` or an [agent link](agents.md#bind) on its own line was added,
+removed or changed, on that line or anywhere under it. So a new or removed `#agent` counts
+too. These do not count:
+
+- A change to a task without an agent, or to text outside of tasks.
+- The order of tasks in a note, blank lines, and the BLOCKS and LINKED FROM
+  [rows](task-anatomy.md) that Bob writes from other tasks.
+- Edits made on this machine, which the sync only commits.
+- Notes under `done/`, hidden folders, and folders such as `_conflicts/`.
+
+It covers every way commits reach the working copy: a fast-forward, a merge, a note that
+could not be merged by block, a completed interrupted fast-forward, changes made from the
+[note queue](#note-queue), and what a push retry fetches. This holds for the syncs that
+other commands such as `bob nightly` run. A merge that is refused brings nothing in and
+touches nothing.
+
+Only machines listed in [`agents.machines`](agents.md#writer-pin) touch the file. A
+failure prints a warning that starts with `agent task marker:` and never fails the sync.
+[`bob vault-sync status`](#status-checks) shows the path and the last time.
+
 ## Mac scheduled maintenance
 
 The MacBook runs one cron job, `bob-tick`, every 5 minutes. Each run calls
@@ -1421,6 +1456,15 @@ cannot be read, and otherwise has:
 | `last_error` | On the enrolled machine, why a change could not be made (`message`) and `since` when, or null |
 | `changes` | Each pending change: `id`, `host`, `at`, `path`, `block`, `operation`, `version`, and `stage` (`queued`, `waiting`, `held`, or `unsupported`) |
 | `warnings` | [What is wrong](#when-nothing-moves), with what to do about it |
+
+Both formats also show the [agent task marker](#agent-task-marker). In JSON
+`agent_task_marker` has:
+
+| Field | Meaning |
+| --- | --- |
+| `path` | The file a sync touches |
+| `touched_at` | When a sync last touched it, or null if none has |
+| `enabled` | Whether `agents.machines` lists this machine; null when the `agents` configuration cannot be read |
 
 ## Rollback
 

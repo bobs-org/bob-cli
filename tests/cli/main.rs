@@ -1,5 +1,6 @@
 //! CLI integration tests.
 
+mod agent_task_marker;
 mod agents;
 mod agents_claim;
 mod agents_queue;

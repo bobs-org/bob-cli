@@ -284,7 +284,7 @@ fn only<T>(mut found: impl Iterator<Item = T>) -> Option<T> {
 }
 
 /// The text the outline reads. Line numbers stay those of the file.
-fn readable(text: &str) -> String {
+pub(super) fn readable(text: &str) -> String {
     text.replace("\r\n", "\n").replace(RAW, "\u{fffd}")
 }
 

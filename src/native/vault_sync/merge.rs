@@ -136,7 +136,7 @@ fn label(side: Side) -> &'static str {
 }
 
 /// Paths one side changed since the base: the blob before and after.
-type Changes = BTreeMap<String, (Option<String>, Option<String>)>;
+pub(super) type Changes = BTreeMap<String, (Option<String>, Option<String>)>;
 
 struct Merge<'a> {
     vault: &'a Path,
@@ -237,11 +237,7 @@ impl<'a> Merge<'a> {
             index: staged_blobs(vault, child_env)?,
             stages: unmerged_stages(vault, child_env)?,
             conflicts,
-            blobs: Blobs {
-                vault,
-                child_env,
-                known: RefCell::default(),
-            },
+            blobs: Blobs::new(vault, child_env),
         })
     }
 
@@ -1428,13 +1424,21 @@ fn is_sync_file(path: &str) -> bool {
 }
 
 /// Blob contents, read once.
-struct Blobs<'a> {
+pub(super) struct Blobs<'a> {
     vault: &'a Path,
     child_env: &'a ChildEnv,
     known: RefCell<HashMap<String, Rc<Vec<u8>>>>,
 }
 
-impl Blobs<'_> {
+impl<'a> Blobs<'a> {
+    pub(super) fn new(vault: &'a Path, child_env: &'a ChildEnv) -> Self {
+        Self {
+            vault,
+            child_env,
+            known: RefCell::default(),
+        }
+    }
+
     fn get(&self, blob: &str) -> Result<Rc<Vec<u8>>, CycleError> {
         if let Some(bytes) = self.known.borrow().get(blob) {
             return Ok(Rc::clone(bytes));
@@ -1446,12 +1450,12 @@ impl Blobs<'_> {
         Ok(bytes)
     }
 
-    fn text(&self, blob: &str) -> Result<String, CycleError> {
+    pub(super) fn text(&self, blob: &str) -> Result<String, CycleError> {
         Ok(String::from_utf8_lossy(&self.get(blob)?).into_owned())
     }
 
     /// Read many blobs with one Git process.
-    fn load(
+    pub(super) fn load(
         &self,
         blobs: impl Iterator<Item = String>,
     ) -> Result<(), CycleError> {
@@ -1571,7 +1575,7 @@ fn tree_blobs(
     listed_blobs(vault, child_env, &["ls-tree", "-r", "-z", tree], 2)
 }
 
-fn changed_blobs(
+pub(super) fn changed_blobs(
     vault: &Path,
     child_env: &ChildEnv,
     base: &str,

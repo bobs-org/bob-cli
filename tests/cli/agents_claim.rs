@@ -768,3 +768,110 @@ fn dispatch_gate_id_round_trips_and_clears_when_leaving_needs_you() {
     let after = read(vault.path(), NOTE);
     assert!(!after.contains("ntf.A0_-1"), "{after}");
 }
+
+#[test]
+fn dispatch_records_what_became_of_changes_to_the_task() {
+    let vault = claimed_vault("task-changes");
+    let run = |args: &[&str]| {
+        let mut all = vec!["-O", "dispatch", "-q", REQUEST];
+        all.extend(args);
+        writer(vault.path(), &strs(&update(&all)))
+    };
+    let facts = [
+        "--task-changes-sent",
+        "2",
+        "--task-changes-at",
+        "2026-12-14T19:19:00Z",
+        "--task-changes-read-at",
+        "2026-12-14T19:21:00Z",
+        "--task-changes-missed",
+        "1",
+        "--task-changes-state",
+        "missed",
+        "--task-changes-reason",
+        "private_note",
+        "--task-block-changed",
+        "true",
+    ];
+    let written = run(&facts);
+    assert_success(&written);
+    assert_eq!(json(&written)["changed"], true);
+    assert_eq!(json(&written)["events_added"], 0);
+    let note = read(vault.path(), NOTE);
+    let again = run(&facts);
+    assert_success(&again);
+    assert_eq!(json(&again)["changed"], false);
+    assert_eq!(read(vault.path(), NOTE), note);
+
+    let shown = writer(vault.path(), &["show", "-a", "sase-k3", "-f", "json"]);
+    assert_success(&shown);
+    let listed = writer(vault.path(), &["list", "-f", "json"]);
+    assert_success(&listed);
+    for view in [&json(&shown)["agent_note"], &json(&listed)["agents"][0]] {
+        assert_eq!(view["task_changes_sent"], 2);
+        assert_eq!(view["task_changes_at"], "2026-12-14T19:19:00Z");
+        assert_eq!(view["task_changes_read_at"], "2026-12-14T19:21:00Z");
+        assert_eq!(view["task_changes_missed"], 1);
+        assert_eq!(view["task_changes_state"], "missed");
+        assert_eq!(view["task_changes_reason"], "private_note");
+        assert_eq!(view["task_block_changed"], true);
+    }
+    let text = writer(vault.path(), &["show", "-a", "sase-k3"]);
+    assert_success(&text);
+    assert!(
+        stdout(&text).contains(
+            "missed (private_note) · 2 sent · 1 missed · \
+             last 2026-12-14 19:19 · read 2026-12-14 19:21 · \
+             sase block changed"
+        ),
+        "{}",
+        stdout(&text)
+    );
+
+    // A word that is not a code is refused before anything is written, so no
+    // text of a task can get into the note this way.
+    for args in [
+        ["--task-changes-reason", "Order seed trays"],
+        ["--task-changes-state", "unread"],
+        ["--task-changes-at", "yesterday"],
+        ["--task-changes-sent", "-1"],
+        ["--task-block-changed", "maybe"],
+    ] {
+        let output = run(&args);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{args:?}: {}",
+            format_output(&output)
+        );
+    }
+    let state_without_reason = run(&["-c", "sent", "-W", "other"]);
+    assert_eq!(state_without_reason.status.code(), Some(2));
+    assert_eq!(
+        json(&state_without_reason)["error"]["code"],
+        "invalid_value"
+    );
+    let no_origin =
+        writer(vault.path(), &strs(&update(&["--task-changes-sent", "3"])));
+    assert_eq!(no_origin.status.code(), Some(2));
+    assert!(stderr(&no_origin).contains("--origin"));
+    assert_eq!(read(vault.path(), NOTE), note);
+
+    let cleared = run(&[
+        "-N", "0", "-u", "", "-D", "", "-m", "0", "-c", "", "-W", "", "-k",
+        "false",
+    ]);
+    assert_success(&cleared);
+    let view = &json(&cleared)["agent_note"];
+    for key in [
+        "task_changes_sent",
+        "task_changes_at",
+        "task_changes_read_at",
+        "task_changes_missed",
+        "task_changes_state",
+        "task_changes_reason",
+        "task_block_changed",
+    ] {
+        assert_eq!(view[key], Value::Null, "{key}");
+    }
+}

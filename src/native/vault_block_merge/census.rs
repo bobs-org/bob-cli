@@ -3,6 +3,7 @@
 
 use super::{
     anchor,
+    find::readable,
     outline::{Kind, Outline, RAW},
     Anchor, Excerpt, NoteTaskSettings,
 };
@@ -31,8 +32,7 @@ pub(in crate::native) fn census(
     text: &str,
     settings: &NoteTaskSettings,
 ) -> Census {
-    let text = text.replace("\r\n", "\n").replace(RAW, "\u{fffd}");
-    let outline = Outline::parse(&text, settings);
+    let outline = Outline::parse(&readable(text), settings);
     let mut tasks: Vec<TaskBlock> = Vec::new();
     let mut lines = Vec::new();
     // Per node: the innermost task it belongs to, and whether Bob generates
@@ -74,6 +74,52 @@ pub(in crate::native) fn census(
         }
     }
     Census { tasks, lines }
+}
+
+/// One task as two versions of a note can be compared by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::native) struct TaskText {
+    /// The task's own line, without its indentation.
+    pub(in crate::native) line: String,
+    /// The task and everything under it, nested tasks included. Rows Bob
+    /// generates, blank lines and the kind of indentation do not count.
+    pub(in crate::native) whole: String,
+}
+
+pub(in crate::native) fn task_texts(
+    text: &str,
+    settings: &NoteTaskSettings,
+) -> Vec<TaskText> {
+    fn write(
+        outline: &Outline,
+        index: usize,
+        depth: usize,
+        whole: &mut String,
+    ) {
+        let node = outline.node(index);
+        if node.is_generated() {
+            return;
+        }
+        whole.push_str(&"\t".repeat(depth));
+        whole.push_str(&node.text);
+        whole.push('\n');
+        for &child in &node.children {
+            write(outline, child, depth + 1, whole);
+        }
+    }
+
+    let outline = Outline::parse(&readable(text), settings);
+    outline
+        .tasks()
+        .map(|(index, node)| {
+            let mut whole = String::new();
+            write(&outline, index, 0, &mut whole);
+            TaskText {
+                line: node.text.clone(),
+                whole,
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -123,6 +169,41 @@ mod tests {
                 "- Galvanised",
             ],
             "counts, lanes and mirrors are generated"
+        );
+    }
+
+    #[test]
+    fn a_task_text_changes_with_what_is_under_it_and_not_with_its_mirrors() {
+        let settings =
+            note_tasks::read_settings(Path::new("/nonexistent-bob-vault"));
+        let whole = |note: &str| {
+            let found = task_texts(note, &settings);
+            assert_eq!(found[0].line, "- [*] #task Mend the fence ^mend");
+            found[0].whole.clone()
+        };
+        let note = |rows: &str| {
+            format!("## Tasks\n\n- [*] #task Mend the fence ^mend\n{rows}")
+        };
+        let mend = whole(&note("\t- [ ] #task Buy nails\n\t\t- Galvanised\n"));
+        assert_eq!(
+            mend,
+            "- [*] #task Mend the fence ^mend\n\t- [ ] #task Buy nails\n\t\t- Galvanised\n"
+        );
+        assert_eq!(
+            whole(&note(
+                "\t- 🧱 **BLOCKS:** [[#^paint]]\r\n    - [ ] #task Buy nails\r\n        - Galvanised\r\n\r\n",
+            )),
+            mend,
+            "mirrors, blank lines, line endings and spaces say nothing new"
+        );
+        assert_ne!(
+            whole(&note("\t- [ ] #task Buy nails\n\t\t- Stainless\n")),
+            mend
+        );
+        assert_ne!(
+            whole(&note("\t- [ ] #task Buy nails\n\t- Galvanised\n")),
+            mend,
+            "a row under another parent is a change"
         );
     }
 }

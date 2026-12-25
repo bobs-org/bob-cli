@@ -29,6 +29,7 @@ use super::{
     vault_task_loss::{self, PendingTaskLoss, TaskLossRecord},
 };
 
+mod marker;
 mod merge;
 mod queue;
 mod records;
@@ -171,6 +172,11 @@ See docs/vault-git-sync.md for how queued changes are made.",
 fn status_command() -> ClapCommand {
     ClapCommand::new("status")
         .about("Report the last reconcile cycle")
+        .after_help(
+            "Files:\n  \
+${XDG_STATE_HOME:-~/.local/state}/bob-cli/agent-tasks-changed  empty; its time says when a sync last brought in a change to a task of an agent\n\n\
+See docs/vault-git-sync.md for every field.",
+        )
         .arg(
             Arg::new("json")
                 .long("json")
@@ -916,8 +922,11 @@ fn run_cycle_inner(
         vault, child_env, options, styler, status,
     )?;
     status.interrupted_merge_recovered = interrupted_merge_recovered;
+    let arrivals = marker::Arrivals::new(vault, child_env, options, styler);
+    let before = arrivals.head();
     status.interrupted_fast_forward_recovered =
         complete_interrupted_fast_forward(vault, child_env, options, styler)?;
+    arrivals.signal(before);
 
     status.task_losses.clear();
     let mut queue = NoteQueue::new(vault, child_env, options, styler);
@@ -931,6 +940,7 @@ fn run_cycle_inner(
     let mut interruptions = 0;
     for attempt in 0..=MAX_PUSH_RETRIES {
         fetch_if_needed(vault, child_env, options)?;
+        let mut before = arrivals.head();
         let mut made = queue.before_merge();
         while reconcile_origin_master(
             vault, child_env, options, styler, status,
@@ -947,9 +957,12 @@ fn run_cycle_inner(
                 "a note was saved during the merge; committing it and merging again",
             );
             commit_local_changes(vault, child_env, options, styler, status)?;
+            before = arrivals.head();
             made = queue.before_merge();
         }
         queue.after_merge(made, status);
+        // Before the push: when that fails, the next cycle sees nothing new.
+        arrivals.signal(before);
 
         match push_origin_master(vault, child_env) {
             Ok(()) => {
@@ -2976,6 +2989,7 @@ fn run_status(matches: &ArgMatches) -> i32 {
         .map(|standing| standing.items)
         .map_err(|error| error.to_string());
     let note_queue = queue::overview(&vault, &child_env, &status);
+    let marker = marker::read();
     if matches.get_flag("json") {
         let open = standing.as_ref().map(|items| {
             items
@@ -2998,6 +3012,7 @@ fn run_status(matches: &ArgMatches) -> i32 {
             }
             // Null when the queue cannot be read, for the same reason.
             value["note_queue"] = serde_json::json!(note_queue.ok());
+            value["agent_task_marker"] = serde_json::json!(marker);
             value
         });
         match json.and_then(|value| serde_json::to_string_pretty(&value)) {
@@ -3012,7 +3027,7 @@ fn run_status(matches: &ArgMatches) -> i32 {
         return 0;
     }
 
-    print_status_panel(&state_file, &status, &standing, &note_queue);
+    print_status_panel(&state_file, &status, &standing, &note_queue, &marker);
     0
 }
 
@@ -3046,11 +3061,13 @@ fn print_status_panel(
     status: &StatusRecord,
     open: &Result<Vec<Item>, String>,
     note_queue: &Result<Overview, String>,
+    marker: &marker::Marker,
 ) {
     let styler = Styler::detect();
     println!("{}", styler.cyan("bob vault-sync status"));
     println!("state_file: {}", state_file.display());
     print_open_conflicts(styler, open);
+    marker::print(styler, marker);
     queue::print(styler, note_queue);
     println!(
         "last_attempt_at: {}",

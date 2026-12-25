@@ -701,6 +701,13 @@ fn update_help_lists_options_alphabetically_with_short_aliases() {
         "size",
         "state",
         "summary",
+        "task-block-changed",
+        "task-changes-at",
+        "task-changes-missed",
+        "task-changes-read-at",
+        "task-changes-reason",
+        "task-changes-sent",
+        "task-changes-state",
         "verify",
         "visibility",
     ] {

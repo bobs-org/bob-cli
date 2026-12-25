@@ -635,7 +635,7 @@ See docs/agents.md.
 Record an agent run's state, return, and events
 
 ```text title="bob agents update --help"
-Record one agent run's progress in its agent note. Only the Bob-owned frontmatter and the managed region change; the user-owned ## Notes section and the task line are never touched. Agent-authored text (summary, verify, evidence, events) is rendered inert. The update is idempotent: replaying it changes nothing. A --run that differs from the note's run is an older generation: its event is appended to the timeline and the state is never regressed; a note with a request orders generations by --request instead of the run key. Within one run, a terminal state never returns to running. --host, --model, --project, --launched-at, and --ended-at correct the run facts toward what the host saw. --origin dispatch (checked against the claim note owner) also writes the dispatch states claimed, queued, held, needs_you, and dropped, a --reason, --observed-at, the host-attested --host-outcome, --host-commits, and --host-artifacts, and the sparse --size, --visibility, --next, --progress, --report-artifact, and --gate-id keys. See docs/agents.md.
+Record one agent run's progress in its agent note. Only the Bob-owned frontmatter and the managed region change; the user-owned ## Notes section and the task line are never touched. Agent-authored text (summary, verify, evidence, events) is rendered inert. The update is idempotent: replaying it changes nothing. A --run that differs from the note's run is an older generation: its event is appended to the timeline and the state is never regressed; a note with a request orders generations by --request instead of the run key. Within one run, a terminal state never returns to running. --host, --model, --project, --launched-at, and --ended-at correct the run facts toward what the host saw. --origin dispatch (checked against the claim note owner) also writes the dispatch states claimed, queued, held, needs_you, and dropped, a --reason, --observed-at, the host-attested --host-outcome, --host-commits, and --host-artifacts, and the sparse --size, --visibility, --next, --progress, --report-artifact, and --gate-id keys. The --task-changes-* options and --task-block-changed record what became of the changes made to the task during the run; they add no timeline entry. See docs/agents.md.
 
 Usage: bob agents update [OPTIONS] --agent <STEM> --run <KEY>
 
@@ -734,6 +734,33 @@ Options:
   -S, --summary <TEXT>
           One-line return summary; empty clears it
 
+  -k, --task-block-changed <BOOL>
+          Whether the task's sase block changed since the run started; false clears it
+
+          [possible values: true, false]
+
+  -u, --task-changes-at <RFC3339>
+          When the last change to the task went to the bead; empty clears it
+
+  -m, --task-changes-missed <N>
+          Changes the run returned without; 0 clears it
+
+  -D, --task-changes-read-at <RFC3339>
+          When the agent had read every change sent; empty clears it
+
+  -W, --task-changes-reason <CODE>
+          Why a change could not go to the bead, with state blocked or missed; empty clears it
+
+          [possible values: attachment_not_found, attachment_too_large, attachment_unsupported, destination_changed, needs_update, other, private_link, private_note, store_unavailable, store_unknown, task_unavailable]
+
+  -N, --task-changes-sent <N>
+          Changes to the task sent to the bead during the run; 0 clears it
+
+  -c, --task-changes-state <STATE>
+          How far the changes to the task got; empty clears it and the reason
+
+          [possible values: blocked, missed, read, sent]
+
   -v, --verify <TEXT>
           One line telling Bryan how to check the result
 
@@ -750,6 +777,8 @@ Examples:
   bob agents update -a sase-k3 -r 6f1c… -O dispatch -q 6f1c… -s held -R changed
   bob agents update -a sase-k3 -r 6f1c… -O dispatch -q 6f1c… -s running \
     -w 2026-12-15T10:02:00-05:00 -H athena -M opus -l 2026-12-15T10:00:00-05:00
+  bob agents update -a sase-k3 -r 6f1c… -O dispatch -q 6f1c… -c sent -N 2 \
+    -u 2026-12-15T10:19:00-05:00
 
 Evidence JSON (-E @FILE, FILE, or - for stdin):
   ["<sha>", "<url>"]  or  {"evidence": [...]}  or  {"no_evidence": "<reason>"}

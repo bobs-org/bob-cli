@@ -47,7 +47,7 @@ mod weave;
 #[cfg(test)]
 mod tests;
 
-pub(super) use census::{census, Census, TaskBlock};
+pub(super) use census::{census, task_texts, Census, TaskBlock};
 pub(super) use edit::{
     complete, insert, is_empty_section, is_task_home, reapply, refresh_groups,
     replace, take_out, Edit,

@@ -53,6 +53,13 @@ pub(crate) const FRONTMATTER_KEYS: &[&str] = &[
     "progress",
     "report_artifact",
     "gate_id",
+    "task_changes_sent",
+    "task_changes_at",
+    "task_changes_read_at",
+    "task_changes_state",
+    "task_changes_missed",
+    "task_changes_reason",
+    "task_block_changed",
 ];
 
 /// The sparse dispatch keys: written only once they hold a value, and
@@ -73,6 +80,13 @@ pub(crate) const DISPATCH_KEYS: &[&str] = &[
     "progress",
     "report_artifact",
     "gate_id",
+    "task_changes_sent",
+    "task_changes_at",
+    "task_changes_read_at",
+    "task_changes_state",
+    "task_changes_missed",
+    "task_changes_reason",
+    "task_block_changed",
 ];
 
 /// Longest sparse `gate_id`, in characters.
@@ -393,6 +407,104 @@ impl AgentVisibility {
     }
 }
 
+/// How far Bryan's changes to the task got while its agent worked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TaskChangesState {
+    /// On the bead, and the agent has not read all of them.
+    Sent,
+    /// The agent has read every one.
+    Read,
+    /// The last one could not go to the bead.
+    Blocked,
+    /// The run returned before all of them were sent and read.
+    Missed,
+}
+
+impl TaskChangesState {
+    pub(crate) const ALL: [Self; 4] =
+        [Self::Blocked, Self::Missed, Self::Read, Self::Sent];
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Sent => "sent",
+            Self::Read => "read",
+            Self::Blocked => "blocked",
+            Self::Missed => "missed",
+        }
+    }
+
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|state| state.as_str() == text.trim())
+    }
+
+    /// Whether a change can be kept from the agent in this state, so that a
+    /// reason says something.
+    pub(crate) fn has_reason(self) -> bool {
+        matches!(self, Self::Blocked | Self::Missed)
+    }
+}
+
+/// Why a change could not go to the bead. A code and never text, because the
+/// reason stands in a note that a public bead may be about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TaskChangesReason {
+    AttachmentNotFound,
+    AttachmentTooLarge,
+    AttachmentUnsupported,
+    DestinationChanged,
+    NeedsUpdate,
+    Other,
+    PrivateLink,
+    PrivateNote,
+    StoreUnavailable,
+    StoreUnknown,
+    TaskUnavailable,
+}
+
+impl TaskChangesReason {
+    pub(crate) const ALL: [Self; 11] = [
+        Self::AttachmentNotFound,
+        Self::AttachmentTooLarge,
+        Self::AttachmentUnsupported,
+        Self::DestinationChanged,
+        Self::NeedsUpdate,
+        Self::Other,
+        Self::PrivateLink,
+        Self::PrivateNote,
+        Self::StoreUnavailable,
+        Self::StoreUnknown,
+        Self::TaskUnavailable,
+    ];
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::AttachmentNotFound => "attachment_not_found",
+            Self::AttachmentTooLarge => "attachment_too_large",
+            Self::AttachmentUnsupported => "attachment_unsupported",
+            Self::DestinationChanged => "destination_changed",
+            Self::NeedsUpdate => "needs_update",
+            Self::Other => "other",
+            Self::PrivateLink => "private_link",
+            Self::PrivateNote => "private_note",
+            Self::StoreUnavailable => "store_unavailable",
+            Self::StoreUnknown => "store_unknown",
+            Self::TaskUnavailable => "task_unavailable",
+        }
+    }
+
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|reason| reason.as_str() == text.trim())
+    }
+}
+
+/// Why a `task_changes_reason` was refused.
+pub(crate) const TASK_CHANGES_REASON_STATE: &str =
+    "--task-changes-reason is only valid when task_changes_state is blocked or missed";
+
 /// The v1 frontmatter facts of one agent note.
 ///
 /// Strings are stored exactly as written: Bob-built links (`parent`,
@@ -447,6 +559,20 @@ pub(crate) struct AgentFacts {
     pub(crate) report_artifact: Option<String>,
     /// Opaque SASE pending-gate notification ID; sparse, `needs_you` only.
     pub(crate) gate_id: Option<String>,
+    /// How many changes to the task went to the bead during this run.
+    pub(crate) task_changes_sent: Option<u32>,
+    /// RFC 3339 instant the last of them went there.
+    pub(crate) task_changes_at: Option<String>,
+    /// RFC 3339 instant the agent had read all of them.
+    pub(crate) task_changes_read_at: Option<String>,
+    /// How far they got: `sent`, `read`, `blocked`, or `missed`.
+    pub(crate) task_changes_state: Option<String>,
+    /// How many the run returned without.
+    pub(crate) task_changes_missed: Option<u32>,
+    /// Why one could not go to the bead: a [`TaskChangesReason`] code.
+    pub(crate) task_changes_reason: Option<String>,
+    /// The task's `sase` block is not the one the run started with.
+    pub(crate) task_block_changed: Option<bool>,
 }
 
 /// One frontmatter value as Bob writes it.
@@ -455,6 +581,7 @@ pub(crate) enum FactValue {
     Null,
     Text(String),
     Count(u32),
+    Flag(bool),
 }
 
 impl AgentFacts {
@@ -502,6 +629,15 @@ impl AgentFacts {
             "progress" => text(&self.progress),
             "report_artifact" => text(&self.report_artifact),
             "gate_id" => text(&self.gate_id),
+            "task_changes_sent" => count(self.task_changes_sent),
+            "task_changes_at" => text(&self.task_changes_at),
+            "task_changes_read_at" => text(&self.task_changes_read_at),
+            "task_changes_state" => text(&self.task_changes_state),
+            "task_changes_missed" => count(self.task_changes_missed),
+            "task_changes_reason" => text(&self.task_changes_reason),
+            "task_block_changed" => self
+                .task_block_changed
+                .map_or(FactValue::Null, FactValue::Flag),
             _ => return None,
         })
     }

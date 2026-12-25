@@ -5,10 +5,13 @@
 
 use super::{
     cli::{list_row_json, note_json},
-    model::{AgentMode, AgentOrigin, AgentState, HostOutcome},
+    model::{
+        AgentMode, AgentOrigin, AgentState, HostOutcome, TaskChangesReason,
+        TaskChangesState, TASK_CHANGES_REASON_STATE,
+    },
     note::{
         apply_update, new_note, parse_note, render_note, Clock, NewAgentNote,
-        RunFacts, UpdateError, UpdateRequest,
+        RunFacts, TaskChanges, UpdateError, UpdateRequest,
     },
     store::Located,
 };
@@ -497,6 +500,8 @@ fn dispatch_keys_stay_sparse_on_epic_one_notes() {
         "report_artifact:",
         "gate_id:",
         "change_request:",
+        "task_changes_",
+        "task_block_changed:",
     ] {
         assert!(!review.contains(key), "{key} in {review}");
     }
@@ -815,4 +820,183 @@ fn unreadable_dispatch_counts_are_unknown_not_damage() {
         .replace("bead: sase-k3\n", "bead: sase-k3\nhost_commits: many\n");
     let note = parse_note(&text).expect("still readable").note;
     assert_eq!(note.facts.host_commits, None);
+}
+
+fn task_changes(task_changes: TaskChanges) -> UpdateRequest {
+    UpdateRequest {
+        task_changes,
+        ..dispatch()
+    }
+}
+
+#[test]
+fn task_changes_are_facts_and_no_timeline_entry() {
+    let before = claimed();
+    let text = apply(
+        &before,
+        &task_changes(TaskChanges {
+            sent: Some(2),
+            at: Some("2026-12-15T10:19:00-05:00".to_owned()),
+            state: Some(Some(TaskChangesState::Sent)),
+            block_changed: Some(true),
+            ..TaskChanges::default()
+        }),
+        "2026-12-15 10:20",
+    );
+    let (head, body) = text.split_once("\n---\n").expect("frontmatter");
+    assert!(
+        head.ends_with(
+            "\ntask_changes_sent: 2\n\
+             task_changes_at: \"2026-12-15T10:19:00-05:00\"\n\
+             task_changes_state: sent\n\
+             task_block_changed: true"
+        ),
+        "{head}"
+    );
+    assert_eq!(before.split_once("\n---\n").expect("frontmatter").1, body);
+
+    // The agent read them, and then one that it could not get arrived.
+    let read = apply(
+        &text,
+        &task_changes(TaskChanges {
+            read_at: Some("2026-12-15T10:21:00-05:00".to_owned()),
+            state: Some(Some(TaskChangesState::Read)),
+            ..TaskChanges::default()
+        }),
+        "2026-12-15 10:21",
+    );
+    let missed = apply(
+        &read,
+        &task_changes(TaskChanges {
+            missed: Some(1),
+            state: Some(Some(TaskChangesState::Missed)),
+            reason: Some(Some(TaskChangesReason::PrivateNote)),
+            ..TaskChanges::default()
+        }),
+        "2026-12-15 10:30",
+    );
+    let known = facts(&missed);
+    assert_eq!(known.task_changes_sent, Some(2));
+    assert_eq!(
+        known.task_changes_at.as_deref(),
+        Some("2026-12-15T10:19:00-05:00")
+    );
+    assert_eq!(
+        known.task_changes_read_at.as_deref(),
+        Some("2026-12-15T10:21:00-05:00")
+    );
+    assert_eq!(known.task_changes_state.as_deref(), Some("missed"));
+    assert_eq!(known.task_changes_missed, Some(1));
+    assert_eq!(known.task_changes_reason.as_deref(), Some("private_note"));
+    assert_eq!(known.task_block_changed, Some(true));
+
+    // Facts an update does not name stay, whatever else it writes.
+    let review = apply(
+        &missed,
+        &UpdateRequest {
+            state: Some(AgentState::Review),
+            ..dispatch()
+        },
+        "2026-12-15 10:31",
+    );
+    assert_eq!(facts(&review).task_changes_sent, Some(2));
+    assert_eq!(
+        facts(&review).task_changes_reason.as_deref(),
+        Some("private_note")
+    );
+
+    let cleared = apply(
+        &missed,
+        &task_changes(TaskChanges {
+            sent: Some(0),
+            at: Some(String::new()),
+            read_at: Some(String::new()),
+            state: Some(None),
+            missed: Some(0),
+            reason: Some(None),
+            block_changed: Some(false),
+        }),
+        "2026-12-15 10:32",
+    );
+    assert_eq!(facts(&cleared), facts(&before));
+}
+
+#[test]
+fn a_task_changes_reason_needs_a_state_that_has_one() {
+    let blocked = apply(
+        &claimed(),
+        &task_changes(TaskChanges {
+            state: Some(Some(TaskChangesState::Blocked)),
+            reason: Some(Some(TaskChangesReason::StoreUnavailable)),
+            ..TaskChanges::default()
+        }),
+        "2026-12-15 10:20",
+    );
+    // The state on the note counts when the update names none.
+    let other = apply(
+        &blocked,
+        &task_changes(TaskChanges {
+            reason: Some(Some(TaskChangesReason::AttachmentTooLarge)),
+            ..TaskChanges::default()
+        }),
+        "2026-12-15 10:21",
+    );
+    assert_eq!(
+        facts(&other).task_changes_reason.as_deref(),
+        Some("attachment_too_large")
+    );
+    for state in [Some(TaskChangesState::Sent), None] {
+        let after = apply(
+            &other,
+            &task_changes(TaskChanges {
+                state: Some(state),
+                ..TaskChanges::default()
+            }),
+            "2026-12-15 10:22",
+        );
+        assert_eq!(facts(&after).task_changes_reason, None, "{state:?}");
+        let refused = apply_update(
+            &after,
+            &task_changes(TaskChanges {
+                reason: Some(Some(TaskChangesReason::Other)),
+                ..TaskChanges::default()
+            }),
+            &clock("2026-12-15 10:23"),
+        );
+        assert_eq!(
+            refused.expect_err("no state for a reason"),
+            UpdateError::InvalidValue(TASK_CHANGES_REASON_STATE),
+            "{state:?}"
+        );
+    }
+}
+
+#[test]
+fn an_older_generation_changes_no_task_change_fact() {
+    let outcome = apply_update(
+        &claimed(),
+        &UpdateRequest {
+            request: Some(OTHER_REQUEST.to_owned()),
+            ..task_changes(TaskChanges {
+                sent: Some(1),
+                state: Some(Some(TaskChangesState::Sent)),
+                ..TaskChanges::default()
+            })
+        },
+        &clock("2026-12-15 10:20"),
+    )
+    .expect("older request");
+    assert!(outcome.stale_run);
+    assert!(!outcome.text.contains("task_changes"), "{}", outcome.text);
+}
+
+#[test]
+fn unreadable_task_change_facts_are_unknown_not_damage() {
+    let text = claimed().replace(
+        "bead: sase-k3\n",
+        "bead: sase-k3\ntask_changes_sent: many\ntask_block_changed: maybe\n",
+    );
+    let known = facts(&text);
+    assert_eq!(known.task_changes_sent, None);
+    assert_eq!(known.task_block_changed, None);
 }

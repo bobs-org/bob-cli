@@ -127,9 +127,47 @@ missing or unreadable dispatch key is unknown, never damage.
 | `progress` | One-line dispatch progress (at most 40 characters, inert) |
 | `report_artifact` | Host-attested artifact (at most 160 characters, inert) |
 | `gate_id` | Opaque SASE pending-gate notification ID (1–128 of `A–Za-z0-9._:-`) |
+| `task_changes_sent` | How many [changes to the task](#task-changes) went to the bead during this run |
+| `task_changes_at` | RFC 3339 instant the last of them went there |
+| `task_changes_read_at` | RFC 3339 instant the agent had read all of them |
+| `task_changes_state` | `sent`, `read`, `blocked`, or `missed` |
+| `task_changes_missed` | How many the run returned without |
+| `task_changes_reason` | [Why](#task-changes) a change could not go to the bead: a code, never text |
+| `task_block_changed` | `true` when the task's [`sase` block](#agent-instructions) is not the one the run started with |
 
 The host-attested keys record what the host's own records say. `outcome`,
 `summary`, `verify`, and `evidence` stay the agent's claims.
+
+### Changes to the task {#task-changes}
+
+Bryan can change a task while its agent works. The dispatch host sends such a
+change to the run's bead and records on the note how far it got. Bob only
+stores these facts.
+
+| `task_changes_state` | Meaning |
+| --- | --- |
+| `sent` | The changes are on the bead, and the agent has not read all of them |
+| `read` | The agent has read every one |
+| `blocked` | The last change could not go to the bead |
+| `missed` | The run returned before every change was sent and read |
+
+With `blocked` or `missed`, `task_changes_reason` can say why a change did not
+go to the bead. The codes are fixed, because the note must not repeat text that
+the bead was not allowed to show:
+
+| `task_changes_reason` | Why | What helps |
+| --- | --- | --- |
+| `attachment_not_found` | An image or file the task embeds is not in the vault | Add it, or remove the embed |
+| `attachment_too_large` | An image or file is over the size limit | Use a smaller one |
+| `attachment_unsupported` | An image or file has a type that agents cannot read | Convert it, or remove the embed |
+| `destination_changed` | The task now belongs to another project | Move it back, or [drop](#drop) the agent and ask again |
+| `needs_update` | A tool on the dispatch host is too old | Update the host |
+| `other` | Another check failed | See the log of the dispatch host |
+| `private_link` | The text holds a link the bead must not show | Remove the link |
+| `private_note` | The task is now in or under a private note | Move it back |
+| `store_unavailable` | The bead store could not be read or written | Nothing; the host tries again |
+| `store_unknown` | The host cannot tell who can read the bead store | Fix the store's settings on the host |
+| `task_unavailable` | The task is gone, or its block ID is not unique | Restore the task or its ID |
 
 ## States {#states}
 
@@ -268,6 +306,17 @@ under the vault lock, with an atomic write, and never commits:
 | `-P TEXT`, `--progress` | `progress`, one-line dispatch progress (at most 40 characters, inert); empty clears it |
 | `-T REF`, `--report-artifact` | `report_artifact`, host-attested artifact (at most 160 characters, inert); empty clears it |
 | `-g ID`, `--gate-id` | `gate_id`, opaque pending-gate ID (1–128 of `A–Za-z0-9._:-`); empty clears it; non-empty only when the note's state after the update is `needs_you`; leaving `needs_you` clears it; no timeline entry |
+| `-N N`, `--task-changes-sent` | `task_changes_sent`; 0 clears it |
+| `-u RFC3339`, `--task-changes-at` | `task_changes_at`; empty clears it |
+| `-D RFC3339`, `--task-changes-read-at` | `task_changes_read_at`; empty clears it |
+| `-c STATE`, `--task-changes-state` | `task_changes_state`: `sent`, `read`, `blocked`, or `missed`; empty clears it. Any value but `blocked` and `missed` also clears `task_changes_reason` |
+| `-m N`, `--task-changes-missed` | `task_changes_missed`; 0 clears it |
+| `-W CODE`, `--task-changes-reason` | `task_changes_reason`, one of the [codes](#task-changes); empty clears it. It needs the state `blocked` or `missed` after the update |
+| `-k BOOL`, `--task-block-changed` | `task_block_changed`; `false` clears it |
+
+The [task change](#task-changes) options add no timeline entry. A fact that an
+update does not name stays as it is, and an update that sets the facts already
+there writes nothing. An update of an older generation changes none of them.
 
 Without `-O dispatch` those options are usage errors (exit 2). Choosing
 `review` or `review_thin` stays the caller's call. `-o/--outcome`,
@@ -813,6 +862,10 @@ agents:
       key: p
 ```
 
+On each listed machine, a vault sync that brings in a change to a task of an
+agent touches the [agent task marker](vault-git-sync.md#agent-task-marker), a
+file that a dispatch loop can watch.
+
 `bob agents anchor`, a [claim](#claim), `bob agents refuse`, and guarded
 attachment or image reads check ownership against task bytes read under the
 vault lock. `bob agents update -O dispatch` checks the claim note's
@@ -1011,7 +1064,9 @@ A `list` row carries `stem`, `path`, `agent`, `run`, `state`, `state_since`,
 `evidence`, and the sparse dispatch keys (`request`, `bead`, `reason`,
 `observed_at`, `host_outcome`, `host_commits`, `host_artifacts`, `size`,
 `visibility`, `next`, `change_request`, `progress`, `report_artifact`,
-`gate_id`), null when unset.
+`gate_id`, `task_changes_sent`, `task_changes_at`, `task_changes_read_at`,
+`task_changes_state`, `task_changes_missed`, `task_changes_reason`,
+`task_block_changed`), null when unset.
 `change_request` is `{id, requested_at, feedback}` when a [redo](#redo)
 block is present. `agent_note` carries every [frontmatter](#frontmatter)
 fact plus `stem`, `path`, `terminal`, `evidence_reported`,

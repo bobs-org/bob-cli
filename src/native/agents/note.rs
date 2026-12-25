@@ -35,8 +35,9 @@ use crate::native::{
 
 use super::model::{
     parse_gate_id, AgentFacts, AgentMode, AgentOrigin, AgentOutcome, AgentSize,
-    AgentState, AgentVisibility, FactValue, HostOutcome, DISPATCH_KEYS,
-    FRONTMATTER_KEYS, GATE_ID_NEEDS_YOU,
+    AgentState, AgentVisibility, FactValue, HostOutcome, TaskChangesReason,
+    TaskChangesState, DISPATCH_KEYS, FRONTMATTER_KEYS, GATE_ID_NEEDS_YOU,
+    TASK_CHANGES_REASON_STATE,
 };
 
 pub(crate) const REGION_BEGIN: &str = "<!-- bob:agent:begin v1 -->";
@@ -250,6 +251,13 @@ pub(crate) fn new_note(input: &NewAgentNote<'_>, clock: &Clock) -> AgentNote {
             progress: None,
             report_artifact: None,
             gate_id: None,
+            task_changes_sent: None,
+            task_changes_at: None,
+            task_changes_read_at: None,
+            task_changes_state: None,
+            task_changes_missed: None,
+            task_changes_reason: None,
+            task_block_changed: None,
         },
         evidence: Evidence::Unreported,
         change_request: None,
@@ -376,6 +384,9 @@ fn fact_value(
     Ok(match value {
         serde_yaml::Value::Null => FactValue::Null,
         serde_yaml::Value::String(text) => FactValue::Text(text.clone()),
+        serde_yaml::Value::Bool(flag) if key == "task_block_changed" => {
+            FactValue::Flag(*flag)
+        }
         serde_yaml::Value::Bool(flag) => FactValue::Text(flag.to_string()),
         serde_yaml::Value::Number(number) => number
             .as_u64()
@@ -416,12 +427,15 @@ fn facts_from(
             "frontmatter `state` is not a known state: {state_word}"
         ))
     })?;
+    let not_a_count =
+        || NoteDamage::new("frontmatter `evidence` must be a count");
     let evidence = match stored.get("evidence") {
         None | Some(FactValue::Null) => 0,
         Some(FactValue::Count(count)) => *count,
-        Some(FactValue::Text(text)) => text.trim().parse().map_err(|_| {
-            NoteDamage::new("frontmatter `evidence` must be a count")
-        })?,
+        Some(FactValue::Text(text)) => {
+            text.trim().parse().map_err(|_| not_a_count())?
+        }
+        Some(FactValue::Flag(_)) => return Err(not_a_count()),
     };
     // The dispatch counts are additive facts: a missing or unreadable one
     // is unknown, never damage.
@@ -463,6 +477,16 @@ fn facts_from(
         progress: text("progress"),
         report_artifact: text("report_artifact"),
         gate_id: text("gate_id"),
+        task_changes_sent: count("task_changes_sent"),
+        task_changes_at: text("task_changes_at"),
+        task_changes_read_at: text("task_changes_read_at"),
+        task_changes_state: text("task_changes_state"),
+        task_changes_missed: count("task_changes_missed"),
+        task_changes_reason: text("task_changes_reason"),
+        task_block_changed: match stored.get("task_block_changed") {
+            Some(FactValue::Flag(flag)) => Some(*flag),
+            _ => None,
+        },
     })
 }
 
@@ -699,6 +723,27 @@ pub(crate) struct UpdateRequest {
     pub(crate) report_artifact: Option<String>,
     /// Empty clears the sparse `gate_id` key.
     pub(crate) gate_id: Option<String>,
+    pub(crate) task_changes: TaskChanges,
+}
+
+/// What the host knows about Bryan's changes to the task during this run.
+/// Instants are RFC 3339, already validated by the caller.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct TaskChanges {
+    /// Zero clears.
+    pub(crate) sent: Option<u32>,
+    /// Empty clears.
+    pub(crate) at: Option<String>,
+    /// Empty clears.
+    pub(crate) read_at: Option<String>,
+    /// `Some(None)` clears.
+    pub(crate) state: Option<Option<TaskChangesState>>,
+    /// Zero clears.
+    pub(crate) missed: Option<u32>,
+    /// `Some(None)` clears. A state that has no reason clears it too.
+    pub(crate) reason: Option<Option<TaskChangesReason>>,
+    /// `false` clears.
+    pub(crate) block_changed: Option<bool>,
 }
 
 /// Run facts an update corrects toward what the host saw. Strings are raw;
@@ -908,6 +953,7 @@ pub(crate) fn apply_update(
             }
             None => {}
         }
+        apply_task_changes(&mut note.facts, &request.task_changes)?;
         let reason_set =
             note.facts.reason.is_some() && note.facts.reason != reason_before;
         let head = (next.is_some() || reason_set).then(|| {
@@ -1004,6 +1050,53 @@ fn apply_run_facts(facts: &mut AgentFacts, input: &RunFacts) {
     if let Some(artifacts) = input.host_artifacts {
         facts.host_artifacts = Some(artifacts);
     }
+}
+
+/// Record how far the changes to the task got. They are facts for the chip
+/// and the Agent Card, so none of them is an event on the timeline.
+fn apply_task_changes(
+    facts: &mut AgentFacts,
+    input: &TaskChanges,
+) -> Result<(), UpdateError> {
+    let count = |count: u32| (count > 0).then_some(count);
+    let instant = |at: &str| {
+        let at = at.trim();
+        (!at.is_empty()).then(|| at.to_owned())
+    };
+    if let Some(sent) = input.sent {
+        facts.task_changes_sent = count(sent);
+    }
+    if let Some(at) = &input.at {
+        facts.task_changes_at = instant(at);
+    }
+    if let Some(at) = &input.read_at {
+        facts.task_changes_read_at = instant(at);
+    }
+    if let Some(missed) = input.missed {
+        facts.task_changes_missed = count(missed);
+    }
+    if let Some(is_changed) = input.block_changed {
+        facts.task_block_changed = is_changed.then_some(true);
+    }
+    if let Some(state) = input.state {
+        facts.task_changes_state = state.map(|state| state.as_str().to_owned());
+        if !state.is_some_and(TaskChangesState::has_reason) {
+            facts.task_changes_reason = None;
+        }
+    }
+    if let Some(reason) = input.reason {
+        let has_reason = facts
+            .task_changes_state
+            .as_deref()
+            .and_then(TaskChangesState::parse)
+            .is_some_and(TaskChangesState::has_reason);
+        if reason.is_some() && !has_reason {
+            return Err(UpdateError::InvalidValue(TASK_CHANGES_REASON_STATE));
+        }
+        facts.task_changes_reason =
+            reason.map(|reason| reason.as_str().to_owned());
+    }
+    Ok(())
 }
 
 /// Re-point a note's Bob-built `parent` and `task` links, for a writer that
@@ -1182,6 +1275,7 @@ fn frontmatter_line(key: &str, value: &FactValue) -> String {
             format!("{key}: {}", yaml_spans::yaml_string_scalar(text))
         }
         FactValue::Count(count) => format!("{key}: {count}"),
+        FactValue::Flag(flag) => format!("{key}: {flag}"),
     }
 }
 
