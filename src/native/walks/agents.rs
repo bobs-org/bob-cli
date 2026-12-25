@@ -24,7 +24,11 @@ use crate::native::{
     albums::tracks::is_album_tracks_path_in_vault,
     dataview::RichTask,
     done_archive::is_archive_path,
+    style::is_unsafe_to_print,
 };
+
+/// Longest agent name a row shows, as in the plugin.
+const NAME_MAX: usize = 60;
 
 /// Why an agent waits on Bryan, most urgent first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -32,6 +36,65 @@ pub(crate) enum Group {
     NeedsYou,
     Failed,
     Review,
+}
+
+impl Group {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::NeedsYou => "needs_you",
+            Self::Failed => "failed",
+            Self::Review => "review",
+        }
+    }
+
+    /// The words for one waiting task, as in the `a` label.
+    pub(crate) fn words(self) -> &'static str {
+        match self {
+            Self::NeedsYou => "needs you",
+            Self::Failed => "failed",
+            Self::Review => "to review",
+        }
+    }
+}
+
+/// The agent that makes a task wait on Bryan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WaitingAgent {
+    /// The link `]a` lands on.
+    pub(crate) link: AgentLinkSpan,
+    pub(crate) group: Group,
+    /// The agent's name as one line that is safe to print.
+    pub(crate) name: String,
+    /// The note's `state_since`, exactly as written.
+    pub(crate) since: Option<String>,
+}
+
+impl WaitingAgent {
+    /// The agent note's vault path.
+    pub(crate) fn note(&self) -> String {
+        format!("{}.md", self.link.note_path())
+    }
+}
+
+/// Whether an agent waits on a task.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Waiting {
+    /// The winner. A link that Bob cannot read never hides it.
+    Yes(WaitingAgent),
+    /// Every agent the line links is known not to wait.
+    No,
+    /// No readable agent waits, and at least one linked note is missing,
+    /// unreadable, or damaged. The live lanes treat this as [`Self::No`].
+    Unknown,
+}
+
+impl Waiting {
+    pub(crate) fn agent(self) -> Option<WaitingAgent> {
+        match self {
+            Self::Yes(agent) => Some(agent),
+            Self::No | Self::Unknown => None,
+        }
+    }
 }
 
 /// Waiting tasks by group.
@@ -50,13 +113,13 @@ impl Counts {
     /// The first occupied group: where a fresh `]a` lands.
     pub(super) fn tier(self) -> Option<&'static str> {
         [
-            ("needs_you", self.needs_you),
-            ("failed", self.failed),
-            ("review", self.review),
+            (Group::NeedsYou, self.needs_you),
+            (Group::Failed, self.failed),
+            (Group::Review, self.review),
         ]
         .into_iter()
         .find(|(_, count)| *count > 0)
-        .map(|(tier, _)| tier)
+        .map(|(group, _)| group.as_str())
     }
 
     pub(super) fn label(self) -> String {
@@ -91,38 +154,58 @@ pub(super) fn count<'a>(
     counts
 }
 
-/// The group `task` waits in, or `None` when no agent waits there. The one
-/// test for "an agent waits on Bryan": the `a` count and the REVIEW lane both
-/// ask it.
+/// The group `task` waits in, or `None` when no agent waits there. The `a`
+/// count and the REVIEW lane both ask this.
 pub(crate) fn waiting_in(
     bob_dir: &Path,
     task: &RichTask,
     notes: &mut AgentNotes,
 ) -> Option<Group> {
-    waiting_link(bob_dir, task, notes).map(|(_, group)| group)
+    waiting_on(bob_dir, task, notes)
+        .agent()
+        .map(|agent| agent.group)
 }
 
-/// The link `]a` lands on for `task`, or `None` when no agent waits there.
-/// The later link on the line wins a tie, as on task-link robot marks.
-fn waiting_link(
+/// The one test for "an agent waits on Bryan". The most urgent agent on the
+/// line wins, and the later link wins a tie, as on task-link robot marks.
+pub(crate) fn waiting_on(
     bob_dir: &Path,
     task: &RichTask,
     notes: &mut AgentNotes,
-) -> Option<(AgentLinkSpan, Group)> {
+) -> Waiting {
     let line = &task.original_markdown;
     if !line.contains("[[")
         || !matches!(task.status_symbol.as_str(), " " | "*" | "/" | "?")
         || !has_task_tag(line)
         || !is_live_note(bob_dir, &task.path)
     {
-        return None;
+        return Waiting::No;
     }
-    agent_link_spans(line, &notes.folder)
-        .into_iter()
-        .filter_map(|link| Some((notes.group(&link)?, link)))
-        .rev()
-        .min_by_key(|(group, _)| *group)
-        .map(|(group, link)| (link, group))
+    let mut winner: Option<WaitingAgent> = None;
+    let mut unreadable = false;
+    for link in agent_link_spans(line, &notes.folder) {
+        match notes.reading(&link) {
+            Reading::Waiting { group, name, since } => {
+                if winner.as_ref().is_none_or(|best| *group <= best.group) {
+                    winner = Some(WaitingAgent {
+                        group: *group,
+                        name: name
+                            .clone()
+                            .unwrap_or_else(|| link.stem().to_owned()),
+                        since: since.clone(),
+                        link,
+                    });
+                }
+            }
+            Reading::Settled => {}
+            Reading::Unreadable => unreadable = true,
+        }
+    }
+    match winner {
+        Some(agent) => Waiting::Yes(agent),
+        None if unreadable => Waiting::Unknown,
+        None => Waiting::No,
+    }
 }
 
 /// The exact `#task` word. The index matches its global filter as a
@@ -141,12 +224,27 @@ fn is_live_note(bob_dir: &Path, path: &str) -> bool {
         && !is_album_tracks_path_in_vault(bob_dir, relative)
 }
 
+/// What one linked agent note says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Reading {
+    Waiting {
+        group: Group,
+        /// `None` when nothing in the name can be printed.
+        name: Option<String>,
+        since: Option<String>,
+    },
+    /// The run does not wait, or the link names no agent note.
+    Settled,
+    /// Missing, unreadable, or damaged, so its state is unknown.
+    Unreadable,
+}
+
 /// Linked agent notes, each read at most once.
 pub(crate) struct AgentNotes {
     /// Canonical, so [`Self::read`] can refuse symlinks and case variants.
     root: Option<PathBuf>,
     folder: String,
-    groups: HashMap<String, Option<Group>>,
+    readings: HashMap<String, Reading>,
 }
 
 impl AgentNotes {
@@ -154,22 +252,22 @@ impl AgentNotes {
         Self {
             root: fs::canonicalize(bob_dir).ok(),
             folder: folder.to_owned(),
-            groups: HashMap::new(),
+            readings: HashMap::new(),
         }
     }
 
-    fn group(&mut self, link: &AgentLinkSpan) -> Option<Group> {
+    fn reading(&mut self, link: &AgentLinkSpan) -> &Reading {
         let note = link.note_path();
-        if let Some(group) = self.groups.get(note) {
-            return *group;
+        if !self.readings.contains_key(note) {
+            let reading = if self.is_agent_note(note) {
+                self.read(note)
+                    .map_or(Reading::Unreadable, |text| read_run(&text))
+            } else {
+                Reading::Settled
+            };
+            self.readings.insert(note.to_owned(), reading);
         }
-        let group = self
-            .is_agent_note(note)
-            .then(|| self.read(note))
-            .flatten()
-            .and_then(|text| waiting_group(&text));
-        self.groups.insert(note.to_owned(), group);
-        group
+        &self.readings[note]
     }
 
     /// Exactly `<folder>/<YYYY>/<stem>`. The year is part of the identity: a
@@ -193,31 +291,62 @@ impl AgentNotes {
     }
 }
 
-/// Why the run in `text` waits on Bryan, from its frontmatter alone.
+/// Whether the run in `text` waits on Bryan, from its frontmatter alone.
 ///
 /// The damage rule is the agent chip's, not [`parse_note`]'s: evidence must
-/// be present, and damaged body markers are not an obstacle.
+/// be present, and damaged body markers are not an obstacle. A state this
+/// `bob` does not know is damage too, because a newer one may have written it.
 ///
 /// [`parse_note`]: crate::native::agents::note::parse_note
-fn waiting_group(text: &str) -> Option<Group> {
-    let facts = frontmatter_mapping(text).ok()?;
+fn read_run(text: &str) -> Reading {
+    let Ok(facts) = frontmatter_mapping(text) else {
+        return Reading::Unreadable;
+    };
     let word = |key: &str| facts.get(key).map(scalar).unwrap_or_default();
-    if word("agent").is_empty()
-        || word("run").is_empty()
-        || !facts.get("evidence").is_some_and(is_count)
-        || facts.get("next").is_some_and(names_successor)
-    {
-        return None;
+    let state = AgentState::parse(&word("state").to_lowercase());
+    let (Some(state), false, false, Some(true)) = (
+        state,
+        word("agent").is_empty(),
+        word("run").is_empty(),
+        facts.get("evidence").map(is_count),
+    ) else {
+        return Reading::Unreadable;
+    };
+    if facts.get("next").is_some_and(names_successor) {
+        return Reading::Settled;
     }
-    let group = match AgentState::parse(&word("state").to_lowercase())? {
-        AgentState::NeedsYou => return Some(Group::NeedsYou),
+    let group = match state {
+        AgentState::NeedsYou => Group::NeedsYou,
         AgentState::Failed => Group::Failed,
         AgentState::Review | AgentState::ReviewThin => Group::Review,
-        _ => return None,
+        _ => return Reading::Settled,
     };
     // Redo writes this key on a returned run without changing its state:
     // Bryan has answered, and the next generation has not started yet.
-    word("change_request").is_empty().then_some(group)
+    if group != Group::NeedsYou && !word("change_request").is_empty() {
+        return Reading::Settled;
+    }
+    Reading::Waiting {
+        group,
+        name: printable_name(&word("agent")),
+        since: Some(word("state_since")).filter(|since| !since.is_empty()),
+    }
+}
+
+/// An agent's name on one line, without characters that steer a terminal.
+fn printable_name(raw: &str) -> Option<String> {
+    let safe: String = raw
+        .chars()
+        .filter(|&character| {
+            character.is_whitespace() || !is_unsafe_to_print(character)
+        })
+        .collect();
+    let name = safe.split_whitespace().collect::<Vec<_>>().join(" ");
+    if name.chars().count() <= NAME_MAX {
+        return (!name.is_empty()).then_some(name);
+    }
+    let kept: String = name.chars().take(NAME_MAX - 1).collect();
+    Some(format!("{}…", kept.trim_end()))
 }
 
 fn scalar(value: &Value) -> String {
@@ -259,14 +388,6 @@ mod tests {
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/walks/agent-attention.json"
     ));
-
-    fn group_word(group: Group) -> &'static str {
-        match group {
-            Group::NeedsYou => "needs_you",
-            Group::Failed => "failed",
-            Group::Review => "review",
-        }
-    }
 
     /// The counts in the vectors run through the CLI in `tests/cli/walks.rs`.
     /// Here the same steps pin which task and which link each count is, so
@@ -321,21 +442,19 @@ mod tests {
                 let mut queue = tasks
                     .iter()
                     .filter_map(|task| {
-                        let (link, group) =
-                            waiting_link(vault, task, &mut notes)?;
-                        let since = notes
-                            .read(link.note_path())
-                            .and_then(|text| frontmatter_mapping(&text).ok())
-                            .and_then(|facts| {
-                                facts.get("state_since").map(scalar)
-                            })
-                            .and_then(|since| {
-                                chrono::DateTime::parse_from_rfc3339(&since)
-                                    .ok()
-                            });
+                        let agent =
+                            waiting_on(vault, task, &mut notes).agent()?;
+                        let since = agent.since.as_deref().and_then(|since| {
+                            chrono::DateTime::parse_from_rfc3339(since).ok()
+                        });
                         Some((
-                            (group, Reverse(since), &task.path, task.line),
-                            link,
+                            (
+                                agent.group,
+                                Reverse(since),
+                                &task.path,
+                                task.line,
+                            ),
+                            agent.link,
                         ))
                     })
                     .collect::<Vec<_>>();
@@ -347,7 +466,7 @@ mod tests {
                         serde_json::json!({
                             "path": path,
                             "line": line,
-                            "group": group_word(*group),
+                            "group": group.as_str(),
                             "link": link.note_path(),
                             "link_at": task_utf16_offset(
                                 &tasks, path, *line, link.start,
@@ -407,18 +526,17 @@ mod tests {
         let note = |extra: &str| {
             format!("---\nagent: a\nrun: r\n{extra}\n---\n# Body\n")
         };
+        let group = |text: &str| match read_run(text) {
+            Reading::Waiting { group, .. } => Ok(Some(group)),
+            Reading::Settled => Ok(None),
+            Reading::Unreadable => Err("unreadable"),
+        };
         for (extra, expected) in [
             ("state: needs_you\nevidence: 0", Some(Group::NeedsYou)),
             ("state: ' Failed '\nevidence: '2'", Some(Group::Failed)),
             ("state: review_thin\nevidence: 0", Some(Group::Review)),
             ("state: declined\nevidence: 0", None),
-            ("state: invented\nevidence: 0", None),
-            ("state: review", None),
-            ("state: review\nevidence:", None),
-            ("state: review\nevidence: -1", None),
-            ("state: review\nevidence: 1.5", None),
-            ("state: review\nevidence: many", None),
-            ("evidence: 1", None),
+            ("state: unknown\nevidence: 0", None),
             ("state: review\nevidence: 1\nnext: later", None),
             ("state: review\nevidence: 1\nnext: [later]", None),
             ("state: review\nevidence: 1\nnext: []", Some(Group::Review)),
@@ -433,15 +551,40 @@ mod tests {
                 "state: needs_you\nevidence: 0\nchange_request: c1",
                 Some(Group::NeedsYou),
             ),
-            ("state: review\nevidence: 1\nbroken: [", None),
         ] {
-            assert_eq!(waiting_group(&note(extra)), expected, "{extra}");
+            assert_eq!(group(&note(extra)), Ok(expected), "{extra}");
         }
-        assert_eq!(waiting_group("state: review\n"), None);
-        assert_eq!(
-            waiting_group("---\nrun: r\nstate: review\nevidence: 1\n---\n"),
-            None
-        );
+        for damaged in [
+            &*note("state: invented\nevidence: 0"),
+            &note("state: review"),
+            &note("state: review\nevidence:"),
+            &note("state: review\nevidence: -1"),
+            &note("state: review\nevidence: 1.5"),
+            &note("state: review\nevidence: many"),
+            &note("evidence: 1"),
+            &note("state: review\nevidence: 1\nbroken: ["),
+            "state: review\n",
+            "---\nrun: r\nstate: review\nevidence: 1\n---\n",
+        ] {
+            assert_eq!(group(damaged), Err("unreadable"), "{damaged}");
+        }
+    }
+
+    #[test]
+    fn names_are_one_printable_line() {
+        let long = "a".repeat(NAME_MAX + 1);
+        let cut = format!("{}…", "a".repeat(NAME_MAX - 1));
+        for (raw, expected) in [
+            ("bob-cli-16i", Some("bob-cli-16i")),
+            ("two\nlines\tand  gaps", Some("two lines and gaps")),
+            ("\u{1b}[31mred\u{7}", Some("[31mred")),
+            ("\u{202e}flip\u{2069} \u{200f} x", Some("flip x")),
+            ("\u{1b}", None),
+            ("", None),
+            (&long, Some(cut.as_str())),
+        ] {
+            assert_eq!(printable_name(raw).as_deref(), expected, "{raw:?}");
+        }
     }
 
     #[test]
@@ -459,28 +602,113 @@ mod tests {
         )
         .unwrap();
         let mut notes = AgentNotes::new(&vault, "bots");
-        let mut group = |target: &str| {
+        let mut reading = |target: &str| {
             let line = format!("- [ ] #task Fix [[{target}]]");
             let spans = agent_link_spans(&line, "bots");
-            spans.first().and_then(|link| notes.group(link))
+            notes.reading(spans.first().expect("link")).clone()
         };
         for target in [
             "bots/2026/real",
             "bots/2026/real.md",
             "bots/2026/real#Notes|🤖 real",
         ] {
-            assert_eq!(group(target), Some(Group::Review), "{target}");
+            assert!(
+                matches!(
+                    reading(target),
+                    Reading::Waiting {
+                        group: Group::Review,
+                        ..
+                    }
+                ),
+                "{target}"
+            );
         }
+        // These name an agent note that Bob cannot vouch for.
+        for target in ["bots/2025/real", "bots/2026/linked", "bots/2026/Real"] {
+            assert_eq!(reading(target), Reading::Unreadable, "{target}");
+        }
+        // These name no agent note at all.
         for target in [
-            "bots/2025/real",
             "bots/26/real",
             "bots/real",
             "bots/2026/x/real",
             "bots/2026/../2026/real",
-            "bots/2026/linked",
-            "bots/2026/Real",
         ] {
-            assert_eq!(group(target), None, "{target}");
+            assert_eq!(reading(target), Reading::Settled, "{target}");
+        }
+    }
+
+    /// The section writers keep a task where it is when Bob cannot tell, so
+    /// that answer must stay apart from a plain no.
+    #[test]
+    fn an_unreadable_link_is_unknown_unless_another_agent_waits() {
+        let _env =
+            TestEnvGuard::set(&[("BOB_NO_CACHE", Some(OsStr::new("1")))]);
+        let temp = tempfile::tempdir().unwrap();
+        let vault = temp.path();
+        let agents = vault.join("agents/2026");
+        fs::create_dir_all(&agents).unwrap();
+        for (stem, name, state) in [
+            ("done", "Done run", "review"),
+            ("mute", "\"\\e\"", "failed"),
+            ("busy", "busy", "running"),
+        ] {
+            fs::write(
+                agents.join(format!("{stem}.md")),
+                format!(
+                    "---\nagent: {name}\nrun: r\nstate: {state}\n\
+                     state_since: soon\nevidence: 1\n---\n"
+                ),
+            )
+            .unwrap();
+        }
+        let link = |stem: &str| format!("[[agents/2026/{stem}]]");
+        let cases = [
+            (String::new(), "no"),
+            (link("busy"), "no"),
+            ("[[agents/plain]]".to_owned(), "no"),
+            (link("gone"), "unknown"),
+            (link("busy") + &link("gone"), "unknown"),
+            (link("done") + &link("gone"), "Done run"),
+            // A name that cannot be printed falls back to the note's.
+            (link("mute") + &link("done"), "mute"),
+        ];
+        let lines: String = cases
+            .iter()
+            .map(|(links, _)| format!("- [/] #task Work {links}\n"))
+            .collect();
+        fs::write(vault.join("work.md"), lines).unwrap();
+        let tasks = RichTaskIndex::read(vault, chrono::NaiveDateTime::MIN)
+            .unwrap_or_else(|_| panic!("task index"))
+            .all();
+        assert_eq!(tasks.len(), cases.len());
+        let mut notes = AgentNotes::new(vault, "agents");
+        let first: Vec<Waiting> = tasks
+            .iter()
+            .map(|task| waiting_on(vault, task, &mut notes))
+            .collect();
+        for note in ["done", "mute", "busy"] {
+            fs::remove_file(agents.join(format!("{note}.md"))).unwrap();
+        }
+        // One cache answers every family, so nothing is read again.
+        for (task, before) in tasks.iter().zip(&first) {
+            assert_eq!(&waiting_on(vault, task, &mut notes), before);
+        }
+        for (task, (links, expected)) in tasks.iter().zip(&cases) {
+            let answer = waiting_on(vault, task, &mut notes);
+            let word = match &answer {
+                Waiting::Yes(agent) => {
+                    assert_eq!(agent.since.as_deref(), Some("soon"));
+                    assert!(agent.note().starts_with("agents/2026/"));
+                    assert!(agent.note().ends_with(".md"));
+                    agent.name.as_str()
+                }
+                Waiting::No => "no",
+                Waiting::Unknown => "unknown",
+            };
+            assert_eq!(word, *expected, "{links}");
+            let group = answer.clone().agent().map(|agent| agent.group);
+            assert_eq!(waiting_in(vault, task, &mut notes), group, "{links}");
         }
     }
 }

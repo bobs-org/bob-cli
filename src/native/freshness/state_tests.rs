@@ -101,6 +101,7 @@ fn row(line: &str) -> FreshnessRow {
         checklist: None,
         tags: Vec::new(),
         mail: Vec::new(),
+        agent: None,
     }
 }
 
@@ -381,6 +382,7 @@ fn stamped_row(
         checklist: None,
         tags: Vec::new(),
         mail: Vec::new(),
+        agent: None,
     }
 }
 
@@ -507,6 +509,7 @@ fn lane_row(
         checklist: None,
         tags: Vec::new(),
         mail: Vec::new(),
+        agent: None,
     }
 }
 
@@ -1659,6 +1662,7 @@ fn recurring_row(
         checklist: None,
         tags: Vec::new(),
         mail: Vec::new(),
+        agent: None,
     }
 }
 

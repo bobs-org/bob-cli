@@ -305,6 +305,83 @@ fn s9_stale_email_task_is_a_commitment_before_post() {
     assert_eq!(s["label"], "Review: 2 due · 1 commitment — GMAIL first");
 }
 
+fn write_agent(vault: &Path, stem: &str, state: &str) {
+    write_file(
+        &vault.join(format!("agents/2026/{stem}.md")),
+        &format!(
+            "---\nagent: {stem}\nrun: r\nstate: {state}\nevidence: 1\n---\n"
+        ),
+    );
+}
+
+#[test]
+fn s10_and_s12_returned_tasks_walk_before_pending() {
+    let temp = empty_vault("bob-cli-walks-s10");
+    let vault = vault_dir(&temp);
+    write_agent(&vault, "done", "review");
+    write_agent(&vault, "busy", "running");
+    write_tasks(
+        &vault,
+        "- [/] #task Moving [[agents/2026/busy]]\n\
+         - [/] #task Returned [[agents/2026/done]]\n\
+         - [*] #task Next one [[agents/2026/done]]\n\
+         - [ ] #task Rotten one [fresh:: 2026-10-01]\n",
+    );
+    let config = temp.path().join("bob.yml");
+    write_file(&config, "timezone: UTC\n");
+    let (_, value) = run_today_json(&temp, &["walks"], NOW, None);
+    let s = family(&value, "s");
+    assert_eq!(s["attention"], true);
+    assert_eq!(s["tier"], "in_review");
+    assert_eq!(s["counts"]["walk"], 4);
+    assert_eq!(s["counts"]["commitments"], 3);
+    assert_eq!(s["label"], "Review: 4 due · 3 commitments — REVIEW first");
+    assert_eq!(value["schema_version"], 1);
+
+    // S12: Bob cannot tell who waits, so the row walks in PENDING. Only `a`
+    // is unavailable, and the totals do not change.
+    write_file(&config, "agents: everywhere\n");
+    let (_, value) = run_today_json(&temp, &["walks"], NOW, None);
+    let s = family(&value, "s");
+    assert_eq!(s["available"], true);
+    assert_eq!(s["tier"], "pending");
+    assert_eq!(s["counts"]["walk"], 4);
+    assert_eq!(s["counts"]["commitments"], 3);
+    assert_eq!(s["label"], "Review: 4 due · 3 commitments — WIP first");
+    assert_eq!(value["agent_walk"]["available"], false);
+}
+
+#[test]
+fn s11_a_failed_run_is_one_commitment_before_post() {
+    let temp = empty_vault("bob-cli-walks-s11");
+    let vault = vault_dir(&temp);
+    write_agent(&vault, "bad", "failed");
+    write_tasks(
+        &vault,
+        "- [/] #task Failed [[agents/2026/bad]] [fresh:: 2026-11-16]\n\
+         - [?] #task #gtd #post Closeout [scheduled:: 2026-11-17]\n",
+    );
+    let (_, value) = walks_json(&temp);
+    let s = family(&value, "s");
+    assert_eq!(s["attention"], true);
+    assert_eq!(s["tier"], "in_review");
+    assert_eq!(s["counts"]["walk"], 2);
+    assert_eq!(s["counts"]["commitments"], 1);
+    assert_eq!(s["label"], "Review: 2 due · 1 commitment — REVIEW first");
+
+    let output = walks_command(&temp, &[])
+        .env_remove("NO_COLOR")
+        .env("CLICOLOR_FORCE", "1")
+        .output()
+        .expect("run bob walks");
+    assert_success(&output);
+    let text = stdout(&output);
+    assert!(
+        text.starts_with("s \u{1b}[34;1m●\u{1b}[0m Review: 2 due"),
+        "{text}"
+    );
+}
+
 #[test]
 fn human_post_only_shows_post_bullet() {
     let temp = empty_vault("bob-cli-walks-human-post");
@@ -636,6 +713,7 @@ fn walk_counts_match_freshness_list() {
         + by_tier["gmail"].as_u64().unwrap()
         + by_tier["new"].as_u64().unwrap()
         + by_tier["projects"].as_u64().unwrap()
+        + by_tier["in_review"].as_u64().unwrap()
         + by_tier["pending"].as_u64().unwrap()
         + by_tier["next"].as_u64().unwrap()
         + by_tier["recurring"].as_u64().unwrap()
@@ -1328,7 +1406,7 @@ fn snoozed_planned_today_vectors_agree_across_freshness_walks_and_plan() {
         let s = family(&walks, "s");
         let w = family(&walks, "w");
         let count = if vector["tier"].is_null() { 0 } else { 1 };
-        assert_eq!(review["schema_version"], 17, "{id}");
+        assert_eq!(review["schema_version"], 18, "{id}");
         assert_eq!(walks["schema_version"], 1, "{id}");
         assert_eq!(review["counts"]["walk"], count, "{id}: {review}");
         assert_eq!(s["counts"]["walk"], count, "{id}: {walks}");

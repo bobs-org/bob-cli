@@ -34,6 +34,7 @@ use super::super::{
         canonical_daily_date, daily_anchor_date, parse_tasks_settings,
     },
     vault_links::VaultLinkResolver,
+    walks::agents::{waiting_on, AgentNotes},
 };
 use super::{
     mail::MailWire,
@@ -70,8 +71,9 @@ impl RowCtx {
     /// transitional hide bypass was removed at closeout) and exact
     /// `^prj` rows.
     ///
-    /// The row carries no mail wires, so it evaluates without the GMAIL
-    /// overlay. [`review_rows`] adds them for the review queue.
+    /// The row carries no mail wires and no agent, so it evaluates without
+    /// the GMAIL and REVIEW overlays. [`review_rows`] adds both for the
+    /// review queue.
     pub(crate) fn freshness_row(&self, lane_visible: bool) -> FreshnessRow {
         FreshnessRow {
             path: self.task.path.clone(),
@@ -95,6 +97,7 @@ impl RowCtx {
             checklist: checklist_from_tags(&self.task.tags),
             tags: self.task.tags.clone(),
             mail: Vec::new(),
+            agent: None,
         }
     }
 }
@@ -174,15 +177,21 @@ pub(crate) struct ReviewRows<'a> {
     pub(crate) rows: Vec<FreshnessRow>,
 }
 
-pub(crate) fn review_rows(snapshot: &Snapshot) -> ReviewRows<'_> {
-    review_rows_with(snapshot, &mut MailLookup::new(snapshot))
+/// `agents` is `None` when the `agents:` config is invalid. Bob cannot tell
+/// who waits then, so REVIEW stays empty and its rows walk in PENDING.
+pub(crate) fn review_rows<'a>(
+    snapshot: &'a Snapshot,
+    agents: Option<&mut AgentNotes>,
+) -> ReviewRows<'a> {
+    review_rows_with(snapshot, &mut MailLookup::new(snapshot), agents)
 }
 
-/// [`review_rows`] on the caller's lookup, for a report that asks about more
-/// rows of the same scan.
+/// [`review_rows`] on the caller's mail lookup, for a report that asks about
+/// more rows of the same scan.
 pub(crate) fn review_rows_with<'a>(
     snapshot: &'a Snapshot,
     mail: &mut MailLookup<'a>,
+    mut agents: Option<&mut AgentNotes>,
 ) -> ReviewRows<'a> {
     let contexts: Vec<&RowCtx> = snapshot
         .ready
@@ -193,13 +202,23 @@ pub(crate) fn review_rows_with<'a>(
         .collect();
     let mut rows: Vec<FreshnessRow> =
         contexts.iter().map(|row| row.freshness_row(true)).collect();
-    // Only a row that could walk in GMAIL is looked up.
-    for row in &mut rows {
-        if evaluate(row, snapshot.today, &snapshot.config)
-            .tier
-            .is_some_and(Tier::yields_to_gmail)
-        {
+    // Only a row that could move to GMAIL or REVIEW is looked up.
+    for (context, row) in contexts.iter().zip(&mut rows) {
+        let tier = |row: &FreshnessRow| {
+            evaluate(row, snapshot.today, &snapshot.config).tier
+        };
+        let mut walks_in = tier(row);
+        if walks_in.is_some_and(Tier::yields_to_gmail) {
             row.mail = mail.review_wires(&row.path, row.line);
+            if !row.mail.is_empty() {
+                walks_in = tier(row);
+            }
+        }
+        if walks_in == Some(Tier::Pending)
+            && let Some(notes) = agents.as_deref_mut()
+        {
+            row.agent =
+                waiting_on(&snapshot.bob_dir, &context.task, notes).agent();
         }
     }
     ReviewRows { contexts, rows }

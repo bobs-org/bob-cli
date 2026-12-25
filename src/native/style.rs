@@ -168,6 +168,20 @@ pub(crate) fn terminal_width() -> usize {
         .unwrap_or(DEFAULT_TERM_WIDTH)
 }
 
+/// A control or text-direction character. Words that an email or an agent
+/// wrote go to the terminal without them.
+pub(crate) fn is_unsafe_to_print(character: char) -> bool {
+    character.is_control()
+        || matches!(
+            character,
+            '\u{061c}'
+                | '\u{200e}'
+                | '\u{200f}'
+                | '\u{2028}'..='\u{202e}'
+                | '\u{2066}'..='\u{2069}'
+        )
+}
+
 /// Shorten `text` to `width` display columns with a trailing ellipsis.
 pub(crate) fn truncate(text: &str, width: usize) -> String {
     if display_width(text) <= width {

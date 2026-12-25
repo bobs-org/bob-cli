@@ -15,13 +15,16 @@ use serde_json::json;
 
 use super::super::{
     agents::links::strip_agent_links,
-    config::freshness::DecayLimit,
+    config::{self, freshness::DecayLimit},
     daily_headline::display_text,
     env as bob_env,
+    plan_budget::LINT_AGENTS_CONFIG_INVALID,
     style::{pad_right, Styler},
     task_instants::task_instants,
+    walks::agents::{AgentNotes, WaitingAgent},
 };
 use super::{
+    in_review,
     mail::{phrase, MailReason, RowMail},
     scan::{
         collect_warnings, lint_message, review_counts, review_rows, scan,
@@ -36,6 +39,9 @@ const COMMAND_NAME: &str = "bob freshness";
 /// Bump only for a breaking change to the JSON objects below; new
 /// optional fields keep the current version.
 ///
+/// Schema 18 adds the REVIEW review group: `by_tier.in_review`,
+/// `in_review_due`, and per-row `agent`. A due PENDING task whose agent
+/// waits now has `tier` `in_review`, and `pending` counts only the rest.
 /// Schema 17 adds the GMAIL review group: `by_tier.gmail`, `gmail_due`,
 /// and per-row `base_tier` and `mail`. A due email task's `tier` is now
 /// `gmail`, and its old group is its `base_tier`. Schema 16 adds
@@ -57,7 +63,7 @@ const COMMAND_NAME: &str = "bob freshness";
 /// calendar gate. Earlier versions introduced project tracking and decoupled
 /// state totals from tier totals. The seed envelope shares this constant;
 /// seed contents are otherwise unchanged.
-const SCHEMA_VERSION: u32 = 17;
+const SCHEMA_VERSION: u32 = 18;
 
 pub(crate) fn run(args: Vec<OsString>) -> i32 {
     let argv: Vec<OsString> = iter::once(OsString::from(COMMAND_NAME))
@@ -131,7 +137,8 @@ pub(crate) fn build_cli() -> ClapCommand {
         .long_about(
             "Walk the tiered freshness review queue: list the tasks due \
             for review in tier order PRE → GMAIL → NEW → PROJECTS → \
-            PENDING → NEXT → RECURRING → TICKLER → ROTTEN → POST.\n\n\
+            REVIEW → PENDING → NEXT → RECURRING → TICKLER → ROTTEN → \
+            POST.\n\n\
             The list subcommand is read-only: it evaluates every visible, \
             non-recurring Ready, Pending, and Next task at read time — \
             never stored — and shows the tiered walk queue with counts. \
@@ -162,11 +169,12 @@ fn list_command_inner() -> ClapCommand {
         .about("List the tiered freshness review queue (default)")
         .long_about(
             "List the tiered freshness review queue: every task with a \
-            walk tier, ordered PRE → GMAIL → NEW → PROJECTS → PENDING → \
-            NEXT → RECURRING → TICKLER → ROTTEN → POST with each tier's \
-            comparator, with whole-vault counts. GMAIL gathers the due \
-            tasks wired to a mail note; a Pending or Next one joins only \
-            when a newer reply is waiting. TICKLER covers scheduled returns and \
+            walk tier, ordered PRE → GMAIL → NEW → PROJECTS → REVIEW → \
+            PENDING → NEXT → RECURRING → TICKLER → ROTTEN → POST with \
+            each tier's comparator, with whole-vault counts. GMAIL gathers \
+            the due tasks wired to a mail note; a Pending or Next one joins \
+            only when a newer reply is waiting. REVIEW gathers the due \
+            Pending tasks whose agent is waiting on you. TICKLER covers scheduled returns and \
             automatic Blocked → Ready recoveries (unblocked date). The \
             command is read-only. Counts always \
             cover the whole vault; --limit truncates the queue rows \
@@ -305,12 +313,17 @@ fn bob_dir_from_matches(matches: &ArgMatches) -> PathBuf {
 struct ListedRow {
     rank: u32,
     tier: String,
-    /// The group whose answers apply; differs from `tier` only in GMAIL.
+    /// The group whose answers apply; differs from `tier` only in GMAIL and
+    /// REVIEW.
     base_tier: String,
     /// Why the row walks in GMAIL (`None` elsewhere).
     mail: Option<RowMail>,
     /// The words for that reason (`↩ Ada`, `9d`); empty elsewhere.
     mail_phrase: Vec<String>,
+    /// Who waits on a REVIEW row (`None` elsewhere).
+    agent: Option<WaitingAgent>,
+    /// The words for that (`bob-cli-16i`, `to review`, `9h`).
+    agent_words: Vec<String>,
     lane: Option<String>,
     state: Option<FreshState>,
     /// Resolved checklist stage (`None` when unstaged or outside
@@ -371,7 +384,7 @@ struct ListReport {
 
 fn collect_list(snapshot: &Snapshot) -> ListReport {
     let today = snapshot.today;
-    let config = &snapshot.config;
+    let freshness = &snapshot.config;
     // The engine applied `is not blocked` to every lane query row;
     // the field stays on RichTask for the seed's contract.
     debug_assert!(
@@ -381,8 +394,11 @@ fn collect_list(snapshot: &Snapshot) -> ListReport {
     // The review input is ready ∪ pending ∪ next plus checklist
     // candidates (`[?]` and other tagged rows the lane queries
     // miss). Hidden tasks never enter here.
-    let review = review_rows(snapshot);
-    let queue_entries = queue(&review.rows, today, config);
+    let config_path = config::config_path();
+    let mut agent_notes = config::load_agents_config(&config_path)
+        .map(|agents| AgentNotes::new(&snapshot.bob_dir, &agents.folder));
+    let review = review_rows(snapshot, agent_notes.as_mut().ok());
+    let queue_entries = queue(&review.rows, today, freshness);
     // Look rows up by (path, line): the same task cannot appear in
     // two lane queries (status symbols are disjoint), so the first
     // write wins.
@@ -395,7 +411,7 @@ fn collect_list(snapshot: &Snapshot) -> ListReport {
         if evaluated.contains_key(&key) {
             continue;
         }
-        let result = evaluate(row, today, config);
+        let result = evaluate(row, today, freshness);
         evaluated.insert(key, ((*ctx).clone(), result));
     }
 
@@ -412,6 +428,12 @@ fn collect_list(snapshot: &Snapshot) -> ListReport {
                 base_tier: entry.base_tier.as_str().to_string(),
                 mail: entry.mail.clone(),
                 mail_phrase: phrase(evaluated, &ctx.task.tags, today, now),
+                agent: entry.agent.clone(),
+                agent_words: entry
+                    .agent
+                    .as_ref()
+                    .map(|agent| in_review::words(agent, now))
+                    .unwrap_or_default(),
                 lane: entry.lane.map(|lane| lane.as_str().to_string()),
                 state: entry.state,
                 stage: entry.stage.clone(),
@@ -456,24 +478,36 @@ fn collect_list(snapshot: &Snapshot) -> ListReport {
 
     let counts = review_counts(snapshot, &review);
 
-    let mut warnings =
-        collect_warnings(&snapshot.all, today, config, &snapshot.file_contents);
+    let mut warnings = collect_warnings(
+        &snapshot.all,
+        today,
+        freshness,
+        &snapshot.file_contents,
+    );
     // One deprecation diagnostic per loaded config — never one per
     // task — when the removed `stale_daily_budget` key supplied the
     // budget or was ignored beside the canonical key.
-    if config.stale_budget_deprecated {
+    let config_path = config_path.display().to_string();
+    if freshness.stale_budget_deprecated {
         warnings.push(Warning {
             code: "freshness_stale_daily_budget_deprecated".to_string(),
-            path: super::super::config::config_path().display().to_string(),
+            path: config_path.clone(),
             line: None,
             message: lint_message("freshness_stale_daily_budget_deprecated"),
         });
     }
-    let config_path = super::super::config::config_path().display().to_string();
-    warnings.extend(super::scan::stage_list_warnings(config, &config_path));
+    if let Err(error) = &agent_notes {
+        warnings.push(Warning {
+            code: LINT_AGENTS_CONFIG_INVALID.to_string(),
+            path: config_path.clone(),
+            line: None,
+            message: format!("REVIEW is unavailable: {error}"),
+        });
+    }
+    warnings.extend(super::scan::stage_list_warnings(freshness, &config_path));
     warnings.extend(super::scan::unused_stage_warnings(
         &snapshot.all,
-        config,
+        freshness,
         &config_path,
     ));
     warnings.extend(snapshot.today_warnings.clone());
@@ -481,19 +515,19 @@ fn collect_list(snapshot: &Snapshot) -> ListReport {
     ListReport {
         date: today.format("%Y-%m-%d").to_string(),
         weekday: snapshot.weekday.clone(),
-        pre_stages: config.pre_stages.clone(),
-        post_stages: config.post_stages.clone(),
-        interval: config.interval,
-        pending_interval: config.pending_interval,
-        next_interval: config.next_interval,
-        project_interval: config.project_interval,
-        budget: config.rotten_daily_budget,
-        decay_enabled: config.decay.enabled,
-        decay_keeps: config.decay.keeps,
-        decay_pending: config.decay.pending,
-        decay_next: config.decay.next,
-        decay_ready: config.decay.ready,
-        decay_enter: config.decay.enter.clone(),
+        pre_stages: freshness.pre_stages.clone(),
+        post_stages: freshness.post_stages.clone(),
+        interval: freshness.interval,
+        pending_interval: freshness.pending_interval,
+        next_interval: freshness.next_interval,
+        project_interval: freshness.project_interval,
+        budget: freshness.rotten_daily_budget,
+        decay_enabled: freshness.decay.enabled,
+        decay_keeps: freshness.decay.keeps,
+        decay_pending: freshness.decay.pending,
+        decay_next: freshness.decay.next,
+        decay_ready: freshness.decay.ready,
+        decay_enter: freshness.decay.enter.clone(),
         counts,
         rows,
         warnings,
@@ -618,13 +652,14 @@ fn human_list(report: &ListReport, styler: &Styler) -> String {
     output.push('\n');
     let _ = writeln!(
         output,
-        "  REVIEW {walk} due {sep} {pre} pre {sep} {gmail} gmail {sep} {new} new {sep} {projects} projects {sep} {pending} pending {sep} {next} next {sep} {recurring} recurring {sep} {tickler} tickler {sep} {rotten} rotten {sep} {post} post {sep} {today}",
+        "  REVIEW {walk} due {sep} {pre} pre {sep} {gmail} gmail {sep} {new} new {sep} {projects} projects {sep} {in_review} in review {sep} {pending} pending {sep} {next} next {sep} {recurring} recurring {sep} {tickler} tickler {sep} {rotten} rotten {sep} {post} post {sep} {today}",
         walk = report.counts.walk,
         sep = styler.separator(),
         pre = report.counts.by_tier.pre,
         gmail = report.counts.by_tier.gmail,
         new = report.counts.by_tier.new,
         projects = report.counts.by_tier.projects,
+        in_review = report.counts.by_tier.in_review,
         pending = report.counts.by_tier.pending,
         next = report.counts.by_tier.next,
         recurring = report.counts.by_tier.recurring,
@@ -634,11 +669,12 @@ fn human_list(report: &ListReport, styler: &Styler) -> String {
         today = today_meter(report),
     );
 
-    let tiers: [(&str, &str); 10] = [
+    let tiers: [(&str, &str); 11] = [
         ("pre", "PRE"),
         ("gmail", "GMAIL"),
         ("new", "NEW"),
         ("projects", "PROJECTS"),
+        ("in_review", "REVIEW"),
         ("pending", "PENDING"),
         ("next", "NEXT"),
         ("recurring", "RECURRING"),
@@ -758,6 +794,21 @@ fn human_row(row: &ListedRow, styler: &Styler) -> String {
                     if let Some(created) = created {
                         parts.push(format!("created {created}"));
                     }
+                }
+            }
+            parts.join(&format!(" {sep} "))
+        }
+        "in_review" => {
+            let mut parts = row.agent_words.clone();
+            match (&row.fresh, &row.created) {
+                (Some(fresh), _) => parts.push(format!("fresh {fresh}")),
+                (None, created) => {
+                    parts.push("never confirmed".to_string());
+                    parts.extend(
+                        created
+                            .as_ref()
+                            .map(|created| format!("created {created}")),
+                    );
                 }
             }
             parts.join(&format!(" {sep} "))
@@ -919,6 +970,7 @@ fn json_list(report: &ListReport) -> serde_json::Value {
             "resurfaced": report.counts.resurfaced,
             "rotten": report.counts.rotten,
             "fresh": report.counts.fresh,
+            "in_review_due": report.counts.in_review_due,
             "pending_due": report.counts.pending_due,
             "next_due": report.counts.next_due,
             "projects_due": report.counts.projects_due,
@@ -931,6 +983,7 @@ fn json_list(report: &ListReport) -> serde_json::Value {
                 "gmail": report.counts.by_tier.gmail,
                 "new": report.counts.by_tier.new,
                 "projects": report.counts.by_tier.projects,
+                "in_review": report.counts.by_tier.in_review,
                 "pending": report.counts.by_tier.pending,
                 "next": report.counts.by_tier.next,
                 "recurring": report.counts.by_tier.recurring,
@@ -977,6 +1030,12 @@ fn json_list(report: &ListReport) -> serde_json::Value {
                 "who": mail.wire.who,
                 "turn_since": mail.wire.turn_since,
                 "reply": mail.reason == MailReason::Replied,
+            })),
+            "agent": row.agent.as_ref().map(|agent| json!({
+                "note": agent.note(),
+                "name": agent.name,
+                "group": agent.group.as_str(),
+                "since": agent.since,
             })),
             });
             // Additive and optional: rows without a valid companion keep

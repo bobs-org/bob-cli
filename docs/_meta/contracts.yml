@@ -69,7 +69,7 @@ groups:
         summary: "Blocked-reason marks: display contract for the reason a Blocked checkbox shows, plus conformance vectors"
         order: 7
       - stem: freshness
-        summary: "Task review queue, confirmation dates, recurring occurrences, returning tasks (ticklers), due email tasks, and JSON schema 17"
+        summary: "Task review queue, confirmation dates, recurring occurrences, returning tasks (ticklers), due email tasks, tasks with a waiting agent, and JSON schema 18"
         order: 8
         reader: guides/run-morning-review.md
       - stem: walks

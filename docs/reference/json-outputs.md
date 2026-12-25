@@ -53,8 +53,8 @@ That page also lists [album](json-capture.md#album-reports),
 | `bob plan` | `-f json` | Date, status, caps, Today tasks and root counts, `next`, `review`, `pending`, `snoozed` forecast and `warnings` | `schema_version: 3` | [Plan](../plan.md#snoozed-forecast) |
 | `bob ready` | `-f json` | `notes[]` with Ready counts and caps, `totals`, `warnings` | `schema_version: 1` | [Ready cap per note](../plan.md#ready-cap-per-note) |
 | `bob ready NOTE` | `-f json` | One `note`, counted Ready `tasks[]` in line order (excludes recurring tasks and `^prj`), and `also` with counts for `next`, `review`, `pending`, `blocked` and `recurring` | `schema_version: 1` | [Ready worklist](../plan.md#ready-cap-per-note) |
-| `bob freshness` and `bob freshness list` | `-f json` | Review queue (`config` stages/limits; per-row `base_tier`/`mail`/`keeps`/`decide`/`stage`/`stage_rank`/`stage_total`) | `schema_version: 17` | [Freshness](../freshness.md) |
-| `bob freshness seed` | `-f json` | Seed dry-run: stamped counts, buckets, skipped | `schema_version: 17` | [Freshness](../freshness.md) |
+| `bob freshness` and `bob freshness list` | `-f json` | Review queue (`config` stages/limits; per-row `base_tier`/`mail`/`agent`/`keeps`/`decide`/`stage`/`stage_rank`/`stage_total`) | `schema_version: 18` | [Freshness](../freshness.md) |
+| `bob freshness seed` | `-f json` | Seed dry-run: stamped counts, buckets, skipped | `schema_version: 18` | [Freshness](../freshness.md) |
 | `bob gaps list` | `-f json` | `day_span`, `gaps[]`, `stale_empty` | `schema_version: 1` | [Gap Notes](../gap-notes.md#cli) |
 | `bob gaps check` | `-f json` | `days[]` findings, `empty` counts | `schema_version: 1` | [Gap Notes](../gap-notes.md#cli) |
 | `bob gaps note` | `-f json` | `date`, `note`; moves add `moved_from` | `schema_version: 1` | [Gap Notes](../gap-notes.md#cli) |
@@ -73,9 +73,13 @@ Pending counts the rest. To count both, add `review.count` and
 and `also.review` are `null`. Use the Pending count alone in that case.
 The [agent walk](../walks.md#a-agents) can include other checkboxes too.
 
-Freshness schema 17 describes the command response only. On a row with
+Freshness schema 18 describes the command response only. On a row with
 `tier: "gmail"`, `base_tier` gives the underlying review group and `mail.note`
-identifies the saved mail note. Other rows have `mail: null`.
+identifies the saved mail note. Other rows have `mail: null`. On a row with
+`tier: "in_review"`, `base_tier` is `pending` and `agent.note` identifies the
+waiting agent's note. Other rows have `agent: null`. To count every due In Progress
+task that no newer email reply moved to GMAIL, add `counts.in_review_due` and
+`counts.pending_due`.
 
 ## Period notes
 

@@ -405,8 +405,10 @@ to the task when its agent returns, and the line stays `[/]`:
   by a newer one does not count.
 - `]a` walks these tasks. It also visits waiting tasks that are Ready, Next, or
   Blocked; those stay in their own lane and never count here.
-- [Freshness](freshness.md), decay, and the `]s` walk do not know about REVIEW.
-  They still treat every `[/]` task as PENDING.
+- The `]s` walk has its own [REVIEW group](freshness.md#4-evaluation), right before
+  PENDING. It holds only the waiting tasks that are due for their daily lane check, so
+  this lane can be larger.
+- Due dates, decay, and every review answer still treat a waiting task as PENDING.
 - If Bob cannot tell, the task stays in PENDING. That covers a missing or damaged
   agent note, and the notes the agent walk skips, such as `dash.md`.
 - An invalid `agents:` config makes REVIEW unavailable: `–` in human output and

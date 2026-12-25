@@ -23,8 +23,8 @@ Each family is computed on its own. A failure in one makes only that family
 `available: false` with a `reason`; the others still report. A freshness
 scan failure makes `s`, `w`, and `a` unavailable, and the
 [Gmail tasks](#gmail-tasks) with them, because they share one snapshot. An invalid plan config makes only `t` and `w` unavailable. An invalid
-`agents:` config block makes only `a` unavailable, and `w` then counts every
-`[/]` row. A
+`agents:` config block makes only `a` unavailable. `s` then keeps every waiting row in
+PENDING, and `w` counts every `[/]` row. A
 missing or unusable daily ledger makes `t` unavailable, and a freshness scan
 failure alone leaves a valid `t` standing. An invalid
 bank config makes only `b` unavailable. A teaching-empty bank (no
@@ -39,12 +39,13 @@ The `s` mark is on exactly when `]s` has a row to land on: attention
 iff `walk > 0`, with the panel reading `Review clear` when there is
 nothing to land on.
 
-- **commitments** = pre + gmail + new + projects + pending + next +
-  recurring + tickler.
+- **commitments** = pre + gmail + new + projects + in_review + pending +
+  next + recurring + tickler.
 - **attention** iff `walk > 0`.
-- **tier** = the first non-zero of all ten groups in walk order: PRE →
-  GMAIL → NEW → PROJECTS → PENDING → NEXT → RECURRING → TICKLER →
-  ROTTEN → POST. That is where a fresh `]s` enters the walk.
+- **tier** = the first non-zero of all eleven groups in walk order: PRE →
+  GMAIL → NEW → PROJECTS → REVIEW → PENDING → NEXT → RECURRING →
+  TICKLER → ROTTEN → POST. That is where a fresh `]s` enters the walk.
+  REVIEW's value is `in_review`, because `review` is a tier of `a`.
 - **label** (attention only), in three forms:
 
   | commitments | label |
@@ -53,14 +54,16 @@ nothing to land on.
   | 1 | `Review: {walk} due · 1 commitment — {TIER} first` |
   | 0 | `Review: {walk} due · commitments done — {TIER} first` (echoes the walk's own "Commitments done" notice) |
 
-  Footer labels: PRE, GMAIL, NEW, PROJECTS, WIP (pending), NEXT, RECUR
-  (recurring), TICKS (tickler), ROTTEN, POST.
+  Footer labels: PRE, GMAIL, NEW, PROJECTS, REVIEW (in_review), WIP
+  (pending), NEXT, RECUR (recurring), TICKS (tickler), ROTTEN, POST.
 
-PRE and POST share cyan, GMAIL and NEW share red, and ROTTEN is orange.
+PRE and POST share cyan, GMAIL and NEW share red, REVIEW and TICKLER share blue,
+and ROTTEN is orange.
 [GMAIL](freshness.md#4-evaluation) gathers due email tasks from the other
 groups, so it can raise `commitments` but never `walk`: a stale email task
-counts as a commitment there, and as upkeep in ROTTEN. `counts.walk` is the Mac
-`s` count.
+counts as a commitment there, and as upkeep in ROTTEN. REVIEW gathers the due
+PENDING tasks whose agent waits, so it changes neither number. `counts.walk` is the
+Mac `s` count.
 
 ### t — Today
 
@@ -143,7 +146,10 @@ tasks count, because the agent waits whatever day the task is planned for.
 
 The [REVIEW lane](plan.md#the-review-lane) uses this same rule for `[/]` tasks.
 Its count is never larger than `counts.tasks`, because it leaves out other
-statuses and tasks that the lane hides.
+statuses and tasks that the lane hides. The `]s` walk's
+[REVIEW group](freshness.md#4-evaluation) holds only the ones due for their daily lane
+check. One report reads each linked note at most once, whichever
+families ask.
 
 A link counts when its target is exactly `<agents.folder>/<YYYY>/<stem>`, with
 an optional `.md`, fragment, and alias. Embeds and links in inline code are
@@ -354,6 +360,9 @@ without `agent_walk`, `walks-agents.json` has all five families lit but no
 | S7  | nothing due                                                         | off, `tier`/`label` null, walk 0; human line `· Review clear`                              |
 | S8  | GMAIL 1 (a new email task), NEW 1, ROTTEN 1                         | on, tier `gmail`, walk 3, commitments 2, `Review: 3 due · 2 commitments — GMAIL first`      |
 | S9  | GMAIL 1 (a stale email task), POST 1                                | on, tier `gmail`, walk 2, commitments 1, `Review: 2 due · 1 commitment — GMAIL first`       |
+| S10 | `[/]` tasks with a returned and a running agent, NEXT 1, ROTTEN 1   | on, tier `in_review`, walk 4, commitments 3, `Review: 4 due · 3 commitments — REVIEW first` |
+| S11 | a `[/]` task whose agent failed, POST 1                             | on, tier `in_review`, walk 2, commitments 1, `Review: 2 due · 1 commitment — REVIEW first`  |
+| S12 | S10 with an invalid `agents:` config                                | on, tier `pending`, the same walk and commitments, `… — WIP first`; only `a` unavailable    |
 | T1  | no daily note, no Pomodoros section, or a `BOB_DAY_FILE` dated for another day | unavailable with a reason and no counts; no note is created |
 | T2  | valid empty section, 9/10, 10/10                                    | off, excess 0                               |
 | T3  | 11/10 → 12/10 → 10/10                                               | excess 1, then 2 with a new label, then off |

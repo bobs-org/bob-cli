@@ -99,7 +99,7 @@ fn list_json_reports_queue_counts_and_contract() {
     let (_, value) = list_json(&temp, &[]);
 
     assert_eq!(value["ok"], true);
-    assert_eq!(value["schema_version"], 17);
+    assert_eq!(value["schema_version"], 18);
     assert_eq!(value["date"], NOW);
     assert_eq!(value["config"]["interval"], 7);
     assert_eq!(value["config"]["pending_interval"], 1);
@@ -376,7 +376,7 @@ fn list_gathers_due_email_tasks_in_gmail() {
 
     let value: Value =
         serde_json::from_str(run(&["-f", "json"]).trim()).expect("list JSON");
-    assert_eq!(value["schema_version"], 17);
+    assert_eq!(value["schema_version"], 18);
     let rows: Vec<Value> = value["queue"]
         .as_array()
         .expect("queue array")
@@ -463,6 +463,178 @@ fn list_gathers_due_email_tasks_in_gmail() {
         "GMAIL section:\n{human}"
     );
     assert_text_order(&human, &["GMAIL 3", "NEW 1", "NEXT 1"]);
+}
+
+/// The REVIEW group end to end: agent notes on disk, the JSON contract, and
+/// the printed section. `docs/freshness.md` IR1–IR16 pin the rules.
+#[test]
+fn list_gathers_due_waiting_tasks_in_review() {
+    let temp = TempDir::new("bob-cli-freshness-in-review");
+    let vault = vault_dir(&temp);
+    write_blocked_tasks_settings(&vault);
+    for (stem, name, state, since) in [
+        ("done", "done", "review", "2026-12-22T03:00:00-05:00"),
+        (
+            "bad",
+            r#""bad\e[31m""#,
+            "failed",
+            "2026-12-22T10:00:00-05:00",
+        ),
+        ("late", "late", "review_thin", "soon"),
+        ("busy", "busy", "running", "2026-12-22T11:00:00-05:00"),
+    ] {
+        write_file(
+            &vault.join(format!("agents/2026/{stem}.md")),
+            &format!(
+                "---\nagent: {name}\nrun: r\nstate: {state}\n\
+                 state_since: {since}\nevidence: 1\n---\n"
+            ),
+        );
+    }
+    write_file(
+        &vault.join("bob.md"),
+        "- [/] #task Fix importer [[agents/2026/done|🤖 done]] \
+         [fresh:: 2026-12-20] [keeps:: 3]\n\
+         - [/] #task Write guide [[agents/2026/busy|🤖 busy]] \
+         [fresh:: 2026-12-20]\n\
+         - [*] #task Next thing [[agents/2026/done|🤖 done]] \
+         [fresh:: 2026-12-20]\n",
+    );
+    write_file(
+        &vault.join("job.md"),
+        "- [/] #task Rename flag [[agents/2026/bad|🤖 bad]]\n\
+         - [/] #task Sort photos [[agents/2026/late|🤖 late]] \
+         [created:: 2026-12-21]\n",
+    );
+    let config = temp.path().join("bob.yml");
+    let run = |agents: &str, args: &[&str]| {
+        write_file(&config, &format!("timezone: UTC\n{agents}"));
+        let output = bob_command()
+            .args(["freshness", "list"])
+            .args(args)
+            .env("BOB_DIR", &vault)
+            .env("BOB_CONFIG_FILE", &config)
+            .env("BOB_NOW", "2026-12-22T12:00:00-05:00")
+            .env("TZ", "UTC")
+            .output()
+            .expect("run bob freshness list");
+        assert_success(&output);
+        stdout(&output)
+    };
+    let json = |agents: &str| -> Value {
+        serde_json::from_str(run(agents, &["-f", "json"]).trim())
+            .expect("list JSON")
+    };
+    let rows = |value: &Value| -> Value {
+        value["queue"]
+            .as_array()
+            .expect("queue array")
+            .iter()
+            .map(|row| {
+                serde_json::json!([
+                    row["path"],
+                    row["line"],
+                    row["tier"],
+                    row["base_tier"],
+                    row["agent"]
+                ])
+            })
+            .collect()
+    };
+    let agent = |stem: &str, name: &str, group: &str, since: &str| {
+        serde_json::json!({
+            "note": format!("agents/2026/{stem}.md"),
+            "name": name,
+            "group": group,
+            "since": since,
+        })
+    };
+
+    let value = json("");
+    assert_eq!(value["schema_version"], 18);
+    assert_eq!(
+        rows(&value),
+        serde_json::json!([
+            [
+                "job.md",
+                1,
+                "in_review",
+                "pending",
+                agent("bad", "bad[31m", "failed", "2026-12-22T10:00:00-05:00")
+            ],
+            [
+                "job.md",
+                2,
+                "in_review",
+                "pending",
+                agent("late", "late", "review", "soon")
+            ],
+            [
+                "bob.md",
+                1,
+                "in_review",
+                "pending",
+                agent("done", "done", "review", "2026-12-22T03:00:00-05:00")
+            ],
+            ["bob.md", 2, "pending", "pending", null],
+            ["bob.md", 3, "next", "next", null],
+        ])
+    );
+    let counts = &value["counts"];
+    assert_eq!(counts["walk"], 5);
+    assert_eq!(counts["in_review_due"], 3);
+    assert_eq!(counts["by_tier"]["in_review"], 3);
+    assert_eq!(counts["pending_due"], 1);
+    assert_eq!(counts["by_tier"]["pending"], 1);
+    // The decay question follows the base group.
+    assert_eq!(counts["decide"], 1);
+    assert_eq!(value["queue"][2]["decide"], true);
+    assert_eq!(value["warnings"], serde_json::json!([]));
+
+    let human = run("", &[]);
+    assert!(!human.contains('\u{1b}'), "escape from an agent:\n{human}");
+    assert!(
+        human.contains("REVIEW 5 due") && human.contains("3 in review"),
+        "header:\n{human}"
+    );
+    let section: Vec<String> = human
+        .lines()
+        .skip_while(|line| line.trim() != "REVIEW 3")
+        .take_while(|line| !line.trim().is_empty())
+        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect();
+    assert_eq!(
+        section,
+        [
+            "REVIEW 3",
+            "job.md:1 Rename flag bad[31m - failed - 2h - never confirmed",
+            "job.md:2 Sort photos \
+             late - to review - never confirmed - created 2026-12-21",
+            "bob.md:1 Fix importer \
+             done - to review - 9h - fresh 2026-12-20 - kept 3× - decide",
+        ],
+        "REVIEW section:\n{human}"
+    );
+    assert_text_order(&human, &["REVIEW 3", "PENDING 1", "NEXT 1"]);
+
+    // An invalid `agents:` block takes only the group, and says so once.
+    let broken = "agents: everywhere\n";
+    let value = json(broken);
+    assert_eq!(value["counts"]["walk"], 5);
+    assert_eq!(value["counts"]["in_review_due"], 0);
+    assert_eq!(value["counts"]["pending_due"], 4);
+    assert_eq!(value["counts"]["decide"], 1);
+    let warnings = value["warnings"].as_array().expect("warnings");
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert_eq!(warnings[0]["code"], "agents_config_invalid");
+    assert_eq!(warnings[0]["path"], config.to_str().unwrap());
+    assert!(warnings[0]["line"].is_null());
+    let message = warnings[0]["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("REVIEW is unavailable: agents in "),
+        "{message}"
+    );
+    assert!(run(broken, &[]).contains("agents_config_invalid"));
 }
 
 #[test]
@@ -715,7 +887,7 @@ fn seed_dry_run_writes_nothing_and_reports_buckets() {
     let (output, value) = seed_json(&temp, &["--dry-run"]);
     assert_success(&output);
     assert_eq!(value["ok"], true);
-    assert_eq!(value["schema_version"], 17);
+    assert_eq!(value["schema_version"], 18);
     assert_eq!(value["dry_run"], true);
     assert_eq!(value["stamped"]["ready"], 3);
     assert_eq!(value["stamped"]["other"], 1);
@@ -819,7 +991,7 @@ fn list_lane_rows_cover_pending_and_next() {
         - [*] #task Fresh next [fresh:: 2026-10-08]\n",
     );
     let (_, value) = list_json(&temp, &[]);
-    assert_eq!(value["schema_version"], 17);
+    assert_eq!(value["schema_version"], 18);
     let counts = &value["counts"];
     assert_eq!(counts["pending_due"], 1);
     assert_eq!(counts["next_due"], 1);
@@ -1026,7 +1198,7 @@ fn list_reports_keeps_and_decide_per_schema_9() {
     let temp = keeps_vault("bob-cli-freshness-keeps");
     let value = keeps_list_json(&temp, "2026-10-20", &[]);
     assert_eq!(value["ok"], true);
-    assert_eq!(value["schema_version"], 17);
+    assert_eq!(value["schema_version"], 18);
     assert_eq!(value["config"]["decay"]["enabled"], true);
     assert_eq!(value["config"]["decay"]["keeps"], 3);
     assert!(value["config"]["decay"]["enter"].is_null());
@@ -1083,7 +1255,7 @@ fn list_decides_on_early_dates() {
     let temp = keeps_vault("bob-cli-freshness-keeps-early");
     for now in ["2026-10-04", NOW, "2026-10-18", "2026-10-19", "2026-10-20"] {
         let value = keeps_list_json(&temp, now, &[]);
-        assert_eq!(value["schema_version"], 17, "{now}");
+        assert_eq!(value["schema_version"], 18, "{now}");
         assert_eq!(value["counts"]["decide"], 1, "{now}");
         let queue = value["queue"].as_array().expect("queue array");
         let at_limit = queue
@@ -1226,7 +1398,7 @@ fn list_reports_per_rung_limits_mixed_header_and_lane_decide() {
     assert_success(&output);
     let value: Value =
         serde_json::from_str(stdout(&output).trim()).expect("mixed JSON");
-    assert_eq!(value["schema_version"], 17);
+    assert_eq!(value["schema_version"], 18);
     assert_eq!(value["config"]["decay"]["keeps"], 3);
     assert_eq!(value["config"]["decay"]["limits"]["pending"], 2);
     assert_eq!(value["config"]["decay"]["limits"]["next"], 3);
@@ -1314,7 +1486,7 @@ fn seed_preserves_existing_keeps() {
     write_file(&vault.join("a.md"), "- [ ] #task Kept before [keeps:: 2]\n");
     let (output, value) = seed_json(&temp, &[]);
     assert_success(&output);
-    assert_eq!(value["schema_version"], 17);
+    assert_eq!(value["schema_version"], 18);
     assert_eq!(value["stamped"]["ready"], 1);
     let contents =
         fs::read_to_string(vault.join("a.md")).expect("read seeded line");
@@ -1391,7 +1563,7 @@ fn list_tracker_intervals_and_hide_gate() {
     assert_success(&output);
     let value: Value =
         serde_json::from_str(stdout(&output).trim()).expect("list JSON");
-    assert_eq!(value["schema_version"], 17);
+    assert_eq!(value["schema_version"], 18);
     assert_eq!(value["config"]["project_interval"], 1);
     assert!(value["config"].get("reference_interval").is_none());
     // Both visible projects walk, whatever their notes hold; the
@@ -1488,7 +1660,7 @@ fn list_walks_projects_after_new_with_decoupled_counts() {
         "---\nscheduled: someday\n---\n- [ ] #task Broken project ^prj\n",
     );
     let (_, value) = list_json(&temp, &[]);
-    assert_eq!(value["schema_version"], 17);
+    assert_eq!(value["schema_version"], 18);
     let tiers: Vec<&str> = value["queue"]
         .as_array()
         .expect("queue array")
@@ -1626,7 +1798,7 @@ fn list_json_and_human_cover_checklist_tiers() {
     let temp = checklist_vault("bob-cli-freshness-checklist");
     let (_, value) = list_json(&temp, &[]);
     assert_eq!(value["ok"], true);
-    assert_eq!(value["schema_version"], 17);
+    assert_eq!(value["schema_version"], 18);
 
     let queue = value["queue"].as_array().expect("queue array");
     let texts: Vec<&str> = queue
@@ -1777,7 +1949,7 @@ fn list_stages_order_rows_and_render() {
     assert_success(&output);
     let value: Value =
         serde_json::from_str(stdout(&output).trim()).expect("list JSON");
-    assert_eq!(value["schema_version"], 17);
+    assert_eq!(value["schema_version"], 18);
     assert_eq!(
         value["config"]["pre_stages"],
         serde_json::json!(["terminal", "browser"])
@@ -1884,7 +2056,7 @@ fn list_json_and_human_cover_recurring_tier() {
     let temp = recurring_vault("bob-cli-freshness-recurring");
     let (_, value) = list_json(&temp, &[]);
     assert_eq!(value["ok"], true);
-    assert_eq!(value["schema_version"], 17);
+    assert_eq!(value["schema_version"], 18);
 
     let queue = value["queue"].as_array().expect("queue array");
     let tier_of = |text: &str| {
@@ -2052,7 +2224,7 @@ fn list_unblocked_tickler_reports_return_source() {
     );
     let (_, value) = list_json(&temp, &[]);
     assert_eq!(value["ok"], true);
-    assert_eq!(value["schema_version"], 17);
+    assert_eq!(value["schema_version"], 18);
     let queue = value["queue"].as_array().expect("queue array");
     let row_of = |text: &str| {
         queue

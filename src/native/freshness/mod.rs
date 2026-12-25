@@ -7,10 +7,13 @@
 
 pub(crate) mod cli;
 pub(crate) mod fresh_policy;
+pub(crate) mod in_review;
 pub(crate) mod mail;
 pub(crate) mod placement;
 pub(crate) mod scan;
 pub(crate) mod seed;
 pub(crate) mod state;
+#[cfg(test)]
+mod vector_vault;
 
 pub(crate) use placement::stamp_fresh;

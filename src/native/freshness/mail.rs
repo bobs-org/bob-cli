@@ -12,6 +12,7 @@ use super::state::{Evaluated, FreshState, Lane, ReturnedBy};
 use crate::native::{
     env as bob_env,
     gmail::{close_guard::predicate::MailNoteFacts, sync::hold::AWAITING_TAG},
+    style::is_unsafe_to_print,
 };
 
 /// One mail note a task row is wired to, with its sender safe to print.
@@ -39,7 +40,7 @@ impl MailWire {
 
     /// When the turn began, or `None` when that is missing or unreadable.
     pub(crate) fn turn_at(&self) -> Option<DateTime<Utc>> {
-        turn_instant(self.turn_since.as_deref()?)
+        note_instant(self.turn_since.as_deref()?)
     }
 
     /// The reply badge rule: they wrote last, after the row was confirmed.
@@ -196,26 +197,17 @@ fn sender(raw: &str) -> Option<String> {
         .lines()
         .next()?
         .chars()
-        .filter(|character| {
-            !character.is_control()
-                && !matches!(
-                    character,
-                    '\u{061c}'
-                        | '\u{200e}'
-                        | '\u{200f}'
-                        | '\u{2028}'..='\u{202e}'
-                        | '\u{2066}'..='\u{2069}'
-                )
-        })
+        .filter(|&character| !is_unsafe_to_print(character))
         .collect();
     let line = line.replace("::", ":");
     let name = line.trim();
     (!name.is_empty()).then(|| name.to_string())
 }
 
-/// `turn_since` as an instant. Bob writes an offset; without one the time
-/// is local, and a bare date is UTC midnight, as in the plugin.
-fn turn_instant(raw: &str) -> Option<DateTime<Utc>> {
+/// A mail or agent note's timestamp as an instant. Bob writes an offset;
+/// without one the time is local, and a bare date is UTC midnight, as in the
+/// plugin.
+pub(super) fn note_instant(raw: &str) -> Option<DateTime<Utc>> {
     let text = raw.trim().replacen(' ', "T", 1);
     if let Ok(instant) = DateTime::parse_from_rfc3339(&text) {
         return Some(instant.with_timezone(&Utc));

@@ -1,0 +1,1541 @@
+{
+ "defaults": {
+  "today": "2026-12-24",
+  "now": "2026-12-24T12:00:00-05:00",
+  "timezone": "America/New_York",
+  "notes": {
+   "agents/2026/ask.md": {
+    "agent": "ask",
+    "run": "run-ask",
+    "state": "needs_you",
+    "state_since": "2026-12-24T11:18:00-05:00",
+    "evidence": 0
+   },
+   "agents/2026/bad.md": {
+    "agent": "bad",
+    "run": "run-bad",
+    "state": "failed",
+    "state_since": "2026-12-24T10:00:00-05:00",
+    "evidence": 0,
+    "reason": "finalizer failed"
+   },
+   "agents/2026/done.md": {
+    "agent": "done",
+    "run": "run-done",
+    "state": "review",
+    "state_since": "2026-12-24T03:00:00-05:00",
+    "evidence": 1
+   },
+   "agents/2026/busy.md": {
+    "agent": "busy",
+    "run": "run-busy",
+    "state": "running",
+    "state_since": "2026-12-24T11:00:00-05:00",
+    "evidence": 0
+   }
+  }
+ },
+ "cases": [
+  {
+   "id": "IR1",
+   "summary": "Every waiting state moves a due In Progress task out of PENDING: needs you, then failed, then to review.",
+   "notes": {
+    "agents/2026/thin.md": {
+     "agent": "thin",
+     "run": "run-thin",
+     "state": "review_thin",
+     "state_since": "2026-12-24T11:59:00-05:00",
+     "evidence": 0
+    }
+   },
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [/] #task Returned [[agents/2026/done|🤖 done]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "b.md",
+     "line": 1,
+     "text": "- [/] #task Thin [[agents/2026/thin|🤖 thin]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "c.md",
+     "line": 1,
+     "text": "- [/] #task Failed [[agents/2026/bad|🤖 bad]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "d.md",
+     "line": 1,
+     "text": "- [/] #task Asking [[agents/2026/ask|🤖 ask]]"
+    },
+    {
+     "path": "e.md",
+     "line": 1,
+     "text": "- [/] #task No agent [fresh:: 2026-12-20]"
+    }
+   ],
+   "order": [
+    "d.md:1",
+    "c.md:1",
+    "b.md:1",
+    "a.md:1",
+    "e.md:1"
+   ],
+   "expect": {
+    "a.md:1": {
+     "tier": "in_review",
+     "base_tier": "pending",
+     "agent": {
+      "note": "agents/2026/done.md",
+      "name": "done",
+      "group": "review",
+      "since": "2026-12-24T03:00:00-05:00"
+     },
+     "words": "done · to review · 9h",
+     "decide": false
+    },
+    "b.md:1": {
+     "tier": "in_review",
+     "base_tier": "pending",
+     "agent": {
+      "note": "agents/2026/thin.md",
+      "name": "thin",
+      "group": "review",
+      "since": "2026-12-24T11:59:00-05:00"
+     },
+     "words": "thin · to review · 1m",
+     "decide": false
+    },
+    "c.md:1": {
+     "tier": "in_review",
+     "base_tier": "pending",
+     "agent": {
+      "note": "agents/2026/bad.md",
+      "name": "bad",
+      "group": "failed",
+      "since": "2026-12-24T10:00:00-05:00"
+     },
+     "words": "bad · failed · 2h",
+     "decide": false
+    },
+    "d.md:1": {
+     "tier": "in_review",
+     "base_tier": "pending",
+     "agent": {
+      "note": "agents/2026/ask.md",
+      "name": "ask",
+      "group": "needs_you",
+      "since": "2026-12-24T11:18:00-05:00"
+     },
+     "words": "ask · needs you · 42m",
+     "decide": false
+    },
+    "e.md:1": {
+     "tier": "pending",
+     "decide": false
+    }
+   },
+   "counts": {
+    "in_review_due": 4,
+    "pending_due": 1,
+    "walk": 5,
+    "due": 0,
+    "decide": 0
+   }
+  },
+  {
+   "id": "IR2",
+   "summary": "An agent in any other state leaves the task in PENDING.",
+   "notes": {
+    "agents/2026/claimed.md": {
+     "agent": "claimed",
+     "run": "run-claimed",
+     "state": "claimed",
+     "state_since": "2026-12-24T09:00:00-05:00",
+     "evidence": 1
+    },
+    "agents/2026/queued.md": {
+     "agent": "queued",
+     "run": "run-queued",
+     "state": "queued",
+     "state_since": "2026-12-24T09:00:00-05:00",
+     "evidence": 1
+    },
+    "agents/2026/held.md": {
+     "agent": "held",
+     "run": "run-held",
+     "state": "held",
+     "state_since": "2026-12-24T09:00:00-05:00",
+     "evidence": 1
+    },
+    "agents/2026/running.md": {
+     "agent": "running",
+     "run": "run-running",
+     "state": "running",
+     "state_since": "2026-12-24T09:00:00-05:00",
+     "evidence": 1
+    },
+    "agents/2026/declined.md": {
+     "agent": "declined",
+     "run": "run-declined",
+     "state": "declined",
+     "state_since": "2026-12-24T09:00:00-05:00",
+     "evidence": 1
+    },
+    "agents/2026/unknown.md": {
+     "agent": "unknown",
+     "run": "run-unknown",
+     "state": "unknown",
+     "state_since": "2026-12-24T09:00:00-05:00",
+     "evidence": 1
+    },
+    "agents/2026/accepted.md": {
+     "agent": "accepted",
+     "run": "run-accepted",
+     "state": "accepted",
+     "state_since": "2026-12-24T09:00:00-05:00",
+     "evidence": 1
+    },
+    "agents/2026/dropped.md": {
+     "agent": "dropped",
+     "run": "run-dropped",
+     "state": "dropped",
+     "state_since": "2026-12-24T09:00:00-05:00",
+     "evidence": 1
+    }
+   },
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [/] #task Claimed [[agents/2026/claimed|🤖 claimed]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "a.md",
+     "line": 2,
+     "text": "- [/] #task Queued [[agents/2026/queued|🤖 queued]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "a.md",
+     "line": 3,
+     "text": "- [/] #task Held [[agents/2026/held|🤖 held]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "a.md",
+     "line": 4,
+     "text": "- [/] #task Running [[agents/2026/running|🤖 running]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "a.md",
+     "line": 5,
+     "text": "- [/] #task Declined [[agents/2026/declined|🤖 declined]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "a.md",
+     "line": 6,
+     "text": "- [/] #task Unknown [[agents/2026/unknown|🤖 unknown]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "a.md",
+     "line": 7,
+     "text": "- [/] #task Accepted [[agents/2026/accepted|🤖 accepted]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "a.md",
+     "line": 8,
+     "text": "- [/] #task Dropped [[agents/2026/dropped|🤖 dropped]] [fresh:: 2026-12-20]"
+    }
+   ],
+   "order": [
+    "a.md:1",
+    "a.md:2",
+    "a.md:3",
+    "a.md:4",
+    "a.md:5",
+    "a.md:6",
+    "a.md:7",
+    "a.md:8"
+   ],
+   "expect": {
+    "a.md:1": {
+     "tier": "pending",
+     "decide": false
+    },
+    "a.md:2": {
+     "tier": "pending",
+     "decide": false
+    },
+    "a.md:3": {
+     "tier": "pending",
+     "decide": false
+    },
+    "a.md:4": {
+     "tier": "pending",
+     "decide": false
+    },
+    "a.md:5": {
+     "tier": "pending",
+     "decide": false
+    },
+    "a.md:6": {
+     "tier": "pending",
+     "decide": false
+    },
+    "a.md:7": {
+     "tier": "pending",
+     "decide": false
+    },
+    "a.md:8": {
+     "tier": "pending",
+     "decide": false
+    }
+   }
+  },
+  {
+   "id": "IR3",
+   "summary": "A run that was sent back or replaced no longer waits. A question still does, because only a returned run can be sent back.",
+   "notes": {
+    "agents/2026/redo.md": {
+     "agent": "redo",
+     "run": "run-redo",
+     "state": "review",
+     "state_since": "2026-12-24T09:00:00-05:00",
+     "evidence": 1,
+     "change_request": "c1"
+    },
+    "agents/2026/retry.md": {
+     "agent": "retry",
+     "run": "run-retry",
+     "state": "failed",
+     "state_since": "2026-12-24T09:00:00-05:00",
+     "evidence": 1,
+     "change_request": "c2"
+    },
+    "agents/2026/old.md": {
+     "agent": "old",
+     "run": "run-old",
+     "state": "review",
+     "state_since": "2026-12-24T09:00:00-05:00",
+     "evidence": 1,
+     "next": [
+      "new"
+     ]
+    },
+    "agents/2026/asks.md": {
+     "agent": "asks",
+     "run": "run-asks",
+     "state": "needs_you",
+     "state_since": "2026-12-23T12:00:00-05:00",
+     "evidence": 0,
+     "change_request": "c3"
+    }
+   },
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [/] #task Sent back [[agents/2026/redo|🤖 redo]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "a.md",
+     "line": 2,
+     "text": "- [/] #task Failed and sent back [[agents/2026/retry|🤖 retry]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "a.md",
+     "line": 3,
+     "text": "- [/] #task Replaced [[agents/2026/old|🤖 old]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "a.md",
+     "line": 4,
+     "text": "- [/] #task Still asking [[agents/2026/asks|🤖 asks]] [fresh:: 2026-12-20]"
+    }
+   ],
+   "order": [
+    "a.md:4",
+    "a.md:1",
+    "a.md:2",
+    "a.md:3"
+   ],
+   "expect": {
+    "a.md:1": {
+     "tier": "pending",
+     "decide": false
+    },
+    "a.md:2": {
+     "tier": "pending",
+     "decide": false
+    },
+    "a.md:3": {
+     "tier": "pending",
+     "decide": false
+    },
+    "a.md:4": {
+     "tier": "in_review",
+     "base_tier": "pending",
+     "agent": {
+      "note": "agents/2026/asks.md",
+      "name": "asks",
+      "group": "needs_you",
+      "since": "2026-12-23T12:00:00-05:00"
+     },
+     "words": "asks · needs you · 1d",
+     "decide": false
+    }
+   }
+  },
+  {
+   "id": "IR4",
+   "summary": "With several links the most urgent agent wins, and the later link wins a tie. A link that does not wait or cannot be read never hides one that does.",
+   "notes": {
+    "agents/2026/twin.md": {
+     "agent": "twin",
+     "run": "run-twin",
+     "state": "review",
+     "state_since": "2026-12-24T06:55:00-05:00",
+     "evidence": 1
+    }
+   },
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [/] #task Urgent first [[agents/2026/ask|🤖 ask]] [[agents/2026/done|🤖 done]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "b.md",
+     "line": 1,
+     "text": "- [/] #task Urgent last [[agents/2026/done|🤖 done]] [[agents/2026/bad|🤖 bad]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "c.md",
+     "line": 1,
+     "text": "- [/] #task Tie [[agents/2026/twin|🤖 twin]] [[agents/2026/done|🤖 done]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "d.md",
+     "line": 1,
+     "text": "- [/] #task Tie the other way [[agents/2026/done|🤖 done]] [[agents/2026/twin|🤖 twin]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "e.md",
+     "line": 1,
+     "text": "- [/] #task Beside others [[agents/2026/done|🤖 done]] [[agents/2026/busy|🤖 busy]] [[agents/2026/gone|🤖 gone]] [fresh:: 2026-12-20]"
+    }
+   ],
+   "order": [
+    "a.md:1",
+    "b.md:1",
+    "d.md:1",
+    "c.md:1",
+    "e.md:1"
+   ],
+   "expect": {
+    "a.md:1": {
+     "tier": "in_review",
+     "base_tier": "pending",
+     "agent": {
+      "note": "agents/2026/ask.md",
+      "name": "ask",
+      "group": "needs_you",
+      "since": "2026-12-24T11:18:00-05:00"
+     },
+     "words": "ask · needs you · 42m",
+     "decide": false
+    },
+    "b.md:1": {
+     "tier": "in_review",
+     "base_tier": "pending",
+     "agent": {
+      "note": "agents/2026/bad.md",
+      "name": "bad",
+      "group": "failed",
+      "since": "2026-12-24T10:00:00-05:00"
+     },
+     "words": "bad · failed · 2h",
+     "decide": false
+    },
+    "c.md:1": {
+     "tier": "in_review",
+     "base_tier": "pending",
+     "agent": {
+      "note": "agents/2026/done.md",
+      "name": "done",
+      "group": "review",
+      "since": "2026-12-24T03:00:00-05:00"
+     },
+     "words": "done · to review · 9h",
+     "decide": false
+    },
+    "d.md:1": {
+     "tier": "in_review",
+     "base_tier": "pending",
+     "agent": {
+      "note": "agents/2026/twin.md",
+      "name": "twin",
+      "group": "review",
+      "since": "2026-12-24T06:55:00-05:00"
+     },
+     "words": "twin · to review · 5h 5m",
+     "decide": false
+    },
+    "e.md:1": {
+     "tier": "in_review",
+     "base_tier": "pending",
+     "agent": {
+      "note": "agents/2026/done.md",
+      "name": "done",
+      "group": "review",
+      "since": "2026-12-24T03:00:00-05:00"
+     },
+     "words": "done · to review · 9h",
+     "decide": false
+    }
+   }
+  },
+  {
+   "id": "IR5",
+   "summary": "Within a group the newest state_since walks first, by instant. A missing or unreadable time goes last and shows no age, and so does the age of a time in the future.",
+   "notes": {
+    "agents/2026/undated.md": {
+     "agent": "undated",
+     "run": "run-undated",
+     "state": "review",
+     "evidence": 1
+    },
+    "agents/2026/soon.md": {
+     "agent": "soon",
+     "run": "run-soon",
+     "state": "review",
+     "state_since": "soon",
+     "evidence": 1
+    },
+    "agents/2026/days.md": {
+     "agent": "days",
+     "run": "run-days",
+     "state": "review",
+     "state_since": "2026-12-21T08:30:00-05:00",
+     "evidence": 1
+    },
+    "agents/2026/zone.md": {
+     "agent": "zone",
+     "run": "run-zone",
+     "state": "review",
+     "state_since": "2026-12-25T01:00:00+09:00",
+     "evidence": 1
+    },
+    "agents/2026/ahead.md": {
+     "agent": "ahead",
+     "run": "run-ahead",
+     "state": "review",
+     "state_since": "2026-12-24T13:00:00-05:00",
+     "evidence": 1
+    },
+    "agents/2026/skew.md": {
+     "agent": "skew",
+     "run": "run-skew",
+     "state": "review",
+     "state_since": "2026-12-24T12:04:00-05:00",
+     "evidence": 1
+    },
+    "agents/2026/date.md": {
+     "agent": "date",
+     "run": "run-date",
+     "state": "review",
+     "state_since": "2026-12-23",
+     "evidence": 1
+    }
+   },
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [/] #task Undated [[agents/2026/undated|🤖 undated]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "b.md",
+     "line": 1,
+     "text": "- [/] #task Bad time [[agents/2026/soon|🤖 soon]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "c.md",
+     "line": 1,
+     "text": "- [/] #task Three days [[agents/2026/days|🤖 days]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "d.md",
+     "line": 1,
+     "text": "- [/] #task Another zone [[agents/2026/zone|🤖 zone]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "e.md",
+     "line": 1,
+     "text": "- [/] #task Ahead [[agents/2026/ahead|🤖 ahead]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "f.md",
+     "line": 1,
+     "text": "- [/] #task Clock skew [[agents/2026/skew|🤖 skew]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "g.md",
+     "line": 1,
+     "text": "- [/] #task Returned [[agents/2026/done|🤖 done]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "h.md",
+     "line": 1,
+     "text": "- [/] #task Date only [[agents/2026/date|🤖 date]] [fresh:: 2026-12-20]"
+    }
+   ],
+   "order": [
+    "e.md:1",
+    "f.md:1",
+    "d.md:1",
+    "g.md:1",
+    "h.md:1",
+    "c.md:1",
+    "a.md:1",
+    "b.md:1"
+   ],
+   "expect": {
+    "a.md:1": {
+     "tier": "in_review",
+     "base_tier": "pending",
+     "agent": {
+      "note": "agents/2026/undated.md",
+      "name": "undated",
+      "group": "review",
+      "since": null
+     },
+     "words": "undated · to review",
+     "decide": false
+    },
+    "b.md:1": {
+     "tier": "in_review",
+     "base_tier": "pending",
+     "agent": {
+      "note": "agents/2026/soon.md",
+      "name": "soon",
+      "group": "review",
+      "since": "soon"
+     },
+     "words": "soon · to review",
+     "decide": false
+    },
+    "c.md:1": {
+     "tier": "in_review",
+     "base_tier": "pending",
+     "agent": {
+      "note": "agents/2026/days.md",
+      "name": "days",
+      "group": "review",
+      "since": "2026-12-21T08:30:00-05:00"
+     },
+     "words": "days · to review · 3d 3h",
+     "decide": false
+    },
+    "d.md:1": {
+     "tier": "in_review",
+     "base_tier": "pending",
+     "agent": {
+      "note": "agents/2026/zone.md",
+      "name": "zone",
+      "group": "review",
+      "since": "2026-12-25T01:00:00+09:00"
+     },
+     "words": "zone · to review · 1h",
+     "decide": false
+    },
+    "e.md:1": {
+     "tier": "in_review",
+     "base_tier": "pending",
+     "agent": {
+      "note": "agents/2026/ahead.md",
+      "name": "ahead",
+      "group": "review",
+      "since": "2026-12-24T13:00:00-05:00"
+     },
+     "words": "ahead · to review",
+     "decide": false
+    },
+    "f.md:1": {
+     "tier": "in_review",
+     "base_tier": "pending",
+     "agent": {
+      "note": "agents/2026/skew.md",
+      "name": "skew",
+      "group": "review",
+      "since": "2026-12-24T12:04:00-05:00"
+     },
+     "words": "skew · to review · <1m",
+     "decide": false
+    },
+    "g.md:1": {
+     "tier": "in_review",
+     "base_tier": "pending",
+     "agent": {
+      "note": "agents/2026/done.md",
+      "name": "done",
+      "group": "review",
+      "since": "2026-12-24T03:00:00-05:00"
+     },
+     "words": "done · to review · 9h",
+     "decide": false
+    },
+    "h.md:1": {
+     "tier": "in_review",
+     "base_tier": "pending",
+     "agent": {
+      "note": "agents/2026/date.md",
+      "name": "date",
+      "group": "review",
+      "since": "2026-12-23"
+     },
+     "words": "date · to review · 1d 17h",
+     "decide": false
+    }
+   }
+  },
+  {
+   "id": "IR6",
+   "summary": "Only PENDING rows move. A waiting agent leaves every other group alone.",
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [/] #task #gtd #pre Open [[agents/2026/done|🤖 done]]"
+    },
+    {
+     "path": "a.md",
+     "line": 2,
+     "text": "- [ ] #task New [[agents/2026/done|🤖 done]]"
+    },
+    {
+     "path": "a.md",
+     "line": 3,
+     "text": "- [*] #task Next [[agents/2026/done|🤖 done]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "a.md",
+     "line": 4,
+     "text": "- [/] #task Pay [[agents/2026/done|🤖 done]] [repeat:: every month] [scheduled:: 2026-12-20]"
+    },
+    {
+     "path": "a.md",
+     "line": 5,
+     "text": "- [ ] #task Tickler [[agents/2026/done|🤖 done]] [fresh:: 2026-12-20] [scheduled:: 2026-12-22]"
+    },
+    {
+     "path": "a.md",
+     "line": 6,
+     "text": "- [ ] #task Rotten [[agents/2026/done|🤖 done]] [fresh:: 2026-12-01]"
+    },
+    {
+     "path": "a.md",
+     "line": 7,
+     "text": "- [/] #task #gtd #post Close [[agents/2026/done|🤖 done]]"
+    },
+    {
+     "path": "b.md",
+     "line": 1,
+     "text": "- [/] #task Project [[agents/2026/done|🤖 done]] ^prj"
+    }
+   ],
+   "order": [
+    "a.md:1",
+    "a.md:2",
+    "b.md:1",
+    "a.md:3",
+    "a.md:4",
+    "a.md:5",
+    "a.md:6",
+    "a.md:7"
+   ],
+   "expect": {
+    "a.md:1": {
+     "tier": "pre",
+     "decide": false
+    },
+    "a.md:2": {
+     "tier": "new",
+     "decide": false
+    },
+    "a.md:3": {
+     "tier": "next",
+     "decide": false
+    },
+    "a.md:4": {
+     "tier": "recurring",
+     "decide": false
+    },
+    "a.md:5": {
+     "tier": "tickler",
+     "decide": false
+    },
+    "a.md:6": {
+     "tier": "rotten",
+     "decide": false
+    },
+    "a.md:7": {
+     "tier": "post",
+     "decide": false
+    },
+    "b.md:1": {
+     "tier": "projects",
+     "decide": false
+    }
+   },
+   "counts": {
+    "in_review_due": 0,
+    "pending_due": 0,
+    "walk": 8,
+    "due": 3,
+    "decide": 0
+   }
+  },
+  {
+   "id": "IR7",
+   "summary": "GMAIL comes first: an email task with a newer reply stays there while its agent waits. Without one it is an ordinary PENDING row, so it moves to REVIEW.",
+   "notes": {
+    "mail/ada.md": {
+     "type": "[[mail]]",
+     "who": "Ada",
+     "turn": "yours",
+     "turn_since": "2026-12-23T09:00:00-05:00"
+    },
+    "mail/bo.md": {
+     "type": "[[mail]]",
+     "who": "Bo",
+     "turn": "theirs",
+     "turn_since": "2026-12-23T09:00:00-05:00"
+    }
+   },
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [/] #task Lease [[mail/ada]] [[agents/2026/done|🤖 done]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "b.md",
+     "line": 1,
+     "text": "- [/] #task Quote [[mail/bo]] [[agents/2026/done|🤖 done]] [fresh:: 2026-12-20]"
+    }
+   ],
+   "order": [
+    "a.md:1",
+    "b.md:1"
+   ],
+   "expect": {
+    "a.md:1": {
+     "tier": "gmail",
+     "base_tier": "pending",
+     "decide": false
+    },
+    "b.md:1": {
+     "tier": "in_review",
+     "base_tier": "pending",
+     "agent": {
+      "note": "agents/2026/done.md",
+      "name": "done",
+      "group": "review",
+      "since": "2026-12-24T03:00:00-05:00"
+     },
+     "words": "done · to review · 9h",
+     "decide": false
+    }
+   },
+   "counts": {
+    "in_review_due": 1,
+    "pending_due": 0,
+    "walk": 2,
+    "due": 0,
+    "decide": 0
+   }
+  },
+  {
+   "id": "IR8",
+   "summary": "REVIEW adds no rows: a task confirmed today, planned today, blocked, hidden, or scheduled later stays out when its agent returns.",
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [/] #task Confirmed [[agents/2026/done|🤖 done]] [fresh:: 2026-12-24]"
+    },
+    {
+     "path": "a.md",
+     "line": 2,
+     "text": "- [/] #task Planned [[agents/2026/done|🤖 done]] [fresh:: 2026-12-20] ^plan",
+     "today": true
+    },
+    {
+     "path": "a.md",
+     "line": 3,
+     "text": "- [?] #task Blocked [[agents/2026/done|🤖 done]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "a.md",
+     "line": 4,
+     "text": "- [/] #task #hide Hidden [[agents/2026/done|🤖 done]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "a.md",
+     "line": 5,
+     "text": "- [/] #task Later [[agents/2026/done|🤖 done]] [fresh:: 2026-12-20] [scheduled:: 2026-12-30]"
+    },
+    {
+     "path": "a.md",
+     "line": 6,
+     "text": "- [/] #task Due [[agents/2026/done|🤖 done]] [fresh:: 2026-12-23]"
+    }
+   ],
+   "order": [
+    "a.md:6"
+   ],
+   "expect": {
+    "a.md:6": {
+     "tier": "in_review",
+     "base_tier": "pending",
+     "agent": {
+      "note": "agents/2026/done.md",
+      "name": "done",
+      "group": "review",
+      "since": "2026-12-24T03:00:00-05:00"
+     },
+     "words": "done · to review · 9h",
+     "decide": false
+    }
+   }
+  },
+  {
+   "id": "IR9",
+   "summary": "The decay question follows the base group, so a kept row still decides in REVIEW.",
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [/] #task Kept often [[agents/2026/done|🤖 done]] [fresh:: 2026-12-20] [keeps:: 3]"
+    },
+    {
+     "path": "a.md",
+     "line": 2,
+     "text": "- [/] #task Kept once [[agents/2026/done|🤖 done]] [fresh:: 2026-12-20] [keeps:: 1]"
+    },
+    {
+     "path": "a.md",
+     "line": 3,
+     "text": "- [/] #task Kept often, no agent [fresh:: 2026-12-20] [keeps:: 3]"
+    }
+   ],
+   "order": [
+    "a.md:1",
+    "a.md:2",
+    "a.md:3"
+   ],
+   "expect": {
+    "a.md:1": {
+     "tier": "in_review",
+     "base_tier": "pending",
+     "agent": {
+      "note": "agents/2026/done.md",
+      "name": "done",
+      "group": "review",
+      "since": "2026-12-24T03:00:00-05:00"
+     },
+     "words": "done · to review · 9h",
+     "decide": true
+    },
+    "a.md:2": {
+     "tier": "in_review",
+     "base_tier": "pending",
+     "agent": {
+      "note": "agents/2026/done.md",
+      "name": "done",
+      "group": "review",
+      "since": "2026-12-24T03:00:00-05:00"
+     },
+     "words": "done · to review · 9h",
+     "decide": false
+    },
+    "a.md:3": {
+     "tier": "pending",
+     "decide": true
+    }
+   },
+   "counts": {
+    "in_review_due": 2,
+    "pending_due": 1,
+    "walk": 3,
+    "due": 0,
+    "decide": 2
+   }
+  },
+  {
+   "id": "IR10",
+   "summary": "A note's REVIEW rows walk together from its most urgent one, ahead of a more urgent row in another note. Its PENDING rows wait for their own group.",
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [/] #task Moving [[agents/2026/busy|🤖 busy]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "a.md",
+     "line": 2,
+     "text": "- [/] #task Failed [[agents/2026/bad|🤖 bad]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "b.md",
+     "line": 1,
+     "text": "- [/] #task Returned [[agents/2026/done|🤖 done]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "b.md",
+     "line": 2,
+     "text": "- [/] #task Asking [[agents/2026/ask|🤖 ask]] [fresh:: 2026-12-20]"
+    }
+   ],
+   "order": [
+    "b.md:2",
+    "b.md:1",
+    "a.md:2",
+    "a.md:1"
+   ],
+   "expect": {
+    "a.md:1": {
+     "tier": "pending",
+     "decide": false
+    },
+    "a.md:2": {
+     "tier": "in_review",
+     "base_tier": "pending",
+     "agent": {
+      "note": "agents/2026/bad.md",
+      "name": "bad",
+      "group": "failed",
+      "since": "2026-12-24T10:00:00-05:00"
+     },
+     "words": "bad · failed · 2h",
+     "decide": false
+    },
+    "b.md:1": {
+     "tier": "in_review",
+     "base_tier": "pending",
+     "agent": {
+      "note": "agents/2026/done.md",
+      "name": "done",
+      "group": "review",
+      "since": "2026-12-24T03:00:00-05:00"
+     },
+     "words": "done · to review · 9h",
+     "decide": false
+    },
+    "b.md:2": {
+     "tier": "in_review",
+     "base_tier": "pending",
+     "agent": {
+      "note": "agents/2026/ask.md",
+      "name": "ask",
+      "group": "needs_you",
+      "since": "2026-12-24T11:18:00-05:00"
+     },
+     "words": "ask · needs you · 42m",
+     "decide": false
+    }
+   }
+  },
+  {
+   "id": "IR11",
+   "summary": "With the PENDING walk off there is no REVIEW group.",
+   "config": "freshness:\n  pending_interval: false\n",
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [/] #task Returned [[agents/2026/done|🤖 done]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "a.md",
+     "line": 2,
+     "text": "- [*] #task Next [fresh:: 2026-12-20]"
+    }
+   ],
+   "order": [
+    "a.md:2"
+   ],
+   "expect": {
+    "a.md:2": {
+     "tier": "next",
+     "decide": false
+    }
+   },
+   "counts": {
+    "in_review_due": 0,
+    "pending_due": 0,
+    "walk": 1,
+    "due": 0,
+    "decide": 0
+   }
+  },
+  {
+   "id": "IR12",
+   "summary": "With an invalid agents config Bob cannot tell who waits, so every row stays in PENDING.",
+   "config": "agents: everywhere\n",
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [/] #task Returned [[agents/2026/done|🤖 done]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "a.md",
+     "line": 2,
+     "text": "- [/] #task Failed [[agents/2026/bad|🤖 bad]] [fresh:: 2026-12-20]"
+    }
+   ],
+   "order": [
+    "a.md:1",
+    "a.md:2"
+   ],
+   "expect": {
+    "a.md:1": {
+     "tier": "pending",
+     "decide": false
+    },
+    "a.md:2": {
+     "tier": "pending",
+     "decide": false
+    }
+   },
+   "counts": {
+    "in_review_due": 0,
+    "pending_due": 2,
+    "walk": 2,
+    "due": 0,
+    "decide": 0
+   }
+  },
+  {
+   "id": "IR13",
+   "summary": "Only links into the configured agents folder count.",
+   "notes": {
+    "bots/2026/helper.md": {
+     "agent": "helper",
+     "run": "run-helper",
+     "state": "review",
+     "state_since": "2026-12-24T09:00:00-05:00",
+     "evidence": 1
+    }
+   },
+   "config": "agents:\n  folder: bots\n",
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [/] #task Theirs [[bots/2026/helper|🤖 helper]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "a.md",
+     "line": 2,
+     "text": "- [/] #task Old folder [[agents/2026/done|🤖 done]] [fresh:: 2026-12-20]"
+    }
+   ],
+   "order": [
+    "a.md:1",
+    "a.md:2"
+   ],
+   "expect": {
+    "a.md:1": {
+     "tier": "in_review",
+     "base_tier": "pending",
+     "agent": {
+      "note": "bots/2026/helper.md",
+      "name": "helper",
+      "group": "review",
+      "since": "2026-12-24T09:00:00-05:00"
+     },
+     "words": "helper · to review · 3h",
+     "decide": false
+    },
+    "a.md:2": {
+     "tier": "pending",
+     "decide": false
+    }
+   }
+  },
+  {
+   "id": "IR14",
+   "summary": "A missing or damaged agent note leaves the task in PENDING, and so does a link that is not on the task's own line.",
+   "notes": {
+    "agents/2026/thinner.md": {
+     "agent": "thinner",
+     "run": "run-thinner",
+     "state": "review",
+     "state_since": "2026-12-24T09:00:00-05:00"
+    },
+    "agents/2026/runless.md": {
+     "agent": "runless",
+     "state": "review",
+     "state_since": "2026-12-24T09:00:00-05:00",
+     "evidence": 1
+    }
+   },
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [/] #task Missing [[agents/2026/gone|🤖 gone]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "a.md",
+     "line": 2,
+     "text": "- [/] #task No evidence [[agents/2026/thinner|🤖 thinner]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "a.md",
+     "line": 3,
+     "text": "- [/] #task No run [[agents/2026/runless|🤖 runless]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "a.md",
+     "line": 4,
+     "text": "- [/] #task Wrong year [[agents/2025/done]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "a.md",
+     "line": 5,
+     "text": "- [/] #task In code `[[agents/2026/done|🤖 done]]` [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "a.md",
+     "line": 6,
+     "text": "- [/] #task Embed ![[agents/2026/done]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "a.md",
+     "line": 7,
+     "text": "- [/] #task On a child [fresh:: 2026-12-20]",
+     "children": [
+      "  - [[agents/2026/done|🤖 done]]"
+     ]
+    }
+   ],
+   "order": [
+    "a.md:1",
+    "a.md:2",
+    "a.md:3",
+    "a.md:4",
+    "a.md:5",
+    "a.md:6",
+    "a.md:7"
+   ],
+   "expect": {
+    "a.md:1": {
+     "tier": "pending",
+     "decide": false
+    },
+    "a.md:2": {
+     "tier": "pending",
+     "decide": false
+    },
+    "a.md:3": {
+     "tier": "pending",
+     "decide": false
+    },
+    "a.md:4": {
+     "tier": "pending",
+     "decide": false
+    },
+    "a.md:5": {
+     "tier": "pending",
+     "decide": false
+    },
+    "a.md:6": {
+     "tier": "pending",
+     "decide": false
+    },
+    "a.md:7": {
+     "tier": "pending",
+     "decide": false
+    }
+   }
+  },
+  {
+   "id": "IR15",
+   "summary": "An agent's name is one printable line of at most 60 characters. A name with nothing to print falls back to the note's.",
+   "notes": {
+    "agents/2026/lines.md": {
+     "agent": "two\n lines",
+     "run": "run-lines",
+     "state": "review",
+     "state_since": "2026-12-24T11:00:00-05:00",
+     "evidence": 1
+    },
+    "agents/2026/escape.md": {
+     "agent": "\u001b[31mred\u202e",
+     "run": "run-escape",
+     "state": "review",
+     "state_since": "2026-12-24T11:00:00-05:00",
+     "evidence": 1
+    },
+    "agents/2026/long.md": {
+     "agent": "long-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "run": "run-long",
+     "state": "review",
+     "state_since": "2026-12-24T11:00:00-05:00",
+     "evidence": 1
+    },
+    "agents/2026/blank.md": {
+     "agent": "\u0007",
+     "run": "run-blank",
+     "state": "review",
+     "state_since": "2026-12-24T11:00:00-05:00",
+     "evidence": 1
+    }
+   },
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [/] #task Lines [[agents/2026/lines|🤖 x]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "a.md",
+     "line": 2,
+     "text": "- [/] #task Escape [[agents/2026/escape|🤖 x]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "a.md",
+     "line": 3,
+     "text": "- [/] #task Long [[agents/2026/long|🤖 x]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "a.md",
+     "line": 4,
+     "text": "- [/] #task Nothing [[agents/2026/blank|🤖 x]] [fresh:: 2026-12-20]"
+    }
+   ],
+   "order": [
+    "a.md:1",
+    "a.md:2",
+    "a.md:3",
+    "a.md:4"
+   ],
+   "expect": {
+    "a.md:1": {
+     "tier": "in_review",
+     "base_tier": "pending",
+     "agent": {
+      "note": "agents/2026/lines.md",
+      "name": "two lines",
+      "group": "review",
+      "since": "2026-12-24T11:00:00-05:00"
+     },
+     "words": "two lines · to review · 1h",
+     "decide": false
+    },
+    "a.md:2": {
+     "tier": "in_review",
+     "base_tier": "pending",
+     "agent": {
+      "note": "agents/2026/escape.md",
+      "name": "[31mred",
+      "group": "review",
+      "since": "2026-12-24T11:00:00-05:00"
+     },
+     "words": "[31mred · to review · 1h",
+     "decide": false
+    },
+    "a.md:3": {
+     "tier": "in_review",
+     "base_tier": "pending",
+     "agent": {
+      "note": "agents/2026/long.md",
+      "name": "long-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…",
+      "group": "review",
+      "since": "2026-12-24T11:00:00-05:00"
+     },
+     "words": "long-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx… · to review · 1h",
+     "decide": false
+    },
+    "a.md:4": {
+     "tier": "in_review",
+     "base_tier": "pending",
+     "agent": {
+      "note": "agents/2026/blank.md",
+      "name": "blank",
+      "group": "review",
+      "since": "2026-12-24T11:00:00-05:00"
+     },
+     "words": "blank · to review · 1h",
+     "decide": false
+    }
+   }
+  },
+  {
+   "id": "IR16",
+   "summary": "All eleven groups in order, and the counts beside them.",
+   "notes": {
+    "mail/ada.md": {
+     "type": "[[mail]]",
+     "who": "Ada",
+     "turn": "yours",
+     "turn_since": "2026-12-23T09:00:00-05:00"
+    }
+   },
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [ ] #task #gtd #post Close"
+    },
+    {
+     "path": "a.md",
+     "line": 2,
+     "text": "- [ ] #task Rotten [fresh:: 2026-12-01]"
+    },
+    {
+     "path": "a.md",
+     "line": 3,
+     "text": "- [ ] #task Tickler [fresh:: 2026-12-20] [scheduled:: 2026-12-22]"
+    },
+    {
+     "path": "a.md",
+     "line": 4,
+     "text": "- [ ] #task Pay [repeat:: every month] [scheduled:: 2026-12-20]"
+    },
+    {
+     "path": "a.md",
+     "line": 5,
+     "text": "- [*] #task Next"
+    },
+    {
+     "path": "a.md",
+     "line": 6,
+     "text": "- [/] #task Pending [[agents/2026/busy|🤖 busy]]"
+    },
+    {
+     "path": "a.md",
+     "line": 7,
+     "text": "- [/] #task Returned [[agents/2026/done|🤖 done]]"
+    },
+    {
+     "path": "a.md",
+     "line": 8,
+     "text": "- [/] #task Failed [[agents/2026/bad|🤖 bad]]"
+    },
+    {
+     "path": "a.md",
+     "line": 9,
+     "text": "- [ ] #task Project ^prj"
+    },
+    {
+     "path": "a.md",
+     "line": 10,
+     "text": "- [ ] #task New"
+    },
+    {
+     "path": "a.md",
+     "line": 11,
+     "text": "- [ ] #task Lease [[mail/ada]]"
+    },
+    {
+     "path": "a.md",
+     "line": 12,
+     "text": "- [ ] #task #gtd #pre Import"
+    }
+   ],
+   "order": [
+    "a.md:12",
+    "a.md:11",
+    "a.md:10",
+    "a.md:9",
+    "a.md:8",
+    "a.md:7",
+    "a.md:6",
+    "a.md:5",
+    "a.md:4",
+    "a.md:3",
+    "a.md:2",
+    "a.md:1"
+   ],
+   "expect": {
+    "a.md:12": {
+     "tier": "pre",
+     "decide": false
+    },
+    "a.md:11": {
+     "tier": "gmail",
+     "base_tier": "new",
+     "decide": false
+    },
+    "a.md:10": {
+     "tier": "new",
+     "decide": false
+    },
+    "a.md:9": {
+     "tier": "projects",
+     "decide": false
+    },
+    "a.md:8": {
+     "tier": "in_review",
+     "base_tier": "pending",
+     "agent": {
+      "note": "agents/2026/bad.md",
+      "name": "bad",
+      "group": "failed",
+      "since": "2026-12-24T10:00:00-05:00"
+     },
+     "words": "bad · failed · 2h",
+     "decide": false
+    },
+    "a.md:7": {
+     "tier": "in_review",
+     "base_tier": "pending",
+     "agent": {
+      "note": "agents/2026/done.md",
+      "name": "done",
+      "group": "review",
+      "since": "2026-12-24T03:00:00-05:00"
+     },
+     "words": "done · to review · 9h",
+     "decide": false
+    },
+    "a.md:6": {
+     "tier": "pending",
+     "decide": false
+    },
+    "a.md:5": {
+     "tier": "next",
+     "decide": false
+    },
+    "a.md:4": {
+     "tier": "recurring",
+     "decide": false
+    },
+    "a.md:3": {
+     "tier": "tickler",
+     "decide": false
+    },
+    "a.md:2": {
+     "tier": "rotten",
+     "decide": false
+    },
+    "a.md:1": {
+     "tier": "post",
+     "decide": false
+    }
+   },
+   "counts": {
+    "in_review_due": 2,
+    "pending_due": 1,
+    "walk": 12,
+    "due": 7,
+    "decide": 0
+   }
+  }
+ ]
+}

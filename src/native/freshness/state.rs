@@ -7,10 +7,14 @@
 use chrono::{DateTime, NaiveDate, Utc};
 
 use super::{
+    in_review,
     mail::{self, MailReason, MailWire, RowMail},
     placement::read_freshness,
 };
-use crate::native::config::freshness::{DecayLimit, FreshnessConfig};
+use crate::native::{
+    config::freshness::{DecayLimit, FreshnessConfig},
+    walks::agents::WaitingAgent,
+};
 
 /// A task's freshness state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -78,14 +82,16 @@ pub(crate) enum ChecklistKind {
 }
 
 /// Walk tier, in walk order (`docs/freshness.md` §4):
-/// PRE → GMAIL → NEW → PROJECTS → PENDING → NEXT → RECURRING →
-/// TICKLER → ROTTEN → POST.
+/// PRE → GMAIL → NEW → PROJECTS → REVIEW → PENDING → NEXT →
+/// RECURRING → TICKLER → ROTTEN → POST.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Tier {
     Pre,
     Gmail,
     New,
     Projects,
+    /// Shown as REVIEW. `review` already names a group of the agent walk.
+    InReview,
     Pending,
     Next,
     Recurring,
@@ -101,6 +107,7 @@ impl Tier {
             Self::Gmail => "gmail",
             Self::New => "new",
             Self::Projects => "projects",
+            Self::InReview => "in_review",
             Self::Pending => "pending",
             Self::Next => "next",
             Self::Recurring => "recurring",
@@ -227,6 +234,9 @@ pub(crate) struct FreshnessRow {
     /// Mail notes the row is wired to, in order. Empty turns the GMAIL
     /// overlay off for the row.
     pub(crate) mail: Vec<MailWire>,
+    /// The agent that waits on the row. `None` turns the REVIEW overlay off
+    /// for the row.
+    pub(crate) agent: Option<WaitingAgent>,
 }
 
 /// Per-note Ready-lane counting predicate shared with `note_ready`:
@@ -274,11 +284,13 @@ pub(crate) struct Evaluated {
     /// Walk tier (`None` when in no tier). Lane `pending`/`next`
     /// rows carry a tier with a null state.
     pub(crate) tier: Option<Tier>,
-    /// The tier without the GMAIL overlay: equal to `tier` except on a
-    /// GMAIL row, whose answers still follow this group.
+    /// The tier without the GMAIL and REVIEW overlays: equal to `tier`
+    /// except on their rows, whose answers still follow this group.
     pub(crate) base_tier: Option<Tier>,
     /// Why the row walks in GMAIL; `None` on every other row.
     pub(crate) mail: Option<RowMail>,
+    /// Who waits on a REVIEW row; `None` on every other row.
+    pub(crate) agent: Option<WaitingAgent>,
     pub(crate) lane: Option<Lane>,
     pub(crate) fresh: Option<NaiveDate>,
     pub(crate) interval_days: u16,
@@ -515,9 +527,9 @@ fn overlay_recurring(
 }
 
 /// GMAIL overlay (`docs/freshness.md` §4): a due email task moves to GMAIL
-/// from the group it would otherwise walk in. It runs last and only
-/// regroups: state, dates, and `decide` are already settled, and
-/// `base_tier` keeps the group that its answers follow.
+/// from the group it would otherwise walk in. It only regroups: state,
+/// dates, and `decide` are already settled, and `base_tier` keeps the group
+/// that its answers follow.
 fn overlay_gmail(
     row: &FreshnessRow,
     mut evaluated: Evaluated,
@@ -533,6 +545,22 @@ fn overlay_gmail(
     evaluated
 }
 
+/// REVIEW overlay (`docs/freshness.md` §4): a row still in PENDING after
+/// GMAIL moves to REVIEW when its agent waits on Bryan. It runs last and only
+/// regroups, so `base_tier` stays `pending`.
+fn overlay_in_review(
+    row: &FreshnessRow,
+    mut evaluated: Evaluated,
+) -> Evaluated {
+    if evaluated.tier == Some(Tier::Pending)
+        && let Some(agent) = &row.agent
+    {
+        evaluated.tier = Some(Tier::InReview);
+        evaluated.agent = Some(agent.clone());
+    }
+    evaluated
+}
+
 /// Evaluate one row for `today` under `config`.
 pub(crate) fn evaluate(
     row: &FreshnessRow,
@@ -542,7 +570,8 @@ pub(crate) fn evaluate(
     let base = evaluate_without_checklist(row, today, config);
     let checked = overlay_checklist(row, base);
     let recurring = overlay_recurring(row, checked, today);
-    overlay_gmail(row, recurring, today)
+    let mailed = overlay_gmail(row, recurring, today);
+    overlay_in_review(row, mailed)
 }
 
 fn evaluate_without_checklist(
@@ -818,6 +847,7 @@ fn evaluate_without_checklist(
                 lints,
                 base_tier: None,
                 mail: None,
+                agent: None,
             };
         }
         let due_on = match read.fresh {
@@ -850,6 +880,7 @@ fn evaluate_without_checklist(
             lints,
             base_tier: None,
             mail: None,
+            agent: None,
         };
     }
 
@@ -870,6 +901,7 @@ fn evaluate_without_checklist(
             lints,
             base_tier: None,
             mail: None,
+            agent: None,
         },
         Some(FreshState::New) => Evaluated {
             state,
@@ -887,6 +919,7 @@ fn evaluate_without_checklist(
             lints,
             base_tier: None,
             mail: None,
+            agent: None,
         },
         Some(FreshState::Resurfaced) => {
             let fresh = read.fresh.expect("resurfaced has fresh");
@@ -908,6 +941,7 @@ fn evaluate_without_checklist(
                 lints,
                 base_tier: None,
                 mail: None,
+                agent: None,
             }
         }
         Some(FreshState::Rotten) => {
@@ -932,6 +966,7 @@ fn evaluate_without_checklist(
                 lints,
                 base_tier: None,
                 mail: None,
+                agent: None,
             }
         }
         Some(FreshState::Fresh) => {
@@ -955,6 +990,7 @@ fn evaluate_without_checklist(
                 lints,
                 base_tier: None,
                 mail: None,
+                agent: None,
             }
         }
     }
@@ -1009,10 +1045,12 @@ pub(crate) fn parse_note_refresh(
 pub(crate) struct QueueEntry {
     pub(crate) rank: u32,
     pub(crate) tier: Tier,
-    /// The group the row walks in without the GMAIL overlay.
+    /// The group the row walks in without the GMAIL and REVIEW overlays.
     pub(crate) base_tier: Tier,
     /// Why the row walks in GMAIL; `None` on every other row.
     pub(crate) mail: Option<RowMail>,
+    /// Who waits on a REVIEW row; `None` on every other row.
+    pub(crate) agent: Option<WaitingAgent>,
     /// `None` for `[?]` checklist rows (and any other null-lane
     /// checklist member). Ordinary walk rows always carry a lane.
     pub(crate) lane: Option<Lane>,
@@ -1123,7 +1161,7 @@ fn group_by_note(entries: Vec<QueueEntry>) -> Vec<QueueEntry> {
 }
 
 /// The review queue in tier order PRE → GMAIL → NEW → PROJECTS →
-/// PENDING → NEXT → RECURRING → TICKLER → ROTTEN → POST, with
+/// REVIEW → PENDING → NEXT → RECURRING → TICKLER → ROTTEN → POST, with
 /// each tier's comparator from `docs/freshness.md` §4. Inside a tier
 /// other than PRE and POST, a note's rows walk together from the place
 /// of its most urgent row.
@@ -1161,6 +1199,7 @@ pub(crate) fn queue(
             tier,
             base_tier: evaluated.base_tier.unwrap_or(tier),
             mail: evaluated.mail,
+            agent: evaluated.agent,
             lane: evaluated.lane,
             state: evaluated.state,
             stage,
@@ -1205,6 +1244,11 @@ pub(crate) fn queue(
             }
             Tier::Gmail => compare_gmail(a, b),
             Tier::New => a.path.cmp(&b.path).then(a.line.cmp(&b.line)),
+            Tier::InReview => {
+                in_review::compare(a.agent.as_ref(), b.agent.as_ref())
+                    .then(a.path.cmp(&b.path))
+                    .then(a.line.cmp(&b.line))
+            }
             Tier::Recurring => a
                 .due_on
                 .cmp(&b.due_on)
@@ -1272,6 +1316,7 @@ pub(crate) struct ByTier {
     pub(crate) gmail: u32,
     pub(crate) new: u32,
     pub(crate) projects: u32,
+    pub(crate) in_review: u32,
     pub(crate) pending: u32,
     pub(crate) next: u32,
     pub(crate) recurring: u32,
@@ -1286,6 +1331,7 @@ impl ByTier {
             + self.gmail
             + self.new
             + self.projects
+            + self.in_review
             + self.pending
             + self.next
             + self.recurring
@@ -1307,7 +1353,9 @@ pub(crate) struct Counts {
     pub(crate) rotten: u32,
     /// In-scope FRESH tasks.
     pub(crate) fresh: u32,
-    /// Due `[/]` lane tasks (equals its tier count).
+    /// Due `REVIEW` rows (equals its tier count).
+    pub(crate) in_review_due: u32,
+    /// Due `[/]` lane tasks with no agent waiting (equals its tier count).
     pub(crate) pending_due: u32,
     /// Due `[*]` lane tasks (equals its tier count).
     pub(crate) next_due: u32,
@@ -1396,6 +1444,7 @@ pub(crate) fn counts(
             Some(Tier::Gmail) => by_tier.gmail += 1,
             Some(Tier::New) => by_tier.new += 1,
             Some(Tier::Projects) => by_tier.projects += 1,
+            Some(Tier::InReview) => by_tier.in_review += 1,
             Some(Tier::Pending) => by_tier.pending += 1,
             Some(Tier::Next) => by_tier.next += 1,
             Some(Tier::Recurring) => by_tier.recurring += 1,
@@ -1416,6 +1465,7 @@ pub(crate) fn counts(
         resurfaced,
         rotten,
         fresh,
+        in_review_due: by_tier.in_review,
         pending_due: by_tier.pending,
         next_due: by_tier.next,
         projects_due: by_tier.projects,

@@ -241,7 +241,8 @@ fn attention_bullet(styler: &Styler, tier: &str) -> String {
         "projects" | "recurring" | "needs_you" => "35;1",
         "pending" | "waiting" => "33;1",
         "next" | "review" => "32;1",
-        "tickler" => "34;1",
+        // The blue of a REVIEW row's checkbox. TICKLER shares it.
+        "in_review" | "tickler" => "34;1",
         "rotten" => "38;5;208;1",
         _ => "1",
     };
@@ -277,8 +278,9 @@ mod tests {
     }
 
     #[test]
-    fn agent_tiers_paint_accent_red_and_green() {
+    fn the_review_group_is_blue_and_the_agent_tiers_keep_their_own_hues() {
         for (tier, code) in [
+            ("in_review", "34;1"),
             ("needs_you", "35;1"),
             ("failed", "31;1"),
             ("review", "32;1"),

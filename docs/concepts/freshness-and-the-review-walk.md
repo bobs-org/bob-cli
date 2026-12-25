@@ -25,7 +25,7 @@ The first row was confirmed a week ago on a seven-day interval and is due again.
 
 The READY view excludes review buckets while whole-lane pressure remains visible. NEW and ROTTEN rows are held out of READY so the reviewer clears them first, but the lane counts, caps, and dashboard pressure still reflect every open task. Freshness itself never silently changes a lane, a priority, or a schedule: stamping a task only records the confirmation, and even an overdue stamp leaves the checkbox, the schedule, and the priority exactly as they were.
 
-## The ten tiers in order
+## The eleven tiers in order
 
 The morning walk visits one shared queue in explicit tiers:
 
@@ -35,16 +35,19 @@ The morning walk visits one shared queue in explicit tiers:
 | 2 | GMAIL | Due tasks linked to an email. A started or committed one joins only when a newer reply is waiting. |
 | 3 | NEW | Other unconfirmed tasks. |
 | 4 | PROJECTS | Visible `^prj` outcome trackers on their project cadence. |
-| 5 | PENDING | Started work due for its daily lane review. |
-| 6 | NEXT | Committed work due for its daily lane review. |
-| 7 | RECURRING | Due recurring occurrences, never stamped. |
-| 8 | TICKLER | Scheduled returns and automatic unblock recoveries. |
-| 9 | ROTTEN | Expired confirmations. |
-| 10 | POST | Closing `#gtd #post` checklist rows, resolved only by completion. Staged rows walk in configured stage order ahead of unstaged rows, so the Morning review stays last. |
+| 5 | REVIEW | Started work whose agent returned, failed, or asked you something, due for its daily lane review. |
+| 6 | PENDING | Other started work due for its daily lane review. |
+| 7 | NEXT | Committed work due for its daily lane review. |
+| 8 | RECURRING | Due recurring occurrences, never stamped. |
+| 9 | TICKLER | Scheduled returns and automatic unblock recoveries. |
+| 10 | ROTTEN | Expired confirmations. |
+| 11 | POST | Closing `#gtd #post` checklist rows, resolved only by completion. Staged rows walk in configured stage order ahead of unstaged rows, so the Morning review stays last. |
 
 Inside every tier except PRE and POST, the walk finishes one note's rows before it moves to the next note, starting with the note that holds the most urgent row.
 
 GMAIL only gathers. An email task would be due anyway, as NEW, PENDING, NEXT, TICKLER, or ROTTEN, and its answers work exactly as they do in that tier. Seeing the email tasks together, right after the opening chores have brought in the mail, is the whole point.
+
+REVIEW only gathers too. Its tasks are PENDING ones, due on the same day and answered the same way. They walk first so that finished work gets your answer before work that is still moving.
 
 Pending and Next come due daily under their lane intervals (default one day; turning an interval off walks that lane off). PROJECTS has its own project cadence and is never disabled by a lane switch. Due recurring occurrences walk in RECURRING and complete into their next occurrence instead of taking a stamp. References use ordinary tiers: a reading task is reviewed by the same freshness rules as any other task, with no reference-only group. Review order differs from dashboard grouping on purpose: the walk is a structural review sequence, while the dashboard groups work for doing.
 
