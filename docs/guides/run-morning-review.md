@@ -117,7 +117,9 @@ Finish POST last.
 If `]s` returns to a row you already left, that row is still the current
 review task; press `]s` again to step from it, or `<C-o>` to jump back. A
 fast second press during the short settle window can skip a row; `[s`
-recovers it. `Ctrl+Shift+M` moves the task and does not advance the walk.
+recovers it. `Ctrl+Shift+M` [moves the task or files it as a
+note](move-or-file-a-task.md), and does not advance the walk: the cursor follows it,
+and the next `]s` goes on from where it was.
 Do not run `bob freshness seed`; the one-time cutover already ran.
 
 ## Related

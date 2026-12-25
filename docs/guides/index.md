@@ -41,6 +41,7 @@ and rules. Filter the same pages by CLI, Obsidian, or macOS on
 ## Projects and dependencies
 
 - [Add prerequisites while capturing](add-prerequisites.md)
+- [Move or file a task from Obsidian](move-or-file-a-task.md)
 - [Link related tasks](link-related-tasks.md)
 - [See which tasks mention a task](see-task-mentions.md)
 

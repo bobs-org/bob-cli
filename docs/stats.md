@@ -84,9 +84,9 @@ landing and its write committed:
 - Completed PRE/POST checklist rows. They are recorded as `checklist`, but do
   not contribute to `reviewed` by default.
 
-Navigation and skips, Ctrl+Shift+M moves, off-landing stamps, refusals, no-op
+Navigation and skips, Ctrl+Shift+M moves and filings, off-landing stamps, refusals, no-op
 writes, unlink/reopen, automation, sync, and reloads do not create events.
-Moving a row is not an answer; a later answer on that row is recorded.
+Sending a row elsewhere is not an answer; a later answer on that row is recorded.
 
 `reviewed(D)` is the number of distinct row `key`s answered on day D in
 decision tiers (all tiers except `pre` and `post`). `keep_rate` uses the last

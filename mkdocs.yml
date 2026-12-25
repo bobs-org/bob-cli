@@ -229,6 +229,7 @@ nav:
           - Audit subscriptions: guides/audit-subscriptions.md
       - Projects and dependencies:
           - Add prerequisites while capturing: guides/add-prerequisites.md
+          - Move or file a task from Obsidian: guides/move-or-file-a-task.md
           - Link related tasks: guides/link-related-tasks.md
           - See which tasks mention a task: guides/see-task-mentions.md
       - Reading:

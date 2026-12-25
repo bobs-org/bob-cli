@@ -61,6 +61,7 @@ uses more than one surface appears in each matching group.
 - [Install everything with one command](../guides/install-everything.md)
 - [Keep Ready lanes under their cap](../guides/keep-ready-under-cap.md)
 - [Link related tasks](../guides/link-related-tasks.md)
+- [Move or file a task from Obsidian](../guides/move-or-file-a-task.md)
 - [Projects and dependencies](../concepts/projects-and-dependencies.md)
 - [Resolve a sync conflict](../guides/resolve-vault-conflict-copy.md)
 - [Run bob from Obsidian](../guides/run-bob-from-obsidian.md)

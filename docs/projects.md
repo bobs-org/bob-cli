@@ -1593,8 +1593,8 @@ route picker cancels the whole `Alt+N` gesture with nothing written.
 **Route picker.** Header icon `inbox`, title `Route out of <inbox
 basename>`, subtitle `<task text> · then <action>` (`<N> tasks · then
 <action>` for counted sessions), placeholder `Where does this go? Filter
-areas and open projects`. Destinations are the `Ctrl+Shift+M` areas and
-open projects minus every inbox note: the picker never offers another
+areas and open projects`. Destinations are the areas and open projects that
+`Ctrl+Shift+M` can move a task to, minus every inbox note: the picker never offers another
 inbox. Keys: `↑↓` select, `↵` moves and applies, `⇧↵` applies in place and
 keeps the task in the inbox (today's behavior, for when the right home
 does not exist yet), `Esc` / `Ctrl+[` goes back (Task Card) or cancels

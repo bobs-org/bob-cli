@@ -7,6 +7,12 @@ routing reuses this engine inside the capture batch: an `--inbox-route`
 answer moves the candidate exactly as a move would (see
 [capture.md](capture.md#routing-inbox-tasks-out)).
 
+In Obsidian, `Ctrl+Shift+M` moves the task under the cursor when you pick an area or
+project under **Stays a task**. The plugin writes that move itself, without running
+`bob`. The other rows turn the task into a note or merge it into another task, which is
+[`bob task merge`](task-merge.md). See [Move or file a task from
+Obsidian](guides/move-or-file-a-task.md).
+
 Moving a task without an explicit `[type::]` field to a note whose chain
 yields a different inherited type relocates its live Task Link via the
 shared relocation rule (D8): a backlog task never gains a link, an already
@@ -64,8 +70,8 @@ bob task move inbox projects/launch -b draft -o
 order, on the shared command shell. Each positional is a task locator
 (`note:block-id`, split on the last `:`; `[[note#^id]]` is also accepted).
 The run plans one `plan_task_move` per locator against staged snapshots, in
-typed order, with freshness stamped and Task Links relocated exactly as
-`Ctrl+Shift+M` does. A source already in the destination note is refused
+typed order, with freshness stamped and Task Links relocated exactly as a
+`Ctrl+Shift+M` move does. A source already in the destination note is refused
 (`move_same_note`).
 
 ```bash
@@ -115,8 +121,8 @@ or link repair. If a fragment must change outer list depth, Bob rebases only tha
 container indentation and keeps payload indentation and line endings intact.
 
 When the destination `^prj` is Blocked (`[?]` or `#prj_is_blocked`), only `[?]`
-tasks can move there. For Ready, Next, and Pending tasks, use Ctrl+Shift+M when
-the move also needs its interactive promotion and today's Task Link pruning.
+tasks can move there. For Ready, Next, and Pending tasks, move with Ctrl+Shift+M
+when the move also needs its interactive promotion and today's Task Link pruning.
 The command does not reconcile status or project blocking automatically; run
 `bob task reconcile` when the report says reconciliation is pending.
 

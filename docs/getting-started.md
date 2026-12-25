@@ -250,8 +250,9 @@ Ctrl+Shift+Enter picks a Pomodoro (↵ takes the current/next one), and a
 resolving Task Card commit moves on. On an inbox task, every non-closing Task Card answer asks
 where the task goes as the last step before writing, then answers and moves there.
 Ctrl+Shift+Enter asks first, so its Pomodoro picker suggests the destination's type.
-Ctrl+Shift+M never advances: it follows
-the moved task to its destination note, and the next `]s` resumes the walk.
+Ctrl+Shift+M never advances: it [moves the task or files it as a
+note](guides/move-or-file-a-task.md), the cursor follows it there, and the next `]s`
+resumes the walk.
 Alt+F is the one answer that stays, `]s` skips,
 and `<C-o>` returns to the row just answered. Away from the
 current review task, `]s` / `[s` first bring you back to it. Review the

@@ -786,7 +786,7 @@ today on a canonical line is a no-op.
 | Surface                | Stamps | Never stamps |
 | ---------------------- | ------ | ------------ |
 | bob-navigation-hotkeys — reverse Blocks stage | Ctrl+Shift+Alt+B, Task Card ⇧B, the palette command, the BLOCKS-line entries, and the BLOCKS chip × all use one writer and stamp each changed dependent T once when its Depends-On line changes, on add and remove, including counted and Task Link gestures | Source N's target-id, lane, and BLOCKS edits, including a minted id and generated mirror; N is never stamped |
-| bob-navigation-hotkeys | Alt+F and Ctrl+Alt+F stamp through `api.freshness.keepLine` (counted only under exact eligibility); Alt+N commit and release; the Task Card (`Space`; `1`–`4`, `0`, Enter/Schedule, `b`, `f`, `x`, Ctrl+D; Ctrl+Shift+B is the same card route as `b`) and the stages its actions open, in single, counted and Task Link mode; each open task moved by Ctrl+Shift+M; routed moves stamp like Ctrl+Shift+M; the Ctrl+Enter recommended roll and decay; decision-card outcomes write through the existing writers (Step and level picks through the priority or lane writer, Stay/Reword through freshness stamp writers, Less often through set-refresh, Drop through the cancel writer plus Rotten Log) | the cancel row (including the decay cancel), create-project-note-from-task, the `!` transclusion toggle (a pure toggle that never rewrites a task line) |
+| bob-navigation-hotkeys | Alt+F and Ctrl+Alt+F stamp through `api.freshness.keepLine` (counted only under exact eligibility); Alt+N commit and release; the Task Card (`Space`; `1`–`4`, `0`, Enter/Schedule, `b`, `f`, `x`, Ctrl+D; Ctrl+Shift+B is the same card route as `b`) and the stages its actions open, in single, counted and Task Link mode; each open task moved by Ctrl+Shift+M; routed moves stamp like a Ctrl+Shift+M move; the Ctrl+Enter recommended roll and decay; decision-card outcomes write through the existing writers (Step and level picks through the priority or lane writer, Stay/Reword through freshness stamp writers, Less often through set-refresh, Drop through the cancel writer plus Rotten Log) | the cancel row (including the decay cancel), a task that Ctrl+Shift+M files as a note or merges, create-project-note-from-task, the `!` transclusion toggle (a pure toggle that never rewrites a task line) |
 | task-status-cycler     | Alt+[ / Alt+] (including counted and transcluded targets) when the result is an open status, including leaving Blocked by hand; Ctrl+Enter reopening a done task; **picked successor offers** on a Done close (Ctrl+Enter / Alt+] into Done), which stamp like Ctrl+Shift+Enter | closing the completed task itself (done or cancelled), unpicked recoveries, cancelled closes, Ctrl+Shift+] bullet → `#task` (that is creation), the dependency-ID normalizer, `recoverBlockedDependents` |
 | block-id-prompt        | Ctrl+Shift+Enter and `^^` when they rewrite the task line (Ready/Blocked → Next, a new block ID) | unlink, Task Link removal, Ctrl+6 rename |
 | `bob capture`          | human `%f` / `%f0` birth stamps on the one created task (plus new-task `%z` snooze, which stamps like a link); dependency drop on an existing dependent; `plan_task_link` (the link direction of `@route+id!`, Ensure Next, solo `@route:id` / `^route:id`, link-then-close), the `x` rows that set `[/]`, an `&note:id` dependency capture that edits an existing open dependent (its Depends-On line, derived fields, or Blocked status), a `*note:id` capture that edits T (its Depends-On line, derived fields, or Blocked status), **picked `--pull-in` successor offers** (same stamp as a manual link); each open task an `--inbox-route` answer moves; each open task a project-note capture move bullet or `- ^^` pick moves (same stamp as Ctrl+Shift+M) | other new tasks on any route (including new tasks with `&` or `*` modifiers), `x` complete of the closed task itself, unpicked successor recoveries, unlink, start rows, sub-bullets, prerequisite target-ID and lane promotion edits, an existing owner's target-ID and lane edits under `*`, an unchanged repeat `&` or `*` |
@@ -887,8 +887,10 @@ same default as any other generic stamp.
    Ctrl+Shift+Enter (picks a Pomodoro), release with Alt+N. Every answer on a landed row
    moves on to the next remaining review item in the same keystroke —
    including a resolving Task Card commit. Ctrl+Shift+M never advances: it moves the
-   task and follows it to its destination note, `<C-o>` returns to the source, and the
-   next `]s` resumes the walk where the moved row was. A close from a `]s`
+   task, or [files it as a note](guides/move-or-file-a-task.md), and follows it there.
+   `<C-o>` returns to the source, and the next `]s` resumes the walk where the row was.
+   A filed task is canceled, so it leaves the queue; a reading that was only linked is
+   still due, and the walk comes back to it. A close from a `]s`
    landing whose successor card committed with a Ctrl+J jump pin lands on the
    pinned task and parks the walk; the next `]s` / `[s` resumes at the closed
    row's neighbour. Focusing the pinned task never stamps it and never uses up
@@ -950,7 +952,7 @@ recommended roll or decay, or sets P1 when the task has no priority → next; a 
 Space `1`–`4` to choose a level); do today (Ctrl+Shift+Enter picks a Pomodoro / Alt+N → next); route an
 inbox task (every non-closing Task Card answer, Ctrl+Shift+Enter, and Alt+N ask where it goes
 as the last step before writing, then answers → next); route to a
-project (Ctrl+Shift+M follows the task; ]s resumes); drop (Space `x` → next); sequence
+project, or file it as a note (Ctrl+Shift+M follows the task; ]s resumes); drop (Space `x` → next); sequence
 (Space `b` → next); wording wrong (edit, then Alt+F stays);
 already done (Ctrl+Enter → next, never onto a checklist row; a jump pin parks and lands on the pin); recurring occurrence due
 (Ctrl+Enter done · Ctrl+Shift+Enter today · Space reschedule · `]s` skip — never stamped).

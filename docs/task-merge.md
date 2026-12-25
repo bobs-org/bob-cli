@@ -14,13 +14,15 @@ Capture `<` merges sources into the task its own line creates (see
 open. Split is the inverse: it turns notes back into tasks (see [Split bullets
 out into tasks](task-split.md)). Merge labels committed through capture `~` / `~~`
 or the Obsidian Links stage run this same engine (see [Task
-relations](task-relations.md#21-merge-labels)).
+relations](task-relations.md#21-merge-labels)). So does Obsidian's
+[Send task to…](reference/plugins/send-task.md) (`Ctrl+Shift+M`), for every destination
+except a move.
 
 This file is the contract every implementation cites. The pure planner is
 `plan_task_merge` in `src/native/task_merge/`; capture `>` transfer lines,
 capture relation merges, and `bob task merge` all compose it, and the
-Obsidian Links stage previews and commits through `bob task merge` without
-reimplementing it. If an implementation disagrees with a vector, fix this
+Obsidian Links stage and Send task to… preview and commit through `bob task merge`
+without reimplementing it. If an implementation disagrees with a vector, fix this
 doc first in the same change.
 
 ## 1. The rule
