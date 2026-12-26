@@ -32,4 +32,4 @@ mod transfer_assist;
 pub(super) const COMMAND_NAME: &str = "bob capture-complete";
 
 pub(crate) use cli::{build_cli, run};
-pub(crate) use shell::shell_completion;
+pub(crate) use shell::shell_completion_for;

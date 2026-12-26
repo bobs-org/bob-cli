@@ -2813,22 +2813,6 @@ pub(super) fn parse_editor_parent_task_item<'a>(
     })
 }
 
-/// Resolve a plain `@route` token for the editor ref path.
-fn editor_plain_ref_route(text: &str) -> Option<String> {
-    let parsed = parse_route_token(text)?;
-    let route = parsed.route?;
-    if !matches!(parsed.kind, CaptureKind::Task) {
-        return None;
-    }
-    if text.to_ascii_lowercase() != format!("@{route}") {
-        return None;
-    }
-    if !is_route_token(&route) {
-        return None;
-    }
-    Some(route)
-}
-
 #[allow(clippy::too_many_lines)]
 /// A whole-item bare URL admitted by the routing policy: mode `ref`
 /// with one `ref_url` span over the URL token, `<>` included, plus an
@@ -2928,7 +2912,7 @@ fn parse_editor_ref_item<'a>(
         if !policy.admits(&intent, RoutingEntry::Capture) {
             return None;
         }
-        let route = editor_plain_ref_route(route_token.text)?;
+        let route = super::item::plain_ref_route(route_token.text)?;
         return Some(EditorItemOutcome {
             item: EditorItemParse {
                 index: item.index,

@@ -15,8 +15,11 @@ use super::{
 };
 use crate::native::{
     capture, capture_block_ids, capture_completable_tasks,
-    capture_language::{self, CompletionContext, RelationDirection},
-    capture_links, capture_task_wikilinks,
+    capture_language::{
+        self, CompletionContext, CompletionField, EditorParseOptions,
+        RelationDirection,
+    },
+    capture_links, capture_parse, capture_task_wikilinks,
 };
 
 use super::candidates::dependency_candidates;
@@ -43,17 +46,29 @@ pub(crate) struct ShellCompletion {
     pub rows: Vec<ShellRow>,
 }
 
+/// [`shell_completion_for`] on a command line with no option before TEXT.
+#[cfg(test)]
+pub(crate) fn shell_completion(
+    bob_dir: &Path,
+    raw_text: &str,
+    cursor: usize,
+) -> Result<Option<ShellCompletion>, String> {
+    shell_completion_for(bob_dir, raw_text, cursor, true)
+}
+
 /// Extract shell completion from `capture_complete` without re-implementing
 /// grammar: wikilinks return `None` before `NoteIndex::read` (about 300 ms,
 /// deferred), safe rows only (no `requires_block_id` / `requires_name`;
 /// `creates_pomodoro` rows stay as `new Pomodoro`), and nothing beyond
 /// completion (no `capture-task-id`, `capture-pomodoro-name`, writes, or
 /// dry runs — only `build_result`'s read-only scans with `all_tasks`
-/// off).
-pub(crate) fn shell_completion(
+/// off). `references` is false when the command line keeps a bare link a
+/// task or `@route` literal, so its route menu is an ordinary one.
+pub(crate) fn shell_completion_for(
     bob_dir: &Path,
     raw_text: &str,
     cursor: usize,
+    references: bool,
 ) -> Result<Option<ShellCompletion>, String> {
     let template = crate::native::capture_language::template::analyze(raw_text)
         .directive
@@ -211,7 +226,12 @@ pub(crate) fn shell_completion(
     let owner_item = picker_draft.as_ref().map(PickerDraft::owner_item);
     match field.context {
         CompletionContext::Route => {
-            let candidates = route_candidates(bob_dir, "", false)
+            // Only an empty `@` hides inboxes. A typed query still gets the
+            // full set, so the shell keeps matching and `@mac` finds one.
+            let reference_item = references
+                && field.query.is_empty()
+                && awaits_reference_parent(raw_text, cursor, &field);
+            let candidates = route_candidates(bob_dir, "", reference_item)
                 .map_err(|error| error.message.clone())?;
             let Candidates::Route(items) = candidates else {
                 return Ok(None);
@@ -1293,6 +1313,29 @@ pub(crate) fn shell_completion(
 }
 
 /// A value ending in a continuation character expects more typing.
+/// Whether the `@` at the cursor would name a reference's parent, under the
+/// configured URL routing.
+fn awaits_reference_parent(
+    raw_text: &str,
+    cursor: usize,
+    field: &CompletionField,
+) -> bool {
+    let policy = capture_parse::load_parse_routing(false);
+    let options = EditorParseOptions {
+        url_routing: policy.as_ref(),
+        ..EditorParseOptions::routing_off()
+    };
+    capture_language::editor_item_at_with(raw_text, cursor, &options)
+        .is_some_and(|item| {
+            super::directives::is_reference_item(
+                &item,
+                raw_text,
+                field,
+                policy.as_ref(),
+            )
+        })
+}
+
 pub(super) fn ends_in_continuation(value: &str) -> bool {
     value.ends_with([':', '+', '#', '=', '^', '@'])
 }

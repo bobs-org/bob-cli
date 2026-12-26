@@ -209,6 +209,61 @@ fn partial_route_returns_full_set_for_shell_filtering() {
 }
 
 #[test]
+fn an_empty_route_on_a_reference_hides_inboxes() {
+    let fixture = fixture();
+    write_file(
+        &fixture.vault.join("inbox.md"),
+        "---\ntype: \"[[area]]\"\n---\n",
+    );
+    write_file(
+        &fixture.vault.join("gmail_inbox.md"),
+        "---\ntype: \"[[area]]\"\nparent: \"[[inbox]]\"\n---\n",
+    );
+    let url = "https://example.com/1";
+    let routes = |words: &[&str]| {
+        let output = complete(&fixture, words);
+        assert_success(&output);
+        values(&output)
+    };
+    let everything = routes(&["bob", "capture", "fix", "@"]);
+    for route in ["@cash", "@dev", "@inbox", "@gmail_inbox", "@mac_inbox"] {
+        assert!(everything.contains(&route.to_string()), "{everything:?}");
+    }
+
+    let vault = path_str(&fixture.vault);
+    let homes = ["@cash", "@dev"];
+    assert_eq!(routes(&["bob", "capture", "-b", vault, url, "@"]), homes);
+    assert_eq!(routes(&["bob", "capture", url, "%l", "@"]), homes);
+    assert_eq!(routes(&["bob", "capture", "%l", url, "@"]), homes);
+    assert_eq!(routes(&["bob", "capture", "-d", "--", url, "@"]), homes);
+    assert_eq!(routes(&["bob", "capture-parse", url, "@"]), homes);
+
+    // A typed query, a link that stays a task, and every option that keeps
+    // one a task (or `@` literal) list the full set.
+    for words in [
+        &["bob", "capture", url, "@m"][..],
+        &["bob", "capture", "https://github.com/org/repo", "@"],
+        &["bob", "capture", "-R", url, "@"],
+        &["bob", "capture", "--no-ref", url, "@"],
+        &["bob", "capture-parse", "-R", url, "@"],
+        &["bob", "capture", "-c", url, "@"],
+        &["bob", "capture", "-r", "dev", url, "@"],
+        &["bob", "capture", "-r", "cash", "-s", "Ideas", url, "@"],
+        &["bob", "capture", "--task", "ship-it", url, "@"],
+    ] {
+        assert_eq!(routes(words), everything, "{words:?}");
+    }
+
+    // So does a config that turns link routing off.
+    let config = fixture._temp.path().join("config.yml");
+    write_file(&config, "highlights:\n  url_routing:\n    capture: false\n");
+    let output =
+        complete_with_config(&fixture, &config, &["bob", "capture", url, "@"]);
+    assert_success(&output);
+    assert_eq!(values(&output), everything);
+}
+
+#[test]
 fn task_type_shell_completion_returns_configured_hash_type_rows() {
     let fixture = fixture();
     let config = fixture._temp.path().join("config.yml");

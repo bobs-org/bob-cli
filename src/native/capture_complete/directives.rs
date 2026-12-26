@@ -14,7 +14,8 @@ use crate::native::{
     },
     capture_editor_policies::EditorPolicies,
     capture_language::{
-        self, CompletionField, EditorItemParse, EditorMode, SpanKind,
+        self, CompletionContext, CompletionField, EditorItemParse, EditorMode,
+        SpanKind,
     },
     capture_pomodoros::{self, PomodoroEntry, PomodoroState},
     config, env, pomodoro,
@@ -259,6 +260,8 @@ struct DirectiveRequest<'a> {
     today: NaiveDate,
 }
 
+/// Whether a completion belongs to a reference item: one the parse already
+/// claimed, or the one-line form it will claim once this field is filled in.
 pub(super) fn is_reference_item(
     item: &EditorItemParse,
     raw_text: &str,
@@ -1706,7 +1709,14 @@ pub(super) fn bare_url_reference(
         local_start..local_end,
         &" ".repeat(local_end - local_start),
     );
-    let tokens = text.split_whitespace().collect::<Vec<_>>();
+    let mut tokens = text.split_whitespace().collect::<Vec<_>>();
+    // A route menu serves every order the claim reads, `%l` included. While
+    // a directive is being typed, a finished `%l` would make it a second one.
+    if field.context == CompletionContext::Route
+        && let Some(listen) = tokens.iter().position(|token| *token == "%l")
+    {
+        tokens.remove(listen);
+    }
     let (url, route) = match tokens.as_slice() {
         [url] => (*url, None),
         [left, right] => {

@@ -546,6 +546,10 @@ fn percent_l_directive_requests_companion_audio() {
     assert!(!is_url_list_line("https://example.com/a\t%"));
     assert!(!is_url_list_line("  https://example.com/a"));
     assert!(!is_url_list_line("https://example.com/a @ @"));
+    // The helper stays strict: a row that names its parent splits a list
+    // through the draft splitter, not through this test.
+    assert!(!is_url_list_line("https://example.com/a @sase"));
+    assert!(!is_url_list_line("@sase https://example.com/a"));
     // Attached `@` stays a single-token URL line, never a listen split.
     assert!(is_url_list_line("https://example.com/path@"));
 
@@ -673,4 +677,187 @@ fn percent_l_directive_requests_companion_audio() {
         panic!("expected ref");
     };
     assert!(!second_intent.listen);
+}
+
+/// Every one-line form that names a parent, `%l` included.
+const ROUTED_ROWS: &[(&str, bool)] = &[
+    ("https://example.com/é @sase", false),
+    ("@sase https://example.com/é", false),
+    ("<https://example.com/é>\t@Sase", false),
+    ("https://example.com/é @sase  ", false),
+    ("https://example.com/é %l @sase", true),
+    ("https://example.com/é @sase %l", true),
+    ("@sase https://example.com/é %l", true),
+    ("@sase %l https://example.com/é", true),
+    ("%l @sase https://example.com/é", true),
+    ("%l https://example.com/é @sase", true),
+];
+
+#[test]
+fn a_url_list_row_can_name_its_own_parent() {
+    let policy = open_policy();
+    let plain = "https://example.com/b";
+    for newline in ["\n", "\r\n"] {
+        for (row, listen) in ROUTED_ROWS {
+            for rows in [
+                vec![*row, plain],
+                vec![plain, *row],
+                vec![plain, *row, plain],
+                vec![*row, *row],
+            ] {
+                let raw = rows.join(newline);
+                let editor = editor_routing(&raw, Some(&policy));
+                let draft = draft_routing(&raw, Some(&policy))
+                    .unwrap_or_else(|error| panic!("{raw:?}: {error}"));
+                assert_eq!(editor.items.len(), rows.len(), "{raw:?}");
+                assert_eq!(draft.items.len(), rows.len(), "{raw:?}");
+                assert!(editor.diagnostics.is_empty(), "{raw:?}: {editor:?}");
+
+                let mut start = 0;
+                for (index, text) in rows.iter().enumerate() {
+                    let edited = &editor.items[index];
+                    let parsed = &draft.items[index];
+                    let routed = text == row;
+                    // Both readings keep the physical line and its bytes.
+                    let range = (start, start + text.len());
+                    assert_eq!((edited.start, edited.end), range, "{raw:?}");
+                    assert_eq!((parsed.start, parsed.end), range, "{raw:?}");
+                    assert_eq!(edited.line_start, index + 1, "{raw:?}");
+                    assert_eq!(parsed.line_start, index + 1, "{raw:?}");
+                    start = range.1 + newline.len();
+
+                    let route = routed.then_some("sase");
+                    assert_eq!(edited.mode, EditorMode::Ref, "{raw:?}");
+                    assert_eq!(edited.route.as_deref(), route, "{raw:?}");
+                    assert_eq!(edited.ref_listen, routed && *listen);
+                    let CaptureKind::Ref(intent) = &parsed.parsed.kind else {
+                        panic!("{raw:?}: {:?}", parsed.parsed.kind);
+                    };
+                    assert_eq!(intent.listen, routed && *listen, "{raw:?}");
+                    assert_eq!(parsed.parsed.route.as_deref(), route);
+                    let source = if routed {
+                        RefParentSource::Explicit
+                    } else {
+                        RefParentSource::Default
+                    };
+                    assert_eq!(parsed.ref_source, Some(source), "{raw:?}");
+
+                    let span = |kind: SpanKind| {
+                        edited
+                            .spans
+                            .iter()
+                            .find(|span| span.kind == kind)
+                            .map(|span| &raw[span.start..span.end])
+                    };
+                    assert!(
+                        span(SpanKind::RefUrl)
+                            .is_some_and(|url| text.contains(url)
+                                && url.contains("example.com")),
+                        "{raw:?}: {:?}",
+                        edited.spans
+                    );
+                    assert_eq!(
+                        span(SpanKind::Route).map(str::to_ascii_lowercase),
+                        routed.then(|| "@sase".to_string()),
+                        "{raw:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_url_list_parent_wins_over_a_draft_wide_one() {
+    let policy = open_policy();
+    let raw = "@@other\nhttps://example.com/a @sase\nhttps://example.com/b";
+    let draft = draft_routing(raw, Some(&policy)).expect("routed list");
+    let parents = draft
+        .items
+        .iter()
+        .map(|item| (item.parsed.route.as_deref(), item.ref_source))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        parents,
+        [
+            (Some("sase"), Some(RefParentSource::Explicit)),
+            (Some("other"), Some(RefParentSource::Global)),
+        ]
+    );
+}
+
+#[test]
+fn a_routed_url_list_splits_without_routing_into_tasks() {
+    let raw = "https://example.com/a @sase\nhttps://example.com/b";
+    let draft = draft_routing(raw, None).expect("two tasks");
+    assert_eq!(draft.items.len(), 2);
+    assert!(draft
+        .items
+        .iter()
+        .all(|item| matches!(item.parsed.kind, CaptureKind::Task)));
+    assert_eq!(draft.items[0].parsed.route.as_deref(), Some("sase"));
+    assert_eq!(draft.items[1].parsed.route, None);
+}
+
+#[test]
+fn a_block_with_one_unroutable_row_never_splits() {
+    let policy = open_policy();
+    let plain = "https://example.com/b";
+    for row in [
+        // An unfinished `@` is where a menu opens, not a parent.
+        "https://example.com/a @",
+        "@ https://example.com/a",
+        "https://example.com/a %l @",
+        // Doubled, draft-wide, malformed, and suffixed routes.
+        "https://example.com/a @sase @books",
+        "@sase https://example.com/a @books",
+        "https://example.com/a @@sase",
+        "https://example.com/a @sa.se",
+        "https://example.com/a @sase#notes",
+        "https://example.com/a @sase+id",
+        "https://example.com/a @sase:id",
+        "https://example.com/a @sase^id",
+        // Extra words, a second `%l`, and a row that is not at column zero.
+        "read https://example.com/a @sase",
+        "https://example.com/a @sase later",
+        "https://example.com/a %l %l @sase",
+        "  https://example.com/a @sase",
+        // A `%l` first still needs a route to join a list.
+        "%l https://example.com/a",
+    ] {
+        for raw in [format!("{row}\n{plain}"), format!("{plain}\n{row}")] {
+            assert_eq!(
+                editor_routing(&raw, Some(&policy)).items.len(),
+                1,
+                "{raw:?}"
+            );
+            assert!(
+                draft_routing(&raw, Some(&policy)).is_err(),
+                "{raw:?} must stay refused"
+            );
+        }
+    }
+
+    // A bullet under a routed URL is still a child, and prose above a
+    // routed URL still owns the block.
+    let child = "https://example.com/a @sase\n- why";
+    assert_eq!(editor_routing(child, Some(&policy)).items.len(), 1);
+    let prose = "buy milk\nhttps://example.com/a @sase\nhttps://example.com/b";
+    assert_eq!(editor_routing(prose, Some(&policy)).items.len(), 1);
+    assert!(draft_routing(prose, Some(&policy)).is_err());
+}
+
+#[test]
+fn a_forced_destination_keeps_a_list_route_literal() {
+    let policy = open_policy();
+    let options = routing_options(Some(&policy));
+    let forced = |raw: &str| {
+        parse_capture_draft_with_options(raw, Some("books"), None, &options)
+    };
+    let bare = forced("https://example.com/a\nhttps://example.com/b")
+        .expect("bare rows still split");
+    assert_eq!(bare.items.len(), 2);
+    assert!(
+        forced("https://example.com/a @sase\nhttps://example.com/b").is_err()
+    );
 }

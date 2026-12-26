@@ -903,6 +903,29 @@ fn line_has_sase_gesture(line: &RawLine<'_>) -> bool {
         .any(super::directive::is_sase_occurrence)
 }
 
+/// A URL-list row that names its own parent: one URL and one ordinary
+/// `@route` before or after it, with an optional `%l` anywhere, as the
+/// one-line reference grammar reads them. Splicing ` @<route>` at a
+/// `ref_parent_required` offset writes exactly this row, so the rows around
+/// it must stay separate items. A bare `@`, a second route, a suffixed
+/// route, or another word is not one.
+fn is_routed_url_list_line(line: &str) -> bool {
+    if line.starts_with(char::is_whitespace) {
+        return false;
+    }
+    let mut tokens = line.split_whitespace().collect::<Vec<_>>();
+    if let Some(listen) = tokens.iter().position(|token| *token == "%l") {
+        tokens.remove(listen);
+    }
+    let [first, last] = tokens.as_slice() else {
+        return false;
+    };
+    let is_row = |url: &str, route: &str| {
+        is_url_list_line(url) && super::item::plain_ref_route(route).is_some()
+    };
+    is_row(first, last) || is_row(last, first)
+}
+
 fn push_capture_item_elements<'a>(
     items: &mut Vec<CaptureItem<'a>>,
     elements: &mut Vec<DraftElement<'a>>,
@@ -970,10 +993,13 @@ fn push_capture_item_elements<'a>(
 
     // A blank-line-free block of two or more URL-list lines splits into one
     // item per line. The test is purely lexical, so parse, preview, and
-    // submit always agree; each item classifies on its own later.
+    // submit always agree; each item classifies on its own later. A forced
+    // destination keeps `@route` literal, so only the bare rows split there.
     if current.len() >= 2
         && current.iter().all(|line| {
-            is_url_list_line(&super::type_marker::masked_line(&line.raw))
+            let text = super::type_marker::masked_line(&line.raw);
+            is_url_list_line(&text)
+                || (allow_lists && is_routed_url_list_line(&text))
         })
     {
         for line in current {

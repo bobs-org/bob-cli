@@ -8,12 +8,14 @@ use super::*;
 use crate::native::capture_language::draft_refs::{
     DraftOccurrence, DraftRefKind,
 };
+use crate::native::parent_notes::{self, ParentCandidate};
 use crate::native::questions::draft::question_policy_for_draft;
 use crate::native::task_instants::stamp_birth;
 use crate::native::task_log_stamp::task_log_stamp;
 use crate::native::task_settle::SettleContext;
 use crate::native::task_todos::confirm::mentions_todo;
 use chrono::NaiveDateTime;
+use std::cell::OnceCell;
 use std::collections::HashSet;
 
 pub(super) fn clip_plan_error(
@@ -748,6 +750,7 @@ fn plan_capture_batch_once(
         return Err(error);
     }
     let mut staged_jobs = Vec::new();
+    let ref_parents = OnceCell::new();
     // Per-item day text for keep-moving group invalidation (KM21); empty
     // until some item reports a keep-moving offer.
     let mut keep_moving_trace = KeepMovingTrace::default();
@@ -1323,13 +1326,18 @@ fn plan_capture_batch_once(
                 if let Some(warning) = assignment.intent.warning.as_ref() {
                     warnings.push(CaptureWarning::Text(warning.clone()));
                 }
-                let (mut planned, staged) =
-                    plan_ref_item(request, parsed_item, assignment, now)
-                        .map_err(|mut error| {
-                            error.message =
-                                format!("{error_context}: {}", error.message);
-                            error
-                        })?;
+                let (mut planned, staged) = plan_ref_item(
+                    request,
+                    parsed_item,
+                    assignment,
+                    &ref_parents,
+                    now,
+                )
+                .map_err(|mut error| {
+                    error.message =
+                        format!("{error_context}: {}", error.message);
+                    error
+                })?;
                 planned.result.list = item_list;
                 planned.result.fanout = fanout_context;
                 planned.result.consumed_links = planner.take_consumed_links();
@@ -4823,13 +4831,6 @@ pub(super) fn read_capture_clipboard(
     }
 }
 
-/// Plan one reference item: resolve the canonical parent with
-/// `parent_notes::resolve_parent` before staging anything, then report an
-/// honest result with no vault write, plus a staged ref job when the link
-/// still needs clipping. Queued items preview the exact parent task line
-/// the worker's fallback writes, so the fallback matches it byte for byte.
-/// An unresolvable route fails the item with the resolver's hints and the
-/// whole batch rolls back.
 fn shell_quote_listen_url(url: &str) -> String {
     let bare = !url.is_empty()
         && url.bytes().all(|byte| {
@@ -4871,10 +4872,18 @@ fn listen_hint_for_unchanged(
     )
 }
 
+/// Plan one reference item: resolve the canonical parent before staging
+/// anything, then report an honest result with no vault write, plus a staged
+/// ref job when the link still needs clipping. Queued items preview the exact
+/// parent task line the worker's fallback writes, so the fallback matches it
+/// byte for byte. An unresolvable route fails the item with the resolver's
+/// hints and the whole batch rolls back. `parents` holds the vault's parent
+/// notes, read once for the first reference in the batch.
 fn plan_ref_item(
     request: &CaptureRequest,
     parsed_item: ParsedCaptureItem,
     assignment: RefAssignment,
+    parents: &OnceCell<Vec<ParentCandidate>>,
     now: NaiveDateTime,
 ) -> Result<(PlannedCaptureItem, Option<ref_jobs::NewJob>), CaptureError> {
     let today = now.date();
@@ -4901,17 +4910,17 @@ fn plan_ref_item(
     let source = parsed_item
         .ref_source
         .unwrap_or(crate::native::capture_language::RefParentSource::Default);
+    let parents = parents
+        .get_or_init(|| parent_notes::parent_candidates(&request.bob_dir));
     let resolved =
-        crate::native::parent_notes::resolve_parent(&request.bob_dir, &token)
+        parent_notes::resolve_parent_in(&request.bob_dir, parents, &token)
             .map_err(|error| CaptureError::usage(error.message()))?;
     let parent_route = resolved.route.clone();
     let parent_label = resolved.label.clone();
     let parent_kind = resolved.kind_name();
     let parent_alias = match &resolved.matched {
-        crate::native::parent_notes::ParentMatchKind::Alias(alias) => {
-            Some(alias.clone())
-        }
-        crate::native::parent_notes::ParentMatchKind::Stem => None,
+        parent_notes::ParentMatchKind::Alias(alias) => Some(alias.clone()),
+        parent_notes::ParentMatchKind::Stem => None,
     };
     let parent_json = RefParentJson {
         route: parent_route.clone(),

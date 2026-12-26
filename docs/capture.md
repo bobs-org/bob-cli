@@ -2641,7 +2641,8 @@ job was saved. The refusal is exit 2 with `code: ref_parent_required` and a
 `ref_parent_required.items` array in draft order (`item`, `url`, `display`,
 `verdict`, `line`, `insert_at`); splicing ` @<route>` at an `insert_at`
 offset files that item, in descending offset order for batches, and
-`insert_at` is null for template rows.
+`insert_at` is null for template rows. You can also splice one item, submit
+again and take the next offset from the new refusal.
 The reading appears in `bob ref list` when the worker or a later scan
 files the note. See [job states and recovery](ref-jobs.md#lifecycle).
 
@@ -2679,15 +2680,25 @@ include Spotify episodes and short links, Audible books and individual YouTube
 videos. The worker resolves Spotify short links and requires an episode.
 A YouTube channel or playlist alone stays a task. An unresolvable
 route fails the item with near-miss hints and the whole batch rolls back; it
-never silently creates a new note. A pasted blank-line-free block in which
-every line is a bare URL splits into one item per line, and each line is then
-classified on its own, so mixed lists queue the links and keep the rest as
-tasks. A plain `@@sase` routes default (routeless) refs to `sase`; an explicit
-local route or target run keeps local precedence. A target run is one local
-route slot. A target at both edges of one line is refused as
-`split_capture_targets` instead of silently keeping the trailing target in
-the note. Forced destinations keep every `@` token literal. Ordinary task
-`@route` capture does not resolve aliases.
+never silently creates a new note.
+
+A pasted blank-line-free block in which every line is a bare URL splits into
+one item per line. A line may also carry `%l` and its own leading or trailing
+`@route`, so each link can have its own parent:
+
+```text
+https://example.com/1 @sase
+https://example.com/2 %l @books
+```
+
+Each line is then classified on its own, so mixed lists queue the links and keep
+the rest as tasks. Any other word, an unfinished `@` or a second `@route` on a
+line stops the split. A plain `@@sase` routes default (routeless) refs to
+`sase`; an explicit local route or target run keeps local precedence. A target
+run is one local route slot. A target at both edges of one line is refused as
+`split_capture_targets` instead of silently keeping the trailing target in the
+note. Forced destinations keep every `@` token literal. Ordinary task `@route`
+capture does not resolve aliases.
 
 Submit never touches the network and returns at once: it writes a durable
 ref job staged with the resolved parent and a detached background worker
@@ -14220,8 +14231,8 @@ automatically by this command and route completion; the internal
 `scan_capture_targets` omits them. Every row reports `is_inbox`. It is true
 for the default `mac_inbox` row, `inbox.md`, and area notes whose
 `parent` resolves directly to `inbox.md`. Project children and area grandchildren
-report `false`. On a reference item, a bare `@` hides inboxes. Typing `@mac`
-still finds `mac_inbox`.
+report `false`. On a reference item, a bare `@` hides inboxes, with or without
+`%l` and in shell completion too. Typing `@mac` still finds `mac_inbox`.
 
 Eligible note filenames must already be lowercase and may contain only ASCII
 letters, digits, `_`, and `-`. Area and project classification comes from YAML

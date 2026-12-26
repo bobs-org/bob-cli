@@ -16,16 +16,24 @@ use std::ffi::{OsStr, OsString};
 use super::{context::Context, protocol};
 use crate::native::capture_complete;
 
+/// `bob capture` options under which `URL @` never picks a reference's
+/// parent: they keep the link a task, or file it and leave `@route` literal.
+const NON_REFERENCE_OPTIONS: &[&str] = &[
+    "clip", "drawer", "no-ref", "route", "section", "task", "task-ref",
+];
+
 /// Complete capture markers for one TEXT cursor.
 ///
 /// `before` holds every word before the cursor (command word excluded, like
 /// the presenter's walk) for `--bob-dir` resolution; `text_start` is the
 /// index in `before` where TEXT began (`None` when no TEXT word precedes the
-/// cursor). Returns `None` when no marker applies so the caller can fall
-/// back (empty cursor) or show nothing (TEXT already started).
+/// cursor). `present` holds the ids of the options typed so far. Returns
+/// `None` when no marker applies so the caller can fall back (empty cursor)
+/// or show nothing (TEXT already started).
 pub(crate) fn capture_text_lines(
     before: &[OsString],
     text_start: Option<usize>,
+    present: &[String],
     cursor: &OsStr,
     suffix: Option<&OsString>,
 ) -> Option<Vec<String>> {
@@ -65,10 +73,14 @@ pub(crate) fn capture_text_lines(
     }
     let slot = Context::parse(before);
     let cursor_offset = raw_text.len();
-    let completion = match capture_complete::shell_completion(
+    let references = !present
+        .iter()
+        .any(|id| NON_REFERENCE_OPTIONS.contains(&id.as_str()));
+    let completion = match capture_complete::shell_completion_for(
         &slot.bob_dir,
         &raw_text,
         cursor_offset,
+        references,
     ) {
         Ok(completion) => completion?,
         Err(_) => return Some(Vec::new()),

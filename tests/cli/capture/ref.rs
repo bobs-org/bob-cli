@@ -875,6 +875,236 @@ fn capture_url_list_refuses_without_parents() {
     }
 }
 
+/// Capture `draft` from stdin, as a preview or a real submit.
+fn submit(
+    temp: &TempDir,
+    vault: &std::path::Path,
+    draft: &str,
+    dry: bool,
+) -> std::process::Output {
+    let mut command = capture(temp, vault, &["-f", "json"]);
+    if dry {
+        command.arg("-d");
+    }
+    run_with_stdin(&mut command, draft)
+}
+
+/// The `(item, insert_at)` pairs of a refusal Bob gives both a preview and a
+/// real submit of `draft`. Neither may stage a job or touch the vault.
+fn refused_items(
+    temp: &TempDir,
+    vault: &std::path::Path,
+    draft: &str,
+) -> Vec<(u64, usize)> {
+    let before = tree_files(vault);
+    let dry = submit(temp, vault, draft, true);
+    let real = submit(temp, vault, draft, false);
+    assert_eq!(
+        dry.status.code(),
+        Some(2),
+        "{draft:?} {}",
+        format_output(&dry)
+    );
+    assert_eq!(real.status.code(), Some(2), "{draft:?}");
+    let json = parse_json(&dry);
+    assert_eq!(json, parse_json(&real), "{draft:?}");
+    assert_eq!(json["code"], "ref_parent_required", "{draft:?} {json}");
+    assert_eq!(tree_files(vault), before, "{draft:?} wrote to the vault");
+    assert!(queued_files(temp).is_empty(), "{draft:?} staged a job");
+    json["ref_parent_required"]["items"]
+        .as_array()
+        .expect("refusing items")
+        .iter()
+        .map(|item| {
+            (
+                item["item"].as_u64().expect("item number"),
+                item["insert_at"].as_u64().expect("insert_at") as usize,
+            )
+        })
+        .collect()
+}
+
+/// `(kind, parent route, parent source)` for each capture in a success.
+fn captured_parents(
+    output: &std::process::Output,
+) -> Vec<(String, Option<String>, Option<String>)> {
+    assert_success(output);
+    let json = parse_json(output);
+    let captures = match json["captures"].as_array() {
+        Some(captures) => captures.clone(),
+        None => vec![json],
+    };
+    let text = |value: &serde_json::Value| value.as_str().map(str::to_string);
+    captures
+        .iter()
+        .map(|item| {
+            let parent = &item["ref"]["parent"];
+            (
+                text(&item["kind"]).expect("kind"),
+                text(&parent["route"]),
+                text(&parent["source"]),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn capture_url_list_accepts_its_own_insertion_offsets() {
+    let temp = TempDir::new("bob-cli-capture-ref-list-round-trip");
+    let vault = temp.path().join("vault");
+    write_file(&vault.join("sase.md"), "---\ntype: [[area]]\n---\n");
+    write_file(&vault.join("books.md"), "---\ntype: [[area]]\n---\n");
+
+    // The exact draft the Mac's File under card reads and edits.
+    let bare = "https://example.com/1\nhttps://example.com/2";
+    assert_eq!(refused_items(&temp, &vault, bare), [(1, 21), (2, 43)]);
+    let mut first = bare.to_string();
+    first.insert_str(21, " @sase");
+    assert_eq!(refused_items(&temp, &vault, &first), [(2, 49)]);
+    let mut second = first.clone();
+    second.insert_str(49, " @books");
+    assert_eq!(
+        second,
+        "https://example.com/1 @sase\nhttps://example.com/2 @books"
+    );
+
+    let explicit = |route: &str| {
+        (
+            "ref".to_string(),
+            Some(route.to_string()),
+            Some("explicit".to_string()),
+        )
+    };
+    let expected = [explicit("sase"), explicit("books")];
+    assert_eq!(
+        captured_parents(&submit(&temp, &vault, &second, true)),
+        expected
+    );
+    assert!(queued_files(&temp).is_empty(), "a preview stages nothing");
+    assert_eq!(
+        captured_parents(&submit(&temp, &vault, &second, false)),
+        expected
+    );
+    // The worker stays off here, so both jobs wait with their parents.
+    let mut jobs = pending_files(&temp)
+        .iter()
+        .map(|path| {
+            let job: serde_json::Value = serde_json::from_str(
+                &fs::read_to_string(path).expect("read job"),
+            )
+            .expect("job JSON");
+            (
+                job["url"].as_str().expect("url").to_string(),
+                job["parent"].as_str().expect("parent").to_string(),
+            )
+        })
+        .collect::<Vec<_>>();
+    jobs.sort();
+    assert_eq!(
+        jobs,
+        [
+            ("https://example.com/1".to_string(), "sase".to_string()),
+            ("https://example.com/2".to_string(), "books".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn capture_url_list_offsets_work_one_by_one_and_all_at_once() {
+    let temp = TempDir::new("bob-cli-capture-ref-list-shapes");
+    let vault = temp.path().join("vault");
+    write_file(&vault.join("sase.md"), "---\ntype: [[area]]\n---\n");
+    write_file(&vault.join("books.md"), "---\ntype: [[area]]\n---\n");
+
+    let (one, two) = ("https://example.com/1", "https://example.com/2");
+    let excluded = "https://github.com/org/repo";
+    // Each draft with its kinds, in order.
+    let drafts: [(String, &[&str]); 7] = [
+        (format!("{one}\n{two}"), &["ref", "ref"]),
+        (format!("{one}\r\n{two}\r\n"), &["ref", "ref"]),
+        (
+            format!("Café ☕ plan\n\n{one}\n{two}"),
+            &["task", "ref", "ref"],
+        ),
+        (format!("{one}\n{two}\n\nCafé ☕"), &["ref", "ref", "task"]),
+        (format!("{excluded}\n{one}\n{two}"), &["task", "ref", "ref"]),
+        (format!("{one}\n{excluded}\n{two}"), &["ref", "task", "ref"]),
+        (format!("{one} %l\n{two}"), &["ref", "ref"]),
+    ];
+    for (draft, kinds) in &drafts {
+        let queued = kinds.iter().filter(|kind| **kind == "ref").count();
+        let offered = refused_items(&temp, &vault, draft);
+        assert_eq!(offered.len(), queued, "{draft:?}");
+
+        // One pick at a time: each fixes exactly the item it names, and Bob
+        // moves the offsets that are left.
+        let mut picked = draft.clone();
+        let mut left = offered.clone();
+        for route in ["sase", "books"] {
+            assert_eq!(refused_items(&temp, &vault, &picked), left);
+            let (_, at) = left.remove(0);
+            let insertion = format!(" @{route}");
+            picked.insert_str(at, &insertion);
+            for (_, offset) in &mut left {
+                *offset += insertion.len();
+            }
+        }
+        assert!(left.is_empty(), "{draft:?}");
+
+        // One route for every item, highest offset first.
+        let mut filled = draft.clone();
+        for (_, at) in offered.iter().rev() {
+            filled.insert_str(*at, " @sase");
+        }
+
+        for (fixed, routes) in
+            [(&picked, ["sase", "books"]), (&filled, ["sase", "sase"])]
+        {
+            let captured =
+                captured_parents(&submit(&temp, &vault, fixed, true));
+            let found = captured.iter().map(|(kind, ..)| kind.as_str());
+            assert_eq!(found.collect::<Vec<_>>(), *kinds, "{fixed:?}");
+            let parents = captured
+                .iter()
+                .filter(|(kind, ..)| kind == "ref")
+                .map(|(_, route, source)| {
+                    assert_eq!(source.as_deref(), Some("explicit"));
+                    route.as_deref().expect("a parent")
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(parents, routes, "{fixed:?}");
+        }
+    }
+    assert!(queued_files(&temp).is_empty(), "previews stage nothing");
+}
+
+#[test]
+fn a_url_list_row_routed_to_a_notebook_stays_a_notebook_note() {
+    let temp = TempDir::new("bob-cli-capture-ref-list-notebook");
+    let vault = temp.path().join("vault");
+    write_file(&vault.join("sase.md"), "---\ntype: [[area]]\n---\n");
+    write_file(
+        &vault.join("lab.md"),
+        "---\ntype: \"[[notebook]]\"\n---\n# Lab\n",
+    );
+
+    let output = submit(
+        &temp,
+        &vault,
+        "https://example.com/1 @lab\nhttps://example.com/2 @sase",
+        true,
+    );
+    assert_success(&output);
+    let json = parse_json(&output);
+    let captures = json["captures"].as_array().expect("captures");
+    assert_eq!(captures.len(), 2);
+    assert_eq!(captures[0]["kind"], "notebook_note", "{json}");
+    assert_eq!(captures[0]["relative_target"], "lab.md");
+    assert_eq!(captures[0]["text"], "https://example.com/1");
+    assert_eq!(captures[1]["kind"], "ref", "{json}");
+    assert_eq!(captures[1]["ref"]["parent"]["route"], "sase");
+}
+
 #[test]
 fn capture_mixed_list_and_draft_refuse_as_a_whole() {
     let temp = TempDir::new("bob-cli-capture-ref-mixed");

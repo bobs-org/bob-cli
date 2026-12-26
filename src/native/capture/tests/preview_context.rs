@@ -429,3 +429,40 @@ fn catalog_after_finished_capture_batch_does_not_reuse_that_batch_catalog() {
         "a catalog load after a finished capture batch must not reuse that batch's catalog"
     );
 }
+
+/// A pasted link list resolves every parent against one read of the vault's
+/// parent notes, however many links it holds.
+#[test]
+fn a_link_list_reads_the_parent_notes_once() {
+    let (_temp, vault, _config, _env) = preview_vault(false);
+    for route in ["sase", "books"] {
+        std::fs::write(
+            vault.join(format!("{route}.md")),
+            format!("---\ntype: \"[[area]]\"\n---\n# {route}\n"),
+        )
+        .expect("write area");
+    }
+    let draft = "https://example.com/1 @sase\n\
+                 https://example.com/2 @books\n\
+                 https://example.com/3 @sase";
+    let mut request = preview_request(&vault, draft);
+    request.no_ref = false;
+
+    let before = crate::native::parent_notes::candidate_scans_on_this_thread();
+    let planned =
+        plan_capture_batch(&request, Some(&UrlRoutingPolicy::default()))
+            .expect("the list plans");
+    let scans =
+        crate::native::parent_notes::candidate_scans_on_this_thread() - before;
+
+    let parents = planned
+        .items
+        .iter()
+        .map(|item| {
+            let reference = item.result.r#ref.as_ref().expect("a reference");
+            reference.parent.route.as_str()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(parents, ["sase", "books", "sase"]);
+    assert_eq!(scans, 1);
+}

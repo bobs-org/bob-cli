@@ -65,6 +65,24 @@ fn set(items: impl IntoIterator<Item = impl Into<String>>) -> BTreeSet<String> {
 }
 
 #[test]
+fn a_reference_keeps_the_full_domain_of_a_chosen_scope() {
+    let vault = HomeVault::new("bob-cli-home-scope-reference");
+    for digit in ["@4", "@5", "@6", "@7"] {
+        let domain = vault.domain(digit);
+        for draft in ["https://example.com/a", "https://example.com/a %l"] {
+            assert_eq!(
+                vault.domain(&format!("{draft} {digit}")),
+                domain,
+                "{draft} {digit}"
+            );
+        }
+    }
+    assert!(vault
+        .domain("https://example.com/a %l @7")
+        .contains("mac_inbox"));
+}
+
+#[test]
 fn each_home_digit_lists_its_domain() {
     let vault = HomeVault::new("bob-cli-home-scope-domains");
     let leaves = set(fixture::leaf_projects());

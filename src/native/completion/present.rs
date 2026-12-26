@@ -205,6 +205,7 @@ impl<'a> Walk<'a> {
         super::capture_text::capture_text_lines(
             self.before,
             self.text_start,
+            &self.present,
             cursor,
             suffix,
         )

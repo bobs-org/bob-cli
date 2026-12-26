@@ -1,6 +1,6 @@
 use super::{
     super::model::{Candidates, Replacement, SectionCandidate},
-    result, write_file, write_settings, TempDir,
+    isolate_missing_config, result, write_file, write_settings, TempDir,
 };
 use crate::native::{capture_block_ids, capture_language::CompletionContext};
 
@@ -97,6 +97,114 @@ fn reference_route_completion_hides_inboxes_only_for_empty_query() {
         panic!("expected route candidates");
     };
     assert!(typed_routes.iter().any(|route| route.route == "mac_inbox"));
+}
+
+/// Drafts whose `@` (marked `|`) picks a reference's parent.
+const REFERENCE_PARENT_DRAFTS: &[&str] = &[
+    "https://example.com/essay @|",
+    "@| https://example.com/essay",
+    "https://example.com/essay %l @|",
+    "%l https://example.com/essay @|",
+    "%l @| https://example.com/essay",
+    "@| https://example.com/essay %l",
+    "buy milk\n\nhttps://example.com/essay %l @|",
+];
+
+/// A vault with one ordinary area and an area filed under the inbox.
+fn inbox_child_vault(prefix: &str) -> TempDir {
+    let temp = TempDir::new(prefix);
+    write_file(&temp.path().join("sase.md"), "---\ntype: [[area]]\n---\n");
+    write_file(&temp.path().join("inbox.md"), "---\ntype: [[area]]\n---\n");
+    write_file(
+        &temp.path().join("gmail_inbox.md"),
+        "---\ntype: [[area]]\nparent: \"[[inbox]]\"\n---\n",
+    );
+    temp
+}
+
+/// The routes offered at the `|` in `marked`.
+fn routes_at(root: &std::path::Path, marked: &str) -> Vec<String> {
+    let cursor = marked.find('|').expect("a cursor");
+    let value = result(root, &marked.replace('|', ""), cursor);
+    assert_eq!(value.context, Some(CompletionContext::Route), "{marked}");
+    let Candidates::Route(routes) = value.candidates else {
+        panic!("{marked}: expected route candidates");
+    };
+    routes.into_iter().map(|route| route.route).collect()
+}
+
+const INBOXES: [&str; 3] = ["mac_inbox", "inbox", "gmail_inbox"];
+
+#[test]
+fn reference_route_completion_hides_inboxes_beside_a_listen_directive() {
+    let temp = inbox_child_vault("bob-cli-capture-complete-listen-routes");
+    for draft in REFERENCE_PARENT_DRAFTS {
+        assert_eq!(routes_at(temp.path(), draft), ["sase"], "{draft}");
+    }
+    // A typed query still reaches every inbox.
+    for (draft, route) in [
+        ("https://example.com/essay %l @mac|", "mac_inbox"),
+        ("%l https://example.com/essay @gm|", "gmail_inbox"),
+    ] {
+        assert!(
+            routes_at(temp.path(), draft).contains(&route.to_string()),
+            "{draft}"
+        );
+    }
+    // These items are tasks, so their menus keep every row.
+    for draft in [
+        "buy milk @|",
+        "read https://example.com/essay @|",
+        "https://github.com/org/repo @|",
+        "https://github.com/org/repo %l @|",
+        "https://example.com/essay %l %l @|",
+        "https://example.com/essay\n\nbuy milk @|",
+        "https://example.com/essay @|\n- why",
+    ] {
+        let routes = routes_at(temp.path(), draft);
+        for inbox in INBOXES {
+            assert!(routes.contains(&inbox.to_string()), "{draft}: {routes:?}");
+        }
+    }
+}
+
+#[test]
+fn shell_route_completion_hides_inboxes_for_an_empty_reference_query() {
+    let temp = inbox_child_vault("bob-cli-capture-complete-shell-routes");
+    let _guard = isolate_missing_config();
+    let fulls = |raw: &str, references: bool| -> Vec<String> {
+        crate::native::capture_complete::shell_completion_for(
+            temp.path(),
+            raw,
+            raw.len(),
+            references,
+        )
+        .expect("shell result")
+        .expect("route rows")
+        .rows
+        .into_iter()
+        .map(|row| row.full)
+        .collect()
+    };
+    let everything = fulls("buy milk @", true);
+    for inbox in INBOXES {
+        assert!(everything.contains(&format!("@{inbox}")), "{everything:?}");
+    }
+    for raw in [
+        "https://example.com/essay @",
+        "https://example.com/essay %l @",
+        "%l https://example.com/essay @",
+    ] {
+        assert_eq!(fulls(raw, true), ["@sase"], "{raw}");
+        assert_eq!(fulls(raw, false), everything, "{raw} without references");
+    }
+    // The shell filters a typed query itself, so it needs the full set.
+    for raw in [
+        "https://example.com/essay @m",
+        "https://github.com/org/repo @",
+    ] {
+        assert_eq!(fulls(raw, true), everything, "{raw}");
+    }
 }
 
 #[test]

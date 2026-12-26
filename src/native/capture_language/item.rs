@@ -467,7 +467,7 @@ fn reject_operator_dependencies(
 /// unless the token is exactly `@route` (case-insensitive) with no `#`
 /// section or other suffix, the parsed kind is `Task`, and the route is
 /// a known route token.
-fn plain_ref_route(text: &str) -> Option<String> {
+pub(super) fn plain_ref_route(text: &str) -> Option<String> {
     let parsed = parse_route_token(text)?;
     let route = parsed.route?;
     if !matches!(parsed.kind, CaptureKind::Task) {
