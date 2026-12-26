@@ -980,10 +980,10 @@ one toast — what was done, then where the walk landed — except Task Card
 commits, whose rich notice cards keep their own toast with the landing
 following on its own. `Alt+N` also answers from any due walk row, not only
 the landing: a reworded or hand-reached row whose note and line text are in
-the pre-write queue advances once to that row's walk successor. After each
-advance the walk holds a ~350 ms settle window that swallows double presses;
-a fast habitual `]s` after the window can still skip a row (`[s` or `<C-o>`
-recovers it).
+the pre-write queue advances once to that row's walk successor. Walk keys are
+ignored until a landing finishes. After each advance the walk holds a ~350 ms
+settle window that swallows double presses; a fast habitual `]s` after the
+window can still skip a row (`[s` or `<C-o>` recovers it).
 
 The current review task is the row the walk last landed on, and it outlives
 the landing (cursor moves and other notes). On a relative walk key, when a
