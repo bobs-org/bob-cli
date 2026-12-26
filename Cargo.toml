@@ -29,6 +29,7 @@ include = [
     "!/src/**/tests.rs",
     "!/src/**/*_tests.rs",
     "!/src/**/tests/**",
+    "!/src/native/freshness/vector_vault.rs",
     "!/src/native/gap_notes/follow_vectors.rs",
     "!/src/native/gap_notes/vectors.rs",
     "!/src/native/props/editor_coverage.rs",
