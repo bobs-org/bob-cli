@@ -26,8 +26,7 @@ use super::{
     GkeepError,
 };
 use crate::native::{
-    agent_tags, capture, env as bob_env, note_tasks, ob,
-    task_settle::SettleContext,
+    agent_tags, capture, note_tasks, ob, task_settle::SettleContext,
 };
 
 /// One Keep note and the task block that settles it.
@@ -486,7 +485,7 @@ pub(super) fn refuse_agent_requests(
 /// racing the rename.
 #[cfg(debug_assertions)]
 fn maybe_run_before_rename_hook() {
-    if let Ok(script) = bob_env::var("BOB_GKEEP_TEST_BEFORE_RENAME")
+    if let Ok(script) = crate::native::env::var("BOB_GKEEP_TEST_BEFORE_RENAME")
         && !script.trim().is_empty()
     {
         let _ = std::process::Command::new("sh")
@@ -509,7 +508,7 @@ pub(super) fn fail_if_injected(
     name: &str,
     dest: &str,
 ) -> Result<(), GkeepError> {
-    match bob_env::var(name) {
+    match crate::native::env::var(name) {
         Ok(value) if value.trim() == "crash" => std::process::exit(1),
         Ok(value) if value.trim() == "1" || value.trim() == dest => Err(
             GkeepError::runtime("vault", format!("injected failure: {name}")),
