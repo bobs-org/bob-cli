@@ -170,13 +170,13 @@ fn filing_links_the_task_and_its_record_and_leaves_the_task_open() {
     }
     assert_eq!(
         notes,
-        "- *2026-12-22 19:30* — Answers [[dev#^pair]].\n\
-         - *2026-12-21 08:00 · 🤖 athena.k3* — Pairing is per device.\n  \
-           - Even phones.\n\
-         - *2026-12-21 08:00 · 🤖 athena.k3* — Run this:\n  \
-           ```sh\n  \
-           bob pair\n  \
-           ```\n"
+        "- *2026-12-21 08:00 · 🤖 athena.k3* — Answers [[dev#^pair]].\n  \
+           - Pairing is per device.\n    \
+             - Even phones.\n  \
+           - Run this:\n    \
+             ```sh\n    \
+             bob pair\n    \
+             ```\n"
     );
     let album = bob.read("question.md");
     assert!(
@@ -208,9 +208,16 @@ fn filing_twice_leaves_one_record() {
     let filed = bob.notes();
     let record = bob.read("question/which_port_does_it_use.md");
     assert!(
-        record.contains("- *2026-12-22 19:30* — 2026-01-05: not a date.\n"),
+        record.ends_with(
+            "- *2026-12-22 19:30* — Answers [[dev#^port]].\n  \
+               - 2026-01-05: not a date.\n"
+        ),
         "{record}"
     );
+    // Tidying dates notes that start like this, but never a detail.
+    let tidied = bob.ok(&["records", "tidy", "question", "-d"]);
+    assert_eq!(tidied["counts"]["scanned"], 1);
+    assert_eq!(tidied["changes"], json!([]));
     // The same call, and a call that names nothing, both change nothing.
     for args in [&args[..], &["dev:port"]] {
         let report = file(&bob, args);
@@ -594,10 +601,24 @@ fn new_details_say_who_wrote_them() {
     assert!(note.contains(ANSWER), "{note}");
     let record = bob.read("question/how_do_i_pair_the_gateway.md");
     assert!(
-        record.ends_with("- *2026-12-22 19:30* — Ask \\#home first.\n"),
+        record.ends_with(
+            "    ```\n  - *2026-12-22 19:30* — Ask \\#home first.\n"
+        ),
         "{record}"
     );
     assert_eq!(file(&bob, &args)["action"], "unchanged");
+
+    // A dry run shows an update exactly as the real run writes it.
+    let args = ["dev:pair", "-n", "Then the phone."];
+    let shown = form(&bob, &args);
+    assert_eq!(shown["record"]["action"], "update");
+    assert_eq!(file(&bob, &args)["form"], shown);
+    let updated = bob.read("question/how_do_i_pair_the_gateway.md");
+    assert_eq!(shown["record"]["markdown"], updated);
+    assert_eq!(
+        updated,
+        format!("{record}  - *2026-12-22 19:30* — Then the phone.\n")
+    );
 }
 
 #[test]
@@ -644,8 +665,12 @@ fn a_record_is_found_again_after_its_link_is_lost() {
     let broken = problems(&bob, 1);
     assert_eq!(broken[0]["code"], "broken_record_link");
     assert_eq!(broken[0]["lane"], "in_progress");
-    assert_eq!(file(&bob, &["dev:pair"])["action"], "updated");
-    assert_eq!(records(&bob), ["pairing.md"]);
+    let record = bob.read("question/pairing.md");
+    for action in ["updated", "unchanged"] {
+        assert_eq!(file(&bob, &["dev:pair"])["action"], action);
+        assert_eq!(records(&bob), ["pairing.md"]);
+        assert_eq!(bob.read("question/pairing.md"), record);
+    }
     assert_eq!(
         bob.question("dev:pair")["answer"]["record"],
         "question/pairing.md"

@@ -4262,6 +4262,131 @@ fn tidy_restamps_dated_album_notes_with_additive_json_and_one_commit() {
     );
 }
 
+/// Records that an older bob filed become exactly what filing writes now.
+#[test]
+fn tidy_nests_the_details_of_answers_filed_flat() {
+    let temp = TempDir::new("bob-cli-records-tidy-nest");
+    let (vault, _remote, _peer) = init_vault_sync_pair(&temp);
+    let config = temp.path().join("config.yml");
+    write_file(
+        &config,
+        "questions:\n  type: QUESTION\n  album: question\ntypes:\n  QUESTION: auto\n",
+    );
+    let lead = "*2026-10-06 08:00 · 🤖 athena.k3* — ";
+    let filed = "*2026-10-07 13:40* — ";
+    let answer = format!(
+        "\t- 🅰️ **ANSWER:** {lead}Yes.\n\t\t- Heat.\n\t\t\t- Deep.\n\
+         \t\t- Run this:\n\t\t  ```sh\n\n\t\t  bob pair\n\t\t  ```\n"
+    );
+    write_file(&vault.join("root.md"), "---\ntype: \"[[root]]\"\n---\n");
+    write_file(
+        &vault.join("dev.md"),
+        &format!(
+            "---\ntype: \"[[area]]\"\n---\n\
+             - [ ] #task Is it hot? [type:: QUESTION] ^hot\n{answer}"
+        ),
+    );
+    write_file(
+        &vault.join("done/dev_done.md"),
+        &format!(
+            "---\nparent: \"[[dev]]\"\ntype: \"[[done]]\"\n---\n\
+             - [x] #task Was it hot? [type:: QUESTION] ^was\n{answer}"
+        ),
+    );
+    write_file(&vault.join("question.md"), crate::question_filing::ALBUM);
+    let run = |group: &str, args: &[&str]| {
+        let mut command = bob_command();
+        let output = command
+            .arg(group)
+            .args(args)
+            .env("BOB_DIR", &vault)
+            .env("BOB_CONFIG_FILE", &config)
+            .env("BOB_NOW", "2026-10-07 13:40:00")
+            .env("NO_COLOR", "1")
+            .env("BOB_VAULT_SYNC_LOCK_FILE", vault_sync_lock_file(&temp))
+            .env("BOB_VAULT_SYNC_STATE_FILE", vault_sync_state_file(&temp))
+            .env("HOME", temp.path().join("home-dir"))
+            .env("XDG_CACHE_HOME", temp.path().join("cache"))
+            .output()
+            .expect("run bob");
+        assert_success(&output);
+        output
+    };
+    // The second filing also changes the walk line of the first record.
+    for locator in ["dev:hot", "done/dev_done:was"] {
+        run("questions", &["file", locator]);
+    }
+    let mut fresh = BTreeMap::new();
+    for (note, path) in [
+        ("dev#^hot", "question/is_it_hot.md"),
+        ("dev_done#^was", "question/was_it_hot.md"),
+    ] {
+        let record = fs::read_to_string(vault.join(path)).expect("record");
+        let (head, notes) = record.split_once("## Notes\n\n").expect("notes");
+        assert_eq!(
+            notes,
+            format!(
+                "- {lead}Answers [[{note}]].\n  - Heat.\n    - Deep.\n  \
+                 - Run this:\n    ```sh\n\n    bob pair\n    ```\n"
+            )
+        );
+        // The same record as an older bob wrote it.
+        let flat = format!(
+            "{head}## Notes\n\n- {filed}Answers [[{note}]].\n\
+             - {lead}Heat.\n  - Deep.\n\
+             - {lead}Run this:\n  ```sh\n\n  bob pair\n  ```\n"
+        );
+        write_file(&vault.join(path), &flat);
+        fresh.insert(path, record);
+    }
+    git_in(&vault, ["add", "-A"]);
+    git_in(&vault, ["commit", "-q", "-m", "flat records"]);
+    git_in(&vault, ["push", "-q"]);
+
+    let before = read_tree(&vault);
+    let shown = json(&run("records", &["tidy", "-d", "-f", "json"]));
+    assert_eq!(read_tree(&vault), before, "a dry run writes nothing");
+    assert_eq!(shown["counts"]["answers_nested"], 4);
+    assert_eq!(shown["counts"]["changed"], 2);
+    let diff = shown["changes"][0]["diff"].as_str().expect("diff");
+    for line in [
+        format!("-- {filed}Answers [[dev#^hot]].\n"),
+        format!("+- {lead}Answers [[dev#^hot]].\n"),
+        format!("-- {lead}Heat.\n"),
+        "+  - Heat.\n".to_owned(),
+        "+    bob pair\n".to_owned(),
+    ] {
+        assert!(diff.contains(&line), "{line}{diff}");
+    }
+    let human = stdout(&run("records", &["tidy", "-d"])).to_owned();
+    assert!(human.contains("(nested 4 answer details, "), "{human}");
+
+    let real = stdout(&run("records", &["tidy"])).to_owned();
+    assert!(real.contains("nested 4 answer details"), "{real}");
+    for path in fresh.keys() {
+        let line = format!("  {path} (nested 2 answer details)\n");
+        assert!(real.contains(&line), "{real}");
+    }
+    for (path, record) in &fresh {
+        let tidied = fs::read_to_string(vault.join(path)).expect("record");
+        assert_eq!(&tidied, record, "{path}");
+    }
+    assert_eq!(
+        stdout(&git_in(&vault, ["log", "-1", "--format=%s"])).trim(),
+        "records: tidy (2 notes)"
+    );
+
+    // Nothing is left, for tidying or for filing again.
+    let after = read_tree(&vault);
+    let again = json(&run("records", &["tidy", "-f", "json"]));
+    assert_eq!(again["counts"]["answers_nested"], 0);
+    assert_eq!(again["changes"], serde_json::json!([]));
+    assert!(again["commit"].is_null());
+    let filed = run("questions", &["file", "dev:hot", "-f", "json"]);
+    assert_eq!(json(&filed)["action"], "unchanged");
+    assert_eq!(read_tree(&vault), after);
+}
+
 #[test]
 fn tidy_update_inserts_notes_above_source() {
     let fixture = update_fixture();

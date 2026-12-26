@@ -4,7 +4,7 @@
 //! together with other notes, such as `bob questions file`, plans it here
 //! and commits every file in one guarded write. Nothing here writes.
 
-use std::{fs, path::PathBuf};
+use std::path::{Path, PathBuf};
 
 use chrono::NaiveDateTime;
 use chrono_tz::Tz;
@@ -35,6 +35,19 @@ pub(crate) struct RecordStage<'a> {
     pub(crate) kind: &'a ResolvedRecordKind,
     pub(crate) now: NaiveDateTime,
     pub(crate) timezone: Option<Tz>,
+}
+
+/// A record as its caller read it, and the text the edit starts from. One
+/// read serves both, so an offset in the text and the guard of the write
+/// always mean the same bytes.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RecordSnapshot<'a> {
+    /// Vault-relative path.
+    pub(crate) path: &'a Path,
+    /// The bytes that were read. The write must refuse when they changed.
+    pub(crate) original: &'a str,
+    /// `original`, or a copy that the caller already changed.
+    pub(crate) revised: &'a str,
 }
 
 /// A planned record and everything its album changes with it.
@@ -117,35 +130,36 @@ impl RecordStage<'_> {
         self.stage(catalog, plan.path.clone(), None, markdown)
     }
 
-    /// Stage an edit to the record `stem`.
+    /// Stage an edit to an existing record.
     pub(crate) fn stage_update(
         &self,
         catalog: &mut RecordCatalog,
-        stem: &str,
+        record: RecordSnapshot<'_>,
         fields: &[RecordFieldInput],
         notes: &[RecordNoteInput],
     ) -> Result<StagedRecord, StageError> {
+        let stem = record.path.file_stem().and_then(|stem| stem.to_str());
         let target = resolve_update_target(
             &config_from_kind(self.kind),
             catalog,
             &self.kind.record_type().id,
-            stem,
+            stem.unwrap_or_default(),
         )
         .map_err(|error| StageError::Invalid(error.message))?;
-        let original = fs::read_to_string(self.vault.root.join(&target.path))
-            .map_err(|error| {
-            StageError::Unreadable(format!(
-                "read {}: {error}",
+        if target.path != record.path {
+            return Err(StageError::Unreadable(format!(
+                "{} is now {}",
+                record.path.display(),
                 target.path.display()
-            ))
-        })?;
+            )));
+        }
         let gate = bound_album(self.context, self.kind)
             .map(|entry| ProseGate::open(&entry.declaration, catalog));
         let plan = plan_record_update(
             gate.as_ref(),
             &PlanUpdateRequest {
                 target: &target,
-                original: &original,
+                original: record.revised,
                 fields,
                 notes,
                 now: self.now,
@@ -160,7 +174,12 @@ impl RecordStage<'_> {
         else {
             return Err(incomplete(&plan.missing, &plan.invalid));
         };
-        self.stage(catalog, plan.path, Some(original), markdown)
+        self.stage(
+            catalog,
+            plan.path,
+            Some(record.original.to_owned()),
+            markdown,
+        )
     }
 
     /// `original` is the record on disk, or `None` for a new one.

@@ -5,6 +5,7 @@ use super::{
     super::{
         album::FiledRecord,
         answer::{check_digest, prepare_detail, prepare_text, stale_answer},
+        answers_block::Lead,
         vault::QuestionVault,
     },
     AnswerSource, Difference, FileInput, FormAnswer,
@@ -20,25 +21,6 @@ use crate::native::{
     },
     task_block_layout::{self, child_indent},
 };
-
-/// When some text was written, and which agent signed it.
-#[derive(Debug, Clone, Default)]
-pub(super) struct Lead {
-    pub(super) stamp: Option<String>,
-    pub(super) signer: Option<String>,
-}
-
-impl Lead {
-    /// `*2026-12-22 19:30 · 🤖 athena.k3* — `. Text without a time gets
-    /// `minute`.
-    pub(super) fn text(&self, minute: &str) -> String {
-        let stamp = self.stamp.as_deref().unwrap_or(minute);
-        match &self.signer {
-            Some(signer) => format!("*{stamp} · 🤖 {signer}* — "),
-            None => format!("*{stamp}* — "),
-        }
-    }
-}
 
 /// The answer after this filing.
 pub(super) struct NewAnswer {
@@ -141,16 +123,22 @@ impl NewAnswer {
         })
     }
 
+    /// The lead of the text after this filing. Text that is new on the task
+    /// is Bryan's, and its time is that of the filing.
+    pub(super) fn lead(&self) -> Lead {
+        match self.text_stays {
+            true => self.kept_lead.clone(),
+            false => Lead::default(),
+        }
+    }
+
     /// What the form shows; `None` when there is nothing to show.
     pub(super) fn form(&self, minute: &str) -> Option<FormAnswer> {
         if self.text.is_empty() && self.kept.is_empty() && self.added.is_empty()
         {
             return None;
         }
-        let lead = match self.text_stays {
-            true => self.kept_lead.clone(),
-            false => Lead::default(),
-        };
+        let lead = self.lead();
         Some(FormAnswer {
             text: self.text.clone(),
             source: self.source,

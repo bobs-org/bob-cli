@@ -352,7 +352,7 @@ See [Album tracks](../records.md#album-tracks).
 | `bob records check` | `-f json` | Types with findings, including `record_walk_stale`, `record_walk_damaged` | `schema_version: 1` | [`bob records`](../records.md#bob-records) |
 | `bob records new` | `-f json` | Exact `markdown`, optional `album_index`, `walk_files[]` for changed neighbours, `record_walk_damaged`, [`agent`](../records.md#agent-signed-notes) | `schema_version: 1` | [`bob records`](../records.md#bob-records) |
 | `bob records reorder` | `-f json` | `expect_records` response for one `order.move` | `schema_version: 1` | [Story order](../records.md#story-order) |
-| `bob records tidy` | `-f json` | Tidied notes, restamp/removal counts, transaction results | `schema_version: 1` | [Tidying record Notes](../records.md#tidying-record-notes) |
+| `bob records tidy` | `-f json` | Tidied notes, nesting/restamp/removal counts, transaction results | `schema_version: 1` | [Tidying record Notes](../records.md#tidying-record-notes) |
 | `bob records update` | `-i FILE -f json` | Guarded envelope: `changed[]`, `changes[]`, fingerprints, `inverse_ops`, groups, `consequence`, typed `error`; `expect_records` adds `records[]`, `inverse`, `stale_records[]`; prose albums add `prose`, `error.affected[]` | `schema_version: 1` | [One record](../records.md#updating-with-an-envelope), [several](../records.md#updating-several-records-at-once) |
 
 ### Area reports {#area-reports}

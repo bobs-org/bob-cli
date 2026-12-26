@@ -2,7 +2,6 @@
 
 use std::{
     collections::HashSet,
-    fmt::Write as _,
     path::{Path, PathBuf},
 };
 
@@ -14,6 +13,9 @@ use super::{
             album_invalid, AnswerAlbum, ChosenRoot, FiledRecord, ANSWER, ASK,
             ROOT,
         },
+        answers_block::{
+            detail_bullets, Lead, RecordDetail, RecordText, ANSWERS,
+        },
         vault::QuestionVault,
     },
     merge::NewAnswer,
@@ -21,20 +23,16 @@ use super::{
 use crate::native::{
     agents::{requests, store::AgentsError},
     capture::list_item_body,
-    markdown::fence_marker,
-    note_stamp::{classify_note_text, strip_note_stamp, NoteLead},
+    note_stamp::strip_note_stamp,
     notebooks::scan::link_destination,
     records::{
         catalog::RecordCatalog,
-        stage::{StageError, StagedRecord},
+        stage::{RecordSnapshot, StageError, StagedRecord},
         FieldInputState, RecordFieldInput, RecordNoteInput,
     },
-    task_answer::content::{inert_detail_text, readable_text, AnswerDetail},
+    task_answer::content::readable_text,
     vault_links::NoteIndex,
 };
-
-/// What a record's link back to its question starts with.
-const ANSWERS: &str = "Answers [[";
 
 /// The question's task as its record names it.
 pub(super) struct TaskRef<'a> {
@@ -49,30 +47,27 @@ impl TaskRef<'_> {
         format!("[[{note}#^{}]]", self.block_id)
     }
 
-    /// Whether `record` links to this task on a line that `accepts`.
-    fn is_linked_from(
-        &self,
-        record: &FiledRecord,
-        accepts: impl Fn(&str) -> bool,
-    ) -> bool {
-        let is_task = |link: &str| {
-            let target = link.split('|').next().unwrap_or(link);
-            target.split_once("#^").is_some_and(|(note, id)| {
-                id.trim() == self.block_id
-                    && self
-                        .index
-                        .resolve_detailed(Some(&record.path), note.trim())
-                        .path()
-                        .is_some_and(|path| path == self.residence)
+    /// Whether `link`, the text between its brackets in the note at `from`,
+    /// leads to this task.
+    fn is_target(&self, from: &Path, link: &str) -> bool {
+        let target = link.split('|').next().unwrap_or(link);
+        target.split_once("#^").is_some_and(|(note, id)| {
+            id.trim() == self.block_id
+                && self
+                    .index
+                    .resolve_detailed(Some(from), note.trim())
+                    .path()
+                    .is_some_and(|path| path == self.residence)
+        })
+    }
+
+    /// Whether `record` says that it answers this task.
+    fn is_answered_by(&self, record: &FiledRecord) -> bool {
+        RecordText::parse(&record.contents)
+            .links()
+            .any(|(line, link)| {
+                line.contains(ANSWERS) && self.is_target(&record.path, link)
             })
-        };
-        record
-            .contents
-            .lines()
-            .filter(|line| accepts(line))
-            .flat_map(|line| line.split("[[").skip(1))
-            .filter_map(|rest| rest.split_once("]]"))
-            .any(|(link, _)| is_task(link))
     }
 }
 
@@ -128,7 +123,7 @@ impl Planner<'_> {
         }
         for path in album.record_paths(catalog) {
             let record = album.record(root, catalog, &path)?;
-            if task.is_linked_from(&record, |line| line.contains(ANSWERS)) {
+            if task.is_answered_by(&record) {
                 return Ok(Place::Existing(record));
             }
         }
@@ -149,15 +144,23 @@ impl Planner<'_> {
         title: &str,
         record: Option<&FiledRecord>,
         fields: &[RecordFieldInput],
-        notes: &[RecordNoteInput],
+        notes: &NoteChanges,
     ) -> Result<StagedRecord, AgentsError> {
         let stage = album.stage(self.vault.root(), self.now)?;
         match record {
             Some(record) => {
-                stage.stage_update(catalog, &record.stem, fields, notes)
+                let read = RecordSnapshot {
+                    path: &record.path,
+                    original: &record.contents,
+                    revised: notes
+                        .revised
+                        .as_deref()
+                        .unwrap_or(&record.contents),
+                };
+                stage.stage_update(catalog, read, fields, &notes.appended)
             }
             None => stage
-                .plan_new(catalog, title, fields, notes)
+                .plan_new(catalog, title, fields, &notes.appended)
                 .and_then(|plan| stage.stage_new(catalog, &plan)),
         }
         .map_err(|error| stage_refused(album, error))
@@ -202,101 +205,83 @@ pub(super) fn record_fields(
     fields
 }
 
-/// The bullets the record does not have yet: the link back to the task, then
-/// one per detail, each with its own time and author.
+/// What a filing changes under a record's `## Notes`.
+#[derive(Default)]
+pub(super) struct NoteChanges {
+    /// The record with new rows beneath its Answers bullet.
+    revised: Option<String>,
+    /// First-level bullets that go below the others.
+    appended: Vec<RecordNoteInput>,
+}
+
+/// Add the details the record does not have yet beneath its link back to
+/// the task, and that link when the record has none.
 pub(super) fn record_notes(
     record: Option<&FiledRecord>,
     answer: &NewAnswer,
     task: &TaskRef<'_>,
     minute: &str,
-) -> Vec<RecordNoteInput> {
-    let mut notes = Vec::new();
-    if !record.is_some_and(|record| task.is_linked_from(record, |_| true)) {
-        notes.push(format!("*{minute}* — Answers {}.", task.link()));
+) -> NoteChanges {
+    let details = new_details(record, answer, minute);
+    if let Some(record) = record {
+        let text = RecordText::parse(&record.contents);
+        let is_task = |link: &str| task.is_target(&record.path, link);
+        if let Some(bullet) = text.answers(is_task) {
+            return NoteChanges {
+                revised: (!details.is_empty())
+                    .then(|| text.with_details(&bullet, &details)),
+                ..NoteChanges::default()
+            };
+        }
+        if text.links().any(|(_, link)| is_task(link)) {
+            // Bryan wrote the link into a note of his own, which gets no
+            // details from Bob.
+            return NoteChanges {
+                appended: details
+                    .iter()
+                    .map(|detail| RecordNoteInput::bullet(detail.with_lead()))
+                    .collect(),
+                ..NoteChanges::default()
+            };
+        }
     }
+    // The leads are written here because the album's own stamping would read
+    // `2027-01-05: the release` as a date.
+    let lead = answer.lead().text(minute);
+    let rows = details
+        .iter()
+        .flat_map(|detail| detail.rows(&lead, "  "))
+        .collect();
+    let answers =
+        RecordNoteInput::bullet(format!("{lead}Answers {}.", task.link()));
+    NoteChanges {
+        appended: vec![answers.with_nested(rows)],
+        ..NoteChanges::default()
+    }
+}
+
+/// The answer's direct details that no bullet of the record starts with.
+fn new_details(
+    record: Option<&FiledRecord>,
+    answer: &NewAnswer,
+    minute: &str,
+) -> Vec<RecordDetail> {
     let held: HashSet<&str> = record
         .iter()
         .flat_map(|record| record.contents.lines())
         .filter_map(list_item_body)
         .map(|body| strip_note_stamp(body.trim()))
         .collect();
+    let kept_lead = answer.kept_lead.text(minute);
+    let added_lead = Lead::default().text(minute);
     let kept = detail_bullets(&answer.kept)
         .into_iter()
-        .map(|bullet| (bullet, answer.kept_lead.text(minute)));
+        .map(|text| RecordDetail::new(&text, &kept_lead));
     let added = answer
         .added
         .iter()
-        .map(|text| (text.clone(), format!("*{minute}* — ")));
-    for (text, lead) in kept.chain(added) {
-        let first = text.lines().next().unwrap_or_default();
-        if held.contains(strip_note_stamp(first.trim())) {
-            continue;
-        }
-        // The lead is written here because the album's own stamping would
-        // read `2027-01-05: the release` as a date.
-        notes.push(match classify_note_text(first) {
-            Some(NoteLead::Canonical { .. }) => text,
-            _ => format!("{lead}{text}"),
-        });
-    }
-    notes.into_iter().map(RecordNoteInput::bullet).collect()
-}
-
-/// One record bullet per direct detail, with the rows beneath it. Lines
-/// after the first are indented to sit below `- `.
-fn detail_bullets(details: &[AnswerDetail]) -> Vec<String> {
-    let mut bullets: Vec<String> = Vec::new();
-    for detail in details {
-        let depth = match bullets.is_empty() {
-            true => 1,
-            false => detail.depth,
-        };
-        // Where the text of the row above starts.
-        let indent = "  ".repeat(depth - 1);
-        let mut lines = detail.text.lines();
-        let first = lines.next().unwrap_or_default();
-        let mut row = String::new();
-        if fence_marker(first).is_some() {
-            // The closing line shows how far the block was indented.
-            let shift = detail.text.lines().last().map_or(0, indent_len);
-            let indent = match depth {
-                1 => {
-                    // A fence cannot follow the lead on one line.
-                    row.push_str("Code:\n");
-                    "  "
-                }
-                _ => &indent,
-            };
-            let _ = write!(row, "{indent}{first}");
-            for line in lines {
-                let line = &line[indent_len(line).min(shift)..];
-                let _ = match line.is_empty() {
-                    true => write!(row, "\n"),
-                    false => write!(row, "\n{indent}{line}"),
-                };
-            }
-        } else {
-            // A hand-typed row can still hold a live tag or block ID.
-            let body = strip_note_stamp(first);
-            if depth > 1 {
-                let _ = write!(row, "{indent}- ");
-            }
-            row.push_str(&first[..first.len() - body.len()]);
-            row.push_str(&inert_detail_text(body).unwrap_or_default());
-            for line in lines {
-                let _ = write!(row, "\n{indent}  {}", line.trim_start());
-            }
-        }
-        match bullets.last_mut() {
-            Some(bullet) if depth > 1 => {
-                let _ = write!(bullet, "\n{row}");
-            }
-            _ => bullets.push(row),
-        }
-    }
-    bullets
-}
-
-fn indent_len(line: &str) -> usize {
-    line.len() - line.trim_start_matches([' ', '\t']).len()
+        .map(|text| RecordDetail::new(text, &added_lead));
+    kept.chain(added)
+        .filter(|detail| !held.contains(detail.first_line()))
+        .collect()
 }

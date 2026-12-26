@@ -327,8 +327,9 @@ answer: "Run `bob pair` on athena."
 
 ## Notes
 
-- *2026-12-22 19:30* — Answers [[sase_bob#^pair]].
-- *2026-12-22 08:15 · 🤖 athena.k3* — Pairing is per device.
+- *2026-12-22 08:15 · 🤖 athena.k3* — Answers [[sase_bob#^pair]].
+  - Pairing is per device.
+  - *2026-12-22 19:30* — Phones need a new code each time.
 ```
 
 The album needs three fields: `root` (`values: root`), `ask`, and `answer` (text). If one
@@ -338,8 +339,14 @@ it. `title` and `ask` are the question without its tags, fields, links, and bloc
 An album that still has a `topic` field and no `root` is refused too: it has not been
 switched to `root` yet. Until it is, questions stay open and keep their answers.
 
-Under `## Notes`, one bullet links back to the task and each detail gets a bullet of its
-own. A detail keeps the time and the name of whoever wrote it.
+Under `## Notes`, one bullet links back to the task, and the answer's details sit beneath
+it, as they do on the task. Notes you add to the record yourself are bullets beside it.
+
+The `Answers` bullet has the time and the name that the answer has on the task. An answer
+you give while filing, or one without a time, gets the time of the filing. A detail shows
+its own time and name only when they differ from that bullet's: in the example, Bryan
+added the second detail while filing an agent's answer. The record's `created` field keeps
+the time of the first filing.
 
 On the task, the answer gains a `· [[question/how_do_i_pair_the_gateway|❓ record]]`
 link and keeps its time and name. A new `--answer` replaces the text and is Bryan's,
@@ -356,6 +363,10 @@ matching title is never enough.
   until `--answer` says which text to keep.
 - An `ask`, title, or note you edited in the record stays. Only the answer, a root you
   name, and details the record does not have yet are written.
+- A new detail goes beneath the `Answers` bullet, after the last row there. That bullet and
+  every other one in the record stay as they are, and a detail found anywhere in the record
+  is not written again. If you turned the `Answers` bullet into a note of your own, new details go below
+  your notes instead, each with its own time and name.
 - The record stays under its [root](#root), even when the question or its project has moved
   since. Only `--root` moves it.
 - If an unrelated note already has the filename, Bob names it and asks for `--title`.

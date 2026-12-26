@@ -509,15 +509,16 @@ Obsidian shows stamps as shorthands
 `YYYY-MM-DD: body` backdates to `00:00`;
 `YYYY-MM-DD HH:MM: body` preserves the minute. [Agent runs
 sign](../records.md#agent-signed-notes) `*STAMP · 🤖 HOST.NAME*`. Nested notes
-stay unstamped.
+stay unstamped, except [answer details](../questions.md#the-record) with
+another time or author.
 
 The first body line [links](../records.md#record-walk) previous/album/next
 in walk order. A lone record links only to its album. Sync repairs missing
 and stale lines, leaving damaged lines untouched.
 
 Capture's `@album/` creates records; `@album/stem` updates them. Writes refresh
-indexes; creates refresh walk lines. Tidy converts date-colon
-notes, removes empty Notes sections and redundant H1s.
+indexes; creates refresh walk lines. Tidy nests answer details, converts
+date-colon notes, removes empty Notes sections and redundant H1s.
 
 Contract: [Albums and record notes](../records.md).
 

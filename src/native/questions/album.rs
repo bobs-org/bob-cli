@@ -280,7 +280,6 @@ fn scalar<'a>(note: &'a IndexedRecord, key: &str) -> Option<&'a str> {
 pub(super) struct FiledRecord {
     /// Vault-relative path.
     pub(super) path: PathBuf,
-    pub(super) stem: String,
     pub(super) title: String,
     /// The link in its `root` field.
     pub(super) root: Option<String>,
@@ -340,8 +339,7 @@ impl AnswerAlbum {
             title: note
                 .as_ref()
                 .and_then(|note| note.title.clone())
-                .unwrap_or_else(|| stem.clone()),
-            stem,
+                .unwrap_or(stem),
             root: text(ROOT),
             has_ask: text(ASK).is_some(),
             answer: text(ANSWER),

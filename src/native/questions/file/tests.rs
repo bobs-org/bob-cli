@@ -330,13 +330,201 @@ fn a_note_keeps_its_own_style() {
     assert!(record.contains("answer: \"Ask #athena.\"\n"), "{record}");
     assert!(
         record.ends_with(
-            "- *2026-12-22 19:30* — Or \\#home.\n\
-             - *2026-12-22 19:30* — Or me.\n"
+            "- *2026-12-22 19:30* — Answers [[dev#^port]].\n  \
+               - Or \\#home.\n  \
+               - Or me.\n"
         ),
         "{record}"
     );
     let again = fixture.file(&filed, || {}).expect("filed again");
     assert_eq!(again.action, FileAction::Unchanged);
+}
+
+const AGENT: &str = "*2026-12-21 08:00 · 🤖 athena.k3* — ";
+const NOW: &str = "*2026-12-22 19:30* — ";
+const PORT_RECORD: &str = "question/which_port.md";
+
+impl Fixture {
+    /// `^port` with an answer whose lead is `lead`.
+    fn answered(lead: &str, details: &[&str]) -> Self {
+        let fixture = Self::new();
+        let rows: String = details
+            .iter()
+            .map(|detail| format!("\t\t- {detail}\n"))
+            .collect();
+        fixture.write(
+            "dev.md",
+            &DEV.replace(
+                "^port\n",
+                &format!("^port\n\t- 🅰️ **ANSWER:** {lead}8080.\n{rows}"),
+            ),
+        );
+        fixture
+    }
+
+    /// What the record of `^port` holds under `## Notes`.
+    fn port_notes(&self) -> String {
+        let record = self.read(PORT_RECORD);
+        let (_, notes) = record.split_once("## Notes\n\n").expect("notes");
+        notes.to_owned()
+    }
+
+    /// Put `notes` into the record of `^port`, as Bryan edits it.
+    fn edit_port_notes(&self, notes: &str) {
+        let record = self.read(PORT_RECORD);
+        let (head, _) = record.split_once("## Notes\n\n").expect("notes");
+        self.write(PORT_RECORD, &format!("{head}## Notes\n\n{notes}"));
+    }
+}
+
+fn port(answer: Option<&str>, details: &[&str]) -> FileInput {
+    FileInput {
+        details: details.iter().map(|text| (*text).to_owned()).collect(),
+        ..input("dev:port", answer)
+    }
+}
+
+#[test]
+fn an_answer_says_its_time_and_author_once() {
+    let explicit = "*2026-12-20 10:00 · 🤖 athena.z9* — Theirs.";
+    let same = format!("{AGENT}Same.");
+    let kept = ["Kept.", explicit, &same];
+    let answers = "Answers [[dev#^port]].";
+    // What the task holds, what is filed, and the record's notes.
+    for (lead, held, input, notes) in [
+        // The agent's answer as it is, or sent back by a form.
+        (AGENT, &kept[..], port(None, &[]), {
+            format!(
+                "- {AGENT}{answers}\n  - Kept.\n  - {explicit}\n  - Same.\n"
+            )
+        }),
+        (AGENT, &kept[..1], port(Some("8080."), &["Mine."]), {
+            format!("- {AGENT}{answers}\n  - Kept.\n  - {NOW}Mine.\n")
+        }),
+        // Bryan replaces the text.
+        (AGENT, &kept[..], port(Some("9090."), &["Mine."]), {
+            format!(
+                "- {NOW}{answers}\n  - {AGENT}Kept.\n  - {explicit}\n  \
+                 - {AGENT}Same.\n  - Mine.\n"
+            )
+        }),
+        // An answer typed without a lead has the time of the filing.
+        ("", &kept[..2], port(None, &["Mine."]), {
+            format!("- {NOW}{answers}\n  - Kept.\n  - {explicit}\n  - Mine.\n")
+        }),
+        // An answer without details is one line.
+        (AGENT, &[], port(None, &[]), format!("- {AGENT}{answers}\n")),
+        ("", &[], port(None, &[]), format!("- {NOW}{answers}\n")),
+    ] {
+        let fixture = Fixture::answered(lead, held);
+        let filed = fixture.file(&input, || {}).expect("filed");
+        assert_eq!(filed.action, FileAction::Filed);
+        assert_eq!(fixture.port_notes(), notes);
+        let again = fixture.file(&input, || {}).expect("filed again");
+        assert_eq!(again.action, FileAction::Unchanged, "{notes}");
+    }
+    // Bryan writes the whole answer.
+    let fixture = Fixture::new();
+    let input = port(Some("8080."), &["One.", "Two."]);
+    fixture.file(&input, || {}).expect("filed");
+    assert_eq!(
+        fixture.port_notes(),
+        format!("- {NOW}{answers}\n  - One.\n  - Two.\n")
+    );
+}
+
+#[test]
+fn filing_again_adds_beneath_the_answers_bullet() {
+    let answers = format!("- {AGENT}Answers [[dev#^port]].\n");
+    let mine = "- *2026-12-23 09:00* — Mine.\n";
+    let new = format!("- {NOW}New.\n");
+    // The record's notes, and what one new detail makes of them.
+    for (notes, expected) in [
+        (
+            format!("{answers}  - Kept.\n{mine}"),
+            format!("{answers}  - Kept.\n  {new}{mine}"),
+        ),
+        // Bryan deleted the row, so it comes back with the new one.
+        (
+            format!("{answers}{mine}"),
+            format!("{answers}  - Kept.\n  {new}{mine}"),
+        ),
+        (
+            format!("{answers}\t- Kept.\n"),
+            format!("{answers}\t- Kept.\n\t{new}"),
+        ),
+        // Bullets that are there never move, however they got there.
+        (
+            format!("- {NOW}Answers [[dev#^port]].\n- {AGENT}Kept.\n{mine}"),
+            format!(
+                "- {NOW}Answers [[dev#^port]].\n  - New.\n\
+                 - {AGENT}Kept.\n{mine}"
+            ),
+        ),
+        // Without a lead above it, a row has to say its own.
+        (
+            format!("- Answers [[dev#^port]].\n{mine}"),
+            format!(
+                "- Answers [[dev#^port]].\n  - {AGENT}Kept.\n  {new}{mine}"
+            ),
+        ),
+        // In a note of Bryan's own, the link gets no details.
+        (
+            format!("This answers [[dev#^port]].\n\n{mine}"),
+            format!(
+                "This answers [[dev#^port]].\n\n{mine}- {AGENT}Kept.\n{new}"
+            ),
+        ),
+        (
+            "- See [[dev#^port]].\n  - Kept.\n".to_owned(),
+            format!("- See [[dev#^port]].\n  - Kept.\n{new}"),
+        ),
+        // The link is gone, and an example of it in a fence is no link. The
+        // detail that is still there does not come back.
+        (
+            format!("```md\n{answers}```\n- {AGENT}Kept.\n"),
+            format!("```md\n{answers}```\n- {AGENT}Kept.\n{answers}  {new}"),
+        ),
+    ] {
+        let fixture = Fixture::answered(AGENT, &["Kept."]);
+        fixture.file(&port(None, &[]), || {}).expect("filed");
+        fixture.edit_port_notes(&notes);
+        let input = port(None, &["New."]);
+        let filed = fixture.file(&input, || {}).expect("filed again");
+        assert_eq!(filed.action, FileAction::Updated, "{notes}");
+        assert_eq!(fixture.port_notes(), expected);
+        assert_eq!(
+            filed.form.record.markdown,
+            Some(fixture.read(PORT_RECORD)),
+            "the form shows what was written"
+        );
+        let again = fixture.file(&input, || {}).expect("filed once more");
+        assert_eq!(again.action, FileAction::Unchanged, "{notes}");
+        assert_eq!(fixture.records(), 1);
+    }
+}
+
+#[test]
+fn an_edit_of_the_record_during_a_refile_is_kept() {
+    let fixture = Fixture::answered(AGENT, &["Kept."]);
+    fixture.file(&port(None, &[]), || {}).expect("filed");
+    let answers = format!("- {AGENT}Answers [[dev#^port]].\n  - Kept.\n");
+    let runs = Cell::new(0);
+    let filed = fixture
+        .file(&port(None, &["New."]), || {
+            if runs.replace(runs.get() + 1) == 0 {
+                // The bytes above and below the new row both move.
+                fixture.edit_port_notes(&format!(
+                    "- Before.\n{answers}- After.\n"
+                ));
+            }
+        })
+        .expect("filed");
+    assert_eq!((filed.action, runs.get()), (FileAction::Updated, 2));
+    assert_eq!(
+        fixture.port_notes(),
+        format!("- Before.\n{answers}  - {NOW}New.\n- After.\n")
+    );
 }
 
 #[test]

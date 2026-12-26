@@ -1,5 +1,6 @@
-//! `bob records tidy`: restamp legacy date-colon notes, remove empty
-//! `## Notes` sections, and remove redundant H1s from record notes.
+//! `bob records tidy`: nest the details of filed answers, restamp legacy
+//! date-colon notes, remove empty `## Notes` sections, and remove redundant
+//! H1s from record notes.
 
 use std::{
     cell::RefCell,
@@ -28,6 +29,7 @@ use crate::native::{
     notebooks::snapshot::VaultSnapshot,
     ob::{self, ChildEnv},
     projects::{frontmatter_type_names, parse_frontmatter},
+    questions::nest::{FiledAnswer, FiledAnswers},
     style::Styler,
     vault_rewrite::TxnFailure,
 };
@@ -39,6 +41,7 @@ pub(crate) struct ChangedFile {
     pub(crate) path: String,
     pub(crate) before: String,
     pub(crate) after: String,
+    pub(crate) answers_nested: usize,
     pub(crate) notes_removed: bool,
     pub(crate) notes_restamped: usize,
     pub(crate) h1_removed: bool,
@@ -61,9 +64,17 @@ struct TidyPlan {
     changes: Vec<ChangedFile>,
     kept_h1: Vec<KeptH1>,
     edits: Vec<FileEdit>,
-    verify_hosts: Vec<(PathBuf, bool)>,
+    verify_hosts: Vec<VerifyHost>,
     dependencies: ReadDependencies,
     io_errors: Vec<String>,
+}
+
+/// A rewritten note, and what its tidy pass needs once more.
+#[derive(Debug, Clone)]
+struct VerifyHost {
+    path: PathBuf,
+    dated: bool,
+    answer: Option<FiledAnswer>,
 }
 
 #[derive(Debug, Clone)]
@@ -129,6 +140,11 @@ impl TidyReport {
             .iter()
             .map(|change| change.notes_restamped)
             .sum::<usize>();
+        let answers_nested = self
+            .changes
+            .iter()
+            .map(|change| change.answers_nested)
+            .sum::<usize>();
         let mut payload = json!({
             "schema_version": SCHEMA_VERSION,
             "ok": self.ok(),
@@ -137,6 +153,7 @@ impl TidyReport {
             "counts": {
                 "scanned": self.scanned,
                 "changed": self.changes.len(),
+                "answers_nested": answers_nested,
                 "notes_restamped": notes_restamped,
                 "h1_removed": h1_removed,
                 "h1_kept": self.kept_h1.len(),
@@ -144,6 +161,7 @@ impl TidyReport {
             "changes": self.changes.iter().map(|change| {
                 let mut item = json!({
                     "path": change.path.clone(),
+                    "answers_nested": change.answers_nested,
                     "notes_removed": change.notes_removed,
                     "notes_restamped": change.notes_restamped,
                     "h1_removed": change.h1_removed,
@@ -303,10 +321,23 @@ fn restamp_summary(count: usize) -> String {
     )
 }
 
-/// Restamp and removal totals for the summary line.
-fn change_totals(changes: &[ChangedFile]) -> String {
+fn nest_summary(count: usize) -> String {
     format!(
-        "{}, {}, {}",
+        "nested {count} answer detail{}",
+        if count == 1 { "" } else { "s" }
+    )
+}
+
+/// Totals for the summary line. Few vaults have answers to nest, so a zero
+/// goes unsaid there.
+fn change_totals(changes: &[ChangedFile]) -> String {
+    let nested = changes.iter().map(|change| change.answers_nested).sum();
+    let nested = match nested {
+        0 => String::new(),
+        count => format!("{}, ", nest_summary(count)),
+    };
+    format!(
+        "{nested}{}, {}, {}",
         restamp_summary(
             changes.iter().map(|change| change.notes_restamped).sum(),
         ),
@@ -324,6 +355,9 @@ fn change_totals(changes: &[ChangedFile]) -> String {
 /// Name the work done to one changed note.
 fn change_names(change: &ChangedFile) -> String {
     let mut kinds = Vec::new();
+    if change.answers_nested > 0 {
+        kinds.push(nest_summary(change.answers_nested));
+    }
     if change.notes_restamped > 0 {
         kinds.push(restamp_summary(change.notes_restamped));
     }
@@ -361,9 +395,9 @@ pub(crate) fn color_diff(diff: &str, styler: &Styler) -> String {
 
 pub(crate) fn build_cli_tidy() -> ClapCommand {
     ClapCommand::new("bob records tidy")
-        .about("Tidy Record Notes: remove empty `## Notes` sections, remove redundant H1s, and restamp date-colon notes")
+        .about("Tidy Record Notes: nest filed answer details, remove empty `## Notes` sections, remove redundant H1s, and restamp date-colon notes")
         .long_about(
-            "Restamp first-level date-colon bullets in `## Notes` sections of albums with `dated_notes: true` as `*YYYY-MM-DD HH:MM* — body`; date-only leads use `00:00`. Invalid dates, blank bodies, nested bullets, continuation lines, other sections, and fenced code stay unchanged. Remove every empty level-2 `## Notes` section: a Notes section is empty when every line after its heading until the next level-1 or level-2 heading (or EOF) is blank. Also remove a redundant H1: the first non-blank body line outside fenced code, when it is a level-1 heading whose text equals the frontmatter `title` exactly. A differing H1, an H1 that is not the first body content, and any later H1 are kept. Only record bodies change. A real run follows the shared maintenance lifecycle: it takes the shared vault lock, pre-syncs, guards each rewritten note by its full preimage, verifies that no restampable date-colon note or empty Notes section or redundant H1 remains, makes one scoped `records: tidy (N notes)` commit when any note changed, and post-syncs only when it committed. TYPE accepts a noun or album stem, as `bob records check` does.",
+            "In the `questions.album`, move answer details that an older bob wrote as first-level bullets beneath their `Answers [[…]]` bullet. Only the unbroken run below that bullet moves, and only bullets that match the details on the linked task exactly. The answer's time and author move up to that bullet when nothing is lost by it. Restamp first-level date-colon bullets in `## Notes` sections of albums with `dated_notes: true` as `*YYYY-MM-DD HH:MM* — body`; date-only leads use `00:00`. Invalid dates, blank bodies, nested bullets, continuation lines, other sections, and fenced code stay unchanged. Remove every empty level-2 `## Notes` section: a Notes section is empty when every line after its heading until the next level-1 or level-2 heading (or EOF) is blank. Also remove a redundant H1: the first non-blank body line outside fenced code, when it is a level-1 heading whose text equals the frontmatter `title` exactly. A differing H1, an H1 that is not the first body content, and any later H1 are kept. Only record bodies change. A real run follows the shared maintenance lifecycle: it takes the shared vault lock, pre-syncs, guards each rewritten note by its full preimage, verifies that no flat answer detail, restampable date-colon note, empty Notes section, or redundant H1 remains, makes one scoped `records: tidy (N notes)` commit when any note changed, and post-syncs only when it committed. TYPE accepts a noun or album stem, as `bob records check` does.",
         )
         .after_help(
             "Examples:\n  bob records tidy\n  bob records tidy -d\n  bob records tidy eat -d\n  bob records tidy -f json\n\nSee docs/records.md for the Notes rule and lifecycle.",
@@ -805,6 +839,7 @@ fn plan_tidy(
     let mut verify_hosts = Vec::new();
     let mut dependencies = ReadDependencies::default();
     let mut io_errors = Vec::new();
+    let mut filed = FiledAnswers::open(vault);
 
     for album in selected {
         let folder = album.declaration.stem.clone();
@@ -878,8 +913,20 @@ fn plan_tidy(
                 .as_ref()
                 .is_some_and(|record_type| record_type.dated_notes);
             let title = record_title(&contents);
-            let pass =
-                tidy_note(&contents, title.as_deref(), Some(&folder), dated);
+            let answer = filed
+                .as_mut()
+                .filter(|filed| filed.album() == folder)
+                .and_then(|filed| filed.find(&relative, &contents));
+            let tidy = |contents: &str| {
+                tidy_note(
+                    contents,
+                    title.as_deref(),
+                    Some(&folder),
+                    dated,
+                    answer.as_ref(),
+                )
+            };
+            let pass = tidy(&contents);
             if let Some(reason) = pass.kept {
                 kept_h1.push(KeptH1 {
                     path: slash(&relative),
@@ -890,22 +937,32 @@ fn plan_tidy(
                 continue;
             };
             // Defensive: a planned write must itself be clean.
-            if tidy_note(&after, title.as_deref(), Some(&folder), dated)
-                .after
-                .is_some()
-            {
+            if tidy(&after).after.is_some() {
                 continue;
             }
             changes.push(ChangedFile {
                 path: slash(&relative),
                 before: contents.clone(),
+                answers_nested: pass.answers_nested,
                 notes_removed: pass.notes_removed,
                 notes_restamped: pass.notes_restamped,
                 h1_removed: pass.h1_removed,
                 h1_kept_reason: pass.kept.map(str::to_owned),
                 after: after.clone(),
             });
-            verify_hosts.push((relative.clone(), dated));
+            // What moved was matched against the task, so an edit there
+            // makes this plan stale too.
+            if pass.answers_nested > 0
+                && let Some(answer) = &answer
+            {
+                dependencies
+                    .insert(answer.note.clone(), Some(answer.contents.clone()));
+            }
+            verify_hosts.push(VerifyHost {
+                path: relative.clone(),
+                dated,
+                answer,
+            });
             edits.push(FileEdit {
                 path: relative.clone(),
                 before: contents.clone(),
@@ -930,19 +987,28 @@ fn plan_tidy(
     })
 }
 
-/// One tidy pass over a single record note: empty-`## Notes` removal first,
-/// then redundant-H1 removal, both in one pass. The H1 probe skips the
-/// album's walk line and nav-like lines so an H1 directly below the walk
-/// line is still redundant. Tidy never writes walk lines.
+/// One tidy pass over a single record note: the details of a filed `answer`
+/// go beneath its Answers bullet first, then empty-`## Notes` removal,
+/// restamping, and redundant-H1 removal. The H1 probe skips the album's walk
+/// line and nav-like lines so an H1 directly below the walk line is still
+/// redundant. Tidy never writes walk lines.
 fn tidy_note(
     contents: &str,
     title: Option<&str>,
     album_stem: Option<&str>,
     dated_notes: bool,
+    answer: Option<&FiledAnswer>,
 ) -> TidyPass {
+    let mut answers_nested = 0usize;
     let mut notes_removed = false;
     let mut notes_restamped = 0usize;
     let mut current = contents.to_owned();
+    if let Some((nested, count)) =
+        answer.and_then(|answer| answer.nest_details(&current))
+    {
+        current = nested;
+        answers_nested = count;
+    }
     if let Some(stripped) = strip_empty_notes_sections(&current) {
         notes_removed = true;
         current = stripped;
@@ -964,13 +1030,13 @@ fn tidy_note(
         }
         kept = strip.kept;
     }
-    let after = if notes_removed || notes_restamped > 0 || h1_removed {
-        Some(current)
-    } else {
-        None
-    };
+    let changed = answers_nested > 0
+        || notes_removed
+        || notes_restamped > 0
+        || h1_removed;
     TidyPass {
-        after,
+        after: changed.then_some(current),
+        answers_nested,
         notes_removed,
         notes_restamped,
         h1_removed,
@@ -981,6 +1047,7 @@ fn tidy_note(
 #[derive(Debug)]
 struct TidyPass {
     after: Option<String>,
+    answers_nested: usize,
     notes_removed: bool,
     notes_restamped: usize,
     h1_removed: bool,
@@ -1022,11 +1089,13 @@ fn planned_txn(vault: &Path, plan: TidyPlan) -> PlannedTxn<TidyContext> {
     }
 }
 
-fn verify_clean(
-    vault: &Path,
-    hosts: Vec<(PathBuf, bool)>,
-) -> Result<(), String> {
-    for (relative, dated) in hosts {
+fn verify_clean(vault: &Path, hosts: Vec<VerifyHost>) -> Result<(), String> {
+    for host in hosts {
+        let VerifyHost {
+            path: relative,
+            dated,
+            answer,
+        } = host;
         let contents =
             fs::read_to_string(vault.join(&relative)).map_err(|error| {
                 format!("could not re-read {}: {error}", slash(&relative))
@@ -1048,7 +1117,7 @@ fn verify_clean(
             .parent()
             .and_then(|parent| parent.file_name())
             .and_then(|stem| stem.to_str());
-        if tidy_note(&contents, title.as_deref(), stem, dated)
+        if tidy_note(&contents, title.as_deref(), stem, dated, answer.as_ref())
             .after
             .is_some()
         {
@@ -1135,6 +1204,7 @@ pub(crate) fn nightly_step(vault: &Path, child_env: &ChildEnv) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::native::env::TestEnvGuard;
     use std::fs;
 
     fn album_note(noun: &str) -> String {
@@ -1405,7 +1475,7 @@ mod tests {
         };
         let before =
             "---\ntype: \"[[record]]\"\ntitle: \"One\"\n---\n\n# One\n\n## Notes\n";
-        let after = tidy_note(before, Some("One"), Some("eat"), false)
+        let after = tidy_note(before, Some("One"), Some("eat"), false, None)
             .after
             .expect("tidies");
         assert_ne!(before, after);
@@ -1455,6 +1525,240 @@ mod tests {
         let failure = plan_tidy(&vault, &registry, &snapshot, Some("nope"))
             .expect_err("unknown type refuses");
         assert_eq!(failure.code, "unknown_type");
+    }
+
+    const AGENT: &str = "*2026-12-21 08:00 · 🤖 athena.k3* — ";
+    const FILED: &str = "*2026-12-22 19:30* — ";
+    const PORT: &str = "question/port.md";
+
+    /// A vault with one filed question, `dev#^port`, whose record holds
+    /// `notes`. Question tasks are on.
+    fn question_fixture(
+        notes: &str,
+    ) -> (tempfile::TempDir, PathBuf, TestEnvGuard) {
+        let (temp, vault) = fixture("restaurant", &[]);
+        let config = temp.path().join("config.yml");
+        fs::write(&config, "questions:\n  type: QUESTION\n  album: question\n")
+            .expect("config");
+        let env =
+            TestEnvGuard::set(&[("BOB_CONFIG_FILE", Some(config.as_os_str()))]);
+        fs::create_dir_all(vault.join("question")).expect("folder");
+        fs::create_dir_all(vault.join("done")).expect("archive");
+        fs::write(
+            vault.join("question.md"),
+            album_note_with_dated_notes("question", true),
+        )
+        .expect("album");
+        fs::write(
+            vault.join("dev.md"),
+            format!(
+                "---\ntype: \"[[area]]\"\n---\n\
+                 - [x] #task Which port? [type:: QUESTION] ^port\n\
+                 \t- 🅰️ **ANSWER:** {AGENT}8080. · [[question/port|❓ record]]\n\
+                 \t\t- Heat.\n\t\t\t- Deep.\n\t\t- Fans.\n"
+            ),
+        )
+        .expect("task note");
+        fs::write(vault.join(PORT), port_record(notes)).expect("record");
+        (temp, vault, env)
+    }
+
+    fn port_record(notes: &str) -> String {
+        record(
+            "Which port?",
+            &format!("\n## Notes\n\n{notes}"),
+            "created: 2026-12-22T19:30:41-0500\n",
+        )
+    }
+
+    fn flat_notes(note: &str) -> String {
+        format!(
+            "- {FILED}Answers [[{note}#^port]].\n\
+             - {AGENT}Heat.\n  - Deep.\n- {AGENT}Fans.\n"
+        )
+    }
+
+    fn nested_notes(note: &str) -> String {
+        format!(
+            "- {AGENT}Answers [[{note}#^port]].\n  \
+               - Heat.\n    - Deep.\n  - Fans.\n"
+        )
+    }
+
+    fn plan(vault: &Path) -> TidyPlan {
+        let snapshot = VaultSnapshot::load(vault);
+        let registry = AlbumRegistry::from_snapshot(vault, &snapshot);
+        plan_tidy(vault, &registry, &snapshot, None).expect("plans")
+    }
+
+    #[test]
+    fn nesting_alone_is_a_change_and_is_done_once() {
+        let (_temp, vault, _env) = question_fixture(&flat_notes("dev"));
+        let report = dry_run_report(&vault, None);
+        assert_eq!(report.changes.len(), 1);
+        let change = &report.changes[0];
+        assert_eq!(change.path, PORT);
+        assert_eq!(change.after, port_record(&nested_notes("dev")));
+        assert_eq!(change_names(change), "nested 2 answer details");
+        assert_eq!(
+            change_totals(&report.changes),
+            "nested 2 answer details, restamped 0 notes, \
+             0 empty Notes sections, 0 redundant H1s"
+        );
+        let payload = report.to_json();
+        assert_eq!(payload["counts"]["answers_nested"], 2);
+        assert_eq!(payload["counts"]["changed"], 1);
+        assert_eq!(payload["changes"][0]["answers_nested"], 2);
+        assert_eq!(payload["changes"][0]["notes_restamped"], 0);
+
+        let host = || plan(&vault).verify_hosts;
+        assert!(
+            verify_clean(&vault, host()).is_err(),
+            "nothing is written yet"
+        );
+        let hosts = host();
+        fs::write(vault.join(PORT), &change.after).expect("write");
+        assert_eq!(verify_clean(&vault, hosts), Ok(()));
+        let again = dry_run_report(&vault, None);
+        assert!(again.changes.is_empty());
+        assert_eq!(again.to_json()["counts"]["answers_nested"], 0);
+        assert_eq!(
+            change_totals(&again.changes),
+            "restamped 0 notes, 0 empty Notes sections, 0 redundant H1s"
+        );
+    }
+
+    #[test]
+    fn nesting_comes_before_the_other_rules_of_the_same_pass() {
+        let later = "- 2026-12-23: Mine.\n";
+        let (_temp, vault, _env) =
+            question_fixture(&format!("{}{later}", flat_notes("dev")));
+        let record = fs::read_to_string(vault.join(PORT)).expect("read");
+        let headed =
+            record.replacen("\n## Notes", "\n# Which port?\n\n## Notes", 1);
+        fs::write(vault.join(PORT), &headed).expect("write");
+        let report = dry_run_report(&vault, None);
+        let change = &report.changes[0];
+        assert_eq!(change.before, headed);
+        assert_eq!(
+            change.after.replacen("---\n## Notes", "---\n\n## Notes", 1),
+            port_record(&format!(
+                "{}- *2026-12-23 00:00* — Mine.\n",
+                nested_notes("dev")
+            ))
+        );
+        assert_eq!(
+            change_names(change),
+            "nested 2 answer details, restamped 1 note, redundant H1"
+        );
+    }
+
+    #[test]
+    fn an_archived_question_still_finds_its_record() {
+        let (_temp, vault, _env) =
+            question_fixture(&flat_notes("done/dev_done"));
+        fs::rename(vault.join("dev.md"), vault.join("done/dev_done.md"))
+            .expect("archive");
+        let report = dry_run_report(&vault, None);
+        assert_eq!(report.changes.len(), 1);
+        assert_eq!(
+            report.changes[0].after,
+            port_record(&nested_notes("done/dev_done"))
+        );
+    }
+
+    #[test]
+    fn an_edit_of_the_task_makes_the_plan_stale() {
+        let (_temp, vault, _env) = question_fixture(&flat_notes("dev"));
+        let planned = plan(&vault);
+        assert_eq!(planned.dependencies.validate(&vault), Ok(()));
+        let task = fs::read_to_string(vault.join("dev.md")).expect("read");
+        fs::write(vault.join("dev.md"), format!("{task}- More.\n"))
+            .expect("edit");
+        assert!(planned.dependencies.validate(&vault).is_err());
+        let error = apply_and_commit(
+            &vault,
+            &ob::child_env(),
+            planned_txn(&vault, planned),
+        )
+        .expect_err("the plan is stale");
+        assert!(error.message.contains("dev.md"), "{}", error.message);
+        assert_eq!(
+            fs::read_to_string(vault.join(PORT)).expect("read"),
+            port_record(&flat_notes("dev"))
+        );
+    }
+
+    /// Whatever keeps an answer from being found, the other rules run.
+    #[test]
+    fn without_a_sure_answer_only_the_other_rules_run() {
+        let off = "types: {}\n";
+        let broken = "questions:\n  type: QUESTION\n";
+        for (name, file, old, new) in [
+            ("no task", "dev.md", "^port", "^other"),
+            ("no question", "dev.md", "QUESTION", "BUILD"),
+            ("another record", "dev.md", "[[question/port|", "[[eat/x|"),
+            (
+                "no record link",
+                "dev.md",
+                " · [[question/port|❓ record]]",
+                "",
+            ),
+            (
+                "two answers",
+                "dev.md",
+                "\t\t- Fans.\n",
+                "\t\t- Fans.\n\t- 🅰️ **ANSWER:** Another.\n",
+            ),
+            ("no such note", PORT, "[[dev#^port]]", "[[gone#^port]]"),
+            ("questions off", "../config.yml", "", off),
+            ("broken config", "../config.yml", "", broken),
+        ] {
+            let (_temp, vault, _env) = question_fixture(&flat_notes("dev"));
+            let edit = |file: &str, old: &str, new: &str| {
+                let path = vault.join(file);
+                let text = fs::read_to_string(&path).expect("read");
+                let text = match old {
+                    "" => new.to_owned(),
+                    _ => {
+                        assert!(text.contains(old), "{name}");
+                        text.replacen(old, new, 1)
+                    }
+                };
+                fs::write(path, text).expect("write");
+            };
+            edit(PORT, "\n## Notes", "\n# Which port?\n\n## Notes");
+            edit(file, old, new);
+            let report = dry_run_report(&vault, None);
+            assert!(report.failure.is_none(), "{name}");
+            assert_eq!(report.changes.len(), 1, "{name}");
+            let change = &report.changes[0];
+            assert!(change.h1_removed, "{name}");
+            assert_eq!(change.answers_nested, 0, "{name}");
+            assert!(
+                change.after.contains(&format!("\n- {AGENT}Heat.\n")),
+                "{name}: {}",
+                change.after
+            );
+        }
+    }
+
+    #[test]
+    fn only_the_selected_questions_album_is_nested() {
+        let (_temp, vault, _env) = question_fixture(&flat_notes("dev"));
+        // The same record in another album is not the one that is filed.
+        fs::write(vault.join("eat/port.md"), port_record(&flat_notes("dev")))
+            .expect("record");
+        assert!(dry_run_report(&vault, Some("eat")).changes.is_empty());
+        for selector in [None, Some("question")] {
+            let report = dry_run_report(&vault, selector);
+            let paths: Vec<&str> = report
+                .changes
+                .iter()
+                .map(|change| change.path.as_str())
+                .collect();
+            assert_eq!(paths, [PORT]);
+        }
     }
 
     fn git_head(vault: &Path) -> String {

@@ -8,12 +8,14 @@
 
 mod album;
 mod answer;
+mod answers_block;
 mod check;
 pub(crate) mod cli;
 pub(crate) mod close;
 pub(crate) mod draft;
 mod file;
 pub(crate) mod lookup;
+pub(crate) mod nest;
 mod vault;
 
 #[cfg(test)]

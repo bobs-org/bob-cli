@@ -296,6 +296,8 @@ Track bytes use LF endings, one final newline, and a final
 preceding bytes after replacing each entire wikilink or embed with `[[]]`.
 The render is deterministic and does not include a clock or host name.
 Structural `bob records tidy` changes do not make a track's rendered bytes change.
+Nesting answer details does, because a track shows the notes of its records; the
+next `bob albums sync` writes the new pages.
 
 `bob albums list` and `bob albums check` include a `tracks` object for each
 album. Its `state` is `current`, `stale`, `held`, `off`, or `empty`; `selection`
@@ -524,12 +526,32 @@ H1.
 
 ### Tidying record Notes
 
+In the album that [`questions.album`](questions.md#the-switch) names, tidy moves
+answer details beneath their `Answers [[…]]` bullet, where
+[filing](questions.md#the-record) writes them now. An older bob wrote each one
+as a first-level bullet beside it.
+
+- Only the unbroken run of bullets right below the `Answers` bullet can move.
+  The run ends at the first bullet that is not a detail, or at any other text.
+- A bullet moves only when all of it, with its lead and the rows beneath it, is
+  exactly what that bob wrote for a detail that is still on the task. Edited
+  bullets and your own notes stay where they are.
+- The record's `Answers` link must lead to a question, live or in the `done/`
+  archive, whose one answer is filed as this very record. Otherwise, or when
+  question tasks are off or their config is broken, tidy skips this rule and
+  applies the others.
+- The answer's time and name move up to the `Answers` bullet, and the details
+  drop them, when every moved detail has them, nothing was beneath that bullet
+  before, and its old time is the minute in `created`. Otherwise each bullet
+  keeps its own lead, so no time and no author is lost.
+
 In albums with `dated_notes: true`, tidy restamps valid date-colon leads on
 first-level `- ` bullets inside `## Notes` sections as
 `*YYYY-MM-DD HH:MM* — body`. A date without a time gets `00:00`. Invalid dates,
 blank bodies, nested bullets, continuation lines, other sections, fenced code,
 and albums without `dated_notes: true` stay unchanged. Tidy never invents a
-date, and it never signs: signed leads are left untouched.
+date, and it never signs: a signed lead can move up with its answer, as above,
+but it always names the same agent.
 
 An empty `## Notes` section holds only blank lines between its heading and the
 next level-1 or level-2 heading (or EOF). Any other content keeps the section:
@@ -541,9 +563,9 @@ kept. The H1 probe skips the album's walk line and nav-like `↑` lines, so an
 H1 directly below the walk line is still redundant and is stripped, leaving
 `---␤␤<walk>␤␤## Notes…`. Tidy never inserts, rewrites, or removes walk
 lines, and the blank-body collapse never fires while a walk line exists.
-`bob records tidy [TYPE]` restamps date-colon notes in dated albums, removes
-every empty `## Notes` section, and removes every redundant H1 from record
-bodies in one pass:
+`bob records tidy [TYPE]` nests the details of filed answers, restamps
+date-colon notes in dated albums, removes every empty `## Notes` section, and
+removes every redundant H1 from record bodies in one pass:
 
 ```sh
 bob records tidy -d
@@ -560,22 +582,23 @@ notes are skipped and reported in `io_errors[]`.
 
 `-d/--dry-run` prints unified diffs without taking the maintenance lock,
 writing files, running Git, or syncing the vault. A real run takes the shared
-maintenance lock, pre-syncs, guards each rewritten note by its full preimage,
-verifies that no rewritten note keeps an empty Notes section or a redundant
-H1 or date-colon note, makes one scoped `records: tidy (N notes)` commit when
+maintenance lock, pre-syncs, guards each rewritten note by its full preimage
+(and the task note that nested details were matched with), verifies that no
+rewritten note keeps a flat answer detail, an empty Notes section, a redundant
+H1, or a date-colon note, makes one scoped `records: tidy (N notes)` commit when
 any note changed, and post-syncs only when it committed. A no-op writes and
 commits nothing and skips post-sync. A preimage race fails the transaction
 with nothing written and exits 1.
 
 JSON uses schema version 1 with `command: "tidy"`,
-`counts {scanned, changed, notes_restamped, h1_removed, h1_kept}`, `changes[]`
-(`path`, `notes_removed`, `notes_restamped`, `h1_removed`, `h1_kept_reason`,
-plus `diff` on dry runs),
+`counts {scanned, changed, answers_nested, notes_restamped, h1_removed,
+h1_kept}`, `changes[]` (`path`, `answers_nested`, `notes_removed`,
+`notes_restamped`, `h1_removed`, `h1_kept_reason`, plus `diff` on dry runs),
 `kept_h1[]` (`path`, `reason` for every H1 left in place),
 `commit`, `sync`, `warnings[]`, and `io_errors[]`. `ok` is false on runtime
-or guard failure. Human output reports the number of notes restamped and
-names each note's restamps and removals, and lists kept H1s with their
-reasons. `bob nightly` runs the lock-free tidy core after `albums` and before
+or guard failure. `answers_nested` counts the direct details that moved. Human
+output reports it when it is not zero, reports the number of notes restamped,
+names what changed in each note, and lists kept H1s with their reasons. `bob nightly` runs the lock-free tidy core after `albums` and before
 the final `vault-sync`; a failure never stops that final publish.
 
 Human `list` groups albums by root with root hues, record and group counts,
@@ -1696,7 +1719,9 @@ a valid calendar date and nonblank body is rewritten to the italic lead
 plus the agent signer on agent runs);
 anything else is stamped with the write minute (plus the signer on agent
 runs). Nested bullets stay nested
-and unstamped. A whole-bold first-level container with
+and unstamped; only the details of a [filed answer](questions.md#the-record)
+carry a lead there, when their time or author is not the one above them. A
+whole-bold first-level container with
 nested bullets becomes a `##` group with the authored title preserved. Plain uppercase group bullets remain ordinary content and do not create
 groups. A note with no ordinary bullets and
 no sections contains only its walk line:
@@ -1764,8 +1789,9 @@ existing tasks: `- *2026-12-11 11:22 · 🤖 apollo.research.91.grk* — body` (
   are ignored.
 - On records, only first-level ordinary notes in `dated_notes: true` albums
   sign. Nested children, `- #Section` group children, undated albums, task Work
-  Logs, and notebooks keep today's bytes, as does `records tidy`, which never
-  signs.
+  Logs, and notebooks keep today's bytes. `records tidy` never signs either; it
+  can only move an existing lead [together with the answer it
+  signs](#tidying-record-notes).
 - On tasks, a note is signed exactly when capture stamps it. A draft that
   stamps no note never reads the agent config.
 - A note that already carries a valid italic lead — signed or not — is kept
@@ -1977,7 +2003,7 @@ the noun or folder stem, such as `restaurant` or `eat`. It is separate from
 | `bob records new TYPE TITLE` | Create one record through the same planner used by capture. |
 | `bob records reorder TYPE STEM` | Move one beat of a [prose album](#story-order) among its siblings, with `--after`, `--before`, `--first`, or `--last`. |
 | `bob records show TYPE [STEM]` | Show the schema, choice labels, defaults, and common suggested values; with STEM, read one record. |
-| `bob records tidy [TYPE]` | Restamp date-colon notes in dated albums, remove empty `## Notes` sections, and remove redundant H1s from record bodies in one guarded commit. |
+| `bob records tidy [TYPE]` | Nest the details of filed answers beneath their `Answers` bullet, restamp date-colon notes in dated albums, remove empty `## Notes` sections, and remove redundant H1s from record bodies in one guarded commit. |
 | `bob records update TYPE STEM` | Edit one existing record in place through the shared update planner, or apply a guarded JSON envelope with `-i FILE`. An envelope can also update several records of one album, and then `STEM` is optional. |
 
 Every command accepts `-f json`. The human output is intended for a terminal;
