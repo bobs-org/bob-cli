@@ -176,12 +176,26 @@ follow the existing writer rules. No metadata leaks into clean task
 descriptions or capture previews.
 
 **Counting, clearing, and storage.** Exact eligibility authorizes counting
-only for an exact due row on its rung's tier: the pre-write queue holds
-exactly one row with `entry.path === path`, `entry.line === editorLine + 1`,
-`entry.originalMarkdown === rawLine`, and PENDING for a pending lane, NEXT
-for a next lane, or ROTTEN/TICKLER for a ready lane. The sole increment
-helper is `api.freshness.keepLine(line, dateText, { counted })` with its
-valid-prior-`fresh < today` guard; Rust reads/clears/reports with no
+only for an exact due row on its rung's tier: a row of the pre-write queue
+with `entry.path === path`, `entry.originalMarkdown === rawLine`, and
+PENDING for a pending lane, NEXT for a next lane, or ROTTEN/TICKLER for a
+ready lane. Path and exact text are always required; a nearby line or a
+block ID alone never authorizes. Exactly one row must match:
+
+- A row on the editor's line (`entry.line === editorLine + 1`) wins, even
+  when the queue holds the same text on another line.
+- The queue lags a write, so an earlier answer in the note may have moved
+  the row. With no row on the editor's line, the text must match exactly
+  one queue row, and the live note must resolve that row to the editor's
+  line. A copy of the line never counts while the original is still in
+  the note.
+
+The sole increment helper is
+`api.freshness.keepLine(line, dateText, { counted })`. It guards the line
+itself, even when `counted` is true: a readable `[fresh::]` must be before
+today, and a line with no readable one (absent, or only malformed or future
+dates) counts only when its status is `[/]` or `[*]`, whose lanes are due
+without a stamp (§4). Rust reads/clears/reports with no
 increment path (the seed preserve-mode exception aside). A v5 provider
 with a missing or throwing `keepLine` fails without writing, while pre-v5
 falls back to the uncounted old stamper. The event table:
@@ -190,8 +204,11 @@ falls back to the uncounted old stamper. The event table:
   increments once in the same write, unless an active decision is required.
   The counted rung is WIP for `[/]`, Next for `[*]`, the priority level
   label for a prioritized `[ ]`, else Ready.
-- NEW, FRESH/early, Today-linked, PROJECTS rows, other excluded targets,
-  and unresolved cache matches stamp through `keepLine` uncounted and
+- The first due keep of a WIP or Next task with no readable `[fresh::]`
+  counts like any other: it asks, writes `[keeps:: 1]`, and logs. A task
+  captured or moved straight into a lane starts this way.
+- NEW (a Ready task never stamped), FRESH/early, Today-linked, PROJECTS
+  rows, other excluded targets, and unresolved cache matches stamp through `keepLine` uncounted and
   preserve the streak. Early and Today-linked WIP/Next keeps stamp quietly
   with an "early · not counted" notice: no prompt and no Rotten Log entry.
 - A repeated same-day keep preserves the streak and is byte-identical.
@@ -1582,14 +1599,15 @@ tests run them.
 | NR7 | NR6, then an unstamped `[/]` arrives at `c.md:9` | a3, b1, b5, c9, c1 | plugin |
 | NR8 | NR6, then the date or the config changes | same as a fresh build | plugin |
 
-## 10a. Keep-streak conformance vectors (K1–K13)
+## 10a. Keep-streak conformance vectors (K1–K15)
 
-D = `2026-10-08`. The machine-readable form of every vector below —
+D = `2026-10-08`. The machine-readable form of K1–K13 below —
 plus the `C` config, `D` decide, and `B` boundary vectors — is
 `tests/fixtures/freshness_keeps/vectors.json`, which both languages
 cite. Rust runs the read/reset/placement cases and has no production
 increment API; the JS side runs the increment vectors through
-`api.freshness.keepLine`.
+`api.freshness.keepLine`. K14 and K15 live only in the bob-plugins
+tests, like the other increment cases.
 
 - **K1 absent:** no `keeps` → `keeps 0`, no lints.
 - **K2 first valid:** `[fresh:: 2026-10-01] [keeps:: 2]` preserved
@@ -1627,6 +1645,15 @@ increment API; the JS side runs the increment vectors through
 - **K13 exact keys:** similarly named keys (`keep`, `Keep`,
   `keepsx`) are not `keeps`; the key match is exact and
   case-sensitive. Readers accept bracket and paren field syntax.
+- **K14 moved row:** a due row whose queue line number is stale still
+  counts exactly once when its path and exact text match one queue row
+  and the live note holds that text only on the kept line. Edited text,
+  a copy of the line, and two matching rows elsewhere stamp uncounted.
+- **K15 unstamped lanes:** a counted keep of `- [/] #task A` or
+  `- [*] #task A` writes `[fresh:: 2026-10-08] [keeps:: 1]`, also when
+  its only stamps are malformed or future; `- [ ] #task A` writes only
+  `[fresh:: 2026-10-08]`. An uncounted keep adds no `keeps`, and a
+  second same-day keep is byte-identical.
 
 Config vectors C1–C13 pin `decay` normalization (absent, null,
 `true`, `{}`, `false`, `keeps: 0`, fixed `enter`, and each invalid
@@ -2088,6 +2115,10 @@ There is no freshness trial: no ritual change, release, or tuning waits on a tri
   answers stay the same. bob-ledger-tools 1.213.0 (freshness namespace v16,
   `inReviewTier`) shows the group in Obsidian, and bob-navigation-hotkeys 2.131.0
   walks it.
+- 2026-12-26: every due keep asks. A row that an earlier answer moved in the same
+  note still counts or opens its decay card (bob-navigation-hotkeys 2.136.1), and
+  the first due keep of an unstamped WIP or Next task counts (bob-ledger-tools
+  1.217.1). Silent stamps from before are not repaired.
 
 ## 14. Keep-streak rollout, rollback, and calibration
 

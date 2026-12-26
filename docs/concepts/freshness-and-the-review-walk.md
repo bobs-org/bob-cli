@@ -57,11 +57,11 @@ Detailed eligibility, intervals, and comparators live in the freshness contract.
 
 The human choices are small: confirm, change, defer, link, release, complete, or drop. Ordinary resolving answers on the row the walk just landed on advance the walk exactly once to the next remaining review item: closing the task, consuming its link, releasing it, or resolving it through a Task Card commit. A task move follows the moved task to its destination note and parks the walk, so the next step resumes at the moved row's walk neighbour. Alt+F confirms without advancing and is the stay answer.
 
-Repeated unchanged keeps on a due Ready row can prompt an explicit approved decision — choices such as doing it less often, rewording, dropping, or keeping anyway — through the existing schedule and log writers. The prompt is never automatic decay: nothing changes until a choice is approved, and a keep on an unblock tickler leaves the streak unchanged. Exact keep counting and card behavior belong in the contract.
+Keeping a due task unchanged is a small decision, so Bob asks for the reason. A due keep on a WIP (`[/]`), Next (`[*]`), or Ready task asks why it should stay where it is and records the answer — or `🤷 no reason given` for a blank Enter — as a dated entry under the task's `🥀 **ROTTEN LOG**` child, in the same write as the stamp. The entry names the rung and the streak, as in `kept 2× in Next`. Esc writes nothing. The entry count is display-only history: it never resets like the keep streak, and nothing reads it to change decay, lanes, or schedule.
 
-A counted keep asks "Why keep it as written?" and records the answer — or `🤷 no reason given` for a blank Enter — as a dated entry under the task's `🥀 **ROTTEN LOG**` child, in the same write as the stamp. The entry count is display-only history: it never resets like the keep streak, and nothing reads it to change decay, lanes, or schedule. Esc writes nothing.
+Each rung allows a set number of due keeps in a row. The next one opens a decision card instead of stamping: step the task one rung down (WIP to Next to Ready, then down the priority levels), let it stay and restart the count, reword it, or drop it. Nothing decays on its own; the task changes only when you choose.
 
-Marking a Next (`[*]`) task fresh also asks why it stays in Next, including when the task is early. A typed reason adds `· kept in Next`; a blank Enter writes no entry and never changes `[keeps::]`. Pending asks for a Work Log summary instead.
+Some keeps only stamp, with no question and no count: a NEW task, a task that is not due yet, a WIP or Next task linked under today's open Pomodoro, and a second keep on the same day. A keep on an unblock tickler also leaves the streak unchanged. A WIP or Next task that was never stamped is not NEW, so its first due keep asks. Exact keep counting and card behavior belong in the [freshness contract](../freshness.md#2a-keep-streaks-and-task-decay).
 
 ## Related
 
