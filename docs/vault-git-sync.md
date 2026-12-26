@@ -375,8 +375,12 @@ step 4 everything is written directly, as before.
 5. Claim a task or file a reference on a server. After the Mac's next sync its change is in
    the note, in a commit that starts with `queue(`, and `pending` is 0 everywhere.
 
+A claim lands on a task that was edited meanwhile once the enrolled machine lists `claim_task`
+with version 2. No setting is needed for that.
+
 To turn it off, remove `notes.servers` on every machine. Nothing new is queued then, and the
-enrolled Mac still makes what is on its way. Do that also before
+enrolled Mac still makes what is on its way. Servers then write claims straight into the notes
+again. Do that also before
 [going back to an older Bob](#going-back-to-an-older-bob).
 
 ### How a change is made
@@ -819,6 +823,9 @@ could not be merged by block, a completed interrupted fast-forward, changes made
 [note queue](#note-queue), and what a push retry fetches. This holds for the syncs that
 other commands such as `bob nightly` run. A merge that is refused brings nothing in and
 touches nothing.
+
+The file has no switch, because a touch does nothing by itself. To stop a program from acting
+on it, turn off that program's trigger. In sase-bob this is the `dispatch_lane` job.
 
 Only machines listed in [`agents.machines`](agents.md#writer-pin) touch the file. A
 failure prints a warning that starts with `agent task marker:` and never fails the sync.

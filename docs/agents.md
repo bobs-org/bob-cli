@@ -169,6 +169,15 @@ the bead was not allowed to show:
 | `store_unknown` | The host cannot tell who can read the bead store | Fix the store's settings on the host |
 | `task_unavailable` | The task is gone, or its block ID is not unique | Restore the task or its ID |
 
+Marking the task done tells its agent so and stops nothing. The bead keeps the
+text it had, and this counts neither as a change that was sent nor as one that was
+missed. A change to the lane, a date, the priority, or a log alone sends nothing.
+
+The dispatch host has the switch, and it is off by default. In sase-bob it is
+`live_updates.enabled`, and "Turning fast starts and live updates on" in its
+dispatch documentation has the order and the way back. With it off, no note gets
+these keys, and those that a note has stay as they are.
+
 ## States {#states}
 
 All twelve state words are reserved:

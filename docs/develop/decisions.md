@@ -5155,6 +5155,53 @@ Superseded in part: a question no longer needs a topic to close, and records hav
 answer files under its task's root, and a complete question files on a bare close; see
 [Question Answers File Under Their Task's Root](#question-answers-file-under-their-root).
 
+## Queued Claims Land On Edited Tasks {#queued-claims-land-on-edited-tasks}
+
+**Status:** Accepted
+
+A queued claim goes onto its task as it is by then, whatever was edited; anchors and refusals are still held when the task asks for something else.
+
+**Applies to.** The note queue in bob-cli: `claim_task`, `anchor_task`, and `refuse_task`, as
+servers queue them and the enrolled machine makes them.
+
+**Claim.**
+
+1. **A version 2 claim does not compare the task's text.** It adds its link, lane, and pickup
+   row to the task as it is now. Every edited word stays, and nothing is asked.
+2. **It keeps every other check.** The block ID is unique. The task is open and still belongs to
+   that server. No other agent was linked meanwhile. The agent note is about this request. If
+   one fails, the claim is held as a conflict.
+3. **Anchors and refusals stay strict.** Either is held when the task asks for something else.
+4. **The version follows the enrolled machine.** A server queues the newest version that machine
+   can make, and never writes directly because of an old Bob there. Version 1 still compares the
+   text. Both versions share one event ID, so a retry after an update queues nothing new.
+
+**Why.** The server cannot see an edit that is still on the Mac, so a claim often arrives at a
+task that has changed, and a faster start makes that more likely. The agent is already running
+by then, and [Task Text Stays Live On Its Bead](#task-text-stays-live-on-its-bead) brings it the edit, so there is
+nothing to ask. An anchor gives a task its first block ID. Until then its text is all that tells
+it from an equal task, and a wrong guess would link the agent to the wrong one. A refusal
+answers what the task asked for, and an edit may be the fix. Rejected alternatives:
+
+- **Keep holding edited tasks.** Each late edit would become a red conflict about a link.
+- **Skip the claim on an edited task.** The server learns of the edit only after it has claimed.
+- **Relax anchors too,** or **create block IDs on the Mac.** 58 of 61 tasks already had one.
+- **Change version 1 in place.** An older Bob would read the same record differently.
+
+**Cost.** The enrolled machine has two versions to make, and what a claim recorded as the task's
+text may no longer be there. So sync recognizes a claim by its link and pickup row.
+
+**Reopens when.** A claim lands on a task that Bryan had turned into something else, or live
+updates are switched off for good.
+
+Evidence: `research:202612/bob_task_live_updates/bob_task_live_updates__final.md` "Conflicts";
+approved plan `plan:202612/bob_task_live_updates.md` (epic `bob-cli-16u.1`,
+`claim_record = yes`); bob-cli `6dead4faf`; `docs/vault-git-sync.md` "Queue records";
+`src/native/note_queue/dispatch.rs`; `tests/cli/agents_queue.rs`.
+
+Refines [Servers Queue Note Writes](#servers-queue-note-writes): a claim on an edited task is a change that can be
+made safely. Everything else in that record stands.
+
 ## READY Is Freshness-Gated With NEW and ROTTEN Review {#ready-is-freshness-gated}
 
 **Status:** Superseded in part by [Note Ready Cap Counts The Lane](#note-ready-cap-counts-the-lane), [Review Walk Is Tiered With Daily Lane Review](#review-walk-is-tiered), [Rotten Keeps Decay Through The Priority Ladder](#rotten-keeps-use-priority-decay), [Unblocked Tasks Resurface As Ticklers](#unblocked-tasks-resurface-as-ticklers)
@@ -8299,6 +8346,68 @@ recent unconfigured tags as targets, or tags on existing tasks.
 `docs/capture.md` "Tag expansion"; the `bob-cli-yz.5` expansion commit.
 
 Superseded in part by [Capture Tags Existing Tasks](#capture-tags-existing-tasks): on a marker-only explicit @route+id existing-task tag edit, expanding the first tag transitions the reparse mode from task_toggle to task_tag rather than keeping task_toggle.
+
+## Task Text Stays Live On Its Bead {#task-text-stays-live-on-its-bead}
+
+**Status:** Accepted
+
+While a run works, every change to what its Bob task asks for replaces the text on the bead and reminds the agent once; lanes, dates, logs, and links do not.
+
+**Applies to.** sase-bob's `updates` stage and its short lane; the `task_changes_*` keys that
+bob-cli stores on agent notes; the pencil on agent chips in bob-plugins.
+
+**Claim.**
+
+1. **What the task asks for reaches the bead.** From the draft until the run returns, the
+   machine that owns the request keeps the bead's Bob Task text equal to the task:
+
+   | Bryan changes | Bead text | Agent reminded |
+   | --- | --- | --- |
+   | Title, requirements, notes, checklists, code, subtasks | yes | yes |
+   | A picture or file | yes, uploaded as at dispatch | yes |
+   | Task marked done | no | once, and never stopped |
+   | Task canceled | no | its agents are stopped |
+   | Due date, priority, schedule, tags, the note it lives in | with the next real change | no |
+   | A note signed by one of the bead's own agents | yes | no |
+   | Logs, agent links, block ID, a question's answer | never | no |
+   | A link to another task | through the hourly check for late links | no |
+   | `agent_instructions` on a parent note | no | no |
+
+2. **The bead is the memory.** The bridge compares the task with the text on the bead. Its
+   ledger keeps digests, times, and counts, never vault text.
+3. **One commit, one reminder.** The new text and a note with the differences go in together.
+   Before the launch there is no note. The open epic that a plan became gets the same note.
+4. **Every write repeats the privacy checks of a dispatch.** If one fails, the bead stays as it
+   is and the agent note says why, as a code. A public bead needs no new approval.
+5. **A returned run is finished.** What it did not read is counted once as missed. Later edits
+   belong to the next run. A changed `sase` block also waits for the next run.
+
+**Why.** 15 of 72 dispatched tasks changed while their agent was running, and none of those
+changes reached the bead. The other changes stay out because Bob itself edits lanes, logs, and
+freshness, and an agent that is stopped for those learns to skim. Rejected alternatives:
+
+- **Replace the text without a note.** The agent would only read "task type fields edited".
+- **Send changed parent instructions.** One edit to an area note would stop every agent under it.
+- **Let the agent read the live task with `bob query`.** It depends on the agent remembering, and
+  the bead stays wrong for everyone else.
+- **Ask before each update of a public bead.** 71 of 76 beads were public.
+- **Fail a run that ignores a change.** SASE logs this for now. That log should be read first.
+
+**Cost.** A line that was sent to a public bead stays in its Git history after Bryan removes it.
+A new kind of row in a task needs a place in this table, and a changed renderer needs a new
+`RENDERER_VERSION`, or every bead looks edited.
+
+**Reopens when.** Agents skim the notes because too many are about nothing, private text reaches
+a bead, or the log shows agents that finish without reading a change.
+
+Evidence: `research:202612/bob_task_live_updates/bob_task_live_updates__final.md`; approved plan
+`plan:202612/bob_task_live_updates.md` (epic `bob-cli-16u.1`, `edits_record = yes`,
+`public_updates = yes`, `done_reminds = yes`, `fail_ignored = no`); sase-bob `b9adde4`,
+`ad88d43`, and `880bed8`; sase `8c7b76c3d3`; bob-cli `ba39a3ba3`; "Live updates"
+in sase-bob's dispatch documentation, and its `tests/e2e/test_real_sase_live.py`.
+
+Follows [Machine Owns Agent Request](#machine-owns-agent-request) for who may write, and
+[Review Is Read From The Agent](#review-is-read-from-the-agent) for when a run has returned.
 
 ## Task TODOs Ask But Never Block {#task-todos-ask-but-never-block}
 
