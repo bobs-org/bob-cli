@@ -109,8 +109,8 @@ strand inherits no `type:` of its own and never inlines into `AGENTS.md`.
 - Description: Accepted architecture and policy decisions for bob-cli, bob-plugins, Bob
   Mac Capture, and the Bob vault — the choice, its rejected alternatives, and what would
   reopen it.
-- Lines: 751
-- Approx. tokens: 13358
+- Lines: 756
+- Approx. tokens: 13434
 
 ### `sase/memory/glossary.md`
 
@@ -160,8 +160,8 @@ strand inherits no `type:` of its own and never inlines into `AGENTS.md`.
   types and tiers, the status lifecycle agents must never hand-edit, task-bead triage,
   phase-bead description prefixes, and non-cascading close, resolution, and note
   semantics.
-- Lines: 157
-- Approx. tokens: 2136
+- Lines: 160
+- Approx. tokens: 2192
 
 ### `sase/memory/sase_sizes.md`
 
@@ -178,8 +178,8 @@ strand inherits no `type:` of its own and never inlines into `AGENTS.md`.
 - Core notes: 2
 - Reference notes: 5
 - Web descriptor notes: 3
-- Total lines: 1323
-- Total approx. tokens: 20757
+- Total lines: 1331
+- Total approx. tokens: 20889
 
 ## Commands
 

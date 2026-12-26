@@ -9,7 +9,7 @@ Browse.
 | Group | Badges, left to right | Purpose |
 | --- | --- | --- |
 | Review | NEW · ROTTEN · CROWDED | Intake, aging work, crowded notes |
-| Work | TODAY · REVIEW · PENDING · NEXT · READY | Today's plan, agent results waiting on you, and the actionable lanes |
+| Work | TODAY · REVIEW · WIP · NEXT · READY | Today's plan, agent results waiting on you, and the actionable lanes |
 | Browse | PROJECTS · REFERENCES · BLOCKED · STATS ↗ | Open supporting collection and task pages |
 
 Grouping is navigation only. It never changes the freshness walk, lane
@@ -18,8 +18,9 @@ is not the freshness PROJECTS tier.
 
 ## Work badge colors
 
-TODAY, REVIEW, PENDING, NEXT, and READY use the same count-to-limit colors in daily `bob-plan`
-blocks and on `dash.md`. Counts and limits use exact integer comparisons, never rounded
+TODAY, REVIEW, WIP, NEXT, and READY use the same count-to-limit colors in daily `bob-plan`
+blocks and on `dash.md`. WIP is the badge of the PENDING lane: the short name helps the
+daily badges fit on one line, and the badge still opens `dash#PENDING Tasks`. Counts and limits use exact integer comparisons, never rounded
 displayed percentages. For an available nonnegative integer count `n` and positive
 integer limit `L`, the colors are:
 
@@ -50,9 +51,9 @@ marks a lane that is exactly full, and no other Bob chip uses that hue.
 failed, or is asking you something. PENDING holds the rest, so no task is in both. REVIEW
 in the Work row is a lane, while the Review row is about task freshness.
 
-Daily `bob-plan` REVIEW/PENDING/NEXT/READY badges use the same live section counts and colors,
+Daily `bob-plan` REVIEW/WIP/NEXT/READY badges use the same live section counts and colors,
 including on older daily notes; older notes retain their own TODAY ledger but use current
-live REVIEW/PENDING/NEXT/READY counts. CLI warnings and navigation notices continue to check
+live REVIEW/WIP/NEXT/READY counts. CLI warnings and navigation notices continue to check
 the whole lane, including TODAY, while daily `bob-plan` cap lint lines follow the
 displayed section counts. An unavailable count remains `–` with neutral styling
 and unavailable accessibility text; it is never converted into numeric zero. Missing
@@ -72,7 +73,7 @@ uses the same informational accent as PROJECTS and REFERENCES regardless of its 
 
 The REVIEW badge opens `dash#REVIEW Tasks`. `dash.md` is your own vault note and does not
 ship with Bob, so add that section by hand with the three edits below. Until then the
-dashboard lists returned tasks under PENDING, while the daily REVIEW and PENDING badges
+dashboard lists returned tasks under PENDING, while the daily REVIEW and WIP badges
 already count them apart.
 
 **1. Add the badge.** In the script at the top of `dash.md`, find
@@ -103,7 +104,7 @@ right after `status.type is IN_PROGRESS`:
 filter by function globalThis.app?.plugins?.plugins?.["bob-ledger-tools"]?.api?.isInReview?.(task) !== true
 ```
 
-The Work row then shows REVIEW between TODAY and PENDING, and no In Progress task is
+The Work row then shows REVIEW between TODAY and WIP, and no In Progress task is
 listed in more than one of the three sections.
 
 The edits do no harm with a `bob-ledger-tools` older than 1.210.0, which has no

@@ -4485,6 +4485,37 @@ Evidence: `plan:202611/gcal_past_day_close.md`; `docs/gcal.md` § Sync;
 
 [Event Task](../reference/glossary.md#event-task)
 
+## The PENDING Badge Says WIP {#pending-badge-says-wip}
+
+**Status:** Accepted
+
+The PENDING lane's badge in daily `bob-plan` blocks and on `dash.md` is labelled WIP; the lane, its walk group, its `PENDING Tasks` section, and every machine name stay PENDING.
+
+**Applies to.** The bob-ledger-tools lane badges in daily `bob-plan` blocks and on
+`dash.md`, and the text of a `bob-plan` block that names a badge: tooltips, accessible
+labels, and cap warnings.
+
+**Claim.**
+
+1. **Only the badge is renamed.** It reads `WIP n/cap`. The lane is still PENDING in
+   `bob plan`, the `]s` walk, notices, the Task Card chip, config keys, and JSON.
+2. **The link keeps its target.** The badge opens `dash#PENDING Tasks`, a heading in
+   Bryan's vault, so a badge's label never builds its link.
+
+**Why.** Bryan asked for the shorter name so that the row of daily badges is less likely
+to wrap. WIP was already the walker footer's label for this lane.
+
+**Cost.** One lane has two names on screen, and `bob plan` words its cap warning
+differently from the block.
+
+Evidence: bead `bob-cli-17s`; "Work badge colors" in `docs/dashboard.md`;
+`DASHBOARD_LANES` in bob-ledger-tools.
+
+**Reopens when.** The two names confuse Bryan, or he wants the whole lane called WIP.
+
+Partly supersedes [Next And Pending Are Sticky Lanes; Only Blocked Is Derived](#task-lanes-are-sticky): claim 8's "only dash and chip labels
+say PENDING" no longer covers the badges.
+
 ## Placement Facts Live On The Record {#placement-facts-live-on-the-record}
 
 **Status:** Accepted
@@ -7767,7 +7798,7 @@ prerequisites instead of raising them
 
 ## Next And Pending Are Sticky Lanes; Only Blocked Is Derived {#task-lanes-are-sticky}
 
-**Status:** Superseded in part by [Projects Block Their Tasks From The ^prj Line](#projects-block-from-prj-line), [Task Decay Is One Ladder](#task-decay-is-one-ladder), [Review Is Read From The Agent](#review-is-read-from-the-agent)
+**Status:** Superseded in part by [Projects Block Their Tasks From The ^prj Line](#projects-block-from-prj-line), [Task Decay Is One Ladder](#task-decay-is-one-ladder), [Review Is Read From The Agent](#review-is-read-from-the-agent), [The PENDING Badge Says WIP](#pending-badge-says-wip)
 
 Linking raises Ready to Next and an =x close sets In Progress (PENDING); no unlink, hooks run, or capture drop lowers them; only Alt+N release returns a task to Ready; Blocked stays derived.
 
@@ -7833,6 +7864,9 @@ of age-based Next decay — consent-based ladder steps are not age-based — see
 Superseded in part: claim 8's labels no longer call every `[/]` task PENDING; one whose
 agent waits on Bryan is labelled REVIEW, and its symbol, name, and type stay — see
 [Review Is Read From The Agent](#review-is-read-from-the-agent).
+
+Superseded in part: claim 8's dash and `bob-plan` badges now say WIP; the lane and its
+`PENDING Tasks` section keep their name — see [The PENDING Badge Says WIP](#pending-badge-says-wip).
 
 ## Task Lines Carry Their Birth And Close Minutes {#task-lines-carry-birth-and-close-minutes}
 

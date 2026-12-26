@@ -16,6 +16,7 @@ metadata:
     - decisions/projects-block-from-prj-line
     - decisions/task-decay-is-one-ladder
     - decisions/review-is-read-from-the-agent
+    - decisions:pending-badge-says-wip
 ---
 
 **Applies to.** bob-cli, bob-plugins, Bob Mac Capture, vault.
@@ -80,3 +81,6 @@ of age-based Next decay — consent-based ladder steps are not age-based — see
 Superseded in part: claim 8's labels no longer call every `[/]` task PENDING; one whose
 agent waits on Bryan is labelled REVIEW, and its symbol, name, and type stay — see
 [[decisions/review-is-read-from-the-agent]].
+
+Superseded in part: claim 8's dash and `bob-plan` badges now say WIP; the lane and its
+`PENDING Tasks` section keep their name — see [[decisions:pending-badge-says-wip]].
