@@ -27,7 +27,7 @@ unknown alphabetic options fail. `--` makes `-o` and `--flag` text.
 | [`@dir/` / `@dir/^stem` / `@dir/stem`](#record-notes) | Record create, explicit stem, or update |
 | [`@route#Section` / `@route#section^id`](#at-route-section) | Bullet under a matching/new heading |
 | [Notebook `@route`, `@route#section`, `@route^id`, `@route+id`](../notebooks.md#capture) | Notebook note, section, ID, or child |
-| [`@route#`](#at-route-any-section) | Bullet under any non-`Tasks` heading |
+| [`@route#`](#at-route-any-section) | Bullet under the first eligible heading |
 | [`@route^block-id`](#at-route-caret) | New task with explicit block ID |
 | [whole-draft `@route^block-id`](#at-route-caret-goto) | **Go To:** open the block in Obsidian |
 | [`@route:block-id`](#at-route-colon) | New Next task and Pomodoro Task Link |
@@ -45,7 +45,7 @@ unknown alphabetic options fail. `--` makes `-o` and `--flag` text.
 | [`*query`](#star-picker) | **Picker:** choose a blocked task |
 | [`^route:block-id *note:id`](#star-existing) | Existing owner blocks an existing task |
 | [`~note:block-id`](#tilde-link) | This task links to that task, with an optional label |
-| [`~note:block-id\|\|label`](#tilde-link) | Same link; hide this one-off label after capture |
+| [~note:block-id\|\|label](#tilde-link) | Hide a one-off label after capture |
 | [`~~note:block-id`](#tilde-tilde-link) | That task links to this task, with an optional label |
 | [`^route:block-id ~note:id`](#tilde-existing) | Relate an existing owner |
 | [`!` / `!query`](#bang-picker) | **Picker:** choose a task to complete |
@@ -112,7 +112,7 @@ Draft-local targets (`&-` / `&^id`, `*-` / `*^id`, `~-` / `~^id`, `~~-` / `~~^id
 | `*` | `*note:id`, `x*`, `=*source` | Block task, park links, or merge sessions |
 | `/` | `=/base#type` | Split a merged session |
 | `*` | Line-initial bare `*` | Markdown bullet, not a blocked-task marker |
-| `~` | `~note:id\|label`, `~note:id\|\|label`, `x~`, `=~` | Relation label or drop links on close/start |
+| `~` | [`~note:id`](#tilde-link), `x~`, `=~` | Link tasks or drop links on close/start |
 | `~` | `~/path`, `~5m`, mid-line `~x:y` | Not relation syntax |
 | `~~` | `~~note:id`; `~~old~~` | Reverse relation; strikethrough |
 | `!` | `!note:id`, `x!`, `x=E!` | Complete task/links or permit closed-edge repair |
@@ -258,7 +258,9 @@ Contract: [Global destination declaration](../capture.md#global-destination-decl
 
 ### `@route#Section` / `@route#section^id` {#at-route-section}
 
-Bullet under a matching non-`Tasks` heading, or a new final one. Append `^id`
+Matches by prefix or slug, normally appending missing sections as H2s.
+Inserts after the last top-level bullet and its continuation, before subheadings.
+Quotes preserve spelling. A trailing `^id` names the bullet
 (`#"Title^lit"` keeps the caret).
 
 ```bash
@@ -270,7 +272,9 @@ Contract: [Section bullets](../capture.md#section-bullets).
 
 ### `@route#` {#at-route-any-section}
 
-Same, under any heading except `Tasks` and status groups.
+Uses the first eligible H2–H6, then falls back to H1. With none, Bob files
+above the first heading, after frontmatter. Both forms skip `Tasks`, its
+[status groups](../task-status-hooks.md#status-grouping) and generated catalogs.
 
 ```bash
 bob capture 'Remember the timeout @notes#'
@@ -741,68 +745,63 @@ Contract: [Relating existing tasks](../capture.md#relating-existing-tasks).
 
 ### `~note:block-id[|"label"]` {#tilde-link}
 
-The captured or selected task links to `note.md`'s `^block-id` task,
-optionally labelled. Nested notes use
-`~projects/foo:bar`; notes with spaces use `~"Shopping List":bar`;
-labels use `~note:id|see` or `~note:id|"follow-up of"`. Quote `~` on
-the shell. The target may be open, closed, in any active note, a daily
-note, or `done/` (a mirror is skipped for archived and previous-daily
-targets). The source owns the LINKS entry.
-Configured cancel, complete, or merge labels also act on that source;
-other labels record the link. Successor labels can offer the source when
-a Bob action parks or completes the target; adding a link after that event
-does not offer it. See [relation effects](configuration.md#relations).
-A new label needs [a description](../task-relations.md#rv11-describing-a-label) first.
-`~note:block-id||label` needs none, and hides its one-off label from suggestions after
-capture succeeds.
-Three pipes fail: `use || to hide a label, | to name one`.
+The captured or selected task stores a LINKS entry pointing to an open or closed task.
+Bob skips mirrors in `done/` and past daily notes. Nested paths use
+`~projects/foo:bar`, spaces use `~"Shopping List":bar`. Quote shell drafts.
 
-The label pipe attaches directly to the target. Editor
-[`capture-rewrite`](../capture.md#bob-capture-rewrite) with `--cursor`
-attaches a spaced pipe across spaces or tabs (`~note:id |` → `~note:id|`,
-`~note:id ||` → `~note:id||`); plain `bob capture` input applies no
-rewrites. `Task =`/`~=`/`~~=` become `Task ~`/`~~`/`~`; after a complete
-target a glued `~` or `=` flips direction, after a label only `~` flips,
-and the label stays unchanged.
+- `~note:block-id` makes a plain link.
+- `~note:id|see` or `~note:id|"follow-up of"` adds a label. New labels require
+  [descriptions](../task-relations.md#rv11-describing-a-label) even in previews.
+  A missing description only warns for visible labels already used or configured.
+- `~note:block-id||label` skips the description check for that label throughout
+  the draft and hides it from suggestions after success.
+
+Three pipes fail. [Configured effects](configuration.md#relations) apply
+even to hidden labels. They can cancel, complete or merge the source.
+Successor offers require the link to exist when Bob parks or completes the target.
+
+Pipes must touch the target. In editors,
+[`capture-rewrite --cursor`](../capture.md#bob-capture-rewrite) removes
+intervening spaces or tabs and rewrites `Task =`/`~=`/`~~=` to
+`Task ~`/`~~`/`~`. A trailing `~` flips direction, preserving the label.
+An attached `=` flips only an unlabelled target.
 
 ```bash
-bob capture 'Fix flaky capture retries ~sase:retry-design|see'
-bob capture 'Fix trip ~work:foo||prompted-by'
+bob capture --dry-run 'Buy seeds ~seedlings:prj||"for project"'
 ```
 
 ```text { .no-copy title="Output" }
-✓ captured  mac_inbox.md
-  🪢 links to "Design a retry policy" · see   sase.md ^retry-design  [ ] Ready
+[dry-run] ok would capture  mac_inbox.md
+  - [ ] #task Buy seeds [created_at:: 2026-10-20T12:00] [created::2026-10-20] ^buy-seeds
+  🪢 would link to "#prj Raise healthy seedlings for the garden" · for project   Projects/seedlings.md ^prj
+  🪢 hides "for project" from suggestions (0 links)
 ```
 
-A selected `~note:block-id` with no owner is incomplete
-(`dependency_target`). A bare `~` / `~query` / `~note:` needs `relation_target`; a
-label position (`~note:id|`, `~note:id||`) needs `relation_label`.
+For either direction, an unfinished target needs `relation_target`, a trailing
+pipe or pair needs `relation_label`, and a complete target alone needs
+`dependency_target` (the owner).
 
 Contract: [Linking tasks with '~' and '~~'](../capture.md#linking-tasks).
 
 ### `~~note:block-id[|"label"]` {#tilde-tilde-link}
 
-The named task links to the captured (or explicitly selected) task.
-The captured task is the target, so it is always minted; the named
-task's LINKS line must be editable (the same refusal set as `*`: daily
-notes, `done/`, `_templates`, `_generated`, `_conflicts`,
-dot-directories, fenced code).
+The named task links to the captured or selected task, which gets a block ID.
+The source must be editable. Daily notes, `done/`, `_templates`, `_generated`,
+`_conflicts`, dot-directories and fenced code are excluded.
 
 ```bash
-bob capture 'Write the outline ~~sase_blog:prj|"next step"'
+bob capture --dry-run 'Buy seeds ~~seedlings:prj'
 ```
 
 Contract: [Linking tasks with '~' and '~~'](../capture.md#linking-tasks).
 
 ### `^route:block-id ~note:id` {#tilde-existing}
 
-Relate an existing owner. `^route:id` is a bare owner alias here and
-does not create a Pomodoro link. `~note:id ^route:block-id` and
-`^route:block-id ~~note:id` are the same family.
+Names an existing owner without a Pomodoro link. Either token can come
+first. `~~` reverses direction.
 
 ```bash
-bob capture '^bob:fix-retries ~sase:retry-design|see'
+bob capture '^bob:fix-retries ~sase:retry-design'
 ```
 
 Contract: [Linking tasks with '~' and '~~'](../capture.md#linking-tasks).
@@ -1369,20 +1368,17 @@ targets  @work+one · @work+two
 
 ### `>` transfer {#transfer}
 
-Quote the draft to prevent shell redirection. Merges cancel source tasks.
-Sections, records and notebooks receive reference links and leave
-[reading tasks](../task-merge.md#readings) unchanged.
+Quote drafts to prevent shell redirection. Moves preserve tasks.
+Merges copy contents and cancel sources. For [readings](../task-merge.md#readings),
+sections, records and notebooks receive links and the tasks stay intact.
+Sources need block IDs.
+[`bob task merge`](../task-merge.md#no-id) also accepts keys for note destinations.
 
 ```bash
-bob capture '@inbox+bench @work+pgdump > @db'
-bob capture '@inbox+bench @work+pgdump > @db+upgrade'
-bob capture '@inbox+bench > @db+upgrade#future-work'
-bob capture '@mac_inbox+ws-proto > @dev#future-work'
-```
-
-```text { .no-copy title="Output" }
-↪ Moved 2 tasks into db.md › Tasks
-⤵ merged 2 tasks into “Upgrade Postgres to 17” · db.md
+bob capture --dry-run '@inbox+bench @work+pgdump > @db'
+bob capture --dry-run '@inbox+bench @work+pgdump > @db+upgrade'
+bob capture --dry-run '@inbox+bench > @db+upgrade#future-work'
+bob capture --dry-run '@inbox+bench > @dev#"PostgreSQL ideas"'
 ```
 
 ```text { .no-copy title="Shapes" }

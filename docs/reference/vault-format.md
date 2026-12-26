@@ -106,12 +106,10 @@ Edit the human-owned inputs. Reconciliation and capture project the rest.
 | `type` | `[type:: NAME]` or `(type:: NAME)` | Overrides inheritance. Bob also reads `theme` in either form. Duplicate or invalid fields restore inheritance and show `repair`. Closed tasks retain the field. |
 | `root` | `[root:: NOTE]` or `(root:: NOTE)` | Attributes work as if the task lived in NOTE, even after closure. Stats ignores and flags duplicate or invalid fields and missing, ambiguous or unfiled targets. A subproject still counts under its root and triggers a warning. |
 
-Exact `#awaiting_reply` is the Gmail reply-hold tag. Near-misses such as
-`#awaiting_reply_old` never count. Bob inserts it after `#task`, or after
-`#prj_is_blocked` when that token is present. While it is present, Gmail
-owns the sole `[scheduled::]` field as the nudge date. Between counted
-messages the line is Bryan's; reconcile never reasserts the tag or that
-date. See [Watch](../gmail.md#watch) and
+Gmail's reply hold requires the exact tag `#awaiting_reply`. Bob inserts it
+after `#prj_is_blocked` if present or after `#task` otherwise. During the hold,
+Gmail uses the sole `[scheduled::]` field for the nudge date. Reconcile
+leaves manual edits to both intact. See [Watch](../gmail.md#watch) and
 [Awaiting A Gmail Reply Is A Tagged Schedule Hold](../develop/decisions.md#gmail-reply-wait-is-a-tagged-hold).
 
 Session duration (`[t:: 15m]`) belongs on the Pomodoro row.
@@ -141,27 +139,26 @@ Writer form: `⛓️` (U+26D3 U+FE0F), space, `**DEPENDS ON:**`, space, then
 plain Task Links joined by ` • `. No aliases, embeds, or strikes. An empty
 list deletes the line and the field.
 
-Relations: authored `LINKS`, generated `LINKED FROM`:
+Bob generates `LINKED FROM` from the source task's `LINKS` line.
 
 ```markdown
 - [ ] #task Fix flaky capture retries ^fix-retries
-	- 🪢 **LINKS:** follow-up of [[done/bob_done#^capture-star]] • [[sase#^retry-design]]
+	- 🪢 **LINKS:** follow-up of [[#^retry-design]]
 - [ ] #task Design a retry policy ^retry-design
 	- 🪢 **LINKED FROM:** [[#^fix-retries]] (follow-up of)
 ```
 
-Writer form: `🪢` (U+1FAA2, no VS16), space, `**LINKS:**` or
-`**LINKED FROM:**`, space, then entries joined by ` • `. A LINKS entry
-is an optional label plus a block link to a task
-(`[<label> ][[note#^id]]`); a LINKED FROM entry appends the label in
-parentheses (`[[note#^id]] (<label>)`). An empty list deletes the line.
-Relations never block or count as Pomodoro Task Links. Committing configured
-labels cancels or completes their source, or merges it into the target.
+Bob writes `🪢` (U+1FAA2 without VS16), a space, `**LINKS:**` or
+`**LINKED FROM:**`, another space and entries joined by ` • `. Optional
+labels precede outgoing links and follow incoming links in parentheses.
+Empty lists remove the line. Relations neither block nor count as Pomodoro
+Task Links. [Configured labels](configuration.md#relations) can cancel,
+complete or merge the source.
 
 Other managed children include `❌ **CANCEL LOG**`,
 `🅰️ **ANSWER:**` ([one answer per question](../questions.md)),
 `🧱 **BLOCKS:**`, frozen `🧱 **MOVED:**`, legacy `🧩 **Sub-projects:**` on `^prj` (retired),
-`🪢 **LINKS:**`, `🪢 **LINKED FROM:**`, `🗓️ **SCHEDULE LOG**`,
+`🗓️ **SCHEDULE LOG**`,
 `🛠️ **WORK LOG**`, `🥀 **ROTTEN LOG**`, `📬 **REOPEN LOG**`.
 
 A task can own one [`sase` fence](../capture.md#sase-recipes).
@@ -215,10 +212,9 @@ DST minutes.
 The morning walk visits PRE → GMAIL → NEW → PROJECTS → REVIEW → PENDING → NEXT →
 RECURRING → TICKLER → ROTTEN → POST. Tiers are a review queue, not extra checkboxes.
 
-A dedicated Task Link is a direct child bullet of an open Pomodoro whose
-body, after stripping 🍅 markers, is exactly one `[[target#^id]]` or
-`![[target#^id]]`. Deeper descendants, mixed prose, Depends-On lines, and
-Work Log lines do not count.
+A dedicated Task Link is a direct child bullet under an open Pomodoro.
+After removing 🍅 markers, only `[[target#^id]]` or `![[target#^id]]` remains.
+Nested notes, mixed prose, Depends-On and Work Log lines never count.
 
 Contract: [Today](../plan.md#today),
 [Lanes](../plan.md#lanes-next-and-pending),
@@ -233,17 +229,15 @@ tasks, `#hide`, future schedules, `_templates` and `_conflicts`.
 
 - [Review](../plan.md#the-review-lane) counts tasks whose own line links an agent that
   needs input, failed or returned work (default cap 8).
-- Pending counts the rest (default cap 10).
+- Pending (WIP) counts the rest (default cap 10).
 
-The checkbox stays `[/]`. Dashboard sections also exclude `dash.md`, tasks
-linked to Today and tasks snoozed for today. Caps only warn.
-Freshness treats both groups as Pending
-(`freshness.pending_interval`, default 1 day, `false` disables).
+Dashboard sections also exclude `dash.md`, Today links and today's snoozes.
+Caps only warn. Both groups keep `[/]` and share `freshness.pending_interval`
+(daily by default). [Freshness](../freshness.md#4-evaluation) lists only due
+tasks. A newer email reply takes precedence over REVIEW.
 
 Release (Alt+N) returns In Progress to Ready and offers an optional Work Log
 summary.
-
-Contract: [Lanes (NEXT and PENDING)](../plan.md#lanes-next-and-pending).
 
 ## Next {#next}
 
@@ -261,14 +255,16 @@ Contract: [Lanes (NEXT and PENDING)](../plan.md#lanes-next-and-pending),
 
 ## Note types
 
-Residence is the file that holds the checkbox line. A Task Link or embed
-elsewhere never moves the task.
+The checkbox line determines a task's home. Links and embeds never move it.
 
 ### Tasks sections
 
-Bob files area and project tasks under
-[generated headings](../task-status-hooks.md#status-grouping), started tasks in
-one section or three.
+In areas and projects, Ready tasks sit directly under `Tasks` or a topic.
+[`plan.split_lane_sections`](../task-status-hooks.md#one-section-or-three)
+selects `Next & In Progress` or separate `Review`, `In Progress` and `Next`
+headings. Empty groups disappear. When a linked agent note is unreadable,
+an existing Review row can stay there even while Plan counts it as Pending.
+[`bob task reconcile`](../task-status-hooks.md#status-grouping) refreshes the groups.
 
 ### Area notes
 
@@ -358,10 +354,7 @@ type defaults. A canonical daily note contributes no default unless `[root::]`
 retargets the walk. Other note kinds are traversed but do not declare a clock
 default. Inherited tags are never written onto task lines. Obsidian shows an `off` chip after ledger Task Links whose task resolves off-clock, tagged or inherited ([Off-clock link chips](../off-clock-link-chips.md)).
 
-Inbox files are area notes whose `parent` resolves to `inbox.md`
-(`mac_inbox.md`, `gkeep_inbox.md`, `gmail_inbox.md`, and `meet_inbox.md` today), plus `inbox.md` itself.
-
-Contract: [Area Note](glossary.md#area-note), [Inbox File](glossary.md#inbox-file).
+See [Area Note](glossary.md#area-note) and [Inbox notes](#inbox-notes).
 
 ### Project notes
 
@@ -571,9 +564,10 @@ Contract: [Task archive and restore](../task-archive.md).
 
 ### Inbox notes
 
-Inbox files are the vault's `inbox.md` and area notes whose `parent` links
-directly to it. Ordinary capture
-defaults to `mac_inbox.md`. Keep tasks default to `gkeep_inbox.md`
+Inbox files are `inbox.md` and area notes whose `parent` links directly
+to it. Capture defaults to `mac_inbox.md`. The picker also marks this
+default route as an inbox, even without area frontmatter.
+Keep tasks default to `gkeep_inbox.md`
 (`gkeep.target`) unless a [`#+name` tag](../gkeep.md#tags) selects an
 area or project. `ready_cap: off` exempts an inbox from the Ready cap.
 An unstamped Ready task normally appears in NEW.

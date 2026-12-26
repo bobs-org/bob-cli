@@ -18,23 +18,22 @@ without changing status, avoid
 - `~note:block-id` makes the captured task link to the named task.
 - `~~note:block-id` makes the named task link to the captured task.
 
-For example, capture a follow-up to a task in another note:
+For a task marked `^retry-loop` in `service.md`, capture a follow-up.
 
 ```bash
-bob capture 'Investigate retry handling ~service:retry-loop|"follow-up of"'
+bob capture 'Investigate retry handling ~service:retry-loop'
 ```
 
-Or create a task that an existing task should link to:
+Or make that task link to a new one.
 
 ```bash
-bob capture 'Write the migration note ~~service:retry-loop|"migration note for"'
+bob capture 'Write the migration note ~~service:retry-loop'
 ```
 
-Use `@route+block-id` to add a relation to an existing owner task without
-creating a new task:
+To link two existing tasks, name the source with `@route+block-id`.
 
 ```bash
-bob capture '@bob+retry-investigation ~service:retry-loop|"related to"'
+bob capture '@bob+retry-investigation ~service:retry-loop'
 ```
 
 Quote the draft in a shell so it passes `~` and `~~` to Bob literally. The

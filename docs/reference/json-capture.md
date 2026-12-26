@@ -5,9 +5,8 @@ description: Machine-readable capture and protocol contracts.
 
 # Capture JSON outputs
 
-On success, `bob capture -f json` puts a single item at the top level.
-For a batch, read `captures[]` in order and count the first item only
-once. Bob repeats it at the top level.
+`bob capture -f json` returns one item at the top level. For batches,
+`captures[]` includes that item first. Count it once.
 
 ## Capture and protocol helpers
 
@@ -24,7 +23,7 @@ ID and name helpers can write notes. `-d` previews their changes.
 | `bob capture-pomodoros` | `-f json` | Ledger, warnings, `max_task_link_count`, optional `start_token`; `--tasks` adds agendas, `plan_budget`, `day_span` (including `start_now` during today's open gap), `today_walk` over the link cap, and [TODO](../task-todos.md) `todo_marks`/`todo` | `schema_version: 1` | [Discovery](../capture.md#discovery-commands), [Walk attention](../walks.md#t-today), [Gap Time](../gap-time.md), [Snoozed tasks](../snooze.md), [Pomodoro homes](../pomodoro-homes.md) |
 | `bob capture-related` | `-f json` | Similar tasks or same-folder records, UTF-8 draft anchors, actions, already-linked tasks; `--query` ranks titles | `schema_version: 1` | [Capture](../capture.md#bob-capture-related) |
 | `bob capture-rewrite` | `-f json` | `input`, `text`, `changed`, `cursor`, `rule` (including `expand_clip`, `expand_drawer_marker`, and `expand_req_marker`), `edits`, optional `alias`; unchanged cursor requests add `sigil_alias_tip`; `-C` reads the clipboard and adds `notice_code` when it can't expand a `%c*` | `schema_version: 1` | [Capture-rewrite contract](../capture.md#bob-capture-rewrite) |
-| `bob capture-sections` | `-f json` | `route`, `count`, and non-`Tasks` `sections` | Unversioned (`ok`, no `schema_version`) | [Capture](../capture.md) |
+| `bob capture-sections` | `-f json` | `route`, `count`, `sections[]` (`title`, `level`), excluding `Tasks`, its status groups and generated catalogs | Unversioned (`ok`, no `schema_version`) | [Section bullets](../capture.md#section-bullets) |
 | `bob capture-targets` | `-f json` | `bob_dir`, `count`, `targets` (`is_inbox` per row); notebook `kind: "notebook"`. Record rows: `kind: "record"`, `type` (album noun), optional `emoji`, `count`. Albums add `title`, `summary`/`owner`, `breadcrumb` | Unversioned (`ok`, no `schema_version`) | [Capture](../capture.md#record-notes) |
 | `bob capture-task-id` | `-f json` | ID write (or `-d` plan) plus `note_path` and picker `*_replacement` strings; notebook notes add `item_kind: "note"` and `parent_replacement: "@nb+ID"` | `schema_version: 1` | [Capture](../capture.md) |
 | `bob capture-drawers` | `-f json` | Whole-bold direct-child drawers plus catalog recents; rows include `marker` (`bold`) and project-note sections use `section` | `schema_version: 1` | [Task drawers](../task-drawers.md) |
@@ -35,23 +34,20 @@ ID and name helpers can write notes. `-d` previews their changes.
 | `bob capture-templates delete` | `-f json` | Removed entries plus remaining count | `schema_version: 1` | [Capture](../capture.md#saved-templates) |
 | `bob capture-templates clear` | `-f json` | Cleared count | `schema_version: 1` | [Capture](../capture.md#saved-templates) |
 
-New blocks expose `preview_rows[]` (`text`, `depth`, `role`): joining `text`
-with newlines rebuilds the inserted lines. A created `##` heading and the blank
-line below it come first, with role `section`. Existing-block edits use
-`task_blocks`, `pomodoro_blocks`, or `section_blocks`. New rows and
-`task_blocks` lines with a [TODO](../task-todos.md) add
-[`todo_marks` and `todo`](../capture.md#preview-todos); a new task without rows
-has `task_line_todo_marks` and `todo` on its item.
-Requirement lines in block previews and `capture-pomodoros --tasks` can
-carry [`req.created_at`](../task-instants.md#requirement-readers) as
-`YYYY-MM-DDTHH:MM`. The same field appears on requirement rows at
-`pull_in.groups[].rows[].req.created_at`. Bob omits missing or invalid minutes.
+New blocks use `preview_rows[]` (`text`, `depth`, `role`). Joining `text`
+with newlines reproduces the insert, including any new heading and blank
+line (role `section`). Edits use `task_blocks`, `pomodoro_blocks` or
+`section_blocks`. New rows and `task_blocks` lines with a [TODO](../task-todos.md)
+include [`todo_marks` and `todo`](../capture.md#preview-todos).
+Without rows, new tasks use `task_line_todo_marks` and `todo`.
+Requirements in previews, `capture-pomodoros --tasks` and `pull_in.groups[].rows[]`
+include [`req.created_at`](../task-instants.md#requirement-readers)
+(`YYYY-MM-DDTHH:MM`) only for valid birth minutes.
 
-Clipboard sites appear in `clips[]` (`site`, `anchor`, `target`, `clip`);
-`clip` aggregates them. A clipboard read adds `clip_sha256`. A
-[saved clip](../capture.md#saved-clips) (`%c:<name>`) adds `pinned`: its `name`,
-and `at`, the UTC time it was saved. It counts toward `clip_sha256` like a live
-one. A clip saved as a file (`mode: "snippet"`) adds its `snippet` path and a
+`clip` aggregates `clips[]` (`site`, `anchor`, `target`, `clip`).
+Live and [saved clips](../capture.md#saved-clips) contribute to `clip_sha256`.
+`%c:<name>` adds `pinned` with `name` and `at` (UTC).
+`mode: "snippet"` adds the `snippet` path and
 [`snippet_preview`](../capture.md#input-stdin-and-json-output).
 
 `task_line` includes [note stamps](../capture.md#task-note-stamps); `text`
@@ -323,16 +319,17 @@ says when Bob proposes it.
 
 ### Relation labels
 
-`relation_label` rows include `label`, `key`, `count`, `replacement`,
-`inverse`, `hide_replacement` (`||`). A typed query row is first (`typed`,
-`existing`, `hidden`; `inverse` per §10). Hidden labels drop unless typed
-exactly (`hidden: true`, `hidden_count`). A `||` probe keeps both pipes and
-sets `one_off: true`.
+`relation_label` candidates include `label`, `key`, `replacement`,
+`hide_replacement` and optional `count`, `inverse`, `description` or
+`undescribed`. The typed row comes first (`typed`, `existing`, `hidden`).
+Hidden labels require an exact match (`hidden_count` reports their total).
 
-[Label sentences](../task-relations.md#rv11-describing-a-label) add `description`,
-`undescribed`, `needs_description`, `did_you_mean`, and `label_description`. A
-new label without one refuses with `relation_label_undescribed`, carrying
-`label`, `item`, and `span`.
+A new label can have `needs_description: true` and `did_you_mean` even
+with `||`. Then `one_off: true` exempts it from the
+[description check](../task-relations.md#rv11-describing-a-label).
+Otherwise capture exits 2 with `code: "relation_label_undescribed"` and
+`label`. Explicit drafts add one-based `item` and UTF-8 byte `span`.
+Successful `relation_updates[]` can include `label_description`.
 
 ### Album reports {#album-reports}
 
@@ -590,9 +587,14 @@ Contract: [Link to a task in the same capture](../capture.md#draft-task-links).
 
 ### Transfer completion
 
-After `>`, a candidate's optional [`consequence`](../capture.md#capture-complete-transfers)
-describes the proposed move, merge or link. Album rows have a `continuation` for
-record selection. A proposed new section has `creates: true`.
+After `>`, optional [`consequence`](../capture.md#capture-complete-transfers)
+describes a move, merge or link. Albums add `continuation` for record selection.
+Proposed sections have `creates: true`.
+
+`capture-parse` describes sources and destination in `transfer`.
+`capture` reports `moves[]` for `task_move` or `merges[]` for `task_merge`.
+Only [`bob task merge`](json-outputs.md#tasks-reconciliation-and-queries)
+reports `landing` and `retired`.
 
 ### Bank reports {#bank-reports}
 

@@ -180,11 +180,14 @@ Non-email closes are unaffected.
 
 ## Exemptions
 
-Documented, not guarded:
+These changes skip confirmation.
 
 - **Reopens**, and any write that leaves a task open.
-- **Task merges.** Retirement tombstones are not a loss: the watch and
-  archive follow the merge target.
+- **Task merges.** Capture recognizes `merged into` and every configured
+  [merge label](task-relations.md#21-merge-labels) on the source's LINKS
+  line. It also skips a source filed into a note with `📥 merged into`.
+  [Gmail archiving](gmail.md#archive-on-close) follows a task target's
+  status and counts a section filing as a cancellation.
 - **Automation.** gcal lifecycle and refile closes, and reconcile
   settling off-clock Event Tasks.
 - **Requirement lines.** They are never `#task` lines.

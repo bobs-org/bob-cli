@@ -79,10 +79,9 @@ bob task move -t db inbox:bench work:pgdump
 ```
 
 `move -t db:upgrade` is refused as `move_to_task` with "to fold tasks into
-db:upgrade, use `bob task merge -i db:upgrade …`". A bare `@c` transfer
-destination (`@a+x > @c`) and `bob task move -t` share this path; a task,
-drawer, or section destination (`> @c+id[#drawer]`, `> @c#section`) merges
-instead (see [Merge tasks into a task, drawer, or section](task-merge.md)).
+db:upgrade, use `bob task merge -i db:upgrade …`". Capture `@a+x > @c`
+uses the move engine when `c` is an area or open project. Tasks, drawers,
+sections, records and notebooks use [task merge](task-merge.md).
 The command commits as `bob task move -> db (2 tasks)` and reuses the move
 report with a `↪ Moved N tasks into db.md › Tasks` header.
 

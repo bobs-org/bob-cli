@@ -73,13 +73,20 @@ Pending counts the rest. To count both, add `review.count` and
 and `also.review` are `null`. Use the Pending count alone in that case.
 The [agent walk](../walks.md#a-agents) can include other checkboxes too.
 
-Freshness schema 18 describes the command response only. On a row with
-`tier: "gmail"`, `base_tier` gives the underlying review group and `mail.note`
-identifies the saved mail note. Other rows have `mail: null`. On a row with
-`tier: "in_review"`, `base_tier` is `pending` and `agent.note` identifies the
-waiting agent's note. Other rows have `agent: null`. To count every due In Progress
-task that no newer email reply moved to GMAIL, add `counts.in_review_due` and
-`counts.pending_due`.
+**Due tasks.** In `bob freshness` schema 18, `queue[].tier` selects the walk
+group. `base_tier` determines the answers and decay rules. For
+`base_tier: "pending"`, the first matching condition wins.
+
+| Condition | `tier` | Extra information |
+| --- | --- | --- |
+| Newer email reply | `gmail` | `mail.note` identifies the thread's note |
+| Agent waiting for you | `in_review` | `agent` gives `note`, `name`, `group` and `since` |
+| Otherwise | `pending` | Both fields are null |
+
+`agent` is null outside REVIEW and `mail` is null outside GMAIL.
+`counts.in_review_due` and `counts.pending_due` exclude GMAIL.
+In [`bob walks`](../walks.md#a-agents), `in_review` belongs to the `s`
+walk. `agent_walk.counts.review` counts returned work in the `a` walk.
 
 ## Period notes
 
@@ -116,11 +123,12 @@ command commits or syncs.
 
 ## Task types and relation labels
 
-Bare `bob types`, `bob relations`, and `bob tags` run their `list` command.
-Lists read the vault and may update disposable local caches; `bob tags` is
-config-only. Describe, hide, unhide, and color commands write preference journals;
-rename, split, and migrate preview with `-d` and otherwise rewrite matching
-vault content in a verified transaction.
+`bob types`, `bob relations` and `bob tags` default to `list`. Lists may cache
+vault data except `tags`, which reads configuration only. Describe, hide,
+unhide and color write preference journals. Rename, split and migrate rewrite
+matching content in a verified transaction unless previewed with `-d`.
+
+Task type fields include `themes`, `theme_refs`, `added_theme_refs` and `theme_hues`.
 
 | Command | Flag | Shape | Version | Contract |
 | --- | --- | --- | --- | --- |
@@ -131,7 +139,7 @@ vault content in a verified transaction.
 | `bob types rename` | `-f json` | `mode`, `changed`, `from`, `to`, `merge`, affected `files` and `entries`, `state`, `color`, `commit`, `sync`, and `warnings` | `schema_version: 1` | [Global rename](../task-types.md#pt10-global-rename) |
 | `bob types split` | `-f json` | template: `mode: "template"`, `theme`, `entries`; preview/write: `mode`, `theme`, `targets` (`new`, `exempt`), `kept`, `unmapped`, `remaining`, `files` with `{line, ref, before, after}`, `commit`, `sync`, and `warnings` | `schema_version: 1` | [Split by entry](../task-types.md#pt11-split-by-entry) |
 | `bob tags list` | `-f json` | `source` (`builtin` or `config`), `tags`, `deprecated`, `bob_owned`, `warnings`; no `ok` | `schema_version: 1` | [Tags](../capture.md#tags) |
-| `bob relations list` | `-f json` | `ok`, `counts`, `labels` with spelling variants and replacement strings, `renamed_reappeared`, and `warnings`. Rows carry `cancels_source`, `completes_source`, `moves_dependents`, and `configured`, plus `description` or `undescribed`; `-a` includes zero-use configured labels | `schema_version: 1` | [Relation vocabulary](../task-relations.md#rv7-contracts), [cancel labels](../task-relations.md#17-cancel-labels), [complete labels](../task-relations.md#18-complete-labels) |
+| `bob relations list` | `-f json` | `ok`, `counts`, `labels` with spellings and replacements, `renamed_reappeared`, `warnings`. Optional row fields include `description`, `undescribed`, `cancels_source`, `completes_source`, `merges_source`, `offers_source`, `moves_dependents` and `configured`. `-a` includes unused configured labels | `schema_version: 1` | [Relation vocabulary](../task-relations.md#rv7-contracts), [label effects](configuration.md#relations) |
 | `bob relations describe` | `-f json` | `ok`, `label`, `key`, `description`, `previous_description` when it replaced one, `via`, and `warnings`; errors: `invalid_label`, `invalid_description`, `reserved_label`, `unchanged`, `lock_busy`, `io` | `schema_version: 1` | [Describing a label](../task-relations.md#rv11-describing-a-label) |
 | `bob relations hide`, `bob relations unhide` | `-f json` | `ok`, `hidden` or `unhidden` names, and `via` | `schema_version: 1` | [Relation vocabulary](../task-relations.md#rv7-contracts) |
 | `bob attachments import` | `-f json` | `attachments` (`{source, display, saved, kind (image\|video\|file), reused, embed, size_bytes, sha256}`), `warnings` (`string[]`); errors: `missing`, `not_a_file`, `not_absolute`, `too_many`, `too_large`, `not_synced`, `lock_busy`, `io` | `schema_version: 1` | [Attachment origins](../attachments.md#bob-attachments) |
@@ -139,8 +147,10 @@ vault content in a verified transaction.
 | `bob relations rename` | `-f json` | Rename plan: affected files/lines, counts, preferences, `description_note`, `needs_description`, inverse labels, commit/sync, warnings. `-r` adds `reversed`, relation `moves[]`, and `minted_block_ids[]`; task lines are one-based | `schema_version: 1` | [Rename transaction](../task-relations.md#rv8-the-rename-transaction), [Reversing a label](../task-relations.md#rv10-reversing-a-label) |
 | `bob task relate` | `-f json` | Relation changes, pull-in, lifecycle results, errors, additive `planned_paths`/`write_images` (`{path, before_sha256, after_sha256}`, lowercase SHA-256, `null` if missing) | `schema_version: 1` | [Task relate](../task-relations.md#md9-bob-task-relate) |
 
-Theme fields: `themes`, `theme_refs`, `added_theme_refs`, `theme_hues`.
-`bob plan` schema 3; capture unversioned.
+A [new label without a description](../task-relations.md#rv11-describing-a-label)
+aborts the batch, including dry runs. `bob task relate` exits 1 with
+`error.code: "relation_label_undescribed"` and `error.details.label`.
+[`bob capture`](json-capture.md#relation-labels) exits 2 with top-level `code` and `label`.
 
 ## Tasks, reconciliation, and queries
 
@@ -149,7 +159,7 @@ Theme fields: `themes`, `theme_refs`, `added_theme_refs`, `theme_hues`.
 | `bob task move` | `-f json` | Move plan and repaired-link report | `schema_version: 1` | [Task move](../task-move.md) |
 | `bob task restore` | `-f json` | Same move report for an archive source: `moves[]` carries the bound or `-d` destination, `status_symbol` reflects `--reopen`, commit subject is `bob task restore …`; `agent_todo` when a reopened request has [TODOs to confirm](../task-todos.md#confirm) | `schema_version: 1` | [Task archive](../task-archive.md#restore) |
 | `bob task archive` | `-f json` | Moves, holds, skips, link repairs, renames, diagnostics, Git and exit results; `-n` previews | `schema_version: 2` | [Task archive](../task-archive.md#json) |
-| `bob task merge` | `-f json` | `merges[]` with source, target, outcome, new bullet (`landing`), cancelled source (`retired`), repaired dependencies and links; `summary` sentence; `planned_paths`/`write_images`; `pull_in` counts; write paths, Git results, and error | `schema_version: 1` | [Task merge](../task-merge.md#9-command-line) |
+| `bob task merge` | `-f json` | `merges[]` with locations, outcome and repairs, `summary`, `planned_paths`, `write_images`, `pull_in`, write paths, Git results and error | `schema_version: 1` | [Task merge](../task-merge.md#9-command-line) |
 | `bob task rename-drawer` | `-f json` | Rename plan (`OLD NEW`) for whole-bold task drawers and eligible project sections | `schema_version: 1` | [Renaming drawers](../task-requirements.md#35-renaming-drawers) |
 | `bob task split` | `-f json` | `candidates[]`, `splits[]` with owner, new tasks, stubs, placement, cursor, notice, and clamped counts; write paths, Git results, and error; `agent_todo` when a new request has [TODOs to confirm](../task-todos.md#confirm) | `schema_version: 1` | [Task split](../task-split.md#3-command-line) |
 | `bob task tidy` | `-f json` | Routes, `settle`, `settling` paths, counts (`notes_settling`/`minutes_repaired`), per-file before/after plus `stale_fields`, commit, sync, warnings, I/O errors, error | `schema_version: 1` | [Tidying task blocks](../task-requirements.md#34-tidying-task-blocks) |
@@ -167,6 +177,18 @@ Theme fields: `themes`, `theme_refs`, `added_theme_refs`, `theme_hues`.
 | `bob prose extract`, `inline`, `align` | `-f json` | ProseConversion (optional `summary`) or [align plan](../records.md#aligning-sections-with-headings); preview unless `-w` | `schema_version: 1` | [ProseConversion](../prose.md#json-proseconversion-v1) |
 
 `bob articles` aliases `bob prose`. `bob nightly` has no JSON flag.
+
+**Merge locations.** In `bob task merge`, `source.line` identifies the original
+task. A [source without a block ID](../task-merge.md#no-id) has `source.key`
+instead of `source.block_id`. Where present, `target.line`, `landing.line`
+(new bullet) and `retired.line` (cancelled source) refer to the final layout.
+A preview lists `planned_paths` in write order and leaves `applied_paths` empty.
+
+**Reconciliation.** `grouped_task_sections[]` lists changed sections only.
+`next_and_in_progress` totals started tasks. In split sections, `review`,
+`in_progress` and `next` divide that total and name destinations in
+`moved_blocks[]`. In joined sections those counts are null and started
+tasks share the destination `next_and_in_progress`.
 
 ## Note snapshots
 
@@ -207,20 +229,24 @@ accept `-f json` and return `ok`; all use `schema_version: 1` except
 | `bob agents bind`, `update` | `changed` and `agent_note`. Binding reports the task link and lane. Updates report state, `stale_run`, `events_added`, and link-policy `warnings[]`. |
 | `bob agents accept`, `drop`, `redo` | Human-only actions return `changed`, `state`, and `agent_note`. `accept` adds `task_changed`, and `task_left_open: "gmail"` only when it leaves an open [Gmail Task](../agents.md#accept-email) open. `redo` adds `change_request`. |
 
-Requests, `anchor`, `bind`, and `refuse` add `queued: true` while a
-[queued change](../agents.md#queued) is not in the task's note yet.
+Requests, `anchor`, `bind` and `refuse` add `queued: true` for
+[pending writes](../agents.md#queued). A [version 2 claim](../vault-git-sync.md#queue-records)
+preserves later edits to the same eligible task. Version 1 can hold the
+claim for review if the request changed.
+
+The [sync marker](../vault-git-sync.md#agent-task-marker) signals incoming
+edits. [`task_changes_state`](../agents.md#task-changes) records delivery
+to the run (`sent`, `read`, `blocked` or `missed`).
 
 In either form of `requests`, each task has an `eligible` boolean.
 `snapshot.reqs[].created_at` appears only for a valid requirement birth minute.
 
-For `bob agents show` and `agent_note` objects, `evidence_items[]` remains the
-stored inert text. `evidence_links[]` adds `{index, status, url, label,
-project}` entries for items with a Bob-rendered suffix.
+In `agent_note`, `evidence_items[]` holds stored text. `evidence_links[]`
+adds `{index, status, url, label, project}` for Bob-rendered suffixes.
 
-Each `parent_chain[]` entry of an area or project note that sets
-`agent_instructions` carries them as `{state, items[], diagnostics[]}`; see
-[Agent instructions](../agents.md#agent-instructions). Other entries have no such
-key.
+Area and project entries in `parent_chain[]` include
+[`agent_instructions`](../agents.md#agent-instructions)
+(`{state, items[], diagnostics[]}`) only when set.
 
 ### Agent request snapshots
 

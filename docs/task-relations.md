@@ -2712,46 +2712,28 @@ byte-for-byte; bob-cli is authoritative.
 
 ## 21. Merge labels
 
-A **merge label** is a relation label listed in
-`relations.merge_labels`. Committing one through an explicit
-relation gesture merges the relation's **source** into the target at
-commit time: when the target is a task, the source becomes one req and its
-notes are copied beneath it; for a drawer or section, the notes stay under a
-plain title bullet. The source is cancelled.
-
-> [!NOTE] Contract only: the `merge-label` phase lands the config,
-> capture dispatch, cues, and chezmoi enablement. Until then this
-> section pins the contract it must pass.
+A **merge label** is a relation label in `relations.merge_labels`. Adding
+one to a link between open tasks makes the source a requirement of the
+target, copies its notes beneath that requirement and cancels the source.
+Only a task can receive this kind of merge. [Explicit transfers](task-merge.md)
+also support drawers and note destinations.
 
 ### ML1 The rule
 
-*Status: contract only; the `merge-label` phase lands it.*
+The merge happens once, when a command adds the link or changes its
+label to a merge label. This applies to capture `~` / `~~` (CLI and Mac),
+[`bob task relate`](#md9-bob-task-relate), and Obsidian's Links-to and
+Linked-from stages (`l` / `⇧L` → `⌃↵`), including counted or marked batches.
 
-When an explicit relation gesture **adds** a merge label to an open
-task, or **relabels** one of its links **into** a merge label, the
-same gesture merges that task (the relation's **source**) into the
-target through the merge engine, then cancels the source. Nothing else
-merges because of a label, and nothing ever unmerges because of one.
-
-**Explicit gestures** are capture `~` / `~~` (CLI and Mac), the nav
-Links-to and Linked-from stages (`l` / `⇧L` → `⌃↵`), and counted or
-marked batches in those stages.
-
-It **never** fires on: reconcile, `bob relations rename`, hand edits
-of LINKS, agent edits, unlink, relabel *away* from a merge label,
-mirrors, vault sync, config changes, or an `Unchanged` re-add.
-
-It **fires once, at commit.** A reopened source stays open. Only a
-*new* explicit add or relabel can merge it again. Unlinking never
-unmerges.
+Reconcile, `bob relations rename`, direct edits to LINKS, mirrors,
+vault sync, configuration changes and unchanged links never trigger a
+merge. A reopened source stays open until a new add or relabel. Removing
+the link or changing its label never undoes a merge.
 
 ### ML2 Config
 
-*Status: contract only; chezmoi enables `merged into` in the
-`merge-label` phase.*
-
-The config lives in chezmoi `home/dot_config/bob/config.yml`. bob's
-built-in default is `[]`.
+The [Bob configuration](reference/configuration.md#relations) defaults to
+`merge_labels: []`. The examples below assume `merged into` is configured.
 
 ```yaml
 relations:
@@ -2759,12 +2741,6 @@ relations:
   complete_labels: [implemented by, verified by]
   successor_labels:
     - starts after
-  # Committing a link with one of these labels merges the source task into
-  # the target ("S merged into T"): when T is a task, S becomes one req and
-  # its notes are copied beneath it; drawer and section targets keep a plain
-  # title bullet. S's open dependents wait on T, and S is cancelled. The
-  # first entry is the label `>` and `bob task merge` write. Empty disables
-  # only the label trigger; `>` still merges and writes "merged into".
   merge_labels: [merged into]
 ```
 
@@ -2788,8 +2764,10 @@ relations:
   in `bob relations list -a` even with zero uses. It is marked
   `configured`, ranks as a zero-use row, and is never boosted. Hidden still
   wins.
-- **Written label.** `>` and `bob task merge` always write the first
-  configured merge label, falling back to `merged into`.
+- **Written label.** On a task or drawer merge, `>`, `<` and `bob task merge`
+  use the first configured label. An empty list disables label-triggered
+  merges but these explicit merges still write `merged into`. Filing into
+  a note records the destination in the Cancel Log.
 - **Dependents.** Merges always move dependents through the shared
   planner ([§23](#23-moving-dependents)); `dependents` is not accepted
   in `merge_labels`. A mapping that carries `dependents` is skipped
@@ -2801,46 +2779,29 @@ relations:
 
 ### ML3 Which task merges
 
-*Status: contract only.*
-
 The source is always the task the label is phrased from: "S merged into
 T" merges S into T.
 
 | Gesture | Source S (merged and cancelled) | Target T (grows) |
 | --- | --- | --- |
 | Capture `Umbrella < @old+a` | picked existing task | the new umbrella task |
+| `bob task relate -l "merged into" -t db:upgrade inbox:bench` | `inbox:bench` | `db:upgrade` |
 | Task Card `l` → `⌃↵` | task under the cursor | picked task |
 | Task Card `⇧L` → `⌃↵` | **picked task**, possibly in another note | task under the cursor |
-| Capture `@note+id ~t:id\|"merged into"` | routed existing task | picked task |
-| Capture `Umbrella ~~old:id\|"merged into"` | **picked existing task** | the new umbrella task |
-| Capture `New task ~old:id\|"merged into"` | — refused `relation_merges_new_task` | — |
+| Capture <code>@note+id ~t:id&#124;"merged into"</code> | routed existing task | picked task |
+| Capture <code>Umbrella ~~old:id&#124;"merged into"</code> | **picked existing task** | the new umbrella task |
+| Capture <code>New task ~old:id&#124;"merged into"</code> | — refused `relation_merges_new_task` | — |
 | Counted `N Ctrl+Shift+L` / marked rows | each source | one target (second Return if ≥2 merges) |
 
 ### ML4 What one commit writes
 
-*Status: contract only; the merge engine owns the bytes.*
-
-The commit runs the merge engine with gesture `Label` and the task container
-at the end of T's reqs zone, then the relation write:
-
-1. The engine validates, adds one req per source at the end of T's reqs
-   zone, copies each source's notes beneath its req (and files T's loose
-   notes into Notes on the first req),
-   re-points dependents, writes the relation or Cancel Log provenance,
-   cancels the source, prunes today's links, and computes the offer —
-   exactly as `bob task merge` would (see
-   [Merge tasks into a task, drawer, or section](task-merge.md)).
-2. The LINKS edge `merged into [[T]]` lands on S and T's LINKED FROM
-   gains `[[S]] (merged into)`.
-3. The label gesture always targets T itself and writes a req. A drawer is
-   an explicit note container for other merge gestures, never a relation
-   label target.
-4. A landing label gesture with an already-closed S writes the relation
-   only, with outcome `already_closed`.
+For an open source, [task merge](task-merge.md#2-the-fate-of-everything-a-merge-touches)
+appends a requirement to T, redirects dependents, cancels S and removes
+S's links from today's open Pomodoros. T can be offered in its place.
+The relation uses the selected label. For example, S's LINKS gains
+`merged into [[T]]` and T's LINKED FROM mirror gains `[[S]] (merged into)`.
 
 ### ML5 Verdicts and edge cases
-
-*Status: contract only.*
 
 | Source state | Verdict | Effect |
 | --- | --- | --- |
@@ -2858,8 +2819,8 @@ More edge cases:
   relabel only.
 - **Relabel away, or unlink:** S stays Cancelled. The nav notice says
   `stays Cancelled · reopen with Alt+]`.
-- **T is Cancelled or archived:** allowed with the amber caveat
-  `“T” is Cancelled too`. T is never changed.
+- **Closed target.** A merge requires an open target. Bob refuses a
+  Done or Cancelled target with `merge_target_closed`.
 - **Midnight rollover or a config change between cue and commit:**
   re-plan at commit. If the consequence changed, nav writes nothing and
   re-renders for a fresh Return. Capture always plans at commit, so its
@@ -2870,15 +2831,12 @@ More edge cases:
 
 ### ML6 Equivalences
 
-*Status: contract only.*
-
 - `@inbox+bench ~db:upgrade|"merged into"` ≡
   `@inbox+bench > @db+upgrade`.
 - `Umbrella ~~old:a|"merged into"` creates the umbrella task and folds
   `old:a` into it.
-- `Umbrella < @old+a` ≡ `Umbrella ~~old:a|"merged into"` without config,
-  with explicit-merge refusals. `<` is the capture spelling
-  of merge-in.
+- `Umbrella < @old+a` performs the same merge even with an empty label
+  list. The explicit [merge-in rules](reference/capture-syntax.md#merge-in) apply.
 - `New task ~old:a|"merged into"` is refused as `relation_merges_new_task`,
   because it would be born merged (mirroring cancel's `new_task`
   verdict).
@@ -2886,10 +2844,6 @@ More edge cases:
   the corresponding cancel conflict.
 
 ### ML7 The indication
-
-*Status: contract only.*
-
-Name the task, use ⤵, stay calm.
 
 | Where | Text |
 | --- | --- |
@@ -2907,11 +2861,8 @@ Name the task, use ⤵, stay calm.
 
 ### ML8 Contracts
 
-*Status: contract only.*
-
-All additions are additive, every `schema_version` stays 1, and every new
-field is omitted when it does not apply, so older output stays
-byte-identical. Names below are final.
+`capture-parse`, `capture-complete` and `relations list` use schema 1.
+`capture` itself is unversioned. Inapplicable merge fields are omitted.
 
 - **`capture-complete`, `relation_label` context:**
   - Rows gain `merges_source: true` for configured keys, and the shared
@@ -2939,9 +2890,6 @@ byte-identical. Names below are final.
   rows read `⤵ merges source`.
 
 ### ML vector index
-
-The `merge-label` phase turns these into tests. Each ML row names the
-preimage, the gesture, and the byte-exact postimage expectation.
 
 | ID | Pins | Representative cases |
 | --- | --- | --- |

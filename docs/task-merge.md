@@ -1,22 +1,26 @@
 # Merge tasks into a task, drawer, or section
 
-Merging folds one or more source tasks into a destination-shaped container:
-another task, one of its drawers, a section of a note, an album record, or a
-notebook. The destination decides the shape: a bare area or project note holds
-tasks, so `>` to one moves them (see
-[Move open tasks between notes](task-move.md)); `>` to a task, drawer, or
-section merges the sources into it.
-[Records, notebooks, and prose notes](#notes) hold no tasks, so what lands there
-is plain notes, from capture `>` and `bob task merge` alike.
-Capture `<` merges sources into the task its own line creates (see
-[Capture syntax](reference/capture-syntax.md#merge-in)). A
-[reading task](#readings) sent to a section is linked there instead and stays
-open. Split is the inverse: it turns notes back into tasks (see [Split bullets
-out into tasks](task-split.md)). Merge labels committed through capture `~` / `~~`
-or the Obsidian Links stage run this same engine (see [Task
-relations](task-relations.md#21-merge-labels)). So does Obsidian's
-[Send task to…](reference/plugins/send-task.md) (`Ctrl+Shift+M`), for every destination
-except a move.
+A merge copies a source task's title and notes to a destination, then cancels
+the source. Its original notes stay with it. The destination determines what
+[`bob task merge`](#9-command-line) and [capture `>`](reference/capture-syntax.md#transfer)
+write for each source, in the order given.
+
+| Destination | Result |
+| --- | --- |
+| Task | A requirement with the source's notes beneath it |
+| Task drawer | A title bullet with the notes beneath it |
+| Area or project section | A title bullet under the named `##` heading |
+| [Record, notebook or prose section](#notes) | A note with copied checkboxes converted to plain bullets |
+
+Two cases leave the task's checkbox alone. A [reading task](#readings) sent
+to a note or section supplies a link to its reference. A bare area or open
+project in capture `>` means [move](task-move.md), which keeps the task's
+identity and repairs its links.
+
+[Capture `<`](reference/capture-syntax.md#merge-in) creates the target task.
+[Merge labels](task-relations.md#21-merge-labels) in capture or Obsidian's
+Links stage also trigger a merge. Obsidian's [Send task to…](reference/plugins/send-task.md)
+uses `Ctrl+Shift+M`. [Split](task-split.md) turns bullets into new tasks.
 
 This file is the contract every implementation cites. The pure planner is
 `plan_task_merge` in `src/native/task_merge/`; capture `>` transfer lines,
@@ -26,6 +30,8 @@ without reimplementing it. If an implementation disagrees with a vector, fix thi
 doc first in the same change.
 
 ## 1. The rule
+
+**S** is a source task. **T** is the target task, if there is one.
 
 For a direct task-owned `sase` fence, a task destination keeps T's recipe or
 adopts one source recipe when T has none. Every other nonempty source recipe
@@ -46,11 +52,12 @@ draft creates as a question, or gives that type, is one.
 > code; same-note links in the copy name S's note. Inline-code and
 > fenced-code text is never touched, so literal `[id:: ...]`, `^id`, wiki
 > links, and Markdown links inside code survive byte-for-byte, and a plain
-> authored note containing `#task` is not a task row. Bob then re-points
-> S's open dependents to T, prunes S's live links under today's open
-> Pomodoros, and offers T in their place. S is written last: it is
-> cancelled, carrying `🪢 LINKS: merged into [[T]]`, and keeps its original
-> notes.
+> authored note containing `#task` is not a task row. Bob removes S's links
+> from today's open Pomodoros. With a task or drawer target, Bob redirects
+> S's open dependents to T, records a [merge relation](#8-merge-labels-summary)
+> and can [offer T](#3-offers) in place of S. A note destination has no
+> task to take over. Open dependents prevent filing there. Otherwise Bob
+> records the destination in S's Cancel Log. Bob writes S last.
 
 ### Reading tasks are linked {#readings}
 
@@ -99,22 +106,6 @@ the same test that they use:
 
 A `checkboxes_plain` info line reports how many rows changed. Area and project
 sections and task drawers keep their checkboxes.
-
-Vocabulary used below:
-
-- **S** is a source task.
-- **T** is the target task.
-- **P** is the parent (owner) of the bullets being split (split docs only).
-- A **container** is T itself, one of T's drawers, a section of a note, a
-  record, which stands for its `## Notes`, or a notebook or one of its notes.
-
-A bare area or project holds tasks, so `>` to one **moves** them (identity kept,
-links repaired, no back-pointer). A task, a task's drawer, or a note's
-section holds notes, so `>` to any of these **merges** the sources into it
-(S's notes are copied, S retires as a cancelled tombstone that keeps them,
-`🪢 LINKS: merged into [[T]]` on S, which T shows as _merged from_). Split
-turns notes back into tasks (new tasks are born, live `[[#^id|Title]]` stubs
-stay in the parent).
 
 ## 2. The fate of everything a merge touches
 
@@ -248,9 +239,10 @@ A different named drawer moves to the next occurrence.
 
 ### Sources without a block ID {#no-id}
 
-A merge into a task or its drawer links back to its source, so that source needs
-a block ID. A merge into a note leaves no such link. There `bob task merge` also
-takes a source by its stable key, the one that [`bob agents`](agents.md) reports:
+A task or drawer links back to the source, so the source needs a block ID.
+For a note destination, `bob task merge` also accepts a stable key. For example,
+[`bob agents requests -n inbox.md -l 12 -f json`](agents.md#requests) returns
+`request.locator` for the task on line 12, even without an agent tag.
 
 - `note@hex8`, where `hex8` is the start of the SHA-256 of the task's text
   without `#task`, fields, or a block ID;
@@ -350,9 +342,9 @@ write-plan ranking.
 
 ## 8. Merge labels (summary)
 
-Configurable merge labels live in `relations.merge_labels` (default `[]`;
-the `>`, `<`, and `bob task merge` gestures always write
-the first configured label, falling back to `merged into`). Committing a merge label through
+For task and drawer targets, `>`, `<` and `bob task merge` write the first
+label in `relations.merge_labels`, or `merged into` for the default empty list.
+The examples use that default. Committing a configured merge label through
 capture `~` / `~~` or the Links stage merges the source into the target at
 commit time. The one-effect-per-label overlap rule spans all four lists;
 a key in more than one list is dropped from all of them with a warning.
@@ -386,7 +378,7 @@ bob task merge -i question/disk_life inbox:watch-disk    # its ## Notes
 bob task merge -i question/disk_life -s Evidence inbox:watch-disk
 bob task merge -i lab inbox:try-ligase                   # a top-level note
 bob task merge -i lab:cloning inbox:try-ligase           # beneath ^cloning
-bob task merge -i essay -s Ideas inbox:drafts
+bob task merge -d -i essay -s '"iOS ideas"' inbox:drafts  # preview with exact spelling
 bob task merge -i dev -s Ideas inbox@4f1c09ab            # a task with no ID
 ```
 
