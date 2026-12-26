@@ -1764,6 +1764,63 @@ fn a_merge_into_a_section_lands_where_a_capture_does() {
 }
 
 #[test]
+fn a_filed_bullet_stays_apart_from_the_text_beside_it() {
+    let vault = NoteVault::new("bob-task-merge-text-beside");
+    let inbox = vault.read("inbox.md");
+    let (prose, _) = ESSAY.split_once("Opening.").expect("frontmatter");
+    let area = "---\ntype: [[area]]\n---\n\n";
+    for (into, front, ending) in [
+        ("dev", area, "\n"),
+        ("dev", area, "\r\n"),
+        ("essay", prose, "\n"),
+        ("essay", prose, "\r\n"),
+    ] {
+        let path = format!("{into}.md");
+        for (section, filed) in [
+            (
+                "## Ideas\nProse.\n\n## Next\n",
+                "## Ideas\n\n- Clean up\n\nProse.\n\n## Next\n",
+            ),
+            (
+                "## Ideas\n\n- One\nLazy.\n\nProse.\n",
+                "## Ideas\n\n- One\nLazy.\n- Clean up\n\nProse.\n",
+            ),
+        ] {
+            let bytes =
+                |text: &str| format!("{front}{text}").replace('\n', ending);
+            vault.write(&path, &bytes(section));
+            vault.write("inbox.md", &inbox);
+            let args = ["-i", into, "-s", "ideas", "inbox:clean"];
+            let json = vault.merge_json(&args);
+            let merged = vault.read(&path);
+            assert_eq!(merged, bytes(filed), "{into}");
+
+            let merge = &json["merges"][0];
+            let line = |place: &str| {
+                let path = merge[place]["path"].as_str().expect("a path");
+                let line = merge[place]["line"].as_u64().expect("a line");
+                let text = vault.read(path);
+                let line = text.lines().nth(line as usize - 1);
+                line.expect("a line of the note").to_string()
+            };
+            assert_eq!(line("landing"), "- Clean up", "{merge}");
+            assert_eq!(line("target"), "## Ideas", "{merge}");
+            assert!(line("retired").starts_with("- [-] #task Clean up "));
+
+            let again = vault.merge_json(&args);
+            assert_eq!(again["merges"][0]["outcome"], "unchanged");
+            assert_eq!(vault.read(&path), merged, "{into}");
+
+            vault.write(&path, &bytes(section));
+            let draft = format!("@{into}#ideas Clean up");
+            assert_exit(&vault.bob(&["capture", &draft], None), 0);
+            let captured = vault.read(&path);
+            assert_eq!(merged, captured.replace(" [created::2026-12-24]", ""));
+        }
+    }
+}
+
+#[test]
 fn a_repeated_merge_names_the_heading_it_wrote_to() {
     let vault = NoteVault::new("bob-task-merge-repeat");
     vault.write(
@@ -1829,6 +1886,49 @@ fn a_merge_writes_the_configured_label() {
     let again = vault.merge_json(&args);
     assert_eq!(again["merges"][0]["outcome"], "unchanged");
     assert_eq!(again["applied_paths"], serde_json::json!([]));
+}
+
+#[test]
+fn a_task_merged_under_a_configured_label_is_never_restored() {
+    let vault = NoteVault::new("bob-task-merge-label-restore");
+    vault.merge_json(&["-i", "db:upgrade", "inbox:clean"]);
+    let config = vault.temp.path().join("config.yml");
+    let folded = "relations:\n  merge_labels: [folded into]\n";
+    write_file(&config, folded);
+    vault.merge_json(&["-i", "db:upgrade", "inbox:watch"]);
+
+    // Archive both tasks as they are.
+    let inbox = vault.read("inbox.md");
+    let (_, tasks) = inbox.split_once("## Tasks\n").expect("tasks");
+    vault.write(
+        "inbox.md",
+        "---\ntype: [[area]]\ndone_tasks: \"[[done/inbox_done]]\"\n---\n\n## Tasks\n",
+    );
+    vault.write(
+        "done/inbox_done.md",
+        &format!(
+            "---\nparent: \"[[inbox]]\"\ntype: \"[[done]]\"\n---\n\n{tasks}"
+        ),
+    );
+    let before = vault_files(&vault);
+    let restore = |id: &str| {
+        let args = ["-f", "json", "-o", "-r", "done/inbox_done", "-b", id];
+        vault.bob(&[&["task", "restore"], &args[..]].concat(), None)
+    };
+    for (config_text, ids) in [
+        (folded, &["watch", "clean"][..]),
+        // An unreadable config leaves the default label.
+        ("relations: [\n", &["clean"]),
+    ] {
+        write_file(&config, config_text);
+        for id in ids {
+            let refused = restore(id);
+            assert_exit(&refused, 1);
+            let error = &parse_json(&refused)["error"];
+            assert_eq!(error["code"], "restore_merge_tombstone", "{error}");
+        }
+    }
+    assert!(before == vault_files(&vault), "a refused restore wrote");
 }
 
 fn sha256(bytes: &[u8]) -> String {

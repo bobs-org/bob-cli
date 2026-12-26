@@ -17,10 +17,10 @@ pub(crate) use command::{
 };
 pub(crate) use plan::{
     list_task_move_destinations, movable_roots, plan_task_move,
-    reopen_task_root_line, resolve_movable, trim_emptied_month_headings,
-    IdCollisionPolicy, Ineligible, MovableRoot, MovePlacement, MovePlan,
-    MoveRecord, MoveRequest, MoveSelector, PlanError, TaskCandidate,
-    TaskMoveDestination, VaultSnapshot,
+    reopen_task_root_line, resolve_movable, task_block_has_merge_tombstone,
+    trim_emptied_month_headings, IdCollisionPolicy, Ineligible, MovableRoot,
+    MovePlacement, MovePlan, MoveRecord, MoveRequest, MoveSelector, PlanError,
+    TaskCandidate, TaskMoveDestination, VaultSnapshot,
 };
 #[cfg(test)]
 pub(crate) use plan::{load_vault_snapshot, plan_task_move_with};

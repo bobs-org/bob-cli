@@ -52,7 +52,7 @@ use super::{
 };
 use crate::native::{
     collect_done::trailing_block_id_in_line,
-    config::relations::RelationsConfig,
+    config::relations::{merge_hold_keys, RelationsConfig},
     done_archive, is_always_excluded_note_directory_name, markdown,
     relation_labels::relation_label_key,
     task_dependencies::blocks as blocks_mod,
@@ -429,18 +429,6 @@ impl ArchiveScan {
             && !evidence.identity_uncertain
             && evidence.mail_complete()
     }
-}
-
-/// Merge-hold label keys: every configured `relations.merge_labels` key
-/// plus the default `merged into` fallback the merge writer uses when no
-/// custom label is supplied.
-pub(crate) fn merge_hold_keys(relations: &RelationsConfig) -> BTreeSet<String> {
-    let mut keys = BTreeSet::new();
-    for label in &relations.merge_labels {
-        keys.insert(label.key.clone());
-    }
-    keys.insert(relation_label_key("merged into"));
-    keys
 }
 
 /// Scan the vault (live notes and `done/`) for archive evidence. Watch

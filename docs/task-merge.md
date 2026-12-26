@@ -178,7 +178,9 @@ A different named drawer moves to the next occurrence.
   - The bullet goes where `@c#section` capture puts one: after the last
     top-level bullet above the next heading of any level, so a subheading and
     what it holds stay below it. A section with no such bullet takes it right
-    under the heading.
+    under the heading. Markdown reads text on the line below a bullet as part of
+    that bullet, so the new bullet goes below such text, and a blank line keeps
+    it apart from text or a table on the line below the heading.
   - This is deliberately stricter than `@c#Prefix` section bullets, which
     accept a prefix, match eligible headings at any level in any note, and
     [create a missing section](capture.md#creating-a-missing-section).
@@ -651,6 +653,8 @@ expectation. The implementation tests live in
 | MG64 | Key refusals | Task and drawer destinations, a stale key, and a source named twice refuse before writes; messages name the task by its title; an unusable destination is reported first |
 | MG65 | What a merge reports | `planned_paths` and `write_images` match the files that changed; `landing`, `retired`, and `target.line` name the right lines after settling; a dry run equals the live run |
 | MG66 | Summary | One sentence per destination and tense; merged sources are not counted again; a refused or failed merge has none |
+| MG67 | Text beside the bullet | In an area or a prose note, by merge or plain capture: text or a table on the line below the heading gets a blank line above it, text on the line below the last bullet stays with that bullet, and nothing else changes; `landing` and `target.line` name the right lines, line endings are kept, and a re-run is `unchanged` |
+| MG68 | Merged under another label | With another label in `relations.merge_labels`, `bob task restore` refuses the merged task and capture asks no email question; `merged into` always counts, even when the config cannot be read |
 
 The current test names for those vectors are:
 
@@ -722,6 +726,8 @@ The current test names for those vectors are:
 | MG64 | `a_keyed_refusal_names_the_task_by_its_title`, `a_refused_or_failed_merge_has_no_summary` |
 | MG65 | `a_merge_reports_what_it_writes_and_where`, `a_landing_follows_an_equal_bullet` |
 | MG66 | `a_summary_says_what_a_merge_did_in_one_sentence`, `a_refused_or_failed_merge_has_no_summary` |
+| MG67 | `a_filed_bullet_stays_apart_from_the_text_beside_it`, `a_bullet_stays_apart_from_the_text_beside_it`, `a_bullet_above_a_block_of_its_own_adds_nothing` |
+| MG68 | `a_task_merged_under_a_configured_label_is_never_restored`, `restore_refuses_every_configured_merge_label`, `a_merge_under_a_configured_label_is_exempt` |
 
 Merge-line origin coverage is pinned by
 `merge_origins_mark_only_inserted_req_blocks_after_notes_scoop` for one and two

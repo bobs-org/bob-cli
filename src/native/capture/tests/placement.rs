@@ -713,7 +713,7 @@ fn bullet_inserts_after_matched_section_header() {
     assert_eq!(
         insert_bullet_line(contents, BULLET, Some("Ideas")),
         (
-            format!("# Notes\n## Ideas\n\n{BULLET}\nNotes\n"),
+            format!("# Notes\n## Ideas\n\n{BULLET}\n\nNotes\n"),
             Placement::Inserted,
         )
     );
@@ -725,10 +725,107 @@ fn bullet_inserts_after_last_ordinary_bullet_block() {
     assert_eq!(
         insert_bullet_line(contents, BULLET, Some("Ideas")),
         (
-            format!("## Ideas\n- first\n  detail\n\n\tmore\n{BULLET}\nAfter\n"),
+            format!("## Ideas\n- first\n  detail\n\n\tmore\nAfter\n{BULLET}\n"),
             Placement::Inserted,
         )
     );
+}
+
+/// Markdown reads text on the line below a bullet as part of that bullet.
+#[test]
+fn a_bullet_stays_apart_from_the_text_beside_it() {
+    for (section, expected) in [
+        ("## Ideas\nProse.\n", "## Ideas\n\nNEW\n\nProse.\n"),
+        (
+            "## Ideas\n| a |\n| - |\n",
+            "## Ideas\n\nNEW\n\n| a |\n| - |\n",
+        ),
+        (
+            "## Ideas\n<https://example.com>\n",
+            "## Ideas\n\nNEW\n\n<https://example.com>\n",
+        ),
+        (
+            "## Ideas\n%% aside %% text\n",
+            "## Ideas\n\nNEW\n\n%% aside %% text\n",
+        ),
+        // The text belongs to the bullet above it.
+        (
+            "## Ideas\n- One\nLazy.\nMore.\n\nProse.\n",
+            "## Ideas\n- One\nLazy.\nMore.\nNEW\n\nProse.\n",
+        ),
+        (
+            "## Ideas\n- One\n\t- child\nLazy.\n\t- child\n> quote\n",
+            "## Ideas\n- One\n\t- child\nLazy.\n\t- child\nNEW\n> quote\n",
+        ),
+        (
+            "## Ideas\n- One\n- [ ] #task t\nLazy.\n",
+            "## Ideas\n- One\nNEW\n- [ ] #task t\nLazy.\n",
+        ),
+        ("## Ideas\n- One\nLazy.", "## Ideas\n- One\nLazy.\nNEW\n"),
+        ("- One\nLazy.\n", "- One\nLazy.\nNEW\n"),
+        // A line of spaces is blank, and the bullet goes below it.
+        (
+            "## Ideas\n- One\n  \nProse.\n",
+            "## Ideas\n- One\n  \nNEW\n\nProse.\n",
+        ),
+    ] {
+        for ending in ["\n", "\r\n"] {
+            let section = section.replace('\n', ending);
+            let expected =
+                expected.replace("NEW", BULLET).replace('\n', ending);
+            let selector = section.starts_with('#').then_some("Ideas");
+            let (updated, placement) =
+                insert_bullet_line(&section, BULLET, selector);
+            assert_eq!(updated, expected, "{section:?}");
+            assert_eq!(placement, Placement::Inserted, "{section:?}");
+
+            // The next bullet joins this one.
+            let (again, _) = insert_bullet_line(&updated, "- next", selector);
+            let both = format!("{BULLET}{ending}- next{ending}");
+            assert!(again.contains(&both), "{again:?}");
+        }
+    }
+
+    // One space is not enough to put text inside the bullet.
+    assert_eq!(
+        insert_bullet_line("## Ideas\n Prose.\n", BULLET, Some("Ideas")).0,
+        format!("## Ideas\n\n{BULLET}\n\n Prose.\n"),
+    );
+}
+
+#[test]
+fn a_bullet_above_a_block_of_its_own_adds_nothing() {
+    for below in [
+        "",
+        "\nProse.\n",
+        "### Later\n",
+        "- [ ] #task t\n",
+        "* star\n",
+        "-\n",
+        "2. two\n",
+        "> quote\n",
+        "```\ncode\n```\n",
+        "~~~\ncode\n~~~\n",
+        "---\n",
+        "<div>\ntext\n\n</div>\n",
+        "<!-- note -->\nProse.\n",
+        "$$\nx\n\ny\n$$\n",
+        "%%\nhidden\n\nmore\n%%\n",
+        "[^1]: footnote\n",
+    ] {
+        for (above, blank) in [("## Ideas\n", "\n"), ("## Ideas\n- One\n", "")]
+        {
+            assert_eq!(
+                insert_bullet_line(
+                    &format!("{above}{below}"),
+                    BULLET,
+                    Some("Ideas")
+                )
+                .0,
+                format!("{above}{blank}{BULLET}\n{below}"),
+            );
+        }
+    }
 }
 
 #[test]
@@ -749,7 +846,7 @@ fn bullet_skips_tasks_section_matching_prefix() {
     assert_eq!(
         insert_bullet_line(contents, BULLET, Some("Ta")),
         (
-            format!("## Tasks\n- [ ] #task t\n## Ta-da\n\n{BULLET}\nNotes\n"),
+            format!("## Tasks\n- [ ] #task t\n## Ta-da\n\n{BULLET}\n\nNotes\n"),
             Placement::Inserted,
         )
     );
@@ -761,7 +858,7 @@ fn bare_bullet_marker_selects_first_non_tasks_section() {
     assert_eq!(
         insert_bullet_line(contents, BULLET, None),
         (
-            format!("## Tasks\n- [ ] #task t\n## Ideas\n\n{BULLET}\nNotes\n"),
+            format!("## Tasks\n- [ ] #task t\n## Ideas\n\n{BULLET}\n\nNotes\n"),
             Placement::Inserted,
         )
     );
@@ -793,7 +890,7 @@ fn bare_bullet_marker_skips_generated_status_group() {
         insert_bullet_line(contents, BULLET, None),
         (
             format!(
-                "# Title\n## Tasks\n### Next & In Progress\n- [/] #task now\n## Requirements\n\n{BULLET}\nnotes\n"
+                "# Title\n## Tasks\n### Next & In Progress\n- [/] #task now\n## Requirements\n\n{BULLET}\n\nnotes\n"
             ),
             Placement::Inserted,
         )
@@ -814,7 +911,7 @@ fn prefix_skips_generated_blocked_group_for_authored_match() {
         insert_bullet_line(contents, BULLET, Some("Bl")),
         (
             format!(
-                "# Title\n## Tasks\n### Blocked\n- [?] #task wait\n## Blog Ideas\n\n{BULLET}\nnotes\n"
+                "# Title\n## Tasks\n### Blocked\n- [?] #task wait\n## Blog Ideas\n\n{BULLET}\n\nnotes\n"
             ),
             Placement::Inserted,
         )
@@ -899,7 +996,7 @@ fn bullet_prefers_non_h1_match_over_earlier_h1_match() {
     assert_eq!(
         insert_bullet_line(contents, BULLET, Some("R")),
         (
-            format!("# Roadmap\nintro\n\n## Research\n\n{BULLET}\nnotes\n"),
+            format!("# Roadmap\nintro\n\n## Research\n\n{BULLET}\n\nnotes\n"),
             Placement::Inserted,
         )
     );
@@ -911,7 +1008,7 @@ fn bullet_uses_h1_match_when_no_non_h1_match_exists() {
     assert_eq!(
         insert_bullet_line(contents, BULLET, Some("R")),
         (
-            format!("# Research\n\n{BULLET}\nnotes\n"),
+            format!("# Research\n\n{BULLET}\n\nnotes\n"),
             Placement::Inserted,
         )
     );
@@ -923,7 +1020,7 @@ fn bare_bullet_marker_prefers_non_h1_section() {
     assert_eq!(
         insert_bullet_line(contents, BULLET, None),
         (
-            format!("# Title\nintro\n\n## Notes\n\n{BULLET}\nbody\n"),
+            format!("# Title\nintro\n\n## Notes\n\n{BULLET}\n\nbody\n"),
             Placement::Inserted,
         )
     );
@@ -935,7 +1032,7 @@ fn bullet_section_prefix_matches_case_insensitively() {
     assert_eq!(
         insert_bullet_line(contents, BULLET, Some("r")),
         (
-            format!("## Research\n\n{BULLET}\nnotes\n"),
+            format!("## Research\n\n{BULLET}\n\nnotes\n"),
             Placement::Inserted,
         )
     );
@@ -956,7 +1053,7 @@ fn bullet_ignores_headings_in_frontmatter_and_fences() {
     assert_eq!(
         insert_bullet_line(contents, BULLET, Some("Ideas")),
         (
-            format!("---\n## Ideas\n---\n```md\n## Ideas\n```\n## Ideas\n\n{BULLET}\nNotes\n"),
+            format!("---\n## Ideas\n---\n```md\n## Ideas\n```\n## Ideas\n\n{BULLET}\n\nNotes\n"),
             Placement::Inserted,
         )
     );
@@ -968,7 +1065,7 @@ fn exact_bullet_section_wins_over_prefix_sibling() {
     assert_eq!(
         insert_bullet_line_with(contents, BULLET, Some("Idea"), true),
         (
-            format!("## Ideas\nnotes\n## Idea\n\n{BULLET}\nnotes\n"),
+            format!("## Ideas\nnotes\n## Idea\n\n{BULLET}\n\nnotes\n"),
             Placement::Inserted,
         )
     );
@@ -980,7 +1077,7 @@ fn exact_bullet_section_keeps_non_h1_preference() {
     assert_eq!(
         insert_bullet_line_with(contents, BULLET, Some("Idea"), true),
         (
-            format!("# Idea\nintro\n## Idea\n\n{BULLET}\nnotes\n"),
+            format!("# Idea\nintro\n## Idea\n\n{BULLET}\n\nnotes\n"),
             Placement::Inserted,
         )
     );
@@ -992,7 +1089,7 @@ fn exact_bullet_section_matches_case_insensitively() {
     assert_eq!(
         insert_bullet_line_with(contents, BULLET, Some("research"), true),
         (
-            format!("## Research\n\n{BULLET}\nnotes\n"),
+            format!("## Research\n\n{BULLET}\n\nnotes\n"),
             Placement::Inserted,
         )
     );
@@ -1026,7 +1123,7 @@ fn slug_selector_reaches_spaced_heading() {
     assert_eq!(
         insert_bullet_line(contents, BULLET, Some("future-work")),
         (
-            format!("Intro\n## Future Work\n\n{BULLET}\nnotes\n"),
+            format!("Intro\n## Future Work\n\n{BULLET}\n\nnotes\n"),
             Placement::Inserted,
         )
     );
@@ -1039,7 +1136,7 @@ fn raw_prefix_beats_an_earlier_slug_match() {
         insert_bullet_line(contents, BULLET, Some("future-work")),
         (
             format!(
-                "## Future Work\nfirst\n## future-work-notes\n\n{BULLET}\nsecond\n"
+                "## Future Work\nfirst\n## future-work-notes\n\n{BULLET}\n\nsecond\n"
             ),
             Placement::Inserted,
         )
@@ -1053,7 +1150,7 @@ fn whole_slug_beats_an_earlier_slug_prefix() {
         insert_bullet_line(contents, BULLET, Some("future-work")),
         (
             format!(
-                "## Future Workshop\nfirst\n## Future Work\n\n{BULLET}\nsecond\n"
+                "## Future Workshop\nfirst\n## Future Work\n\n{BULLET}\n\nsecond\n"
             ),
             Placement::Inserted,
         )
@@ -1078,7 +1175,7 @@ fn slug_selector_falls_back_to_h1_when_no_non_h1_matches() {
     assert_eq!(
         insert_bullet_line(contents, BULLET, Some("future-work")),
         (
-            format!("# Future Work\n\n{BULLET}\nnotes\n"),
+            format!("# Future Work\n\n{BULLET}\n\nnotes\n"),
             Placement::Inserted,
         )
     );
@@ -1097,7 +1194,7 @@ fn article_slug_matches_after_raw_and_identity() {
         insert_bullet_line(contents, BULLET, Some("future-work")),
         (
             format!(
-                "---\ntype: \"[[article]]\"\n---\n## Future Work\n\n{BULLET}\nnotes\n"
+                "---\ntype: \"[[article]]\"\n---\n## Future Work\n\n{BULLET}\n\nnotes\n"
             ),
             Placement::Inserted,
         )
@@ -1718,7 +1815,7 @@ const ARTICLE_SECTIONS: &str = concat!(
 fn article_with_bullet_in_agent_clis() -> String {
     ARTICLE_SECTIONS.replace(
         "## 1.3 Agent CLIs\nagents\n",
-        &format!("## 1.3 Agent CLIs\n\n{BULLET}\nagents\n"),
+        &format!("## 1.3 Agent CLIs\n\n{BULLET}\n\nagents\n"),
     )
 }
 
@@ -1776,7 +1873,7 @@ fn article_exact_raw_title_match_precedes_earlier_identity_match() {
         "second\n",
     );
     let expected = format!(
-        "---\ntype: \"[[article]]\"\n---\n### 1.1.1 Examples\nfirst\n### 1.2.1 Examples\n\n{BULLET}\nsecond\n"
+        "---\ntype: \"[[article]]\"\n---\n### 1.1.1 Examples\nfirst\n### 1.2.1 Examples\n\n{BULLET}\n\nsecond\n"
     );
     assert_eq!(
         insert_bullet_line_with(contents, BULLET, Some("1.2.1 Examples"), true,),
@@ -1802,7 +1899,7 @@ fn article_exact_section_matches_plain_identity() {
         ),
         (
             format!(
-                "---\ntype: \"[[article]]\"\n---\n## 1.3 **Agent CLIs**\n\n{BULLET}\nagents\n"
+                "---\ntype: \"[[article]]\"\n---\n## 1.3 **Agent CLIs**\n\n{BULLET}\n\nagents\n"
             ),
             Placement::Inserted,
         )
@@ -1829,7 +1926,7 @@ fn non_article_numbered_heading_keeps_raw_title_matching() {
     assert_eq!(
         insert_bullet_line(contents, BULLET, Some("1.3")),
         (
-            format!("# Title\n## 1.3 Agent CLIs\n\n{BULLET}\nagents\n"),
+            format!("# Title\n## 1.3 Agent CLIs\n\n{BULLET}\n\nagents\n"),
             Placement::Inserted,
         )
     );

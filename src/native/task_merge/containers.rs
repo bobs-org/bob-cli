@@ -380,11 +380,14 @@ fn section_container(
                 )
             })?
     };
-    let (insertion_offset, empty_heading) =
-        capture::sections::bullet_slot_below_heading(
-            &contents,
-            drawer.line_index(),
-        );
+    let slot = capture::sections::bullet_slot_below_heading(
+        &contents,
+        drawer.line_index(),
+    );
+    if slot.above_text {
+        let ending = capture::document_line_ending(&contents);
+        contents = capture::insert_at(&contents, slot.offset, ending);
+    }
     let unit = capture::dominant_indent_unit(&capture::line_spans(&contents))
         .unwrap_or("\t")
         .to_string();
@@ -397,8 +400,8 @@ fn section_container(
             },
             block_id: None,
             title: Some(drawer.title),
-            insertion_offset,
-            empty_heading,
+            insertion_offset: slot.offset,
+            empty_heading: slot.below_heading,
         },
         contents,
         title_indent: String::new(),

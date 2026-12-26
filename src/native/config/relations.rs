@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 
 use serde_yaml::Value;
 
@@ -201,6 +201,18 @@ impl RelationsConfig {
                 .map(|_| (label.name.as_str(), effect))
             })
     }
+}
+
+/// Merge-hold label keys: every configured `relations.merge_labels` key
+/// plus the default `merged into` fallback the merge writer uses when no
+/// custom label is supplied.
+pub(crate) fn merge_hold_keys(relations: &RelationsConfig) -> BTreeSet<String> {
+    let mut keys = BTreeSet::new();
+    for label in &relations.merge_labels {
+        keys.insert(label.key.clone());
+    }
+    keys.insert(relation_label_key("merged into"));
+    keys
 }
 
 pub(crate) fn load_relations_config(

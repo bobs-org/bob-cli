@@ -8,7 +8,10 @@ use crate::native::capture_language::place::{
     PlaceCandidate,
 };
 use crate::native::projects::{frontmatter_is_prose, parse_frontmatter};
-use crate::native::prose::{heading_identity, heading_plain_identity};
+use crate::native::prose::{
+    heading_identity, heading_plain_identity, is_footnote_def, is_list_item,
+    is_thematic_break,
+};
 
 #[cfg(test)]
 pub(super) fn parse_capture_text(
@@ -246,19 +249,14 @@ pub(super) fn plan_bullet_insertion(
         });
     }
 
-    let (index, addition) = if let Some(index) =
-        last_bullet_block_insert_index_in_range(
-            &note.lines,
-            section.start_line,
-            section.end_line,
-        ) {
-        (index, insertion_text(contents, index, bullet_line))
-    } else if let Some(heading_end) = section.heading_end {
-        (
-            heading_end,
-            empty_section_insertion_text(contents, heading_end, bullet_line),
-        )
-    } else {
+    let heading_line = section
+        .heading_end
+        .and_then(|_| section.start_line.checked_sub(1));
+    let Some(slot) = bullet_slot(
+        &note.lines,
+        heading_line,
+        section.start_line..section.end_line,
+    ) else {
         let index = section.insertion_start;
         let addition = insertion_text(contents, index, bullet_line);
         let placement = if index >= contents.len() {
@@ -272,29 +270,69 @@ pub(super) fn plan_bullet_insertion(
             created_section: None,
         });
     };
+    let mut addition = if slot.below_heading {
+        empty_section_insertion_text(contents, slot.offset, bullet_line)
+    } else {
+        insertion_text(contents, slot.offset, bullet_line)
+    };
+    if slot.above_text {
+        addition.push_str(document_line_ending(contents));
+    }
     Ok(BulletInsertion {
-        updated: insert_at(contents, index, &addition),
+        updated: insert_at(contents, slot.offset, &addition),
         placement: Placement::Inserted,
         created_section: None,
     })
 }
 
-/// The byte offset where plain capture writes a bullet below the heading on
-/// `heading_line`: after the last top-level bullet above the next heading of
-/// any level. The flag is set when there is no such bullet, and the offset is
-/// then the heading's own end.
+/// Where the next bullet of a section goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BulletSlot {
+    pub(crate) offset: usize,
+    /// The section has no top-level bullet, so this one goes right under the
+    /// heading, below a blank line.
+    pub(crate) below_heading: bool,
+    /// Text starts on the next line. Without a blank line above it, Markdown
+    /// reads it as part of the new bullet.
+    pub(crate) above_text: bool,
+}
+
+/// The slot after the last top-level bullet in `body`, or right under the
+/// heading. `None` without either.
+fn bullet_slot(
+    lines: &[LineSpan<'_>],
+    heading_line: Option<usize>,
+    mut body: std::ops::Range<usize>,
+) -> Option<BulletSlot> {
+    let last_bullet =
+        body.rfind(|line| is_top_level_bullet_line(lines[*line].text));
+    let next = match last_bullet {
+        Some(bullet) => item_end_line(lines, bullet),
+        None => heading_line? + 1,
+    };
+    Some(BulletSlot {
+        offset: lines[next - 1].end,
+        below_heading: last_bullet.is_none(),
+        above_text: lines
+            .get(next)
+            .is_some_and(|line| continues_item_above(line.text)),
+    })
+}
+
+/// Where plain capture writes a bullet below the heading on `heading_line`,
+/// above the next heading of any level.
 pub(crate) fn bullet_slot_below_heading(
     contents: &str,
     heading_line: usize,
-) -> (usize, bool) {
+) -> BulletSlot {
     let lines = line_spans(contents);
     let end_line = markdown_headings(&lines)
         .iter()
         .map(|heading| heading.line_index)
         .find(|line| *line > heading_line)
         .unwrap_or(lines.len());
-    last_bullet_block_insert_index_in_range(&lines, heading_line + 1, end_line)
-        .map_or((lines[heading_line].end, true), |offset| (offset, false))
+    bullet_slot(&lines, Some(heading_line), heading_line + 1..end_line)
+        .expect("a heading always has a slot")
 }
 
 /// The section of a note that a bullet selector names, for writers outside
@@ -972,20 +1010,6 @@ fn generated_catalog_refusal(
         .map(|(_, message, code)| CaptureError::usage_code(message, code))
 }
 
-pub(super) fn last_bullet_block_insert_index_in_range(
-    lines: &[LineSpan<'_>],
-    start_line: usize,
-    end_line: usize,
-) -> Option<usize> {
-    let mut last_index = None;
-    for (offset, line) in lines[start_line..end_line].iter().enumerate() {
-        if is_top_level_bullet_line(line.text) {
-            last_index = Some(task_block_end(lines, start_line + offset));
-        }
-    }
-    last_index
-}
-
 pub(super) fn is_top_level_bullet_line(line: &str) -> bool {
     let Some(rest) = line.strip_prefix("- ") else {
         return false;
@@ -1185,7 +1209,12 @@ pub(super) fn task_block_end(
     lines: &[LineSpan<'_>],
     task_index: usize,
 ) -> usize {
-    let mut index = task_index + 1;
+    lines[indented_end_line(lines, task_index) - 1].end
+}
+
+/// The line below `line_index` and everything indented under it.
+fn indented_end_line(lines: &[LineSpan<'_>], line_index: usize) -> usize {
+    let mut index = line_index + 1;
     while index < lines.len() {
         let line = lines[index].text;
         if is_indented_line(line)
@@ -1197,7 +1226,45 @@ pub(super) fn task_block_end(
         }
         break;
     }
-    lines[index - 1].end
+    index
+}
+
+/// The line below a list item, including the unindented text that directly
+/// follows it. Markdown reads that text as the item's own.
+fn item_end_line(lines: &[LineSpan<'_>], item_line: usize) -> usize {
+    let mut end = indented_end_line(lines, item_line);
+    while end < lines.len()
+        && !is_blank_line(lines[end - 1].text)
+        && continues_item_above(lines[end].text)
+    {
+        end = indented_end_line(lines, end);
+    }
+    end
+}
+
+/// Whether `line` becomes part of a list item directly above it, though a
+/// blank line between them would keep it apart. Text two or more spaces deep
+/// belongs to the item either way.
+fn continues_item_above(line: &str) -> bool {
+    let line = line.strip_prefix(' ').unwrap_or(line);
+    !is_blank_line(line) && !is_indented_line(line) && !starts_block(line)
+}
+
+/// Whether an unindented `line` starts a block of its own, even directly
+/// below a paragraph.
+fn starts_block(line: &str) -> bool {
+    markdown::atx_heading(line).is_some()
+        || fence_marker(line).is_some()
+        || markdown::is_blockquote_line(line)
+        || is_list_item(line)
+        || is_thematic_break(line)
+        || is_footnote_def(line)
+        || markdown::starts_html_block(line)
+        // Math or a comment that a later line closes.
+        || ["$$", "%%"].iter().any(|mark| {
+            line.strip_prefix(mark)
+                .is_some_and(|rest| !rest.contains(mark))
+        })
 }
 
 pub(super) fn next_nonblank_is_indented(

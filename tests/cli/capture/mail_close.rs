@@ -32,6 +32,7 @@ struct Fixture {
     _temp: TempDir,
     vault: PathBuf,
     day: PathBuf,
+    config: Option<PathBuf>,
 }
 
 impl Fixture {
@@ -48,6 +49,7 @@ impl Fixture {
             _temp: temp,
             vault,
             day,
+            config: None,
         }
     }
 
@@ -62,6 +64,9 @@ impl Fixture {
             command.env("NO_COLOR", "1");
         } else {
             command.arg("-f").arg("json");
+        }
+        if let Some(config) = &self.config {
+            command.env("BOB_CONFIG_FILE", config);
         }
         command
             .args(flags)
@@ -433,6 +438,25 @@ fn merge_retirement_is_exempt() {
     assert!(json.get("mail_close").is_none(), "{json}");
     let job = fs::read_to_string(fx.vault.join("job.md")).expect("job");
     assert!(job.contains("merged into"), "{job}");
+}
+
+#[test]
+fn a_merge_under_a_configured_label_is_exempt() {
+    let mut fx = Fixture::new("bob-cli-mail-close-merge-label");
+    let area = "---\ntype: \"[[area]]\"\n---\n## Tasks\n";
+    write_file(
+        &fx.vault.join("inbox.md"),
+        &format!("{area}- [ ] #task Existing target ^t\n"),
+    );
+    write_file(&fx.vault.join("job.md"), &format!("{area}{GMAIL_TASK}"));
+    let config = fx.vault.with_file_name("config.yml");
+    write_file(&config, "relations:\n  merge_labels: [folded into]\n");
+    fx.config = Some(config);
+
+    let json = fx.json(&[], "@job+yogi > @inbox+t");
+    assert!(json.get("mail_close").is_none(), "{json}");
+    let job = fs::read_to_string(fx.vault.join("job.md")).expect("job");
+    assert!(job.contains("folded into [[inbox#^t]]"), "{job}");
 }
 
 #[test]

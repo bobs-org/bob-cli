@@ -10,14 +10,19 @@ use super::{
     plan_task_move_with, IdCollisionPolicy, MovePlacement, MoveRequest,
     MoveSelector, PlanError, VaultSnapshot,
 };
-use crate::native::config::{parse_plan_config, PlanConfig};
+use crate::native::config::{
+    parse_plan_config,
+    relations::{merge_hold_keys, parse_relations_config, RelationsConfig},
+    PlanConfig,
+};
 
 /// Plan without any config, so no test reads the developer's own.
 fn plan_with_defaults(
     snapshot: &VaultSnapshot,
     request: &MoveRequest,
 ) -> Result<super::MovePlan, PlanError> {
-    plan_task_move_with(snapshot, request, &PlanConfig::default())
+    let merge_keys = merge_hold_keys(&RelationsConfig::default());
+    plan_task_move_with(snapshot, request, &PlanConfig::default(), &merge_keys)
 }
 
 fn snap(notes: &[(&str, &str)]) -> VaultSnapshot {
@@ -1965,6 +1970,50 @@ fn restore_refuses_merge_tombstones() {
 }
 
 #[test]
+fn restore_refuses_every_configured_merge_label() {
+    let source = paired_source();
+    let relations = parse_relations_config(
+        "relations:\n  merge_labels: [folded into]\n",
+        Path::new("/config.yml"),
+    )
+    .expect("relations config");
+    let configured = merge_hold_keys(&relations);
+    let default = merge_hold_keys(&RelationsConfig::default());
+    for (label, keys, refused) in [
+        ("folded into", &configured, true),
+        ("Folded  Into", &configured, true),
+        ("merged into", &configured, true),
+        ("see", &configured, false),
+        ("folded into", &default, false),
+        ("merged into", &default, true),
+    ] {
+        let archive = paired_archive(&format!(
+            "- [-] #task Retired [cancelled:: 2026-11-01] ^src\n\
+             \t- 🪢 **LINKS:** {label} [[dest#^target]]\n",
+        ));
+        let snapshot = snap(&[
+            ("work.md", source.as_str()),
+            ("done/work_done.md", archive.as_str()),
+        ]);
+        let request = MoveRequest {
+            restore: true,
+            reopen: true,
+            allow_closed: true,
+            ..request("done/work_done", "", vec![block("src")])
+        };
+        let plan = plan_task_move_with(
+            &snapshot,
+            &request,
+            &PlanConfig::default(),
+            keys,
+        );
+        let tombstone = matches!(plan, Err(PlanError::RestoreTombstone { .. }));
+        assert_eq!(tombstone, refused, "{label} {keys:?}: {plan:?}");
+        assert_eq!(plan.is_ok(), !refused, "{label} {keys:?}: {plan:?}");
+    }
+}
+
+#[test]
 fn restore_refuses_prj_lines() {
     let source = paired_source();
     let archive =
@@ -2632,6 +2681,7 @@ fn move_question(
         &question_vault(block),
         &request("asks", dest, vec![MoveSelector::Line(6)]),
         &cfg,
+        &Default::default(),
     )
     .unwrap_or_else(|error| panic!("plan failed: {error}"));
     let moved = post(&plan, &format!("{dest}.md"))

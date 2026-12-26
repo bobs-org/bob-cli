@@ -660,7 +660,7 @@ fn html_block_opens(line: &str) -> bool {
     chars.next().is_some_and(|c| c.is_ascii_alphabetic())
 }
 
-fn is_thematic_break(line: &str) -> bool {
+pub(crate) fn is_thematic_break(line: &str) -> bool {
     let Some(rest) = strip_atx_indent(line) else {
         return false;
     };
@@ -682,7 +682,7 @@ fn is_thematic_break(line: &str) -> bool {
     count >= 3
 }
 
-fn is_list_item(line: &str) -> bool {
+pub(crate) fn is_list_item(line: &str) -> bool {
     if is_thematic_break(line) {
         return false;
     }
@@ -711,7 +711,7 @@ fn is_list_item(line: &str) -> bool {
     }
 }
 
-fn is_footnote_def(line: &str) -> bool {
+pub(crate) fn is_footnote_def(line: &str) -> bool {
     let Some(rest) = strip_atx_indent(line) else {
         return false;
     };

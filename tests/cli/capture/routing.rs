@@ -798,7 +798,7 @@ fn capture_routed_bullet_inserts_into_section_by_prefix() {
     );
     assert_eq!(
         fs::read_to_string(vault.join("foo.md")).expect("read foo"),
-        "# Foo\n## Ideas\n- existing idea\n- Some bullet [created::2026-06-15]\nTail\n"
+        "# Foo\n## Ideas\n- existing idea\nTail\n- Some bullet [created::2026-06-15]\n"
     );
 }
 
@@ -831,7 +831,7 @@ fn capture_leading_route_bullet_inserts_into_section_by_prefix() {
     );
     assert_eq!(
         fs::read_to_string(vault.join("foo.md")).expect("read foo"),
-        "# Foo\n## Ideas\n- existing idea\n- Some bullet [created::2026-06-15]\nTail\n"
+        "# Foo\n## Ideas\n- existing idea\nTail\n- Some bullet [created::2026-06-15]\n"
     );
 }
 
@@ -968,7 +968,7 @@ fn capture_bullet_prefix_prefers_non_h1_and_ignores_prefix_case() {
     let lowercase = render("@foo#r");
     assert_eq!(
         lowercase,
-        "# Roadmap\nintro\n\n## Research\n\n- Some note [created::2026-06-15]\nnotes\n"
+        "# Roadmap\nintro\n\n## Research\n\n- Some note [created::2026-06-15]\n\nnotes\n"
     );
 
     // A `#R` prefix selects the same section and produces identical contents.

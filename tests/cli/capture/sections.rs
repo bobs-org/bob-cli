@@ -38,7 +38,7 @@ fn capture_forced_section_inserts_exact_bullet() {
     );
     assert_eq!(
         fs::read_to_string(vault.join("foo.md")).expect("read foo"),
-        "# Foo\n## Ideas\nnotes\n## Idea\n\n- Some bullet @bar [created::2026-06-15]\nnotes\n"
+        "# Foo\n## Ideas\nnotes\n## Idea\n\n- Some bullet @bar [created::2026-06-15]\n\nnotes\n"
     );
 }
 
@@ -64,7 +64,7 @@ const ARTICLE_NOTE: &str = concat!(
 fn article_note_with_bullet(created: &str) -> String {
     ARTICLE_NOTE.replace(
         "## 1.3 Agent CLIs\nagents\n",
-        &format!("## 1.3 Agent CLIs\n\n- jot [created::{created}]\nagents\n"),
+        &format!("## 1.3 Agent CLIs\n\n- jot [created::{created}]\n\nagents\n"),
     )
 }
 
@@ -130,6 +130,7 @@ fn capture_prose_section_matches_heading_identity() {
             "## 1.1 Section\n",
             "\n",
             "- jot [created::2026-06-15]\n",
+            "\n",
             "body\n",
         )
     );
@@ -233,6 +234,7 @@ fn capture_article_exact_raw_title_precedes_earlier_identity_match() {
             "### 1.2.1 Examples\n",
             "\n",
             "- jot [created::2026-06-15]\n",
+            "\n",
             "second\n",
         )
     );
@@ -293,7 +295,7 @@ fn capture_non_article_numbered_heading_keeps_raw_title_matching() {
     assert_success(&numbered);
     assert_eq!(
         fs::read_to_string(vault.join("note.md")).expect("read note"),
-        "# Title\n## 1.3 Agent CLIs\n\n- jot [created::2026-06-15]\nagents\n"
+        "# Title\n## 1.3 Agent CLIs\n\n- jot [created::2026-06-15]\n\nagents\n"
     );
 }
 

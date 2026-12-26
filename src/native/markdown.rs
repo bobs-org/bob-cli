@@ -127,6 +127,40 @@ pub(crate) fn is_blockquote_line(line: &str) -> bool {
     markdown_indented_line(line).is_some_and(|rest| rest.starts_with('>'))
 }
 
+/// Tags that start an HTML block even directly below a paragraph (CommonMark
+/// kinds 1 and 6). Any other tag, or an autolink, is inline text there.
+const HTML_BLOCK_TAGS: &str =
+    "address article aside base basefont blockquote body caption center \
+    col colgroup dd details dialog dir div dl dt fieldset figcaption \
+    figure footer form frame frameset h1 h2 h3 h4 h5 h6 head header hr \
+    html iframe legend li link main menu menuitem nav noframes ol \
+    optgroup option p param pre script search section style summary \
+    table tbody td textarea tfoot th thead title tr track ul";
+
+/// Whether an HTML block starts here, even directly below a paragraph: a
+/// comment, a declaration, or a block tag.
+pub(crate) fn starts_html_block(line: &str) -> bool {
+    let Some(rest) =
+        markdown_indented_line(line).and_then(|line| line.strip_prefix('<'))
+    else {
+        return false;
+    };
+    if rest.starts_with(['!', '?']) {
+        return true;
+    }
+    let tag = rest.strip_prefix('/').unwrap_or(rest);
+    let end = tag
+        .find(|character: char| !character.is_ascii_alphanumeric())
+        .unwrap_or(tag.len());
+    let (name, after) = tag.split_at(end);
+    HTML_BLOCK_TAGS
+        .split(' ')
+        .any(|block| name.eq_ignore_ascii_case(block))
+        && (after.is_empty()
+            || after.starts_with([' ', '\t', '>'])
+            || after.starts_with("/>"))
+}
+
 /// Document-level indented code: 4+ leading spaces on a non-blank line.
 pub(crate) fn is_indented_code_line(line: &str) -> bool {
     !line.trim().is_empty()
@@ -235,6 +269,33 @@ mod tests {
         assert!(is_indented_code_line("    code"));
         assert!(!is_indented_code_line("   almost"));
         assert!(!is_indented_code_line(""));
+    }
+
+    #[test]
+    fn html_blocks_start_at_block_tags_and_comments_only() {
+        for line in [
+            "<!-- note -->",
+            "<?xml ?>",
+            "<div>",
+            "  <DIV class=\"a\">",
+            "</details>",
+            "<hr/>",
+            "<h2",
+        ] {
+            assert!(starts_html_block(line), "{line}");
+        }
+        for line in [
+            "<https://example.com>",
+            "<kbd>Esc</kbd> leaves",
+            "<span>",
+            "<divider>",
+            "<div-x>",
+            "< div>",
+            "    <div>",
+            "text <div>",
+        ] {
+            assert!(!starts_html_block(line), "{line}");
+        }
     }
 
     #[test]

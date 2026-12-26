@@ -484,6 +484,9 @@ their subtasks keep the status they had in the archive.
 
 Restore refuses recurring occurrences (`restore_recurring_task`), merged-task
 tombstones (`restore_merge_tombstone`), and `^prj` lines (`move_project_task`).
+A task is a merged-task tombstone when its LINKS line has a `merged into` entry
+or one under any label in
+[`relations.merge_labels`](task-relations.md#21-merge-labels).
 A restore that empties a keep-window month heading (`## YYYY-MM` or
 `## Undated`) removes that heading; other headings and fenced examples stay
 untouched.

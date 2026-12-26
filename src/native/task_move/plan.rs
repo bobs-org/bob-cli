@@ -23,7 +23,7 @@ use super::super::{
         split_line_ending, task_block_end, trailing_block_id_in_line,
         vault_relative_link_target, MovedBlockTarget, MovedBlockTargets,
     },
-    config::{self, PlanConfig},
+    config::{self, relations::merge_hold_keys, PlanConfig},
     intentions::{
         fields::canonical_subject, repair::rewrite_owned_moved_links,
     },
@@ -817,14 +817,23 @@ pub(crate) fn plan_task_move(
     // Without a readable config no task is a question, as everywhere else.
     let cfg =
         config::load_plan_config(&config::config_path()).unwrap_or_default();
-    plan_task_move_with(snapshot, request, &cfg)
+    // Only a restore asks which labels mark a merged task.
+    let merge_keys = if request.restore {
+        let relations = config::load_relations_config(&config::config_path());
+        merge_hold_keys(&relations.unwrap_or_default())
+    } else {
+        BTreeSet::new()
+    };
+    plan_task_move_with(snapshot, request, &cfg, &merge_keys)
 }
 
-/// [`plan_task_move`] for a caller that already loaded the plan config.
+/// [`plan_task_move`] for a caller that already read the config. `merge_keys`
+/// are the labels that mark a merged task, which a restore refuses.
 pub(crate) fn plan_task_move_with(
     snapshot: &VaultSnapshot,
     request: &MoveRequest,
     cfg: &PlanConfig,
+    merge_keys: &BTreeSet<String>,
 ) -> Result<MovePlan, PlanError> {
     if request.selectors.is_empty() {
         return Err(PlanError::NoSelectors);
@@ -945,7 +954,12 @@ pub(crate) fn plan_task_move_with(
 
     for task in &selected {
         if request.restore {
-            refuse_restore_selection(&source_logical, &source_fenced, task)?;
+            refuse_restore_selection(
+                &source_logical,
+                &source_fenced,
+                task,
+                merge_keys,
+            )?;
         }
         validate_movable_root(
             task,
@@ -1427,13 +1441,19 @@ fn refuse_restore_selection(
     lines: &[&str],
     fenced: &BTreeSet<usize>,
     task: &ScannedTask,
+    merge_keys: &BTreeSet<String>,
 ) -> Result<(), PlanError> {
     if is_recurring_task_line(&task.line) {
         return Err(PlanError::RestoreRecurring {
             candidate: task.candidate(),
         });
     }
-    if task_block_has_merge_tombstone(lines, fenced, task.line_index) {
+    if task_block_has_merge_tombstone(
+        lines,
+        fenced,
+        task.line_index,
+        merge_keys,
+    ) {
         return Err(PlanError::RestoreTombstone {
             candidate: task.candidate(),
         });
@@ -1442,14 +1462,14 @@ fn refuse_restore_selection(
 }
 
 /// Whether the task block carries a merge tombstone: a direct-child LINKS
-/// line with the canonical `merged into` relation entry that
-/// `bob task merge` stamps on retired sources.
-fn task_block_has_merge_tombstone(
+/// line with a relation entry that `bob task merge` stamps on retired
+/// sources, under one of `merge_keys` (see [`merge_hold_keys`]).
+pub(crate) fn task_block_has_merge_tombstone(
     lines: &[&str],
     fenced: &BTreeSet<usize>,
     task_line: usize,
+    merge_keys: &BTreeSet<String>,
 ) -> bool {
-    let merge_key = relation_label_key("merged into");
     task_relations::parse::links_children_of(lines, fenced, task_line)
         .iter()
         .any(|child| {
@@ -1459,10 +1479,9 @@ fn task_block_has_merge_tombstone(
                 return false;
             };
             entries.iter().any(|entry| {
-                entry
-                    .label
-                    .as_ref()
-                    .is_some_and(|label| relation_label_key(label) == merge_key)
+                entry.label.as_ref().is_some_and(|label| {
+                    merge_keys.contains(&relation_label_key(label))
+                })
             })
         })
 }

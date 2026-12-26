@@ -40,7 +40,10 @@ use plan::{line_edits, sha256_hex, ProsePlan, ProsePlanResponse, ProseStatus};
 
 pub(crate) use plan::ProseContext;
 pub(crate) use post_outline::{is_prose_note, post_outline, PostOutline};
-pub(crate) use scan::{is_escaped, split_physical_lines};
+pub(crate) use scan::{
+    is_escaped, is_footnote_def, is_list_item, is_thematic_break,
+    split_physical_lines,
+};
 #[cfg(test)]
 pub(crate) use sections::strip_section_number;
 pub(crate) use sections::{

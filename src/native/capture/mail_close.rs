@@ -9,6 +9,7 @@
 //! writing.
 
 use super::*;
+use crate::native::config::relations::merge_hold_keys;
 use crate::native::gmail::close_guard::{
     copy::{
         build_copy, close_verb, row_label, task_text, turn_line, CloseTarget,
@@ -22,8 +23,10 @@ use crate::native::gmail::note::index as mail_index;
 use crate::native::gmail::sync::scan::{
     scan_watching_tasks, WatchScan, OPEN_STATUSES,
 };
+use crate::native::task_move::task_block_has_merge_tombstone;
 use crate::native::vault_links::VaultLinkResolver;
 use serde::Deserialize;
+use std::cell::LazyCell;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -94,18 +97,26 @@ fn block_has_wikilink(lines: &[&str], task: &note_tasks::NoteTask) -> bool {
         .is_some_and(|block| block.iter().any(|line| line.contains("[[")))
 }
 
-/// Merge-retirement tombstones keep a `merged into` LINKS child or a
-/// Cancel Log `📥 merged into` entry. Those closes are not a loss: the
+/// Merge-retirement tombstones keep a LINKS entry under one of `merge_keys`
+/// or a Cancel Log `📥 merged into` entry. Those closes are not a loss: the
 /// watch follows the merge target.
-fn is_merge_retirement(lines: &[&str], task: &note_tasks::NoteTask) -> bool {
+fn is_merge_retirement(
+    lines: &[&str],
+    fenced: &BTreeSet<usize>,
+    task: &note_tasks::NoteTask,
+    merge_keys: &BTreeSet<String>,
+) -> bool {
+    if task_block_has_merge_tombstone(
+        lines,
+        fenced,
+        task.line_index,
+        merge_keys,
+    ) {
+        return true;
+    }
     let end = task.block_end.min(lines.len().saturating_sub(1));
-    let Some(block) = lines.get(task.line_index + 1..=end) else {
-        return false;
-    };
-    block.iter().any(|line| {
-        let lower = line.to_ascii_lowercase();
-        (lower.contains("**links:**") && lower.contains("merged into"))
-            || line.contains("📥 merged into")
+    lines.get(task.line_index + 1..=end).is_some_and(|block| {
+        block.iter().any(|line| line.contains("📥 merged into"))
     })
 }
 
@@ -169,6 +180,10 @@ pub(super) fn detect_mail_close(
     request: &CaptureRequest,
     task_settings: &note_tasks::NoteTaskSettings,
 ) -> Option<MailCloseReport> {
+    let merge_keys = LazyCell::new(|| {
+        let relations = config::load_relations_config(&config::config_path());
+        merge_hold_keys(&relations.unwrap_or_default())
+    });
     let mut candidates = Vec::new();
     for file in &planner.files {
         if !file.existed || !file.present || file.original == file.current {
@@ -190,6 +205,7 @@ pub(super) fn detect_mail_close(
         );
         let original_lines: Vec<&str> = file.original.lines().collect();
         let current_lines: Vec<&str> = file.current.lines().collect();
+        let current_fenced = current_scan.markdown.fenced_lines();
         let relative_path = slashes(relative);
 
         for (&old_line, &new_line) in &pairs {
@@ -209,7 +225,12 @@ pub(super) fn detect_mail_close(
             {
                 continue;
             }
-            if is_merge_retirement(&current_lines, new_task) {
+            if is_merge_retirement(
+                &current_lines,
+                &current_fenced,
+                new_task,
+                &merge_keys,
+            ) {
                 continue;
             }
             if !block_has_wikilink(&original_lines, old_task) {

@@ -10243,8 +10243,11 @@ authored block ID on every route, ordinary and notebook alike: a caret inside
 a quoted title stays literal title text, while a caret outside the closing
 quote names the note. Within the chosen section
 the bullet is inserted after the last existing top-level bullet, otherwise just
-below the heading. A bare `@route#` in a note with no eligible heading uses the
-text above the first heading instead, after any YAML frontmatter. The
+below the heading. Unindented text on the line below that last bullet belongs to
+it, so the new bullet goes below the text. Text or a table on the line below the
+heading gets a blank line above it, so it stays apart from the bullet. A bare
+`@route#` in a note with no eligible heading uses the text above the first
+heading instead, after any YAML frontmatter. The
 suffixed route token may lead or trail the body, so `@notes#Ideas jot idea` and
 `jot idea @notes#Ideas` both capture into `notes.md`. A standalone terminal
 `#<section-prefix>` marker not appended to an `@route` token, such as
