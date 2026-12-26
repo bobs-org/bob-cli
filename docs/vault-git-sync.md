@@ -789,6 +789,8 @@ Apple-signed `/bin/sh` instead of the ad-hoc `bob` binary that `cargo install` r
 
 Bob Mac Capture also runs `bob vault-sync -q` when the Refs panel opens (throttled to one pull per 5 s) and before a ⌘R refresh, so references pushed from athena or apollo show up without waiting for the LaunchAgent.
 
+In Obsidian on the desktop, [Bob Ledger Tools](https://bobs-org.github.io/reference/plugins/agent-task-changes/#early-sync) runs `bob vault-sync -q` five seconds after the last edit of a task that has `#agent` or a working agent, so an agent's machine gets the edit without waiting for the LaunchAgent. It runs at most once every 10 seconds and ignores a sync that is busy or fails. A setting of the plugin turns it off.
+
 ## Agent task marker
 
 A program that acts on tasks of agents can watch one file instead of reading the vault
