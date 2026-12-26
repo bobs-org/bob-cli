@@ -752,5 +752,9 @@ place.
 169. **Vault Root Is Path Canonical** (`vault-root-is-path-canonical`)
      - The untyped, parentless, taskless root.md hub is identified by its exact path,
        with one Root Card owner, and @root refuses tasks.
+170. **Walk Landings Take Half A Second** (`walk-landings-take-half-a-second`)
+     - After a review answer, the next note shows within 0.5 s (median) and 1 s (worst)
+       of the answer's notice, with five tabs open; background refreshes wait for the
+       landing, and a miss gets a follow-up bead.
 
 <!-- /sase:strands -->
