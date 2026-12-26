@@ -19,6 +19,7 @@ use crate::native::{
     },
     kept_versions::sha256_hex,
     note_queue::{
+        dispatch,
         operation::{self, Plan},
         reading, Queue,
     },
@@ -624,7 +625,15 @@ fn held(
         Some(Plan::Make { block, .. }) => Some(block.as_str()),
         _ => record.proposed.as_ref().map(|at| at.text.as_str()),
     };
-    draft.rows = rows(now, after);
+    let is_held = matches!(plan, Some(Plan::Hold(_) | Plan::Blocked(_)));
+    let old = if is_held && queued.is_some_and(dispatch::takes_edits) {
+        // Set against the task now, it would seem to take back every edit
+        // made since, and it keeps them all.
+        record.before.as_ref().map(|at| at.text.as_str())
+    } else {
+        now
+    };
+    draft.rows = rows(old, after);
     let mut reason = match &plan {
         None => "The change itself has not arrived here yet.".to_string(),
         Some(Plan::Newer) => {

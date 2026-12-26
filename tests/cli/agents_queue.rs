@@ -818,6 +818,69 @@ fn a_dropped_claim_uses_its_request_up() {
     assert_eq!(made.matches("picked up").count(), 1);
 }
 
+/// The lines a client draws for a conflict, each after its mark.
+fn rows(item: &Value) -> Vec<String> {
+    item["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| text(row, "mark") + &text(row, "text"))
+        .collect()
+}
+
+/// It would keep the edit, so it must not look as if it took it back.
+#[test]
+fn a_held_claim_shows_what_it_does_and_not_the_edit() {
+    let fleet = fleet("held-preview");
+    let (mac, athena) = (&fleet.mac, &fleet.athena);
+    claim(athena, "garden.md#^water-beds", "bob-7", ONE);
+    assert_eq!(claim_versions(athena), [2]);
+    athena.sync();
+    let edited = GARDEN.replace(
+        "Water the beds #agent",
+        "Water both beds twice #agent [[agents/2026/mine|🤖 mine]]",
+    );
+    mac.write("garden.md", &edited);
+    mac.sync();
+    assert_eq!(mac.read("garden.md"), edited);
+    let report = mac.conflicts();
+    let item = only(&report);
+    assert_eq!(
+        item["reason"],
+        "The task got another agent before athena's change arrived."
+    );
+    assert!(text(item, "current").contains("both beds twice"));
+    let claimed = [
+        "-- [ ] #task Water the beds #agent ^water-beds",
+        "+- [/] #task Water the beds [[agents/2026/bob-7|🤖 bob-7]] ^water-beds",
+        "+\t- 🛠️ **WORK LOG**",
+        "+\t\t- *2026-12-22 09:00* — 🤖 bob-7 picked up",
+    ];
+    assert_eq!(rows(item), claimed);
+
+    // Also when the task is gone, it adds no more than that.
+    mac.write("garden.md", &GARDEN.replace(BEDS_LINE, ""));
+    mac.sync();
+    let report = mac.conflicts();
+    let item = only(&report);
+    assert_eq!(item["reason"], "The task is no longer in garden.");
+    assert_eq!(rows(item), claimed);
+
+    // One that can be made shows the task as it will be, with the edit.
+    let edited = GARDEN.replace("Water the beds", "Water both beds twice");
+    mac.write("garden.md", &edited);
+    let report = mac.conflicts();
+    let item = only(&report);
+    assert_eq!(item["reason"], "The change can be made now.");
+    assert_eq!(
+        rows(item)[..2],
+        [
+            "-- [ ] #task Water both beds twice #agent ^water-beds",
+            "+- [/] #task Water both beds twice [[agents/2026/bob-7|🤖 bob-7]] ^water-beds",
+        ]
+    );
+}
+
 /// Which versions the claims queued on this host have.
 fn claim_versions(host: &Host) -> Vec<u64> {
     host.stream(host.name)
@@ -936,6 +999,11 @@ fn a_claim_for_an_old_mac_is_queued_once_and_asks_about_an_edit() {
     assert_eq!(
         reason(mac.conflicts()),
         "The task was edited before athena's change arrived."
+    );
+    // This version asks about the edit, so it shows the edit.
+    assert_eq!(
+        rows(only(&mac.conflicts()))[0],
+        "-- [ ] #task Water the beds twice #agent ^water-beds"
     );
     athena.sync();
     assert_eq!(

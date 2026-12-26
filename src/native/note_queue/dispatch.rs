@@ -147,6 +147,14 @@ pub(super) fn asked(operation: &Operation) -> Option<&str> {
     }
 }
 
+/// Whether the change is a claim that keeps every edit made to its task since.
+pub(in crate::native) fn takes_edits(change: &Queued) -> bool {
+    matches!(
+        operation::known(change),
+        Some(Operation::ClaimTask(claim)) if claim.version >= TAKES_EDITS
+    )
+}
+
 pub(super) fn asked_by(change: &Queued) -> Option<String> {
     asked(&operation::known(change)?).map(str::to_string)
 }

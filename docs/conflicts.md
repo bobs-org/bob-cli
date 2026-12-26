@@ -261,6 +261,11 @@ out, and a space for context. `text` is the line without the block's own indent.
 the words that differ, as `start` and `end` in UTF-8 bytes of `text`. It is empty when
 nothing or everything differs. A whole file has no rows.
 
+The rows compare the change with the block in the note now. A held
+[`claim_task` version 2](vault-git-sync.md#queue-records) keeps every later edit, so while it
+cannot be made, its rows show only what it does itself: the task it was queued for, before and
+after.
+
 `destructive` choices take something out of the vault or replace it, so a client shows what
 they would do before it sends one. A `warning` names a side effect, such as asking an agent
 to do a task again. When the tasks it would ask for still have [TODOs](task-todos.md), it
