@@ -149,7 +149,7 @@ groups:
         summary: "Snoozed tasks: later-today Task Links, the ## Snoozed row grammar, the injected zoned time grammar, resolved-state classification, live_targets, and conformance vectors"
         order: 61
       - stem: snooze-marks
-        summary: "Snooze marks: the display-only alarm clock, woken pill, Snoozed row paint, heading summary, plan chip, and SM-* conformance vectors"
+        summary: "Snooze marks: the display-only alarm clock, woken pill, Snoozed row paint, heading summary, day card pill, plan chip, and SM-* conformance vectors"
         order: 62
       - stem: task-status-hooks
         summary: "`bob task reconcile` Pomodoro-driven task status"

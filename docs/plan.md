@@ -258,13 +258,15 @@ Each `○` is painted in the root's xterm-256 hue (the same dot painting as the
 normal and counts are dim. Separators are the styler's separator; with
 `NO_COLOR` the line is plain text.
 
-**Obsidian display contract.** The `bob-plan` block paints the line directly
-after the ★ type line, as its own flex item in the chip row, so it wraps as a
-unit when the row is full. The grammar follows the ledger's visual rule: types
+**Obsidian display contract.** The `bob-plan` block gives the badges a line of
+their own. They get slightly smaller when space is short, and wrap only in a
+narrow pane. The roots line follows the ★ type line below them, as its own flex
+item, so it wraps as a unit when that line is full. The grammar follows the ledger's visual rule: types
 wear a tinted pill, places wear a dot.
 
 ```text
-[TODAY 8/13] [REVIEW 5/8] [WIP 9/8] [NEXT 12/13] [READY 15/21]  ★ BUILD · READ · WRITE · FIX   ○ bob 5   ○ sase 2   ○ sase_blog 1
+[TODAY 8/13] [REVIEW 5/8] [WIP 9/8] [NEXT 12/13] [READY 15/21]
+★ BUILD · READ · WRITE · FIX   ○ bob 5   ○ sase 2   ○ sase_blog 1
 ```
 
 - **Anatomy.** Per root: a hollow 7 px ring (1.5 px border in the root's
@@ -344,8 +346,9 @@ remains); a due count wears amber (`1 due`) and a blocked count is dimmed
 (`1 blocked`). `TODAY a/b` is current Today over Today plus the on-clock
 addition. A missing daily note yields an empty snoozed view; a Snoozed
 section without a Pomodoros section still reads.
-In Obsidian, the `bob-plan` block shows this meter as a chip beside TODAY;
-see [Snooze marks](snooze-marks.md#plan-chip).
+In Obsidian, today's day card shows this meter as a pill beside TODAY, and the
+`bob-plan` block shows it as a chip where there is no such card; see
+[Snooze marks](snooze-marks.md#plan-chip).
 
 The dashboard keeps its own exclusion: the dash REVIEW/PENDING/NEXT sections and
 the daily `bob-plan` block must exclude planned-today (owned by the outer
@@ -418,7 +421,11 @@ to the task when its agent returns, and the line stays `[/]`:
 Over the limit, `bob plan` warns `REVIEW has 41/8 tasks; walk them with ]a`. It
 only warns: nothing is blocked.
 
-The dashboard's REVIEW block asks the plugin which tasks belong, so a headless
+The dashboard's REVIEW badge appears by itself, while its REVIEW section is an
+[optional edit](dashboard.md#review-section) to `dash.md`. Without the section, those
+tasks are listed under PENDING, and the badge opens that heading.
+
+That section's query asks the plugin which tasks belong, so a headless
 `bob query` of that block returns nothing, as TODAY's does. Use `bob plan` for
 the count.
 
@@ -1130,7 +1137,7 @@ non-Dataview task format, or an unresolvable note, and 3 with
 | `bob plan` | The full plan report: meters, the `ROOTS` line, today's types (★ highlight, ▶ running), the TODAY list, and lint messages with codes |
 | `bob ready` | The per-note Ready cap report: crowded/full/room bar overview, the single-note worklist, schema-1 JSON, `--check` (exit 3), and `--cap` preview |
 | Daily note with a `bob-plan` code block | The Bob Ledger Tools plugin (api v3 with freshness namespace v4: `isToday`, `todayRank`, `isInReview`, `nextBudget`, `pendingBudget`, `reviewBudget`, `dashboardLaneBudget`, `renderDashboardLaneBadge`, `readyBudget`, `renderReadyBadge`, `renderReviewChip`, `freshness.reviewModel`) renders TODAY, REVIEW, WIP, NEXT, READY chips, a red-only CROWDED chip after READY, a type line, the [Today roots](#today-roots) line, and any lints. Task Links under today's open Pomodoros carry a rendered half-ring In Progress mark (◐) when their target is `[/]`; Next targets show none (see `## In Progress marks and the Task Link lane toggle`). TODAY is the on-clock link budget (`TODAY 7/10`, or `TODAY –` with no Pomodoros section). REVIEW, WIP, NEXT, and READY show `–` when their data is unavailable; the shared READY badge is the freshness-gated live current backlog (`READY n/100` with a whole-lane tooltip) that opens `dash#READY Tasks` and never changes the PLAN status. Daily REVIEW/WIP/NEXT badges show the live dashboard section counts (`REVIEW n/cap`, `WIP n/cap`, `NEXT n/cap`, or `–` when Tasks/Today data is unavailable), including on older daily notes; `reviewBudget`/`pendingBudget`/`nextBudget` keep whole-lane semantics for CLI and notices. The daily CROWDED chip is the dash's shared `noteReady` crowded chip (`CROWDED n ↗`, opening Crowded Notes); it is live like READY, so it also shows on older daily notes, and it appears only while at least one note is over its Ready cap (zero or unavailable renders nothing there). Daily cap lints appear only for a section excess and quote the badge's section count; `bob plan` CLI warnings and navigation notices still use whole-lane counts, including TODAY. |
-| `dash.md` | Its badges in grouped Review / Work / Browse navigation above `## Tasks` and mutually exclusive TODAY / NEW / REVIEW / PENDING / NEXT / READY sections (section order TODAY → NEW → REVIEW → PENDING → NEXT → READY) use the Bob Ledger Tools api v3 with freshness namespace v4 (`dashboardLaneBudget`/`renderDashboardLaneBadge` for REVIEW/PENDING/NEXT sections, `readyBudget`/`renderReadyBadge` for gated READY plus `renderReviewChip`/`reviewModel` for NEW/ROTTEN, with a guarded inline fallback when the plugin is older or unloaded) plus the `noteReady` namespace v1 `renderCrowdedChip` and the `dashboardCollections` namespace v1 `snapshot`/`renderChip` for PROJECTS/REFERENCES on the Browse row (each guarded with a clickable unavailable fallback when the plugin is older, unloaded, or throwing). Work is TODAY · REVIEW · WIP · NEXT · READY; Review is NEW · ROTTEN · CROWDED; Browse is PROJECTS · REFERENCES · BLOCKED opening `dash_projects`, `dash_references`, and `blocked.md`. `dashboardCollections` still supplies only PROJECTS/REFERENCES; BLOCKED is the existing generic chip after that loop. REVIEW/WIP/NEXT badges show and color the section count against the cap; whole-lane pressure stays labeled in tooltips and accessibility text, while non-dashboard `reviewBudget`/`pendingBudget`/`nextBudget` and CLI warnings keep whole-lane semantics. Daily `bob-plan` REVIEW/WIP/NEXT badges share the dashboard section counts and warning color. BLOCKED is informational, has no cap, and uses the same informational accent as its Browse neighbors. TODAY is that same on-clock link budget and opens today's daily note. PROJECTS counts `projects.base#Active & Waiting` once per path and REFERENCES counts `refs.base#Reading Queue` once per path; a changed Base contract or pending metadata shows `–` with a reason instead of a stale number. |
+| `dash.md` | Its badges in grouped Review / Work / Browse navigation above `## Tasks` and mutually exclusive TODAY / NEW / PENDING / NEXT / READY sections, with an [optional REVIEW section](dashboard.md#review-section) before PENDING, use the Bob Ledger Tools api v3 with freshness namespace v4 (`dashboardLaneBudget`/`renderDashboardLaneBadge` for the PENDING and NEXT badges, with REVIEW drawn before PENDING on its own, `readyBudget`/`renderReadyBadge` for gated READY plus `renderReviewChip`/`reviewModel` for NEW/ROTTEN, with a guarded inline fallback when the plugin is older or unloaded) plus the `noteReady` namespace v1 `renderCrowdedChip` and the `dashboardCollections` namespace v1 `snapshot`/`renderChip` for PROJECTS/REFERENCES on the Browse row (each guarded with a clickable unavailable fallback when the plugin is older, unloaded, or throwing). Work is TODAY · REVIEW · WIP · NEXT · READY; Review is NEW · ROTTEN · CROWDED; Browse is PROJECTS · REFERENCES · BLOCKED opening `dash_projects`, `dash_references`, and `blocked.md`. `dashboardCollections` still supplies only PROJECTS/REFERENCES; BLOCKED is the existing generic chip after that loop. REVIEW/WIP/NEXT badges show and color the section count against the cap; whole-lane pressure stays labeled in tooltips and accessibility text, while non-dashboard `reviewBudget`/`pendingBudget`/`nextBudget` and CLI warnings keep whole-lane semantics. Daily `bob-plan` REVIEW/WIP/NEXT badges share the dashboard section counts and warning color. BLOCKED is informational, has no cap, and uses the same informational accent as its Browse neighbors. TODAY is that same on-clock link budget and opens today's daily note. PROJECTS counts `projects.base#Active & Waiting` once per path and REFERENCES counts `refs.base#Reading Queue` once per path; a changed Base contract or pending metadata shows `–` with a reason instead of a stale number. |
 | `crowded.md` | The Crowded Notes page (`parent: "[[gtd]]"`, aliases Crowded Notes and Crowded): a `bob-ready-notes` block with the ranked CROWDED/FULL bar rows plus a `### CROWDED Tasks` query grouped by the noteReady group label. |
 | `bob-ready-notes` code block | The same model as the `bob ready` overview: a CROWDED summary line, CROWDED and FULL ranked-bar rows, compressed ROOM pills, dimmed exempt notes, and a remedies footer; `–` when unavailable. |
 | Note `## Tasks` heading chip | A live per-note chip on the first `## Tasks` heading of eligible and exempt notes (Live Preview widget plus Reading-view post-processor): `ready n/cap`, `· full`, `· +k`, `· no cap`, or `–`. It opens crowded and never edits the note. |

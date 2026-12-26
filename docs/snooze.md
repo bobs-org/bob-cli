@@ -27,7 +27,7 @@ deferral). Those keep their names and behavior; this contract owns only
 the daily-note `## Snoozed` section described here.
 
 Display in Obsidian — the definition clock, woken pill, row paint, heading
-summary, and plan chip — is a separate contract: [Snooze
+summary, day card pill, and plan chip — is a separate contract: [Snooze
 marks](snooze-marks.md). This page owns behavior and JSON; that page owns
 pixels and the executable `SM-*` vectors.
 

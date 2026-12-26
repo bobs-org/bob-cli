@@ -71,19 +71,25 @@ uses the same informational accent as PROJECTS and REFERENCES regardless of its 
 
 ## REVIEW section
 
-The REVIEW badge opens `dash#REVIEW Tasks`. `dash.md` is your own vault note and does not
-ship with Bob, so add that section by hand with the three edits below. Until then the
-dashboard lists returned tasks under PENDING, while the daily REVIEW and WIP badges
-already count them apart.
+The Work row shows the REVIEW badge between TODAY and WIP without any edit to `dash.md`.
+When the note's script asks Bob Ledger Tools for the PENDING lane's badge, the plugin draws
+REVIEW in front of it. A script that also asks for `"review"` still gets one badge.
 
-**1. Add the badge.** In the script at the top of `dash.md`, find
-`for (const lane of ["pending", "next"]) {` and replace that line with:
+A REVIEW section is optional. `dash.md` is your own vault note and does not ship with Bob,
+and without that section the returned tasks are listed under `PENDING Tasks`. The badge
+opens the right place in both cases, in daily notes as well:
 
-```js
-for (const lane of ["review", "pending", "next"]) {
-```
+| `dash.md` has | REVIEW opens |
+| --- | --- |
+| `REVIEW Tasks` | `dash#REVIEW Tasks` |
+| only `PENDING Tasks` | `dash#PENDING Tasks` |
 
-**2. Add the section.** Paste this above `### PENDING Tasks`:
+Its tooltip text for screen readers names the heading it will open. WIP always opens
+`dash#PENDING Tasks`.
+
+To list the returned tasks on their own, make these two edits by hand.
+
+**1. Add the section.** Paste this above `### PENDING Tasks`:
 
 ````markdown
 ### REVIEW Tasks
@@ -97,19 +103,19 @@ sort by created
 ```
 ````
 
-**3. Take those tasks out of PENDING.** In the `### PENDING Tasks` block, add this line
+**2. Take those tasks out of PENDING.** In the `### PENDING Tasks` block, add this line
 right after `status.type is IN_PROGRESS`:
 
 ```text
 filter by function globalThis.app?.plugins?.plugins?.["bob-ledger-tools"]?.api?.isInReview?.(task) !== true
 ```
 
-The Work row then shows REVIEW between TODAY and WIP, and no In Progress task is
-listed in more than one of the three sections.
+No In Progress task is then listed in more than one of the TODAY, REVIEW, and PENDING
+sections.
 
 The edits do no harm with a `bob-ledger-tools` older than 1.210.0, which has no
-`isInReview`: the badge is missing, REVIEW is empty, and PENDING lists every task. A
-headless `bob query` of these blocks has no plugin to ask, so it gives the same lists.
+`isInReview`: REVIEW is empty, and PENDING lists every task. The automatic badge needs
+1.222.0. A headless `bob query` of these blocks has no plugin to ask, so it gives the same lists.
 Use `bob plan` for the count.
 
 ## Child pages

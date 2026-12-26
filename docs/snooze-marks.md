@@ -3,7 +3,8 @@
 A Snoozed Task wears an alarm clock where a Today task wears a tomato. This
 page is the display-only contract for all four snooze surfaces: the clock on
 the task definition, the woken pill on the ledger Task Link, the paint on
-`## Snoozed` rows and their heading, and the snooze chip in `bob-plan`.
+`## Snoozed` rows and their heading, and the snoozed meter: a pill on today's
+day card, or a chip in `bob-plan` where there is no card.
 Behavior, grammar, classification, and JSON live in [Snoozed
 tasks](snooze.md); this page owns pixels, strings, tooltips, navigation,
 liveness, and the executable `SM-*` vectors in
@@ -19,7 +20,8 @@ row due:     - **1530** [[job#^email-dan]] · due · waking
 row blocked: - **1530** [[job#^email-dan]] · waits on prerequisites
 history:     - ~~**1530** [[job#^email-dan]]~~ · woke 15:32
 ledger link: - [[job#^email-dan]] ⏰ woke 15:32
-plan chip:   TODAY 9/10 · ⏰ 2 · 15:30
+day card:    Thu, Nov 5, 2026 (TODAY) (⏰ 2 · 15:30)
+plan chip:   TODAY 9/10 · ⏰ 2 · 15:30   (only without the day card)
 ```
 
 `⌗` approximates the task identity glyph. `⏰` is the single alarm glyph for
@@ -272,7 +274,7 @@ definition clock additionally honors the Today-marks toggle, since the two
 marks share one slot: either toggle off hides the clock, while an existing
 🍅 keeps its own Today toggle behavior.
 
-The plan chip is a meter, not paint: it stays available with all paint off
+The meter (pill or plan chip) is not paint: it stays available with all paint off
 because it reports counts. Both toggles update main and popout windows. Bob
 exposes no API namespace for this feature.
 
@@ -315,10 +317,22 @@ link times budget.
 
 ## Plan chip
 
-A separate snoozed meter renders in the `bob-plan` block immediately beside
-TODAY: `⏰ 2 · 19:00`. The time is omitted when only Blocked rows remain
-(`⏰ 1`). The chip is indigo, or amber when at least one row is Due. It never
-inherits `workToneClass`, over-cap styling, or TODAY's status color.
+The snoozed meter reads `⏰ 2 · 19:00`. The time is omitted when only Blocked
+rows remain (`⏰ 1`). It is indigo, or amber when at least one row is Due. It
+never inherits `workToneClass`, over-cap styling, or TODAY's status color.
+
+It has one home at a time, with the same text, color, and tooltip in both:
+
+| Home | Where | When |
+| --- | --- | --- |
+| Pill | right after TODAY in the title of today's [day card](reference/plugins/intention-card.md) | whenever that card is on the page |
+| Plan chip | right after TODAY in the `bob-plan` badges | everywhere else: other notes, embeds, hover previews, canvas cards, and mobile |
+
+The pill leaves the badge row to counts with a limit, so those badges fit on
+one line. Only today's card ever has it, with or without a `bob-plan` block in
+the note. While the pill is on the page, the chip in that note's own block is
+hidden. If the card goes away, the chip comes back: Reading view, for example,
+drops the card while you scroll far down the note.
 
 - The accessible tooltip reads, for example,
   `2 snoozed · next wakes 19:00 · not counted in TODAY · 11/13 when all
@@ -326,8 +340,9 @@ inherits `workToneClass`, over-cap styling, or TODAY's status color.
   (`2 snoozed · 1 due · next wakes 15:30 · not counted in TODAY · 9/11 when
   all wake`); a blocked-only queue never claims a next wake. `a/b` is
   current Today over Today plus the on-clock addition.
-- Clicking the chip jumps to today's `## Snoozed` heading through the common
-  section jump.
+- Clicking either one jumps to today's `## Snoozed` heading through the common
+  section jump, and Reading view scrolls there too. The pill is a button, so
+  Enter and Space work as well, and pressing it never moves the editor's cursor.
 - The forecast adds the current on-clock ledger link count to the unique
   eligible Asleep/Due on-clock targets, reusing the same effective-clock
   resolver as the link budget (explicit tags and inherited type-filtered
@@ -336,10 +351,11 @@ inherits `workToneClass`, over-cap styling, or TODAY's status color.
   `budget.status`, `links`, TODAY, lane counts, or wake permission; an
   over-cap forecast raises the advisory `snooze_wake_would_exceed_cap` lint
   and wake still runs.
-- Queue-only notes without a Pomodoros section still show a chip. Missing
-  task or cache data stays neutral. An empty queue removes the chip
-  immediately. Retiming, minute transitions, and inherited clock or type
-  changes rerender the chip even when queue membership is unchanged.
+- Queue-only notes without a Pomodoros section still show the meter. Missing
+  task or cache data stays neutral. An empty queue removes the meter
+  immediately and leaves no gap. Retiming, minute transitions, and inherited
+  clock or type changes update it even when queue membership is unchanged. The
+  pill changes in place: the card is not redrawn, and the pill keeps focus.
 
 ## Conformance vectors
 
@@ -433,6 +449,9 @@ resolved, now 13:00.
 
 ### SM-P — plan chip meter
 
+These vectors own the meter's text, color, tooltip, and forecast. "Chip" stands
+for either home.
+
 Default: today count 9, ledger links 8, cap 10, queue of two on-clock asleep
 rows (`1530`, `1900`), now 13:00.
 
@@ -467,7 +486,8 @@ Woken pills: `src/291h-plugin-snooze-woken-pills.js` and
 `src/291i-plugin-snooze-woken-pills-reading.js`. Row and heading paint:
 `src/278a-plugin-snooze-row-paint.js`, `src/278b-plugin-snooze-row-paint-reading.js`,
 and `src/278c-plugin-snooze-row-paint-history.js`. Plan chip:
-`src/290c-snoozed-plan-chip.js`. There is no api namespace.
+`src/290c-snoozed-plan-chip.js`. Day card pill: `src/290e-day-card-snooze-pill.js`.
+There is no api namespace.
 
 Parity is byte-for-byte: the plugin copies
 `tests/fixtures/snooze/marks.json` unchanged into
@@ -475,8 +495,9 @@ Parity is byte-for-byte: the plugin copies
 `scripts/test-ledger-tools-snooze-{definition-marks,woken-pills,row-paint,plan-meter}.cjs`
 assert that parity against `BOB_CLI_DIR` and run their group's inputs and
 expected values verbatim. No test substitutes simplified local data for the
-canonical fixture. `scripts/obsidian-snooze-marks-e2e.cjs` verifies the
-surfaces in real Obsidian (light and dark, Live Preview and Reading view)
+canonical fixture. `scripts/test-ledger-tools-day-card-snooze-pill.cjs` checks the
+pill against the chip's own model, and `scripts/obsidian-snooze-marks-e2e.cjs` verifies the
+surfaces and the one-home rule in real Obsidian (light and dark, Live Preview and Reading view)
 in an isolated scratch vault.
 
 ## Deferred
