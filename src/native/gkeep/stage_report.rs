@@ -11,7 +11,7 @@ use super::{
     status_cache::parse_utc,
     sync,
 };
-use crate::native::{style::Styler, vault_sync::hostname_slug};
+use crate::native::style::Styler;
 
 /// About a note that no sync has taken yet.
 pub(super) const NOT_TAKEN: &str = "not picked up yet";
@@ -35,7 +35,7 @@ pub(super) fn place(dest: &str, handoff: &Handoff, styler: &Styler) -> String {
 /// `tailnet-3p @apollo · Dec 23 20:14`. The machine is left out here at home.
 pub(super) fn started(launch: &Launch) -> String {
     let machine = launch
-        .elsewhere(&hostname_slug())
+        .elsewhere()
         .map(|machine| format!(" @{machine}"))
         .unwrap_or_default();
     format!("{}{machine} · {}", launch.agent, marks::clock(launch.at))

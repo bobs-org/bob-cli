@@ -81,7 +81,8 @@ record notes: its **value is written into the vault**
 - `agents.machines` defaults to single-host dispatch (absent or `null`).
   Each entry requires a unique lowercase `name` slug, `label` and `color`
   (blue, orange, aqua, yellow, magenta, green, violet or red). Optional
-  `key` (unique letter from the name) and `gateway_url` (string).
+  `hosts`, `key` (unique letter from the name) and `gateway_url` (string).
+  `hosts` lists its other [hostnames](../agents.md#machine-hosts); none may be shared.
   The writer must be listed and appears first in the menu. Only listed
   machines touch the [agent task marker](../vault-git-sync.md#agent-task-marker) during sync.
 - Dispatch errors include `config_invalid`, `not_writer` (unset writer or

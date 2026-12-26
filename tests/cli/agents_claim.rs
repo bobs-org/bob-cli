@@ -267,6 +267,88 @@ fn a_claim_is_pinned_to_agents_writer_and_fails_closed() {
     }
 }
 
+/// The Mac's hostname follows its network, so its row lists every one.
+#[test]
+fn a_machine_dispatches_under_every_hostname_in_its_hosts() {
+    let machines = "\
+agents:
+  writer: athena
+  machines:
+    - {name: athena, label: home, color: blue}
+    - {name: mac, hosts: [kellys-macbook-pro-local, kellys-mbp], label: MacBook, color: green}
+";
+    let work = WORK.replace(
+        "^gkeep-images\n",
+        "^gkeep-images\n  ```sase @mac\n  #plan\n  ```\n",
+    );
+    let refuse: &[&str] = &[
+        "refuse",
+        "-t",
+        "work.md#^gkeep-images",
+        "-r",
+        "why",
+        "-F",
+        "fix",
+        "-o",
+        "dispatch",
+        "-f",
+        "json",
+    ];
+    let queue =
+        update(&["-O", "dispatch", "-q", REQUEST, "-s", "queued", "-R", ""]);
+    let requests: &[&str] = &["requests", "-f", "json"];
+    for host in ["mac", "Kellys-MacBook-Pro.local", "kellys-mbp"] {
+        let vault = vault("hosts");
+        write_note(vault.path(), "work.md", &work);
+        let on = |host: &str, args: &[&str]| {
+            let output = agents_on(vault.path(), host, machines, &[], args);
+            (output.status.code(), json(&output))
+        };
+        let refused = |host: &str, args: &[&str]| {
+            let (code, payload) = on(host, args);
+            assert_eq!(code, Some(2), "{host}: {payload}");
+            let error = |key: &str| payload["error"][key].as_str();
+            let part = |key| error(key).expect("an error").to_string();
+            (part("code"), part("message"))
+        };
+        let (_, listed) = on(host, requests);
+        assert_eq!(listed["machines"]["current_host"], "mac", "{host}");
+        assert_eq!(listed["machines"]["configured"][1], "mac");
+        assert_eq!(listed["requests"][0]["machine"]["owned"], true);
+        // The same computer on a network that nobody listed.
+        let (_, listed) = on("kellys-macbook-air", requests);
+        assert_eq!(listed["machines"]["current_host"], "kellys-macbook-air");
+        assert_eq!(listed["requests"][0]["machine"]["owned"], false);
+
+        for args in [refuse, CLAIM_ARGS] {
+            assert_eq!(refused("athena", args).0, "wrong_machine");
+            let (code, message) = refused("kellys-macbook-air", args);
+            assert_eq!(code, "not_writer");
+            assert!(
+                message
+                    .contains("add kellys-macbook-air to the hosts of its row"),
+                "{message}"
+            );
+        }
+        assert_eq!(read(vault.path(), "work.md"), work);
+
+        let (code, payload) = on(host, refuse);
+        assert_eq!(code, Some(0), "{host}: {payload}");
+        assert_eq!(payload["action"], "added");
+        let (code, payload) = on(host, CLAIM_ARGS);
+        assert_eq!(code, Some(0), "{host}: {payload}");
+        let note = read(vault.path(), NOTE);
+        assert!(note.contains("\ndispatch_host: mac\n"), "{host}: {note}");
+
+        let queue = strs(&queue);
+        assert_eq!(refused("athena", &queue).0, "wrong_machine");
+        assert_eq!(refused("kellys-macbook-air", &queue).0, "not_writer");
+        let (code, payload) = on(host, &queue);
+        assert_eq!(code, Some(0), "{host}: {payload}");
+        assert_eq!(payload["state"], "queued");
+    }
+}
+
 #[test]
 fn a_claim_writes_plain_markdown_and_replays_byte_identically() {
     let vault = vault("write");

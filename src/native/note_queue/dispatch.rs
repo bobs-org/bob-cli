@@ -579,14 +579,16 @@ fn check_open(change: &Queued, found: &Found<'_>) -> Step<()> {
 }
 
 /// The machine that queued a change has to be the one the request belongs to
-/// now. Which one that is comes from the task and from this machine's config.
+/// now. Which one that is comes from the task and from this machine's config,
+/// and so does the name of the machine that queued it: a change only has its
+/// hostname.
 fn check_owner(change: &Queued, found: &Found<'_>) -> Step<()> {
     let routing =
         MachineRouting::load().map_err(|error| Plan::Blocked(error.message))?;
     let owner = routing
         .owner_of(found.scan.sase_block(found.task.line_index))
         .map_err(Plan::Blocked)?;
-    if owner == change.host {
+    if owner == routing.name_of(&change.host) {
         return Ok(());
     }
     hold(format!(

@@ -832,10 +832,11 @@ impl Run<'_> {
             match &candidate.standing {
                 Standing::WithAgent(task) => match &task.progress {
                     Progress::Queued => queued(&task.handoff),
-                    Progress::Launched(launch) => {
-                        let elsewhere = launch.elsewhere(self.machine);
-                        Mark::launched(&launch.agent, elsewhere, launch.at)
-                    }
+                    Progress::Launched(launch) => Mark::launched(
+                        &launch.agent,
+                        launch.elsewhere(),
+                        launch.at,
+                    ),
                     Progress::Refused { reason, .. } => Mark::refused(reason),
                     Progress::Withdrawn(_) => None,
                 },

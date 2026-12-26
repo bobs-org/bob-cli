@@ -827,7 +827,8 @@ touches nothing.
 The file has no switch, because a touch does nothing by itself. To stop a program from acting
 on it, turn off that program's trigger. In sase-bob this is the `dispatch_lane` job.
 
-Only machines listed in [`agents.machines`](agents.md#writer-pin) touch the file. A
+Only machines listed in [`agents.machines`](agents.md#machine-hosts), by name or by a
+hostname in `hosts`, touch the file. A
 failure prints a warning that starts with `agent task marker:` and never fails the sync.
 [`bob vault-sync status`](#status-checks) shows the path and the last time.
 

@@ -247,6 +247,7 @@ fn hosts() -> crate::native::config::MachinesPin {
     };
     let machine = |name: &str, color| AgentMachine {
         name: name.into(),
+        hosts: Vec::new(),
         label: format!("{name} server"),
         color,
         key: None,

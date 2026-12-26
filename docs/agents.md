@@ -409,7 +409,7 @@ vault lock. The task-line write is the same as a bind's, though a server
   `-q`).
 - It records no `host` and no `launched_at`, because the worker's host is
   not known yet (`-H` is a usage error in claim mode). It stamps the
-  claiming machine in sparse `dispatch_host`. The Work Log entry
+  claiming machine's [name](#machine-hosts) in sparse `dispatch_host`. The Work Log entry
   reads `🤖 <name> picked up`.
 
 ```markdown
@@ -876,7 +876,30 @@ agents:
       label: rendezvous server
       color: orange
       key: p
+    - name: mac
+      hosts: [kellys-macbook-pro-local, kellys-mbp]
+      label: MacBook
+      color: green
 ```
+
+### Which machine this is {#machine-hosts}
+
+A computer is the machine whose `name` is its hostname, or whose `hosts` list has
+that hostname. `hosts` is for a computer whose hostname is not its name, or changes
+with its network. A hostname is `HOSTNAME`, else what `hostname` prints, and it is
+compared in lowercase with every character other than a letter, a digit, `-` and `_`
+turned into `-`: `Kellys-MacBook-Pro.local` is `kellys-macbook-pro-local`. The match
+is exact, so list every hostname the computer goes by. Two machines cannot share one.
+
+The name is what Bob uses to decide whose request it is: `current_host` in the
+[`machines` object](#json), `dispatch_host` in an agent note, and the machine that
+queued a [change](#queued). The hostname itself stays wherever the real computer
+matters: `host` in an agent note, `notes.servers`, locks, and journals. A computer
+that no machine lists keeps its hostname, and its dispatch writes refuse. The message
+has the hostname to add.
+
+Every machine needs a Bob that knows `hosts` before a row relies on it. An older one
+ignores the key, and a request for that machine then waits there without an error.
 
 On each listed machine, a vault sync that brings in a change to a task of an
 agent touches the [agent task marker](vault-git-sync.md#agent-task-marker), a
@@ -885,14 +908,14 @@ file that a dispatch loop can watch.
 `bob agents anchor`, a [claim](#claim), `bob agents refuse`, and guarded
 attachment or image reads check ownership against task bytes read under the
 vault lock. `bob agents update -O dispatch` checks the claim note's
-`dispatch_host` instead, because a task can move after its claim; older
-notes without that key belong to the default machine. A host outside the
-configured list, or any dispatch host when `agents.writer` is unset, exits 2
-with `not_writer`. A write from a configured host that does not own the
-request exits 2 with `wrong_machine` and names the owner. A malformed writer
-or machine list refuses with `config_invalid`. Hosts compare using the
-`HOSTNAME` (else `hostname`) slug. Manual binds (`origin: bind`), `list`, and
-`show` do not need to own a machine.
+`dispatch_host` instead, because a task can move after its claim. A hostname
+there counts as its [machine](#machine-hosts), and older notes without that key
+belong to the default machine. A host outside the configured list, or any
+dispatch host when `agents.writer` is unset, exits 2 with `not_writer`. A write
+from a configured host that does not own the request exits 2 with
+`wrong_machine` and names the owner. A malformed writer or machine list refuses
+with `config_invalid`. Manual binds (`origin: bind`), `list`, and `show` do not
+need to own a machine.
 
 ## Anchor {#anchor}
 
@@ -1046,6 +1069,8 @@ Every `-f json` payload carries `ok` and `schema_version`. Agent commands use
 schema 1 except `bob agents requests`, which uses schema 3 for list, targeted,
 attachment, image, and error envelopes. Every requests envelope includes the
 top-level `machines` object with `current_host`, `default`, and `configured`.
+`current_host` is this machine's [name](#machine-hosts), or its hostname when
+`agents.machines` does not list it.
 Other agent commands remain on schema 1. `anchor`, `bind`, `refuse`, and each
 request add `queued: true` when the change is [not in the note yet](#queued), and
 have no such key otherwise.
@@ -1121,7 +1146,7 @@ Refusals from requests use `{"ok":false,"schema_version":3,"machines":{...},"err
 | Code | Exit | Cause |
 | --- | --- | --- |
 | `config_invalid` | 2 | Bad `agents:` config, or a malformed `agents.writer` / `agents.machines` on a dispatch write |
-| `not_writer` | 2 | The host is not a configured machine, or `agents.writer` is unset |
+| `not_writer` | 2 | The host is no configured machine's `name` or in its `hosts`, or `agents.writer` is unset |
 | `wrong_machine` | 2 | Another configured machine owns the request |
 | `invalid_agent` | 2 | Stem is empty, padded, hidden, ends in `.md`, or has a path separator, `:`, or control character |
 | `agent_note_missing` | 2 | No note with that stem |

@@ -29,6 +29,7 @@ pub(crate) struct MachineOwnership {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct MachinesRecord {
+    /// This machine's name, or its hostname when no row has that.
     pub(crate) current_host: String,
     pub(crate) default: Option<String>,
     pub(crate) configured: Vec<String>,
@@ -37,6 +38,7 @@ pub(crate) struct MachinesRecord {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MachineRouting {
     pub(crate) record: MachinesRecord,
+    machines: MachinesPin,
     writer_is_set: bool,
     machines_are_set: bool,
     config_error: Option<String>,
@@ -57,7 +59,8 @@ impl MachineRouting {
         Ok(Self::from_config(&config, hostname_slug()))
     }
 
-    fn from_config(config: &AgentsConfig, current_host: String) -> Self {
+    fn from_config(config: &AgentsConfig, hostname: String) -> Self {
+        let current_host = config.machines.name_of(&hostname).to_owned();
         let default = config
             .writer
             .host()
@@ -90,10 +93,16 @@ impl MachineRouting {
                 default,
                 configured,
             },
+            machines: config.machines.clone(),
             writer_is_set: matches!(&config.writer, WriterPin::Host(_)),
             machines_are_set,
             config_error,
         }
+    }
+
+    /// See [`MachinesPin::name_of`].
+    pub(crate) fn name_of<'a>(&'a self, hostname: &'a str) -> &'a str {
+        self.machines.name_of(hostname)
     }
 
     pub(crate) fn for_block(&self, block: &SaseBlock) -> MachineOwnership {
@@ -174,7 +183,7 @@ impl MachineRouting {
             return Err(AgentsError::refused(
                 "not_writer",
                 format!(
-                    "this host ({}) is not configured in agents.machines ({configured})",
+                    "this host ({0}) is not configured in agents.machines ({configured}); if it is one of them, add {0} to the hosts of its row",
                     self.record.current_host
                 ),
             ));
@@ -212,9 +221,9 @@ impl MachineRouting {
         dispatch_host: Option<&str>,
     ) -> Result<(), AgentsError> {
         let owner = dispatch_host
-            .map(writer_pin::host_slug)
-            .filter(|host| {
-                self.record.configured.iter().any(|item| item == host)
+            .map(|host| self.name_of(host).to_owned())
+            .filter(|name| {
+                self.record.configured.iter().any(|item| item == name)
             })
             .or_else(|| self.record.default.clone());
         self.require_owner(owner.as_deref())
@@ -252,6 +261,7 @@ mod tests {
             machines: MachinesPin::Configured(vec![
                 AgentMachine {
                     name: "athena".to_owned(),
+                    hosts: Vec::new(),
                     label: "Athena".to_owned(),
                     color: Hue::Blue,
                     key: None,
@@ -259,6 +269,7 @@ mod tests {
                 },
                 AgentMachine {
                     name: "apollo".to_owned(),
+                    hosts: vec!["rendezvous-local".to_owned()],
                     label: "Apollo".to_owned(),
                     color: Hue::Orange,
                     key: None,
@@ -316,6 +327,25 @@ mod tests {
     }
 
     #[test]
+    fn a_hostname_in_hosts_is_its_machine() {
+        let routing = MachineRouting::from_config(
+            &config(WriterPin::Host("athena".to_owned())),
+            "rendezvous-local".to_owned(),
+        );
+        assert_eq!(routing.record.current_host, "apollo");
+        assert!(routing.for_block(&named("apollo")).owned);
+        assert!(!routing.for_block(&SaseBlock::Absent).owned);
+        // A claim made before the row had hosts has the hostname.
+        for host in ["apollo", "Rendezvous.local"] {
+            routing.require_note_owner(Some(host)).expect(host);
+        }
+        for host in [Some("athena"), Some("zeus"), None] {
+            let error = routing.require_note_owner(host).unwrap_err();
+            assert_eq!(error.code, "wrong_machine", "{host:?}");
+        }
+    }
+
+    #[test]
     fn a_foreign_owner_refuses_and_an_unconfigured_host_is_not_writer() {
         let apollo = MachineRouting::from_config(
             &config(WriterPin::Host("athena".to_owned())),
@@ -329,9 +359,11 @@ mod tests {
             &config(WriterPin::Host("athena".to_owned())),
             "zeus".to_owned(),
         );
+        let error = outsider.require_owner(Some("athena")).unwrap_err();
+        assert_eq!(error.code, "not_writer");
         assert_eq!(
-            outsider.require_owner(Some("athena")).unwrap_err().code,
-            "not_writer"
+            error.message,
+            "this host (zeus) is not configured in agents.machines (athena, apollo); if it is one of them, add zeus to the hosts of its row"
         );
 
         let unset = MachineRouting::from_config(

@@ -189,6 +189,29 @@ fn only_a_machine_listed_for_agents_touches_the_marker() {
 }
 
 #[test]
+fn a_machine_whose_hosts_have_this_hostname_touches_the_marker() {
+    let garden = Garden::new("hosts");
+    let machines = MACHINES.replace(
+        "{name: apollo,",
+        "{name: apollo, hosts: [rendezvous.local],",
+    );
+    garden.peer_edits("Two sizes", "Three sizes");
+    garden.sync_as("rendezvous", &machines);
+    assert!(!garden.marker().exists());
+    for (host, enabled) in [
+        ("Rendezvous.local", true),
+        ("apollo", true),
+        ("rendezvous", false),
+    ] {
+        let marker = garden.marker_status(host, &machines);
+        assert_eq!(marker["enabled"], enabled, "{host}");
+    }
+    garden.peer_edits("Three sizes", "Four sizes");
+    garden.sync_as("Rendezvous.local", &machines);
+    assert!(garden.is_touched());
+}
+
+#[test]
 fn a_first_sync_that_publishes_the_vault_touches_nothing() {
     let garden = Garden::new("first");
     let vault = &garden.clones.vault;

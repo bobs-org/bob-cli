@@ -1522,6 +1522,38 @@ fn the_title_says_how_far_a_note_has_got() {
     assert_eq!(sync.tasks().len(), 1);
 }
 
+/// The agent's note has the hostname of the computer it ran on.
+#[test]
+fn a_launch_names_its_machine_and_not_the_hostname() {
+    let sync = Sync::new("bob-sync-hosts", vec![relay()]);
+    let config = fs::read_to_string(sync.env.config()).expect("read config");
+    sync.env.write_config(
+        &config.replace("{name: apollo,", "{name: apollo, hosts: [mbp.local],"),
+    );
+    sync.sync(0, &[], &[]);
+    sync.claim("bob-cli-15k");
+    let running = RUNNING.replace("host: apollo", "host: Mbp.local");
+    sync.agent("bob-cli-15k", &running);
+    let started = |env: &[(&str, &str)]| {
+        let list = stdout(&sync.bob(&["list", "-s", "keep"], env));
+        let row = list.lines().find(|line| line.contains("Rotate"));
+        row.unwrap_or_else(|| panic!("no row in {list}"))
+            .to_string()
+    };
+    let on = |host| [LATER[0], ("HOSTNAME", host)];
+    let there = "🤖 bob-cli-15k @apollo · Sep 27 22:05";
+    let here = "🤖 bob-cli-15k · Sep 27 22:05";
+    for (host, text) in [("athena", there), ("mbp", there), ("MBP.local", here)]
+    {
+        let row = started(&on(host));
+        assert!(row.contains(text), "{host}: {row}");
+    }
+    let document = sync.json(&["-i", "relay"], &LATER);
+    assert_eq!(document["notes"][0]["launched_on"], "apollo");
+    assert_eq!(document["notes"][0]["mark"], STARTED);
+    assert_eq!(sync.title(), marked(STARTED));
+}
+
 #[test]
 fn a_mark_never_makes_a_note_look_edited() {
     let sync = Sync::new("bob-sync-mark-pull", vec![relay()]);

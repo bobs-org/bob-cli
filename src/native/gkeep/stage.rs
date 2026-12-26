@@ -35,6 +35,7 @@ use crate::native::{
     capture::list_item_body,
     note_tasks::{self, NoteTask, NoteTaskSettings},
     task_warning_row::REASON_FIX_SEPARATOR,
+    vault_sync::hostname_slug,
 };
 
 /// Where finished tasks are archived. Nothing new is filed there.
@@ -84,16 +85,17 @@ pub(super) enum Progress {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Launch {
     pub(super) agent: String,
-    /// Where it ran.
+    /// Where it ran: a name in `agents.machines`, or else a hostname.
     pub(super) machine: String,
+    /// Whether that is this machine.
+    pub(super) is_here: bool,
     pub(super) at: DateTime<Utc>,
 }
 
 impl Launch {
-    /// The machine it ran on, when that is not `here`.
-    pub(super) fn elsewhere(&self, here: &str) -> Option<&str> {
-        let machine = self.machine.as_str();
-        (!machine.eq_ignore_ascii_case(here)).then_some(machine)
+    /// The machine it ran on, when that is not this one.
+    pub(super) fn elsewhere(&self) -> Option<&str> {
+        (!self.is_here).then_some(self.machine.as_str())
     }
 }
 
@@ -230,6 +232,8 @@ struct Handed<'a> {
 struct Tasks {
     vault: AgentsVault,
     settings: NoteTaskSettings,
+    /// This machine's name, as in [`Launch::machine`].
+    here: String,
 }
 
 impl Tasks {
@@ -237,9 +241,11 @@ impl Tasks {
         let vault = AgentsVault::open(bob_dir.to_path_buf())
             .and_then(AgentsVault::with_queue)
             .map_err(agents_error)?;
+        let here = vault.machines.name_of(&hostname_slug()).to_string();
         Ok(Self {
             vault,
             settings: note_tasks::read_settings(bob_dir),
+            here,
         })
     }
 
@@ -378,7 +384,7 @@ impl Tasks {
                 })
                 .collect();
         for (stem, facts) in &runs {
-            let launch = match launch(facts, handoff) {
+            let launch = match self.launch(facts, handoff) {
                 Some(launch) => Some(launch),
                 None => self.earlier_launch(stem, handoff)?,
             };
@@ -457,12 +463,28 @@ impl Tasks {
             else {
                 break;
             };
-            if let Some(launch) = launch(facts, handoff) {
+            if let Some(launch) = self.launch(facts, handoff) {
                 return Ok(Some(launch));
             }
             stem = earlier;
         }
         Ok(None)
+    }
+
+    /// When and where a run started, if it did.
+    fn launch(&self, facts: &AgentFacts, handoff: &Handoff) -> Option<Launch> {
+        let at = facts.launched_at.as_deref()?;
+        let at = DateTime::parse_from_rfc3339(at.trim()).ok()?;
+        // The note has the hostname of the computer the agent ran on.
+        let host = facts.host.as_ref().or(facts.dispatch_host.as_ref());
+        let host = host.unwrap_or(&handoff.machine);
+        let machine = self.vault.machines.name_of(host).to_string();
+        Some(Launch {
+            agent: facts.agent.clone(),
+            is_here: machine.eq_ignore_ascii_case(&self.here),
+            machine,
+            at: at.with_timezone(&Utc),
+        })
     }
 
     fn facts(&self, path: &Path) -> Option<AgentFacts> {
@@ -500,18 +522,6 @@ impl Progress {
             Self::Launched(_) => 3,
         }
     }
-}
-
-/// When and where a run started, if it did.
-fn launch(facts: &AgentFacts, handoff: &Handoff) -> Option<Launch> {
-    let at = facts.launched_at.as_deref()?;
-    let at = DateTime::parse_from_rfc3339(at.trim()).ok()?;
-    let machine = facts.host.as_ref().or(facts.dispatch_host.as_ref());
-    Some(Launch {
-        agent: facts.agent.clone(),
-        machine: machine.unwrap_or(&handoff.machine).clone(),
-        at: at.with_timezone(&Utc),
-    })
 }
 
 /// Text from a vault note as somebody would say it: without the backslashes

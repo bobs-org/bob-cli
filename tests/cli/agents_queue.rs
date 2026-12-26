@@ -682,6 +682,50 @@ fn a_request_that_went_to_another_machine_is_left_to_it() {
     assert!(made.contains("[[agents/2026/bob-8|") && !made.contains("bob-7"));
 }
 
+/// A queued change has the hostname of the machine that made it, and a task
+/// has the machine's name.
+#[test]
+fn a_change_from_a_machine_with_another_hostname_is_made() {
+    let fleet = fleet("hosts");
+    let (mac, athena, apollo) = (&fleet.mac, &fleet.athena, &fleet.apollo);
+    for host in [mac, athena, apollo] {
+        let config = host.root.join("config.yml");
+        let text = fs::read_to_string(&config)
+            .unwrap()
+            .replace("writer: athena", "writer: home")
+            .replace("{name: athena,", "{name: home, hosts: [athena],")
+            .replace("{name: apollo,", "{name: away, hosts: [apollo],");
+        fs::write(&config, text).unwrap();
+    }
+    let away = "^rake-path\n\t- ```sase @away\n\t  #plan\n\t  ```\n";
+    mac.write("garden.md", &GARDEN.replace("^rake-path\n", away));
+    mac.sync();
+    athena.sync();
+    apollo.sync();
+
+    let (beds, path) = ("garden.md#^water-beds", "garden.md#^rake-path");
+    assert_eq!(
+        refused(athena, &claim_args(path, "bob-8", TWO)),
+        (2, "wrong_machine".to_string())
+    );
+    claim(athena, beds, "bob-7", ONE);
+    claim(apollo, path, "bob-8", TWO);
+    assert_eq!(apollo.stream("apollo")[0]["host"], "apollo");
+    for (host, bead, name) in
+        [(athena, "bob-7", "home"), (apollo, "bob-8", "away")]
+    {
+        let note = host.read(&format!("agents/2026/{bead}.md"));
+        assert!(note.contains(&format!("dispatch_host: {name}\n")), "{note}");
+        host.sync();
+    }
+    mac.sync();
+    let made = mac.read("garden.md");
+    assert!(items(&mac.conflicts()).is_empty(), "{made}");
+    for bead in ["bob-7", "bob-8"] {
+        assert_eq!(made.matches(&format!("[[agents/2026/{bead}|")).count(), 1);
+    }
+}
+
 #[test]
 fn an_agent_adopts_a_claim_that_is_still_on_its_way() {
     let fleet = fleet("adoption");

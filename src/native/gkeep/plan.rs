@@ -1474,6 +1474,7 @@ mod tests {
         let launch = Launch {
             agent: "bob-cli-15k".to_string(),
             machine: "athena".to_string(),
+            is_here: true,
             at: parse_utc("2026-09-27T21:30:00Z").expect("a time"),
         };
         let refused = Progress::Refused {

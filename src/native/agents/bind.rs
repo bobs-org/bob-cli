@@ -43,6 +43,7 @@ use crate::native::{
     note_tasks::{self, NoteTask, NoteTaskSettings},
     task_fields, task_status_hooks,
     vault_links::NoteIndex,
+    vault_sync::hostname_slug,
 };
 
 use super::{
@@ -436,8 +437,9 @@ pub(crate) fn plan_bind(
             &clock_at(now),
         );
         if claim.is_some() {
+            let hostname = hostname_slug();
             fresh.facts.dispatch_host =
-                Some(crate::native::vault_sync::hostname_slug());
+                Some(vault.machines.name_of(&hostname).to_owned());
         }
         if let Some(size) = input.size {
             fresh.facts.size = Some(size.as_str().to_owned());

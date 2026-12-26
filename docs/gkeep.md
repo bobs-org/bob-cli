@@ -1563,7 +1563,8 @@ that note. With `-i` it has the named notes, and one without those tags is `held
 `not_tagged`. In a dry run, `handed_over` means it would be, and `markdown` is the
 preview. `destination` is where the task is now. A `gone` task has the note it was
 written to. `machine` is always a name, the writer host for a note without
-`#@machine`; `launched_on` is where the agent really ran.
+`#@machine`; `launched_on` is where the agent really ran, by its
+[name](agents.md#machine-hosts) or else by its hostname.
 
 `mark` is the [mark](#title-marks) on the title after the run, `mark_changed` says
 whether this run changed it (or a dry run would), and `title` never has the mark.

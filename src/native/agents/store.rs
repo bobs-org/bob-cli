@@ -15,7 +15,8 @@ use std::{
 use chrono::{NaiveDateTime, TimeZone};
 
 use crate::native::{
-    config, env as bob_env,
+    config::{self, MachinesPin},
+    env as bob_env,
     note_queue::projection::Projection,
     ob,
     vault_rewrite::{self, TxnFailure},
@@ -98,6 +99,7 @@ pub(crate) struct AgentsVault {
     pub(crate) root: PathBuf,
     pub(crate) folder: String,
     pub(crate) evidence_link_hosts: Vec<String>,
+    pub(crate) machines: MachinesPin,
     /// What is queued for the notes, once [`AgentsVault::with_queue`] has
     /// read it.
     pub(super) queued: Option<Rc<Projection>>,
@@ -114,6 +116,7 @@ impl AgentsVault {
             root: bob_dir,
             folder: settings.folder,
             evidence_link_hosts: settings.evidence_link_hosts,
+            machines: settings.machines,
             queued: None,
         })
     }
@@ -177,6 +180,7 @@ impl AgentsVault {
                     .iter()
                     .map(|host| (*host).to_owned())
                     .collect(),
+            machines: MachinesPin::Unset,
             queued: None,
         }
     }

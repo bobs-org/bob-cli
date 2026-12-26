@@ -147,9 +147,10 @@ impl<'a> Arrivals<'a> {
 fn is_listed(machines: &MachinesPin) -> Result<bool, String> {
     match machines {
         MachinesPin::Unset => Ok(false),
-        MachinesPin::Configured(machines) => {
-            let host = hostname_slug();
-            Ok(machines.iter().any(|machine| machine.name == host))
+        MachinesPin::Configured(rows) => {
+            let hostname = hostname_slug();
+            let name = machines.name_of(&hostname);
+            Ok(rows.iter().any(|row| row.name == name))
         }
         MachinesPin::Invalid(message) => Err(message.clone()),
     }

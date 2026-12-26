@@ -15,7 +15,7 @@ use std::path::{Component, Path};
 use serde::Deserialize;
 
 use super::ConfigError;
-use crate::native::{pomodoro_homes::Hue, sase_opener};
+use crate::native::{pomodoro_homes::Hue, sase_opener, writer_pin::host_slug};
 
 /// Vault folder for agent notes when `agents.folder` is unset.
 pub(crate) const DEFAULT_AGENTS_FOLDER: &str = "agents";
@@ -64,10 +64,19 @@ impl WriterPin {
 #[allow(dead_code)] // Ownership, plugins, and grammar read these rows next.
 pub(crate) struct AgentMachine {
     pub(crate) name: String,
+    /// The hostnames this machine goes by besides its name, as slugs.
+    pub(crate) hosts: Vec<String>,
     pub(crate) label: String,
     pub(crate) color: Hue,
     pub(crate) key: Option<char>,
     pub(crate) gateway_url: Option<String>,
+}
+
+impl AgentMachine {
+    /// Whether this slug of a hostname is this machine's.
+    fn is(&self, host: &str) -> bool {
+        self.name == host || self.hosts.iter().any(|item| item == host)
+    }
 }
 
 /// The `agents.machines` value. A malformed list never breaks `list`,
@@ -97,6 +106,17 @@ impl MachinesPin {
     /// so a menu needs at least two.
     pub(crate) fn choices(&self) -> Option<&[AgentMachine]> {
         self.configured().filter(|machines| machines.len() >= 2)
+    }
+
+    /// The name of the machine with this hostname, or the hostname itself
+    /// when no row has it.
+    pub(crate) fn name_of<'a>(&'a self, hostname: &'a str) -> &'a str {
+        let slug = host_slug(hostname);
+        self.configured()
+            .unwrap_or_default()
+            .iter()
+            .find(|machine| machine.is(&slug))
+            .map_or(hostname, |machine| &machine.name)
     }
 
     pub(crate) fn invalid_message(&self) -> Option<&str> {
@@ -331,6 +351,7 @@ fn parse_machine_rows(
                 "agents.machines in {path_display} repeats the name {slug}"
             ));
         }
+        let hosts = parse_machine_hosts(row, &path_display)?;
         let label = required_string(row, "label", &path_display)?;
         if label.is_empty() {
             return Err(format!(
@@ -351,13 +372,66 @@ fn parse_machine_rows(
         names.push(slug.clone());
         machines.push(AgentMachine {
             name: slug,
+            hosts,
             label,
             color,
             key,
             gateway_url,
         });
     }
+    require_one_machine_per_host(&machines, &path_display)?;
     Ok(machines)
+}
+
+/// `agents.machines[].hosts`: hostnames, compared as slugs like every other
+/// host label.
+fn parse_machine_hosts(
+    row: &serde_yaml::Mapping,
+    path_display: &str,
+) -> Result<Vec<String>, String> {
+    let entries = match row.get("hosts") {
+        None | Some(serde_yaml::Value::Null) => return Ok(Vec::new()),
+        Some(serde_yaml::Value::Sequence(entries)) => entries,
+        Some(_) => {
+            return Err(format!(
+                "agents.machines[].hosts in {path_display} must be a list of hostnames"
+            ));
+        }
+    };
+    entries
+        .iter()
+        .map(|entry| entry.as_str().map(host_slug).unwrap_or_default())
+        .map(|slug| {
+            if slug.is_empty() {
+                Err(format!(
+                    "agents.machines[].hosts in {path_display} must hold only nonempty hostnames"
+                ))
+            } else {
+                Ok(slug)
+            }
+        })
+        .collect()
+}
+
+/// A hostname has to say which machine it is.
+fn require_one_machine_per_host(
+    machines: &[AgentMachine],
+    path_display: &str,
+) -> Result<(), String> {
+    for machine in machines {
+        for host in &machine.hosts {
+            let other = machines
+                .iter()
+                .find(|other| other.name != machine.name && other.is(host));
+            if let Some(other) = other {
+                return Err(format!(
+                    "agents.machines[].hosts in {path_display} gives {host} to both {} and {}",
+                    machine.name, other.name
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn require_writer_member(
@@ -367,7 +441,7 @@ fn require_writer_member(
 ) -> MachinesPin {
     match writer {
         WriterPin::Host(host) => {
-            let slug = crate::native::writer_pin::host_slug(host);
+            let slug = host_slug(host);
             if machines.iter().any(|machine| machine.name == slug) {
                 MachinesPin::Configured(machines)
             } else {
@@ -675,6 +749,7 @@ agents:
             "agents:\n  writer: athena\n  machines: []\n",
             "agents:\n  writer: athena\n  machines:\n    - name: apollo\n      label: other\n      color: orange\n",
             "agents:\n  folder: bots\n  machines:\n    - name: athena\n      label: home\n      color: blue\n      gateway_url: 3\n",
+            "agents:\n  folder: bots\n  machines:\n    - name: athena\n      hosts: server\n      label: home\n      color: blue\n",
         ] {
             let config = parse(text).expect(text);
             let MachinesPin::Invalid(message) = &config.machines else {
@@ -691,6 +766,69 @@ agents:
             } else {
                 assert_eq!(config.folder, DEFAULT_AGENTS_FOLDER);
             }
+        }
+    }
+
+    /// `athena`, and a `mac` with these `hosts`.
+    fn with_mac(hosts: &str) -> MachinesPin {
+        let text = format!(
+            "agents:\n  machines:\n    - {{name: athena, hosts: [server], label: home, color: blue}}\n    - {{name: mac, hosts: {hosts}, label: MacBook, color: green}}\n"
+        );
+        parse(&text).expect(&text).machines
+    }
+
+    #[test]
+    fn a_machine_is_known_by_its_name_and_its_hosts() {
+        let machines =
+            with_mac("[Kellys-MacBook-Pro.local, kellys-mbp, mac, kellys-mbp]");
+        for host in [
+            "mac",
+            "Mac",
+            "kellys-macbook-pro-local",
+            "Kellys-MacBook-Pro.local",
+            "kellys-mbp",
+        ] {
+            assert_eq!(machines.name_of(host), "mac", "{host}");
+        }
+        assert_eq!(machines.name_of("server"), "athena");
+        // One label of a hostname is another hostname.
+        for host in ["kellys-macbook-pro", "Studio.local", ""] {
+            assert_eq!(machines.name_of(host), host);
+        }
+    }
+
+    #[test]
+    fn a_machine_without_hosts_is_known_by_its_name() {
+        for hosts in ["null", "[]"] {
+            let machines = with_mac(hosts);
+            assert_eq!(machines.name_of("mac"), "mac");
+            assert_eq!(machines.name_of("kellys-mbp"), "kellys-mbp");
+        }
+        let off = [MachinesPin::Unset, MachinesPin::Invalid(String::new())];
+        for machines in off {
+            assert_eq!(machines.name_of("Kellys-MBP"), "Kellys-MBP");
+        }
+    }
+
+    #[test]
+    fn hosts_that_name_no_machine_or_two_are_invalid() {
+        for (hosts, reason) in [
+            ("kellys-mbp", "must be a list of hostnames"),
+            ("[kellys-mbp, '']", "must hold only nonempty hostnames"),
+            ("['...']", "must hold only nonempty hostnames"),
+            ("[3]", "must hold only nonempty hostnames"),
+            ("[Athena]", "gives athena to both mac and athena"),
+            (
+                "[kellys-mbp, server]",
+                "gives server to both athena and mac",
+            ),
+        ] {
+            let machines = with_mac(hosts);
+            let message = machines.invalid_message().expect(hosts);
+            assert_eq!(
+                message,
+                format!("agents.machines[].hosts in /config.yml {reason}")
+            );
         }
     }
 

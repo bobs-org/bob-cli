@@ -1,5 +1,8 @@
 ---
 summary: "A task's machine selects one owner for request reporting and dispatch writes."
+metadata:
+  status: superseded-in-part
+  superseded_by: decisions:machine-is-known-by-its-row
 ---
 
 # Machine Owns Agent Request
@@ -54,3 +57,7 @@ active agent run to a different machine without a new claim.
 Supersedes in part [[decisions:task-owned-sase-blocks]]: requests now carry machine
 ownership separately from the opaque SASE payload, and the request contract is schema
 3. Zone placement, payload handling, and the other SASE block writer rules remain.
+
+Superseded in part by [[decisions:machine-is-known-by-its-row]]: a machine is known by its
+row's name and any hostname in the row's `hosts`, and claims stamp the name. Ownership, its
+default, and every refusal stay.

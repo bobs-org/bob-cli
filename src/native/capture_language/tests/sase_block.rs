@@ -101,6 +101,7 @@ fn configured_machine_marker_is_separate_from_the_opaque_recipe() {
     let machines = vec![
         AgentMachine {
             name: "athena".into(),
+            hosts: Vec::new(),
             label: "home server".into(),
             color: Hue::Blue,
             key: Some('t'),
@@ -108,6 +109,7 @@ fn configured_machine_marker_is_separate_from_the_opaque_recipe() {
         },
         AgentMachine {
             name: "apollo".into(),
+            hosts: Vec::new(),
             label: "rendezvous server".into(),
             color: Hue::Orange,
             key: Some('p'),
