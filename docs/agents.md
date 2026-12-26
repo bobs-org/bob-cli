@@ -563,7 +563,8 @@ machine; any other host leaves the chip as it was.
 A task link whose target carries an active agent also wears a quiet robot mark
 with a state pip after the link, gated by the same **Toggle agent chips**
 switch ([Task link agent marks](reference/plugins/agent-chips.md#task-link-agent-marks)).
-The pip uses this chip's tones, and `@apollo` after the robot names the machine.
+The robot turns green when the agent finishes and red when it fails. The pip uses this
+chip's tones, and `@apollo` after the robot names the machine.
 Clicking the mark opens the Agent Card. A target with a live `#agent` tag and no
 active agent yet shows only `@apollo`, the machine that will run it, under the same
 rules as the [task's own capsule](task-tag-marks.md#agent-dispatch). That tag opens
