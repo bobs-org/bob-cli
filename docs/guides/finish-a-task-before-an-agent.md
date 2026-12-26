@@ -70,8 +70,8 @@ stop counting. To mention a TODO without adding one, put it in backticks:
 
 ## 4. Hand over the task
 
-Add `#agent` from the [Task Card](../reference/plugins/task-card.md) in Obsidian, or
-capture it:
+Add `#agent` from the [Task Card](../reference/plugins/task-card.md#agent) in Obsidian,
+or capture it:
 
 ```bash
 bob capture '@work+login %o:agent'

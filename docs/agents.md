@@ -734,7 +734,7 @@ Pick the narrowest place that fits:
 | Guidance about | Goes in |
 | --- | --- |
 | One task | The task's own notes or requirements |
-| How to launch one task | The task's [SASE block](capture.md#sase-recipes) |
+| How to launch one task | The task's [SASE block](capture.md#sase-recipes), typed or picked in the [Agent stage](reference/plugins/task-card.md#agent) |
 | Every task under an area or project | `agent_instructions` on that note |
 | One repository, whoever works in it | That repository's own agent memory |
 
