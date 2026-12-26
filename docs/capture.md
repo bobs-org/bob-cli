@@ -2729,11 +2729,12 @@ narration. For an unchanged article it gives the explicit `bob ref create`
 command. Capture never upgrades an existing job.
 
 `bob capture-parse` reports `ref_parent: {token, source}` on `ref` items
-outside `needs` (explicit token, inherited global route, or `mac_inbox`;
-source `explicit|global|default`), and a local route token keeps its ordinary
-`route` span. An eligible URL listen reference also reports
-`ref_listen: true` and a `directive` span over `%l` (
-compatible `@`) token; both additions are omitted when listen is false.
+outside `needs`. A local route has source `explicit` and keeps its `route`
+span. An inherited `@@route` has source `global`. With no route, the parser
+reports token `mac_inbox` and source `default`. Only the capture planner
+checks whether the link needs a new job and therefore a named parent.
+An eligible URL with `%l` also reports `ref_listen: true` and a `directive`
+span over `%l`. Both are omitted when listen is false.
 Route completion also matches `project_name_aliases` with
 `match_kind: "alias"` after canonical prefix matches.
 Opt out per capture with `-R, --no-ref`, or per entry point with
@@ -14212,11 +14213,14 @@ non-terminal project notes, notebook notes (route `stem`, `kind: "notebook"`),
 then album record folders (route `dir/`,
 `kind: "record"`). Each group is sorted by route. Notebooks are included
 automatically by this command and route completion; the internal
-`scan_capture_targets` omits them. Eligible note
-rows expose `is_inbox`: true for the five inbox routes and direct area children
-of `inbox`; reference drafts hide these rows only while the `@` query is empty.
-filenames must already be lowercase and may contain only ASCII letters,
-digits, `_`, and `-`. Area and project classification comes from YAML
+`scan_capture_targets` omits them. Every row reports `is_inbox`. It is true
+for the default `mac_inbox` row, `inbox.md`, and area notes whose
+`parent` resolves directly to `inbox.md`. Project children and area grandchildren
+report `false`. On a reference item, a bare `@` hides inboxes. Typing `@mac`
+still finds `mac_inbox`.
+
+Eligible note filenames must already be lowercase and may contain only ASCII
+letters, digits, `_`, and `-`. Area and project classification comes from YAML
 frontmatter `type: "[[area]]"` or `type: "[[project]]"`; the equivalent bare
 values are also accepted. Notebook rows come from vault-root files with
 `type: "[[notebook]]"` and add `title`, `breadcrumb`, and optional `summary` and `owner`.
