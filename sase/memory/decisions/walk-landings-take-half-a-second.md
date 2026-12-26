@@ -69,5 +69,5 @@ Evidence: `plan:202612/review_walk_landing_speed_1.md` with reviewer decisions
 `speed_target = half_second` and `record_speed_budget = yes`; epic `bob-cli-17p.1`;
 bob-plugins `57a858ab` (hold), `7b5b7d40` and `9166f618` (quiet reports), `6eae5713`
 (visible tabs only); measurements `file:explicit:b64de53c9d76c661279916fa`; report
-`file:explicit:945592abaeeb2013faa8fbf8`; method in bob-plugins
-`docs/develop/profiler.md`.
+`file:explicit:945592abaeeb2013faa8fbf8`; method in
+`docs/develop/plugins/profiler.md`, mounted from bob-plugins.
