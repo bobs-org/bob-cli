@@ -54,7 +54,9 @@ fn setup_vault(
 }
 
 fn base_env(config: &Path, agent: Option<&str>) -> TestEnvGuard {
+    let state = config.with_file_name("state");
     TestEnvGuard::set(&[
+        ("XDG_STATE_HOME", Some(state.as_os_str())),
         ("BOB_CONFIG_FILE", Some(config.as_os_str())),
         ("BOB_NOW", Some(OsStr::new("2026-10-07 13:40:00"))),
         ("TZ", Some(OsStr::new("UTC0"))),
@@ -926,7 +928,7 @@ fn new_pomodoro_and_crlf_existing_edits_preserve_zone3_and_endings() {
     run_sase(&vault, "@work+ex %o:agent %sase: +demo", false);
     let after_crlf = std::fs::read_to_string(vault.join("work.md")).unwrap();
     assert!(
-        after_crlf.contains("- [ ] #task Existing #agent ^ex\r\n\t```sase\r\n\t+demo\r\n\t```\r\n"),
+        after_crlf.contains("- [*] #task Existing [fresh:: 2026-10-07] #agent ^ex\r\n\t```sase\r\n\t+demo\r\n\t```\r\n"),
         "{after_crlf:?}"
     );
 }

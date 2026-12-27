@@ -91,7 +91,9 @@ impl Fixture {
     }
 
     fn env_with_clip(&self, agent: Option<&str>, clip: &str) -> TestEnvGuard {
+        let state = self.temp.path().join("state");
         TestEnvGuard::set(&[
+            ("XDG_STATE_HOME", Some(state.as_os_str())),
             (
                 "BOB_CONFIG_FILE",
                 Some(self.temp.path().join("config.yml").as_os_str()),

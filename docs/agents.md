@@ -621,7 +621,9 @@ agent link (else exit 2, `not_agent_task`).
 
 ### The rule {#today-rule}
 
-Every surface gets the same outcome and the same text. The first row that fits wins.
+Every surface gets the same outcome and the same text: this command, and
+[`bob capture`](capture.md#agent-links) when it newly tags a task `#agent`. The first
+row that fits wins.
 
 | Outcome | When | Text |
 | --- | --- | --- |
@@ -640,9 +642,10 @@ Every surface gets the same outcome and the same text. The first row that fits w
   type, or under a new one, as for a snoozed task that wakes. Bob never adds it to a
   running session, so the minutes of that session stay yours. A task without a type
   goes under the first open untimed Pomodoro.
-- **What stays as it is.** Only today's note changes. The task keeps its status, dates,
-  prerequisites, and [freshness](freshness.md): a link that Bob adds is no sign that you
-  looked at the task.
+- **What stays as it is.** `bob agents today` changes only today's note. The task keeps
+  its status, dates, prerequisites, and [freshness](freshness.md): a link that Bob adds
+  is no sign that you looked at the task. Tagging a task in a capture is such a sign, so
+  a task linked there becomes Next and fresh.
 - **Over the limit.** Going past `plan.max_links` warns and still links.
 - **Two running sessions.** Bob cannot add a Pomodoro then, so a task that needs a new
   one is `deferred` with a warning.
@@ -652,9 +655,10 @@ Every surface gets the same outcome and the same text. The first row that fits w
 Bob links a task at most once a day, so a link you remove stays removed. A receipt in
 `$XDG_STATE_HOME/bob-cli/agents/today.json` (default `~/.local/state`) lists the tasks
 that today's note has had, whoever linked them, by note and block ID. It has the date,
-the vault, and for each task who recorded it (`pickup`, or `task` for `-t`) and when.
+the vault, and for each task who recorded it (`pickup`, `task` for `-t`, or `capture`)
+and when.
 
-Only `-w` writes it, after today's note is saved. Every day starts with an empty
+`-w` and a real `bob capture` write it, after today's note is saved. Every day starts with an empty
 receipt. A missing or damaged file counts as empty. If Bob cannot write it, the link
 stays and Bob warns.
 
@@ -685,6 +689,22 @@ On a server, the list reads the notes with [queued changes](#queued-reads) in th
 `text` is null where the rule has none. The `reason` of a `deferred` task or run is one
 of `note_missing`, `note_unrendered`, `pomodoros_missing`, `multiple_open_timed`,
 `lock_busy`, `note_changed`, or `day_changed`.
+
+### JSON of a capture {#today-capture}
+
+Every successful `bob capture -f json` has `agent_handoff`. It says what today's note
+gets for each task that the draft [newly tags `#agent`](capture.md#agent-links).
+
+| Key | Value |
+| --- | --- |
+| `supported` | `true`: this Bob links the tasks you tag |
+| `needs[]` | Always empty for now |
+| `day_links[]` | `task` (a locator for `-t`), `outcome`, `pomodoro`, `created`, and `text`, as above. One for each newly tagged task with a block ID, in note order |
+
+A dry run plans the same links as the capture. Only the `text` of a `linked` task
+differs: `🍅 links under FIX` becomes `🍅 linked under FIX`.
+
+### The planner {#today-planner}
 
 The planner is `src/native/agents/today.rs`. Its vectors, in
 `tests/fixtures/agent_today/vectors.json`, cover each outcome and destination, and

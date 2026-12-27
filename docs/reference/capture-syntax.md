@@ -1342,7 +1342,8 @@ Contract: [Sub-bullets under existing tasks](../capture.md#sub-bullets-under-exi
 
 ### Tag an existing task {#plus-tag-existing}
 
-`@route+id %o:<tag>` tags one open task without changing its lane or ledger.
+`@route+id %o:<tag>` tags one open task without changing its lane or today's note.
+`%o:agent` also [links it into today](../capture.md#agent-links) and makes it Next.
 Its notes can share the item. `%o:agent` also permits a [recipe edit](#sase-block).
 Another clock or agent tag gives `tag_conflict`.
 `@route+id` alone means Ensure Next.
@@ -1568,7 +1569,8 @@ Contract: [Scheduling and priority](../capture.md#scheduling-and-priority).
 [`bob tags`](cli/tags.md) lists the catalog. `%o:<tag>` tags a new task
 or [one existing task](#plus-tag-existing). Editors can [expand](../capture.md#tag-expansion)
 shortcuts. `bob capture` needs full names. `%o` and `%o:` are incomplete. Use
-`%o:off` for off-clock work and `%o:agent` in place of `%a`.
+`%o:off` for off-clock work and `%o:agent` in place of `%a`. `%o:agent`
+[links the task into today](../capture.md#agent-links).
 
 ```bash
 bob capture 'Walk the dog %o:off'

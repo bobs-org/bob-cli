@@ -1006,8 +1006,17 @@ pub(crate) fn stdout(output: &Output) -> String {
 }
 
 /// Strip additive dry-run-only metadata (`past_record`, `existing_sase_block`,
-/// `inferred_route`) at top level and in `captures[]` before dry/real diffs.
+/// `inferred_route`) at top level and in `captures[]` before dry/real diffs,
+/// and the `agent_handoff` text, which says "links" before and "linked" after.
 pub(crate) fn strip_dry_run_only_fields(value: &mut serde_json::Value) {
+    let links = value.pointer_mut("/agent_handoff/day_links");
+    for link in links
+        .and_then(|links| links.as_array_mut())
+        .into_iter()
+        .flatten()
+    {
+        link["text"].take();
+    }
     for key in ["past_record", "existing_sase_block", "inferred_route"] {
         if let Some(object) = value.as_object_mut() {
             object.remove(key);

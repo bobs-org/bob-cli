@@ -51,6 +51,7 @@ pub(crate) use super::capture_language::is_route_token;
 const COMMAND_NAME: &str = "bob capture";
 pub(crate) const INBOX_FILE: &str = "mac_inbox.md";
 
+mod agent_links;
 mod agent_todos;
 mod agent_waits;
 mod attachments;
@@ -620,6 +621,10 @@ fn capture_finish(
             None
         };
         commit_capture_batch(&mut batch, &request.bob_dir)?;
+        batch.warnings.extend(agent_links::remember(
+            &request.bob_dir,
+            &batch.agent_links,
+        ));
         if cancels_project && let Some(_lock) = project_lock {
             let settled =
                 crate::native::projects::sync_engine::settle_lifecycles(
@@ -714,6 +719,8 @@ fn capture_finish(
     result.agent_starts = agent_starts;
     result.question_filed = batch.questions.filed;
     result.agent_todo = agent_todo;
+    result.agent_handoff =
+        agent_links::AgentHandoffJson::new(&batch.agent_links, request.dry_run);
     result.clip_sha256 = batch.clip_sha256;
     result.agent = batch.agent.map(Into::into);
     result.gap_note = gap_note_json;

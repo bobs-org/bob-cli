@@ -933,7 +933,7 @@ fn note_facts(contents: &str, settings: &NoteTaskSettings) -> NoteFacts {
 }
 
 /// Every Tasks `[id::]` in a note, with whether its task is open.
-pub(super) fn task_ids(
+fn task_ids(
     contents: &str,
     settings: &NoteTaskSettings,
     scan: Option<&NoteTaskScan>,
@@ -956,6 +956,18 @@ pub(super) fn task_ids(
             task.task_id.map(|id| (id, open))
         })
         .collect()
+}
+
+/// Whether an open task in this note has the Tasks `[id::]` `id`.
+pub(crate) fn has_open_id(
+    contents: &str,
+    settings: &NoteTaskSettings,
+    id: &str,
+) -> bool {
+    contents.contains(id)
+        && task_ids(contents, settings, None)
+            .iter()
+            .any(|(known, open)| known == id && *open)
 }
 
 fn contains_ascii_ci(haystack: &str, needle: &str) -> bool {

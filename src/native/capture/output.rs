@@ -1,5 +1,5 @@
 //! Capture result/error types and human/JSON output.
-use super::{agent_waits::AgentStartJson, *};
+use super::{agent_links::AgentHandoffJson, agent_waits::AgentStartJson, *};
 use crate::native::{
     agents::{requests::AgentWaitJson, waits::Reason},
     questions::close::UnfiledCloses,
@@ -641,6 +641,9 @@ pub(super) struct CaptureResult {
     /// absent when there are none, and after a write.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) agent_todo: Option<AgentTodoReport>,
+    /// Today's links for newly tagged `#agent` tasks. Always present;
+    /// `supported` tells a client that this Bob links them.
+    pub(super) agent_handoff: AgentHandoffJson,
     /// Gap Note offer and optional `-g` write. Additive: omitted on dry
     /// runs and when this capture produced neither an offer nor a write.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -721,6 +724,15 @@ pub(super) struct GlobalDestinationSummary {
 }
 
 impl CaptureResult {
+    /// Every item of the batch, in draft order.
+    pub(super) fn items(&self) -> &[CaptureItemResult] {
+        if self.captures.is_empty() {
+            std::slice::from_ref(&self.item)
+        } else {
+            &self.captures
+        }
+    }
+
     pub(super) fn from_items(
         items: Vec<CaptureItemResult>,
         global_destination: Option<GlobalDestinationSummary>,
@@ -793,6 +805,7 @@ impl CaptureResult {
             agent_starts: Vec::new(),
             question_filed: None,
             agent_todo: None,
+            agent_handoff: AgentHandoffJson::new(&Default::default(), false),
             gap_note: None,
             copy_text: CopyTextJson::supported_only(),
             agent: None,
@@ -3001,7 +3014,10 @@ pub(super) fn print_plan_budget(result: &CaptureResult) {
     } else {
         styler.green(&links)
     };
-    println!("plan {links}");
+    // The line of an agent link counts already.
+    if agent_links::plan_count(result).is_none() {
+        println!("plan {links}");
+    }
     for warning in &budget.warnings {
         eprintln!(
             "{COMMAND_NAME}: {}: {}",
@@ -3286,6 +3302,8 @@ pub(super) fn print_human_success(result: &CaptureResult) {
             req_human_for(result, true),
         );
         print_human_merge_block_unless_task_merge(&result.item);
+        agent_links::print_day_links(result, Some(0));
+        agent_links::print_day_links(result, None);
         if let Some(past) = result.item.pomodoro_past.as_ref() {
             print_human_past_trims(&past.trims);
         }
@@ -3329,6 +3347,7 @@ pub(super) fn print_human_success(result: &CaptureResult) {
             req_human_for(result, index == 0),
         );
         print_human_merge_block_unless_task_merge(item);
+        agent_links::print_day_links(result, Some(index));
         if index > 0
             && let Some(tip) =
                 sized_close_tip(&result.captures[index - 1], item)
@@ -3336,6 +3355,7 @@ pub(super) fn print_human_success(result: &CaptureResult) {
             println!("  {}", Styler::detect().dim(&tip));
         }
     }
+    agent_links::print_day_links(result, None);
     let past_trims: Vec<PomodoroPastTrimJson> = result
         .captures
         .iter()

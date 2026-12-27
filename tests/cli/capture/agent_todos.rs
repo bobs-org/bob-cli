@@ -182,7 +182,10 @@ fn a_stored_task_asks_and_the_digest_confirms_it() {
     assert_eq!(written["ok"], true);
     assert!(written.get("agent_todo").is_none(), "{written}");
     let work = fx.read("work.md");
-    assert!(work.contains("#task Ship it #agent"), "{work}");
+    assert!(
+        work.contains("Ship it [fresh:: 2026-12-22] #agent"),
+        "{work}"
+    );
     assert!(work.contains("\t- TODO: pick a host\n"), "{work}");
 }
 
@@ -320,7 +323,7 @@ fn a_todo_filed_beside_the_tag_asks_before_either_is_written() {
     assert_eq!(
         fx.read("work.md"),
         concat!(
-            "- [ ] #task Ship it #agent ^ship\n",
+            "- [*] #task Ship it [fresh:: 2026-12-22] #agent ^ship\n",
             "\t```sase\n",
             "\t#plan\n",
             "\t```\n",
@@ -501,7 +504,7 @@ fn an_email_close_is_asked_first_and_approved_on_its_own() {
     assert!(last.contains(&format!("--mail-close '{mail}'")), "{last}");
     assert_success(&fx.paste(last, NOW));
     assert!(fx.read("job.md").contains("- [x] #task Reply"));
-    assert!(fx.read("work.md").contains("Ship it #agent"));
+    assert!(fx.read("work.md").contains(" #agent ^ship"));
 
     // One digest never stands in for the other.
     let fx = Fixture::new("mail-swapped", &[("work.md", SHIP)]);

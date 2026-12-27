@@ -31,7 +31,6 @@ use crate::native::{
     task_locator::TaskLocator,
     task_settle::SettleContext,
     task_status_hooks::TaskStatusType,
-    task_theme::{parse_task_theme, TaskThemeState},
     vault_links::LinkResolution,
 };
 
@@ -1289,17 +1288,13 @@ pub(crate) fn resolve_fact(
         &settings.done_statuses,
     );
     let mut type_resolver = HomeResolver::new(DiskHomeSource::new(root));
-    let type_key = pomodoro_themes::suggest::effective_type_key(
+    let (type_key, type_name) = pomodoro_themes::suggest::effective_type(
         &mut type_resolver,
-        config.reading_theme(),
-        config.default_type(),
+        config,
         path,
         line,
-    );
-    let type_name = match parse_task_theme(line) {
-        TaskThemeState::Set { value, .. } => Some(value),
-        _ => type_key.as_ref().map(|key| key.to_ascii_uppercase()),
-    };
+    )
+    .unzip();
     let blocked =
         status == '?' || capture_dependency_tasks::has_prj_is_blocked_tag(line);
     let target = if path == day_path {

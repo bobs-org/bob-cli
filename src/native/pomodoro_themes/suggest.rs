@@ -251,6 +251,29 @@ pub(crate) fn effective_type_key<S: HomeSource>(
     default.map(normalize_component)
 }
 
+/// [`effective_type_key`], and the name for a Pomodoro of that type: as the
+/// task spells it, else the key in capitals. This is how a wake and an agent
+/// link are placed (`docs/agents.md` § Today links).
+pub(crate) fn effective_type<S: HomeSource>(
+    source: &mut HomeResolver<S>,
+    cfg: &PlanConfig,
+    residence_path: &Path,
+    line: &str,
+) -> Option<(String, String)> {
+    let key = effective_type_key(
+        source,
+        cfg.reading_theme(),
+        cfg.default_type(),
+        residence_path,
+        line,
+    )?;
+    let name = match parse_task_theme(line) {
+        TaskThemeState::Set { value, .. } => value,
+        _ => key.to_ascii_uppercase(),
+    };
+    Some((key, name))
+}
+
 /// Catalog-free note-default walk: the normalized key of the nearest
 /// `task_type:`/`theme:` name on the walk, or `None` when `off` stops
 /// inheritance, no name is found, or a daily residence has no root.

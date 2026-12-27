@@ -1,10 +1,12 @@
-//! Last-gate `#agent` TODO confirmation for `bob capture`.
+//! The tasks a capture newly arms with `#agent`, and the last-gate TODO
+//! confirmation for them.
 //!
 //! A capture that turns a task with unfinished TODOs into a live agent
 //! request asks first: a dry run reports `agent_todo`, and a real run
 //! refuses until `--agent-todos DIGEST` matches. The report itself comes
-//! from [`confirm`]; this file only works out which final tasks the capture
-//! newly arms.
+//! from [`confirm`]. This file works out which final tasks the capture
+//! newly arms, for that question and for their links in today's note
+//! ([`super::agent_links`]).
 //!
 //! That takes more than comparing each note with itself. A draft can move
 //! tasks between notes, rename their block IDs on the way, and complete a
@@ -253,29 +255,43 @@ fn origin<'a>(
     confirm::existing_task(relative, text, &scan, before.line, scans.settings)
 }
 
-/// The `agent_todo` report of the final staged notes, or `None` when the
-/// capture arms no task that has TODOs. The caller fills in `confirm`.
-pub(super) fn detect_agent_todos(
-    batch: &PlannedCaptureBatch,
-    bob_dir: &Path,
-) -> Option<AgentTodoReport> {
-    let candidates: Vec<&StagedTextFile> = batch
-        .text_files
-        .iter()
-        .filter(|file| {
-            agent_tags::is_markdown_path(&file.target)
-                && confirm::mentions_agent(&file.updated_target)
-        })
-        .collect();
-    if !candidates
-        .iter()
-        .any(|file| confirm::mentions_todo(&file.updated_target))
-    {
-        return None;
+/// One note as the capture found it, and as it leaves it.
+#[derive(Clone, Copy)]
+pub(super) struct NoteEdit<'a> {
+    pub(super) path: &'a Path,
+    pub(super) before: &'a str,
+    pub(super) after: &'a str,
+}
+
+impl NoteEdit<'_> {
+    /// Whether this note could hold a task that the capture newly arms. One
+    /// text check that spares an ordinary capture any more work.
+    pub(super) fn mentions_agent(&self) -> bool {
+        agent_tags::is_markdown_path(self.path)
+            && confirm::mentions_agent(self.after)
     }
 
-    let settings = &note_tasks::read_settings(bob_dir);
-    let lineage = &batch.task_lineage;
+    /// Whether a line that mentions `#agent` is new or changed. Most notes
+    /// that mention it do so for tasks the capture leaves alone.
+    pub(super) fn adds_agent_line(&self) -> bool {
+        fn lines(text: &str) -> impl Iterator<Item = &str> {
+            text.lines().filter(|line| confirm::mentions_agent(line))
+        }
+        let known: HashSet<&str> = lines(self.before).collect();
+        lines(self.after).any(|line| !known.contains(line))
+    }
+}
+
+/// Every task that the capture newly arms, note by note in line order.
+/// `edits` are the changed notes that [mention](NoteEdit::mentions_agent)
+/// `#agent`.
+pub(super) fn newly_armed(
+    edits: &[NoteEdit<'_>],
+    lineage: &TaskLineage,
+    req_writes: &crate::native::task_complete::req_writes::ReqWritePlan,
+    bob_dir: &Path,
+    settings: &NoteTaskSettings,
+) -> Vec<ArmedTask> {
     let scans = &mut Scans::new(settings);
     let mut notes = lineage.follow(scans);
     let mut originals: BTreeMap<&Path, &str> = lineage
@@ -283,13 +299,8 @@ pub(super) fn detect_agent_todos(
         .iter()
         .map(|(path, text)| (path.as_path(), text.as_str()))
         .collect();
-    originals.extend(
-        candidates
-            .iter()
-            .map(|file| (file.target.as_path(), file.original_target.as_str())),
-    );
-    let carried: HashSet<(PathBuf, &str)> = batch
-        .req_write_plan
+    originals.extend(edits.iter().map(|edit| (edit.path, edit.before)));
+    let carried: HashSet<(PathBuf, &str)> = req_writes
         .outcomes
         .iter()
         .filter_map(|outcome| outcome.carried.as_ref())
@@ -297,17 +308,21 @@ pub(super) fn detect_agent_todos(
         .collect();
 
     let mut armed: Vec<ArmedTask> = Vec::new();
-    for file in candidates {
-        let path = file.target.as_path();
-        let mut note = notes.remove(path).unwrap_or_else(|| {
-            Tracked::start(path, &file.original_target, scans)
-        });
-        note.advance(&file.updated_target, scans);
-        let scan = scans.of(&file.updated_target);
+    for &NoteEdit {
+        path,
+        before,
+        after,
+    } in edits
+    {
+        let mut note = notes
+            .remove(path)
+            .unwrap_or_else(|| Tracked::start(path, before, scans));
+        note.advance(after, scans);
+        let scan = scans.of(after);
         let relative = path.strip_prefix(bob_dir).unwrap_or(path);
         armed.extend(confirm::newly_armed_tasks(
             &confirm::slashes(relative),
-            &file.updated_target,
+            after,
             &scan,
             settings,
             |task| {
@@ -337,7 +352,35 @@ pub(super) fn detect_agent_todos(
             },
         ));
     }
-    confirm::report(armed)
+    armed
+}
+
+/// The `agent_todo` report of the final staged notes, or `None` when the
+/// capture arms no task that has TODOs. The caller fills in `confirm`.
+pub(super) fn detect_agent_todos(
+    batch: &PlannedCaptureBatch,
+    bob_dir: &Path,
+) -> Option<AgentTodoReport> {
+    let edits: Vec<NoteEdit<'_>> = batch
+        .text_files
+        .iter()
+        .map(|file| NoteEdit {
+            path: &file.target,
+            before: &file.original_target,
+            after: &file.updated_target,
+        })
+        .filter(NoteEdit::mentions_agent)
+        .collect();
+    if !edits.iter().any(|edit| confirm::mentions_todo(edit.after)) {
+        return None;
+    }
+    confirm::report(newly_armed(
+        &edits,
+        &batch.task_lineage,
+        &batch.req_write_plan,
+        bob_dir,
+        &note_tasks::read_settings(bob_dir),
+    ))
 }
 
 /// Ask before the capture arms a task that has TODOs.

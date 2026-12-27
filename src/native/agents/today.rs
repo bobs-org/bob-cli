@@ -26,6 +26,7 @@ use crate::native::{
         state::TaskIdentity,
         when::format_hhmm,
     },
+    style::Styler,
     vault_links::{LinkResolution, NoteIndex},
 };
 
@@ -122,6 +123,16 @@ impl Outcome {
             Self::Missing => "missing",
         }
     }
+
+    /// `text` in the color of this outcome.
+    pub(crate) fn paint(self, text: &str, styler: &Styler) -> String {
+        match self {
+            Self::Linked => styler.green(text),
+            Self::Present => styler.cyan(text),
+            Self::Blocked | Self::Deferred => styler.yellow(text),
+            Self::Settled | Self::Closed | Self::Missing => styler.dim(text),
+        }
+    }
 }
 
 /// What today's note says, or will say, about one task.
@@ -149,6 +160,11 @@ impl DayLink {
             snoozed_until: None,
             reason: None,
         }
+    }
+
+    /// Whether today has the task once the plan is written.
+    pub(crate) fn is_in_today(&self) -> bool {
+        matches!(self.outcome, Outcome::Linked | Outcome::Present)
     }
 
     /// The same task, when its link could not be written after all.
@@ -193,9 +209,7 @@ pub(crate) struct TodayPlan {
 impl TodayPlan {
     /// The tasks that today has once this plan is written.
     pub(crate) fn had(&self) -> impl Iterator<Item = &DayLink> {
-        self.links.iter().filter(|link| {
-            matches!(link.outcome, Outcome::Linked | Outcome::Present)
-        })
+        self.links.iter().filter(|link| link.is_in_today())
     }
 }
 
@@ -216,6 +230,24 @@ pub(crate) fn plan(input: &TodayInput<'_>) -> TodayPlan {
         .map(|task| decide(task, input, waiting.as_ref(), &places, &mut day))
         .collect();
     TodayPlan { day, links }
+}
+
+/// Name the Pomodoro of each link as `day` has it now. Capture may rename one
+/// after the link went in, so that its name fits its tasks.
+pub(crate) fn follow_renames<'a>(
+    links: impl IntoIterator<Item = &'a mut DayLink>,
+    day: &str,
+    day_path: &Path,
+    notes: &NoteIndex,
+) {
+    let places = places_in(day, day_path, notes);
+    for link in links {
+        if let Some(Place::Pomodoro { name, .. }) = places.get(&link.identity)
+            && link.is_in_today()
+        {
+            link.pomodoro.clone_from(name);
+        }
+    }
 }
 
 fn decide(

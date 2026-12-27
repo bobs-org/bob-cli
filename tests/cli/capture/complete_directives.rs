@@ -299,7 +299,7 @@ fn tags_menu_lists_the_catalog_ranks_queries_and_explains_disabled_rows() {
             "tag": "#agent",
             "name": "agent",
             "summary": "Tag this task #agent",
-            "description": "Ask Bob to hand this task to a SASE agent",
+            "description": "Hand to a SASE agent · links it into today",
             "origin": "builtin",
             "accelerator": "a",
             "hue": "violet",

@@ -861,6 +861,10 @@ omit `answer`.
 Arming a task with a TODO adds [`agent_todo`](../task-todos.md#confirm) to dry
 runs and to refusals without `-A, --agent-todos DIGEST`.
 
+### Agent handoff results
+
+Every success has [`agent_handoff`](../agents.md#today-capture).
+
 ### Similar-task draft results
 
 `bob capture-related -f json -- DRAFT` returns `items[]` for task/record-creating

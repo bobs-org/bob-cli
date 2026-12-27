@@ -189,7 +189,7 @@ fn builtin_json_snapshot() {
                 {
                     "name": "agent",
                     "tag": "#agent",
-                    "description": "Ask Bob to hand this task to a SASE agent",
+                    "description": "Hand to a SASE agent · links it into today",
                     "accelerator": "a",
                     "origin": "builtin",
                     "group": "agent",

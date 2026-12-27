@@ -8,7 +8,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs, io,
+    fs,
     path::{Path, PathBuf},
 };
 
@@ -29,6 +29,8 @@ pub(crate) enum Recorder {
     Pickup,
     /// `bob agents today -w -t TASK`.
     Task,
+    /// `bob capture`, for a task it newly tagged.
+    Capture,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,14 +91,15 @@ pub(crate) fn had(vault: &Path, today: NaiveDate) -> BTreeSet<TaskIdentity> {
 }
 
 /// Add tasks that today's note has. Call it only after the vault write has
-/// landed. The first record of a task stays; nothing new writes nothing.
+/// landed. The first record of a task stays; nothing new writes nothing. A
+/// failure comes back as the warning to show; the vault write stands.
 pub(crate) fn record<'a>(
     vault: &Path,
     today: NaiveDate,
     now: &str,
     recorder: Recorder,
     tasks: impl IntoIterator<Item = &'a TaskIdentity>,
-) -> io::Result<()> {
+) -> Result<(), String> {
     let mut receipt = load(today);
     let entries = receipt.vaults.entry(vault_key(vault)).or_default();
     let before = entries.len();
@@ -116,9 +119,15 @@ pub(crate) fn record<'a>(
     if entries.len() == before {
         return Ok(());
     }
-    let mut text = serde_json::to_string_pretty(&receipt)?;
+    let mut text =
+        serde_json::to_string_pretty(&receipt).expect("the receipt serializes");
     text.push('\n');
-    atomic_write(&path(), &text)
+    atomic_write(&path(), &text).map_err(|error| {
+        format!(
+            "could not write {}: {error}; a link you remove today may come back",
+            path().display()
+        )
+    })
 }
 
 #[cfg(test)]

@@ -993,7 +993,8 @@ bob capture 'Research the issue @work %o:agent %sase: #research_swarm'
 
 **On an existing task.** Beside an explicit `@route+id`, `%o:<tag>` tags that
 open task and changes nothing else about it: not its status, dates,
-prerequisites, or Task Links.
+prerequisites, or Task Links. Only `%o:agent` does more: it [links the task into
+today](#agent-links).
 
 ```bash
 bob capture '@work+preview %o:agent'
@@ -1009,7 +1010,7 @@ notes are filed under it, in one write:
 ```
 
 ```markdown
-- [ ] #task Fix preview #agent ^preview
+- [*] #task Fix preview [fresh:: 2026-12-23] #agent ^preview
 	- *2026-12-23 10:00* — See the epic bead for context.
 	- *2026-12-23 10:00* — Think hard about the best way to do this.
 ```
@@ -1026,7 +1027,7 @@ notes.
 The rules for the task itself:
 
 - It must resolve to one open task. A bare `@route+id` still means Ensure
-  Next, and a tag skips that and leaves the daily ledger alone.
+  Next. A tag skips that, and every tag but `#agent` leaves the daily note alone.
 - A tag the task already has changes nothing and succeeds.
 - A different agent or clock tag refuses with `tag_conflict`. Use Task Card
   Tags to swap it.
@@ -1035,12 +1036,40 @@ The rules for the task itself:
 - `@route:id` and `^route:id` links take no tag. Write `@route+id`.
 - Protected markup and a project's own `#hide` still refuse.
 
+<a id="agent-links"></a>
+**`#agent` links the task into today.** A task that you hand to an agent belongs in
+today's note, so the capture that tags it also links it there:
+
+```bash
+bob capture --dry-run '@sase_bob^nightly-sync Fix the nightly sync %o:agent'
+```
+
+```text { .no-copy title="Output" }
+[dry-run] ok would capture  sase_bob.md
+  - [*] #task Fix the nightly sync [fresh:: 2026-12-22] [created_at:: 2026-12-22T10:00] #agent [created::2026-12-22] ^nightly-sync
+  🍅 links under FIX                         plan 11 → 12 of 13
+```
+
+- The link goes under the first open Pomodoro of the task's type, never into a running
+  session. [The rule](agents.md#today-rule) has every outcome.
+- Tagging a task is a pull by hand. A linked Ready task becomes Next and gets a
+  [`[fresh::]` stamp](freshness.md), as if you had linked it yourself.
+- A link that the same draft makes stays where you put it: `@note:id`, a Pomodoro
+  `#name`, or `%z`.
+- A [blocked](task-dependencies.md) task keeps its date and prerequisites. Its link
+  goes in when the agent starts.
+- A task with no block ID has nothing to link to, so it is only tagged.
+- It happens once a day for each task. If you remove the link, tagging the task again
+  does not bring it back.
+- A task that already had `#agent` is left alone, and so is one that only gets a new
+  recipe. Taking the tag off later leaves the link in place.
+
 The name must be in the task-tag catalog. With no `capture.tags` key, Bob
 uses its built-in catalog, in menu order:
 
 | Tag | Group | Meaning |
 | --- | --- | --- |
-| `#agent` | agent | Ask Bob to hand this task to a SASE agent |
+| `#agent` | agent | Hand to a SASE agent · links it into today |
 | `#off` | clock | Keep Pomodoros linked only to this task off the work clock (see [Which clock a session is on](#which-clock-a-session-is-on)) |
 | `#on` | clock | Keep this task on the work clock where its note or type defaults off |
 | `#hide` | — | Hide this task from Bob's walks, plan counts, and pull-in offers |
@@ -10455,6 +10484,8 @@ and on a dry run `question_close` when the plan would finish a question whose an
 not filed (see [Finishing a question](#finishing-a-question)) and `agent_todo` when it
 would arm a task that has a TODO
 (see [Confirming #agent on tasks with TODOs](#confirming-agent-todos)).
+`agent_handoff` is on every success and says what today's note gets for each newly
+tagged task (see [JSON of a capture](agents.md#today-capture)).
 `open_notes` is a batch-level array on every success (dry-run and real run
 alike); see [Open notes](#open-notes). A successful real capture that
 offers or writes a Gap Note also adds additive top-level `gap_note`

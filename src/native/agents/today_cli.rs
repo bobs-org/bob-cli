@@ -42,7 +42,7 @@ use super::{
     links::agent_link_spans,
     model::SCHEMA_VERSION,
     note::{parse_note, PICKUP_EVENT},
-    requests::{snapshot_title, task_ids},
+    requests::{has_open_id, snapshot_title},
     store::{AgentsError, AgentsVault},
     today::{
         self, Candidate, DayLink, Outcome, Standing, TodayInput, TodayPlan,
@@ -53,6 +53,10 @@ use super::{
 pub(crate) const COMMAND_TODAY: &str = "bob agents today";
 const LOCK_TIMEOUT: Duration =
     Duration::from_secs(if cfg!(test) { 0 } else { 10 });
+/// Said when a task needs a new Pomodoro and two sessions are running.
+pub(crate) const MULTIPLE_RUNNING_WARNING: &str =
+    "today's note has more than one running Pomodoro; close one so Bob can \
+     add a Pomodoro";
 const AGENT_REFUSED: &str =
     "agents cannot add links to today's note · ask Bryan";
 
@@ -351,11 +355,7 @@ impl Reading {
             rows.iter().any(|row| row.link.reason == Some(reason))
         };
         if waits_for("multiple_open_timed") {
-            warnings.push(
-                "today's note has more than one running Pomodoro; close one \
-                 so Bob can add a Pomodoro"
-                    .to_owned(),
-            );
+            warnings.push(MULTIPLE_RUNNING_WARNING.to_owned());
         }
         let (status, reason) = match end {
             End::Planned => ("planned", None),
@@ -560,12 +560,8 @@ fn candidate(
         &identity.block_id,
         today,
         |id| {
-            snapshot.notes.values().any(|note| {
-                note.contains(id)
-                    && task_ids(note, settings, None)
-                        .iter()
-                        .any(|(known, open)| known == id && *open)
-            })
+            let mut notes = snapshot.notes.values();
+            notes.any(|note| has_open_id(note, settings, id))
         },
     );
     let candidate = Candidate {
@@ -671,11 +667,8 @@ fn finish(request: &Request, mut reading: Reading) -> Report {
         request.recorder(),
         reading.plan.had().map(|link| &link.identity),
     );
-    if let Err(error) = recorded {
-        reading.warnings.push(format!(
-            "could not write {}: {error}; a link you remove today may come back",
-            today_receipt::path().display()
-        ));
+    if let Err(warning) = recorded {
+        reading.warnings.push(warning);
     }
     reading.report(root, End::Written)
 }
@@ -716,7 +709,8 @@ struct Report {
     warnings: Vec<String>,
 }
 
-fn locator(identity: &TaskIdentity) -> String {
+/// `note:block-id`, as `--task` takes it.
+pub(crate) fn locator(identity: &TaskIdentity) -> String {
     format!(
         "{}:{}",
         snooze_cli::route_target(&identity.route),
@@ -810,14 +804,7 @@ impl Report {
             .min(terminal_width().saturating_sub(note_width + 11).max(24));
         for ((row, title), note) in self.rows.iter().zip(&titles).zip(&notes) {
             let at = row.pickups.first().map_or("", |pickup| &pickup.at);
-            let note = match row.link.outcome {
-                Outcome::Linked => styler.green(note),
-                Outcome::Present => styler.cyan(note),
-                Outcome::Blocked | Outcome::Deferred => styler.yellow(note),
-                Outcome::Settled | Outcome::Closed | Outcome::Missing => {
-                    styler.dim(note)
-                }
-            };
+            let note = row.link.outcome.paint(note, styler);
             out.push_str(&format!(
                 "  {}  {}  {note}\n",
                 styler.dim(&pad_right(at, 5)),

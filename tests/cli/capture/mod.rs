@@ -1,5 +1,6 @@
 //! Capture command tests.
 
+mod agent_links;
 mod agent_tags;
 mod agent_todos;
 mod agent_waits;

@@ -698,10 +698,9 @@ impl CaptureBatchPlanner {
         });
     }
 
-    /// Hand over what is known about where tasks came from. Call it once,
-    /// after the last edit.
-    pub(super) fn take_task_lineage(&mut self, draft: &str) -> TaskLineage {
-        let steps = std::mem::take(&mut self.lineage_steps);
+    /// What is known so far about where tasks came from.
+    pub(super) fn task_lineage(&self, draft: &str) -> TaskLineage {
+        let steps = self.lineage_steps.clone();
         let touched: BTreeSet<&Path> = steps
             .iter()
             .flat_map(|step| [&step.source, &step.destination])
@@ -716,7 +715,7 @@ impl CaptureBatchPlanner {
         TaskLineage {
             steps,
             originals,
-            created: std::mem::take(&mut self.created_tasks),
+            created: self.created_tasks.clone(),
             draft: draft.to_owned(),
         }
     }

@@ -1154,6 +1154,34 @@ impl CaptureTaskThemeContext {
         })
     }
 
+    /// The type, key and name, that places this task's link in today's note.
+    /// [`Self::exempt_types`] has to load the plan settings first.
+    pub(super) fn link_type(
+        &mut self,
+        planner: &CaptureBatchPlanner,
+        residence: &Path,
+        task_line: &str,
+    ) -> Option<(String, String)> {
+        debug_assert!(self.config_loaded, "load the plan settings first");
+        self.refresh_residence_snapshot(planner);
+        suggest::effective_type(
+            &mut self.resolver,
+            self.cfg.as_ref()?,
+            residence,
+            task_line,
+        )
+    }
+
+    /// The types that a Pomodoro's own type ignores, or `None` while the
+    /// plan settings cannot be read, which warns once.
+    pub(super) fn exempt_types(
+        &mut self,
+        warnings: &mut Vec<CaptureWarning>,
+    ) -> Option<Vec<String>> {
+        self.load_config(warnings);
+        Some(self.cfg.as_ref()?.exempt().to_vec())
+    }
+
     /// Resolve the pre-close types R6 names a close with. Reads every Task
     /// Link under the running entry through the staged snapshot _before_
     /// the close stages anything, because a closed task stops suggesting.

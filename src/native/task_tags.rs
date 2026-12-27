@@ -76,7 +76,7 @@ pub(crate) const BUILTIN_TASK_TAGS: [BuiltinTaskTag; 3] = [
         tag: AGENT_TAG,
         group: TaskTagGroup::Agent,
         hue: Some(Hue::Violet),
-        description: "Ask Bob to hand this task to a SASE agent",
+        description: "Hand to a SASE agent · links it into today",
     },
     BuiltinTaskTag {
         name: OFF,

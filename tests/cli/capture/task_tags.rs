@@ -307,13 +307,13 @@ fn existing_task_tag_writer_preserves_crlf() {
     assert_success(&dry);
     assert_eq!(
         json(&dry)["task_line"],
-        "- [ ] #task Ready task #agent ^ready"
+        "- [*] #task Ready task [fresh:: 2026-11-30] #agent ^ready"
     );
     let committed = capture(&fixture, "@cash+ready %o:agent", false);
     assert_success(&committed);
     assert_eq!(
         fs::read(&target).unwrap(),
-        b"- [ ] #task Ready task #agent ^ready\r\n"
+        b"- [*] #task Ready task [fresh:: 2026-11-30] #agent ^ready\r\n"
     );
 }
 
@@ -1129,7 +1129,7 @@ fn a_tag_beside_notes_lands_on_the_existing_task() {
         fs::read_to_string(fixture.vault.join("cash.md")).expect("cash"),
         concat!(
             "# Tasks\n",
-            "- [ ] #task Bench #agent ^bench\n",
+            "- [*] #task Bench [fresh:: 2026-11-30] #agent ^bench\n",
             "\t- *2026-11-30 10:00* — See the epic bead for context.\n",
             "\t- *2026-11-30 10:00* — Think hard about #agent runs.\n",
         )

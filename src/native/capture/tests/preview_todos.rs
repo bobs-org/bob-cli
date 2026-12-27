@@ -45,7 +45,9 @@ impl Fixture {
         let clip = temp.path().join("clip");
         write(clip.clone(), "TODO: from the clip\n");
         let clip = format!("cat {}", clip.display());
+        let state = temp.path().join("state");
         let env = TestEnvGuard::set(&[
+            ("XDG_STATE_HOME", Some(state.as_os_str())),
             ("BOB_CONFIG_FILE", Some(config.as_os_str())),
             ("BOB_DAY_FILE", Some(day.as_os_str())),
             ("BOB_NOW", Some(OsStr::new("2026-12-22 10:00:00"))),

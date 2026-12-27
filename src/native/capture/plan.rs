@@ -164,6 +164,8 @@ pub(super) struct PlannedCaptureBatch {
     pub(super) mail_close: Option<MailCloseReport>,
     /// Where the tasks of `text_files` came from.
     pub(super) task_lineage: TaskLineage,
+    /// Today's links for the tasks this batch newly tags `#agent`.
+    pub(super) agent_links: super::agent_links::AgentLinks,
     /// The agent that signed at least one record-note bullet in this
     /// batch. `None` when no signer resolved or nothing was signed.
     pub(super) agent: Option<crate::native::agent_signature::AgentSignature>,
@@ -1751,6 +1753,34 @@ fn plan_capture_batch_once(
         &mut items,
         &mut warnings,
     )?;
+    // Every task is in its final note now, so its type and its link are
+    // too. The day tracker and the reported lines follow the insertions.
+    let pre_agent_links = task_tracker.snapshot_pre(&planner);
+    let day_before_links = planner.peek_text(&day_file);
+    let mut agent_links = super::agent_links::link_tagged_tasks(
+        &mut planner,
+        &request.bob_dir,
+        expanded_text.as_deref().unwrap_or(&request.raw_text),
+        &req_write_plan,
+        &applied.moves,
+        &dependency_ctx,
+        &mut task_theme_context,
+        &day_file,
+        now,
+        &mut items,
+        &mut warnings,
+    );
+    let mut day_shift = BTreeMap::new();
+    if agent_links.changed_day()
+        && let Some((original, current)) = planner.loaded_texts(&day_file)
+    {
+        task_tracker.track_item(&planner, &pre_agent_links, Vec::new());
+        let before = day_before_links.unwrap_or(original);
+        block_tracker.track_item(Some(&before), Some(&current), Vec::new());
+        let before: Vec<&str> = before.lines().collect();
+        let current: Vec<&str> = current.lines().collect();
+        day_shift = line_maps(&before, &current).0;
+    }
     let mut type_agreement = apply_type_agreement(
         &mut planner,
         &request.bob_dir,
@@ -1758,6 +1788,15 @@ fn plan_capture_batch_once(
         Path::new(&day_relative),
         today,
     );
+    if !type_agreement.is_empty() {
+        super::agent_links::follow_renames(
+            &mut agent_links,
+            &planner,
+            &request.bob_dir,
+            &day_file,
+            &dependency_ctx,
+        );
+    }
     let mut applied = applied;
     clip_lines.catch_up(&planner);
     settle_capture_notes(
@@ -1771,6 +1810,7 @@ fn plan_capture_batch_once(
         &mut offer_closes,
         &mut type_agreement,
         &mut move_choice,
+        &day_shift,
     )?;
     // Settle remapped clip marks through its exact line maps.
     clip_lines.resync(&planner);
@@ -1985,7 +2025,7 @@ fn plan_capture_batch_once(
     Ok(PlannedCaptureBatch {
         clip_sha256: clip_snapshot.digest(),
         items,
-        task_lineage: planner.take_task_lineage(
+        task_lineage: planner.task_lineage(
             expanded_text.as_deref().unwrap_or(&request.raw_text),
         ),
         read_guards: std::mem::take(&mut planner.read_guards),
@@ -2029,6 +2069,7 @@ fn plan_capture_batch_once(
         req_aware: super::req_choice::is_req_aware(request),
         req_outcomes: Vec::new(),
         mail_close,
+        agent_links,
         agent,
     })
 }
@@ -3507,6 +3548,10 @@ fn track_item_clip_lines(
 /// Settle every Markdown note changed by this capture after its final
 /// agreement pass and before any batch tracker freezes line coordinates.
 /// Dry-run and commit both consume the same planner postimages.
+///
+/// `day_shift` maps the lines of the daily note from before the agent links
+/// went in. The trackers and the agreement rows know those links already;
+/// every other reported line takes both steps.
 fn settle_capture_notes(
     planner: &mut CaptureBatchPlanner,
     bob_dir: &Path,
@@ -3518,6 +3563,7 @@ fn settle_capture_notes(
     offer_closes: &mut [OfferCloseJson],
     type_agreement: &mut [TypeAgreementJson],
     move_choice: &mut super::move_choice::MoveChoiceReport,
+    day_shift: &BTreeMap<usize, usize>,
 ) -> Result<(), CaptureError> {
     let changed_notes = planner.changed_notes();
     let staged = changed_notes.iter();
@@ -3551,12 +3597,31 @@ fn settle_capture_notes(
         planner.stage(&target, settled.contents)?;
     }
     planner.guard_settle(&context);
-    if maps.is_empty() {
-        return Ok(());
-    }
     // Day file for ledger/entry coordinates (pomodoro links, successor
     // link lines, type-agreement lines).
     let day_abs = crate::native::pomodoro::day_file_for(bob_dir);
+    let day_settled = maps.get(&day_abs).cloned();
+    if !day_shift.is_empty()
+        && let Some(text) = planner.peek_text(&day_abs)
+    {
+        let settled = day_settled.as_ref().map(|(map, _)| map);
+        let both = day_shift
+            .iter()
+            .filter_map(|(old, new)| match settled {
+                Some(map) => Some((*old, *map.get(new)?)),
+                None => Some((*old, *new)),
+            })
+            .collect();
+        maps.insert(day_abs.clone(), (both, text));
+        relative_names.entry(day_abs.clone()).or_insert_with(|| {
+            super::dependencies::display_relative(
+                day_abs.strip_prefix(bob_dir).unwrap_or(&day_abs),
+            )
+        });
+    }
+    if maps.is_empty() {
+        return Ok(());
+    }
     let day_entry = maps.get(&day_abs).cloned();
 
     // Remap one 1-based line through a settled map, falling back to a
@@ -3824,7 +3889,7 @@ fn settle_capture_notes(
         }
     }
     // Type-agreement lines live in the day file.
-    if let Some((map, contents)) = day_entry.clone() {
+    if let Some((map, contents)) = day_settled {
         block_tracker.remap_settled_note(&map);
         for entry in type_agreement.iter_mut() {
             entry.line = remap_line(entry.line, None, &map, &contents);
