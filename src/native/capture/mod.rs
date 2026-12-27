@@ -209,6 +209,7 @@ use task_theme::*;
 use task_toggle::*;
 use todo_rows::*;
 
+pub(crate) use agent_needs::tags_agent;
 pub(crate) use batch::{CaptureBatchPlanner, StagedTextFile};
 pub(crate) use block_diff::block_depths;
 pub(crate) use commit::{

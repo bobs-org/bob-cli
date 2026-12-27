@@ -216,6 +216,7 @@ mod task_status_hooks;
 pub(crate) mod task_status_hooks_write;
 mod task_tag_policy;
 pub(crate) mod task_tags;
+mod task_templates;
 mod task_text_escape;
 mod task_theme;
 mod task_tidy;
@@ -360,6 +361,9 @@ pub(crate) enum NativeCommand {
     StatsShow,
     TagsList,
     TaskStatusHooks,
+    TemplatesCheck,
+    TemplatesList,
+    TemplatesShow,
     ThemesColor,
     ThemesHide,
     ThemesList,
@@ -528,6 +532,9 @@ pub(crate) fn run(command: NativeCommand, args: Vec<OsString>) -> i32 {
         NativeCommand::StatsShow => stats::cli::run_show(args),
         NativeCommand::TagsList => tags::run(args),
         NativeCommand::TaskStatusHooks => task_status_hooks::run(args),
+        NativeCommand::TemplatesCheck => task_templates::run_check(args),
+        NativeCommand::TemplatesList => task_templates::run_list(args),
+        NativeCommand::TemplatesShow => task_templates::run_show(args),
         NativeCommand::RelationsDescribe => relation_labels::run_describe(args),
         NativeCommand::RelationsHide => relation_labels::run_hide(args),
         NativeCommand::RelationsList => relation_labels::run_list(args),

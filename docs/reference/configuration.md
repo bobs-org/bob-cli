@@ -97,12 +97,12 @@ Bob reads the first property with exactly `values: priority`.
 | Key | Type and rules | Default or effect |
 | --- | --- | --- |
 | `properties` | Sequence of mappings | No priority fallback; priority rolls require an entry with `values: priority`. |
-| `name` | String | Property name, commonly `priority`; required in practice. |
+| `name` | String | Commonly `priority`; required in practice. |
 | `values` | Scalar | Set to `priority` on the priority entry. Other values, such as `date` and `local_task_id`, declare the property kind. |
 | `schedules` | String | The priority entry must use `scheduled`. |
 | `levels` | Nonempty sequence | Ordered priority levels. |
-| `levels[].label` | Nonempty string; labels must be unique ignoring case | Display label such as `P1`. |
-| `levels[].value` | Nonempty scalar string, number, or boolean; values must be unique | Value written in the task's priority property. It cannot contain brackets, `::`, or a newline. |
+| `levels[].label` | Nonempty string, unique ignoring case | Display label such as `P1`. |
+| `levels[].value` | Unique, nonempty string, number, or boolean | Value written in the task's priority property. It cannot contain brackets, `::`, or a newline. |
 | `levels[].min_days`, `max_days` | Nonnegative integers; minimum cannot exceed maximum | Inclusive offset window used to roll a scheduled date. |
 
 See [priority and schedule rolls](../plan.md#config) and
@@ -144,6 +144,10 @@ capture:
 
 See [capture templates](../capture.md#saved-templates);
 [`bob clipboard`](cli/clipboard.md) diagnoses the history provider.
+
+### `task_templates`
+
+A list of [task templates](../task-templates.md#the-config-block).
 
 ### `copy`
 

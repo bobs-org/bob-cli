@@ -1,0 +1,28 @@
+Task templates: named tasks that are added once per date
+
+Bare `bob templates` runs the read-only list.
+
+Usage: bob templates [COMMAND]
+
+Commands:
+  check  Find mistakes in every task template
+  list   List task templates and what each would add today (default)
+  show   Print a template as the draft that adds what is missing
+
+Options:
+  -h, --help  Print help
+
+Bare `bob templates` runs the read-only list.
+
+A template is a named capture draft under `task_templates` in the config.
+Dates such as {yesterday} are filled in when it is used, and tasks that
+exist are left out.
+
+Examples:
+  bob templates                      List templates and their tasks
+  bob templates show week-review     Print the draft with what is missing
+  bob templates check                Find mistakes in the config
+  bob templates -f json              Print the list as JSON
+
+See docs/task-templates.md
+Run 'bob templates <command> --help' for more information on a command.

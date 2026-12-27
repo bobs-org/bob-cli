@@ -1744,6 +1744,16 @@ const TABLE: &[Entry] = &[
         kind: Kind::Files(None),
     },
     Entry {
+        path: &["templates", "show"],
+        arg: "into",
+        kind: Kind::Route,
+    },
+    Entry {
+        path: &["templates", "show"],
+        arg: "template",
+        kind: Kind::FreeText,
+    },
+    Entry {
         path: &["task", "merge"],
         arg: "into",
         kind: Kind::FreeText,

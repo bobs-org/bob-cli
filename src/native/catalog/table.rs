@@ -746,6 +746,30 @@ pub(crate) const ENTRIES: &[Row] = &[
         Presentation::Report,
         60,
     ),
+    reads(
+        "templates-check",
+        &["templates", "check"],
+        "Check task templates",
+        &["templates", "check", "tasks", "mistakes", "config"],
+        Presentation::Report,
+        60,
+    ),
+    reads(
+        "templates-list",
+        &["templates", "list"],
+        "Task templates",
+        &["templates", "list", "tasks", "missing", "drafts"],
+        Presentation::Report,
+        60,
+    ),
+    reads(
+        "templates-show",
+        &["templates", "show"],
+        "Draft of a task template",
+        &["templates", "show", "draft", "tasks", "capture"],
+        Presentation::Report,
+        60,
+    ),
     Row {
         invalidates: &["tasks"],
         ..writes(

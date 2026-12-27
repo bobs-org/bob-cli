@@ -69,6 +69,7 @@ These pages specify behavior that Bob components and their tests must agree on.
 - [Recurring tasks](../recurring-tasks.md) — Recurring tasks: the recurrence rules Bob understands, Bob's shorthand, Tasks 8.7.0 golden vectors, Done/Skip/Stop planning, the pristine reopen reversal, and the refusals that name the rule
 - [Task TODOs](../task-todos.md) — Task TODOs: what counts as an unfinished TODO in a task, how it is shown, when Bob asks before arming one, and the shared TT, TC, and TR vectors
 - [Question tasks](../questions.md) — Question tasks: the `questions:` switch, what counts as a question, its protected type, its one answer and the record it is filed as, `bob questions`, the filing form, refusals, and JSON
+- [Task templates](../task-templates.md) — `bob templates`: named capture drafts in the config, date names, which tasks exist already, what `check` refuses, and JSON
 
 ## References
 

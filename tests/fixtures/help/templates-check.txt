@@ -1,0 +1,47 @@
+Read every task template as it would be used today, and say what is wrong with it.
+
+A template is refused when an item does anything other than create a new task, when a marker would end up in a title, when a link means "the task before" (`-`), when an `#agent` task has no home or no block ID, or when a name in braces is no date. A block ID without a date warns, because that task could be added only once, ever. The command only reads.
+
+Usage: bob templates check [OPTIONS]
+
+Options:
+  -b, --bob-dir <DIR>
+          Bob vault root; defaults to BOB_DIR or ~/bob
+
+  -f, --format <FORMAT>
+          Output format: human or json
+          
+          [default: human]
+          [possible values: human, json]
+
+  -h, --help
+          Show help
+
+Examples:
+  bob templates check
+  bob templates check -f json
+
+Date names, as they read on Monday 2026-12-28:
+  {today}                          2026-12-28
+  {yesterday}                      2026-12-27
+  {tomorrow}                       2026-12-29
+  {this-week}, {last-week}         2026-W53, 2026-W52
+  {last-week.sunday}               2026-12-27, or any other weekday
+  {this-quarter}, {last-quarter}   2026-Q4, 2026-Q3
+  {last-quarter.last-week}         2026-W39, the final week of that quarter
+  {last-quarter.last-week.sunday}  2026-09-27
+  {this-year}, {last-year}         2026, 2025
+Double braces, such as {{ bead_id }} in a recipe, are never touched.
+
+Environment:
+  BOB_CONFIG_FILE  Exact Bob config file; defaults to ~/.config/bob/config.yml
+  BOB_DIR          Bob vault root when --bob-dir is omitted
+  BOB_NOW          Local datetime override that pins today
+  NO_COLOR         Disable colored output
+
+Exit codes:
+  0  no mistakes; warnings about a template do not count
+  1  a template is refused, an entry is skipped, or the config can't be read
+  2  usage error
+
+See docs/task-templates.md for the rules and the JSON.

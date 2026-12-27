@@ -138,6 +138,7 @@ plugins:
           - task-archive.md
           - task-merge.md
           - task-split.md
+          - task-templates.md
           - task-status-hooks.md
           - tick.md
           - task-link-marks.md
@@ -281,6 +282,7 @@ nav:
               - "bob relations": reference/cli/relations.md
               - "bob tags": reference/cli/tags.md
               - "bob task": reference/cli/task.md
+              - "bob templates": reference/cli/templates.md
           - "Vault":
               - "bob albums": reference/cli/albums.md
               - "bob areas": reference/cli/areas.md
@@ -419,6 +421,7 @@ nav:
               - "Recurring tasks": recurring-tasks.md
               - "Task TODOs": task-todos.md
               - "Question tasks": questions.md
+              - "Task templates": task-templates.md
           - "References":
               - "bob query": dataview.md
               - "Reference library (`bob ref`)": ref.md

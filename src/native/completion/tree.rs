@@ -347,6 +347,15 @@ impl NativeCommand {
                 crate::native::stats::cli::show_command()
             }
             NativeCommand::TagsList => crate::native::tags::build_cli(),
+            NativeCommand::TemplatesCheck => {
+                crate::native::task_templates::build_cli_check()
+            }
+            NativeCommand::TemplatesList => {
+                crate::native::task_templates::build_cli_list()
+            }
+            NativeCommand::TemplatesShow => {
+                crate::native::task_templates::build_cli_show()
+            }
             NativeCommand::TaskMerge => crate::native::task_merge::build_cli(),
             NativeCommand::TaskMove => crate::native::task_move::build_cli(),
             NativeCommand::TaskRelate => {

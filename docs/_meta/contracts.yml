@@ -129,6 +129,9 @@ groups:
       - stem: task-split
         summary: "`bob task split` promoting bullets into tasks, stubs, mentions, and conformance vectors"
         order: 36
+      - stem: task-templates
+        summary: "`bob templates`: named capture drafts in the config, date names, which tasks exist already, what `check` refuses, and JSON"
+        order: 73
       - stem: task-requirements
         summary: "Task requirements: recognition, derived state, layout, rendering, authoring, carry, card, promotion, migration, and vectors"
         order: 56

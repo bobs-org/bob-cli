@@ -284,7 +284,7 @@ impl Shape {
 }
 
 /// Whether a parsed item tags a task `#agent` itself, as text or `%o:agent`.
-pub(super) fn tags_agent(item: &ParsedCaptureItem) -> bool {
+pub(crate) fn tags_agent(item: &ParsedCaptureItem) -> bool {
     let parsed = &item.parsed;
     is_tagged(&parsed.body)
         || parsed.sub_bullets.iter().any(|row| is_tagged(&row.body))

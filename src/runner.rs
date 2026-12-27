@@ -1229,6 +1229,49 @@ Examples:
 See docs/capture.md#tags
 Run 'bob tags <command> --help' for more information on a command.";
 
+const TEMPLATES_MEMBERS: &[Member] = &[
+    Member {
+        name: "check",
+        about: "Find mistakes in every task template",
+        leaf: Leaf {
+            native_command: NativeCommand::TemplatesCheck,
+            script_command: None,
+        },
+    },
+    Member {
+        name: "list",
+        about: "List task templates and what each would add today (default)",
+        leaf: Leaf {
+            native_command: NativeCommand::TemplatesList,
+            script_command: None,
+        },
+    },
+    Member {
+        name: "show",
+        about: "Print a template as the draft that adds what is missing",
+        leaf: Leaf {
+            native_command: NativeCommand::TemplatesShow,
+            script_command: None,
+        },
+    },
+];
+
+const TEMPLATES_AFTER_HELP: &str = "\
+Bare `bob templates` runs the read-only list.
+
+A template is a named capture draft under `task_templates` in the config.
+Dates such as {yesterday} are filled in when it is used, and tasks that
+exist are left out.
+
+Examples:
+  bob templates                      List templates and their tasks
+  bob templates show week-review     Print the draft with what is missing
+  bob templates check                Find mistakes in the config
+  bob templates -f json              Print the list as JSON
+
+See docs/task-templates.md
+Run 'bob templates <command> --help' for more information on a command.";
+
 const TYPES_MEMBERS: &[Member] = &[
     Member {
         name: "color",
@@ -1731,6 +1774,18 @@ const SUBCOMMANDS: &[Subcommand] = &[
             ),
             after_help: TASK_AFTER_HELP,
             usage: "bob task <COMMAND>",
+        }),
+    },
+    Subcommand {
+        name: "templates",
+        about: "Task templates: named tasks that are added once per date",
+        section: Section::TasksAndProjects,
+        target: Target::Group(Group {
+            members: TEMPLATES_MEMBERS,
+            default: Some("list"),
+            extra_about: Some("Bare `bob templates` runs the read-only list."),
+            after_help: TEMPLATES_AFTER_HELP,
+            usage: "bob templates [COMMAND]",
         }),
     },
     Subcommand {
@@ -3505,6 +3560,9 @@ mod tests {
             NativeCommand::StatsMetrics,
             NativeCommand::StatsShow,
             NativeCommand::TagsList,
+            NativeCommand::TemplatesCheck,
+            NativeCommand::TemplatesList,
+            NativeCommand::TemplatesShow,
             NativeCommand::SnoozeAdd,
             NativeCommand::SnoozeDrop,
             NativeCommand::SnoozeList,

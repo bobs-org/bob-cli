@@ -120,6 +120,29 @@ pub(crate) fn parse_template_protocol(text: &str) -> TemplateProtocolParse {
     TemplateProtocolParse { route, spans }
 }
 
+/// The spans and mistakes `capture-parse` reports for an ordinary draft, for
+/// commands that show or check one they did not get from the editor.
+pub(crate) struct DraftProtocolParse {
+    pub(crate) spans: Vec<CaptureParseSpan>,
+    pub(crate) diagnostics: Vec<Diagnostic>,
+}
+
+pub(crate) fn parse_draft_protocol(
+    text: &str,
+    options: &EditorParseOptions<'_>,
+    bob_dir: &Path,
+) -> DraftProtocolParse {
+    let parsed = CaptureParseResult::with_bob_dir(
+        text.to_owned(),
+        options,
+        Some(bob_dir),
+    );
+    DraftProtocolParse {
+        spans: parsed.spans,
+        diagnostics: parsed.diagnostics,
+    }
+}
+
 pub(crate) fn run(args: Vec<OsString>) -> i32 {
     let mut command = build_cli();
     if let Some(hit) = capture_flag_guard::find_unknown_flag(

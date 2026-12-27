@@ -124,24 +124,24 @@ command commits or syncs.
 
 ## Task types and relation labels
 
-`bob types`, `bob relations` and `bob tags` default to `list`. `tags` reads
-configuration only. Other lists may cache vault data. `describe`,
+`bob types`, `relations`, `tags` and `templates` default to `list`. `tags` reads
+configuration only. `types` and `relations` may cache vault data. `describe`,
 `hide`, `unhide` and `color` write preference journals. `rename`, `split` and
-`migrate` rewrite matching content in a verified transaction. `-d` previews
-changes. `split -t` only prints a template.
+`migrate` rewrite matching content in a verified transaction. `-d` previews. `split -t` only prints a template.
 
 Task type fields include `themes`, `theme_refs`, `added_theme_refs` and `theme_hues`.
 
 | Command | Flag | Shape | Version | Contract |
 | --- | --- | --- | --- | --- |
-| `bob types list` | `-f json` | `today`, `window_days`, `counts`, `themes` (optional `lead`), hue-collision `hints`, `renamed_reappeared`, `warnings`; no `ok` | `schema_version: 1` | [Task types](../task-types.md#json-contract) |
+| `bob types list` | `-f json` | `today`, `window_days`, `counts`, `themes` (optional `lead`), hue `hints`, `renamed_reappeared`, `warnings`; no `ok` | `schema_version: 1` | [Task types](../task-types.md#json-contract) |
 | `bob types hide`, `bob types unhide` | `-f json` | `ok`, `hidden` or `unhidden` names, and `via` | `schema_version: 1` | [Task types](../task-types.md#json-contract) |
 | `bob types color` | `-f json` | `ok`, `name`, `hue`, `pinned`, and `via`; `auto` returns `hue: null` and `pinned: false` | `schema_version: 1` | [Task types](../task-types.md#json-contract) |
 | `bob types migrate` | `-f json` | `fields`, `defaults`, `files` (`{path, fields, defaults}`), `needs_repair`, `conflicts`; writes add `mode`, `commit`, and `sync` | `schema_version: 1` | [Migrating theme spellings](../task-types.md#migrating-theme-spellings) |
 | `bob types rename` | `-f json` | `mode`, `changed`, `from`, `to`, `merge`, affected `files` and `entries`, `state`, `color`, `commit`, `sync`, and `warnings` | `schema_version: 1` | [Global rename](../task-types.md#pt10-global-rename) |
 | `bob types split` | `-f json` | template: `mode: "template"`, `theme`, `entries`; preview/write: `mode`, `theme`, `targets` (`new`, `exempt`), `kept`, `unmapped`, `remaining`, `files` with `{line, ref, before, after}`, `commit`, `sync`, and `warnings` | `schema_version: 1` | [Split by entry](../task-types.md#pt11-split-by-entry) |
 | `bob tags list` | `-f json` | `source` (`builtin` or `config`), `tags`, `deprecated`, `bob_owned`, `warnings`; no `ok` | `schema_version: 1` | [Tags](../capture.md#tags) |
-| `bob relations list` | `-f json` | `ok`, `counts`, `labels` with spellings and replacements, `renamed_reappeared`, `warnings`. Optional row fields include `description`, `undescribed`, `cancels_source`, `completes_source`, `merges_source`, `offers_source`, `holds_agent` and `moves_dependents`. `-a` includes hidden labels and unused effect labels (`configured: true`) | `schema_version: 1` | [Relation vocabulary](../task-relations.md#rv7-contracts), [label effects](configuration.md#relations) |
+| `bob templates list`, `show`, `check` | `-f json` | Templates, their tasks, and problems | `schema_version: 1` | [Task templates](../task-templates.md#json) |
+| `bob relations list` | `-f json` | `ok`, `counts`, `labels` with spellings and replacements, `renamed_reappeared`, `warnings`. Optional row fields: `description`, `undescribed`, `cancels_source`, `completes_source`, `merges_source`, `offers_source`, `holds_agent` and `moves_dependents`. `-a` includes hidden labels and unused effect labels (`configured: true`) | `schema_version: 1` | [Relation vocabulary](../task-relations.md#rv7-contracts), [label effects](configuration.md#relations) |
 | `bob relations describe` | `-f json` | `ok`, `label`, `key`, `description`, `previous_description` when it replaced one, `via`, and `warnings`; errors: `invalid_label`, `invalid_description`, `reserved_label`, `unchanged`, `lock_busy`, `io` | `schema_version: 1` | [Describing a label](../task-relations.md#rv11-describing-a-label) |
 | `bob relations hide`, `bob relations unhide` | `-f json` | `ok`, `hidden` or `unhidden` names, and `via` | `schema_version: 1` | [Relation vocabulary](../task-relations.md#rv7-contracts) |
 | `bob attachments import` | `-f json` | `attachments` (`{source, display, saved, kind (image\|video\|file), reused, embed, size_bytes, sha256}`), `warnings` (`string[]`); errors: `missing`, `not_a_file`, `not_absolute`, `too_many`, `too_large`, `not_synced`, `lock_busy`, `io` | `schema_version: 1` | [Attachment origins](../attachments.md#bob-attachments) |
@@ -442,20 +442,20 @@ the reference's reading state.
 
 ## Other structured formats
 
-These public non-JSON formats use their own flags.
+These formats use their own flags.
 
 | Format | Command and flag | Shape |
 | --- | --- | --- |
-| CSV | `bob stats overview -f csv`, `bob stats show -f csv` | Same report rows as JSON, comma-separated |
-| TSV | `bob ref migrate-tasks -f tsv` | Migration plan rows for spreadsheets |
-| Table | `bob plugins -f table`, `bob gkeep -f table`, `bob gcal calendars -f table` | Human tables; the default for those families |
-| Markdown | `bob query -f markdown`, `bob ref find -f markdown`, `bob ref list -f markdown`, `bob ref show -f markdown` | Rendered notes output |
+| CSV | `bob stats overview -f csv`, `bob stats show -f csv` | The JSON report's rows |
+| TSV | `bob ref migrate-tasks -f tsv` | Migration plan rows |
+| Table | `bob plugins -f table`, `bob gkeep -f table`, `bob gcal calendars -f table` | Human tables; the default |
+| Markdown | `bob query -f markdown`, `bob ref find -f markdown`, `bob ref list -f markdown`, `bob ref show -f markdown` | Rendered notes |
 | Paths | `bob query` default (`-f paths`) | Newline-separated vault paths |
 
 ## Related
 
 - [Your first Bob day](../start/first-bob-day.md)
-- [Capture JSON outputs](json-capture.md) for the capture and protocol helper envelopes.
+- [Capture JSON outputs](json-capture.md) for capture and its helpers.
 - [Capture syntax](capture-syntax.md) for the tokens these envelopes describe.
-- [CLI reference](cli/index.md) for the exact flags of every command.
+- [CLI reference](cli/index.md) for every command's flags.
 - [Configuration and environment](configuration.md) for `BOB_*` names used above.

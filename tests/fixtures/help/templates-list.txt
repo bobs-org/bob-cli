@@ -1,0 +1,35 @@
+List the task templates in the config, with the letter, name and state of each, and every task it stands for.
+
+A template is a named capture draft under `task_templates`. A task whose block ID exists in its note, or in the archive that the note's `done_tasks` property names, is not added again. The command only reads. Bare `bob templates` runs it.
+
+Usage: bob templates list [OPTIONS]
+
+Options:
+  -b, --bob-dir <DIR>
+          Bob vault root; defaults to BOB_DIR or ~/bob
+
+  -f, --format <FORMAT>
+          Output format: human or json
+          
+          [default: human]
+          [possible values: human, json]
+
+  -h, --help
+          Show help
+
+Examples:
+  bob templates
+  bob templates -f json
+
+Environment:
+  BOB_CONFIG_FILE  Exact Bob config file; defaults to ~/.config/bob/config.yml
+  BOB_DIR          Bob vault root when --bob-dir is omitted
+  BOB_NOW          Local datetime override that pins today
+  NO_COLOR         Disable colored output
+
+Exit codes:
+  0  listed, also when a template has a problem
+  1  the config can't be read
+  2  usage error
+
+See docs/task-templates.md for the rules and the JSON.

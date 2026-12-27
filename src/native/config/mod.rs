@@ -30,6 +30,7 @@ pub(crate) mod recur;
 pub(crate) mod relations;
 pub(crate) mod snooze;
 pub(crate) mod stats;
+pub(crate) mod task_templates;
 pub(crate) mod themes;
 
 #[allow(unused_imports)]
@@ -98,6 +99,7 @@ pub(crate) use gaps::{
 pub(crate) use snooze::{load_snooze_config, NotifyMode};
 #[allow(unused_imports)]
 pub(crate) use stats::{load_stats_config, parse_stats_config, StatsConfig};
+pub(crate) use task_templates::{load_task_templates_config, TaskTemplate};
 pub(crate) use themes::{
     display_config_path, load_theme_sources, load_theme_sources_from,
     ConfiguredTheme, ThemesConfig,
