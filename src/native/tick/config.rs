@@ -135,6 +135,7 @@ mod tests {
     fn defaults_and_partial_overrides() {
         for text in ["", "tick: {}", "tick: {steps: {}}"] {
             let c = Config::parse(text).unwrap();
+            assert_eq!(c.steps["agents"], Cadence::Interval(5));
             assert_eq!(c.steps["gcal"], Cadence::Interval(60));
             assert_eq!(c.steps["gkeep"], Cadence::Manual);
             assert_eq!(c.steps["tidy"], Cadence::Interval(15));

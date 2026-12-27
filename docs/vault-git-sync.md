@@ -836,10 +836,10 @@ failure prints a warning that starts with `agent task marker:` and never fails t
 
 The MacBook runs one cron job, `bob-tick`, every 5 minutes. Each run calls
 [`bob tick`](tick.md), which runs every due step in one fixed order
-(snooze → gcal → gmail → gkeep → refs → projects → tasks → tidy), each on its
-own cadence from `tick.steps` in `~/.config/bob/config.yml`: snooze every 5
-minutes; gcal and gmail hourly; refs, projects, tasks, and tidy every 15
-minutes; gkeep manual. The job lives in the `cron:` data of `home/.chezmoidata.yaml`
+(snooze → agents → gcal → gmail → gkeep → refs → projects → tasks → tidy), each
+on its own cadence from `tick.steps` in `~/.config/bob/config.yml`: snooze and
+agents every 5 minutes; gcal and gmail hourly; refs, projects, tasks, and tidy
+every 15 minutes; gkeep manual. The job lives in the `cron:` data of `home/.chezmoidata.yaml`
 in the chezmoi dotfiles repo, the only source of truth for every machine's
 user crontab (see `cronctl`):
 
@@ -857,9 +857,10 @@ Plain `bob tick`, not `-q`: a nothing-due tick is one line, so
 
 The old command name `bob task-status-hooks` keeps working as a permanent silent alias.
 
-Because every step runs inside one tick, snooze wakes due later-today tasks
-first, then intake precedes derivation: gcal and gmail file, then refs,
-projects, and tasks tidy the same rows later in the same pass. The hourly
+Because every step runs inside one tick, today's note comes first: snooze wakes
+due later-today tasks and agents links the tasks agents picked up. Then intake
+precedes derivation: gcal and gmail file, then refs, projects, and tasks tidy the
+same rows later in the same pass. The hourly
 gcal/gmail cadence keeps an awake Mac inside
 [Bob Gmail](gmail.md#where-it-runs)'s two-hour `sync` staleness warning, and
 `bob tick -d` shows what is due and why. Since one tick holds no vault lock

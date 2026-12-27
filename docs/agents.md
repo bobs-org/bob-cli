@@ -613,6 +613,9 @@ An agent picked a task up today when the timeline of its [agent note](#body) has
 pickup, and `launched_at` does not count. A task that several agents took is listed
 once.
 
+[`bob tick`](tick.md) runs it with `-w` every five minutes as its `agents` step, so a
+picked-up task gets its link without you. `tick.steps.agents: off` turns that off.
+
 `-t LOCATOR` looks at one task instead, picked up or not. The task needs `#agent` or an
 agent link (else exit 2, `not_agent_task`).
 

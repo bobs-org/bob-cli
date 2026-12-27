@@ -6,9 +6,9 @@ description: Run Bob's frequent background work in a fixed, configurable order
 # `bob tick`
 
 `bob tick` runs Bob's frequent background work as one ordered pass: snooze
-wake, Calendar, Gmail, Keep, reference scans, project sync, task
-reconciliation, then task block tidying. A step runs only when its own cadence is due, so a scheduler
-can call `bob tick` every few minutes without repeating hourly work. The
+wake, links for the tasks agents picked up, Calendar, Gmail, Keep, reference
+scans, project sync, task reconciliation, then task block tidying. A step runs
+only when its own cadence is due, so a scheduler can call `bob tick` every few minutes without repeating hourly work. The
 command does not hold the shared vault lock across steps; each child command
 manages its own lock.
 
@@ -19,19 +19,21 @@ See the [CLI reference](reference/cli/tick.md) for flags and examples.
 | Order | Step | Child command | Default cadence | Maximum run time |
 | ---: | --- | --- | --- | ---: |
 | 1 | `snooze` | `bob snooze wake -q -f json` | `5m` | 2m |
-| 2 | `gcal` | `bob gcal sync` | `1h` | 10m |
-| 3 | `gmail` | `bob gmail sync` | `1h` | 20m |
-| 4 | `gkeep` | `bob gkeep pull` | `manual` | 20m |
-| 5 | `refs` | `bob ref scan -w` | `15m` | 30m |
-| 6 | `projects` | `bob projects sync` | `15m` | 10m |
-| 7 | `tasks` | `bob task reconcile --retry-timeout 120` | `15m` | 10m |
-| 8 | `tidy` | `bob task tidy -a --settle 10m` | `15m` | 10m |
+| 2 | `agents` | `bob agents today -w -q -f json` | `5m` | 2m |
+| 3 | `gcal` | `bob gcal sync` | `1h` | 10m |
+| 4 | `gmail` | `bob gmail sync` | `1h` | 20m |
+| 5 | `gkeep` | `bob gkeep pull` | `manual` | 20m |
+| 6 | `refs` | `bob ref scan -w` | `15m` | 30m |
+| 7 | `projects` | `bob projects sync` | `15m` | 10m |
+| 8 | `tasks` | `bob task reconcile --retry-timeout 120` | `15m` | 10m |
+| 9 | `tidy` | `bob task tidy -a --settle 10m` | `15m` | 10m |
 
 The order is fixed: due later-today tasks land first, then external data
 arrives before Bob derives project and task state. Tidy runs last so it sees
 the vault after every other step has written. Intake steps still pull
 `projects` and `tasks` forward; tidy keeps its own cadence and is never pulled
-forward by intake. Snooze keeps its own 5-minute cadence. The `gkeep` step is
+forward by intake. Snooze and agents keep their own 5-minute cadence. The
+`agents` step adds the missing [Today links](agents.md#today). The `gkeep` step is
 manual by default because it can clip web pages. Run `bob tick gkeep` or
 `bob tick -a` when you want it to run. The `tasks` step also keeps today's
 Gap Notes on their stretch.
@@ -45,6 +47,7 @@ tick:
   # writer: <host label>   # defaults to gcal.writer; unset means any host
   steps:
     snooze: 5m
+    agents: 5m
     gcal: 1h
     gmail: 1h
     gkeep: manual
@@ -59,6 +62,11 @@ YAML `false` also means `off`. Missing settings use the defaults above. The
 configuration is strict inside `tick:`: unknown keys, steps, or values stop
 `bob tick` with a usage error before it starts work. Other Bob commands ignore
 an invalid `tick:` block.
+
+> [!warning] An older Bob does not know the `agents` step
+> Naming it in a config that several hosts share stops `bob tick` on every host
+> whose Bob is older than the step. The default needs no setting. Update those
+> hosts before you add one, such as `agents: off`.
 
 The writer pin comes from `tick.writer`, falling back to `gcal.writer`. A
 wrong-host run exits with code 2; `--dry-run` and `--status` remain available
@@ -85,12 +93,18 @@ wait and consumes the interval. Done and cancelled tasks and notes under
 `done/` stay untouched. Run `bob task tidy -a` to repair every in-scope note
 immediately.
 
-Snooze, Calendar, and task reconciliation wait until today's daily note
+Snooze, agents, Calendar, and task reconciliation wait until today's daily note
 exists, is rendered, and contains `## Pomodoros`. A deferred snooze waits
 without consuming its 5-minute cadence and retries on the next tick. A
 skipped sweep (wrong writer host, or Bob's timezone is unset) succeeds and consumes the interval.
-Summaries read `woke N · next HH:MM` or `nothing due · next HH:MM`. Calendar
-runs include yesterday on the first successful run of each local day.
+Summaries read `woke N · next HH:MM` or `nothing due · next HH:MM`.
+
+The agents step follows the same rules for a deferred or skipped run. It is also
+skipped, not failed, on a host in `notes.servers` and when an agent runs
+`bob tick`, because [neither may write](agents.md#today-write). Summaries read
+`linked 2 under FIX, RSCH` or `nothing to link`, and `detail` has any warnings.
+
+Calendar runs include yesterday on the first successful run of each local day.
 Automated Calendar runs also observe the one-hour cooldown shared with
 direct `bob gcal sync` runs. A child that times out on the vault or scan
 lock reports `vault_busy` and waits without consuming its interval, as does
@@ -178,8 +192,8 @@ Each step row carries `name`, `cadence`, `outcome`, `reason`, `detail`,
 `last_success_at`, and, for gated steps, a `gate` object with `kind`, `open`,
 `reason`, and `detail`. It also carries `last_finished_at`, `last_outcome`,
 and `last_summary`. Change gates can add `fingerprint_changed` and
-`full_scan_due_at`; the refs gate may also add `hook`. Summaries contain counts
-or scheduler status, never mail or calendar text.
+`full_scan_due_at`; the refs gate may also add `hook`. Summaries contain counts,
+Pomodoro names, or scheduler status, never mail or calendar text.
 
 Read-only views run no steps and leave scheduler state and `last.json` unchanged:
 
@@ -208,6 +222,7 @@ child may outlive it.
 ## Related command contracts
 
 - [Snoozed tasks](snooze.md)
+- [Today links](agents.md#today)
 - [Calendar sync](gcal.md#sync)
 - [Gmail sync](gmail.md#sync)
 - [Keep pull](gkeep.md#pull)

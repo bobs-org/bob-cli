@@ -136,6 +136,16 @@ pub(super) const STEPS: &[StepSpec] = &[
         adapters::snooze,
     ),
     step_with(
+        "agents",
+        false,
+        false,
+        Cadence::Interval(5),
+        2,
+        &["agents", "today", "-w", "-q", "-f", "json"],
+        gcal_gate,
+        adapters::agents,
+    ),
+    step_with(
         "gcal",
         true,
         false,

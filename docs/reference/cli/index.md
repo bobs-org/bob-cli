@@ -148,7 +148,7 @@ Every `bob` command, generated from the same help text `bob --help` prints.
 | [`bob snapshots list`](snapshots.md#bob-snapshots-list) | List kept versions and their reading copies (default) |
 | [`bob snapshots recover`](snapshots.md#bob-snapshots-recover) | Keep old reading copies' text from exact vault Git matches |
 | [`bob snapshots show`](snapshots.md#bob-snapshots-show) | Print one kept version's exact bytes |
-| [`bob tick`](tick.md) | Run Bob's due background work in order: snooze, gcal, gmail, gkeep, refs, projects, tasks |
+| [`bob tick`](tick.md) | Run Bob's due background work in order: snooze, agents, gcal, gmail, gkeep, refs, projects, tasks, tidy |
 | [`bob vault-sync`](vault-sync.md) | Reconcile the vault through Git (default: run) or show status |
 
 ## Integrations
@@ -255,8 +255,8 @@ Vault:
                Highlights PDFs into them
   snapshots    Keep, list, show, compare, check, and recover note versions and
                their reading copies
-  tick         Run Bob's due background work in order: snooze, gcal, gmail,
-               gkeep, refs, projects, tasks
+  tick         Run Bob's due background work in order: snooze, agents, gcal,
+               gmail, gkeep, refs, projects, tasks, tidy
   vault-sync   Reconcile the vault through Git (default: run) or show status
 
 Integrations:

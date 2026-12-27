@@ -1,5 +1,6 @@
 bob tick · plan · Wed Nov 18 10:05 · test-host
   · snooze    5m      10:09      not due · last ✓ 10:04 · done
+  ▸ agents    5m      would run  today's note is ready · last ✓ 10:00 · done
   · gcal      1h      11:00      not due · last ✓ 10:00 · done
   · gmail     1h      11:00      not due · last ✓ 10:00 · done
   – gkeep     manual  —          manual
@@ -7,4 +8,4 @@ bob tick · plan · Wed Nov 18 10:05 · test-host
   · projects  15m     10:15      not due · last ✓ 10:00 · done
   · tasks     15m     10:15      not due · last ✓ 10:00 · done
   · tidy      15m     10:15      not due · last ✓ 10:00 · no changes
-  0 steps would run · dry run, nothing written
+  1 steps would run · dry run, nothing written

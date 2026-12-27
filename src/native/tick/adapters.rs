@@ -1004,6 +1004,97 @@ pub(super) fn snooze(output: &RawRunOutput, reason: &str) -> Adapted {
     }
 }
 
+/// Every warning of the child on its own line. A step that succeeds has no
+/// other place for them.
+fn warning_lines(value: &Value) -> String {
+    value
+        .get("warnings")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// `linked 2 under FIX, RSCH`, with each Pomodoro once.
+fn agents_summary(value: &Value) -> String {
+    let linked: Vec<&Value> = value
+        .get("tasks")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|task| {
+            task.get("outcome").and_then(Value::as_str) == Some("linked")
+        })
+        .collect();
+    if linked.is_empty() {
+        return "nothing to link".into();
+    }
+    let mut names: Vec<&str> = Vec::new();
+    for task in &linked {
+        let name = task
+            .get("pomodoro")
+            .and_then(Value::as_str)
+            .unwrap_or("an unnamed Pomodoro");
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    format!("linked {} under {}", linked.len(), names.join(", "))
+}
+
+pub(super) fn agents(output: &RawRunOutput, reason: &str) -> Adapted {
+    let is_cut_short = output.interrupted || output.timed_out;
+    let Some(value) = stdout_value(output).filter(|_| !is_cut_short) else {
+        return generic_ok(output, reason);
+    };
+    let skipped = |summary: &str| Adapted {
+        outcome: Outcome::Ok,
+        reason: "skipped".into(),
+        summary: summary.into(),
+        detail: String::new(),
+        consumes_interval: true,
+    };
+    if output.status != Some(0) {
+        // Who may write is a rule, not a fault, so it never fails the tick.
+        return match child_code(&value).as_deref() {
+            Some("server_host") => skipped("skipped on this host"),
+            Some("agent_refused") => skipped("skipped: run by an agent"),
+            _ => generic_ok(output, reason),
+        };
+    }
+    let why = value.get("reason").and_then(Value::as_str);
+    match value.get("status").and_then(Value::as_str) {
+        Some("deferred") => {
+            let warnings = warning_lines(&value);
+            Adapted {
+                outcome: Outcome::Waiting,
+                reason: "deferred".into(),
+                summary: "deferred · retrying next tick".into(),
+                detail: if warnings.is_empty() {
+                    why.unwrap_or_default().replace('_', " ")
+                } else {
+                    warnings
+                },
+                consumes_interval: false,
+            }
+        }
+        Some("skipped") => skipped(match why {
+            Some("zone_unconfigured") => "skipped: timezone unconfigured",
+            _ => "skipped on this host",
+        }),
+        Some("linked" | "nothing_to_link") => Adapted {
+            outcome: Outcome::Ok,
+            reason: reason.into(),
+            summary: agents_summary(&value),
+            detail: warning_lines(&value),
+            consumes_interval: true,
+        },
+        _ => generic_ok(output, reason),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1054,6 +1145,7 @@ mod tests {
                 for adapted in [
                     generic_ok(&output, "due"),
                     snooze(&output, "due"),
+                    agents(&output, "due"),
                     gcal(&output, "due"),
                     gmail(&output, "due"),
                     gkeep(&output, "due"),
@@ -1083,6 +1175,7 @@ mod tests {
             for adapted in [
                 generic_ok(&output, "due"),
                 snooze(&output, "due"),
+                agents(&output, "due"),
                 gcal(&output, "due"),
                 refs(&output, "due"),
                 projects(&output, "due"),
@@ -1237,6 +1330,7 @@ mod tests {
             for adapted in [
                 generic_ok(&output, "due"),
                 snooze(&output, "due"),
+                agents(&output, "due"),
                 gcal(&output, "due"),
                 gmail(&output, "due"),
                 gkeep(&output, "due"),
@@ -1514,6 +1608,131 @@ mod tests {
         assert_eq!(zone.reason, "skipped");
         assert_eq!(zone.summary, "skipped: timezone unconfigured");
         assert!(zone.consumes_interval);
+    }
+
+    fn agents_ran(status: i32, document: Value) -> RawRunOutput {
+        RawRunOutput {
+            status: Some(status),
+            stdout: document.to_string().into_bytes(),
+            stderr: Vec::new(),
+            timed_out: false,
+            interrupted: false,
+            stdout_truncated: false,
+            output_incomplete: false,
+        }
+    }
+
+    fn agents_report(status: &str, reason: Option<&str>) -> Value {
+        serde_json::json!({
+            "ok": true, "status": status, "reason": reason,
+            "tasks": [], "warnings": [],
+        })
+    }
+
+    #[test]
+    fn agents_summary_counts_new_links_and_names_each_pomodoro_once() {
+        let task = |outcome: &str, pomodoro: Option<&str>| serde_json::json!({"outcome": outcome, "pomodoro": pomodoro});
+        let summary = |tasks: Vec<Value>| {
+            let mut report = agents_report("linked", None);
+            report["tasks"] = Value::from(tasks);
+            let adapted = agents(&agents_ran(0, report), "due");
+            assert_eq!(adapted.outcome, Outcome::Ok);
+            assert_eq!(adapted.reason, "due");
+            assert!(adapted.consumes_interval);
+            adapted.summary
+        };
+        assert_eq!(
+            summary(vec![
+                task("linked", Some("FIX")),
+                task("present", Some("MEET")),
+                task("linked", Some("RSCH")),
+            ]),
+            "linked 2 under FIX, RSCH"
+        );
+        assert_eq!(
+            summary(vec![
+                task("linked", Some("FIX")),
+                task("blocked", None),
+                task("linked", Some("FIX")),
+            ]),
+            "linked 2 under FIX"
+        );
+        assert_eq!(
+            summary(vec![task("linked", None)]),
+            "linked 1 under an unnamed Pomodoro"
+        );
+    }
+
+    #[test]
+    fn agents_with_no_new_link_keeps_the_warnings_as_detail() {
+        let mut report = agents_report("nothing_to_link", None);
+        report["tasks"] =
+            serde_json::json!([{"outcome": "present", "pomodoro": "FIX"}]);
+        report["warnings"] = serde_json::json!(["one", "two"]);
+        let adapted = agents(&agents_ran(0, report), "due");
+        assert_eq!(adapted.outcome, Outcome::Ok);
+        assert_eq!(adapted.summary, "nothing to link");
+        assert_eq!(adapted.detail, "one\ntwo");
+        assert!(adapted.consumes_interval);
+    }
+
+    #[test]
+    fn agents_deferred_waits_and_says_why() {
+        let busy = agents_report("deferred", Some("lock_busy"));
+        let mut two_running =
+            agents_report("deferred", Some("multiple_open_timed"));
+        two_running["warnings"] = serde_json::json!(["close one"]);
+        for (report, detail) in
+            [(busy, "lock busy"), (two_running, "close one")]
+        {
+            let adapted = agents(&agents_ran(0, report), "due");
+            assert_eq!(adapted.outcome, Outcome::Waiting);
+            assert_eq!(adapted.reason, "deferred");
+            assert_eq!(adapted.summary, "deferred · retrying next tick");
+            assert_eq!(adapted.detail, detail);
+            assert!(!adapted.consumes_interval);
+        }
+    }
+
+    #[test]
+    fn agents_that_may_not_write_are_skipped_and_other_errors_fail() {
+        let refused = |code: &str| {
+            agents_ran(
+                2,
+                serde_json::json!({
+                    "ok": false,
+                    "error": {"code": code, "message": "no"},
+                }),
+            )
+        };
+        let skips = [
+            (
+                agents_ran(0, agents_report("skipped", Some("writer_host"))),
+                "skipped on this host",
+            ),
+            (
+                agents_ran(
+                    0,
+                    agents_report("skipped", Some("zone_unconfigured")),
+                ),
+                "skipped: timezone unconfigured",
+            ),
+            (refused("server_host"), "skipped on this host"),
+            (refused("agent_refused"), "skipped: run by an agent"),
+        ];
+        for (output, summary) in skips {
+            let adapted = agents(&output, "due");
+            assert_eq!(adapted.outcome, Outcome::Ok, "{summary}");
+            assert_eq!(adapted.reason, "skipped", "{summary}");
+            assert_eq!(adapted.summary, summary);
+            assert!(adapted.consumes_interval, "{summary}");
+        }
+        let failed = agents(&refused("config_invalid"), "due");
+        assert_eq!(failed.outcome, Outcome::Failed);
+        assert_eq!(failed.summary, "exit 2 · config_invalid");
+        let mut late = refused("server_host");
+        late.timed_out = true;
+        assert_eq!(agents(&late, "due").reason, "timeout");
     }
 
     #[test]

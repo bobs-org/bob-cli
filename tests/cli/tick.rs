@@ -181,16 +181,16 @@ fn five_minute_ticks_preserve_cadence_and_floor_jitter() {
         let expected = if minute % 60 == 0 {
             if minute == 0 {
                 vec![
-                    "snooze", "gcal", "gmail", "refs", "projects", "tasks",
-                    "tidy",
+                    "snooze", "agents", "gcal", "gmail", "refs", "projects",
+                    "tasks", "tidy",
                 ]
             } else {
-                vec!["snooze", "gcal", "gmail", "refs", "tidy"]
+                vec!["snooze", "agents", "gcal", "gmail", "refs", "tidy"]
             }
         } else if minute % 15 == 0 {
-            vec!["snooze", "refs", "tidy"]
+            vec!["snooze", "agents", "refs", "tidy"]
         } else {
-            vec!["snooze"]
+            vec!["snooze", "agents"]
         };
         assert_eq!(ran(&r), expected, "{at}");
         assert_eq!(r["schema_version"], 1);
@@ -236,7 +236,7 @@ fn named_all_off_and_follow_up_are_explicit() {
     let state: Value = serde_json::from_slice(&f.saved("state")).unwrap();
     assert_eq!(state["steps"]["tasks"]["follow_up_pending"], true);
     let r = f.json("2026-11-18T10:06:00Z", &[]);
-    assert_eq!(ran(&r), ["snooze"]);
+    assert_eq!(ran(&r), ["snooze", "agents"]);
     assert_eq!(step(&r, "tasks")["reason"], "unchanged");
     let state: Value = serde_json::from_slice(&f.saved("state")).unwrap();
     assert_eq!(state["steps"]["tasks"]["follow_up_pending"], false);
@@ -256,7 +256,7 @@ fn intake_pulls_derive_even_when_their_intervals_are_longer() {
     fs::create_dir_all(f.path("vault/lib")).unwrap();
     fs::write(f.path("vault/lib/tick-15.pdf"), "%PDF-1.4 tick 15").unwrap();
     let r = f.json("2026-11-18T10:15:00Z", &[]);
-    assert_eq!(ran(&r), ["snooze", "refs"]);
+    assert_eq!(ran(&r), ["snooze", "agents", "refs"]);
     assert_eq!(step(&r, "tasks")["reason"], "unchanged");
     assert!(!step(&r, "tidy")["follow_up_pending"]
         .as_bool()
@@ -426,7 +426,7 @@ fn abrupt_death_keeps_follow_up_intent() {
         libc::kill(-pids[0], libc::SIGTERM);
     }
     let r = f.json("2026-11-18T10:06:00Z", &[]);
-    assert_eq!(ran(&r), ["snooze"]);
+    assert_eq!(ran(&r), ["snooze", "agents"]);
     assert_eq!(step(&r, "tasks")["reason"], "unchanged");
 }
 #[test]
@@ -467,7 +467,9 @@ fn help_conflicts_order_and_completion() {
     let help = stdout(&out);
     assert!(help.contains("[STEP]..."));
     assert!(help.contains("never holds the shared vault lock"));
+    assert!(help.contains("snooze → agents → gcal"));
     assert!(help.contains("→ tidy"));
+    assert!(help.contains("agents    bob agents today -w 5m · 2m"));
     assert!(help.contains("tidy      bob task tidy -a    15m · 10m"));
     assert!(!help.contains("BOB_TICK_"));
     assert_text_order(
@@ -516,7 +518,8 @@ fn help_conflicts_order_and_completion() {
         .map(|line| line.split('\t').next().unwrap().to_owned())
         .collect();
     for name in [
-        "snooze", "gcal", "gmail", "gkeep", "refs", "projects", "tasks", "tidy",
+        "snooze", "agents", "gcal", "gmail", "gkeep", "refs", "projects",
+        "tasks", "tidy",
     ] {
         assert!(choices.contains(&name.to_string()), "{choices:?}");
     }
@@ -1027,10 +1030,21 @@ fn per_step_summaries_come_from_real_json_shapes() {
         "next_wake_at": "2026-11-18T19:00:00Z",
     })
     .to_string();
+    let agents = serde_json::json!({
+        "ok": true, "schema_version": 1, "status": "linked", "reason": null,
+        "tasks": [
+            {"task": "a:one", "outcome": "linked", "pomodoro": "FIX"},
+            {"task": "a:two", "outcome": "linked", "pomodoro": "RSCH"},
+            {"task": "a:three", "outcome": "present", "pomodoro": "MEET"},
+        ],
+        "warnings": [],
+    })
+    .to_string();
     let out = f
         .command(T0)
         .args(["-a", "-f", "json"])
         .env("FAKE_JSON_SNOOZE", &snooze)
+        .env("FAKE_JSON_AGENTS", &agents)
         .env("FAKE_JSON_GCAL", &gcal)
         .env("FAKE_JSON_GMAIL", &gmail)
         .env("FAKE_JSON_GKEEP", &gkeep)
@@ -1052,6 +1066,7 @@ fn per_step_summaries_come_from_real_json_shapes() {
             .clone()
     };
     assert_eq!(by_name("snooze")["summary"], "woke 1 · next 19:00");
+    assert_eq!(by_name("agents")["summary"], "linked 2 under FIX, RSCH");
     assert!(by_name("gcal")["summary"]
         .as_str()
         .unwrap()
@@ -1087,6 +1102,7 @@ fn per_step_summaries_come_from_real_json_shapes() {
     // Gate reasons appear in -d and the gate object in JSON: the -a run
     // receipt carries gates for the gated steps (readiness, refs change).
     assert_eq!(by_name("snooze")["gate"]["kind"], "readiness");
+    assert_eq!(by_name("agents")["gate"]["kind"], "readiness");
     assert_eq!(by_name("gcal")["gate"]["kind"], "readiness");
     assert_eq!(by_name("refs")["gate"]["kind"], "refs_change");
     // -d at T0 on a fresh fixture shows gate reasons without spawning.
@@ -1727,4 +1743,158 @@ fn snooze_deferred_retries_without_consuming_cadence_and_skipped_is_ok() {
     assert_eq!(step(&r, "snooze")["outcome"], "ok");
     assert_eq!(step(&r, "snooze")["reason"], "skipped");
     assert_eq!(r["exit_code"], 0);
+}
+
+#[test]
+fn agents_step_has_its_own_cadence_argv_and_off_switch() {
+    let f = Fixture::new();
+    let planned = f.json(T0, &["-d"]);
+    assert_eq!(step(&planned, "agents")["cadence"], "5m");
+    assert_eq!(step(&planned, "agents")["would_run"], true);
+
+    assert_eq!(ran(&f.json(T0, &["agents"])), ["agents"]);
+    let calls = fs::read_to_string(f.path("calls")).unwrap();
+    assert!(
+        calls.starts_with(
+            r#"["agents", "today", "-w", "-q", "-f", "json", "--bob-dir""#
+        ),
+        "{calls}"
+    );
+
+    // A slower cadence holds it back while snooze keeps its own.
+    f.config("tick: {steps: {agents: 15m}}");
+    let r = f.json("2026-11-18T10:05:00Z", &[]);
+    assert!(ran(&r).contains(&"snooze"));
+    assert_eq!(step(&r, "agents")["reason"], "not_due");
+
+    f.config("tick: {steps: {agents: off}}");
+    for args in [&[][..], &["-a"]] {
+        let r = f.json("2026-11-18T11:00:00Z", args);
+        assert!(!ran(&r).contains(&"agents"));
+        assert_eq!(step(&r, "agents")["reason"], "off");
+    }
+    let out = f.command(T0).arg("agents").output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).contains("tick.steps.agents: off"));
+}
+
+#[test]
+fn agents_step_waits_for_todays_note_and_keeps_its_interval() {
+    let f = Fixture::new();
+    f.json(T0, &[]);
+    let note = f.path("vault/2026/20261118.md");
+    let ready = fs::read(&note).unwrap();
+    fs::remove_file(&note).unwrap();
+    let calls = fs::read(f.path("calls")).unwrap();
+    let r = f.json("2026-11-18T10:05:00Z", &["agents"]);
+    assert_eq!(step(&r, "agents")["outcome"], "waiting");
+    assert_eq!(step(&r, "agents")["reason"], "note_missing");
+    assert_eq!(r["exit_code"], 0);
+    assert_eq!(calls, fs::read(f.path("calls")).unwrap());
+
+    fs::write(&note, ready).unwrap();
+    let r = f.json("2026-11-18T10:06:00Z", &[]);
+    assert_eq!(step(&r, "agents")["outcome"], "ok");
+    assert_eq!(step(&r, "agents")["reason"], "due");
+}
+
+#[test]
+fn agents_step_never_runs_on_the_wrong_writer() {
+    let f = Fixture::new();
+    f.config("tick: {writer: elsewhere}");
+    let out = f.command(T0).arg("agents").output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).contains("tick.writer is elsewhere"));
+    assert!(!f.path("calls").exists());
+
+    // The child's own refusals leave the tick green.
+    f.config("");
+    let refused = serde_json::json!({
+        "ok": false,
+        "error": {"code": "server_host", "message": "test-host is a server"},
+    })
+    .to_string();
+    let out = f
+        .command(T0)
+        .args(["agents", "-f", "json"])
+        .env("FAKE_JSON_AGENTS", &refused)
+        .env("FAKE_EXIT_AGENTS", "2")
+        .output()
+        .unwrap();
+    assert_success(&out);
+    let r = json(&out);
+    assert_eq!(step(&r, "agents")["reason"], "skipped");
+    assert_eq!(step(&r, "agents")["summary"], "skipped on this host");
+}
+
+/// The real `bob`, from a Keep task's claim to its link. Nothing tagged the
+/// task on this machine, so only the tick can add the link.
+#[test]
+fn the_first_tick_after_a_keep_pickup_links_the_task() {
+    const DAY: &str = "vault/2026/20261118.md";
+    let f = Fixture::new();
+    f.config(concat!(
+        "agents: {writer: server}\n",
+        "tick: {writer: test-host, steps: {snooze: off, gcal: off, ",
+        "gmail: off, gkeep: off, refs: off, projects: off, tasks: off, ",
+        "tidy: off}}\n",
+    ));
+    write_blocked_tasks_settings(&f.path("vault"));
+    let day = "# 2026-11-18\n\n## Pomodoros\n\n- [ ] () — FIX\n";
+    write_file(&f.path(DAY), day);
+    write_file(
+        &f.path("vault/garden.md"),
+        "# Garden\n\n- [ ] #task Mend the hose [type:: FIX] #agent ^hose\n",
+    );
+    let real = |mut command: Command| {
+        let out = command
+            .env_remove("BOB_TICK_STEP_EXE")
+            .env("XDG_CACHE_HOME", f.path("cache"))
+            .env("BOB_VAULT_SYNC_LOCK_FILE", f.path("vault.lock"))
+            .args(["-f", "json"])
+            .output()
+            .unwrap();
+        assert_success(&out);
+        json(&out)
+    };
+
+    // Tagged but not picked up: today's note stays as it is.
+    let r = real(f.command(T0));
+    assert_eq!(step(&r, "agents")["summary"], "nothing to link");
+    assert_eq!(fs::read_to_string(f.path(DAY)).unwrap(), day);
+
+    let mut claim = bob_command();
+    claim
+        .args(["agents", "bind", "-t", "garden.md#^hose", "-a", "k1"])
+        .args([
+            "-s", "claimed", "-o", "dispatch", "-B", "k1", "-m", "direct",
+        ])
+        .args(["-q", "6f1c2d3e-4b5a-4c6d-8e9f-0a1b2c3d4e5f"])
+        .env("BOB_CONFIG_FILE", f.path("config.yml"))
+        .env("BOB_DIR", f.path("vault"))
+        .env("XDG_STATE_HOME", f.path("server-state"))
+        .env("HOSTNAME", "server")
+        .env("BOB_NOW", "2026-11-18T10:02:00Z")
+        .env("TZ", "UTC");
+    real(claim);
+    let garden = fs::read_to_string(f.path("vault/garden.md")).unwrap();
+    assert!(garden.contains("- [/] #task Mend the hose"), "{garden}");
+    assert_eq!(fs::read_to_string(f.path(DAY)).unwrap(), day);
+
+    let r = real(f.command("2026-11-18T10:05:00Z"));
+    assert_eq!(ran(&r), ["agents"]);
+    assert_eq!(step(&r, "agents")["summary"], "linked 1 under FIX");
+    let linked = fs::read_to_string(f.path(DAY)).unwrap();
+    assert_eq!(linked, format!("{day}\t- [[garden#^hose]]\n"));
+    assert_eq!(
+        fs::read_to_string(f.path("vault/garden.md")).unwrap(),
+        garden,
+        "only today's note changes"
+    );
+
+    // Removed by hand, it stays removed.
+    fs::write(f.path(DAY), day).unwrap();
+    let r = real(f.command("2026-11-18T10:10:00Z"));
+    assert_eq!(step(&r, "agents")["summary"], "nothing to link");
+    assert_eq!(fs::read_to_string(f.path(DAY)).unwrap(), day);
 }

@@ -1,9 +1,10 @@
 bob tick · Wed Nov 18 10:00 · test-host
   ✓ snooze    done                                     <time>
+  ✓ agents    done                                     <time>
   ✓ gcal      done                                     <time>
   ✓ gmail     done                                     <time>
   ✓ refs      done                                     <time>
   ✓ projects  done                                     <time>
   ✓ tasks     done                                     <time>
   ✓ tidy      no changes                               <time>
-  ok · 7 ran in <time> · next snooze due · refs, projects, tasks, tidy 10:15 · gcal, gmail 11:00
+  ok · 8 ran in <time> · next snooze due · agents 10:05 · refs, projects, tasks, tidy 10:15 · gcal, gmail 11:00
