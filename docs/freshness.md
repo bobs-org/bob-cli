@@ -827,6 +827,7 @@ usual lane interval.
 | Gesture | Confirms |
 | --- | --- |
 | Link into one of today's open Pomodoros (`@route:id`, `^route:id`, `@route+id`, `@route+id!`, a picked offer, `bob ref today`, Ctrl+Shift+Enter, `^^`, `((`) | The task, even when it is already Next or WIP or the link already exists |
+| Hand a task to an agent from the [Task Card](reference/plugins/task-card-agent-runs.md), when that links it there or raises Ready to Next | The task |
 | Create a task linked there (`@route:id` with a body, a ` :id` list or project-note bullet, `<`, a picked `@route:id@` offer) | The new task |
 | Record a task as worked earlier today (`x=`), or link and close it (`=x`) | The task |
 | Work a linked task, then close today's Pomodoro (`x`, Ctrl+Enter) | Each worked task, including one that is already WIP |

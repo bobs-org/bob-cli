@@ -670,11 +670,26 @@ On an open task the capsule also names the machine the agent will run on, as
 - The tag follows unsaved edits to the block. In Reading view, a row whose source
   line can't be determined shows the capsule alone.
 
-The tooltip has two lines. A tag adds its sentence between them.
+On an open task the tooltip also says where the task is in today's note, by the
+rule of [today links](agents.md#today):
+
+| Today's note | Sentence in the tooltip |
+| --- | --- |
+| Has the task under a Pomodoro | `Linked under FIX today`, or `Linked under an unnamed Pomodoro today` |
+| Has the task as a snoozed row | `Later today at 15:30` |
+| Doesn't have it | `Links in when it starts` |
+| Had it, and you took it out | None: it stays out |
+
+It follows unsaved edits to today's note. There is no sentence while that note is
+still being read.
+
+The tooltip has two lines. A machine tag and the today link add their sentences
+between them.
 
 ```text
 #agent · armed for SASE dispatch
 Will run on apollo
+Linked under FIX today
 Space g to toggle
 ```
 
