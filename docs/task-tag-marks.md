@@ -660,7 +660,7 @@ On an open task the capsule also names the machine the agent will run on, as
   they end in ` after “Fix the parser” lands`, with the full title of the most
   urgent task. With several it is ` after “Fix the parser” and 1 more land`, and
   on a Blocked task ` once unblocked and “Fix the parser” lands`. A
-  [waiting chip](reference/plugins/agent-chips.md)
+  [waiting chip](reference/plugins/agent-waits.md#waiting)
   after the capsule says the same at a glance.
 - There is no tag on a done or cancelled task, on mobile, or while
   `agents.machines` is missing, empty or malformed. Without a valid default, a
