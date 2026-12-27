@@ -104,6 +104,61 @@ function bob_prepare_install_root() {
   done <<< "$listing"
 }
 
+# rustc before 1.100 rewrites files that a finished incremental session shares
+# with the next one. A compile killed partway therefore damages the last good
+# session, and Cargo keeps reusing a library that no longer links:
+#   https://github.com/rust-lang/rust/issues/81280 (the symptom)
+#   https://github.com/rust-lang/rust/pull/159287 (the fix, in 1.100)
+# Once rust-toolchain.toml pins 1.100 or newer, delete this function and
+# bob_mark_build_finished.
+#
+# Clean Bob's own crates unless the last install build of PROFILE finished.
+# Cargo writes under .fingerprint whenever it starts compiling a crate, so
+# anything there newer than the stamp is a compile that never finished. Prints
+# the stamp path for bob_mark_build_finished, or nothing when the build
+# directory is unknown.
+function bob_drop_unfinished_build() {
+  local profile="${1:?profile is required}"
+  local metadata newer dir build_dir="" stamp=""
+
+  # A path with JSON escapes does not match, so it counts as unknown.
+  if metadata="$(cargo metadata --no-deps --offline --format-version 1 2>/dev/null)"; then
+    build_dir="$(sed -n 's/.*"build_directory":"\(\/[^"\\]*\)".*/\1/p' <<< "$metadata")" || build_dir=""
+  fi
+
+  if [[ -n "$build_dir" ]]; then
+    dir="$build_dir/$profile"
+    stamp="$dir/.bob-install-finished"
+    # Without fingerprints, surviving build files may still be damaged.
+    if [[ ! -e "$dir/.fingerprint" && ! -e "$dir/incremental" && ! -e "$dir/deps" ]]; then
+      printf '%s\n' "$stamp"
+      return 0
+    fi
+    if [[ -f "$stamp" ]] &&
+      newer="$(find "$dir/.fingerprint" -newer "$stamp" 2>/dev/null)" &&
+      [[ -z "$newer" ]]; then
+      printf '%s\n' "$stamp"
+      return 0
+    fi
+  fi
+
+  printf "  – can't confirm the last build finished; compiling bob from scratch\n" >&2
+  # Cargo probes rustc through the wrapper even here; the install bypasses it too.
+  RUSTC_WRAPPER= cargo clean --quiet --locked -p bob-obsidian -p bob-obsidian-assets --profile "$profile" >&2 ||
+    return $?
+  if [[ -n "$stamp" ]]; then
+    printf '%s\n' "$stamp"
+  fi
+}
+
+# Record that the build finished. Best-effort: without the stamp, the next
+# install only compiles more than it had to.
+function bob_mark_build_finished() {
+  local stamp="${1:-}"
+
+  [[ -z "$stamp" ]] || touch "$stamp" 2>/dev/null || true
+}
+
 function die() {
   local exit_code=1
 

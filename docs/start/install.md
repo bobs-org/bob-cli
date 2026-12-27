@@ -86,9 +86,20 @@ BOB_INSTALL_FROM=source just install
 
 `just install` builds with Cargo, using the `local-install` Cargo profile: release optimizations plus
 incremental compilation, so later reinstalls from the same checkout recompile only
-what changed. The first install after this change, or after the build directory is
+what changed. The first install, or the first after the build directory is
 cleaned, is still a full build.
-For that build it ignores any configured `rustc-wrapper` (for example sccache).
+
+An interrupted compile can leave files that fail to link on every retry. When
+`just install` cannot confirm that the last build finished, it says so and
+compiles Bob's two crates from scratch. That includes the first run with an
+existing build directory that holds no record of a finished install. Third-party
+dependencies stay compiled:
+
+```text { .no-copy title="Output" }
+  – can't confirm the last build finished; compiling bob from scratch
+```
+
+For its build, `just install` ignores any configured `rustc-wrapper` (for example sccache).
 `BOB_INSTALL_PROFILE=release` installs with the plain release profile instead,
 and always compiles.
 When run in a terminal, the build shows a live status line with its activity

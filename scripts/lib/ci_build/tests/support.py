@@ -62,16 +62,23 @@ cp "$FAKE/$kind.json" "$out"
 if [ -f "$FAKE/$kind.status" ]; then cat "$FAKE/$kind.status"; else printf 200; fi
 """
 
-# Enforces Cargo's rule that untracked binaries need --force.
+# Enforces Cargo's rule that untracked binaries need --force. Serves
+# $FAKE/metadata.json. $FAKE/<step>.exit makes a step fail: metadata, clean,
+# resolve (before anything compiles), or compile (after it starts). Like Cargo,
+# clean runs any configured rustc wrapper, so it must be told to use none.
 FAKE_CARGO = """#!/bin/sh
 echo "$*" >> "$FAKE/cargo.log"
-root= force=
+fail() {
+  [ ! -f "$FAKE/$1.exit" ] || { echo "error: $1 failed" >&2; exit "$(cat "$FAKE/$1.exit")"; }
+}
+root= force= profile=
 command=$1
 [ "$2" != --list ] || command=list
 while [ $# -gt 0 ]; do
   case "$1" in
     --root) root=$2; shift ;;
     --force) force=1 ;;
+    --profile) profile=$2; shift ;;
   esac
   shift
 done
@@ -81,12 +88,26 @@ case "$command" in
     rm -f "$root/bin/bob" "$root/.crates.toml" "$FAKE/cargo-list"
     exit 0
     ;;
+  metadata) fail metadata; cat "$FAKE/metadata.json"; exit 0 ;;
+  clean)
+    echo "clean output"
+    if [ "${RUSTC_WRAPPER-unset}" != "" ]; then
+      echo "error: clean ran with RUSTC_WRAPPER=${RUSTC_WRAPPER-unset}" >&2
+      exit 101
+    fi
+    fail clean
+    exit 0
+    ;;
 esac
 if [ -e "$root/bin/bob" ] && [ -z "$force" ] \\
     && ! grep -q '^"bob-obsidian ' "$root/.crates.toml" 2>/dev/null; then
   echo "error: binary bob already exists in destination" >&2
   exit 101
 fi
+fail resolve
+mkdir -p "$FAKE/build/$profile/.fingerprint/bob-obsidian-x"
+echo > "$FAKE/build/$profile/.fingerprint/bob-obsidian-x/invoked.timestamp"
+fail compile
 mkdir -p "$root/bin"
 for name in bob bob_pomodoro bob_notify tmux_bob_pomodoro; do
   sed -e "s/{name}/$name/" -e "s/{version}/$BOB_BUILD_VERSION/" \\
@@ -200,6 +221,8 @@ class InstallCase(CheckoutCase):
             (tools / name).chmod(0o755)
         (self.fake / "binary").write_text(BINARY, encoding="utf-8")
         (self.fake / "crates.toml").write_text(crates_toml(), encoding="utf-8")
+        self.build = self.fake / "build"
+        self.set_build_directory(str(self.build))
         self.assets: list[dict] = []
         self.save_release()
         self.set_run("completed", conclusion="success")
@@ -254,6 +277,17 @@ class InstallCase(CheckoutCase):
         self.assets.append(asset)
         self.save_release()
         return asset
+
+    # Cargo -------------------------------------------------------------------
+
+    def set_build_directory(self, path: str) -> None:
+        body = {
+            "packages": [],
+            "target_directory": str(self.fake / "target"),
+            "build_directory": path,
+            "version": 1,
+        }
+        self.put("metadata.json", json.dumps(body, separators=(",", ":")))
 
     # The recipe ---------------------------------------------------------------
 

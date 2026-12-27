@@ -9,11 +9,15 @@ import subprocess
 import time
 import unittest
 
+from pathlib import Path
+
 from ci_build.contract import BINARIES
 from ci_build.root import RECEIPT
 from ci_build.tests.support import InstallCase, crates_toml, make_archive
 
 FALLBACK = "BOB_INSTALL_FROM=source just install"
+METADATA = "metadata --no-deps --offline --format-version 1"
+NOTE = "  – can't confirm the last build finished; compiling bob from scratch\n"
 REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
 
 
@@ -63,9 +67,120 @@ class ModeTests(InstallCase):
             self.log("cargo"),
             [
                 f"install --list --root {self.root}",
+                METADATA,
                 f"install --path . --locked --profile local-install --root {self.root}",
             ],
         )
+
+
+class UnfinishedBuildTests(InstallCase):
+    """A compile that did not finish is cleaned up before the next one."""
+
+    def compile(self, *, expect: int = 0, cleans: str = "", **overrides: str) -> None:
+        """Install from source, cleaning the `cleans` profile first or nothing."""
+        before = len(self.log("cargo"))
+        proc = self.install(expect=expect, BOB_INSTALL_FROM="source", **overrides)
+        commands = [
+            line
+            for line in self.log("cargo")[before:]
+            if line.startswith(("clean", "install --path"))
+        ]
+        profile = overrides.get("BOB_INSTALL_PROFILE", "local-install")
+        install = f"install --path . --locked --profile {profile} --root {self.root}"
+        clean = (
+            "clean --quiet --locked -p bob-obsidian -p bob-obsidian-assets"
+            f" --profile {cleans}"
+        )
+        self.assertEqual(commands, [clean, install] if cleans else [install])
+        self.assertEqual(proc.stderr.count(NOTE), int(bool(cleans)), proc.stderr)
+        self.assertNotIn("clean output", proc.stdout)
+
+    def finished(self, profile: str = "local-install") -> Path:
+        return self.build / profile / ".bob-install-finished"
+
+    def stamps(self) -> list[Path]:
+        return [
+            path
+            for top in (self.fake, self.tmp)
+            for path in top.rglob(".bob-install-finished")
+        ]
+
+    def start_compile(self, profile: str = "local-install") -> None:
+        """Leave what a compile that never finished leaves behind."""
+        crate = self.build / profile / ".fingerprint" / "bob-obsidian-x"
+        crate.mkdir(parents=True)
+        (crate / "invoked.timestamp").touch()
+
+    def age(self) -> int:
+        """Move the finished build into the past; returns the stamp's new mtime."""
+        now = time.time_ns()
+        fingerprints = self.finished().parent / ".fingerprint"
+        for path in (fingerprints, *fingerprints.rglob("*")):
+            os.utime(path, ns=(now - 120 * 10**9,) * 2)
+        os.utime(self.finished(), ns=(now - 60 * 10**9,) * 2)
+        return self.finished().stat().st_mtime_ns
+
+    def test_finished_builds_are_kept(self) -> None:
+        self.compile()
+        self.assertEqual(self.stamps(), [self.finished()])
+        self.compile()
+
+    def test_a_failure_before_compiling_keeps_the_build(self) -> None:
+        self.compile()
+        self.age()
+        self.put("resolve.exit", "101")
+        self.compile(expect=101)
+        (self.fake / "resolve.exit").unlink()
+        self.compile()
+
+    def test_an_interrupted_compile_is_cleaned_once(self) -> None:
+        self.compile()
+        stamped = self.age()
+        self.put("compile.exit", "143")
+        self.compile(expect=143)
+        self.assertEqual(self.finished().stat().st_mtime_ns, stamped)
+        (self.fake / "compile.exit").unlink()
+        self.compile(cleans="local-install", RUSTC_WRAPPER="/bin/false")
+        self.assertGreater(self.finished().stat().st_mtime_ns, stamped)
+        self.compile()
+
+    def test_an_unstamped_build_is_cleaned_per_profile(self) -> None:
+        self.start_compile()
+        self.start_compile("release")
+        self.compile(cleans="release", BOB_INSTALL_PROFILE="release")
+        self.assertEqual(self.stamps(), [self.finished("release")])
+        self.compile(cleans="local-install")
+        self.compile(BOB_INSTALL_PROFILE="release")
+
+    def test_build_files_without_fingerprints_are_cleaned(self) -> None:
+        (self.build / "local-install" / "incremental" / "bob_cli-x").mkdir(parents=True)
+        self.compile(cleans="local-install")
+        self.compile()
+
+    def test_an_unreadable_build_is_cleaned(self) -> None:
+        if os.geteuid() == 0:
+            self.skipTest("root ignores permissions")
+        self.compile()
+        locked = self.finished().parent / ".fingerprint" / "locked"
+        locked.mkdir()
+        self.age()
+        locked.chmod(0)
+        self.addCleanup(locked.chmod, 0o755)
+        self.compile(cleans="local-install")
+
+    def test_an_unknown_build_directory_is_cleaned_without_a_stamp(self) -> None:
+        self.set_build_directory(f'{self.build}/a "quoted" name')
+        self.compile(cleans="local-install")
+        self.put("metadata.exit", "101")
+        self.compile(cleans="local-install")
+        self.assertEqual(self.stamps(), [])
+
+    def test_a_failed_clean_stops_the_install(self) -> None:
+        self.start_compile()
+        self.put("clean.exit", "101")
+        proc = self.install(expect=101, BOB_INSTALL_FROM="source")
+        self.assertIn(f"{NOTE}clean output\nerror: clean failed\n", proc.stderr)
+        self.assertEqual((self.compiles(), self.stamps()), ([], []))
 
 
 class DownloadTests(InstallCase):
@@ -79,6 +194,7 @@ class DownloadTests(InstallCase):
         self.assertEqual(self.watermark(), self.first)
         self.assertEqual(self.log("completion"), ["completion install zsh bash"])
         self.assertEqual(self.compiles(), [])
+        self.assertNotRegex("\n".join(self.log("cargo")), "(?m)^(metadata|clean)")
         rows = [(r["step"], r["phase"], r["outcome"]) for r in self.history()]
         self.assertEqual(rows, [("bob-cli-ci", "bob-cli-ci", "ok")])
 

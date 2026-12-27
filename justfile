@@ -186,6 +186,8 @@ install *shells:
     if [[ "$from" == source ]]; then
         bob_prepare_install_root "$root"
         profile="${BOB_INSTALL_PROFILE:-local-install}"
+        # An interrupted compile can leave a library that no longer links.
+        finished_stamp="$(bob_drop_unfinished_build "$profile")"
         stamp="$(scripts/build-version)"
         force=()
         if ci_build_needs_force "$root"; then
@@ -197,6 +199,7 @@ install *shells:
         install_ui_run bob-cli cargo "$PWD" built \
             --crate bob-obsidian --profile "$profile" -- \
             env RUSTC_WRAPPER= BOB_BUILD_VERSION="$stamp" cargo install --path . --locked --profile "$profile" --root "$root" ${force[@]+"${force[@]}"}
+        bob_mark_build_finished "$finished_stamp"
         ci_build_forget "$root"
         stamp_after="$(scripts/build-version)"
         if [[ "$stamp" != "$stamp_after" ]]; then
