@@ -12,22 +12,22 @@ write for each source, in the order given.
 | Area or project section | A title bullet under the named `##` heading |
 | [Record, notebook or prose section](#notes) | A note with copied checkboxes converted to plain bullets |
 
-Two cases leave the task's checkbox alone. A [reading task](#readings) sent
-to a note or section supplies a link to its reference. A bare area or open
-project in capture `>` means [move](task-move.md), which keeps the task's
-identity and repairs its links.
+A **note destination** is a section, a record or a notebook (including
+a bullet in that notebook). Filing a [reading task](#readings) there adds
+only a link to its reference and leaves the task intact.
+
+In capture, `@inbox+bench > @dev` [moves](task-move.md) the task if `dev`
+is an area or open project. The task keeps its identity and Bob repairs its
+links. Adding a section, as in `@inbox+bench > @dev#Ideas`, files it there.
 
 [Capture `<`](reference/capture-syntax.md#merge-in) creates the target task.
 [Merge labels](task-relations.md#21-merge-labels) in capture or Obsidian's
 Links stage also trigger a merge. Obsidian's [Send task to…](reference/plugins/send-task.md)
 uses `Ctrl+Shift+M`. [Split](task-split.md) turns bullets into new tasks.
 
-This file is the contract every implementation cites. The pure planner is
-`plan_task_merge` in `src/native/task_merge/`; capture `>` transfer lines,
-capture relation merges, and `bob task merge` all compose it, and the
-Obsidian Links stage and Send task to… preview and commit through `bob task merge`
-without reimplementing it. If an implementation disagrees with a vector, fix this
-doc first in the same change.
+This contract covers capture and `bob task merge`, which share
+`plan_task_merge` in `src/native/task_merge/`.
+Obsidian previews and commits merges through `bob task merge`.
 
 ## 1. The rule
 
@@ -54,7 +54,7 @@ draft creates as a question, or gives that type, is one.
 > links, and Markdown links inside code survive byte-for-byte, and a plain
 > authored note containing `#task` is not a task row. Bob removes S's links
 > from today's open Pomodoros. With a task or drawer target, Bob redirects
-> S's open dependents to T, records a [merge relation](#8-merge-labels-summary)
+> S's other open dependents to T, records a [merge relation](#8-merge-labels-summary)
 > and can [offer T](#3-offers) in place of S. A note destination has no
 > task to take over. Open dependents prevent filing there. Otherwise Bob
 > records the destination in S's Cancel Log. Bob writes S last.
@@ -120,7 +120,7 @@ nothing but the section.
 | S's direct `sase` recipe fence | Never copied as authored prose. Into a task, T keeps its recipe; when T has no nonempty recipe, the first source recipe is written in T's Zone 4 and every other nonempty source recipe must have identical payload bytes. A whitespace difference is a conflict. S retains its original fence on the cancelled tombstone. Into a drawer or section, the recipe stays only on S. Duplicate, unclosed, or ambiguously indented direct blocks refuse a task merge. Capture's signed-write guard refuses recipe adoption while an agent signer is active. |
 | S's answer | T keeps its own answer. A question task with none adopts the first source's answer, details included, in T's answer zone instead of under the new requirement. Otherwise the answer is copied with S's body as an ordinary note: only its `🅰️ **ANSWER:**` marker goes. A drawer or section never adopts. S keeps the original. |
 | S's open nested tasks | The merge is refused (`merge_source_open_subtasks`). |
-| S's managed children: Depends-On, BLOCKS, LINKS, LINKED FROM, a Gmail wire, [Bob's warnings](task-anatomy.md#warnings), and the Schedule, Work, Rotten, and Cancel logs | Stay on S as history. An existing Cancel Log gets `*YYYY-MM-DD HH:MM* — 🪢 merged into [[T]]` prepended, as relation cancels do today. |
+| S's managed children, including Depends-On, BLOCKS, LINKS, LINKED FROM, a Gmail wire, [Bob's warnings](task-anatomy.md#warnings), and the Schedule, Work, Rotten, and Cancel logs | Stay on S as history. For a task or drawer, an existing Cancel Log gets a dated entry with the merge label and target, e.g. `🪢 merged into [[db#^upgrade]]`. A note destination gets a `📥 merged into` entry on S even if Bob must create the log. |
 | Open tasks that depend on S (other than T) | The production dependency graph finds direct and inherited project dependents. Resolved Depends-On links to any source are replaced with T and deduplicated; unresolved or ambiguous links stay byte-for-byte and are reported, with their field IDs retained as breadcrumbs. When repointing joins a dependent and T, plain LINKS entries between them are removed in both directions in the same staged merge; labelled relations stay. A dependent without a block ID refuses the merge because it cannot be safely rewritten. BLOCKS mirrors follow the configured relation policy. A resulting cycle refuses the whole operation (`merge_dependency_cycle`). Re-pointing happens before the cancel, so cancel recovery never releases them. |
 | T depending on S | Left in place. Cancel's existing recovery then treats it exactly as it would any cancelled prerequisite, which may recover T with `[unblocked::]`. |
 | S's own open prerequisites | Not transferred. Reported in `prerequisites_left[]`, with a hint to add them by hand. |
@@ -240,14 +240,19 @@ A different named drawer moves to the next occurrence.
 
 ### Sources without a block ID {#no-id}
 
-A task or drawer links back to the source, so the source needs a block ID.
-For a note destination, `bob task merge` also accepts a stable key. For example,
-[`bob agents requests -n inbox.md -l 12 -f json`](agents.md#requests) returns
-`request.locator` for the task on line 12, even without an agent tag.
+Capture `>` and `<` require source block IDs. So does `bob task merge`
+into a task or drawer. For a **note destination**, `bob task merge` also
+accepts a stable key for a source without an ID.
 
-- `note@hex8`, where `hex8` is the start of the SHA-256 of the task's text
-  without `#task`, fields, or a block ID;
-- `note@hex8~N` for the Nth task without an ID in that note with the same text.
+[`bob agents requests -n inbox.md -l 12 -f json`](agents.md#requests)
+returns the locator for the task on line 12, even without an agent tag.
+For a task without an ID, the entire `request.locator` value goes after
+the destination as the source argument.
+
+- In `inbox.md@4f1c09ab` the path precedes the first eight hex digits of
+  the cleaned task description's SHA-256 digest.
+- `inbox.md@4f1c09ab~2` identifies the second task without an ID in that
+  note with the same description.
 
 The merge writes what it would write for a source with an ID, and the source
 still has no ID afterwards. Four rules keep a key from naming the wrong task:
@@ -259,8 +264,6 @@ still has no ID afterwards. Four rules keep a key from naming the wrong task:
   cancelled task with the same text, in the same note, was already merged into
   this place, an open one is refused (`merge_source_twin_filed`). Give it a block
   ID to merge it there too.
-
-Capture `>` and `<` take block IDs only.
 
 ## 5. Refusals
 
@@ -345,19 +348,13 @@ write-plan ranking.
 
 For task and drawer targets, `>`, `<` and `bob task merge` write the first
 label in `relations.merge_labels`, or `merged into` for the default empty list.
-The examples use that default. Committing a configured merge label through
-capture `~` / `~~` or the Links stage merges the source into the target at
-commit time. The one-effect-per-label overlap rule spans all four lists;
-a key in more than one list is dropped from all of them with a warning.
-The full contract, gestures, verdicts (`merged`, `already_closed`,
-`new_task`, `conflict`), equivalences, and copy live in
-[Task relations §21](task-relations.md#21-merge-labels).
+Obsidian's Links stage uses `bob task merge` for open sources.
+Capture `~` / `~~` and `bob task relate` merge open tasks when adding or
+changing a link to a [configured merge label](task-relations.md#21-merge-labels).
+They write the selected label. With an empty list these links have no
+merge effect.
 
 ## 9. Command line
-
-`bob task merge` rewrites task lines across the vault, so it lives under
-the `bob task` noun. Options are alphabetical and every long option has a
-short alias.
 
 ```text
 bob task merge [OPTIONS] -i <TASK|NOTE> [-D TITLE | -s TITLE] <TASK>...
@@ -371,8 +368,8 @@ bob task merge [OPTIONS] -i <TASK|NOTE> [-D TITLE | -s TITLE] <TASK>...
   -s, --section TITLE          a section of the note, created if missing; '"Title"' is exact
 ```
 
-Each source is `note:block-id`, `[[note#^block-id]]`, or, for a task
-[without an ID](#no-id), `note@hex8[~N]`.
+Each source is `note:block-id` or `[[note#^block-id]]`. Only note destinations
+accept a [source without an ID](#no-id) as `note.md@hex8[~N]`.
 
 ```text
 bob task merge -i question/disk_life inbox:watch-disk    # its ## Notes
@@ -380,7 +377,7 @@ bob task merge -i question/disk_life -s Evidence inbox:watch-disk
 bob task merge -i lab inbox:try-ligase                   # a top-level note
 bob task merge -i lab:cloning inbox:try-ligase           # beneath ^cloning
 bob task merge -d -i essay -s '"iOS ideas"' inbox:drafts  # preview with exact spelling
-bob task merge -i dev -s Ideas inbox@4f1c09ab            # a task with no ID
+bob task merge -d -i dev -s Ideas inbox.md@4f1c09ab       # preview with a stable key
 ```
 
 - **Teaching misuse.**

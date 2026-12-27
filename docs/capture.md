@@ -171,11 +171,11 @@ anything is written, and any failure rolls the whole batch back.
 | `*note:block-id` with no owner | Incomplete: a blocked task is selected but no owner is named (`capture-parse` needs `dependency_target`); type task text or `+` to choose an existing owner |
 | `*note:block-id +query` | Incomplete: choose the existing owner with the `task_parent` picker; execution refuses until the selection is complete |
 | `+query *note:block-id` | Incomplete: choose the blocking owner with the `task_parent` picker |
-| `~note:block-id` | The captured or selected task links to the named task. Paths can include folders (`~projects/foo:bar`) or spaces (`~"Shopping List":bar`). One pipe adds a [label](#linking-tasks). Two pipes also hide it after capture. |
+| `~note:block-id` | The captured or selected task links to the named task. Paths can include folders (`~projects/foo:bar`) or spaces (`~"Shopping List":bar`). One pipe adds a [label](#linking-tasks). Two pipes also hide the label from suggestions after capture. |
 | `~`, `~query`, `~note:`, `~~note:` | An unfinished target needs `relation_target`. A trailing pipe or pair after a complete target needs `relation_label`. |
 | `~~note:block-id` | The named task links to the captured or selected task, which gets a block ID. The named task must have an editable LINKS line. The same label syntax applies. |
 | `^route:block-id ~note:id`, `~note:id ^route:block-id`, `^route:block-id ~~note:id` | Relate an existing owner; `^route:id` is a bare owner alias here and does not create a Pomodoro link |
-| `~note:block-id` or `~~note:block-id` with no owner | `capture-parse` needs `dependency_target`. Task text creates the owner and `+` selects an existing one. |
+| `~note:block-id` or `~~note:block-id` alone | `capture-parse` needs `dependency_target`. Supply task text to create the other task or `@route+id` to select it. |
 | `!` | Incomplete: pick an open task to complete (`capture-parse` needs `task_complete`); accepting inserts `!<note>:<block-id>`, and execution never captures it |
 | `!fix`, `!sase:`, `!"Shopping List` | Incomplete: still typing the completion query (`capture-parse` needs `task_complete`) |
 | `!note:block-id` with no other text | Complete an existing open task (`capture-parse` mode `task_complete`); `bob capture` closes it exactly as `x!N` would, retires its Task Links, removes only Pomodoro entries this completion empties, preserves closed rows with recorded time, and unblocks dependents |
@@ -4468,16 +4468,17 @@ selection and typed modifier, without diagnostics:
 
 ### Linking tasks with '~' and '~~' {#linking-tasks}
 
-`~` links the item's task to another task; `~~` links another task to
-the item's task. Both write entries on `🪢 **LINKS:**` lines and let
-reconcile maintain the `🪢 **LINKED FROM:**` mirrors, exactly as
-[Task relations](task-relations.md) specifies. Owners use exactly the
-`&` / `*` spellings: task text creates the owner, `@route+id` names an
-existing owner, and bare `@route:id` / `^route:id` alias without linking. A relation-only existing-owner item
-uses mode `task_dependency` and reports `relationship_needs_text`, as
-`&` does.
+The **owner** is the task this item creates or selects. With `~` the
+owner is the source. With `~~` the owner is the target. The source stores
+the link on its `🪢 **LINKS:**` line. By default Bob maintains the target's
+[`🪢 **LINKED FROM:**` mirror](task-relations.md).
 
-Each line is a separate example. The single-pipe labels have descriptions.
+Task text creates the owner. To select an existing owner, use `@route+id`.
+In a relation-only item, `@route:id` and `^route:id` also select it without
+adding a Pomodoro link. All three forms use mode `task_dependency`.
+
+Each line stands alone. The single-pipe examples assume the labels
+already have descriptions.
 
 ```text
 Fix flaky capture retries ~bob_done:capture-star|"follow-up of"
@@ -4486,32 +4487,21 @@ Write the outline ~~sase_blog:prj|"next step"
 Fix trip ~work:foo||prompted-by
 ```
 
-**Meaning.** `~note:block-id` means this item's task relates to that
-task. `~~note:block-id` means that task relates to this item's task.
-A label after `|` is phrased from the source's side
-(`S — ‹label› → T`); write `|"follow-up of"` for multi-word labels.
-Labels obey the [relation label rules](task-relations.md#32-labels).
-A label listed in `relations.cancel_labels` is a
-[cancel label](task-relations.md#17-cancel-labels): committing an
-add or relabel into one cancels the relation's source in the same
-batch. A label listed in `relations.complete_labels` is a
-[complete label](task-relations.md#18-complete-labels): committing an
-add or relabel into one marks the relation's source Done in the same
-batch. When that label's policy is `dependents: move`, the same
-commit hands the source's open dependents to the target before the
-source closes ([moving dependents](task-relations.md#23-moving-dependents)).
-A label after `||` is a one-off: the stored Markdown is identical to
-the `|` form, but the label hides from suggestions once the capture
-succeeds. Hiding a visible existing label warns with its link count;
-hiding an already-hidden label is a silent no-op. A failed journal
-append never fails the capture — it warns with the exact
-`bob relations hide` retry command instead.
+**Labels.** Read the [label](task-relations.md#32-labels) from the source's
+side (`S — ‹label› → T`). Quote multi-word labels, as in `|"follow-up of"`.
+A double pipe (`||`) stores the same Markdown and hides the label from
+suggestions after capture. Bob warns with the link count before hiding a
+visible existing label. Hiding a hidden label does nothing. If the journal
+write fails, capture succeeds with a `bob relations hide` retry command.
 
-A new label needs [one sentence](task-relations.md#rv11-describing-a-label)
-before first use. Without it, capture and preview reject the whole draft
-with `relation_label_undescribed` (exit 2). `bob relations describe LABEL DESCRIPTION`
-sets the sentence. Using `||` anywhere exempts that label throughout the draft.
-For a visible label already used or configured, a missing sentence only warns.
+Before using a new label with `|`, set its
+[one-sentence description](task-relations.md#rv11-describing-a-label)
+with `bob relations describe LABEL DESCRIPTION`. Without one, `bob capture`
+rejects the entire draft with `relation_label_undescribed` (exit 2), even
+with `--dry-run`. Using `||` anywhere exempts that label throughout the draft.
+Visible labels already used or configured only warn if undescribed. Hidden
+labels need no description. If Bob cannot check the journal or catalog,
+it warns and continues.
 
 **Guards.** A `~` / `~~` token is a directive only when it sits in the
 same leading or trailing run as `&` / `*`, whitespace-delimited. A
@@ -4526,33 +4516,29 @@ and backtick spans are never scanned. An unresolved bare or partial
 sigil refuses on submit with `` `~` needs a task; choose one, or write
 `\~` for a literal tilde ``.
 
-**Targets.** A `~` target is any task with a block id: open, closed,
-any active note, a daily note, or `done/`. A mirror is skipped for
-archived and previous-daily targets. A `~~` target's LINKS line is
-written, so it must be editable: the refusal set is the same as
-`*`'s (daily notes, `done/`, `_templates`, `_generated`,
-`_conflicts`, dot-directories, fenced code). Self-relations,
-non-task targets, and id-less targets are refused with a teaching
-error.
+**Named tasks.** `~` can point to an open or closed task, including one
+in a daily note or `done/`. Capture skips the mirror in `done/` and in the
+most recent daily note before today. With `~~` the named task is the
+source, so Bob must be able to edit it. Daily notes, `done/`, `_templates`,
+`_generated`, `_conflicts`, dot-directories and fenced code are excluded.
+Both directions require a block ID on the named task and reject self-links.
 
-**Refusals.** A new label with no sentence is
-`relation_label_undescribed`. A relation after `x` is an
-`operator_relation_error`.
-Suffixed owners (`#name`, `=…`, `!`) keep the existing "must be bare"
-refusal. A relation-only item cannot carry `%p<N>` or `%s<N>`
-(`relationship_needs_text`); a header `%c` files clip notes on the owner.
+**Refusals.** A relation after `x` gives `operator_relation_error`.
+Suffixed owners (`#name`, `=…`, `!`) get the "must be bare" refusal.
+On a relation-only item, `%p<N>` or `%s<N>` causes `capture-parse` to
+report `relationship_needs_text`. A header `%c` files clip notes on the owner.
 
 **Shell quoting.** Quote `~` where the shell expands it
 (`bob capture 'Fix it ~work:foo'`). In zsh, `~` at a word start can
 glob; single-quote the draft.
 
-**Inertness.** Relations never block, consume, schedule, stamp, or
-route a task. `Fix it ~work:foo` leaves every status, lane, and
-Pomodoro link exactly as it was, apart from a minted `^id`. The
-exceptions are a [cancel-label](task-relations.md#17-cancel-labels)
-commit, which cancels the source as Task Card Cancel would, and a
-[complete-label](task-relations.md#18-complete-labels) commit, which
-marks the source Done as `!` would.
+**Status.** A plain relation leaves status, schedules and Pomodoro links
+alone. Adding or changing a label in [`relations.cancel_labels`](task-relations.md#17-cancel-labels),
+[`complete_labels`](task-relations.md#18-complete-labels) or
+[`merge_labels`](task-relations.md#21-merge-labels) cancels, completes or
+merges the open source in the same batch. Merges and labels with
+[`dependents: move`](task-relations.md#23-moving-dependents) redirect
+other open dependents to the target before closing the source.
 
 **Agents that wait.** A label in
 [`relations.agent_wait_labels`](task-relations.md#24-agent-wait-labels) holds the
@@ -9760,17 +9746,18 @@ bob capture '@dev+ref-disks > @question/disk_life'
 bob capture '@dev+noodle > @lab#ideas'
 ```
 
-Only a bare area or open project moves a task. Other supported destinations
-use [merge](task-merge.md). Each source needs a block ID. For a source
-without one, [`bob task merge`](task-merge.md#no-id) accepts a key when
-filing into a note.
+The destination determines whether `>` moves or [merges](task-merge.md).
+Only a bare area or open project (`wip` or `waiting` with no closed `^prj`)
+accepts a move. Every `>` source needs a block ID. For a task without
+one, [`bob task merge`](task-merge.md#no-id) accepts a key when filing
+into a note or section.
 
 | Destination | Verb | Effect |
 | --- | --- | --- |
 | `@c` | Move | Each source moves into `c.md`'s Tasks area through the move engine, keeping its `^id` with repaired links, relocated Task Links, and freshness stamps. A source already in `c.md` is refused (`move_same_note`). |
 | `@c+id` | Merge into task | Each source becomes a requirement on `^id` in typed order, with its notes copied beneath it. The cancelled source links to the target using the [merge label](task-merge.md#8-merge-labels-summary). |
-| `@c+id#drawer` | Merge into drawer | Each source merges into that task's drawer by normalized key (`#future-work` matches `FUTURE WORK`; quoted `#”...”` selectors allow spaces). Stored task drawers use whole-bold headers. On a `^prj` task the drawer is an `##` section. Missing drawers are created; near-duplicates are refused. |
-| `@c#section` | Merge into section | An area or project takes a bullet under an eligible `##` heading. Missing headings use Title Case unless quoted. `@c#"iOS ideas"` preserves that spelling. [Reading tasks](task-merge.md#readings) contribute a reference link and stay unchanged. |
+| `@c+id#drawer` | Merge into drawer | The task's drawer receives a title bullet with the source's notes beneath it. `#future-work` matches `FUTURE WORK`. Quotes allow spaces (`#"Future work"`). Drawers use whole-bold headers or, on `^prj`, an `##` section. Bob creates missing drawers and refuses near-duplicates. |
+| `@c#section` | Merge into section | In an area or project, the title bullet goes under an eligible `##` heading. Use the full title or slug. Bob creates missing headings in Title Case unless quoted (`@c#"iOS ideas"`). [Reading tasks](task-merge.md#readings) contribute a reference link and stay unchanged. |
 
 Records, notebooks, and prose notes hold no tasks, so a task lands there as
 plain notes. Each destination is spelled as plain capture spells it, and the
@@ -9787,7 +9774,7 @@ notes go where plain capture puts them:
 
 The task's notes follow it, nested beneath the new note. A checkbox among them
 becomes a plain bullet there and stays a checkbox on the retired task. A
-[reading task](task-merge.md#readings) is linked and stays open.
+[reading task](task-merge.md#readings) contributes only a link and keeps its status.
 [Merge tasks into notes](task-merge.md#notes) is the full contract.
 
 These destinations are refused before anything is written:
@@ -10776,14 +10763,16 @@ or `⛓️ dropped N dependencies: …` after the status line (`would drop` in a
 dry run). The batch-level `task_blocks` entry for the dependent includes role
 `"dependency_dropped"` and shows the changed task and Depends-On lines.
 
-Relation captures keep kind `"task_dependency"` and add, per item,
+An item that only relates existing tasks has kind `"task_dependency"`.
+A new task with a relation has kind `"task"`. Both can include
 `relation_updates[]` (`{direction, source, target, label,
 previous_label, action: added|relabeled|unchanged}`, with
 [`agent_wait`](task-relations.md#new-links) when the label holds agents),
 `linked_from_line_updates[]`, `minted_relation_block_ids[]`, and
 `mirror_skipped[]` (`{reason:
 archived_target|previous_daily_target|malformed_line|disabled}`), all
-omitted when empty. Mention mirrors appear in those same arrays:
+omitted when empty. For a new `~` source, `minted_relation_block_ids[]`
+reports any ID Bob adds for the mirror. Mention mirrors use the same arrays.
 `linked_from_line_updates[]` gains `mentions_added` /
 `mentions_removed` (omitted when empty), and a source minted only for
 a mention reports `reason: "mention"` on

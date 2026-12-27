@@ -5,8 +5,8 @@ description: Machine-readable capture and protocol contracts.
 
 # Capture JSON outputs
 
-`bob capture -f json` returns one item at the top level. For batches,
-`captures[]` includes that item first. Count it once.
+On success, `bob capture -f json` returns the first item at top level.
+For batches, `captures[]` includes it again.
 
 ## Capture and protocol helpers
 
@@ -34,19 +34,20 @@ ID and name helpers can write notes. `-d` previews their changes.
 | `bob capture-templates delete` | `-f json` | Removed entries plus remaining count | `schema_version: 1` | [Capture](../capture.md#saved-templates) |
 | `bob capture-templates clear` | `-f json` | Cleared count | `schema_version: 1` | [Capture](../capture.md#saved-templates) |
 
-New blocks use `preview_rows[]` (`text`, `depth`, `role`). Joining `text`
-with newlines reproduces the insert, including any new heading and blank
-line (role `section`). Edits use `task_blocks`, `pomodoro_blocks` or
-`section_blocks`. New rows and `task_blocks` lines with a [TODO](../task-todos.md)
-include [`todo_marks` and `todo`](../capture.md#preview-todos).
-Without rows, new tasks use `task_line_todo_marks` and `todo`.
-Requirements in previews, `capture-pomodoros --tasks` and `pull_in.groups[].rows[]`
-include [`req.created_at`](../task-instants.md#requirement-readers)
-(`YYYY-MM-DDTHH:MM`) only for valid birth minutes.
+`preview_rows[]` gives `text`, `depth` and `role` for new blocks. A new
+heading and its blank line have role `section`. Edits use `task_blocks`,
+`pomodoro_blocks` or `section_blocks`.
 
-`clip` aggregates `clips[]` (`site`, `anchor`, `target`, `clip`).
-Live and [saved clips](../capture.md#saved-clips) contribute to `clip_sha256`.
-`%c:<name>` adds `pinned` with `name` and `at` (UTC).
+[`todo_marks`](../capture.md#preview-todos) locates [TODOs](../task-todos.md)
+per preview or task block line. `todo` summarizes the task once, on its
+own line. Tasks without preview rows use `task_line_todo_marks` and `todo`.
+Requirement rows in `task_blocks`, `capture-pomodoros --tasks` and
+`pull_in.groups[].rows[]` include [`req.created_at`](../task-instants.md#requirement-readers)
+only for valid timestamps (`YYYY-MM-DDTHH:MM`).
+
+`clip` summarizes `clips[]` (`site`, `anchor`, `target`, `clip`).
+`clip_sha256` covers live and [saved clips](../capture.md#saved-clips).
+Each `%c:<name>` clip adds `pinned` (`name`, UTC `at`).
 `mode: "snippet"` adds the `snippet` path and
 [`snippet_preview`](../capture.md#input-stdin-and-json-output).
 
@@ -319,17 +320,17 @@ says when Bob proposes it.
 
 ### Relation labels
 
-`relation_label` candidates include `label`, `key`, `replacement`,
-`hide_replacement` and optional `count`, `inverse`, `description` or
-`undescribed`. The typed row comes first (`typed`, `existing`, `hidden`).
-Hidden labels require an exact match (`hidden_count` reports their total).
+`capture-complete` returns `relation_label` candidates with `label`, `key`,
+`replacement`, `hide_replacement` and optional `count`, `inverse`,
+`description` or `undescribed`. Typed text comes first (`typed`, `existing`,
+`hidden`). Hidden labels require matching keys. `hidden_count` counts them all.
 
-A new label can have `needs_description: true` and `did_you_mean` even
-with `||`. Then `one_off: true` exempts it from the
+New labels set `needs_description: true` and may include `did_you_mean`.
+Even then, `||` sets top-level `one_off: true` and skips the
 [description check](../task-relations.md#rv11-describing-a-label).
-Otherwise capture exits 2 with `code: "relation_label_undescribed"` and
-`label`. Explicit drafts add one-based `item` and UTF-8 byte `span`.
-Successful `relation_updates[]` can include `label_description`.
+Otherwise `capture` exits 2 with `code: "relation_label_undescribed"`,
+`label` and, when available, one-based `item` and UTF-8 byte `span`.
+`relation_updates[]` can include `label_description`.
 
 Labels that hold agents add [`agent_wait`](../task-relations.md#new-links) and
 `holds_agent`. [`agent_starts[]`](../task-relations.md#agent-starts) lists the
@@ -591,14 +592,13 @@ Contract: [Link to a task in the same capture](../capture.md#draft-task-links).
 
 ### Transfer completion
 
-After `>`, optional [`consequence`](../capture.md#capture-complete-transfers)
-describes a move, merge or link. Albums add `continuation` for record selection.
-Proposed sections have `creates: true`.
+After `>`, optional [`consequence`](../capture.md#capture-complete-transfers) suggests a move, merge or link.
+Albums add `continuation` for record selection. Proposed sections have `creates: true`.
 
-`capture-parse` describes sources and destination in `transfer`.
-`capture` reports `moves[]` for `task_move` or `merges[]` for `task_merge`.
+`capture-parse` gives sources and destination in `transfer`.
+`capture` returns `moves[]` (`task_move`) or `merges[]` (`task_merge`).
 Only [`bob task merge`](json-outputs.md#tasks-reconciliation-and-queries)
-reports `landing` and `retired`.
+adds `landing` and `retired`.
 
 ### Bank reports {#bank-reports}
 

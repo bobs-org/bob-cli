@@ -2713,7 +2713,7 @@ Nothing fires at commit. A label that holds agents also adds
 
 Rust policy lives with relation config and label effects. The Rust
 policy exposes `RelationsConfig::label_effect(key) -> Option<LabelEffect>`
-with `LabelEffect::{Cancel, Complete, Successor}`; `close_effect` is a
+with `LabelEffect::{Cancel, Complete, Merge, Successor}`. `close_effect` is a
 view that never returns `Successor`. Inverse lookup reports both the
 stored label and its effect through
 `label_for_inverse(key) -> Option<(&str, LabelEffect)>`, so
@@ -2742,15 +2742,17 @@ also support drawers and note destinations.
 
 ### ML1 The rule
 
-The merge happens once, when a command adds the link or changes its
-label to a merge label. This applies to capture `~` / `~~` (CLI and Mac),
-[`bob task relate`](#md9-bob-task-relate), and Obsidian's Links-to and
-Linked-from stages (`l` / `⇧L` → `⌃↵`), including counted or marked batches.
+Capture `~` / `~~` (CLI and Mac) and [`bob task relate`](#md9-bob-task-relate)
+merge only when adding a link with a merge label or changing a link to
+one. Repeating an unchanged link leaves even a reopened source alone.
 
-Reconcile, `bob relations rename`, direct edits to LINKS, mirrors,
-vault sync, configuration changes and unchanged links never trigger a
-merge. A reopened source stays open until a new add or relabel. Removing
-the link or changing its label never undoes a merge.
+In Obsidian's Links-to and Linked-from stages (`l` / `⇧L` → `⌃↵`), selecting
+a merge label for an open source runs `bob task merge`. This includes counted
+and marked batches. If all sources are closed, Bob only edits the links.
+
+Reconcile, `bob relations rename`, direct edits to LINKS, mirrors, vault
+sync and configuration changes never trigger a merge. Removing or
+relabelling a link never undoes a merge.
 
 ### ML2 Config
 
@@ -2775,21 +2777,19 @@ relations:
   value warns and yields an empty set; a non-string or illegal label entry
   warns and is skipped; entries that share a key collapse; a problem never
   becomes a `ConfigError` and never changes `linked_from_lines`.
-- **One effect per label.** The one-effect-per-label overlap rule now spans
-  four lists. A key found in more than one of `cancel_labels`,
-  `complete_labels`, `successor_labels`, and `merge_labels` is dropped from
-  all of them, and the warning names `merge_labels`. That way an upgrade
-  never quietly turns a cancel-only `merged into` into a content copy.
-- **Hide is not disable.** A hidden or `||` one-off merge label still
-  merges when typed. To turn the effect off, change the config.
-- **Catalog overlay.** A configured merge label appears in suggestions and
-  in `bob relations list -a` even with zero uses. It is marked
-  `configured`, ranks as a zero-use row, and is never boosted. Hidden still
-  wins.
-- **Written label.** On a task or drawer merge, `>`, `<` and `bob task merge`
-  use the first configured label. An empty list disables label-triggered
-  merges but these explicit merges still write `merged into`. Filing into
-  a note records the destination in the Cancel Log.
+- **Conflicts.** A merge label shared with `cancel_labels`, `complete_labels`,
+  `successor_labels` or `agent_wait_labels` is dropped from every list with
+  a warning. Only successor and agent wait labels may share a key. An invalid
+  agent wait configuration also blocks `bob agents requests`.
+- **Visibility.** Hidden and `||` one-off labels still merge when typed.
+  `bob relations list -a` includes hidden labels and marks unused configured
+  labels `configured`. Suggestions omit hidden labels and rank unused
+  configured labels as zero-use rows.
+- **Written label.** Capture `~` / `~~` and `bob task relate` use the selected
+  label. For task and drawer targets, `>`, `<` and `bob task merge` (including
+  Obsidian's merge action) use the first configured label. An empty list
+  disables label-triggered merges. Explicit merges still write `merged into`.
+  Filing an ordinary task into a note records the destination in the Cancel Log.
 - **Dependents.** Merges always move dependents through the shared
   planner ([§23](#23-moving-dependents)); `dependents` is not accepted
   in `merge_labels`. A mapping that carries `dependents` is skipped
@@ -2820,16 +2820,17 @@ T" merges S into T.
 For an open source, [task merge](task-merge.md#2-the-fate-of-everything-a-merge-touches)
 appends a requirement to T, redirects dependents, cancels S and removes
 S's links from today's open Pomodoros. T can be offered in its place.
-The relation uses the selected label. For example, S's LINKS gains
-`merged into [[T]]` and T's LINKED FROM mirror gains `[[S]] (merged into)`.
+In the `bob task relate` example, the LINKS line on `inbox:bench` gains
+`merged into [[db#^upgrade]]`. With `relations.linked_from_lines` enabled,
+the LINKED FROM line on `db:upgrade` gains `[[inbox#^bench]] (merged into)`.
 
 ### ML5 Verdicts and edge cases
 
 | Source state | Verdict | Effect |
 | --- | --- | --- |
 | Open: `[ ]` Ready, `[*]` Next, `[/]` In Progress, `[?]` Blocked | `merged` | link and merge (notes copy, dependents re-point, source cancels) |
-| Already merged into this same T (`Unchanged` re-add) | `unchanged` | nothing written; retries are safe |
-| Closed with another label or another target | `already_closed` | link or relabel only; keep the original date |
+| Same link and label repeated in capture or `bob task relate` | `unchanged` | no merge |
+| Closed source, new or changed link to an open target | `already_closed` | link or relabel only, preserving the original date |
 | Recurring (`is_recurring_task_line`) | `recurring` | refused before writing; merge-label rows disabled |
 | `~` source is the task this capture item creates | `new_task` | refused `relation_merges_new_task`, with a `~~` hint |
 | Item also completes, starts, Pomodoro-links, or adds `&` / `*` to S | `conflict` | refused `relation_merge_conflicts_with_item_action` |
@@ -2853,8 +2854,9 @@ More edge cases:
 
 ### ML6 Equivalences
 
-- `@inbox+bench ~db:upgrade|"merged into"` ≡
-  `@inbox+bench > @db+upgrade`.
+- For two open tasks with no existing link and the configuration above,
+  `@inbox+bench ~db:upgrade|"merged into"` and `@inbox+bench > @db+upgrade`
+  both merge `bench` into `upgrade`.
 - `Umbrella ~~old:a|"merged into"` creates the umbrella task and folds
   `old:a` into it.
 - `Umbrella < @old+a` performs the same merge even with an empty label

@@ -139,7 +139,7 @@ Writer form: `⛓️` (U+26D3 U+FE0F), space, `**DEPENDS ON:**`, space, then
 plain Task Links joined by ` • `. No aliases, embeds, or strikes. An empty
 list deletes the line and the field.
 
-Bob generates `LINKED FROM` from the source task's `LINKS` line.
+By default, Bob mirrors the source's `LINKS` on the target as `LINKED FROM`.
 
 ```markdown
 - [ ] #task Fix flaky capture retries ^fix-retries
@@ -151,9 +151,9 @@ Bob generates `LINKED FROM` from the source task's `LINKS` line.
 Bob writes `🪢` (U+1FAA2 without VS16), a space, `**LINKS:**` or
 `**LINKED FROM:**`, another space and entries joined by ` • `. Optional
 labels precede outgoing links and follow incoming links in parentheses.
-Empty lists remove the line. Relations neither block nor count as Pomodoro
-Task Links. [Configured labels](configuration.md#relations) can cancel,
-complete or merge the source.
+Empty lists remove the line. Relations neither block tasks nor count as
+Pomodoro Task Links. [Labels](configuration.md#relations) can cancel,
+complete or merge the source, or delay its agent.
 
 Other managed children include `❌ **CANCEL LOG**`,
 `🅰️ **ANSWER:**` ([one answer per question](../questions.md)),
@@ -212,9 +212,9 @@ DST minutes.
 The morning walk visits PRE → GMAIL → NEW → PROJECTS → REVIEW → PENDING → NEXT →
 RECURRING → TICKLER → ROTTEN → POST. Tiers are a review queue, not extra checkboxes.
 
-A dedicated Task Link is a direct child bullet under an open Pomodoro.
-After removing 🍅 markers, only `[[target#^id]]` or `![[target#^id]]` remains.
-Nested notes, mixed prose, Depends-On and Work Log lines never count.
+Today counts direct child bullets under open Pomodoros. After removing 🍅
+markers, the bullet must contain only `[[target#^id]]` or `![[target#^id]]`.
+Deeper bullets, mixed prose, Depends-On and Work Log lines never count.
 
 Contract: [Today](../plan.md#today),
 [Lanes](../plan.md#lanes-next-and-pending),
@@ -231,10 +231,10 @@ tasks, `#hide`, future schedules, `_templates` and `_conflicts`.
   needs input, failed or returned work (default cap 8).
 - Pending (WIP) counts the rest (default cap 10).
 
-Dashboard sections also exclude `dash.md`, Today links and today's snoozes.
-Caps only warn. Both groups keep `[/]` and share `freshness.pending_interval`
-(daily by default). [Freshness](../freshness.md#4-evaluation) lists only due
-tasks. A newer email reply takes precedence over REVIEW.
+Dashboard sections also exclude `dash.md` and tasks linked or snoozed for today.
+Both groups keep `[/]`. Caps only warn. The [morning walk](../freshness.md#4-evaluation)
+includes only due tasks (`freshness.pending_interval`, daily by default).
+A newer email reply takes precedence over REVIEW.
 
 Release (Alt+N) returns In Progress to Ready and offers an optional Work Log
 summary.
@@ -549,14 +549,13 @@ the archive; the archive has `type: "[[done]]"` and a `parent` link back.
 Reciprocal metadata takes precedence over filenames, and unambiguous archive
 pairs follow source renames.
 
-Each eligible area or unfinished project note keeps up to ten eligible task
-blocks with the newest close dates from today and the preceding six days.
-Older blocks, including excess closures within that window, move with their children;
-undated and future-dated blocks stay. `--threshold N` requires at least N
-selected blocks in a note before moving any. Exact copies already archived
-are removed from the source even within the keep window. New archive content
-uses `## YYYY-MM` close-month headings. Links to moved blocks are repaired
-across the vault.
+By [default](configuration.md#archive), each eligible area or unfinished
+project keeps the ten most recent eligible top-level tasks closed today
+or in the preceding six days, or all if fewer qualify. Older and excess
+blocks move with their children under `## YYYY-MM`.
+Undated closures move under `## Undated`. Future-dated blocks stay.
+`--threshold N` requires at least N selected blocks per note. Bob removes
+exact copies already archived and repairs links across the vault.
 
 `bob task restore` moves selected closed blocks back to their bound source
 or an explicit destination. They remain closed unless `--reopen` is supplied.
@@ -565,9 +564,11 @@ Contract: [Task archive and restore](../task-archive.md).
 
 ### Inbox notes
 
-Inbox files are `inbox.md` and area notes whose `parent` links directly
-to it. Capture defaults to `mac_inbox.md`. The picker also marks this
-default route as an inbox, even without area frontmatter.
+Inbox files are the vault's `inbox.md` and area notes whose `parent` resolves
+directly to it. The picker also marks capture's default `mac_inbox.md`
+as an inbox even without area frontmatter. [Move destinations](../task-move.md#refusals-and-placement)
+must be areas or open projects.
+
 Keep tasks default to `gkeep_inbox.md`
 (`gkeep.target`) unless a [`#+name` tag](../gkeep.md#tags) selects an
 area or project. `ready_cap: off` exempts an inbox from the Ready cap.

@@ -73,20 +73,21 @@ Pending counts the rest. To count both, add `review.count` and
 and `also.review` are `null`. Use the Pending count alone in that case.
 The [agent walk](../walks.md#a-agents) can include other checkboxes too.
 
-**Due tasks.** In `bob freshness` schema 18, `queue[].tier` selects the walk
-group. `base_tier` determines the answers and decay rules. For
-`base_tier: "pending"`, the first matching condition wins.
+**Due tasks.** In `bob freshness`, `queue[].tier` selects the review
+group. Answers and decay follow `base_tier`. For `base_tier: "pending"`,
+the first match wins.
 
 | Condition | `tier` | Extra information |
 | --- | --- | --- |
-| Newer email reply | `gmail` | `mail.note` identifies the thread's note |
+| [Newer email reply](../freshness.md#4-evaluation) | `gmail` | `mail.note` identifies the saved thread |
 | Agent waiting for you | `in_review` | `agent` gives `note`, `name`, `group` and `since` |
 | Otherwise | `pending` | Both fields are null |
 
-`agent` is null outside REVIEW and `mail` is null outside GMAIL.
+`agent` is null outside REVIEW. `mail` is null outside GMAIL.
 `counts.in_review_due` and `counts.pending_due` exclude GMAIL.
-In [`bob walks`](../walks.md#a-agents), `in_review` belongs to the `s`
-walk. `agent_walk.counts.review` counts returned work in the `a` walk.
+In [`bob walks`](../walks.md#a-agents), `in_review` belongs to the morning
+walk (`s`). `agent_walk.counts.review` counts tasks with returned work
+in the agent walk (`a`).
 
 ## Period notes
 
@@ -123,10 +124,11 @@ command commits or syncs.
 
 ## Task types and relation labels
 
-`bob types`, `bob relations` and `bob tags` default to `list`. Lists may cache
-vault data except `tags`, which reads configuration only. Describe, hide,
-unhide and color write preference journals. Rename, split and migrate rewrite
-matching content in a verified transaction unless previewed with `-d`.
+`bob types`, `bob relations` and `bob tags` default to `list`. `tags` reads
+configuration only. Other lists may cache vault data. `describe`,
+`hide`, `unhide` and `color` write preference journals. `rename`, `split` and
+`migrate` rewrite matching content in a verified transaction. `-d` previews
+changes. `split -t` only prints a template.
 
 Task type fields include `themes`, `theme_refs`, `added_theme_refs` and `theme_hues`.
 
@@ -139,7 +141,7 @@ Task type fields include `themes`, `theme_refs`, `added_theme_refs` and `theme_h
 | `bob types rename` | `-f json` | `mode`, `changed`, `from`, `to`, `merge`, affected `files` and `entries`, `state`, `color`, `commit`, `sync`, and `warnings` | `schema_version: 1` | [Global rename](../task-types.md#pt10-global-rename) |
 | `bob types split` | `-f json` | template: `mode: "template"`, `theme`, `entries`; preview/write: `mode`, `theme`, `targets` (`new`, `exempt`), `kept`, `unmapped`, `remaining`, `files` with `{line, ref, before, after}`, `commit`, `sync`, and `warnings` | `schema_version: 1` | [Split by entry](../task-types.md#pt11-split-by-entry) |
 | `bob tags list` | `-f json` | `source` (`builtin` or `config`), `tags`, `deprecated`, `bob_owned`, `warnings`; no `ok` | `schema_version: 1` | [Tags](../capture.md#tags) |
-| `bob relations list` | `-f json` | `ok`, `counts`, `labels` with spellings and replacements, `renamed_reappeared`, `warnings`. Optional row fields include `description`, `undescribed`, `cancels_source`, `completes_source`, `merges_source`, `offers_source`, `holds_agent`, `moves_dependents` and `configured`. `-a` includes unused configured labels | `schema_version: 1` | [Relation vocabulary](../task-relations.md#rv7-contracts), [label effects](configuration.md#relations) |
+| `bob relations list` | `-f json` | `ok`, `counts`, `labels` with spellings and replacements, `renamed_reappeared`, `warnings`. Optional row fields include `description`, `undescribed`, `cancels_source`, `completes_source`, `merges_source`, `offers_source`, `holds_agent` and `moves_dependents`. `-a` includes hidden labels and unused effect labels (`configured: true`) | `schema_version: 1` | [Relation vocabulary](../task-relations.md#rv7-contracts), [label effects](configuration.md#relations) |
 | `bob relations describe` | `-f json` | `ok`, `label`, `key`, `description`, `previous_description` when it replaced one, `via`, and `warnings`; errors: `invalid_label`, `invalid_description`, `reserved_label`, `unchanged`, `lock_busy`, `io` | `schema_version: 1` | [Describing a label](../task-relations.md#rv11-describing-a-label) |
 | `bob relations hide`, `bob relations unhide` | `-f json` | `ok`, `hidden` or `unhidden` names, and `via` | `schema_version: 1` | [Relation vocabulary](../task-relations.md#rv7-contracts) |
 | `bob attachments import` | `-f json` | `attachments` (`{source, display, saved, kind (image\|video\|file), reused, embed, size_bytes, sha256}`), `warnings` (`string[]`); errors: `missing`, `not_a_file`, `not_absolute`, `too_many`, `too_large`, `not_synced`, `lock_busy`, `io` | `schema_version: 1` | [Attachment origins](../attachments.md#bob-attachments) |
@@ -147,10 +149,10 @@ Task type fields include `themes`, `theme_refs`, `added_theme_refs` and `theme_h
 | `bob relations rename` | `-f json` | Rename plan: affected files/lines, counts, preferences, `description_note`, `needs_description`, inverse labels, commit/sync, warnings. `-r` adds `reversed`, relation `moves[]`, and `minted_block_ids[]`; task lines are one-based | `schema_version: 1` | [Rename transaction](../task-relations.md#rv8-the-rename-transaction), [Reversing a label](../task-relations.md#rv10-reversing-a-label) |
 | `bob task relate` | `-f json` | Relation changes, pull-in, lifecycle results, errors, additive `planned_paths`/`write_images` (`{path, before_sha256, after_sha256}`, lowercase SHA-256, `null` if missing) | `schema_version: 1` | [Task relate](../task-relations.md#md9-bob-task-relate) |
 
-A [new label without a description](../task-relations.md#rv11-describing-a-label)
-aborts the batch, including dry runs. `bob task relate` exits 1 with
-`error.code: "relation_label_undescribed"` and `error.details.label`.
-[`bob capture`](json-capture.md#relation-labels) exits 2 with top-level `code` and `label`.
+A [missing required description](../task-relations.md#rv11-describing-a-label)
+aborts even dry runs with `relation_label_undescribed`.
+`bob task relate` exits 1 (`error.code`, `error.details.label`).
+[`bob capture`](json-capture.md#relation-labels) exits 2 (`code`, `label`).
 
 ## Tasks, reconciliation, and queries
 
@@ -178,17 +180,17 @@ aborts the batch, including dry runs. `bob task relate` exits 1 with
 
 `bob articles` aliases `bob prose`. `bob nightly` has no JSON flag.
 
-**Merge locations.** In `bob task merge`, `source.line` identifies the original
-task. A [source without a block ID](../task-merge.md#no-id) has `source.key`
-instead of `source.block_id`. Where present, `target.line`, `landing.line`
-(new bullet) and `retired.line` (cancelled source) refer to the final layout.
-A preview lists `planned_paths` in write order and leaves `applied_paths` empty.
+**Merge locations.** `bob task merge` uses one-based lines. `source.line`
+identifies the original task. [Sources without IDs](../task-merge.md#no-id) use
+`source.key` instead of `source.block_id`. Optional `target.line`, `landing.line`
+(new bullet) and `retired.line` (cancelled source) use the final layout.
+Previews list `planned_paths` in write order and leave `applied_paths` empty.
 
 **Reconciliation.** `grouped_task_sections[]` lists changed sections only.
-`next_and_in_progress` totals started tasks. In split sections, `review`,
-`in_progress` and `next` divide that total and name destinations in
-`moved_blocks[]`. In joined sections those counts are null and started
-tasks share the destination `next_and_in_progress`.
+`next_and_in_progress` counts `[*]` and `[/]` tasks. Split sections break
+that total into `review`, `in_progress` and `next`. These are also
+`moved_blocks[].destination` values. Joined sections use null counts for
+all three and one destination, `next_and_in_progress`.
 
 ## Note snapshots
 
@@ -234,24 +236,24 @@ nothing else. Every successful answer of either version has a top-level
 | `bob agents today` | [Picked-up tasks](../agents.md#today-json) |
 | `bob agents accept`, `drop`, `redo` | Human-only actions return `changed`, `state`, and `agent_note`. `accept` adds `task_changed`, and `task_left_open: "gmail"` only when it leaves a [Gmail Task](../agents.md#accept-email) open. `redo` adds `change_request`. |
 
-Requests, `anchor`, `bind` and `refuse` add `queued: true` for
-[pending writes](../agents.md#queued). A [version 2 claim](../vault-git-sync.md#queue-records)
-preserves later edits to the same eligible task. Version 1 can hold the
-claim for review if the request changed.
-
-The [sync marker](../vault-git-sync.md#agent-task-marker) signals incoming
-edits. [`task_changes_state`](../agents.md#task-changes) records delivery
-to the run (`sent`, `read`, `blocked` or `missed`).
-
-In either form of `requests`, each task has an `eligible` boolean.
-`snapshot.reqs[].created_at` appears only for a valid requirement birth minute.
-
-In `agent_note`, `evidence_items[]` holds stored text. `evidence_links[]`
-adds `{index, status, url, label, project}` for Bob-rendered suffixes.
-
-Area and project entries in `parent_chain[]` include
+Each request includes a boolean `eligible`. `snapshot.reqs[].created_at`
+requires a valid creation minute. Area and project entries in
+`parent_chain[]` include
 [`agent_instructions`](../agents.md#agent-instructions)
-(`{state, items[], diagnostics[]}`) only when set.
+(`{state, items[], diagnostics[]}`) when set.
+
+`queued: true` marks [pending writes](../agents.md#queued) on individual
+requests or at top level for `anchor`, `bind` and `refuse`. Manual bindings
+are never queued.
+[Version 2 claims](../vault-git-sync.md#queue-records) preserve later edits
+to the same eligible task. Version 1 may hold changed requests for review.
+
+The [sync marker](../vault-git-sync.md#agent-task-marker) signals incoming edits.
+In `agent_note`, [`task_changes_state`](../agents.md#task-changes) records delivery
+(`sent`, `read`, `blocked` or `missed`) and is null when unset.
+`evidence_items[]` holds stored text. `evidence_links[]` gives
+`{index, status, url, label, project}` for Bob-rendered suffixes,
+indexed from zero.
 
 ### Agent request snapshots
 

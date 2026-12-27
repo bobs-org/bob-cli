@@ -45,7 +45,7 @@ unknown alphabetic options fail. `--` makes `-o` and `--flag` text.
 | [`*query`](#star-picker) | **Picker:** choose a blocked task |
 | [`^route:block-id *note:id`](#star-existing) | Existing owner blocks an existing task |
 | [`~note:block-id`](#tilde-link) | This task links to that task, with an optional label |
-| [~note:block-id\|\|label](#tilde-link) | Hide a one-off label after capture |
+| [~note:block-id\|\|label](#tilde-link) | Hide the label from suggestions after capture |
 | [`~~note:block-id`](#tilde-tilde-link) | That task links to this task, with an optional label |
 | [`^route:block-id ~note:id`](#tilde-existing) | Relate an existing owner |
 | [`!` / `!query`](#bang-picker) | **Picker:** choose a task to complete |
@@ -258,9 +258,11 @@ Contract: [Global destination declaration](../capture.md#global-destination-decl
 
 ### `@route#Section` / `@route#section^id` {#at-route-section}
 
-Matches by prefix or slug, normally appending missing sections as H2s.
-Inserts after the last top-level bullet and its continuation, before subheadings.
-Quotes preserve spelling. A trailing `^id` names the bullet
+Matches a title prefix or slug. Quotes match the whole title regardless
+of case and preserve spelling on creation. Bob appends new H2s.
+Before any subheading, Bob inserts after the last top-level bullet and
+its continuation, or directly below the heading if there are no bullets.
+A trailing `^id` names the bullet
 (`#"Title^lit"` keeps the caret).
 
 ```bash
@@ -272,7 +274,7 @@ Contract: [Section bullets](../capture.md#section-bullets).
 
 ### `@route#` {#at-route-any-section}
 
-Uses the first eligible H2–H6, then falls back to H1. With none, Bob files
+Uses the first eligible H2–H6, falling back to H1. Otherwise Bob files
 above the first heading, after frontmatter. Both forms skip `Tasks`, its
 [status groups](../task-status-hooks.md#status-grouping) and generated catalogs.
 
@@ -745,26 +747,25 @@ Contract: [Relating existing tasks](../capture.md#relating-existing-tasks).
 
 ### `~note:block-id[|"label"]` {#tilde-link}
 
-The captured or selected task stores a LINKS entry pointing to an open or closed task.
-Bob skips mirrors in `done/` and past daily notes. Nested paths use
-`~projects/foo:bar`, spaces use `~"Shopping List":bar`. Quote shell drafts.
+The captured or selected task links to an open or closed task. Bob skips
+the reverse entry in `done/` and the most recent daily note before today.
+Quote shell drafts. Paths allow folders (`~projects/foo:bar`) and spaces
+(`~"Shopping List":bar`).
 
-- `~note:block-id` makes a plain link.
-- `~note:id|see` or `~note:id|"follow-up of"` adds a label. New labels require
-  [descriptions](../task-relations.md#rv11-describing-a-label) even in previews.
-  A missing description only warns for visible labels already used or configured.
-- `~note:block-id||label` skips the description check for that label throughout
-  the draft and hides it from suggestions after success.
+- `~note:id` makes a plain link.
+- `~note:id|see` or `~note:id|"follow-up of"` adds a label.
+  New labels require [descriptions](../task-relations.md#rv11-describing-a-label)
+  even in previews. Undescribed visible labels already used or configured only warn.
+- `~note:id||label` exempts that label throughout the draft and hides it
+  from suggestions after capture.
 
-Three pipes fail. [Configured effects](configuration.md#relations) apply
-even to hidden labels. They can cancel, complete or merge the source.
-Successor offers require the link to exist when Bob parks or completes the target.
+Three pipes fail. Even hidden labels can [cancel, complete or merge](configuration.md#relations)
+the source. Successor offers require an existing link when Bob parks or completes the target.
 
-Pipes must touch the target. In editors,
-[`capture-rewrite --cursor`](../capture.md#bob-capture-rewrite) removes
-intervening spaces or tabs and rewrites `Task =`/`~=`/`~~=` to
-`Task ~`/`~~`/`~`. A trailing `~` flips direction, preserving the label.
-An attached `=` flips only an unlabelled target.
+Pipes must touch the target. [`capture-rewrite --cursor`](../capture.md#bob-capture-rewrite)
+removes intervening spaces or tabs and rewrites `Task =`/`~=`/`~~=` to
+`Task ~`/`~~`/`~` in editors. An attached `~` reverses direction, preserving
+the label. An attached `=` reverses only unlabelled links.
 
 ```bash
 bob capture --dry-run 'Buy seeds ~seedlings:prj||"for project"'
@@ -777,9 +778,8 @@ bob capture --dry-run 'Buy seeds ~seedlings:prj||"for project"'
   🪢 hides "for project" from suggestions (0 links)
 ```
 
-For either direction, an unfinished target needs `relation_target`, a trailing
-pipe or pair needs `relation_label`, and a complete target alone needs
-`dependency_target` (the owner).
+In `capture-parse`, unfinished targets need `relation_target`, trailing pipes
+need `relation_label` and a target alone needs `dependency_target` (the other task).
 
 Contract: [Linking tasks with '~' and '~~'](../capture.md#linking-tasks).
 
@@ -797,8 +797,8 @@ Contract: [Linking tasks with '~' and '~~'](../capture.md#linking-tasks).
 
 ### `^route:block-id ~note:id` {#tilde-existing}
 
-Names an existing owner without a Pomodoro link. Either token can come
-first. `~~` reverses direction.
+Links two existing tasks without a Pomodoro link. Either order works.
+`~~` reverses direction.
 
 ```bash
 bob capture '^bob:fix-retries ~sase:retry-design'
@@ -1369,11 +1369,10 @@ targets  @work+one · @work+two
 
 ### `>` transfer {#transfer}
 
-Quote drafts to prevent shell redirection. Moves preserve tasks.
-Merges copy contents and cancel sources. For [readings](../task-merge.md#readings),
-sections, records and notebooks receive links and the tasks stay intact.
-Sources need block IDs.
-[`bob task merge`](../task-merge.md#no-id) also accepts keys for note destinations.
+Quote `>` drafts to prevent shell redirection. Moves preserve tasks.
+Merges copy content and cancel sources. Sections, records and notebooks
+receive links for [reading tasks](../task-merge.md#readings), leaving them intact.
+`>` requires source IDs. [`bob task merge`](../task-merge.md#no-id) accepts keys for note destinations.
 
 ```bash
 bob capture --dry-run '@inbox+bench @work+pgdump > @db'

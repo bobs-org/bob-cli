@@ -82,7 +82,7 @@ record notes: its **value is written into the vault**
   (blue, orange, aqua, yellow, magenta, green, violet or red). Optional
   `hosts`, `key` (unique letter from the name) and `gateway_url` (string).
   `hosts` lists its other [hostnames](../agents.md#machine-hosts); none may be shared.
-  The writer must be listed and appears first in the menu. Only listed
+  A configured writer must be listed and appears first in the menu. Only listed
   machines touch the [agent task marker](../vault-git-sync.md#agent-task-marker) during sync.
 - Dispatch errors include `config_invalid`, `not_writer` (unset writer or
   unauthorized host) and `wrong_machine` (another host owns the request).
@@ -194,10 +194,10 @@ Blank, non-string, or duplicate entries are `plugins.sync` errors; `plugins` mus
 
 ### `plan`
 
-Caps only warn. Invalid `plan` settings normally exit 2 in `bob plan` and
-`bob ready`. Other commands warn and use defaults. An invalid
-`split_lane_sections` fails only `bob plan`. Writers warn and preserve the
-layout and other settings.
+Caps report excess. `bob ready --check` exits 3 for crowded notes.
+Invalid settings normally cause exit 2 in `bob plan` and `bob ready`.
+Invalid `split_lane_sections` fails only `bob plan`. Writers warn and
+preserve the layout.
 
 | Key | Type | Default | Effect |
 | --- | --- | --- | --- |
@@ -206,12 +206,12 @@ layout and other settings.
 | `plan.max_pending` | Positive integer | `10` | PENDING (WIP) cap, excluding REVIEW. |
 | `plan.max_ready` | Positive integer | `100` | Dashboard READY backlog cap. |
 | `plan.max_ready_per_note` | Integer, 1–999 | `5` | Ready cap per area or project, overridden by `ready_cap`. |
-| `plan.max_review` | Positive integer | `8` | [REVIEW](../plan.md#the-review-lane) cap for In Progress tasks with a waiting agent. |
-| `plan.link_unblocked` | Boolean | `true` | Offer recovered dependents after a managed close. `false` disables only the offer. |
+| `plan.max_review` | Positive integer | `8` | [REVIEW](../plan.md#the-review-lane) cap for In Progress tasks whose agent awaits you. |
+| `plan.link_unblocked` | Boolean | `true` | Offer recovered dependents after a managed close. Recovery still runs when disabled. |
 | `plan.exempt` | List of nonempty strings | `[PLAN]` | Omit exempt names from `theme_names`. Skip links only for wholly exempt Pomodoros. |
 | `plan.split_lane_sections` | Boolean or `null` | Unset | `true` separates [Review, In Progress and Next](../task-status-hooks.md#one-section-or-three). `false` joins them. Unset or `null` preserves each layout. |
 | `plan.inventory_labels` | Sequence of nonempty strings | `[LATER, MISC, NEW FEATURES, SASE]` | Labels that warn as open Task types. |
-| `plan.default_type` | Type name, `off` or `null` | Unset | Fallback after task, reading and note defaults. Unknown names apply with a warning. `off` and `null` disable it. |
+| `plan.default_type` | Type name, `off` or `null` | Unset | Fallback after task, reading and note defaults. Unlisted names apply with a warning. `off` and `null` disable it. |
 | `plan.reading_type` | Type name or `off` | `READ` | Reading task suggestion. `off` disables it. Mutually exclusive with `plan.reading_theme`. |
 
 See [plan configuration contract](../plan.md#config) and
@@ -222,7 +222,7 @@ See [plan configuration contract](../plan.md#config) and
 | Key | Type and range | Default | Effect |
 | --- | --- | --- | --- |
 | `archive.keep_days` | Integer, 1–3650 | `7` | Calendar-day window in which closures may be kept. |
-| `archive.keep_max` | Integer, 1–999 | `10` | Recent roots per note, overridden by `archive_keep: N` or `archive_keep: off`. |
+| `archive.keep_max` | Integer, 1–999 | `10` | Recent closures kept per note. `archive_keep: N` overrides it. `archive_keep: off` keeps all except archived copies. |
 
 Invalid archive settings fail `bob task archive` and its nightly step before
 planning. See [archive contract](../task-archive.md#command).
@@ -272,15 +272,15 @@ See [task dependency links](../task-dependencies.md#14-blocks-lines).
 | `relations.complete_labels` | Label list | `[]` | [Complete the source](../task-relations.md#18-complete-labels) on commit. |
 | `relations.successor_labels` | Label list | `[]` | With `plan.link_unblocked`, [offer sources](../task-relations.md#20-successor-labels) when Bob parks or completes the target. Later links make no offer. |
 | `relations.agent_wait_labels` | Label list | `[]` | [Hold the source's agent](../task-relations.md#24-agent-wait-labels) until the target lands. |
-| `relations.merge_labels` | Label list | `[]` | [Merge the open source](../task-relations.md#21-merge-labels) on commit. Explicit merges use the first label, default `merged into`. |
+| `relations.merge_labels` | Label list | `[]` | [Merge an open source](../task-relations.md#21-merge-labels) on commit. Explicit task and drawer merges use the first label, defaulting to `merged into`. |
 
 Invalid `linked_from_*` values [warn](../task-relations.md#12-kill-switch-outputs-and-warnings)
 and default to `true`. Parked means `[/]` without a Today link.
 
-Matching ignores case, spacing and a trailing colon. Missing or `null` means
-empty; other non-lists do too, and warn. Bob skips invalid entries, combines
-duplicates and drops shared keys with a warning. Only successor and agent wait
-labels may overlap. Bad wait labels stop `bob agents requests`.
+Matching ignores case, spacing and a trailing colon. Missing or `null` lists
+are empty. Other non-lists warn and count as empty. Bob skips invalid entries,
+combines duplicates and drops conflicting keys with a warning. Only successor
+and agent wait labels may overlap. Invalid wait labels stop `bob agents requests`.
 `recurred from`/`recurred to` are reserved. `||` hides suggestions but keeps effects.
 
 Cancel and complete also accept `{label, dependents: free|move}`
@@ -296,13 +296,13 @@ closes fall back to `smart` for invalid values.
 
 ### `freshness`
 
-Intervals are in days. Disabling a lane's daily review leaves its planning cap unchanged.
+Intervals use whole days. Disabling review preserves planning caps.
 
 | Key | Type | Default | Effect |
 | --- | --- | --- | --- |
 | `freshness.interval` | Integer, 1–365 | `7` | Ready task confirmation cadence. |
-| `freshness.pending_interval` | Integer, 1–365, or `false` | `1` | Shared by REVIEW and PENDING (`[/]`). `false` disables both groups. |
-| `freshness.next_interval` | Integer, 1–365, or `false` | `1` | NEXT (`[*]`) cadence. `false` disables this group. |
+| `freshness.pending_interval` | 1–365 days or `false` | `1` | REVIEW and PENDING (`[/]`). `false` skips both during review. |
+| `freshness.next_interval` | 1–365 days or `false` | `1` | NEXT (`[*]`). `false` skips it during review. |
 | `freshness.project_interval` | Integer, 1–365, or `null` | `null` | Explicit cadence for `^prj` tasks; null inherits the existing Ready chain. |
 | `freshness.rotten_daily_budget` | Positive integer or `null` | `null` (off) | Optional daily allowance for Rotten keep decisions; it never hides tasks. |
 | `freshness.decay` | Mapping, `true`, `false`, or `null` | Enabled; 3 keeps | Task-decay settings for repeatedly kept due tasks on each rung. |

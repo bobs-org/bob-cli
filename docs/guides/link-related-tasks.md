@@ -18,7 +18,7 @@ without changing status, avoid
 - `~note:block-id` makes the captured task link to the named task.
 - `~~note:block-id` makes the named task link to the captured task.
 
-For a task marked `^retry-loop` in `service.md`, capture a follow-up.
+Capture a follow-up to `^retry-loop` in `service.md`.
 
 ```bash
 bob capture 'Investigate retry handling ~service:retry-loop'
@@ -30,7 +30,7 @@ Or make that task link to a new one.
 bob capture 'Write the migration note ~~service:retry-loop'
 ```
 
-To link two existing tasks, name the source with `@route+block-id`.
+If `bob.md` has `^retry-investigation`, link from it using `@route+block-id`.
 
 ```bash
 bob capture '@bob+retry-investigation ~service:retry-loop'

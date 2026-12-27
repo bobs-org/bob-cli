@@ -183,11 +183,14 @@ Non-email closes are unaffected.
 These changes skip confirmation.
 
 - **Reopens**, and any write that leaves a task open.
-- **Task merges.** Capture recognizes `merged into` and every configured
-  [merge label](task-relations.md#21-merge-labels) on the source's LINKS
-  line. It also skips a source filed into a note with `📥 merged into`.
-  [Gmail archiving](gmail.md#archive-on-close) follows a task target's
-  status and counts a section filing as a cancellation.
+- **Task merges.** Capture skips confirmation for `merged into` or any
+  configured [merge label](task-relations.md#21-merge-labels) on the task's
+  LINKS line. It also skips confirmation if `📥 merged into` appears anywhere
+  below the task line in its block.
+  [Gmail archiving](gmail.md#archive-on-close) follows the linked task's
+  status and holds the thread if the target cannot be resolved. With no
+  merge link, a direct Cancel Log entry containing `📥 merged into [[`
+  counts as a cancellation.
 - **Automation.** gcal lifecycle and refile closes, and reconcile
   settling off-clock Event Tasks.
 - **Requirement lines.** They are never `#task` lines.
