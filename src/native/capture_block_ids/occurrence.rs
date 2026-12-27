@@ -11,6 +11,7 @@ use super::{
     SUGGESTION_MAX_BYTES,
 };
 use crate::native::{
+    block_links::same_block_id,
     collect_done::BlockIdReservations,
     dataview::{parse_details, TaskFormat},
     task_complete, task_fields,
@@ -33,6 +34,7 @@ pub(crate) fn is_minted_occurrence_id(
 
 /// Carry an authored stem across runs, replacing the old date and any
 /// collision counter. Recompute the word boundary as the counter grows.
+/// The stem keeps its case, so a used ID counts in any case.
 pub(crate) fn mint_occurrence_block_id(
     description: &str,
     existing_id: Option<&str>,
@@ -65,7 +67,7 @@ pub(crate) fn mint_occurrence_block_id(
                 .unwrap_or("task")
         };
         let candidate = format!("{prefix}{suffix}");
-        if !used.contains(candidate.as_str()) {
+        if !used.iter().any(|taken| same_block_id(taken, &candidate)) {
             debug_assert!(super::is_minted_occurrence_id(
                 &candidate,
                 occurrence_date

@@ -13,6 +13,7 @@ use std::{
 use chrono::NaiveDate;
 
 use crate::native::{
+    block_ids_in_use::BlockIdsInUse,
     collect_done::{
         self, append_archive_blocks, archive_frontmatter, archive_wiki_link,
         ensure_source_done_tasks_frontmatter, has_task_tag, leading_indent_len,
@@ -252,8 +253,7 @@ fn transplant_between_archives(
         staged.notes.keys().cloned().collect();
     index_paths.insert(dest_archive.to_path_buf());
     let note_index = NoteIndex::from_paths(index_paths);
-    let dest_used: BTreeSet<String> =
-        transplant::live_block_ids(&dest_base).into_iter().collect();
+    let dest_used = BlockIdsInUse::in_note(&dest_base);
     let (fragments, _renames, id_map) = transplant::rename_fragments(
         std::slice::from_ref(&located.fragment),
         dest_archive,

@@ -323,7 +323,12 @@ fn agent_todos(
             // Another ID may be generated on the next run, but an anchor
             // the bullet already had is its author's.
             let name = if task.anchor_reused {
-                format!("{source} ^{}", task.block_id)
+                let anchor = plan
+                    .renamed_block_ids
+                    .iter()
+                    .find(|rename| rename.new_block_id == task.block_id)
+                    .map_or(&task.block_id, |rename| &rename.old_block_id);
+                format!("{source} ^{anchor}")
             } else {
                 source.clone()
             };
@@ -891,6 +896,14 @@ fn print_report(report: &Report) {
                 task.title, task.block_id, task.path, task.line
             );
         }
+        for rename in &plan.renamed_block_ids {
+            println!(
+                "  ↻ ^{} is now ^{} in {}",
+                rename.old_block_id,
+                rename.new_block_id,
+                confirm::slashes(&rename.path)
+            );
+        }
         if !report.dry_run && !report.applied.is_empty() {
             println!(
                 "\nApplied {} file(s): {}",
@@ -923,7 +936,8 @@ fn json_document(report: &Report) -> Value {
         "clamped":plan.clamped.map(|(requested,split)|json!({"requested":requested,"split":split})),
     })]).unwrap_or_default();
     let repaired: Vec<Value> = report.plan.as_ref().map(|plan|plan.repaired_files.iter().map(|file|json!({"path":file.path,"link_count":file.link_count,"dependency_token_count":file.dependency_token_count})).collect()).unwrap_or_default();
-    let mut document = json!({"schema_version":1,"ok":report.error.is_none(),"dry_run":report.dry_run,"candidates":report.candidates,"splits":splits,"warnings":[],"repaired_files":repaired,"git":{"mode":report.mode,"pre_sync":report.pre_sync,"commit":report.commit.as_ref().map(|commit|json!({"sha":commit.sha,"subject":commit.subject,"paths":commit.paths})),"post_sync":report.post_sync},"applied_paths":report.applied,"deferred_paths":report.deferred,"recovery_directory":report.recovery,"error":report.error.as_ref().map(|(stage,code,message)|json!({"stage":stage,"code":code,"message":message,"hint":null}))});
+    let renamed: Vec<Value> = report.plan.as_ref().map(|plan|plan.renamed_block_ids.iter().map(|item|json!({"destination_path":item.path,"old_block_id":item.old_block_id,"new_block_id":item.new_block_id})).collect()).unwrap_or_default();
+    let mut document = json!({"schema_version":1,"ok":report.error.is_none(),"dry_run":report.dry_run,"candidates":report.candidates,"splits":splits,"warnings":[],"renamed_block_ids":renamed,"repaired_files":repaired,"git":{"mode":report.mode,"pre_sync":report.pre_sync,"commit":report.commit.as_ref().map(|commit|json!({"sha":commit.sha,"subject":commit.subject,"paths":commit.paths})),"post_sync":report.post_sync},"applied_paths":report.applied,"deferred_paths":report.deferred,"recovery_directory":report.recovery,"error":report.error.as_ref().map(|(stage,code,message)|json!({"stage":stage,"code":code,"message":message,"hint":null}))});
     if let Some(todos) = &report.agent_todo {
         document["agent_todo"] = json!(todos);
     }

@@ -5,7 +5,10 @@ use serde_json::{json, Value};
 use super::plan::{
     plan_task_split, SplitRequest, SplitSelection, SplitSettings,
 };
-use crate::native::{note_tasks, task_fields, task_move::VaultSnapshot};
+use crate::native::{
+    block_ids_in_use::BlockIdsInUse, note_tasks, task_fields,
+    task_move::VaultSnapshot,
+};
 
 #[test]
 fn split_conformance_vectors_match_byte_for_byte() {
@@ -75,6 +78,15 @@ fn split_conformance_vectors_match_byte_for_byte() {
                 let tasks =
                     plan.tasks.iter().map(vector_task).collect::<Vec<_>>();
                 assert_eq!(json!(tasks), case["expect"]["tasks"], "{id} tasks");
+                assert_eq!(
+                    renamed_ids(&plan),
+                    case["expect"]
+                        .get("renamed_block_ids")
+                        .cloned()
+                        .unwrap_or_else(|| json!([])),
+                    "{id} renamed block IDs"
+                );
+                assert_new_ids_are_unique(&plan, id);
                 if let Some(stubs) = case["expect"].get("stubs") {
                     let actual = plan
                         .stubs
@@ -243,6 +255,30 @@ fn split_leaves_a_warning_row_but_takes_the_same_text_from_a_drawer() {
     assert_eq!(error.code, "split_managed_line");
     let split = plan(SplitSelection::Cursor { line: 5 }).expect("a note");
     assert_eq!(split.tasks[0].title, "⚠️ AGENT: ask who owns this");
+}
+
+fn renamed_ids(plan: &super::plan::SplitPlan) -> Value {
+    let renames = plan.renamed_block_ids.iter().map(|rename| {
+        json!({
+            "destination_path": rename.path,
+            "old_block_id": rename.old_block_id,
+            "new_block_id": rename.new_block_id,
+        })
+    });
+    Value::Array(renames.collect())
+}
+
+/// No row a split wrote ends in an ID another row of its note ends in.
+fn assert_new_ids_are_unique(plan: &super::plan::SplitPlan, id: &str) {
+    for task in &plan.tasks {
+        let note = post(plan, &task.path);
+        let written = task.line - 1..=task.line - 1 + task.child_lines;
+        assert_eq!(
+            BlockIdsInUse::in_note(note).duplicate_in(&written),
+            None,
+            "{id}: {note}"
+        );
+    }
 }
 
 /// A planned task as the vectors pin it. Carried requirements add their

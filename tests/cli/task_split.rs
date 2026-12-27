@@ -92,3 +92,125 @@ fn split_preview_and_commit_agree_on_agent_request_refusal() {
         assert_eq!(fs::read_to_string(vault.join("db.md")).unwrap(), before);
     }
 }
+
+/// The root note already uses both IDs, so the new task and its note take
+/// free names there, and a link in a third note still opens the same rows.
+#[test]
+fn split_into_a_note_that_uses_the_ids_renames_them_and_repairs_links() {
+    let temp = TempDir::new("bob-task-split-renames");
+    let vault = temp.path().join("vault");
+    let day = vault.join("2026/20261214.md");
+    let launch = vault.join("projects/launch.md");
+    let third = vault.join("third.md");
+    write_file(
+        &day,
+        concat!(
+            "- [ ] #task Deploy [created:: 2026-12-14] [root:: projects/launch] ^deploy\n",
+            "  - [ ] Backups are current ^first-req\n",
+            "    - Check the bucket ^bucket\n",
+        ),
+    );
+    write_file(
+        &launch,
+        concat!(
+            "# Launch\n\n## Tasks\n",
+            "- [ ] #task Older [created:: 2026-12-01] ^First-Req\n",
+            "  - Older bucket ^bucket\n",
+        ),
+    );
+    write_file(
+        &third,
+        "[[2026/20261214#^first-req]] [[2026/20261214#^bucket]] [[projects/launch#^bucket]]\n",
+    );
+    let args = ["-o", "-f", "json", "2026/20261214:deploy", "-n", "1"];
+    let preview = run(&temp, &vault, &[&["-d"][..], &args].concat());
+    let live = run(&temp, &vault, &args);
+    for output in [&preview, &live] {
+        let json: serde_json::Value =
+            serde_json::from_str(stdout(output).trim()).expect("split JSON");
+        assert_eq!(
+            json["renamed_block_ids"],
+            serde_json::json!([
+                {
+                    "destination_path": "projects/launch.md",
+                    "old_block_id": "first-req",
+                    "new_block_id": "first-req-1",
+                },
+                {
+                    "destination_path": "projects/launch.md",
+                    "old_block_id": "bucket",
+                    "new_block_id": "bucket-1",
+                },
+            ]),
+            "{json}"
+        );
+        assert_eq!(json["splits"][0]["tasks"][0]["block_id"], "first-req-1");
+    }
+    let read = |path: &Path| fs::read_to_string(path).expect("read note");
+    assert!(
+        read(&day).ends_with(
+            "  - [>] [[projects/launch#^first-req-1|Backups are current]]\n"
+        ),
+        "{}",
+        read(&day)
+    );
+    let after = read(&launch);
+    for (id, row) in [
+        ("^First-Req", "Older"),
+        ("^first-req-1", "Backups are current"),
+        ("^bucket", "Older bucket"),
+        ("^bucket-1", "Check the bucket"),
+    ] {
+        let rows: Vec<&str> = after
+            .lines()
+            .filter(|line| line.ends_with(&format!(" {id}")))
+            .collect();
+        assert_eq!(rows.len(), 1, "{id}: {after}");
+        assert!(rows[0].contains(row), "{id}: {after}");
+    }
+    assert_eq!(
+        read(&third),
+        "[[projects/launch#^first-req-1]] [[projects/launch#^bucket-1]] [[projects/launch#^bucket]]\n"
+    );
+}
+
+#[test]
+fn split_names_a_rename_and_refuses_a_repeated_id() {
+    let temp = TempDir::new("bob-task-split-rename-lines");
+    let vault = temp.path().join("vault");
+    let before = concat!(
+        "- [ ] #task Deploy [created:: 2026-12-14] [root:: launch] ^deploy\n",
+        "  - Ping Alice ^ping\n",
+        "  - Ping Bob ^dup\n",
+        "  - Ping Eve ^Dup\n",
+    );
+    write_file(&vault.join("2026/20261214.md"), before);
+    write_file(&vault.join("launch.md"), "## Tasks\n- [ ] #task A ^ping\n");
+    let output = run(
+        &temp,
+        &vault,
+        &["-d", "2026/20261214:deploy", "-m", "Alice"],
+    );
+    let text = stdout(&output);
+    assert!(
+        text.contains("\n  ↻ ^ping is now ^ping-1 in launch.md\n"),
+        "{text}"
+    );
+
+    let args = ["-o", "-f", "json", "2026/20261214:deploy", "-m", "Bob"];
+    let output = split_command(&temp, &vault, &args)
+        .output()
+        .expect("run bob task split");
+    assert_eq!(output.status.code(), Some(1), "{}", format_output(&output));
+    let json: serde_json::Value =
+        serde_json::from_str(stdout(&output).trim()).expect("split JSON");
+    assert_eq!(json["error"]["code"], "split_duplicate_id", "{json}");
+    assert_eq!(
+        json["error"]["message"],
+        "Lines 3 and 4 end in ^dup and ^Dup, the same ID to Obsidian — rename one first"
+    );
+    assert_eq!(
+        fs::read_to_string(vault.join("2026/20261214.md")).unwrap(),
+        before
+    );
+}

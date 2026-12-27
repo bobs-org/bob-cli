@@ -1879,17 +1879,22 @@ fn capture_project_note_moves_return_typed_eligibility_and_collision_refusals()
         "  - [ ] #task Notes ^notes\n",
     );
     write_file(&source, source_before);
-    let output = project_note_move_capture(
-        &vault,
-        "Project @cash^x@\n- ^call-ms\n- New notes ^notes\n",
-        true,
-        None,
-    );
-    assert!(!output.status.success(), "{}", format_output(&output));
-    let json: serde_json::Value =
-        serde_json::from_str(stdout(&output).trim()).expect("error JSON");
-    assert_eq!(json["code"], "move_task_id_collision", "{json}");
-    assert!(json["error"].as_str().unwrap().contains("^notes"), "{json}");
+    // Obsidian reads `^notes` and `^Notes` as one ID, and so does the check.
+    for authored in ["notes", "Notes"] {
+        let output = project_note_move_capture(
+            &vault,
+            &format!("Project @cash^x@\n- ^call-ms\n- New notes ^{authored}\n"),
+            true,
+            None,
+        );
+        assert!(!output.status.success(), "{}", format_output(&output));
+        let json: serde_json::Value =
+            serde_json::from_str(stdout(&output).trim()).expect("error JSON");
+        assert_eq!(json["code"], "move_task_id_collision", "{json}");
+        let message = json["error"].as_str().unwrap();
+        assert!(message.contains("`^notes` under moved"), "{json}");
+        assert!(message.contains("on line "), "{json}");
+    }
     assert_eq!(fs::read_to_string(&source).unwrap(), source_before);
     assert!(!vault.join("cash_x.md").exists());
 }

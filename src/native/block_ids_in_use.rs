@@ -1,0 +1,173 @@
+//! The one "is this block ID taken?" check for writers that carry rows
+//! between places: move, archive, and split.
+//!
+//! An ID is in use when any live row of the note ends in it, ignoring case,
+//! because Obsidian opens `[[note#^QA]]` and `[[note#^qa]]` as one link.
+//! Frontmatter, code fences, and multiline comments are not live. A quoted
+//! row is, since a link opens it too.
+
+use std::{collections::BTreeMap, ops::RangeInclusive};
+
+use super::task_move::transplant::live_block_id_rows;
+
+/// One live row that ends in a block ID.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BlockIdRow {
+    /// The ID as the row spells it.
+    pub(crate) id: String,
+    /// Zero-based line.
+    pub(crate) line: usize,
+}
+
+/// Every block ID a note uses, folded to lower case, with its rows. An ID
+/// that is claimed before its row is written has no row yet.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct BlockIdsInUse {
+    rows_by_id: BTreeMap<String, Vec<BlockIdRow>>,
+}
+
+fn fold(id: &str) -> String {
+    id.to_ascii_lowercase()
+}
+
+impl BlockIdsInUse {
+    pub(crate) fn in_note(contents: &str) -> Self {
+        let mut in_use = Self::default();
+        for (line, id) in live_block_id_rows(contents) {
+            in_use.add_row(&id, line);
+        }
+        in_use
+    }
+
+    /// Record that the row at `line` ends in `id`.
+    pub(crate) fn add_row(&mut self, id: &str, line: usize) {
+        let rows = self.rows_by_id.entry(fold(id)).or_default();
+        if rows.iter().all(|row| row.line != line) {
+            rows.push(BlockIdRow {
+                id: id.to_string(),
+                line,
+            });
+        }
+    }
+
+    /// Take `id` for a row that is not written yet.
+    pub(crate) fn claim(&mut self, id: &str) {
+        self.rows_by_id.entry(fold(id)).or_default();
+    }
+
+    pub(crate) fn contains(&self, id: &str) -> bool {
+        self.rows_by_id.contains_key(&fold(id))
+    }
+
+    /// Every ID in use, in lower case, which is how Bob mints new ones.
+    pub(crate) fn folded_ids(&self) -> impl Iterator<Item = &str> {
+        self.rows_by_id.keys().map(String::as_str)
+    }
+
+    /// The IDs of the rows in `ranges`, as spelled.
+    pub(crate) fn ids_in<'a>(
+        &'a self,
+        ranges: &'a [RangeInclusive<usize>],
+    ) -> impl Iterator<Item = &'a str> {
+        self.rows_by_id
+            .values()
+            .flatten()
+            .filter(|row| ranges.iter().any(|range| range.contains(&row.line)))
+            .map(|row| row.id.as_str())
+    }
+
+    /// The first row in `lines` whose ID another row of the note also ends
+    /// in, together with that other row.
+    pub(crate) fn duplicate_in(
+        &self,
+        lines: &RangeInclusive<usize>,
+    ) -> Option<(&BlockIdRow, &BlockIdRow)> {
+        self.rows_by_id
+            .values()
+            .filter_map(|rows| {
+                let row = rows.iter().find(|row| lines.contains(&row.line))?;
+                let other = rows.iter().find(|other| *other != row)?;
+                Some((row, other))
+            })
+            .min_by_key(|(row, _)| row.line)
+    }
+}
+
+/// IDs that have no rows to point at, such as those of a note being built.
+impl<S: AsRef<str>> FromIterator<S> for BlockIdsInUse {
+    fn from_iter<I: IntoIterator<Item = S>>(ids: I) -> Self {
+        let mut in_use = Self::default();
+        in_use.extend(ids);
+        in_use
+    }
+}
+
+impl<S: AsRef<str>> Extend<S> for BlockIdsInUse {
+    fn extend<I: IntoIterator<Item = S>>(&mut self, ids: I) {
+        for id in ids {
+            self.claim(id.as_ref());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(id: &str, line: usize) -> BlockIdRow {
+        BlockIdRow {
+            id: id.to_string(),
+            line,
+        }
+    }
+
+    #[test]
+    fn only_live_rows_put_an_id_in_use() {
+        let in_use = BlockIdsInUse::in_note(concat!(
+            "---\n",
+            "summary: about ^yaml\n",
+            "---\n",
+            "- [ ] #task Test it ^QA\n",
+            "  - a note ^note\n",
+            "    ```text\n",
+            "    - an example ^fenced\n",
+            "    ```\n",
+            "> a quote ^quoted\n",
+            "%%\n",
+            "- hidden ^comment\n",
+            "%%\n",
+            "- mid ^middle line\n",
+        ));
+        assert_eq!(
+            in_use.folded_ids().collect::<Vec<_>>(),
+            ["note", "qa", "quoted"]
+        );
+        assert!(in_use.contains("qa") && in_use.contains("Qa"));
+        assert!(!in_use.contains("fenced"));
+    }
+
+    #[test]
+    fn a_duplicate_names_the_row_in_range_first_and_ignores_case() {
+        let in_use = BlockIdsInUse::in_note(
+            "- a ^Docs\n- b ^same\n- c ^docs\n- d ^same\n- e ^alone\n",
+        );
+        assert_eq!(
+            in_use.duplicate_in(&(2..=4)),
+            Some((&row("docs", 2), &row("Docs", 0)))
+        );
+        assert_eq!(
+            in_use.duplicate_in(&(1..=3)),
+            Some((&row("same", 1), &row("same", 3)))
+        );
+        assert_eq!(in_use.duplicate_in(&(4..=4)), None);
+    }
+
+    #[test]
+    fn a_claimed_id_is_taken_without_being_a_duplicate() {
+        let mut in_use = BlockIdsInUse::in_note("- a ^docs\n");
+        in_use.claim("DOCS");
+        in_use.claim("New");
+        assert!(in_use.contains("new"));
+        assert_eq!(in_use.duplicate_in(&(0..=0)), None);
+    }
+}

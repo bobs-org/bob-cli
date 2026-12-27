@@ -292,6 +292,36 @@
         "closed_contains": ["⚠️ AGENT: busy · wait", "a note"],
         "kept_notes": 1
       }
+    },
+    {
+      "name": "a reset copy drops every row's ID and keeps line breaks",
+      "contents": "- [ ] #task Review [repeat:: every week] [due:: 2026-12-16] ^review\n\t- [ ] Clear the inbox [created_at:: 2026-12-10T09:00] ^inbox\n\t\t- Start with receipts ^receipts\n\t\t\t```text\n\t\t\t- an example ^example\n\t\t\t```\n\t\t- [-] Skim newsletters ^skim\n\t- [ ] Plan the week ^plan\n\t\t- Use the board ^board\n",
+      "auto_link": "off",
+      "used_ids": ["review", "inbox", "receipts", "skim", "plan", "board"],
+      "expect": {
+        "contains": [
+          "\t- [ ] Clear the inbox\n\t\t- Start with receipts\n\t\t\t```text\n\t\t\t- an example ^example\n\t\t\t```\n\t\t- [ ] Skim newsletters\n\t- [ ] Plan the week ^plan\n\t\t- Use the board ^board\n- [x] #task Review",
+          "\t- [ ] Clear the inbox [created_at:: 2026-12-10T09:00] ^inbox\n\t\t- Start with receipts ^receipts\n\t\t\t```text\n\t\t\t- an example ^example\n\t\t\t```\n\t\t- [-] Skim newsletters ^skim\n"
+        ],
+        "moved_requirements": 3,
+        "reset_requirements": 2,
+        "kept_stubs": 1
+      }
+    },
+    {
+      "name": "a reset copy keeps CRLF line breaks",
+      "contents": "- [ ] #task Review [repeat:: every week] [due:: 2026-12-16] ^review\r\n\t- [ ] Clear the inbox [created_at:: 2026-12-10T09:00] ^inbox\r\n\t\t- Start with receipts ^receipts\r\n\t\t\t```text\r\n\t\t\t- an example ^example\r\n\t\t\t```\r\n\t\t- [-] Skim newsletters ^skim\r\n\t- [ ] Plan the week ^plan\r\n\t\t- Use the board ^board\r\n",
+      "auto_link": "off",
+      "used_ids": ["review", "inbox", "receipts", "skim", "plan", "board"],
+      "expect": {
+        "contains": [
+          "\t- [ ] Clear the inbox\r\n\t\t- Start with receipts\r\n\t\t\t```text\r\n\t\t\t- an example ^example\r\n\t\t\t```\r\n\t\t- [ ] Skim newsletters\r\n\t- [ ] Plan the week ^plan\r\n\t\t- Use the board ^board\r\n- [x] #task Review",
+          "\t- [ ] Clear the inbox [created_at:: 2026-12-10T09:00] ^inbox\r\n\t\t- Start with receipts ^receipts\r\n\t\t\t```text\r\n\t\t\t- an example ^example\r\n\t\t\t```\r\n\t\t- [-] Skim newsletters ^skim\r\n"
+        ],
+        "moved_requirements": 3,
+        "reset_requirements": 2,
+        "kept_stubs": 1
+      }
     }
   ]
 }

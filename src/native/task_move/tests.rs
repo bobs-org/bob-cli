@@ -827,6 +827,37 @@ fn collision_chain_renames_incoming_x_without_stealing_x_minus_one() {
 }
 
 #[test]
+fn ids_that_differ_only_in_case_collide() {
+    let source =
+        area("\n## Tasks\n\n- [ ] #task Incoming ^qa\n  - child ^Notes\n");
+    let dest = area(
+        "\n## Tasks\n\n- [ ] #task Existing ^QA\n  - child ^notes\n  - spare ^QA-1\n",
+    );
+    let result = plan(
+        &[
+            ("src.md", source.as_str()),
+            ("dest.md", dest.as_str()),
+            ("links.md", "See [[src#^qa]] and [[src#^Notes]]\n"),
+        ],
+        "src",
+        "dest",
+        vec![block("qa")],
+    );
+    let renames: Vec<_> = result
+        .renamed_block_ids
+        .iter()
+        .map(|item| (item.old_block_id.as_str(), item.new_block_id.as_str()))
+        .collect();
+    assert_eq!(renames, [("qa", "qa-2"), ("Notes", "Notes-1")]);
+    let dest_post = post(&result, "dest.md");
+    assert!(dest_post.contains("Incoming ^qa-2\n  - child ^Notes-1\n"));
+    assert_eq!(
+        post(&result, "links.md"),
+        "See [[dest#^qa-2]] and [[dest#^Notes-1]]\n"
+    );
+}
+
+#[test]
 fn nested_paths_encode_dependency_ids_and_leave_unresolved_links() {
     let source = area(
         "
@@ -1765,18 +1796,23 @@ fn capture_slots_place_moves_in_draft_order_and_report_exact_landings() {
 #[test]
 fn capture_move_refuses_destination_block_id_collisions() {
     let source = area("\n## Tasks\n- [ ] #task Incoming ^same\n");
-    let dest = project("wip", "\n## Tasks\n- [ ] #task Existing ^same\n");
     let mut request = request("source", "dest", vec![block("same")]);
     request.id_collision = IdCollisionPolicy::Refuse;
-    let error = plan_with_defaults(
-        &snap(&[("source.md", &source), ("dest.md", &dest)]),
-        &request,
-    )
-    .expect_err("collision should refuse");
-    assert!(matches!(
-        error,
-        PlanError::BlockIdCollision { ref block_id, .. } if block_id == "same"
-    ));
+    for existing in ["same", "Same"] {
+        let dest = project(
+            "wip",
+            &format!("\n## Tasks\n- [ ] #task Existing ^{existing}\n"),
+        );
+        let error = plan_with_defaults(
+            &snap(&[("source.md", &source), ("dest.md", &dest)]),
+            &request,
+        )
+        .expect_err("collision should refuse");
+        assert!(matches!(
+            error,
+            PlanError::BlockIdCollision { ref block_id, .. } if block_id == "same"
+        ));
+    }
 }
 
 #[test]

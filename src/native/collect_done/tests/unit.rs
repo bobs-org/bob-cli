@@ -402,6 +402,28 @@ type: \"[[done]]\"
 }
 
 #[test]
+fn an_archived_id_that_differs_only_in_case_is_taken() {
+    let vault = TempDir::new("bob-cli-collect-done-id-case");
+    write_file(
+        &vault.path().join("obsidian.md"),
+        &with_test_close_dates("- [x] new #task ^dup\n"),
+    );
+    write_file(
+        &vault.path().join("done/obsidian_done.md"),
+        "---\nparent: \"[[obsidian]]\"\ntype: \"[[done]]\"\n---\n\n- [x] old #task ^Dup\n",
+    );
+
+    let plan = build_collection_plan(vault.path(), 1).expect("build plan");
+
+    assert_eq!(plan.moved_block_id_rename_count(), 1);
+    assert!(plan.files[0]
+        .archive_contents
+        .as_deref()
+        .expect("archive contents")
+        .contains("- [x] new #task [completion:: 2000-01-01] ^dup-1\n"));
+}
+
+#[test]
 fn block_id_suffix_selection_preserves_distinct_moved_ids() {
     let vault = TempDir::new("bob-cli-collect-done-preserve-distinct-id");
     write_file(

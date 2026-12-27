@@ -17,7 +17,7 @@ use crate::native::{
     capture_block_ids::{is_minted_occurrence_id, mint_occurrence_block_id},
     capture_schedule_log,
     capture_task_toggle::child_block_end_line,
-    collect_done::block_id_occurrences_in_text,
+    collect_done::{block_id_occurrences_in_text, split_line_ending},
     config::AutoLink,
     dataview::{parse_details, TaskFormat},
     freshness::state::checklist_from_tags,
@@ -30,6 +30,7 @@ use crate::native::{
     task_dependencies::blocks::{direct_child_lines, is_cancel_log},
     task_fields::format_calendar_date,
     task_log_stamp,
+    task_move::transplant::live_block_id_rows,
     task_recur::rule::{
         next_dates, normalize_rule_text, parse_rule, RuleError, TaskDates,
     },
@@ -306,6 +307,10 @@ pub(crate) fn plan_recurring_close(
     let mut moved_children: BTreeMap<Zone, Vec<Vec<String>>> = BTreeMap::new();
     let mut remove_ranges = Vec::<(usize, usize)>::new();
     let raw_lines = raw_lines(input.contents, &lines);
+    let id_lines: BTreeSet<usize> = live_block_id_rows(input.contents)
+        .into_iter()
+        .map(|(line, _)| line)
+        .collect();
 
     for child in &block.children {
         if child.line >= lines.len() {
@@ -353,7 +358,7 @@ pub(crate) fn plan_recurring_close(
                         remove_ranges.push((child.line, child.end));
                     } else {
                         let (copy, reset, once_count) = reset_req_branch(
-                            &raw, child.line, root, &branch, &lines,
+                            &raw, child.line, &branch, &lines, &id_lines,
                         );
                         summary.reset_requirements += reset;
                         summary.kept_once += once_count;
@@ -1347,14 +1352,27 @@ fn plan_linked_from_mirror(
     }
 }
 
+/// Copy a branch that stays behind as the record, with its requirements
+/// open again. The closed occurrence keeps every row's ID, so the copy drops
+/// them all: `id_lines` are the note's live lines that end in one.
 fn reset_req_branch(
     raw: &[String],
     base_line: usize,
-    root: &ReqNode,
     branch: &[&ReqNode],
     lines: &[crate::native::capture::LineSpan<'_>],
+    id_lines: &BTreeSet<usize>,
 ) -> (Vec<String>, usize, usize) {
     let mut output = raw.to_vec();
+    for absolute in id_lines.range(base_line..base_line + raw.len()) {
+        let line = &mut output[absolute - base_line];
+        let kept = strip_trailing_id(line);
+        // A row that held only the ID goes with it.
+        *line = if kept.trim().is_empty() {
+            String::new()
+        } else {
+            kept
+        };
+    }
     let excluded = branch
         .iter()
         .filter(|node| has_tag(lines[node.line_index].text, "#once"))
@@ -1374,7 +1392,8 @@ fn reset_req_branch(
             let replacement = set_checkbox(line, ' ');
             *line = replacement;
             *line = remove_field(line, "created_at");
-            *line = remove_trailing_id(line);
+            // An ID that stood before the field is at the end now.
+            *line = strip_trailing_id(line);
         }
     }
     for (start, end) in excluded {
@@ -1386,7 +1405,6 @@ fn reset_req_branch(
             }
         }
     }
-    let _ = root;
     (output, reset, once)
 }
 
@@ -1446,17 +1464,15 @@ fn remove_field(line: &str, key: &str) -> String {
     crate::native::projects::edits::remove_all_inline_fields(line, key)
 }
 
+/// `line` without its trailing block ID. A raw line keeps its line ending.
 fn strip_trailing_id(line: &str) -> String {
-    let occurrences = block_id_occurrences_in_text(line);
+    let (content, ending) = split_line_ending(line);
+    let occurrences = block_id_occurrences_in_text(content);
     let Some(id) = occurrences.first() else {
         return line.to_string();
     };
-    let from = line[..id.start.saturating_sub(1)].trim_end().len();
-    line[..from].to_string()
-}
-
-fn remove_trailing_id(line: &str) -> String {
-    strip_trailing_id(line)
+    let kept = content[..id.start.saturating_sub(1)].trim_end();
+    format!("{kept}{ending}")
 }
 
 fn block_id(line: &str) -> Option<String> {
@@ -1629,7 +1645,7 @@ fn refusal(kind: RecurRefusalKind, message: impl Into<String>) -> RecurRefusal {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::task_status_hooks;
+    use crate::native::{block_ids_in_use::BlockIdsInUse, task_status_hooks};
     use chrono::{NaiveDate, NaiveDateTime};
 
     fn settings() -> TasksSettings {
@@ -1767,6 +1783,55 @@ mod tests {
         assert!(closed.contains("[-] Dropped"), "{closed}");
         assert_eq!(result.summary.reset_requirements, 2);
         assert_eq!(result.summary.kept_once, 1);
+    }
+
+    /// The dropped step makes the first branch a reset copy, and the second
+    /// branch moves as it is.
+    #[test]
+    fn a_reset_copy_drops_every_row_id_and_keeps_its_line_breaks() {
+        let contents = concat!(
+            "- [ ] #task Review [repeat:: every week] [due:: 2026-12-16] ^review\n",
+            "\t- [ ] Clear the inbox [created_at:: 2026-12-10T09:00] ^inbox\n",
+            "\t\t- Start with receipts ^receipts\n",
+            "\t\t\t```text\n",
+            "\t\t\t- an example ^example\n",
+            "\t\t\t```\n",
+            "\t\t- [-] Skim newsletters ^skim\n",
+            "\t\t- [ ] File the rest ^rest [created_at:: 2026-12-10T09:00]\n",
+            "\t\t^inbox-block\n",
+            "\t- [ ] Plan the week ^plan\n",
+            "\t\t- Use the board ^board\n",
+        );
+        let spawned = concat!(
+            "\t- [ ] Clear the inbox\n",
+            "\t\t- Start with receipts\n",
+            "\t\t\t```text\n",
+            "\t\t\t- an example ^example\n",
+            "\t\t\t```\n",
+            "\t\t- [ ] Skim newsletters\n",
+            "\t\t- [ ] File the rest\n",
+            "\t- [ ] Plan the week ^plan\n",
+            "\t\t- Use the board ^board\n",
+        );
+        let kept = contents
+            .split_once('\n')
+            .and_then(|(_, rows)| rows.split_once("\t- [ ] Plan"))
+            .expect("the first branch")
+            .0;
+        for eol in ["\n", "\r\n"] {
+            let note = contents.replace('\n', eol);
+            let result = plan(&note, AutoLink::Off, &HashSet::new()).unwrap();
+            let rows = result
+                .postimage
+                .split_inclusive('\n')
+                .filter(|line| !line.contains("#task"))
+                .collect::<String>();
+            let expected = format!("{spawned}{kept}").replace('\n', eol);
+            assert_eq!(rows, expected, "{eol:?}");
+            let in_use = BlockIdsInUse::in_note(&result.postimage);
+            let lines = 0..=result.postimage.lines().count();
+            assert_eq!(in_use.duplicate_in(&lines), None, "{eol:?}");
+        }
     }
 
     #[test]

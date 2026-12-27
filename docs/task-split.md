@@ -56,6 +56,7 @@ These are never splittable, and each gets a teaching notice or code:
 | a carried `[>]` requirement stub | `split_not_splittable` |
 | a requirement under a dropped or carried ancestor | `split_req_excluded` |
 | a requirement selected together with one of its ancestors | `split_overlap` |
+| a bullet whose [ID is on another row too](#block-ids), or that holds such a row | `split_duplicate_id` |
 
 A direct task-owned `sase` fence is not a candidate, even when its payload looks like
 list items, requirements, links, or block IDs. Splitting a nearby note or requirement
@@ -85,7 +86,8 @@ details on the original task.
     unchanged.
   - An existing trailing `^anchor` on the bullet **becomes** the task ID, so
     links to it now resolve to a task. Otherwise the ID is minted with
-    `mint_block_id` against the destination note's used IDs.
+    `mint_block_id` against the destination note's used IDs and those of the
+    rows that travel there with it.
   - Every bracketed inline field (`[key:: value]`, any key, anywhere in
     the text) is dropped from the new title, stub alias, and minted ID. A
     bullet's own `[created::]`, `[created_at::]`, `[closed_at::]`, or
@@ -142,9 +144,9 @@ details on the original task.
 - **The mention.** Each new task gets
   `- 🪢 **LINKED FROM:** [[P]] (💬 mentions)` at `relation_insert_slot`, in
   the same write. If P lacks an `^id`, one is minted silently on P's line in
-  the same write. With `relations.linked_from_mentions: false` (or
-  `linked_from_lines: false`), the line is omitted; reconcile converges
-  either way.
+  the same write, free in P's own note. With
+  `relations.linked_from_mentions: false` (or `linked_from_lines: false`), the
+  line is omitted; reconcile converges either way.
   - A section bullet has no owning task, so it yields no mention.
 - **Placement.**
   - New tasks go directly after P's whole block (whatever follows it), at
@@ -160,6 +162,21 @@ details on the original task.
 - **The walk and the cursor.** Split never answers or advances the `]s`
   walk. In Obsidian, the cursor lands on the first new task, and `Ctrl+O`
   returns.
+
+### Block IDs {#block-ids}
+
+An ID is in use when any live row of a note ends in it. Case does not matter,
+because Obsidian opens `[[note#^QA]]` and `[[note#^qa]]` as one link. A line in
+the frontmatter, a code fence, or a multiline comment is not live.
+
+- A row that travels keeps its own ID, whether it is the bullet, a nested
+  requirement, or a note.
+- When the new task goes to another note that already uses one of those IDs,
+  the row that travels takes the next free number there (`^bucket` becomes
+  `^bucket-1`). Links to it follow, in every note.
+- When the owner's note itself uses one of those IDs twice, the split is
+  refused (`split_duplicate_id`), because a link to it could mean either row.
+  Rows that stay behind are not checked.
 
 ## 3. Command line
 
@@ -213,9 +230,12 @@ text.
   signature resolves, `agent_request_refused` comes first and no digest gets
   past it.
 - **JSON** uses schema 1, the same envelope as `bob task move`: `ok`,
-  `dry_run`, `warnings`, `repaired_files[]`, `git`, `applied_paths[]`,
-  `deferred_paths[]`, `recovery_directory`, and
+  `dry_run`, `warnings`, `renamed_block_ids[]`, `repaired_files[]`, `git`,
+  `applied_paths[]`, `deferred_paths[]`, `recovery_directory`, and
   `error{stage, code, message, hint}`.
+  - **`renamed_block_ids[]`**: `{destination_path, old_block_id,
+    new_block_id}` for each row that [took a new ID](#block-ids) in another
+    note, as `bob task move` reports it. It is empty for a split inside one note.
   - **`candidates[]`**: `{ordinal, line, title, drawer, child_lines}`, plus
     `req{depth, mark, state, carriable}` on a requirement row. `mark` is the
     raw checkbox (`open`, `dropped`, `carried`, `legacy-met`, `unknown`),
@@ -244,6 +264,9 @@ text.
   ◯ Ping Alice about the cutover window   ^ping-alice-about · db.md:7
   ◯ Write the rollback runbook (+1)       ^write-rollback · db.md:9
 ```
+
+Each [renamed ID](#block-ids) adds a line such as
+`↻ ^bucket is now ^bucket-1 in projects/launch.md`.
 
 The candidate list draws a requirement with the diamond (`◇` at every
 depth — indentation alone shows depth), indented by depth, and marks a row
@@ -287,7 +310,7 @@ fields, and clients render them.
 
 | Key | Text |
 | --- | --- |
-| split notice | `✂ Split N note(s) into tasks · ◯ A… · ◯ B…`; `requirement(s)` when every pick is a requirement, `bullets` when notes and requirements mix |
+| split notice | `✂ Split N note(s) into tasks · ◯ A… · ◯ B…`; `requirement(s)` when every pick is a requirement, `bullets` when notes and requirements mix. Each renamed ID then adds ` · ^old is now ^new` |
 | split_managed_line | `Managed line — Bob writes it; split a note or drawer entry instead` |
 | split_managed_line (answer) | `The answer stays with its question — split a note or drawer entry instead` |
 | split_not_splittable (dropped) | `Dropped — restore it first` |
@@ -295,6 +318,8 @@ fields, and clients render them.
 | split_not_splittable (checked) | `Checked box — split an unchecked note instead` |
 | split_req_excluded (dropped ancestor) | `Its parent requirement was dropped — restore it first` |
 | split_req_excluded (carried ancestor) | `Its parent requirement was carried into its own task — it goes with it` |
+| split_duplicate_id | `Lines {a} and {b} both end in ^{id} — rename one first` |
+| split_duplicate_id (another case) | `Lines {a} and {b} end in ^{ID} and ^{id}, the same ID to Obsidian — rename one first` |
 | split_overlap | `“{ancestor}” already takes this branch — carry it alone and “{descendant}” goes with it` |
 
 Glyphs: ↪ move, ⤵ merge, ✂ split, ⊘ cancelled, ⛓ dependency, ◌ removed
@@ -306,10 +331,11 @@ link, ↻ repair, and ⚠ warning.
 Each case carries `{id, title, input, expect}` where `input` holds
 `{files, owner, selection, today, settings}` plus an optional
 `now: "YYYY-MM-DDTHH:MM"`, the gesture's birth minute (absent means no
-minute, so SP1–SP69 and SP76–SP79 are date-only), and `expect` holds either
+minute, so SP1–SP69 and SP76–SP90 are date-only), and `expect` holds either
 `{ok: true, files, tasks, cursor, notice}` or `{ok: false, code, message}`.
 A carried requirement's task adds `req_depth` and `moves`, and cases from
-SP32 on also pin `stubs` and `placement`.
+SP32 on also pin `stubs` and `placement`. `renamed_block_ids` holds the
+renames of a case that has any; without it there are none.
 bob-plugins copies the file byte-for-byte; bob-cli is authoritative.
 
 | ID | Covers |
@@ -393,3 +419,14 @@ bob-plugins copies the file byte-for-byte; bob-cli is authoritative.
 | SP77 | An invalid requirement birth minute stays off both the stub and the new task |
 | SP78 | The answer refused as `split_managed_line` |
 | SP79 | A count split skips the answer and leaves it, with its details, on the original task |
+| SP80 | A carried branch takes free names in the root note; links in it, in the owner's note, and in a third note follow |
+| SP81 | Two notes are renamed because the root note uses their IDs in another case |
+| SP82 | A minted ID leaves the name of a row that travels with it alone |
+| SP83 | An owner without an `^id` mints one that is free in its own note |
+| SP84 | A selected note whose ID is on another row is refused as `split_duplicate_id` |
+| SP85 | A nested note whose ID repeats in another case is refused as `split_duplicate_id` |
+| SP86 | A repeated ID is refused before it can enter another note |
+| SP87 | An ID that repeats only inside a fence is no duplicate, and the cursor skips the fence |
+| SP88 | A repeated ID on rows that stay does not stop a split |
+| SP89 | An `^anchor` before inline fields is checked like any other |
+| SP90 | An ID inside a fence of the root note is not in use there |

@@ -111,8 +111,8 @@ Recipe rows move to the spawn in task-block zone order:
 
 | Row | Result |
 | --- | --- |
-| A depth-one requirement subtree where every requirement is open and none is `#once` | Moves intact, including attached notes. |
-| A requirement subtree with a dropped, carried, completed, or `#once` row | Stays as the record; a reset copy moves with requirements reopened, `#once` branches omitted, and req IDs and `created_at` removed. |
+| A depth-one requirement subtree where every requirement is open and none is `#once` | Moves intact, including attached notes and every `^id`. |
+| A requirement subtree with a dropped, carried, completed, or `#once` row | Stays as the record; a reset copy moves with requirements reopened, `#once` branches omitted, and `created_at` and every row's `^id` removed, notes included. The IDs stay on the record, so links to them still open it. |
 | A depth-one `#once` requirement | Stays and is not copied. |
 | A named drawer other than Notes | Moves intact. Put standing instructions in a named drawer. |
 | Notes drawer and loose notes | Stay with the closed occurrence. |
@@ -130,7 +130,7 @@ The new task receives `🪢 **LINKS:** recurred from [[#^<old-id>]]`; the
 closed task receives the canonical `🪢 **LINKED FROM:**` mirror. When a
 link is created, Bob keeps an authored ID or mints an occurrence-dated ID
 for each side, checking the current note and paired `done/` archive for
-collisions. Existing IDs with the minted date shape for that occurrence
+collisions in any case. Existing IDs with the minted date shape for that occurrence
 remain stable.
 
 The relation is history only. It never becomes a dependency or task link.

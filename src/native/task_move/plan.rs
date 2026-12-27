@@ -15,6 +15,7 @@ use std::{fs, io};
 
 use super::super::{
     agents::residence::{plan_agent_residence, MovedBoundTask},
+    block_ids_in_use::BlockIdsInUse,
     capture_dependency_tasks::has_prj_is_blocked_tag,
     capture_task_toggle::set_task_line_status,
     collect_done::pair::{ArchiveLookup, ArchivePairIndex},
@@ -1017,9 +1018,7 @@ pub(crate) fn plan_task_move_with(
 
     let raw_fragments: Vec<String> =
         blocks.iter().map(|block| block.fragment.clone()).collect();
-    let dest_used: BTreeSet<String> = transplant::live_block_ids(dest_contents)
-        .into_iter()
-        .collect();
+    let dest_used = BlockIdsInUse::in_note(dest_contents);
     let (fragments, renames, id_map) = transplant::rename_fragments(
         &raw_fragments,
         &dest_path,

@@ -7,6 +7,7 @@ use std::{
 };
 
 use super::super::{
+    block_ids_in_use::BlockIdsInUse,
     capture::leading_whitespace,
     collect_done::{
         self, block_id_occurrences_in_text, is_simple_markdown_destination,
@@ -118,25 +119,23 @@ pub(crate) fn remove_line_ranges(
 }
 
 /// Rename descendant anchors against the destination, reserving every
-/// collision-free incoming ID before assigning deterministic suffixes.
+/// collision-free incoming ID before assigning deterministic suffixes. IDs
+/// that differ only in case collide.
 pub(crate) fn rename_fragments(
     fragments: &[String],
     dest_path: &Path,
-    dest_used: &BTreeSet<String>,
+    dest_used: &BlockIdsInUse,
     collision_policy: IdCollisionPolicy,
 ) -> Result<
     (Vec<String>, Vec<RenameRecord>, BTreeMap<String, String>),
     RenameError,
 > {
     let mut used = dest_used.clone();
-    let mut reserved = BTreeSet::new();
-    let mut seen = BTreeSet::new();
+    let mut reserved = BlockIdsInUse::default();
     for fragment in fragments {
         for occurrence in fragment_occurrences(fragment) {
-            if seen.insert(occurrence.id.clone())
-                && !used.contains(&occurrence.id)
-            {
-                reserved.insert(occurrence.id);
+            if !used.contains(&occurrence.id) {
+                reserved.claim(&occurrence.id);
             }
         }
     }
@@ -166,7 +165,7 @@ pub(crate) fn rename_fragments(
                     new_block_id: final_id.clone(),
                 });
             }
-            used.insert(final_id.clone());
+            used.claim(&final_id);
             id_map.insert(occurrence.id.clone(), final_id.clone());
             finals.push(final_id);
         }
@@ -489,6 +488,15 @@ pub(crate) fn repair_owned_postimages<R: ResolveMovedNote>(
 }
 
 pub(crate) fn live_block_ids(contents: &str) -> Vec<String> {
+    live_block_id_rows(contents)
+        .into_iter()
+        .map(|(_, id)| id)
+        .collect()
+}
+
+/// Each live line that ends in a block ID, zero-based, with the ID as
+/// spelled. Frontmatter, fences, and multiline comments are not live.
+pub(crate) fn live_block_id_rows(contents: &str) -> Vec<(usize, String)> {
     let lines: Vec<&str> = contents.split_inclusive('\n').collect();
     let logical: Vec<&str> =
         lines.iter().map(|line| split_line_ending(line).0).collect();
@@ -497,7 +505,9 @@ pub(crate) fn live_block_ids(contents: &str) -> Vec<String> {
         .iter()
         .enumerate()
         .filter(|(index, _)| !hidden.contains(index))
-        .filter_map(|(_, line)| collect_done::trailing_block_id_in_line(line))
+        .filter_map(|(index, line)| {
+            Some((index, collect_done::trailing_block_id_in_line(line)?))
+        })
         .collect()
 }
 

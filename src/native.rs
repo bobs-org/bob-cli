@@ -24,6 +24,7 @@ pub(crate) mod albums;
 pub(crate) mod areas;
 pub(crate) mod attachments;
 pub(crate) mod bank;
+mod block_ids_in_use;
 mod block_links;
 pub(crate) mod books;
 mod capture;

@@ -146,7 +146,9 @@ not stamp freshness, change lanes, promote prerequisites, consume ledger links,
 or run reconcile. A task without `[id::]` remains without it.
 
 If an incoming block id collides with an anchor already in the destination, the
-moved block gets the next available suffix. The report lists every rename.
+moved block gets the next available suffix. Ids that differ only in case collide,
+because Obsidian opens `[[note#^QA]]` and `[[note#^qa]]` as one link. The report
+lists every rename.
 Capture move bullets use refuse-on-collision so the authored destination IDs
 remain stable and the task is never silently renamed.
 Existing canonical `[id::]` fields and exact matching `[dependsOn::]` tokens

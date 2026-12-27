@@ -6,6 +6,7 @@ use super::output::{
     ProjectNoteRepairedFile,
 };
 use super::*;
+use crate::native::block_links::same_block_id;
 use crate::native::capture_active_tasks;
 use crate::native::capture_language::{classify_project_row, ProjectRow};
 use crate::native::projects::CatalogState;
@@ -2977,9 +2978,16 @@ fn project_move_engine_error(
     else {
         return CaptureError::usage(error.to_string());
     };
+    // The clash may be with an ID that differs only in case.
     let collision_line = note_tasks::scan(destination_contents, settings)
-        .by_block_id(block_id)
-        .found_line();
+        .tasks()
+        .iter()
+        .find(|task| {
+            task.block_id
+                .as_deref()
+                .is_some_and(|id| same_block_id(id, block_id))
+        })
+        .map(|task| task.line_index + 1);
     let moved_root = candidate.block_id.as_deref().unwrap_or("?");
     let message = if block_id != moved_root {
         match collision_line {
@@ -3002,21 +3010,6 @@ fn project_move_engine_error(
         }
     };
     CaptureError::usage_code(message, "move_task_id_collision")
-}
-
-trait FoundLine {
-    fn found_line(self) -> Option<usize>;
-}
-
-impl<'a> FoundLine for BlockIdLookup<'a> {
-    fn found_line(self) -> Option<usize> {
-        match self {
-            BlockIdLookup::Found(task) => Some(task.line_index + 1),
-            BlockIdLookup::Missing
-            | BlockIdLookup::Duplicate(_)
-            | BlockIdLookup::NotATask { .. } => None,
-        }
-    }
 }
 
 fn followed_live_link(

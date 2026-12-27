@@ -126,7 +126,7 @@ fn recipe_payload_is_opaque_to_id_rename_and_link_repair() {
     let (fragments, renames, id_map) = rename_fragments(
         &[fragment],
         Path::new("dest.md"),
-        &BTreeSet::from(["parent".to_string(), "recipe-id".to_string()]),
+        &BlockIdsInUse::from_iter(["parent", "recipe-id"]),
         IdCollisionPolicy::Rename,
     )
     .expect("live owner id is renamed");
@@ -166,7 +166,7 @@ fn renames_colliding_anchors_and_repairs_pathless_fragment_links() {
     let (mut fragments, renames, id_map) = rename_fragments(
         &[fragment],
         Path::new("dest.md"),
-        &BTreeSet::from(["child".to_string()]),
+        &BlockIdsInUse::from_iter(["child"]),
         IdCollisionPolicy::Rename,
     )
     .expect("collision is renamed");

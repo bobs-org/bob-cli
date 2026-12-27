@@ -58,6 +58,14 @@
       "expected": "annual-building-20261210-2"
     },
     {
+      "name": "a used ID counts in any case",
+      "description": "Different title",
+      "existing_id": "AC-check",
+      "occurrence_date": "2028-02-29",
+      "used": ["AC-check", "ac-check-20280229"],
+      "expected": "AC-check-20280229-2"
+    },
+    {
       "name": "no content words",
       "description": "!!!",
       "existing_id": null,

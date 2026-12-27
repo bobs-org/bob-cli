@@ -154,7 +154,7 @@ type: "[[done]]"
 The source gains `done_tasks: "[[done/..._done]]"` in frontmatter. An existing
 archive appends newly moved blocks after its current body, under close-month
 headings. Duplicate block
-ids against the existing archive receive a numeric suffix (`^x` → `^x-1`); a
+ids against the existing archive, in any case, receive a numeric suffix (`^x` → `^x-1`); a
 moved block's own pathless links (`[[#^x]]`, with alias and `!`) are rewritten
 to the final id before the append so they do not resolve to the older archived
 `^x`.

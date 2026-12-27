@@ -1,5 +1,6 @@
 //! Archive frontmatter, appends, and atomic writes.
 use super::*;
+use crate::native::block_ids_in_use::BlockIdsInUse;
 
 pub(super) const ARCHIVE_TYPE_LINE: &str = "type: \"[[done]]\"";
 pub(super) const DONE_TASKS_KEY: &str = "done_tasks:";
@@ -25,7 +26,7 @@ pub(super) fn deduplicate_archive_append_block_ids(
         };
     }
 
-    let mut used = BTreeSet::new();
+    let mut used = BlockIdsInUse::default();
     if let Some(existing_archive) = existing_archive {
         used.extend(super::content_anchor_ids(existing_archive));
     }
@@ -35,13 +36,10 @@ pub(super) fn deduplicate_archive_append_block_ids(
         *occurrence_counts.entry(occurrence.id.clone()).or_insert(0) += 1;
     }
 
-    let mut reserved_unchanged_ids = BTreeSet::new();
-    let mut seen_ids = BTreeSet::new();
+    let mut reserved_unchanged_ids = BlockIdsInUse::default();
     for occurrence in occurrences {
-        if seen_ids.insert(occurrence.id.clone())
-            && !used.contains(&occurrence.id)
-        {
-            reserved_unchanged_ids.insert(occurrence.id.clone());
+        if !used.contains(&occurrence.id) {
+            reserved_unchanged_ids.claim(&occurrence.id);
         }
     }
 
@@ -62,7 +60,7 @@ pub(super) fn deduplicate_archive_append_block_ids(
         if final_id != occurrence.id {
             rename_count += 1;
         }
-        used.insert(final_id.clone());
+        used.claim(&final_id);
         if occurrence_counts.get(&occurrence.id) == Some(&1) {
             final_block_ids.insert(occurrence.id.clone(), final_id.clone());
         }
@@ -171,10 +169,11 @@ fn renamed_pathless_link(
     let final_id = renames.get(block_id)?;
     Some(format!("#^{final_id}{alias}"))
 }
+/// `original_id` with the first number suffix that neither set holds.
 pub(crate) fn next_available_block_id(
     original_id: &str,
-    used: &BTreeSet<String>,
-    reserved_unchanged_ids: &BTreeSet<String>,
+    used: &BlockIdsInUse,
+    reserved_unchanged_ids: &BlockIdsInUse,
 ) -> String {
     let mut suffix = 1usize;
     loop {

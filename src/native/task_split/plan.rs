@@ -1,7 +1,8 @@
 //! Snapshot-only planner for `bob task split`.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashSet},
+    collections::{BTreeMap, BTreeSet},
+    ops::RangeInclusive,
     path::{Path, PathBuf},
     sync::LazyLock,
 };
@@ -16,16 +17,17 @@ use super::carry::{
 };
 use crate::native::{
     agents,
+    block_ids_in_use::BlockIdsInUse,
     capture::list_item_body,
     capture_block_ids::mint_block_id,
     collect_done::{
-        block_ids_in_markdown, repair_links_in_note_with,
-        trailing_block_id_in_line, vault_relative_link_target,
-        MovedBlockTarget, MovedBlockTargets,
+        repair_links_in_note_with, trailing_block_id_in_line,
+        vault_relative_link_target, MovedBlockTarget, MovedBlockTargets,
     },
     intentions::{
         fields::canonical_subject, repair::rewrite_owned_moved_links,
     },
+    markdown::MarkdownIndex,
     note_stamp::strip_note_stamp,
     note_tasks::{self, NoteTaskSettings},
     periods::note::carry_rewrite_digests,
@@ -35,10 +37,11 @@ use crate::native::{
     task_instants::stamp_birth,
     task_move::{
         transplant::{
-            live_block_ids, rebase_fragment, repair_moved_fragment,
-            repair_owned_postimages, repair_vault_postimages, RepairedFile,
+            live_block_ids, rebase_fragment, rename_fragments,
+            repair_moved_fragment, repair_owned_postimages,
+            repair_vault_postimages, RenameRecord, RepairedFile,
         },
-        VaultSnapshot,
+        IdCollisionPolicy, VaultSnapshot,
     },
     task_reqs,
     vault_links::NoteIndex,
@@ -145,6 +148,8 @@ pub(crate) struct SplitPlacement {
 pub(crate) struct SplitPlan {
     pub(crate) postimages: BTreeMap<PathBuf, String>,
     pub(crate) repaired_files: Vec<RepairedFile>,
+    /// IDs that another note already used, with the names they took there.
+    pub(crate) renamed_block_ids: Vec<RenameRecord>,
     pub(crate) owner_path: PathBuf,
     pub(crate) owner_line: usize,
     pub(crate) owner_block_id: Option<String>,
@@ -195,6 +200,15 @@ struct Candidate {
     parent: Option<usize>,
     /// Set when the line is a task requirement (any depth).
     req: Option<ReqCandidate>,
+}
+
+/// One new task before its block is laid out.
+struct Draft {
+    title: String,
+    id: String,
+    anchor_reused: bool,
+    task_line: String,
+    children: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -272,19 +286,43 @@ pub(crate) fn plan_task_split(
     let destination_before =
         files.get(&destination_path).cloned().unwrap_or_default();
     let destination_is_source = destination_path == request.owner_path;
-    let used_source: HashSet<String> =
-        block_ids_in_markdown(source).into_iter().collect();
-    let used_dest: HashSet<String> = block_ids_in_markdown(&destination_before)
-        .into_iter()
+    let mut source_in_use = BlockIdsInUse::in_note(source);
+    // Bob also reads an ID that stands before inline fields. The owner's
+    // stays, and a bullet's is about to become a real one.
+    let anchors: Vec<Option<String>> = selected
+        .iter()
+        .map(|index| {
+            trailing_block_id_in_line(&without_inline_fields(
+                &candidates[*index].raw_body,
+            ))
+        })
         .collect();
-    let mut used = if destination_is_source {
-        used_source.clone()
+    if let Some(id) = &owner.block_id {
+        source_in_use.add_row(id, owner.line);
+    }
+    for (index, anchor) in selected.iter().zip(&anchors) {
+        if let Some(anchor) = anchor {
+            source_in_use.add_row(anchor, candidates[*index].line);
+        }
+    }
+    let branches: Vec<RangeInclusive<usize>> = selected
+        .iter()
+        .map(|index| candidates[*index].line..=candidates[*index].end)
+        .collect();
+    refuse_duplicate_ids(&source_in_use, &branches)?;
+
+    let dest_in_use = if destination_is_source {
+        source_in_use.clone()
     } else {
-        used_dest.clone()
+        BlockIdsInUse::in_note(&destination_before)
     };
+    // A minted ID must be free where it lands, and must not take the name
+    // of a row that travels there with it.
+    let mut used = dest_in_use.clone();
+    used.extend(source_in_use.ids_in(&branches));
     let owner_block_id = owner.block_id.clone();
     if let Some(id) = &owner_block_id {
-        used.insert(id.clone());
+        used.claim(id);
     }
     let owner_minted_id = if owner.kind == OwnerKind::Task
         && owner.block_id.is_none()
@@ -299,16 +337,18 @@ pub(crate) fn plan_task_split(
                     .iter()
                     .map(|(path, text)| (path.as_path(), text.as_str())),
             );
+        // The owner stays in its own note, so its ID must be free there too.
+        let taken = used.folded_ids().chain(source_in_use.folded_ids());
         let id = crate::native::capture_block_ids::mint_for_task_line(
             &owner.title,
             line,
-            &used.iter().map(String::as_str).collect(),
+            &taken.collect(),
             &request.owner_path,
             source,
             &mut reservations,
         )
         .map_err(|message| error("split_owner_id", message))?;
-        used.insert(id.clone());
+        used.claim(&id);
         Some(id)
     } else {
         None
@@ -321,30 +361,59 @@ pub(crate) fn plan_task_split(
         transformed_source[owner.line] =
             set_trailing_block_id(&transformed_source[owner.line], id);
     }
+    let base_indent = owner_indent(&source_lines[owner.line]);
+    let mut drafts = Vec::new();
+    for (candidate_index, anchor) in selected.iter().zip(anchors) {
+        let candidate = &candidates[*candidate_index];
+        let title = candidate.title.trim().to_string();
+        let anchor_reused = anchor.is_some();
+        let id = anchor.unwrap_or_else(|| {
+            let flat = flatten_for_id(&title);
+            mint_block_id(&flat, &used.folded_ids().collect())
+        });
+        used.claim(&id);
+        let task_line = stamp_birth(
+            &format!(
+                "{base_indent}- [ ] #task {title} [created:: {today}] ^{id}\n"
+            ),
+            birth,
+        );
+        let children = rebase_children(
+            &candidate.child_lines,
+            &candidate.indent,
+            &base_indent,
+        );
+        drafts.push(Draft {
+            title,
+            id,
+            anchor_reused,
+            task_line,
+            children,
+        });
+    }
+    // Every row that enters another note takes a free name there, before
+    // the stub, the back-link, or any repaired link spells it.
+    let (renamed_block_ids, final_ids) = if destination_is_source {
+        (Vec::new(), BTreeMap::new())
+    } else {
+        rename_drafts(&mut drafts, &destination_path, &dest_in_use)
+    };
+
     let mut generated_blocks = Vec::new();
     let mut planned_tasks = Vec::new();
     // Per planned task: the carried req's head line and its in-block moves.
     let mut planned_moves: Vec<Option<(usize, Vec<(usize, usize)>)>> =
         Vec::new();
     let mut stubs = Vec::new();
-    for candidate_index in &selected {
+    for (candidate_index, draft) in selected.iter().zip(drafts) {
         let candidate = &candidates[*candidate_index];
-        let title = candidate.title.trim().to_string();
-        let anchor = trailing_block_id_in_line(&without_inline_fields(
-            &candidate.raw_body,
-        ));
-        let id = if let Some(anchor) = anchor.as_ref() {
-            used.insert(anchor.clone());
-            anchor.clone()
-        } else {
-            let flat = flatten_for_id(&title);
-            let id = mint_block_id(
-                &flat,
-                &used.iter().map(String::as_str).collect(),
-            );
-            used.insert(id.clone());
-            id
-        };
+        let Draft {
+            title,
+            id,
+            anchor_reused,
+            task_line,
+            children,
+        } = draft;
         let alias = alias_for(&title);
         let link = format!(
             "[[{}#^{id}|{alias}]]",
@@ -378,22 +447,6 @@ pub(crate) fn plan_task_split(
             text: stub.trim().to_string(),
         });
 
-        let task_line = stamp_birth(
-            &format!(
-                "{}- [ ] #task {} [created:: {}] ^{}\n",
-                owner_indent(&source_lines[owner.line]),
-                title,
-                today,
-                id
-            ),
-            birth,
-        );
-        let base_indent = owner_indent(&source_lines[owner.line]);
-        let children = rebase_children(
-            &candidate.child_lines,
-            &candidate.indent,
-            &base_indent,
-        );
         let back_link = (settings.linked_from_lines
             && settings.linked_from_mentions
             && owner.kind == OwnerKind::Task)
@@ -449,7 +502,7 @@ pub(crate) fn plan_task_split(
             line: 0,
             block_id: id,
             title,
-            anchor_reused: anchor.is_some(),
+            anchor_reused,
             child_lines: child_count,
             req_depth: candidate.req.as_ref().map(|req| req.depth),
             moves: Vec::new(),
@@ -474,26 +527,15 @@ pub(crate) fn plan_task_split(
     let note_index = NoteIndex::from_paths(snapshot.notes.keys().cloned());
     let mut moved_targets = MovedBlockTargets::new();
     if !destination_is_source {
-        let mut extracted_text = String::new();
-        for candidate_index in &selected {
-            let candidate = &candidates[*candidate_index];
-            extracted_text.push_str(&candidate.raw_body);
-            extracted_text.push('\n');
-            for child in &candidate.child_lines {
-                extracted_text.push_str(child);
-                extracted_text.push('\n');
-            }
-        }
         let source_ids: BTreeSet<String> =
-            block_ids_in_markdown(source).into_iter().collect();
-        let extracted_ids: BTreeSet<String> =
-            block_ids_in_markdown(&extracted_text).into_iter().collect();
+            live_block_ids(source).into_iter().collect();
         let stayed_ids: BTreeSet<String> =
             live_block_ids(&source_after).into_iter().collect();
-        let relocated: Vec<String> = extracted_ids
-            .intersection(&source_ids)
-            .filter(|id| !stayed_ids.contains(*id))
-            .cloned()
+        let relocated: Vec<(&String, &String)> = final_ids
+            .iter()
+            .filter(|(id, _)| {
+                source_ids.contains(*id) && !stayed_ids.contains(*id)
+            })
             .collect();
         if !relocated.is_empty() {
             let dest_target = vault_relative_link_target(
@@ -501,10 +543,10 @@ pub(crate) fn plan_task_split(
                 "split destination",
             )
             .map_err(|err| error("split_invalid_path", err.to_string()))?;
-            for id in &relocated {
+            for (id, final_id) in relocated {
                 let (Ok(old_dep), Ok(new_dep)) = (
                     dependency_id(&request.owner_path, id),
-                    dependency_id(&destination_path, id),
+                    dependency_id(&destination_path, final_id),
                 ) else {
                     continue;
                 };
@@ -512,7 +554,7 @@ pub(crate) fn plan_task_split(
                     (request.owner_path.clone(), id.clone()),
                     MovedBlockTarget {
                         archive_target: dest_target.clone(),
-                        block_id: id.clone(),
+                        block_id: final_id.clone(),
                         old_dependency_id: old_dep,
                         new_dependency_id: new_dep,
                     },
@@ -534,7 +576,12 @@ pub(crate) fn plan_task_split(
                 .map_err(|err| error("split_invalid_path", err.to_string()))?;
         let stayed_ids: BTreeSet<String> =
             live_block_ids(&source_after).into_iter().collect();
-        let empty_id_map = BTreeMap::new();
+        // A pathless link to a row that kept its name still works as it is.
+        let renamed: BTreeMap<String, String> = final_ids
+            .iter()
+            .filter(|(id, final_id)| id != final_id)
+            .map(|(id, final_id)| (id.clone(), final_id.clone()))
+            .collect();
         for payload in &generated_blocks {
             let repaired = repair_moved_fragment(
                 payload,
@@ -543,7 +590,7 @@ pub(crate) fn plan_task_split(
                 &note_index,
                 &moved_targets,
                 &stayed_ids,
-                &empty_id_map,
+                &renamed,
             );
             fragment_link_count += repaired.link_count;
             fragment_dep_count += repaired.dependency_count;
@@ -689,7 +736,7 @@ pub(crate) fn plan_task_split(
         }
     }
     let first = planned_tasks.first().expect("selected is nonempty");
-    let notice = split_notice(&planned_tasks);
+    let notice = split_notice(&planned_tasks, &renamed_block_ids);
     let cursor_line =
         locate_line(&dest_final, &first.block_id).unwrap_or(0) + 1;
     let clamped = match request.selection {
@@ -701,6 +748,7 @@ pub(crate) fn plan_task_split(
     Ok(SplitPlan {
         postimages,
         repaired_files,
+        renamed_block_ids,
         owner_path: request.owner_path.clone(),
         owner_line: owner.line + 1,
         owner_block_id,
@@ -1545,9 +1593,74 @@ fn nesting_unit(lines: &[String], candidate: &Candidate) -> String {
         .to_string()
 }
 
+/// Refuse to promote rows whose ID the note uses twice. Bob could not say
+/// which of the two a link means once one of them is a task.
+fn refuse_duplicate_ids(
+    in_use: &BlockIdsInUse,
+    branches: &[RangeInclusive<usize>],
+) -> Result<(), SplitError> {
+    let Some((row, other)) = branches
+        .iter()
+        .find_map(|branch| in_use.duplicate_in(branch))
+    else {
+        return Ok(());
+    };
+    let (first, second) = if row.line < other.line {
+        (row, other)
+    } else {
+        (other, row)
+    };
+    let ids = if first.id == second.id {
+        format!("both end in ^{}", first.id)
+    } else {
+        format!(
+            "end in ^{} and ^{}, the same ID to Obsidian",
+            first.id, second.id
+        )
+    };
+    Err(error(
+        "split_duplicate_id",
+        format!(
+            "Lines {} and {} {ids} — rename one first",
+            first.line + 1,
+            second.line + 1
+        ),
+    ))
+}
+
+/// Give each row of `drafts` whose ID `destination` already uses the next
+/// free number suffix. Returns the renames, and the final ID of every row.
+fn rename_drafts(
+    drafts: &mut [Draft],
+    destination: &Path,
+    dest_in_use: &BlockIdsInUse,
+) -> (Vec<RenameRecord>, BTreeMap<String, String>) {
+    let fragments: Vec<String> = drafts
+        .iter()
+        .map(|draft| format!("{}{}", draft.task_line, draft.children.concat()))
+        .collect();
+    let (fragments, renames, final_ids) = rename_fragments(
+        &fragments,
+        destination,
+        dest_in_use,
+        IdCollisionPolicy::Rename,
+    )
+    .expect("the rename policy never refuses a collision");
+    for (draft, fragment) in drafts.iter_mut().zip(&fragments) {
+        let mut lines = split_lines(fragment);
+        draft.task_line = lines.remove(0);
+        draft.children = lines;
+        if let Some(id) = final_ids.get(&draft.id) {
+            draft.id = id.clone();
+        }
+    }
+    (renames, final_ids)
+}
+
 /// `✂ Split N note(s) into tasks · ◯ A · ◯ B`, naming requirements when
-/// every pick is one and bullets when notes and requirements mix.
-fn split_notice(tasks: &[SplitTask]) -> String {
+/// every pick is one and bullets when notes and requirements mix. Each
+/// renamed ID follows as `^old is now ^new`.
+fn split_notice(tasks: &[SplitTask], renames: &[RenameRecord]) -> String {
     let reqs = tasks.iter().filter(|task| task.req_depth.is_some()).count();
     let noun = match (reqs, tasks.len()) {
         (0, 1) => "note",
@@ -1556,15 +1669,14 @@ fn split_notice(tasks: &[SplitTask]) -> String {
         (reqs, total) if reqs == total => "requirements",
         _ => "bullets",
     };
-    let display_titles = tasks
+    let titles = tasks
         .iter()
-        .map(|task| format!("◯ {}", short_notice_title(&task.title)))
-        .collect::<Vec<_>>()
-        .join(" · ");
-    format!(
-        "✂ Split {} {noun} into tasks · {display_titles}",
-        tasks.len()
-    )
+        .map(|task| format!("◯ {}", short_notice_title(&task.title)));
+    let renamed = renames.iter().map(|rename| {
+        format!("^{} is now ^{}", rename.old_block_id, rename.new_block_id)
+    });
+    let details = titles.chain(renamed).collect::<Vec<_>>().join(" · ");
+    format!("✂ Split {} {noun} into tasks · {details}", tasks.len())
 }
 
 fn split_candidate_title(body: &str) -> String {
@@ -1733,10 +1845,16 @@ fn line_end_index(lines: &[String], byte_end: usize) -> usize {
     lines.len().saturating_sub(1)
 }
 
+/// The line of the row that ends in `^id`. An example in a fence is no row.
 fn locate_line(contents: &str, id: &str) -> Option<usize> {
-    split_lines(contents)
-        .iter()
-        .position(|line| trailing_block_id_in_line(line).as_deref() == Some(id))
+    let fenced = MarkdownIndex::parse(contents).fenced_lines();
+    contents
+        .split_inclusive('\n')
+        .enumerate()
+        .position(|(index, line)| {
+            !fenced.contains(&index)
+                && trailing_block_id_in_line(line).as_deref() == Some(id)
+        })
 }
 
 fn alias_for(title: &str) -> String {

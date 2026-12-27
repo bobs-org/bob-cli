@@ -22,6 +22,7 @@ use super::{
     collect_preimages, task_subtree_end, FilePreimage, OverwriteRefusal,
     OverwriteRequest, TaskFingerprint,
 };
+use crate::native::block_ids_in_use::BlockIdsInUse;
 use crate::native::books::{
     facts::{derive_book_status, load_book_facts_from_contents, BookDerived},
     plan::{
@@ -630,10 +631,10 @@ fn plan_classic_promotion(
         hide,
     )?;
 
-    let dest_used: BTreeSet<String> = birth_plan
+    let dest_used: BlockIdsInUse = birth_plan
         .chapters
         .iter()
-        .map(|chapter| chapter.block_id.clone())
+        .map(|chapter| chapter.block_id.as_str())
         .collect();
     let (fragments, _renames, id_map) = rename_fragments(
         &[rewritten],

@@ -3870,6 +3870,562 @@
         },
         "notice": "✂ Split 2 notes into tasks · ◯ Document the flags · ◯ Try the laptop"
       }
+    },
+    {
+      "id": "SP80",
+      "title": "a carried branch takes free names in the root note and every link follows",
+      "input": {
+        "files": {
+          "2026/20261103.md": "- [ ] #task Deploy the release [created:: 2026-11-03] [root:: projects/launch] ^deploy\n  - [ ] Backups are current ^backups\n    - [ ] Restore drill passes ^drill\n    - Check the bucket ^bucket\n    - Compare [[#^bucket]] with [[#^drill]] before [[#^deploy]]\n  - Ask who owns [[#^bucket|the bucket]]\n",
+          "projects/launch.md": "# Launch\n\n## Tasks\n- [ ] #task Back up the database [created:: 2026-10-20] ^backups\n  - The old bucket ^bucket\n  - The spare bucket ^bucket-1\n",
+          "notes.md": "See [[2026/20261103#^backups]], [[20261103#^bucket|bucket]], and [[2026/20261103#^drill]], not [[projects/launch#^bucket]].\n"
+        },
+        "owner": {
+          "line": 1,
+          "path": "2026/20261103.md"
+        },
+        "selection": {
+          "kind": "cursor",
+          "line": 2
+        },
+        "today": "2026-11-03",
+        "settings": {
+          "inbox_route": "inbox.md",
+          "linked_from_lines": true,
+          "linked_from_mentions": true
+        }
+      },
+      "expect": {
+        "ok": true,
+        "files": {
+          "2026/20261103.md": "- [ ] #task Deploy the release [created:: 2026-11-03] [root:: projects/launch] ^deploy\n  - [>] [[projects/launch#^backups-1|Backups are current]]\n  - Ask who owns [[projects/launch#^bucket-2|the bucket]]\n",
+          "notes.md": "See [[projects/launch#^backups-1]], [[projects/launch#^bucket-2|bucket]], and [[projects/launch#^drill]], not [[projects/launch#^bucket]].\n",
+          "projects/launch.md": "# Launch\n\n## Tasks\n- [ ] #task Back up the database [created:: 2026-10-20] ^backups\n  - The old bucket ^bucket\n  - The spare bucket ^bucket-1\n- [ ] #task Backups are current [created:: 2026-11-03] ^backups-1\n  - 🪢 **LINKED FROM:** [[2026/20261103#^deploy]] (💬 mentions)\n  - [ ] Restore drill passes ^drill\n  - **Notes**\n    - Check the bucket ^bucket-2\n    - Compare [[#^bucket-2]] with [[#^drill]] before [[2026/20261103#^deploy]]\n"
+        },
+        "tasks": [
+          {
+            "path": "projects/launch.md",
+            "block_id": "backups-1",
+            "title": "Backups are current",
+            "anchor_reused": true,
+            "child_lines": 3,
+            "req_depth": 1,
+            "moves": [
+              {
+                "from": 3,
+                "to": 9
+              },
+              {
+                "from": 4,
+                "to": 11
+              },
+              {
+                "from": 5,
+                "to": 12
+              }
+            ]
+          }
+        ],
+        "stubs": [
+          {
+            "path": "2026/20261103.md",
+            "line": 2,
+            "text": "- [>] [[projects/launch#^backups-1|Backups are current]]"
+          }
+        ],
+        "cursor": {
+          "path": "projects/launch.md",
+          "line": 7
+        },
+        "notice": "✂ Split 1 requirement into tasks · ◯ Backups are current · ^backups is now ^backups-1 · ^bucket is now ^bucket-2",
+        "placement": {
+          "kind": "root_note",
+          "path": "projects/launch.md"
+        },
+        "renamed_block_ids": [
+          {
+            "destination_path": "projects/launch.md",
+            "old_block_id": "backups",
+            "new_block_id": "backups-1"
+          },
+          {
+            "destination_path": "projects/launch.md",
+            "old_block_id": "bucket",
+            "new_block_id": "bucket-2"
+          }
+        ]
+      }
+    },
+    {
+      "id": "SP81",
+      "title": "two notes whose IDs the root note uses in another case are both renamed",
+      "input": {
+        "files": {
+          "2026/20261103.md": "- [ ] #task Deploy the release [created:: 2026-11-03] [root:: projects/launch] ^deploy\n  - Run the checks ^qa\n  - Update the docs ^Docs\n",
+          "projects/launch.md": "# Launch\n\n## Tasks\n- [ ] #task Test it [created:: 2026-10-20] ^QA\n- [ ] #task Write it up [created:: 2026-10-20] ^docs\n"
+        },
+        "owner": {
+          "line": 1,
+          "path": "2026/20261103.md"
+        },
+        "selection": {
+          "kind": "count",
+          "line": 2,
+          "count": 2
+        },
+        "today": "2026-11-03",
+        "settings": {
+          "inbox_route": "inbox.md",
+          "linked_from_lines": true,
+          "linked_from_mentions": true
+        }
+      },
+      "expect": {
+        "ok": true,
+        "files": {
+          "2026/20261103.md": "- [ ] #task Deploy the release [created:: 2026-11-03] [root:: projects/launch] ^deploy\n  - [[projects/launch#^qa-1|Run the checks]]\n  - [[projects/launch#^Docs-1|Update the docs]]\n",
+          "projects/launch.md": "# Launch\n\n## Tasks\n- [ ] #task Test it [created:: 2026-10-20] ^QA\n- [ ] #task Write it up [created:: 2026-10-20] ^docs\n- [ ] #task Run the checks [created:: 2026-11-03] ^qa-1\n  - 🪢 **LINKED FROM:** [[2026/20261103#^deploy]] (💬 mentions)\n- [ ] #task Update the docs [created:: 2026-11-03] ^Docs-1\n  - 🪢 **LINKED FROM:** [[2026/20261103#^deploy]] (💬 mentions)\n"
+        },
+        "tasks": [
+          {
+            "path": "projects/launch.md",
+            "block_id": "qa-1",
+            "title": "Run the checks",
+            "anchor_reused": true,
+            "child_lines": 0
+          },
+          {
+            "path": "projects/launch.md",
+            "block_id": "Docs-1",
+            "title": "Update the docs",
+            "anchor_reused": true,
+            "child_lines": 0
+          }
+        ],
+        "stubs": [
+          {
+            "path": "2026/20261103.md",
+            "line": 2,
+            "text": "- [[projects/launch#^qa-1|Run the checks]]"
+          },
+          {
+            "path": "2026/20261103.md",
+            "line": 3,
+            "text": "- [[projects/launch#^Docs-1|Update the docs]]"
+          }
+        ],
+        "cursor": {
+          "path": "projects/launch.md",
+          "line": 6
+        },
+        "notice": "✂ Split 2 notes into tasks · ◯ Run the checks · ◯ Update the docs · ^qa is now ^qa-1 · ^Docs is now ^Docs-1",
+        "placement": {
+          "kind": "root_note",
+          "path": "projects/launch.md"
+        },
+        "renamed_block_ids": [
+          {
+            "destination_path": "projects/launch.md",
+            "old_block_id": "qa",
+            "new_block_id": "qa-1"
+          },
+          {
+            "destination_path": "projects/launch.md",
+            "old_block_id": "Docs",
+            "new_block_id": "Docs-1"
+          }
+        ]
+      }
+    },
+    {
+      "id": "SP82",
+      "title": "a minted ID leaves the name of a row that travels with it alone",
+      "input": {
+        "files": {
+          "2026/20261103.md": "- [ ] #task Deploy the release [created:: 2026-11-03] [root:: projects/launch] ^deploy\n  - Ping Alice\n    - The old thread ^ping-alice\n",
+          "projects/launch.md": "# Launch\n\n## Tasks\n"
+        },
+        "owner": {
+          "line": 1,
+          "path": "2026/20261103.md"
+        },
+        "selection": {
+          "kind": "cursor",
+          "line": 2
+        },
+        "today": "2026-11-03",
+        "settings": {
+          "inbox_route": "inbox.md",
+          "linked_from_lines": true,
+          "linked_from_mentions": true
+        }
+      },
+      "expect": {
+        "ok": true,
+        "files": {
+          "2026/20261103.md": "- [ ] #task Deploy the release [created:: 2026-11-03] [root:: projects/launch] ^deploy\n  - [[projects/launch#^ping-alice-2|Ping Alice]]\n",
+          "projects/launch.md": "# Launch\n\n## Tasks\n- [ ] #task Ping Alice [created:: 2026-11-03] ^ping-alice-2\n  - 🪢 **LINKED FROM:** [[2026/20261103#^deploy]] (💬 mentions)\n  - The old thread ^ping-alice\n"
+        },
+        "tasks": [
+          {
+            "path": "projects/launch.md",
+            "block_id": "ping-alice-2",
+            "title": "Ping Alice",
+            "anchor_reused": false,
+            "child_lines": 1
+          }
+        ],
+        "stubs": [
+          {
+            "path": "2026/20261103.md",
+            "line": 2,
+            "text": "- [[projects/launch#^ping-alice-2|Ping Alice]]"
+          }
+        ],
+        "cursor": {
+          "path": "projects/launch.md",
+          "line": 4
+        },
+        "notice": "✂ Split 1 note into tasks · ◯ Ping Alice",
+        "placement": {
+          "kind": "root_note",
+          "path": "projects/launch.md"
+        }
+      }
+    },
+    {
+      "id": "SP83",
+      "title": "an owner without an ID mints one that is free in its own note",
+      "input": {
+        "files": {
+          "2026/20261103.md": "- [ ] #task Deploy the release [created:: 2026-11-03] [root:: projects/launch]\n  - Confirm backups are current\n- Last time ^deploy-release\n",
+          "projects/launch.md": "# Launch\n\n## Tasks\n"
+        },
+        "owner": {
+          "line": 1,
+          "path": "2026/20261103.md"
+        },
+        "selection": {
+          "kind": "cursor",
+          "line": 2
+        },
+        "today": "2026-11-03",
+        "settings": {
+          "inbox_route": "inbox.md",
+          "linked_from_lines": true,
+          "linked_from_mentions": true
+        }
+      },
+      "expect": {
+        "ok": true,
+        "files": {
+          "2026/20261103.md": "- [ ] #task Deploy the release [created:: 2026-11-03] [root:: projects/launch] ^deploy-release-2\n  - [[projects/launch#^confirm-backups-are|Confirm backups are current]]\n- Last time ^deploy-release\n",
+          "projects/launch.md": "# Launch\n\n## Tasks\n- [ ] #task Confirm backups are current [created:: 2026-11-03] ^confirm-backups-are\n  - 🪢 **LINKED FROM:** [[2026/20261103#^deploy-release-2]] (💬 mentions)\n"
+        },
+        "tasks": [
+          {
+            "path": "projects/launch.md",
+            "block_id": "confirm-backups-are",
+            "title": "Confirm backups are current",
+            "anchor_reused": false,
+            "child_lines": 0
+          }
+        ],
+        "stubs": [
+          {
+            "path": "2026/20261103.md",
+            "line": 2,
+            "text": "- [[projects/launch#^confirm-backups-are|Confirm backups are current]]"
+          }
+        ],
+        "cursor": {
+          "path": "projects/launch.md",
+          "line": 4
+        },
+        "notice": "✂ Split 1 note into tasks · ◯ Confirm backups are current",
+        "placement": {
+          "kind": "root_note",
+          "path": "projects/launch.md"
+        },
+        "owner_minted_id": "deploy-release-2"
+      }
+    },
+    {
+      "id": "SP84",
+      "title": "a selected note whose ID another row also ends in is refused",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Upgrade Postgres ^upgrade\n  - Ping Alice ^dup\n  - Ping Bob ^dup\n"
+        },
+        "owner": {
+          "line": 1,
+          "path": "db.md"
+        },
+        "selection": {
+          "kind": "cursor",
+          "line": 3
+        },
+        "today": "2026-11-03",
+        "settings": {
+          "inbox_route": "inbox.md",
+          "linked_from_lines": true,
+          "linked_from_mentions": true
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "split_duplicate_id",
+        "message": "Lines 2 and 3 both end in ^dup — rename one first"
+      }
+    },
+    {
+      "id": "SP85",
+      "title": "a note under a carried requirement whose ID repeats in another case is refused",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Collect samples ^sample\n- [ ] #task Ship the import ^ship\n  - [ ] Accept an empty file ^empty-input\n    - Example from support ^Sample\n"
+        },
+        "owner": {
+          "line": 2,
+          "path": "db.md"
+        },
+        "selection": {
+          "kind": "cursor",
+          "line": 3
+        },
+        "today": "2026-11-03",
+        "settings": {
+          "inbox_route": "inbox.md",
+          "linked_from_lines": true,
+          "linked_from_mentions": true
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "split_duplicate_id",
+        "message": "Lines 1 and 4 end in ^sample and ^Sample, the same ID to Obsidian — rename one first"
+      }
+    },
+    {
+      "id": "SP86",
+      "title": "a repeated ID is refused before it can enter another note",
+      "input": {
+        "files": {
+          "2026/20261103.md": "- [ ] #task Deploy the release [created:: 2026-11-03] [root:: projects/launch] ^deploy\n  - Ping Alice ^ping\n- Pinged already ^ping\n",
+          "projects/launch.md": "# Launch\n\n## Tasks\n"
+        },
+        "owner": {
+          "line": 1,
+          "path": "2026/20261103.md"
+        },
+        "selection": {
+          "kind": "cursor",
+          "line": 2
+        },
+        "today": "2026-11-03",
+        "settings": {
+          "inbox_route": "inbox.md",
+          "linked_from_lines": true,
+          "linked_from_mentions": true
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "split_duplicate_id",
+        "message": "Lines 2 and 3 both end in ^ping — rename one first"
+      }
+    },
+    {
+      "id": "SP87",
+      "title": "an ID that repeats only inside a fence is no duplicate",
+      "input": {
+        "files": {
+          "db.md": "```text\n- [ ] #task An example ^ping\n```\n- [ ] #task Upgrade Postgres ^upgrade\n  - Ping Alice ^ping\n    - For example\n      ```text\n      - Another ^ping\n      ```\n"
+        },
+        "owner": {
+          "line": 4,
+          "path": "db.md"
+        },
+        "selection": {
+          "kind": "cursor",
+          "line": 5
+        },
+        "today": "2026-11-03",
+        "settings": {
+          "inbox_route": "inbox.md",
+          "linked_from_lines": true,
+          "linked_from_mentions": true
+        }
+      },
+      "expect": {
+        "ok": true,
+        "files": {
+          "db.md": "```text\n- [ ] #task An example ^ping\n```\n- [ ] #task Upgrade Postgres ^upgrade\n  - [[#^ping|Ping Alice]]\n- [ ] #task Ping Alice [created:: 2026-11-03] ^ping\n  - 🪢 **LINKED FROM:** [[#^upgrade]] (💬 mentions)\n  - For example\n    ```text\n    - Another ^ping\n    ```\n"
+        },
+        "tasks": [
+          {
+            "path": "db.md",
+            "block_id": "ping",
+            "title": "Ping Alice",
+            "anchor_reused": true,
+            "child_lines": 4
+          }
+        ],
+        "stubs": [
+          {
+            "path": "db.md",
+            "line": 5,
+            "text": "- [[#^ping|Ping Alice]]"
+          }
+        ],
+        "cursor": {
+          "path": "db.md",
+          "line": 6
+        },
+        "notice": "✂ Split 1 note into tasks · ◯ Ping Alice",
+        "placement": {
+          "kind": "below_owner",
+          "path": "db.md"
+        }
+      }
+    },
+    {
+      "id": "SP88",
+      "title": "a repeated ID on rows that stay does not stop a split",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Upgrade Postgres ^upgrade\n  - Ping Alice ^ping\n  - First ^dup\n  - Second ^dup\n"
+        },
+        "owner": {
+          "line": 1,
+          "path": "db.md"
+        },
+        "selection": {
+          "kind": "cursor",
+          "line": 2
+        },
+        "today": "2026-11-03",
+        "settings": {
+          "inbox_route": "inbox.md",
+          "linked_from_lines": true,
+          "linked_from_mentions": true
+        }
+      },
+      "expect": {
+        "ok": true,
+        "files": {
+          "db.md": "- [ ] #task Upgrade Postgres ^upgrade\n  - [[#^ping|Ping Alice]]\n  - First ^dup\n  - Second ^dup\n- [ ] #task Ping Alice [created:: 2026-11-03] ^ping\n  - 🪢 **LINKED FROM:** [[#^upgrade]] (💬 mentions)\n"
+        },
+        "tasks": [
+          {
+            "path": "db.md",
+            "block_id": "ping",
+            "title": "Ping Alice",
+            "anchor_reused": true,
+            "child_lines": 0
+          }
+        ],
+        "stubs": [
+          {
+            "path": "db.md",
+            "line": 2,
+            "text": "- [[#^ping|Ping Alice]]"
+          }
+        ],
+        "cursor": {
+          "path": "db.md",
+          "line": 5
+        },
+        "notice": "✂ Split 1 note into tasks · ◯ Ping Alice",
+        "placement": {
+          "kind": "below_owner",
+          "path": "db.md"
+        }
+      }
+    },
+    {
+      "id": "SP89",
+      "title": "an ID before inline fields is checked like any other",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Upgrade Postgres ^upgrade\n  - Ping Alice ^ping [by:: me]\n- Pinged already ^ping\n"
+        },
+        "owner": {
+          "line": 1,
+          "path": "db.md"
+        },
+        "selection": {
+          "kind": "cursor",
+          "line": 2
+        },
+        "today": "2026-11-03",
+        "settings": {
+          "inbox_route": "inbox.md",
+          "linked_from_lines": true,
+          "linked_from_mentions": true
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "split_duplicate_id",
+        "message": "Lines 2 and 3 both end in ^ping — rename one first"
+      }
+    },
+    {
+      "id": "SP90",
+      "title": "an ID inside a fence of the root note is not in use there",
+      "input": {
+        "files": {
+          "2026/20261103.md": "- [ ] #task Deploy the release [created:: 2026-11-03] [root:: projects/launch] ^deploy\n  - Ping Alice ^ping\n",
+          "projects/launch.md": "# Launch\n\n```text\n- An example ^ping\n```\n\n## Tasks\n"
+        },
+        "owner": {
+          "line": 1,
+          "path": "2026/20261103.md"
+        },
+        "selection": {
+          "kind": "cursor",
+          "line": 2
+        },
+        "today": "2026-11-03",
+        "settings": {
+          "inbox_route": "inbox.md",
+          "linked_from_lines": true,
+          "linked_from_mentions": true
+        }
+      },
+      "expect": {
+        "ok": true,
+        "files": {
+          "2026/20261103.md": "- [ ] #task Deploy the release [created:: 2026-11-03] [root:: projects/launch] ^deploy\n  - [[projects/launch#^ping|Ping Alice]]\n",
+          "projects/launch.md": "# Launch\n\n```text\n- An example ^ping\n```\n\n## Tasks\n- [ ] #task Ping Alice [created:: 2026-11-03] ^ping\n  - 🪢 **LINKED FROM:** [[2026/20261103#^deploy]] (💬 mentions)\n"
+        },
+        "tasks": [
+          {
+            "path": "projects/launch.md",
+            "block_id": "ping",
+            "title": "Ping Alice",
+            "anchor_reused": true,
+            "child_lines": 0
+          }
+        ],
+        "stubs": [
+          {
+            "path": "2026/20261103.md",
+            "line": 2,
+            "text": "- [[projects/launch#^ping|Ping Alice]]"
+          }
+        ],
+        "cursor": {
+          "path": "projects/launch.md",
+          "line": 8
+        },
+        "notice": "✂ Split 1 note into tasks · ◯ Ping Alice",
+        "placement": {
+          "kind": "root_note",
+          "path": "projects/launch.md"
+        }
+      }
     }
   ]
 }
