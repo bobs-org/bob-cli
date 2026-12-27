@@ -517,6 +517,11 @@ fn snapshot_auth_error_writes_nothing() {
     assert!(combined.contains("login"), "{combined}");
     assert_eq!(read_target(env.vault()), before);
     assert_eq!(fake.call_count(), 1);
+    let cache = status_doc(&state).expect("status.json");
+    assert_eq!(
+        cache["failure"]["refused_token"],
+        gkeep_support::token_fingerprint("aas_et/test-master-token")
+    );
 }
 
 #[test]

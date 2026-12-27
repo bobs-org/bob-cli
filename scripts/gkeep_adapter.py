@@ -53,9 +53,10 @@ PROTOCOL_VERSION = 1
 STATE_DIR_MODE = 0o700
 STATE_FILE_MODE = 0o600
 
-_AUTH_ERROR_NAMES = frozenset(
-    {"LoginException", "BrowserLoginRequiredException"}
-)
+#: The answers from Google's sign-in service that gpsoauth and gkeepapi know
+#: to mean "not with these credentials". Asking again cannot help, so they are
+#: ``auth``. Any other answer is ``signin``: it may pass by itself.
+_REFUSED_SIGN_INS = frozenset({"BadAuthentication", "NeedsBrowser"})
 _PROTOCOL_ERROR_NAMES = frozenset(
     {
         "APIException",
@@ -134,8 +135,7 @@ def _is_rate_limited(exc: BaseException) -> bool:
 
     Google sometimes answers throttling with 403 plus a
     ``rateLimitExceeded`` (or ``userRateLimitExceeded``) reason instead of
-    429. Those must map to ``rate_limit``, not ``auth`` — both here and in
-    ``_auth_error`` so ``connect()`` agrees.
+    429. Those must map to ``rate_limit``, not ``auth``.
     """
     if getattr(exc, "code", None) not in (401, 403):
         return False
@@ -151,6 +151,32 @@ def _is_rate_limited(exc: BaseException) -> bool:
     for sep in (" ", "_", "-"):
         flat = flat.replace(sep, "")
     return "ratelimit" in flat
+
+
+def _sign_in_answer(exc: BaseException) -> str:
+    """What Google answered to a failed sign-in, or ``""`` for no answer.
+
+    gkeepapi passes on ``None`` when Google's reply had no error code.
+    """
+    args = getattr(exc, "args", ())
+    return str(args[0]).strip() if args and args[0] else ""
+
+
+def _sign_in_kind(exc: BaseException) -> str | None:
+    """The kind of an error about signing in, or ``None`` for any other.
+
+    ``auth`` means that Google refused the credentials, and ``signin`` that it
+    gave no access token for a reason that says nothing about them.
+    """
+    name = type(exc).__name__
+    code = getattr(exc, "code", None)
+    if code == 429 or _is_rate_limited(exc):
+        return "rate_limit"
+    if code in (401, 403) or name == "BrowserLoginRequiredException":
+        return "auth"
+    if name != "LoginException":
+        return None
+    return "auth" if _sign_in_answer(exc) in _REFUSED_SIGN_INS else "signin"
 
 
 def _patch_gkeepapi_429_retries() -> None:
@@ -406,14 +432,13 @@ def classify_error(exc: BaseException) -> tuple[str, str]:
         return ("dependency", f"missing Python dependency: {exc}")
     name = type(exc).__name__
     module = type(exc).__module__ or ""
-    code = getattr(exc, "code", None)
     message = str(exc) or name
-    if code in (401, 403) or name in _AUTH_ERROR_NAMES:
-        if _is_rate_limited(exc):
-            return ("rate_limit", message)
-        return ("auth", message)
-    if code == 429:
-        return ("rate_limit", message)
+    sign_in = _sign_in_kind(exc)
+    if sign_in == "signin":
+        answer = _sign_in_answer(exc) or "no reason given"
+        message = f"Google did not finish the sign-in: {answer}"
+    if sign_in is not None:
+        return (sign_in, message)
     if module.startswith("requests") or name in _NETWORK_ERROR_NAMES:
         return ("network", message)
     if name in _PROTOCOL_ERROR_NAMES:
@@ -799,21 +824,13 @@ def _keeping_pages(keep, path: str, deadline: float):  # type: ignore[no-untyped
         api.changes = fetch
 
 
-def _auth_error(exc: BaseException) -> bool:
-    if _is_rate_limited(exc):
-        return False
-    name = type(exc).__name__
-    code = getattr(exc, "code", None)
-    return code in (401, 403) or name in _AUTH_ERROR_NAMES
-
-
 def connect(auth: dict) -> tuple[object, list[str]]:
     """Authenticate to Keep, retrying once without cached state.
 
-    A corrupt cache, a resync demand, or any non-auth error drops the
-    state and retries once with ``state=None``. Auth errors raise at
-    once. Returns ``(keep, secrets)``; saves state after connecting, and on
-    the way when there is a lot to download.
+    Sign-in, network, and rate-limit errors raise at once. Any other, such as
+    a corrupt cache or a resync demand, drops the state and retries once with
+    ``state=None``. Returns ``(keep, secrets)``; saves state after connecting,
+    and on the way when there is a lot to download.
     """
     with _cache_turn(auth["state_path"], auth["deadline"]):
         return _connect(auth)
@@ -843,10 +860,14 @@ def _connect(auth: dict) -> tuple[object, list[str]]:
         raise
     except Exception as first:  # noqa: BLE001 - classified below
         # Only a corrupt cache, a resync demand, or a structurally bad state
-        # earns a full-download retry. Auth, network, and rate-limit failures
-        # raise at once: a network blip must not turn into a full download.
+        # earns a full-download retry. Sign-in, network, and rate-limit
+        # failures raise at once: a network blip must not turn into a full
+        # download, nor one failed sign-in into two.
         kind, _message = classify_error(first)
-        if kind in ("auth", "network", "rate_limit") or state is None:
+        if (
+            kind in ("auth", "network", "rate_limit", "signin")
+            or state is None
+        ):
             raise
         _PENDING_UPLOADS.clear()
         _SHARING.clear()
@@ -992,8 +1013,11 @@ def _media_failure(exc: BaseException) -> MediaFail:
         return MediaFail("timeout", "Google did not answer in time", True)
     if name in ("ChunkedEncodingError", "ContentDecodingError"):
         return MediaFail("incomplete", "the download stopped early", True)
-    if _auth_error(exc):
+    sign_in = _sign_in_kind(exc)
+    if sign_in == "auth":
         return MediaFail("auth", "Google rejected the sign-in", True)
+    if sign_in == "signin":
+        return MediaFail("signin", "Google did not finish the sign-in", True)
     # ``requests`` errors are ``OSError`` too: test for them first.
     if (
         module.startswith(("requests", "urllib3"))
@@ -1072,7 +1096,7 @@ class MediaFetcher:
 
     ``plain`` is a separate session for the signed links Google redirects
     to. It never carries the Keep token. The one token refresh is shared by
-    the whole request, and a rate limit or a rejected sign-in stops the rest
+    the whole request, and a rate limit or a failed sign-in stops the rest
     of the batch instead of repeating the same refusal for every picture.
     """
 
@@ -1103,7 +1127,7 @@ class MediaFetcher:
                 response.close()
         except Exception as exc:  # noqa: BLE001 - classified below
             failure = _media_failure(exc)
-            if failure.kind in ("auth", "rate_limit"):
+            if failure.kind in ("auth", "rate_limit", "signin"):
                 self._halt = failure
             elif (
                 failure.kind == "http_status"
@@ -1570,14 +1594,14 @@ def _self_test_media(check) -> None:  # type: ignore[no-untyped-def]
         return Response(status, headers)
 
     class Auth:
-        def __init__(self, fails=False):
+        def __init__(self, fails=None):
             self.refreshes = 0
             self.fails = fails
 
         def refresh(self):
             self.refreshes += 1
             if self.fails:
-                raise type("LoginException", (Exception,), {})("bad")
+                raise type("LoginException", (Exception,), {})(self.fails)
 
     class Script:
         """Answers requests in order; an exception entry is raised."""
@@ -1596,7 +1620,7 @@ def _self_test_media(check) -> None:  # type: ignore[no-untyped-def]
     class Api:
         _base_url = "https://keep.example.test/media/v2/"
 
-        def __init__(self, entries, auth_fails=False):
+        def __init__(self, entries, auth_fails=None):
             self.script = Script(entries)
             self.auth = Auth(auth_fails)
 
@@ -1628,7 +1652,7 @@ def _self_test_media(check) -> None:  # type: ignore[no-untyped-def]
     def run(keep_script, plain_script=(), blobs=None, limit=1000, **options):
         """Run one batch; returns ``(results, api, plain, out_dir)``."""
         blobs = [blob()] if blobs is None else blobs
-        api = Api(keep_script, options.pop("auth_fails", False))
+        api = Api(keep_script, options.pop("auth_fails", None))
         plain = Plain(plain_script)
         note = Thing(blobs=options.pop("live", blobs))
         keep = Thing(_media_api=api, get=lambda _id: note)
@@ -1712,10 +1736,18 @@ def _self_test_media(check) -> None:  # type: ignore[no-untyped-def]
             and api.auth.refreshes == 1
             and len(api.script.calls) == 2,
         )
-        check(
-            "media maps a failed refresh to auth",
-            outcome(run([Response(401)], auth_fails=True)[0]) == ("auth", True),
-        )
+        for answer, kind in (
+            ("BadAuthentication", "auth"),
+            ("Unknown IssueToken error", "signin"),
+        ):
+            results, api, _plain, _out = run(
+                [Response(401)], blobs=pair, auth_fails=answer
+            )
+            check(
+                f"media maps a failed refresh to {kind} and stops the batch",
+                [outcome(results, i) for i in (0, 1)] == [(kind, True)] * 2
+                and api.auth.refreshes == 1,
+            )
 
         slept.clear()
         check(
@@ -2919,12 +2951,31 @@ def self_test() -> int:
     kind, _message = classify_error(ImportError("no module gkeepapi"))
     check("dependency mapping", kind == "dependency")
 
-    class FakeLogin(Exception):
-        pass
-
-    FakeLogin.__name__ = "LoginException"
-    kind, _message = classify_error(FakeLogin("bad"))
-    check("auth mapping", kind == "auth")
+    # Built like gkeepapi's own: the answer is the first argument.
+    login_error = type("LoginException", (Exception,), {})
+    browser_error = type("BrowserLoginRequiredException", (login_error,), {})
+    for exc in (
+        login_error("BadAuthentication"),
+        login_error("BadAuthentication", None),
+        login_error("NeedsBrowser"),
+        browser_error("https://accounts.example.test/"),
+    ):
+        check(f"{exc!r} is auth", classify_error(exc)[0] == "auth")
+    for exc in (
+        login_error("Unknown IssueToken error"),
+        login_error("ServiceUnavailable"),
+    ):
+        check(
+            f"{exc!r} is signin",
+            classify_error(exc)
+            == ("signin", f"Google did not finish the sign-in: {exc.args[0]}"),
+        )
+    for exc in (login_error(), login_error(None), login_error("")):
+        kind, message = classify_error(exc)
+        check(
+            f"{exc!r} is signin without a reason",
+            kind == "signin" and message.endswith(": no reason given"),
+        )
 
     ping = op_ping({"protocol": 1, "op": "ping"})
     check(
@@ -3039,8 +3090,12 @@ def self_test() -> int:
     )
     check("plain 403 is auth", classify_error(plain_403)[0] == "auth")
     check("plain 401 is auth", classify_error(plain_401)[0] == "auth")
-    check("_auth_error agrees on rate_limit", _auth_error(rate_403) is False)
-    check("_auth_error agrees on auth", _auth_error(plain_403) is True)
+    limited_login = login_error("Rate limit exceeded")
+    limited_login.code = 403
+    check(
+        "a rate limit comes before a failed sign-in",
+        classify_error(limited_login)[0] == "rate_limit",
+    )
 
     try:
         import gkeepapi as _gkeepapi_for_test
@@ -3177,6 +3232,22 @@ def self_test() -> int:
         outcome, seen = _run_connect(ConnectionError("blip"), True)
         check("network blip raises", isinstance(outcome, ConnectionError))
         check("network blip never retries stateless", seen["instances"] == 1)
+
+        for answer, kind in (
+            ("BadAuthentication", "auth"),
+            ("Unknown IssueToken error", "signin"),
+            (None, "signin"),
+        ):
+            outcome, seen = _run_connect(_gexc.LoginException(answer), True)
+            check(
+                f"sign-in answer {answer!r} is {kind}",
+                isinstance(outcome, _gexc.LoginException)
+                and classify_error(outcome)[0] == kind,
+            )
+            check(
+                f"sign-in answer {answer!r} is asked for once",
+                seen == {"instances": 1, "authenticates": 1},
+            )
 
         resync_error = type("ResyncRequiredException", (Exception,), {})(
             "resync demanded"

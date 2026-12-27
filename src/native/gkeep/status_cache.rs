@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{
+    adapter::Credentials,
     config::GkeepConfig,
     ledger::{Journal, Ledger},
     model::KeepNote,
@@ -29,6 +30,11 @@ use super::{
 use crate::native::env as bob_env;
 
 const CACHE_VERSION: u32 = 1;
+
+/// The kind of a sign-in that failed for no reason Google gave. Unlike
+/// `auth`, it may pass by itself.
+pub(super) const SIGN_IN: &str = "signin";
+
 const STATUS_LOCK_TIMEOUT: Duration = Duration::from_secs(5);
 const STATUS_LOCK_POLL: Duration = Duration::from_millis(10);
 
@@ -107,6 +113,24 @@ pub(super) struct Failure {
     #[serde(default)]
     pub(super) recorded_at: Option<String>,
     pub(super) count: u32,
+    /// The [`fingerprint`] of the token that Google refused, for `auth`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) refused_token: Option<String>,
+}
+
+impl Failure {
+    /// Whether Google refused exactly this token. A record without a
+    /// fingerprint cannot tell, so its token gets one more try.
+    pub(super) fn refused(&self, token: &str) -> bool {
+        self.refused_token.as_deref() == Some(&*fingerprint(token))
+    }
+
+    /// Whether `other` is more of the same trouble. A sign-in that Google did
+    /// not explain is an `error` too, but it has a patience of its own.
+    fn continues(&self, other: &Self) -> bool {
+        self.state == other.state
+            && (self.kind == SIGN_IN) == (other.kind == SIGN_IN)
+    }
 }
 
 /// Automatic-check budget for the next phase.
@@ -147,10 +171,12 @@ impl StatusCache {
     }
 
     /// Record an adapter failure. Setup errors and unmapped kinds are
-    /// ignored.
+    /// ignored. `sent` is what the failed request signed in with, if it got
+    /// that far.
     pub(super) fn record_failure(
         config: &GkeepConfig,
         error: &GkeepError,
+        sent: Option<&Credentials>,
         started_at: DateTime<Utc>,
     ) {
         let Some(state) = failure_state(error.kind()) else {
@@ -161,6 +187,7 @@ impl StatusCache {
             config,
             error,
             state,
+            sent.map(Credentials::master_token),
             started_at,
             ui::now_utc(),
         ));
@@ -289,6 +316,13 @@ fn config_key(config: &GkeepConfig) -> String {
     hex::encode(hasher.finalize())
 }
 
+/// A short name for a token that says nothing about the token itself.
+fn fingerprint(token: &str) -> String {
+    let mut digest = hex::encode(Sha256::digest(token.as_bytes()));
+    digest.truncate(12);
+    digest
+}
+
 pub(super) fn fmt_utc(at: DateTime<Utc>) -> String {
     at.format("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
@@ -312,7 +346,9 @@ fn failure_state(kind: &str) -> Option<&'static str> {
         "rate_limit" => Some("rate_limited"),
         "auth" => Some("auth"),
         "locked" => Some("locked"),
-        "adapter" | "protocol" | "internal" | "dependency" => Some("error"),
+        SIGN_IN | "adapter" | "protocol" | "internal" | "dependency" => {
+            Some("error")
+        }
         _ => None,
     }
 }
@@ -385,7 +421,7 @@ fn apply_failure(
         return false;
     }
     match &mut doc.failure {
-        Some(existing) if existing.state == failure.state => {
+        Some(existing) if existing.continues(&failure) => {
             // Runs side by side meet the same trouble. Only one that began
             // after the last failure shows that it goes on.
             let side_by_side = existing
@@ -402,6 +438,7 @@ fn apply_failure(
             existing.message = failure.message;
             existing.hint = failure.hint;
             existing.kind = failure.kind;
+            existing.refused_token = failure.refused_token;
         }
         _ => {
             doc.failure = Some(failure);
@@ -486,6 +523,7 @@ fn record_failure_at(
     config: &GkeepConfig,
     error: &GkeepError,
     state: &str,
+    token: Option<&str>,
     started_at: DateTime<Utc>,
     recorded_at: DateTime<Utc>,
 ) -> io::Result<()> {
@@ -499,6 +537,7 @@ fn record_failure_at(
         last_at: stamp.clone(),
         recorded_at: Some(fmt_utc(recorded_at)),
         count: 1,
+        refused_token: token.filter(|_| state == "auth").map(fingerprint),
     };
     with_lock(dir, || {
         let mut doc = load_doc(dir, config);
@@ -724,6 +763,7 @@ mod tests {
             &config,
             &error,
             "offline",
+            None,
             ts("2026-10-31T13:59:00Z"),
             ts("2026-10-31T13:59:00Z"),
         )
@@ -737,6 +777,7 @@ mod tests {
             &config,
             &error,
             "offline",
+            None,
             ts("2026-10-31T14:00:00Z"),
             ts("2026-10-31T14:00:00Z"),
         )
@@ -798,6 +839,7 @@ mod tests {
         assert_eq!(failure_state("auth"), Some("auth"));
         assert_eq!(failure_state("locked"), Some("locked"));
         assert_eq!(failure_state("adapter"), Some("error"));
+        assert_eq!(failure_state("signin"), Some("error"));
     }
 
     #[test]
@@ -948,6 +990,7 @@ mod tests {
             &config,
             &error,
             "offline",
+            None,
             ts("2026-10-31T14:00:00Z"),
             ts("2026-10-31T14:00:00Z"),
         )
@@ -957,6 +1000,7 @@ mod tests {
             &config,
             &error,
             "offline",
+            None,
             ts("2026-10-31T14:01:00Z"),
             ts("2026-10-31T14:01:00Z"),
         )
@@ -978,6 +1022,7 @@ mod tests {
                 &config,
                 &GkeepError::runtime("rate_limit", "slow down".to_string()),
                 "rate_limited",
+                None,
                 ts(started),
                 ts(recorded),
             )
@@ -1002,6 +1047,75 @@ mod tests {
             fail("2026-12-24T15:45:00Z", "2026-12-24T15:45:20Z"),
             (2, "2026-12-24T15:45:00Z".to_string())
         );
+    }
+
+    #[test]
+    fn an_unfinished_sign_in_has_a_count_and_a_start_of_its_own() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let config = config();
+        let fail = |kind: &str, at: &str| {
+            record_failure_at(
+                dir.path(),
+                &config,
+                &GkeepError::runtime(kind, "it broke".to_string()),
+                failure_state(kind).expect("a state"),
+                Some("aas_et/a-token"),
+                ts(at),
+                ts(at),
+            )
+            .expect("record");
+            let failure = load_doc(dir.path(), &config).failure;
+            let failure = failure.expect("failure");
+            assert_eq!(failure.state, "error", "{kind}");
+            assert_eq!(failure.refused_token, None, "{kind}");
+            (failure.count, failure.since)
+        };
+        let first = "2026-10-31T09:00:00Z";
+        assert_eq!(fail("internal", first), (1, first.to_string()));
+        // Two kinds of other trouble still count together.
+        let at = "2026-10-31T10:00:00Z";
+        assert_eq!(fail("adapter", at), (2, first.to_string()));
+        let sign_in = "2026-10-31T11:00:00Z";
+        assert_eq!(fail(SIGN_IN, sign_in), (1, sign_in.to_string()));
+        let at = "2026-10-31T11:40:00Z";
+        assert_eq!(fail(SIGN_IN, at), (2, sign_in.to_string()));
+        let last = "2026-10-31T13:00:00Z";
+        assert_eq!(fail("internal", last), (1, last.to_string()));
+    }
+
+    #[test]
+    fn a_refused_token_is_known_by_its_fingerprint() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let config = config();
+        let refuse = |token: Option<&str>, at: &str| {
+            record_failure_at(
+                dir.path(),
+                &config,
+                &GkeepError::runtime("auth", "BadAuthentication".to_string()),
+                "auth",
+                token,
+                ts(at),
+                ts(at),
+            )
+            .expect("record");
+            let failure = load_doc(dir.path(), &config).failure;
+            failure.expect("failure")
+        };
+        // A cookie in the store never got as far as Google.
+        let failure = refuse(None, "2026-10-31T14:00:00Z");
+        assert_eq!(failure.refused_token, None);
+        assert!(!failure.refused("aas_et/old"));
+        let failure = refuse(Some("aas_et/old"), "2026-10-31T14:05:00Z");
+        assert!(failure.refused("aas_et/old"));
+        assert!(!failure.refused("aas_et/new"));
+        // The state stays, and the token in it is the last one tried.
+        let failure = refuse(Some("aas_et/new"), "2026-10-31T14:10:00Z");
+        assert_eq!(failure.count, 3);
+        assert!(failure.refused("aas_et/new"));
+        assert!(!failure.refused("aas_et/old"));
+        let text = fs::read_to_string(dir.path().join("status.json"))
+            .expect("read the cache");
+        assert!(!text.contains("aas_et/"), "{text}");
     }
 
     #[test]

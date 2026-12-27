@@ -16,7 +16,7 @@ use std::{
 
 use gkeep_support::{
     error_response, exchange_ok, note, ping_ok, snapshot_ok, stderr, stdout,
-    FakeAdapter, GkeepEnv,
+    token_fingerprint, FakeAdapter, GkeepEnv,
 };
 
 /// A `bob` command pointed at the fake adapter with isolated state and
@@ -680,6 +680,33 @@ fn doctor_records_keep_adapter_failures() {
     let doc = status_doc(&env).expect("status.json");
     assert_eq!(doc["failure"]["state"], "auth");
     assert_eq!(doc["failure"]["kind"], "auth");
+    assert_eq!(
+        doc["failure"]["refused_token"],
+        token_fingerprint("aas_et/test-master-token")
+    );
+}
+
+#[test]
+fn login_records_which_token_was_refused() {
+    let env = GkeepEnv::new("bob-cli-gkeep-login-status-fail");
+    let root = root_of(&env);
+    let token_file = root.join("token.txt");
+    let store = write_token_store(&root, &token_file);
+    write_auth_config(
+        &env,
+        &format!("cat {}", shell_quote(&token_file)),
+        &format!("sh {}", shell_quote(&store)),
+    );
+    let fake = FakeAdapter::new(&env, "login-status-fail");
+    fake.respond("exchange", &exchange_ok("aas_et/fresh-token"));
+    fake.respond("snapshot", &error_response("auth", "BadAuthentication"));
+    let output = run_login(&env, &fake, &[], "oauth2_4/test-cookie\n");
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let doc = status_doc(&env).expect("status.json");
+    let refused = token_fingerprint("aas_et/fresh-token");
+    assert_eq!(doc["failure"]["refused_token"], refused);
+    let shown = format!("{}{}", stdout(&output), stderr(&output));
+    assert!(!shown.contains(&refused), "{shown}");
 }
 
 #[test]

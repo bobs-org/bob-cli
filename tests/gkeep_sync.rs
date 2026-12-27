@@ -14,8 +14,8 @@ use std::{
 
 use fs2::FileExt;
 use gkeep_support::{
-    error_response, note, ping_ok, stderr, stdout, FakeAdapter, GkeepEnv,
-    NoteBuilder,
+    error_response, note, ping_ok, stderr, stdout, token_fingerprint,
+    FakeAdapter, GkeepEnv, NoteBuilder,
 };
 use serde_json::{json, Value};
 
@@ -156,6 +156,19 @@ impl Sync {
     /// How often Keep was asked for its notes.
     fn asked(&self) -> usize {
         self.fake.op_count("snapshot")
+    }
+
+    /// The status cache on this host.
+    fn cache(&self) -> Value {
+        let path = self.outside("state/bob-cli/gkeep/status.json");
+        let text = fs::read_to_string(path).expect("read the status cache");
+        serde_json::from_str(&text).expect("a JSON document")
+    }
+
+    /// Make Keep answer every request for the notes with this error.
+    fn fail(&self, kind: &str, message: &str) {
+        self.fake
+            .respond("snapshot", &error_response(kind, message));
     }
 
     /// The relay note's title in Keep.
@@ -682,6 +695,170 @@ fn a_refused_sign_in_fails_at_once_and_is_not_repeated() {
     assert_eq!(sync.asked(), 1);
 }
 
+/// What Google said on the day this went wrong.
+const UNFINISHED: &str = "Unknown IssueToken error";
+
+#[test]
+fn an_unfinished_sign_in_backs_off_and_then_heals() {
+    let sync = Sync::new("bob-sync-signin", vec![relay()]);
+    let at = |time| [("BOB_NOW", time)];
+    sync.fail("signin", UNFINISHED);
+    let document = sync.json(&[], &[]);
+    assert_eq!(document["skipped"]["reason"], "signin");
+    let message = document["skipped"]["message"].as_str().expect("message");
+    assert!(message.starts_with(UNFINISHED), "{message}");
+    assert!(message.contains(" · retries after 22:"), "{message}");
+    assert_eq!(sync.cache()["failure"]["state"], "error");
+
+    // Half an hour of cron runs, and one by hand, leave Google alone.
+    let soon = at("2026-09-27T22:25:00+00:00");
+    for args in [&[][..], &["-i", "relay"], &["-d"]] {
+        let document = sync.json(args, &soon);
+        assert_eq!(document["skipped"]["reason"], "signin", "{args:?}");
+    }
+    assert_eq!(sync.sync(0, &["-q"], &soon), "stdout:\n\nstderr:\n");
+    assert_eq!(sync.asked(), 1);
+
+    // The back-off is 33 minutes at most.
+    sync.fake.clear_response("snapshot");
+    let healed = at("2026-09-27T22:34:00+00:00");
+    assert_eq!(sync.standing(&[], &healed).0, "handed_over");
+    assert_eq!(sync.asked(), 2);
+    assert_eq!(sync.cache()["failure"], Value::Null);
+
+    // One answer starts the hour over.
+    sync.fail("signin", UNFINISHED);
+    let again = at("2026-09-27T23:30:00+00:00");
+    assert_eq!(sync.json(&[], &again)["skipped"]["reason"], "signin");
+}
+
+#[test]
+fn an_unfinished_sign_in_fails_once_it_has_lasted_an_hour() {
+    // The second failure opens an hour of back-off that ends about 23:40.
+    let sync = Sync::new("bob-sync-signin-hour", vec![relay()]);
+    let at = |time| [("BOB_NOW", time)];
+    sync.fail("signin", UNFINISHED);
+    sync.sync(0, &[], &[]);
+    sync.sync(0, &[], &at("2026-09-27T22:40:00+00:00"));
+    assert_eq!(sync.cache()["failure"]["count"], 2);
+    sync.sync(0, &[], &at("2026-09-27T22:59:59+00:00"));
+    for time in ["2026-09-27T23:00:00+00:00", "2026-09-27T23:20:00+00:00"] {
+        let report = sync.sync(1, &["-q"], &at(time));
+        assert!(report.contains(UNFINISHED), "{report}");
+        assert!(report.contains("run `bob gkeep login`"), "{report}");
+    }
+    assert_eq!(sync.asked(), 2);
+    let out =
+        sync.bob(&["sync", "-f", "json"], &at("2026-09-27T23:20:00+00:00"));
+    let document: Value =
+        serde_json::from_str(&stdout(&out)).expect("a JSON document");
+    assert_eq!(document["error"]["kind"], "signin");
+    // A retry that fails again is no better.
+    sync.sync(1, &[], &at("2026-09-28T00:00:00+00:00"));
+    assert_eq!(sync.asked(), 3);
+    sync.fake.clear_response("snapshot");
+    let healed = at("2026-09-28T03:00:00+00:00");
+    assert_eq!(sync.standing(&[], &healed).0, "handed_over");
+
+    // The same hour counts for a failure that was just met.
+    for (time, code) in [
+        ("2026-09-27T22:59:59+00:00", 0),
+        ("2026-09-27T23:00:00+00:00", 1),
+    ] {
+        let sync = Sync::new("bob-sync-signin-retry", vec![relay()]);
+        sync.fail("signin", UNFINISHED);
+        sync.sync(0, &[], &[]);
+        sync.sync(code, &[], &at(time));
+        assert_eq!(sync.asked(), 2, "{time}");
+    }
+}
+
+#[test]
+fn an_unfinished_sign_in_does_not_inherit_other_trouble() {
+    let sync = Sync::new("bob-sync-signin-history", vec![relay()]);
+    sync.fail("internal", "it broke");
+    for time in ["2026-09-27T19:00:00+00:00", "2026-09-27T21:30:00+00:00"] {
+        sync.sync(1, &[], &[("BOB_NOW", time)]);
+    }
+    assert_eq!(sync.cache()["failure"]["count"], 2);
+    sync.fail("signin", UNFINISHED);
+    assert_eq!(sync.json(&[], &[])["skipped"]["reason"], "signin");
+    let failure = &sync.cache()["failure"];
+    assert_eq!(failure["count"], 1);
+    assert_eq!(failure["since"], "2026-09-27T22:00:00Z");
+}
+
+#[test]
+fn another_token_ends_a_refused_sign_in() {
+    let sync = Sync::new("bob-sync-token", vec![relay()]);
+    let reads = sync.outside("reads");
+    let store = |token: &str| {
+        sync.token(&format!(
+            "echo read >> '{}'\nprintf '{token}\\n'",
+            reads.display()
+        ));
+    };
+    let read_count =
+        || fs::read_to_string(&reads).map_or(0, |text| text.lines().count());
+    let refused = || {
+        let report = sync.sync(1, &[], &[]);
+        assert!(report.contains("BadAuthentication"), "{report}");
+        let known = sync.cache()["failure"]["refused_token"].clone();
+        assert!(!report.contains(known.as_str().expect("one")), "{report}");
+        known
+    };
+    store("aas_et/first");
+    sync.fail("auth", "BadAuthentication");
+    assert_eq!(refused(), token_fingerprint("aas_et/first"));
+    assert_eq!(refused(), token_fingerprint("aas_et/first"));
+    assert_eq!(sync.asked(), 1);
+
+    // Google refuses the next one as well, and is asked about it once.
+    store("aas_et/second");
+    for _ in 0..3 {
+        assert_eq!(refused(), token_fingerprint("aas_et/second"));
+    }
+    assert_eq!(sync.asked(), 2);
+
+    // Without a readable token there is nothing new to try.
+    let before = sync.cache();
+    for script in ["exit 3", "printf 'oauth2_4/cookie\\n'"] {
+        sync.token(script);
+        let report = sync.sync(1, &[], &[]);
+        assert!(report.contains("BadAuthentication"), "{report}");
+        assert_eq!(sync.cache(), before, "{script}");
+    }
+    assert_eq!(sync.asked(), 2);
+
+    // A login on another machine has reached this one.
+    store("aas_et/third");
+    sync.fake.clear_response("snapshot");
+    let reads_before = read_count();
+    assert_eq!(sync.standing(&[], &[]).0, "handed_over");
+    assert_eq!(read_count(), reads_before + 1, "one read for both uses");
+    assert_eq!(sync.asked(), 3);
+    assert_eq!(sync.cache()["failure"], Value::Null);
+}
+
+#[test]
+fn a_refusal_from_before_fingerprints_gets_one_try() {
+    let sync = Sync::new("bob-sync-token-legacy", vec![relay()]);
+    sync.fail("auth", "BadAuthentication");
+    sync.sync(1, &[], &[]);
+    let mut cache = sync.cache();
+    let failure = cache["failure"].as_object_mut().expect("a failure");
+    failure.remove("refused_token").expect("a fingerprint");
+    fs::write(
+        sync.outside("state/bob-cli/gkeep/status.json"),
+        cache.to_string(),
+    )
+    .expect("write the status cache");
+    for _ in 0..2 {
+        sync.sync(1, &[], &[]);
+        assert_eq!(sync.asked(), 2);
+    }
+}
+
 #[test]
 fn a_crash_after_any_step_still_files_one_task() {
     for step in STEPS {
@@ -781,6 +958,18 @@ fn a_task_nobody_can_find_is_reported_and_not_filed_again() {
     assert!(report.contains("cannot be proven"), "{report}");
     assert!(report.contains("1 failed"), "{report}");
     assert_eq!(sync.tasks().len(), 1);
+
+    // A title that has to wait does not hide it.
+    let other = relay_titled("Speed up bank import").id("bank");
+    let notes = [relay(), other.text("## #+bob Go")];
+    sync.fake
+        .keep(ACCOUNT, notes.iter().map(NoteBuilder::build).collect());
+    sync.fake
+        .respond("retitle", &error_response("signin", UNFINISHED));
+    let report = sync.sync(1, &["-q"], &[]);
+    assert!(report.contains("cannot be proven"), "{report}");
+    assert!(!report.contains(UNFINISHED), "{report}");
+    assert_eq!(sync.fake.op_count("retitle"), 1);
 }
 
 #[test]
@@ -1829,6 +2018,21 @@ fn a_title_that_keep_does_not_take_never_costs_the_task() {
     sync.fake.clear_response("retitle");
     let clear = [("BOB_NOW", "2026-09-28T06:00:00+00:00")];
     sync.sync(0, &[], &clear);
+    assert_eq!(sync.title(), marked(QUEUED));
+
+    // So does a sign-in that Google did not finish.
+    let sync = Sync::new("bob-sync-title-signin", vec![relay()]);
+    sync.fake
+        .respond("retitle", &error_response("signin", UNFINISHED));
+    let document = sync.json(&[], &[]);
+    assert_eq!(document["ok"], true);
+    assert_eq!(document["title_error"]["kind"], "signin");
+    assert_eq!(sync.sync(0, &["-q"], &[]), "stdout:\n\nstderr:\n");
+    assert_eq!(sync.json(&[], &[])["skipped"]["reason"], "signin");
+    assert_eq!(sync.asked(), 1);
+    sync.fake.clear_response("retitle");
+    let later = [("BOB_NOW", "2026-09-27T22:34:00+00:00")];
+    sync.sync(0, &[], &later);
     assert_eq!(sync.title(), marked(QUEUED));
 
     // Anything else is a failure with a way out.

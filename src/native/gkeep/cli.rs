@@ -192,8 +192,9 @@ fn status_command() -> ClapCommand {
              cache, 60 s floor, single flight, a running pull, failure \
              backoff, and a daily budget). -m/--max-age overrides the \
              freshness gate for this call; `-r -m 0` forces a check, but \
-             never past a sign-in error, a rate limit, a running pull, or \
-             the floor.\n\n\
+             never past a refused sign-in, a rate limit, a running pull, or \
+             the floor. A refused sign-in is tried again once another token \
+             is stored.\n\n\
              Exit status is 0 whenever a status prints; states such as \
              offline or locked are data. Bad usage or an invalid gkeep \
              config exits 2. A host without a gkeep.email prints \
@@ -254,7 +255,7 @@ fn sync_command() -> ClapCommand {
 }
 
 fn sync_after_help() -> &'static str {
-    "Exit status is 0 when nothing went wrong, including a run that stopped early because gkeep.sync is off, another Bob run is busy, or Google is limiting requests. A network failure or a locked token exits 0 until it has lasted 15 minutes, then 1. A task that could not be written exits 1, and so does a title that Keep did not take; a title that has to wait for the network does not. A wrong host, an agent, or a bad config exits 2.\n\nExamples:\n  bob gkeep sync --dry-run\n  bob gkeep sync\n  bob gkeep sync -i 3f9c2e1\n  bob gkeep sync -d -i 3f9c2e1\n  bob gkeep sync -f json\n  bob gkeep sync -q\n\nEnvironment:\n  BOB_DIR            Bob vault root; defaults to ~/bob\n  BOB_CONFIG_FILE    gkeep config; defaults to ~/.config/bob/config.yml\n  BOB_GKEEP_ADAPTER  adapter executable replacing `uv run --script …`"
+    "Exit status is 0 when nothing went wrong, including a run that stopped early because gkeep.sync is off, another Bob run is busy, or Google is limiting requests. A network failure or a locked token exits 0 until it has lasted 15 minutes, then 1. A sign-in that Google did not finish is tried again after a while; it exits 0 for the first hour, then 1. One that Google refused exits 1 until another token is stored. A task that could not be written exits 1, and so does a title that Keep did not take; a title that has to wait for the network does not. A wrong host, an agent, or a bad config exits 2.\n\nExamples:\n  bob gkeep sync --dry-run\n  bob gkeep sync\n  bob gkeep sync -i 3f9c2e1\n  bob gkeep sync -d -i 3f9c2e1\n  bob gkeep sync -f json\n  bob gkeep sync -q\n\nEnvironment:\n  BOB_DIR            Bob vault root; defaults to ~/bob\n  BOB_CONFIG_FILE    gkeep config; defaults to ~/.config/bob/config.yml\n  BOB_GKEEP_ADAPTER  adapter executable replacing `uv run --script …`"
 }
 
 fn max_age_arg() -> Arg {

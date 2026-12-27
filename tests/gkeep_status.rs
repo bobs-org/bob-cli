@@ -19,11 +19,14 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use gkeep_support::{
-    error_response, note, snapshot_ok, stderr, stdout, FakeAdapter, GkeepEnv,
+    error_response, note, snapshot_ok, stderr, stdout, token_fingerprint,
+    FakeAdapter, GkeepEnv,
 };
 
 const EMAIL: &str = "bryanbugyi34@gmail.com";
 const DEVICE_ID: &str = "3f9c0a1b2c3d4e5f";
+/// What the token stub prints.
+const TOKEN: &str = "aas_et/test-master-token";
 
 /// An isolated vault with a gkeep config, token stub, and fake adapter.
 struct Rig {
@@ -46,7 +49,7 @@ impl Rig {
         write_script(
             &script,
             &format!(
-                "#!/bin/sh\n: > '{}'\nprintf 'aas_et/test-master-token\\n'\n",
+                "#!/bin/sh\n: > '{}'\nprintf '{TOKEN}\\n'\n",
                 token_marker.display()
             ),
         );
@@ -175,6 +178,21 @@ impl Rig {
 
     fn adapter_calls(&self) -> usize {
         self.fake.call_count()
+    }
+
+    /// Seed a sign-in that Google refused, with this fingerprint or none.
+    fn refused(&self, fingerprint: Option<&str>) {
+        self.seed(Duration::hours(3), |doc| {
+            doc["failure"] = json!({
+                "state": "auth", "kind": "auth",
+                "message": "credentials rejected",
+                "hint": "run `bob gkeep login`", "since": ago(30),
+                "last_at": ago(30), "count": 1,
+            });
+            if let Some(fingerprint) = fingerprint {
+                doc["failure"]["refused_token"] = json!(fingerprint);
+            }
+        });
     }
 }
 
@@ -512,14 +530,14 @@ fn a_running_pull_skips_with_busy() {
 #[test]
 fn sign_in_errors_refuse_even_forced_checks() {
     let rig = Rig::new("bob-cli-gkeep-status-auth");
-    rig.seed(Duration::hours(3), |doc| {
-        doc["failure"] = json!({
-            "state": "auth", "kind": "auth", "message": "credentials rejected",
-            "hint": "run `bob gkeep login`", "since": ago(30),
-            "last_at": ago(30), "count": 1,
-        });
-    });
+    let refused = token_fingerprint(TOKEN);
+    rig.refused(Some(&refused));
+    // Without `-r` nothing reads the token.
+    assert_eq!(rig.json(&[])["keep"]["state"], "auth");
+    assert!(!rig.token_marker.exists(), "no token read");
     let doc = rig.json(&["-r", "-m", "0"]);
+    assert!(rig.token_marker.exists(), "the tokens were compared");
+    assert!(!doc.to_string().contains(&refused), "{doc}");
     assert_eq!(doc["keep"]["state"], "auth");
     assert_eq!(doc["keep"]["stale"], true);
     assert_eq!(doc["keep"]["refresh"]["skipped"], "auth");
@@ -534,6 +552,55 @@ fn sign_in_errors_refuse_even_forced_checks() {
         "{}",
         stdout(&human)
     );
+}
+
+#[test]
+fn another_token_gets_one_try() {
+    let old = token_fingerprint("aas_et/old");
+    // A cache from before fingerprints does not say what Google refused.
+    for (name, refused) in [("changed", Some(&*old)), ("legacy", None)] {
+        let name = format!("bob-cli-gkeep-status-token-{name}");
+        let rig = Rig::new(&name);
+        rig.refused(refused);
+        let doc = rig.json(&["-r"]);
+        assert_eq!(doc["keep"]["refresh"]["ran"], true, "{name}: {doc}");
+        assert_eq!(doc["keep"]["state"], "ok", "{name}");
+        assert_eq!(rig.adapter_calls(), 1, "{name}");
+        assert!(rig.cache()["failure"].is_null(), "{name}");
+
+        // Google refuses this one as well.
+        rig.refused(refused);
+        rig.fake
+            .respond("snapshot", &error_response("auth", "BadAuthentication"));
+        let doc = rig.json(&["-r"]);
+        assert_eq!(doc["keep"]["refresh"]["ran"], true, "{name}: {doc}");
+        assert_eq!(doc["keep"]["state"], "auth", "{name}");
+        assert_eq!(rig.adapter_calls(), 2, "{name}");
+        let failure = &rig.cache()["failure"];
+        assert_eq!(failure["refused_token"], token_fingerprint(TOKEN));
+        assert_eq!(failure["count"], 2, "{name}");
+        let doc = rig.json(&["-r", "-m", "0"]);
+        assert_eq!(doc["keep"]["refresh"]["skipped"], "auth", "{name}");
+        assert_eq!(rig.adapter_calls(), 2, "{name}");
+    }
+}
+
+#[test]
+fn an_unreadable_token_leaves_a_refused_sign_in_as_it_was() {
+    let rig = Rig::new("bob-cli-gkeep-status-token-locked");
+    let script = root_of(&rig.env).join("token.sh");
+    for body in ["exit 3", "printf 'oauth2_4/cookie\\n'"] {
+        write_script(&script, &format!("#!/bin/sh\n{body}\n"));
+        for refused in [Some("0123456789ab"), None] {
+            rig.refused(refused);
+            let before = rig.cache();
+            let doc = rig.json(&["-r", "-m", "0"]);
+            assert_eq!(doc["keep"]["refresh"]["skipped"], "auth", "{body}");
+            assert_eq!(doc["keep"]["state"], "auth", "{body}");
+            assert_eq!(rig.cache(), before, "{body}");
+        }
+    }
+    assert_eq!(rig.adapter_calls(), 0);
 }
 
 #[test]
@@ -647,6 +714,7 @@ fn adapter_failures_map_to_states_and_back_off() {
         ("network", "offline"),
         ("rate_limit", "rate_limited"),
         ("auth", "auth"),
+        ("signin", "error"),
         ("internal", "error"),
     ] {
         let rig = Rig::new(&format!("bob-cli-gkeep-status-fail-{kind}"));
@@ -656,6 +724,7 @@ fn adapter_failures_map_to_states_and_back_off() {
         assert_eq!(doc["keep"]["refresh"]["ran"], true, "{kind}");
         assert_eq!(doc["keep"]["state"], state, "{kind}");
         assert_eq!(doc["keep"]["verified"], false, "{kind}");
+        assert_eq!(doc["keep"]["error"]["kind"], kind);
         assert_eq!(doc["keep"]["error"]["failures"], 1, "{kind}");
         assert!(doc["keep"]["pull"].is_null(), "{kind}");
         if state == "auth" {

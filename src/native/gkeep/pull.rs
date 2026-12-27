@@ -342,7 +342,12 @@ fn pull(args: &PullArgs) -> Result<i32, GkeepError> {
             show_progress.then_some("Syncing Google Keep"),
         )
         .inspect_err(|error| {
-            StatusCache::record_failure(&config, error, started_at);
+            StatusCache::record_failure(
+                &config,
+                error,
+                Some(&creds),
+                started_at,
+            );
         })?;
     let bob_dir = args.bob_dir();
     if let Some(observation) = super::status_cache::observe_default(

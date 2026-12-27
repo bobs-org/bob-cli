@@ -10,6 +10,7 @@ use super::{
     render::display_title,
     stage::{AgentTask, Progress},
     stage_report::{add_agent_task, add_task, place, refused, started},
+    status_cache::SIGN_IN,
     sync::{Candidate, Outcome, Reason, Skipped, Standing},
     tags::TagProblem,
     ui, GkeepError, SyncArgs,
@@ -453,7 +454,10 @@ impl Report<'_> {
 /// Whether the next sync can do better on its own. A title is only
 /// decoration, so an outage is no failure.
 fn retries(error: &GkeepError) -> bool {
-    matches!(error.kind(), "network" | "timeout" | "rate_limit" | "lock")
+    matches!(
+        error.kind(),
+        "network" | "timeout" | "rate_limit" | "lock" | SIGN_IN
+    )
 }
 
 fn add_reason(value: &mut Value, reason: &Reason) {

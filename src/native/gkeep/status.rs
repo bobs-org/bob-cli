@@ -121,6 +121,8 @@ pub(super) struct GateInput<'a> {
     pub(super) forced: bool,
     pub(super) busy: bool,
     pub(super) in_flight: bool,
+    /// The stored token is not the one that Google refused.
+    pub(super) new_token: bool,
     pub(super) clock: &'a Clock,
 }
 
@@ -129,7 +131,9 @@ pub(super) fn evaluate(input: &GateInput<'_>) -> Result<(), Skip> {
     let doc = input.doc;
     let now = input.clock.now;
     let failure = doc.failure.as_ref();
-    if failure.is_some_and(|failure| failure.state == "auth") {
+    if !input.new_token
+        && failure.is_some_and(|failure| failure.state == "auth")
+    {
         return Err(Skip::Auth);
     }
     if input.busy {
@@ -284,6 +288,11 @@ pub(crate) fn run(args: &StatusArgs) -> i32 {
     let mut refresh = None;
     if args.refresh {
         let doc = StatusCache::load(&config);
+        // A login on another machine can have replaced a refused token.
+        let token = doc
+            .failure
+            .as_ref()
+            .and_then(|failure| replacement_token(&config, failure));
         let input = GateInput {
             doc: &doc,
             interval: config.check_interval(),
@@ -291,6 +300,7 @@ pub(crate) fn run(args: &StatusArgs) -> i32 {
             forced: args.forced(),
             busy,
             in_flight,
+            new_token: token.is_some(),
             clock: &clock,
         };
         refresh = Some(match evaluate(&input) {
@@ -299,7 +309,7 @@ pub(crate) fn run(args: &StatusArgs) -> i32 {
                 skipped: Some(skip),
             },
             Ok(()) => {
-                run_check(&config, &bob_dir, &clock, args.forced());
+                run_check(&config, &bob_dir, &clock, args.forced(), token);
                 Refresh {
                     ran: true,
                     skipped: None,
@@ -316,19 +326,35 @@ pub(crate) fn run(args: &StatusArgs) -> i32 {
     0
 }
 
-/// One never-prompting Keep check; records the observation or failure.
+/// The stored token, when `failure` is a refused sign-in and that token may
+/// get a try: it is not the one that Google refused, or nobody knows which one
+/// that was. Never prompts. A token that cannot be read changes nothing.
+pub(super) fn replacement_token(
+    config: &GkeepConfig,
+    failure: &Failure,
+) -> Option<String> {
+    if failure.state != "auth" {
+        return None;
+    }
+    let token = config.read_token_unattended().ok()?;
+    (!failure.refused(&token)).then_some(token)
+}
+
+/// One never-prompting Keep check; records the observation or failure. Reads
+/// the stored token unless the caller already has it.
 fn run_check(
     config: &GkeepConfig,
     bob_dir: &Path,
     clock: &Clock,
     forced: bool,
+    token: Option<String>,
 ) {
     StatusCache::begin_check(config, clock.now, &clock.day, forced);
     let started_at = ui::now_utc();
-    let token = match config.read_token_unattended() {
+    let token = match token.map_or_else(|| config.read_token_unattended(), Ok) {
         Ok(token) => token,
         Err(error) => {
-            StatusCache::record_failure(config, &error, started_at);
+            StatusCache::record_failure(config, &error, None, started_at);
             return;
         }
     };
@@ -343,7 +369,7 @@ fn run_check(
             if let Some(hint) = error.hint() {
                 failure = failure.with_hint(hint);
             }
-            StatusCache::record_failure(config, &failure, started_at);
+            StatusCache::record_failure(config, &failure, None, started_at);
             return;
         }
     };
@@ -351,7 +377,12 @@ fn run_check(
     let notes = match client.snapshot(&credentials, false, None) {
         Ok(notes) => notes,
         Err(error) => {
-            StatusCache::record_failure(config, &error, started_at);
+            StatusCache::record_failure(
+                config,
+                &error,
+                Some(&credentials),
+                started_at,
+            );
             return;
         }
     };
@@ -365,6 +396,7 @@ fn run_check(
                 "internal",
                 "could not read the vault to classify Keep notes".to_string(),
             ),
+            None,
             started_at,
         ),
     }
@@ -902,6 +934,7 @@ mod tests {
             last_at: last_at.to_string(),
             recorded_at: None,
             count,
+            refused_token: None,
         }
     }
 
@@ -928,6 +961,7 @@ mod tests {
             forced,
             busy,
             in_flight,
+            new_token: false,
             clock: &clock_at(NOW),
         })
     }
@@ -978,6 +1012,29 @@ mod tests {
         doc.failure = Some(failing("auth", 1, "2026-10-31T10:30:00Z"));
         assert_eq!(gate(&doc, None, false), Err(Skip::Auth));
         assert_eq!(gate(&doc, Some(Duration::ZERO), true), Err(Skip::Auth));
+    }
+
+    #[test]
+    fn a_new_token_opens_the_auth_gate_and_no_other() {
+        let mut doc = doc_observed("2026-10-31T10:00:00Z");
+        doc.failure = Some(failing("auth", 1, "2026-10-31T10:30:00Z"));
+        let clock = clock_at(NOW);
+        let gate = |doc: &CacheDoc, busy| {
+            evaluate(&GateInput {
+                doc,
+                interval: THIRTY,
+                max_age: None,
+                forced: false,
+                busy,
+                in_flight: false,
+                new_token: true,
+                clock: &clock,
+            })
+        };
+        assert_eq!(gate(&doc, false), Ok(()));
+        assert_eq!(gate(&doc, true), Err(Skip::Busy));
+        doc.last_contact_at = Some("2026-10-31T13:59:30Z".to_string());
+        assert_eq!(gate(&doc, false), Err(Skip::Floor));
     }
 
     #[test]
@@ -1488,6 +1545,7 @@ mod tests {
             last_at: "2026-10-31T14:05:00Z".to_string(),
             recorded_at: None,
             count: 1,
+            refused_token: None,
         });
         check_status_golden("stale-offline.json", &golden_view(&stale));
 

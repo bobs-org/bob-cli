@@ -356,7 +356,12 @@ fn keep_check(
             (check, stuck)
         }
         Err(error) => {
-            StatusCache::record_failure(config, &error, started_at);
+            StatusCache::record_failure(
+                config,
+                &error,
+                Some(&credentials),
+                started_at,
+            );
             let check = Check {
                 name: "keep",
                 status: CheckStatus::Fail,

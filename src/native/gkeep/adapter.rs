@@ -52,6 +52,11 @@ impl Credentials {
         }
     }
 
+    /// The token these credentials sign in with. Never print or store it.
+    pub(super) fn master_token(&self) -> &str {
+        &self.master_token
+    }
+
     fn auth(&self) -> AdapterAuth {
         AdapterAuth {
             email: self.email.clone(),
@@ -479,6 +484,10 @@ fn into_result(
     }
     let hint = match kind {
         "auth" => Some("run `bob gkeep doctor`, then `bob gkeep login`"),
+        "signin" => Some(
+            "try again in half an hour, and run `bob gkeep login` if it \
+             still fails",
+        ),
         "rate_limit" | "lock" => Some("wait a few minutes"),
         "dependency" => Some("run `just check-adapter` or check uv"),
         "network" => Some("check your network connection and try again"),
@@ -599,6 +608,13 @@ mod tests {
             (
                 "auth",
                 Some("run `bob gkeep doctor`, then `bob gkeep login`"),
+            ),
+            (
+                "signin",
+                Some(
+                    "try again in half an hour, and run `bob gkeep login` \
+                     if it still fails",
+                ),
             ),
             ("rate_limit", Some("wait a few minutes")),
             ("lock", Some("wait a few minutes")),

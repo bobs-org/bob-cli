@@ -128,6 +128,18 @@ sign-in cookie, not a master token. `doctor` says which shape the stored
 value has; `token_command: pass show gkeep_oauth_token` works as the token
 command only when that entry already holds an `aas_et/…` token.
 
+### One login for several machines
+
+A master token works on every machine, so one `bob gkeep login` is enough for all
+machines that sync the same password store. Bob has no part in that sync: its default
+`token_store_command` only puts the token in the store of the machine you are on. Set
+`token_store_command` to something that also pushes the store, or push it yourself,
+and let the other machines pull it.
+
+A machine that Google has refused notices the other token by itself. Its next
+`bob gkeep sync` or `bob gkeep status -r` compares the stored token with the refused
+one and tries a new one once. See [failed sign-ins](#failed-sign-ins).
+
 ## Configuration
 
 `bob gkeep` reads `~/.config/bob/config.yml` (override with
@@ -687,7 +699,7 @@ When a picture can't be copied:
 
 | Case | Outcome |
 | --- | --- |
-| Network, timeout, HTTP 401, 408, 429 or 5xx, short download, not finished uploading, adapter crash | Nothing is written for that note. It stays in Keep for the next pull; exit 1 |
+| Network, timeout, a failed sign-in, HTTP 401, 408, 429 or 5xx, short download, not finished uploading, adapter crash | Nothing is written for that note. It stays in Keep for the next pull; exit 1 |
 | HTTP 403, 404, 410, not a picture bob can decode, at the 95 MiB sync limit, ignored by the vault `.gitignore` | The task is written with `⚠️ 1 image stays in Google Keep (<kind>): <message>` in the picture's place, then archived |
 | `-I`, `--no-images` | The `📎` line plus OCR, as before pictures were copied; no download |
 
@@ -837,7 +849,8 @@ These checks come before Keep is contacted, in this order:
 | This host is not `agents.writer`, or the key is unset | Refused; exit 2 |
 | An agent runs it (`agent.name_env`) | Refused; exit 2 |
 | A pull, another sync, a `status -r` check, or vault maintenance is busy | Exit 0; the next run tries again. It waits up to 30 seconds for maintenance |
-| Google refused the last sign-in | Exit 1 until `bob gkeep login` |
+| Google [refused](#failed-sign-ins) the stored token | Exit 1 until another token is stored |
+| Google did not finish the last sign-in, and that backoff is open | Exit 0 for the first hour, then exit 1 with the hint to run `bob gkeep login` |
 | A rate-limit backoff is open | Exit 0 |
 
 A dry run does not check for other runs. While another command
@@ -849,6 +862,27 @@ the token is locked, a run exits 0 and says why. Once that has lasted 15 minutes
 exits 1 with the fix, and one good answer from Keep starts the count over. A new
 rate limit always exits 0; the backoff is the one `status` uses. After a reboot, run
 `bob gkeep list` once in a terminal on the writer host to unlock the token.
+
+### Failed sign-ins
+
+Every run asks Google for an access token first. Two things can go wrong there:
+
+| Kind | What Google said | What `sync` does |
+| --- | --- | --- |
+| `auth` | It refused the token: `BadAuthentication`, `NeedsBrowser`, or HTTP 401 or 403 | Exits 1 at once, and again on every run. It does not ask Google about that token again |
+| `signin` | Anything else, such as `Unknown IssueToken error`, or nothing at all | Waits for the `error` [backoff](#cache-only-or-one-check), then tries again |
+
+A `signin` error often passes by itself. For the first 60 minutes a run exits 0 and
+says when it tries again. After that every run exits 1 with the hint to run
+`bob gkeep login`, whether it asked Google or is still waiting. One good answer ends
+it, so a login on this machine takes effect at once. One on another machine has to wait
+for the next try. `-i` and `-d` wait like any other run.
+
+After an `auth` error each run reads the stored token, [without a
+prompt](#never-prompts), and compares it with the one that Google refused. The same
+token changes nothing. Another one gets one try, and so does the stored token when the
+[status cache](#the-status-cache) is from an older Bob and does not say which token was
+refused. A token that cannot be read leaves everything as it was.
 
 ### What a crash leaves
 
@@ -927,14 +961,13 @@ note alone, so it is always live.
 
 ### Cache only, or one check
 
-By default `status` is **cache only**: no token read, no adapter, no network,
-and no ledger scan. It prints the last observation bob recorded on this host.
-`list`, `pull` and `sync` (dry or real), `doctor`, and `login` record an
+By default `status` is **cache only**: no token read (not even after an `auth` error),
+no adapter, no network, and no ledger scan. It prints the last observation bob recorded
+on this host. `list`, `pull` and `sync` (dry or real), `doctor`, and `login` record an
 observation as a side effect of the snapshot they already took, so a human who runs them
-keeps the count current for free. A real `pull` marks the cache stale before
-its first write and records the post-pull count when every archive outcome is
-known; an interrupted or partly failed pull leaves it stale, never an
-optimistic 0.
+keeps the count current for free. A real `pull` marks the cache stale before its first
+write and records the post-pull count when every archive outcome is known; an
+interrupted or partly failed pull leaves it stale, never an optimistic 0.
 
 `-r, --refresh` runs at most one Keep check, and only if every gate below
 allows it. `-m, --max-age DURATION` (`0`, `90s`, `15m`, `2h`) replaces the
@@ -945,7 +978,7 @@ The gates run in this order; the first that applies sets `refresh.skipped`:
 | # | `skipped` | Gate |
 | --- | --- | --- |
 | 1 | `unconfigured` | No `gkeep.email`. |
-| 2 | `auth` | Credentials were rejected. Forced checks too; run `login`, or any human-run gkeep command that succeeds. |
+| 2 | `auth` | Google refused the stored token. Forced checks too; run `login`, or any human-run gkeep command that succeeds. [Another token](#failed-sign-ins) passes this gate once. |
 | 3 | `busy` | A `bob gkeep pull` or `bob gkeep sync` holds `pull.lock`. |
 | 4 | `in_flight` | Another `status -r` is already checking. |
 | 5 | `floor` | A status-initiated Keep contact happened in the last 60 s. Forced checks too. |
@@ -957,7 +990,8 @@ The gates run in this order; the first that applies sets `refresh.skipped`:
 When a check runs, bob reads the token **without ever prompting**, snapshots
 Keep with a 30 s deadline (independent of `gkeep.timeout_secs`), classifies
 with default pull options, and records the observation or the failure.
-Backoff grows with consecutive failures of the same state, with ±10%
+Backoff grows with consecutive failures of the same state (a `signin` error counts
+apart from other `error` ones), with ±10%
 deterministic jitter: `offline` 5 min × 2^(n−1) up to 2 h, `error` 30 min ×
 2^(n−1) up to 2 h, `rate_limited` 60 min × 2^(n−1) up to 6 h, and `locked`
 a flat 30 min. Runs that overlap count as one failure. At the default `30m`, an
@@ -1018,7 +1052,8 @@ added) carries no note titles, bodies, or secrets:
 - `state` is `unconfigured`, `unverified` (nothing has succeeded or failed on
   this host yet), `ok`, `offline` (network or deadline), `locked` (token
   unreadable without a prompt), `rate_limited`, `auth` (credentials
-  rejected), or `error` (adapter crash, protocol, internal, dependency). A
+  rejected), or `error` (a sign-in that Google did not finish, adapter crash,
+  protocol, internal, dependency). A
   recorded failure state wins over `ok`/`unverified`.
 - `verified`: a Keep check has succeeded on this host for the current
   config (account, device id, token command, and target).
@@ -1033,7 +1068,8 @@ added) carries no note titles, bodies, or secrets:
   `pull`, `sync`, `doctor`, `login`). `pull`, `stays`, and `agents` are `null`
   until an observation exists.
 - `error` is `null` when `ok`, else `{kind, message, hint, since, failures}`
-  with one scrubbed message line.
+  with one scrubbed message line. `kind` is finer than `state`: under `error`,
+  `signin` is a [sign-in that may pass by itself](#failed-sign-ins).
 - `indicator` is bob's Keep visibility rule (see [Keep indicator](#keep-indicator)).
   An `ok: false` error document carries no indicator, and clients hide.
 - `refresh` appears only with `-r`: `ran` says whether Keep was contacted;
@@ -1118,19 +1154,18 @@ table.
 
 ### The status cache
 
-The cache is `${XDG_STATE_HOME:-~/.local/state}/bob-cli/gkeep/status.json`
-(directory `0700`, file `0600`, written by temp file plus rename). It is
-host-local, never in the vault, and never holds a token. It stores the
-observation, the last failure and its count, the invalidation time, the last
-contact time, the day's automatic-check budget, and when the last good sync
-started, and it is keyed to the
-account, device id, token command, and target, so changing any of them starts
-a fresh, unverified cache. `status.lock` serializes writers, so a slow check
-can never overwrite a newer pull result, and `status-check.lock` is the
-single-flight lock held for a whole `-r` check. A real `pull` waits up to two
-seconds for `pull.lock`, so the momentary probe `status` takes can never fail
-it. Recording never changes a command's exit code or stdout; a failed cache
-write prints one warning on stderr.
+The cache is `${XDG_STATE_HOME:-~/.local/state}/bob-cli/gkeep/status.json` (directory
+`0700`, file `0600`, written by temp file plus rename). It is host-local, never in the
+vault, and never holds a token. It stores the observation, the last failure and its
+count, for an `auth` failure the first 12 hex digits of the refused token's SHA-256
+(which no command prints), the invalidation time, the last contact time, the day's
+automatic-check budget, and when the last good sync started, and it is keyed to the
+account, device id, token command, and target, so changing any of them starts a fresh,
+unverified cache. `status.lock` serializes writers, so a slow check can never overwrite
+a newer pull result, and `status-check.lock` is the single-flight lock held for a whole
+`-r` check. A real `pull` waits up to two seconds for `pull.lock`, so the momentary
+probe `status` takes can never fail it. Recording never changes a command's exit code or
+stdout; a failed cache write prints one warning on stderr.
 
 ## Rendering and escaping
 
@@ -1363,10 +1398,10 @@ Use `migrate-tasks` for full visual cleanup on open tasks. Keep
 ## Exit status
 
 - `0` — success, including "nothing to pull".
-- `1` — runtime failure: auth rejected, network, adapter crash or timeout,
-  lock contention, verify or commit failure, unresolved migration candidates,
-  a note held in Keep because its pictures did not download, or any note that
-  could not be archived.
+- `1` — runtime failure: auth rejected, a sign-in that Google did not finish, network,
+  adapter crash or timeout, lock contention, verify or commit failure, unresolved
+  migration candidates, a note held in Keep because its pictures did not download, or
+  any note that could not be archived.
 - `2` — usage or setup error: clap usage errors, missing or invalid `gkeep`
   config, unknown or ambiguous `--id`, a missing note that a task was going to,
   a refused agent request, `uv` not found, or no stored token.
@@ -1379,10 +1414,11 @@ stdout.
 
 `bob gkeep sync` exits 0 when it stopped early on purpose, and when a note waits
 or needs a fix. It exits 1 when a task could not be written or committed, when
-Google rejects the sign-in, and when Keep has been out of reach for 15 minutes. A
-[title](#title-marks) that has to wait for the network, a rate limit, or another
-download is no failure; one that Keep did not take for another reason exits 1, with
-every task in place. A host that is not `agents.writer` exits 2 with `kind: "not_writer"`, and an agent
+Google refuses the sign-in, when Google has not finished one
+[for 60 minutes](#failed-sign-ins), and when Keep has been out of reach for 15 minutes.
+A [title](#title-marks) that has to wait for the network, a sign-in, a rate limit, or
+another download is no failure; one that Keep did not take for another reason exits 1,
+with every task in place. A host that is not `agents.writer` exits 2 with `kind: "not_writer"`, and an agent
 exits 2 with `kind: "agent_request_refused"`. See [When it runs](#when-it-runs).
 
 `bob gkeep status` exits 0 whenever it prints a status document, because
@@ -1531,7 +1567,7 @@ as `detail`, and the top-level `error` object.
 ```json
 {
   "schema_version": 1, "ok": true, "dry_run": false,
-  "skipped": {"reason": "off|busy|rate_limited|offline|locked", "message": "…"} | null,
+  "skipped": {"reason": "off|busy|rate_limited|signin|offline|locked", "message": "…"} | null,
   "commit": "<40-char-sha>|null",
   "notes": [{
     "id": "…", "ref": "3f9c2e1", "title": "…",
@@ -1557,6 +1593,10 @@ as `detail`, and the top-level `error` object.
   "error": {"kind": "…", "message": "…", "hint": "…|null"}
 }
 ```
+
+`skipped` is set when a run stopped early and exits 0, so `signin` is there only while a
+[sign-in that Google did not finish](#failed-sign-ins) is younger than an hour. After
+that the run prints the error document with `kind: "signin"`.
 
 `notes` has every note with `##` and a `#+name`, every note that was handed over
 and is still in Keep, and in the run that takes a stale `⚠️` off a note without tags,
@@ -1592,7 +1632,8 @@ downloads follow Keep's redirect over HTTPS only, in a separate session that
 never carries the Keep token, and the signed download links never reach
 errors, logs, or JSON. The adapter state
 cache, the status cache, and the journal are `0600`; `status` reads the token
-without a prompt and never writes it anywhere. Revoke access by removing the Android
+without a prompt and never writes it anywhere. The status cache names a refused token
+only by a short piece of its SHA-256. Revoke access by removing the Android
 device in the Google account.
 
 ## Known limits

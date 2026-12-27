@@ -895,6 +895,12 @@ pub(crate) fn exchange_ok(token: &str) -> String {
     .to_string()
 }
 
+/// How the status cache names a token that Google refused.
+pub(crate) fn token_fingerprint(token: &str) -> String {
+    use sha2::{Digest, Sha256};
+    hex::encode(Sha256::digest(token.as_bytes()))[..12].to_string()
+}
+
 /// An `ok:false` response with `kind` and `message`.
 pub(crate) fn error_response(kind: &str, message: &str) -> String {
     serde_json::json!({

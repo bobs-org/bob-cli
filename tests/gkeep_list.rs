@@ -7,7 +7,8 @@ mod gkeep_support;
 use std::fs;
 
 use gkeep_support::{
-    error_response, note, snapshot_ok, stderr, stdout, FakeAdapter, GkeepEnv,
+    error_response, note, snapshot_ok, stderr, stdout, token_fingerprint,
+    FakeAdapter, GkeepEnv,
 };
 
 /// The canonical content string Rust hashes: struct field order.
@@ -446,6 +447,11 @@ fn keep_auth_error_still_shows_the_vault() {
     assert_eq!(document["ok"], false);
     assert_eq!(document["keep"]["error"]["kind"], "auth");
     assert!(document["vault"]["tasks"].is_array());
+    let cache = status_doc(&env).expect("status.json");
+    assert_eq!(
+        cache["failure"]["refused_token"],
+        token_fingerprint("aas_et/test-master-token")
+    );
 }
 
 #[test]

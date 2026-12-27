@@ -97,7 +97,10 @@ pub(crate) fn run(args: &ListArgs) -> i32 {
         Ok(notes) => notes,
         Err(error) => {
             super::status_cache::StatusCache::record_failure(
-                &config, &error, started_at,
+                &config,
+                &error,
+                Some(&credentials),
+                started_at,
             );
             return print_keep_failure(args, &vault, &error);
         }

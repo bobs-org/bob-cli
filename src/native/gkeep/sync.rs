@@ -40,7 +40,7 @@ use super::{
     route::Routes,
     stage::{AgentTask, Progress, Stage, Stages},
     status,
-    status_cache::{self, StatusCache},
+    status_cache::{self, Failure, StatusCache, SIGN_IN},
     sync_report,
     tags::{self, TagProblem, TagProblemKind},
     titles::{Edit, Titles, Wanted},
@@ -63,6 +63,10 @@ const QUIET: TimeDelta = TimeDelta::minutes(2);
 
 /// How long Keep can be out of reach before a run fails.
 const PATIENCE: TimeDelta = TimeDelta::minutes(15);
+
+/// How long Google can leave a sign-in unfinished before a run fails. The
+/// first retry comes after half an hour, so one of them fits in here.
+const SIGN_IN_PATIENCE: TimeDelta = TimeDelta::minutes(60);
 
 /// How long a run waits for vault maintenance, which often starts on the same
 /// minute.
@@ -189,29 +193,26 @@ fn sync(args: &SyncArgs) -> Result<Finished, GkeepError> {
             Err(skipped) => return Ok(Finished::Skipped(skipped)),
         }
     };
-    if let Some(skipped) = remembered_refusal(&config)? {
-        return Ok(Finished::Skipped(skipped));
-    }
+    let token = match remembered_refusal(&config)? {
+        Ok(token) => token,
+        Err(skipped) => return Ok(Finished::Skipped(skipped)),
+    };
 
     let show_progress = !args.format.is_json() && !args.quiet;
     let client = AdapterClient::resolve(&config)?;
     let started_at = ui::now_utc();
-    let answer = config.read_token_unattended().and_then(|token| {
-        let creds = Credentials::from_config(&config, &token);
-        let notes = client.snapshot(
-            &creds,
-            false,
-            show_progress.then_some("Reading Google Keep"),
-        )?;
-        Ok((creds, notes))
-    });
-    let (creds, notes) = match answer {
-        Ok(answer) => answer,
-        Err(error) => {
-            StatusCache::record_failure(&config, &error, started_at);
-            return out_of_reach(&config, error, started_at)
-                .map(Finished::Skipped);
-        }
+    let unanswered = |error: GkeepError, sent: Option<&Credentials>| {
+        StatusCache::record_failure(&config, &error, sent, started_at);
+        out_of_reach(&config, error, started_at).map(Finished::Skipped)
+    };
+    let creds = match token.map_or_else(|| config.read_token_unattended(), Ok) {
+        Ok(token) => Credentials::from_config(&config, &token),
+        Err(error) => return unanswered(error, None),
+    };
+    let label = show_progress.then_some("Reading Google Keep");
+    let notes = match client.snapshot(&creds, false, label) {
+        Ok(notes) => notes,
+        Err(error) => return unanswered(error, Some(&creds)),
     };
     let bob_dir = args.bob_dir();
     record_observation(&config, &notes, &bob_dir, started_at);
@@ -286,7 +287,12 @@ fn sync(args: &SyncArgs) -> Result<Finished, GkeepError> {
         if let Err(error) = updated {
             // The status badge shows it, and a rate limit has to be waited
             // out.
-            StatusCache::record_failure(&config, &error, ui::now_utc());
+            StatusCache::record_failure(
+                &config,
+                &error,
+                Some(&creds),
+                ui::now_utc(),
+            );
             outcome.title_error = Some(error);
         }
     }
@@ -359,24 +365,61 @@ fn vault_wait() -> Duration {
 }
 
 /// What the last failure still forbids: Google's rate limit has to pass, and
-/// a refused sign-in only gets worse with every try.
+/// a failed sign-in only gets worse with every try. A refused one waits for
+/// another token. When that has come, it is returned for this run to use.
 fn remembered_refusal(
     config: &GkeepConfig,
-) -> Result<Option<Skipped>, GkeepError> {
+) -> Result<Result<Option<String>, Skipped>, GkeepError> {
     let Some(failure) = StatusCache::load(config).failure else {
-        return Ok(None);
+        return Ok(Ok(None));
     };
-    match failure.state.as_str() {
-        "auth" => Err(GkeepError::runtime("auth", failure.message)
-            .with_hint(failure.hint.as_deref().unwrap_or(LOGIN_HINT))),
-        "rate_limited" => Ok(status::backoff_end(&failure)
-            .filter(|end| *end > ui::now_utc())
-            .map(rate_limited)),
-        _ => Ok(None),
+    let now = ui::now_utc();
+    let backoff = status::backoff_end(&failure).filter(|end| *end > now);
+    match (failure.state.as_str(), backoff) {
+        ("auth", _) => status::replacement_token(config, &failure)
+            .map(|token| Ok(Some(token)))
+            .ok_or_else(|| {
+                let hint = failure.hint.as_deref().unwrap_or(LOGIN_HINT);
+                GkeepError::runtime("auth", failure.message.clone())
+                    .with_hint(hint)
+            }),
+        ("rate_limited", Some(end)) => Ok(Err(rate_limited(end))),
+        (_, Some(end)) if failure.kind == SIGN_IN => {
+            unfinished_sign_in(&failure, end, now).map(Err)
+        }
+        _ => Ok(Ok(None)),
     }
 }
 
 const LOGIN_HINT: &str = "run `bob gkeep login`";
+
+/// What a sign-in that Google did not finish amounts to: nothing yet, because
+/// it may pass by itself, and a failure with a fix once it has lasted.
+fn unfinished_sign_in(
+    failure: &Failure,
+    until: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> Result<Skipped, GkeepError> {
+    if !began_within(failure, SIGN_IN_PATIENCE, now) {
+        return Err(GkeepError::runtime(SIGN_IN, failure.message.clone())
+            .with_hint(LOGIN_HINT));
+    }
+    let until = status::Clock::current().hhmm(until);
+    Ok(Skipped::new(
+        SIGN_IN,
+        format!("{} · retries after {until}", failure.message),
+    ))
+}
+
+/// Whether the trouble is younger than `patience`.
+fn began_within(
+    failure: &Failure,
+    patience: TimeDelta,
+    now: DateTime<Utc>,
+) -> bool {
+    status_cache::parse_utc(&failure.since)
+        .is_some_and(|since| now - since < patience)
+}
 
 fn rate_limited(until: DateTime<Utc>) -> Skipped {
     let until = status::Clock::current().hhmm(until);
@@ -400,6 +443,14 @@ fn out_of_reach(
             let end = failure.as_ref().and_then(status::backoff_end);
             return end.map(rate_limited).ok_or(error);
         }
+        SIGN_IN => {
+            let failure = failure.filter(|failure| failure.kind == SIGN_IN);
+            let end = failure.as_ref().and_then(status::backoff_end);
+            return match failure.zip(end) {
+                Some((failure, end)) => unfinished_sign_in(&failure, end, now),
+                None => Err(error),
+            };
+        }
         // Another command is downloading the notes that this run needs.
         "lock" => return Ok(Skipped::busy("another Keep download")),
         "network" | "timeout" => "offline",
@@ -414,10 +465,7 @@ fn out_of_reach(
     } else {
         error
     };
-    let recent = failure
-        .and_then(|failure| status_cache::parse_utc(&failure.since))
-        .is_some_and(|since| now - since < PATIENCE);
-    if !recent {
+    if !failure.is_some_and(|failure| began_within(&failure, PATIENCE, now)) {
         return Err(error);
     }
     let hint = error
