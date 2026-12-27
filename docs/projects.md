@@ -490,6 +490,23 @@ are on, a resident whose block mark is `prj` folds that tag pill to
 zero width, since the chevron box already says the project is blocked
 (`docs/blocked-marks.md`).
 
+### Promotion links
+
+**Create project note from task**, and its reversal on `^prj`, move links along
+with the rows they point at, in every note.
+
+- A link to the promoted task opens `<project>#^prj`. A link to any row nested
+  under it (a requirement, a note, or a task) opens that same row in the
+  project. Links between the moved rows, and from them to rows that stay behind,
+  are repaired too.
+- Reversing brings every one of those links back to its row in the parent. A
+  plain link to the project note still stops the reversal, because the note goes
+  away.
+- A nested ID that the destination already uses, in any case, takes the next
+  free number. Links follow, and the notice adds ` · ^qa is now ^qa-1`.
+- Two rows with [the same ID](task-split.md#block-ids) refuse before anything is
+  written: `Lines 8 and 9 both end in ^qa — rename one first`.
+
 ### Promotion successors
 
 Promoting a task that is planned in today's Pomodoros always removes the source
