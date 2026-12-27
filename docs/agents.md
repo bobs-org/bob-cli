@@ -134,6 +134,8 @@ missing or unreadable dispatch key is unknown, never damage.
 | `task_changes_missed` | How many the run returned without |
 | `task_changes_reason` | [Why](#task-changes) a change could not go to the bead: a code, never text |
 | `task_block_changed` | `true` when the task's [`sase` block](#agent-instructions) is not the one the run started with |
+| `for_bead` | Another bead this run works on, besides its own `bead` (1–128 of `A–Za-z0-9._:-`) |
+| `for_bead_state` | What became of that bead: `working`, `closed`, or `open` |
 
 The host-attested keys record what the host's own records say. `outcome`,
 `summary`, `verify`, and `evidence` stay the agent's claims.
@@ -177,6 +179,19 @@ The dispatch host has the switch, and it is off by default. In sase-bob it is
 `live_updates.enabled`, and "Turning fast starts and live updates on" in its
 dispatch documentation has the order and the way back. With it off, no note gets
 these keys, and those that a note has stay as they are.
+
+### The bead a run works on {#for-bead}
+
+A run always has a bead of its own, in `bead`. It can also work on a bead that
+existed before the task asked for it. The dispatch host names that one in `for_bead`
+and records what became of it. Bob only stores these facts: it never reads the bead
+or the task's `sase` block.
+
+| `for_bead_state` | Meaning |
+| --- | --- |
+| `working` | The run is still open |
+| `closed` | The run ended, and the bead is closed |
+| `open` | The run ended, and the bead is still open |
 
 ## States {#states}
 
@@ -261,7 +276,7 @@ character that would open a list, heading, or quote is escaped.
 | `bob agents redo -a STEM --feedback-file PATH` | Records a change request on a returned run ([redo](#redo)). Agents are refused |
 | `bob agents refuse -t LOCATOR -r REASON -F FIX -o dispatch [-c]` | Writes or clears one refusal row under a task; [owner-checked](#writer-pin) ([refuse](#refuse)) |
 | `bob agents relink -a STEM -L FILE|-` | Rewrites only evidence link suffixes, guarded by index and exact expected item text |
-| `bob agents requests [-t LOCATOR \| -n NOTE -l N]` | Read-only. Every live `#agent`-family task, or one task ([requests](#requests)) |
+| `bob agents requests [-s \| -t LOCATOR \| -n NOTE -l N]` | Read-only. Every live `#agent`-family task, with `-s` also the untagged ones that own a `sase` block, or one task ([requests](#requests)) |
 | `bob agents show -a STEM` | Read-only. One agent note |
 | `bob agents today [-w] [-t LOCATOR]` | Shows the tasks agents picked up today and whether today's note has them; `-w` adds the missing links ([today links](#today)). Agents cannot use `-w` |
 | `bob agents update -a STEM -r RUN [...]` | Records a state change, return, or event |
@@ -323,10 +338,13 @@ under the vault lock, with an atomic write, and never commits:
 | `-m N`, `--task-changes-missed` | `task_changes_missed`; 0 clears it |
 | `-W CODE`, `--task-changes-reason` | `task_changes_reason`, one of the [codes](#task-changes); empty clears it. It needs the state `blocked` or `missed` after the update |
 | `-k BOOL`, `--task-block-changed` | `task_block_changed`; `false` clears it |
+| `-F ID`, `--for-bead` | `for_bead`, the ID of [another bead](#for-bead) the run works on (1–128 of `A–Za-z0-9._:-`); empty clears it. A changed or cleared ID also clears `for_bead_state`, unless the update sets that too |
+| `-B STATE`, `--for-bead-state` | `for_bead_state`: `working`, `closed`, or `open`; empty clears it. It needs a `for_bead` on the note after the update |
 
-The [task change](#task-changes) options add no timeline entry. A fact that an
-update does not name stays as it is, and an update that sets the facts already
-there writes nothing. An update of an older generation changes none of them.
+The [task change](#task-changes) and [bead](#for-bead) options add no timeline
+entry. A fact that an update does not name stays as it is, and an update that sets
+the facts already there writes nothing. An update of an older generation changes
+none of them.
 
 Without `-O dispatch` those options are usage errors (exit 2). Choosing
 `review` or `review_thin` stays the caller's call. `-o/--outcome`,
@@ -781,6 +799,14 @@ nothing inside `[[…]]` starts a request; a tag beside the link still does.
 
 Changes that a server [queued](#queued) count as made, so a claimed task is not
 listed again while its note waits for them.
+
+`-s` (`--sase-blocks`) also lists the live tasks whose own line has no request tag
+but that own a direct `sase` fence: a recipe nobody has launched yet, or a task whose
+agent took the tag when it [claimed](#claim) it. Their `mode` is null, so nothing may
+launch from them. `sase_block.state` is `present` or `invalid`; an empty fence without
+a machine is no block. Such a task counts in `count`, and in `eligible` when its lane
+allows dispatch. The tagged records are the same with and without the option. It
+applies to the list alone and conflicts with `-t` and `-n`.
 
 `-t LOCATOR` reports exactly one task, tagged or not and in any lane:
 `note:block-id`, `[[note#^block-id]]`, or a stable key (`path#^block-id`,
@@ -1292,7 +1318,7 @@ A `list` row carries `stem`, `path`, `agent`, `run`, `state`, `state_since`,
 `visibility`, `next`, `change_request`, `progress`, `report_artifact`,
 `gate_id`, `task_changes_sent`, `task_changes_at`, `task_changes_read_at`,
 `task_changes_state`, `task_changes_missed`, `task_changes_reason`,
-`task_block_changed`), null when unset.
+`task_block_changed`, `for_bead`, `for_bead_state`), null when unset.
 `change_request` is `{id, requested_at, feedback}` when a [redo](#redo)
 block is present. `agent_note` carries every [frontmatter](#frontmatter)
 fact plus `stem`, `path`, `terminal`, `evidence_reported`,

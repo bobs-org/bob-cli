@@ -18,8 +18,8 @@ use super::{
     projects::{
         frontmatter_is_area, frontmatter_is_notebook, frontmatter_is_project,
         frontmatter_is_prose, frontmatter_value, is_markdown_file,
-        parse_frontmatter, project_name_aliases, wikilink_path_target,
-        ProjectStatus,
+        parse_frontmatter, project_name_aliases, sase_project,
+        wikilink_path_target, ProjectStatus,
     },
     records::{context::RecordContext, RecordCatalog},
     style::{display_width, pad_right, Styler},
@@ -256,6 +256,10 @@ pub(crate) struct CaptureTarget {
     /// The target note's own frontmatter parent route, when present.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) parent: Option<String>,
+    /// The target note's own `sase_project`, when present. Only a scan
+    /// `with_sase_projects` reads it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) sase_project: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -296,14 +300,20 @@ pub(crate) fn scan_capture_targets_read_only(
 /// The base [`scan_capture_targets`] stays task-only; only `bob
 /// capture-targets` and route completion use this scanner. Notebook rows
 /// sort after projects (before record folders) and carry `kind: notebook`
-/// plus `title`, `summary`, `owner`, and `breadcrumb`.
+/// plus `title`, `summary`, `owner`, and `breadcrumb`. Every row says which
+/// `sase_project` its note names.
 pub(crate) fn scan_capture_targets_with_notebooks(
     bob_dir: &Path,
 ) -> CaptureTargetsReport {
-    scan_capture_targets_with_notebooks_inner(
+    scan_completion_route_inventory_inner(
         bob_dir,
         SnapshotCachePolicy::Writable,
+        CompletionInventoryOptions {
+            with_sase_projects: true,
+            ..CompletionInventoryOptions::default()
+        },
     )
+    .report
 }
 
 /// Completion reads the notebook-inclusive route inventory without
@@ -349,6 +359,8 @@ pub(crate) struct CompletionInventoryOptions {
     /// Snapshot-backed leaf/root roles, for leaf, root, and project scopes.
     /// Implies `with_homes`.
     pub(crate) with_roles: bool,
+    /// Per-row `sase_project`, for `bob capture-targets`. No menu shows it.
+    pub(crate) with_sase_projects: bool,
 }
 
 /// Scoped-menu facts for one area or project capture row.
@@ -443,6 +455,14 @@ fn scan_completion_route_inventory_inner(
             .position(|target| target.kind == CaptureTargetKind::Record)
             .unwrap_or(report.targets.len());
         report.targets.splice(insert_at..insert_at, notebooks);
+    }
+    if options.with_sase_projects {
+        for target in &mut report.targets {
+            target.sase_project = snapshot
+                .policy_source(Path::new(&target.relative_path))
+                .and_then(parse_frontmatter)
+                .and_then(|frontmatter| sase_project(&frontmatter));
+        }
     }
     CompletionRouteInventory {
         report,
@@ -581,6 +601,7 @@ fn collect_notebook_targets(
             owner: info.owner.clone(),
             breadcrumb: Some(info.breadcrumb.clone()),
             parent,
+            sase_project: None,
         });
     }
     targets
@@ -1135,6 +1156,7 @@ fn default_inbox_target() -> CaptureTarget {
         owner: None,
         breadcrumb: None,
         parent: None,
+        sase_project: None,
     }
 }
 
@@ -1163,6 +1185,7 @@ fn target_from_route(
         owner: None,
         breadcrumb: None,
         parent: None,
+        sase_project: None,
     }
 }
 
@@ -1284,6 +1307,7 @@ fn append_record_targets(
             owner: album.and_then(|album| album.owner.clone()),
             breadcrumb: album.map(|album| album.breadcrumb.clone()),
             parent: None,
+            sase_project: None,
         });
     }
 }
@@ -2001,6 +2025,59 @@ mod tests {
         assert_eq!(parent_of("dev"), Some(Some("root".to_string())));
         assert_eq!(parent_of("bob"), Some(Some("dev".to_string())));
         assert_eq!(parent_of("notes"), Some(Some("dev".to_string())));
+    }
+
+    #[test]
+    fn capture_targets_report_the_sase_project_of_each_note() {
+        let temp = TempDir::new("bob-cli-capture-targets-sase-project");
+        for (note, frontmatter) in [
+            ("mac_inbox.md", "type: [[area]]\nsase_project: chores"),
+            ("dev.md", "type: [[area]]\nsase_project: \"dev-tools\""),
+            (
+                "bob.md",
+                "type: [[project]]\nstatus: wip\nsase_project: bob-cli",
+            ),
+            (
+                "child.md",
+                "type: [[project]]\nstatus: wip\nparent: \"[[bob]]\"",
+            ),
+            ("blank.md", "type: [[area]]\nsase_project:"),
+            ("notes.md", "type: [[notebook]]\nsase_project: notes"),
+        ] {
+            write_file(
+                &temp.path().join(note),
+                &format!("---\n{frontmatter}\n---\n\n# Note\n"),
+            );
+        }
+
+        let report = scan_capture_targets_with_notebooks(temp.path());
+        let value: serde_json::Value =
+            serde_json::from_str(&success_json(&report.result(temp.path())))
+                .expect("json");
+        let projects = value["targets"]
+            .as_array()
+            .expect("targets")
+            .iter()
+            .map(|row| {
+                let route = row["route"].as_str().expect("route");
+                (route, row.get("sase_project").cloned())
+            })
+            .collect::<Vec<_>>();
+        // A note without one has no key, and none comes from its parent.
+        assert_eq!(
+            projects,
+            [
+                ("mac_inbox", Some(json!("chores"))),
+                ("blank", None),
+                ("dev", Some(json!("dev-tools"))),
+                ("bob", Some(json!("bob-cli"))),
+                ("child", None),
+                ("notes", Some(json!("notes"))),
+            ]
+        );
+        let menu =
+            scan_capture_targets_with_notebooks_for_completion(temp.path());
+        assert!(menu.targets.iter().all(|row| row.sase_project.is_none()));
     }
 
     #[test]

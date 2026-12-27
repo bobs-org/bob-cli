@@ -957,3 +957,67 @@ fn dispatch_records_what_became_of_changes_to_the_task() {
         assert_eq!(view[key], Value::Null, "{key}");
     }
 }
+
+#[test]
+fn dispatch_records_the_other_bead_a_run_works_on() {
+    let vault = claimed_vault("for-bead");
+    let run = |args: &[&str]| {
+        let mut all = vec!["-O", "dispatch", "-q", REQUEST];
+        all.extend(args);
+        writer(vault.path(), &strs(&update(&all)))
+    };
+    let facts = ["--for-bead", "sase-7qd", "--for-bead-state", "working"];
+    let written = run(&facts);
+    assert_success(&written);
+    assert_eq!(json(&written)["changed"], true);
+    assert_eq!(json(&written)["events_added"], 0);
+    let again = run(&facts);
+    assert_success(&again);
+    assert_eq!(json(&again)["changed"], false);
+
+    assert_success(&run(&["-B", "closed"]));
+    let note = read(vault.path(), NOTE);
+    assert!(
+        note.contains("for_bead: sase-7qd\nfor_bead_state: closed\n"),
+        "{note}"
+    );
+    let shown = writer(vault.path(), &["show", "-a", "sase-k3", "-f", "json"]);
+    assert_success(&shown);
+    let listed = writer(vault.path(), &["list", "-f", "json"]);
+    assert_success(&listed);
+    for view in [&json(&shown)["agent_note"], &json(&listed)["agents"][0]] {
+        assert_eq!(view["bead"], "sase-k3");
+        assert_eq!(view["for_bead"], "sase-7qd");
+        assert_eq!(view["for_bead_state"], "closed");
+    }
+    let text = writer(vault.path(), &["show", "-a", "sase-k3"]);
+    assert_success(&text);
+    assert!(
+        stdout(&text).contains("sase-7qd · closed"),
+        "{}",
+        stdout(&text)
+    );
+
+    for args in [["-B", "done"], ["-F", "[[sase-7qd]]"]] {
+        let output = run(&args);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{args:?}: {}",
+            format_output(&output)
+        );
+    }
+    let no_origin = writer(vault.path(), &strs(&update(&["-F", "sase-7qe"])));
+    assert_eq!(no_origin.status.code(), Some(2));
+    assert!(stderr(&no_origin).contains("--origin"));
+    assert_eq!(read(vault.path(), NOTE), note);
+
+    let cleared = run(&["-F", ""]);
+    assert_success(&cleared);
+    let view = &json(&cleared)["agent_note"];
+    assert_eq!(view["for_bead"], Value::Null);
+    assert_eq!(view["for_bead_state"], Value::Null);
+    let state_without_bead = run(&["-B", "open"]);
+    assert_eq!(state_without_bead.status.code(), Some(2));
+    assert_eq!(json(&state_without_bead)["error"]["code"], "invalid_value");
+}

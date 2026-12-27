@@ -516,6 +516,8 @@ List live tasks tagged #agent, or a retired #agent_plan or #agent_research tag. 
 
 While relations.agent_wait_labels in the Bob config names a label, such as "starts after", each record also says what it waits for: the tasks it links with that label, and how far each one has come. Its agent may start once all of them are finished. A waiting request still counts as eligible.
 
+Use --sase-blocks to also list the live tasks that own a sase block but carry no tag. Their mode is null, and no agent starts on them.
+
 Use --task or --note with --line to report one task, even if untagged or closed. When no live note matches, --task also looks in the done/ archive, where a task is only ever read. On the request owner machine, combine --task, --format json, and --expect with either --attachment-index or --image-index to read one file up to 16 MiB. Add --mail to --task to also read the saved emails that task links. This command never writes to the vault or executes a SASE recipe.
 
 Usage: bob agents requests [OPTIONS]
@@ -551,12 +553,16 @@ Options:
   -n, --note <PATH>
           Vault-relative Markdown note holding the task
 
+  -s, --sase-blocks
+          Also list open tasks with a sase block but no tag
+
   -t, --task <LOCATOR>
           Report this one task, tagged or not, live or archived
 
 Examples:
   bob agents requests
   bob agents requests -f json
+  bob agents requests -s -f json
   bob agents requests -t bob:gkeep-images -f json
   bob agents requests -t bob:gkeep-images -f json -a 1 -e 1a2b3c4d5e6f
   bob agents requests -t bob:gkeep-images -f json -i 1 -e 1a2b3c4d5e6f
@@ -697,7 +703,7 @@ See docs/agents.md.
 Record an agent run's state, return, and events
 
 ```text title="bob agents update --help"
-Record one agent run's progress in its agent note. Only the Bob-owned frontmatter and the managed region change; the user-owned ## Notes section and the task line are never touched. Agent-authored text (summary, verify, evidence, events) is rendered inert. The update is idempotent: replaying it changes nothing. A --run that differs from the note's run is an older generation: its event is appended to the timeline and the state is never regressed; a note with a request orders generations by --request instead of the run key. Within one run, a terminal state never returns to running. --host, --model, --project, --launched-at, and --ended-at correct the run facts toward what the host saw. --origin dispatch (checked against the claim note owner) also writes the dispatch states claimed, queued, held, needs_you, and dropped, a --reason, --observed-at, the host-attested --host-outcome, --host-commits, and --host-artifacts, and the sparse --size, --visibility, --next, --progress, --report-artifact, and --gate-id keys. The --task-changes-* options and --task-block-changed record what became of the changes made to the task during the run; they add no timeline entry. See docs/agents.md.
+Record one agent run's progress in its agent note. Only the Bob-owned frontmatter and the managed region change; the user-owned ## Notes section and the task line are never touched. Agent-authored text (summary, verify, evidence, events) is rendered inert. The update is idempotent: replaying it changes nothing. A --run that differs from the note's run is an older generation: its event is appended to the timeline and the state is never regressed; a note with a request orders generations by --request instead of the run key. Within one run, a terminal state never returns to running. --host, --model, --project, --launched-at, and --ended-at correct the run facts toward what the host saw. --origin dispatch (checked against the claim note owner) also writes the dispatch states claimed, queued, held, needs_you, and dropped, a --reason, --observed-at, the host-attested --host-outcome, --host-commits, and --host-artifacts, and the sparse --size, --visibility, --next, --progress, --report-artifact, and --gate-id keys. The --task-changes-* options and --task-block-changed record what became of the changes made to the task during the run, and --for-bead and --for-bead-state which other bead the run works on and what became of it; they add no timeline entry. See docs/agents.md.
 
 Usage: bob agents update [OPTIONS] --agent <STEM> --run <KEY>
 
@@ -716,6 +722,14 @@ Options:
 
   -E, --evidence-json <FILE>
           Evidence JSON from @FILE, FILE, or - (stdin)
+
+  -F, --for-bead <ID>
+          Other bead this run works on (1–128 safe characters); empty clears it and its state
+
+  -B, --for-bead-state <STATE>
+          What became of the --for-bead bead; empty clears it
+
+          [possible values: closed, open, working]
 
   -f, --format <FORMAT>
           Output format: text or json
@@ -841,6 +855,8 @@ Examples:
     -w 2026-12-15T10:02:00-05:00 -H athena -M opus -l 2026-12-15T10:00:00-05:00
   bob agents update -a sase-k3 -r 6f1c… -O dispatch -q 6f1c… -c sent -N 2 \
     -u 2026-12-15T10:19:00-05:00
+  bob agents update -a sase-k3 -r 6f1c… -O dispatch -q 6f1c… -F sase-7qd \
+    -B working
 
 Evidence JSON (-E @FILE, FILE, or - for stdin):
   ["<sha>", "<url>"]  or  {"evidence": [...]}  or  {"no_evidence": "<reason>"}

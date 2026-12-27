@@ -679,6 +679,8 @@ fn update_help_lists_options_alphabetically_with_short_aliases() {
         "ended-at",
         "event",
         "evidence-json",
+        "for-bead",
+        "for-bead-state",
         "format",
         "gate-id",
         "help",
@@ -879,6 +881,74 @@ fn requests_lists_live_tagged_tasks_and_writes_nothing() {
 
     let after = fs::read_to_string(vault.path().join("work.md")).expect("read");
     assert_eq!(before, after);
+}
+
+#[test]
+fn requests_can_also_list_untagged_tasks_that_own_a_sase_block() {
+    let vault = requests_vault("blocks");
+    let args = ["requests", "--sase-blocks", "-f", "json"];
+    let plain = agents(vault.path(), &["requests", "-f", "json"]);
+    assert_success(&plain);
+    let without_blocks = agents(vault.path(), &args);
+    assert_success(&without_blocks);
+    assert_eq!(json(&without_blocks), json(&plain));
+
+    // The facts of the first runs are cached, so this also reads new ones.
+    let note = REQUESTS_NOTE.replace(
+        "Not a request ^plain\n",
+        "Not a request ^plain\n  ```sase\n  Draft recipe\n  ```\n",
+    );
+    write_note(vault.path(), "work.md", &note);
+    let output = agents(vault.path(), &args);
+    assert_success(&output);
+    let value = json(&output);
+    assert_eq!(value["schema_version"], 3);
+    assert_eq!(value["count"], 3);
+    assert_eq!(value["eligible"], 2);
+    let row = &value["requests"][2];
+    assert_eq!(row["locator"], "work.md#^plain");
+    assert_eq!(row["mode"], Value::Null);
+    assert_eq!(row["sase_block"]["state"], "present");
+    assert_eq!(row["sase_block"]["text"], "Draft recipe");
+
+    let output = agents(vault.path(), &["requests", "-s"]);
+    assert_success(&output);
+    let text = stdout(&output);
+    assert!(
+        text.starts_with("3 tasks · 2 eligible · 1 untagged\n"),
+        "{text}"
+    );
+    assert!(text.contains("Not a request"), "{text}");
+    let output = agents(vault.path(), &["requests"]);
+    assert_success(&output);
+    let text = stdout(&output);
+    assert!(text.starts_with("2 requests · 1 eligible\n"), "{text}");
+    assert!(!text.contains("Not a request"), "{text}");
+
+    write_note(vault.path(), "work.md", "- [ ] #task Plain ^plain\n");
+    let output = agents(vault.path(), &["requests", "-s"]);
+    assert_success(&output);
+    let text = stdout(&output);
+    assert!(text.contains("none owns a sase block"), "{text}");
+
+    // One task is one task, whatever it carries.
+    for args in [
+        &["-t", "work:plain"][..],
+        &["-n", "work.md", "-l", "1"],
+        &["-l", "1"],
+        &["-m"],
+        &["-a", "1", "-e", "1a2b3c4d5e6f"],
+        &["-e", "1a2b3c4d5e6f"],
+    ] {
+        let args = [&["requests", "-s", "-f", "json"], args].concat();
+        let output = agents(vault.path(), &args);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{args:?}: {}",
+            format_output(&output)
+        );
+    }
 }
 
 #[test]
@@ -1663,6 +1733,7 @@ fn requests_help_lists_options_alphabetically_with_short_aliases() {
             "line",
             "mail",
             "note",
+            "sase-blocks",
             "task"
         ],
         "{help}"

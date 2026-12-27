@@ -7,7 +7,8 @@
 //! request mode (a retired tag wins over `#agent` even when it comes second),
 //! the residence note and its `parent` chain, a quoted snapshot (ordered rows,
 //! attachments, relations, metadata), dispatch flags, and the agent links
-//! already on the line.
+//! already on the line. A caller can ask for the open tasks that own a `sase`
+//! block without a tag as well; the block stays opaque text.
 //!
 //! Bob knows nothing about SASE here. Routing a request to a project,
 //! deciding privacy, and refusing ineligible work belong to the bridge; this
@@ -62,6 +63,7 @@ use crate::native::{
     },
     questions::lookup::{QuestionLookup, RequestQuestion},
     relation_labels::Prefs,
+    sase_opener,
     task_anatomy::{self, AnatomyRole, AnatomyRow},
     task_answer::answer_lines,
     task_reqs::{self, ReqNode},
@@ -99,8 +101,8 @@ const UNTITLED: &str = "(untitled)";
 pub(crate) const MAX_REQUEST_ATTACHMENT_BYTES: u64 = 16 * 1024 * 1024;
 
 const FACTS_NAMESPACE: &str = "agent_requests";
-const FACTS_SCHEMA: u32 = 4;
-const FACTS_INPUT: &[u8] = b"agent-requests-v4";
+const FACTS_SCHEMA: u32 = 5;
+const FACTS_INPUT: &[u8] = b"agent-requests-v5";
 
 const IMAGE_EXTENSIONS: &[&str] = &[
     "apng", "avif", "bmp", "gif", "heic", "jpeg", "jpg", "png", "svg", "tif",
@@ -686,12 +688,14 @@ pub(crate) fn block_lines<'a>(
 
 // ------------------------------------------------------------- the scan
 
-/// Cached per-note facts: whether the note holds a live tagged task, and
+/// Cached per-note facts: whether the note holds a live tagged task, whether
+/// it holds an [untagged one with a `sase` block](owns_untagged_block), and
 /// every Tasks `[id::]` on it with whether that task is open (for
 /// Blocked-reason prerequisite lookups).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct NoteFacts {
     tagged: bool,
+    untagged_block: bool,
     ids: Vec<(String, bool)>,
 }
 
@@ -922,14 +926,35 @@ fn read_facts(
 }
 
 fn note_facts(contents: &str, settings: &NoteTaskSettings) -> NoteFacts {
-    let scan = contains_ascii_ci(contents, "#agent")
-        .then(|| note_tasks::scan(contents, settings));
-    let tagged = scan.as_ref().is_some_and(|scan| {
+    let scan = (contains_ascii_ci(contents, "#agent")
+        || may_open_sase_block(contents))
+    .then(|| note_tasks::scan(contents, settings));
+    let mut facts = NoteFacts {
+        ids: task_ids(contents, settings, scan.as_ref()),
+        ..NoteFacts::default()
+    };
+    if let Some(scan) = &scan {
         let lines = note_lines(contents);
-        scan.tasks().iter().any(|task| is_request(&lines, task))
-    });
-    let ids = task_ids(contents, settings, scan.as_ref());
-    NoteFacts { tagged, ids }
+        for task in scan.tasks() {
+            facts.tagged |= is_request(&lines, task);
+            facts.untagged_block |= owns_untagged_block(&lines, scan, task);
+        }
+    }
+    facts
+}
+
+/// Whether some line could open a `sase` fence. Most notes have none, and
+/// then nothing has to parse them.
+fn may_open_sase_block(contents: &str) -> bool {
+    contents.lines().any(|line| {
+        [("```", '`'), ("~~~", '~')].into_iter().any(|(run, mark)| {
+            line.find(run).is_some_and(|start| {
+                sase_opener::is_sase_info(
+                    line[start..].trim_start_matches(mark),
+                )
+            })
+        })
+    })
 }
 
 /// Every Tasks `[id::]` in a note, with whether its task is open.
@@ -986,6 +1011,20 @@ fn is_request(lines: &[&str], task: &NoteTask) -> bool {
             .is_some_and(|line| !agent_tags::line_tags(line).is_empty())
 }
 
+/// A live task that owns a `sase` block, readable or not, but whose own line
+/// carries no family tag. Never true for a [request](is_request).
+fn owns_untagged_block(
+    lines: &[&str],
+    scan: &NoteTaskScan,
+    task: &NoteTask,
+) -> bool {
+    !task_lane(task).is_closed()
+        && *scan.sase_block(task.line_index) != SaseBlock::Absent
+        && lines
+            .get(task.line_index)
+            .is_some_and(|line| agent_tags::line_tags(line).is_empty())
+}
+
 /// Logical lines (line endings dropped), indexed like `note_tasks::scan`.
 fn note_lines(contents: &str) -> Vec<&str> {
     contents
@@ -1003,7 +1042,25 @@ pub(crate) fn scan_requests<'a>(
     agents_folder: &str,
     rule: &WaitRule,
 ) -> Result<RequestScan, RequestError> {
-    let notes = notes.into();
+    scan(notes.into(), agents_folder, rule, false)
+}
+
+/// [`scan_requests`] plus every live task that owns a `sase` block without
+/// being tagged. Such a record has no `mode`.
+pub(crate) fn scan_requests_and_blocks<'a>(
+    notes: impl Into<Notes<'a>>,
+    agents_folder: &str,
+    rule: &WaitRule,
+) -> Result<RequestScan, RequestError> {
+    scan(notes.into(), agents_folder, rule, true)
+}
+
+fn scan(
+    notes: Notes<'_>,
+    agents_folder: &str,
+    rule: &WaitRule,
+    with_blocks: bool,
+) -> Result<RequestScan, RequestError> {
     let root = notes.root();
     let settings = note_tasks::read_settings(root);
     let paths = live_notes(root)?;
@@ -1014,8 +1071,9 @@ pub(crate) fn scan_requests<'a>(
             .holding(rule);
     let facts = vault.load_facts(&paths);
     let mut requests = Vec::new();
+    let mut untagged = Vec::new();
     for (relative, fact) in &facts {
-        if !fact.tagged {
+        if !(fact.tagged || with_blocks && fact.untagged_block) {
             continue;
         }
         let relative = PathBuf::from(relative);
@@ -1032,17 +1090,30 @@ pub(crate) fn scan_requests<'a>(
         for task in note.scan.tasks() {
             if is_request(&note.lines, task) {
                 requests.push(vault.record(&relative, &note, task));
+            } else if with_blocks
+                && owns_untagged_block(&note.lines, &note.scan, task)
+            {
+                untagged.push(vault.record(&relative, &note, task));
             }
         }
     }
+    sort_by_place(&mut requests);
+    let mut warnings = vault.warnings;
+    // An untagged task asks for nothing, so no answer can be about it.
+    notes.leave_out_answered(&mut requests, &mut warnings);
+    if !untagged.is_empty() {
+        requests.append(&mut untagged);
+        sort_by_place(&mut requests);
+    }
+    Ok(RequestScan { requests, warnings })
+}
+
+fn sort_by_place(requests: &mut [Request]) {
     requests.sort_by(|left, right| {
         left.residence
             .cmp(&right.residence)
             .then(left.line.cmp(&right.line))
     });
-    let mut warnings = vault.warnings;
-    notes.leave_out_answered(&mut requests, &mut warnings);
-    Ok(RequestScan { requests, warnings })
 }
 
 /// Which notes a `--task` locator may name.

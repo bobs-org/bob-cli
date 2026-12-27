@@ -14340,8 +14340,10 @@ notebook and record rows under “Notebooks” and “Record folders”. JSON ha
 `count`, and an ordered `targets` array; each target has `route`, `name`,
 `label`, `kind`, `is_default`, `is_inbox`, `status`, `relative_path`,
 `project_name_aliases` (the note's external names, `[]` when it has none;
-human output shows them as `aka bob-cli`), and optional `parent` (the
-target note's own frontmatter parent route, omitted when absent). `--verbose`
+human output shows them as `aka bob-cli`), optional `parent` (the
+target note's own frontmatter parent route, omitted when absent), and optional
+`sase_project` (the target note's own frontmatter value, never one from a parent,
+omitted when absent). `--verbose`
 reports top-level Markdown files omitted because their filename is not a valid
 route, plus `project_name_aliases` problems (malformed entries, duplicate
 claims, and shadowed aliases); other omissions remain silent. See

@@ -8,7 +8,7 @@ use serde_json::json;
 
 use super::requests::{
     request_for_note_line, request_for_task, request_with_mail, scan_requests,
-    snapshot_title, ExportKind, MailEntry, Request,
+    scan_requests_and_blocks, snapshot_title, ExportKind, MailEntry, Request,
     MAX_REQUEST_ATTACHMENT_BYTES,
 };
 use super::waits::WaitRule;
@@ -66,6 +66,16 @@ impl Fixture {
 
     fn scan(&self) -> Vec<Request> {
         scan_requests(
+            &self.dir.path().join("vault"),
+            "agents",
+            &WaitRule::default(),
+        )
+        .expect("scan")
+        .requests
+    }
+
+    fn scan_with_blocks(&self) -> Vec<Request> {
+        scan_requests_and_blocks(
             &self.dir.path().join("vault"),
             "agents",
             &WaitRule::default(),
@@ -407,6 +417,69 @@ fn invalid_sase_candidates_are_reported_without_hiding_requests_or_siblings() {
     assert_eq!(unclosed.line, Some(9));
     assert_eq!(unclosed.diagnostics[0].code, "unclosed_sase_block");
     assert_eq!(requests[2].sase_block.state, "absent");
+}
+
+#[test]
+fn untagged_tasks_with_a_sase_block_are_listed_only_on_request() {
+    let vault = Fixture::new();
+    // No `#agent` anywhere, so only the fence makes Bob read this note.
+    vault.write(
+        "drafts.md",
+        "- [ ] #task Plain ^plain\n\
+         - [?] #task Held ^held\n\
+         \t~~~ SASE @apollo\n\
+         \t#plan\n\
+         \t~~~\n\
+         - [x] #task Finished ^finished\n\
+         \t```sase\n\
+         \t#plan\n\
+         \t```\n\
+         - [ ] #task Empty ^empty\n\
+         \t```sase\n\
+         \t```\n\
+         - [ ] #task Nested ^nested\n\
+         \t- a note\n\
+         \t\t```sase\n\
+         \t\t#plan\n\
+         \t\t```\n\
+         - [*] #task Unclosed ^unclosed\n\
+         \t```sase\n\
+         \t#plan\n",
+    );
+    vault.write(
+        "work.md",
+        "- [/] #task In review [[agents/2026/sase-k3|🤖 sase-k3]] ^review\n\
+         \t- ```sase\n\
+         \t  #for:sase-7qd\n\
+         \t  ```\n\
+         - [ ] #task Asked for #agent ^asked\n\
+         \t```sase\n\
+         \t#plan\n\
+         \t```\n\
+         - [ ] #task No block #agent ^bare\n",
+    );
+
+    let tagged = vault.scan();
+    assert_eq!(titles(&tagged), ["Asked for", "No block"]);
+    let all = vault.scan_with_blocks();
+    assert_eq!(
+        titles(&all),
+        ["Held", "Unclosed", "In review", "Asked for", "No block"]
+    );
+    // A tagged task reads the same in both lists, and an untagged one the
+    // same as when it is asked for by name.
+    for request in &tagged {
+        assert_eq!(find(&all, &request.snapshot.title), request);
+    }
+    let block = |title: &str| {
+        let request = find(&all, title);
+        assert_eq!(request.mode, None, "{title}");
+        assert_eq!(request, &vault.one(&request.locator), "{title}");
+        (request.sase_block.state, request.sase_block.text.as_deref())
+    };
+    assert_eq!(block("Held"), ("present", Some("#plan")));
+    assert_eq!(block("Unclosed"), ("invalid", None));
+    assert_eq!(block("In review"), ("present", Some("#for:sase-7qd")));
 }
 
 #[test]

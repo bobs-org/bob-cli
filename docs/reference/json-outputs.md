@@ -224,13 +224,13 @@ nothing else. Every successful answer of either version has a top-level
 
 | Command | Result |
 | --- | --- |
-| `bob agents requests` | Open tasks tagged `#agent`, or a retired `#agent_plan` / `#agent_research` tag, in `requests[]`, plus `warnings[]`. `mode` reports a retired spelling even when `#agent` comes first. Each request includes its `machine`, structured `sase_block` state, the [TODOs](../task-todos.md#json) still in the task as `todo_count` and `todos[]`, and `question`: a [question task's](../questions.md#requests) answer state without its text, or null. `count` includes Blocked tasks. `eligible` counts only Ready, Next, and In Progress tasks. |
+| `bob agents requests` | Open tasks tagged `#agent`, or a retired `#agent_plan` / `#agent_research` tag, in `requests[]`, plus `warnings[]`. `-s` adds untagged tasks owning `sase` blocks (null `mode`). `mode` reports a retired spelling even beside `#agent`. Each request has `machine`, `sase_block` state, [TODOs](../task-todos.md#json) as `todo_count` and `todos[]`, and `question`: a [question task's](../questions.md#requests) answer state, or null. `count` includes Blocked tasks; `eligible` only Ready, Next, and In Progress. |
 | `bob agents requests -t LOCATOR` or `-n PATH -l N` | One `request` and `warnings[]`. [Targeted lookups](../agents.md#requests) also accept untagged or closed tasks; a closed task has `todo_count` 0. `-t` also reads a task in the `done/` archive, with `archived: true` and `eligible: false`. `PATH` is vault-relative and lines start at 1. |
 | `bob agents requests -t LOCATOR -f json -m` | One `request`, `warnings[]`, and the saved emails the task links in [`mail[]`](#agent-request-mail). |
 | `bob agents requests -t LOCATOR -f json -a N -e DIGEST` | One `request`, one bounded `attachment`, and `warnings[]`. Errors use the same schema. |
 | `bob agents requests -t LOCATOR -f json -i N -e DIGEST` | One `request`, one bounded `image`, and `warnings[]`. Errors use the same schema. |
 | `bob agents relink` | `changed`, `path`, `skipped[]`, and `warnings[]`; rewrites evidence suffixes only. |
-| `bob agents list`, `show` | `agents[]` summaries or one `agent_note` with evidence and timeline. Dispatch fields include `progress`, `report_artifact`, `gate_id`, `task_block_changed`, and `task_changes_*`. |
+| `bob agents list`, `show` | `agents[]` summaries or one `agent_note` with evidence and timeline. Dispatch fields include `progress`, `report_artifact`, `gate_id`, `task_block_changed`, `task_changes_*`, and `for_bead*`. |
 | `bob agents anchor`, `refuse` | `changed`, locator, path, line, digests, and note revision. `refuse` adds the warning action and row. |
 | `bob agents bind`, `update` | `changed` and `agent_note`. Binding reports the task link and lane. Updates report state, `stale_run`, `events_added`, and link-policy `warnings[]`. |
 | `bob agents today` | [Picked-up tasks](../agents.md#today-json) |
@@ -249,8 +249,9 @@ are never queued.
 to the same eligible task. Version 1 may hold changed requests for review.
 
 The [sync marker](../vault-git-sync.md#agent-task-marker) signals incoming edits.
-In `agent_note`, [`task_changes_state`](../agents.md#task-changes) records delivery
-(`sent`, `read`, `blocked` or `missed`) and is null when unset.
+In `agent_note`, [`task_changes_state`](../agents.md#task-changes) is `sent`, `read`,
+`blocked`, `missed` or null, and [`for_bead_state`](../agents.md#for-bead) is
+`working`, `closed`, `open` or null.
 `evidence_items[]` holds stored text. `evidence_links[]` gives
 `{index, status, url, label, project}` for Bob-rendered suffixes,
 indexed from zero.

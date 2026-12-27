@@ -1,9 +1,10 @@
 //! `bob agents requests`: the read-only request contract.
 //!
-//! Prints every live task tagged with the reserved request family, or the
-//! one task `--task` names, as `schema_version: 3` records, or version 4 while
-//! a label holds agents (`relations.agent_wait_labels`). Nothing is written:
-//! no vault byte, no vault-sync, no commit. See `docs/agents.md`.
+//! Prints every live task tagged with the reserved request family (and, with
+//! `--sase-blocks`, the untagged ones that own a `sase` block), or the one task
+//! `--task` names, as `schema_version: 3` records, or version 4 while a label
+//! holds agents (`relations.agent_wait_labels`). Nothing is written: no vault
+//! byte, no vault-sync, no commit. See `docs/agents.md`.
 
 use std::ffi::OsString;
 
@@ -18,8 +19,8 @@ use super::{
     ownership::{MachineRouting, MachinesRecord},
     requests::{
         request_for_note_line, request_for_task, request_with_mail,
-        scan_requests, ChainEntry, ExportKind, MailEntry, Request,
-        RequestError, RequestScan,
+        scan_requests, scan_requests_and_blocks, ChainEntry, ExportKind,
+        MailEntry, Request, RequestError, RequestScan,
     },
     store::AgentsError,
     waits::{chip, launch_sentence, unfinished, WaitRule},
@@ -62,6 +63,9 @@ pub(crate) fn requests_command() -> ClapCommand {
              waits for: the tasks it links with that label, and how far each \
              one has come. Its agent may start once all of them are \
              finished. A waiting request still counts as eligible.\n\n\
+             Use --sase-blocks to also list the live tasks that own a sase \
+             block but carry no tag. Their mode is null, and no agent \
+             starts on them.\n\n\
              Use --task or --note with --line to report one task, even if \
              untagged or closed. When no live note matches, --task also \
              looks in the done/ archive, where a task is only ever read. \
@@ -75,6 +79,7 @@ pub(crate) fn requests_command() -> ClapCommand {
             "Examples:\n  \
              bob agents requests\n  \
              bob agents requests -f json\n  \
+             bob agents requests -s -f json\n  \
              bob agents requests -t bob:gkeep-images -f json\n  \
              bob agents requests -t bob:gkeep-images -f json -a 1 -e 1a2b3c4d5e6f\n  \
              bob agents requests -t bob:gkeep-images -f json -i 1 -e 1a2b3c4d5e6f\n  \
@@ -164,6 +169,23 @@ pub(crate) fn requests_command() -> ClapCommand {
                 .requires("line")
                 .conflicts_with("task")
                 .help("Vault-relative Markdown note holding the task"),
+        )
+        .arg(
+            Arg::new("sase-blocks")
+                .long("sase-blocks")
+                .short('s')
+                .action(ArgAction::SetTrue)
+                // clap drops `requires` when the flag it names is ruled out,
+                // so the flags that need --task or --note are here too.
+                .conflicts_with_all([
+                    "expect",
+                    "file-index",
+                    "line",
+                    "mail",
+                    "note",
+                    "task",
+                ])
+                .help("Also list open tasks with a sase block but no tag"),
         )
         .arg(
             Arg::new("task")
@@ -363,7 +385,13 @@ fn execute(matches: &ArgMatches) -> i32 {
         }
         return 0;
     }
-    let scan = match scan_requests(vault.notes(), &vault.folder, rule) {
+    let with_blocks = matches.get_flag("sase-blocks");
+    let found = if with_blocks {
+        scan_requests_and_blocks(vault.notes(), &vault.folder, rule)
+    } else {
+        scan_requests(vault.notes(), &vault.folder, rule)
+    };
+    let scan = match found {
         Ok(scan) => scan,
         Err(error) => {
             return answer.refuse(&agents_error(error));
@@ -380,7 +408,7 @@ fn execute(matches: &ArgMatches) -> i32 {
         }));
         return 0;
     }
-    print!("{}", list_text(&scan, &Styler::detect()));
+    print!("{}", list_text(&scan, with_blocks, &Styler::detect()));
     0
 }
 
@@ -492,27 +520,39 @@ fn extras(request: &Request) -> Vec<String> {
     extras
 }
 
-fn list_text(scan: &RequestScan, styler: &Styler) -> String {
+/// `3 requests · 2 eligible`, or `5 tasks · 4 eligible · 2 untagged` once a
+/// task is listed only for its `sase` block.
+fn count_text(scan: &RequestScan) -> String {
+    let count = scan.requests.len();
+    let untagged = scan
+        .requests
+        .iter()
+        .filter(|request| request.mode.is_none())
+        .count();
+    let noun = if untagged > 0 { "task" } else { "request" };
+    let plural = if count == 1 { "" } else { "s" };
+    let mut text =
+        format!("{count} {noun}{plural} · {} eligible", eligible_count(scan));
+    if untagged > 0 {
+        text.push_str(&format!(" · {untagged} untagged"));
+    }
+    text
+}
+
+fn list_text(scan: &RequestScan, with_blocks: bool, styler: &Styler) -> String {
     let mut out = String::new();
     if scan.requests.is_empty() {
         out.push_str(
             "No agent requests: no live task carries #agent, #agent_plan, \
-             or #agent_research.\n",
+             or #agent_research",
         );
+        out.push_str(if with_blocks {
+            ", and none owns a sase block.\n"
+        } else {
+            ".\n"
+        });
     } else {
-        out.push_str(&format!(
-            "{}\n",
-            styler.bold(&format!(
-                "{} {} · {} eligible",
-                scan.requests.len(),
-                if scan.requests.len() == 1 {
-                    "request"
-                } else {
-                    "requests"
-                },
-                eligible_count(scan)
-            ))
-        ));
+        out.push_str(&format!("{}\n", styler.bold(&count_text(scan))));
         let lane_width = scan
             .requests
             .iter()

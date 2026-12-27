@@ -23,15 +23,15 @@ fn fenced_request_facts_are_rebuilt_and_match_warm_and_uncached_scans() {
         ),
     );
     harness.age_file(&note);
-    let scan = |bypass| {
-        let output = harness.run(
-            Path::new(env!("CARGO_BIN_EXE_bob")),
-            &["agents", "requests", "-f", "json"],
-            bypass,
-        );
+    let run = |args: &[&str], bypass| {
+        let bob = Path::new(env!("CARGO_BIN_EXE_bob"));
+        let output = harness.run(bob, args, bypass);
         assert!(output.status.success(), "{output:?}");
         output
     };
+    let scan = |bypass| run(&["agents", "requests", "-f", "json"], bypass);
+    let scan_blocks =
+        |bypass| run(&["agents", "requests", "-s", "-f", "json"], bypass);
     let cold = scan(false);
     let data: Value = serde_json::from_slice(&cold.stdout).unwrap();
     assert_eq!(data["count"], 1);
@@ -39,21 +39,29 @@ fn fenced_request_facts_are_rebuilt_and_match_warm_and_uncached_scans() {
     assert_eq!(data["requests"][0]["blocked_reason"], "unknown");
     let cache = harness.cache_file("agent_requests");
     let current = harness.read_envelope(&cache);
-    assert_eq!(current["namespace_schema"], 4);
+    assert_eq!(current["namespace_schema"], 5);
     assert_eq!(
         current["files"]["work.md"]["facts"][0],
-        json!({"tagged": true, "ids": []}),
+        json!({"tagged": true, "untagged_block": true, "ids": []}),
     );
     assert_same_output(&cold, &scan(false));
     assert_same_output(&cold, &scan(true));
+    let blocks = scan_blocks(false);
+    let data: Value = serde_json::from_slice(&blocks.stdout).unwrap();
+    assert_eq!(data["count"], 2);
+    assert_eq!(data["requests"][0]["locator"], "work.md#^owner");
+    assert_same_output(&blocks, &scan_blocks(true));
 
     // A valid negative sentinel proves a warm scan uses the cached facts.
     // Changing just the schema or just the input must invalidate it.
     let mut stale = current.clone();
     stale["files"]["work.md"]["facts"][0]["tagged"] = json!(false);
+    stale["files"]["work.md"]["facts"][0]["untagged_block"] = json!(false);
     fs::write(&cache, serde_json::to_vec(&stale).unwrap()).unwrap();
-    let warm: Value = serde_json::from_slice(&scan(false).stdout).unwrap();
-    assert_eq!(warm["count"], 0);
+    for warm in [scan(false), scan_blocks(false)] {
+        let warm: Value = serde_json::from_slice(&warm.stdout).unwrap();
+        assert_eq!(warm["count"], 0);
+    }
     assert_same_output(&cold, &scan(true));
     assert_eq!(harness.read_envelope(&cache), stale);
     for (field, value) in [

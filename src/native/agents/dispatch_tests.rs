@@ -6,8 +6,9 @@
 use super::{
     cli::{list_row_json, note_json},
     model::{
-        AgentMode, AgentOrigin, AgentState, HostOutcome, TaskChangesReason,
-        TaskChangesState, TASK_CHANGES_REASON_STATE,
+        AgentMode, AgentOrigin, AgentState, ForBeadState, HostOutcome,
+        TaskChangesReason, TaskChangesState, FOR_BEAD_INVALID,
+        FOR_BEAD_STATE_BEAD, ID_MAX_CHARS, TASK_CHANGES_REASON_STATE,
     },
     note::{
         apply_update, new_note, parse_note, render_note, Clock, NewAgentNote,
@@ -502,6 +503,7 @@ fn dispatch_keys_stay_sparse_on_epic_one_notes() {
         "change_request:",
         "task_changes_",
         "task_block_changed:",
+        "for_bead",
     ] {
         assert!(!review.contains(key), "{key} in {review}");
     }
@@ -640,7 +642,7 @@ fn sparse_progress_and_report_artifact_are_inert() {
 
 #[test]
 fn gate_id_stays_sparse_needs_you_only_and_round_trips_through_show_and_list() {
-    use super::model::{GATE_ID_INVALID, GATE_ID_MAX_CHARS, GATE_ID_NEEDS_YOU};
+    use super::model::{GATE_ID_INVALID, GATE_ID_NEEDS_YOU};
 
     let located = Located {
         stem: "sase-k3".to_owned(),
@@ -666,8 +668,8 @@ fn gate_id_stays_sparse_needs_you_only_and_round_trips_through_show_and_list() {
         },
         "2026-12-15 10:01",
     );
-    let gate_id = format!("ntf.{}", "A0_-".repeat((GATE_ID_MAX_CHARS - 4) / 4));
-    assert_eq!(gate_id.chars().count(), GATE_ID_MAX_CHARS);
+    let gate_id = format!("ntf.{}", "A0_-".repeat((ID_MAX_CHARS - 4) / 4));
+    assert_eq!(gate_id.chars().count(), ID_MAX_CHARS);
     let set = apply_update(
         &needs_you,
         &UpdateRequest {
@@ -795,7 +797,7 @@ fn gate_id_stays_sparse_needs_you_only_and_round_trips_through_show_and_list() {
         "/tmp/gate",
         "ntf/id",
         "ntf id",
-        &"a".repeat(GATE_ID_MAX_CHARS + 1),
+        &"a".repeat(ID_MAX_CHARS + 1),
     ] {
         let err = apply_update(
             &needs_you,
@@ -999,4 +1001,120 @@ fn unreadable_task_change_facts_are_unknown_not_damage() {
     let known = facts(&text);
     assert_eq!(known.task_changes_sent, None);
     assert_eq!(known.task_block_changed, None);
+}
+
+fn for_bead(
+    bead: Option<&str>,
+    state: Option<Option<ForBeadState>>,
+) -> UpdateRequest {
+    UpdateRequest {
+        for_bead: bead.map(str::to_owned),
+        for_bead_state: state,
+        ..dispatch()
+    }
+}
+
+#[test]
+fn for_bead_and_its_state_are_facts_and_no_timeline_entry() {
+    let before = claimed();
+    let working = apply(
+        &before,
+        &for_bead(Some("sase-7qd.1"), Some(Some(ForBeadState::Working))),
+        "2026-12-15 10:20",
+    );
+    let (head, body) = working.split_once("\n---\n").expect("frontmatter");
+    assert!(
+        head.ends_with("\nfor_bead: sase-7qd.1\nfor_bead_state: working"),
+        "{head}"
+    );
+    assert_eq!(before.split_once("\n---\n").expect("frontmatter").1, body);
+
+    // The state can move alone, and an update that names neither keeps both.
+    let closed = apply(
+        &working,
+        &for_bead(None, Some(Some(ForBeadState::Closed))),
+        "2026-12-15 10:30",
+    );
+    let review = apply(
+        &closed,
+        &UpdateRequest {
+            state: Some(AgentState::Review),
+            ..dispatch()
+        },
+        "2026-12-15 10:31",
+    );
+    for text in [&closed, &review] {
+        assert_eq!(facts(text).for_bead.as_deref(), Some("sase-7qd.1"));
+        assert_eq!(facts(text).for_bead_state.as_deref(), Some("closed"));
+    }
+
+    let no_state =
+        apply(&closed, &for_bead(None, Some(None)), "2026-12-15 10:32");
+    assert_eq!(facts(&no_state).for_bead.as_deref(), Some("sase-7qd.1"));
+    assert_eq!(facts(&no_state).for_bead_state, None);
+    let cleared = apply(&closed, &for_bead(Some(""), None), "2026-12-15 10:32");
+    assert_eq!(facts(&cleared), facts(&before));
+}
+
+#[test]
+fn a_for_bead_state_is_about_the_bead_the_note_names() {
+    let closed = apply(
+        &claimed(),
+        &for_bead(Some("sase-7qd"), Some(Some(ForBeadState::Closed))),
+        "2026-12-15 10:20",
+    );
+    let same = apply(
+        &closed,
+        &for_bead(Some("sase-7qd"), None),
+        "2026-12-15 10:21",
+    );
+    assert_eq!(same, closed);
+    let other = apply(
+        &closed,
+        &for_bead(Some("sase-7qe"), None),
+        "2026-12-15 10:21",
+    );
+    assert_eq!(facts(&other).for_bead.as_deref(), Some("sase-7qe"));
+    assert_eq!(facts(&other).for_bead_state, None);
+
+    for (text, bead) in [(claimed(), None), (closed, Some(""))] {
+        let refused = apply_update(
+            &text,
+            &for_bead(bead, Some(Some(ForBeadState::Open))),
+            &clock("2026-12-15 10:22"),
+        );
+        assert_eq!(
+            refused.expect_err("no bead for a state"),
+            UpdateError::InvalidValue(FOR_BEAD_STATE_BEAD),
+            "{bead:?}"
+        );
+    }
+    let too_long = "a".repeat(ID_MAX_CHARS + 1);
+    for invalid in ["[[sase-7qd]]", "sase 7qd", "sase/7qd", &too_long] {
+        let refused = apply_update(
+            &claimed(),
+            &for_bead(Some(invalid), None),
+            &clock("2026-12-15 10:22"),
+        );
+        assert_eq!(
+            refused.expect_err("not an ID"),
+            UpdateError::InvalidValue(FOR_BEAD_INVALID),
+            "{invalid}"
+        );
+    }
+}
+
+#[test]
+fn an_older_generation_changes_no_for_bead_fact() {
+    let outcome = apply_update(
+        &claimed(),
+        &UpdateRequest {
+            request: Some(OTHER_REQUEST.to_owned()),
+            ..for_bead(Some("sase-7qd"), Some(Some(ForBeadState::Closed)))
+        },
+        &clock("2026-12-15 10:20"),
+    )
+    .expect("older request");
+    assert!(outcome.stale_run);
+    assert!(!outcome.text.contains("for_bead"), "{}", outcome.text);
 }

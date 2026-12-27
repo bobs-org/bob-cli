@@ -34,9 +34,10 @@ use crate::native::{
 };
 
 use super::model::{
-    parse_gate_id, AgentFacts, AgentMode, AgentOrigin, AgentOutcome, AgentSize,
-    AgentState, AgentVisibility, FactValue, HostOutcome, TaskChangesReason,
-    TaskChangesState, DISPATCH_KEYS, FRONTMATTER_KEYS, GATE_ID_NEEDS_YOU,
+    parse_for_bead, parse_gate_id, AgentFacts, AgentMode, AgentOrigin,
+    AgentOutcome, AgentSize, AgentState, AgentVisibility, FactValue,
+    ForBeadState, HostOutcome, TaskChangesReason, TaskChangesState,
+    DISPATCH_KEYS, FOR_BEAD_STATE_BEAD, FRONTMATTER_KEYS, GATE_ID_NEEDS_YOU,
     TASK_CHANGES_REASON_STATE,
 };
 
@@ -270,6 +271,8 @@ pub(crate) fn new_note(input: &NewAgentNote<'_>, clock: &Clock) -> AgentNote {
             task_changes_missed: None,
             task_changes_reason: None,
             task_block_changed: None,
+            for_bead: None,
+            for_bead_state: None,
         },
         evidence: Evidence::Unreported,
         change_request: None,
@@ -499,6 +502,8 @@ fn facts_from(
             Some(FactValue::Flag(flag)) => Some(*flag),
             _ => None,
         },
+        for_bead: text("for_bead"),
+        for_bead_state: text("for_bead_state"),
     })
 }
 
@@ -735,6 +740,10 @@ pub(crate) struct UpdateRequest {
     pub(crate) report_artifact: Option<String>,
     /// Empty clears the sparse `gate_id` key.
     pub(crate) gate_id: Option<String>,
+    /// Empty clears the sparse `for_bead` key.
+    pub(crate) for_bead: Option<String>,
+    /// `Some(None)` clears the sparse `for_bead_state` key.
+    pub(crate) for_bead_state: Option<Option<ForBeadState>>,
     pub(crate) task_changes: TaskChanges,
 }
 
@@ -966,6 +975,7 @@ pub(crate) fn apply_update(
             None => {}
         }
         apply_task_changes(&mut note.facts, &request.task_changes)?;
+        apply_for_bead(&mut note.facts, request)?;
         let reason_set =
             note.facts.reason.is_some() && note.facts.reason != reason_before;
         let head = (next.is_some() || reason_set).then(|| {
@@ -1107,6 +1117,29 @@ fn apply_task_changes(
         }
         facts.task_changes_reason =
             reason.map(|reason| reason.as_str().to_owned());
+    }
+    Ok(())
+}
+
+/// Record which other bead the run works on and what became of it. Both are
+/// facts for the Agent Card, so neither is an event on the timeline.
+fn apply_for_bead(
+    facts: &mut AgentFacts,
+    request: &UpdateRequest,
+) -> Result<(), UpdateError> {
+    if let Some(raw) = &request.for_bead {
+        let bead = parse_for_bead(raw).map_err(UpdateError::InvalidValue)?;
+        if bead != facts.for_bead {
+            // The stored state is about the bead that was named before.
+            facts.for_bead_state = None;
+        }
+        facts.for_bead = bead;
+    }
+    if let Some(state) = request.for_bead_state {
+        if state.is_some() && facts.for_bead.is_none() {
+            return Err(UpdateError::InvalidValue(FOR_BEAD_STATE_BEAD));
+        }
+        facts.for_bead_state = state.map(|state| state.as_str().to_owned());
     }
     Ok(())
 }

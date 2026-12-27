@@ -60,6 +60,8 @@ pub(crate) const FRONTMATTER_KEYS: &[&str] = &[
     "task_changes_missed",
     "task_changes_reason",
     "task_block_changed",
+    "for_bead",
+    "for_bead_state",
 ];
 
 /// The sparse dispatch keys: written only once they hold a value, and
@@ -87,10 +89,12 @@ pub(crate) const DISPATCH_KEYS: &[&str] = &[
     "task_changes_missed",
     "task_changes_reason",
     "task_block_changed",
+    "for_bead",
+    "for_bead_state",
 ];
 
-/// Longest sparse `gate_id`, in characters.
-pub(crate) const GATE_ID_MAX_CHARS: usize = 128;
+/// Longest sparse `gate_id` or `for_bead`, in characters.
+pub(crate) const ID_MAX_CHARS: usize = 128;
 
 /// Why a non-empty `gate_id` was refused.
 pub(crate) const GATE_ID_INVALID: &str =
@@ -100,21 +104,44 @@ pub(crate) const GATE_ID_INVALID: &str =
 pub(crate) const GATE_ID_NEEDS_YOU: &str =
     "--gate-id is only valid when the note's state is needs_you";
 
-/// Parse a `--gate-id` value: empty after trim clears (`None`); a
-/// non-empty value must be 1..=128 characters of `[A-Za-z0-9._:-]`.
+/// Why a non-empty `for_bead` was refused.
+pub(crate) const FOR_BEAD_INVALID: &str =
+    "--for-bead must be 1–128 characters of A–Z, a–z, 0–9, '.', '_', ':', or '-'";
+
+/// Why a `for_bead_state` was refused on a note without a `for_bead`.
+pub(crate) const FOR_BEAD_STATE_BEAD: &str =
+    "--for-bead-state is only valid when the note has a for_bead";
+
+/// Parse a `--gate-id` value: empty after trim clears (`None`).
 pub(crate) fn parse_gate_id(raw: &str) -> Result<Option<String>, &'static str> {
+    parse_id(raw, GATE_ID_INVALID)
+}
+
+/// Parse a `--for-bead` value: empty after trim clears (`None`).
+pub(crate) fn parse_for_bead(
+    raw: &str,
+) -> Result<Option<String>, &'static str> {
+    parse_id(raw, FOR_BEAD_INVALID)
+}
+
+/// An opaque ID is 1..=128 characters of `[A-Za-z0-9._:-]`; anything else
+/// that is not empty is refused as `invalid`.
+fn parse_id(
+    raw: &str,
+    invalid: &'static str,
+) -> Result<Option<String>, &'static str> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Ok(None);
     }
-    let ok = trimmed.chars().count() <= GATE_ID_MAX_CHARS
+    let ok = trimmed.chars().count() <= ID_MAX_CHARS
         && trimmed.chars().all(|ch| {
             ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | ':' | '-')
         });
     if ok {
         Ok(Some(trimmed.to_owned()))
     } else {
-        Err(GATE_ID_INVALID)
+        Err(invalid)
     }
 }
 
@@ -514,6 +541,35 @@ impl TaskChangesReason {
 pub(crate) const TASK_CHANGES_REASON_STATE: &str =
     "--task-changes-reason is only valid when task_changes_state is blocked or missed";
 
+/// What became of the bead named by `for_bead`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ForBeadState {
+    /// The run is still open.
+    Working,
+    /// The run ended, and the bead is closed.
+    Closed,
+    /// The run ended, and the bead is still open.
+    Open,
+}
+
+impl ForBeadState {
+    pub(crate) const ALL: [Self; 3] = [Self::Closed, Self::Open, Self::Working];
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Working => "working",
+            Self::Closed => "closed",
+            Self::Open => "open",
+        }
+    }
+
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|state| state.as_str() == text.trim())
+    }
+}
+
 /// The v1 frontmatter facts of one agent note.
 ///
 /// Strings are stored exactly as written: Bob-built links (`parent`,
@@ -582,6 +638,10 @@ pub(crate) struct AgentFacts {
     pub(crate) task_changes_reason: Option<String>,
     /// The task's `sase` block is not the one the run started with.
     pub(crate) task_block_changed: Option<bool>,
+    /// The bead this run works on, besides the one it was drafted as.
+    pub(crate) for_bead: Option<String>,
+    /// What became of it: `working`, `closed`, or `open`.
+    pub(crate) for_bead_state: Option<String>,
 }
 
 /// One frontmatter value as Bob writes it.
@@ -647,6 +707,8 @@ impl AgentFacts {
             "task_block_changed" => self
                 .task_block_changed
                 .map_or(FactValue::Null, FactValue::Flag),
+            "for_bead" => text(&self.for_bead),
+            "for_bead_state" => text(&self.for_bead_state),
             _ => return None,
         })
     }

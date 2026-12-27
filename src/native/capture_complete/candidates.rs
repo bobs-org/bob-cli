@@ -250,6 +250,7 @@ pub(super) fn scoped_route_candidates(
             with_prose: kind == RouteScopeKind::Prose,
             with_homes: kind.is_task_home(),
             with_roles: kind.needs_roles(),
+            with_sase_projects: false,
         },
     );
     if !inventory.report.issues.is_empty() {

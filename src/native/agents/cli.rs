@@ -22,9 +22,9 @@ use serde_json::{json, Map, Value};
 
 use super::{
     model::{
-        parse_gate_id, AgentFacts, AgentOrigin, AgentOutcome, AgentSize,
-        AgentState, AgentVisibility, HostOutcome, TaskChangesReason,
-        TaskChangesState, SCHEMA_VERSION,
+        parse_for_bead, parse_gate_id, AgentFacts, AgentOrigin, AgentOutcome,
+        AgentSize, AgentState, AgentVisibility, ForBeadState, HostOutcome,
+        TaskChangesReason, TaskChangesState, SCHEMA_VERSION,
     },
     note::{
         apply_update, parse_note, relink_evidence, AgentNote, ChangeRequest,
@@ -149,8 +149,9 @@ pub(crate) fn update_command() -> ClapCommand {
              the sparse --size, --visibility, --next, --progress, \
              --report-artifact, and --gate-id keys. The --task-changes-* \
              options and --task-block-changed record what became of the \
-             changes made to the task during the run; they add no timeline \
-             entry. See docs/agents.md.",
+             changes made to the task during the run, and --for-bead and \
+             --for-bead-state which other bead the run works on and what \
+             became of it; they add no timeline entry. See docs/agents.md.",
         )
         .after_help(format!(
             "Examples:\n  \
@@ -162,7 +163,9 @@ pub(crate) fn update_command() -> ClapCommand {
              bob agents update -a sase-k3 -r 6f1c… -O dispatch -q 6f1c… -s running \\\n    \
              -w 2026-12-15T10:02:00-05:00 -H athena -M opus -l 2026-12-15T10:00:00-05:00\n  \
              bob agents update -a sase-k3 -r 6f1c… -O dispatch -q 6f1c… -c sent -N 2 \\\n    \
-             -u 2026-12-15T10:19:00-05:00\n\n\
+             -u 2026-12-15T10:19:00-05:00\n  \
+             bob agents update -a sase-k3 -r 6f1c… -O dispatch -q 6f1c… -F sase-7qd \\\n    \
+             -B working\n\n\
              Evidence JSON (-E @FILE, FILE, or - for stdin):\n  \
              [\"<sha>\", \"<url>\"]  or  {{\"evidence\": [...]}}  or  \
              {{\"no_evidence\": \"<reason>\"}}\n\n\
@@ -202,6 +205,24 @@ pub(crate) fn update_command() -> ClapCommand {
                 .value_name("FILE")
                 .value_parser(OsStringValueParser::new())
                 .help("Evidence JSON from @FILE, FILE, or - (stdin)"),
+        )
+        .arg(
+            dispatch_arg("for-bead")
+                .short('F')
+                .value_name("ID")
+                .help(
+                    "Other bead this run works on (1–128 safe characters); \
+                     empty clears it and its state",
+                ),
+        )
+        .arg(
+            dispatch_arg("for-bead-state")
+                .short('B')
+                .value_name("STATE")
+                .value_parser(clearable_words(
+                    ForBeadState::ALL.map(ForBeadState::as_str),
+                ))
+                .help("What became of the --for-bead bead; empty clears it"),
         )
         .arg(format_arg())
         .arg(
@@ -817,6 +838,8 @@ pub(super) fn list_row_json(located: &Located, note: &AgentNote) -> Value {
         "progress": facts.progress,
         "report_artifact": facts.report_artifact,
         "gate_id": facts.gate_id,
+        "for_bead": facts.for_bead,
+        "for_bead_state": facts.for_bead_state,
     });
     with_task_changes(view, facts)
 }
@@ -989,6 +1012,8 @@ pub(super) fn note_json(located: &Located, note: &AgentNote) -> Value {
         "progress": facts.progress,
         "report_artifact": facts.report_artifact,
         "gate_id": facts.gate_id,
+        "for_bead": facts.for_bead,
+        "for_bead_state": facts.for_bead_state,
         "evidence_reported": !matches!(note.evidence, Evidence::Unreported),
         "evidence_items": items,
         "evidence_links": evidence_links,
@@ -1038,6 +1063,15 @@ fn task_changes_text(facts: &AgentFacts) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
+/// `sase-7qd · closed`.
+fn for_bead_text(facts: &AgentFacts) -> Option<String> {
+    let bead = facts.for_bead.as_ref()?;
+    Some(match &facts.for_bead_state {
+        Some(state) => format!("{bead} · {state}"),
+        None => bead.clone(),
+    })
+}
+
 fn show_text(located: &Located, note: &AgentNote, styler: &Styler) -> String {
     let facts = &note.facts;
     let mut out = format!("{}\n", styler.bold(&located.relative));
@@ -1069,6 +1103,7 @@ fn show_text(located: &Located, note: &AgentNote, styler: &Styler) -> String {
         ("run", Some(facts.run.clone())),
         ("request", facts.request.clone()),
         ("bead", facts.bead.clone()),
+        ("for_bead", for_bead_text(facts)),
         ("task", facts.task.clone()),
         ("parent", facts.parent.clone()),
         ("project", facts.project.clone()),
@@ -1524,18 +1559,14 @@ fn update_request_with_hosts(
             ),
         ));
     }
-    let gate_id = match text("gate-id") {
-        None => None,
-        Some(raw) => match parse_gate_id(&raw) {
-            Ok(None) => Some(String::new()),
-            Ok(Some(id)) => Some(id),
-            Err(message) => {
-                return Err(AgentsError::refused(
-                    "invalid_value",
-                    message.to_owned(),
-                ));
-            }
-        },
+    // An empty ID clears the fact.
+    let id = |key: &str, parse: IdParser| {
+        text(key)
+            .map(|raw| parse(&raw).map(Option::unwrap_or_default))
+            .transpose()
+            .map_err(|message| {
+                AgentsError::refused("invalid_value", message.to_owned())
+            })
     };
     Ok(UpdateRequest {
         run,
@@ -1556,7 +1587,10 @@ fn update_request_with_hosts(
         next: text("next"),
         progress,
         report_artifact,
-        gate_id,
+        gate_id: id("gate-id", parse_gate_id)?,
+        for_bead: id("for-bead", parse_for_bead)?,
+        for_bead_state: text("for-bead-state")
+            .map(|word| ForBeadState::parse(&word)),
         facts: RunFacts {
             host: text("host"),
             model: text("model"),
@@ -1586,6 +1620,9 @@ fn update_request_with_hosts(
         },
     })
 }
+
+/// Reads an opaque ID; `None` for an empty one.
+type IdParser = fn(&str) -> Result<Option<String>, &'static str>;
 
 /// [`instant_arg`] for a fact that an empty value clears.
 fn clearable_instant_arg(
@@ -2064,10 +2101,10 @@ mod dispatch_sparse_field_tests {
 
     #[test]
     fn gate_id_enforces_the_opaque_id_charset_and_length() {
-        use super::super::model::{GATE_ID_INVALID, GATE_ID_MAX_CHARS};
+        use super::super::model::{GATE_ID_INVALID, ID_MAX_CHARS};
 
-        let id = format!("ntf:{}", "a".repeat(GATE_ID_MAX_CHARS - 4));
-        assert_eq!(id.chars().count(), GATE_ID_MAX_CHARS);
+        let id = format!("ntf:{}", "a".repeat(ID_MAX_CHARS - 4));
+        assert_eq!(id.chars().count(), ID_MAX_CHARS);
         assert_eq!(
             gate_id_request(&id).unwrap().gate_id.as_deref(),
             Some(id.as_str())
@@ -2080,7 +2117,7 @@ mod dispatch_sparse_field_tests {
             "ntf id",
             "ntf/id",
             "ntf id\n",
-            &"a".repeat(GATE_ID_MAX_CHARS + 1),
+            &"a".repeat(ID_MAX_CHARS + 1),
         ] {
             let error = gate_id_request(invalid).unwrap_err();
             assert_eq!(error.code, "invalid_value", "{invalid}");
