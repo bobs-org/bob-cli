@@ -1353,7 +1353,8 @@ Check {{ bead_id }} and %c
 ````
 
 Use one tail or one fence per item. On an existing task, use one explicit
-open `@route+id` target. The edit preserves the lane and skips Ensure Next.
+open `@route+id` target. The edit preserves the lane and skips Ensure Next, unless
+`%o:agent` beside it [links the task into today](#agent-links).
 Notes for that task can share the item, so one capture can save the recipe,
 request the run, and brief the agent:
 

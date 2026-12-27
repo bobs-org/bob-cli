@@ -13,6 +13,7 @@ metadata:
   superseded_by:
     - decisions:machine-owns-agent-request
     - decisions:capture-notes-carry-task-edits
+    - decisions:agent-tasks-land-in-today
 ---
 
 **Applies to.** bob-cli Capture parsing, completion, preview, and commit; Bob Mac Capture remains a thin client.
@@ -45,3 +46,5 @@ Supersedes in part [[decisions:capture-tags-existing-tasks]]: a marker-only `@ro
 Superseded in part by [[decisions:machine-owns-agent-request]]: with `agents.machines` configured, a name glued to the marker (`%sase:apollo`) sets the block's owning machine, so an edit may change the recipe, the machine, or both and keeps the part it does not name. `%sase!` clears both, and refuses while an armed task names a machine other than the default. The capture grammar is 54. The target rules, raw payload handling, and every other clause stay.
 
 Superseded in part by [[decisions:capture-notes-carry-task-edits]]: notes for the same task may share the item with a recipe edit.
+
+Superseded in part by [[decisions:agent-tasks-land-in-today]], for a newly added `#agent` only: `%o:agent` beside a recipe edit, when it newly adds `#agent`, also links the task into today's note and raises Ready to Next, and it refuses while the task sits in an inbox. A recipe edit without it still preserves the lane and the daily ledger.

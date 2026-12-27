@@ -13,6 +13,7 @@ metadata:
   superseded_by:
     - decisions:capture-edits-sase-blocks
     - decisions:capture-notes-carry-task-edits
+    - decisions:agent-tasks-land-in-today
 ---
 
 **Applies to.** bob-cli Capture parsing, completion, preview, and commit; Bob Mac Capture remains a thin client.
@@ -39,3 +40,5 @@ Supersedes in part [[decisions:capture-percent-o-tags-tasks]] and [[decisions:ca
 Superseded in part by [[decisions:capture-edits-sase-blocks]]: a marker-only @route+id item may also set, replace, or clear the task's SASE block, optionally arming #agent with %o:agent; every other operation still cannot share the item.
 
 Superseded in part by [[decisions:capture-notes-carry-task-edits]]: notes for the same task may share the item with a tag.
+
+Superseded in part by [[decisions:agent-tasks-land-in-today]], for a newly added `#agent` only: an item that newly adds `#agent` also links the task into today's note and raises Ready to Next, and it refuses while the task sits in an inbox. Every other tag still leaves the status and the daily ledger alone.

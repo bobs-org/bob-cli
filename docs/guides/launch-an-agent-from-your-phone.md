@@ -9,7 +9,8 @@ tags:
 
 This guide starts an agent from a Google Keep note. You type the task on your
 phone and end it with tags. Bob files one task in your vault, an agent starts on
-it, and the title of the note shows how far it has got.
+it, and the title of the note shows how far it has got. The task also lands in
+today's note by itself.
 
 ## Before you start
 
@@ -91,7 +92,17 @@ and no agent starts on that one. To run the agent again, use redo in Obsidian.
 
 You can delete a mark from the title. Bob does not put the same one back.
 
-## 4. Clear the note
+## 4. Find the task in today's note
+
+You don't have to link it. Once an agent picks the task up, the next
+[`bob tick`](../tick.md) adds a Task Link to today's note, under the first Pomodoro of
+the task's type that hasn't started, or under a new one. Expect it within about five
+minutes of the `🤖` link reaching the host that runs `bob tick`.
+
+It happens once a day, so a link you remove stays removed.
+[Today links](../agents.md#today) has the whole rule.
+
+## 5. Clear the note
 
 ```bash
 bob gkeep pull
@@ -121,6 +132,16 @@ bob gkeep sync -d
 without doing it. After a reboot, run `bob gkeep list` there once in a terminal, so
 that the Keep token is unlocked.
 
+**The task has its `🤖` but is not in today's note.** Ask Bob why, on the host that
+runs `bob tick`:
+
+```bash
+bob agents today
+```
+
+It lists the tasks that agents picked up today and what today's note says about each.
+`bob agents today -w` adds the missing links now.
+
 **You changed your mind about the agent.** Before `⏳`, remove `##` from the note, and
 the label `#` if it has one. After `⏳`, close the task in Obsidian or remove its `#agent`.
 
@@ -137,6 +158,6 @@ that is already queued.
 ## Related
 
 - [Bob Gkeep: tags](../gkeep.md#tags) and [sync](../gkeep.md#sync)
-- [Agent requests](../agents.md#requests)
+- [Agent requests](../agents.md#requests) and [Today links](../agents.md#today)
 - [Finish a task before an agent gets it](finish-a-task-before-an-agent.md)
 - [File email from your phone](file-email-from-your-phone.md)

@@ -77,8 +77,20 @@ or capture it:
 bob capture '@work+login %o:agent'
 ```
 
-With no TODO left, Bob adds the tag. Otherwise it lists what is open and writes
-nothing yet:
+With no TODO left, Bob adds the tag and links the task in today's note, so you don't
+link it yourself:
+
+```text { .no-copy title="Output" }
+✓ tagged  work.md
+  added #agent to `@work+login`
+  - [*] #task Fix the login redirect [fresh:: 2026-12-22] #agent ^login
+  🍅 linked under FIX                        plan 11 → 12 of 13
+```
+
+A Blocked task keeps its date and prerequisites, and gets its link when the agent
+starts. [Today links](../agents.md#today) has the whole rule.
+
+With TODOs left, Bob lists what is open and writes nothing yet:
 
 ```text { .no-copy title="Output" }
 bob capture: this capture arms #agent on a task with 2 TODOs; finish them, or pass --agent-todos with the preview digest
@@ -105,7 +117,11 @@ bob capture: this capture arms #agent on a task with 2 TODOs; finish them, or pa
 `Enter` never sends the task. If you send it anyway, the TODOs stay in the task.
 The agent is told how many there are, and to say how it resolved them.
 
-Bob asks the same way when you reopen a closed `#agent` task, or turn a bullet that
+An agent also needs a task with a block ID, outside your inboxes. Capture
+[asks for what is missing](../capture.md#agent-homes) before it asks about TODOs. The
+Task Card makes the block ID itself, and dims `#agent` until an inbox task has moved.
+
+Bob asks about TODOs the same way when you reopen a closed `#agent` task, or turn a bullet that
 already says `#agent` into a task.
 
 ## If it goes wrong
@@ -115,7 +131,8 @@ already says `#agent` into a task.
   [what text counts](../task-todos.md#scope).
 - **Nothing asked, and the task shows `⚠ TODO 2`.** You typed `#agent` yourself, or
   added the TODO afterwards. Bob never interrupts typing. The request is live: remove
-  the tag if the task isn't ready.
+  the tag if the task isn't ready. Today's note gets its link when an agent picks the
+  task up.
 - **The confirm command is refused.** The TODOs changed since Bob asked. Read the new
   list and run the command printed with it.
 - **There are no marks in Obsidian.** Run **Toggle task TODO marks** from the command
@@ -125,5 +142,5 @@ already says `#agent` into a task.
 
 - [Task TODOs](../task-todos.md)
 - [Task TODO marks in Obsidian](../reference/plugins/task-todo-marks.md)
-- [Agent requests](../agents.md#requests)
+- [Agent requests](../agents.md#requests) and [Today links](../agents.md#today)
 - [Capture a task from anywhere on your Mac](capture-from-your-mac.md)

@@ -158,7 +158,9 @@ Append a `%o:<tag>` directive at either edge of any physical line to tag \
 the new task it creates with a tag from the task-tag catalog, byte-identical \
 to typing that tag at the end of the task text. `@route+id %o:<tag>` instead \
 adds the tag to that open existing task without changing its status, dates, \
-prerequisites, or ledger. Notes for that task can share the item: Bob writes \
+prerequisites, or ledger. Only `#agent` does more: it links the task into \
+today's note and makes a Ready task Next, unless the task is Blocked. Notes \
+for that task can share the item: Bob writes \
 the tag, then the notes, or nothing. The built-in catalog is \
 `#agent`, `#off`, `#on`, and `#hide`; the \
 name matches ignoring case and Bob writes the catalog spelling (`%o:AGENT` \

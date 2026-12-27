@@ -8,8 +8,9 @@ summary: >-
   One `@route+id` item may tag a task or edit its recipe and file notes for it,
   writing exactly what two items would or nothing; grammar 59.
 metadata:
-  status: accepted
+  status: superseded-in-part
   decided: 2026-12-23
+  superseded_by: decisions:agent-tasks-land-in-today
 ---
 
 **Applies to.** bob-cli Capture parsing, completion, preview, and commit; Bob Mac Capture remains a thin client ([[decisions:mac-capture-is-a-thin-client]]).
@@ -33,3 +34,5 @@ Rejected alternatives:
 **Evidence.** `plan:202612/notes_carry_task_edits.md`; `docs/capture.md`; `src/native/capture/tests/notes_task_edits.rs` compares one item with two byte for byte.
 
 Supersedes in part [[decisions:capture-tags-existing-tasks]] and [[decisions:capture-edits-sase-blocks]] for the rule that nothing else shares the item. Builds on [[decisions:existing-task-links-carry-notes]].
+
+Superseded in part by [[decisions:agent-tasks-land-in-today]], for a newly added `#agent` only: an item that newly adds `#agent` also links the task into today's note, so it writes that link and the Next lane besides the edit and the notes, and it refuses while the task sits in an inbox. Every other item still writes exactly what two items would.

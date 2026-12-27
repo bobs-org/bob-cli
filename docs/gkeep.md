@@ -717,7 +717,8 @@ work, and it exits 1 when a note would be held.
 `bob gkeep sync` hands notes to agents. A note tagged `##` and `#+name` becomes
 one task in the note its [tags](#tags) name, with `#agent`, a block ID, and its
 `sase` block. The agent then starts from that task, as it does for a
-[request you type in Obsidian](agents.md#requests). The Keep note stays where it
+[request you type in Obsidian](agents.md#requests), and Bob
+[links the task in today's note](agents.md#today). The Keep note stays where it
 is until a [pull](#notes-for-agents) clears it.
 [Launch an agent from your phone](guides/launch-an-agent-from-your-phone.md) is the
 short version of this section.
