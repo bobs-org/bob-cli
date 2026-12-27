@@ -1141,6 +1141,9 @@ inert. `changed: false` means the file was left byte-identical;
 appended a timeline entry. These JSON fields are additive: `schema_version`
 stays 1.
 
+The research capture hook reads `agent_note.task` from `bob agents show -f json` to
+[link a report's reading task](highlights-create.md#relate-to) to the task that asked for it.
+
 In a `bind` payload, `path` is the task's residence note and `task` its
 stable locator after the write (`path#^block-id`). `task_link` is the
 `[[note#^block-id]]` the agent note stores, `link` the agent link on the line,

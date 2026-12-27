@@ -957,3 +957,37 @@ fn audible_overwrite_promotes_and_previews_replacement_chapters() {
         format_output(&whole_book)
     );
 }
+
+#[test]
+fn dry_run_previews_the_link_to_the_task_that_asked() {
+    let run = fixture("bob-cli-audiobook-relate-to", false);
+    write_file(
+        &run.vault.join("sase_bob.md"),
+        "# SASE Bob\n\n- [ ] #task Ask ^ask\n",
+    );
+    let args = [CANONICAL, "-P", "sase", "-d", "-R", "sase_bob:ask", "-W"];
+    let output = run.run(&args);
+    assert_success(&output);
+    let report = stdout(&output);
+    assert!(
+        report.contains("\nrelate_to: [[sase_bob#^ask]]\n"),
+        "{report}"
+    );
+    let output = run.run(&[&args[..], &["-j"]].concat());
+    assert_success(&output);
+    let report: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("JSON dry run");
+    assert_eq!(report["relate_to"]["link"], "[[sase_bob#^ask]]");
+}
+
+#[test]
+fn dry_run_says_that_a_book_project_takes_no_link() {
+    let run = fixture("bob-cli-audiobook-relate-to-project", false);
+    let output =
+        run.run(&[CANONICAL, "-P", "sase", "-d", "-R", "sase_bob:ask"]);
+    assert_success(&output);
+    assert_eq!(
+        warning_lines(&output),
+        ["warning: -R sase_bob:ask adds no link: a book project or a meeting writes its own links"]
+    );
+}

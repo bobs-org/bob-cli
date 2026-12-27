@@ -1629,6 +1629,7 @@ fn apply_intake(
             // Capture ref jobs and Keep ingest asynchronously, after the
             // gesture: not the create moment, so date-only.
             birth_minute: None,
+            relate_to: None,
         },
     );
     Ok(map_created_intake(

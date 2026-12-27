@@ -2717,6 +2717,7 @@ mod tests {
             book_birth: None,
             birth_minute: None,
             queues_reading: false,
+            reading_link: None,
         }
     }
 

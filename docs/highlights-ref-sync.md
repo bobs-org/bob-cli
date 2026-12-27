@@ -141,7 +141,7 @@ never fail the command:
 Available commands:
 
 ```bash
-bob ref create <TARGET>... [-A|--author NAME] [-a|--audio PATH] [-b|--bob-dir PATH] [-C|--closed] [-d|--dry-run] [-f|--force] [-g|--agent NAME] [-H|--html FILE] [-i|--include-id] [-j|--json] [-k|--keep-intake] [-l|--lib-dir PATH] [-L|--listen] [-M|--plain] [-N|--name STEM] [-n|--no-audio] [-o|--output PDF] [-P|--parent NOTE] [-p|--published DATE] [-r|--ref-dir PATH] [-S|--section HEADING]... [-s|--status STATUS] [-T|--title TITLE] [-t|--ref-type DIR] [-u|--agent-url URL] [-x|--xlib-dir PATH]
+bob ref create <TARGET>... [-A|--author NAME] [-a|--audio PATH] [-b|--bob-dir PATH] [-C|--closed] [-d|--dry-run] [-f|--force] [-g|--agent NAME] [-H|--html FILE] [-i|--include-id] [-j|--json] [-k|--keep-intake] [-l|--lib-dir PATH] [-L|--listen] [-M|--plain] [-N|--name STEM] [-n|--no-audio] [-o|--output PDF] [-P|--parent NOTE] [-p|--published DATE] [-R|--relate-to TASK] [-r|--ref-dir PATH] [-S|--section HEADING]... [-s|--status STATUS] [-T|--title TITLE] [-t|--ref-type DIR] [-u|--agent-url URL] [-x|--xlib-dir PATH]
 bob ref doctor [-b|--bob-dir PATH] [-l|--lib-dir PATH] [-n|--no-hooks] [-r|--ref-dir PATH] [-x|--xlib-dir PATH]
 bob ref marker <pdf> [-b|--bob-dir PATH] [-l|--lib-dir PATH] [-r|--ref-dir PATH] [-x|--xlib-dir PATH]
 bob ref scan [-a|--attended] [-b|--bob-dir PATH] [-d|--dry-run] [-f|--format human|json] [-i|--intake-only] [-j|--jobs N] [-l|--lib-dir PATH] [-n|--no-hooks] [-p|--pdf PATH]... [-r|--ref-dir PATH] [-v|--verbose] [-w|--write-pdfs] [-x|--xlib-dir PATH]
@@ -997,7 +997,8 @@ open-document behavior. The self-test remains wired into
 
 `scripts/dev/ref_agent_acceptance` verifies SASE producer attribution (`agent`,
 `agent_url`) across capture hooks, library lifecycle, PDF pills, and Ref Card
-display inside an isolated scratch vault:
+display inside an isolated scratch vault. It also checks the
+[link to the task that asked](highlights-create.md#relate-to):
 
 ```bash
 bash scripts/dev/ref_agent_acceptance --self-test
@@ -2536,6 +2537,9 @@ enrolled machine adds the task in its next sync. This holds for `bob ref create`
 jobs run`, `bob gkeep pull`, `bob ref meet`, and `scan -i`. A full scan, `bob ref sync`, and
 the [project of a book](#book-project-births) write directly.
 [Turning it on](vault-git-sync.md#turning-it-on) has the steps.
+
+The [link to the task that asked](highlights-create.md#relate-to) (`create -R`) is part of the
+queued change, so it arrives with the task.
 
 The reference already has its `parent:` and an embed of the block ID that the server reserved,
 so in Obsidian the embed finds nothing until the task arrives. Until then:

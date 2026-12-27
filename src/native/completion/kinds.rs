@@ -1254,6 +1254,11 @@ const TABLE: &[Entry] = &[
         arg: "agent-url",
         kind: Kind::FreeText,
     },
+    Entry {
+        path: &["ref", "create"],
+        arg: "relate-to",
+        kind: Kind::FreeText,
+    },
     // `bob ref find` takes free-text queries and a score floor.
     Entry {
         path: &["ref", "find"],
@@ -2221,6 +2226,10 @@ mod tests {
         );
         assert_eq!(
             lookup_exact(&["ref", "create"], "agent-url"),
+            Some(Kind::FreeText)
+        );
+        assert_eq!(
+            lookup_exact(&["ref", "create"], "relate-to"),
             Some(Kind::FreeText)
         );
         assert_eq!(lookup_exact(&["completion", "zsh"], "output"), None);

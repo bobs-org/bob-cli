@@ -2,6 +2,7 @@
 //! reference producers.
 
 use super::intake_status;
+use super::relate_to::{RelateTo, Relation};
 use super::*;
 use crate::native::{note_queue::enqueue::Route, vault_sync};
 use std::{
@@ -190,6 +191,9 @@ pub(super) struct IntakeRequest<'a> {
     /// carried into [`SyncOptions::birth_minute`]. Every other producer,
     /// a queued unit's later drain, and a kept install pass `None`.
     pub(super) birth_minute: Option<chrono::NaiveDateTime>,
+    /// `bob ref create -R`. Every other producer, and a queued unit's later
+    /// drain, pass `None`.
+    pub(super) relate_to: Option<&'a RelateTo>,
 }
 
 #[derive(Debug, Clone)]
@@ -201,6 +205,8 @@ pub(super) enum IntakeOutcome {
         task_block_id: Option<String>,
         /// The task is still queued, so its note does not have it yet.
         task_queued: bool,
+        /// What became of the request's `relate_to`.
+        relation: Option<Relation>,
         adopted: bool,
         commit_sha: Option<String>,
         commit_warning: Option<String>,
@@ -382,6 +388,7 @@ fn file_unit(
         request.occurrence_guard.as_ref(),
         request.book_birth.clone(),
         request.birth_minute,
+        request.relate_to,
     ) {
         Ok(mut ingested) => {
             ingested.sync_status = session.post_sync();
@@ -396,6 +403,7 @@ fn file_unit(
                 task_destination: ingested.task_destination,
                 task_block_id: ingested.task_block_id,
                 task_queued: ingested.task_queued,
+                relation: ingested.relation,
                 adopted: ingested.adopted,
                 commit_sha: ingested.commit_sha,
                 commit_warning: ingested.commit_warning,
@@ -538,6 +546,7 @@ impl IntakeSession {
         occurrence_guard: Option<&MeetingOccurrenceGuard>,
         book_birth: Option<crate::native::books::BookBirthRequest>,
         birth_minute: Option<chrono::NaiveDateTime>,
+        relate_to: Option<&RelateTo>,
     ) -> std::result::Result<Ingested, IngestFailure> {
         // Locked reread recheck before any move/task/note mutation: when
         // another host filed the whole-bundle name after queue time,
@@ -638,6 +647,9 @@ impl IntakeSession {
             }
             Err(error) => return rollback_or_queue(&mut moves, refused(error)),
         }
+        let relation = relate_to
+            .map(|wanted| wanted.for_plan(config, &self.child_env, &plan));
+        plan.reading_link = relation.clone().and_then(Relation::ok);
         if let Err(error) = ensure_safe_to_write(config, iter::once(&plan)) {
             return rollback_or_queue(
                 &mut moves,
@@ -821,6 +833,7 @@ impl IntakeSession {
             task_destination: task.as_ref().map(|(path, _)| path.clone()),
             task_block_id: task.map(|(_, id)| id),
             task_queued,
+            relation,
             adopted,
             commit_sha,
             commit_warning,
@@ -844,6 +857,7 @@ pub(super) struct Ingested {
     task_destination: Option<PathBuf>,
     task_block_id: Option<String>,
     task_queued: bool,
+    relation: Option<Relation>,
     adopted: bool,
     commit_sha: Option<String>,
     commit_warning: Option<String>,
@@ -2001,7 +2015,8 @@ fn drain_queue(
                 None,
                 None,
                 // A drain files an earlier create's queued PDF: not the
-                // create moment, so its births stay date-only.
+                // create moment, so its births stay date-only and unlinked.
+                None,
                 None,
             ) {
                 Ok(ingested) => {
@@ -2290,6 +2305,7 @@ pub(super) fn print_intake_result(
             task_destination,
             task_block_id,
             task_queued,
+            relation,
             adopted,
             commit_sha,
             commit_warning,
@@ -2312,6 +2328,9 @@ pub(super) fn print_intake_result(
                 line.push_str(" (adopted)");
             }
             println!("{line}");
+            if let Some(Ok(link)) = relation {
+                println!("linked: {link}");
+            }
             if task_queued {
                 println!(
                     "task: queued; its note changes when the enrolled machine syncs"

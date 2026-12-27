@@ -816,6 +816,53 @@ fn listen_attaches_to_ref_note_capture() {
 }
 
 #[test]
+fn listen_attach_adds_no_link_to_the_task_that_asked() {
+    let temp = TempDir::new("bob-cli-highlights-listen-attach-relate");
+    let vault = temp.path().join("vault");
+    write_file(
+        &vault.join("sase.md"),
+        "---\ntype: [[area]]\n---\n\n- [ ] #task Ask ^ask\n",
+    );
+    write_library_capture(
+        &vault,
+        "EA-Graph Paper",
+        "source_url",
+        "https://arxiv.org/abs/2608.04278",
+        None,
+    );
+    let fake_curl = write_fake_pdf_curl(temp.path());
+    let fake_sase = listen_for(&temp);
+    // With and without a parent, which take different ways to the attach.
+    for args in [&["-P", "sase", "-d"][..], &["-d"], &[]] {
+        let output = bob_command()
+            .args(["highlights", "create"])
+            .args(["https://arxiv.org/abs/2608.04278v2", "-L"])
+            .args(["-R", "sase:ask"])
+            .args(args)
+            .arg("-b")
+            .arg(&vault)
+            .env("BOB_HIGHLIGHTS_CURL", &fake_curl)
+            .env("FAKE_CURL_ROOT", temp.path())
+            .env("BOB_HIGHLIGHTS_LISTEN_COMMAND", listen_command())
+            .env("PATH", &fake_sase.path)
+            .env("FAKE_LISTEN_LOG", &fake_sase.log)
+            .output()
+            .expect("run create --listen --relate-to");
+        assert_success(&output);
+        assert_eq!(
+            stderr(&output)
+                .matches("warning: -R sase:ask adds no link: -L only attached audio to an existing capture\n")
+                .count(),
+            1,
+            "{args:?}: {}",
+            format_output(&output)
+        );
+    }
+    let sase = std::fs::read_to_string(vault.join("sase.md")).unwrap();
+    assert!(!sase.contains("LINKS"), "{sase}");
+}
+
+#[test]
 fn listen_attaches_for_legacy_url_arxiv_note() {
     let temp = TempDir::new("bob-cli-highlights-listen-attach-legacy");
     let vault = temp.path().join("vault");

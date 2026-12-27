@@ -497,3 +497,25 @@ fn reread_and_overwrite_keep_identity_and_stage_video_json() {
         "{note}"
     );
 }
+
+#[test]
+fn dry_run_previews_the_link_to_the_task_that_asked() {
+    let run = fixture("bob-cli-youtube-relate-to", false);
+    write_file(
+        &run.vault.join("sase_bob.md"),
+        "# SASE Bob\n\n- [ ] #task Ask ^ask\n",
+    );
+    let args = [SHORT_CANONICAL, "-P", "sase", "-d", "-R", "sase_bob:ask"];
+    let output = run.create(&args);
+    assert_success(&output);
+    let report = stdout(&output);
+    assert!(
+        report.contains("\nrelate_to: [[sase_bob#^ask]]\n"),
+        "{report}"
+    );
+    let output = run.create(&[&args[..], &["-j"]].concat());
+    assert_success(&output);
+    let report: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("JSON dry run");
+    assert_eq!(report["relate_to"]["link"], "[[sase_bob#^ask]]");
+}

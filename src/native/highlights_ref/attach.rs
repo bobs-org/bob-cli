@@ -337,6 +337,7 @@ pub(super) fn run_attach(
     target_value: &str,
     dry_run: bool,
     keep_reason: Option<&str>,
+    relate_to: Option<&super::relate_to::RelateTo>,
     scratch: &mut super::ScratchDir,
 ) -> Result<()> {
     refuse_existing_audio(config, attach)?;
@@ -363,6 +364,9 @@ pub(super) fn run_attach(
         println!("audio: {} (from --listen)", dest.display());
         println!("title: {}", attach.title);
         println!("{}", super::listen::would_run_line(listen, &values));
+        if let Some(wanted) = relate_to {
+            wanted.warn_only_audio();
+        }
         println!("writes: none");
         return Ok(());
     }
@@ -414,8 +418,12 @@ pub(super) fn run_attach(
             // Attach files an earlier create's queued PDF (or only the
             // episode): that reading was not born now, so date-only.
             birth_minute: None,
+            relate_to: None,
         },
     );
+    if let Some(wanted) = relate_to {
+        wanted.warn_only_audio();
+    }
     match outcome {
         super::intake::IntakeOutcome::Kept { .. }
         | super::intake::IntakeOutcome::WouldKeep { .. } => {

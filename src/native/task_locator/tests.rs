@@ -68,3 +68,22 @@ fn distinguishes_ambiguous_notes_non_tasks_and_missing_tasks() {
         "task_not_found"
     );
 }
+
+#[test]
+fn quotes_the_block_id_in_every_message() {
+    let note = PathBuf::from("note.md");
+    let text = "- A bullet ^plain\n- [ ] #task A ^two\n- [ ] #task B ^two\n";
+    for (id, expected) in [
+        ("gone", "no task `^gone` in `note.md`"),
+        ("plain", "`^plain` in `note.md` is not a task (line 1: "),
+        (
+            "two",
+            "`^two` in `note.md` is ambiguous (2 block IDs); make it unique",
+        ),
+    ] {
+        let locator = TaskLocator::parse(&format!("note:{id}")).unwrap();
+        let error =
+            find_task(text, note.clone(), &locator, &settings()).expect_err(id);
+        assert!(error.message.starts_with(expected), "{}", error.message);
+    }
+}

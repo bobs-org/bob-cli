@@ -389,7 +389,7 @@ the reference's reading state.
 | Command | Flag | Shape | Version | Contract |
 | --- | --- | --- | --- | --- |
 | `bob audible search` | `--json` / `-j` | Ranked hits plus `filed_stem`; empty `[]` exits 1 | Unversioned | [Audible](../highlights-create.md#audible) |
-| `bob ref create` | `-d -j` (dry run only) | Output can include human text or consist entirely of it. JSON plans contain `ok`, `dry_run`, `writes: "none"`, and optional `agent` and `agent_url`. Book plans can include `outline`, `book_birth`, or `book_overwrite`. | Unversioned | [Output by source](../highlights-create.md#dry-run-output), [credits and recapture](../highlights-create.md#recapture) |
+| `bob ref create` | `-d -j` (dry run only) | Output can include human text or consist entirely of it. JSON plans contain `ok`, `dry_run`, `writes: "none"`, and optional `agent`, `agent_url`, and `relate_to`. Book plans can include `outline`, `book_birth`, or `book_overwrite`. | Unversioned | [Output by source](../highlights-create.md#dry-run-output), [credits and recapture](../highlights-create.md#recapture), [`relate_to`](../highlights-create.md#relate-to) |
 | `bob ref find` | `-f json` | Library verdicts and title candidates | `schema_version: 1` | [Reference library](../ref.md) |
 | `bob ref list` | `-f json` | Reading state, dates, parents, nullable `source_markdown` | `schema_version: 1` | [Reference library](../ref.md) |
 | `bob ref show` | `-f json` | Note, annotation pointers, nullable `source_markdown`, nonempty `sections` | `schema_version: 1` | [Reference library](../ref.md) |

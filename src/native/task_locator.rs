@@ -1,6 +1,9 @@
 //! Shared parsing and resolution for task locators.
 
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use super::{
     note_tasks::{self, BlockIdLookup, NoteTask, NoteTaskSettings},
@@ -86,28 +89,39 @@ pub(crate) fn resolve_task(
             format!("`{locator}` is not a task locator; use note:block-id or [[note#^block-id]]"),
         )
     })?;
-    let note_index = NoteIndex::from_paths(snapshot.keys().cloned());
-    let path = match note_index.resolve_detailed(None, &locator.note) {
-        LinkResolution::Found(path) => path,
-        LinkResolution::Ambiguous => {
-            return Err(TaskLocatorError::new(
-                "ambiguous_note",
-                format!("`{}` matches more than one note", locator.note),
-            ));
-        }
-        LinkResolution::Missing => {
-            return Err(TaskLocatorError::new(
-                "task_not_found",
-                format!("no note matches `{}`", locator.note),
-            ));
-        }
-    };
-    let Some(contents) = snapshot.get(&path) else {
-        return Err(TaskLocatorError::new(
+    let index = NoteIndex::from_paths(snapshot.keys().cloned());
+    let path = resolve_note(&index, &locator)?;
+    match snapshot.get(&path) {
+        Some(contents) => find_task(contents, path, &locator, settings),
+        None => Err(missing_task(&locator, &path)),
+    }
+}
+
+/// The vault-relative note a locator names.
+pub(crate) fn resolve_note(
+    index: &NoteIndex,
+    locator: &TaskLocator,
+) -> Result<PathBuf, TaskLocatorError> {
+    match index.resolve_detailed(None, &locator.note) {
+        LinkResolution::Found(path) => Ok(path),
+        LinkResolution::Ambiguous => Err(TaskLocatorError::new(
+            "ambiguous_note",
+            format!("`{}` matches more than one note", locator.note),
+        )),
+        LinkResolution::Missing => Err(TaskLocatorError::new(
             "task_not_found",
-            format!("no task `^{}` in `{}`", locator.block_id, path.display()),
-        ));
-    };
+            format!("no note matches `{}`", locator.note),
+        )),
+    }
+}
+
+/// The task a locator names in `contents`, the text of the note at `path`.
+pub(crate) fn find_task(
+    contents: &str,
+    path: PathBuf,
+    locator: &TaskLocator,
+    settings: &NoteTaskSettings,
+) -> Result<LocatedTask, TaskLocatorError> {
     let scan = note_tasks::scan(contents, settings);
     match scan.by_block_id(&locator.block_id) {
         BlockIdLookup::Found(task) => Ok(LocatedTask {
@@ -121,7 +135,7 @@ pub(crate) fn resolve_task(
         } => Err(TaskLocatorError::new(
             "not_a_task",
             format!(
-                "^{}` in `{}` is not a task (line {}: {})",
+                "`^{}` in `{}` is not a task (line {}: {})",
                 locator.block_id,
                 path.display(),
                 line_index + 1,
@@ -131,16 +145,20 @@ pub(crate) fn resolve_task(
         BlockIdLookup::Duplicate(count) => Err(TaskLocatorError::new(
             "task_not_found",
             format!(
-                "^{}` in `{}` is ambiguous ({count} block IDs); make it unique",
+                "`^{}` in `{}` is ambiguous ({count} block IDs); make it unique",
                 locator.block_id,
                 path.display()
             ),
         )),
-        BlockIdLookup::Missing => Err(TaskLocatorError::new(
-            "task_not_found",
-            format!("no task `^{}` in `{}`", locator.block_id, path.display()),
-        )),
+        BlockIdLookup::Missing => Err(missing_task(locator, &path)),
     }
+}
+
+fn missing_task(locator: &TaskLocator, path: &Path) -> TaskLocatorError {
+    TaskLocatorError::new(
+        "task_not_found",
+        format!("no task `^{}` in `{}`", locator.block_id, path.display()),
+    )
 }
 
 #[cfg(test)]

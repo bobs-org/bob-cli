@@ -2,7 +2,8 @@
 # Acceptance harness for SASE producer attribution (`agent`, `agent_url`)
 # across file-hook dispatch, runner isolation, research capture hook, bob CLI,
 # PDF pill rendering, Ref Card UI, intake/scan/sync/rename/reparent/recatalog,
-# and prospective historical compatibility.
+# and prospective historical compatibility. It also covers the link from a new
+# reading task to the Bob task that asked for the report (`-R`).
 #
 # Modes:
 #   --self-test      CI-safe acceptance run inside $TMPDIR using only bob-cli
@@ -132,7 +133,7 @@ live rollout checks or GUI clicks in Obsidian and macOS Highlights.
 ## 2. Host Rollout & Currency Checks
 
 1. Verify binaries and plugins across hosts (`bob`, `sase`, `bob_research_capture`, `bob-ledger-tools`):
-   - `bob ref create --help` prints both `-g, --agent` and `-u, --agent-url`.
+   - `bob ref create --help` prints `-g, --agent`, `-R, --relate-to`, and `-u, --agent-url`.
    - `sase agent url <name> --cwd <dir>` exits 0 for hosted repos and exits 1 silently when unhosted.
    - Deployed Obsidian `bob-ledger-tools/main.js` contains `bob-ref-card-byline-agent`.
    - `bob_research_capture` matches the updated `chezmoi` template.
@@ -267,6 +268,33 @@ type: "[[area]]"
 ---
 
 # Mac Inbox
+EOF
+    # The Bob task that the `9n` research swarm works for, and its agent note.
+    cat >"$root/vault/asks.md" <<'EOF'
+---
+type: "[[area]]"
+---
+
+# Asks
+
+- [/] #task Find out how reports are linked [created::2026-12-16] ^ask-report
+EOF
+    mkdir -p "$root/vault/agents/2026"
+    cat >"$root/vault/agents/2026/9n.md" <<'EOF'
+---
+parent: "[[asks]]"
+agent: 9n
+run: "run-9n"
+task: "[[asks#^ask-report]]"
+project: sase
+mode: research
+origin: dispatch
+state: running
+state_since: "2026-12-17T15:00:00-05:00"
+host: testhost
+launched_at: "2026-12-17T15:00:00-05:00"
+content: agent-authored
+---
 EOF
     printf '/xlib/\n' >"$root/vault/.gitignore"
     git -C "$root/vault" add -A
@@ -415,6 +443,26 @@ lrow = matches[0]
 assert lrow["agent"] == exp_agent, f"list agent mismatch: {lrow}"
 assert lrow["agent_url"] == exp_url, f"list agent_url mismatch: {lrow}"
 assert lrow["urls"] == [], f"list urls leaked: {lrow}"
+EOF
+}
+
+# Check the LINKS line of the reading task that NOTE holds for STEM.
+assert_reading_task_link() {
+    python3 - "$BOB_DIR/$1.md" "$2" "$3" <<'EOF' || fail "wrong LINKS line on the reading task of $2 in $1.md"
+import pathlib, sys
+note, stem, link = sys.argv[1:]
+lines = pathlib.Path(note).read_text(encoding="utf-8").splitlines()
+block_id = " ^ref-" + stem.replace("_", "-")
+at = [i for i, line in enumerate(lines) if line.endswith(block_id)]
+assert len(at) == 1, f"want one reading task{block_id}: {lines}"
+children = []
+for line in lines[at[0] + 1:]:
+    if not line.startswith((" ", "\t")):
+        break
+    children.append(line)
+links = [line for line in children if "**LINKS:**" in line]
+want = [] if link == "__NONE__" else [f"  - \U0001faa2 **LINKS:** {link}"]
+assert links == want, f"want {want}, got {links}"
 EOF
 }
 
@@ -568,6 +616,16 @@ if [ -n "\$agent" ] && printf '%s' "\$help_out" | grep -q -- '-g' && printf '%s'
     set -- "\$@" -u "\$agent_url"
   fi
 fi
+bead="\${SASE_FILE_HOOK_AGENT:-}"
+bead="\${bead#research.}"
+bead="\${bead%.*}"
+if [ -n "\$bead" ] && printf '%s' "\$help_out" | grep -q -- '-R, --relate-to'; then
+  task="\$("\$bob_cmd" agents show -a "\$bead" -f json 2>/dev/null \\
+    | python3 -c 'import json, sys; print(json.load(sys.stdin).get("agent_note", {}).get("task") or "")')"
+  if [ -n "\$task" ]; then
+    set -- "\$@" -R "\$task"
+  fi
+fi
 exec "\$@"
 EOF
     chmod +x "$adapter"
@@ -592,6 +650,16 @@ EOF
     assert_producer_cli_surface "linked_media" "$final_agent" "$final_url"
     record_pass "linked-media-hook" "resolved .linker -> .final + URL across marker, note, show, list"
 
+    assert_reading_task_link sase linked_media "[[asks#^ask-report]]"
+    printf '# No Note Report\n' >"$root/reports/202612/no_note_report.md"
+    BOB_PANDOC_COMMAND="$stub_pandoc" BOB_TEST_RENDERED_PDF="$stub_fixture" \
+        SASE_FILE_HOOK_PROJECT="sase" SASE_FILE_HOOK_AGENT="research.zz.final" \
+        "$adapter" "$root/reports/202612/no_note_report.md" >>"$log" 2>&1 \
+        || fail "self-test no_note_report failed"
+    assert_producer_cli_surface "no_note_report" "research.zz.final" "__NONE__"
+    assert_reading_task_link sase no_note_report "__NONE__"
+    record_pass "reading-task-link" "linked to the task of the agent note; an agent without a note still filed its report"
+
     # 2. Absent agent + older bob binary probe
     printf '# Absent Report\n' >"$root/reports/202612/absent_report.md"
     BOB_PANDOC_COMMAND="$stub_pandoc" BOB_TEST_RENDERED_PDF="$stub_fixture" \
@@ -608,7 +676,8 @@ EOF
         || fail "self-test older bob stub failed"
     grep -q -- ' -g ' "$root/old-bob-argv.log" && fail "older bob probe passed -g"
     grep -q -- ' -u ' "$root/old-bob-argv.log" && fail "older bob probe passed -u"
-    record_pass "absent-and-older-bob" "unattributed commit emits null; older bob probe omits -g/-u"
+    grep -q -- ' -R ' "$root/old-bob-argv.log" && fail "older bob probe passed -R"
+    record_pass "absent-and-older-bob" "unattributed commit emits null; older bob probe omits -g/-u/-R"
 
     # 3. Queued -k, busy scan.lock retry, drain without hook env, sync idempotence
     printf '# Queued Report\n\nBody.\n' >"$root/reports/queued_report.md"
@@ -950,19 +1019,23 @@ links = json.loads(sys.argv[1])
 url = sys.argv[2]
 assert any(x.get("nm") == "BobAgentCredit" and x.get("uri") == url for x in links), f"missing BobAgentCredit: {links}"
 EOF
+    assert_reading_task_link demo linked_media "[[asks#^ask-report]]"
     record_pass "checkout-linked-media" "real sase dispatch/runner + chezmoi adapter + bob + real XeLaTeX pill matched $final_url"
 
     run_sase_dispatch_and_execute "$demo_research" "research/202612/direct_final/direct_final.md" "demo" "research.9n.final" "agent" >>"$log"
     assert_producer_cli_surface "direct_final" "research.9n.final" "$final_url"
+    assert_reading_task_link demo direct_final "[[asks#^ask-report]]"
 
     run_sase_dispatch_and_execute "$demo_research" "research/202612/solo_report/solo_report.md" "demo" "solo.1" "agent" >>"$log"
     assert_producer_cli_surface "solo_report" "solo.1" "$solo_url"
+    assert_reading_task_link demo solo_report "__NONE__"
 
     run_sase_dispatch_and_execute "$unhosted_research" "research/202612/unhosted_report/unhosted_report.md" "unhosted" "research.1.final" "agent" >>"$log"
     assert_producer_cli_surface "unhosted_report" "research.1.final" "__NONE__"
 
     run_sase_dispatch_and_execute "$demo_research" "research/202612/absent_report/absent_report.md" "demo" "__NONE__" "user" >>"$log"
     assert_producer_cli_surface "absent_report" "__NONE__" "__NONE__"
+    assert_reading_task_link demo absent_report "__NONE__"
 
     # Verify older binary without -g/-u omits producer flags gracefully
     mkdir -p "$demo_research/research/202612/older_bin_report"
@@ -971,6 +1044,8 @@ EOF
         "$demo_research" "research/202612/older_bin_report/older_bin_report.md" "demo" "research.9n.final" "agent" >>"$log"
     grep -q -- ' -g ' "$root/old-bin-calls.log" && fail "older bob probe passed -g"
     grep -q -- ' -u ' "$root/old-bin-calls.log" && fail "older bob probe passed -u"
+    grep -q -- ' -R ' "$root/old-bin-calls.log" && fail "older bob probe passed -R"
+    record_pass "checkout-reading-task-link" "agents of the swarm linked to its task; agents without a note filed unlinked"
     record_pass "checkout-matrix-cases" "direct .final, solo, unhosted (null URL), absent (env stripped), older bob probe"
 
     # Real bob-plugins Ref Card model + DOM check across linked, unhosted (name-only), absent, and historical notes

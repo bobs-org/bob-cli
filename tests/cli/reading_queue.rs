@@ -9,6 +9,7 @@ use std::{
 
 use serde_json::Value;
 
+use crate::agents_queue::{anchor, request, share};
 use crate::conflicts::only;
 use crate::highlights::ingest::create_fixture;
 use crate::note_queue::{Fleet, Host};
@@ -229,6 +230,39 @@ fn a_server_files_the_reference_and_the_mac_adds_its_task() {
 }
 
 #[test]
+fn the_link_to_the_task_that_asked_travels_with_the_reading_task() {
+    let library = enrolled("linked");
+    let fleet = &library.fleet;
+    let (mac, athena) = (&fleet.mac, &fleet.athena);
+    // The block ID of the task that asked waits in the queue as well.
+    share(
+        fleet,
+        "# Garden\n\n## Ready\n\n- [ ] #task Order seed trays #agent\n",
+    );
+    anchor(athena, &request(athena, "Order seed trays"));
+    assert!(!athena.read("garden.md").contains("^order-seed-trays"));
+
+    let report = library.create(athena, &["-R", "garden:order-seed-trays"]);
+    assert!(
+        report.contains(
+            " ^ref-seeds\nlinked: [[garden#^order-seed-trays]]\ntask: queued;"
+        ),
+        "{report}"
+    );
+    let block =
+        format!("{TASK}\n  - 🪢 **LINKS:** [[garden#^order-seed-trays]]");
+    let events = queued(athena, "athena");
+    let insert = &events.last().unwrap()["operation"];
+    assert_eq!(insert["type"], "insert_reading");
+    assert_eq!(insert["v"], 1);
+    assert_eq!(insert["block"], block);
+
+    mac.sync();
+    assert_eq!(mac.read("sase.md"), format!("{SASE}{block}\n"));
+    assert!(mac.read("garden.md").contains(" ^order-seed-trays\n"));
+}
+
+#[test]
 fn only_a_server_of_an_enrolled_machine_queues() {
     // Nobody is enrolled, so a server writes directly, as it always has.
     let library = library(Fleet::new("reading-direct"), "direct");
@@ -399,7 +433,8 @@ fn a_reading_task_goes_where_its_reference_says_after_a_rename() {
     let (mac, apollo) = (&fleet.mac, &fleet.apollo);
     // The Mac renames the note before it has seen the reference.
     fs::rename(mac.vault.join("sase.md"), mac.vault.join("grove.md")).unwrap();
-    library.create(apollo, &[]);
+    library.create(apollo, &["-R", "garden:water-beds"]);
+    let task = format!("{TASK}\n  - 🪢 **LINKS:** [[garden#^water-beds]]");
     mac.sync();
     assert_eq!(mac.delivered(), [] as [&str; 0]);
     let report = mac.conflicts();
@@ -430,10 +465,10 @@ fn a_reading_task_goes_where_its_reference_says_after_a_rename() {
     assert_eq!(only(&report)["default"], "retry", "{report:#}");
     resolve(mac, "retry");
     mac.sync();
-    assert_eq!(mac.read("grove.md"), format!("{SASE}{TASK}\n"));
+    assert_eq!(mac.read("grove.md"), format!("{SASE}{task}\n"));
     assert!(embeds(mac, NOTE, "grove#^ref-seeds", "grove"));
     library.scan(mac);
-    assert_eq!(mac.read("grove.md"), format!("{SASE}{TASK}\n"));
+    assert_eq!(mac.read("grove.md"), format!("{SASE}{task}\n"));
 }
 
 #[test]
@@ -496,7 +531,7 @@ fn something_read_again_gets_its_new_task_from_the_mac() {
     let library = enrolled("again");
     let fleet = &library.fleet;
     let (mac, apollo) = (&fleet.mac, &fleet.apollo);
-    library.create(apollo, &[]);
+    library.create(apollo, &["-R", "garden:water-beds"]);
     mac.sync();
     // Read, and archived by hand.
     let read = TASK
@@ -527,6 +562,8 @@ fn something_read_again_gets_its_new_task_from_the_mac() {
     assert_eq!(events.len(), 2, "{}", format_output(&output));
     let insert = &events[1]["operation"];
     assert_eq!(insert["is_reopened"], true);
+    let block = insert["block"].as_str().unwrap();
+    assert!(!block.contains("LINKS"), "only a birth is linked: {block}");
     let id = events[1]["target"]["block"].as_str().unwrap();
     assert_ne!(id, "ref-seeds", "the archive has that");
     assert!(embeds(apollo, NOTE, &format!("sase#^{id}"), "sase"));

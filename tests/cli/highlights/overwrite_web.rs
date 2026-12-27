@@ -11,7 +11,7 @@ use super::overwrite_local::snapshot_tree;
 use crate::support::*;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
 
 const FIXED_NOW: &str = "2026-10-16 12:00:00";
 
@@ -323,6 +323,18 @@ exit 0
     bin
 }
 
+/// An overwrite keeps its reading task, so `-R` only warns.
+fn assert_kept_task_warning(output: &Output) {
+    let warning =
+        "warning: -R sase:ask adds no link: the reading task already exists\n";
+    assert_eq!(
+        stderr(output).matches(warning).count(),
+        1,
+        "{}",
+        format_output(output)
+    );
+}
+
 fn curl_log_is_empty(log: &Path) -> bool {
     fs::read_to_string(log).expect("read curl log").is_empty()
 }
@@ -357,6 +369,8 @@ fn article_overwrite_replaces_filed_reference() {
             "sase",
             "-f",
             "overwrite",
+            "-R",
+            "sase:ask",
         ],
     );
     with_network(&mut command, &fake.path, &curl, &root, &log);
@@ -372,6 +386,7 @@ fn article_overwrite_replaces_filed_reference() {
             && report.contains("committed"),
         "article overwrite replaces in place:\n{report}"
     );
+    assert_kept_task_warning(&output);
     assert!(fake.called(), "the adapter renders the replacement");
     assert!(
         !curl_log_is_empty(&log),
@@ -1785,6 +1800,8 @@ fn web_collection_overwrite_repoints_new_bytes() {
             "sase",
             "-f",
             "overwrite",
+            "-R",
+            "sase:ask",
         ],
         &fake,
         &curl,
@@ -1792,6 +1809,7 @@ fn web_collection_overwrite_repoints_new_bytes() {
     .output()
     .expect("overwrite collection");
     assert_success(&output);
+    assert_kept_task_warning(&output);
     let new_pointer =
         note_source_markdown(&fixture.vault, "ref/blogs/packet.md")
             .expect("collection overwrite repoints");

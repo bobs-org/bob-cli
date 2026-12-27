@@ -20,6 +20,7 @@ use super::{
     collection_name,
     create::CreateOptions,
     recapture::{self, RereadPreflight},
+    relate_to::RelateTo,
     sources::{self, RecordedSource},
     stamp::{self, DefaultTargetIdentity, PdfInfo, TargetPlan, TargetWorkflow},
     CommandError, Config, MarkerValue, ScratchDir, Styler,
@@ -123,6 +124,7 @@ fn run_collection(
             &target,
             prepared.options.dry_run,
             prepared.options.keep_intake_reason.as_deref(),
+            prepared.options.relate_to.as_ref(),
             &mut scratch,
         );
     }
@@ -577,6 +579,7 @@ fn plan_reread_collection(
             matches,
             &super::recapture::CaptureOutcome::Reread(preflight),
         )?,
+        relate_to: RelateTo::from_matches(matches)?,
     };
     Ok(PreparedCollection {
         urls: urls.to_vec(),
@@ -678,6 +681,7 @@ fn plan_overwrite_collection(
             matches,
             &super::recapture::CaptureOutcome::Overwrite(selection),
         )?,
+        relate_to: RelateTo::from_matches(matches)?,
     };
     let selected = options
         .overwrite()
@@ -966,6 +970,7 @@ fn options_without_parent_for_attach(
         // Attach files an earlier create's queued reading: not a birth.
         birth_minute: None,
         producer: None,
+        relate_to: RelateTo::from_matches(matches)?,
     })
 }
 
@@ -1036,6 +1041,7 @@ fn options_from_matches(
         // reading task is filed.
         birth_minute: Some(crate::native::env::current_datetime()),
         producer: super::create::parse_cli_producer(matches)?,
+        relate_to: RelateTo::from_matches(matches)?,
     })
 }
 
@@ -1582,6 +1588,9 @@ fn capture_and_install_overwrite(
                 .or(preflight.audio_path.as_deref()),
         )
         .flatten();
+    if let Some(wanted) = &options.relate_to {
+        wanted.warn_task_exists();
+    }
     super::overwrite::local::print_success_report(
         &preflight,
         &result,
@@ -2047,6 +2056,7 @@ fn print_success(
         // always None; threaded for uniformity with the other routes.
         options.book_birth.as_ref(),
         options.birth_minute,
+        options.relate_to.as_ref(),
     )?;
     print_part_warnings(styler, parts);
     print_warnings(styler, &compose.warnings);
@@ -2069,9 +2079,17 @@ fn print_dry_run(
     captured_stamp: &str,
 ) -> Result<(), CommandError> {
     let captured = captured_stamp;
+    let relate_to = super::relate_to::Preview::for_create(
+        config,
+        options.relate_to.as_ref(),
+        &plan.workflow,
+        options.keep_intake_reason.as_deref(),
+        false,
+    );
     if super::create::emit_attributed_json_dry_run(
         options.json,
         options.producer.as_ref(),
+        relate_to.as_ref(),
     ) {
         return Ok(());
     }
@@ -2108,6 +2126,7 @@ fn print_dry_run(
         println!("{published}");
     }
     super::create::print_producer_lines(options.producer.as_ref());
+    super::relate_to::print_preview(relate_to.as_ref());
     println!("captured: {captured}");
     println!("status: {}", options.status);
     println!("parent: {}", options.parent);

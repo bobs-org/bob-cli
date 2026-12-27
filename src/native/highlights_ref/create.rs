@@ -29,6 +29,7 @@ use super::note_snapshot;
 use super::overwrite::execute::{StagedAudio, StagedOverwrite};
 use super::overwrite::{OverwritePreflight, OverwriteRequest};
 use super::recapture::{CaptureOutcome, OverwriteSelection, RereadPreflight};
+use super::relate_to::{print_preview, Preview, RelateTo};
 use super::{
     attach as attach_mod, companion as companion_mod,
     pdf_target as pdf_target_mod,
@@ -321,6 +322,9 @@ pub(super) struct CreateOptions {
     /// replace together; otherwise a reread inherits the newest reading
     /// and an overwrite inherits the selected reading.
     pub(super) producer: Option<crate::native::agent_producer::AgentProducer>,
+    /// `-R/--relate-to`: the task a new reading task is linked to when it is
+    /// filed now. A reread does not inherit it.
+    pub(super) relate_to: Option<super::relate_to::RelateTo>,
 }
 
 /// The print options of a vault-note reading copy that change what it
@@ -736,6 +740,7 @@ pub(super) fn finish_create_intake(
     expected_source_pointer: Option<&str>,
     book_birth: Option<&crate::native::books::BookBirthRequest>,
     birth_minute: Option<chrono::NaiveDateTime>,
+    relate_to: Option<&RelateTo>,
 ) -> Result<()> {
     let outcome = finish_create_intake_outcome(
         config,
@@ -744,6 +749,7 @@ pub(super) fn finish_create_intake(
         expected_source_pointer,
         book_birth,
         birth_minute,
+        relate_to,
     );
     super::intake::print_outcome(config, plan, outcome)
 }
@@ -755,6 +761,7 @@ fn finish_create_intake_outcome(
     expected_source_pointer: Option<&str>,
     book_birth: Option<&crate::native::books::BookBirthRequest>,
     birth_minute: Option<chrono::NaiveDateTime>,
+    relate_to: Option<&RelateTo>,
 ) -> super::intake::IntakeOutcome {
     let unit = match &plan.workflow {
         TargetWorkflow::Intake {
@@ -768,13 +775,16 @@ fn finish_create_intake_outcome(
         },
         TargetWorkflow::External => {
             print_next_step(plan);
+            if let Some(wanted) = relate_to {
+                wanted.warn_not_filed(&plan.workflow);
+            }
             return super::intake::IntakeOutcome::Kept {
                 why: "PDF is outside the Highlights library".to_string(),
             };
         }
     };
     let progress = |line: &str| eprintln!("{line}");
-    super::intake::finish_intake(
+    let outcome = super::intake::finish_intake(
         config,
         unit,
         super::intake::IntakeRequest {
@@ -787,8 +797,23 @@ fn finish_create_intake_outcome(
             occurrence_guard: None,
             book_birth: book_birth.cloned(),
             birth_minute,
+            relate_to,
         },
-    )
+    );
+    if let Some(wanted) = relate_to {
+        match &outcome {
+            super::intake::IntakeOutcome::Ingested {
+                relation: Some(Err(reason)),
+                ..
+            } => wanted.warn(reason),
+            super::intake::IntakeOutcome::Queued { .. }
+            | super::intake::IntakeOutcome::Kept { .. } => {
+                wanted.warn_not_filed(&plan.workflow);
+            }
+            _ => {}
+        }
+    }
+    outcome
 }
 
 pub(crate) fn command() -> ClapCommand {
@@ -965,6 +990,7 @@ pub(crate) fn command() -> ClapCommand {
                 .help("Override the derived publish date (YYYY-MM-DD)"),
         )
         .arg(ref_dir_arg())
+        .arg(super::relate_to::arg())
         .arg(
             Arg::new("status")
                 .long("status")
@@ -1034,9 +1060,14 @@ fn run_create(matches: &ArgMatches, raw: &[OsString]) -> i32 {
             return report_missing_target();
         }
     };
-    // Validate producer flags before recovery, fetch, render, or writes.
+    // Validate the producer flags and `-R` before recovery, fetch, render,
+    // or writes.
     let supplied_producer = match parse_cli_producer(matches) {
         Ok(producer) => producer,
+        Err(error) => return report_create_error(error),
+    };
+    let relate_to = match RelateTo::from_matches(matches) {
+        Ok(relate_to) => relate_to,
         Err(error) => return report_create_error(error),
     };
     // Recover an interrupted overwrite before dispatch: a pending intent
@@ -1214,7 +1245,12 @@ fn run_create(matches: &ArgMatches, raw: &[OsString]) -> i32 {
         && parent_input.is_none()
         && matches!(capture, CaptureOutcome::Fresh)
         && let Some(code) = check_duplicate_before_parent(
-            &config, &target_os, &prepared, matches, force,
+            &config,
+            &target_os,
+            &prepared,
+            matches,
+            force,
+            relate_to.as_ref(),
         )
     {
         return code;
@@ -1310,6 +1346,7 @@ fn run_create(matches: &ArgMatches, raw: &[OsString]) -> i32 {
         // reading task or book (`docs/task-instants.md` §Witness rule).
         birth_minute: Some(bob_env::current_datetime()),
         producer,
+        relate_to,
     };
 
     match create_pdf(&config, &target_os, &mut prepared, &options) {
@@ -1748,6 +1785,7 @@ fn check_duplicate_before_parent(
     prepared: &PreparedTarget,
     matches: &ArgMatches,
     force: Option<super::force::ForceMode>,
+    relate_to: Option<&RelateTo>,
 ) -> Option<i32> {
     let source_display = target_os.to_string_lossy().into_owned();
     let force_flag = force.is_some();
@@ -1827,6 +1865,7 @@ fn check_duplicate_before_parent(
                     &target_value,
                     dry_run,
                     keep.as_deref(),
+                    relate_to,
                     &mut scratch,
                 ) {
                     Ok(()) => return Some(0),
@@ -2098,6 +2137,7 @@ fn create_pdf(
                 &target_value,
                 options.dry_run,
                 options.keep_intake_reason.as_deref(),
+                options.relate_to.as_ref(),
                 &mut scratch,
             );
         }
@@ -2499,17 +2539,18 @@ fn prepare_local_overwrite_with_book_selection(
     if reprepare {
         let plan = super::overwrite::prepare(config, member, &request, &date)
             .map_err(|refusal| refusal.command_error())?;
-        Ok((with_effective_producer(plan, options), request, replacing))
+        Ok((with_capture_options(plan, options), request, replacing))
     } else {
-        Ok((with_effective_producer(preview, options), request, false))
+        Ok((with_capture_options(preview, options), request, false))
     }
 }
 
-fn with_effective_producer(
+fn with_capture_options(
     mut plan: OverwritePreflight,
     options: &CreateOptions,
 ) -> OverwritePreflight {
     plan.producer = options.producer.clone();
+    plan.relate_to = options.relate_to.clone();
     plan
 }
 
@@ -2545,7 +2586,7 @@ fn prepare_web_overwrite(
             super::overwrite::prepare(config, member, &request, &clock.date)
                 .map_err(|refusal| refusal.command_error())?;
         return Ok((
-            with_effective_producer(plan, options),
+            with_capture_options(plan, options),
             request,
             replacing_audio(options),
         ));
@@ -2728,6 +2769,9 @@ pub(super) fn finish_local_overwrite(
         }
         (result, _) => result?,
     };
+    if let Some(wanted) = &options.relate_to {
+        wanted.warn_task_exists();
+    }
     super::overwrite::local::print_success(
         plan,
         &result,
@@ -3526,6 +3570,7 @@ fn create_article_route(
         birth_minute: options.birth_minute,
         json: options.json,
         producer: options.producer.clone(),
+        relate_to: options.relate_to.clone(),
     };
     // `-i` is accepted and is a no-op: the clip engine always stamps `id`.
     // (`-L` conflicts with `-a` at the CLI, so both can never be set.)
@@ -4086,7 +4131,10 @@ fn create_snapshot_plan(
     };
     let audio_uri = play_uri(config, &plan)?;
     if options.dry_run {
-        if options.producer.is_some() && emit_json_dry_run(options, None, None)
+        let relate_to =
+            relate_to_preview(config, options, &plan.workflow, &plan.ref_type);
+        if (options.producer.is_some() || relate_to.is_some())
+            && emit_json_dry_run(options, relate_to.as_ref(), None, None)
         {
             return Ok(None);
         }
@@ -4115,6 +4163,7 @@ fn create_snapshot_plan(
                 &snapshot,
                 &asset_preparation,
                 options,
+                relate_to.as_ref(),
                 &Styler::detect(),
             )?;
             print_dry_run_snapshot_store(config, &plan, &snapshot);
@@ -4268,6 +4317,7 @@ fn create_snapshot_plan(
         source_pointer.as_deref(),
         options.book_birth.as_ref(),
         options.birth_minute,
+        options.relate_to.as_ref(),
     );
     if !options.quiet {
         super::intake::print_outcome(
@@ -4399,6 +4449,7 @@ fn print_snapshot_plan(
     snapshot: &note_snapshot::SnapshotPlan,
     assets: &note_snapshot::assets::AssetPreparation,
     options: &CreateOptions,
+    relate_to: Option<&Preview<'_>>,
     styler: &Styler,
 ) -> Result<()> {
     println!(
@@ -4422,6 +4473,7 @@ fn print_snapshot_plan(
     }
     println!("title: {}", plan.title);
     print_producer_lines(options.producer.as_ref());
+    print_preview(relate_to);
     if let Some(captured) = &plan.captured {
         println!("captured: {captured}");
     }
@@ -5639,7 +5691,10 @@ fn create_markdown_plan(
     if options.dry_run {
         // Attributed `-d -j` replaces the whole human preview, including
         // source-store and local-link lines that follow `print_plan`.
-        if options.producer.is_some() && emit_json_dry_run(options, None, None)
+        let relate_to =
+            relate_to_preview(config, options, &plan.workflow, &plan.ref_type);
+        if (options.producer.is_some() || relate_to.is_some())
+            && emit_json_dry_run(options, relate_to.as_ref(), None, None)
         {
             return Ok(());
         }
@@ -5657,7 +5712,7 @@ fn create_markdown_plan(
                 )
             );
         }
-        print_plan(config, &plan, options, &styler)?;
+        print_plan(config, &plan, options, relate_to.as_ref(), &styler)?;
         print_dry_run_source_store(config, &plan);
         if let Some(markdown) = plan.source_markdown.as_deref() {
             if let Some(line) = super::diagrams::dry_run_line(markdown) {
@@ -5907,6 +5962,7 @@ fn create_markdown_plan(
         source_pointer.as_deref(),
         options.book_birth.as_ref(),
         options.birth_minute,
+        options.relate_to.as_ref(),
     )?;
     Ok(())
 }
@@ -5951,6 +6007,7 @@ fn create_local_pdf_route(
             &target_value,
             options.dry_run,
             options.keep_intake_reason.as_deref(),
+            options.relate_to.as_ref(),
             scratch,
         );
     }
@@ -6160,6 +6217,7 @@ fn create_local_pdf_route(
         None,
         options.book_birth.as_ref(),
         options.birth_minute,
+        options.relate_to.as_ref(),
     )?;
     Ok(())
 }
@@ -6357,6 +6415,7 @@ fn create_pdf_url_route(
             &url.cleaned,
             options.dry_run,
             options.keep_intake_reason.as_deref(),
+            options.relate_to.as_ref(),
             scratch,
         );
     }
@@ -6539,6 +6598,7 @@ fn create_pdf_url_route(
         None,
         options.book_birth.as_ref(),
         options.birth_minute,
+        options.relate_to.as_ref(),
     )?;
     Ok(())
 }
@@ -6807,6 +6867,7 @@ fn create_arxiv_route(
                 &url.cleaned,
                 options.dry_run,
                 options.keep_intake_reason.as_deref(),
+                options.relate_to.as_ref(),
                 scratch,
             );
         }
@@ -7000,6 +7061,7 @@ fn create_arxiv_route(
         None,
         options.book_birth.as_ref(),
         options.birth_minute,
+        options.relate_to.as_ref(),
     )?;
     Ok(())
 }
@@ -7061,13 +7123,33 @@ pub(super) fn insert_producer_json(
     };
 }
 
-/// JSON dry-run for attributed captures on routes whose no-producer
-/// `-d -j` output stays human.
+/// What a dry run of a new reference says about its `-R`.
+fn relate_to_preview<'a>(
+    config: &Config,
+    options: &'a CreateOptions,
+    workflow: &TargetWorkflow,
+    ref_type: &str,
+) -> Option<Preview<'a>> {
+    let births_project = ref_type == "books"
+        && options.book_birth
+            != Some(crate::native::books::BookBirthRequest::WholeBook);
+    Preview::for_create(
+        config,
+        options.relate_to.as_ref(),
+        workflow,
+        options.keep_intake_reason.as_deref(),
+        births_project,
+    )
+}
+
+/// JSON dry-run for captures with a producer or `-R`, on routes whose
+/// other `-d -j` output stays human.
 pub(super) fn emit_attributed_json_dry_run(
     json: bool,
     producer: Option<&crate::native::agent_producer::AgentProducer>,
+    relate_to: Option<&Preview<'_>>,
 ) -> bool {
-    if !json || producer.is_none() {
+    if !json || (producer.is_none() && relate_to.is_none()) {
         return false;
     }
     let mut value = serde_json::json!({
@@ -7076,6 +7158,7 @@ pub(super) fn emit_attributed_json_dry_run(
         "writes": "none",
     });
     insert_producer_json(&mut value, producer);
+    super::relate_to::insert_json(&mut value, relate_to);
     println!(
         "{}",
         serde_json::to_string_pretty(&value)
@@ -7090,6 +7173,7 @@ pub(super) fn emit_attributed_json_dry_run(
 /// the existing `outline` object; non-book JSON is unchanged.
 pub(super) fn emit_json_dry_run(
     options: &CreateOptions,
+    relate_to: Option<&Preview<'_>>,
     outline: Option<&crate::native::books::BookOutline>,
     birth: Option<serde_json::Value>,
 ) -> bool {
@@ -7102,6 +7186,7 @@ pub(super) fn emit_json_dry_run(
         "writes": "none",
     });
     insert_producer_json(&mut value, options.producer.as_ref());
+    super::relate_to::insert_json(&mut value, relate_to);
     if let Some(outline) = outline {
         value["outline"] = crate::native::books::dry_run_outline_json(outline);
     }
@@ -7319,7 +7404,14 @@ fn print_pdf_dry_run(
         None => book_outline_for_pdf(options, pdf_path),
     };
     let birth_json = birth.as_ref().map(book_birth_json);
-    if emit_json_dry_run(options, outline.as_ref(), birth_json) {
+    let relate_to =
+        relate_to_preview(config, options, &target_plan.workflow, ref_type);
+    if emit_json_dry_run(
+        options,
+        relate_to.as_ref(),
+        outline.as_ref(),
+        birth_json,
+    ) {
         return Ok(());
     }
     let _ = config;
@@ -7362,6 +7454,7 @@ fn print_pdf_dry_run(
         );
     }
     print_producer_lines(options.producer.as_ref());
+    print_preview(relate_to.as_ref());
     if let Some(captured) = &pdf_plan.captured {
         println!("captured: {captured}");
     }
@@ -8407,6 +8500,7 @@ fn print_plan(
     config: &Config,
     plan: &CreatePlan,
     options: &CreateOptions,
+    relate_to: Option<&Preview<'_>>,
     styler: &Styler,
 ) -> Result<()> {
     println!(
@@ -8436,6 +8530,7 @@ fn print_plan(
         println!("published: {published} (override)");
     }
     print_producer_lines(options.producer.as_ref());
+    print_preview(relate_to);
     if let Some(captured) = &plan.captured {
         println!("captured: {captured}");
     }
@@ -8518,6 +8613,7 @@ mod tests {
             book_birth: None,
             birth_minute: None,
             producer: None,
+            relate_to: None,
         }
     }
 

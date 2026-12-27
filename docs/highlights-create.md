@@ -56,6 +56,9 @@ bob ref create report.md -P sase -g research.9n.final
 bob ref create report.md -P sase -g research.9n.final -u https://example.com/lead
 bob ref create report.md -P sase -g research.9n.final -d -j
 
+# Link the new reading task to the Bob task that asked for the report
+bob ref create report.md -P sase -R sase_bob:link-refs
+
 # Merge a reading packet into one reference and PDF (2–20 web articles)
 bob ref create https://example.com/2024/01/tokio-internals-part-1 \
   https://example.com/2024/02/tokio-internals-part-2 -L -P sase
@@ -101,6 +104,36 @@ or `bob prose snapshot`. A kept or queued PDF filed later by `bob ref scan`, a
 `--listen` attach that files an earlier capture, a capture ref job or
 Keep import, an overwrite, and a reopen are not the birth moment and stay
 date-only. See [Task birth and close minutes](task-instants.md#witness-rule).
+
+## Link to the task that asked {#relate-to}
+
+`-R, --relate-to TASK` links the new reading task to another task, usually the one that asked
+for the report. `TASK` is `note:block-id` or `[[note#^block-id]]`. The reading task arrives
+with the link, on a server through the
+[note queue](highlights-ref-sync.md#queued-reading-tasks) too:
+
+```markdown
+- [ ] #task #ref [[ref/chat/report|Report]] [created_at:: 2026-12-14T19:15] [created::2026-12-14] ^ref-report
+  - 🪢 **LINKS:** [[sase_bob#^link-refs]]
+```
+
+It is a [link without a label](task-relations.md). bob writes it once and does not add it again
+if you remove it. The asking task may be closed or archived. Its **LINKED FROM** line follows
+with the next reconcile. Create prints `linked: [[sase_bob#^link-refs]]` below `ingested:`.
+
+`-R` never holds a reference back. If there is no link, create files the reference as usual,
+exits 0, and says why on stderr, as in `warning: -R sase_bob:link-refs adds no link: <reason>`.
+There is no link when:
+
+- the task is not found, or its note or block ID matches more than one
+- the reading task is there already, as with `-f overwrite` or a `-L` that
+  [only attaches audio](#attach)
+- the PDF waits in `xlib/`, as with `-k` or a busy vault. The later scan does not know the link,
+  so add it with `bob task relate`
+- `-o` writes the PDF outside the library, where it gets no reading task
+- the reference is a book with a project, or a meeting. They write their own links
+
+A value that is not a task locator exits 2 before anything is written.
 
 ## Vault note targets
 
@@ -636,7 +669,8 @@ TeX Live package name.
 
 `--dry-run` plans the import without installing the final PDF or audio.
 `-j, --json` requires `--dry-run`. Before parsing stdout, check the source
-and whether the reading [credits an agent](#recapture) (`-g NAME`).
+and whether the reading [credits an agent](#recapture) (`-g NAME`). `-R TASK` selects the same
+output as a credit does.
 
 | First import with `-d -j` | Standard output |
 | --- | --- |
@@ -644,8 +678,12 @@ and whether the reading [credits an agent](#recapture) (`-g NAME`).
 | Markdown file or vault note | Without credit, a human-readable preview including the book plan for `-t books`. With credit, a short JSON object without the book plan. |
 | Web article, collection of articles, Spotify episode, or YouTube video | Without credit, a human-readable preview. With credit, the short JSON object. |
 
-The short object contains `ok`, `dry_run`, `writes: "none"`, `agent`, and
-`agent_url` (null without a URL). For a vault note eligible for
+The short object contains `ok`, `dry_run`, and `writes: "none"`. A credit adds `agent` and
+`agent_url` (null without a URL). With [`-R`](#relate-to), every JSON plan has `relate_to` with
+`requested`, `link`, and `problem`: `link` is the task as `[[note#^block-id]]`, or null when
+`problem` says why there is none. The human preview prints `relate_to:` and the link.
+
+For a vault note eligible for
 [automatic versioning](snapshots.md#keeping-from-bob-ref-create), a
 `snapshot:` line can precede even the JSON object on stdout.
 `bob snapshots keep NOTE -f json` previews the version and reading copy

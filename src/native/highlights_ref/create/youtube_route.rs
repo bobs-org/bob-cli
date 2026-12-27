@@ -235,6 +235,7 @@ pub(super) fn create_youtube_route(
         source_pointer.as_deref(),
         options.book_birth.as_ref(),
         options.birth_minute,
+        options.relate_to.as_ref(),
     )?;
     print_adapter_warnings(&styler, &rendered);
     Ok(())
@@ -447,9 +448,17 @@ fn print_dry_run(
     options: &CreateOptions,
     legacy: &[sources_mod::RecordedSource],
 ) {
+    let relate_to = Preview::for_create(
+        config,
+        options.relate_to.as_ref(),
+        &target_plan.workflow,
+        options.keep_intake_reason.as_deref(),
+        false,
+    );
     if super::emit_attributed_json_dry_run(
         options.json,
         options.producer.as_ref(),
+        relate_to.as_ref(),
     ) {
         return;
     }
@@ -496,6 +505,7 @@ fn print_dry_run(
         println!("{}", byline.join(" · "));
     }
     print_producer_lines(options.producer.as_ref());
+    print_preview(relate_to.as_ref());
     println!(
         "duration: {} · format: {} · chapters: {} · cover: {}",
         dossier

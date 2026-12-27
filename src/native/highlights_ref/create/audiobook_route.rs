@@ -210,6 +210,7 @@ pub(super) fn create_audiobook_route(
         source_pointer.as_deref(),
         options.book_birth.as_ref(),
         options.birth_minute,
+        options.relate_to.as_ref(),
     )?;
     print_adapter_warnings(&styler, &rendered);
     Ok(())
@@ -495,7 +496,14 @@ fn print_dry_run(
         }
     };
     let birth_json = birth.as_ref().map(super::book_birth_json);
-    if super::emit_json_dry_run(options, outline.as_ref(), birth_json) {
+    let relate_to =
+        relate_to_preview(config, options, &plan.workflow, ref_type);
+    if super::emit_json_dry_run(
+        options,
+        relate_to.as_ref(),
+        outline.as_ref(),
+        birth_json,
+    ) {
         return Ok(());
     }
     println!(
@@ -520,6 +528,7 @@ fn print_dry_run(
     }
     print_facts(dossier, true);
     print_producer_lines(options.producer.as_ref());
+    print_preview(relate_to.as_ref());
     println!("chapters: {}", chapter_line(dossier));
     println!("cover: {}", if dossier.has_cover() { "yes" } else { "no" });
     println!("captured: {captured}");

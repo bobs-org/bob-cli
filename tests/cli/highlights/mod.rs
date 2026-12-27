@@ -32,6 +32,7 @@ mod overwrite_web;
 mod podcast_create;
 mod producer;
 mod producer_acceptance;
+mod relate_to;
 mod replaced_capture;
 mod scan;
 mod scan_hooks;

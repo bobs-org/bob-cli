@@ -759,6 +759,7 @@ pub(super) fn plan_pdf_sync(
         // A v1 note never takes a v2 birth insert.
         birth_minute: None,
         queues_reading: false,
+        reading_link: None,
     })
 }
 
@@ -1526,6 +1527,7 @@ fn plan_pdf_sync_v2(
         book_birth,
         birth_minute,
         queues_reading: false,
+        reading_link: None,
     })
 }
 
@@ -2944,7 +2946,7 @@ fn execute_v2_reading_action(
                 .date()
                 .format("%Y-%m-%d")
                 .to_string();
-            let extra_children =
+            let mut extra_children =
                 plan.meeting_birth.as_ref().map_or_else(Vec::new, |birth| {
                     meeting_birth::meeting_birth_children(
                         &birth.relation_label,
@@ -2952,6 +2954,9 @@ fn execute_v2_reading_action(
                         &birth.warnings,
                     )
                 });
+            extra_children.extend(
+                plan.reading_link.as_deref().map(relate_to::child_line),
+            );
             let inputs = ReadingInsertInputs {
                 bob_dir: &config.bob_dir,
                 destination_route,

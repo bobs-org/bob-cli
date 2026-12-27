@@ -8,7 +8,9 @@
 use std::path::{Path, PathBuf};
 
 use super::super::{
-    marker, CommandError, MarkerValue, FIELD_CAPTURED, FIELD_ID, FIELD_PARENT,
+    marker,
+    relate_to::{insert_json, print_preview, Preview},
+    CommandError, MarkerValue, FIELD_CAPTURED, FIELD_ID, FIELD_PARENT,
     FIELD_STATUS,
 };
 use super::execute::{FinalMarkerMetadata, OverwriteResult};
@@ -64,7 +66,7 @@ pub(in crate::native::highlights_ref) fn print_dry_run_with_source(
         );
         return;
     }
-    if json && plan.producer.is_some() {
+    if json && (plan.producer.is_some() || plan.relate_to.is_some()) {
         print_overwrite_json(plan, title, replacing_audio, explicit_status);
         return;
     }
@@ -77,6 +79,7 @@ pub(in crate::native::highlights_ref) fn print_dry_run_with_source(
     );
     println!("title: {title}");
     super::super::create::print_producer_lines(plan.producer.as_ref());
+    print_preview(Preview::for_overwrite(plan.relate_to.as_ref()).as_ref());
     print_archive_line(plan);
     print_task_line(
         plan,
@@ -268,6 +271,10 @@ fn print_overwrite_json(
         &mut value,
         plan.producer.as_ref(),
     );
+    insert_json(
+        &mut value,
+        Preview::for_overwrite(plan.relate_to.as_ref()).as_ref(),
+    );
     println!(
         "{}",
         serde_json::to_string_pretty(&value)
@@ -351,6 +358,10 @@ fn print_book_dry_run_json(
     super::super::create::insert_producer_json(
         &mut value,
         plan.producer.as_ref(),
+    );
+    insert_json(
+        &mut value,
+        Preview::for_overwrite(plan.relate_to.as_ref()).as_ref(),
     );
     println!(
         "{}",

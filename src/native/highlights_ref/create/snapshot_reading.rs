@@ -233,6 +233,7 @@ pub(crate) fn create_snapshot_reading_copy(
         // route: one clock sample per copy.
         birth_minute: Some(bob_env::current_datetime()),
         producer: None,
+        relate_to: None,
     };
     let display_path = note.display_path.clone();
     if dry_run {

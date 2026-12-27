@@ -974,6 +974,7 @@ fn highlights_create_help_lists_options_alphabetically() {
             "-P, --parent",
             "-p, --published",
             "-r, --ref-dir",
+            "-R, --relate-to",
             "-s, --status",
             "-T, --title",
             "-t, --ref-type",

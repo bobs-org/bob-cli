@@ -177,6 +177,9 @@ pub(super) struct OverwritePreflight {
     /// the selected member's stored pair; create then replaces it with the
     /// capture's effective pair (explicit `-g`/`-u` or inherited).
     pub(super) producer: Option<crate::native::agent_producer::AgentProducer>,
+    /// The capture's `-R`, for its dry run: an overwrite keeps its reading
+    /// task, so it adds no link.
+    pub(super) relate_to: Option<super::relate_to::RelateTo>,
 }
 
 /// A typed refusal so route renderers can preserve the established JSON code.
@@ -976,6 +979,7 @@ pub(super) fn prepare(
             member.agent.as_deref(),
             member.agent_url.as_deref(),
         ),
+        relate_to: None,
     })
 }
 

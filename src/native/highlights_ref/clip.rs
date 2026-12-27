@@ -107,6 +107,8 @@ pub(super) struct ClipOptions {
     pub(super) birth_minute: Option<chrono::NaiveDateTime>,
     pub(super) json: bool,
     pub(super) producer: Option<crate::native::agent_producer::AgentProducer>,
+    /// [`super::create::CreateOptions::relate_to`].
+    pub(super) relate_to: Option<super::relate_to::RelateTo>,
 }
 
 /// Companion audio for an article capture: none, an explicit `--audio`
@@ -189,6 +191,7 @@ fn run_clip_attach(
     cleaned: &str,
     dry_run: bool,
     keep_reason: Option<&str>,
+    relate_to: Option<&super::relate_to::RelateTo>,
 ) -> std::result::Result<(), ClipError> {
     let Companion::Listen(command) = companion else {
         return Err(ClipError::new("internal: attach needs --listen"));
@@ -203,6 +206,7 @@ fn run_clip_attach(
         cleaned,
         dry_run,
         keep_reason,
+        relate_to,
         &mut scratch,
     )?;
     Ok(())
@@ -260,6 +264,7 @@ pub(super) fn capture_article(
             &web_url.cleaned,
             options.dry_run,
             options.keep_intake_reason.as_deref(),
+            options.relate_to.as_ref(),
         );
     }
     let legacy = legacy_hits(&recorded, &web_url.dedupe_key);
@@ -330,6 +335,7 @@ pub(super) fn capture_article(
             &web_url.cleaned,
             options.dry_run,
             options.keep_intake_reason.as_deref(),
+            options.relate_to.as_ref(),
         );
     }
 
@@ -536,6 +542,7 @@ pub(super) fn capture_article(
             &web_url.cleaned,
             options.dry_run,
             options.keep_intake_reason.as_deref(),
+            options.relate_to.as_ref(),
         );
     }
 
@@ -842,6 +849,7 @@ pub(super) fn capture_article(
         // book flags on the article route before reaching this engine.
         None,
         options.birth_minute,
+        options.relate_to.as_ref(),
     )
     .map_err(ClipError::from)?;
     print_warnings(&styler, &response.warnings);
@@ -1063,6 +1071,9 @@ pub(super) fn capture_article_overwrite(
         }
         (result, _) => result?,
     };
+    if let Some(wanted) = &options.relate_to {
+        wanted.warn_task_exists();
+    }
     super::overwrite::local::print_success(
         &plan,
         &result,
@@ -1259,9 +1270,17 @@ fn print_dry_run(
     audio: Option<&super::companion::AudioCopyPlan>,
     legacy: &[RecordedSource],
 ) {
+    let relate_to = super::relate_to::Preview::for_create(
+        config,
+        options.relate_to.as_ref(),
+        &plan.workflow,
+        options.keep_intake_reason.as_deref(),
+        false,
+    );
     if super::create::emit_attributed_json_dry_run(
         options.json,
         options.producer.as_ref(),
+        relate_to.as_ref(),
     ) {
         return;
     }
@@ -1312,6 +1331,7 @@ fn print_dry_run(
         );
     }
     super::create::print_producer_lines(options.producer.as_ref());
+    super::relate_to::print_preview(relate_to.as_ref());
     println!("captured: {captured}");
     println!("status: {}", options.status);
     println!("parent: {}", options.parent);
