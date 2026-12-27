@@ -688,7 +688,7 @@ fn task_list_block_id_splices_to_owner_and_merges_used_ids() {
         "- [ ] #task Existing task ^note-used\n",
     );
 
-    let draft = "@dev\n- Fix flaky gkeep test\n  - reproduce on CI ^";
+    let draft = "@dev\n- Fix flaky gkeep test\n  - reproduce on CI :";
     let value = complete_json(&vault, draft, draft.len(), None);
     assert_eq!(value["context"], "project_task_block_id");
     let block = &value["block_id"];
@@ -714,7 +714,7 @@ fn task_list_block_id_splices_to_owner_and_merges_used_ids() {
         block["splice"],
         serde_json::json!({
             "range": {"start": owner_end, "end": draft.len()},
-            "before": " ^",
+            "before": " :",
             "after": "\n  - reproduce on CI",
         })
     );
@@ -722,8 +722,10 @@ fn task_list_block_id_splices_to_owner_and_merges_used_ids() {
     let accepted = apply_block_id_splice(draft, &value, "fix-flaky-gkeep");
     assert_eq!(
         accepted,
-        "@dev\n- Fix flaky gkeep test ^fix-flaky-gkeep\n  - reproduce on CI"
+        "@dev\n- Fix flaky gkeep test :fix-flaky-gkeep\n  - reproduce on CI"
     );
+    let day = vault.join("day.md");
+    write_file(&day, "## Pomodoros\n- [ ] (1330-1400) Work\n");
     let mut capture = bob_command();
     capture
         .arg("capture")
@@ -733,7 +735,10 @@ fn task_list_block_id_splices_to_owner_and_merges_used_ids() {
         .arg("-f")
         .arg("json")
         .arg("--")
-        .arg(&accepted);
+        .arg(&accepted)
+        .env("BOB_DAY_FILE", &day)
+        .env("BOB_NOW", "2026-11-02 10:00:00")
+        .env("TZ", "UTC0");
     let captured = capture.output().expect("capture spliced task");
     assert_success(&captured);
     let json: serde_json::Value =

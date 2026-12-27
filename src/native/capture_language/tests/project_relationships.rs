@@ -402,10 +402,8 @@ fn id_diagnostics_win_over_the_modifier_on_the_same_line() {
     let nested = "Plan @home^trip@\n- A\n  - note &home:milk ^a";
     assert_eq!(
         codes(&editor(nested)),
-        vec![
-            "misplaced_project_task_id",
-            "misplaced_project_relationship"
-        ]
+        vec!["misplaced_project_relationship"],
+        "a nested `^id` names its own row, so only the modifier is misplaced"
     );
 }
 

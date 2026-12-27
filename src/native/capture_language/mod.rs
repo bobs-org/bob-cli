@@ -47,6 +47,7 @@ pub(crate) mod record_ref;
 mod relations;
 pub(crate) mod req_bullets;
 mod rewrite;
+pub(crate) mod row_ids;
 pub(crate) mod sase_block;
 mod sase_expand;
 pub(crate) mod section_bullet;
@@ -192,7 +193,12 @@ mod type_marker;
 /// Grammar 64 keeps every line's meaning, but a capture that tags a task
 /// `#agent` is refused as `agent_home_required` until the task has a block ID
 /// and a home outside the inboxes.
-pub(crate) const GRAMMAR_REVISION: u32 = 64;
+/// Grammar 65 lets a trailing `^id` name the requirement or nested note it
+/// ends, in task lists and new projects too, where it was refused as
+/// `misplaced_project_task_id`. A lone `^` there is that row's own unfinished
+/// ID instead of its task's, and a name that a line of the note or the draft
+/// already ends in is refused as `block_id_in_use`.
+pub(crate) const GRAMMAR_REVISION: u32 = 65;
 
 #[cfg(test)]
 mod tests;
@@ -222,6 +228,7 @@ pub(crate) use self::completion::pomodoro_start_override_at;
 pub(crate) use self::completion::project_task_block_id_detail;
 pub(crate) use self::completion::project_task_move_detail;
 pub(crate) use self::completion::relation_label_token_at;
+pub(crate) use self::completion::row_id_prompt;
 pub(crate) use self::completion::transfer_completion_role;
 pub(crate) use self::completion::transfer_completion_sources;
 pub(crate) use self::completion::work_log_completion_field_at;

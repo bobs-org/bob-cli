@@ -378,7 +378,7 @@ unclaimed positions inside a claimed record item remain empty successes. \
 Record parse objects and record completion metadata advertise \
 `assist_version: 1` when this named-field contract is present.\n\n\
 Every success response reports \
-`grammar: 64` while `schema_version` stays 1. Completion stays empty inside \
+`grammar: 65` while `schema_version` stays 1. Completion stays empty inside \
 an inline `%sase:` tail or child `sase` fence, where recipe tokens are opaque. \
 An eligible task line's empty `%` menu appends a Task row `%sase:` (SASE recipe) \
 after Tag when present. Typing `%sa`, `%sas`, or `%sase` offers that same \
@@ -411,7 +411,7 @@ because accepting rewrites the query into the canonical `@route:block-id` \
 link. No draft text completes `task_goto` or `note_goto`; pass -g/--goto to list those rows. The right-hand side of '@route^block-id' completes as `task_block_id` once the route resolves, with empty \
 candidates and an additive `block_id` object carrying intent, used IDs, and suggestions. A whole-draft `@route^` or `@route^partial` also gains additive `block_id.goto`: an `eligible` flag plus Go rows for every uniquely identified block in the note in document order (duplicated IDs omitted), then the paired archive's rows flagged `archived`. The rows arrive unfiltered; a missing note keeps `note_exists: false` with no rows. A project-note `@` seal \
 directly after the `^` or `:` block-ID part is never part of the replacement and reports intent `project_note`; a `+` after a `:` block ID is the retired project-note form and offers nothing. A trailing ` :id` or ` ^id` on a \
-first-level bullet of a project-note item completes as `project_task_block_id`, with empty candidates and an additive `block_id` object carrying intent `new`, the project-note stem, the sigil range, the owning task body, used IDs (`prj` plus other task IDs), and suggestions. This prompt also opens on task-list bullets and nested lines, and on nested lines under project-note task bullets. Its object reports `owner_line` and an additive `splice`; list IDs use the header route, destination-note IDs followed by sibling-list IDs, and owner-first suggestions when that ID is free. The splice moves an accepted ID onto its owner line while preserving nested text and returning the caret to the typed line. An empty block-ID component \
+first-level bullet of a project-note item completes as `project_task_block_id`, with empty candidates and an additive `block_id` object carrying intent `new`, the project-note stem, the sigil range, the owning task body, used IDs (`prj` plus other task IDs), and suggestions. This prompt also opens on task-list bullets, and on a ` :` that ends a nested line of either. Its object reports `owner_line` and an additive `splice`; list IDs use the header route, destination-note IDs followed by sibling-list IDs, and owner-first suggestions when that ID is free. The splice moves an accepted ID onto its owner line while preserving nested text and returning the caret to the typed line. A ` ^` that ends a nested line of any task draft opens the same prompt for that line instead: `owner_line` is the line itself, the splice inserts in place, suggestions come from its words, and `used` lists every ID in the note, then every other ID the draft writes there. An empty block-ID component \
 ('@route+#') returns a successful empty drawer list; an unresolvable \
 parent task returns a successful empty list plus one bounded warning. Other \
 contexts still rank \

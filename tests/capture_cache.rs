@@ -432,6 +432,68 @@ fn link_lanes_match_warm_and_bypass_outputs() {
     );
 }
 
+/// `capture-parse` and the row prompt ask which IDs a note uses on every
+/// keystroke, so an unchanged note answers from warm facts.
+#[test]
+fn row_id_lanes_match_warm_and_bypass_outputs() {
+    let harness = Harness::new();
+    write_task_settings(&harness);
+    let note = "- [ ] #task Install UPS battery ^ups\n  - Morgan asked ^why\n";
+    harness.write("dev.md", note);
+    age_all(&harness, &["dev.md"]);
+    let vault = harness
+        .vault()
+        .to_str()
+        .expect("UTF-8 vault path")
+        .to_owned();
+
+    let clash = "Label the shelves @dev^label\n- one ^Why";
+    let parse_args = ["capture-parse", "--format", "json", "--", clash];
+    let prompt = "Label the shelves @dev^label\n- one ^";
+    let cursor = prompt.len().to_string();
+    let prompt_args = [
+        "capture-complete",
+        "--bob-dir",
+        &vault,
+        "--cursor",
+        &cursor,
+        "--format",
+        "json",
+        "--",
+        prompt,
+    ];
+    let parse = || -> Value {
+        let run = |bypass| {
+            harness
+                .command(Path::new(BOB_BIN), &parse_args, bypass)
+                .env("BOB_DIR", &vault)
+                .output()
+                .expect("run capture-parse")
+        };
+        let (warm, bypass) = (run(false), run(true));
+        assert_same_output(&warm, &bypass);
+        serde_json::from_slice(&warm.stdout).expect("capture-parse JSON")
+    };
+    let used = || -> Value {
+        let warm = warm_matches_bypass(&harness, &prompt_args, None);
+        let json: Value = serde_json::from_slice(&warm.stdout).expect("JSON");
+        json["block_id"]["used"].clone()
+    };
+    for _ in 0..2 {
+        assert_eq!(parse()["diagnostics"][0]["code"], "block_id_in_use");
+        assert_eq!(used()[1]["id"], "why");
+    }
+    assert!(
+        harness.cache_file("note-block-ids").exists(),
+        "the IDs of a note persist"
+    );
+
+    harness.write("dev.md", note.replace("^why", "^reason"));
+    age_all(&harness, &["dev.md"]);
+    assert_eq!(parse()["diagnostics"], serde_json::json!([]));
+    assert_eq!(used()[1]["id"], "reason");
+}
+
 fn write_task_settings(harness: &Harness) {
     let settings = harness.write(
         ".obsidian/plugins/obsidian-tasks-plugin/data.json",

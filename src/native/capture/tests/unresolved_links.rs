@@ -240,12 +240,7 @@ fn a_suggestion_needs_exactly_one_new_task() {
 
 #[test]
 fn a_suggestion_must_open_the_new_task_alone() {
-    for (note_text, unique) in [
-        ("\n> Existing ^card\n", false),
-        ("- Existing ^CARD\n", false),
-        ("\n> Existing ^other\n", true),
-        ("\n```\nExisting ^card\n```\n", true),
-    ] {
+    for note_text in ["\n> Existing ^other\n", "\n```\nExisting ^card\n```\n"] {
         let fixture = vault();
         note(
             &fixture,
@@ -257,15 +252,38 @@ fn a_suggestion_must_open_the_new_task_alone() {
             "Plan [[bob#^card]]\n\nThen [[bob#^CARD]] [[home#^card]]\n\nAdd @sase_bob^card",
         );
         let expected = ["bob", "home"].map(|typed| {
-            let advice = if unique {
-                "Did you mean [[sase_bob#^card]]?".to_string()
-            } else {
-                format!("{typed} has no ^card.")
-            };
-            format!("[[{typed}#^card]] finds nothing. {advice}")
+            format!(
+                "[[{typed}#^card]] finds nothing. Did you mean [[sase_bob#^card]]?"
+            )
         });
         assert_eq!(messages(&batch), expected, "{note_text}");
         assert_eq!(batch.catalog_walks, 0, "{note_text}");
+    }
+}
+
+#[test]
+fn a_new_task_cannot_take_a_name_any_row_answers_to() {
+    for (row, id) in [
+        ("- Existing ^CARD\n", "CARD"),
+        ("\n> Existing ^card\n", "card"),
+        ("\n> Existing ^CARD\n", "CARD"),
+    ] {
+        let fixture = vault();
+        note(
+            &fixture,
+            "sase_bob.md",
+            &format!("## Tasks\n- [ ] #task Ship ^ship\n{row}"),
+        );
+        let error = plan(&fixture, "Add @sase_bob^card")
+            .err()
+            .expect("a row already uses the name");
+        assert!(
+            error
+                .message
+                .contains(&format!("block ID ^{id} already exists")),
+            "{row}: {}",
+            error.message
+        );
     }
 }
 

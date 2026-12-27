@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     ffi::OsString,
     io::{self, IsTerminal, Read},
     iter,
@@ -13,17 +14,18 @@ use serde::Serialize;
 use serde_json::json;
 
 use super::{
+    capture_block_ids::note_ids,
     capture_flag_guard,
     capture_language::{
-        self, resolve_exact_type_name, scan_line, unmatched_type_display,
-        AuthoredSubBullet, CloseSize, DependencyEntry, DependencyTarget,
-        Diagnostic, DiagnosticRewrite, EditorGlobalDestination,
-        EditorItemParse, EditorMode, EditorParseOptions, EditorTarget,
-        ListContext, MoveBullet, MoveChoiceBullet, Need, NewlineEdit,
-        PomodoroAdjustSpec, PomodoroCloseSpec, PomodoroMergeSpec,
-        PomodoroPastSpec, PomodoroShiftSpec, PomodoroSplitSpec,
-        PomodoroStartSpec, ProjectTaskId, RelationDirection, RelationEntry,
-        ResolvedTypeName, Severity, Span,
+        self, resolve_exact_type_name, row_ids, scan_line,
+        unmatched_type_display, AuthoredSubBullet, CloseSize, DependencyEntry,
+        DependencyTarget, Diagnostic, DiagnosticRewrite,
+        EditorGlobalDestination, EditorItemParse, EditorMode,
+        EditorParseOptions, EditorTarget, ListContext, MoveBullet,
+        MoveChoiceBullet, Need, NewlineEdit, PomodoroAdjustSpec,
+        PomodoroCloseSpec, PomodoroMergeSpec, PomodoroPastSpec,
+        PomodoroShiftSpec, PomodoroSplitSpec, PomodoroStartSpec, ProjectTaskId,
+        RelationDirection, RelationEntry, ResolvedTypeName, Severity, Span,
     },
     capture_links, capture_task_wikilinks,
     pomodoro_themes::{ThemeLookup as ThemeCatalog, ThemeRef},
@@ -298,7 +300,7 @@ those refs. It never writes to the vault or reads the clipboard, and takes no \
 or `pending` (a '%c*' that no editor expanded, also a `clip_not_expanded` \
 error), `file` is true with a `!`, and `count` is given unless the clip is \
 saved.\n\n\
-Success JSON reports `grammar: 64` for the capture-language revision while \
+Success JSON reports `grammar: 65` for the capture-language revision while \
 `schema_version` stays 1. A marker-only `@route+id %o:<tag>` reports \
 `mode: \"task_tag\"` for a tag-only edit of one open existing task; bare \
 `@route+id` remains Ensure Next. Notes for that task beside the tag or a SASE \
@@ -557,9 +559,11 @@ the `:` and a `project_task_block_id` span over the ID (` ^id` spans only the ID
 `section` carries the marker's Pomodoro name. Misplaced, invalid, reserved, empty, or checkbox-carrying IDs report \
 `misplaced_project_task_id` or `invalid_project_task_id`, a repeated ID reports `duplicate_project_task_id`, \
 a `&`, `*`, `~`, or `~~` modifier belongs to the first-level task bullet it ends and reports `misplaced_project_relationship` on any other child line, and a \
-`#pomodoro` name with no ` :` task reports `unused_project_note_pomodoro` (or the offer wording when the marker is sealed with ':'). A lone trailing `:` or `^` is an unfinished \
+`#pomodoro` name with no ` :` task reports `unused_project_note_pomodoro` (or the offer wording when the marker is sealed with ':'). A lone trailing `:` or `^` is the task's unfinished \
 ID: mode 'incomplete' needing `block_id` with an `interactive_placeholder` span over the sigil and no diagnostic. In a sealed project-note item, a first-level bullet holding only `^id` or `:id` moves that open task from the parent note into this slot instead: `:id` additionally makes it Next and links it, reporting mode 'pomodoro_project_note' with a `project_task_move_marker` span over the `^` (`project_task_move_link_marker` for `:`) and a `project_task_move_block_id` span over the ID. Move bullets appear with empty bodies in `sub_bullets` and a parallel `sub_bullet_moves` array of `null` or `{\"sigil\", \"block_id\", \"range\"}` entries (`range` covers the sigil plus ID, and `block_id` is null while unfinished). A lone `^` or `:` filling its first-level bullet is an unfinished move: mode 'incomplete' needing `project_task_move` with both the marker and an `interactive_placeholder` span over the sigil and no diagnostic. Move IDs share a namespace with authored task IDs: a repeated move reports `move_bullet_duplicate`, a move matching an authored ID reports `move_bullet_id_collision`, and words, markers, checkboxes, nested bullets, a cross-note `^route:id` shape, or `^prj` after the token reports its matching `move_bullet_*` diagnostic. An exact `- ^^` choice marker stays complete with a `project_task_move_choice_marker` span over both carets, an empty body, and a parallel `sub_bullet_move_choices` entry; its `sub_bullet_moves` entry stays null. \
-Outside project-note items these words stay literal text. A solo '@route:block-id[#pomodoro][=<X>]' item links an existing task into \
+Outside project-note items and task lists these words stay literal text on a first-level bullet. \
+A ` ^id` that ends a nested line of any task draft names that requirement or note, with a `project_task_block_id` span over the ID; \
+a lone `^` there is that line's own unfinished ID, and an ID its note or the draft already uses reports `block_id_in_use`. A solo '@route:block-id[#pomodoro][=<X>]' item links an existing task into \
 today's Pomodoro ledger instead of creating one, and parses as \
 'pomodoro_link' with the same spans and `pomodoro_start` object; anything \
 else on the item is an `invalid_pomodoro_link` diagnostic. The '^' spelling \
@@ -1764,7 +1768,7 @@ impl CaptureParseResult {
             options.record_policy,
         );
         if analysis.directive.is_some() {
-            return Self::new_template(input, options, analysis);
+            return Self::new_template(input, options, analysis, bob_dir);
         }
 
         let parse = capture_language::parse_for_editor_with(&input, options);
@@ -1852,6 +1856,10 @@ impl CaptureParseResult {
             &input,
             &parse.items,
             options.record_policy,
+            bob_dir,
+        ));
+        diagnostics.extend(taken_row_id_diagnostics(
+            &row_ids::editor_claims(&parse.items),
             bob_dir,
         ));
         diagnostics.extend(parse.diagnostics.into_iter().filter(
@@ -1949,6 +1957,7 @@ impl CaptureParseResult {
         input: String,
         options: &EditorParseOptions<'_>,
         analysis: capture_language::template::TemplateAnalysis,
+        bob_dir: Option<&Path>,
     ) -> Self {
         let masked = capture_language::template::masked(&input);
         let parsed = capture_language::parse_for_editor_with(&masked, options);
@@ -2047,6 +2056,7 @@ impl CaptureParseResult {
         let mut instance_diagnostics = Vec::new();
         let mut refusal_diagnostics = Vec::new();
         let mut incomplete_diagnostics = Vec::new();
+        let mut row_claims = Vec::new();
 
         for (index, row) in analysis.rows.iter().enumerate() {
             let instance = expanded_rows.get(index).and_then(Option::as_ref);
@@ -2090,6 +2100,22 @@ impl CaptureParseResult {
                                 ..span.clone()
                             }
                         }),
+                );
+                // Each template row writes the template's own nested rows.
+                row_claims.extend(
+                    row_ids::editor_claims(&row_parse.items).into_iter().map(
+                        |claim| row_ids::DraftIdClaim {
+                            item: index,
+                            line: row.line,
+                            range: map_instance_range(
+                                Some(claim.range),
+                                instance,
+                                &row.fields,
+                                &row.range,
+                            ),
+                            ..claim
+                        },
+                    ),
                 );
                 for diagnostic in &row_parse.diagnostics {
                     if diagnostic.code == "invalid_global_destination" {
@@ -2269,6 +2295,9 @@ impl CaptureParseResult {
             }
             row_summaries.push(summary);
         }
+
+        instance_diagnostics
+            .extend(taken_row_id_diagnostics(&row_claims, bob_dir));
 
         // Wikilinks are intentionally scanned on the masked copy: row text
         // is data and must never be interpreted as editor syntax.
@@ -4356,6 +4385,46 @@ fn single_colon_diagnostics(
     diagnostics
 }
 
+/// A nested row whose `^id` its note or the draft already uses. This is the
+/// check `bob capture` runs before it writes, over the notes' warm IDs.
+fn taken_row_id_diagnostics(
+    claims: &[row_ids::DraftIdClaim],
+    bob_dir: Option<&Path>,
+) -> Vec<Diagnostic> {
+    let clashes = row_ids::find_clashes(claims, |notes| {
+        let Some(bob_dir) = bob_dir else {
+            return BTreeMap::new();
+        };
+        let files: Vec<String> = notes
+            .iter()
+            .map(|note| super::capture::route_label(note))
+            .collect();
+        let used = note_ids::used_in_notes(bob_dir, &files);
+        notes
+            .iter()
+            .zip(&files)
+            .filter_map(|(note, file)| {
+                Some((note.to_string(), note_ids::in_use(used.get(file)?)))
+            })
+            .collect()
+    });
+    let mut diagnostics: Vec<Diagnostic> = Vec::new();
+    for clash in clashes {
+        let diagnostic = Diagnostic {
+            severity: Severity::Error,
+            code: row_ids::BLOCK_ID_IN_USE,
+            message: clash.message,
+            range: Some(clash.range),
+            rewrite: None,
+        };
+        // Every member of a target run writes the same line.
+        if !diagnostics.contains(&diagnostic) {
+            diagnostics.push(diagnostic);
+        }
+    }
+    diagnostics
+}
+
 fn collection_route_diagnostics(
     input: &str,
     items: &[EditorItemParse],
@@ -6303,7 +6372,7 @@ record:
         let value = json("Call bank @Cash+");
         assert_eq!(value["ok"], true);
         assert_eq!(value["schema_version"], 1);
-        assert_eq!(value["grammar"], 64);
+        assert_eq!(value["grammar"], 65);
         assert_eq!(value["input"], "Call bank @Cash+");
         assert_eq!(value["body"], "Call bank");
         assert_eq!(value["mode"], "incomplete");
@@ -6377,7 +6446,7 @@ record:
         // "start a list" from it.
         let value = json("@sase");
         assert_eq!(value["ok"], true);
-        assert_eq!(value["grammar"], 64);
+        assert_eq!(value["grammar"], 65);
         assert_eq!(value["mode"], "note_pull");
         assert_eq!(value["route"], "sase");
         assert!(value["section"].is_null());
@@ -7236,7 +7305,7 @@ record:
     fn json_reports_merge_in_wire_shape_and_grammar_34() {
         let value = json("New task < @a+x @b+y");
         assert_eq!(value["ok"], true);
-        assert_eq!(value["grammar"], 64);
+        assert_eq!(value["grammar"], 65);
         assert_eq!(value["schema_version"], 1);
         assert_eq!(value["mode"], "task");
         let merge_in = value.get("merge_in").expect("merge_in");

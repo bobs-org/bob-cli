@@ -270,8 +270,8 @@ pub(crate) fn misplaced_parent_task_id_error(token: &str) -> String {
     )
 }
 
-/// A well-formed or invalid task ID token on a nested bullet. `token` is
-/// the typed token including its sigil.
+/// A ` :id` on a nested bullet, or a nested bullet that only holds an ID.
+/// `token` is the typed token including its sigil.
 pub(crate) fn misplaced_nested_task_id_error(token: &str) -> String {
     format!(
         "task IDs go on first-level task bullets; move `{token}` to a first-level bullet"
@@ -305,8 +305,8 @@ pub(crate) fn unfinished_project_task_id_error(
     unfinished_task_id_error(sigil, owner)
 }
 
-/// A lone ` :` / ` ^` ending a list bullet or one of its nested lines: the
-/// unfinished ID names its owner task.
+/// A lone ` :` / ` ^` ending a list bullet, or a ` :` ending one of its
+/// nested lines: the unfinished ID names its owner task.
 pub(crate) fn unfinished_list_task_id_error(
     sigil: char,
     owner: &str,
@@ -325,8 +325,9 @@ fn unfinished_task_id_error(sigil: char, owner: &str) -> String {
     )
 }
 
-/// A complete ` :id` / ` ^id` on a nested list line: IDs live on the
-/// owner's own bullet. `owner_bullet` is the owner's stripped body.
+/// A complete ` :id` on a nested list line, or a line that only holds an
+/// ID: only the owner's own bullet can be planned. `owner_bullet` is the
+/// owner's stripped body.
 pub(crate) fn misplaced_list_task_id_error(
     token: &str,
     owner_bullet: &str,
@@ -444,6 +445,9 @@ pub(crate) enum ChildTaskOutcome {
     /// An accepted ID. The caller already stripped the token before
     /// marker extraction, so the body no longer holds it.
     Accept { sigil: char, id: String },
+    /// A `^` that ends a nested row names that row, not its task. The caller
+    /// puts the token back, since the written line ends in it.
+    Row(RowBlockId),
     /// A rule violation with its diagnostic code and execution message.
     Error { code: &'static str, message: String },
 }
@@ -475,6 +479,13 @@ pub(crate) struct ProjectTaskPass {
     pub(crate) has_link: bool,
 }
 
+/// The line that already uses `id`, ignoring case as Obsidian's links do.
+fn line_of(seen: &[(String, usize)], id: &str) -> Option<usize> {
+    seen.iter()
+        .find(|(seen_id, _)| seen_id.eq_ignore_ascii_case(id))
+        .map(|(_, line)| *line)
+}
+
 impl ProjectTaskPass {
     pub(crate) fn new() -> Self {
         Self::default()
@@ -490,17 +501,13 @@ impl ProjectTaskPass {
         id: &str,
         line_number: usize,
     ) -> MoveIdOutcome {
-        if let Some((_, first)) =
-            self.seen.iter().find(|(seen_id, _)| seen_id == id)
-        {
+        if let Some(first) = line_of(&self.seen, id) {
             return MoveIdOutcome::Collision {
-                authored_line: *first,
+                authored_line: first,
             };
         }
-        if let Some((_, first)) =
-            self.seen_moves.iter().find(|(seen_id, _)| seen_id == id)
-        {
-            return MoveIdOutcome::Duplicate { first_line: *first };
+        if let Some(first_line) = line_of(&self.seen_moves, id) {
+            return MoveIdOutcome::Duplicate { first_line };
         }
         self.seen_moves.push((id.to_string(), line_number));
         if sigil == ':' {
@@ -512,10 +519,7 @@ impl ProjectTaskPass {
     /// The line number of an already-moved ID, when a later authored
     /// new-task ID must refuse as a move collision.
     pub(crate) fn move_line_for(&self, id: &str) -> Option<usize> {
-        self.seen_moves
-            .iter()
-            .find(|(seen_id, _)| seen_id == id)
-            .map(|(_, line)| *line)
+        line_of(&self.seen_moves, id)
     }
 
     /// Register an exact `- ^^` choice marker. The second choice in one
@@ -560,11 +564,17 @@ impl ProjectTaskPass {
             return ChildTaskOutcome::Ignore;
         };
         let token = stripped.token.text;
+        if depth.is_nested()
+            && super::row_ids::has_words(body)
+            && let Some(row_id) = super::row_ids::row_block_id(&stripped)
+        {
+            return ChildTaskOutcome::Row(row_id);
+        }
         match stripped.lex {
             TaskIdLex::Lone { sigil } => {
-                // A lone sigil ends the owner's trailing run on nested
-                // lines too: it opens the unfinished-ID prompt for the
-                // owner task.
+                // A lone `:`, or a `^` with nothing before it, ends the
+                // owner's trailing run on nested lines too: it opens the
+                // unfinished-ID prompt for the owner task.
                 ChildTaskOutcome::Unfinished { sigil }
             }
             TaskIdLex::Invalid { raw, .. } => ChildTaskOutcome::Error {
@@ -605,14 +615,12 @@ impl ProjectTaskPass {
                         };
                     }
                 }
-                if let Some((_, first)) =
-                    self.seen.iter().find(|(seen_id, _)| seen_id == &id)
-                {
+                if let Some(first) = line_of(&self.seen, &id) {
                     return ChildTaskOutcome::Error {
                         code: "duplicate_project_task_id",
                         message: duplicate_project_task_id_error(
                             &id,
-                            *first,
+                            first,
                             line_number,
                         ),
                     };

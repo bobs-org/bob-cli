@@ -506,10 +506,22 @@ fn merge_in_same_note_anchor_collision_repairs_payload_and_inbound_link() {
         &area_with_tasks("- [ ] #task Source ^f\n  - source note ^detail\n"),
     );
     write_file(&vault.join("referrer.md"), "See [[a#^detail]].\n");
-    let output = capture_json(
+    // The source keeps `^detail`, so no other line of the note can take it.
+    let refused = output_json(&capture_json(
         &vault,
         &day_file,
         "New target @a^target < @a+f\n- authored note ^detail",
+        false,
+    ));
+    assert_eq!(refused["code"], "block_id_in_use", "{refused}");
+    assert_eq!(
+        refused["error"],
+        "^detail is already used in a (line 6); try ^target-detail"
+    );
+    let output = capture_json(
+        &vault,
+        &day_file,
+        "New target @a^target < @a+f\n- authored note ^target-detail",
         false,
     );
     assert_success(&output);
@@ -546,6 +558,10 @@ fn merge_in_same_note_anchor_collision_repairs_payload_and_inbound_link() {
     assert!(
         target_note.contains("- source note\n"),
         "T receives a copy without identity: {target_note}"
+    );
+    assert!(
+        target_note.contains("- authored note ^target-detail\n"),
+        "the authored note keeps its own name: {target_note}"
     );
     let referrer = fs::read_to_string(vault.join("referrer.md")).unwrap();
     assert!(

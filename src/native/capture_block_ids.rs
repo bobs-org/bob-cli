@@ -4,6 +4,7 @@
 //! rule, used IDs, suggestions) backing the Block ID Picker. Bob stays the
 //! only authority for grammar, candidates, intent, used IDs, and suggestions.
 
+pub(crate) mod note_ids;
 mod occurrence;
 
 pub(crate) use occurrence::{
@@ -15,15 +16,18 @@ use std::{
     path::Path,
 };
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::{
     capture, capture_caret_goto,
     capture_language::{
         caret_browse_route_at, editor_item_at, parse_for_editor,
-        project_task_block_id_detail, CompletionContext,
+        project_task_block_id_detail,
+        row_ids::{ClaimedLine, RowIdPrompt},
+        CompletionContext,
     },
     collect_done, note_tasks,
+    task_move::transplant::live_block_id_rows,
 };
 
 /// Regex matching exactly one allowed block-ID character, for both `:` and
@@ -55,7 +59,7 @@ pub(crate) struct BlockIdSplice {
     pub(crate) after: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct UsedBlockId {
     pub(crate) id: String,
     pub(crate) line: usize,
@@ -309,6 +313,70 @@ fn is_notebook_route(
     })
 }
 
+/// Build the `block_id` object that names one nested row. The ID goes in
+/// place on the row's own line, its suggestions come from the row's words,
+/// and `used` is every ID of the note plus every other one the draft adds.
+pub(crate) fn build_row_block_id_field(
+    bob_dir: &Path,
+    prompt: RowIdPrompt,
+) -> BlockIdField {
+    let relative_target = capture::route_label(&prompt.note);
+    let mut written = note_ids::used_in_notes(
+        bob_dir,
+        std::slice::from_ref(&relative_target),
+    );
+    let in_note = written.remove(&relative_target);
+    let note_exists = in_note.is_some();
+    let mut used = in_note.unwrap_or_default();
+    let mut taken = note_ids::in_use(&used);
+    for claim in prompt.drafted {
+        if taken.contains(&claim.id) {
+            continue;
+        }
+        taken.claim(&claim.id);
+        used.push(UsedBlockId {
+            task: claim.names == ClaimedLine::Task,
+            id: claim.id,
+            line: claim.line,
+            status_symbol: None,
+            status_name: None,
+            text: claim.text,
+        });
+    }
+    let taken: HashSet<&str> = taken.folded_ids().collect();
+    let suggestions = if prompt.words.is_empty() {
+        Vec::new()
+    } else {
+        suggest_ids_with_used(&prompt.words, '^', &taken)
+    };
+    let (start, end) = prompt.range;
+    let (allowed_character, allowed_description) = allowed_rule_for_marker('^');
+    BlockIdField {
+        route: prompt.note,
+        relative_target,
+        note_exists,
+        marker: "^".to_string(),
+        marker_range: BlockIdMarkerRange { start, end },
+        intent: BlockIdIntent::New,
+        destination_kind: None,
+        body: prompt.words,
+        allowed_character: allowed_character.to_string(),
+        allowed_description: allowed_description.to_string(),
+        suggestions,
+        used,
+        goto: None,
+        owner_line: Some(prompt.line),
+        splice: Some(BlockIdSplice {
+            range: BlockIdMarkerRange {
+                start: start + 1,
+                end,
+            },
+            before: String::new(),
+            after: String::new(),
+        }),
+    }
+}
+
 /// Build the additive `block_id` object for a `project_task_block_id`
 /// field: a trailing ` :id` / ` ^id` on a project-note task bullet. Intent
 /// is always `new`. The routed note is never read beyond setting
@@ -531,8 +599,8 @@ fn detect_colon_intent(
     }
 }
 
-/// Every ID `block_ids_in_markdown` finds, deduplicated by first occurrence,
-/// in document order, with 1-based lines.
+/// Every live row's ID, deduplicated by first occurrence, in document order,
+/// with 1-based lines. Frontmatter, fences, and comments hold no live rows.
 pub(crate) fn collect_used(
     contents: &str,
     settings: &note_tasks::NoteTaskSettings,
@@ -540,15 +608,13 @@ pub(crate) fn collect_used(
     let scan = note_tasks::scan(contents, settings);
     let mut seen: HashMap<String, UsedBlockId> = HashMap::new();
     let mut order: Vec<String> = Vec::new();
-    for (line_index, line) in contents.split('\n').enumerate() {
-        let line_text = line.strip_suffix('\r').unwrap_or(line);
-        let Some(id) = collect_done::trailing_block_id_in_line(line_text)
-        else {
-            continue;
-        };
+    let lines: Vec<&str> = contents.split('\n').collect();
+    for (line_index, id) in live_block_id_rows(contents) {
         if seen.contains_key(&id) {
             continue;
         }
+        let line = lines[line_index];
+        let line_text = line.strip_suffix('\r').unwrap_or(line);
         let line_no = line_index + 1;
         let entry = match scan.task_at(line_index) {
             Some(task) if task.block_id.as_deref() == Some(id.as_str()) => {

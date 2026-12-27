@@ -2049,6 +2049,24 @@ fn parse_ordinary_draft(
             item.parsed.kind = CaptureKind::TaskWithBlockId { block_id };
         }
     }
+    // A nested row's trailing `^` is settled last, once every item's kind and
+    // route are final.
+    for item in &mut items {
+        super::row_ids::settle_execution_rows(
+            &mut item.parsed,
+            item.list.is_some(),
+        )
+        .map_err(|message| {
+            CaptureItemParseError::coded(
+                "invalid_project_task_id",
+                format!(
+                    "capture item {} starting on line {}: {message}",
+                    item.index + 1,
+                    item.line_start,
+                ),
+            )
+        })?;
+    }
     // Past stacks: maximal runs of consecutive Past items, across same-line
     // chains and blank-line boundaries. Every other item interrupts runs.
     // Invalid items already returned errors above, so every Past here is
@@ -3056,7 +3074,7 @@ fn check_list_duplicate_ids(
         if let Some((_, _, _, first_line, _)) = seen.iter().find(|seen| {
             seen.0 == list.header_start
                 && seen.1 == list.header_end
-                && seen.2 == *block_id
+                && seen.2.eq_ignore_ascii_case(block_id)
         }) {
             let first_line = *first_line;
             return Err(CaptureItemParseError::coded(
@@ -3260,6 +3278,13 @@ fn parse_single_template_instance(
                 ))
             },
         )?;
+        super::row_ids::settle_execution_rows(&mut outcome.parsed, false)
+            .map_err(|message| {
+                TemplateCodedError::coded(
+                    "invalid_project_task_id",
+                    template_row_error(instance.row, instance.line, message),
+                )
+            })?;
 
         let ref_source = if matches!(outcome.parsed.kind, CaptureKind::Ref(_)) {
             if forced_route.is_some()

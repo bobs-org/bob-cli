@@ -169,6 +169,15 @@ impl CaptureBatchPlanner {
 
     /// The Markdown notes this capture changes, by absolute path.
     pub(super) fn changed_notes(&self) -> Vec<(PathBuf, String)> {
+        self.note_changes()
+            .map(|(path, _, current)| (path.to_path_buf(), current.to_string()))
+            .collect()
+    }
+
+    /// Each changed Markdown note, before and after this capture.
+    pub(super) fn note_changes(
+        &self,
+    ) -> impl Iterator<Item = (&Path, &str, &str)> {
         self.files
             .iter()
             .filter(|file| {
@@ -179,8 +188,13 @@ impl CaptureBatchPlanner {
                         .extension()
                         .is_some_and(|extension| extension == "md")
             })
-            .map(|file| (file.path.clone(), file.current.clone()))
-            .collect()
+            .map(|file| {
+                (
+                    file.path.as_path(),
+                    file.original.as_str(),
+                    file.current.as_str(),
+                )
+            })
     }
 
     /// Refuse the commit when a file that decided how a note is grouped

@@ -5,6 +5,7 @@ use super::label_facts::{
     OneOffForm, TypedLabel,
 };
 use super::*;
+use crate::native::block_ids_in_use::BlockIdsInUse;
 use crate::native::capture_language::draft_refs::{
     DraftOccurrence, DraftRefKind,
 };
@@ -550,6 +551,11 @@ fn plan_capture_batch_once(
     // references wait for Pass 2 once both endpoints exist. The
     // parse-time diagnostics are final and shared with `capture-parse`.
     let draft_plan = draft_local_pre_pass(&request.bob_dir, &parsed_items)?;
+    let row_claims = capture_language::row_ids::execution_claims(
+        &parsed_items,
+        request.forced_sub_bullet_target.as_ref(),
+    );
+    refuse_taken_row_ids(&request.bob_dir, &row_claims)?;
     let tags_agent = parsed_items.iter().any(super::agent_needs::tags_agent);
     // Albums never host tasks: an explicit `--route`, a draft-wide
     // `@@route`, or an inline `@route` naming an album refuses before
@@ -735,6 +741,12 @@ fn plan_capture_batch_once(
     // earlier minted ID can never take a later item's authored `^id`.
     for (relative, id) in &draft_plan.explicit_reserves {
         dependency_ctx.reserve_block_id(relative.clone(), id.clone());
+    }
+    for claim in &row_claims {
+        dependency_ctx.reserve_block_id(
+            relative_target(Some(&claim.note)),
+            claim.id.clone(),
+        );
     }
     // Staged identity per draft task: the canonical note path and block
     // ID of each task this capture created, a new project's rows
@@ -2075,6 +2087,10 @@ fn plan_capture_batch_once(
         &task_settings,
     );
     questions.locate(&items);
+    refuse_repeated_row_ids(&planner, &request.bob_dir, &row_claims)?;
+    if items.iter().any(|item| !item.clip_plans.is_empty()) {
+        refuse_repeated_pasted_ids(&planner)?;
+    }
     Ok(PlannedCaptureBatch {
         clip_sha256: clip_snapshot.digest(),
         items,
@@ -2366,6 +2382,90 @@ fn draft_local_pre_pass(
         stars,
         forward_edges,
     })
+}
+
+/// Refuse a draft that would end a requirement or nested note in an ID its
+/// note or the draft already uses. Runs before anything stages.
+fn refuse_taken_row_ids(
+    bob_dir: &Path,
+    claims: &[capture_language::row_ids::DraftIdClaim],
+) -> Result<(), CaptureError> {
+    use capture_language::row_ids;
+    let clashes = row_ids::find_clashes(claims, |notes| {
+        notes
+            .iter()
+            .filter_map(|note| {
+                let path = bob_dir.join(relative_target(Some(note)));
+                let contents = fs::read_to_string(path).ok()?;
+                Some((note.to_string(), BlockIdsInUse::in_note(&contents)))
+            })
+            .collect()
+    });
+    row_ids::clashes_message(&clashes).map_or(Ok(()), |message| {
+        Err(CaptureError::usage_code(message, row_ids::BLOCK_ID_IN_USE))
+    })
+}
+
+/// Refuse a plan that ends two rows of one note in the ID a draft row asked
+/// for. The names were free before planning, so this only meets a row that
+/// arrived with one: a moved subtree, or a clipboard line.
+fn refuse_repeated_row_ids(
+    planner: &CaptureBatchPlanner,
+    bob_dir: &Path,
+    claims: &[capture_language::row_ids::DraftIdClaim],
+) -> Result<(), CaptureError> {
+    use capture_language::row_ids::{self, ClaimedLine};
+    let mut finished: HashMap<&str, BlockIdsInUse> = HashMap::new();
+    for claim in claims {
+        let ClaimedLine::Row { owner } = &claim.names else {
+            continue;
+        };
+        let note = claim.note.as_str();
+        if !finished.contains_key(note) {
+            let path = bob_dir.join(relative_target(Some(note)));
+            let Some(text) = planner.staged_text(&path) else {
+                continue;
+            };
+            finished.insert(note, BlockIdsInUse::in_note(text));
+        }
+        let in_note = &finished[note];
+        if let [_, _, ..] = in_note.rows(&claim.id) {
+            let free = row_ids::free_name(&claim.id, owner.as_deref(), in_note);
+            return Err(CaptureError::usage_code(
+                format!(
+                    "this capture also brings a line ending in ^{} into \
+                     {note}; try ^{free}",
+                    claim.id
+                ),
+                row_ids::BLOCK_ID_IN_USE,
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Refuse a paste that leaves two rows of one note with the same ID. The
+/// draft does not hold the copied text, so no earlier check has seen it.
+fn refuse_repeated_pasted_ids(
+    planner: &CaptureBatchPlanner,
+) -> Result<(), CaptureError> {
+    use capture_language::row_ids::BLOCK_ID_IN_USE;
+    for (path, before, after) in planner.note_changes() {
+        let in_note = BlockIdsInUse::in_note(after);
+        let before = BlockIdsInUse::in_note(before);
+        if let Some(row) = in_note.repeated_since(&before) {
+            let note = path.file_stem().unwrap_or_default().to_string_lossy();
+            return Err(CaptureError::usage_code(
+                format!(
+                    "this capture would end two lines of {note} in ^{}; take \
+                     it off the copied text",
+                    row.id
+                ),
+                BLOCK_ID_IN_USE,
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// One draft-local modifier of the parsed draft.
@@ -9454,6 +9554,7 @@ fn merged_drawer_clip_carrier(header: AuthoredSubBullet) -> AuthoredSubBullet {
         slot: true,
         relationships: None,
         draft_row: None,
+        row_id: None,
     }
 }
 

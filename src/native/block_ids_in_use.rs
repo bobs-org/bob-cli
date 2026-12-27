@@ -1,5 +1,5 @@
-//! The one "is this block ID taken?" check for writers that carry rows
-//! between places: move, archive, split, and demote.
+//! The one "is this block ID taken?" check for writers that name rows or
+//! carry them between places: capture, move, archive, split, and demote.
 //!
 //! An ID is in use when any live row of the note ends in it, ignoring case,
 //! because Obsidian opens `[[note#^QA]]` and `[[note#^qa]]` as one link.
@@ -59,6 +59,16 @@ impl BlockIdsInUse {
         self.rows_by_id.contains_key(&fold(id))
     }
 
+    /// Every row that ends in `id`, in the order they were added.
+    pub(crate) fn rows(&self, id: &str) -> &[BlockIdRow] {
+        self.rows_by_id.get(&fold(id)).map_or(&[], Vec::as_slice)
+    }
+
+    /// The first row that ends in `id`, when one is written.
+    pub(crate) fn first_row(&self, id: &str) -> Option<&BlockIdRow> {
+        self.rows(id).iter().min_by_key(|row| row.line)
+    }
+
     /// Every ID in use, in lower case, which is how Bob mints new ones.
     pub(crate) fn folded_ids(&self) -> impl Iterator<Item = &str> {
         self.rows_by_id.keys().map(String::as_str)
@@ -74,6 +84,18 @@ impl BlockIdsInUse {
             .flatten()
             .filter(|row| ranges.iter().any(|range| range.contains(&row.line)))
             .map(|row| row.id.as_str())
+    }
+
+    /// The first row whose ID an edit gave to one more row than `before` did,
+    /// leaving two or more rows with it.
+    pub(crate) fn repeated_since(&self, before: &Self) -> Option<&BlockIdRow> {
+        self.rows_by_id
+            .iter()
+            .filter(|(id, rows)| {
+                rows.len() > before.rows(id.as_str()).len().max(1)
+            })
+            .filter_map(|(id, _)| self.first_row(id))
+            .min_by_key(|row| row.line)
     }
 
     /// The first row in `lines` whose ID another row of the note also ends
@@ -166,6 +188,22 @@ mod tests {
         );
         assert!(in_use.contains("qa") && in_use.contains("Qa"));
         assert!(!in_use.contains("fenced"));
+    }
+
+    #[test]
+    fn only_an_edit_that_repeats_an_id_counts_as_repeated() {
+        let before = BlockIdsInUse::in_note("- a ^old\n- b ^OLD\n- c ^one\n");
+        let after = |text| BlockIdsInUse::in_note(text);
+        // An old duplicate, a moved row, and a new ID are all fine.
+        let kept = after("- c ^one\n- a ^old\n- b ^OLD\n- d ^new\n");
+        assert_eq!(kept.repeated_since(&before), None);
+        let again = after("- a ^old\n- b ^OLD\n- c ^one\n- d ^One\n");
+        assert_eq!(again.repeated_since(&before), Some(&row("one", 2)));
+        let twice = after("- a ^x\n- b ^X\n");
+        assert_eq!(
+            twice.repeated_since(&BlockIdsInUse::default()),
+            Some(&row("x", 0))
+        );
     }
 
     #[test]

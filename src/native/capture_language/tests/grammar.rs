@@ -2580,17 +2580,17 @@ fn execution_rejects_project_task_id_rule_violations_verbatim() {
         execute("Finish it @cash^x@\n- [x] Foo ^foo").expect("caret checkbox");
     assert_eq!(sub_bullet_bodies(&parsed.sub_bullets), vec!["[x] Foo"]);
 
-    // Duplicate IDs compare exact and case-sensitive and name both draft
-    // lines; `:` and `^` share the namespace.
+    // Duplicate IDs compare ignoring case, as Obsidian does, and name both
+    // draft lines; `:` and `^` share the namespace.
     let error = execute("Finish it @cash^x@\n- One :same\n- Two :same")
         .expect_err("duplicate");
     assert_eq!(error, duplicate_project_task_id_error("same", 2, 3));
     let error = execute("Finish it @cash^x@\n- One :same\n- Two ^same")
         .expect_err("cross-sigil duplicate");
     assert_eq!(error, duplicate_project_task_id_error("same", 2, 3));
-    let parsed = execute("Finish it @cash^x@\n- One :Same\n- Two :same")
-        .expect("case-sensitive distinct");
-    assert!(parsed.sub_bullets[1].task_id.is_some());
+    let error = execute("Finish it @cash^x@\n- One :Same\n- Two :same")
+        .expect_err("case variant duplicate");
+    assert_eq!(error, duplicate_project_task_id_error("same", 2, 3));
 
     // Checkbox precedes duplicate: the first error is deterministic.
     let error = execute("Finish it @cash^x@\n- [x] Foo :same\n- Bar :same")

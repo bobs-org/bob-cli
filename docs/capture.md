@@ -2027,6 +2027,59 @@ a drawer-owned clip stays inside that drawer. A priority Schedule Log stays
 last. Existing-task captures insert only their new child or clip at its
 placement slot.
 
+#### Naming a requirement or note {#naming-a-requirement-or-note}
+
+End a requirement or a nested note in ` ^id` to name that row, so another note
+can link to it:
+
+```text
+@db
+- Ship import ^ship
+  - [ ] Accept an empty file ^empty-input
+  - Morgan asked for this ^why
+```
+
+The written lines end in `^empty-input` and `^why`, so `[[db#^empty-input]]`
+opens the requirement. A `[created_at:: …]` stamp goes before the ID.
+
+| On a nested row | Result |
+| --- | --- |
+| `^id` at the end | Names that row, in a single task, a [task list](#lists-several-tasks-or-notes-at-once), an existing task (`@route+id`, `@route:id`, `^route:id`), or a [new project](#project-notes) |
+| A lone `^` at the end | An unfinished ID: `capture-parse` reports `incomplete` needing `block_id`, and `bob capture` refuses it. [The prompt](#bob-capture-complete) suggests names from that row's words |
+| ` :id`, or a lone ` :` | In a list or a new project it still speaks for the bullet's own task: `misplaced_project_task_id`, or that task's unfinished ID. Elsewhere it is text. `:` plans a task, and a requirement cannot be planned |
+| `\^id` | Literal text, as on a task line |
+| Under `@route#section`, or in a notebook or record | Literal text and no prompt |
+| A drawer title, or a row that holds only `^id` | As before: the token names no row. In a list or a new project it is refused, elsewhere it is text |
+
+An ID may stand before trailing markers, as it can on a task bullet. `^prj` is
+the project's own task and is refused as `invalid_project_task_id`. On
+`@route+id <note>`, the note itself is the row, so its trailing `^id` names it
+and a lone `^` there stays text.
+
+An ID is in use when any live row of the note ends in it, ignoring case,
+because Obsidian opens `[[db#^QA]]` and `[[db#^qa]]` as one link. Frontmatter,
+code fences, and `%%` comments do not count. A row whose ID the note or another
+line of the draft already uses is refused as `block_id_in_use` before anything
+is written:
+
+```text
+^docs is already used in db (line 12); try ^export-docs
+```
+
+The suggested name starts with the task's own ID when it has one, then falls
+back to a number (`^docs-2`). When several rows clash, `bob capture` lists each
+with its draft line, and `capture-parse` reports one diagnostic per row, ranged
+on its token. `capture-parse`, `--dry-run`, and the write run the same check.
+
+Lines that are not in the draft, such as `%c` text or the notes under a moved
+task, are known only once the capture is planned. When one of them repeats an
+ID, `--dry-run` and `bob capture` refuse with the same code, and
+`capture-parse` has nothing to report. A new task follows the same rule: its
+ID is refused when any row of the note uses it, in any case.
+
+Bob checks only the rows it is about to write: it never reports duplicates a
+note already has, and it never adds an ID to a nested row on its own.
+
 ### Lists: several tasks or notes at once
 
 A first line that is only `@route` or only `@route#section`, followed by one
@@ -2126,13 +2179,17 @@ the header stands alone, so move the marker to the bullet it configures.
 Route-changing markers on a bullet (`@…`, trailing `+`/`+query`, `%n`,
 `%t`, `%l`, `!note:id`) are refused `list_bullet_marker`. Other checkbox
 states (`- [x] …`, `- [?] …`) are refused `list_bullet_checkbox`. A
-bullet-start `#` is refused `drawer_bullet_position`. A ` :id` / ` ^id`
-on a nested line is `misplaced_project_task_id`. A lone ` :` / ` ^`
-ending a bullet or a nested line is an unfinished ID: `capture-parse`
-reports `incomplete` needing `block_id`, and `bob capture` refuses it.
+bullet-start `#` is refused `drawer_bullet_position`. A ` ^id` on a nested
+line [names that line](#naming-a-requirement-or-note); a ` :id` there, or a
+nested line that holds only an ID, is `misplaced_project_task_id`. A lone
+` :` / ` ^` ending a bullet or a nested line is an unfinished ID:
+`capture-parse` reports `incomplete` needing `block_id`, and `bob capture`
+refuses it. A nested ` ^` is that line's own ID, and a nested ` :` is its
+bullet's.
 The existing codes apply: an invalid or reserved ID or an empty body is
-`invalid_project_task_id`, and two equal IDs in one list are
-`duplicate_project_task_id`, naming both lines. Whole-item forms do not
+`invalid_project_task_id`, and two bullets with one ID in a list are
+`duplicate_project_task_id`, ignoring case and naming both lines. Whole-item
+forms do not
 apply: a list bullet is always task text with trailing markers, so `- x`,
 `- =`, `- https://…`, and `- :dee` stay text or follow the ID rules above.
 Drawers are not offered under list tasks: a nested plain uppercase line is
@@ -2840,7 +2897,8 @@ priority and scheduled properties render before the final `^block-id`, and the
 JSON `kind` stays `"task"`. The block ID uses the same validator as other Bob
 task block IDs (letters, digits, and `-`).
 Before a real capture or `--dry-run` reports success, Bob rejects an ID that
-already appears anywhere in the destination note, leaving the note unchanged.
+already appears anywhere in the destination note, ignoring case, leaving the note
+unchanged.
 The refusal teaches the Go To: `block ID ^foobar already exists in dev.md;
 remove the task text to go to it with @dev^foobar`. This form never reads,
 validates, creates, or writes today's daily note; an invalid or missing
@@ -8078,8 +8136,9 @@ sub-project note instead of a task. A `#<pomodoro>` name after the seal
 Links go under. Task bullets name their IDs with a ` :<id>` (link
 into the Pomodoro) or ` ^<id>` (name only) anywhere in the bullet's trailing
 marker run: `- Draft the memo %s2 :draft-memo` schedules and names the
-task, and a lone ` :` / ` ^` ending a bullet or one of its nested lines is
-an unfinished ID for that bullet's owner. To also be offered the new
+task, and a lone ` :` / ` ^` ending a bullet is its unfinished ID. A ` ^<id>`
+on a nested line [names that line](#naming-a-requirement-or-note), while a
+nested ` :` still belongs to the bullet. To also be offered the new
 note's open tasks, write `@<route>:<block-id>@` instead; see
 [Offer a new project's tasks](#offer-a-new-projects-tasks). For example:
 
@@ -9891,7 +9950,7 @@ or `Link`) and the headline for before the capture, after it, and a run with
 nothing left to do. Merge-only offers get their own Pull-In
 copy (`Link “T” in place of “S”` / `Link “T” in place of N merged tasks`), and
 the CLI's dependent rows print titles from `consequences`.
-`capture-parse` and `capture-complete` report grammar revision 64. Grammar 64 parses every line as before, but `bob capture` refuses a task tagged `#agent` without [a home and a name](#agent-homes). Grammar 63 replaces the `topic::` [answer bullet](questions.md#drafts) by `root::`, which most answers can leave out; `topic::` is an `invalid_question_answer` error now. Grammar 62 lets a `>` transfer merge into a record, a notebook, or a prose section, which grammar 61 refused; it adds the destination kinds `notebook` and `note_bullet` and the need `record`. Grammar 61 lets a `>` transfer line claim its item before notebooks and records do, and refuses record, album, notebook, and prose destinations by name; `@a+x > @album/record` used to file the whole line as a note in that record. Grammar 60 makes whole-draft `/query` and `//query` ordinary capture text, which earlier grammars refused as Go To searches; [`capture-complete --goto`](#capture-complete-goto) serves those rows instead. It also changes two typing aliases at an empty item start: `/` types `#` and `\` types `%`, as they do everywhere else. Grammar 59 lets a [tag](#tags) and one [recipe edit](#sase-recipes) share an item with notes for the same `@route+id` task. Earlier grammars refused the pair. A finished existing-task item that still can't take its tag shows `task_tag_not_applicable`. Grammar 58 lets a `!note:block-id` that names a question task take [answer bullets](questions.md#drafts); bullets under every other task stay `invalid_task_complete`. Grammar 57 adds a final `*` to the live `%c` spellings: `%c*` asks an editor to [read the clipboard now](#expand-a-clip-while-you-type). Its span reports `clip.source: "pending"`, and one that was never expanded is a `clip_not_expanded` error. Earlier grammars refused it as `unknown_directive`. Grammar 56 adds [saved clips](#saved-clips): `%c:<name>` and `%c:<name>!`, refused as `unknown_directive` before. Every complete `%c` span also carries `clip: {source, file, count?}`. Grammar 55 adds the `!` file modifier to `%c` and `%c<N>`: `%c!` saves the clipboard text [as a linked file](#clipboard-as-a-file). Its `directive` span covers the whole token, and `count` still reports only N ≥ 2. Earlier grammars refused it as `unknown_directive`. Grammar 54 lets `%sase:<machine>` name a configured machine, reported as a `sase_machine` span, and leaves the recipe after its one separating space. With two or more configured machines, typing `%sa` or picking its CAPTURE AS row stops at the colon, where the [MACHINE menu](#machine-menu) opens. Grammar 53 admits draft-local reference targets: `&`, `*`, `~`, and `~~` accept `-` for the previous task item and `^id` for a named draft task, reported as `draft_ref` with the resolved item, text, and span, and a trailing `^id` on a standalone task item without an inline `@route` names the new task. `bob capture` wires draft refs in both directions before any write exactly like the matching explicit locators (referenced tasks mint their `^id` at birth, JSON reports `in_draft` with the draft item, and human previews read `· this capture`). Grammar 53 also retires `#agent_plan` and `#agent_research` from capture, refuses their `%o:` directives with `retired_agent_tag`, and teaches the recipe replacement without rewriting the draft. It also paints `%sase:`, `%sase!`, and unfinished `%sase` as `directive` spans over the marker bytes, expands typing `%sa` on an eligible task line to an empty `%sase:` recipe, and offers that same row from the CAPTURE AS menu after Tag. Grammar 52 accepts `%sase: <tail>` and standalone child ```` ```sase ```` fences as opaque SASE recipe payloads on new tasks, and set/replace/clear edits on an explicit open `@route+id` target. The writer places recipes in Zone 3; dry-run previews include the prior block state and exact changed task rows. `capture-parse` exposes `sase_block_payload` spans over payload bytes only, with zero-based half-open UTF-8 offsets and a `sase_payload_source` mapping for structural indentation and line endings. Completion and rewrites stay inert inside recipe payloads. Grammar 51 admits marker-only `@route+id %o:<tag>` as mode `task_tag`, a guarded tag-only edit of one open existing task. It preserves task status and all other task data; bare `@route+id` remains Ensure Next. Grammar 50 replaces `%o` and `%a` with one `%o:<tag>` task directive (see [Tags](#tags)), which writes a catalog tag onto the new task its line creates in typed order. Bare `%o` no longer writes `#off`: it and an empty `%o:` are incomplete (`needs: ["task_tag"]`; `incomplete_task_tag`, with a `%o:off` rewrite on bare `%o`). `%a` refuses with `retired_agent_marker` and rewrites to `%o:agent`. The `off_clock` and `agent_request` spans become `task_tag_sigil` plus `task_tag`, and the new codes are `tag_not_configured`, `tag_bob_owned`, `incomplete_task_tag`, `retired_agent_marker`, `retired_agent_tag`, `tag_conflict`, and `misplaced_task_tag`. Grammar 49 adds the `%a` agent request task directive, which writes `#agent` onto the new task its line creates (previously `%a` was an unknown directive), and reserves the exact `#agent`, `#agent_plan`, and `#agent_research` tags at the item edge so they are never task types. Grammar 48 makes an exact `+stem` at the token end open with no row selected and returns record-ref `group` as a label with a separate `group_key`. Grammar 47 claims first-level record `- #selector` section groups, reports their `record_section` spans and needs, and resolves or creates the matching record H2; `/` aliases this menu at the bullet start. Grammar 46 recognizes configured single-digit route scopes at ordinary local route slots, reports `route_scope` spans needing a route, and refuses unresolved scopes before capture writes. Grammar 45 claims `record_ref` for `+` on record note text before `task_parent`, gives `,` its own `record_ref` alias id, and stops the task-type, `/`, and `=` relation menus from opening on record note text. Grammar 44 admits `+stem` record refs in record note text; previously a `+` token there was `record_marker_unsupported`. Grammar 43 restores whole-draft `/query` and `//query` as Go To and makes `\query` and `\\query` ordinary capture text. The item-start alias keys are rewrite-only: an empty task-item start's `\` types `#` and `.` types `@`; `/` is not an alias at an empty task-item start (see the Sigil alias section below). Grammar 42 moved Go To Tasks to a whole-draft `\` and Go To Notes to `\\`, retired slash queries, and made an empty-item-start `/` type `#`. Grammar 41 scopes `%c` to its physical line: every line's clipboard request files beneath its own anchor, and a bullet holding only `%c` is a slot the clipboard rows replace; previously `%c` was item-wide and every child site folded onto the parent line. Grammar 40 admits the inline Work Log star `x * <text>` (and the incomplete `x *`) on close and past lines; previously a leading `*` was a stray-marker error and a lone trailing one opened the Blocks picker. Grammar 39 admits all-link tails (`@route:id` or `^route:id`) on past recording parent lines, with route and block-ID spans in the editor. Link-local session modifiers are refused; Work Log text stays in authored child bullets. Grammar 38 admits four-digit clock pins (`x=~HHMM` / `x=~HHMM+`) on past recordings; three-or-more-digit suffixes were previously reserved. Grammar 37 adds the `%o` off-clock task directive, which writes `#off` onto the new task its line creates; previously `%o` was an unknown directive. Grammar 36 adds the fresh `%f` / `%f0` task directives, which previously were unknown. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives, retiring trailing `s:<N>`, `$<N>`, and `z:<when>` with rewrites. Grammar 34 admits authored child bullets under note-less existing-task links as notes, drawers, and requirements. Grammar 33 adds the terminal `%z<when>` task snooze marker. Grammar 32 retires ALL-CAPS drawer structure: plain uppercase bullets remain ordinary content, while `capture-parse` can report the nonblocking `caps_drawer_retired` warning for a catalog-key match. Grammar 31 claims a whole-draft `@route^id` as mode `task_goto` with an additive `goto` payload. Grammar 30 admits whole-bold container drafts for task drawers, project-note sections, `%n` notebook seeds, and record groups; it adds `drawer_marker` and title-only `drawer_bullet` spans. Grammar 29 admits [requirement bullets](#requirement-bullets) with `req_marker` spans and the `req_in_drawer`, `req_parent`, `req_state`, and `req_depth` refusals. Grammar 28 claims whole-draft `//query` as Go To Notes. Grammar 19
+`capture-parse` and `capture-complete` report grammar revision 65. Grammar 65 lets a trailing `^id` [name the requirement or nested note it ends](#naming-a-requirement-or-note) in every task draft. In a task list or a new project that was `misplaced_project_task_id`, and a lone `^` there asked for the task's ID instead of the row's. An ID the note or the draft already uses is refused as `block_id_in_use`, and task IDs that differ only by case are duplicates now. Grammar 64 parses every line as before, but `bob capture` refuses a task tagged `#agent` without [a home and a name](#agent-homes). Grammar 63 replaces the `topic::` [answer bullet](questions.md#drafts) by `root::`, which most answers can leave out; `topic::` is an `invalid_question_answer` error now. Grammar 62 lets a `>` transfer merge into a record, a notebook, or a prose section, which grammar 61 refused; it adds the destination kinds `notebook` and `note_bullet` and the need `record`. Grammar 61 lets a `>` transfer line claim its item before notebooks and records do, and refuses record, album, notebook, and prose destinations by name; `@a+x > @album/record` used to file the whole line as a note in that record. Grammar 60 makes whole-draft `/query` and `//query` ordinary capture text, which earlier grammars refused as Go To searches; [`capture-complete --goto`](#capture-complete-goto) serves those rows instead. It also changes two typing aliases at an empty item start: `/` types `#` and `\` types `%`, as they do everywhere else. Grammar 59 lets a [tag](#tags) and one [recipe edit](#sase-recipes) share an item with notes for the same `@route+id` task. Earlier grammars refused the pair. A finished existing-task item that still can't take its tag shows `task_tag_not_applicable`. Grammar 58 lets a `!note:block-id` that names a question task take [answer bullets](questions.md#drafts); bullets under every other task stay `invalid_task_complete`. Grammar 57 adds a final `*` to the live `%c` spellings: `%c*` asks an editor to [read the clipboard now](#expand-a-clip-while-you-type). Its span reports `clip.source: "pending"`, and one that was never expanded is a `clip_not_expanded` error. Earlier grammars refused it as `unknown_directive`. Grammar 56 adds [saved clips](#saved-clips): `%c:<name>` and `%c:<name>!`, refused as `unknown_directive` before. Every complete `%c` span also carries `clip: {source, file, count?}`. Grammar 55 adds the `!` file modifier to `%c` and `%c<N>`: `%c!` saves the clipboard text [as a linked file](#clipboard-as-a-file). Its `directive` span covers the whole token, and `count` still reports only N ≥ 2. Earlier grammars refused it as `unknown_directive`. Grammar 54 lets `%sase:<machine>` name a configured machine, reported as a `sase_machine` span, and leaves the recipe after its one separating space. With two or more configured machines, typing `%sa` or picking its CAPTURE AS row stops at the colon, where the [MACHINE menu](#machine-menu) opens. Grammar 53 admits draft-local reference targets: `&`, `*`, `~`, and `~~` accept `-` for the previous task item and `^id` for a named draft task, reported as `draft_ref` with the resolved item, text, and span, and a trailing `^id` on a standalone task item without an inline `@route` names the new task. `bob capture` wires draft refs in both directions before any write exactly like the matching explicit locators (referenced tasks mint their `^id` at birth, JSON reports `in_draft` with the draft item, and human previews read `· this capture`). Grammar 53 also retires `#agent_plan` and `#agent_research` from capture, refuses their `%o:` directives with `retired_agent_tag`, and teaches the recipe replacement without rewriting the draft. It also paints `%sase:`, `%sase!`, and unfinished `%sase` as `directive` spans over the marker bytes, expands typing `%sa` on an eligible task line to an empty `%sase:` recipe, and offers that same row from the CAPTURE AS menu after Tag. Grammar 52 accepts `%sase: <tail>` and standalone child ```` ```sase ```` fences as opaque SASE recipe payloads on new tasks, and set/replace/clear edits on an explicit open `@route+id` target. The writer places recipes in Zone 3; dry-run previews include the prior block state and exact changed task rows. `capture-parse` exposes `sase_block_payload` spans over payload bytes only, with zero-based half-open UTF-8 offsets and a `sase_payload_source` mapping for structural indentation and line endings. Completion and rewrites stay inert inside recipe payloads. Grammar 51 admits marker-only `@route+id %o:<tag>` as mode `task_tag`, a guarded tag-only edit of one open existing task. It preserves task status and all other task data; bare `@route+id` remains Ensure Next. Grammar 50 replaces `%o` and `%a` with one `%o:<tag>` task directive (see [Tags](#tags)), which writes a catalog tag onto the new task its line creates in typed order. Bare `%o` no longer writes `#off`: it and an empty `%o:` are incomplete (`needs: ["task_tag"]`; `incomplete_task_tag`, with a `%o:off` rewrite on bare `%o`). `%a` refuses with `retired_agent_marker` and rewrites to `%o:agent`. The `off_clock` and `agent_request` spans become `task_tag_sigil` plus `task_tag`, and the new codes are `tag_not_configured`, `tag_bob_owned`, `incomplete_task_tag`, `retired_agent_marker`, `retired_agent_tag`, `tag_conflict`, and `misplaced_task_tag`. Grammar 49 adds the `%a` agent request task directive, which writes `#agent` onto the new task its line creates (previously `%a` was an unknown directive), and reserves the exact `#agent`, `#agent_plan`, and `#agent_research` tags at the item edge so they are never task types. Grammar 48 makes an exact `+stem` at the token end open with no row selected and returns record-ref `group` as a label with a separate `group_key`. Grammar 47 claims first-level record `- #selector` section groups, reports their `record_section` spans and needs, and resolves or creates the matching record H2; `/` aliases this menu at the bullet start. Grammar 46 recognizes configured single-digit route scopes at ordinary local route slots, reports `route_scope` spans needing a route, and refuses unresolved scopes before capture writes. Grammar 45 claims `record_ref` for `+` on record note text before `task_parent`, gives `,` its own `record_ref` alias id, and stops the task-type, `/`, and `=` relation menus from opening on record note text. Grammar 44 admits `+stem` record refs in record note text; previously a `+` token there was `record_marker_unsupported`. Grammar 43 restores whole-draft `/query` and `//query` as Go To and makes `\query` and `\\query` ordinary capture text. The item-start alias keys are rewrite-only: an empty task-item start's `\` types `#` and `.` types `@`; `/` is not an alias at an empty task-item start (see the Sigil alias section below). Grammar 42 moved Go To Tasks to a whole-draft `\` and Go To Notes to `\\`, retired slash queries, and made an empty-item-start `/` type `#`. Grammar 41 scopes `%c` to its physical line: every line's clipboard request files beneath its own anchor, and a bullet holding only `%c` is a slot the clipboard rows replace; previously `%c` was item-wide and every child site folded onto the parent line. Grammar 40 admits the inline Work Log star `x * <text>` (and the incomplete `x *`) on close and past lines; previously a leading `*` was a stray-marker error and a lone trailing one opened the Blocks picker. Grammar 39 admits all-link tails (`@route:id` or `^route:id`) on past recording parent lines, with route and block-ID spans in the editor. Link-local session modifiers are refused; Work Log text stays in authored child bullets. Grammar 38 admits four-digit clock pins (`x=~HHMM` / `x=~HHMM+`) on past recordings; three-or-more-digit suffixes were previously reserved. Grammar 37 adds the `%o` off-clock task directive, which writes `#off` onto the new task its line creates; previously `%o` was an unknown directive. Grammar 36 adds the fresh `%f` / `%f0` task directives, which previously were unknown. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives, retiring trailing `s:<N>`, `$<N>`, and `z:<when>` with rewrites. Grammar 34 admits authored child bullets under note-less existing-task links as notes, drawers, and requirements. Grammar 33 adds the terminal `%z<when>` task snooze marker. Grammar 32 retires ALL-CAPS drawer structure: plain uppercase bullets remain ordinary content, while `capture-parse` can report the nonblocking `caps_drawer_retired` warning for a catalog-key match. Grammar 31 claims a whole-draft `@route^id` as mode `task_goto` with an additive `goto` payload. Grammar 30 admits whole-bold container drafts for task drawers, project-note sections, `%n` notebook seeds, and record groups; it adds `drawer_marker` and title-only `drawer_bullet` spans. Grammar 29 admits [requirement bullets](#requirement-bullets) with `req_marker` spans and the `req_in_drawer`, `req_parent`, `req_state`, and `req_depth` refusals. Grammar 28 claims whole-draft `//query` as Go To Notes. Grammar 19
 refuses an operator-only first-line body after an existing-task link start,
 teaching a glued later-start `+` for a single `++[N]` operator. Grammar 18
 treats trailing `+` after a bare start name as later-start timing (`=fix2+`,
@@ -11578,8 +11637,9 @@ A missing route, ID, or name keeps that mode and reports `route`,
 route-less sealed marker (`@:<id>@`, with or without a `#name`) with the
 Pomodoro route error before it writes anything.
 The retired `<task> @:block-id+` spelling offers nothing. Once the project note is addressed, typing ` :` or
-` ^` at the end of a first-level task bullet or one of its nested lines opens
-the New ID flow. The `project_task_block_id` completion scopes to the project
+` ^` at the end of a first-level task bullet, or ` :` at the end of one of its
+nested lines, opens the New ID flow for that task. The `project_task_block_id`
+completion scopes to the project
 note stem, suggests IDs from the owning task, and reports that task's line
 and a `splice` that puts the accepted ID on its bullet while preserving the
 nested line and returning the caret to where the ID was typed. Its used list
@@ -11587,6 +11647,11 @@ contains `prj` and the other task IDs in the project note; the owner's own
 current ID is left available for its replacement. Accepting a row inserts
 the ID after the typed sigil — `:` names the task Next and links it into the
 Pomodoro, `^` names it only — with no teaching line.
+
+Typing ` ^` at the end of a nested line opens the same flow for
+[that line](#naming-a-requirement-or-note), in a new project, a task list, or
+any single task: the suggestions come from the line's own words and the ID
+goes in where it was typed.
 
 A solo leading `^` opens the active-task picker instead of creating a task.
 Typing `^` lists In Progress and Next tasks with block IDs, ordered by
@@ -11624,7 +11689,7 @@ bob capture-parse [-f|--format human|json] [-R|--no-ref] [--] [TEXT]...
 
 Reports the authoritative capture grammar's reading of `TEXT` so an editor can
 highlight capture syntax and Obsidian wikilinks while the user is still typing.
-Success JSON includes top-level `grammar: 64` while keeping `schema_version: 1`. Drafts that start with `/`, `//`, or `\` are ordinary capture text.
+Success JSON includes top-level `grammar: 65` while keeping `schema_version: 1`. Drafts that start with `/`, `//`, or `\` are ordinary capture text.
 It shares the tokenizer, terminal-marker extraction, and `@token`
 classification with `bob capture`. Parse consults local metadata but never
 executes the draft; a successful parse does not guarantee a successful
@@ -12294,7 +12359,7 @@ Today's codes are `invalid_task_block_id_route`, `invalid_task_block_id`,
 `reserved_drawer` (a Bob-managed drawer name selected by a first-level
 shortcut, ranged on the bullet's name; a catalog-matching plain bullet can report the warning `caps_drawer_retired`; structural `^prj` headings and
 near-duplicates stay commit-time, because only the vault knows),
-`invalid_pomodoro_route`, `invalid_pomodoro_block_id`, `invalid_pomodoro_name`, `invalid_pomodoro_start` (a malformed `=<X>` suffix, one on a project-note `@` form, a whole-item start near miss such as `=3 more` or `=3x`, or a whole-item named-start near miss such as `=bugs=3`, `=deep work`, or `=3bugs more`, with the range on the extra text, child line, name, or token for overflow), `invalid_pomodoro_adjustment` (a zero magnitude, an overflow, or extra text/markers/child lines on an adjustment-first item), `invalid_pomodoro_shift` (a zero magnitude, an overflow, or extra text/markers/child lines on a shift-first item), `invalid_pomodoro_close` (a leading selection-shaped token with extra text/markers/child lines, a malformed task-number list, `#name=x…`, a project-note `=x`, or an `%s<N>`/`%p<N>`/`%` conflict on a close item, with the range on the extra text, child line, offending list part, `#name`, or conflicting marker), `invalid_pomodoro_link` (a near miss or conflict on a solo `@route:block-id…` / `^route:block-id…` item, such as extra text, authored children, terminal markers on a complete shape, or an operator-only first-line body after a link start; the operator-only case ranges the operators and teaches the glued `+` spelling for one `++[N]` token), `invalid_project_note_marker` (a project-note shape error: a misordered `@`, a `#name` without its `@` seal, text after the seal, or an `=` suffix), `retired_project_note_marker` (a `+` project-note spelling, teaching both `@`-sealed forms), `misplaced_project_task_id` (a task ID on the parent line or a nested bullet), `misplaced_project_relationship` (a `&`, `*`, `~`, or `~~` modifier in a new project on a line that is not a first-level task bullet), `invalid_project_task_id` (a malformed, reserved, empty-body, or checkbox-bearing ` :` / ` ^` task ID), `duplicate_project_task_id` (two equal IDs in one list or item, naming both lines), `empty_list` (a list header with no bullets), `list_header_marker` (item-wide markers on a list header line, which stands alone), `list_bullet_marker` (a route-changing marker on a list bullet), `list_bullet_checkbox` (a non-open checkbox on a list bullet), `template_list` (a list header in a `%t` template body), `unused_project_note_pomodoro` (a `^`-form `#name` with no ` :` task, ranged on the name; the `:` offer form is never flagged at parse time, and `bob capture` refuses its `#name` only when the note has nothing to offer or link), `unsupported_explicit_toggle`, `retired_priority_marker` (a typed `p:<N>` token, teaching `%p<N>`),
+`invalid_pomodoro_route`, `invalid_pomodoro_block_id`, `invalid_pomodoro_name`, `invalid_pomodoro_start` (a malformed `=<X>` suffix, one on a project-note `@` form, a whole-item start near miss such as `=3 more` or `=3x`, or a whole-item named-start near miss such as `=bugs=3`, `=deep work`, or `=3bugs more`, with the range on the extra text, child line, name, or token for overflow), `invalid_pomodoro_adjustment` (a zero magnitude, an overflow, or extra text/markers/child lines on an adjustment-first item), `invalid_pomodoro_shift` (a zero magnitude, an overflow, or extra text/markers/child lines on a shift-first item), `invalid_pomodoro_close` (a leading selection-shaped token with extra text/markers/child lines, a malformed task-number list, `#name=x…`, a project-note `=x`, or an `%s<N>`/`%p<N>`/`%` conflict on a close item, with the range on the extra text, child line, offending list part, `#name`, or conflicting marker), `invalid_pomodoro_link` (a near miss or conflict on a solo `@route:block-id…` / `^route:block-id…` item, such as extra text, authored children, terminal markers on a complete shape, or an operator-only first-line body after a link start; the operator-only case ranges the operators and teaches the glued `+` spelling for one `++[N]` token), `invalid_project_note_marker` (a project-note shape error: a misordered `@`, a `#name` without its `@` seal, text after the seal, or an `=` suffix), `retired_project_note_marker` (a `+` project-note spelling, teaching both `@`-sealed forms), `misplaced_project_task_id` (a task ID on the parent line, a ` :id` on a nested bullet, or a nested bullet that holds only an ID), `block_id_in_use` (a [named row](#naming-a-requirement-or-note) whose ID its note or the draft already uses, with a free name to try), `misplaced_project_relationship` (a `&`, `*`, `~`, or `~~` modifier in a new project on a line that is not a first-level task bullet), `invalid_project_task_id` (a malformed, reserved, empty-body, or checkbox-bearing ` :` / ` ^` task ID), `duplicate_project_task_id` (two tasks with one ID in a list or item, ignoring case and naming both lines), `empty_list` (a list header with no bullets), `list_header_marker` (item-wide markers on a list header line, which stands alone), `list_bullet_marker` (a route-changing marker on a list bullet), `list_bullet_checkbox` (a non-open checkbox on a list bullet), `template_list` (a list header in a `%t` template body), `unused_project_note_pomodoro` (a `^`-form `#name` with no ` :` task, ranged on the name; the `:` offer form is never flagged at parse time, and `bob capture` refuses its `#name` only when the note has nothing to offer or link), `unsupported_explicit_toggle`, `retired_priority_marker` (a typed `p:<N>` token, teaching `%p<N>`),
 `pomodoro_note_conflict` (a `%n` directive on the same item as `@route`,
 `%s<N>`, or `%p<N>`),
 `invalid_child_line` (a later physical line is not blank, a column-zero
@@ -14133,14 +14198,18 @@ disabled reasons, and stale-safe refs. Empty queries follow document order;
 typed queries use the `@route+` ranking.
 
 `task_block_id` covers `@route^prefix` once the route resolves;
-`candidates` is always `[]`. `project_task_block_id` covers a cursor inside a
-trailing ` :` / ` ^` task ID token on a task-list bullet, its nested lines, or
-a project-note task bullet and its nested lines. Project-note prompts require
+`candidates` is always `[]`. `project_task_block_id`
+covers a cursor inside a trailing ` :` / ` ^` token on a task-list bullet or a
+project-note task bullet, a ` :` on one of their nested lines, or a ` ^` that
+[names a nested line](#naming-a-requirement-or-note) of any task. Project-note
+prompts require
 a resolved route and block ID. The replacement is the ID span, empty at the
 cursor for a lone sigil. These prompts also return `block_id.owner_line` and
-`block_id.splice`: the splice puts the accepted ID on the owning task line,
-replacing an existing owner ID when present, while preserving other draft
-text and placing the caret after the ID. All three block-ID contexts carry an additive
+`block_id.splice`. For a task's own ID, the splice puts the accepted ID on the
+owning task line, replacing an existing owner ID when present, while
+preserving other draft text and placing the caret after the ID. For a nested
+line's own ` ^`, `owner_line` is that line and the splice inserts in place,
+with an empty `before` and `after`. All three block-ID contexts carry an additive
 top-level `block_id` object with `route`, `relative_target` (for example
 `sase.md`), `note_exists` (false for a missing note, which is not an error),
 `marker` (`:` or `^`), `marker_range` (the whole marker token's draft-global
@@ -14150,7 +14219,8 @@ UTF-8 byte range, for highlighting), `intent` (`link`, `new`, or
 `^`), `allowed_description` (the human wording from the
 matching validator), `suggestions` (at most 3, deterministic, for `new` and
 `project_note` intents with a non-empty body), and `used` (every ID the
-duplicate check sees, deduplicated by first occurrence in document order with
+duplicate check sees, so none from frontmatter, code fences, or `%%` comments,
+deduplicated by first occurrence in document order with
 1-based `line`; task lines carry `task: true` plus `status_symbol`,
 `status_name`, and the description as `text`, while other lines carry
 `task: false`, null status fields, and the line with its list marker and
@@ -14167,13 +14237,17 @@ typed sigil (`:` or `^`), `marker_range` is the sigil plus the ID, `body` is
 the owner task body without its ID or a leading checkbox, and `used` holds
 `prj` (with the project body as `text`) plus every other task ID already
 typed in the item. For a task list, `route` is the header route and `used`
-merges IDs in the destination note with IDs on sibling list bullets. In both
-forms `owner_line` is the 1-based physical line of the owning task;
+merges IDs in the destination note with IDs on sibling list bullets. For a
+nested line's own ` ^`, `route` is the note the line lands in, `body` is the
+line's words without its checkbox, and `used` holds every ID in that note
+followed by every other ID the draft writes there. In every
+form `owner_line` is the 1-based physical line of the row that takes the ID;
 `splice.range` is the UTF-8 byte range to replace, and `splice.before` /
 `splice.after` are the draft text to put around the accepted ID. A `used`
 entry carries its 1-based physical `line`, task and status fields, and `text`.
 The project-note form reads no routed note except to set `note_exists`; a task
-list reads its destination note to build the duplicate-ID list.
+list reads its destination note to build the duplicate-ID list, and a nested
+line's prompt takes the note's IDs from warm facts.
 Suggestions put the owner's existing ID first when it is free, then derive
 from the task text: the first 3 content words when they
 fit in 24 bytes, else the first 2; then the other word-form when distinct; then

@@ -50,6 +50,7 @@ when it uses the shared cache (see [Namespaces](#namespaces)).
 | `gmail-list-facts` | 1 | Configured mail-folder path | Hidden mail directories are included. Index membership is lowercase `.md` inside the mail folder; backlink input is case-insensitive Markdown across the vault. | Saved-mail frontmatter, note-local wikilink targets, Gmail URL digests, and zorg-generated flags. | Live archive and dead-link journals, account scoping, and the configured link template. |
 | `log-recall-facts` | 1 | `log-recall-facts-v2` | Every Markdown note the shared note walk lists, including `done/`; dot-directories, Bob's shared excluded note directories, and album track projections are skipped. Non-UTF-8 and unreadable notes leave no entry and warn on every run. | Per-note managed-log and Gap Note entries with their written stamps, plus exclusion counts. Legacy Schedule entries keep their uncapped transition date. | The cap at Bob's day, deduplication across notes, frecency scores, and recency ranks. |
 | `agent_requests` | 5 | `agent-requests-v5` plus Tasks settings | Live notes scanned by `bob agents requests`. | Presence of a live tagged task, presence of a live untagged one that owns a `sase` block, and the open state of each Tasks ID. | Request snapshots, blocked reasons, and parent chains. |
+| `note-block-ids` | 1 | `note-block-ids-v1` plus the parsed Tasks settings | Only the notes one draft writes named rows to. Other notes leave the envelope, so it holds what the last such draft needed. | Every live line that ends in a block ID: the ID, its line, its text, and its task status. | Which name of the draft is taken, and the free name to suggest. |
 | `reconcile-facts` | 1 | `reconcile-facts-v2` plus the raw Tasks settings bytes (not just the parsed filter) | The reconcile captured read-set. Archive notes loaded on demand after the initial scan keep their direct parse path. | Per-note task lines plus the pomodoro theme and root-area hue inputs derived from the same captured bytes. | Dependency assembly, schedule judgments, journal folding, edits, and reports. |
 
 `stats` and `periods` use no vault-cache namespace. They run a parallel
@@ -73,7 +74,8 @@ Callers pick one entrypoint:
   must not persist, including `bob __complete`. A warm envelope may be reused; a miss is
   parsed in memory and never written. `capture-complete` uses the writable lenient
   loader for `dependency-task-facts` and `wikilink-facts` and is each namespace's
-  populating reader. `log-recall-facts` is filled by `capture-complete` and
+  populating reader. `capture-parse` and `capture-complete` both fill
+  `note-block-ids`. `log-recall-facts` is filled by `capture-complete` and
   `bob logs list`.
 - **Captured-bytes** (`load_namespace_captured`): used by reconcile. The caller already
   holds the exact bytes its read-set preflight will check. The cache never re-reads file

@@ -68,9 +68,14 @@ Old top-level spellings remain as hidden aliases. See
 ## Capture-language revision
 
 `capture-parse` and `capture-complete` keep `schema_version: 1` and report the
-additive top-level `grammar: 64` revision. Clients can use it to distinguish
+additive top-level `grammar: 65` revision. Clients can use it to distinguish
 capture-language updates while continuing to read the same versioned JSON
-envelope. Grammar 64 is a breaking change for `bob capture` only: tagging a task
+envelope. Grammar 65 is a breaking change: a trailing `^id` on a requirement or
+nested note [names that row](../capture.md#naming-a-requirement-or-note), and a
+lone `^` there asks for the row's own ID. Both used to be about the bullet's
+task. An ID that is already in use, ignoring case, is refused as
+`block_id_in_use`.
+Grammar 64 is a breaking change for `bob capture` only: tagging a task
 `#agent` is refused as `agent_home_required` until the task has a
 [home and a name](../capture.md#agent-homes). Every draft parses as before.
 Grammar 63 is a breaking change: an answered question files under a

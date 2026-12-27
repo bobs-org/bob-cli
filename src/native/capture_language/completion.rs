@@ -2615,6 +2615,20 @@ pub(crate) fn completion_field_at_with(
     // A trailing task ID on a task-list bullet or project-note task bullet
     // completes the ID itself; a cursor elsewhere falls through to the `@`
     // marker path below.
+    if line_index > 0
+        && let Some(prompt) =
+            row_id_prompt(raw_text, cursor, notebook_policy, None)
+    {
+        let (start, end) = prompt.range;
+        return Some(CompletionField {
+            context: CompletionContext::ProjectTaskBlockId,
+            query: raw_text.get(start + 1..cursor)?.to_string(),
+            route: Some(prompt.note),
+            block_id: None,
+            replacement: (start + 1, end),
+            bare_name: false,
+        });
+    }
     if (line_index > 0 || item.list.is_some())
         && let Some(field) =
             project_task_completion_field(item, line_index, line, cursor)
@@ -2905,8 +2919,33 @@ fn parent_task_completion_field_at(
     })
 }
 
-/// Trailing ` :id` / ` ^id` completion on a task bullet, or on one of its
-/// nested lines. Project-note task bullets use the same contract under
+/// The prompt that names the nested row whose trailing `^` token holds the
+/// cursor. The whole draft decides, exactly as `capture-parse` reads it, so
+/// a row under `@route#section`, in a notebook, or in a record gets none.
+pub(crate) fn row_id_prompt(
+    raw_text: &str,
+    cursor: usize,
+    notebook_policy: Option<&super::notebook::NotebookRoutePolicy>,
+    record_policy: Option<&super::record::RecordRoutePolicy>,
+) -> Option<super::row_ids::RowIdPrompt> {
+    // Most cursors are elsewhere, and this runs on every keystroke.
+    let word = raw_text.get(..cursor)?.rsplit(char::is_whitespace).next()?;
+    if !word.starts_with('^') {
+        return None;
+    }
+    let parsed = super::editor_parse::parse_for_editor_with(
+        raw_text,
+        &EditorParseOptions {
+            notebook_policy,
+            record_policy,
+            ..EditorParseOptions::routing_off()
+        },
+    );
+    super::row_ids::row_id_prompt_at(&parsed.items, cursor)
+}
+
+/// Trailing ` :id` / ` ^id` completion on a task bullet, or a ` :` on one of
+/// its nested lines. Project-note task bullets use the same contract under
 /// `project_note_parity`.
 fn project_task_completion_field(
     item: &CaptureItem<'_>,

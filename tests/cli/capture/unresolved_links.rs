@@ -83,29 +83,39 @@ fn a_dry_run_and_a_capture_agree_with_mentions_on_or_off() {
 }
 
 #[test]
-fn a_suggestion_that_would_open_two_blocks_is_left_out() {
-    for (existing, advice) in [
-        ("\n> Existing ^buy\n", "mac_inbox has no ^buy."),
-        ("- Existing ^BUY\n", "mac_inbox has no ^buy."),
-        ("\n> Existing ^pay\n", "Did you mean [[sase_bob#^buy]]?"),
-    ] {
-        for args in [&["-f", "json", "--dry-run"][..], &["-f", "json"][..]] {
-            let (_temp, vault) = fixture("bob-cli-unresolved-twin");
-            write_file(
-                &vault.join("sase_bob.md"),
-                &format!("## Tasks\n- [ ] #task Ship ^ship\n{existing}"),
-            );
-            let draft = "See [[mac_inbox#^buy]]\n\nBuy @sase_bob^buy";
-            let result = json(&mut capture(&vault, draft, args));
-            assert_eq!(
-                result["warnings"],
-                serde_json::json!([{
-                    "code": "unresolved_block_link",
-                    "message": format!(
-                        "[[mac_inbox#^buy]] finds nothing. {advice}"
-                    ),
-                }]),
-                "{existing} {args:?}"
+fn a_suggestion_opens_the_new_task_alone() {
+    let draft = "See [[mac_inbox#^buy]]\n\nBuy @sase_bob^buy";
+    let twin = |existing: &str| {
+        let (temp, vault) = fixture("bob-cli-unresolved-twin");
+        write_file(
+            &vault.join("sase_bob.md"),
+            &format!("## Tasks\n- [ ] #task Ship ^ship\n{existing}"),
+        );
+        (temp, vault)
+    };
+    for args in [&["-f", "json", "--dry-run"][..], &["-f", "json"][..]] {
+        let (_temp, vault) = twin("\n> Existing ^pay\n");
+        let result = json(&mut capture(&vault, draft, args));
+        assert_eq!(
+            result["warnings"],
+            serde_json::json!([{
+                "code": "unresolved_block_link",
+                "message": "[[mac_inbox#^buy]] finds nothing. \
+                            Did you mean [[sase_bob#^buy]]?",
+            }]),
+            "{args:?}"
+        );
+        // A line that already answers to the name keeps the task from
+        // taking it, so no suggestion can open two blocks.
+        for existing in ["\n> Existing ^buy\n", "- Existing ^BUY\n"] {
+            let (_temp, vault) = twin(existing);
+            let output =
+                capture(&vault, draft, args).output().expect("run capture");
+            assert!(!output.status.success(), "{existing} {args:?}");
+            assert!(
+                stdout(&output).contains("already exists in"),
+                "{existing} {args:?}: {}",
+                format_output(&output)
             );
         }
     }

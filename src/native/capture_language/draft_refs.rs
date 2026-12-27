@@ -455,10 +455,11 @@ impl DraftTargetTable {
     }
 
     fn check_duplicates(&mut self) {
-        // (note, id) -> the nodes that claimed it. Nodes without a known
+        // (note, folded id) -> the nodes that claimed it, since Obsidian
+        // opens `^QA` and `^qa` as one link. Nodes without a known
         // note cannot collide: an unrouted task lands in the inbox by a rule
         // the table cannot see, so only routed duplicates refuse here.
-        let mut seen: HashMap<(&str, &str), Vec<usize>> = HashMap::new();
+        let mut seen: HashMap<(&str, String), Vec<usize>> = HashMap::new();
         let mut duplicates = Vec::new();
         for (position, node) in self.nodes.iter().enumerate() {
             let (Some(home), Some(id)) =
@@ -466,7 +467,8 @@ impl DraftTargetTable {
             else {
                 continue;
             };
-            let claimed = seen.entry((home, id)).or_default();
+            let claimed =
+                seen.entry((home, id.to_ascii_lowercase())).or_default();
             let Some(first) = claimed
                 .iter()
                 .map(|first| &self.nodes[*first])

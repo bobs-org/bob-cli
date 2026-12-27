@@ -131,14 +131,18 @@ fn apply(
     text
 }
 
-fn capture(vault: &Path, draft: &str) -> serde_json::Value {
+fn try_capture(vault: &Path, draft: &str) -> serde_json::Value {
     let output = command(vault, "capture")
         .args(["-f", "json", "--"])
         .arg(draft)
         .output()
         .expect("run capture");
-    let saved: serde_json::Value = serde_json::from_str(stdout(&output).trim())
-        .unwrap_or_else(|error| panic!("{error}\n{}", format_output(&output)));
+    serde_json::from_str(stdout(&output).trim())
+        .unwrap_or_else(|error| panic!("{error}\n{}", format_output(&output)))
+}
+
+fn capture(vault: &Path, draft: &str) -> serde_json::Value {
+    let saved = try_capture(vault, draft);
     assert_eq!(saved["ok"], true, "{draft:?}: {saved}");
     saved
 }
@@ -201,7 +205,28 @@ fn check(draft: &str, expected: &[Row<'_>]) {
     check_in(&[], draft, expected);
 }
 
-fn check_in(extra: &[(&str, &str)], draft: &str, expected: &[Row<'_>]) {
+/// Like [`check`], for a draft that gives one name to two lines of a note:
+/// the menu still lists its tasks, and `bob capture` refuses it for `error`.
+fn check_clash(draft: &str, expected: &[Row<'_>], error: &str) {
+    let (completion, rows) = check_menu(&[], draft, expected);
+    for (row, (_, _, pick)) in rows.iter().zip(expected) {
+        if pick.is_ok() {
+            let edited = apply(draft, &completion, row);
+            let (_temp, vault) = setup_with(&[]);
+            let refused = try_capture(&vault, &edited);
+            assert_eq!(refused["ok"], false, "{draft:?}: {refused}");
+            let said = refused["error"].as_str().expect("error");
+            assert!(said.contains(error), "{draft:?}: {said}");
+        }
+    }
+}
+
+/// The menu lists exactly the `expected` rows. Returns it with those rows.
+fn check_menu(
+    extra: &[(&str, &str)],
+    draft: &str,
+    expected: &[Row<'_>],
+) -> (serde_json::Value, Vec<serde_json::Value>) {
     let (_temp, vault) = setup_with(extra);
     let completion = complete(&vault, draft, &["-D"]);
     assert_eq!(completion["context"], "wikilink_task", "{draft:?}");
@@ -225,7 +250,11 @@ fn check_in(extra: &[(&str, &str)], draft: &str, expected: &[Row<'_>]) {
         .map(|(key, relation, pick)| (*key, *relation, pick.map(|pick| pick.0)))
         .collect();
     assert_eq!(listed, wanted, "{draft:?}");
+    (completion, rows)
+}
 
+fn check_in(extra: &[(&str, &str)], draft: &str, expected: &[Row<'_>]) {
+    let (completion, rows) = check_menu(extra, draft, expected);
     for (row, (key, _, pick)) in rows.iter().zip(expected) {
         let Ok((link, task)) = pick else {
             assert_eq!(row["replacement"], "", "{row}");
@@ -446,7 +475,7 @@ fn a_link_that_would_not_hold_is_off_with_its_reason() {
         ],
     );
     // A bullet below another new task in the same note.
-    check(
+    check_clash(
         "Ship it @home^ship\n\nPay bill @home\n- note ^ship\n\nSee ((|",
         &[
             (
@@ -456,6 +485,7 @@ fn a_link_that_would_not_hold_is_off_with_its_reason() {
             ),
             ("draft:1", "above", Err(&ship)),
         ],
+        "^ship is already used on line 1; try ^pay-bill-ship",
     );
     check(
         "☕☕\n\nSee ((|",
@@ -535,12 +565,13 @@ fn any_block_a_link_would_open_claims_its_id() {
 #[test]
 fn ids_that_differ_only_in_case_collide_across_the_draft() {
     let call = ("[[home#^call]]", "Call");
-    check(
+    check_clash(
         "Buy @home^buy\n\nCall @home^call\n- Note ^BUY\n\nSee ((|",
         &[
             ("draft:2", "previous", Ok(call)),
             ("draft:1", "above", Err(BUY_IN_HOME)),
         ],
+        "^BUY is already used on line 1; try ^call-BUY",
     );
     // Each reason keeps the spelling of its own task.
     check(
@@ -570,12 +601,13 @@ fn ids_that_differ_only_in_case_collide_across_the_draft() {
         "@home+pack > @work\n\nPay @work^PACK\n\nSee ((|",
         &[("draft:2", "previous", Err("^PACK is already used in work"))],
     );
-    check(
+    check_clash(
         "Call @home^call\n- Note ^BUY\n\n@home+call > @work\n\nBuy @work^buy\n\nSee ((|",
         &[
             ("draft:3", "previous", Err(taken)),
             ("draft:1", "above", Ok(("[[work#^call]]", "Call"))),
         ],
+        "block ID ^BUY already exists",
     );
 }
 
@@ -737,7 +769,7 @@ fn rows_match_the_wire_contract() {
     );
     let completion = complete(&vault, draft, &["-D"]);
     assert_eq!(completion["schema_version"], 1);
-    assert_eq!(completion["grammar"], 64);
+    assert_eq!(completion["grammar"], 65);
     assert_eq!(completion["query"], "");
     assert!(completion["owner"].is_null(), "{completion}");
     assert_eq!(completion["picker"]["kind"], "wikilink_task");

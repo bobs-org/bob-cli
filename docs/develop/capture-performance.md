@@ -933,6 +933,39 @@ area field always did. It stays under the 150 ms preview budget here. The bytes 
 number of open roots, which is 214 in this vault. The rows with a form are still over the
 preview budget, as they were before.
 
+### Named rows (bob-cli-18w.1.3)
+
+A [nested `^id`](../capture.md#naming-a-requirement-or-note) is checked against the IDs its
+note already uses, on every keystroke. `capture-parse` and the prompt read them from the
+`note-block-ids` facts, so an unchanged note is not opened again, and a draft that names no
+row asks nothing. The prompt for a lone `^` needs a parse of the whole draft, and only runs
+when the word at the cursor starts with `^`.
+
+Athena release A/B, 2026-12-27: `6dd8bd9e7` versus this phase, on a clone of the live vault.
+The first six rows are `bench_capture` with 40 runs. The rest ran in random order with a cache
+per binary, 60 runs for the row drafts and 40 for the menus. The row drafts write to a note of
+921 lines. The host was busy, and no Mac run was made, so these are floors.
+
+| Lane | Before p50 / p95 (ms) | After p50 / p95 (ms) |
+| --- | ---: | ---: |
+| `parse-plain` | 8.8 / 11.5 | 9.3 / 10.7 |
+| `parse-typed` | 11.7 / 14.1 | 12.5 / 13.8 |
+| `parse-link` | 9.1 / 10.4 | 9.3 / 11.8 |
+| `complete-caret` | 28.2 / 31.9 | 27.5 / 29.8 |
+| `dry-run-plain` | 15.9 / 19.4 | 15.6 / 18.8 |
+| `dry-run-routed` | 33.6 / 37.0 | 33.0 / 35.6 |
+| Parse a list task with two rows, before unnamed and now named | 20.2 / 98.8 | 22.2 / 95.3 |
+| Prompt for a lone `^` on a row, before for the task and now for the row | 19.7 / 69.6 | 16.1 / 81.2 |
+| Dry run of that list task, before unnamed and now named | 70.0 / 287.5 | 71.6 / 273.1 |
+| `((` menu | 166.6 / 184.7 | 164.6 / 178.1 |
+| `&` menu | 167.9 / 189.2 | 165.6 / 187.4 |
+| `~` menu | 176.5 / 200.3 | 172.2 / 195.2 |
+| `@` menu | 393.2 / 425.9 | 390.3 / 447.2 |
+
+**The 20% gate passes.** One pass of `bench_capture` had put the `((` menu 54% over the
+baseline. The suite times all of one binary before the other, so a burst of other work lands
+on one side. Repeat a surprising lane in random order before you believe it.
+
 ## Related
 
 - [Vault fact cache](vault-cache.md)

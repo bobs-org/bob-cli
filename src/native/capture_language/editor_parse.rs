@@ -102,6 +102,9 @@ pub(super) struct LineEditorParse<'a> {
     /// A trailing-run task ID stripped before marker extraction, so the
     /// spans above never cover it. `None` on lines that take no ID.
     pub(super) stripped_task_id: Option<StrippedTaskId<'a>>,
+    /// The `^` token that ends a child line, for the caller to settle once
+    /// the item's shape is known. It stays in `body` unless it was stripped.
+    pub(super) row_id: Option<RowBlockId>,
     pub(super) marker: Option<MarkerParse>,
     pub(super) marker_text: Option<String>,
     pub(super) declarations: Vec<Token<'a>>,
@@ -212,6 +215,17 @@ pub(super) fn parse_editor_line_with<'a>(
         strip_trailing_task_id(&mut tokens)
     } else {
         None
+    };
+    let row_id = if !child_line {
+        None
+    } else if strip_task_id {
+        stripped_task_id
+            .as_ref()
+            .and_then(super::row_ids::row_block_id)
+    } else {
+        super::row_ids::trailing_caret(&tokens)
+            .as_ref()
+            .and_then(super::row_ids::row_block_id)
     };
     let (mut markers, marker_spans) =
         extract_terminal_markers_with(&mut tokens, priority_level_count);
@@ -396,6 +410,7 @@ pub(super) fn parse_editor_line_with<'a>(
         body_tokens,
         copied,
         stripped_task_id,
+        row_id,
         marker,
         marker_text,
         declarations,
@@ -1345,6 +1360,9 @@ pub(crate) fn parse_for_editor_with(
     // final; item diagnostics flow into the top-level parse like every
     // other item diagnostic.
     attach_draft_ref_diagnostics(&draft.items, &mut items, &options);
+    for item in &mut items {
+        settle_editor_row_ids(item);
+    }
 
     let Some(first) = items.first() else {
         let mut spans = global_spans;
@@ -2254,6 +2272,62 @@ fn draft_id_span(item: &EditorItemParse) -> Option<(usize, usize)> {
             )
         })
         .map(|span| (span.start, span.end))
+}
+
+/// Report what each nested row's trailing `^` names. This runs last, so a
+/// row that still needs its ID turns the item `Incomplete` without changing
+/// how the item's route, references, and requirements were read.
+fn settle_editor_row_ids(item: &mut EditorItemParse) {
+    if item.sub_bullets.iter().all(|row| row.row_id.is_none()) {
+        return;
+    }
+    let host =
+        super::row_ids::editor_host(item, item.mode, item.section.as_deref());
+    super::row_ids::settle_rows(
+        super::row_ids::host_takes_row_ids(host),
+        item.list.is_none(),
+        &mut item.sub_bullets,
+    );
+    for row_id in item
+        .sub_bullets
+        .iter()
+        .filter_map(|row| row.row_id.as_ref())
+    {
+        let (start, end) = row_id.range;
+        let (start, kind) = match &row_id.id {
+            None => {
+                item.mode = EditorMode::Incomplete;
+                if !item.needs.contains(&Need::BlockId) {
+                    item.needs.push(Need::BlockId);
+                }
+                (start, SpanKind::InteractivePlaceholder)
+            }
+            Some(id) => {
+                if let Some(message) = super::row_ids::reserved_row_id_error(id)
+                {
+                    item.diagnostics.push(Diagnostic {
+                        severity: Severity::Error,
+                        code: "invalid_project_task_id",
+                        message,
+                        range: Some((start, end)),
+                        rewrite: None,
+                    });
+                    continue;
+                }
+                (start + 1, SpanKind::ProjectTaskBlockId)
+            }
+        };
+        item.spans.push(Span {
+            start,
+            end,
+            kind,
+            project_note: None,
+            title: None,
+            key: None,
+            section_action: None,
+        });
+    }
+    item.spans.sort_by_key(|span| (span.start, span.end));
 }
 
 /// Name a standalone blank-line task with a valid trailing `^id`,
@@ -4801,7 +4875,7 @@ fn attach_list_duplicate_id_diagnostics(
         if let Some((_, _, _, first_line)) = seen.iter().find(|seen| {
             seen.0 == list.header_start
                 && seen.1 == list.header_end
-                && seen.2 == block_id
+                && seen.2.eq_ignore_ascii_case(&block_id)
         }) {
             let first_line = *first_line;
             let range = duplicate_id_token_range(&outcome.item.spans);
@@ -6334,7 +6408,15 @@ pub(super) fn parse_editor_list_item<'a>(
                 Some((affix.start, affix.end)),
             );
         }
-        if let Some(stripped) = child_parse.stripped_task_id {
+        // A `^` on a row that says something names that row. Every other
+        // token is about the bullet's own task.
+        let row_id = child_parse.row_id.filter(|_| {
+            child_parse.stripped_task_id.is_some()
+                && super::row_ids::has_words(&child_parse.body)
+        });
+        if let Some(stripped) =
+            child_parse.stripped_task_id.filter(|_| row_id.is_none())
+        {
             let token = stripped.token;
             match stripped.lex {
                 TaskIdLex::Invalid { raw, .. } => {
@@ -6407,9 +6489,13 @@ pub(super) fn parse_editor_list_item<'a>(
             Some(line.raw.start),
             child_parse.copied,
         );
+        let mut body = child_parse.body;
+        if let Some(row_id) = &row_id {
+            super::row_ids::keep_in_body(&mut body, row_id);
+        }
         sub_bullets.push(super::clip_placement::with_line_clip(
             AuthoredSubBullet {
-                body: child_parse.body,
+                body,
                 depth,
                 task_id: None,
                 move_task: None,
@@ -6421,6 +6507,7 @@ pub(super) fn parse_editor_list_item<'a>(
                 slot: false,
                 relationships: None,
                 draft_row: None,
+                row_id,
             },
             directive_occurrences,
             line_number,
@@ -7568,6 +7655,9 @@ pub(super) fn parse_editor_item_inner<'a>(
                         slot: false,
                         relationships: None,
                         draft_row: None,
+                        row_id: child_parse
+                            .row_id
+                            .filter(|_| !parent_takes_ids),
                     },
                     directive_occurrences,
                     line_number,
@@ -8035,6 +8125,13 @@ pub(super) fn parse_editor_item_inner<'a>(
                 line_number,
             ) {
                 ChildTaskOutcome::Ignore => {}
+                ChildTaskOutcome::Row(row_id) => {
+                    super::row_ids::keep_in_body(
+                        &mut sub_bullets[index].body,
+                        &row_id,
+                    );
+                    sub_bullets[index].row_id = Some(row_id);
+                }
                 ChildTaskOutcome::Unfinished { sigil } => {
                     mode = EditorMode::Incomplete;
                     if sigil == ':' {

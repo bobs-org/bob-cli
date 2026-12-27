@@ -1430,6 +1430,20 @@ pub(crate) struct AuthoredSubBullet {
     /// how the draft graph names a new project's row. Set by the batch
     /// planner, and kept when answered `- ^^` picks shift the bullets.
     pub(crate) draft_row: Option<usize>,
+    /// The `^` token that ends this requirement or nested note. Settled once
+    /// the item's shape is known, so rows that name nothing keep `None`.
+    pub(crate) row_id: Option<RowBlockId>,
+}
+
+/// The `^` token that names a nested row of a task draft. The bullet's body
+/// keeps ` ^id`, since that is how the written line ends; a lone `^` leaves
+/// the body until it has a name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RowBlockId {
+    /// `None` while only the `^` is typed.
+    pub(crate) id: Option<String>,
+    /// UTF-8 byte range of the whole token in the draft.
+    pub(crate) range: (usize, usize),
 }
 
 impl AuthoredSubBullet {
@@ -1447,6 +1461,7 @@ impl AuthoredSubBullet {
             slot: false,
             relationships: None,
             draft_row: None,
+            row_id: None,
         }
     }
 }

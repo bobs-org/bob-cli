@@ -2018,7 +2018,24 @@ fn parse_list_bullet_item<'a>(
         } else {
             strip_trailing_task_id(&mut child_tokens)
         };
-        if let Some(child_stripped) = &child_stripped {
+        // A `^` on a row that says something names that row. Every other
+        // token is about the bullet's own task.
+        let row_id = child_stripped
+            .as_ref()
+            .and_then(super::row_ids::row_block_id)
+            .filter(|_| {
+                let mut words = child_tokens.clone();
+                let _ = extract_terminal_markers_with(
+                    &mut words,
+                    options.priority_level_count,
+                );
+                words
+                    .iter()
+                    .any(|token| super::row_ids::has_words(token.text))
+            });
+        if let Some(child_stripped) =
+            child_stripped.as_ref().filter(|_| row_id.is_none())
+        {
             match &child_stripped.lex {
                 TaskIdLex::Invalid { raw, .. } => {
                     return Err(coded(
@@ -2128,6 +2145,10 @@ fn parse_list_bullet_item<'a>(
                 empty_child_after_markers_error(line_number),
             ));
         }
+        let mut body = body;
+        if let Some(row_id) = &row_id {
+            super::row_ids::keep_in_body(&mut body, row_id);
+        }
         // The bullet line is this item's text line, so its nested lines sit
         // one level higher than their lexical depth: exactly as `<text>
         // @route` plus those lines as direct children would parse (the
@@ -2152,6 +2173,7 @@ fn parse_list_bullet_item<'a>(
                 slot: false,
                 relationships: None,
                 draft_row: None,
+                row_id,
             },
             directive_occurrences,
             line_number,
@@ -3644,6 +3666,14 @@ fn parse_capture_item_masked<'a>(
         } else {
             None
         };
+        // Any other task's rows keep the token in their text.
+        let row_id = if parent_takes_ids {
+            None
+        } else {
+            super::row_ids::trailing_caret(&tokens)
+                .as_ref()
+                .and_then(super::row_ids::row_block_id)
+        };
         let tokens =
             unescape_execution_tokens(tokens, &child_line_dependencies.escapes);
         let mut outcome = if detect_route {
@@ -3803,6 +3833,7 @@ fn parse_capture_item_masked<'a>(
                 slot: false,
                 relationships: None,
                 draft_row: None,
+                row_id,
             },
             directive_occurrences,
             line_number,
@@ -4309,6 +4340,13 @@ fn parse_capture_item_masked<'a>(
                 line_number,
             ) {
                 ChildTaskOutcome::Ignore => {}
+                ChildTaskOutcome::Row(row_id) => {
+                    super::row_ids::keep_in_body(
+                        &mut sub_bullets[index].body,
+                        &row_id,
+                    );
+                    sub_bullets[index].row_id = Some(row_id);
+                }
                 ChildTaskOutcome::Unfinished { sigil } => {
                     return Err(unfinished_project_task_id_error(
                         sigil,

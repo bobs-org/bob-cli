@@ -1,18 +1,19 @@
 //! Pomodoro adjust/shift planning and adjustment-range parsing.
 use super::*;
+use crate::native::block_ids_in_use::BlockIdsInUse;
 
 pub(super) fn reject_duplicate_block_id(
     markdown: &str,
     block_id: &str,
     target: &Path,
 ) -> Result<(), CaptureError> {
-    if collect_done::block_ids_in_markdown(markdown)
-        .iter()
-        .any(|existing| existing == block_id)
+    if let Some(existing) = BlockIdsInUse::in_note(markdown).first_row(block_id)
     {
         // Teach the caret Go To: dropping the task text opens the
         // existing block instead of minting. The route is the target's
-        // file stem, matching how minting resolved it.
+        // file stem, matching how minting resolved it, and the ID is
+        // spelled as the note spells it.
+        let block_id = &existing.id;
         let clause = target
             .file_stem()
             .and_then(|stem| stem.to_str())

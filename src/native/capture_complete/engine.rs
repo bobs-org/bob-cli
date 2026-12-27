@@ -805,7 +805,33 @@ fn build_result_inner(
             | CompletionContext::ProjectTaskBlockId
     ) {
         let route = field.route.as_deref().expect("route resolved");
-        let block_field =
+        // A `^` that ends a nested row names that row; every other token is
+        // about a task. Record notes only show here, since the field itself
+        // was read without a record policy.
+        let row = (field.context == CompletionContext::ProjectTaskBlockId)
+            .then(|| {
+                let record_policy =
+                    capture_record::record_policy_for_draft(bob_dir, raw_text);
+                capture_language::row_id_prompt(
+                    raw_text,
+                    cursor,
+                    Some(&notebook_policy),
+                    Some(&record_policy),
+                )
+            })
+            .flatten();
+        let block_field = if let Some(row) = row {
+            capture_block_ids::build_row_block_id_field(bob_dir, row)
+        } else if field.context == CompletionContext::ProjectTaskBlockId
+            && capture_language::project_task_block_id_detail(
+                raw_text,
+                cursor,
+                field.replacement,
+            )
+            .is_none()
+        {
+            return Ok(CaptureCompleteResult::empty(cursor));
+        } else {
             capture_block_ids::build_block_id_field_with_notebooks(
                 bob_dir,
                 raw_text,
@@ -816,7 +842,8 @@ fn build_result_inner(
                     context: field.context,
                 },
                 Some(&notebook_policy),
-            );
+            )
+        };
         let (candidates, mut warnings) = match block_field.intent {
             capture_block_ids::BlockIdIntent::Link => {
                 if matches!(field.context, CompletionContext::PomodoroBlockId) {
