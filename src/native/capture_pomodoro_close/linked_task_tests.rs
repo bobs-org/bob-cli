@@ -286,7 +286,7 @@ fn embedded_recursion_obeys_depth_and_target_caps() {
 }
 
 #[test]
-fn blocked_done_and_in_progress_bare_targets_are_not_started() {
+fn closing_starts_no_blocked_done_or_wip_target_and_confirms_the_wip_one() {
     let mut vault = MemoryVault::new();
     vault.insert(
         "tasks.md",
@@ -304,7 +304,16 @@ fn blocked_done_and_in_progress_bare_targets_are_not_started() {
         "\t- [[tasks#^progress]]\n",
     );
     let plan = run_close(&vault, Path::new("2026/20260928.md"), day);
-    assert_eq!(plan.changed_files.get(Path::new("tasks.md")), None);
+    assert_eq!(
+        plan.changed_files
+            .get(Path::new("tasks.md"))
+            .map(String::as_str),
+        Some(concat!(
+            "- [?] #task Blocked ^blocked\n",
+            "- [x] #task Done ^done\n",
+            "- [/] #task In progress [fresh:: 2026-09-28] ^progress\n",
+        ))
+    );
 }
 
 #[test]

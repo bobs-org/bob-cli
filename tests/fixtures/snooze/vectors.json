@@ -700,7 +700,7 @@
         }
       },
       {
-        "id": "snooze-add-next-task-line-unchanged",
+        "id": "snooze-add-next-confirms-task",
         "runners": ["rust", "js"],
         "mode": "add",
         "input": {
@@ -728,7 +728,106 @@
         "expected": {
           "refusal": null,
           "day": "## Pomodoros\n\n- [ ] () — WRITE\n\n## Snoozed\n\n- **1530** [[job#^email-dan]]\n",
-          "task": "- [*] #task Email Dan ^email-dan\n",
+          "task": "- [*] #task Email Dan [fresh:: 2026-11-25] ^email-dan\n",
+          "task_unchanged": false
+        }
+      },
+      {
+        "id": "snooze-add-wip-confirm-keeps-count-and-schedule",
+        "runners": ["rust", "js"],
+        "mode": "add",
+        "input": {
+          "day": "## Pomodoros\n\n- [ ] () — WRITE\n",
+          "when": "1530",
+          "now": "13:00",
+          "date": "2026-11-25",
+          "zone": "UTC",
+          "task": {
+            "path": "job.md",
+            "contents": "- [/] #task Email Dan [fresh:: 2026-11-20] [keeps:: 1] [scheduled:: 2026-12-10] ^email-dan\n",
+            "line": 1,
+            "route": "job.md",
+            "block": "email-dan",
+            "target": "job",
+            "status": "/",
+            "is_task": true,
+            "is_event": false,
+            "blocked": false,
+            "type_key": "write",
+            "type_name": "WRITE",
+            "link": "[[job#^email-dan]]"
+          }
+        },
+        "expected": {
+          "refusal": null,
+          "day": "## Pomodoros\n\n- [ ] () — WRITE\n\n## Snoozed\n\n- **1530** [[job#^email-dan]]\n",
+          "task": "- [/] #task Email Dan [fresh:: 2026-11-25] [keeps:: 1] [scheduled:: 2026-12-10] ^email-dan\n",
+          "task_unchanged": false
+        }
+      },
+      {
+        "id": "snooze-add-confirmed-today-unchanged",
+        "runners": ["rust", "js"],
+        "mode": "add",
+        "input": {
+          "day": "## Pomodoros\n\n- [ ] () — WRITE\n",
+          "when": "1530",
+          "now": "13:00",
+          "date": "2026-11-25",
+          "zone": "UTC",
+          "task": {
+            "path": "job.md",
+            "contents": "- [*] #task Email Dan [fresh:: 2026-11-25] [keeps:: 1] ^email-dan\n",
+            "line": 1,
+            "route": "job.md",
+            "block": "email-dan",
+            "target": "job",
+            "status": "*",
+            "is_task": true,
+            "is_event": false,
+            "blocked": false,
+            "type_key": "write",
+            "type_name": "WRITE",
+            "link": "[[job#^email-dan]]"
+          }
+        },
+        "expected": {
+          "refusal": null,
+          "day": "## Pomodoros\n\n- [ ] () — WRITE\n\n## Snoozed\n\n- **1530** [[job#^email-dan]]\n",
+          "task": "- [*] #task Email Dan [fresh:: 2026-11-25] [keeps:: 1] ^email-dan\n",
+          "task_unchanged": true
+        }
+      },
+      {
+        "id": "snooze-add-daily-note-task-unchanged",
+        "runners": ["rust", "js"],
+        "mode": "add",
+        "input": {
+          "day": "## Pomodoros\n\n- [ ] () — WRITE\n",
+          "when": "1530",
+          "now": "13:00",
+          "date": "2026-11-25",
+          "zone": "UTC",
+          "task": {
+            "path": "2026/20261124.md",
+            "contents": "- [*] #task Email Dan [fresh:: 2026-11-20] ^email-dan\n",
+            "line": 1,
+            "route": "2026/20261124.md",
+            "block": "email-dan",
+            "target": "2026/20261124",
+            "status": "*",
+            "is_task": true,
+            "is_event": false,
+            "blocked": false,
+            "type_key": "write",
+            "type_name": "WRITE",
+            "link": "[[2026/20261124#^email-dan]]"
+          }
+        },
+        "expected": {
+          "refusal": null,
+          "day": "## Pomodoros\n\n- [ ] () — WRITE\n\n## Snoozed\n\n- **1530** [[2026/20261124#^email-dan]]\n",
+          "task": "- [*] #task Email Dan [fresh:: 2026-11-20] ^email-dan\n",
           "task_unchanged": true
         }
       },
@@ -761,7 +860,8 @@
         "expected": {
           "refusal": null,
           "day": "## Pomodoros\n\n## Snoozed\n\n- **1530** [[job#^email-dan]]\n\t- Mention the timeline.\n",
-          "task_unchanged": true
+          "task": "- [*] #task Email Dan [fresh:: 2026-11-25] ^email-dan\n",
+          "task_unchanged": false
         }
       },
       {
@@ -820,7 +920,8 @@
         "expected": {
           "refusal": null,
           "day": "## Pomodoros\n\n- [ ] (**1300-1325** [t:: 25m]) — WRITE\n\n## Snoozed\n\n- **1530** [[job#^email-dan]]\n",
-          "task_unchanged": true
+          "task": "- [/] #task Email Dan [fresh:: 2026-11-25] ^email-dan\n",
+          "task_unchanged": false
         }
       },
       {

@@ -38,9 +38,7 @@ pub(crate) use payload::{
 };
 // The parent merge-label phase will call the planner through this module.
 #[allow(unused_imports)]
-pub(crate) use plan::{
-    plan_task_merge, plan_task_merge_with_selected_freshness,
-};
+pub(crate) use plan::plan_task_merge;
 pub(crate) use question::target_is_question;
 pub(crate) use reading::is_reading;
 // Later planner phases consume these crate-internal preparation records.

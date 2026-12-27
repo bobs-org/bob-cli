@@ -896,7 +896,7 @@ fn add_plan(
 /// Settle every note this add rewrites (a Ready→Next task line moves into
 /// its status group; the daily note gets the local future-schedule rule),
 /// matching capture and the task command writers. Unchanged notes, such as
-/// an already-Next task's note, stay byte-identical.
+/// the note of a task already confirmed today, stay byte-identical.
 fn settle_changed_notes(
     root: &Path,
     snapshot: &InputSnapshot,

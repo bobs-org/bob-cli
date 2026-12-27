@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use chrono::NaiveDate;
 
 use crate::native::{
@@ -151,8 +153,13 @@ pub(crate) fn plan_task_next(
 /// single strictly future `scheduled` field and writes the pull-forward
 /// Schedule Log entry when a Schedule Log already exists, using the Ensure
 /// Next rules. Returns `None` for the same reasons as [`plan_task_next`].
+///
+/// `relative` is the task's vault-relative note: a link that leaves the
+/// lane and schedule alone still confirms the task for `today`, except
+/// one that lives in a daily note.
 pub(crate) fn plan_task_link(
     contents: &str,
+    relative: &Path,
     task_line_index: usize,
     today: NaiveDate,
     stamp: &str,
@@ -178,16 +185,19 @@ pub(crate) fn plan_task_link(
         removed_scheduled = Some(field.value.clone());
     }
     updated_text = set_task_line_status(&updated_text, new_status_symbol)?;
-    // Freshness: stamp the rewritten line as the last transformation,
-    // but only when the link changed it (status or retired schedule).
-    // A byte-identical Next/In Progress line means no write, matching
-    // block-id-prompt. A refusal (recurring/closed/not-a-task) leaves
-    // the line as it is.
+    // Freshness: stamp the rewritten line as the last transformation.
+    // A link that changed it (status or retired schedule) resets the
+    // keep count; one that only pulled a Next/In Progress task into
+    // Today confirms it and keeps the count, matching block-id-prompt.
+    // A refusal (recurring/closed/not-a-task) leaves the line as it is.
     if updated_text != line.text {
         let stamped = freshness::stamp_fresh(&updated_text, today);
         if stamped.refused.is_none() {
             updated_text = stamped.line;
         }
+    } else {
+        updated_text =
+            freshness::confirm_today_link(&updated_text, relative, today);
     }
 
     let content_after_status =

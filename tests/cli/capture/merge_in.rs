@@ -574,7 +574,7 @@ fn merge_in_empty_label_config_still_merges_with_fallback_label() {
 }
 
 #[test]
-fn selected_merge_in_offer_matches_two_item_transfer_without_freshness() {
+fn selected_merge_in_offer_matches_two_item_transfer_and_stamps_target() {
     let (_temp_left, left_vault, left_day) =
         setup_merge_vault("merge_in_offer_left");
     let (_temp_right, right_vault, right_day) =
@@ -618,10 +618,12 @@ fn selected_merge_in_offer_matches_two_item_transfer_without_freshness() {
         .find(|line| line.contains(&format!("^{target_id}")))
         .unwrap();
     assert!(target.starts_with("- [*]"), "{target}");
-    assert!(
-        !inbox.contains("[fresh::"),
-        "new target is not freshness-stamped: {inbox}"
+    assert_eq!(
+        target.matches("[fresh::").count(),
+        1,
+        "the picked new target is confirmed once: {inbox}"
     );
+    assert_eq!(inbox.matches("[fresh::").count(), 1, "{inbox}");
 }
 
 #[test]

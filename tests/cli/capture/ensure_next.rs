@@ -599,7 +599,7 @@ fn capture_task_toggle_named_ensure_next_moves_creates_and_noops() {
     );
     assert_eq!(
         fs::read_to_string(&target).expect("target"),
-        "- [*] #task Finish packet [type:: CODING] ^goog-exit\n"
+        "- [*] #task Finish packet [type:: CODING] [fresh:: 2026-07-10] ^goog-exit\n"
     );
     assert_eq!(
         fs::read_to_string(&day_file).expect("day"),
@@ -842,7 +842,7 @@ fn capture_task_toggle_ensure_next_keeps_in_progress() {
     assert_eq!(json["pomodoro_link_action"], "moved");
     assert_eq!(
         fs::read_to_string(&target).expect("target"),
-        "- [/] #task Busy ^busy\n"
+        "- [/] #task Busy [fresh:: 2026-07-10] ^busy\n"
     );
     assert_eq!(
         fs::read_to_string(&day_file).expect("day"),

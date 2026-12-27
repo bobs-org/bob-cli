@@ -103,13 +103,26 @@ fn capture_link_clears_keep_streak() {
 }
 
 #[test]
-fn capture_link_leaves_next_untouched_without_future_schedule() {
-    for (symbol, arg) in [("*", "@cash+t!"), ("/", "@cash+t!")] {
-        let body = format!("- [{symbol}] #task Work ^t\n");
+fn capture_link_confirms_next_and_wip_without_future_schedule() {
+    // The lane stays as it was, so the stamp adds no keep and resets none.
+    for (symbol, before, after) in [
+        ("*", "", "[fresh:: 2026-07-10] "),
+        ("/", "", "[fresh:: 2026-07-10] "),
+        (
+            "*",
+            "[fresh:: 2026-07-01] [keeps:: 2] ",
+            "[fresh:: 2026-07-10] [keeps:: 2] ",
+        ),
+        (
+            "/",
+            "[fresh:: 2026-07-01] [keeps:: 2] ",
+            "[fresh:: 2026-07-10] [keeps:: 2] ",
+        ),
+    ] {
+        let body = format!("- [{symbol}] #task Work {before}^t\n");
         let (_temp, vault, day_file) =
-            toggle_vault("bob-cli-fresh-link-noop", &body);
+            toggle_vault("bob-cli-fresh-link-confirms", &body);
         let target = vault.join("cash.md");
-        let before = fs::read_to_string(&target).expect("before");
         let output = bob_command()
             .arg("capture")
             .arg("-b")
@@ -117,22 +130,20 @@ fn capture_link_leaves_next_untouched_without_future_schedule() {
             .arg("-f")
             .arg("json")
             .arg("--")
-            .arg(arg)
+            .arg("@cash+t!")
             .env("BOB_DAY_FILE", &day_file)
             .env("BOB_NOW", "2026-07-10 10:00:00")
             .output()
-            .expect("link no-op");
+            .expect("link confirms");
         assert_success(&output);
+        let json: serde_json::Value =
+            serde_json::from_str(stdout(&output).trim()).expect("json");
+        assert_eq!(json["toggle_direction"], "link", "{symbol}");
+        assert_eq!(json["status_symbol"], symbol);
         assert_eq!(
             fs::read_to_string(&target).expect("target"),
-            before,
-            "{symbol} without a future schedule must not rewrite the note"
-        );
-        assert!(
-            !fs::read_to_string(&target)
-                .expect("target")
-                .contains("[fresh::"),
-            "{symbol} must not stamp"
+            format!("- [{symbol}] #task Work {after}^t\n"),
+            "{symbol} {before}"
         );
     }
 }

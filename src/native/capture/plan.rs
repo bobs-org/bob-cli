@@ -1237,9 +1237,8 @@ fn plan_capture_batch_once(
             // pre-resolved vault locators and strip forward edges so
             // the ordinary writers never see an unstaged target.
             let draft_item = DraftOccurrence::item(draft_position);
-            let defer_pomodoro_link =
-                draft_plan.forward_blocked.contains(&draft_item)
-                    && is_new_pomodoro_link_item(&parsed_item.parsed);
+            let forward_blocked =
+                draft_plan.forward_blocked.contains(&draft_item);
             // One-off `||` labels hide after the notes commit succeeds. The
             // hides ride the plan so dry runs preview them; the commit
             // appends one `relation_label.hide` per distinct key that is
@@ -1390,7 +1389,7 @@ fn plan_capture_batch_once(
                 task_tag_catalog,
                 &recorded_past_windows,
                 draft_mint,
-                defer_pomodoro_link,
+                forward_blocked,
                 &mut project_rows,
             )
             .map_err(|mut error| {
@@ -5243,7 +5242,7 @@ pub(super) fn plan_capture_item(
     task_tag_catalog: &crate::native::task_tags::TaskTagCatalog,
     recorded_past_windows: &[(i64, i64)],
     draft_locally_referenced: bool,
-    defer_pomodoro_link: bool,
+    forward_blocked: bool,
     project_rows: &mut ProjectRowPlan,
 ) -> Result<PlannedCaptureItem, CaptureError> {
     // Like `%z`, fresh new-task `:` links reuse ordinary task construction.
@@ -5356,7 +5355,7 @@ pub(super) fn plan_capture_item(
         task_tag_catalog,
         recorded_past_windows,
         draft_locally_referenced,
-        defer_pomodoro_link,
+        forward_blocked,
         project_rows,
     )?;
     if let (Some(clock), Some(when)) = (clock, when.as_ref()) {
@@ -5882,7 +5881,7 @@ fn plan_capture_item_inner(
     task_tag_catalog: &crate::native::task_tags::TaskTagCatalog,
     recorded_past_windows: &[(i64, i64)],
     draft_locally_referenced: bool,
-    defer_pomodoro_link: bool,
+    forward_blocked: bool,
     project_rows: &mut ProjectRowPlan,
 ) -> Result<PlannedCaptureItem, CaptureError> {
     // Albums never host tasks: an inline `@route` naming an album refuses
@@ -6107,7 +6106,7 @@ fn plan_capture_item_inner(
         project_moves,
         recorded_past_windows,
         draft_locally_referenced,
-        defer_pomodoro_link,
+        forward_blocked,
         project_rows,
     )?;
     if let Some(edit) = edit {
@@ -6139,9 +6138,11 @@ fn plan_capture_item_body(
     project_moves: &[ProjectMoveLanding],
     recorded_past_windows: &[(i64, i64)],
     draft_locally_referenced: bool,
-    defer_pomodoro_link: bool,
+    forward_blocked: bool,
     project_rows: &mut ProjectRowPlan,
 ) -> Result<PlannedCaptureItem, CaptureError> {
+    let defer_pomodoro_link =
+        forward_blocked && is_new_pomodoro_link_item(&parsed_item.parsed);
     if matches!(
         parsed_item.parsed.kind,
         CaptureKind::RecordNote { .. } | CaptureKind::RecordUpdate { .. }
@@ -7458,6 +7459,44 @@ fn plan_capture_item_body(
     if is_bodyless_clip {
         block_first_line = String::new();
     }
+    // PDG4/PDG5: a `:` task that is Blocked after the gesture is created
+    // unlinked, and its seeds rise instead. A close links it as history
+    // either way. Decided once here, so the birth stamp below and the
+    // placement after it cannot disagree about whether this is a live pull.
+    let mut blocked_reasons: Vec<BlockedReason> = Vec::new();
+    if matches!(parsed.kind, CaptureKind::Pomodoro { .. }) {
+        if let Some(date) = scheduled.as_deref()
+            && date > date_string(today).as_str()
+        {
+            blocked_reasons.push(BlockedReason {
+                kind: "local_schedule",
+                label: format!("scheduled {date}"),
+            });
+        }
+        if let Some((_, parts)) = new_task_dependencies.as_ref() {
+            let open: Vec<String> = parts
+                .summary
+                .prerequisites
+                .iter()
+                .filter(|prereq| prereq.open)
+                .map(|prereq| {
+                    format!("[[{}#^{}]]", prereq.note, prereq.block_id)
+                })
+                .collect();
+            if !open.is_empty() {
+                blocked_reasons.push(BlockedReason {
+                    kind: "local_dependency",
+                    label: format!("waits on {}", open.join(", ")),
+                });
+            }
+        }
+        if let Some(project) = &new_task_project_block {
+            blocked_reasons.extend(project.reasons.iter().cloned());
+        }
+    }
+    let linked_at_birth = matches!(parsed.kind, CaptureKind::Pomodoro { .. })
+        && blocked_reasons.is_empty()
+        && !forward_blocked;
     // Fresh stamping is the final transformation of the newly created root
     // task line after its fields, identity, type/clock, dependencies,
     // merge-in, and derived status are settled.
@@ -7493,6 +7532,18 @@ fn plan_capture_item_body(
             ))
         }
     } else {
+        if linked_at_birth {
+            // Born into Today: the link itself confirms the task. The
+            // dependency summary finds the task by this exact line.
+            block_first_line = crate::native::freshness::confirm_today_link(
+                &block_first_line,
+                &self::relative_target(parsed.route.as_deref()),
+                today,
+            );
+            if let Some((augmented, _)) = &mut new_task_dependencies {
+                augmented.task_line.clone_from(&block_first_line);
+            }
+        }
         None
     };
     // Requirement canonicalization and `preview_rows` read these same rows.
@@ -8326,39 +8377,9 @@ fn plan_capture_item_body(
                     task_theme_context,
                 );
             }
-            // PDG4/PDG5: a `:` task that is Blocked after the
-            // gesture is created unlinked; its seeds rise instead.
-            // (The close arm above is exempt: links under the
-            // Pomodoro the same gesture closes are history.)
-            let mut blocked_reasons: Vec<BlockedReason> = Vec::new();
-            if let Some(date) = scheduled.as_deref()
-                && date > date_string(today).as_str()
-            {
-                blocked_reasons.push(BlockedReason {
-                    kind: "local_schedule",
-                    label: format!("scheduled {date}"),
-                });
-            }
-            if let Some((_, parts)) = new_task_dependencies.as_ref() {
-                let open: Vec<String> = parts
-                    .summary
-                    .prerequisites
-                    .iter()
-                    .filter(|prereq| prereq.open)
-                    .map(|prereq| {
-                        format!("[[{}#^{}]]", prereq.note, prereq.block_id)
-                    })
-                    .collect();
-                if !open.is_empty() {
-                    blocked_reasons.push(BlockedReason {
-                        kind: "local_dependency",
-                        label: format!("waits on {}", open.join(", ")),
-                    });
-                }
-            }
-            if let Some(project) = &new_task_project_block {
-                blocked_reasons.extend(project.reasons.iter().cloned());
-            }
+            // PDG4/PDG5: a Blocked `:` task stays unlinked. The close arm
+            // above is exempt: links under the Pomodoro the same gesture
+            // closes are history.
             if blocked_reasons.is_empty() && !defer_pomodoro_link {
                 plan_capture_with_pomodoro_link(
                     planner,

@@ -419,7 +419,7 @@ fn capture_authored_bullets_pomodoro_linked_capture_includes_children() {
             "# Dev\n",
             "## Tasks\n",
             "- [ ] #task Existing\n",
-            "- [*] #task Some foobar task. [created_at:: 2026-07-10T13:40] [created::2026-07-10] ^foobar\n",
+            "- [*] #task Some foobar task. [fresh:: 2026-07-10] [created_at:: 2026-07-10T13:40] [created::2026-07-10] ^foobar\n",
             "\t- first detail\n",
             "\t- second detail\n",
         )

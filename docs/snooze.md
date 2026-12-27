@@ -145,7 +145,10 @@ shifted line offsets after a Ready→Next stamp.
   targets (`event_task`, `blocked`, `done`, `cancelled`, `not_task`) and
   a missing Pomodoros section (`no_pomodoros`). Ready becomes Next via
   `plan_task_link` (and `[fresh::]` when that write changes the line);
-  Next and In Progress stay byte-identical. The first live dedicated
+  Next and In Progress are only
+  [confirmed for the day](freshness.md#today-links): lane, schedule and
+  keep count stay, and a second snooze that day changes nothing. A task in
+  a daily note stays byte-identical. The first live dedicated
   ledger link's notes become the snooze subtree; later dedicated
   duplicates keep those notes as a display bullet; only untimed entries
   this operation emptied are removed; running and closed recorded-time

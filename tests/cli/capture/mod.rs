@@ -175,6 +175,7 @@ mod task_toggle;
 mod template;
 mod template_expand;
 mod theme_warnings;
+mod today_links;
 mod took;
 mod took_offer;
 mod transfer;

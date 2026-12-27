@@ -2186,7 +2186,7 @@
     {
       "id": "RV29",
       "family": "placement",
-      "title": "pulled carry links after the owner's slot as Next with no freshness stamp",
+      "title": "pulled carry links after the owner's slot as Next, confirmed for the day",
       "input": {
         "base_case": "RV1",
         "today": "2026-11-22",
@@ -2241,7 +2241,7 @@
           }
         ],
         "notes_after": {
-          "Tasks.md": "- [ ] #task Ship the exporter ^export\n\t- [ ] Handles supported inputs\n\t\t- [ ] Handles Windows files\n\t\t\t- [ ] Preserves CRLF\n\t\t- [>] [[#^handles-empty-input|Handles empty input]]\n- [*] #task Handles empty input [created:: 2026-11-22] ^handles-empty-input\n\t- 🪢 **LINKED FROM:** [[#^export]] (💬 mentions)\n"
+          "Tasks.md": "- [ ] #task Ship the exporter ^export\n\t- [ ] Handles supported inputs\n\t\t- [ ] Handles Windows files\n\t\t\t- [ ] Preserves CRLF\n\t\t- [>] [[#^handles-empty-input|Handles empty input]]\n- [*] #task Handles empty input [fresh:: 2026-11-22] [created:: 2026-11-22] ^handles-empty-input\n\t- 🪢 **LINKED FROM:** [[#^export]] (💬 mentions)\n"
         }
       }
     },
@@ -2305,7 +2305,7 @@
           }
         ],
         "notes_after": {
-          "Tasks.md": "- [ ] #task Parent ^parent\n\t- [ ] Parent req\n\t- [ ] #task Child ^child\n\t\t- [>] [[#^child-req|Child req]]\n\t- [*] #task Child req [created:: 2026-11-22] ^child-req\n\t\t- 🪢 **LINKED FROM:** [[#^child]] (💬 mentions)\n"
+          "Tasks.md": "- [ ] #task Parent ^parent\n\t- [ ] Parent req\n\t- [ ] #task Child ^child\n\t\t- [>] [[#^child-req|Child req]]\n\t- [*] #task Child req [fresh:: 2026-11-22] [created:: 2026-11-22] ^child-req\n\t\t- 🪢 **LINKED FROM:** [[#^child]] (💬 mentions)\n"
         }
       }
     },
@@ -2368,7 +2368,7 @@
           }
         ],
         "notes_after": {
-          "Tasks.md": "- [ ] #task Ship the exporter ^export\n\t- [ ] Handles supported inputs\n\t\t- [ ] Handles Windows files\n\t\t\t- [ ] Preserves CRLF\n\t\t- [>] [[#^handles-empty-input|Handles empty input]]\n- [*] #task Handles empty input [created:: 2026-11-22] ^handles-empty-input\n\t- 🪢 **LINKED FROM:** [[#^export]] (💬 mentions)\n"
+          "Tasks.md": "- [ ] #task Ship the exporter ^export\n\t- [ ] Handles supported inputs\n\t\t- [ ] Handles Windows files\n\t\t\t- [ ] Preserves CRLF\n\t\t- [>] [[#^handles-empty-input|Handles empty input]]\n- [*] #task Handles empty input [fresh:: 2026-11-22] [created:: 2026-11-22] ^handles-empty-input\n\t- 🪢 **LINKED FROM:** [[#^export]] (💬 mentions)\n"
         }
       }
     },
@@ -2427,7 +2427,7 @@
           }
         ],
         "notes_after": {
-          "Tasks.md": "- [ ] #task Ship the exporter ^export\n\t- [ ] Handles supported inputs\n\t\t- [ ] Handles Windows files\n\t\t\t- [ ] Preserves CRLF\n\t\t- [>] [[#^handles-empty-input|Handles empty input]]\n- [*] #task Handles empty input [created:: 2026-11-22] ^handles-empty-input\n\t- 🪢 **LINKED FROM:** [[#^export]] (💬 mentions)\n"
+          "Tasks.md": "- [ ] #task Ship the exporter ^export\n\t- [ ] Handles supported inputs\n\t\t- [ ] Handles Windows files\n\t\t\t- [ ] Preserves CRLF\n\t\t- [>] [[#^handles-empty-input|Handles empty input]]\n- [*] #task Handles empty input [fresh:: 2026-11-22] [created:: 2026-11-22] ^handles-empty-input\n\t- 🪢 **LINKED FROM:** [[#^export]] (💬 mentions)\n"
         }
       }
     },
@@ -2508,7 +2508,7 @@
           }
         ],
         "notes_after": {
-          "Tasks.md": "- [ ] #task Ship the exporter ^export\n\t- [ ] Handles supported inputs\n\t\t- [ ] Handles Windows files\n\t\t\t- [>] [[#^preserves-crlf|Preserves CRLF]]\n\t\t- [>] [[#^handles-empty-input|Handles empty input]]\n- [*] #task Preserves CRLF [created:: 2026-11-22] ^preserves-crlf\n\t- 🪢 **LINKED FROM:** [[#^export]] (💬 mentions)\n- [*] #task Handles empty input [created:: 2026-11-22] ^handles-empty-input\n\t- 🪢 **LINKED FROM:** [[#^export]] (💬 mentions)\n"
+          "Tasks.md": "- [ ] #task Ship the exporter ^export\n\t- [ ] Handles supported inputs\n\t\t- [ ] Handles Windows files\n\t\t\t- [>] [[#^preserves-crlf|Preserves CRLF]]\n\t\t- [>] [[#^handles-empty-input|Handles empty input]]\n- [*] #task Preserves CRLF [fresh:: 2026-11-22] [created:: 2026-11-22] ^preserves-crlf\n\t- 🪢 **LINKED FROM:** [[#^export]] (💬 mentions)\n- [*] #task Handles empty input [fresh:: 2026-11-22] [created:: 2026-11-22] ^handles-empty-input\n\t- 🪢 **LINKED FROM:** [[#^export]] (💬 mentions)\n"
         }
       }
     },
@@ -2580,7 +2580,7 @@
           }
         ],
         "notes_after": {
-          "inbox.md": "## Tasks\n- [*] #task Carry this req [created:: 2026-11-22] ^carry-req\n\t- 🪢 **LINKED FROM:** [[2026/2026-11-22#^daily]] (💬 mentions)\n"
+          "inbox.md": "## Tasks\n- [*] #task Carry this req [fresh:: 2026-11-22] [created:: 2026-11-22] ^carry-req\n\t- 🪢 **LINKED FROM:** [[2026/2026-11-22#^daily]] (💬 mentions)\n"
         }
       }
     },

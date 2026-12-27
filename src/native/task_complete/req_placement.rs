@@ -6,9 +6,9 @@
 //! the shared closing target for a Pomodoro close, else the owner's slot
 //! anchor (or the root's, `inherit`), else the implicit destination, each
 //! passed through the same D7 type routing ordinary offers use. The task is
-//! raised to Next and is **never** freshness-stamped: it was born in this
-//! capture, so it gets no `[fresh::]`, `[unblocked::]`, or `[keeps::]`.
-//! Carry without pull-in leaves the task unlinked and Ready.
+//! raised to Next and confirmed for today: choosing pull-in is a pull by
+//! hand, so it gets `[fresh::]` though it was born in this capture.
+//! Carry without pull-in leaves the task unlinked, Ready, and unstamped.
 //!
 //! A pulled carry with no destination refuses the whole batch instead of
 //! silently downgrading to an unlinked carry. Placement is pure: it reads
@@ -38,6 +38,7 @@ use super::{
 use crate::native::{
     capture::line_spans,
     capture_task_toggle::set_task_line_status,
+    freshness::confirm_today_link,
     note_tasks::{self, BlockIdLookup, NoteTaskSettings},
     vault_links::NoteIndex,
 };
@@ -150,7 +151,7 @@ pub(crate) struct ReqLinkReport {
 pub(crate) struct ReqLinkPlan {
     /// The day text with every carried link inserted, when one was.
     pub(crate) day_text: Option<String>,
-    /// Changed created-task notes (status raised to Next), by path. When a
+    /// Changed created-task notes (raised to Next and stamped), by path. When a
     /// created task lives in the day file itself, its edit rides only in
     /// `day_text`.
     pub(crate) notes: BTreeMap<PathBuf, String>,
@@ -205,7 +206,7 @@ impl std::fmt::Display for ReqPlacementError {
 }
 
 /// Link every pulled carry at its owner's ordinary successor destination,
-/// raise it to Next, and never stamp freshness.
+/// raise it to Next, and confirm it for today.
 pub(crate) fn plan_req_links(
     input: &ReqLinkInput<'_>,
     pulled: &[ReqPulledTask],
@@ -240,11 +241,16 @@ pub(crate) fn plan_req_links(
             .ok_or_else(|| ReqPlacementError::Stale {
                 row_key: task.row_key.clone(),
             })?;
-        let (edited, status) =
-            raise_to_next(&current, &task.block_id, input.settings)
-                .ok_or_else(|| ReqPlacementError::Stale {
-                    row_key: task.row_key.clone(),
-                })?;
+        let (edited, status) = raise_to_next(
+            &current,
+            &task.path,
+            &task.block_id,
+            input.today,
+            input.settings,
+        )
+        .ok_or_else(|| ReqPlacementError::Stale {
+            row_key: task.row_key.clone(),
+        })?;
         previous.push(status);
         notes.insert(task.path.clone(), edited);
     }
@@ -425,11 +431,14 @@ fn default_destination(
     ))
 }
 
-/// Raise the task with `block_id` to Next in place. Returns the edited
-/// text and the task's previous status. No freshness field is written.
+/// Raise the task with `block_id` to Next in place and confirm it for
+/// `today`, also when it was already Next. Returns the edited text and the
+/// task's previous status.
 fn raise_to_next(
     contents: &str,
+    relative: &Path,
     block_id: &str,
+    today: NaiveDate,
     settings: &NoteTaskSettings,
 ) -> Option<(String, char)> {
     let scan = note_tasks::scan(contents, settings);
@@ -438,12 +447,10 @@ fn raise_to_next(
     };
     let previous = task.status_symbol;
     let next = successor_new_status(previous);
-    if next == previous {
-        return Some((contents.to_string(), previous));
-    }
     let spans = line_spans(contents);
     let span = spans.get(task.line_index)?;
-    let edited = set_task_line_status(span.text, next)?;
+    let raised = set_task_line_status(span.text, next)?;
+    let edited = confirm_today_link(&raised, relative, today);
     let start = match task.line_index {
         0 => 0,
         index => spans.get(index - 1)?.end,

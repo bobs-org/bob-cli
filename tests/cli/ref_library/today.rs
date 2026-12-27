@@ -298,7 +298,7 @@ fn dry_run_capture_object_matches_write_apart_from_dry_run() {
 }
 
 #[test]
-fn default_with_q_is_already_current() {
+fn default_with_q_is_already_current_and_confirms_once() {
     let day = concat!(
         "## Pomodoros\n",
         "- [ ] (**0900-0930**) — CURRENT\n",
@@ -312,20 +312,27 @@ fn default_with_q_is_already_current() {
         day,
     );
     let before_day = fs::read_to_string(&vault.day_file).expect("day");
-    let before_sase =
-        fs::read_to_string(vault.vault.join("sase.md")).expect("sase");
-    let (output, json) = run_today_json(&vault, &["attention"]);
-    assert_success(&output);
-    assert_eq!(json["capture"]["pomodoro_link_action"], "already_current");
-    assert_eq!(json["changed"], false);
-    assert_eq!(
-        fs::read_to_string(&vault.day_file).expect("day"),
-        before_day
-    );
-    assert_eq!(
-        fs::read_to_string(vault.vault.join("sase.md")).expect("sase"),
-        before_sase
-    );
+    // The link already stands, so the first run only confirms the task and
+    // the second finds nothing to write.
+    for changed in [true, false] {
+        let (output, json) = run_today_json(&vault, &["attention"]);
+        assert_success(&output);
+        assert_eq!(json["capture"]["pomodoro_link_action"], "already_current");
+        assert_eq!(json["capture"]["status_changed"], false, "{json}");
+        assert_eq!(json["changed"], changed);
+        assert_eq!(
+            fs::read_to_string(&vault.day_file).expect("day"),
+            before_day
+        );
+        let sase =
+            fs::read_to_string(vault.vault.join("sase.md")).expect("sase");
+        assert!(
+            sase.contains(
+                "- [*] #task #ref [[ref/papers/attention]] [type:: BUILD] [fresh:: 2026-10-16] ^ref-attention\n"
+            ),
+            "{sase}"
+        );
+    }
 }
 
 #[test]

@@ -17,8 +17,8 @@ owner refusal. The `writes` family (RV20–RV28) pins atomic carry/drop bytes, r
 created-task identities, and descendant moves without adding another commit
 path. The `placement` family (RV29–RV35) pins where a `carry_pulled` task
 links (slot, `inherit`, closing continuation, implicit fallback, daily
-owner via the inbox), its Next status with no freshness stamp, card-order
-links for several carries, and the no-destination refusal. The `jump`
+owner via the inbox), its Next status and freshness stamp, card-order links
+for several carries, and the no-destination refusal. The `jump`
 family (RV36–RV43) pins final landings for a pinned row: the created task
 for a carried row, the move-mapped line for a row carried with its
 ancestor, the requirement's own line after sibling carries, drop logs, a

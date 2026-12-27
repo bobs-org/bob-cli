@@ -739,7 +739,9 @@ fn pomodoro_notes_and_linked_tasks_place_child_sites() {
     let (batch, dev) =
         fixture.staged("Linked work @dev:linked-id\n- step %c", "dev.md");
     let expected = block(&[
-        &format!("- [*] #task Linked work {BORN} ^linked-id"),
+        &format!(
+            "- [*] #task Linked work [fresh:: 2026-07-15] {BORN} ^linked-id"
+        ),
         "\t- step",
         "\t\t- pasted",
     ]);

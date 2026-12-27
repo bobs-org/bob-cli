@@ -240,11 +240,22 @@ fn assert_offer_matches_authored(
         created["project_note"]["task_links"],
         "picked links report exactly like authored links"
     );
+    // Linking confirms: every task in the link report, and nothing else.
     for (path, contents) in offer.snapshot() {
-        assert!(
-            !contents.contains("[fresh::"),
-            "creation never stamps freshness: {path}\n{contents}"
-        );
+        let confirmed: Vec<&str> = contents
+            .lines()
+            .filter(|line| line.contains("[fresh::"))
+            .filter_map(|line| line.rsplit_once(" ^").map(|(_, id)| id))
+            .collect();
+        let linked: Vec<&str> = if path == "cash_goog_exit.md" {
+            offered_links
+                .iter()
+                .map(|link| link["block_id"].as_str().expect("linked ID"))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        assert_eq!(confirmed, linked, "{path}\n{contents}");
     }
     let note = &offer.snapshot()["cash_goog_exit.md"];
     assert!(!note.contains("REPLACE WITH TASK DESCRIPTION"), "{note}");
@@ -1122,10 +1133,12 @@ fn assert_each_single_pick_keeps_every_offer(draft: &str, duplicate: &str) {
                         minted_duplicates, picked_duplicates,
                         "only a picked duplicate mints an ID: {context}\n{note}"
                     );
-                    for (path, contents) in fixture.snapshot() {
-                        assert!(
-                            !contents.contains("[fresh::"),
-                            "creation never stamps: {path}\n{contents}"
+                    // Only the linked rows are confirmed.
+                    for line in note.lines() {
+                        assert_eq!(
+                            line.contains("[fresh::"),
+                            line.starts_with("- [*] #task "),
+                            "{context}\n{note}"
                         );
                     }
                 }

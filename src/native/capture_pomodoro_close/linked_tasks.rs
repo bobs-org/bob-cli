@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use chrono::{NaiveDateTime, Timelike};
+use chrono::{NaiveDate, NaiveDateTime, Timelike};
 
 use super::super::event_task::{
     clock_verdict, enrich_event_clocks, events_in_note, ClockReason,
@@ -280,6 +280,9 @@ struct ClosePlanner<'a, V> {
     settings: NoteTaskSettings,
     all_task_settings: NoteTaskSettings,
     date: String,
+    /// The day a worked WIP task is confirmed for: this ledger's own day
+    /// when the close happens on it, `None` for any other day's ledger.
+    confirms_on: Option<NaiveDate>,
     /// The witnessed close minute shared by every task this close
     /// completes; `None` writes the date alone. The close-field helper
     /// drops it when the ledger day is not the minute's day.
@@ -312,13 +315,12 @@ impl<'a, V: CloseVault> ClosePlanner<'a, V> {
         staged.insert(day_path.to_path_buf(), initial_ledger.contents.clone());
         let mut originals = BTreeMap::new();
         originals.insert(day_path.to_path_buf(), day_contents.to_string());
-        let date = day_path
+        let ledger_day = day_path
             .file_name()
             .and_then(|name| name.to_str())
             .and_then(pomodoro::parse_day_file_date)
-            .unwrap_or_else(|| now.date())
-            .format("%Y-%m-%d")
-            .to_string();
+            .unwrap_or_else(|| now.date());
+        let date = ledger_day.format("%Y-%m-%d").to_string();
         let work_log_stamp = capture_work_log::work_log_stamp(work_log_at);
         Self {
             vault,
@@ -326,6 +328,7 @@ impl<'a, V: CloseVault> ClosePlanner<'a, V> {
             settings,
             all_task_settings,
             date,
+            confirms_on: (ledger_day == now.date()).then_some(ledger_day),
             close_minute,
             work_log_stamp,
             staged,
@@ -657,13 +660,26 @@ impl<'a, V: CloseVault> ClosePlanner<'a, V> {
         let Some(task) = self.task_for_key(&key, false)? else {
             return Ok(());
         };
-        if !matches!(task.status_symbol, ' ' | '*') {
+        if !matches!(task.status_symbol, ' ' | '*' | '/') {
             return Ok(());
         }
         let Some(line) = line_text_at(&self.staged[&key.0], task.line_index)
         else {
             return Ok(());
         };
+        if task.status_symbol == '/' {
+            // Already WIP: working it confirms it and changes nothing
+            // else, so the row keeps reporting an unchanged status.
+            let relative =
+                key.0.strip_prefix(self.vault.bob_dir()).unwrap_or(&key.0);
+            if let Some(today) = self.confirms_on {
+                let confirmed = super::super::freshness::confirm_today_link(
+                    line, relative, today,
+                );
+                self.replace_task_line(&key, &task, confirmed)?;
+            }
+            return Ok(());
+        }
         let Some(updated) =
             capture_task_toggle::set_task_line_status(line, '/')
         else {

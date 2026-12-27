@@ -989,8 +989,8 @@ fn capture_task_toggle_links_unlinked_lanes_without_status_change() {
     assert_eq!(
         fs::read_to_string(&target).expect("read linked target"),
         concat!(
-            "- [*] #task Queued ^next\n",
-            "- [/] #task Busy ^busy\n",
+            "- [*] #task Queued [fresh:: 2026-07-10] ^next\n",
+            "- [/] #task Busy [fresh:: 2026-07-10] ^busy\n",
             "- [*] #task Waiting [fresh:: 2026-07-10] ^blocked\n",
         )
     );

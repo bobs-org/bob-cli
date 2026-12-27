@@ -14,7 +14,7 @@ use crate::native::capture_dependency_tasks::{
     has_hide_tag, has_prj_is_blocked_tag,
 };
 use crate::native::capture_task_toggle::set_task_line_status;
-use crate::native::freshness::placement::stamp_fresh;
+use crate::native::freshness::{confirm_today_link, stamp_fresh};
 use crate::native::note_tasks::{clean_description, stable_task_key};
 use crate::native::task_complete::{
     is_inbox_note, live_link_keys, OfferGroup, SuccessorSelection,
@@ -883,9 +883,10 @@ pub(super) fn plan_note_pull_item(
     }
 
     // Apply source edits for picks: status, mint, fresh stamp. Schedules,
-    // `[id::]`, and `[dependsOn::]` are untouched. Rows created by an
-    // earlier item of the same draft skip the fresh stamp because
-    // creation never stamps.
+    // `[id::]`, and `[dependsOn::]` are untouched. A pick pulls the task
+    // into Today, so it confirms a row an earlier item of this draft
+    // created just as it confirms an older one. A Ready row's promotion
+    // resets its keep count; a Next or WIP row keeps it.
     let mut edited_lines: Vec<String> =
         source_text.split('\n').map(str::to_string).collect();
     // Track final block IDs for reporting.
@@ -907,9 +908,11 @@ pub(super) fn plan_note_pull_item(
             updated.push_str(" ^");
             updated.push_str(&actual.block_id);
         }
-        if !offer.is_new {
-            updated = stamp_fresh(&updated, today).line;
-        }
+        updated = if new_status == offer.status {
+            confirm_today_link(&updated, &relative, today)
+        } else {
+            stamp_fresh(&updated, today).line
+        };
         if line.ends_with('\r') {
             updated.push('\r');
         }
@@ -1282,8 +1285,8 @@ struct FrozenNotePull {
     order_lane: u8,
     raw: String,
     /// True when the row was created by an earlier item of the same draft
-    /// (absent from the draft-start preimage). Such picks skip the fresh
-    /// stamp because creation never stamps.
+    /// (absent from the draft-start preimage). Reporting only: a picked
+    /// row is confirmed whether or not this draft created it.
     is_new: bool,
     /// Settled duplicate ordinal among still-ID-less rows after picks
     /// mint, for the batch net pass to resolve ID-less rows without
@@ -1884,6 +1887,36 @@ mod tests {
         assert!(staged_day.contains("[[sase#^ship-renderer]]"));
         assert!(staged_day.contains("[[sase#^readme-badges]]"));
         assert!(staged_day.contains(&format!("[[sase#^{}]]", ready.block_id)));
+    }
+
+    // NP2: a pick that leaves the lane alone keeps the keep count and the
+    // review interval, even when it mints the block ID. A Ready pick starts
+    // its Next streak over.
+    #[test]
+    fn np2_picks_keep_counts_unless_the_lane_changes() {
+        let source = concat!(
+            "- [/] #task Ship it [fresh:: 2026-09-01] [keeps:: 1] ^ship\n",
+            "- [*] #task Wire it [fresh:: 2026-09-01] [keeps:: 2] [refresh:: 9] [unblocked:: 2026-09-10]\n",
+            "- [ ] #task Write it [fresh:: 2026-09-01] [keeps:: 3] ^write\n",
+        );
+        let mut harness = vault_harness(
+            &[("sase.md", source)],
+            Some(FIX_DAY),
+            SuccessorSelection::All,
+        );
+        let planned = plan(&mut harness).expect("NP2 plans");
+        let minted = &summary(&planned).successors[1].block_id;
+        assert_eq!(
+            staged(&harness, "sase.md").expect("source staged"),
+            format!(
+                concat!(
+                    "- [/] #task Ship it [fresh:: 2026-09-20] [keeps:: 1] ^ship\n",
+                    "- [*] #task Wire it [fresh:: 2026-09-20] [refresh:: 9] [keeps:: 2] ^{}\n",
+                    "- [*] #task Write it [fresh:: 2026-09-20] ^write\n",
+                ),
+                minted
+            )
+        );
     }
 
     // NP3: a live Task Link under today's open Pomodoros folds the row as
@@ -2650,9 +2683,9 @@ mod tests {
     }
 
     // NP17: an earlier creation makes its task offerable; picking it
-    // does not stamp fresh.
+    // confirms it like any other pick.
     #[test]
-    fn np17_same_draft_creation_offered_without_fresh_stamp() {
+    fn np17_same_draft_creation_offered_and_stamped_when_picked() {
         let mut vault = batch_vault(
             &[("sase.md", "- [ ] #task Old ^old\n")],
             Some(FIX_DAY),
@@ -2683,20 +2716,22 @@ mod tests {
             .find(|file| file.target.ends_with("sase.md"))
             .map(|file| file.updated_target.clone())
             .unwrap_or_default();
-        // The created row was picked but carries no fresh stamp.
+        // The created row was picked, so it is confirmed for today.
         let created_lines: Vec<&str> = staged_source
             .lines()
             .filter(|line| line.contains("Write docs"))
             .collect();
         assert_eq!(created_lines.len(), 1, "{staged_source}");
         assert!(
-            !created_lines[0].contains("[fresh::"),
-            "created pick must not stamp: {}",
+            created_lines[0]
+                .starts_with("- [*] #task Write docs [fresh:: 2026-09-20] "),
+            "created pick must stamp: {}",
             created_lines[0]
         );
         // The old row was picked and is stamped.
         assert!(
-            staged_source.contains("[fresh:: 2026-09-20]"),
+            staged_source
+                .contains("- [*] #task Old [fresh:: 2026-09-20] ^old\n"),
             "{staged_source}"
         );
     }

@@ -260,8 +260,10 @@ not_read, and a real capture refuses. Saved clips still file under --no-clip. Cl
 or attachment files are changed.\n\n\
 Use '@<route>:<block-id>' in the same leading or trailing position to create \
 a next-status task and link it from today's Pomodoro ledger. The routed task \
-renders as '- [*] #task <body> [created::YYYY-MM-DD] ^<block-id>' when \
-unscheduled, or '[?]' with any scheduled property before the final block ID. \
+renders as '- [*] #task <body> [fresh:: YYYY-MM-DD] [created::YYYY-MM-DD] \
+^<block-id>' when unscheduled, or '[?]' with any scheduled property before the \
+final block ID. The 'fresh' stamp confirms the task for the day, so the review \
+walk leaves it alone until tomorrow. \
 An optional '#<pomodoro>' slug, as in '@<route>:<block-id>#<pomodoro>', \
 first targets a named open Pomodoro instead of the implicit current-or-future \
 choice; whole-slug matches beat earlier prefix matches, and a typed '#' with \
@@ -299,7 +301,8 @@ existing task into today's Pomodoro ledger instead of creating one, as in \
 The marker must be the entire item: no body text, authored children, '%c', \
 '%f', '%s', '%p', '%o:<tag>', or forced destination flags. Ready and Blocked tasks \
 become Next (a valid future schedule is retired with a pull-forward log \
-entry); Next and In Progress tasks keep their status. With '#<pomodoro>' \
+entry); Next and In Progress tasks keep their status. Either way the task is \
+confirmed for the day with '[fresh:: YYYY-MM-DD]'. With '#<pomodoro>' \
 the link moves to that named entry (creating it when needed); without a \
 name an already-queued task stays in its Pomodoro and '=<X>' starts that \
 entry and moves it to the front of the queue, otherwise the task's type places the started entry (the first untimed open entry it picks, or a created started `— T` entry). The \

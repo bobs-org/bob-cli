@@ -97,7 +97,7 @@ bob query --tasks '' --format markdown
 ```
 
 The task lands in `mac_inbox.md` with a created date and `^outline` block ID.
-New tasks have no freshness stamp: they await human confirmation. Use a unique
+An unlinked new task has no freshness stamp: it awaits your confirmation. Use a unique
 ID for each task in a note. Reusing this creation command does not edit the
 existing task; a duplicate requested ID is an error.
 

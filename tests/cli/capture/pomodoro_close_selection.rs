@@ -879,7 +879,8 @@ fn capture_pomodoro_close_selection_link_forms() {
     );
 
     // `^bob:capture-stop=x!1`: already current, completing it matches the
-    // `x!1` post-images byte for byte.
+    // `x!1` post-images byte for byte, except that the explicit link
+    // confirmed the task first.
     let (_temp, vault, day_file) = close_worked_vault("bob-cli-close-sel-lc");
     let json = run_close_json(
         &vault,
@@ -900,8 +901,9 @@ fn capture_pomodoro_close_selection_link_forms() {
         day_after,
         fs::read_to_string(&plain_day).expect("plain day")
     );
+    assert_eq!(bob_after.matches("[fresh::").count(), 1, "{bob_after}");
     assert_eq!(
-        bob_after,
+        bob_after.replacen(" [fresh:: 2026-09-28]", "", 1),
         fs::read_to_string(plain_vault.join("bob.md")).expect("plain bob")
     );
     assert_eq!(
@@ -972,9 +974,10 @@ fn capture_pomodoro_close_selection_link_forms() {
         )
     );
     let bob_after = fs::read_to_string(vault.join("bob.md")).expect("bob");
-    // The new task is created Next and deferred, so it is never started.
+    // The new task is created Next and deferred, so it is never started;
+    // the link alone confirms it.
     assert!(bob_after.contains(
-        "- [*] #task Draft docs [created_at:: 2026-09-28T09:37] [created::2026-09-28] ^draft-docs\n"
+        "- [*] #task Draft docs [fresh:: 2026-09-28] [created_at:: 2026-09-28T09:37] [created::2026-09-28] ^draft-docs\n"
     ));
     assert!(bob_after.contains(
         "- [*] #task Add support for `x` syntax! [created::2026-09-26] ^capture-stop\n"

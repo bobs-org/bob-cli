@@ -552,8 +552,7 @@ source task or live link to take over, so picks are placed by task type or
 offered (a blocked project, `[?]` rows, and the `^prj` are never offered or
 linked, and `#hide` and explicit ` :` rows fold into counts); nothing links
 without an explicit pick (`-p`), and a pick is written exactly like an authored
-` :<id>` bullet. Unlike an existing task picked from a Done gesture or nav
-promotion, a task the same capture creates is **not** stamped fresh. See
+` :<id>` bullet, stamped fresh. See
 [Offer a new project's tasks](capture.md#offer-a-new-projects-tasks).
 
 In the `<ctrl+=>` child

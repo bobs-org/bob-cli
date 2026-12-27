@@ -143,7 +143,8 @@ Blocked), then **T is offered once**.
   field (S's key) to the offer entry. Pickers, the Mac Pull-In card, and
   capture's `-p/--pull-in` therefore need no new group.
 - A pick links T and applies the existing pick semantics: it raises T to Next
-  and stamps it fresh. Bob never auto-links.
+  and stamps it fresh, whether T already existed or the same item created it.
+  Bob never auto-links.
 
 ## 4. Containers and the strict section resolver
 
@@ -762,13 +763,13 @@ The acceptance and earlier-phase test names for these vectors are:
 | ID | Test |
 | --- | --- |
 | MI1–MI2 | `merge_in_creates_target_and_appends_sources_after_authored_notes` |
-| MI3 | `merge_in_bytes_match_the_equivalent_two_item_transfer`, `merge_in_equivalence_covers_same_note_drawers_and_configured_labels`, `selected_merge_in_offer_matches_two_item_transfer_without_freshness`, `merge_in_selected_and_unselected_offer_bytes_match_transfer` |
+| MI3 | `merge_in_bytes_match_the_equivalent_two_item_transfer`, `merge_in_equivalence_covers_same_note_drawers_and_configured_labels`, `selected_merge_in_offer_matches_two_item_transfer_and_stamps_target`, `merge_in_selected_and_unselected_offer_bytes_match_transfer` |
 | MI4 | `merge_in_same_note_anchor_collision_repairs_payload_and_inbound_link`, `merge_in_equivalence_covers_same_note_drawers_and_configured_labels`, `transfer_merge_origins_cover_renamed_anchors_and_drawers` (shared merge engine; copies strip anchors) |
 | MI5 | `merge_in_repoints_shared_dependents_and_cycle_refusal_is_atomic`, `transfer_merge_refusals_are_atomic_and_coded`, `structural_refusals_cover_nested_open_tasks_and_destination_relationships`, `mg5_shared_dependent_dedups_to_one_target_link` |
 | MI6 | `merge_in_source_refusal_matrix_is_atomic`, `merge_in_invalid_second_source_refuses_without_writes`, `canonical_duplicate_sources_refuse_without_writes`, `source_identity_and_task_structure_refusals_are_specific` |
 | MI7 | `execution_needs_new_task_for_existing_destination`, `execution_needs_new_task_for_empty_left`, `editor_needs_new_task_carries_use_rewrite` |
 | MI8 | `valid_merge_in_claims_two_sources_in_order`, `terminal_arrow_is_incomplete`, `bare_route_and_plus_are_incomplete`, `prose_comparisons_stay_unclaimed`, `later_real_clause_claims_after_prose_arrow`, `glued_arrows_claim_spacing_error`, `glued_non_sources_stay_prose`, `duplicate_sources_refuse`, `source_marker_and_suffix_reuse_transfer_codes`, `extra_text_has_move_before_rewrite`, `second_arrow_is_extra_text`, `utf8_and_bulk_offsets_are_absolute` |
-| MI9 | `merge_in_suppresses_offers_for_blocked_and_already_linked_targets`, `merge_in_dry_run_matches_commit_and_reconcile_is_a_noop`, `selected_merge_in_offer_matches_two_item_transfer_without_freshness`, `transfer_merge_draft_global_picks_and_duplicate_offers` |
+| MI9 | `merge_in_suppresses_offers_for_blocked_and_already_linked_targets`, `merge_in_dry_run_matches_commit_and_reconcile_is_a_noop`, `selected_merge_in_offer_matches_two_item_transfer_and_stamps_target`, `transfer_merge_draft_global_picks_and_duplicate_offers` |
 | MI10 | `merge_in_empty_label_config_still_merges_with_fallback_label` |
 | MI11 | `automatic_id_retry_refuses_closed_source_without_a_second_target`, `explicit_id_retry_collision_refuses_without_writes` |
 | MI12 | `merge_in_invalid_second_source_refuses_without_writes`, `later_merge_in_failure_rolls_back_the_earlier_new_task`, `merge_in_new_target_rolls_back_real_staged_files_on_source_replace_failure` |

@@ -146,9 +146,10 @@ pub(crate) fn stamp_fresh(line: &str, date: NaiveDate) -> Stamp {
 /// Stamp `line` with `date` while preserving the valid `keeps`
 /// semantic value.
 ///
-/// This is the private preserve-mode primitive for the cutover seed
-/// only (`seed.rs::stamp_change`): the seed must never turn into a
-/// resetter when the default stamp clears keeps. The preserved count
+/// Two callers confirm a task without answering its decay question: the
+/// cutover seed (`seed.rs::stamp_change`) and a Today link that leaves a
+/// Next or WIP task's lane alone (`today_link.rs`). Neither may turn into
+/// a resetter when the default stamp clears keeps. The preserved count
 /// is canonicalized (first valid value, re-emitted in canonical
 /// position and order); absent or invalid stays omitted. Like every
 /// stamp, preserve mode still clears `[unblocked::]`.
@@ -187,7 +188,7 @@ enum RefreshEdit {
 }
 
 /// What a stamp does with `keeps`: generic stamps clear it;
-/// only the seed preserve-mode keeps the valid semantic value.
+/// only preserve mode keeps the valid semantic value.
 #[derive(Debug, Clone, Copy)]
 enum KeepsEdit {
     Clear,

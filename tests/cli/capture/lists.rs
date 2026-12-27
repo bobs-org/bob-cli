@@ -198,7 +198,7 @@ fn capture_list_worked_example_writes_both_files_byte_for_byte() {
             "## Tasks\n",
             "\n",
             "- [ ] #task Existing thing [created::2026-10-01] ^existing\n",
-            "- [*] #task Fix flaky gkeep test [created_at:: 2026-11-02T10:00] [created::2026-11-02] ^fix-flaky-gkeep\n",
+            "- [*] #task Fix flaky gkeep test [fresh:: 2026-11-02] [created_at:: 2026-11-02T10:00] [created::2026-11-02] ^fix-flaky-gkeep\n",
             "\t- repro on CI first\n",
             "- [?] #task Write release notes [created_at:: 2026-11-02T10:00] [created::2026-11-02] [scheduled::2026-11-04] ^release-notes\n",
             "- [ ] #task Ping Alice about the cutover [created_at:: 2026-11-02T10:00] [created::2026-11-02]\n",

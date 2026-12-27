@@ -61,10 +61,11 @@ A missing stamp — not `created` — means new. `bob gkeep pull` sets
 (`src/native/gkeep/render.rs`), so `created` records when the thought
 was first captured elsewhere, not when Bryan first saw it in the
 vault. Every new capture therefore arrives without `fresh` and is due
-as NEW until a human confirms it — except a human `%f` / `%f0` capture,
-which stamps `[fresh:: today]` at birth through `stamp_fresh` as the last
-line transformation, and a new-task `%z` snooze, which stamps like any
-link. Creation and automation otherwise never stamp.
+as NEW until a human confirms it. Three kinds of birth confirm: a human
+`%f` / `%f0` capture, a new-task `%z` snooze, and a new task linked into
+today's Pomodoros ([Pulling a task into Today](#today-links)). Each stamps
+`[fresh:: today]` through `stamp_fresh` as the last line transformation.
+Creation and automation otherwise never stamp.
 
 ## 2. Fields, overrides, and config
 
@@ -212,6 +213,8 @@ falls back to the uncounted old stamper. The event table:
   preserve the streak. Early and Today-linked WIP/Next keeps stamp quietly
   with an "early · not counted" notice: no prompt and no Rotten Log entry.
 - A repeated same-day keep preserves the streak and is byte-identical.
+- Pulling an unchanged Next or WIP task into Today, or working it there,
+  stamps uncounted and preserves the streak ([below](#today-links)).
 - Every other supported human stamp clears the streak, even same-day.
 - Close/cancel preserves the streak on the closed line.
 - Automation, randomize, and seed neither increment nor reset.
@@ -245,6 +248,9 @@ What Rust guarantees today:
   primitive, so the cutover never silently resets a streak;
 - capture's existing `stamp_fresh` consumers clear `keeps` through
   the same default;
+- a link that leaves a Next or WIP task's lane and schedule alone stamps
+  through `confirm_today_link`, which keeps `keeps` and `refresh`, clears
+  `unblocked`, and never increments;
 - reconcile lane raises (`MarkNext`, `MarkInProgress`,
   `Unblock(Next|InProgress)`) strip `keeps` through `clear_keeps`;
   `Unblock(Ready)` preserves the streak.
@@ -804,18 +810,59 @@ today on a canonical line is a no-op.
 | ---------------------- | ------ | ------------ |
 | bob-navigation-hotkeys — reverse Blocks stage | Ctrl+Shift+Alt+B, Task Card ⇧B, the palette command, the BLOCKS-line entries, and the BLOCKS chip × all use one writer and stamp each changed dependent T once when its Depends-On line changes, on add and remove, including counted and Task Link gestures | Source N's target-id, lane, and BLOCKS edits, including a minted id and generated mirror; N is never stamped |
 | bob-navigation-hotkeys | Alt+F and Ctrl+Alt+F stamp through `api.freshness.keepLine` (counted only under exact eligibility); Alt+N commit and release; the Task Card (`Space`; `1`–`4`, `0`, Enter/Schedule, `b`, `f`, `x`, Ctrl+D; Ctrl+Shift+B is the same card route as `b`) and the stages its actions open, in single, counted and Task Link mode; each open task moved by Ctrl+Shift+M; routed moves stamp like a Ctrl+Shift+M move; the Ctrl+Enter recommended roll and decay; decision-card outcomes write through the existing writers (Step and level picks through the priority or lane writer, Stay/Reword through freshness stamp writers, Less often through set-refresh, Drop through the cancel writer plus Rotten Log) | the cancel row (including the decay cancel), a task that Ctrl+Shift+M files as a note or merges, create-project-note-from-task, the `!` transclusion toggle (a pure toggle that never rewrites a task line) |
-| task-status-cycler     | Alt+[ / Alt+] (including counted and transcluded targets) when the result is an open status, including leaving Blocked by hand; Ctrl+Enter reopening a done task; **picked successor offers** on a Done close (Ctrl+Enter / Alt+] into Done), which stamp like Ctrl+Shift+Enter | closing the completed task itself (done or cancelled), unpicked recoveries, cancelled closes, Ctrl+Shift+] bullet → `#task` (that is creation), the dependency-ID normalizer, `recoverBlockedDependents` |
-| block-id-prompt        | Ctrl+Shift+Enter and `^^` when they rewrite the task line (Ready/Blocked → Next, a new block ID) | unlink, Task Link removal, Ctrl+6 rename |
-| `bob capture`          | human `%f` / `%f0` birth stamps on the one created task (plus new-task `%z` snooze, which stamps like a link); dependency drop on an existing dependent; `plan_task_link` (the link direction of `@route+id!`, Ensure Next, solo `@route:id` / `^route:id`, link-then-close), the `x` rows that set `[/]`, an `&note:id` dependency capture that edits an existing open dependent (its Depends-On line, derived fields, or Blocked status), a `*note:id` capture that edits T (its Depends-On line, derived fields, or Blocked status), **picked `--pull-in` successor offers** (same stamp as a manual link); each open task an `--inbox-route` answer moves; each open task a project-note capture move bullet or `- ^^` pick moves (same stamp as Ctrl+Shift+M) | other new tasks on any route (including new tasks with `&` or `*` modifiers), `x` complete of the closed task itself, unpicked successor recoveries, unlink, start rows, sub-bullets, prerequisite target-ID and lane promotion edits, an existing owner's target-ID and lane edits under `*`, an unchanged repeat `&` or `*` |
+| task-status-cycler     | Alt+[ / Alt+] (including counted and transcluded targets) when the result is an open status, including leaving Blocked by hand; Ctrl+Enter reopening a done task; **picked successor offers** on a Done close (Ctrl+Enter / Alt+] into Done), which stamp like a lane-raising link; each task worked in today's Pomodoro when Ctrl+Enter closes it; a carried requirement pulled into Today | closing the completed task itself (done or cancelled), unpicked recoveries, cancelled closes, Ctrl+Shift+] bullet → `#task` (that is creation), the dependency-ID normalizer, `recoverBlockedDependents` |
+| block-id-prompt        | Ctrl+Shift+Enter, `^^` and `((` into [today's open Pomodoros](#today-links), and any other day's link that rewrites the task line (Ready/Blocked → Next, a new block ID) | unlink, Task Link removal, Ctrl+6 rename |
+| `bob capture`          | human `%f` / `%f0` birth stamps on the one created task (plus new-task `%z` snooze, which stamps like a link); dependency drop on an existing dependent; [a link into Today](#today-links) (the link direction of `@route+id!`, Ensure Next, solo `@route:id` / `^route:id`, link-then-close, `x=` for earlier today) and a new task born with one; every task worked when `x` closes today's Pomodoro; a carried requirement pulled into Today; an `&note:id` dependency capture that edits an existing open dependent (its Depends-On line, derived fields, or Blocked status), a `*note:id` capture that edits T (its Depends-On line, derived fields, or Blocked status), **picked `--pull-in` offers**, including a task created earlier in the same draft; each open task an `--inbox-route` answer moves; each open task a project-note capture move bullet or `- ^^` pick moves (same stamp as Ctrl+Shift+M) | other new tasks on any route (including new tasks with `&` or `*` modifiers that end up unlinked), `x` complete of the closed task itself, unpicked successor recoveries, unlink, start rows, sub-bullets, prerequisite target-ID and lane promotion edits, an existing owner's target-ID and lane edits under `*`, an unchanged repeat `&` or `*` |
 | Automation             | — | hooks, `projects sync`, `task reroll`, `task move`, `gkeep pull`, `gmail sync`, `gmail send`, `ref`, `task archive`, `nightly`, `vault-sync`, `capture-task-id` |
 | `bob freshness seed`   | the one-time cutover (a documented exception) | — |
 | Hand editing           | — | not monitored; edit, then press Alt+F |
 
+### Pulling a task into Today {#today-links}
+
+Putting a task in today's plan by hand answers the review question, so it
+confirms the task: `]s` leaves it alone for the rest of the day, even after
+the Pomodoro closes or the link is removed. It is due again tomorrow on its
+usual lane interval.
+
+| Gesture | Confirms |
+| --- | --- |
+| Link into one of today's open Pomodoros (`@route:id`, `^route:id`, `@route+id`, `@route+id!`, a picked offer, `bob ref today`, Ctrl+Shift+Enter, `^^`, `((`) | The task, even when it is already Next or WIP or the link already exists |
+| Create a task linked there (`@route:id` with a body, a ` :id` list or project-note bullet, `<`, a picked `@route:id@` offer) | The new task |
+| Record a task as worked earlier today (`x=`), or link and close it (`=x`) | The task |
+| Work a linked task, then close today's Pomodoro (`x`, Ctrl+Enter) | Each worked task, including one that is already WIP |
+| Pull a carried requirement into Today while closing its owner | The new task |
+| Move a link from a closed Pomodoro into an open one today (Ctrl+Shift+M) | The task |
+| Snooze a Next or WIP task for later today | The task |
+
+- **What a confirmation changes.** When the task's lane, schedule and
+  dependencies stay as they are, only the stamp is written: `[keeps::]` and
+  `[refresh::]` stay, `[unblocked::]` goes, and the count never rises.
+  Giving the task a block ID or a type does not count as a change here. A
+  link that raises the lane, retires a schedule or drops a dependency is a
+  generic stamp and clears `[keeps::]`, and so is a successor picked while
+  completing a task.
+- **What confirms nothing.** A link the guard refuses, a Blocked task that
+  only gains a history link, an unpicked offer, a deferred (`#`), embedded,
+  struck or prose link, an unlink, a reshuffle between open Pomodoros, and a
+  link in another day's note that leaves the lane alone. A close that drops, defers or completes a
+  task neither grants nor removes a stamp.
+- **Bob's own links confirm nothing.** Calendar sync, a woken snooze,
+  reconcile, and agent claims write no stamp.
+- **Daily notes and recurring tasks.** This rule adds no stamp to a task
+  that lives in a daily note, such as an Event Task, and recurring tasks are
+  never stamped.
+- **Older plugins.** Obsidian writes an uncounted stamp through
+  `api.freshness.keepLine`. Without it the gesture still links, unstamped.
+
+The conformance vectors are `tests/fixtures/today_links/vectors.json`, run by
+`tests/cli/capture/today_links.rs` and by the plugins against the same file.
+
 Deferrals: scheduling a task into the future stamps it, and it becomes
 Blocked. When it returns it is RESURFACED. Automatic Blocked → Ready
 returns never stamp: `[unblocked::]` is a freshness input, not a stamp.
-A **picked successor offer** stamps like a manual link (Ctrl+Shift+Enter):
-`[fresh:: today]`, clearing `[unblocked::]` and `[keeps::]`. Unpicked
+A **picked successor offer** stamps `[fresh:: today]`, clearing
+`[unblocked::]` and `[keeps::]`, whether the task already existed or was
+created in the same draft. Unpicked
 recoveries keep the WRITE rule below and never stamp. Automation
 (hooks, sync, reroll, archive, Gmail watch) still never stamps.
 
@@ -1173,7 +1220,7 @@ an invalid `freshness:` block or a non-Dataview task format.
 | Surface | Phase |
 | ------- | ----- |
 | bob freshness | fresh-cli: schema 18 tiered walk with checklist stages PRE → GMAIL → NEW → PROJECTS → REVIEW → PENDING → NEXT → RECURRING → TICKLER → ROTTEN → POST; due email tasks in GMAIL; due tasks with a waiting agent in REVIEW; ordinary reference freshness, project cadence for ^prj, recurring occurrences, PRE/POST checklists, per-rung decay limits, lane `decide`, and `[unblocked::]` ticklers. |
-| `bob capture` | capture-stamps (landed: plan_task_link + `x` close stamp via `stamp_fresh`; existing-dependent `&` dependency stamp via the same helper; a `*` edit to T stamps T the same way; human `%f` / `%f0` birth stamps plus new-task `%z` stamps; capture otherwise never stamps trackers, an ordinary new N, or an existing owner's target-ID and lane edits) |
+| `bob capture` | capture-stamps (landed: plan_task_link + `x` close stamp via `stamp_fresh`; existing-dependent `&` dependency stamp via the same helper; a `*` edit to T stamps T the same way; human `%f` / `%f0` birth stamps plus new-task `%z` stamps; [links into Today](#today-links), existing or new; capture otherwise never stamps trackers, an unlinked new N, or an existing owner's target-ID and lane edits) |
 | bob-ledger-tools | ledger-freshness (landed: api v3 `api.freshness` + status bar in 1.8.0; tracking review under namespace v6 with the `trackerReview` capability; walker footer (review `s` panel with additive `reviewEntryView` and the compact `api.quickRoll` preview in its hint slot, plus lane `w` and links `n` panels)) |
 | bob-navigation-hotkeys | nav-review, nav-stamps (landed: Alt+N + Ctrl+Shift+P/Ctrl+Shift+M/! stamping + refresh row in 1.44.0; PROJECTS tier walk with `trackerReview` capability and legacy v3/v4 fallback; `]s` landing notices append the Alt+P recommended-roll preview; additive `api.quickRoll` v1) |
 | task-status-cycler | cycler-link-stamps (landed: Alt+[/Alt+] + Ctrl+Enter reopen stamping in 1.18.0) |

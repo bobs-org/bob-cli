@@ -13,7 +13,9 @@ pub(crate) mod placement;
 pub(crate) mod scan;
 pub(crate) mod seed;
 pub(crate) mod state;
+pub(crate) mod today_link;
 #[cfg(test)]
 mod vector_vault;
 
 pub(crate) use placement::stamp_fresh;
+pub(crate) use today_link::confirm_today_link;

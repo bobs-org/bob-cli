@@ -49,23 +49,13 @@ struct SourceState {
 }
 
 /// Compose payload, dependency retirement, cancellation recovery, and a
-/// single ledger offer into one all-or-nothing postimage set.
+/// single ledger offer into one all-or-nothing postimage set. A picked
+/// target is linked into Today, so it is stamped fresh even when the same
+/// draft created it.
 pub(crate) fn plan_task_merge(
     snapshot: &VaultSnapshot,
     request: &MergeRequest,
     context: &MergeContext<'_>,
-) -> Result<MergePlan, MergeError> {
-    plan_task_merge_with_selected_freshness(snapshot, request, context, true)
-}
-
-/// Plan a merge while controlling whether a picked target gets a freshness
-/// stamp. Capture passes false for tasks born in the same draft: confirming a
-/// task at birth does not create a freshness review record.
-pub(crate) fn plan_task_merge_with_selected_freshness(
-    snapshot: &VaultSnapshot,
-    request: &MergeRequest,
-    context: &MergeContext<'_>,
-    stamp_selected_target_fresh: bool,
 ) -> Result<MergePlan, MergeError> {
     if request.sources.is_empty() {
         return Err(MergeError::new(
@@ -303,12 +293,7 @@ pub(crate) fn plan_task_merge_with_selected_freshness(
                     merged_from: Some(task_key(&source.located, context)),
                 };
                 if selected {
-                    apply_picked_target(
-                        &mut staged,
-                        target_identity,
-                        context,
-                        stamp_selected_target_fresh,
-                    )?;
+                    apply_picked_target(&mut staged, target_identity, context)?;
                     let day_text = staged
                         .get(&context.daily_path)
                         .or(prune.content.as_ref())
@@ -660,7 +645,6 @@ fn apply_picked_target(
     staged: &mut BTreeMap<PathBuf, String>,
     identity: &(PathBuf, String),
     context: &MergeContext<'_>,
-    stamp_target_freshness: bool,
 ) -> Result<(), MergeError> {
     let located = resolve_identity(staged, identity, context)?;
     let contents = staged.get(&identity.0).cloned().ok_or_else(|| {
@@ -688,10 +672,8 @@ fn apply_picked_target(
     };
     let body = line.strip_suffix(ending).unwrap_or(line).to_string();
     let status = successors::successor_new_status(located.task.status_symbol);
-    let mut updated = set_task_line_status(&body, status).unwrap_or(body);
-    if stamp_target_freshness {
-        updated = stamp_fresh(&updated, context.today).line;
-    }
+    let updated = set_task_line_status(&body, status).unwrap_or(body);
+    let mut updated = stamp_fresh(&updated, context.today).line;
     updated.push_str(ending);
     *line = updated;
     staged.insert(identity.0.clone(), lines.concat());

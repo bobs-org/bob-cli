@@ -22,8 +22,10 @@ use crate::native::{
         plan_task_link, pomodoro_child_indentation, reindent_subtree,
         SubtreeInsert,
     },
+    freshness::confirm_today_link,
     pomodoro,
     pomodoro_themes::routing::{self, PlaceEntry, PlaceInput, PlaceOutcome},
+    task_complete::tree::{line_text_at, replace_line},
     task_dependencies::block_link_spans,
     task_status_hooks,
 };
@@ -252,6 +254,7 @@ pub(crate) fn plan_add(input: &AddInput<'_>) -> Result<AddPlan, AddRefusal> {
         };
         let Some(plan) = plan_task_link(
             source,
+            &input.task.path,
             input.task.line_index,
             input.clock.date,
             &clock_stamp(input.clock),
@@ -264,6 +267,13 @@ pub(crate) fn plan_add(input: &AddInput<'_>) -> Result<AddPlan, AddRefusal> {
         } else {
             task_contents = plan.content;
         }
+    } else if !same {
+        // Next or WIP: snoozing confirms the task for the day and changes
+        // nothing else. The link planner could retire a schedule here, so
+        // only the stamp runs. A task in the daily note takes no stamp.
+        let confirmed = confirm_task_line(input);
+        task_unchanged = confirmed == task_contents;
+        task_contents = confirmed;
     }
 
     let (notes, after_consume) = consume_live_links(
@@ -298,6 +308,19 @@ pub(crate) fn plan_add(input: &AddInput<'_>) -> Result<AddPlan, AddRefusal> {
         files,
         task_unchanged,
     })
+}
+
+/// The task note with a Next or WIP task's own line confirmed for today.
+fn confirm_task_line(input: &AddInput<'_>) -> String {
+    let contents = &input.task.contents;
+    line_text_at(contents, input.task.line_index)
+        .map(|line| {
+            confirm_today_link(line, &input.task.path, input.clock.date)
+        })
+        .and_then(|confirmed| {
+            replace_line(contents, input.task.line_index, &confirmed)
+        })
+        .unwrap_or_else(|| contents.clone())
 }
 
 /// Drop every unstruck active row for `identity`. History stays.

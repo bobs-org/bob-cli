@@ -1,0 +1,281 @@
+{
+  "schema_version": 1,
+  "contract": "docs/freshness.md section 2a: linking a task into today's open Pomodoros by hand, or working it there, confirms it for the day.",
+  "date": "2026-11-25",
+  "now": "10:00",
+  "day_path": "2026/20261125.md",
+  "gestures": {
+    "toggle": "Toggle the task's Today link: @note+id! or Ctrl+Shift+Enter.",
+    "retype": "Toggle the link on and set the task's type to `type`.",
+    "ensure": "Make sure the link is in place: @note+id. Obsidian has no such gesture.",
+    "mint": "Link a task that has no block ID yet; `block_id` is the ID it gets.",
+    "work": "Close the running Pomodoro with its links worked: x* or Ctrl+Enter. Ctrl+Enter also carries the links into a new Pomodoro, so `day_after` differs."
+  },
+  "cases": [
+    {
+      "id": "TL1",
+      "title": "linking a Ready task with a keep count raises it and resets the count",
+      "runners": [
+        "rust",
+        "js"
+      ],
+      "gesture": "toggle",
+      "note": "cash.md",
+      "block_id": "t",
+      "notes": {
+        "cash.md": "- [ ] #task Work [fresh:: 2026-11-20] [keeps:: 2] ^t\n"
+      },
+      "notes_after": {
+        "cash.md": "- [*] #task Work [fresh:: 2026-11-25] ^t\n"
+      },
+      "day": "## Pomodoros\n- [ ] (**0950-1020** [t:: 30m]) — CURRENT\n\t- context\n- [ ] () — LATER\n",
+      "day_after": "## Pomodoros\n- [ ] (**0950-1020** [t:: 30m]) — CURRENT\n\t- context\n\t- [[cash#^t]]\n- [ ] () — LATER\n"
+    },
+    {
+      "id": "TL2",
+      "title": "linking a Next task with no stamp confirms it and adds no count",
+      "runners": [
+        "rust",
+        "js"
+      ],
+      "gesture": "toggle",
+      "note": "cash.md",
+      "block_id": "t",
+      "notes": {
+        "cash.md": "- [*] #task Work ^t\n"
+      },
+      "notes_after": {
+        "cash.md": "- [*] #task Work [fresh:: 2026-11-25] ^t\n"
+      },
+      "day": "## Pomodoros\n- [ ] (**0950-1020** [t:: 30m]) — CURRENT\n\t- context\n- [ ] () — LATER\n",
+      "day_after": "## Pomodoros\n- [ ] (**0950-1020** [t:: 30m]) — CURRENT\n\t- context\n\t- [[cash#^t]]\n- [ ] () — LATER\n"
+    },
+    {
+      "id": "TL3",
+      "title": "linking a WIP task keeps its keep count",
+      "runners": [
+        "rust",
+        "js"
+      ],
+      "gesture": "toggle",
+      "note": "cash.md",
+      "block_id": "t",
+      "notes": {
+        "cash.md": "- [/] #task Work [fresh:: 2026-11-24] [keeps:: 1] ^t\n"
+      },
+      "notes_after": {
+        "cash.md": "- [/] #task Work [fresh:: 2026-11-25] [keeps:: 1] ^t\n"
+      },
+      "day": "## Pomodoros\n- [ ] (**0950-1020** [t:: 30m]) — CURRENT\n\t- context\n- [ ] () — LATER\n",
+      "day_after": "## Pomodoros\n- [ ] (**0950-1020** [t:: 30m]) — CURRENT\n\t- context\n\t- [[cash#^t]]\n- [ ] () — LATER\n"
+    },
+    {
+      "id": "TL4",
+      "title": "linking a Next task already confirmed today writes no task note",
+      "runners": [
+        "rust",
+        "js"
+      ],
+      "gesture": "toggle",
+      "note": "cash.md",
+      "block_id": "t",
+      "notes": {
+        "cash.md": "- [*] #task Work [fresh:: 2026-11-25] [keeps:: 1] ^t\n"
+      },
+      "notes_after": {
+        "cash.md": "- [*] #task Work [fresh:: 2026-11-25] [keeps:: 1] ^t\n"
+      },
+      "day": "## Pomodoros\n- [ ] (**0950-1020** [t:: 30m]) — CURRENT\n\t- context\n- [ ] () — LATER\n",
+      "day_after": "## Pomodoros\n- [ ] (**0950-1020** [t:: 30m]) — CURRENT\n\t- context\n\t- [[cash#^t]]\n- [ ] () — LATER\n"
+    },
+    {
+      "id": "TL5",
+      "title": "a recurring Next task takes no stamp",
+      "runners": [
+        "rust",
+        "js"
+      ],
+      "gesture": "toggle",
+      "note": "cash.md",
+      "block_id": "t",
+      "notes": {
+        "cash.md": "- [*] #task Water [repeat:: every week] [created:: 2026-11-01] ^t\n"
+      },
+      "notes_after": {
+        "cash.md": "- [*] #task Water [repeat:: every week] [created:: 2026-11-01] ^t\n"
+      },
+      "day": "## Pomodoros\n- [ ] (**0950-1020** [t:: 30m]) — CURRENT\n\t- context\n- [ ] () — LATER\n",
+      "day_after": "## Pomodoros\n- [ ] (**0950-1020** [t:: 30m]) — CURRENT\n\t- context\n\t- [[cash#^t]]\n- [ ] () — LATER\n"
+    },
+    {
+      "id": "TL6",
+      "title": "retiring a future schedule keeps the generic stamp and resets the count",
+      "runners": [
+        "rust",
+        "js"
+      ],
+      "gesture": "toggle",
+      "note": "cash.md",
+      "block_id": "t",
+      "notes": {
+        "cash.md": "- [*] #task Work [fresh:: 2026-11-20] [keeps:: 2] [scheduled:: 2026-12-02] ^t\n"
+      },
+      "notes_after": {
+        "cash.md": "- [*] #task Work [fresh:: 2026-11-25] ^t\n"
+      },
+      "day": "## Pomodoros\n- [ ] (**0950-1020** [t:: 30m]) — CURRENT\n\t- context\n- [ ] () — LATER\n",
+      "day_after": "## Pomodoros\n- [ ] (**0950-1020** [t:: 30m]) — CURRENT\n\t- context\n\t- [[cash#^t]]\n- [ ] () — LATER\n"
+    },
+    {
+      "id": "TL7",
+      "title": "a link the project guard consumes confirms nothing",
+      "runners": [
+        "rust",
+        "js"
+      ],
+      "gesture": "toggle",
+      "note": "launch.md",
+      "block_id": "resident",
+      "notes": {
+        "launch.md": "---\ntype: \"[[project]]\"\nstatus: wip\n---\n\n## Tasks\n\n- [ ] #task Launch #prj #hide [dependsOn:: jobs__review] ^prj\n\t- ⛓️ **DEPENDS ON:** [[jobs#^review]]\n- [?] #task Resident #prj_is_blocked ^resident\n",
+        "jobs.md": "- [*] #task Review [id:: jobs__review] ^review\n"
+      },
+      "notes_after": {
+        "launch.md": "---\ntype: \"[[project]]\"\nstatus: wip\n---\n\n## Tasks\n\n- [ ] #task Launch #prj #hide [dependsOn:: jobs__review] ^prj\n\t- ⛓️ **DEPENDS ON:** [[jobs#^review]]\n- [?] #task Resident #prj_is_blocked ^resident\n",
+        "jobs.md": "- [*] #task Review [id:: jobs__review] ^review\n"
+      },
+      "day": "## Pomodoros\n- [ ] (**0950-1020** [t:: 30m]) — CURRENT\n\t- context\n- [ ] () — LATER\n",
+      "day_after": "## Pomodoros\n- [ ] (**0950-1020** [t:: 30m]) — CURRENT\n\t- context\n- [ ] () — LATER\n"
+    },
+    {
+      "id": "TL8a",
+      "title": "a WIP Event Task in a daily note keeps its clock and takes no stamp",
+      "runners": [
+        "js"
+      ],
+      "gesture": "toggle",
+      "note": "2026/20261125.md",
+      "block_id": "standup",
+      "notes": {},
+      "notes_after": {},
+      "day": "## Pomodoros\n- [ ] (**0950-1020** [t:: 30m]) — CURRENT\n\t- context\n- [ ] () — LATER\n\n## Tasks\n\n- [/] #task **1030-1100** Standup [type:: MEET] ^standup\n",
+      "day_after": "## Pomodoros\n- [ ] (**0950-1020** [t:: 30m]) — CURRENT\n\t- context\n\t- [[#^standup]]\n- [ ] () — LATER\n\n## Tasks\n\n- [/] #task **1030-1100** Standup [type:: MEET] ^standup\n"
+    },
+    {
+      "id": "TL8b",
+      "title": "working a WIP Event Task in a daily note keeps its clock and takes no stamp",
+      "runners": [
+        "rust",
+        "js"
+      ],
+      "gesture": "work",
+      "note": "2026/20261125.md",
+      "block_id": "standup",
+      "notes": {},
+      "notes_after": {},
+      "day": "## Pomodoros\n- [ ] (**0930-1000** [t:: 30m]) — BUILD\n\t- [[#^standup]]\n- [ ] () — LATER\n\n## Tasks\n\n- [/] #task **1030-1100** Standup [type:: MEET] ^standup\n",
+      "day_after": {
+        "rust": "## Pomodoros\n- [x] (**0930-1000** [t:: 30m]) — BUILD\n\t- 🍅 [[#^standup]]\n- [ ] () — LATER\n\n## Tasks\n\n- [/] #task **1030-1100** Standup [type:: MEET] ^standup\n",
+        "js": "## Pomodoros\n- [x] (**0930-1000** [t:: 30m]) — BUILD\n\t- 🍅 [[#^standup]]\n- [ ] () — BUILD\n\t- [[#^standup]]\n- [ ] () — LATER\n\n## Tasks\n\n- [/] #task **1030-1100** Standup [type:: MEET] ^standup\n"
+      }
+    },
+    {
+      "id": "TL9",
+      "title": "a link that also retypes a Next task keeps its count",
+      "runners": [
+        "rust",
+        "js"
+      ],
+      "gesture": "retype",
+      "type": "FIX",
+      "note": "cash.md",
+      "block_id": "t",
+      "notes": {
+        "cash.md": "- [*] #task Work [type:: WRITE] [fresh:: 2026-11-20] [keeps:: 1] ^t\n"
+      },
+      "notes_after": {
+        "cash.md": "- [*] #task Work [type:: FIX] [fresh:: 2026-11-25] [keeps:: 1] ^t\n"
+      },
+      "day": "## Pomodoros\n- [ ] () — FIX\n",
+      "day_after": "## Pomodoros\n- [ ] () — FIX\n\t- [[cash#^t]]\n"
+    },
+    {
+      "id": "TL10a",
+      "title": "ensuring a link that is already in place still confirms the task",
+      "runners": [
+        "rust"
+      ],
+      "gesture": "ensure",
+      "note": "cash.md",
+      "block_id": "t",
+      "notes": {
+        "cash.md": "- [*] #task Work [fresh:: 2026-11-20] [keeps:: 1] ^t\n"
+      },
+      "notes_after": {
+        "cash.md": "- [*] #task Work [fresh:: 2026-11-25] [keeps:: 1] ^t\n"
+      },
+      "day": "## Pomodoros\n- [ ] (**0950-1020** [t:: 30m]) — CURRENT\n\t- context\n\t- [[cash#^t]]\n- [ ] () — LATER\n",
+      "day_after": "## Pomodoros\n- [ ] (**0950-1020** [t:: 30m]) — CURRENT\n\t- context\n\t- [[cash#^t]]\n- [ ] () — LATER\n"
+    },
+    {
+      "id": "TL10b",
+      "title": "toggling an existing link off confirms nothing",
+      "runners": [
+        "rust",
+        "js"
+      ],
+      "gesture": "toggle",
+      "note": "cash.md",
+      "block_id": "t",
+      "notes": {
+        "cash.md": "- [*] #task Work [fresh:: 2026-11-20] [keeps:: 1] ^t\n"
+      },
+      "notes_after": {
+        "cash.md": "- [*] #task Work [fresh:: 2026-11-20] [keeps:: 1] ^t\n"
+      },
+      "day": "## Pomodoros\n- [ ] (**0950-1020** [t:: 30m]) — CURRENT\n\t- context\n\t- [[cash#^t]]\n- [ ] () — LATER\n",
+      "day_after": "## Pomodoros\n- [ ] (**0950-1020** [t:: 30m]) — CURRENT\n\t- context\n- [ ] () — LATER\n"
+    },
+    {
+      "id": "TL11",
+      "title": "minting a block ID while linking a Next task keeps its count and interval",
+      "runners": [
+        "rust",
+        "js"
+      ],
+      "gesture": "mint",
+      "note": "cash.md",
+      "block_id": "work",
+      "notes": {
+        "cash.md": "- [*] #task Work [fresh:: 2026-11-20] [keeps:: 1] [refresh:: 9] [unblocked:: 2026-11-22]\n"
+      },
+      "notes_after": {
+        "cash.md": "- [*] #task Work [fresh:: 2026-11-25] [refresh:: 9] [keeps:: 1] ^work\n"
+      },
+      "day": "## Pomodoros\n- [ ] (**0950-1020** [t:: 30m]) — CURRENT\n\t- context\n- [ ] () — LATER\n",
+      "day_after": "## Pomodoros\n- [ ] (**0950-1020** [t:: 30m]) — CURRENT\n\t- context\n\t- [[cash#^work]]\n- [ ] () — LATER\n"
+    },
+    {
+      "id": "TL12",
+      "title": "closing a Pomodoro that worked a WIP task confirms it without a log",
+      "runners": [
+        "rust",
+        "js"
+      ],
+      "gesture": "work",
+      "note": "cash.md",
+      "block_id": "t",
+      "notes": {
+        "cash.md": "- [/] #task Work [fresh:: 2026-11-20] [keeps:: 1] ^t\n"
+      },
+      "notes_after": {
+        "cash.md": "- [/] #task Work [fresh:: 2026-11-25] [keeps:: 1] ^t\n"
+      },
+      "day": "## Pomodoros\n- [ ] (**0930-1000** [t:: 30m]) — BUILD\n\t- [[cash#^t]]\n- [ ] () — LATER\n",
+      "day_after": {
+        "rust": "## Pomodoros\n- [x] (**0930-1000** [t:: 30m]) — BUILD\n\t- 🍅 [[cash#^t]]\n- [ ] () — LATER\n",
+        "js": "## Pomodoros\n- [x] (**0930-1000** [t:: 30m]) — BUILD\n\t- 🍅 [[cash#^t]]\n- [ ] () — BUILD\n\t- [[cash#^t]]\n- [ ] () — LATER\n"
+      }
+    }
+  ]
+}

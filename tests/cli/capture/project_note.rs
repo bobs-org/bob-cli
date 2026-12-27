@@ -100,7 +100,12 @@ fn capture_project_note_offer_reports_unselected_successors_without_linking() {
         .expect("read new project note");
     assert!(note.contains("- [ ] #task Draft the memo"), "{note}");
     assert!(note.contains("- [ ] #task Collect paperwork"), "{note}");
-    assert!(!note.contains("[fresh::"), "{note}");
+    // Only the linked bullet is confirmed.
+    assert_eq!(note.matches("[fresh::").count(), 1, "{note}");
+    assert!(
+        note.contains("- [*] #task Call the bank [fresh:: 2026-09-20] "),
+        "{note}"
+    );
     let day_after = fs::read_to_string(&day_file).expect("read daily note");
     // The explicit ` :call-bank` bullet links; the offers do not.
     assert!(
@@ -969,13 +974,13 @@ fn capture_project_note_task_links_write_the_worked_example() {
                 "block_id": "draft-memo",
                 "block_link": "[[cash_goog_exit#^draft-memo]]",
                 "text": "Draft the resignation memo",
-                "task_line": "- [*] #task Draft the resignation memo [created_at:: 2026-09-20T14:31] [created::2026-09-20] ^draft-memo",
+                "task_line": "- [*] #task Draft the resignation memo [fresh:: 2026-09-20] [created_at:: 2026-09-20T14:31] [created::2026-09-20] ^draft-memo",
             },
             {
                 "block_id": "call-ms",
                 "block_link": "[[cash_goog_exit#^call-ms]]",
                 "text": "Call Morgan Stanley about the 401k",
-                "task_line": "- [*] #task Call Morgan Stanley about the 401k [created_at:: 2026-09-20T14:31] [created::2026-09-20] ^call-ms",
+                "task_line": "- [*] #task Call Morgan Stanley about the 401k [fresh:: 2026-09-20] [created_at:: 2026-09-20T14:31] [created::2026-09-20] ^call-ms",
             },
         ]),
         "{json}"
@@ -1006,9 +1011,9 @@ fn capture_project_note_task_links_write_the_worked_example() {
          \n\
          ### Next & In Progress\n\
          \n\
-         - [*] #task Draft the resignation memo [created_at:: 2026-09-20T14:31] [created::2026-09-20] ^draft-memo\n\
+         - [*] #task Draft the resignation memo [fresh:: 2026-09-20] [created_at:: 2026-09-20T14:31] [created::2026-09-20] ^draft-memo\n\
          \t- keep it short\n\
-         - [*] #task Call Morgan Stanley about the 401k [created_at:: 2026-09-20T14:31] [created::2026-09-20] ^call-ms\n\
+         - [*] #task Call Morgan Stanley about the 401k [fresh:: 2026-09-20] [created_at:: 2026-09-20T14:31] [created::2026-09-20] ^call-ms\n\
          \n\
          ## Future Work\n\
          \n\

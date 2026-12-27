@@ -3537,6 +3537,7 @@ pub(super) fn plan_pomodoro_close_link_item(
     } else {
         capture_task_toggle::plan_task_link(
             &staged_contents,
+            &target_rel,
             staged_task.line_index,
             today,
             &task_log_stamp(now),

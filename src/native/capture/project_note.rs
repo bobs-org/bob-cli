@@ -481,26 +481,6 @@ pub(super) fn plan_project_note_item(
         .map(|log| log.lines.clone())
         .unwrap_or_default();
     let settings = note_tasks::read_settings(&request.bob_dir);
-    // Shortcuts already carry their create-title from the lexer. The
-    // project-note writer converts those titles into `##` sections, merges
-    // repeats, and keeps structural headings such as TASKS.
-    let mut rendered = capture_project_note::render_project_note_with_clips(
-        &capture_project_note::ProjectNoteRenderInput {
-            route: &route,
-            block_id: &block_id,
-            body: &parsed.body,
-            now,
-            timezone,
-            scheduled: scheduled.as_deref(),
-            priority: priority_field,
-            schedule_log_lines: &schedule_log_lines,
-            sub_bullets: &parsed.sub_bullets,
-            status_types: settings.status_types.clone(),
-            settings: &settings,
-        },
-        &clip_lines_by_index,
-    );
-
     // A future project date blocks the whole note (§13.3, PDG5):
     // `:` tasks render `[?]` plus the tag and stay unlinked, with a
     // `not_linked` report. Only the unblocked `:` tasks link below.
@@ -517,6 +497,32 @@ pub(super) fn plan_project_note_item(
     // the existing guard sees an unblocked destination as blocked.
     let inherited_blocked =
         parent_project_blocks_child(planner, &source_path, today, &settings);
+    // Only a project that can link its rows confirms them. Held rows gave
+    // up their link above, so they never reach the stamp.
+    let confirm_links =
+        (!project_blocked && !inherited_blocked && !rows.held.whole_project())
+            .then_some(today);
+    // Shortcuts already carry their create-title from the lexer. The
+    // project-note writer converts those titles into `##` sections, merges
+    // repeats, and keeps structural headings such as TASKS.
+    let mut rendered = capture_project_note::render_project_note_with_clips(
+        &capture_project_note::ProjectNoteRenderInput {
+            route: &route,
+            block_id: &block_id,
+            body: &parsed.body,
+            now,
+            timezone,
+            scheduled: scheduled.as_deref(),
+            priority: priority_field,
+            schedule_log_lines: &schedule_log_lines,
+            sub_bullets: &parsed.sub_bullets,
+            status_types: settings.status_types.clone(),
+            confirm_links,
+            settings: &settings,
+        },
+        &clip_lines_by_index,
+    );
+
     if inherited_blocked {
         apply_inherited_block_to_rendered(&mut rendered, &settings);
     }
@@ -837,6 +843,7 @@ pub(super) fn plan_project_note_item(
                     schedule_log_lines: &schedule_log_lines,
                     sub_bullets: &parsed.sub_bullets,
                     status_types: settings.status_types.clone(),
+                    confirm_links,
                     settings: &settings,
                 },
                 &clip_lines_by_index,

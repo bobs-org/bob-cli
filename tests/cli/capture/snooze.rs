@@ -203,14 +203,22 @@ fn completion_candidate_is_literal_and_both_parse_and_capture_accept_it() {
 }
 
 #[test]
-fn next_and_in_progress_task_bytes_do_not_change() {
+fn next_and_in_progress_tasks_are_confirmed_and_nothing_else_changes() {
     for (name, status) in [("next", '*'), ("progress", '/')] {
-        let line = format!(
-            "- [{status}] #task Work [fresh::2026-11-01] ^work\n  - authored\n"
+        // A reached schedule stays, and no Schedule Log appears.
+        let line = |fresh: &str| {
+            format!(
+                "- [{status}] #task Work [fresh:: {fresh}] [keeps:: 1] [scheduled:: 2026-11-20] ^work\n  - authored\n"
+            )
+        };
+        let f = Fixture::new(
+            &format!("capture-snooze-{name}"),
+            &line("2026-11-01"),
         );
-        let f = Fixture::new(&format!("capture-snooze-{name}"), &line);
         f.ok("@jobs:work %z1530");
-        assert_eq!(f.tasks(), line);
+        assert_eq!(f.tasks(), line("2026-11-25"));
+        f.ok("@jobs:work %z1600");
+        assert_eq!(f.tasks(), line("2026-11-25"));
     }
 }
 
@@ -318,9 +326,13 @@ fn link_now_uses_running_destination_and_transfers_nested_notes_once() {
 
 #[test]
 fn drop_is_row_only_and_struck_history_is_not_active() {
-    let line = "- [*] #task Work [fresh::2026-11-01] ^work\n";
-    let f = Fixture::new("capture-snooze-drop", line);
+    let line = "- [*] #task Work [fresh:: 2026-11-25] ^work\n";
+    let f = Fixture::new(
+        "capture-snooze-drop",
+        "- [*] #task Work [fresh::2026-11-01] ^work\n",
+    );
     f.ok("@jobs:work %z1530");
+    assert_eq!(f.tasks(), line);
     let result = f.ok("@jobs:work!");
     assert_eq!(result["snooze"]["action"], "drop");
     assert_eq!(f.tasks(), line);

@@ -918,7 +918,7 @@ fn new_pomodoro_and_crlf_existing_edits_preserve_zone3_and_endings() {
         "@work:new-pomo Ship pomo %sase: #plan",
     );
     assert!(
-        after_pomo.contains("- [*] #task Ship pomo [created_at:: 2026-10-07T13:40] [created::2026-10-07] ^new-pomo\r\n\t```sase\r\n\t#plan\r\n\t```"),
+        after_pomo.contains("- [*] #task Ship pomo [fresh:: 2026-10-07] [created_at:: 2026-10-07T13:40] [created::2026-10-07] ^new-pomo\r\n\t```sase\r\n\t#plan\r\n\t```"),
         "{after_pomo:?}"
     );
 

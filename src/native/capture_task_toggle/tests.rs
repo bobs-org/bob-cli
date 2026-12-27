@@ -8,6 +8,7 @@ use super::{
     },
 };
 use chrono::NaiveDate;
+use std::path::Path;
 
 fn date(year: i32, month: u32, day: u32) -> NaiveDate {
     NaiveDate::from_ymd_opt(year, month, day).expect("valid date")
@@ -174,9 +175,14 @@ fn reopen_log_alone_does_not_receive_a_pull_forward_entry() {
             "\t\t- _2026-06-01 08:00_ — reply bounced\n",
         ),
     );
-    let link =
-        plan_task_link(contents, 0, date(2026, 6, 15), "2026-06-15 09:05")
-            .expect("plan");
+    let link = plan_task_link(
+        contents,
+        Path::new("cash.md"),
+        0,
+        date(2026, 6, 15),
+        "2026-06-15 09:05",
+    )
+    .expect("plan");
     assert_reopen_only_retires_without_log_entry(
         link,
         concat!(
@@ -214,9 +220,14 @@ fn work_log_before_schedule_log_still_writes_under_schedule_log() {
             "\t\t- *2026-08-01 → 2026-07-01* — some other reason\n",
         )
     );
-    let link =
-        plan_task_link(contents, 0, date(2026, 6, 15), "2026-06-15 09:05")
-            .expect("plan");
+    let link = plan_task_link(
+        contents,
+        Path::new("cash.md"),
+        0,
+        date(2026, 6, 15),
+        "2026-06-15 09:05",
+    )
+    .expect("plan");
     let schedule_log = link.schedule_log.expect("schedule log");
     assert_eq!(schedule_log.lines, vec![expected_entry.to_string()]);
     assert_eq!(
@@ -252,9 +263,14 @@ fn rotten_log_alone_does_not_receive_a_pull_forward_entry() {
             "\t\t- *2026-06-01* — kept\n",
         )
     );
-    let link =
-        plan_task_link(contents, 0, date(2026, 6, 15), "2026-06-15 09:05")
-            .expect("plan");
+    let link = plan_task_link(
+        contents,
+        Path::new("cash.md"),
+        0,
+        date(2026, 6, 15),
+        "2026-06-15 09:05",
+    )
+    .expect("plan");
     assert_eq!(link.removed_scheduled.as_deref(), Some("2026-11-02"));
     assert!(link.schedule_log.is_none());
     assert_eq!(

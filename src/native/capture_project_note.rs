@@ -31,6 +31,7 @@
 //! ordinary task or section bullet.
 
 use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
 
 use chrono::{
     Local, LocalResult, NaiveDate, NaiveDateTime, Offset as _, TimeZone,
@@ -41,6 +42,7 @@ use super::capture_dependency_tasks::has_hide_tag;
 use super::capture_language::{
     classify_project_row, split_leading_checkbox, AuthoredSubBullet, ProjectRow,
 };
+use super::freshness::confirm_today_link;
 use super::note_tasks::{NoteTaskSettings, TaskStatusType};
 use super::projects::edits::normalize_prj_is_blocked_tag;
 use super::task_block_layout::{
@@ -74,6 +76,9 @@ pub(crate) struct ProjectNoteRenderInput<'a> {
     pub(crate) schedule_log_lines: &'a [String],
     pub(crate) sub_bullets: &'a [AuthoredSubBullet],
     pub(crate) status_types: BTreeMap<char, TaskStatusType>,
+    /// The day a `:` row is confirmed for, when this project links its
+    /// rows into Today; `None` for a project that is Blocked at birth.
+    pub(crate) confirm_links: Option<NaiveDate>,
     /// Settings for placing children on newly rendered `## Tasks` rows.
     /// The renderer never reads the vault; the caller supplies them.
     pub(crate) settings: &'a NoteTaskSettings,
@@ -527,6 +532,13 @@ pub(crate) fn render_project_note_with_clips(
                 task_line
             };
             let link = named.is_some_and(|task| task.link);
+            // A linked row is born into Today, so its link confirms it.
+            let task_line = match input.confirm_links {
+                Some(today) if link => {
+                    confirm_today_link(&task_line, Path::new(&basename), today)
+                }
+                _ => task_line,
+            };
             let hidden = has_hide_tag(&task_line) || has_hide_tag(bare);
             pending_tasks.push(PendingTask {
                 status: task_status,
@@ -764,6 +776,7 @@ mod tests {
                 ('-', TaskStatusType::Cancelled),
                 ('>', TaskStatusType::Cancelled),
             ]),
+            confirm_links: None,
             settings: test_settings(),
         }
     }

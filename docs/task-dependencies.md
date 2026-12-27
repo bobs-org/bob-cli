@@ -1150,8 +1150,8 @@ and offers the open tasks it just rendered, with the same numbering, keys,
 and `-p` selection. There is no predecessor and no live link to take over,
 so `unblocked_by` names the new `^prj`, destinations come from the normal
 type and `#name` placement (§12.3's slot and closing anchors do not apply),
-and a pick is written exactly like an authored ` :<id>` project-note bullet.
-A task that capture itself creates is never stamped fresh (§12.4). See
+and a pick is written exactly like an authored ` :<id>` project-note bullet,
+which [stamps it fresh](freshness.md#today-links). See
 [Offer a new project's tasks](capture.md#offer-a-new-projects-tasks).
 
 It **never** prompts, offers, or links on any of the following:
@@ -3747,10 +3747,12 @@ missing-file or no-eligible-Pomodoro error when placement cannot be resolved.
 A pick writes the same core fields as a picked `keep_moving` or `hand_off`
 row (§12.4): `' '` becomes `'*'`, while `'*'` and `'/'` stay unchanged; a
 missing block ID is minted; `[fresh:: today]` is stamped, clearing
-`[unblocked::]` and `[keeps::]`; and a plain Task Link is inserted at the
-destination. Schedules, `[id::]`, and `[dependsOn::]` are untouched. Do not
-call `plan_task_link`, which retires schedules. A task created by an earlier
-item of the same draft is not stamped fresh, because creation does not stamp.
+`[unblocked::]`; and a plain Task Link is inserted at the destination. Only a
+pick that changes `' '` to `'*'` clears `[keeps::]`; a `'*'` or `'/'` pick
+[keeps its count](freshness.md#today-links). Schedules, `[id::]`, and
+`[dependsOn::]` are untouched. Do not call `plan_task_link`, which retires
+schedules. A task created by an earlier item of the same draft is stamped the
+same way.
 
 Unpicked rows write nothing: no status change, ID mint, Task Link,
 `[unblocked::]`, or recovery. JSON reports `not_linked: "not_selected"`.
@@ -3910,7 +3912,7 @@ entry, and fixed `BOB_NOW`. Select-all applies unless a row says otherwise.
 | # | Situation | Outcome |
 | --- | --- | --- |
 | NP1 | `@sase`; Ready A, Next B, Pending P, none linked | One `note_pull` group: P, B, A; `trigger: note_pull`; `unblocked_by: []`; nothing written; exit 0 |
-| NP2 | `-p all @sase` | P and B are linked with unchanged status; A goes `[ ]`→`[*]`; missing IDs are minted; all three are stamped fresh, clearing `[unblocked::]` / `[keeps::]`; links use typed destinations |
+| NP2 | `-p all @sase` | P and B are linked with unchanged status; A goes `[ ]`→`[*]`; missing IDs are minted; all three are stamped fresh, clearing `[unblocked::]`; only A loses its `[keeps::]`; links use typed destinations |
 | NP3 | B has a live link today | B is folded `already_planned` |
 | NP4 | B's link is struck, or sits under a closed Pomodoro | B is offered |
 | NP5 | Residents `[?]` / Ready with open prerequisite / `#prj_is_blocked` / scheduled tomorrow / `#hide` | Folded blocked / blocked / blocked / scheduled / hidden; scheduled today is offered |
@@ -3925,7 +3927,7 @@ entry, and fixed `BOB_NOW`. Select-all applies unless a row says otherwise.
 | NP14 | `-p 3`, `-p sase.md#^ship-renderer`, `-p 9` | Numeric pick, key pick, and teaching error listing current offers |
 | NP15 | `-p none` | Success; nothing written; no IDs minted |
 | NP16 | `-p 1 @mac_inbox` picks a Ready inbox task | An inbox-route candidate (`-i 1=health` moves it in the same batch); a picked Next inbox task is not a candidate |
-| NP17 | Draft `Write docs @sase` then `@sase` | The new task is offered; picking it does not stamp it fresh |
+| NP17 | Draft `Write docs @sase` then `@sase` | The new task is offered unstamped; picking it stamps it fresh |
 | NP18 | Draft `@sase` then `@sase:docs` | The later link drops A's row in the final net pass |
 | NP19 | Draft `!sase:t` recovers dependent D in `sase.md`, then `@sase` | D appears once in `hand_off`; the pull omits it |
 | NP20 | Draft `@sase` then `@dev` | Two groups in item order; offer numbers continue |
@@ -4340,9 +4342,9 @@ creates exactly one real task plus a `[>]` stub for each disjoint
 selected branch, with notes, anchors, and descendant history travelling
 under the existing Task Split rules and no dependency invented. NOTES
 appears only when notes are filed into it. Carry plus pull-in additionally
-links the new task at the ordinary successor destination and raises it to
-Next — never with a freshness stamp, and never through a new public
-destination flag: when no valid destination exists the whole batch
+links the new task at the ordinary successor destination, raises it to
+Next and [stamps it fresh](freshness.md#today-links), never through a new
+public destination flag: when no valid destination exists the whole batch
 refuses instead of silently downgrading. Carry without pull-in leaves the
 new task unlinked. Mark-all selects ordinary eligible offers only.
 
@@ -4488,7 +4490,7 @@ recognizer, layout, writers, and carry primitives.
 | `rows` | RV1–RV11 | three depths, mixed indentation, notes interrupting ancestry, nested real-task owners, recurring exclusion, resolved folds, flagged marks, no pending rows, multiple closing owners in close order, duplicate labels with distinct keys, identical owner-block hashes distinct through `task_key` |
 | `choices` | RV12–RV19, RV44 | every same-row final verdict pair, ancestor structural choice versus explicit descendant choice (including across a hand-ticked intermediate), navigation-only descendant pin, requirement-first shared numbering with mark-all exclusion, fold/unfold with retained staged choices, disjoint multi-owner choices, stale replay after same-text branch reorder, duplicate closing owner identities |
 | `writes` | RV20–RV28 | depth-1 and nested leaf/branch carry bytes, disjoint mixed carry/drop, carry with notes, anchor reuse, no-op Met bytes, drop with a stamped Cancel Log reason (`input.stamp` beside `input.date`), cross-note daily carry; transaction cases inject stale source/destination/repair-file and file-set changes and require byte-identical vaults |
-| `placement` | RV29–RV35 | pulled carry linking at slot, inherit, closing continuation, implicit fallback, and inbox-route destinations; Next with no freshness stamp; card-order links for several carries; the no-destination whole-batch refusal |
+| `placement` | RV29–RV35 | pulled carry linking at slot, inherit, closing continuation, implicit fallback, and inbox-route destinations; Next and stamped fresh; card-order links for several carries; the no-destination whole-batch refusal |
 | `jump` | RV36–RV43 | landing on the created task, on the move-mapped line with an ancestor, after sibling carries, drop logs, dropped ancestors, and inbox-route renames; identity (not label) landing between same-labelled carried branches; pin-only commits writing nothing; null landings |
 
 The two-process preview/edit/submit staleness proof, toggle/fold

@@ -159,6 +159,7 @@ pub(super) fn plan_ensure_next_capture(
     };
     let task_plan = capture_task_toggle::plan_task_link(
         &current_contents,
+        &target_rel,
         current_task.line_index,
         today,
         &task_log_stamp(now),

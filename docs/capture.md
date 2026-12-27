@@ -2137,10 +2137,11 @@ error. A typed placeholder is created only if a picked task lands there.
 
 Picking changes a Ready (`[ ]`) task to Next (`[*]`); Pending (`[/]`) and Next
 (`[*]`) keep their lane. Bob mints a missing block ID, stamps
-`[fresh:: today]`, clears `[unblocked::]` and `[keeps::]`, then inserts a
-plain Task Link. It leaves schedules and dependency links alone. A task
-created earlier in the same draft is not stamped fresh. Unpicked tasks are
-untouched and receive no recovery marker. If picking changes a Ready inbox
+`[fresh:: today]`, clears `[unblocked::]`, then inserts a plain Task Link. A
+pick that raises the lane also clears `[keeps::]`; one that keeps the lane
+[keeps the count](freshness.md#today-links). Schedules and dependency links
+stay as they are. A task created earlier in the same draft is stamped the
+same way. Unpicked tasks are untouched and receive no recovery marker. If picking changes a Ready inbox
 task to Next, the existing inbox-route choice can move it in the same batch;
 picked Pending and Next inbox tasks do not become route candidates.
 
@@ -2816,8 +2817,12 @@ Pomodoro-linked next task. For example,
 `bob capture '@dev:foobar' 'Some foobar task.'` writes:
 
 ```markdown
-- [*] #task Some foobar task. [created_at:: 2026-07-10T13:40] [created::2026-07-10] ^foobar
+- [*] #task Some foobar task. [fresh:: 2026-07-10] [created_at:: 2026-07-10T13:40] [created::2026-07-10] ^foobar
 ```
+
+The `fresh` stamp [confirms the task for the day](freshness.md#today-links),
+so the review walk leaves it alone until tomorrow. A task that lands unlinked
+gets no stamp.
 
 It also adds `[[dev#^foobar]]` as a child bullet of an eligible open Pomodoro
 in today's daily note. The route is lower-cased and may contain letters,
@@ -6796,7 +6801,8 @@ prerequisites — and retired to `~~[[…]]~~`; a body that is exactly one plain
 deferred (removed from the session, carried without the `#`, target not
 started); a body that is exactly one plain block link is worked-on (kept, one
 `🍅 `, carried, startable: `[ ]`/`[*]` → `[/]`, stamping `[fresh:: TODAY]` in
-the same write; see `docs/freshness.md`); a line mixing a link with other text
+the same write; a task that is already `[/]` keeps its line and is
+[confirmed for the day](freshness.md#today-links)); a line mixing a link with other text
 is a mention: kept as history in the closed entry, never marked, never carried,
 never started; everything else stays as an uncarried note. Completing
 a task (`!` selection → `[x]`) never stamps.
@@ -8800,9 +8806,8 @@ authored as ` :<id>`, using the IDs the pick minted:
   its type places (or the `#pomodoro` one), and is retyped by `#name`. A
   row with no ID is given one, chosen so it never collides with an authored
   ID, with `prj`, or with another minted ID.
-- The pick is **not** stamped `[fresh:: …]`. Picking an *existing* task from
-  a Done gesture stamps it fresh; a task this capture creates never is,
-  because creation never stamps.
+- The pick is stamped `[fresh:: …]`, like every new task
+  [linked into Today](freshness.md#today-links). Rows left unpicked are not.
 - A picked row appears twice in the report on purpose: once in
   `project_note.successors` with `offer.selected: true` and a `link`, and once
   in `project_note.task_links`, because it is a ` :` link. Count it once.
@@ -10044,8 +10049,10 @@ No Schedule Log is created for a task that does not already have one, and past,
 today, invalid, or multiple scheduled fields are left alone. When the link
 direction rewrites the task line, Bob stamps `[fresh:: TODAY]` before the
 trailing Tasks fields in the same write (see `docs/freshness.md`); unlinking
-never touches the task line and never stamps, and a Next or In Progress link
-that retires no future schedule leaves the note untouched.
+never touches the task line and never stamps. A Next or In Progress link that
+retires no future schedule only
+[confirms the task for the day](freshness.md#today-links); once it is
+confirmed, linking it again leaves the note untouched.
 
 Task lookup errors match sub-bullet capture: unresolved route notes, missing
 block IDs, duplicate block IDs, non-task block IDs, close-match suggestions,
@@ -10068,7 +10075,8 @@ Next `[*]` are eligible: Ready and a task Blocked only by its own
 prerequisites rise to Next after a §13.5.1 drop, while Next and In
 Progress keep their lane. Other Blocked targets stay unlinked (see the
 link-guard paragraph below). Like the `!` link direction, Ensure Next stamps
-`[fresh:: TODAY]` whenever it rewrites the task line (see `docs/freshness.md`). Done, canceled, unknown, missing,
+`[fresh:: TODAY]`, even when the task is already Next and linked (see
+[Pulling a task into Today](freshness.md#today-links)). Done, canceled, unknown, missing,
 non-task, and duplicate-ID targets keep actionable errors. This default
 reverses the initial `!` implementation: use the unsuffixed forms for
 idempotent relocation, and use `@route+block-id!` only when you intentionally

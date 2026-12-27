@@ -151,7 +151,8 @@ fn block_ids_and_pomodoro_tasks_keep_the_id_last() {
     assert_reported(&json, &line);
 
     let json = f.capture("Focus block @dev:focus");
-    let line = format!("- [*] #task Focus block {BORN} ^focus");
+    let line =
+        format!("- [*] #task Focus block [fresh:: 2026-12-14] {BORN} ^focus");
     assert!(f.read("dev.md").contains(&format!("{line}\n")), "{json}");
     assert_eq!(task_line(&json), line, "{json}");
     f.assert_companions_resolve();

@@ -340,11 +340,10 @@ fn pull_in_on_req_is_carry_pulled() {
     let sase = read_sase(&vault);
     assert!(sase.contains("[>]"), "{sase}");
     assert!(
-        sase.contains("- [*] #task Handles empty input")
-            || sase.contains("[*] #task Handles empty input"),
+        sase.contains("- [*] #task Handles empty input [fresh:: 2026-10-05] "),
         "{sase}"
     );
-    assert!(!sase.contains("[fresh::"), "{sase}");
+    assert_eq!(sase.matches("[fresh::").count(), 1, "{sase}");
     assert!(!sase.contains("[unblocked::"), "{sase}");
     let day = fs::read_to_string(&day_file).expect("day");
     let block_id = pulled["carried"]["block_id"]
@@ -466,11 +465,10 @@ fn pomodoro_close_pull_in_uses_the_closing_continuation() {
     let block_id = carried_block_id(&json, "Handles empty input");
     let sase = read_sase(&vault);
     assert!(
-        sase.contains("- [*] #task Handles empty input")
-            || sase.contains("[*] #task Handles empty input"),
+        sase.contains("- [*] #task Handles empty input [fresh:: 2026-10-05] "),
         "{sase}"
     );
-    assert!(!sase.contains("[fresh::"), "{sase}");
+    assert_eq!(sase.matches("[fresh::").count(), 1, "{sase}");
     let day = fs::read_to_string(&day_file).expect("day");
     let link = format!("[[sase#^{block_id}]]");
     assert!(day.contains(&link), "missing carried link:\n{day}");

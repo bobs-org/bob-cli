@@ -5,9 +5,9 @@
 //! requirement write pass and the item's ordinary successor insertion and
 //! before ledger retirement (§12.3: Rust inserts successors before
 //! retirement strikes the predecessor). It records every carried task as
-//! born in this capture, so later items and freshness logic treat it as
-//! new, links each pulled carry once, and stages the day and note
-//! postimages through the batch planner. It never writes to disk.
+//! born in this capture, so later items treat it as new, links and
+//! confirms each pulled carry once, and stages the day and note postimages
+//! through the batch planner. It never writes to disk.
 //!
 //! [`build_req_capture_jump`] resolves a pinned requirement row against
 //! the batch's final staged texts and inbox-route landings. A lost or
@@ -466,14 +466,15 @@ mod tests {
             .peek_text(&vault.root.join("Tasks.md"))
             .expect("tasks staged");
         assert!(tasks.contains(&format!(
-            "- [*] #task Handles empty input [created:: 2026-11-22] ^{}",
+            "- [*] #task Handles empty input [fresh:: 2026-11-22] [created:: 2026-11-22] ^{}",
             pulled.block_id
         )));
         assert!(tasks.contains(&format!(
             "- [ ] #task Handles supported inputs [created:: 2026-11-22] ^{}",
             kept.block_id
         )));
-        assert!(!tasks.contains("[fresh::"));
+        // Only the pulled carry is confirmed.
+        assert_eq!(tasks.matches("[fresh::").count(), 1);
         // Both carried tasks were born in this capture, pulled or not.
         assert!(planner
             .task_was_created(&vault.root.join("Tasks.md"), &pulled.block_id));

@@ -97,7 +97,7 @@ fn capture_clip_marker_composes_with_schedule_routes_bullets_and_pomodoro() {
             "# Dev\n",
             "## Tasks\n",
             "\n",
-            "- [*] #task ship it [created_at:: 2026-07-15T00:00] [created::2026-07-15] ^ship-id\n",
+            "- [*] #task ship it [fresh:: 2026-07-15] [created_at:: 2026-07-15T00:00] [created::2026-07-15] ^ship-id\n",
             "\t- hello from clipboard\n",
         )
     );
@@ -246,7 +246,7 @@ fn capture_headerless_clip_marker_renders_under_tasks_and_pomodoros() {
             "# Dev\n",
             "## Tasks\n",
             "\n",
-            "- [*] #task Pomodoro parent [created_at:: 2026-07-15T00:00] [created::2026-07-15] ^clip-id\n",
+            "- [*] #task Pomodoro parent [fresh:: 2026-07-15] [created_at:: 2026-07-15T00:00] [created::2026-07-15] ^clip-id\n",
             "\t- clipboard child\n",
         )
     );
@@ -550,7 +550,7 @@ fn capture_history_is_headerless_structured_and_composes_with_routes() {
             "# Dev\n",
             "## Tasks\n",
             "\n",
-            "- [*] #task history pomodoro [created_at:: 2026-07-15T00:00] [created::2026-07-15] ^history-id\n",
+            "- [*] #task history pomodoro [fresh:: 2026-07-15] [created_at:: 2026-07-15T00:00] [created::2026-07-15] ^history-id\n",
             "\t- live value\n",
             "\t- older one\n",
             "\t- older two\n",

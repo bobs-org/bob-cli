@@ -272,7 +272,7 @@ const DAY_WITH_EXPORT: &str = concat!(
 );
 
 #[test]
-fn pulled_carry_links_after_owner_slot_as_next_without_freshness() {
+fn pulled_carry_links_after_owner_slot_as_next_and_confirmed() {
     let scenario = Scenario::new(&[("Tasks.md", EXPORTER, &["export"])]);
     let selection =
         scenario.select(&[(0, "1.2", ReqVerdict::CarryPulled, None)], None);
@@ -316,11 +316,11 @@ fn pulled_carry_links_after_owner_slot_as_next_without_freshness() {
     assert_eq!(
         task_line,
         format!(
-            "- [*] #task Handles empty input [created:: {TODAY}] ^{}",
+            "- [*] #task Handles empty input [fresh:: {TODAY}] [created:: {TODAY}] ^{}",
             carried.block_id
         )
     );
-    assert!(!note.contains("[fresh::"));
+    assert_eq!(note.matches("[fresh::").count(), 1);
     assert!(!note.contains("[unblocked::"));
     assert!(!note.contains("[keeps::"));
     assert_eq!(links.links.len(), 1);
@@ -572,10 +572,10 @@ fn closing_target_reuses_the_placeholder_ordinary_successors_created() {
         .lines()
         .find(|line| line.ends_with(&format!("^{}", carried.block_id)))
         .expect("created task");
-    assert!(created.starts_with("- [*] #task Handles empty input"));
-    assert!(!created.contains("[fresh::"));
+    assert!(created
+        .starts_with("- [*] #task Handles empty input [fresh:: 2026-11-22] "));
     // The ordinary successor kept its own freshness stamp.
-    assert!(note.contains("[fresh:: 2026-11-22]"));
+    assert_eq!(note.matches("[fresh:: 2026-11-22]").count(), 2);
 
     // Without the adjustment the same text would gain a second
     // placeholder: the reuse is what the adjustment buys.

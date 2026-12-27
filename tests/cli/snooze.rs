@@ -316,6 +316,11 @@ fn wake_moves_due_subtree_and_records_history() {
     let daily = fs::read_to_string(&daily_path).unwrap();
     assert!(daily.contains("- ~~**1100** [[jobs#^job]]~~ · woke 12:00"));
     assert!(daily.contains("- Keep this note"));
+    assert_eq!(
+        fs::read_to_string(temp.path().join("vault/jobs.md")).unwrap(),
+        "- [*] #task Review the launch plan ^job\n",
+        "a link Bob writes confirms nothing"
+    );
 }
 
 #[test]
