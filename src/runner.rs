@@ -254,6 +254,14 @@ const AGENTS_MEMBERS: &[Member] = &[
         },
     },
     Member {
+        name: "today",
+        about: "Show or link the tasks agents picked up today",
+        leaf: Leaf {
+            native_command: NativeCommand::AgentsToday,
+            script_command: None,
+        },
+    },
+    Member {
         name: "update",
         about: "Record an agent run's state, return, and events",
         leaf: Leaf {
@@ -278,6 +286,7 @@ Examples:
   bob agents relink -a bob-cli-k3 -L links.json  Rewrite only evidence links
   bob agents requests -f json    Print every #agent-tagged live task as JSON
   bob agents show -a bob-cli-k3  Show one note's facts, evidence, and timeline
+  bob agents today -w            Link today's picked-up tasks into today's note
   bob agents update -a bob-cli-k3 -r RUN -s review -o done -S 'Fixed it'
 
 See docs/agents.md for the species and JSON.
@@ -3382,6 +3391,7 @@ mod tests {
             NativeCommand::AgentsRelink,
             NativeCommand::AgentsRequests,
             NativeCommand::AgentsShow,
+            NativeCommand::AgentsToday,
             NativeCommand::AgentsUpdate,
             NativeCommand::AlbumsCheck,
             NativeCommand::AlbumsCreate,

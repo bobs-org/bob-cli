@@ -57,7 +57,9 @@ thread_local! {
 }
 
 #[cfg(test)]
-fn set_test_clock_sequence(values: impl IntoIterator<Item = NaiveDateTime>) {
+pub(crate) fn set_test_clock_sequence(
+    values: impl IntoIterator<Item = NaiveDateTime>,
+) {
     TEST_CLOCK_SEQUENCE
         .with(|clock| *clock.borrow_mut() = values.into_iter().collect());
 }
@@ -87,17 +89,17 @@ struct Request {
 }
 
 #[derive(Debug, Clone)]
-struct ClockNow {
-    clock: SnoozeClock,
-    rfc3339: String,
+pub(crate) struct ClockNow {
+    pub(crate) clock: SnoozeClock,
+    pub(crate) rfc3339: String,
 }
 
 #[derive(Debug, Clone)]
-struct Day {
-    absolute: PathBuf,
-    relative: PathBuf,
-    date: NaiveDate,
-    contents: String,
+pub(crate) struct Day {
+    pub(crate) absolute: PathBuf,
+    pub(crate) relative: PathBuf,
+    pub(crate) date: NaiveDate,
+    pub(crate) contents: String,
 }
 
 #[derive(Debug, Clone)]
@@ -118,10 +120,10 @@ struct Evaluation {
 }
 
 #[derive(Debug)]
-struct CliError {
-    code: i32,
-    kind: &'static str,
-    message: String,
+pub(crate) struct CliError {
+    pub(crate) code: i32,
+    pub(crate) kind: &'static str,
+    pub(crate) message: String,
 }
 
 impl CliError {
@@ -1061,7 +1063,8 @@ fn snooze_wake_host_matches() -> Result<bool, CliError> {
     Ok(!writer.as_ref().is_some_and(|writer| writer != &host))
 }
 
-fn automatic_sweep_skip_reason(
+/// Why an unattended sweep of today's note may not run on this host.
+pub(crate) fn automatic_sweep_skip_reason(
     explicit: bool,
 ) -> Result<Option<&'static str>, CliError> {
     if explicit {
@@ -1235,6 +1238,44 @@ fn task_fact(
     settings: &note_tasks::NoteTaskSettings,
     config: &PlanConfig,
 ) -> ResolvedTask {
+    let fact = resolve_fact(
+        root, contents, path, day_path, identity, task, settings, config,
+    );
+    let target = if path == day_path {
+        String::new()
+    } else {
+        route_target(path)
+    };
+    let disk_vault = DiskCloseVault::new(root.to_path_buf());
+    let mut context =
+        crate::native::capture_pomodoro_start::LinkClockContext::new(
+            Some(&disk_vault),
+            day_path,
+            day_contents,
+        );
+    let off_clock = context
+        .resolve(&target, &identity.block_id, false)
+        .fact
+        .off_clock
+        == Some(true);
+    ResolvedTask {
+        fact,
+        title: task.description.clone(),
+        off_clock,
+    }
+}
+
+/// What the planners need to know about one task, without its clock.
+pub(crate) fn resolve_fact(
+    root: &Path,
+    contents: &str,
+    path: &Path,
+    day_path: &Path,
+    identity: &TaskIdentity,
+    task: &note_tasks::NoteTask,
+    settings: &note_tasks::NoteTaskSettings,
+    config: &PlanConfig,
+) -> TaskFact {
     let lines = line_spans(contents);
     let line = lines
         .get(task.line_index)
@@ -1271,7 +1312,7 @@ fn task_fact(
     } else {
         format!("[[{}#^{}]]", target, identity.block_id)
     };
-    let fact = TaskFact {
+    TaskFact {
         identity: identity.clone(),
         path: path.to_path_buf(),
         contents: contents.to_string(),
@@ -1285,27 +1326,11 @@ fn task_fact(
         type_key,
         type_name,
         link_text,
-    };
-    let disk_vault = DiskCloseVault::new(root.to_path_buf());
-    let mut context =
-        crate::native::capture_pomodoro_start::LinkClockContext::new(
-            Some(&disk_vault),
-            day_path,
-            day_contents,
-        );
-    let off_clock = context
-        .resolve(&target, &identity.block_id, false)
-        .fact
-        .off_clock
-        == Some(true);
-    ResolvedTask {
-        fact,
-        title: task.description.clone(),
-        off_clock,
     }
 }
 
-fn route_target(path: &Path) -> String {
+/// A note path as a link writes it: no `.md`, forward slashes.
+pub(crate) fn route_target(path: &Path) -> String {
     path.with_extension("").to_string_lossy().replace('\\', "/")
 }
 
@@ -1514,7 +1539,7 @@ fn row_json(detail: &RowDetail, classified: &state::ClassifiedRow) -> Value {
     })
 }
 
-fn ledger_count(
+pub(crate) fn ledger_count(
     root: &Path,
     day_path: &Path,
     contents: &str,
@@ -1550,12 +1575,12 @@ fn read_snapshot(root: &Path) -> Result<InputSnapshot, CliError> {
     })
 }
 
-fn load_plan_config() -> Result<PlanConfig, CliError> {
+pub(crate) fn load_plan_config() -> Result<PlanConfig, CliError> {
     config::load_plan_config(&config::config_path())
         .map_err(|error| CliError::runtime(error.to_string()))
 }
 
-fn day(
+pub(crate) fn day(
     root: &Path,
     snapshot: &InputSnapshot,
     now: &ClockNow,
@@ -1599,7 +1624,7 @@ fn ensure_today(day: &Day, now: &ClockNow) -> Result<(), CliError> {
     Ok(())
 }
 
-fn clock_now() -> Result<ClockNow, CliError> {
+pub(crate) fn clock_now() -> Result<ClockNow, CliError> {
     let wall = next_test_clock().unwrap_or_else(bob_env::current_datetime);
     let zone = bob_env::configured_timezone()
         .or_else(super::host_timezone)

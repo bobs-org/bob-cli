@@ -21,12 +21,16 @@ pub(crate) const AGENT_REFUSED_MESSAGE: &str =
 
 /// Refuse when an agent is running this command.
 pub(crate) fn refuse_agent_actor() -> Result<(), AgentsError> {
+    refuse_agent_actor_saying(AGENT_REFUSED_MESSAGE)
+}
+
+/// [`refuse_agent_actor`] for a command that is not about settling work.
+pub(crate) fn refuse_agent_actor_saying(
+    message: &str,
+) -> Result<(), AgentsError> {
     let (signature, warnings) = resolve_agent_for_records();
     if agent_present(signature.as_ref(), &warnings) {
-        Err(AgentsError::refused(
-            "agent_refused",
-            AGENT_REFUSED_MESSAGE.to_owned(),
-        ))
+        Err(AgentsError::refused("agent_refused", message.to_owned()))
     } else {
         Ok(())
     }

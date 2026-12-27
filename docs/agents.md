@@ -263,6 +263,7 @@ character that would open a list, heading, or quote is escaped.
 | `bob agents relink -a STEM -L FILE|-` | Rewrites only evidence link suffixes, guarded by index and exact expected item text |
 | `bob agents requests [-t LOCATOR \| -n NOTE -l N]` | Read-only. Every live `#agent`-family task, or one task ([requests](#requests)) |
 | `bob agents show -a STEM` | Read-only. One agent note |
+| `bob agents today [-w] [-t LOCATOR]` | Shows the tasks agents picked up today and whether today's note has them; `-w` adds the missing links ([today links](#today)). Agents cannot use `-w` |
 | `bob agents update -a STEM -r RUN [...]` | Records a state change, return, or event |
 
 `bob agents update` takes any of `-s STATE`, `-o OUTCOME`, `-S SUMMARY`,
@@ -587,6 +588,104 @@ chip. A superseded note (`next`) never counts, and neither does a returned run
 with a pending `change_request`: [redo](#redo) writes that key without changing
 `state`. [Accept](#accept), drop, and redo each take the agent off the walk, and
 closing the task takes the task off.
+
+## Today links {#today}
+
+A task that an agent works on today belongs in today's note. `bob agents today`
+lists the tasks that agents picked up today and what the note says about each.
+With `-w` it adds the Task Links that are missing.
+
+```bash
+bob agents today
+```
+
+```text { .no-copy title="Output" }
+  09:30  Water the beds  🍅 links under CHORE
+  10:15  Mow the lawn    🍅 already under FIX
+
+  plan 1 → 2 of 13
+
+Add 1 link with: bob agents today -w
+```
+
+An agent picked a task up today when the timeline of its [agent note](#body) has a
+`picked up` entry with today's date in Bob's time zone. Running again is not a new
+pickup, and `launched_at` does not count. A task that several agents took is listed
+once.
+
+`-t LOCATOR` looks at one task instead, picked up or not. The task needs `#agent` or an
+agent link (else exit 2, `not_agent_task`).
+
+### The rule {#today-rule}
+
+Every surface gets the same outcome and the same text. The first row that fits wins.
+
+| Outcome | When | Text |
+| --- | --- | --- |
+| `missing` | No single task has this block ID | none |
+| `closed` | The task is done or cancelled | none |
+| `present` | A Pomodoro in today's note has a link of its own for the task. It may be open or closed, and the link may be struck | `🍅 already under FIX` |
+| `present` | A [Snoozed](snooze.md) row waits for later today | `⏰ later today · 15:30` |
+| `settled` | Today had the task, says the [receipt](#today-receipt), and the link is gone | none |
+| `blocked` | The task is `[?]`, has a future date or an open prerequisite, or carries `#prj_is_blocked` | `🍅 links in when the agent starts` |
+| `deferred` | Today's note is missing, not rendered yet, or has no `## Pomodoros` | `🍅 links in once today's note is ready` |
+| `linked` | Anything else | `🍅 links under FIX`, then `🍅 linked under FIX` once it is written |
+
+- **What counts as a link.** A bullet right under a Pomodoro with nothing but the link,
+  as in [Today](plan.md). A mention in prose or in a nested note does not count.
+- **Where the link goes.** Last under the first open untimed Pomodoro of the task's
+  type, or under a new one, as for a snoozed task that wakes. Bob never adds it to a
+  running session, so the minutes of that session stay yours. A task without a type
+  goes under the first open untimed Pomodoro.
+- **What stays as it is.** Only today's note changes. The task keeps its status, dates,
+  prerequisites, and [freshness](freshness.md): a link that Bob adds is no sign that you
+  looked at the task.
+- **Over the limit.** Going past `plan.max_links` warns and still links.
+- **Two running sessions.** Bob cannot add a Pomodoro then, so a task that needs a new
+  one is `deferred` with a warning.
+
+### Once a day {#today-receipt}
+
+Bob links a task at most once a day, so a link you remove stays removed. A receipt in
+`$XDG_STATE_HOME/bob-cli/agents/today.json` (default `~/.local/state`) lists the tasks
+that today's note has had, whoever linked them, by note and block ID. It has the date,
+the vault, and for each task who recorded it (`pickup`, or `task` for `-t`) and when.
+
+Only `-w` writes it, after today's note is saved. Every day starts with an empty
+receipt. A missing or damaged file counts as empty. If Bob cannot write it, the link
+stays and Bob warns.
+
+### Who may write {#today-write}
+
+- Agents may look but not write (`agent_refused`), and neither may a host in
+  `notes.servers` (`server_host`). Both exit 2.
+- Without `-t`, `-w` also follows the rules of the [snooze sweep](snooze.md#cli): it is
+  `skipped` unless this host is the writer (`writer_host`) and Bob's `timezone` is set
+  (`zone_unconfigured`).
+- The write takes the vault lock and plans again once if a note changed in the
+  meantime. If the lock stays busy, the vault keeps changing, or the day ends, nothing is
+  written and the tasks are `deferred`. The next run tries again.
+
+On a server, the list reads the notes with [queued changes](#queued-reads) in them.
+
+### JSON {#today-json}
+
+`status` is `planned` without `-w`. With it, `status` is `linked`, `nothing_to_link`,
+`deferred`, or `skipped`, and `reason` says why for the last two. All of them exit 0.
+
+| Key | Value |
+| --- | --- |
+| `tasks[]` | `task` (a locator for `-t`), `route`, `block_id`, `title`, `outcome`, `reason`, `pomodoro`, `created`, `snoozed_until`, `text`, and `agents[]` as `{stem, picked_up_at}` |
+| `plan` | `before` and `count`, the [on-clock links](plan.md) without and with the new ones, `cap`, and `over` |
+
+`pomodoro` is null for a Pomodoro without a name, and `created` says that Bob adds it.
+`text` is null where the rule has none. The `reason` of a `deferred` task or run is one
+of `note_missing`, `note_unrendered`, `pomodoros_missing`, `multiple_open_timed`,
+`lock_busy`, `note_changed`, or `day_changed`.
+
+The planner is `src/native/agents/today.rs`. Its vectors, in
+`tests/fixtures/agent_today/vectors.json`, cover each outcome and destination, and
+plugins run the same file.
 
 ## Requests {#requests}
 
@@ -1113,6 +1212,7 @@ have no such key otherwise.
 | `bob agents requests -t -f json -i -e` | `schema_version: 3` or `4`, `machines`, `agent_wait_labels[]`, `request`, `image`, `warnings[]` |
 | `bob agents relink` | `path`, `changed`, `skipped[]`, `warnings[]` |
 | `bob agents show` | `agent_note` |
+| `bob agents today` | `date`, `now`, `daily_file`, `status`, `reason`, `tasks[]`, `plan`, `warnings[]` ([fields](#today-json)) |
 | `bob agents update` | `path`, `changed`, `stale_run`, `state_before`, `state`, `events_added`, `warnings[]`, `agent_note` |
 
 ```bash

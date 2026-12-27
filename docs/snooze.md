@@ -141,6 +141,10 @@ the daily note, task facts, the identity map, and an injected
 `SnoozeClock`. Same-path task and daily-note edits coalesce, including
 shifted line offsets after a Ready→Next stamp.
 
+The rule that picks or creates the Pomodoro for a waking row
+(`resolve_or_create_destination`) also places the links of
+[`bob agents today`](agents.md#today), which adds them last instead of at the top.
+
 - `plan_add` refuses Event, Blocked, done, cancelled, and non-task
   targets (`event_task`, `blocked`, `done`, `cancelled`, `not_task`) and
   a missing Pomodoros section (`no_pomodoros`). Ready becomes Next via

@@ -1,0 +1,1993 @@
+{
+  "schema_version": 1,
+  "docs": "docs/agents.md#today",
+  "schema": {
+    "input": "today: 'YYYY-MM-DD'; day: string[] (lines of 2026/20261214.md) or null while it does not exist; notes: string[] (every note, for link resolution); exempt: string[] (types that a Pomodoro's own type ignores); had: string[] ('route#^block', the receipt); open_ids: string[] (the [id::] of every open task); tasks: [{route, block, line (the task line, or null when it is gone), type|null}]",
+    "expected": "links: one per task, {outcome, reason?, pomodoro?, created?, snoozed_until?, text|null (before the write), written|null (after it)}, where a key that is left out is null or false; day: the lines after the write, left out when nothing changes"
+  },
+  "vectors": [
+    {
+      "id": "links_last_under_the_first_untimed_pomodoro_of_its_type",
+      "input": {
+        "today": "2026-12-14",
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] () — FIX",
+          "\t- [[house#^tap]]",
+          "- [ ] () — CHORE",
+          "\t- [[house#^bins]]",
+          "\t\t- before eight",
+          "- [ ] () — CHORE",
+          "",
+          "## Tasks"
+        ],
+        "notes": [
+          "2026/20261214.md",
+          "garden.md"
+        ],
+        "exempt": [],
+        "had": [],
+        "open_ids": [],
+        "tasks": [
+          {
+            "route": "garden.md",
+            "block": "beds",
+            "line": "- [*] #task Water the beds #agent ^beds",
+            "type": "CHORE"
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "linked",
+            "pomodoro": "CHORE",
+            "created": false,
+            "text": "🍅 links under CHORE",
+            "written": "🍅 linked under CHORE"
+          }
+        ],
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] () — FIX",
+          "\t- [[house#^tap]]",
+          "- [ ] () — CHORE",
+          "\t- [[house#^bins]]",
+          "\t\t- before eight",
+          "\t- [[garden#^beds]]",
+          "- [ ] () — CHORE",
+          "",
+          "## Tasks"
+        ]
+      }
+    },
+    {
+      "id": "links_under_a_merged_pomodoro_that_has_its_type",
+      "input": {
+        "today": "2026-12-14",
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] () — FIX",
+          "- [ ] () — FIX + CHORE",
+          "",
+          "## Tasks"
+        ],
+        "notes": [
+          "2026/20261214.md",
+          "garden.md"
+        ],
+        "exempt": [],
+        "had": [],
+        "open_ids": [],
+        "tasks": [
+          {
+            "route": "garden.md",
+            "block": "beds",
+            "line": "- [*] #task Water the beds #agent ^beds",
+            "type": "CHORE"
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "linked",
+            "pomodoro": "FIX + CHORE",
+            "created": false,
+            "text": "🍅 links under FIX + CHORE",
+            "written": "🍅 linked under FIX + CHORE"
+          }
+        ],
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] () — FIX",
+          "- [ ] () — FIX + CHORE",
+          "\t- [[garden#^beds]]",
+          "",
+          "## Tasks"
+        ]
+      }
+    },
+    {
+      "id": "a_running_session_of_its_type_is_never_joined",
+      "input": {
+        "today": "2026-12-14",
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] (**1330-1400** [t:: 30m]) — CHORE",
+          "\t- [[house#^bins]]",
+          "",
+          "## Tasks"
+        ],
+        "notes": [
+          "2026/20261214.md",
+          "garden.md"
+        ],
+        "exempt": [],
+        "had": [],
+        "open_ids": [],
+        "tasks": [
+          {
+            "route": "garden.md",
+            "block": "beds",
+            "line": "- [*] #task Water the beds #agent ^beds",
+            "type": "CHORE"
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "linked",
+            "pomodoro": "CHORE",
+            "created": true,
+            "text": "🍅 links under CHORE",
+            "written": "🍅 linked under CHORE"
+          }
+        ],
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] (**1330-1400** [t:: 30m]) — CHORE",
+          "\t- [[house#^bins]]",
+          "- [ ] () — CHORE",
+          "\t- [[garden#^beds]]",
+          "",
+          "## Tasks"
+        ]
+      }
+    },
+    {
+      "id": "an_untimed_pomodoro_wins_over_the_running_one",
+      "input": {
+        "today": "2026-12-14",
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] (**1330-1400** [t:: 30m]) — CHORE",
+          "- [ ] () — CHORE",
+          "",
+          "## Tasks"
+        ],
+        "notes": [
+          "2026/20261214.md",
+          "garden.md"
+        ],
+        "exempt": [],
+        "had": [],
+        "open_ids": [],
+        "tasks": [
+          {
+            "route": "garden.md",
+            "block": "beds",
+            "line": "- [*] #task Water the beds #agent ^beds",
+            "type": "CHORE"
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "linked",
+            "pomodoro": "CHORE",
+            "created": false,
+            "text": "🍅 links under CHORE",
+            "written": "🍅 linked under CHORE"
+          }
+        ],
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] (**1330-1400** [t:: 30m]) — CHORE",
+          "- [ ] () — CHORE",
+          "\t- [[garden#^beds]]",
+          "",
+          "## Tasks"
+        ]
+      }
+    },
+    {
+      "id": "a_closed_pomodoro_of_its_type_does_not_take_new_links",
+      "input": {
+        "today": "2026-12-14",
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [x] (**0900-0930** [t:: 30m]) — CHORE",
+          "",
+          "## Tasks"
+        ],
+        "notes": [
+          "2026/20261214.md",
+          "garden.md"
+        ],
+        "exempt": [],
+        "had": [],
+        "open_ids": [],
+        "tasks": [
+          {
+            "route": "garden.md",
+            "block": "beds",
+            "line": "- [*] #task Water the beds #agent ^beds",
+            "type": "CHORE"
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "linked",
+            "pomodoro": "CHORE",
+            "created": true,
+            "text": "🍅 links under CHORE",
+            "written": "🍅 linked under CHORE"
+          }
+        ],
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [x] (**0900-0930** [t:: 30m]) — CHORE",
+          "- [ ] () — CHORE",
+          "\t- [[garden#^beds]]",
+          "",
+          "## Tasks"
+        ]
+      }
+    },
+    {
+      "id": "tasks_of_one_new_type_share_the_pomodoro",
+      "input": {
+        "today": "2026-12-14",
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] () — FIX",
+          "",
+          "## Tasks"
+        ],
+        "notes": [
+          "2026/20261214.md",
+          "garden.md"
+        ],
+        "exempt": [],
+        "had": [],
+        "open_ids": [],
+        "tasks": [
+          {
+            "route": "garden.md",
+            "block": "beds",
+            "line": "- [*] #task Water the beds #agent ^beds",
+            "type": "CHORE"
+          },
+          {
+            "route": "garden.md",
+            "block": "lawn",
+            "line": "- [/] #task Mow the lawn ^lawn",
+            "type": "CHORE"
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "linked",
+            "pomodoro": "CHORE",
+            "created": true,
+            "text": "🍅 links under CHORE",
+            "written": "🍅 linked under CHORE"
+          },
+          {
+            "outcome": "linked",
+            "pomodoro": "CHORE",
+            "created": false,
+            "text": "🍅 links under CHORE",
+            "written": "🍅 linked under CHORE"
+          }
+        ],
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] () — CHORE",
+          "\t- [[garden#^beds]]",
+          "\t- [[garden#^lawn]]",
+          "- [ ] () — FIX",
+          "",
+          "## Tasks"
+        ]
+      }
+    },
+    {
+      "id": "without_a_type_the_first_untimed_pomodoro_takes_it",
+      "input": {
+        "today": "2026-12-14",
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] (**1330-1400** [t:: 30m]) — FIX",
+          "- [ ] () — FIX",
+          "",
+          "## Tasks"
+        ],
+        "notes": [
+          "2026/20261214.md",
+          "garden.md"
+        ],
+        "exempt": [],
+        "had": [],
+        "open_ids": [],
+        "tasks": [
+          {
+            "route": "garden.md",
+            "block": "beds",
+            "line": "- [*] #task Water the beds #agent ^beds",
+            "type": null
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "linked",
+            "pomodoro": "FIX",
+            "created": false,
+            "text": "🍅 links under FIX",
+            "written": "🍅 linked under FIX"
+          }
+        ],
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] (**1330-1400** [t:: 30m]) — FIX",
+          "- [ ] () — FIX",
+          "\t- [[garden#^beds]]",
+          "",
+          "## Tasks"
+        ]
+      }
+    },
+    {
+      "id": "without_a_type_or_an_untimed_pomodoro_it_gets_an_unnamed_one",
+      "input": {
+        "today": "2026-12-14",
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] (**1330-1400** [t:: 30m]) — FIX",
+          "",
+          "## Tasks"
+        ],
+        "notes": [
+          "2026/20261214.md",
+          "garden.md"
+        ],
+        "exempt": [],
+        "had": [],
+        "open_ids": [],
+        "tasks": [
+          {
+            "route": "garden.md",
+            "block": "beds",
+            "line": "- [*] #task Water the beds #agent ^beds",
+            "type": null
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "linked",
+            "pomodoro": null,
+            "created": true,
+            "text": "🍅 links under an unnamed Pomodoro",
+            "written": "🍅 linked under an unnamed Pomodoro"
+          }
+        ],
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] (**1330-1400** [t:: 30m]) — FIX",
+          "- [ ] ()",
+          "\t- [[garden#^beds]]",
+          "",
+          "## Tasks"
+        ]
+      }
+    },
+    {
+      "id": "a_link_in_an_open_pomodoro_counts",
+      "input": {
+        "today": "2026-12-14",
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] () — FIX",
+          "\t- [[garden#^beds]]",
+          "",
+          "## Tasks"
+        ],
+        "notes": [
+          "2026/20261214.md",
+          "garden.md"
+        ],
+        "exempt": [],
+        "had": [],
+        "open_ids": [],
+        "tasks": [
+          {
+            "route": "garden.md",
+            "block": "beds",
+            "line": "- [*] #task Water the beds #agent ^beds",
+            "type": "CHORE"
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "present",
+            "pomodoro": "FIX",
+            "text": "🍅 already under FIX",
+            "written": "🍅 already under FIX"
+          }
+        ]
+      }
+    },
+    {
+      "id": "a_link_in_the_running_session_counts",
+      "input": {
+        "today": "2026-12-14",
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] (**1330-1400** [t:: 30m]) — FIX",
+          "\t- [[garden#^beds]]",
+          "",
+          "## Tasks"
+        ],
+        "notes": [
+          "2026/20261214.md",
+          "garden.md"
+        ],
+        "exempt": [],
+        "had": [],
+        "open_ids": [],
+        "tasks": [
+          {
+            "route": "garden.md",
+            "block": "beds",
+            "line": "- [*] #task Water the beds #agent ^beds",
+            "type": "CHORE"
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "present",
+            "pomodoro": "FIX",
+            "text": "🍅 already under FIX",
+            "written": "🍅 already under FIX"
+          }
+        ]
+      }
+    },
+    {
+      "id": "a_link_in_a_closed_pomodoro_counts",
+      "input": {
+        "today": "2026-12-14",
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [x] (**0900-0930** [t:: 30m]) — FIX",
+          "\t- 🍅 [[garden#^beds]]",
+          "- [ ] () — CHORE",
+          "",
+          "## Tasks"
+        ],
+        "notes": [
+          "2026/20261214.md",
+          "garden.md"
+        ],
+        "exempt": [],
+        "had": [],
+        "open_ids": [],
+        "tasks": [
+          {
+            "route": "garden.md",
+            "block": "beds",
+            "line": "- [*] #task Water the beds #agent ^beds",
+            "type": "CHORE"
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "present",
+            "pomodoro": "FIX",
+            "text": "🍅 already under FIX",
+            "written": "🍅 already under FIX"
+          }
+        ]
+      }
+    },
+    {
+      "id": "a_struck_link_counts",
+      "input": {
+        "today": "2026-12-14",
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [x] (**0900-0930** [t:: 30m]) — FIX",
+          "\t- 🍅 ~~[[garden#^beds]]~~",
+          "",
+          "## Tasks"
+        ],
+        "notes": [
+          "2026/20261214.md",
+          "garden.md"
+        ],
+        "exempt": [],
+        "had": [],
+        "open_ids": [],
+        "tasks": [
+          {
+            "route": "garden.md",
+            "block": "beds",
+            "line": "- [*] #task Water the beds #agent ^beds",
+            "type": "CHORE"
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "present",
+            "pomodoro": "FIX",
+            "text": "🍅 already under FIX",
+            "written": "🍅 already under FIX"
+          }
+        ]
+      }
+    },
+    {
+      "id": "an_embedded_link_counts",
+      "input": {
+        "today": "2026-12-14",
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] () — FIX",
+          "\t- ![[garden#^beds]]",
+          "",
+          "## Tasks"
+        ],
+        "notes": [
+          "2026/20261214.md",
+          "garden.md"
+        ],
+        "exempt": [],
+        "had": [],
+        "open_ids": [],
+        "tasks": [
+          {
+            "route": "garden.md",
+            "block": "beds",
+            "line": "- [*] #task Water the beds #agent ^beds",
+            "type": "CHORE"
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "present",
+            "pomodoro": "FIX",
+            "text": "🍅 already under FIX",
+            "written": "🍅 already under FIX"
+          }
+        ]
+      }
+    },
+    {
+      "id": "an_open_pomodoro_is_named_before_a_closed_one",
+      "input": {
+        "today": "2026-12-14",
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [x] (**0900-0930** [t:: 30m]) — FIX",
+          "\t- 🍅 [[garden#^beds]]",
+          "- [ ] () — CHORE",
+          "\t- [[garden#^beds]]",
+          "- [x] (**1000-1030** [t:: 30m]) — PLAN",
+          "\t- 🍅 [[garden#^beds]]",
+          "",
+          "## Tasks"
+        ],
+        "notes": [
+          "2026/20261214.md",
+          "garden.md"
+        ],
+        "exempt": [],
+        "had": [],
+        "open_ids": [],
+        "tasks": [
+          {
+            "route": "garden.md",
+            "block": "beds",
+            "line": "- [*] #task Water the beds #agent ^beds",
+            "type": "CHORE"
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "present",
+            "pomodoro": "CHORE",
+            "text": "🍅 already under CHORE",
+            "written": "🍅 already under CHORE"
+          }
+        ]
+      }
+    },
+    {
+      "id": "the_last_closed_pomodoro_is_named",
+      "input": {
+        "today": "2026-12-14",
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [x] (**0900-0930** [t:: 30m]) — FIX",
+          "\t- 🍅 [[garden#^beds]]",
+          "- [x] (**1000-1030** [t:: 30m]) — PLAN",
+          "\t- 🍅 [[garden#^beds]]",
+          "",
+          "## Tasks"
+        ],
+        "notes": [
+          "2026/20261214.md",
+          "garden.md"
+        ],
+        "exempt": [],
+        "had": [],
+        "open_ids": [],
+        "tasks": [
+          {
+            "route": "garden.md",
+            "block": "beds",
+            "line": "- [*] #task Water the beds #agent ^beds",
+            "type": "CHORE"
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "present",
+            "pomodoro": "PLAN",
+            "text": "🍅 already under PLAN",
+            "written": "🍅 already under PLAN"
+          }
+        ]
+      }
+    },
+    {
+      "id": "a_pomodoro_without_a_name_counts",
+      "input": {
+        "today": "2026-12-14",
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] ()",
+          "\t- [[garden#^beds]]",
+          "",
+          "## Tasks"
+        ],
+        "notes": [
+          "2026/20261214.md",
+          "garden.md"
+        ],
+        "exempt": [],
+        "had": [],
+        "open_ids": [],
+        "tasks": [
+          {
+            "route": "garden.md",
+            "block": "beds",
+            "line": "- [*] #task Water the beds #agent ^beds",
+            "type": "CHORE"
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "present",
+            "pomodoro": null,
+            "text": "🍅 already under an unnamed Pomodoro",
+            "written": "🍅 already under an unnamed Pomodoro"
+          }
+        ]
+      }
+    },
+    {
+      "id": "another_spelling_of_the_note_counts",
+      "input": {
+        "today": "2026-12-14",
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] () — FIX",
+          "\t- [[garden#^beds]]",
+          "",
+          "## Tasks"
+        ],
+        "notes": [
+          "2026/20261214.md",
+          "home/garden.md"
+        ],
+        "exempt": [],
+        "had": [],
+        "open_ids": [],
+        "tasks": [
+          {
+            "route": "home/garden.md",
+            "block": "beds",
+            "line": "- [*] #task Water the beds #agent ^beds",
+            "type": "CHORE"
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "present",
+            "pomodoro": "FIX",
+            "text": "🍅 already under FIX",
+            "written": "🍅 already under FIX"
+          }
+        ]
+      }
+    },
+    {
+      "id": "a_task_in_todays_note_counts",
+      "input": {
+        "today": "2026-12-14",
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] () — FIX",
+          "\t- [[#^beds]]",
+          "",
+          "## Tasks"
+        ],
+        "notes": [
+          "2026/20261214.md",
+          "garden.md"
+        ],
+        "exempt": [],
+        "had": [],
+        "open_ids": [],
+        "tasks": [
+          {
+            "route": "2026/20261214.md",
+            "block": "beds",
+            "line": "- [*] #task Water the beds #agent ^beds",
+            "type": "CHORE"
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "present",
+            "pomodoro": "FIX",
+            "text": "🍅 already under FIX",
+            "written": "🍅 already under FIX"
+          }
+        ]
+      }
+    },
+    {
+      "id": "the_same_block_id_in_another_note_does_not_count",
+      "input": {
+        "today": "2026-12-14",
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] () — CHORE",
+          "\t- [[house#^beds]]",
+          "",
+          "## Tasks"
+        ],
+        "notes": [
+          "2026/20261214.md",
+          "garden.md",
+          "house.md"
+        ],
+        "exempt": [],
+        "had": [],
+        "open_ids": [],
+        "tasks": [
+          {
+            "route": "garden.md",
+            "block": "beds",
+            "line": "- [*] #task Water the beds #agent ^beds",
+            "type": "CHORE"
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "linked",
+            "pomodoro": "CHORE",
+            "created": false,
+            "text": "🍅 links under CHORE",
+            "written": "🍅 linked under CHORE"
+          }
+        ],
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] () — CHORE",
+          "\t- [[house#^beds]]",
+          "\t- [[garden#^beds]]",
+          "",
+          "## Tasks"
+        ]
+      }
+    },
+    {
+      "id": "a_mention_in_prose_does_not_count",
+      "input": {
+        "today": "2026-12-14",
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] () — CHORE",
+          "\t- ask about [[garden#^beds]]",
+          "",
+          "## Tasks"
+        ],
+        "notes": [
+          "2026/20261214.md",
+          "garden.md"
+        ],
+        "exempt": [],
+        "had": [],
+        "open_ids": [],
+        "tasks": [
+          {
+            "route": "garden.md",
+            "block": "beds",
+            "line": "- [*] #task Water the beds #agent ^beds",
+            "type": "CHORE"
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "linked",
+            "pomodoro": "CHORE",
+            "created": false,
+            "text": "🍅 links under CHORE",
+            "written": "🍅 linked under CHORE"
+          }
+        ],
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] () — CHORE",
+          "\t- ask about [[garden#^beds]]",
+          "\t- [[garden#^beds]]",
+          "",
+          "## Tasks"
+        ]
+      }
+    },
+    {
+      "id": "a_nested_link_does_not_count",
+      "input": {
+        "today": "2026-12-14",
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] () — CHORE",
+          "\t- [[house#^bins]]",
+          "\t\t- [[garden#^beds]]",
+          "",
+          "## Tasks"
+        ],
+        "notes": [
+          "2026/20261214.md",
+          "garden.md"
+        ],
+        "exempt": [],
+        "had": [],
+        "open_ids": [],
+        "tasks": [
+          {
+            "route": "garden.md",
+            "block": "beds",
+            "line": "- [*] #task Water the beds #agent ^beds",
+            "type": "CHORE"
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "linked",
+            "pomodoro": "CHORE",
+            "created": false,
+            "text": "🍅 links under CHORE",
+            "written": "🍅 linked under CHORE"
+          }
+        ],
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] () — CHORE",
+          "\t- [[house#^bins]]",
+          "\t\t- [[garden#^beds]]",
+          "\t- [[garden#^beds]]",
+          "",
+          "## Tasks"
+        ]
+      }
+    },
+    {
+      "id": "a_snoozed_row_waits_for_later_today",
+      "input": {
+        "today": "2026-12-14",
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] () — CHORE",
+          "",
+          "## Snoozed",
+          "",
+          "- **1530** [[garden#^beds]]",
+          "",
+          "## Tasks"
+        ],
+        "notes": [
+          "2026/20261214.md",
+          "garden.md"
+        ],
+        "exempt": [],
+        "had": [],
+        "open_ids": [],
+        "tasks": [
+          {
+            "route": "garden.md",
+            "block": "beds",
+            "line": "- [*] #task Water the beds #agent ^beds",
+            "type": "CHORE"
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "present",
+            "snoozed_until": "15:30",
+            "text": "⏰ later today · 15:30",
+            "written": "⏰ later today · 15:30"
+          }
+        ]
+      }
+    },
+    {
+      "id": "the_earliest_snoozed_row_is_named",
+      "input": {
+        "today": "2026-12-14",
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] () — CHORE",
+          "",
+          "## Snoozed",
+          "",
+          "- **1700** [[garden#^beds]]",
+          "- **0905** [[garden#^beds]]",
+          "",
+          "## Tasks"
+        ],
+        "notes": [
+          "2026/20261214.md",
+          "garden.md"
+        ],
+        "exempt": [],
+        "had": [],
+        "open_ids": [],
+        "tasks": [
+          {
+            "route": "garden.md",
+            "block": "beds",
+            "line": "- [*] #task Water the beds #agent ^beds",
+            "type": "CHORE"
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "present",
+            "snoozed_until": "09:05",
+            "text": "⏰ later today · 09:05",
+            "written": "⏰ later today · 09:05"
+          }
+        ]
+      }
+    },
+    {
+      "id": "a_woken_row_is_history",
+      "input": {
+        "today": "2026-12-14",
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] () — CHORE",
+          "",
+          "## Snoozed",
+          "",
+          "- ~~**0900** [[garden#^beds]]~~ · woke 09:05",
+          "",
+          "## Tasks"
+        ],
+        "notes": [
+          "2026/20261214.md",
+          "garden.md"
+        ],
+        "exempt": [],
+        "had": [],
+        "open_ids": [],
+        "tasks": [
+          {
+            "route": "garden.md",
+            "block": "beds",
+            "line": "- [*] #task Water the beds #agent ^beds",
+            "type": "CHORE"
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "linked",
+            "pomodoro": "CHORE",
+            "created": false,
+            "text": "🍅 links under CHORE",
+            "written": "🍅 linked under CHORE"
+          }
+        ],
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] () — CHORE",
+          "\t- [[garden#^beds]]",
+          "",
+          "## Snoozed",
+          "",
+          "- ~~**0900** [[garden#^beds]]~~ · woke 09:05",
+          "",
+          "## Tasks"
+        ]
+      }
+    },
+    {
+      "id": "a_pomodoro_is_named_before_a_snoozed_row",
+      "input": {
+        "today": "2026-12-14",
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] () — FIX",
+          "\t- [[garden#^beds]]",
+          "",
+          "## Snoozed",
+          "",
+          "- **1530** [[garden#^beds]]",
+          "",
+          "## Tasks"
+        ],
+        "notes": [
+          "2026/20261214.md",
+          "garden.md"
+        ],
+        "exempt": [],
+        "had": [],
+        "open_ids": [],
+        "tasks": [
+          {
+            "route": "garden.md",
+            "block": "beds",
+            "line": "- [*] #task Water the beds #agent ^beds",
+            "type": "CHORE"
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "present",
+            "pomodoro": "FIX",
+            "text": "🍅 already under FIX",
+            "written": "🍅 already under FIX"
+          }
+        ]
+      }
+    },
+    {
+      "id": "a_blocked_checkbox_holds",
+      "input": {
+        "today": "2026-12-14",
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] () — CHORE",
+          "",
+          "## Tasks"
+        ],
+        "notes": [
+          "2026/20261214.md",
+          "garden.md"
+        ],
+        "exempt": [],
+        "had": [],
+        "open_ids": [],
+        "tasks": [
+          {
+            "route": "garden.md",
+            "block": "beds",
+            "line": "- [?] #task Water the beds #agent ^beds",
+            "type": "CHORE"
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "blocked",
+            "text": "🍅 links in when the agent starts",
+            "written": "🍅 links in when the agent starts"
+          }
+        ]
+      }
+    },
+    {
+      "id": "a_future_date_holds",
+      "input": {
+        "today": "2026-12-14",
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] () — CHORE",
+          "",
+          "## Tasks"
+        ],
+        "notes": [
+          "2026/20261214.md",
+          "garden.md"
+        ],
+        "exempt": [],
+        "had": [],
+        "open_ids": [],
+        "tasks": [
+          {
+            "route": "garden.md",
+            "block": "beds",
+            "line": "- [*] #task Water the beds #agent [scheduled:: 2026-12-15] ^beds",
+            "type": "CHORE"
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "blocked",
+            "text": "🍅 links in when the agent starts",
+            "written": "🍅 links in when the agent starts"
+          }
+        ]
+      }
+    },
+    {
+      "id": "todays_date_does_not_hold",
+      "input": {
+        "today": "2026-12-14",
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] () — CHORE",
+          "",
+          "## Tasks"
+        ],
+        "notes": [
+          "2026/20261214.md",
+          "garden.md"
+        ],
+        "exempt": [],
+        "had": [],
+        "open_ids": [],
+        "tasks": [
+          {
+            "route": "garden.md",
+            "block": "beds",
+            "line": "- [*] #task Water the beds #agent [scheduled:: 2026-12-14] ^beds",
+            "type": "CHORE"
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "linked",
+            "pomodoro": "CHORE",
+            "created": false,
+            "text": "🍅 links under CHORE",
+            "written": "🍅 linked under CHORE"
+          }
+        ],
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] () — CHORE",
+          "\t- [[garden#^beds]]",
+          "",
+          "## Tasks"
+        ]
+      }
+    },
+    {
+      "id": "an_open_prerequisite_holds",
+      "input": {
+        "today": "2026-12-14",
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] () — CHORE",
+          "",
+          "## Tasks"
+        ],
+        "notes": [
+          "2026/20261214.md",
+          "garden.md"
+        ],
+        "exempt": [],
+        "had": [],
+        "open_ids": [
+          "hose"
+        ],
+        "tasks": [
+          {
+            "route": "garden.md",
+            "block": "beds",
+            "line": "- [*] #task Water the beds #agent [dependsOn:: hose] ^beds",
+            "type": "CHORE"
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "blocked",
+            "text": "🍅 links in when the agent starts",
+            "written": "🍅 links in when the agent starts"
+          }
+        ]
+      }
+    },
+    {
+      "id": "a_closed_prerequisite_does_not_hold",
+      "input": {
+        "today": "2026-12-14",
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] () — CHORE",
+          "",
+          "## Tasks"
+        ],
+        "notes": [
+          "2026/20261214.md",
+          "garden.md"
+        ],
+        "exempt": [],
+        "had": [],
+        "open_ids": [
+          "shed"
+        ],
+        "tasks": [
+          {
+            "route": "garden.md",
+            "block": "beds",
+            "line": "- [*] #task Water the beds #agent [dependsOn:: hose] ^beds",
+            "type": "CHORE"
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "linked",
+            "pomodoro": "CHORE",
+            "created": false,
+            "text": "🍅 links under CHORE",
+            "written": "🍅 linked under CHORE"
+          }
+        ],
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] () — CHORE",
+          "\t- [[garden#^beds]]",
+          "",
+          "## Tasks"
+        ]
+      }
+    },
+    {
+      "id": "a_blocked_project_holds",
+      "input": {
+        "today": "2026-12-14",
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] () — CHORE",
+          "",
+          "## Tasks"
+        ],
+        "notes": [
+          "2026/20261214.md",
+          "garden.md"
+        ],
+        "exempt": [],
+        "had": [],
+        "open_ids": [],
+        "tasks": [
+          {
+            "route": "garden.md",
+            "block": "beds",
+            "line": "- [*] #task Water the beds #agent #prj_is_blocked ^beds",
+            "type": "CHORE"
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "blocked",
+            "text": "🍅 links in when the agent starts",
+            "written": "🍅 links in when the agent starts"
+          }
+        ]
+      }
+    },
+    {
+      "id": "a_held_task_that_today_has_is_present",
+      "input": {
+        "today": "2026-12-14",
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [x] (**0900-0930** [t:: 30m]) — FIX",
+          "\t- 🍅 [[garden#^beds]]",
+          "",
+          "## Tasks"
+        ],
+        "notes": [
+          "2026/20261214.md",
+          "garden.md"
+        ],
+        "exempt": [],
+        "had": [],
+        "open_ids": [],
+        "tasks": [
+          {
+            "route": "garden.md",
+            "block": "beds",
+            "line": "- [?] #task Water the beds #agent ^beds",
+            "type": "CHORE"
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "present",
+            "pomodoro": "FIX",
+            "text": "🍅 already under FIX",
+            "written": "🍅 already under FIX"
+          }
+        ]
+      }
+    },
+    {
+      "id": "a_held_task_waits_for_its_agent_even_without_a_note",
+      "input": {
+        "today": "2026-12-14",
+        "day": null,
+        "notes": [
+          "2026/20261214.md",
+          "garden.md"
+        ],
+        "exempt": [],
+        "had": [],
+        "open_ids": [],
+        "tasks": [
+          {
+            "route": "garden.md",
+            "block": "beds",
+            "line": "- [?] #task Water the beds #agent ^beds",
+            "type": "CHORE"
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "blocked",
+            "text": "🍅 links in when the agent starts",
+            "written": "🍅 links in when the agent starts"
+          }
+        ]
+      }
+    },
+    {
+      "id": "a_removed_link_is_not_added_again",
+      "input": {
+        "today": "2026-12-14",
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] () — CHORE",
+          "",
+          "## Tasks"
+        ],
+        "notes": [
+          "2026/20261214.md",
+          "garden.md"
+        ],
+        "exempt": [],
+        "had": [
+          "garden.md#^beds"
+        ],
+        "open_ids": [],
+        "tasks": [
+          {
+            "route": "garden.md",
+            "block": "beds",
+            "line": "- [*] #task Water the beds #agent ^beds",
+            "type": "CHORE"
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "settled",
+            "text": null,
+            "written": null
+          }
+        ]
+      }
+    },
+    {
+      "id": "a_link_put_back_by_hand_counts",
+      "input": {
+        "today": "2026-12-14",
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] () — FIX",
+          "\t- [[garden#^beds]]",
+          "",
+          "## Tasks"
+        ],
+        "notes": [
+          "2026/20261214.md",
+          "garden.md"
+        ],
+        "exempt": [],
+        "had": [
+          "garden.md#^beds"
+        ],
+        "open_ids": [],
+        "tasks": [
+          {
+            "route": "garden.md",
+            "block": "beds",
+            "line": "- [*] #task Water the beds #agent ^beds",
+            "type": "CHORE"
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "present",
+            "pomodoro": "FIX",
+            "text": "🍅 already under FIX",
+            "written": "🍅 already under FIX"
+          }
+        ]
+      }
+    },
+    {
+      "id": "the_receipt_is_for_one_task",
+      "input": {
+        "today": "2026-12-14",
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] () — CHORE",
+          "",
+          "## Tasks"
+        ],
+        "notes": [
+          "2026/20261214.md",
+          "garden.md"
+        ],
+        "exempt": [],
+        "had": [
+          "garden.md#^lawn",
+          "house.md#^beds"
+        ],
+        "open_ids": [],
+        "tasks": [
+          {
+            "route": "garden.md",
+            "block": "beds",
+            "line": "- [*] #task Water the beds #agent ^beds",
+            "type": "CHORE"
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "linked",
+            "pomodoro": "CHORE",
+            "created": false,
+            "text": "🍅 links under CHORE",
+            "written": "🍅 linked under CHORE"
+          }
+        ],
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] () — CHORE",
+          "\t- [[garden#^beds]]",
+          "",
+          "## Tasks"
+        ]
+      }
+    },
+    {
+      "id": "a_done_task_is_closed",
+      "input": {
+        "today": "2026-12-14",
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] () — CHORE",
+          "",
+          "## Tasks"
+        ],
+        "notes": [
+          "2026/20261214.md",
+          "garden.md"
+        ],
+        "exempt": [],
+        "had": [],
+        "open_ids": [],
+        "tasks": [
+          {
+            "route": "garden.md",
+            "block": "beds",
+            "line": "- [x] #task Water the beds #agent ^beds",
+            "type": "CHORE"
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "closed",
+            "text": null,
+            "written": null
+          }
+        ]
+      }
+    },
+    {
+      "id": "a_cancelled_task_is_closed",
+      "input": {
+        "today": "2026-12-14",
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] () — CHORE",
+          "",
+          "## Tasks"
+        ],
+        "notes": [
+          "2026/20261214.md",
+          "garden.md"
+        ],
+        "exempt": [],
+        "had": [],
+        "open_ids": [],
+        "tasks": [
+          {
+            "route": "garden.md",
+            "block": "beds",
+            "line": "- [-] #task Water the beds #agent ^beds",
+            "type": "CHORE"
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "closed",
+            "text": null,
+            "written": null
+          }
+        ]
+      }
+    },
+    {
+      "id": "a_task_that_is_gone_is_missing",
+      "input": {
+        "today": "2026-12-14",
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] () — CHORE",
+          "",
+          "## Tasks"
+        ],
+        "notes": [
+          "2026/20261214.md",
+          "garden.md"
+        ],
+        "exempt": [],
+        "had": [],
+        "open_ids": [],
+        "tasks": [
+          {
+            "route": "garden.md",
+            "block": "beds",
+            "line": null,
+            "type": "CHORE"
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "missing",
+            "text": null,
+            "written": null
+          }
+        ]
+      }
+    },
+    {
+      "id": "no_note_yet",
+      "input": {
+        "today": "2026-12-14",
+        "day": null,
+        "notes": [
+          "2026/20261214.md",
+          "garden.md"
+        ],
+        "exempt": [],
+        "had": [],
+        "open_ids": [],
+        "tasks": [
+          {
+            "route": "garden.md",
+            "block": "beds",
+            "line": "- [*] #task Water the beds #agent ^beds",
+            "type": "CHORE"
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "deferred",
+            "reason": "note_missing",
+            "text": "🍅 links in once today's note is ready",
+            "written": "🍅 links in once today's note is ready"
+          }
+        ]
+      }
+    },
+    {
+      "id": "no_note_yet_for_a_done_task",
+      "input": {
+        "today": "2026-12-14",
+        "day": null,
+        "notes": [
+          "2026/20261214.md",
+          "garden.md"
+        ],
+        "exempt": [],
+        "had": [],
+        "open_ids": [],
+        "tasks": [
+          {
+            "route": "garden.md",
+            "block": "beds",
+            "line": "- [x] #task Water the beds #agent ^beds",
+            "type": "CHORE"
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "closed",
+            "text": null,
+            "written": null
+          }
+        ]
+      }
+    },
+    {
+      "id": "a_note_that_is_not_rendered",
+      "input": {
+        "today": "2026-12-14",
+        "day": [
+          "# <% tp.date.now() %>",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] () — CHORE"
+        ],
+        "notes": [
+          "2026/20261214.md",
+          "garden.md"
+        ],
+        "exempt": [],
+        "had": [],
+        "open_ids": [],
+        "tasks": [
+          {
+            "route": "garden.md",
+            "block": "beds",
+            "line": "- [*] #task Water the beds #agent ^beds",
+            "type": "CHORE"
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "deferred",
+            "reason": "note_unrendered",
+            "text": "🍅 links in once today's note is ready",
+            "written": "🍅 links in once today's note is ready"
+          }
+        ]
+      }
+    },
+    {
+      "id": "a_note_without_pomodoros",
+      "input": {
+        "today": "2026-12-14",
+        "day": [
+          "# Today",
+          "",
+          "## Tasks"
+        ],
+        "notes": [
+          "2026/20261214.md",
+          "garden.md"
+        ],
+        "exempt": [],
+        "had": [],
+        "open_ids": [],
+        "tasks": [
+          {
+            "route": "garden.md",
+            "block": "beds",
+            "line": "- [*] #task Water the beds #agent ^beds",
+            "type": "CHORE"
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "deferred",
+            "reason": "pomodoros_missing",
+            "text": "🍅 links in once today's note is ready",
+            "written": "🍅 links in once today's note is ready"
+          }
+        ]
+      }
+    },
+    {
+      "id": "two_running_sessions_leave_no_place_for_a_new_pomodoro",
+      "input": {
+        "today": "2026-12-14",
+        "day": [
+          "# Today",
+          "",
+          "## Pomodoros",
+          "",
+          "- [ ] (**1330-1400** [t:: 30m]) — FIX",
+          "- [ ] (**1400-1430** [t:: 30m]) — PLAN",
+          "",
+          "## Tasks"
+        ],
+        "notes": [
+          "2026/20261214.md",
+          "garden.md"
+        ],
+        "exempt": [],
+        "had": [],
+        "open_ids": [],
+        "tasks": [
+          {
+            "route": "garden.md",
+            "block": "beds",
+            "line": "- [*] #task Water the beds #agent ^beds",
+            "type": "CHORE"
+          }
+        ]
+      },
+      "expected": {
+        "links": [
+          {
+            "outcome": "deferred",
+            "reason": "multiple_open_timed",
+            "text": "🍅 links in once today's note is ready",
+            "written": "🍅 links in once today's note is ready"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -620,9 +620,11 @@ struct WakeJob {
     subtree: String,
 }
 
-struct Dest {
-    line: usize,
-    name: Option<String>,
+/// The Pomodoro that a link Bob places by itself goes under.
+pub(crate) struct Dest {
+    /// One-based entry line.
+    pub(crate) line: usize,
+    pub(crate) name: Option<String>,
 }
 
 fn dest_key(dest: &Dest) -> String {
@@ -1246,7 +1248,10 @@ fn pending_from(classified: &ClassifiedRows) -> Vec<PendingRow> {
         .collect()
 }
 
-fn resolve_or_create_destination(
+/// The first open untimed Pomodoro of a type, or a new one: the note, the
+/// Pomodoro, and whether it is new. Never a running session. Shared by the
+/// wake and by agent links (`docs/agents.md` § Today links).
+pub(crate) fn resolve_or_create_destination(
     day: &str,
     type_key: Option<&str>,
     type_name: Option<&str>,
@@ -1334,7 +1339,8 @@ fn untyped_destination(
     ))
 }
 
-fn ledger_subtree(
+/// A Task Link and its notes, indented for the Pomodoro they go under.
+pub(crate) fn ledger_subtree(
     day: &str,
     dest_entry_index: usize,
     link_text: &str,

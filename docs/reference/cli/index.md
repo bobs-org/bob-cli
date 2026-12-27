@@ -61,6 +61,7 @@ Every `bob` command, generated from the same help text `bob --help` prints.
 | [`bob agents relink`](agents.md#bob-agents-relink) | Rewrite only the evidence links in one agent note |
 | [`bob agents requests`](agents.md#bob-agents-requests) | List live agent requests or read one task attachment |
 | [`bob agents show`](agents.md#bob-agents-show) | Show one agent note's facts, evidence, and timeline |
+| [`bob agents today`](agents.md#bob-agents-today) | Show or link the tasks agents picked up today |
 | [`bob agents update`](agents.md#bob-agents-update) | Record an agent run's state, return, and events |
 | [`bob logs`](logs.md) | List and search phrase history from task logs and Gap Notes |
 | [`bob logs list`](logs.md#bob-logs-list) | List reusable phrases from task logs and Gap Notes (default) |

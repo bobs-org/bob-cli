@@ -52,7 +52,9 @@ use super::{
         AgentFacts, AgentMode, AgentOrigin, AgentSize, AgentState,
         AgentVisibility,
     },
-    note::{new_note, parse_note, render_note, set_next, NewAgentNote},
+    note::{
+        new_note, parse_note, render_note, set_next, NewAgentNote, PICKUP_EVENT,
+    },
     requests::{self, block_digest, Lane, RequestError, ResolvedTask},
     store::{clock_at, read_note, AgentsError, AgentsVault, Located},
 };
@@ -403,13 +405,16 @@ pub(crate) fn plan_bind(
         None
     } else {
         let event = match (host, replaced.is_empty()) {
-            (Some(host), true) => format!("picked up on {host}"),
+            (Some(host), true) => format!("{PICKUP_EVENT} on {host}"),
             (Some(host), false) => {
-                format!("picked up on {host} (after {})", replaced.join(", "))
+                format!(
+                    "{PICKUP_EVENT} on {host} (after {})",
+                    replaced.join(", ")
+                )
             }
-            (None, true) => "picked up".to_owned(),
+            (None, true) => PICKUP_EVENT.to_owned(),
             (None, false) => {
-                format!("picked up (after {})", replaced.join(", "))
+                format!("{PICKUP_EVENT} (after {})", replaced.join(", "))
             }
         };
         let parent = format!("[[{target}]]");

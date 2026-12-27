@@ -50,6 +50,9 @@ impl NativeCommand {
             NativeCommand::AgentsShow => {
                 crate::native::agents::cli::show_command()
             }
+            NativeCommand::AgentsToday => {
+                crate::native::agents::today_cli::today_command()
+            }
             NativeCommand::AgentsUpdate => {
                 crate::native::agents::cli::update_command()
             }

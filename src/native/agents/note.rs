@@ -50,6 +50,9 @@ const CHANGE_HEADER: &str = "**Requested changes**";
 const TIMELINE_HEADER: &str = "**Timeline**";
 const ENTRY_SEPARATOR: &str = " · ";
 
+/// How the event starts that a bind or a claim puts first on a timeline.
+pub(crate) const PICKUP_EVENT: &str = "picked up";
+
 /// Longest `--feedback-file` body `bob agents redo` accepts, in characters.
 pub(crate) const FEEDBACK_MAX_CHARS: usize = 2000;
 
@@ -136,6 +139,15 @@ impl TimelineEntry {
     /// The entry text after the stamp, or the whole body when unstamped.
     pub(crate) fn text(&self) -> &str {
         self.split().map_or(self.body.as_str(), |(_, text)| text)
+    }
+
+    /// Whether the agent took its task here: `<state> · picked up[ …]`.
+    pub(crate) fn is_pickup(&self) -> bool {
+        self.text()
+            .split_once(ENTRY_SEPARATOR)
+            .filter(|(state, _)| AgentState::parse(state).is_some())
+            .and_then(|(_, event)| event.strip_prefix(PICKUP_EVENT))
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
     }
 
     fn split(&self) -> Option<(&str, &str)> {

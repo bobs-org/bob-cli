@@ -928,26 +928,34 @@ fn note_facts(contents: &str, settings: &NoteTaskSettings) -> NoteFacts {
         let lines = note_lines(contents);
         scan.tasks().iter().any(|task| is_request(&lines, task))
     });
-    let ids = if contents.contains("id::") {
-        let tasks = match &scan {
-            Some(scan) => task_status_hooks::parse_tasks_indexed(
-                contents,
-                settings,
-                &scan.markdown,
-            ),
-            None => task_status_hooks::parse_tasks(contents, settings),
-        };
-        tasks
-            .into_iter()
-            .filter_map(|task| {
-                let open = !Lane::of(task.status, task.status_type).is_closed();
-                task.task_id.map(|id| (id, open))
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let ids = task_ids(contents, settings, scan.as_ref());
     NoteFacts { tagged, ids }
+}
+
+/// Every Tasks `[id::]` in a note, with whether its task is open.
+pub(super) fn task_ids(
+    contents: &str,
+    settings: &NoteTaskSettings,
+    scan: Option<&NoteTaskScan>,
+) -> Vec<(String, bool)> {
+    if !contents.contains("id::") {
+        return Vec::new();
+    }
+    let tasks = match scan {
+        Some(scan) => task_status_hooks::parse_tasks_indexed(
+            contents,
+            settings,
+            &scan.markdown,
+        ),
+        None => task_status_hooks::parse_tasks(contents, settings),
+    };
+    tasks
+        .into_iter()
+        .filter_map(|task| {
+            let open = !Lane::of(task.status, task.status_type).is_closed();
+            task.task_id.map(|id| (id, open))
+        })
+        .collect()
 }
 
 fn contains_ascii_ci(haystack: &str, needle: &str) -> bool {
@@ -2267,11 +2275,18 @@ fn blocked_inputs(
     line: &str,
     task: &NoteTask,
 ) -> (Vec<String>, Option<chrono::NaiveDate>) {
+    hold_inputs(line, task.block_id.as_deref())
+}
+
+/// [`blocked_inputs`] for a caller that has the line and its block ID.
+pub(super) fn hold_inputs(
+    line: &str,
+    block_id: Option<&str>,
+) -> (Vec<String>, Option<chrono::NaiveDate>) {
     let body = list_item_body(line)
         .and_then(|rest| rest.split_once("] ").map(|(_, body)| body))
         .unwrap_or(line);
-    let metadata =
-        task_status_hooks::task_metadata(body, task.block_id.as_deref());
+    let metadata = task_status_hooks::task_metadata(body, block_id);
     (metadata.depends_on, metadata.scheduled)
 }
 

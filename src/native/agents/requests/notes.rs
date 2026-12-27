@@ -97,7 +97,9 @@ impl<'a> Notes<'a> {
 
     /// The notes that something queued or staged changes, as they will be. A
     /// staged text comes after a queued one for the same note.
-    pub(super) fn changed(self) -> impl Iterator<Item = (&'a str, &'a str)> {
+    pub(in crate::native) fn changed(
+        self,
+    ) -> impl Iterator<Item = (&'a str, &'a str)> {
         let staged = self
             .staged
             .into_iter()

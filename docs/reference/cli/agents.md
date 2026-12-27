@@ -26,6 +26,7 @@ Commands:
   relink    Rewrite only the evidence links in one agent note
   requests  List live agent requests or read one task attachment
   show      Show one agent note's facts, evidence, and timeline
+  today     Show or link the tasks agents picked up today
   update    Record an agent run's state, return, and events
 
 Options:
@@ -45,6 +46,7 @@ Examples:
   bob agents relink -a bob-cli-k3 -L links.json  Rewrite only evidence links
   bob agents requests -f json    Print every #agent-tagged live task as JSON
   bob agents show -a bob-cli-k3  Show one note's facts, evidence, and timeline
+  bob agents today -w            Link today's picked-up tasks into today's note
   bob agents update -a bob-cli-k3 -r RUN -s review -o done -S 'Fixed it'
 
 See docs/agents.md for the species and JSON.
@@ -633,6 +635,59 @@ Exit codes:
   0  shown
   1  vault I/O failure
   2  usage error, or a missing, ambiguous, or damaged note
+
+See docs/agents.md.
+```
+
+## bob agents today
+
+Show or link the tasks agents picked up today
+
+```text title="bob agents today --help"
+List the tasks that agents picked up today and whether today's note has them. With --write, add the missing Task Links, each under the first open untimed Pomodoro of its type or a new one, never in a running session. Bob links a task at most once a day, so a link you remove stays removed. Only today's note changes. Blocked tasks wait until their agent starts. Agents and hosts in notes.servers cannot use --write. See docs/agents.md.
+
+Usage: bob agents today [OPTIONS]
+
+Options:
+  -b, --bob-dir <DIR>
+          Bob vault root; defaults to BOB_DIR or ~/bob
+
+  -f, --format <FORMAT>
+          Output format: text or json
+
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show help
+
+  -q, --quiet
+          Suppress successful text output
+
+  -t, --task <LOCATOR>
+          Only this task, picked up or not: note:block-id or [[note#^block-id]]. It needs #agent or an agent link
+
+  -w, --write
+          Add the missing links to today's note
+
+Examples:
+  bob agents today
+  bob agents today -w
+  bob agents today -w -t garden:water-beds
+  bob agents today -f json
+
+Environment:
+  BOB_DIR          Bob vault root when --bob-dir is omitted
+  BOB_CONFIG_FILE  Config file; agents.folder moves the notes (default agents)
+  NO_COLOR         Disable colored output
+  BOB_DAY_FILE     Daily note override
+  BOB_NOW          Local datetime override for today and the clock
+  BOB_VAULT_SYNC_LOCK_FILE  Maintenance lock; defaults to ${XDG_RUNTIME_DIR:-/tmp}/bob_sync.lock
+
+Exit codes:
+  0  listed or linked, nothing to link, deferred, or skipped
+  1  vault I/O failure
+  2  usage error, an agent or server that asked to write, or a TASK that is not an agent task
 
 See docs/agents.md.
 ```

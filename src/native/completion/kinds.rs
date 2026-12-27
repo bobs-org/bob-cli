@@ -941,6 +941,11 @@ const TABLE: &[Entry] = &[
         kind: Kind::FreeText,
     },
     Entry {
+        path: &["agents", "today"],
+        arg: "task",
+        kind: Kind::FreeText,
+    },
+    Entry {
         path: &["agents", "update"],
         arg: "agent",
         kind: Kind::FreeText,
