@@ -646,6 +646,9 @@ row that fits wins.
   its status, dates, prerequisites, and [freshness](freshness.md): a link that Bob adds
   is no sign that you looked at the task. Tagging a task in a capture is such a sign, so
   a task linked there becomes Next and fresh.
+- **Waiting for another task.** A label such as `starts after` [holds the
+  agent](#waiting-requests), not the task. Tagging the task links it now, and its agent
+  still waits.
 - **Over the limit.** Going past `plan.max_links` warns and still links.
 - **Two running sessions.** Bob cannot add a Pomodoro then, so a task that needs a new
   one is `deferred` with a warning.

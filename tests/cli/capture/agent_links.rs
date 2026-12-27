@@ -332,6 +332,44 @@ fn a_blocked_task_keeps_its_date_and_prerequisites() {
 }
 
 #[test]
+fn a_task_whose_agent_waits_for_another_task_is_linked_now() {
+    let link = "\t- 🪢 **LINKS:** starts after [[work#^draft]]\n";
+    let tasks = format!(
+        "- [ ] #task Draft it ^draft\n- [ ] #task Ship it ^ship\n{link}"
+    );
+    let mut vault = Vault::new("waits", &tasks);
+    vault.config.push_str(concat!(
+        "relations:\n",
+        "  successor_labels: [starts after]\n",
+        "  agent_wait_labels: [starts after]\n",
+    ));
+    // The label holds the agent, never the task, so the task is not Blocked.
+    let json = vault.capture("@work+ship %o:agent");
+    assert_eq!(links(&json), [("work:ship", "linked", Some("FIX"))]);
+    assert_eq!(vault.read(DAY), LINKED_DAY);
+    assert_eq!(
+        vault.task("work.md", "ship"),
+        "- [*] #task Ship it [fresh:: 2026-12-22] #agent ^ship"
+    );
+    assert!(vault.read("work.md").contains(link));
+
+    // The link in today's note does not let its agent start.
+    let output = bob_command()
+        .args(["agents", "requests", "-f", "json", "-t", "work:ship", "-b"])
+        .arg(vault.path(""))
+        .env("BOB_CONFIG_FILE", vault.temp.path().join("bob.yml"))
+        .env("BOB_NOW", NOW)
+        .output()
+        .expect("run bob agents requests");
+    assert_success(&output);
+    let report: Value =
+        serde_json::from_str(stdout(&output).trim()).expect("requests JSON");
+    let waits = &report["request"]["waits_for"];
+    assert_eq!(waits[0]["locator"], "work.md#^draft", "{report}");
+    assert_eq!(waits[0]["state"], "not_started", "{report}");
+}
+
+#[test]
 fn a_task_that_today_has_already_gets_no_second_link() {
     let tasks = "- [*] #task Ship it [fresh:: 2026-12-20] ^ship\n";
     let snoozed =
