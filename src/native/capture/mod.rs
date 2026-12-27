@@ -52,6 +52,7 @@ const COMMAND_NAME: &str = "bob capture";
 pub(crate) const INBOX_FILE: &str = "mac_inbox.md";
 
 mod agent_links;
+mod agent_needs;
 mod agent_todos;
 mod agent_waits;
 mod attachments;
@@ -154,6 +155,7 @@ mod transfer;
 mod transfer_pending;
 mod unresolved_links;
 
+use agent_links::TaggedTask;
 use agent_todos::*;
 use batch::*;
 use block_diff::*;
@@ -488,6 +490,32 @@ fn capture_with_sase_blocks(
     capture_finish(request, batch, pull_in)
 }
 
+/// Refuse a write set that adds an `#agent` family tag or edits a task-owned
+/// `sase` block while an agent runs this capture.
+fn refuse_agent_requests(
+    batch: &PlannedCaptureBatch,
+    task_settings: &note_tasks::NoteTaskSettings,
+) -> Result<(), CaptureError> {
+    crate::native::agent_tags::refuse_added_for_agent_with_settings(
+        batch
+            .text_files
+            .iter()
+            .filter(|file| {
+                crate::native::agent_tags::is_markdown_path(&file.target)
+            })
+            .map(|file| {
+                (file.original_target.as_str(), file.updated_target.as_str())
+            }),
+        task_settings,
+    )
+    .map_err(|message| {
+        CaptureError::usage_code(
+            message,
+            crate::native::agent_tags::AGENT_REQUEST_REFUSED,
+        )
+    })
+}
+
 fn capture_finish(
     request: CaptureRequest,
     mut batch: PlannedCaptureBatch,
@@ -565,24 +593,7 @@ fn capture_finish(
     // never shows a write the commit would refuse.
     let task_settings =
         crate::native::task_status_hooks::read_tasks_settings(&request.bob_dir);
-    crate::native::agent_tags::refuse_added_for_agent_with_settings(
-        batch
-            .text_files
-            .iter()
-            .filter(|file| {
-                crate::native::agent_tags::is_markdown_path(&file.target)
-            })
-            .map(|file| {
-                (file.original_target.as_str(), file.updated_target.as_str())
-            }),
-        &task_settings,
-    )
-    .map_err(|message| {
-        CaptureError::usage_code(
-            message,
-            crate::native::agent_tags::AGENT_REQUEST_REFUSED,
-        )
-    })?;
+    refuse_agent_requests(&batch, &task_settings)?;
     // Before the TODO question: answering that one cannot help a draft that
     // is refused here.
     let question_close = gate_question_closes(&request, &batch)?;
@@ -719,8 +730,11 @@ fn capture_finish(
     result.agent_starts = agent_starts;
     result.question_filed = batch.questions.filed;
     result.agent_todo = agent_todo;
-    result.agent_handoff =
-        agent_links::AgentHandoffJson::new(&batch.agent_links, request.dry_run);
+    result.agent_handoff = agent_links::AgentHandoffJson::new(
+        &batch.agent_needs,
+        &batch.agent_links,
+        request.dry_run,
+    );
     result.clip_sha256 = batch.clip_sha256;
     result.agent = batch.agent.map(Into::into);
     result.gap_note = gap_note_json;

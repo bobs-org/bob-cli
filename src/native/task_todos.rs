@@ -252,10 +252,14 @@ fn is_closed(task: &NoteTask) -> bool {
 /// tag, so that it is a live agent request. Blocked tasks are included;
 /// near misses and retired spellings are not.
 pub(crate) fn is_armed(line: &str, task: &NoteTask) -> bool {
-    !is_closed(task)
-        && agent_tags::line_tags(line)
-            .iter()
-            .any(|entry| entry.tag == AGENT_TAG)
+    !is_closed(task) && is_tagged(line)
+}
+
+/// Whether `line` carries a live `#agent` tag, in a task of any status.
+pub(crate) fn is_tagged(line: &str) -> bool {
+    agent_tags::line_tags(line)
+        .iter()
+        .any(|entry| entry.tag == AGENT_TAG)
 }
 
 /// Whether a write newly arms a task: it is armed afterwards, and before

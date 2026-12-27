@@ -9,10 +9,11 @@ use serde_json::{json, Value};
 use std::{fs, path::PathBuf, process::Output};
 
 const NOW: &str = "2026-12-22 10:00:00";
-const DAY: &str = "2026/20261222.md";
+pub(super) const DAY: &str = "2026/20261222.md";
 /// `work` is a FIX note, so its tasks go under the second Pomodoro.
-const OPEN_DAY: &str = "## Pomodoros\n- [ ] () — WORK\n- [ ] () — FIX\n";
-const LINKED_DAY: &str = concat!(
+pub(super) const OPEN_DAY: &str =
+    "## Pomodoros\n- [ ] () — WORK\n- [ ] () — FIX\n";
+pub(super) const LINKED_DAY: &str = concat!(
     "## Pomodoros\n",
     "- [ ] () — WORK\n",
     "- [ ] () — FIX\n",
@@ -21,14 +22,14 @@ const LINKED_DAY: &str = concat!(
 const FIX_NOTE: &str =
     "---\ntype: \"[[area]]\"\ntask_type: FIX\n---\n## Tasks\n";
 
-struct Vault {
+pub(super) struct Vault {
     temp: TempDir,
     config: String,
 }
 
 impl Vault {
     /// A vault with `tasks` in `work.md` and two open Pomodoros today.
-    fn new(name: &str, tasks: &str) -> Self {
+    pub(super) fn new(name: &str, tasks: &str) -> Self {
         let vault = Self {
             temp: TempDir::new(&format!("bob-cli-agent-links-{name}")),
             config: concat!(
@@ -44,20 +45,20 @@ impl Vault {
         vault
     }
 
-    fn path(&self, note: &str) -> PathBuf {
+    pub(super) fn path(&self, note: &str) -> PathBuf {
         self.temp.path().join("vault").join(note)
     }
 
-    fn put(&self, note: &str, text: &str) {
+    pub(super) fn put(&self, note: &str, text: &str) {
         write_file(&self.path(note), text);
     }
 
-    fn read(&self, note: &str) -> String {
+    pub(super) fn read(&self, note: &str) -> String {
         fs::read_to_string(self.path(note)).expect("read note")
     }
 
     /// The line of `note` that ends with `^id`.
-    fn task(&self, note: &str, id: &str) -> String {
+    pub(super) fn task(&self, note: &str, id: &str) -> String {
         self.read(note)
             .lines()
             .find(|line| line.ends_with(&format!("^{id}")))
@@ -69,7 +70,7 @@ impl Vault {
         self.temp.path().join("state/bob-cli/agents/today.json")
     }
 
-    fn run_as(
+    pub(super) fn run_as(
         &self,
         agent: Option<&str>,
         flags: &[&str],
@@ -96,7 +97,7 @@ impl Vault {
         command.output().expect("run bob capture")
     }
 
-    fn json(&self, flags: &[&str], draft: &str) -> Value {
+    pub(super) fn json(&self, flags: &[&str], draft: &str) -> Value {
         let output =
             self.run_as(None, &[&["-f", "json"], flags].concat(), draft);
         assert_success(&output);
@@ -105,7 +106,7 @@ impl Vault {
 
     /// Preview `draft`, which writes nothing, then capture it. Both have to
     /// report the same links. Returns the capture's JSON.
-    fn capture_with(&self, flags: &[&str], draft: &str) -> Value {
+    pub(super) fn capture_with(&self, flags: &[&str], draft: &str) -> Value {
         let before = tree_files(self.temp.path());
         let preview = self.json(&[&["--dry-run"], flags].concat(), draft);
         let ignored = |files: Vec<(PathBuf, Vec<u8>)>| -> Vec<_> {
@@ -130,11 +131,11 @@ impl Vault {
         real
     }
 
-    fn capture(&self, draft: &str) -> Value {
+    pub(super) fn capture(&self, draft: &str) -> Value {
         self.capture_with(&[], draft)
     }
 
-    fn human(&self, flags: &[&str], draft: &str) -> String {
+    pub(super) fn human(&self, flags: &[&str], draft: &str) -> String {
         let output = self.run_as(None, flags, draft);
         assert_success(&output);
         stdout(&output)
@@ -142,7 +143,7 @@ impl Vault {
 }
 
 /// `(task, outcome, pomodoro)` of every day link.
-fn links(json: &Value) -> Vec<(&str, &str, Option<&str>)> {
+pub(super) fn links(json: &Value) -> Vec<(&str, &str, Option<&str>)> {
     json["agent_handoff"]["day_links"]
         .as_array()
         .expect("day links")
@@ -200,11 +201,10 @@ fn a_new_task_with_an_id_is_linked_like_one_that_exists() {
     assert!(task.contains("[fresh:: 2026-12-22]"), "{task}");
     assert_eq!(json["task_line"], task.as_str());
 
-    // Without an ID there is nothing to link to.
-    let json = vault.capture("@work Pack it %o:agent");
+    // Without an ID there is nothing to link to yet, so it stays Ready.
+    let json = vault.json(&["--dry-run"], "@work Pack it %o:agent");
     assert_eq!(json["agent_handoff"]["day_links"], json!([]));
     assert!(json["task_line"].as_str().unwrap().starts_with("- [ ] "));
-    assert_eq!(vault.read(DAY), LINKED_DAY);
 }
 
 #[test]

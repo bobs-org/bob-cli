@@ -692,17 +692,53 @@ of `note_missing`, `note_unrendered`, `pomodoros_missing`, `multiple_open_timed`
 
 ### JSON of a capture {#today-capture}
 
-Every successful `bob capture -f json` has `agent_handoff`. It says what today's note
-gets for each task that the draft [newly tags `#agent`](capture.md#agent-links).
+Every successful `bob capture -f json` has `agent_handoff`. It says what each task that
+the draft [newly tags `#agent`](capture.md#agent-links) still needs, and what today's
+note gets for it.
 
 | Key | Value |
 | --- | --- |
 | `supported` | `true`: this Bob links the tasks you tag |
-| `needs[]` | Always empty for now |
-| `day_links[]` | `task` (a locator for `-t`), `outcome`, `pomodoro`, `created`, and `text`, as above. One for each newly tagged task with a block ID, in note order |
+| `needs[]` | The tasks without a [home or a name](capture.md#agent-homes), in note order. Always empty after a real run, which is refused instead |
+| `day_links[]` | `task` (a locator for `-t`), `outcome`, `pomodoro`, `created`, and `text`, as above. One for each newly tagged task that needs nothing, in note order |
 
 A dry run plans the same links as the capture. Only the `text` of a `linked` task
 differs: `🍅 links under FIX` becomes `🍅 linked under FIX`.
+
+Each of the `needs[]` has:
+
+| Key | Value |
+| --- | --- |
+| `item`, `line` | The item of the draft and the line its task is on, both from 1 |
+| `title` | The task's title |
+| `missing[]` | `home`, `block_id`, or both in that order |
+| `home` | The route of the task's note. Null while the home is missing |
+| `suggestions[]` | Free block IDs in that note, best first. Empty unless only the name is missing. Two tasks never get the same one first |
+| `splice` | Where the answer goes: `range` (`start` and `end`, UTF-8 bytes of the draft), `before`, and `after`. Null when the draft has no safe place |
+| `text` | `🤖 Needs a home and a name`, `🤖 Needs a home`, or `🤖 Needs a name` |
+
+Replace the `range` with `before`, the answer, and `after`. The answer is `HOME`,
+`BLOCK-ID`, or `HOME^BLOCK-ID`, by what is missing:
+
+```json
+{
+  "item": 1,
+  "line": 1,
+  "title": "Fix the nightly sync",
+  "missing": ["home", "block_id"],
+  "home": null,
+  "suggestions": [],
+  "splice": {"range": {"start": 29, "end": 29}, "before": " @", "after": ""},
+  "text": "🤖 Needs a home and a name"
+}
+```
+
+With `sase_bob^nightly-sync` as the answer, `Fix the nightly sync %o:agent` becomes
+`Fix the nightly sync %o:agent @sase_bob^nightly-sync`. The `range` counts for this
+draft only, so fill in one answer, run a dry run again, and take the next.
+
+A task that is in an inbox already is not in `needs[]`. It is a `required`
+[`inbox_route` candidate](capture.md#routing-inbox-tasks-out).
 
 ### The planner {#today-planner}
 

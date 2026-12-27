@@ -85,6 +85,9 @@ pub(super) struct InboxRouteCandidate {
     pub(super) previous_status_name: String,
     pub(super) status_symbol: char,
     pub(super) status_name: String,
+    /// The capture tags the task `#agent`, so it has to leave the inbox.
+    #[serde(skip_serializing_if = "super::output::is_false")]
+    pub(super) required: bool,
     pub(super) answer: Option<InboxRouteAnswer>,
     pub(super) outcome: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -131,16 +134,21 @@ struct CandidateDraft {
     original_line: usize,
     original: note_tasks::NoteTask,
     current: note_tasks::NoteTask,
+    required: bool,
 }
 
 /// Detect candidates after all capture items and the successor net pass have
 /// updated the staged planner. Destination discovery is deferred until at
 /// least one candidate exists.
+///
+/// A task that the draft tags `#agent` is a candidate too, whatever happens
+/// to its status. Each of the `tagged` tasks learns whether one stands for it.
 pub(super) fn detect_inbox_routes(
     planner: &CaptureBatchPlanner,
     bob_dir: &Path,
     settings: &note_tasks::NoteTaskSettings,
     dependency_ctx: &DependencyContext,
+    tagged: &mut [TaggedTask],
 ) -> Result<InboxRouteReport, CaptureError> {
     let mut drafts = Vec::new();
     let mut original_contents = BTreeMap::new();
@@ -164,7 +172,11 @@ pub(super) fn detect_inbox_routes(
             &current_scan,
         );
         let original_lines: Vec<&str> = file.original.lines().collect();
-        let mut inbox_candidates = BTreeMap::new();
+        let mut inbox_candidates: BTreeMap<
+            usize,
+            (note_tasks::NoteTask, note_tasks::NoteTask, bool),
+        > = BTreeMap::new();
+        let note = display_relative(relative_path);
 
         for (&old_line, &new_line) in &pairs {
             let Some(old_task) = original_scan.task_at(old_line) else {
@@ -173,7 +185,14 @@ pub(super) fn detect_inbox_routes(
             let Some(new_task) = current_scan.task_at(new_line) else {
                 continue;
             };
-            if old_task.status_symbol == new_task.status_symbol {
+            let mut tag = tagged.iter_mut().find(|task| {
+                task.by_draft
+                    && task.in_inbox
+                    && task.armed.line_index == new_line
+                    && task.armed.path == note
+            });
+            if tag.is_none() && old_task.status_symbol == new_task.status_symbol
+            {
                 continue;
             }
 
@@ -209,13 +228,18 @@ pub(super) fn detect_inbox_routes(
             }
             // The root can be triggered by its own transition or by one of
             // its nested tasks. De-duplicate once per original block.
-            inbox_candidates.insert(
-                old_candidate.line_index,
-                (old_candidate.clone(), new_candidate.clone()),
-            );
+            let candidate = inbox_candidates
+                .entry(old_candidate.line_index)
+                .or_insert_with(|| {
+                    (old_candidate.clone(), new_candidate.clone(), false)
+                });
+            if let Some(tag) = tag.as_mut() {
+                tag.has_route = true;
+                candidate.2 = true;
+            }
         }
 
-        for (original_line, (original, current)) in inbox_candidates {
+        for (original_line, (original, current, required)) in inbox_candidates {
             original_contents
                 .entry(relative_path.to_path_buf())
                 .or_insert_with(|| file.original.clone());
@@ -224,6 +248,7 @@ pub(super) fn detect_inbox_routes(
                 original_line,
                 original,
                 current,
+                required,
             });
         }
     }
@@ -243,11 +268,13 @@ pub(super) fn detect_inbox_routes(
         bob_dir,
     );
     drafts.retain(|draft| {
-        original_contents
-            .get(&draft.relative_path)
-            .is_some_and(|contents| {
-                is_inbox_note(&draft.relative_path, contents, &note_index)
-            })
+        // A tagged task is known to be in an inbox.
+        draft.required
+            || original_contents.get(&draft.relative_path).is_some_and(
+                |contents| {
+                    is_inbox_note(&draft.relative_path, contents, &note_index)
+                },
+            )
     });
     if drafts.is_empty() {
         return Ok(InboxRouteReport::empty());
@@ -294,6 +321,7 @@ pub(super) fn detect_inbox_routes(
             previous_status_name: draft.original.status_name,
             status_symbol: draft.current.status_symbol,
             status_name: draft.current.status_name,
+            required: draft.required,
             answer: None,
             outcome: "pending",
             moved: None,
@@ -1162,9 +1190,14 @@ mod tests {
         let today = chrono::NaiveDate::parse_from_str(TODAY, "%Y-%m-%d")
             .expect("today");
         let dependency_ctx = DependencyContext::new(&vault, today);
-        let report =
-            detect_inbox_routes(&planner, &vault, &settings, &dependency_ctx)
-                .expect("route report");
+        let report = detect_inbox_routes(
+            &planner,
+            &vault,
+            &settings,
+            &dependency_ctx,
+            &mut [],
+        )
+        .expect("route report");
 
         assert_eq!(report.candidate_count, 4, "{report:#?}");
         assert_eq!(report.candidates[0].key, "mac_inbox.md#^parent");
@@ -1438,9 +1471,14 @@ mod tests {
         planner
             .stage(&inbox_path, current.to_string())
             .expect("stage");
-        let report =
-            detect_inbox_routes(&planner, &vault, &settings, &dependency_ctx)
-                .expect("detect");
+        let report = detect_inbox_routes(
+            &planner,
+            &vault,
+            &settings,
+            &dependency_ctx,
+            &mut [],
+        )
+        .expect("detect");
         assert_eq!(report.candidate_count, 2, "{report:#?}");
         assert!(report.candidates[0].block_id.is_empty());
         assert!(report.candidates[1].block_id.is_empty());
@@ -1533,9 +1571,14 @@ mod tests {
         let inbox_path = vault.join("mac_inbox.md");
         planner.ensure_loaded(&inbox_path).expect("load inbox");
         planner.stage(&inbox_path, current.clone()).expect("stage");
-        let report =
-            detect_inbox_routes(&planner, &vault, &settings, &dependency_ctx)
-                .expect("detect");
+        let report = detect_inbox_routes(
+            &planner,
+            &vault,
+            &settings,
+            &dependency_ctx,
+            &mut [],
+        )
+        .expect("detect");
         assert_eq!(report.candidate_count, 2, "{report:#?}");
         let picks = vec![
             InboxRoutePick::Answer {

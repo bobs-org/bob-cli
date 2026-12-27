@@ -189,7 +189,10 @@ mod type_marker;
 /// Grammar 63 replaces the `topic::` bullet of an answered question by
 /// `root::`, the area or root project it is filed under. The task's own root
 /// needs no bullet, and `topic::` is refused as `invalid_question_answer`.
-pub(crate) const GRAMMAR_REVISION: u32 = 63;
+/// Grammar 64 keeps every line's meaning, but a capture that tags a task
+/// `#agent` is refused as `agent_home_required` until the task has a block ID
+/// and a home outside the inboxes.
+pub(crate) const GRAMMAR_REVISION: u32 = 64;
 
 #[cfg(test)]
 mod tests;
@@ -427,7 +430,7 @@ pub(crate) use self::rewrite::RewritePolicies;
 pub(crate) use self::rewrite::RewriteRule;
 pub(crate) use self::rewrite::TextEdit;
 pub(crate) use self::sase_block::{
-    empty_sase_block_error, existing_task_sase_mix_error,
+    before_sase_tail, empty_sase_block_error, existing_task_sase_mix_error,
     sase_machine_clear_error, SaseBlockIntent, SaseBlockSyntax,
     INCOMPLETE_SASE_BLOCK_CODE, SASE_MACHINE_CLEAR_CODE,
     UNSUPPORTED_SASE_BLOCK_CODE,

@@ -46,6 +46,19 @@ pub(super) struct NewTask {
     pub(super) found_by: FoundBy,
 }
 
+impl NewTask {
+    /// Its 0-based line in a note text that `scan` is about.
+    pub(super) fn line_in(&self, scan: &NoteTaskScan) -> Option<usize> {
+        match &self.found_by {
+            FoundBy::BlockId(id) => match scan.by_block_id(id) {
+                BlockIdLookup::Found(task) => Some(task.line_index),
+                _ => None,
+            },
+            FoundBy::Line(line) => Some(*line),
+        }
+    }
+}
+
 /// How a new task is found in its final note.
 pub(super) enum FoundBy {
     BlockId(String),

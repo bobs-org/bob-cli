@@ -179,6 +179,7 @@ fn finish_pull_in(
     mut batch: PlannedCaptureBatch,
     mut pull_in: PullInJson,
 ) -> Result<(PlannedCaptureBatch, PullInJson), CaptureError> {
+    super::agent_needs::gate_agent_needs(request, &batch)?;
     let req_aware = batch.req_aware;
     if req_aware {
         let owners = super::req_choice::collect_owners(&batch.items);

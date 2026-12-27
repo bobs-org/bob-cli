@@ -214,11 +214,12 @@ fn new_task_creates_inert_draft_or_armed_task_with_zone3_recipe() {
     .expect("scan requests");
     assert!(reqs_draft.requests.is_empty());
 
-    // 2. Armed new task with %o:agent %sase: #plan.
+    // 2. Armed new task with %o:agent %sase: #plan. Its day link is the only
+    // other write.
     let (_p2, _c2, work_after_armed) = preview_matches_commit(
         &vault,
         "work.md",
-        "@work Arm preview %o:agent %sase: #plan",
+        "@work^arm Arm preview %o:agent %sase: #plan",
     );
     assert_eq!(
         work_after_armed,
@@ -228,7 +229,7 @@ fn new_task_creates_inert_draft_or_armed_task_with_zone3_recipe() {
             "\t```sase\n",
             "\t#plan\n",
             "\t```\n",
-            "- [ ] #task Arm preview [created_at:: 2026-10-07T13:40] #agent [created::2026-10-07]\n",
+            "- [*] #task Arm preview [fresh:: 2026-10-07] [created_at:: 2026-10-07T13:40] #agent [created::2026-10-07] ^arm\n",
             "\t```sase\n",
             "\t#plan\n",
             "\t```\n",
@@ -247,10 +248,9 @@ fn new_task_creates_inert_draft_or_armed_task_with_zone3_recipe() {
         reqs_armed.requests[0].sase_block.text.as_deref(),
         Some("#plan")
     );
-    // Zero incidental ledger writes.
     assert_eq!(
         std::fs::read_to_string(vault.join(day_rel)).unwrap(),
-        day_before
+        format!("{day_before}- [ ] ()\n\t- [[work#^arm]]\n")
     );
 }
 
@@ -1017,7 +1017,7 @@ fn inline_machine_marker_readdresses_and_machine_clear_is_safe() {
     let (preview, _commit, after_new) = preview_matches_commit(
         &vault,
         "work.md",
-        "@work New task #agent %sase:apollo",
+        "@work^new New task #agent %sase:apollo",
     );
     let preview_json = serde_json::to_value(preview).unwrap();
     assert_eq!(preview_json["machine"], "apollo", "{preview_json}");

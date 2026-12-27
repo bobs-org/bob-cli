@@ -13,7 +13,7 @@ use crate::native::questions::draft::question_policy_for_draft;
 use crate::native::task_instants::stamp_birth;
 use crate::native::task_log_stamp::task_log_stamp;
 use crate::native::task_settle::SettleContext;
-use crate::native::task_todos::confirm::mentions_todo;
+use crate::native::task_todos::confirm::{mentions_agent, mentions_todo};
 use chrono::NaiveDateTime;
 use std::cell::OnceCell;
 use std::collections::HashSet;
@@ -164,6 +164,8 @@ pub(super) struct PlannedCaptureBatch {
     pub(super) mail_close: Option<MailCloseReport>,
     /// Where the tasks of `text_files` came from.
     pub(super) task_lineage: TaskLineage,
+    /// What the tasks this batch newly tags `#agent` still need.
+    pub(super) agent_needs: super::agent_needs::AgentNeeds,
     /// Today's links for the tasks this batch newly tags `#agent`.
     pub(super) agent_links: super::agent_links::AgentLinks,
     /// The agent that signed at least one record-note bullet in this
@@ -420,20 +422,19 @@ fn plan_capture_batch_once(
         &request.bob_dir,
         &request.raw_text,
     );
-    let mut notebook_policy =
-        if let Some(route) = request.forced_route.as_deref() {
-            super::super::capture_notebooks::notebook_policy_for_forced_route(
-                &request.bob_dir,
-                route,
-            )
-        } else if forced_literal {
-            super::super::capture_language::NotebookRoutePolicy::absent()
-        } else {
-            super::super::capture_notebooks::notebook_policy_for_draft(
-                &request.bob_dir,
-                &request.raw_text,
-            )
-        };
+    let notebook_policy = if let Some(route) = request.forced_route.as_deref() {
+        super::super::capture_notebooks::notebook_policy_for_forced_route(
+            &request.bob_dir,
+            route,
+        )
+    } else if forced_literal {
+        super::super::capture_language::NotebookRoutePolicy::absent()
+    } else {
+        super::super::capture_notebooks::notebook_policy_for_draft(
+            &request.bob_dir,
+            &request.raw_text,
+        )
+    };
     let notebook_policy_for_parse = match request.forced_route.as_deref() {
         Some(route) => notebook_policy.get(route).is_some(),
         None => !forced_literal,
@@ -515,14 +516,16 @@ fn plan_capture_batch_once(
             &request.forced_destination_flags,
         )));
     }
-    // The parser has finished consulting the policy. Transfer ownership to
-    // one context that carries that schema and the invocation's lazy folder
+    // The parser may read the policy again at the end. Give a copy to one
+    // context that carries that schema and the invocation's lazy folder
     // catalog through every record item.
     let mut record_context =
         super::super::capture_record::CaptureRecordContext::new(
-            record_policy,
+            record_policy.clone(),
             &request.bob_dir,
         );
+    // Planning teaches its own copy about the notebooks this draft creates.
+    let mut planned_notebooks = notebook_policy.clone();
     let template = parsed_draft.template;
     let expanded_text = parsed_draft.expanded_text;
     let template_rows = parsed_draft
@@ -547,6 +550,7 @@ fn plan_capture_batch_once(
     // references wait for Pass 2 once both endpoints exist. The
     // parse-time diagnostics are final and shared with `capture-parse`.
     let draft_plan = draft_local_pre_pass(&request.bob_dir, &parsed_items)?;
+    let tags_agent = parsed_items.iter().any(super::agent_needs::tags_agent);
     // Albums never host tasks: an explicit `--route`, a draft-wide
     // `@@route`, or an inline `@route` naming an album refuses before
     // anything stages, leaving files unchanged.
@@ -1384,7 +1388,7 @@ fn plan_capture_batch_once(
                 &mut dependency_ctx,
                 config_path,
                 &mut record_context,
-                &mut notebook_policy,
+                &mut planned_notebooks,
                 &mut task_theme_context,
                 &items,
                 &all_project_moves,
@@ -1717,12 +1721,59 @@ fn plan_capture_batch_once(
     // Move-choice report was precomputed before item planning (with mint
     // and splice); reuse it before pull-in and inbox-route refusals.
     let mut move_choice = move_choice_report;
+    let final_draft = expanded_text.as_deref().unwrap_or(&request.raw_text);
+    let find_tagged =
+        |planner: &CaptureBatchPlanner, dependency_ctx: &DependencyContext| {
+            super::agent_links::tagged_tasks(
+                planner,
+                &request.bob_dir,
+                final_draft,
+                tags_agent,
+                &req_write_plan,
+                dependency_ctx,
+            )
+        };
+    let mut tagged = find_tagged(&planner, &dependency_ctx);
     let mut inbox_route = detect_inbox_routes(
         &planner,
         &request.bob_dir,
         &task_settings,
         &dependency_ctx,
+        &mut tagged,
     )?;
+    let agent_needs = super::agent_needs::find_agent_needs(
+        &tagged,
+        &super::agent_needs::NeedsDraft {
+            text: &request.raw_text,
+            forced_route: request.forced_route.as_deref(),
+            has_section: request.forced_section.is_some(),
+            is_template: template.is_some(),
+            is_dry_run: request.dry_run,
+            items: &items,
+            item_at: &draft_item_at,
+            parse: &|text, route| {
+                parse_capture_draft_with_options(
+                    text,
+                    route,
+                    request.forced_section.as_deref(),
+                    &options,
+                )
+                .ok()
+                .map(|draft| draft.items)
+            },
+        },
+        || {
+            new_tasks(
+                &draft_identities,
+                &draft_item_at,
+                &planner,
+                &request.bob_dir,
+            )
+        },
+        &planner,
+        &request.bob_dir,
+        &dependency_ctx,
+    );
     let verdict_row_identities =
         super::offer_verdicts::verdict_row_identities(&items);
     super::offer_verdicts::check_inbox_route_verdict_conflict(
@@ -1753,6 +1804,9 @@ fn plan_capture_batch_once(
         &mut items,
         &mut warnings,
     )?;
+    if !applied.moves.is_empty() {
+        tagged = find_tagged(&planner, &dependency_ctx);
+    }
     // Every task is in its final note now, so its type and its link are
     // too. The day tracker and the reported lines follow the insertions.
     let pre_agent_links = task_tracker.snapshot_pre(&planner);
@@ -1760,8 +1814,7 @@ fn plan_capture_batch_once(
     let mut agent_links = super::agent_links::link_tagged_tasks(
         &mut planner,
         &request.bob_dir,
-        expanded_text.as_deref().unwrap_or(&request.raw_text),
-        &req_write_plan,
+        tagged,
         &applied.moves,
         &dependency_ctx,
         &mut task_theme_context,
@@ -2069,6 +2122,7 @@ fn plan_capture_batch_once(
         req_aware: super::req_choice::is_req_aware(request),
         req_outcomes: Vec::new(),
         mail_close,
+        agent_needs,
         agent_links,
         agent,
     })
@@ -8518,10 +8572,11 @@ fn plan_capture_item_body(
                 &parsed.kind,
             )?;
             // A block ID finds the task again. Without one, only its line
-            // does, and only a task with a TODO is looked up at the end.
+            // does, and only a task with a TODO or an agent is looked up.
             if let Some(line) = write.task_line
                 && task_block_id.is_none()
-                && mentions_todo(&capture_block)
+                && (mentions_todo(&capture_block)
+                    || mentions_agent(&capture_block))
             {
                 planner.follow_task(earlier_items.len(), &target, line);
             }

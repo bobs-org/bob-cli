@@ -171,8 +171,14 @@ fn task_tags_keep_grammar_49_bytes_and_write_in_typed_order() {
             "Fix the build #hide #on #agent",
         ),
     ] {
-        let (file, dry) = written(draft);
-        assert_eq!(file, format!("{}\n", line(tags)), "{draft}");
+        // An agent's task is written only with a home and a name.
+        let dry = if tags.contains("#agent") {
+            dry(draft)
+        } else {
+            let (file, dry) = written(draft);
+            assert_eq!(file, format!("{}\n", line(tags)), "{draft}");
+            dry
+        };
         assert_eq!(dry["task_line"], line(tags), "{draft}: {dry}");
         assert_eq!(dry["text"], text, "{draft}: {dry}");
     }
@@ -600,7 +606,7 @@ fn capture_parse_pins_task_tag_spans_hue_and_tag() {
         serde_json::json!({
             "ok": true,
             "schema_version": 1,
-            "grammar": 63,
+            "grammar": 64,
             "input": "Fix it %o:agent %o:OFF %o:on",
             "body": "Fix it",
             "mode": "task",
@@ -842,7 +848,7 @@ fn capture_parse_snapshots_every_token_table_row() {
     for (token, mode, spans, diagnostics) in rows {
         let draft = format!("Fix it {token}");
         let value = parse(&draft);
-        assert_eq!(value["grammar"], 63, "{draft}");
+        assert_eq!(value["grammar"], 64, "{draft}");
         assert_eq!(value["body"], "Fix it", "{draft}");
         assert_eq!(value["mode"], mode, "{draft}: {value}");
         assert_eq!(value["spans"], spans, "{draft}: {value}");
@@ -935,8 +941,12 @@ fn crlf_items_keep_task_tags_on_their_own_lines() {
             "- [ ] #task {text} [created_at:: 2026-11-30T10:00] {tags} [created::2026-11-30]"
         )
     };
-    let (file, _) = written("Fix it %o:agent\r\n");
-    assert_eq!(file, format!("{}\n", line("Fix it", "#agent")));
+    let (file, _) = written("Fix it %o:off\r\n");
+    assert_eq!(file, format!("{}\n", line("Fix it", "#off")));
+    assert_eq!(
+        dry("Fix it %o:agent\r\n")["task_line"],
+        line("Fix it", "#agent")
+    );
     // List bullets: each bullet's own tags.
     let value = dry("@work\r\n- first %o:off\r\n- second %o:agent %o:hide");
     let captures = value["captures"].as_array().expect("captures");
@@ -1192,7 +1202,7 @@ fn mixed_order_guard_moves_the_tag_directive_last() {
         serde_json::json!({
             "ok": true,
             "schema_version": 1,
-            "grammar": 63,
+            "grammar": 64,
             "input": "Review %o:agent #off",
             "body": "Review %o:agent #off",
             "mode": "task",

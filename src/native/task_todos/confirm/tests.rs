@@ -74,6 +74,7 @@ fn arming_cases_match_the_fixture() {
                         Some(armed) => TaskOrigin::Existing {
                             key: target["before"].to_string(),
                             armed,
+                            tagged: armed,
                         },
                         None => TaskOrigin::New { name: None },
                     };
@@ -109,6 +110,7 @@ fn existing(contents: &str) -> AgentTodoReport {
     report_of("work.md", contents, |task| TaskOrigin::Existing {
         key: format!("work.md#^{}", task.block_id.as_deref().unwrap_or("-")),
         armed: false,
+        tagged: false,
     })
 }
 
@@ -171,6 +173,7 @@ fn a_digest_binds_each_task_and_the_whole_text_of_each_todo() {
     let elsewhere = report_of("job.md", SHIP, |_| TaskOrigin::Existing {
         key: "work.md#^a".to_owned(),
         armed: false,
+        tagged: false,
     });
     assert_ne!(elsewhere.digest, digest);
 }
@@ -243,7 +246,10 @@ fn an_existing_task_is_named_by_its_id_or_its_place_among_equals() {
     let origin =
         |line| existing_task(Path::new("w/n.md"), text, &scan, line, &settings);
     let of = |line| match origin(line) {
-        Some(TaskOrigin::Existing { key, armed }) => (key, armed),
+        Some(TaskOrigin::Existing { key, armed, tagged }) => {
+            assert!(tagged, "{key}");
+            (key, armed)
+        }
         other => panic!("{other:?}"),
     };
     let (first, second) = (of(0), of(1));

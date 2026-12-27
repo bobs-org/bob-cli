@@ -247,11 +247,22 @@ fn assert_parity(with_directive: &str, typed: &str) {
 
 #[test]
 fn percent_o_agent_writes_agent_like_a_typed_tag() {
-    assert_parity("Fix the build %o:agent", "Fix the build #agent");
-    assert_parity("%o:agent Fix the build", "Fix the build #agent");
-    assert_parity("Fix the build %o:agent @work", "Fix the build #agent @work");
-    assert_parity("Fix the build %o:off %o:agent", "Fix the build #off #agent");
-    assert_parity("Fix the build %o:agent %s3", "Fix the build #agent %s3");
+    for (with_directive, typed) in [
+        ("Fix the build %o:agent", "Fix the build #agent"),
+        ("%o:agent Fix the build", "Fix the build #agent"),
+        ("Fix the build %o:off %o:agent", "Fix the build #off #agent"),
+        ("Fix the build %o:agent %s3", "Fix the build #agent %s3"),
+    ] {
+        // An agent's task is written only with a home and a name.
+        assert_parity(
+            &format!("{with_directive} @work^fix"),
+            &format!("{typed} @work^fix"),
+        );
+        assert_parity(
+            &format!("@work^fix {with_directive}"),
+            &format!("@work^fix {typed}"),
+        );
+    }
 }
 
 #[test]
@@ -277,7 +288,7 @@ fn percent_o_agent_refuses_ineligible_shapes_and_duplicates() {
 #[test]
 fn percent_o_agent_grammar_spans_rewrites_and_menu() {
     let value = parse_json("Fix the build %o:agent");
-    assert_eq!(value["grammar"], 63);
+    assert_eq!(value["grammar"], 64);
     assert_eq!(
         value["spans"],
         serde_json::json!([
@@ -401,7 +412,8 @@ fn agents_cannot_request_agents_through_capture() {
     // Agents still capture untagged tasks, and Bryan still captures tags.
     let output = capture(&fixture, "Fix the build", false, Some("worker.7"));
     assert_success(&output);
-    let output = capture(&fixture, "Fix the build %o:agent", false, None);
+    let draft = "@work^fix Fix the build %o:agent";
+    let output = capture(&fixture, draft, false, None);
     assert_success(&output);
     let json: Value =
         serde_json::from_str(stdout(&output).trim()).expect("JSON");
@@ -410,8 +422,9 @@ fn agents_cannot_request_agents_through_capture() {
         fs::read_to_string(fixture.vault.join(target)).expect("read target");
     assert!(
         written.contains(
-            "- [ ] #task Fix the build [created_at:: 2026-11-30T10:00] \
-             #agent [created::2026-11-30]\n"
+            "- [*] #task Fix the build [fresh:: 2026-11-30] \
+             [created_at:: 2026-11-30T10:00] #agent \
+             [created::2026-11-30] ^fix\n"
         ),
         "{written}"
     );

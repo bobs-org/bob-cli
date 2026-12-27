@@ -619,7 +619,7 @@ pub(crate) fn pre_scan_and_mask_item_tails(
 }
 
 /// The part of one physical line that is not `%sase:` recipe text.
-pub(super) fn before_sase_tail(line: &str) -> &str {
+pub(crate) fn before_sase_tail(line: &str) -> &str {
     if !line.contains("%sase:") {
         return line;
     }

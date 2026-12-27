@@ -187,7 +187,10 @@ teach the `%o:<tag>` they meant. The retired request tags `#agent_plan` and \
 refuses either spelling and teaches `%o:agent %sase: #plan` or \
 `%o:agent %sase: #research_swarm`; it never rewrites the draft. While \
 `agent.name_env` names an agent, any capture that would add `#agent` refuses: \
-agents cannot request agents.\n\n\
+agents cannot request agents. A task you tag `#agent` needs a block ID and \
+a home outside the inboxes, as in `@work^fix-sync`. A dry run lists what is \
+missing in `agent_handoff.needs`; a real run writes nothing and refuses \
+with `agent_home_required`.\n\n\
 Grammar 52 adds opaque SASE recipes: `%sase: <tail>` consumes the remainder \
 of its physical line, and a standalone child `sase` fence carries a \
 multiline payload without interpreting its markers. New tasks may store one; \
@@ -869,7 +872,7 @@ pub(super) fn inbox_route_arg() -> Arg {
         .value_name("ANSWER")
         .action(ArgAction::Append)
         .help(
-            "Route an inbox task this capture changes: <N|KEY>=<NOTE> moves it, <N|KEY>= keeps it in its inbox, keep keeps every otherwise unanswered candidate; repeatable",
+            "Route an inbox task this capture changes: <N|KEY>=<NOTE> moves it, <N|KEY>= keeps it in its inbox, keep keeps every otherwise unanswered candidate; a task this capture tags #agent has to move; repeatable",
         )
 }
 

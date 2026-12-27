@@ -1569,13 +1569,14 @@ Contract: [Scheduling and priority](../capture.md#scheduling-and-priority).
 [`bob tags`](cli/tags.md) lists the catalog. `%o:<tag>` tags a new task
 or [one existing task](#plus-tag-existing). Editors can [expand](../capture.md#tag-expansion)
 shortcuts. `bob capture` needs full names. `%o` and `%o:` are incomplete. Use
-`%o:off` for off-clock work and `%o:agent` in place of `%a`. `%o:agent`
-[links the task into today](../capture.md#agent-links).
+`%o:off` for off-clock work and `%o:agent` for `%a`. `%o:agent`
+[links the task into today](../capture.md#agent-links), and needs
+[a home and name](../capture.md#agent-homes).
 
 ```bash
 bob capture 'Walk the dog %o:off'
 bob capture '%o:off Lunch @love^lunch %s2'
-bob capture 'Triage the inbox rules @work %o:agent'
+bob capture 'Triage the inbox rules @work^triage-rules %o:agent'
 ```
 
 Contract: [Tags (`%o:`)](../capture.md#tags).

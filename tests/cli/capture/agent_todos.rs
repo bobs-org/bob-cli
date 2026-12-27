@@ -223,18 +223,18 @@ fn a_human_refusal_leads_with_the_warning() {
 fn new_tasks_ask_however_the_tag_is_written() {
     let fx = Fixture::new("new", &[("work.md", "# Work\n")]);
     for draft in [
-        "Ship it @work %o:agent\n- TODO: pick a host",
-        "Ship it #AGENT @work\n- TODO: pick a host",
-        "TODO: name it #agent @work",
+        "Ship it %o:agent @work^ship\n- TODO: pick a host",
+        "Ship it #AGENT @work^ship\n- TODO: pick a host",
+        "TODO: name it #agent @work^name",
         "Ship it @work^ship %o:agent\n- TODO: pick a host",
-        "Ship {0} @work %o:agent %t\n- TODO: pick {1}\n\nit host",
+        "Ship {0} @work^{0} %o:agent %t\n- TODO: pick {1}\n\nit host",
     ] {
         let report = fx.asks(&[], draft);
         assert_eq!(report["total"], 1, "{draft}");
         assert_eq!(report["tasks"][0]["path"], "work.md", "{draft}");
     }
     for draft in [
-        "Ship it @work %o:agent\n- no marker here",
+        "Ship it @work^ship %o:agent\n- no marker here",
         "Ship it @work\n- TODO: pick a host",
         "Ship it @work\n- ask the #agent\n- TODO: pick a host",
     ] {
@@ -398,7 +398,7 @@ fn a_mixed_batch_reports_every_new_arm() {
     let report = fx.asks(
         &[],
         "@work+ship %o:agent\n\n@work+quiet %o:agent\n\n\
-         Fresh @job %o:agent\n- TODO: pick a day",
+         Fresh @job^fresh %o:agent\n- TODO: pick a day",
     );
     assert_eq!(report["title"], "Arm #agent on 3 tasks with 3 TODOs?");
     assert_eq!(report["subtitle"], "2 of 3 tasks have TODOs");
@@ -580,8 +580,9 @@ fn an_approved_capture_writes_what_an_unasked_one_would() {
 fn an_approval_outlives_the_minute_but_not_a_changed_marker() {
     let fx = Fixture::new("minute", &[("work.md", "# Work\n")]);
     let tail = "x".repeat(150);
-    let draft =
-        |end: &str| format!("Ship it @work %o:agent\n- TODO: {tail} {end}");
+    let draft = |end: &str| {
+        format!("Ship it @work^ship %o:agent\n- TODO: {tail} {end}")
+    };
     let report = fx.asks(&[], &draft("one"));
     let digest = text(&report, "digest");
 
@@ -605,7 +606,7 @@ fn an_approval_outlives_the_minute_but_not_a_changed_marker() {
     assert!(work.contains("[created_at:: 2026-12-22T10:07]"), "{work}");
 
     // Bob stamps the minute into a title that is itself a TODO.
-    let titled = "TODO: name it #agent @work";
+    let titled = "TODO: name it #agent @work^name";
     let report = fx.asks(&[], titled);
     assert_success(&fx.paste(text(&report, "confirm"), LATER));
 }

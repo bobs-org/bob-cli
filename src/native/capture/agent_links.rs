@@ -9,7 +9,12 @@
 //! Nothing here may fail a capture. A task that cannot be linked now keeps
 //! its tag, and `bob agents today` looks again when its agent starts.
 
-use super::*;
+use std::cell::LazyCell;
+
+use super::{
+    agent_needs::{AgentNeedJson, AgentNeeds},
+    *,
+};
 use crate::native::{
     agents::{
         requests::has_open_id,
@@ -19,9 +24,15 @@ use crate::native::{
     },
     snooze::{cli as snooze_cli, state::TaskIdentity},
     style::pad_right,
-    task_complete::req_writes::ReqWritePlan,
+    task_complete::{
+        is_inbox_note, req_writes::ReqWritePlan,
+        successors::inbox_note_index_free_result,
+    },
     task_log_stamp::task_log_stamp,
-    task_todos::card::ArmGesture,
+    task_todos::{
+        card::ArmGesture,
+        confirm::{ArmedTask, TaskOrigin},
+    },
 };
 
 /// Where the plan count starts on a link's line.
@@ -54,12 +65,42 @@ impl AgentLinks {
     }
 }
 
+/// One task that the staged notes newly tag `#agent`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct TaggedTask {
+    pub(super) armed: ArmedTask,
+    /// The draft adds the tag. Otherwise it reopens or splits a task that
+    /// had it.
+    pub(super) by_draft: bool,
+    /// The task ends up in an inbox, where no agent may take it from.
+    pub(super) in_inbox: bool,
+    /// An `inbox_route` candidate asks for its new home.
+    pub(super) has_route: bool,
+}
+
+impl TaggedTask {
+    pub(super) fn is_new(&self) -> bool {
+        matches!(self.armed.origin, TaskOrigin::New { .. })
+    }
+
+    /// What a link in today's note can name, once nothing is missing.
+    fn linkable(self) -> Option<TaskIdentity> {
+        if self.by_draft && self.in_inbox {
+            return None;
+        }
+        Some(TaskIdentity {
+            route: PathBuf::from(self.armed.path),
+            block_id: self.armed.block_id?,
+        })
+    }
+}
+
 /// `agent_handoff` on every success.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct AgentHandoffJson {
     pub(super) supported: bool,
-    /// What a tagged task still has to be given. Nothing asks for it yet.
-    pub(super) needs: Vec<serde_json::Value>,
+    /// What a tagged task still has to be given.
+    pub(super) needs: Vec<AgentNeedJson>,
     pub(super) day_links: Vec<AgentDayLinkJson>,
 }
 
@@ -81,7 +122,11 @@ pub(super) struct AgentDayLinkJson {
 }
 
 impl AgentHandoffJson {
-    pub(super) fn new(links: &AgentLinks, dry_run: bool) -> Self {
+    pub(super) fn new(
+        needs: &AgentNeeds,
+        links: &AgentLinks,
+        dry_run: bool,
+    ) -> Self {
         let day_links = links
             .links
             .iter()
@@ -97,13 +142,13 @@ impl AgentHandoffJson {
             .collect();
         Self {
             supported: true,
-            needs: Vec::new(),
+            needs: needs.needs.clone(),
             day_links,
         }
     }
 }
 
-/// Link every task that the staged notes newly tag `#agent`.
+/// Link every one of the `tagged` tasks that has all it needs.
 ///
 /// Runs once every task is in its final note, so that its type and its link
 /// come from there.
@@ -111,8 +156,7 @@ impl AgentHandoffJson {
 pub(super) fn link_tagged_tasks(
     planner: &mut CaptureBatchPlanner,
     bob_dir: &Path,
-    draft: &str,
-    req_writes: &ReqWritePlan,
+    tagged: Vec<TaggedTask>,
     routed: &[RoutedTaskMove],
     ctx: &DependencyContext,
     themes: &mut CaptureTaskThemeContext,
@@ -121,7 +165,10 @@ pub(super) fn link_tagged_tasks(
     items: &mut [PlannedCaptureItem],
     warnings: &mut Vec<CaptureWarning>,
 ) -> AgentLinks {
-    let tagged = tagged_tasks(planner, bob_dir, draft, req_writes, ctx);
+    let tagged: Vec<TaskIdentity> = tagged
+        .into_iter()
+        .filter_map(TaggedTask::linkable)
+        .collect();
     if tagged.is_empty() {
         return AgentLinks::default();
     }
@@ -213,15 +260,17 @@ pub(super) fn follow_renames(
     }
 }
 
-/// The newly tagged tasks that a link can name, in note and line order. A
+/// The tasks that the staged notes newly tag, in note and line order. A
 /// requirement that was tagged before it became a task is not one.
-fn tagged_tasks(
+/// `is_typed` says whether the draft adds the tag anywhere.
+pub(super) fn tagged_tasks(
     planner: &CaptureBatchPlanner,
     bob_dir: &Path,
     draft: &str,
+    is_typed: bool,
     req_writes: &ReqWritePlan,
     ctx: &DependencyContext,
-) -> Vec<TaskIdentity> {
+) -> Vec<TaggedTask> {
     let edits: Vec<NoteEdit<'_>> = planner
         .files
         .iter()
@@ -236,6 +285,17 @@ fn tagged_tasks(
     if edits.is_empty() {
         return Vec::new();
     }
+    let index = LazyCell::new(|| {
+        super::dependencies::staged_note_index(ctx, planner, bob_dir)
+    });
+    let is_inbox = |note: &str| {
+        let relative = Path::new(note);
+        let text = planner.peek_text(&bob_dir.join(relative));
+        let text = text.unwrap_or_default();
+        note == INBOX_FILE
+            || inbox_note_index_free_result(relative, &text)
+                .unwrap_or_else(|| is_inbox_note(relative, &text, &index))
+    };
     newly_armed(
         &edits,
         &planner.task_lineage(draft),
@@ -245,11 +305,15 @@ fn tagged_tasks(
     )
     .into_iter()
     .filter(|task| task.gesture == ArmGesture::Arm)
-    .filter_map(|task| {
-        Some(TaskIdentity {
-            route: PathBuf::from(task.path),
-            block_id: task.block_id?,
-        })
+    .map(|armed| TaggedTask {
+        by_draft: is_typed
+            && !matches!(
+                armed.origin,
+                TaskOrigin::Existing { tagged: true, .. }
+            ),
+        in_inbox: is_inbox(&armed.path),
+        has_route: false,
+        armed,
     })
     .collect()
 }

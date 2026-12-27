@@ -170,6 +170,7 @@ pub(crate) fn link_existing_task(
             req_outcomes: Vec::new(),
             mail_close: None,
             task_lineage: TaskLineage::default(),
+            agent_needs: Default::default(),
             agent_links: Default::default(),
             agent: None,
         };

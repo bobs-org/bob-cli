@@ -311,9 +311,9 @@ fn bullets_land_where_the_live_clip_would_write_them() {
         ),
         ("Idea @notes#Ideas\n- %c*", &["a"], "Idea @notes#Ideas\n- a"),
         (
-            "Fix it @dev %c* %o:agent",
+            "Fix it @dev^fix %c* %o:agent",
             &["a"],
-            "Fix it @dev %o:agent\n- a",
+            "Fix it @dev^fix %o:agent\n- a",
         ),
     ] {
         let (text, _) = assert_twin(draft, values, Kind::Bullets);

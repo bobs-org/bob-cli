@@ -141,7 +141,7 @@ fn a_new_link_says_what_the_tagged_task_waits_for() {
 
 #[test]
 fn a_task_that_the_draft_creates_waits_too() {
-    let draft = "Write the docs #agent @work ~work:fix|\"starts after\"";
+    let draft = "Write the docs #agent @work^docs ~work:fix|\"starts after\"";
     let unmirrored = format!("{HOLDS}  linked_from_lines: false\n");
     for (name, config) in [("new", HOLDS), ("new-plain", &unmirrored)] {
         let vault = Vault::new(name, config, "");

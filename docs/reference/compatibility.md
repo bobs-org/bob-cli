@@ -68,9 +68,12 @@ Old top-level spellings remain as hidden aliases. See
 ## Capture-language revision
 
 `capture-parse` and `capture-complete` keep `schema_version: 1` and report the
-additive top-level `grammar: 63` revision. Clients can use it to distinguish
+additive top-level `grammar: 64` revision. Clients can use it to distinguish
 capture-language updates while continuing to read the same versioned JSON
-envelope. Grammar 63 is a breaking change: an answered question files under a
+envelope. Grammar 64 is a breaking change for `bob capture` only: tagging a task
+`#agent` is refused as `agent_home_required` until the task has a
+[home and a name](../capture.md#agent-homes). Every draft parses as before.
+Grammar 63 is a breaking change: an answered question files under a
 root, so the bullet `root:: NOTE` replaces `topic:: NAME`. Most answers need
 neither, because the root of the question's own note is used by itself.
 `capture-parse` reports a `topic::` bullet as `invalid_question_answer`, and

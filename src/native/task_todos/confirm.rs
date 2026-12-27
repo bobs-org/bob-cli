@@ -21,7 +21,7 @@ use sha2::{Digest, Sha256};
 
 use super::{
     card::{card_copy, ArmGesture, CardTask},
-    is_armed, newly_arms, note_todos_in, TodoItem, TodoKind, WORD,
+    is_armed, is_tagged, newly_arms, note_todos_in, TodoItem, TodoKind, WORD,
 };
 use crate::native::{
     agent_tags::AGENT_TAG,
@@ -45,8 +45,13 @@ const MAX_BLOCK_EXCERPTS: usize = 10;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TaskOrigin {
     /// It was already in the vault. `key` names it there, whatever note or
-    /// block ID it ends up with.
-    Existing { key: String, armed: bool },
+    /// block ID it ends up with. `tagged` without `armed` is a closed task
+    /// that has the tag.
+    Existing {
+        key: String,
+        armed: bool,
+        tagged: bool,
+    },
     /// The write creates it. `name` is what its author can point at: the
     /// block ID they chose, or the text it is split from. It is never an ID
     /// that Bob generated, which may differ on the next run.
@@ -134,9 +139,11 @@ pub(crate) fn existing_task(
             .filter(|other| other.block_id.is_none() && key(other, 1) == first);
         same.count() + 1
     };
+    let line = contents.lines().nth(line_index)?;
     Some(TaskOrigin::Existing {
         key: key(task, ordinal),
-        armed: is_armed(contents.lines().nth(line_index)?, task),
+        armed: is_armed(line, task),
+        tagged: is_tagged(line),
     })
 }
 

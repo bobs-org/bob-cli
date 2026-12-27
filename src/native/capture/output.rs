@@ -446,7 +446,7 @@ pub(super) struct PomodoroResetSummaryJson {
     pub(super) moved: bool,
 }
 
-fn is_false(value: &bool) -> bool {
+pub(super) fn is_false(value: &bool) -> bool {
     !value
 }
 
@@ -805,7 +805,11 @@ impl CaptureResult {
             agent_starts: Vec::new(),
             question_filed: None,
             agent_todo: None,
-            agent_handoff: AgentHandoffJson::new(&Default::default(), false),
+            agent_handoff: AgentHandoffJson::new(
+                &Default::default(),
+                &Default::default(),
+                false,
+            ),
             gap_note: None,
             copy_text: CopyTextJson::supported_only(),
             agent: None,
@@ -3302,7 +3306,9 @@ pub(super) fn print_human_success(result: &CaptureResult) {
             req_human_for(result, true),
         );
         print_human_merge_block_unless_task_merge(&result.item);
+        agent_needs::print_agent_needs(result, Some(0));
         agent_links::print_day_links(result, Some(0));
+        agent_needs::print_agent_needs(result, None);
         agent_links::print_day_links(result, None);
         if let Some(past) = result.item.pomodoro_past.as_ref() {
             print_human_past_trims(&past.trims);
@@ -3347,6 +3353,7 @@ pub(super) fn print_human_success(result: &CaptureResult) {
             req_human_for(result, index == 0),
         );
         print_human_merge_block_unless_task_merge(item);
+        agent_needs::print_agent_needs(result, Some(index));
         agent_links::print_day_links(result, Some(index));
         if index > 0
             && let Some(tip) =
@@ -3355,6 +3362,7 @@ pub(super) fn print_human_success(result: &CaptureResult) {
             println!("  {}", Styler::detect().dim(&tip));
         }
     }
+    agent_needs::print_agent_needs(result, None);
     agent_links::print_day_links(result, None);
     let past_trims: Vec<PomodoroPastTrimJson> = result
         .captures
@@ -3799,7 +3807,8 @@ fn print_inbox_route_hint(result: &CaptureResult) {
         return;
     }
     let styler = Styler::detect();
-    let mut pending = false;
+    let mut pending = None;
+    let mut can_keep = true;
     for candidate in &result.inbox_route.candidates {
         match candidate.outcome {
             "moved" => print_routed_row(&styler, candidate, result.dry_run),
@@ -3810,7 +3819,8 @@ fn print_inbox_route_hint(result: &CaptureResult) {
                 candidate.inbox
             ),
             _ => {
-                pending = true;
+                pending = pending.or(Some(candidate.n));
+                can_keep &= !candidate.required;
                 let block = if candidate.block_id.is_empty() {
                     String::new()
                 } else {
@@ -3821,20 +3831,31 @@ fn print_inbox_route_hint(result: &CaptureResult) {
                 } else {
                     styler.yellow("inbox")
                 };
+                let (old, new) =
+                    (candidate.previous_status_symbol, candidate.status_symbol);
+                let change = if candidate.required && old == new {
+                    format!("[{new}]")
+                } else {
+                    format!("[{old}] → [{new}]")
+                };
                 println!(
-                    "  {route_verb}  [{}] → [{}] {}  {}{} · still in {}",
-                    candidate.previous_status_symbol,
-                    candidate.status_symbol,
+                    "  {route_verb}  {change} {}  {}{} · still in {}{}",
                     candidate.text,
                     candidate.note_path,
                     block,
-                    candidate.inbox
+                    candidate.inbox,
+                    if candidate.required {
+                        " · an agent needs it in an area or a project"
+                    } else {
+                        ""
+                    }
                 );
             }
         }
     }
-    if pending {
-        println!("  route with -i 1=<note> · -i keep");
+    if let Some(n) = pending {
+        let keep = if can_keep { " · -i keep" } else { "" };
+        println!("  route with -i {n}=<note>{keep}");
     }
     if result.inbox_route.needs_reconcile == Some(true) {
         println!(
