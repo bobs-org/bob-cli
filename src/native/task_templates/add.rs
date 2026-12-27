@@ -177,10 +177,9 @@ impl Addition {
 
     /// How many of the added tasks start an agent.
     pub(super) fn agents(&self) -> usize {
-        let items = self.plan.draft.items.iter();
-        items
-            .zip(&self.plan.tasks)
-            .filter(|(item, task)| item.agent && task.state.is_added())
+        let tasks = self.plan.tasks.iter();
+        tasks
+            .filter(|task| task.agent && task.state.is_added())
             .count()
     }
 }

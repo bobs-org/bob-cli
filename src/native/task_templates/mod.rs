@@ -105,6 +105,8 @@ pub(crate) struct PlannedTask {
     pub(crate) path: Option<PathBuf>,
     pub(crate) archive: Option<PathBuf>,
     pub(crate) state: TaskState,
+    /// Whether adding this task starts an agent.
+    pub(crate) agent: bool,
     pub(crate) waits_for: Vec<WaitsFor>,
     existing: Option<Existing>,
 }
@@ -308,6 +310,7 @@ impl<'a> Planner<'a> {
             path: named.clone(),
             archive,
             state: TaskState::Always,
+            agent: item.agent,
             waits_for: Vec::new(),
             existing: None,
         };

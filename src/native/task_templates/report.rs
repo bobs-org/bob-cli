@@ -117,6 +117,7 @@ struct TaskJson<'a> {
     path: Option<&'a PathBuf>,
     archive: Option<&'a PathBuf>,
     state: TaskState,
+    agent: bool,
     waits_for: &'a [WaitsFor],
 }
 
@@ -259,6 +260,7 @@ impl<'a> TaskJson<'a> {
             path: task.path.as_ref(),
             archive: task.archive.as_ref(),
             state: task.state,
+            agent: task.agent,
             waits_for: &task.waits_for,
         }
     }

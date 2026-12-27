@@ -208,6 +208,7 @@ Each task has:
 | `route`, `path` | The note, as capture names it and as a path in the vault. Both are `null` when the draft names no note. |
 | `archive` | The path of the note's archive, or `null`. |
 | `state` | `missing`, `open`, `closed`, `archived`, or `always` for a task without a block ID. `missing` and `always` tasks are added. |
+| `agent` | Whether adding the task starts an agent. |
 | `waits_for` | `{label, title, route, block_id}` rows: the tasks that have to finish first, by `&` or by a label in [`relations.agent_wait_labels`](reference/configuration.md#relations). |
 
 `check` prints the same with `clean`, which is `false` when it exits 1.

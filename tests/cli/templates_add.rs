@@ -87,6 +87,7 @@ fn a_second_press_adds_nothing_and_names_the_last_task() {
             "path": "gtd_daily.md",
             "archive": "gtd_daily_done.md",
             "state": "open",
+            "agent": true,
             "waits_for": [{
                 "label": "starts after",
                 "title": "Summarize 2026-12-27",

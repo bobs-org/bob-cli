@@ -292,6 +292,7 @@ fn list_json_is_versioned_and_complete() {
                     "path": "gtd_daily.md",
                     "archive": "gtd_daily_done.md",
                     "state": "missing",
+                    "agent": true,
                     "waits_for": [],
                 },
                 {
@@ -301,6 +302,7 @@ fn list_json_is_versioned_and_complete() {
                     "path": "gtd_daily.md",
                     "archive": "gtd_daily_done.md",
                     "state": "missing",
+                    "agent": true,
                     "waits_for": [{
                         "label": "starts after",
                         "title": "Summarize 2026-12-27",
@@ -459,6 +461,21 @@ fn into_moves_tasks_that_name_no_note() {
 
     let nowhere = fixture.bob(&["templates", "show", "walk", "-i", "nope"]);
     assert_eq!(nowhere.status.code(), Some(1));
+}
+
+#[test]
+fn a_list_says_which_tasks_start_an_agent() {
+    let fixture = Fixture::new(
+        "mixed",
+        "task_templates:\n  - id: review\n    draft: |\n      \
+         Read it @health^read-{today}\n\n      \
+         Fix it @health^fix-{today} %o:agent\n",
+    );
+    let listed = fixture.json(&["templates"]);
+    let template = &listed["templates"][0];
+    assert_eq!(template["agents"], true);
+    assert_eq!(template["tasks"][0]["agent"], false);
+    assert_eq!(template["tasks"][1]["agent"], true);
 }
 
 #[test]

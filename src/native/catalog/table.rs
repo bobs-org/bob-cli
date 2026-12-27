@@ -747,6 +747,7 @@ pub(crate) const ENTRIES: &[Row] = &[
         60,
     ),
     Row {
+        adapter: Some("templates-add"),
         invalidates: &["tasks"],
         ..writes(
             "templates-add",
