@@ -123,8 +123,8 @@ Use `bob plan` for the count.
 Root-level notes with hierarchy from frontmatter `parent: "[[dash]]"`:
 
 - `dash_projects.md` (alias Dashboard Projects): `# Projects`,
-  `[[dash|← Dashboard]]`, one short active/waiting description, and
-  `![[projects.base#🚀 Active & Waiting]]`.
+  `[[dash|← Dashboard]]`, one short description of active projects, and
+  `![[projects.base#🚀 Active]]`.
 - `dash_references.md` (alias Dashboard References): `# References`,
   `[[dash|← Dashboard]]`, one short reading-queue description, one empty
   ` ```bob-reading-board ` fence, and `![[refs.base#🔖 Reading Queue]]`. The
@@ -151,9 +151,9 @@ default view, even if a visit switches the embedded table elsewhere.
 
 ## Count scopes
 
-- PROJECTS links to `dash_projects`: project notes in the Active &
-  Waiting view, counted once per path. Tooltip:
-  `N projects in Active & Waiting. Open Projects.`
+- PROJECTS links to `dash_projects`: project notes in the Active view,
+  counted once per path. Tooltip:
+  `N projects in Active (wip). Open Projects.`
 - REFERENCES links to `dash_references`: Markdown reference notes in
   the Reading Queue, counted once per path. Tooltip:
   `N references in Reading Queue (next, wip, ready). Open References.`
@@ -169,18 +169,25 @@ Collection size is informational and never turns red.
 `api.dashboardCollections` (namespace v1, top-level api stays v3)
 mirrors the two default views without a general Bases interpreter.
 Project type must resolve through Obsidian's link resolver to
-`project.md`; a list type never counts. Project status follows Bases
-`containsAny` (scalar substring, list exact elements). References use
-exact case-sensitive status equality, the exact `ref/` prefix, and the
-Markdown extension. No task-only Today, hide, freshness, schedule, or
-dependency filters apply to either collection.
+`project.md`; a list type never counts. Project status must be exactly
+`wip`: case matters, and a list status never counts. References use the
+same exact status equality, the exact `ref/` prefix, and the Markdown
+extension. No task-only Today, hide, freshness, schedule, or dependency
+filters apply to either collection.
+
+A note hidden by Obsidian's **Settings → Files and links → Excluded
+files** counts in neither badge, because Bases leaves it out of the
+table too. The plugin asks Obsidian's undocumented
+`metadataCache.isUserIgnored(path)`. If that method is missing or
+throws, only notes in a `_conflicts/` folder are left out.
 
 The plugin parses both `.base` files with the existing Obsidian
 `parseYaml` dependency and validates only membership-affecting
 structure, including any result limit, tolerating presentation-only
 changes. A changed filter or renamed view marks that collection
-unavailable instead of advertising a stale count. Predicate and
-contract support must be extended together for a future filter change.
+unavailable instead of advertising a stale count. To rename a view or
+change its filter, change three things together: the Base, the child
+page's embed, and the plugin's contract (its predicate and validator).
 Base definitions load asynchronously outside the synchronous
 `snapshot()`; metadata and vault events refresh open badges after a
 short debounce, stale async completions are discarded, and widgets are
