@@ -9,7 +9,7 @@ use std::{
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use sha2::{Digest, Sha256};
 
-use super::super::ownership::MachineRouting;
+use super::super::{ownership::MachineRouting, waits::WaitRule};
 use super::{
     attachments::Attachment, block_digest, image_target, live_request_for_task,
     note_tasks, resolve_export_image, resolve_task, task_image_candidates,
@@ -45,6 +45,7 @@ impl ExportKind {
         self,
         notes: impl Into<Notes<'a>>,
         agents_folder: &str,
+        rule: &WaitRule,
         locator: &str,
         expect: &str,
         index: usize,
@@ -62,7 +63,7 @@ impl ExportKind {
             ));
         }
         let (request, warnings) =
-            live_request_for_task(notes, agents_folder, locator)?;
+            live_request_for_task(notes, agents_folder, rule, locator)?;
         let routing = MachineRouting::load().map_err(|error| {
             RequestError::refused(error.code, error.message)
         })?;
@@ -105,7 +106,8 @@ impl ExportKind {
 
         // A fresh snapshot repeats resolution of every authored spelling,
         // including basename lookups and extensionless Markdown clips.
-        let (after, _) = live_request_for_task(notes, agents_folder, locator)?;
+        let (after, _) =
+            live_request_for_task(notes, agents_folder, rule, locator)?;
         if after.digest != current {
             return Err(stale_request(&after, &current));
         }

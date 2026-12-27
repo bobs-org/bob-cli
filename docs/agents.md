@@ -660,6 +660,7 @@ Each record carries:
 | `todo_count`, `todos[]` | The [TODOs](task-todos.md) still in the task, as `{line, kind, header, text}` in document order; `0` and `[]` for a closed task. No digest depends on them |
 | `question` | For a [question task](questions.md#requests), its answer's `state`, `signer`, `stamp`, and `digest`, never the text; null for any other task |
 | `snapshot` | [Ordered task content](reference/json-outputs.md#agent-request-snapshots) in `title_parts[]`, `rows[]`, `attachments[]`, `metadata`, and `relations[]`, alongside the original `title`, `reqs[]`, `notes[]`, and vault-relative `images[]` |
+| `waits_for[]` | What [holds the task's agent](#waiting-requests). Present only in schema 4 |
 | `flags` | `gmail` (a link to a [saved email](#email-reads) on the line or in a direct link-only bullet), `recurring` (a `repeat` field), `prj_line` (`^prj`) |
 | `agent_links[]` | `[[<agents.folder>/…]]` links on the line as `{target, stem, alias}` |
 
@@ -711,6 +712,23 @@ requirement and note rows, links, flags, and attachment discovery, including
 when the fence is invalid. The task and recipe bytes participate in both
 `digest` and `intent_digest`, so claim, anchor, refusal, and file reads become
 stale after any exact recipe edit, including a machine-only opener change.
+
+### Waiting requests {#waiting-requests}
+
+A tagged task can wait for other tasks. While `relations.agent_wait_labels` names
+a label such as `starts after`, each record lists the tasks linked with it in
+`waits_for[]`, each with its `state` and `reason`. The agent may start only when
+every state is `finished`. [Agent wait labels](task-relations.md#24-agent-wait-labels)
+owns the rule, the reason codes, and the words.
+
+A wait does not change `eligible`, `count`, or either digest: the dispatch bridge
+reads `waits_for` and leaves the tag alone. In text output such a request shows
+`⧗ after “Fix the parser” · needs you`, and `-t` lists everything that still
+holds it.
+
+A malformed list, or an entry that is invalid or shared with a list other than
+`successor_labels`, exits 2 with `agent_wait_labels_invalid`, because a lost entry
+would start an agent too early.
 
 ### Agent instructions {#agent-instructions}
 
@@ -1067,8 +1085,11 @@ When a claimed task has moved to another note, its agent note follows it.
 
 Every `-f json` payload carries `ok` and `schema_version`. Agent commands use
 schema 1 except `bob agents requests`, which uses schema 3 for list, targeted,
-attachment, image, and error envelopes. Every requests envelope includes the
-top-level `machines` object with `current_host`, `default`, and `configured`.
+attachment, image, and error envelopes, or schema 4 while
+`relations.agent_wait_labels` is not empty. Schema 4 only adds
+[`waits_for[]`](#waiting-requests) to each request. Every requests envelope includes the
+top-level `machines` object with `current_host`, `default`, and `configured`, and
+every successful one the configured `agent_wait_labels[]`.
 `current_host` is this machine's [name](#machine-hosts), or its hostname when
 `agents.machines` does not list it.
 Other agent commands remain on schema 1. `anchor`, `bind`, `refuse`, and each
@@ -1084,10 +1105,10 @@ have no such key otherwise.
 | `bob agents list` | `folder`, `count`, `agents[]`, `warnings[]` naming damaged notes |
 | `bob agents redo` | `changed`, `path`, `state`, `change_request` (`{id, requested_at, feedback}`), `agent_note` |
 | `bob agents refuse` | `changed`, `action`, `locator`, `path`, `line`, `row`, `digest`, `intent_digest`, `note_revision` |
-| `bob agents requests` | `schema_version: 3`, `machines`, `count`, `eligible`, `requests[]` (each with `machine`, `sase_block`, `todo_count`, and `todos[]`), `warnings[]` |
-| `bob agents requests -t` / `-n -l` | `schema_version: 3`, `machines`, `request` (including untagged tasks), `warnings[]` |
-| `bob agents requests -t -f json -a -e` | `schema_version: 3`, `machines`, `request`, `attachment`, `warnings[]` |
-| `bob agents requests -t -f json -i -e` | `schema_version: 3`, `machines`, `request`, `image`, `warnings[]` |
+| `bob agents requests` | `schema_version: 3` or `4`, `machines`, `agent_wait_labels[]`, `count`, `eligible`, `requests[]` (each with `machine`, `sase_block`, `todo_count`, and `todos[]`), `warnings[]` |
+| `bob agents requests -t` / `-n -l` | `schema_version: 3` or `4`, `machines`, `agent_wait_labels[]`, `request` (including untagged tasks), `warnings[]` |
+| `bob agents requests -t -f json -a -e` | `schema_version: 3` or `4`, `machines`, `agent_wait_labels[]`, `request`, `attachment`, `warnings[]` |
+| `bob agents requests -t -f json -i -e` | `schema_version: 3` or `4`, `machines`, `agent_wait_labels[]`, `request`, `image`, `warnings[]` |
 | `bob agents relink` | `path`, `changed`, `skipped[]`, `warnings[]` |
 | `bob agents show` | `agent_note` |
 | `bob agents update` | `path`, `changed`, `stale_run`, `state_before`, `state`, `events_added`, `warnings[]`, `agent_note` |
@@ -1141,11 +1162,12 @@ else the `-t` value. `row` is the row's text after the write
 the task has none. `digest` and `note_revision` describe the block and the
 note after the write; `intent_digest` is unchanged by it.
 
-Refusals from requests use `{"ok":false,"schema_version":3,"machines":{...},"error":{"code","message"}}`. Other agent commands use the same error shape with `schema_version: 1`:
+Refusals from requests use `{"ok":false,"schema_version":3,"machines":{...},"error":{"code","message"}}`, with version 4 as above. Other agent commands use the same error shape with `schema_version: 1`:
 
 | Code | Exit | Cause |
 | --- | --- | --- |
 | `config_invalid` | 2 | Bad `agents:` config, or a malformed `agents.writer` / `agents.machines` on a dispatch write |
+| `agent_wait_labels_invalid` | 2 | `requests` found `relations.agent_wait_labels` malformed, or an entry that is invalid or [shared with another list](task-relations.md#244-config) ([waiting requests](#waiting-requests)). Always version 3 |
 | `not_writer` | 2 | The host is no configured machine's `name` or in its `hosts`, or `agents.writer` is unset |
 | `wrong_machine` | 2 | Another configured machine owns the request |
 | `invalid_agent` | 2 | Stem is empty, padded, hidden, ends in `.md`, or has a path separator, `:`, or control character |

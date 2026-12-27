@@ -1,0 +1,3062 @@
+{
+  "description": "Agent wait vectors AW1… (docs/task-relations.md §24). Each vector is one vault: its steps overlay notes (null deletes) and the bob config on the previous step. waits maps the locator of a task to everything it waits for, exactly as `bob agents requests -f json` reports it: null when no label holds an agent. chip is the text after its #agent tag and whether that is amber, and sentence is the tag's tooltip; both are null when they are not drawn. A step with an error expects that code instead of an answer, in a message that holds names. reasons gives the state of each reason code, and its words in the chip's tooltip.",
+  "defaults": {
+    "now": "2026-12-15T09:00:00",
+    "config": "agents:\n  writer: athena\n  machines:\n    - {name: athena, label: athena, color: blue}\n    - {name: apollo, label: apollo, color: orange}\nrelations:\n  cancel_labels:\n    - {label: superseded by, dependents: move}\n    - {label: obsoleted by, dependents: free}\n  complete_labels:\n    - {label: implemented by, dependents: move}\n    - answered by\n  merge_labels: [duplicate of]\n  successor_labels: [starts after]\n  agent_wait_labels: [starts after]\n"
+  },
+  "reasons": [
+    {
+      "reason": "task_done",
+      "state": "finished",
+      "words": "It is checked off"
+    },
+    {
+      "reason": "agent_done",
+      "state": "finished",
+      "words": "Its work has landed"
+    },
+    {
+      "reason": "agent_active",
+      "state": "waiting",
+      "words": "Its agent is still working"
+    },
+    {
+      "reason": "agent_requested",
+      "state": "waiting",
+      "words": "Its agent has not started yet"
+    },
+    {
+      "reason": "redo_pending",
+      "state": "waiting",
+      "words": "Its redo has not started yet"
+    },
+    {
+      "reason": "agent_unreadable",
+      "state": "waiting",
+      "words": "Its agent note can't be read yet"
+    },
+    {
+      "reason": "no_agent",
+      "state": "not_started",
+      "words": "No agent works on it"
+    },
+    {
+      "reason": "agent_dropped",
+      "state": "not_started",
+      "words": "Its agent was dropped"
+    },
+    {
+      "reason": "agent_asks",
+      "state": "needs_you",
+      "words": "Its agent has a question"
+    },
+    {
+      "reason": "agent_failed",
+      "state": "needs_you",
+      "words": "Its agent failed"
+    },
+    {
+      "reason": "agent_partial",
+      "state": "needs_you",
+      "words": "Its agent did only part of it"
+    },
+    {
+      "reason": "agent_declined",
+      "state": "needs_you",
+      "words": "Its agent declined it"
+    },
+    {
+      "reason": "agent_unknown",
+      "state": "needs_you",
+      "words": "Its agent ended without a result"
+    },
+    {
+      "reason": "request_refused",
+      "state": "needs_you",
+      "words": "Its own agent can't start"
+    },
+    {
+      "reason": "target_canceled",
+      "state": "refused",
+      "words": "It was canceled"
+    },
+    {
+      "reason": "target_missing",
+      "state": "refused",
+      "words": "It can't be found"
+    },
+    {
+      "reason": "target_ambiguous",
+      "state": "refused",
+      "words": "Its link matches more than one task"
+    },
+    {
+      "reason": "not_a_task",
+      "state": "refused",
+      "words": "It isn't a task"
+    },
+    {
+      "reason": "loop",
+      "state": "refused",
+      "words": "It waits for this task too"
+    }
+  ],
+  "vectors": [
+    {
+      "id": "AW1",
+      "title": "A task that is checked off is finished",
+      "steps": [
+        {
+          "name": "still open",
+          "notes": {
+            "work.md": "- [ ] #task Fix the parser ^a\n- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^a]]\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser” · not started",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix the parser” lands"
+            }
+          }
+        },
+        {
+          "name": "done",
+          "notes": {
+            "work.md": "- [x] #task Fix the parser ^a\n- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^a]]\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "finished",
+                  "reason": "task_done",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": null,
+              "sentence": "Will run on athena (default machine)"
+            }
+          }
+        },
+        {
+          "name": "done while its agent still works",
+          "notes": {
+            "work.md": "- [x] #task Fix the parser [[agents/2026/k1|🤖 k1]] ^a\n- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^a]]\n",
+            "agents/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: running\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "finished",
+                  "reason": "task_done",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": null,
+              "sentence": "Will run on athena (default machine)"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "AW2",
+      "title": "A run that has not ended holds the next one",
+      "steps": [
+        {
+          "name": "every live state",
+          "notes": {
+            "work.md": "- [/] #task Fix claimed [[agents/2026/claimed|🤖 claimed]] ^claimed\n- [ ] #task Use claimed #agent ^after-claimed\n\t- 🪢 **LINKS:** starts after [[#^claimed]]\n- [/] #task Fix queued [[agents/2026/queued|🤖 queued]] ^queued\n- [ ] #task Use queued #agent ^after-queued\n\t- 🪢 **LINKS:** starts after [[#^queued]]\n- [/] #task Fix held [[agents/2026/held|🤖 held]] ^held\n- [ ] #task Use held #agent ^after-held\n\t- 🪢 **LINKS:** starts after [[#^held]]\n- [/] #task Fix running [[agents/2026/running|🤖 running]] ^running\n- [ ] #task Use running #agent ^after-running\n\t- 🪢 **LINKS:** starts after [[#^running]]\n",
+            "agents/2026/claimed.md": "---\nagent: claimed\nrun: run-claimed\nstate: claimed\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 0\n---\n",
+            "agents/2026/queued.md": "---\nagent: queued\nrun: run-queued\nstate: queued\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 0\n---\n",
+            "agents/2026/held.md": "---\nagent: held\nrun: run-held\nstate: held\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 0\n---\n",
+            "agents/2026/running.md": "---\nagent: running\nrun: run-running\nstate: running\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 0\n---\n"
+          },
+          "waits": {
+            "work.md#^after-claimed": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "waiting",
+                  "reason": "agent_active",
+                  "locator": "work.md#^claimed",
+                  "title": "Fix claimed",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix claimed”",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix claimed” lands"
+            },
+            "work.md#^after-queued": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "waiting",
+                  "reason": "agent_active",
+                  "locator": "work.md#^queued",
+                  "title": "Fix queued",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix queued”",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix queued” lands"
+            },
+            "work.md#^after-held": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "waiting",
+                  "reason": "agent_active",
+                  "locator": "work.md#^held",
+                  "title": "Fix held",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix held”",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix held” lands"
+            },
+            "work.md#^after-running": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "waiting",
+                  "reason": "agent_active",
+                  "locator": "work.md#^running",
+                  "title": "Fix running",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix running”",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix running” lands"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "AW3",
+      "title": "Done work releases the next run, with or without evidence",
+      "steps": [
+        {
+          "name": "review, review_thin, and accepted",
+          "notes": {
+            "work.md": "- [/] #task Fix returned [[agents/2026/returned|🤖 returned]] ^returned\n- [ ] #task Use returned #agent ^after-returned\n\t- 🪢 **LINKS:** starts after [[#^returned]]\n- [/] #task Fix thin [[agents/2026/thin|🤖 thin]] ^thin\n- [ ] #task Use thin #agent ^after-thin\n\t- 🪢 **LINKS:** starts after [[#^thin]]\n- [/] #task Fix accepted [[agents/2026/accepted|🤖 accepted]] ^accepted\n- [ ] #task Use accepted #agent ^after-accepted\n\t- 🪢 **LINKS:** starts after [[#^accepted]]\n",
+            "agents/2026/returned.md": "---\nagent: returned\nrun: run-returned\nstate: review\noutcome: done\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n",
+            "agents/2026/thin.md": "---\nagent: thin\nrun: run-thin\nstate: review_thin\noutcome: done\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 0\n---\n",
+            "agents/2026/accepted.md": "---\nagent: accepted\nrun: run-accepted\nstate: accepted\noutcome: done\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n"
+          },
+          "waits": {
+            "work.md#^after-returned": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "finished",
+                  "reason": "agent_done",
+                  "locator": "work.md#^returned",
+                  "title": "Fix returned",
+                  "through": []
+                }
+              ],
+              "chip": null,
+              "sentence": "Will run on athena (default machine)"
+            },
+            "work.md#^after-thin": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "finished",
+                  "reason": "agent_done",
+                  "locator": "work.md#^thin",
+                  "title": "Fix thin",
+                  "through": []
+                }
+              ],
+              "chip": null,
+              "sentence": "Will run on athena (default machine)"
+            },
+            "work.md#^after-accepted": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "finished",
+                  "reason": "agent_done",
+                  "locator": "work.md#^accepted",
+                  "title": "Fix accepted",
+                  "through": []
+                }
+              ],
+              "chip": null,
+              "sentence": "Will run on athena (default machine)"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "AW4",
+      "title": "A run that stopped short of done needs Bryan",
+      "steps": [
+        {
+          "name": "questions, failures, partial and declined work, and no result",
+          "notes": {
+            "work.md": "- [/] #task Fix asks [[agents/2026/asks|🤖 asks]] ^asks\n- [ ] #task Use asks #agent ^after-asks\n\t- 🪢 **LINKS:** starts after [[#^asks]]\n- [/] #task Fix failed [[agents/2026/failed|🤖 failed]] ^failed\n- [ ] #task Use failed #agent ^after-failed\n\t- 🪢 **LINKS:** starts after [[#^failed]]\n- [/] #task Fix part [[agents/2026/part|🤖 part]] ^part\n- [ ] #task Use part #agent ^after-part\n\t- 🪢 **LINKS:** starts after [[#^part]]\n- [/] #task Fix part-kept [[agents/2026/part-kept|🤖 part-kept]] ^part-kept\n- [ ] #task Use part-kept #agent ^after-part-kept\n\t- 🪢 **LINKS:** starts after [[#^part-kept]]\n- [/] #task Fix no [[agents/2026/no|🤖 no]] ^no\n- [ ] #task Use no #agent ^after-no\n\t- 🪢 **LINKS:** starts after [[#^no]]\n- [/] #task Fix no-review [[agents/2026/no-review|🤖 no-review]] ^no-review\n- [ ] #task Use no-review #agent ^after-no-review\n\t- 🪢 **LINKS:** starts after [[#^no-review]]\n- [/] #task Fix lost [[agents/2026/lost|🤖 lost]] ^lost\n- [ ] #task Use lost #agent ^after-lost\n\t- 🪢 **LINKS:** starts after [[#^lost]]\n- [/] #task Fix silent [[agents/2026/silent|🤖 silent]] ^silent\n- [ ] #task Use silent #agent ^after-silent\n\t- 🪢 **LINKS:** starts after [[#^silent]]\n- [/] #task Fix odd [[agents/2026/odd|🤖 odd]] ^odd\n- [ ] #task Use odd #agent ^after-odd\n\t- 🪢 **LINKS:** starts after [[#^odd]]\n",
+            "agents/2026/asks.md": "---\nagent: asks\nrun: run-asks\nstate: needs_you\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n",
+            "agents/2026/failed.md": "---\nagent: failed\nrun: run-failed\nstate: failed\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n",
+            "agents/2026/part.md": "---\nagent: part\nrun: run-part\nstate: review\noutcome: partial\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n",
+            "agents/2026/part-kept.md": "---\nagent: part-kept\nrun: run-part-kept\nstate: accepted\noutcome: partial\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n",
+            "agents/2026/no.md": "---\nagent: no\nrun: run-no\nstate: declined\noutcome: declined\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n",
+            "agents/2026/no-review.md": "---\nagent: no-review\nrun: run-no-review\nstate: review\noutcome: declined\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n",
+            "agents/2026/lost.md": "---\nagent: lost\nrun: run-lost\nstate: unknown\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n",
+            "agents/2026/silent.md": "---\nagent: silent\nrun: run-silent\nstate: review\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n",
+            "agents/2026/odd.md": "---\nagent: odd\nrun: run-odd\nstate: accepted\noutcome: splendid\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n"
+          },
+          "waits": {
+            "work.md#^after-asks": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "needs_you",
+                  "reason": "agent_asks",
+                  "locator": "work.md#^asks",
+                  "title": "Fix asks",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix asks” · needs you",
+                "amber": true
+              },
+              "sentence": "Will run on athena (default machine) after “Fix asks” lands"
+            },
+            "work.md#^after-failed": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "needs_you",
+                  "reason": "agent_failed",
+                  "locator": "work.md#^failed",
+                  "title": "Fix failed",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix failed” · needs you",
+                "amber": true
+              },
+              "sentence": "Will run on athena (default machine) after “Fix failed” lands"
+            },
+            "work.md#^after-part": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "needs_you",
+                  "reason": "agent_partial",
+                  "locator": "work.md#^part",
+                  "title": "Fix part",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix part” · needs you",
+                "amber": true
+              },
+              "sentence": "Will run on athena (default machine) after “Fix part” lands"
+            },
+            "work.md#^after-part-kept": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "needs_you",
+                  "reason": "agent_partial",
+                  "locator": "work.md#^part-kept",
+                  "title": "Fix part-kept",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix part-kept” · needs you",
+                "amber": true
+              },
+              "sentence": "Will run on athena (default machine) after “Fix part-kept” lands"
+            },
+            "work.md#^after-no": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "needs_you",
+                  "reason": "agent_declined",
+                  "locator": "work.md#^no",
+                  "title": "Fix no",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix no” · needs you",
+                "amber": true
+              },
+              "sentence": "Will run on athena (default machine) after “Fix no” lands"
+            },
+            "work.md#^after-no-review": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "needs_you",
+                  "reason": "agent_declined",
+                  "locator": "work.md#^no-review",
+                  "title": "Fix no-review",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix no-review” · needs you",
+                "amber": true
+              },
+              "sentence": "Will run on athena (default machine) after “Fix no-review” lands"
+            },
+            "work.md#^after-lost": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "needs_you",
+                  "reason": "agent_unknown",
+                  "locator": "work.md#^lost",
+                  "title": "Fix lost",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix lost” · needs you",
+                "amber": true
+              },
+              "sentence": "Will run on athena (default machine) after “Fix lost” lands"
+            },
+            "work.md#^after-silent": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "needs_you",
+                  "reason": "agent_unknown",
+                  "locator": "work.md#^silent",
+                  "title": "Fix silent",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix silent” · needs you",
+                "amber": true
+              },
+              "sentence": "Will run on athena (default machine) after “Fix silent” lands"
+            },
+            "work.md#^after-odd": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "needs_you",
+                  "reason": "agent_unknown",
+                  "locator": "work.md#^odd",
+                  "title": "Fix odd",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix odd” · needs you",
+                "amber": true
+              },
+              "sentence": "Will run on athena (default machine) after “Fix odd” lands"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "AW5",
+      "title": "An open task that nobody works on has not started",
+      "steps": [
+        {
+          "name": "no agent",
+          "notes": {
+            "work.md": "- [ ] #task Fix the parser ^a\n- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^a]]\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser” · not started",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix the parser” lands"
+            }
+          }
+        },
+        {
+          "name": "a dropped agent",
+          "notes": {
+            "work.md": "- [/] #task Fix the parser [[agents/2026/k1|🤖 k1]] ^a\n- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^a]]\n",
+            "agents/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: dropped\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "agent_dropped",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser” · not started",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix the parser” lands"
+            }
+          }
+        },
+        {
+          "name": "in progress by hand",
+          "notes": {
+            "work.md": "- [/] #task Fix the parser ^a\n- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^a]]\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser” · not started",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix the parser” lands"
+            }
+          }
+        },
+        {
+          "name": "snoozed",
+          "notes": {
+            "work.md": "- [?] #task Fix the parser ^a\n- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^a]]\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser” · not started",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix the parser” lands"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "AW6",
+      "title": "A tag that no agent has picked up holds the next one",
+      "steps": [
+        {
+          "name": "tagged in one sitting",
+          "notes": {
+            "work.md": "- [ ] #task Fix the parser #agent ^a\n- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^a]]\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "waiting",
+                  "reason": "agent_requested",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser”",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix the parser” lands"
+            }
+          }
+        },
+        {
+          "name": "a retired tag",
+          "notes": {
+            "work.md": "- [ ] #task Fix the parser #agent_plan ^a\n- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^a]]\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "waiting",
+                  "reason": "agent_requested",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser”",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix the parser” lands"
+            }
+          }
+        },
+        {
+          "name": "tagged again after Review",
+          "notes": {
+            "work.md": "- [/] #task Fix the parser [[agents/2026/k1|🤖 k1]] #agent ^a\n- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^a]]\n",
+            "agents/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: review\noutcome: done\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "waiting",
+                  "reason": "agent_requested",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser”",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix the parser” lands"
+            }
+          }
+        },
+        {
+          "name": "tagged again after a failure",
+          "notes": {
+            "agents/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: failed\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "waiting",
+                  "reason": "agent_requested",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser”",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix the parser” lands"
+            }
+          }
+        },
+        {
+          "name": "tagged while the run goes on",
+          "notes": {
+            "agents/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: running\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "waiting",
+                  "reason": "agent_active",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser”",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix the parser” lands"
+            }
+          }
+        },
+        {
+          "name": "tagged while the run asks",
+          "notes": {
+            "agents/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: needs_you\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "needs_you",
+                  "reason": "agent_asks",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser” · needs you",
+                "amber": true
+              },
+              "sentence": "Will run on athena (default machine) after “Fix the parser” lands"
+            }
+          }
+        },
+        {
+          "name": "a tag inside code asks for nothing",
+          "notes": {
+            "work.md": "- [ ] #task Fix the parser `#agent` ^a\n- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^a]]\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser #agent",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser #agent” · not started",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix the parser #agent” lands"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "AW7",
+      "title": "A redo that has not started holds the next one",
+      "steps": [
+        {
+          "name": "done work, sent back",
+          "notes": {
+            "work.md": "- [/] #task Fix the parser [[agents/2026/k1|🤖 k1]] ^a\n- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^a]]\n",
+            "agents/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: review\noutcome: done\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\nchange_request: c1\n---\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "waiting",
+                  "reason": "redo_pending",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser”",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix the parser” lands"
+            }
+          }
+        },
+        {
+          "name": "a failure, sent back",
+          "notes": {
+            "agents/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: failed\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\nchange_request: c1\n---\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "waiting",
+                  "reason": "redo_pending",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser”",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix the parser” lands"
+            }
+          }
+        },
+        {
+          "name": "the redo runs",
+          "notes": {
+            "work.md": "- [/] #task Fix the parser [[agents/2026/k1|🤖 k1]] [[agents/2026/k2|🤖 k2]] ^a\n- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^a]]\n",
+            "agents/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: review\noutcome: done\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\nchange_request: c1\nnext: k2\n---\n",
+            "agents/2026/k2.md": "---\nagent: k2\nrun: run-k2\nstate: running\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "waiting",
+                  "reason": "agent_active",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser”",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix the parser” lands"
+            }
+          }
+        },
+        {
+          "name": "the redo lands",
+          "notes": {
+            "agents/2026/k2.md": "---\nagent: k2\nrun: run-k2\nstate: review\noutcome: done\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "finished",
+                  "reason": "agent_done",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": null,
+              "sentence": "Will run on athena (default machine)"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "AW8",
+      "title": "The change request of a settled run is spent",
+      "steps": [
+        {
+          "name": "accepted and dropped",
+          "notes": {
+            "work.md": "- [/] #task Fix kept [[agents/2026/kept|🤖 kept]] ^kept\n- [ ] #task Use kept #agent ^after-kept\n\t- 🪢 **LINKS:** starts after [[#^kept]]\n- [/] #task Fix dropped [[agents/2026/dropped|🤖 dropped]] ^dropped\n- [ ] #task Use dropped #agent ^after-dropped\n\t- 🪢 **LINKS:** starts after [[#^dropped]]\n",
+            "agents/2026/kept.md": "---\nagent: kept\nrun: run-kept\nstate: accepted\noutcome: done\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\nchange_request: c1\n---\n",
+            "agents/2026/dropped.md": "---\nagent: dropped\nrun: run-dropped\nstate: dropped\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\nchange_request: c1\n---\n"
+          },
+          "waits": {
+            "work.md#^after-kept": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "finished",
+                  "reason": "agent_done",
+                  "locator": "work.md#^kept",
+                  "title": "Fix kept",
+                  "through": []
+                }
+              ],
+              "chip": null,
+              "sentence": "Will run on athena (default machine)"
+            },
+            "work.md#^after-dropped": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "agent_dropped",
+                  "locator": "work.md#^dropped",
+                  "title": "Fix dropped",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix dropped” · not started",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix dropped” lands"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "AW9",
+      "title": "An agent note that cannot be read holds the next one",
+      "steps": [
+        {
+          "name": "missing, damaged, and in a state from a newer bob",
+          "notes": {
+            "work.md": "- [/] #task Fix gone [[agents/2026/gone|🤖 gone]] ^gone\n- [ ] #task Use gone #agent ^after-gone\n\t- 🪢 **LINKS:** starts after [[#^gone]]\n- [/] #task Fix damaged [[agents/2026/damaged|🤖 damaged]] ^damaged\n- [ ] #task Use damaged #agent ^after-damaged\n\t- 🪢 **LINKS:** starts after [[#^damaged]]\n- [/] #task Fix newer [[agents/2026/newer|🤖 newer]] ^newer\n- [ ] #task Use newer #agent ^after-newer\n\t- 🪢 **LINKS:** starts after [[#^newer]]\n",
+            "agents/2026/damaged.md": "---\nagent: damaged\nstate: review\n",
+            "agents/2026/newer.md": "---\nagent: newer\nrun: run-newer\nstate: daydreaming\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n"
+          },
+          "waits": {
+            "work.md#^after-gone": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "waiting",
+                  "reason": "agent_unreadable",
+                  "locator": "work.md#^gone",
+                  "title": "Fix gone",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix gone”",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix gone” lands"
+            },
+            "work.md#^after-damaged": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "waiting",
+                  "reason": "agent_unreadable",
+                  "locator": "work.md#^damaged",
+                  "title": "Fix damaged",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix damaged”",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix damaged” lands"
+            },
+            "work.md#^after-newer": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "waiting",
+                  "reason": "agent_unreadable",
+                  "locator": "work.md#^newer",
+                  "title": "Fix newer",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix newer”",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix newer” lands"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "AW10",
+      "title": "A superseded run does not count",
+      "steps": [
+        {
+          "name": "its successor is linked",
+          "notes": {
+            "work.md": "- [/] #task Fix the parser [[agents/2026/k1|🤖 k1]] [[agents/2026/k2|🤖 k2]] ^a\n- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^a]]\n",
+            "agents/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: failed\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\nnext: k2\n---\n",
+            "agents/2026/k2.md": "---\nagent: k2\nrun: run-k2\nstate: review\noutcome: done\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "finished",
+                  "reason": "agent_done",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": null,
+              "sentence": "Will run on athena (default machine)"
+            }
+          }
+        },
+        {
+          "name": "its successor is not linked",
+          "notes": {
+            "work.md": "- [/] #task Fix the parser [[agents/2026/k1|🤖 k1]] ^a\n- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^a]]\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser” · not started",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix the parser” lands"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "AW11",
+      "title": "With two agents the most urgent one speaks, and the later one wins a tie",
+      "steps": [
+        {
+          "name": "nine pairs",
+          "notes": {
+            "work.md": "- [/] #task Fix ask-run [[agents/2026/ask-run-1|🤖 ask-run-1]] [[agents/2026/ask-run-2|🤖 ask-run-2]] ^ask-run\n- [ ] #task Use ask-run #agent ^after-ask-run\n\t- 🪢 **LINKS:** starts after [[#^ask-run]]\n- [/] #task Fix run-fail [[agents/2026/run-fail-1|🤖 run-fail-1]] [[agents/2026/run-fail-2|🤖 run-fail-2]] ^run-fail\n- [ ] #task Use run-fail #agent ^after-run-fail\n\t- 🪢 **LINKS:** starts after [[#^run-fail]]\n- [/] #task Fix run-done [[agents/2026/run-done-1|🤖 run-done-1]] [[agents/2026/run-done-2|🤖 run-done-2]] ^run-done\n- [ ] #task Use run-done #agent ^after-run-done\n\t- 🪢 **LINKS:** starts after [[#^run-done]]\n- [/] #task Fix done-gone [[agents/2026/done-gone-1|🤖 done-gone-1]] [[agents/2026/done-gone-2|🤖 done-gone-2]] ^done-gone\n- [ ] #task Use done-gone #agent ^after-done-gone\n\t- 🪢 **LINKS:** starts after [[#^done-gone]]\n- [/] #task Fix drop-done [[agents/2026/drop-done-1|🤖 drop-done-1]] [[agents/2026/drop-done-2|🤖 drop-done-2]] ^drop-done\n- [ ] #task Use drop-done #agent ^after-drop-done\n\t- 🪢 **LINKS:** starts after [[#^drop-done]]\n- [/] #task Fix drop-run [[agents/2026/drop-run-1|🤖 drop-run-1]] [[agents/2026/drop-run-2|🤖 drop-run-2]] ^drop-run\n- [ ] #task Use drop-run #agent ^after-drop-run\n\t- 🪢 **LINKS:** starts after [[#^drop-run]]\n- [/] #task Fix fail-ask [[agents/2026/fail-ask-1|🤖 fail-ask-1]] [[agents/2026/fail-ask-2|🤖 fail-ask-2]] ^fail-ask\n- [ ] #task Use fail-ask #agent ^after-fail-ask\n\t- 🪢 **LINKS:** starts after [[#^fail-ask]]\n- [/] #task Fix ask-fail [[agents/2026/ask-fail-1|🤖 ask-fail-1]] [[agents/2026/ask-fail-2|🤖 ask-fail-2]] ^ask-fail\n- [ ] #task Use ask-fail #agent ^after-ask-fail\n\t- 🪢 **LINKS:** starts after [[#^ask-fail]]\n- [/] #task Fix done-done [[agents/2026/done-done-1|🤖 done-done-1]] [[agents/2026/done-done-2|🤖 done-done-2]] ^done-done\n- [ ] #task Use done-done #agent ^after-done-done\n\t- 🪢 **LINKS:** starts after [[#^done-done]]\n",
+            "agents/2026/ask-run-1.md": "---\nagent: ask-run-1\nrun: run-ask-run-1\nstate: needs_you\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n",
+            "agents/2026/ask-run-2.md": "---\nagent: ask-run-2\nrun: run-ask-run-2\nstate: running\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n",
+            "agents/2026/run-fail-1.md": "---\nagent: run-fail-1\nrun: run-run-fail-1\nstate: running\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n",
+            "agents/2026/run-fail-2.md": "---\nagent: run-fail-2\nrun: run-run-fail-2\nstate: failed\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n",
+            "agents/2026/run-done-1.md": "---\nagent: run-done-1\nrun: run-run-done-1\nstate: running\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n",
+            "agents/2026/run-done-2.md": "---\nagent: run-done-2\nrun: run-run-done-2\nstate: review\noutcome: done\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n",
+            "agents/2026/done-gone-1.md": "---\nagent: done-gone-1\nrun: run-done-gone-1\nstate: review\noutcome: done\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n",
+            "agents/2026/drop-done-1.md": "---\nagent: drop-done-1\nrun: run-drop-done-1\nstate: dropped\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n",
+            "agents/2026/drop-done-2.md": "---\nagent: drop-done-2\nrun: run-drop-done-2\nstate: review\noutcome: done\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n",
+            "agents/2026/drop-run-1.md": "---\nagent: drop-run-1\nrun: run-drop-run-1\nstate: dropped\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n",
+            "agents/2026/drop-run-2.md": "---\nagent: drop-run-2\nrun: run-drop-run-2\nstate: running\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n",
+            "agents/2026/fail-ask-1.md": "---\nagent: fail-ask-1\nrun: run-fail-ask-1\nstate: failed\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n",
+            "agents/2026/fail-ask-2.md": "---\nagent: fail-ask-2\nrun: run-fail-ask-2\nstate: needs_you\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n",
+            "agents/2026/ask-fail-1.md": "---\nagent: ask-fail-1\nrun: run-ask-fail-1\nstate: needs_you\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n",
+            "agents/2026/ask-fail-2.md": "---\nagent: ask-fail-2\nrun: run-ask-fail-2\nstate: failed\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n",
+            "agents/2026/done-done-1.md": "---\nagent: done-done-1\nrun: run-done-done-1\nstate: review\noutcome: done\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n",
+            "agents/2026/done-done-2.md": "---\nagent: done-done-2\nrun: run-done-done-2\nstate: accepted\noutcome: done\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n"
+          },
+          "waits": {
+            "work.md#^after-ask-run": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "needs_you",
+                  "reason": "agent_asks",
+                  "locator": "work.md#^ask-run",
+                  "title": "Fix ask-run",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix ask-run” · needs you",
+                "amber": true
+              },
+              "sentence": "Will run on athena (default machine) after “Fix ask-run” lands"
+            },
+            "work.md#^after-run-fail": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "needs_you",
+                  "reason": "agent_failed",
+                  "locator": "work.md#^run-fail",
+                  "title": "Fix run-fail",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix run-fail” · needs you",
+                "amber": true
+              },
+              "sentence": "Will run on athena (default machine) after “Fix run-fail” lands"
+            },
+            "work.md#^after-run-done": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "waiting",
+                  "reason": "agent_active",
+                  "locator": "work.md#^run-done",
+                  "title": "Fix run-done",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix run-done”",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix run-done” lands"
+            },
+            "work.md#^after-done-gone": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "waiting",
+                  "reason": "agent_unreadable",
+                  "locator": "work.md#^done-gone",
+                  "title": "Fix done-gone",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix done-gone”",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix done-gone” lands"
+            },
+            "work.md#^after-drop-done": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "agent_dropped",
+                  "locator": "work.md#^drop-done",
+                  "title": "Fix drop-done",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix drop-done” · not started",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix drop-done” lands"
+            },
+            "work.md#^after-drop-run": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "waiting",
+                  "reason": "agent_active",
+                  "locator": "work.md#^drop-run",
+                  "title": "Fix drop-run",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix drop-run”",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix drop-run” lands"
+            },
+            "work.md#^after-fail-ask": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "needs_you",
+                  "reason": "agent_asks",
+                  "locator": "work.md#^fail-ask",
+                  "title": "Fix fail-ask",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix fail-ask” · needs you",
+                "amber": true
+              },
+              "sentence": "Will run on athena (default machine) after “Fix fail-ask” lands"
+            },
+            "work.md#^after-ask-fail": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "needs_you",
+                  "reason": "agent_failed",
+                  "locator": "work.md#^ask-fail",
+                  "title": "Fix ask-fail",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix ask-fail” · needs you",
+                "amber": true
+              },
+              "sentence": "Will run on athena (default machine) after “Fix ask-fail” lands"
+            },
+            "work.md#^after-done-done": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "finished",
+                  "reason": "agent_done",
+                  "locator": "work.md#^done-done",
+                  "title": "Fix done-done",
+                  "through": []
+                }
+              ],
+              "chip": null,
+              "sentence": "Will run on athena (default machine)"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "AW12",
+      "title": "Only agent links on the task's own line count",
+      "steps": [
+        {
+          "name": "in code, in a child, and outside the agents folder",
+          "notes": {
+            "work.md": "- [/] #task Fix it `[[agents/2026/k1|🤖 k1]]` [[agents/k1]] ^a\n\t- Last time [[agents/2026/k1|🤖 k1]] failed\n- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^a]]\n",
+            "agents/k1.md": "---\nagent: k1\nrun: run-k1\nstate: failed\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n",
+            "agents/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: failed\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^a",
+                  "title": "Fix it",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix it” · not started",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix it” lands"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "AW13",
+      "title": "A task whose own request was refused needs Bryan",
+      "steps": [
+        {
+          "name": "tagged with a row",
+          "notes": {
+            "work.md": "- [ ] #task Fix the parser #agent ^a\n\t- ⚠️ AGENT: no such machine · fix the name\n- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^a]]\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "needs_you",
+                  "reason": "request_refused",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser” · needs you",
+                "amber": true
+              },
+              "sentence": "Will run on athena (default machine) after “Fix the parser” lands"
+            }
+          }
+        },
+        {
+          "name": "the tag is gone",
+          "notes": {
+            "work.md": "- [ ] #task Fix the parser ^a\n\t- ⚠️ AGENT: no such machine · fix the name\n- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^a]]\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser” · not started",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix the parser” lands"
+            }
+          }
+        },
+        {
+          "name": "the row of a subtask",
+          "notes": {
+            "work.md": "- [ ] #task Fix the parser #agent ^a\n\t- [ ] #task Part one #agent ^part\n\t\t- ⚠️ AGENT: no such machine · fix the name\n- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^a]]\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "waiting",
+                  "reason": "agent_requested",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser”",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix the parser” lands"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "AW14",
+      "title": "A link to a canceled task, or to none, refuses the next one",
+      "steps": [
+        {
+          "name": "canceled, missing, ambiguous, and not a task",
+          "notes": {
+            "work.md": "- [-] #task Fix canceled ^canceled\n- [ ] #task First ^twice\n- [ ] #task Second ^twice\n- A plain bullet ^bullet\n- [ ] A plain checkbox ^box\n- [ ] #task Write the docs #agent ^b1\n\t- 🪢 **LINKS:** starts after [[#^canceled]]\n- [ ] #task Write the docs #agent ^b2\n\t- 🪢 **LINKS:** starts after [[#^gone]]\n- [ ] #task Write the docs #agent ^b3\n\t- 🪢 **LINKS:** starts after [[nowhere#^a]]\n- [ ] #task Write the docs #agent ^b4\n\t- 🪢 **LINKS:** starts after [[shared#^a]]\n- [ ] #task Write the docs #agent ^b5\n\t- 🪢 **LINKS:** starts after [[#^twice]]\n- [ ] #task Write the docs #agent ^b6\n\t- 🪢 **LINKS:** starts after [[#^bullet]]\n- [ ] #task Write the docs #agent ^b7\n\t- 🪢 **LINKS:** starts after [[#^box]]\n",
+            "one/shared.md": "- [ ] #task Fix one ^a\n",
+            "two/shared.md": "- [ ] #task Fix two ^a\n"
+          },
+          "waits": {
+            "work.md#^b1": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "refused",
+                  "reason": "target_canceled",
+                  "locator": "work.md#^canceled",
+                  "title": "Fix canceled",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix canceled” · can't start",
+                "amber": true
+              },
+              "sentence": "Will run on athena (default machine) after “Fix canceled” lands"
+            },
+            "work.md#^b2": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "refused",
+                  "reason": "target_missing",
+                  "locator": null,
+                  "title": "#^gone",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “#^gone” · can't start",
+                "amber": true
+              },
+              "sentence": "Will run on athena (default machine) after “#^gone” lands"
+            },
+            "work.md#^b3": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "refused",
+                  "reason": "target_missing",
+                  "locator": null,
+                  "title": "nowhere#^a",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “nowhere#^a” · can't start",
+                "amber": true
+              },
+              "sentence": "Will run on athena (default machine) after “nowhere#^a” lands"
+            },
+            "work.md#^b4": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "refused",
+                  "reason": "target_ambiguous",
+                  "locator": null,
+                  "title": "shared#^a",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “shared#^a” · can't start",
+                "amber": true
+              },
+              "sentence": "Will run on athena (default machine) after “shared#^a” lands"
+            },
+            "work.md#^b5": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "refused",
+                  "reason": "target_ambiguous",
+                  "locator": null,
+                  "title": "#^twice",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “#^twice” · can't start",
+                "amber": true
+              },
+              "sentence": "Will run on athena (default machine) after “#^twice” lands"
+            },
+            "work.md#^b6": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "refused",
+                  "reason": "not_a_task",
+                  "locator": null,
+                  "title": "#^bullet",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “#^bullet” · can't start",
+                "amber": true
+              },
+              "sentence": "Will run on athena (default machine) after “#^bullet” lands"
+            },
+            "work.md#^b7": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "refused",
+                  "reason": "not_a_task",
+                  "locator": null,
+                  "title": "#^box",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “#^box” · can't start",
+                "amber": true
+              },
+              "sentence": "Will run on athena (default machine) after “#^box” lands"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "AW15",
+      "title": "With two targets both must land, and the most urgent one is named",
+      "steps": [
+        {
+          "name": "mixed states",
+          "notes": {
+            "work.md": "- [x] #task Done ^done\n- [/] #task Runs [[agents/2026/run|🤖 run]] ^run\n- [ ] #task Idle ^idle\n- [/] #task Asks [[agents/2026/ask|🤖 ask]] ^ask\n- [-] #task Gone ^gone\n- [ ] #task Write the docs #agent ^b1\n\t- 🪢 **LINKS:** starts after [[#^done]] • starts after [[#^run]]\n- [ ] #task Write the docs #agent ^b2\n\t- 🪢 **LINKS:** starts after [[#^run]] • starts after [[#^idle]]\n- [ ] #task Write the docs #agent ^b3\n\t- 🪢 **LINKS:** starts after [[#^done]] • starts after [[#^run]] • starts after [[#^idle]] • starts after [[#^ask]]\n- [ ] #task Write the docs #agent ^b4\n\t- 🪢 **LINKS:** starts after [[#^ask]] • starts after [[#^gone]] • starts after [[#^idle]]\n- [ ] #task Write the docs #agent ^b5\n\t- 🪢 **LINKS:** starts after [[#^run]] • starts after [[#^done]]\n",
+            "agents/2026/run.md": "---\nagent: run\nrun: run-run\nstate: running\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n",
+            "agents/2026/ask.md": "---\nagent: ask\nrun: run-ask\nstate: needs_you\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n"
+          },
+          "waits": {
+            "work.md#^b1": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "finished",
+                  "reason": "task_done",
+                  "locator": "work.md#^done",
+                  "title": "Done",
+                  "through": []
+                },
+                {
+                  "label": "starts after",
+                  "state": "waiting",
+                  "reason": "agent_active",
+                  "locator": "work.md#^run",
+                  "title": "Runs",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Runs”",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Runs” lands"
+            },
+            "work.md#^b2": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "waiting",
+                  "reason": "agent_active",
+                  "locator": "work.md#^run",
+                  "title": "Runs",
+                  "through": []
+                },
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^idle",
+                  "title": "Idle",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Idle” +1 · not started",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Idle” and 1 more land"
+            },
+            "work.md#^b3": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "finished",
+                  "reason": "task_done",
+                  "locator": "work.md#^done",
+                  "title": "Done",
+                  "through": []
+                },
+                {
+                  "label": "starts after",
+                  "state": "waiting",
+                  "reason": "agent_active",
+                  "locator": "work.md#^run",
+                  "title": "Runs",
+                  "through": []
+                },
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^idle",
+                  "title": "Idle",
+                  "through": []
+                },
+                {
+                  "label": "starts after",
+                  "state": "needs_you",
+                  "reason": "agent_asks",
+                  "locator": "work.md#^ask",
+                  "title": "Asks",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Asks” +2 · needs you",
+                "amber": true
+              },
+              "sentence": "Will run on athena (default machine) after “Asks” and 2 more land"
+            },
+            "work.md#^b4": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "needs_you",
+                  "reason": "agent_asks",
+                  "locator": "work.md#^ask",
+                  "title": "Asks",
+                  "through": []
+                },
+                {
+                  "label": "starts after",
+                  "state": "refused",
+                  "reason": "target_canceled",
+                  "locator": "work.md#^gone",
+                  "title": "Gone",
+                  "through": []
+                },
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^idle",
+                  "title": "Idle",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Gone” +2 · can't start",
+                "amber": true
+              },
+              "sentence": "Will run on athena (default machine) after “Gone” and 2 more land"
+            },
+            "work.md#^b5": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "waiting",
+                  "reason": "agent_active",
+                  "locator": "work.md#^run",
+                  "title": "Runs",
+                  "through": []
+                },
+                {
+                  "label": "starts after",
+                  "state": "finished",
+                  "reason": "task_done",
+                  "locator": "work.md#^done",
+                  "title": "Done",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Runs”",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Runs” lands"
+            }
+          }
+        },
+        {
+          "name": "both land",
+          "notes": {
+            "work.md": "- [x] #task Done ^done\n- [/] #task Runs [[agents/2026/run|🤖 run]] ^run\n- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^done]] • starts after [[#^run]]\n",
+            "agents/2026/run.md": "---\nagent: run\nrun: run-run\nstate: review\noutcome: done\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "finished",
+                  "reason": "task_done",
+                  "locator": "work.md#^done",
+                  "title": "Done",
+                  "through": []
+                },
+                {
+                  "label": "starts after",
+                  "state": "finished",
+                  "reason": "agent_done",
+                  "locator": "work.md#^run",
+                  "title": "Runs",
+                  "through": []
+                }
+              ],
+              "chip": null,
+              "sentence": "Will run on athena (default machine)"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "AW16",
+      "title": "A closed task stands for what replaced it",
+      "steps": [
+        {
+          "name": "superseded, merged, a configured merge label, and implemented",
+          "notes": {
+            "work.md": "- [/] #task New ^new\n- [-] #task Old sup ^sup\n\t- 🪢 **LINKS:** superseded by [[#^new]]\n- [-] #task Old merged ^merged\n\t- 🪢 **LINKS:** merged into [[#^new]]\n- [-] #task Old dup ^dup\n\t- 🪢 **LINKS:** duplicate of [[#^new]]\n- [x] #task Old impl ^impl\n\t- 🪢 **LINKS:** Implemented By: [[#^new]]\n- [ ] #task Write the docs #agent ^after-sup\n\t- 🪢 **LINKS:** starts after [[#^sup]]\n- [ ] #task Write the docs #agent ^after-merged\n\t- 🪢 **LINKS:** starts after [[#^merged]]\n- [ ] #task Write the docs #agent ^after-dup\n\t- 🪢 **LINKS:** starts after [[#^dup]]\n- [ ] #task Write the docs #agent ^after-impl\n\t- 🪢 **LINKS:** starts after [[#^impl]]\n"
+          },
+          "waits": {
+            "work.md#^after-sup": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^new",
+                  "title": "New",
+                  "through": [
+                    "work.md#^sup"
+                  ]
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “New” · not started",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “New” lands"
+            },
+            "work.md#^after-merged": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^new",
+                  "title": "New",
+                  "through": [
+                    "work.md#^merged"
+                  ]
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “New” · not started",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “New” lands"
+            },
+            "work.md#^after-dup": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^new",
+                  "title": "New",
+                  "through": [
+                    "work.md#^dup"
+                  ]
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “New” · not started",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “New” lands"
+            },
+            "work.md#^after-impl": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^new",
+                  "title": "New",
+                  "through": [
+                    "work.md#^impl"
+                  ]
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “New” · not started",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “New” lands"
+            }
+          }
+        },
+        {
+          "name": "the replacement lands",
+          "notes": {
+            "work.md": "- [x] #task New ^new\n- [-] #task Old sup ^sup\n\t- 🪢 **LINKS:** superseded by [[#^new]]\n- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^sup]]\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "finished",
+                  "reason": "task_done",
+                  "locator": "work.md#^new",
+                  "title": "New",
+                  "through": [
+                    "work.md#^sup"
+                  ]
+                }
+              ],
+              "chip": null,
+              "sentence": "Will run on athena (default machine)"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "AW17",
+      "title": "Only a label that closed the task and moves its dependents is followed",
+      "steps": [
+        {
+          "name": "free labels, and labels of the other way to close",
+          "notes": {
+            "work.md": "- [/] #task New ^new\n- [-] #task Old free ^free\n\t- 🪢 **LINKS:** obsoleted by [[#^new]]\n- [ ] #task Write the docs #agent ^after-free\n\t- 🪢 **LINKS:** starts after [[#^free]]\n- [x] #task Old said ^said\n\t- 🪢 **LINKS:** answered by [[#^new]]\n- [ ] #task Write the docs #agent ^after-said\n\t- 🪢 **LINKS:** starts after [[#^said]]\n- [x] #task Old reopened ^reopened\n\t- 🪢 **LINKS:** superseded by [[#^new]]\n- [ ] #task Write the docs #agent ^after-reopened\n\t- 🪢 **LINKS:** starts after [[#^reopened]]\n- [-] #task Old dropped ^dropped\n\t- 🪢 **LINKS:** implemented by [[#^new]]\n- [ ] #task Write the docs #agent ^after-dropped\n\t- 🪢 **LINKS:** starts after [[#^dropped]]\n- [-] #task Old plain ^plain\n\t- 🪢 **LINKS:** see also [[#^new]]\n- [ ] #task Write the docs #agent ^after-plain\n\t- 🪢 **LINKS:** starts after [[#^plain]]\n"
+          },
+          "waits": {
+            "work.md#^after-free": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "refused",
+                  "reason": "target_canceled",
+                  "locator": "work.md#^free",
+                  "title": "Old free",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Old free” · can't start",
+                "amber": true
+              },
+              "sentence": "Will run on athena (default machine) after “Old free” lands"
+            },
+            "work.md#^after-said": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "finished",
+                  "reason": "task_done",
+                  "locator": "work.md#^said",
+                  "title": "Old said",
+                  "through": []
+                }
+              ],
+              "chip": null,
+              "sentence": "Will run on athena (default machine)"
+            },
+            "work.md#^after-reopened": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "finished",
+                  "reason": "task_done",
+                  "locator": "work.md#^reopened",
+                  "title": "Old reopened",
+                  "through": []
+                }
+              ],
+              "chip": null,
+              "sentence": "Will run on athena (default machine)"
+            },
+            "work.md#^after-dropped": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "refused",
+                  "reason": "target_canceled",
+                  "locator": "work.md#^dropped",
+                  "title": "Old dropped",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Old dropped” · can't start",
+                "amber": true
+              },
+              "sentence": "Will run on athena (default machine) after “Old dropped” lands"
+            },
+            "work.md#^after-plain": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "refused",
+                  "reason": "target_canceled",
+                  "locator": "work.md#^plain",
+                  "title": "Old plain",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Old plain” · can't start",
+                "amber": true
+              },
+              "sentence": "Will run on athena (default machine) after “Old plain” lands"
+            }
+          }
+        },
+        {
+          "name": "an open task is not replaced",
+          "notes": {
+            "work.md": "- [/] #task New ^new\n- [ ] #task Old open ^open\n\t- 🪢 **LINKS:** superseded by [[#^new]]\n- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^open]]\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^open",
+                  "title": "Old open",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Old open” · not started",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Old open” lands"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "AW18",
+      "title": "A two-step replacement is followed to its end",
+      "steps": [
+        {
+          "name": "across notes",
+          "notes": {
+            "work.md": "- [-] #task Old old ^old\n\t- 🪢 **LINKS:** superseded by [[plans#^mid]]\n- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^old]]\n",
+            "plans.md": "- [x] #task Middle ^mid\n\t- 🪢 **LINKS:** implemented by [[work#^new]]\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "refused",
+                  "reason": "target_missing",
+                  "locator": null,
+                  "title": "work#^new",
+                  "through": [
+                    "work.md#^old",
+                    "plans.md#^mid"
+                  ]
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “work#^new” · can't start",
+                "amber": true
+              },
+              "sentence": "Will run on athena (default machine) after “work#^new” lands"
+            }
+          }
+        },
+        {
+          "name": "its end is there",
+          "notes": {
+            "work.md": "- [/] #task New [[agents/2026/k1|🤖 k1]] ^new\n- [-] #task Old old ^old\n\t- 🪢 **LINKS:** superseded by [[plans#^mid]]\n- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^old]]\n",
+            "agents/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: failed\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "needs_you",
+                  "reason": "agent_failed",
+                  "locator": "work.md#^new",
+                  "title": "New",
+                  "through": [
+                    "work.md#^old",
+                    "plans.md#^mid"
+                  ]
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “New” · needs you",
+                "amber": true
+              },
+              "sentence": "Will run on athena (default machine) after “New” lands"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "AW19",
+      "title": "Of several replacements the most urgent one counts",
+      "steps": [
+        {
+          "name": "one landed, one runs",
+          "notes": {
+            "work.md": "- [x] #task Half one ^one\n- [/] #task Half two [[agents/2026/k1|🤖 k1]] ^two\n- [-] #task Old ^old\n\t- 🪢 **LINKS:** superseded by [[#^one]] • superseded by [[#^two]]\n- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^old]]\n",
+            "agents/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: running\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "waiting",
+                  "reason": "agent_active",
+                  "locator": "work.md#^two",
+                  "title": "Half two",
+                  "through": [
+                    "work.md#^old"
+                  ]
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Half two”",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Half two” lands"
+            }
+          }
+        },
+        {
+          "name": "both landed",
+          "notes": {
+            "agents/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: accepted\noutcome: done\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "finished",
+                  "reason": "task_done",
+                  "locator": "work.md#^one",
+                  "title": "Half one",
+                  "through": [
+                    "work.md#^old"
+                  ]
+                }
+              ],
+              "chip": null,
+              "sentence": "Will run on athena (default machine)"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "AW20",
+      "title": "A replacement chain that returns to itself is a loop",
+      "steps": [
+        {
+          "name": "two tasks that replaced each other",
+          "notes": {
+            "work.md": "- [-] #task Old one ^one\n\t- 🪢 **LINKS:** superseded by [[#^two]]\n- [-] #task Old two ^two\n\t- 🪢 **LINKS:** superseded by [[#^one]]\n- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^one]]\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "refused",
+                  "reason": "loop",
+                  "locator": "work.md#^one",
+                  "title": "Old one",
+                  "through": [
+                    "work.md#^one",
+                    "work.md#^two"
+                  ]
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Old one” · can't start",
+                "amber": true
+              },
+              "sentence": "Will run on athena (default machine) after “Old one” lands"
+            }
+          }
+        },
+        {
+          "name": "replaced by the task that waits",
+          "notes": {
+            "work.md": "- [-] #task Old one ^one\n\t- 🪢 **LINKS:** superseded by [[#^b]]\n- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^one]]\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "refused",
+                  "reason": "loop",
+                  "locator": "work.md#^b",
+                  "title": "Write the docs",
+                  "through": [
+                    "work.md#^one"
+                  ]
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Write the docs” · can't start",
+                "amber": true
+              },
+              "sentence": "Will run on athena (default machine) after “Write the docs” lands"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "AW21",
+      "title": "Tasks that wait for each other are a loop",
+      "steps": [
+        {
+          "name": "two tagged tasks",
+          "notes": {
+            "work.md": "- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^a]]\n- [ ] #task Fix the parser #agent ^a\n\t- 🪢 **LINKS:** starts after [[#^b]]\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "refused",
+                  "reason": "loop",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser” · can't start",
+                "amber": true
+              },
+              "sentence": "Will run on athena (default machine) after “Fix the parser” lands"
+            },
+            "work.md#^a": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "refused",
+                  "reason": "loop",
+                  "locator": "work.md#^b",
+                  "title": "Write the docs",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Write the docs” · can't start",
+                "amber": true
+              },
+              "sentence": "Will run on athena (default machine) after “Write the docs” lands"
+            }
+          }
+        },
+        {
+          "name": "the other one has no tag",
+          "notes": {
+            "work.md": "- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^a]]\n- [ ] #task Fix the parser ^a\n\t- 🪢 **LINKS:** starts after [[#^b]]\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "refused",
+                  "reason": "loop",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser” · can't start",
+                "amber": true
+              },
+              "sentence": "Will run on athena (default machine) after “Fix the parser” lands"
+            },
+            "work.md#^a": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "refused",
+                  "reason": "loop",
+                  "locator": "work.md#^b",
+                  "title": "Write the docs",
+                  "through": []
+                }
+              ],
+              "chip": null,
+              "sentence": null
+            }
+          }
+        },
+        {
+          "name": "three tasks, and one that only waits for the loop",
+          "notes": {
+            "work.md": "- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^one]]\n- [ ] #task Do one ^one\n\t- 🪢 **LINKS:** starts after [[#^two]]\n- [ ] #task Do two ^two\n\t- 🪢 **LINKS:** starts after [[#^b]]\n- [ ] #task Write the docs #agent ^outside\n\t- 🪢 **LINKS:** starts after [[#^one]]\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "refused",
+                  "reason": "loop",
+                  "locator": "work.md#^one",
+                  "title": "Do one",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Do one” · can't start",
+                "amber": true
+              },
+              "sentence": "Will run on athena (default machine) after “Do one” lands"
+            },
+            "work.md#^outside": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^one",
+                  "title": "Do one",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Do one” · not started",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Do one” lands"
+            }
+          }
+        },
+        {
+          "name": "through a replaced task",
+          "notes": {
+            "work.md": "- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^one]]\n- [ ] #task Do one ^one\n\t- 🪢 **LINKS:** starts after [[#^old]]\n- [-] #task Old old ^old\n\t- 🪢 **LINKS:** superseded by [[#^b]]\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "refused",
+                  "reason": "loop",
+                  "locator": "work.md#^one",
+                  "title": "Do one",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Do one” · can't start",
+                "amber": true
+              },
+              "sentence": "Will run on athena (default machine) after “Do one” lands"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "AW22",
+      "title": "A loop may run through Depends On",
+      "steps": [
+        {
+          "name": "the target depends on a task that waits for this one",
+          "notes": {
+            "work.md": "- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^a]]\n- [?] #task Do a ^a\n\t- ⛓️ **DEPENDS ON:** [[#^c]]\n- [ ] #task Do c ^c\n\t- 🪢 **LINKS:** starts after [[#^b]]\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "refused",
+                  "reason": "loop",
+                  "locator": "work.md#^a",
+                  "title": "Do a",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Do a” · can't start",
+                "amber": true
+              },
+              "sentence": "Will run on athena (default machine) after “Do a” lands"
+            }
+          }
+        },
+        {
+          "name": "the target depends on this one",
+          "notes": {
+            "work.md": "- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^a]]\n- [?] #task Do a ^a\n\t- ⛓️ **DEPENDS ON:** [[#^b]]\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "refused",
+                  "reason": "loop",
+                  "locator": "work.md#^a",
+                  "title": "Do a",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Do a” · can't start",
+                "amber": true
+              },
+              "sentence": "Will run on athena (default machine) after “Do a” lands"
+            }
+          }
+        },
+        {
+          "name": "this one depends on a task that waits for the target",
+          "notes": {
+            "work.md": "- [?] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^a]]\n- [ ] #task Do a ^a\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^a",
+                  "title": "Do a",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Do a” · not started",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) once unblocked and “Do a” lands"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "AW23",
+      "title": "A finished task ends the search for a loop",
+      "steps": [
+        {
+          "name": "checked off",
+          "notes": {
+            "work.md": "- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^a]]\n- [ ] #task Do a ^a\n\t- 🪢 **LINKS:** starts after [[#^c]]\n- [x] #task Do c ^c\n\t- 🪢 **LINKS:** starts after [[#^b]]\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^a",
+                  "title": "Do a",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Do a” · not started",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Do a” lands"
+            }
+          }
+        },
+        {
+          "name": "its work has landed",
+          "notes": {
+            "work.md": "- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^a]]\n- [ ] #task Do a ^a\n\t- 🪢 **LINKS:** starts after [[#^c]]\n- [/] #task Do c [[agents/2026/k1|🤖 k1]] ^c\n\t- 🪢 **LINKS:** starts after [[#^b]]\n",
+            "agents/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: review\noutcome: done\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^a",
+                  "title": "Do a",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Do a” · not started",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Do a” lands"
+            }
+          }
+        },
+        {
+          "name": "its work was sent back",
+          "notes": {
+            "agents/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: review\noutcome: done\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\nchange_request: c1\n---\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "refused",
+                  "reason": "loop",
+                  "locator": "work.md#^a",
+                  "title": "Do a",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Do a” · can't start",
+                "amber": true
+              },
+              "sentence": "Will run on athena (default machine) after “Do a” lands"
+            }
+          }
+        },
+        {
+          "name": "the target itself has landed",
+          "notes": {
+            "work.md": "- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^a]]\n- [/] #task Do a [[agents/2026/k1|🤖 k1]] ^a\n\t- 🪢 **LINKS:** starts after [[#^b]]\n",
+            "agents/2026/k1.md": "---\nagent: k1\nrun: run-k1\nstate: review\noutcome: done\nstate_since: \"2026-12-15T08:00:00+00:00\"\nevidence: 1\n---\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "finished",
+                  "reason": "agent_done",
+                  "locator": "work.md#^a",
+                  "title": "Do a",
+                  "through": []
+                }
+              ],
+              "chip": null,
+              "sentence": "Will run on athena (default machine)"
+            }
+          }
+        },
+        {
+          "name": "a closed prerequisite is met, whatever replaced it",
+          "notes": {
+            "work.md": "- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^a]]\n- [ ] #task Do a ^a\n\t- ⛓️ **DEPENDS ON:** [[#^c]]\n- [-] #task Old c ^c\n\t- 🪢 **LINKS:** superseded by [[#^b]]\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^a",
+                  "title": "Do a",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Do a” · not started",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Do a” lands"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "AW24",
+      "title": "A target may be in the same note, in another one, or archived",
+      "steps": [
+        {
+          "name": "with and without the note's name",
+          "notes": {
+            "work.md": "- [ ] #task Fix the parser ^a\n- [ ] #task Write the docs #agent ^b1\n\t- 🪢 **LINKS:** starts after [[#^a]]\n- [ ] #task Write the docs #agent ^b2\n\t- 🪢 **LINKS:** starts after [[work#^a]]\n- [ ] #task Write the docs #agent ^b3\n\t- 🪢 **LINKS:** starts after [[sase#^fix]]\n",
+            "sase.md": "- [ ] #task Fix the lexer ^fix\n"
+          },
+          "waits": {
+            "work.md#^b1": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser” · not started",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix the parser” lands"
+            },
+            "work.md#^b2": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser” · not started",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix the parser” lands"
+            },
+            "work.md#^b3": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "sase.md#^fix",
+                  "title": "Fix the lexer",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the lexer” · not started",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix the lexer” lands"
+            }
+          }
+        },
+        {
+          "name": "archived",
+          "notes": {
+            "work.md": "- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[done/sase_done#^fix]]\n",
+            "sase.md": null,
+            "done/sase_done.md": "- [x] #task Fix the lexer ^fix\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "finished",
+                  "reason": "task_done",
+                  "locator": "done/sase_done.md#^fix",
+                  "title": "Fix the lexer",
+                  "through": []
+                }
+              ],
+              "chip": null,
+              "sentence": "Will run on athena (default machine)"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "AW25",
+      "title": "Only a wait label on the task's own LINKS line holds it",
+      "steps": [
+        {
+          "name": "other spellings of the label",
+          "notes": {
+            "work.md": "- [ ] #task Fix the parser ^a\n- [ ] #task Write the docs #agent ^b1\n\t- 🪢 **LINKS:** Starts After: [[#^a]]\n- [ ] #task Write the docs #agent ^b2\n\t- 🪢 **LINKS:** STARTS  after [[#^a]]\n"
+          },
+          "waits": {
+            "work.md#^b1": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser” · not started",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix the parser” lands"
+            },
+            "work.md#^b2": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser” · not started",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix the parser” lands"
+            }
+          }
+        },
+        {
+          "name": "the inverse, another label, no label, a mention, LINKED FROM, and a child's line",
+          "notes": {
+            "work.md": "- [ ] #task Fix the parser ^a\n- [ ] #task Write the docs #agent ^b1\n\t- 🪢 **LINKS:** starts before [[#^a]]\n- [ ] #task Write the docs #agent ^b2\n\t- 🪢 **LINKS:** follow-up of [[#^a]]\n- [ ] #task Write the docs #agent ^b3\n\t- 🪢 **LINKS:** [[#^a]]\n- [ ] #task Write the docs, starts after [[#^a]] #agent ^b4\n- [ ] #task Write the docs #agent ^b5\n\t- 🪢 **LINKED FROM:** [[#^a]] (starts after)\n- [ ] #task Write the docs #agent ^b6\n\t- [ ] #task Part one ^part\n\t\t- 🪢 **LINKS:** starts after [[#^a]]\n"
+          },
+          "waits": {
+            "work.md#^b1": {
+              "waits_for": [],
+              "chip": null,
+              "sentence": "Will run on athena (default machine)"
+            },
+            "work.md#^b2": {
+              "waits_for": [],
+              "chip": null,
+              "sentence": "Will run on athena (default machine)"
+            },
+            "work.md#^b3": {
+              "waits_for": [],
+              "chip": null,
+              "sentence": "Will run on athena (default machine)"
+            },
+            "work.md#^b4": {
+              "waits_for": [],
+              "chip": null,
+              "sentence": "Will run on athena (default machine)"
+            },
+            "work.md#^b5": {
+              "waits_for": [],
+              "chip": null,
+              "sentence": "Will run on athena (default machine)"
+            },
+            "work.md#^b6": {
+              "waits_for": [],
+              "chip": null,
+              "sentence": "Will run on athena (default machine)"
+            }
+          }
+        },
+        {
+          "name": "a malformed line holds nothing",
+          "notes": {
+            "work.md": "- [ ] #task Fix the parser ^a\n- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^a]] and more\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [],
+              "chip": null,
+              "sentence": "Will run on athena (default machine)"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "AW26",
+      "title": "An empty list holds nothing",
+      "steps": [
+        {
+          "name": "[]",
+          "config": "agents:\n  writer: athena\n  machines:\n    - {name: athena, label: athena, color: blue}\n    - {name: apollo, label: apollo, color: orange}\nrelations:\n  cancel_labels:\n    - {label: superseded by, dependents: move}\n    - {label: obsoleted by, dependents: free}\n  complete_labels:\n    - {label: implemented by, dependents: move}\n    - answered by\n  merge_labels: [duplicate of]\n  successor_labels: [starts after]\n  agent_wait_labels: []\n",
+          "notes": {
+            "work.md": "- [ ] #task Fix the parser ^a\n- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^a]]\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": null,
+              "chip": null,
+              "sentence": "Will run on athena (default machine)"
+            }
+          }
+        },
+        {
+          "name": "null",
+          "config": "agents:\n  writer: athena\n  machines:\n    - {name: athena, label: athena, color: blue}\n    - {name: apollo, label: apollo, color: orange}\nrelations:\n  cancel_labels:\n    - {label: superseded by, dependents: move}\n    - {label: obsoleted by, dependents: free}\n  complete_labels:\n    - {label: implemented by, dependents: move}\n    - answered by\n  merge_labels: [duplicate of]\n  successor_labels: [starts after]\n  agent_wait_labels: null\n",
+          "notes": {},
+          "waits": {
+            "work.md#^b": {
+              "waits_for": null,
+              "chip": null,
+              "sentence": "Will run on athena (default machine)"
+            }
+          }
+        },
+        {
+          "name": "no key",
+          "config": "agents:\n  writer: athena\n  machines:\n    - {name: athena, label: athena, color: blue}\n    - {name: apollo, label: apollo, color: orange}\nrelations:\n  cancel_labels:\n    - {label: superseded by, dependents: move}\n    - {label: obsoleted by, dependents: free}\n  complete_labels:\n    - {label: implemented by, dependents: move}\n    - answered by\n  merge_labels: [duplicate of]\n  successor_labels: [starts after]\n",
+          "notes": {},
+          "waits": {
+            "work.md#^b": {
+              "waits_for": null,
+              "chip": null,
+              "sentence": "Will run on athena (default machine)"
+            }
+          }
+        },
+        {
+          "name": "on again",
+          "config": "agents:\n  writer: athena\n  machines:\n    - {name: athena, label: athena, color: blue}\n    - {name: apollo, label: apollo, color: orange}\nrelations:\n  cancel_labels:\n    - {label: superseded by, dependents: move}\n    - {label: obsoleted by, dependents: free}\n  complete_labels:\n    - {label: implemented by, dependents: move}\n    - answered by\n  merge_labels: [duplicate of]\n  successor_labels: [starts after]\n  agent_wait_labels: [starts after]\n",
+          "notes": {},
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser” · not started",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix the parser” lands"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "AW27",
+      "title": "A label holds agents with or without being a successor label",
+      "steps": [
+        {
+          "name": "two labels, each named as the config spells it",
+          "config": "agents:\n  writer: athena\n  machines:\n    - {name: athena, label: athena, color: blue}\n    - {name: apollo, label: apollo, color: orange}\nrelations:\n  cancel_labels:\n    - {label: superseded by, dependents: move}\n    - {label: obsoleted by, dependents: free}\n  complete_labels:\n    - {label: implemented by, dependents: move}\n    - answered by\n  merge_labels: [duplicate of]\n  successor_labels: [starts after]\n  agent_wait_labels: [starts after, Waits For]\n",
+          "notes": {
+            "work.md": "- [ ] #task Fix the parser ^a\n- [ ] #task Fix the lexer ^c\n- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** waits for [[#^a]] • see also [[#^c]] • starts after [[#^c]]\n"
+          },
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "Waits For",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                },
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^c",
+                  "title": "Fix the lexer",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser” +1 · not started",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix the parser” and 1 more land"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "AW28",
+      "title": "A list that would lose an entry stops the answer",
+      "steps": [
+        {
+          "name": "not a list",
+          "config": "agents:\n  writer: athena\n  machines:\n    - {name: athena, label: athena, color: blue}\n    - {name: apollo, label: apollo, color: orange}\nrelations:\n  cancel_labels:\n    - {label: superseded by, dependents: move}\n    - {label: obsoleted by, dependents: free}\n  complete_labels:\n    - {label: implemented by, dependents: move}\n    - answered by\n  merge_labels: [duplicate of]\n  successor_labels: [starts after]\n  agent_wait_labels: starts after\n",
+          "notes": {
+            "work.md": "- [ ] #task Fix the parser ^a\n- [ ] #task Write the docs #agent ^b\n\t- 🪢 **LINKS:** starts after [[#^a]]\n"
+          },
+          "error": "agent_wait_labels_invalid",
+          "names": "agent_wait_labels"
+        },
+        {
+          "name": "an entry that is no label",
+          "config": "agents:\n  writer: athena\n  machines:\n    - {name: athena, label: athena, color: blue}\n    - {name: apollo, label: apollo, color: orange}\nrelations:\n  cancel_labels:\n    - {label: superseded by, dependents: move}\n    - {label: obsoleted by, dependents: free}\n  complete_labels:\n    - {label: implemented by, dependents: move}\n    - answered by\n  merge_labels: [duplicate of]\n  successor_labels: [starts after]\n  agent_wait_labels: [starts after, 7]\n",
+          "notes": {},
+          "error": "agent_wait_labels_invalid",
+          "names": "agent_wait_labels entry 2"
+        },
+        {
+          "name": "a mapping with a policy",
+          "config": "agents:\n  writer: athena\n  machines:\n    - {name: athena, label: athena, color: blue}\n    - {name: apollo, label: apollo, color: orange}\nrelations:\n  cancel_labels:\n    - {label: superseded by, dependents: move}\n    - {label: obsoleted by, dependents: free}\n  complete_labels:\n    - {label: implemented by, dependents: move}\n    - answered by\n  merge_labels: [duplicate of]\n  successor_labels: [starts after]\n  agent_wait_labels: [{label: starts after, dependents: move}]\n",
+          "notes": {},
+          "error": "agent_wait_labels_invalid",
+          "names": "agent_wait_labels entry 1"
+        },
+        {
+          "name": "a label that also cancels",
+          "config": "agents:\n  writer: athena\n  machines:\n    - {name: athena, label: athena, color: blue}\n    - {name: apollo, label: apollo, color: orange}\nrelations:\n  cancel_labels:\n    - {label: superseded by, dependents: move}\n    - {label: obsoleted by, dependents: free}\n  complete_labels:\n    - {label: implemented by, dependents: move}\n    - answered by\n  merge_labels: [duplicate of]\n  successor_labels: [starts after]\n  agent_wait_labels: [starts after, superseded by]\n",
+          "notes": {},
+          "error": "agent_wait_labels_invalid",
+          "names": "superseded by"
+        },
+        {
+          "name": "a label that also completes",
+          "config": "agents:\n  writer: athena\n  machines:\n    - {name: athena, label: athena, color: blue}\n    - {name: apollo, label: apollo, color: orange}\nrelations:\n  cancel_labels:\n    - {label: superseded by, dependents: move}\n    - {label: obsoleted by, dependents: free}\n  complete_labels:\n    - {label: implemented by, dependents: move}\n    - answered by\n  merge_labels: [duplicate of]\n  successor_labels: [starts after]\n  agent_wait_labels: [answered by]\n",
+          "notes": {},
+          "error": "agent_wait_labels_invalid",
+          "names": "answered by"
+        },
+        {
+          "name": "a label that also merges",
+          "config": "agents:\n  writer: athena\n  machines:\n    - {name: athena, label: athena, color: blue}\n    - {name: apollo, label: apollo, color: orange}\nrelations:\n  cancel_labels:\n    - {label: superseded by, dependents: move}\n    - {label: obsoleted by, dependents: free}\n  complete_labels:\n    - {label: implemented by, dependents: move}\n    - answered by\n  merge_labels: [duplicate of]\n  successor_labels: [starts after]\n  agent_wait_labels: [duplicate of]\n",
+          "notes": {},
+          "error": "agent_wait_labels_invalid",
+          "names": "duplicate of"
+        },
+        {
+          "name": "a successor label that also cancels",
+          "config": "agents:\n  writer: athena\n  machines:\n    - {name: athena, label: athena, color: blue}\n    - {name: apollo, label: apollo, color: orange}\nrelations:\n  cancel_labels:\n    - {label: superseded by, dependents: move}\n    - starts after\n  complete_labels:\n    - {label: implemented by, dependents: move}\n    - answered by\n  merge_labels: [duplicate of]\n  successor_labels: [starts after]\n  agent_wait_labels: [starts after]\n",
+          "notes": {},
+          "error": "agent_wait_labels_invalid",
+          "names": "starts after"
+        },
+        {
+          "name": "mended",
+          "config": "agents:\n  writer: athena\n  machines:\n    - {name: athena, label: athena, color: blue}\n    - {name: apollo, label: apollo, color: orange}\nrelations:\n  cancel_labels:\n    - {label: superseded by, dependents: move}\n    - {label: obsoleted by, dependents: free}\n  complete_labels:\n    - {label: implemented by, dependents: move}\n    - answered by\n  merge_labels: [duplicate of]\n  successor_labels: [starts after]\n  agent_wait_labels: [starts after]\n",
+          "notes": {},
+          "waits": {
+            "work.md#^b": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser” · not started",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix the parser” lands"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "AW29",
+      "title": "The tooltip names the machine, and nothing is said without a tag",
+      "steps": [
+        {
+          "name": "a named machine, Blocked, no tag, closed, and a machine nobody knows",
+          "notes": {
+            "work.md": "- [ ] #task Fix the parser ^a\n- [x] #task Fix the lexer ^c\n- [ ] #task Write the docs #agent ^b1\n\t- 🪢 **LINKS:** starts after [[#^a]]\n\t```sase @apollo\n\t#plan\n\t```\n- [?] #task Write the docs #agent ^b2\n\t- 🪢 **LINKS:** starts after [[#^a]]\n- [?] #task Write the docs #agent ^b3\n\t- 🪢 **LINKS:** starts after [[#^a]]\n\t```sase @apollo\n\t#plan\n\t```\n- [ ] #task Write the docs ^b4\n\t- 🪢 **LINKS:** starts after [[#^a]]\n- [x] #task Write the docs #agent ^b5\n\t- 🪢 **LINKS:** starts after [[#^a]]\n- [ ] #task Write the docs #agent ^b6\n\t- 🪢 **LINKS:** starts after [[#^a]]\n\t```sase @hermes\n\t#plan\n\t```\n- [ ] #task Write the docs #agent ^b7\n\t- 🪢 **LINKS:** starts after [[#^c]]\n\t```sase @apollo\n\t#plan\n\t```\n- [?] #task Write the docs #agent ^b8\n\t- 🪢 **LINKS:** starts after [[#^c]]\n"
+          },
+          "waits": {
+            "work.md#^b1": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser” · not started",
+                "amber": false
+              },
+              "sentence": "Will run on apollo after “Fix the parser” lands"
+            },
+            "work.md#^b2": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser” · not started",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) once unblocked and “Fix the parser” lands"
+            },
+            "work.md#^b3": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser” · not started",
+                "amber": false
+              },
+              "sentence": "Will run on apollo once unblocked and “Fix the parser” lands"
+            },
+            "work.md#^b4": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": null,
+              "sentence": null
+            },
+            "work.md#^b5": {
+              "waits_for": [],
+              "chip": null,
+              "sentence": null
+            },
+            "work.md#^b6": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^a",
+                  "title": "Fix the parser",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser” · not started",
+                "amber": false
+              },
+              "sentence": null
+            },
+            "work.md#^b7": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "finished",
+                  "reason": "task_done",
+                  "locator": "work.md#^c",
+                  "title": "Fix the lexer",
+                  "through": []
+                }
+              ],
+              "chip": null,
+              "sentence": "Will run on apollo"
+            },
+            "work.md#^b8": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "finished",
+                  "reason": "task_done",
+                  "locator": "work.md#^c",
+                  "title": "Fix the lexer",
+                  "through": []
+                }
+              ],
+              "chip": null,
+              "sentence": "Will run on athena (default machine) once unblocked"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "AW30",
+      "title": "The chip shows a plain title of at most 28 characters",
+      "steps": [
+        {
+          "name": "just fits, too long, a space before the cut, and markup",
+          "notes": {
+            "work.md": "- [ ] #task Twenty-eight letters exactly ^fits\n- [ ] #task Teach the parser about nested blocks and tabs ^long\n- [ ] #task Untangle the odd knots now and again ^space\n- [ ] #task **Fix** [the parser](https://example.com) of [[sase|SASE]] #chore [p::1] ^markup\n- [ ] #task Write the docs #agent ^after-fits\n\t- 🪢 **LINKS:** starts after [[#^fits]]\n- [ ] #task Write the docs #agent ^after-long\n\t- 🪢 **LINKS:** starts after [[#^long]]\n- [ ] #task Write the docs #agent ^after-space\n\t- 🪢 **LINKS:** starts after [[#^space]]\n- [ ] #task Write the docs #agent ^after-markup\n\t- 🪢 **LINKS:** starts after [[#^markup]]\n"
+          },
+          "waits": {
+            "work.md#^after-fits": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^fits",
+                  "title": "Twenty-eight letters exactly",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Twenty-eight letters exactly” · not started",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Twenty-eight letters exactly” lands"
+            },
+            "work.md#^after-long": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^long",
+                  "title": "Teach the parser about nested blocks and tabs",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Teach the parser about nest…” · not started",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Teach the parser about nested blocks and tabs” lands"
+            },
+            "work.md#^after-space": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^space",
+                  "title": "Untangle the odd knots now and again",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Untangle the odd knots now…” · not started",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Untangle the odd knots now and again” lands"
+            },
+            "work.md#^after-markup": {
+              "waits_for": [
+                {
+                  "label": "starts after",
+                  "state": "not_started",
+                  "reason": "no_agent",
+                  "locator": "work.md#^markup",
+                  "title": "Fix the parser of SASE",
+                  "through": []
+                }
+              ],
+              "chip": {
+                "text": "⧗ after “Fix the parser of SASE” · not started",
+                "amber": false
+              },
+              "sentence": "Will run on athena (default machine) after “Fix the parser of SASE” lands"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

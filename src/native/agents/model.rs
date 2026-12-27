@@ -196,6 +196,15 @@ impl AgentState {
         )
     }
 
+    /// The states `bob agents redo` accepts: the run came back, and nobody
+    /// has settled it.
+    pub(crate) fn takes_redo(self) -> bool {
+        matches!(
+            self,
+            Self::Review | Self::ReviewThin | Self::Failed | Self::Declined
+        )
+    }
+
     /// States any `bob agents update` may write.
     pub(crate) fn is_writable(self) -> bool {
         matches!(

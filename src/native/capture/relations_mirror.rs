@@ -48,7 +48,8 @@ impl MirrorSkipReason {
 /// `relations.complete_labels`, `relations.successor_labels`, and
 /// `relations.merge_labels`),
 /// failing toward fewer effects and warning through the existing capture
-/// warning path on invalid values. A missing key, `null`, or `[]` is a
+/// warning path on invalid values, those of `relations.agent_wait_labels`
+/// included. A missing key, `null`, or `[]` is a
 /// valid empty policy; overlap and anything else invalid yields the valid
 /// entries (possibly none) plus one warning.
 pub(super) fn load_close_policy() -> (
@@ -75,6 +76,7 @@ pub(super) fn load_close_policy() -> (
                             "is in more than one of cancel_labels, complete_labels, successor_labels",
                         )
                         || warning.contains("merge_labels and another effect list")
+                        || warning.contains(config::relations::AGENT_WAIT_LIST)
                 })
                 .map(|warning| format!("invalid relations config: {warning}"));
             (

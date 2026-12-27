@@ -17,7 +17,8 @@ consumption are in §13.
 
 Directed, optionally labelled task relations live on
 `🪢 **LINKS:**` / `🪢 **LINKED FROM:**` lines beside these
-dependency lines. They are inert and never block anything; see
+dependency lines. They never block a task, though a label can hold its
+agent ([§24](task-relations.md#24-agent-wait-labels)); see
 [Task relations](task-relations.md).
 
 This file is the contract every implementation cites. The Rust side is

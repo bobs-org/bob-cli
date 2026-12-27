@@ -5,6 +5,7 @@
 
 use std::{ffi::OsStr, fs, path::PathBuf};
 
+use super::waits::WaitRule;
 use super::{
     refuse::{plan_refuse, Refusal, RefuseAction, RefuseInput, RefusePlan},
     refuse_cli::install,
@@ -60,13 +61,13 @@ impl Fixture {
     }
 
     fn scan(&self) -> Vec<Request> {
-        scan_requests(&self.root(), "agents")
+        scan_requests(&self.root(), "agents", &WaitRule::default())
             .expect("scan")
             .requests
     }
 
     fn one(&self, locator: &str) -> Request {
-        request_for_task(&self.root(), "agents", locator)
+        request_for_task(&self.root(), "agents", &WaitRule::default(), locator)
             .expect("one task")
             .0
     }

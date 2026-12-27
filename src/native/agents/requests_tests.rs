@@ -2,7 +2,7 @@
 //! block digests, flags, locators, Blocked reasons, the snapshot, the
 //! parent chain, and the JSON schema.
 
-use std::{ffi::OsStr, fs};
+use std::{ffi::OsStr, fs, path::PathBuf};
 
 use serde_json::json;
 
@@ -11,6 +11,7 @@ use super::requests::{
     snapshot_title, ExportKind, MailEntry, Request,
     MAX_REQUEST_ATTACHMENT_BYTES,
 };
+use super::waits::WaitRule;
 use crate::native::env::TestEnvGuard;
 
 pub(super) struct Fixture {
@@ -29,7 +30,7 @@ impl Fixture {
         Self::with_config(Some("agents:\n  writer: bob-requests-test\n"))
     }
 
-    fn with_config(contents: Option<&str>) -> Self {
+    pub(super) fn with_config(contents: Option<&str>) -> Self {
         let dir = tempfile::tempdir().expect("temp vault");
         fs::create_dir_all(dir.path().join("vault")).expect("vault dir");
         let cache = dir.path().join("cache");
@@ -48,6 +49,15 @@ impl Fixture {
         Self { dir, _env: env }
     }
 
+    pub(super) fn root(&self) -> PathBuf {
+        self.dir.path().join("vault")
+    }
+
+    pub(super) fn configure(&self, contents: &str) {
+        fs::write(self.dir.path().join("config.yml"), contents)
+            .expect("write config");
+    }
+
     pub(super) fn write(&self, relative: &str, contents: &str) {
         let path = self.dir.path().join("vault").join(relative);
         fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
@@ -55,15 +65,24 @@ impl Fixture {
     }
 
     fn scan(&self) -> Vec<Request> {
-        scan_requests(&self.dir.path().join("vault"), "agents")
-            .expect("scan")
-            .requests
+        scan_requests(
+            &self.dir.path().join("vault"),
+            "agents",
+            &WaitRule::default(),
+        )
+        .expect("scan")
+        .requests
     }
 
     pub(super) fn one(&self, locator: &str) -> Request {
-        request_for_task(&self.dir.path().join("vault"), "agents", locator)
-            .expect("one task")
-            .0
+        request_for_task(
+            &self.dir.path().join("vault"),
+            "agents",
+            &WaitRule::default(),
+            locator,
+        )
+        .expect("one task")
+        .0
     }
 
     /// The emails one task links, after checking that asking for them changes
@@ -72,6 +91,7 @@ impl Fixture {
         let (request, mail, _) = request_with_mail(
             &self.dir.path().join("vault"),
             "agents",
+            &WaitRule::default(),
             locator,
         )
         .expect("one task with mail");
@@ -818,7 +838,7 @@ fn task_locator_refusals_are_typed() {
     vault.write("y/dup.md", "");
     let root = vault.dir.path().join("vault");
     let code = |locator: &str| {
-        request_for_task(&root, "agents", locator)
+        request_for_task(&root, "agents", &WaitRule::default(), locator)
             .expect_err(locator)
             .code
     };
@@ -830,8 +850,13 @@ fn task_locator_refusals_are_typed() {
     assert_eq!(code("work:c"), "ambiguous_task");
     assert_eq!(code("dup:a"), "ambiguous_note");
     assert_eq!(code("work.md@0123abcd"), "task_not_found");
-    let missing = request_for_task(&root.join("nope"), "agents", "work:a")
-        .expect_err("missing vault");
+    let missing = request_for_task(
+        &root.join("nope"),
+        "agents",
+        &WaitRule::default(),
+        "work:a",
+    )
+    .expect_err("missing vault");
     assert_eq!(missing.code, "vault_missing");
 }
 
@@ -844,13 +869,23 @@ fn note_line_requests_match_locator_requests_for_anchored_and_plain_tasks() {
     );
     let root = vault.dir.path().join("vault");
     for line in [1, 2] {
-        let from_line = request_for_note_line(&root, "agents", "work", line)
-            .expect("note and line resolve")
-            .0;
-        let from_locator =
-            request_for_task(&root, "agents", &from_line.locator)
-                .expect("generated locator resolves")
-                .0;
+        let from_line = request_for_note_line(
+            &root,
+            "agents",
+            &WaitRule::default(),
+            "work",
+            line,
+        )
+        .expect("note and line resolve")
+        .0;
+        let from_locator = request_for_task(
+            &root,
+            "agents",
+            &WaitRule::default(),
+            &from_line.locator,
+        )
+        .expect("generated locator resolves")
+        .0;
         assert_eq!(from_line, from_locator, "line {line}");
     }
 }
@@ -862,7 +897,8 @@ fn note_line_refusals_cover_invalid_excluded_and_missing_notes() {
     vault.write("_templates/template.md", "- [ ] #task Template ^template\n");
     let root = vault.dir.path().join("vault");
     let refused = |note: &str, line: usize| {
-        request_for_note_line(&root, "agents", note, line).expect_err(note)
+        request_for_note_line(&root, "agents", &WaitRule::default(), note, line)
+            .expect_err(note)
     };
 
     for bad in ["../outside.md", ".hidden/work.md"] {
@@ -893,9 +929,15 @@ fn note_line_containment_works_when_the_vault_root_is_a_symlink() {
         let alias = vault.dir.path().join("vault-alias");
         symlink(vault.dir.path().join("vault"), &alias)
             .expect("symlink vault root");
-        let found = request_for_note_line(&alias, "agents", "work", 1)
-            .expect("symlinked vault root is contained")
-            .0;
+        let found = request_for_note_line(
+            &alias,
+            "agents",
+            &WaitRule::default(),
+            "work",
+            1,
+        )
+        .expect("symlinked vault root is contained")
+        .0;
         assert_eq!(found.locator, "work.md#^task");
     }
 }
@@ -914,6 +956,7 @@ fn note_line_rejects_an_external_symlink_before_reading_invalid_utf8() {
     let error = request_for_note_line(
         &vault.dir.path().join("vault"),
         "agents",
+        &WaitRule::default(),
         "escape.md",
         1,
     )
@@ -959,7 +1002,13 @@ fn fenced_requests_and_prerequisites_stay_inert() {
     assert_eq!(next.snapshot.notes.len(), 1);
     assert_eq!(next.snapshot.notes[0].text, "Real note");
     assert_eq!(vault.one("work:next"), *next);
-    assert!(request_for_task(&root, "agents", "work:trap").is_err());
+    assert!(request_for_task(
+        &root,
+        "agents",
+        &WaitRule::default(),
+        "work:trap"
+    )
+    .is_err());
     let _uncached =
         TestEnvGuard::set(&[("BOB_NO_CACHE", Some(OsStr::new("1")))]);
     assert_eq!(vault.scan(), requests);
@@ -1133,6 +1182,7 @@ fn image_export_keeps_owned_note_and_embed_positions_and_is_bounded() {
         .read(
             &vault.dir.path().join("vault"),
             "agents",
+            &WaitRule::default(),
             "work:image",
             &request.digest,
             1,
@@ -1170,6 +1220,7 @@ fn image_export_keeps_owned_note_and_embed_positions_and_is_bounded() {
         .read(
             &vault.dir.path().join("vault"),
             "agents",
+            &WaitRule::default(),
             "work:image",
             &request.digest,
             2,
@@ -1194,6 +1245,7 @@ fn image_export_keeps_owned_note_and_embed_positions_and_is_bounded() {
         .read(
             &vault.dir.path().join("vault"),
             "agents",
+            &WaitRule::default(),
             "large:large",
             &large.digest,
             1,
@@ -1272,6 +1324,7 @@ fn a_snapshot_leaves_out_warning_rows_and_filed_refusals() {
             .read(
                 &vault.dir.path().join("vault"),
                 "agents",
+                &WaitRule::default(),
                 "work:mirror",
                 &request.digest,
                 1,
@@ -1306,6 +1359,7 @@ fn image_export_rejects_stale_digests_bad_indexes_and_unsafe_targets() {
             .read(
                 &vault.dir.path().join("vault"),
                 "agents",
+                &WaitRule::default(),
                 "work:unsafe",
                 &request.digest,
                 index,
@@ -1317,6 +1371,7 @@ fn image_export_rejects_stale_digests_bad_indexes_and_unsafe_targets() {
         .read(
             &vault.dir.path().join("vault"),
             "agents",
+            &WaitRule::default(),
             "work:unsafe",
             &request.digest,
             0,
@@ -1327,6 +1382,7 @@ fn image_export_rejects_stale_digests_bad_indexes_and_unsafe_targets() {
         .read(
             &vault.dir.path().join("vault"),
             "agents",
+            &WaitRule::default(),
             "work:unsafe",
             "short",
             1,
@@ -1342,6 +1398,7 @@ fn image_export_rejects_stale_digests_bad_indexes_and_unsafe_targets() {
         .read(
             &vault.dir.path().join("vault"),
             "agents",
+            &WaitRule::default(),
             "work:unsafe",
             &request.digest,
             1,
@@ -1391,6 +1448,7 @@ fn image_export_rejects_symlink_escape_ambiguous_basename_and_missing_file() {
             .read(
                 &vault.dir.path().join("vault"),
                 "agents",
+                &WaitRule::default(),
                 "work:paths",
                 &request.digest,
                 index,
@@ -1470,8 +1528,12 @@ fn parent_chain_walks_parents_with_aliases_and_sase_project() {
         "orphan.md",
         "---\nparent: \"[[gone]]\"\n---\n- [ ] #task Orphan #agent ^orphan\n",
     );
-    let scan =
-        scan_requests(&vault.dir.path().join("vault"), "agents").expect("scan");
+    let scan = scan_requests(
+        &vault.dir.path().join("vault"),
+        "agents",
+        &WaitRule::default(),
+    )
+    .expect("scan");
     let chain = |title: &str| {
         find(&scan.requests, title)
             .parent_chain
@@ -2102,7 +2164,14 @@ fn attachment_export_uses_part_order_and_preserves_the_image_index() {
     for (i, (_, kind, ext, bytes)) in files.iter().enumerate() {
         let index = i + 1;
         let (found, _, payload) = ExportKind::Attachment
-            .read(&root, "agents", "work:fix", &request.digest, index)
+            .read(
+                &root,
+                "agents",
+                &WaitRule::default(),
+                "work:fix",
+                &request.digest,
+                index,
+            )
             .unwrap();
         assert_eq!(found, request);
         assert_eq!(payload.index, index);
@@ -2133,7 +2202,14 @@ fn attachment_export_uses_part_order_and_preserves_the_image_index() {
     }
     // Legacy wiki-first order and image-only positions stay byte-compatible.
     let (_, _, image) = ExportKind::Image
-        .read(&root, "agents", "work:fix", &request.digest, 1)
+        .read(
+            &root,
+            "agents",
+            &WaitRule::default(),
+            "work:fix",
+            &request.digest,
+            1,
+        )
         .unwrap();
     assert_eq!(
         serde_json::to_value(&image).unwrap(),
@@ -2186,7 +2262,14 @@ fn attachment_export_refuses_invalid_indexes_unsafe_paths_and_nonlocal_media() {
     let request = vault.one("work:media");
     let refuse = |index, digest: &str| {
         ExportKind::Attachment
-            .read(&root, "agents", "work:media", digest, index)
+            .read(
+                &root,
+                "agents",
+                &WaitRule::default(),
+                "work:media",
+                digest,
+                index,
+            )
             .unwrap_err()
     };
     for index in 0..=16 {
@@ -2226,7 +2309,14 @@ fn attachment_export_rejects_symlinks_outside_the_vault_or_clip_folder() {
     let request = vault.one("work:media");
     for index in [1, 2] {
         let error = ExportKind::Attachment
-            .read(&root, "agents", "work:media", &request.digest, index)
+            .read(
+                &root,
+                "agents",
+                &WaitRule::default(),
+                "work:media",
+                &request.digest,
+                index,
+            )
             .unwrap_err();
         assert_eq!(error.code, "attachment_not_found");
     }

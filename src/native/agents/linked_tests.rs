@@ -6,6 +6,7 @@ use std::{fs, path::PathBuf};
 use chrono::NaiveDateTime;
 use serde_json::{json, Value};
 
+use super::waits::WaitRule;
 use super::{
     anchor::{plan_anchor, AnchorInput},
     bind::{plan_bind, BindInput, ClaimInput},
@@ -179,7 +180,8 @@ fn a_damaged_label_journal_warns_and_keeps_the_label() {
         "- [ ] #task Ship #agent ^ship\n  - 🪢 **LINKS:** see [[#^a]] • see [[#^b]]\n\
          - [ ] #task A ^a\n- [ ] #task B ^b\n",
     );
-    let scan = scan_requests(&root(&vault), "agents").expect("scan");
+    let scan = scan_requests(&root(&vault), "agents", &WaitRule::default())
+        .expect("scan");
     let links = targets(&scan.requests[0], "links");
     assert_eq!(words(&links[0]), json!({"label": "see"}));
     assert_eq!(scan.warnings.len(), 1, "{:?}", scan.warnings);
@@ -218,7 +220,7 @@ fn an_archived_task_is_read_by_path_and_by_note_name() {
     assert_eq!(links[1].get("archived"), None);
 
     let code = |locator: &str| {
-        request_for_task(&root(&vault), "agents", locator)
+        request_for_task(&root(&vault), "agents", &WaitRule::default(), locator)
             .expect_err(locator)
             .code
     };
@@ -237,9 +239,13 @@ fn an_archived_task_keeps_its_email_flag() {
         "done/work_done.md",
         "- [x] #task Reply [[mail/2026/thread]] ^reply\n",
     );
-    let (request, mail, _) =
-        request_with_mail(&root(&vault), "agents", "work_done:reply")
-            .expect("archived task with mail");
+    let (request, mail, _) = request_with_mail(
+        &root(&vault),
+        "agents",
+        &WaitRule::default(),
+        "work_done:reply",
+    )
+    .expect("archived task with mail");
     assert!(request.archived && request.flags.gmail);
     assert_eq!(mail.len(), 1);
 }
@@ -299,9 +305,19 @@ fn the_archive_is_listed_once_and_only_after_a_live_miss() {
     assert_eq!(listings(|| vault.one("work:twin")), 0);
     assert_eq!(listings(|| vault.one("work:ship")), 1);
     assert_eq!(listings(|| vault.one("work_done:old")), 1);
-    assert_eq!(listings(|| scan_requests(&root, "agents").unwrap()), 1);
+    assert_eq!(
+        listings(
+            || scan_requests(&root, "agents", &WaitRule::default()).unwrap()
+        ),
+        1
+    );
     vault.write("work.md", "- [ ] #task Alone [[#^two]] #agent ^one\n- [ ] #task Two [[dev]] #agent ^two\n");
-    assert_eq!(listings(|| scan_requests(&root, "agents").unwrap()), 0);
+    assert_eq!(
+        listings(
+            || scan_requests(&root, "agents", &WaitRule::default()).unwrap()
+        ),
+        0
+    );
 }
 
 #[test]
@@ -309,7 +325,8 @@ fn archived_tasks_are_never_listed_and_digests_ignore_the_archive() {
     let vault = Fixture::new();
     vault.write("work.md", WORK);
     let digests = |vault: &Fixture| {
-        let scan = scan_requests(&root(vault), "agents").expect("scan");
+        let scan = scan_requests(&root(vault), "agents", &WaitRule::default())
+            .expect("scan");
         scan.requests
             .iter()
             .map(|request| {
@@ -385,13 +402,26 @@ fn every_writer_and_file_read_refuses_an_archived_task() {
         }
         for export in [ExportKind::Attachment, ExportKind::Image] {
             let error = export
-                .read(&root, "agents", locator, &request.digest, 1)
+                .read(
+                    &root,
+                    "agents",
+                    &WaitRule::default(),
+                    locator,
+                    &request.digest,
+                    1,
+                )
                 .expect_err("archived file read");
             assert_eq!(error.code, "task_not_found", "{locator}");
         }
     }
-    let error = request_for_note_line(&root, "agents", "done/work_done.md", 4)
-        .expect_err("a line names a live task only");
+    let error = request_for_note_line(
+        &root,
+        "agents",
+        &WaitRule::default(),
+        "done/work_done.md",
+        4,
+    )
+    .expect_err("a line names a live task only");
     assert_eq!(error.code, "task_not_found");
     assert_eq!(
         fs::read_to_string(root.join("done/work_done.md")).unwrap(),
@@ -412,8 +442,18 @@ fn an_unreadable_archive_never_looks_like_a_missing_task() {
     };
     allow(0o000);
     let is_enforced = fs::read_dir(&done).is_err();
-    let archived = request_for_task(&root(&vault), "agents", "work_done:old");
-    let live = request_for_task(&root(&vault), "agents", "work:ship");
+    let archived = request_for_task(
+        &root(&vault),
+        "agents",
+        &WaitRule::default(),
+        "work_done:old",
+    );
+    let live = request_for_task(
+        &root(&vault),
+        "agents",
+        &WaitRule::default(),
+        "work:ship",
+    );
     allow(0o755);
     if !is_enforced {
         return; // Root reads everything.

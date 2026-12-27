@@ -1493,13 +1493,7 @@ pub(crate) fn apply_redo(
     let allowed = "review, review_thin, failed, or declined";
     let parsed = parse_note(text)?;
     let state_before = parsed.note.facts.state;
-    if !matches!(
-        state_before,
-        AgentState::Review
-            | AgentState::ReviewThin
-            | AgentState::Failed
-            | AgentState::Declined
-    ) {
+    if !state_before.takes_redo() {
         return Err(SettleError::StateConflict {
             from: state_before,
             allowed,

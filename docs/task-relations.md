@@ -13,13 +13,15 @@ to a completed relation token flips that token's direction. The relation is auth
 `🪢 **LINKS:**` line, and a generated `🪢 **LINKED FROM:**` line on
 the target always converges to it. That same LINKED FROM line also
 lists inert text mentions ([§19](#19-text-mentions)). Live chips
-render both ends correctly. Relations never block or change schedule,
-priority, or freshness. The exceptions are the commit-time cancel of
+render both ends correctly. Relations never block a task or change its
+schedule, priority, or freshness. The exceptions are the commit-time cancel of
 [§17](#17-cancel-labels), the commit-time complete of
 [§18](#18-complete-labels), a moving closing label's dependent
 rewrites in [§23](#23-moving-dependents), and the successor offers
 from configured labels in [§20](#20-successor-labels); successor
-labels never act at commit time.
+labels never act at commit time. A label can also hold its source's
+`#agent` until the target's work has landed
+([§24](#24-agent-wait-labels)). That holds an agent, never the task.
 
 See the [Task picker scope contract](capture.md#task-picker-scope) for the
 shared Open / Closed partition, exact toggle chord, and Closed ordering.
@@ -81,9 +83,15 @@ vector, fix this doc first in the same change.
   `relations.merge_labels`. Committing one through an explicit
   relation gesture merges the relation's source into the target at
   commit time ([§21](#21-merge-labels)).
+- **Agent wait label**: a relation label listed in
+  `relations.agent_wait_labels`. It holds the agent of its source until
+  the target's work has landed ([§24](#24-agent-wait-labels)). The source
+  itself is never Blocked by it.
 - **Label effect**: the one configured consequence of a relation
   label: cancel, complete, successor, or merge. A label in more than
-  one list has no effect and is dropped from every list.
+  one list has no effect and is dropped from every list. The one
+  exception is a label in both `successor_labels` and
+  `agent_wait_labels`, which keeps both.
 - **Closing label**: a cancel label or a complete label. One label
   carries at most one effect.
 - **Task Link** keeps its glossary meaning: a block link to an
@@ -99,8 +107,10 @@ lines so they point here). Neither reads a LINKED FROM line as input.
 
 A relation write, a relation line, or a relation gesture never:
 
-- blocks, promotes, releases, or consumes anything; never flips a
-  checkbox to `[?]`, and never recovers one;
+- blocks, promotes, releases, or consumes a task; never flips a
+  checkbox to `[?]`, and never recovers one. An
+  [agent wait label](#24-agent-wait-labels) only keeps the agent of a
+  tagged task from starting;
 - counts as a Pomodoro Task Link, a plan-budget item, a completable
   sighting, or a successor anchor. A configured successor label can
   create an offer only at its target's parked or done event (§20);
@@ -124,7 +134,7 @@ A relation write, a relation line, or a relation gesture never:
   label [offers its source when the target is parked or done](#20-successor-labels),
   but never fires when the relation is committed.
 
-A link that needs to block is a dependency (`&`, `b`). A tie change that adds or removes a dependency is a dependency write, not a relation write (see [§22](#22-plain-links-and-dependencies)).
+A link that needs to block a task is a dependency (`&`, `b`). A tie change that adds or removes a dependency is a dependency write, not a relation write (see [§22](#22-plain-links-and-dependencies)).
 
 ## 3. Grammar
 
@@ -2602,7 +2612,8 @@ relations:
 Each label is matched by `relation_label_key` (trim, collapse
 whitespace, strip one trailing colon, lowercase). A label in more than
 one of `cancel_labels`, `complete_labels`, and `successor_labels` has
-no effect and is dropped from every list. The existing cancel/complete
+no effect and is dropped from every list. A successor label may be in
+[`agent_wait_labels`](#24-agent-wait-labels) too. The existing cancel/complete
 overlap warning stays unchanged. An overlap involving successor labels
 warns once:
 
@@ -3524,3 +3535,186 @@ first.
 | `rule` | small vault graphs plus a gesture → moved, stayed (with reasons), `target_verdict`, MOVED lines, and post-image Depends-On and BLOCKS lines | every MD3 fates-table row; fan-out; several sources; a `^prj` dependent; S as a `^prj`; an id-less D (minted); a closed, archived, or Event Task T; an already-closed S; `Unchanged` re-add; vault cases A–E |
 | `moved_line` | parse verdicts (`accepted`, `malformed`, `not-a-line`) and formatter bytes | CRLF; tab versus space indent; slot placement next to Cancel Log, Depends-On, BLOCKS, LINKS, and an existing MOVED line |
 | `copy` | every MD6 string, keyed by situation | row meta, list, zsh, capsule, strips, stay suffixes, capture rows, summary, hints, banners, notices, refusals |
+
+## 24. Agent wait labels
+
+Link task B as "starts after" task A and tag B with `#agent`. While A is
+unfinished, B **keeps its tag**: it has no agent, bead, or workspace. When A's
+work has landed, B launches by the normal path, and its agent reads the task and
+the repository as they are then.
+
+Three controls:
+
+| To | Do this |
+| --- | --- |
+| Start B now | Remove the link |
+| Cancel B's agent | Remove the tag |
+| Say that A is good enough | Check A off |
+
+B waits for A's *task*, never for one named agent, so redos, plans, and swarms
+need nothing special. A needs no agent yet: both tasks can be linked and tagged
+in one sitting.
+
+"Landed" does not mean "reviewed". Use `Depends On` when you want to check A
+before B starts.
+
+### 24.1 The rule
+
+An **agent wait label** is a label listed in `relations.agent_wait_labels`. Every
+link with such a label on a task's own LINKS line gets one verdict about the
+linked task. **The agent may start only when every verdict is `finished`.**
+
+- Labels match by their normal key, so `Starts After:` counts.
+- The generated LINKED FROM line, [mentions](#19-text-mentions), and the inverse
+  `starts before` never hold anything.
+- A Done or Cancelled source waits for nothing.
+- The source is never Blocked. Its checkbox, lane, and `eligible` stay as they
+  are, and the dispatch bridge holds the tag.
+- The link must be there before the agent starts. Adding it later does not
+  affect a running agent.
+
+| State | Reason | When |
+| --- | --- | --- |
+| `finished` | `task_done` | A is `[x]`, live or in the `done/` archive |
+| `finished` | `agent_done` | A's agent is in `review`, `review_thin`, or `accepted` with outcome `done`. Evidence is not required |
+| `waiting` | `agent_active` | A's agent is `claimed`, `queued`, `held`, or `running` |
+| `waiting` | `agent_requested` | A has the `#agent` tag (or a retired one) and no agent has picked it up, even if an older run is in Review |
+| `waiting` | `redo_pending` | You asked for changes and the [redo](agents.md#redo) has not started |
+| `waiting` | `agent_unreadable` | The agent note is missing, damaged, or in a state this `bob` does not know, as during a sync |
+| `not_started` | `no_agent` | A is open and nobody works on it |
+| `not_started` | `agent_dropped` | A's agent was dropped |
+| `needs_you` | `agent_asks` | A's agent has a question |
+| `needs_you` | `agent_failed`, `agent_partial`, `agent_declined` | The run stopped short of `done` |
+| `needs_you` | `agent_unknown` | The run ended without a result that `bob` knows |
+| `needs_you` | `request_refused` | A is tagged and carries a [`⚠️ AGENT:` row](agents.md#refuse) |
+| `refused` | `target_canceled` | A is Cancelled and nothing replaced it |
+| `refused` | `target_missing`, `target_ambiguous` | The link matches no task, or more than one |
+| `refused` | `not_a_task` | The link leads to a line that is not a task |
+| `refused` | `loop` | A waits for B too |
+
+`refused` means that B can never start as it is linked.
+
+**Which agents count.** The [agent links](agents.md) on A's own line, outside
+code, whose note has an empty `next`. With several, the state is the first of
+`needs_you`, `waiting`, `not_started`, `finished` that any of them has, and the
+later link wins a tie. When A is tagged, only a run that is still going counts,
+because the tag asks for a new one.
+
+**Spent change requests.** `change_request` counts only in the states that
+[redo](agents.md#redo) is allowed from. An accepted or dropped note keeps the key,
+and there it means nothing.
+
+### 24.2 Replacements
+
+When a closing label closed A and moves its dependents, bob judges the task that
+A links with that label, and repeats. This covers a cancel or complete label with
+`dependents: move` ([§23](#23-moving-dependents)) and every
+[merge label](#21-merge-labels). A `dependents: free` label is not followed.
+
+- The label must close a task the way A is closed: a cancel or merge label on a
+  Cancelled task, a complete label on a Done one. Otherwise A speaks for itself.
+- With several replacements, the most urgent verdict counts: `refused`,
+  `needs_you`, `not_started`, `waiting`, then `finished`.
+- A chain that returns to itself or to B is a `loop`.
+
+### 24.3 Loops
+
+Bob follows agent wait labels and Depends On from A through unfinished tasks,
+tagged or not. If B is reached, neither task could ever start, and the verdict is
+`loop`. A finished task ends the search, and so does a closed prerequisite.
+
+### 24.4 Config
+
+```yaml
+relations:
+  successor_labels: [starts after]
+  # Linking B to A with one of these labels keeps B's #agent from launching until
+  # A's work has landed. Never blocks B itself. Empty holds nothing.
+  agent_wait_labels: [starts after]
+```
+
+A label may be in both lists: it then offers B to you and holds B's agent. In any
+other pair, or in three lists, it loses every effect and warns once:
+
+```text
+relations: “{label}” is in agent_wait_labels and also in <lists> in <path>; it has no effect
+```
+
+**This list fails closed.** Every other list skips a wrong entry with a warning.
+Here, a skipped entry would launch an agent early. So when the list is malformed,
+or an entry is invalid or dropped for overlap, `bob agents requests` exits 2 with
+`agent_wait_labels_invalid` and names the entry, and nothing is dispatched until
+it is fixed. Other commands only warn.
+
+An empty or missing list holds nothing: bob gives no verdicts and reads no extra
+notes. **To turn the feature off, first remove the tags of the tasks that wait.**
+Removing the config line launches all of them.
+
+### 24.5 Contract
+
+While the list is not empty, `bob agents requests` answers with
+`schema_version: 4`, and every record has `waits_for[]`, one entry for each link:
+
+```json
+{
+  "label": "starts after",
+  "state": "needs_you",
+  "reason": "agent_failed",
+  "locator": "sase.md#^fix-parser",
+  "title": "Fix the parser",
+  "through": []
+}
+```
+
+| Key | Meaning |
+| --- | --- |
+| `label` | The label as the config spells it |
+| `state`, `reason` | The verdict, from the table above |
+| `locator` | The judged task, or null when the link finds none |
+| `title` | That task's title as plain text, or the link as written, such as `sase#^gone` |
+| `through[]` | The locators of the replaced tasks between the link and the judged one |
+
+With an empty list the answer stays at version 3 without `waits_for`. A reader
+that knows only version 3 therefore stops instead of launching B early. Every
+successful answer of either version has a top-level `agent_wait_labels[]`. Its
+presence says that this `bob` knows the setting.
+
+Bob reads the notes with their [queued changes](agents.md#queued), so a claim that
+is still in the queue counts. `warnings[]` names a malformed LINKS line, which
+holds nothing, and a target note that cannot be read, whose verdict is
+`target_missing`.
+
+### 24.6 Words
+
+Every surface names the most urgent unfinished task: `refused`, `needs_you`,
+`not_started`, then `waiting`, and the first link of equals.
+
+| Situation | Chip |
+| --- | --- |
+| Waiting | `⧗ after “Fix the parser”` |
+| Not started | `⧗ after “Fix the parser” · not started` |
+| Several unfinished | `⧗ after “Fix the parser” +1` |
+| Needs you | `⧗ after “Fix the parser” · needs you`, in amber |
+| Refused | `⧗ after “Fix the parser” · can't start`, in amber |
+
+A chip cuts the title at 28 characters, `…` included. The tag's tooltip has the
+full title: `Will run on apollo after “Fix the parser” lands`, or
+`after “Fix the parser” and 1 more land`, or on a Blocked task
+`once unblocked and “Fix the parser” lands`. The `reasons` table of the vectors
+has each reason in plain words, such as `Its agent failed`.
+
+### 24.7 Known limits
+
+- Asking for changes on A after B has started does not stop or tell B.
+- Between machines, the vault sync sets the pace: B starts after the machine that
+  dispatches it has A's new state.
+- In a project that lands work by pull request, `done` can mean that the pull
+  request is open. Use `Depends On` to wait for the merge.
+- A manual agent often ends `unknown`. B then waits until you check A off.
+
+### Vector index
+
+`tests/fixtures/agent_waits/vectors.json` is the single source for this section.
+bob-plugins copies it byte-for-byte. A behavior change edits bob-cli first. Each
+vector, from `AW1` on, is one vault with its config, and says what every waiting
+task reports and which words it shows.

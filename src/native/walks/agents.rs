@@ -17,7 +17,7 @@ use super::is_vault_root_dash;
 use crate::native::{
     agents::{
         links::{agent_link_spans, mask_code_spans, AgentLinkSpan},
-        model::AgentState,
+        model::{AgentOutcome, AgentState},
         note::frontmatter_mapping,
         store::validate_stem,
     },
@@ -197,19 +197,22 @@ pub(crate) fn waiting_on_line(
     let mut unreadable = false;
     for link in agent_link_spans(line, &notes.folder) {
         match notes.reading(&link) {
-            Reading::Waiting { group, name, since } => {
-                if winner.as_ref().is_none_or(|best| *group <= best.group) {
+            Reading::Run(run) => {
+                if let Some(group) = run.group()
+                    && winner.as_ref().is_none_or(|best| group <= best.group)
+                {
                     winner = Some(WaitingAgent {
-                        group: *group,
-                        name: name
+                        group,
+                        name: run
+                            .name
                             .clone()
                             .unwrap_or_else(|| link.stem().to_owned()),
-                        since: since.clone(),
+                        since: run.since.clone(),
                         link,
                     });
                 }
             }
-            Reading::Settled => {}
+            Reading::NotARun => {}
             Reading::Unreadable => unreadable = true,
         }
     }
@@ -236,19 +239,46 @@ fn is_live_note(bob_dir: &Path, path: &str) -> bool {
         && !is_album_tracks_path_in_vault(bob_dir, relative)
 }
 
-/// What one linked agent note says.
+/// What one agent link leads to.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Reading {
-    Waiting {
-        group: Group,
-        /// `None` when nothing in the name can be printed.
-        name: Option<String>,
-        since: Option<String>,
-    },
-    /// The run does not wait, or the link names no agent note.
-    Settled,
+pub(crate) enum Reading {
+    Run(Run),
+    /// The link names no agent note.
+    NotARun,
     /// Missing, unreadable, or damaged, so its state is unknown.
     Unreadable,
+}
+
+/// The run that one agent note is about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Run {
+    pub(crate) state: AgentState,
+    /// `None` without an outcome that this `bob` knows.
+    pub(crate) outcome: Option<AgentOutcome>,
+    /// A newer run took over.
+    pub(crate) superseded: bool,
+    /// Bryan sent the run back, and the next one has not started yet. Redo
+    /// writes its key without changing the state. The key that an accepted or
+    /// dropped note keeps is spent.
+    pub(crate) redo_pending: bool,
+    /// `None` when nothing in the name can be printed.
+    name: Option<String>,
+    since: Option<String>,
+}
+
+impl Run {
+    /// The group the run waits on Bryan in, if it does.
+    fn group(&self) -> Option<Group> {
+        if self.superseded || self.redo_pending {
+            return None;
+        }
+        match self.state {
+            AgentState::NeedsYou => Some(Group::NeedsYou),
+            AgentState::Failed => Some(Group::Failed),
+            AgentState::Review | AgentState::ReviewThin => Some(Group::Review),
+            _ => None,
+        }
+    }
 }
 
 /// The text of the vault note at a relative path, or `None` when it cannot be
@@ -265,15 +295,18 @@ pub(crate) struct AgentNotes<'a> {
 impl AgentNotes<'static> {
     /// Notes as they are on disk.
     pub(crate) fn new(bob_dir: &Path, folder: &str) -> Self {
-        // Canonical, so the read can refuse symlinks and case variants.
-        let root: Option<PathBuf> = fs::canonicalize(bob_dir).ok();
+        let root = fs::canonicalize(bob_dir).ok();
         Self::reading_with(folder, move |note| {
-            let path = root.as_ref()?.join(note);
-            (fs::canonicalize(&path).ok()? == path)
-                .then(|| fs::read_to_string(&path).ok())
-                .flatten()
+            fs::read_to_string(exact_file(root.as_ref()?, note)?).ok()
         })
     }
+}
+
+/// The file of exactly this vault path, and never of a symlink or of a name
+/// in another case. `root` is the canonical vault root.
+pub(crate) fn exact_file(root: &Path, note: &Path) -> Option<PathBuf> {
+    let path = root.join(note);
+    (fs::canonicalize(&path).ok()? == path).then_some(path)
 }
 
 impl<'a> AgentNotes<'a> {
@@ -290,14 +323,14 @@ impl<'a> AgentNotes<'a> {
         }
     }
 
-    fn reading(&mut self, link: &AgentLinkSpan) -> &Reading {
+    pub(crate) fn reading(&mut self, link: &AgentLinkSpan) -> &Reading {
         let note = link.note_path();
         if !self.readings.contains_key(note) {
             let reading = if self.is_agent_note(note) {
                 (self.read)(Path::new(&format!("{note}.md")))
                     .map_or(Reading::Unreadable, |text| read_run(&text))
             } else {
-                Reading::Settled
+                Reading::NotARun
             };
             self.readings.insert(note.to_owned(), reading);
         }
@@ -318,7 +351,7 @@ impl<'a> AgentNotes<'a> {
     }
 }
 
-/// Whether the run in `text` waits on Bryan, from its frontmatter alone.
+/// The run in `text`, from its frontmatter alone.
 ///
 /// The damage rule is the agent chip's, not [`parse_note`]'s: evidence must
 /// be present, and damaged body markers are not an obstacle. A state this
@@ -339,25 +372,14 @@ fn read_run(text: &str) -> Reading {
     ) else {
         return Reading::Unreadable;
     };
-    if facts.get("next").is_some_and(names_successor) {
-        return Reading::Settled;
-    }
-    let group = match state {
-        AgentState::NeedsYou => Group::NeedsYou,
-        AgentState::Failed => Group::Failed,
-        AgentState::Review | AgentState::ReviewThin => Group::Review,
-        _ => return Reading::Settled,
-    };
-    // Redo writes this key on a returned run without changing its state:
-    // Bryan has answered, and the next generation has not started yet.
-    if group != Group::NeedsYou && !word("change_request").is_empty() {
-        return Reading::Settled;
-    }
-    Reading::Waiting {
-        group,
+    Reading::Run(Run {
+        state,
+        outcome: AgentOutcome::parse(&word("outcome").to_lowercase()),
+        superseded: facts.get("next").is_some_and(names_successor),
+        redo_pending: state.takes_redo() && !word("change_request").is_empty(),
         name: printable_name(&word("agent")),
         since: Some(word("state_since")).filter(|since| !since.is_empty()),
-    }
+    })
 }
 
 /// An agent's name on one line, without characters that steer a terminal.
@@ -554,8 +576,8 @@ mod tests {
             format!("---\nagent: a\nrun: r\n{extra}\n---\n# Body\n")
         };
         let group = |text: &str| match read_run(text) {
-            Reading::Waiting { group, .. } => Ok(Some(group)),
-            Reading::Settled => Ok(None),
+            Reading::Run(run) => Ok(run.group()),
+            Reading::NotARun => Ok(None),
             Reading::Unreadable => Err("unreadable"),
         };
         for (extra, expected) in [
@@ -642,10 +664,7 @@ mod tests {
             assert!(
                 matches!(
                     reading(target),
-                    Reading::Waiting {
-                        group: Group::Review,
-                        ..
-                    }
+                    Reading::Run(run) if run.group() == Some(Group::Review)
                 ),
                 "{target}"
             );
@@ -661,7 +680,7 @@ mod tests {
             "bots/2026/x/real",
             "bots/2026/../2026/real",
         ] {
-            assert_eq!(reading(target), Reading::Settled, "{target}");
+            assert_eq!(reading(target), Reading::NotARun, "{target}");
         }
     }
 

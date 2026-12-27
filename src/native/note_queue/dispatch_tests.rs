@@ -16,7 +16,11 @@ use super::{
     },
     *,
 };
-use crate::native::agents::requests::{scan_requests, Notes};
+use crate::native::agents::{
+    requests::{request_for_task, scan_requests, Notes},
+    waits::WaitRule,
+};
+use crate::native::config::relations::parse_relations_config;
 
 const BED: &str = "- [ ] #task Weed a bed #agent";
 const ONE: &str = "6f1c2d3e-4b5a-4c6d-8e9f-0a1b2c3d4e5f";
@@ -457,6 +461,7 @@ fn is_spoken_for(claim: &Queued) {
         let scan = scan_requests(
             Notes::with(&vault.root, Some(&projection)),
             "agents",
+            &WaitRule::default(),
         )
         .unwrap();
         let mut titles = scan
@@ -469,4 +474,37 @@ fn is_spoken_for(claim: &Queued) {
         let is_edited = what.starts_with("edited");
         assert_eq!(scan.warnings.is_empty(), is_edited, "{what}");
     }
+}
+
+/// Until the queued claim is in the note, its agent is known from the queue
+/// alone. The task that starts after it must not start in the meantime.
+#[test]
+fn a_queued_claim_holds_the_task_that_starts_after_it() {
+    let vault = garden(&format!("{BED} ^weed-bed\n"));
+    vault.put(
+        "shed.md",
+        "- [ ] #task Sharpen the hoe #agent ^hoe\n\
+         \t- 🪢 **LINKS:** starts after [[garden#^weed-bed]]\n",
+    );
+    let relations = "relations:\n  agent_wait_labels: [starts after]\n";
+    let relations =
+        parse_relations_config(relations, Path::new("/config.yml")).unwrap();
+    let rule = WaitRule::from_config(&relations).unwrap();
+    let reason = |projection: Option<&Projection>| {
+        let notes = Notes::with(&vault.root, projection);
+        let (request, _) =
+            request_for_task(notes, "agents", &rule, "shed:hoe").unwrap();
+        json!(request.waits_for)[0]["reason"].clone()
+    };
+    assert_eq!(reason(None), "agent_requested");
+
+    let note = agent_note(ONE).replace("state:", "evidence: 0\nstate:");
+    vault.put(AGENT_NOTE, &note);
+    vault.append(&[Queued {
+        after: Vec::new(),
+        ..claim()
+    }]);
+    let projection = Projection::read(&vault.root, &vault.env).unwrap();
+    assert_eq!(reason(None), "agent_requested");
+    assert_eq!(reason(Some(&projection)), "agent_active");
 }

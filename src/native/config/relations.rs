@@ -8,6 +8,9 @@ use crate::native::{
     task_relations::label::normalize_relation_label,
 };
 
+/// The config key of the labels that hold an agent.
+pub(crate) const AGENT_WAIT_LIST: &str = "agent_wait_labels";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CancelLabel {
     pub(crate) key: String,
@@ -56,6 +59,12 @@ pub(crate) struct RelationsConfig {
     pub(crate) complete_labels: Vec<CompleteLabel>,
     pub(crate) merge_labels: Vec<CancelLabel>,
     pub(crate) successor_labels: Vec<CancelLabel>,
+    /// Labels that hold their source's agent until the target's work lands
+    /// (`docs/task-relations.md` §24). May overlap `successor_labels`.
+    pub(crate) agent_wait_labels: Vec<CancelLabel>,
+    /// The first problem in `agent_wait_labels`. A list that lost an entry
+    /// would launch an agent early, so whoever launches must stop instead.
+    pub(crate) agent_wait_error: Option<String>,
     pub(crate) warnings: Vec<String>,
 }
 
@@ -68,6 +77,8 @@ impl Default for RelationsConfig {
             complete_labels: Vec::new(),
             merge_labels: Vec::new(),
             successor_labels: Vec::new(),
+            agent_wait_labels: Vec::new(),
+            agent_wait_error: None,
             warnings: Vec::new(),
         }
     }
@@ -258,6 +269,7 @@ pub(crate) fn parse_relations_config(
     let complete_key = Value::String("complete_labels".to_string());
     let merge_key = Value::String("merge_labels".to_string());
     let successor_key = Value::String("successor_labels".to_string());
+    let agent_wait_key = Value::String(AGENT_WAIT_LIST.to_string());
     let mut warnings = Vec::new();
     let linked_from_lines = match mapping.get(&key) {
         None | Some(Value::Null) => true,
@@ -313,7 +325,17 @@ pub(crate) fn parse_relations_config(
         false,
         &mut warnings,
     );
-    // One effect per normalized key across all four configured lists.
+    let mut wait_warnings = Vec::new();
+    let mut agent_wait_labels = parse_effect_labels(
+        mapping.get(&agent_wait_key),
+        &path_display.to_string(),
+        AGENT_WAIT_LIST,
+        "holding",
+        false,
+        &mut wait_warnings,
+    );
+    // One effect per normalized key across the configured lists. Only a
+    // successor label may hold an agent too.
     let (overlap_keys, mut overlap_warnings) =
         crate::native::task_merge::overlapping_effect_keys(
             &path_display.to_string(),
@@ -346,16 +368,34 @@ pub(crate) fn parse_relations_config(
                         .map(|label| (label.key.clone(), label.name.clone()))
                         .collect::<Vec<_>>(),
                 ),
+                (
+                    AGENT_WAIT_LIST,
+                    agent_wait_labels
+                        .iter()
+                        .map(|label| (label.key.clone(), label.name.clone()))
+                        .collect::<Vec<_>>(),
+                ),
             ],
         );
-    // The helper visits keys in first-use order across the three
-    // lists, which matches the legacy iteration sequence.
+    let agent_wait_error = wait_warnings
+        .iter()
+        .chain(&overlap_warnings)
+        .find(|warning| warning.contains(AGENT_WAIT_LIST))
+        // Every warning ends in what the other commands do about it.
+        .map(|warning| {
+            warning.rsplit_once("; ").map_or(&**warning, |(why, _)| why)
+        })
+        .map(str::to_owned);
+    warnings.append(&mut wait_warnings);
+    // The helper visits keys in first-use order across the lists, which
+    // matches the legacy iteration sequence.
     warnings.append(&mut overlap_warnings);
     if !overlap_keys.is_empty() {
         cancel_labels.retain(|label| !overlap_keys.contains(&label.key));
         complete_labels.retain(|label| !overlap_keys.contains(&label.key));
         merge_labels.retain(|label| !overlap_keys.contains(&label.key));
         successor_labels.retain(|label| !overlap_keys.contains(&label.key));
+        agent_wait_labels.retain(|label| !overlap_keys.contains(&label.key));
     }
     Ok(RelationsConfig {
         linked_from_lines,
@@ -364,6 +404,8 @@ pub(crate) fn parse_relations_config(
         complete_labels,
         merge_labels,
         successor_labels,
+        agent_wait_labels,
+        agent_wait_error,
         warnings,
     })
 }
@@ -838,6 +880,91 @@ mod tests {
         assert!(!parsed.is_complete_label("superseded by"));
         assert!(!parsed.is_cancel_label("duplicate of"));
         assert!(!parsed.is_cancel_label("superseded by"));
+    }
+
+    fn waits(lists: &str) -> RelationsConfig {
+        parse_relations_config(
+            &format!("relations:\n{lists}"),
+            Path::new("/config.yml"),
+        )
+        .expect("a wrong list is only a warning")
+    }
+
+    fn names(labels: &[CancelLabel]) -> Vec<&str> {
+        labels.iter().map(|label| &*label.name).collect()
+    }
+
+    #[test]
+    fn a_successor_label_may_hold_an_agent_too() {
+        let parsed = waits(
+            "  successor_labels: [starts after]\n  \
+             agent_wait_labels: [' Starts  After: ', waits for, waits for]\n",
+        );
+        assert_eq!(
+            names(&parsed.agent_wait_labels),
+            ["Starts After", "waits for"]
+        );
+        assert_eq!(names(&parsed.successor_labels), ["starts after"]);
+        assert_eq!(parsed.agent_wait_error, None);
+        assert!(parsed.warnings.is_empty(), "{:?}", parsed.warnings);
+        assert_eq!(
+            parsed.label_effect("starts after"),
+            Some(LabelEffect::Successor)
+        );
+    }
+
+    #[test]
+    fn a_list_without_agent_wait_labels_has_no_error() {
+        for lists in [
+            "  cancel_labels: []\n",
+            "  agent_wait_labels: null\n",
+            "  agent_wait_labels: []\n",
+            // Another list's mistake launches nothing early.
+            "  cancel_labels: 7\n  agent_wait_labels: [starts after]\n",
+            "  cancel_labels: [a]\n  complete_labels: [a]\n",
+        ] {
+            assert_eq!(waits(lists).agent_wait_error, None, "{lists}");
+        }
+    }
+
+    #[test]
+    fn a_wait_label_that_is_lost_is_an_error() {
+        for (lists, error) in [
+            ("  agent_wait_labels: starts after\n", "agent_wait_labels"),
+            ("  agent_wait_labels: [starts after, 7]\n", "entry 2"),
+            (
+                "  agent_wait_labels: [starts after]\n  \
+                 cancel_labels: [starts after]\n",
+                "relations: “starts after” is in agent_wait_labels and also \
+                 in cancel_labels in /config.yml",
+            ),
+            (
+                "  agent_wait_labels: [starts after]\n  \
+                 successor_labels: [starts after]\n  \
+                 merge_labels: [starts after]\n",
+                "relations: “starts after” is in agent_wait_labels and also \
+                 in successor_labels, merge_labels in /config.yml",
+            ),
+        ] {
+            let parsed = waits(lists);
+            let found = parsed.agent_wait_error.as_deref().unwrap_or_default();
+            assert!(found.contains(error), "{lists}: {found}");
+            assert!(!found.contains("; "), "{lists}: {found}");
+            assert_eq!(parsed.warnings.len(), 1, "{:?}", parsed.warnings);
+            assert!(parsed.warnings[0].contains(found), "{found}");
+        }
+    }
+
+    #[test]
+    fn a_wait_label_in_a_third_list_loses_every_effect() {
+        let parsed = waits(
+            "  agent_wait_labels: [starts after, waits for]\n  \
+             successor_labels: [starts after]\n  \
+             complete_labels: [starts after]\n",
+        );
+        assert_eq!(names(&parsed.agent_wait_labels), ["waits for"]);
+        assert!(parsed.successor_labels.is_empty());
+        assert!(parsed.complete_labels.is_empty());
     }
 
     #[test]

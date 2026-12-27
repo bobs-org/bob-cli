@@ -8,6 +8,7 @@ use std::{collections::HashSet, ffi::OsStr, fs, path::PathBuf};
 
 use chrono::NaiveDateTime;
 
+use super::waits::WaitRule;
 use super::{
     bind::{agent_name, plan_bind, BindInput, BindPlan, EXIT_STALE_DIGEST},
     bind_cli::install,
@@ -102,7 +103,7 @@ impl Fixture {
     }
 
     fn digest(&self, locator: &str) -> String {
-        request_for_task(&self.root(), "agents", locator)
+        request_for_task(&self.root(), "agents", &WaitRule::default(), locator)
             .expect("request")
             .0
             .digest
@@ -262,9 +263,13 @@ fn recurring_agent_anchor_avoids_the_archived_occurrence() {
         "done/work_done.md",
         "- [x] #task Earlier ^sort-garage-shelves-20261220\n",
     );
-    let key = super::requests::scan_requests(&vault.root(), "agents")
-        .unwrap()
-        .requests[0]
+    let key = super::requests::scan_requests(
+        &vault.root(),
+        "agents",
+        &WaitRule::default(),
+    )
+    .unwrap()
+    .requests[0]
         .locator
         .clone();
     let plan = vault.bind(&input(&key, "k3", "r1"));
@@ -278,9 +283,13 @@ fn a_task_without_a_block_id_gets_one_minted_from_its_title() {
         "work.md",
         "- [ ] #task Sort the garage shelves #agent [due:: 2026-12-20]\n",
     );
-    let key = super::requests::scan_requests(&vault.root(), "agents")
-        .expect("scan")
-        .requests[0]
+    let key = super::requests::scan_requests(
+        &vault.root(),
+        "agents",
+        &WaitRule::default(),
+    )
+    .expect("scan")
+    .requests[0]
         .locator
         .clone();
     let plan = vault.bind(&input(&key, "k3", "r1"));
@@ -647,12 +656,16 @@ fn bind_preserves_task_sase_blocks_when_consuming_agent_tag_and_minting_id() {
         "  ```\n",
     );
     vault.write("work.md", note);
-    let request = super::requests::scan_requests(&vault.root(), "agents")
-        .expect("scan request")
-        .requests
-        .into_iter()
-        .next()
-        .expect("one request");
+    let request = super::requests::scan_requests(
+        &vault.root(),
+        "agents",
+        &WaitRule::default(),
+    )
+    .expect("scan request")
+    .requests
+    .into_iter()
+    .next()
+    .expect("one request");
     let plan = vault.bind(&input(&request.locator, "bob-cli-k3", "r1"));
     assert!(plan.report.changed);
     let updated = vault.read("work.md");

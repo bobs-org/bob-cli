@@ -3,6 +3,7 @@
 
 use serde_json::{json, Value};
 
+use super::waits::WaitRule;
 use super::{
     requests::{request_for_task, scan_requests, Request},
     requests_tests::Fixture,
@@ -48,9 +49,14 @@ fn texts(request: &Request) -> Vec<(&str, Vec<&str>)> {
 }
 
 fn warnings(vault: &Fixture, locator: &str) -> Vec<String> {
-    request_for_task(&vault.dir.path().join("vault"), "agents", locator)
-        .expect("one task")
-        .1
+    request_for_task(
+        &vault.dir.path().join("vault"),
+        "agents",
+        &WaitRule::default(),
+        locator,
+    )
+    .expect("one task")
+    .1
 }
 
 #[test]
@@ -89,8 +95,12 @@ fn a_task_gets_the_instructions_of_every_area_and_project_above_it() {
     }
 
     // The list reports what a targeted lookup does.
-    let scan =
-        scan_requests(&vault.dir.path().join("vault"), "agents").expect("scan");
+    let scan = scan_requests(
+        &vault.dir.path().join("vault"),
+        "agents",
+        &WaitRule::default(),
+    )
+    .expect("scan");
     assert_eq!(scan.requests.len(), 5);
     for request in &scan.requests {
         assert_eq!(request, &vault.one(&request.locator));
@@ -211,8 +221,12 @@ fn other_kinds_of_note_are_walked_through_with_one_warning() {
         "---\nparent: \"[[dev]]\"\nagent_instructions:\n---\n\
          - [ ] #task Blank #agent ^one\n",
     );
-    let scan =
-        scan_requests(&vault.dir.path().join("vault"), "agents").expect("scan");
+    let scan = scan_requests(
+        &vault.dir.path().join("vault"),
+        "agents",
+        &WaitRule::default(),
+    )
+    .expect("scan");
     let request = scan
         .requests
         .iter()

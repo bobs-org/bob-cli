@@ -204,9 +204,12 @@ fn new_task_creates_inert_draft_or_armed_task_with_zone3_recipe() {
         )
     );
     // Inert draft never appears in bob agents requests.
-    let reqs_draft =
-        crate::native::agents::requests::scan_requests(&vault, "agents")
-            .expect("scan requests");
+    let reqs_draft = crate::native::agents::requests::scan_requests(
+        &vault,
+        "agents",
+        &crate::native::agents::waits::WaitRule::default(),
+    )
+    .expect("scan requests");
     assert!(reqs_draft.requests.is_empty());
 
     // 2. Armed new task with %o:agent %sase: #plan.
@@ -229,9 +232,12 @@ fn new_task_creates_inert_draft_or_armed_task_with_zone3_recipe() {
             "\t```\n",
         )
     );
-    let reqs_armed =
-        crate::native::agents::requests::scan_requests(&vault, "agents")
-            .expect("scan requests");
+    let reqs_armed = crate::native::agents::requests::scan_requests(
+        &vault,
+        "agents",
+        &crate::native::agents::waits::WaitRule::default(),
+    )
+    .expect("scan requests");
     assert_eq!(reqs_armed.requests.len(), 1);
     assert!(reqs_armed.requests[0].eligible);
     assert_eq!(reqs_armed.requests[0].sase_block.state, "present");

@@ -19,7 +19,7 @@ use std::{
 use super::{
     super::{
         capture_pomodoros,
-        config::relations::CancelLabel,
+        config::relations::{CancelLabel, AGENT_WAIT_LIST},
         dependent_moves::{
             absorb_plain_links_between, dependent_waits_on,
             find_open_dependents, plan_dependent_moves, remove_blocks_entry,
@@ -1324,7 +1324,8 @@ pub(crate) fn apply_retirement(
 
 /// The shared overlap-removal rule for MG19, operating on named
 /// normalized effect lists. Every key present in more than one list is
-/// dropped from all of them with exactly one warning per key.
+/// dropped from all of them with exactly one warning per key. Only
+/// `successor_labels` and `agent_wait_labels` may share one.
 ///
 /// Three-list callers (the relations parser) keep their byte-identical
 /// warnings; a fourth `merge_labels` list adds the merge-aware copy.
@@ -1351,7 +1352,11 @@ pub(crate) fn overlapping_effect_keys(
     let mut warnings = Vec::new();
     for key in order {
         let holders = membership.get(&key).cloned().unwrap_or_default();
-        if holders.len() <= 1 {
+        // A label may offer its source to Bryan and hold its agent too.
+        let offers_and_holds = holders.len() == 2
+            && holders.contains("successor_labels")
+            && holders.contains(AGENT_WAIT_LIST);
+        if holders.len() <= 1 || offers_and_holds {
             continue;
         }
         drop_keys.insert(key.clone());
@@ -1360,7 +1365,20 @@ pub(crate) fn overlapping_effect_keys(
         let only_cancel_complete = holders.len() == 2
             && holders.contains("cancel_labels")
             && holders.contains("complete_labels");
-        if has_merge {
+        if holders.contains(AGENT_WAIT_LIST) {
+            let others = lists
+                .iter()
+                .map(|(list_name, _)| *list_name)
+                .filter(|list_name| {
+                    *list_name != AGENT_WAIT_LIST
+                        && holders.contains(*list_name)
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            warnings.push(format!(
+                "relations: “{name}” is in {AGENT_WAIT_LIST} and also in {others} in {path_display}; it has no effect"
+            ));
+        } else if has_merge {
             warnings.push(format!(
                 "relations: “{name}” is in merge_labels and another effect list in {path_display}; it has no effect"
             ));

@@ -24,6 +24,7 @@ mod notes;
 mod parts;
 mod rows;
 mod targets;
+mod waits;
 
 use std::{
     cell::OnceCell,
@@ -69,7 +70,10 @@ use crate::native::{
     vault_links::{LinkResolution, NoteIndex, VaultLinkResolver},
 };
 
-use super::ownership::{MachineOwnership, MachineRouting};
+use super::{
+    ownership::{MachineOwnership, MachineRouting},
+    waits::{Wait, WaitRule, Waits},
+};
 
 /// Length of the hex block digest. The dispatch loop keys requests as
 /// `bob:req:<digest>`, so the digest is wider than a line ref's 8 hex.
@@ -120,7 +124,7 @@ static MARKDOWN_IMAGE_RE: LazyLock<Regex> = LazyLock::new(|| {
 
 // ------------------------------------------------------------------ model
 
-/// One request record (`schema_version: 3`).
+/// One request record (`schema_version: 3`, or 4 with [`Self::waits_for`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct Request {
     /// The stable task key: `path#^block-id`, or `path@hex8[~N]` for a task
@@ -168,6 +172,10 @@ pub(crate) struct Request {
     /// How far a question task's answer has come; null for any other task.
     /// Never the answer's text.
     pub(crate) question: Option<RequestQuestion>,
+    /// The tasks whose work has to land before this one's agent may start.
+    /// `None`, and no key, while no label holds an agent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) waits_for: Option<Vec<Wait>>,
     /// Something in this record is only queued for the note so far. Every
     /// line number is then where the line is, or will be, in the file.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -715,6 +723,8 @@ struct Vault<'a> {
     /// The `questions:` rules; the inner `None` means they are off. Loaded
     /// lazily.
     questions: Option<Option<QuestionLookup>>,
+    /// `None` while no label holds an agent.
+    waits: Option<Waits<'a>>,
     warnings: Vec<String>,
 }
 
@@ -792,6 +802,7 @@ impl<'a> Vault<'a> {
             instructions: HashMap::new(),
             file_index: None,
             questions: None,
+            waits: None,
             warnings: Vec::new(),
         }
     }
@@ -955,6 +966,7 @@ fn note_lines(contents: &str) -> Vec<&str> {
 pub(crate) fn scan_requests<'a>(
     notes: impl Into<Notes<'a>>,
     agents_folder: &str,
+    rule: &WaitRule,
 ) -> Result<RequestScan, RequestError> {
     let notes = notes.into();
     let root = notes.root();
@@ -963,7 +975,8 @@ pub(crate) fn scan_requests<'a>(
     let routing = MachineRouting::load()
         .map_err(|error| RequestError::refused(error.code, error.message))?;
     let mut vault =
-        Vault::new(notes, &settings, agents_folder, &paths, routing);
+        Vault::new(notes, &settings, agents_folder, &paths, routing)
+            .holding(rule);
     let facts = vault.load_facts(&paths);
     let mut requests = Vec::new();
     for (relative, fact) in &facts {
@@ -1010,9 +1023,11 @@ enum Reach {
 pub(crate) fn request_for_task<'a>(
     notes: impl Into<Notes<'a>>,
     agents_folder: &str,
+    rule: &WaitRule,
     locator: &str,
 ) -> Result<(Request, Vec<String>), RequestError> {
-    located_request(notes.into(), agents_folder, locator, Reach::Archive, false)
+    let notes = notes.into();
+    located_request(notes, agents_folder, rule, locator, Reach::Archive, false)
         .map(|(request, _, warnings)| (request, warnings))
 }
 
@@ -1020,9 +1035,10 @@ pub(crate) fn request_for_task<'a>(
 fn live_request_for_task(
     notes: Notes<'_>,
     agents_folder: &str,
+    rule: &WaitRule,
     locator: &str,
 ) -> Result<(Request, Vec<String>), RequestError> {
-    located_request(notes, agents_folder, locator, Reach::Live, false)
+    located_request(notes, agents_folder, rule, locator, Reach::Live, false)
         .map(|(request, _, warnings)| (request, warnings))
 }
 
@@ -1031,14 +1047,17 @@ fn live_request_for_task(
 pub(crate) fn request_with_mail<'a>(
     notes: impl Into<Notes<'a>>,
     agents_folder: &str,
+    rule: &WaitRule,
     locator: &str,
 ) -> Result<(Request, Vec<MailEntry>, Vec<String>), RequestError> {
-    located_request(notes.into(), agents_folder, locator, Reach::Archive, true)
+    let notes = notes.into();
+    located_request(notes, agents_folder, rule, locator, Reach::Archive, true)
 }
 
 fn located_request(
     notes: Notes<'_>,
     agents_folder: &str,
+    rule: &WaitRule,
     locator: &str,
     reach: Reach,
     with_mail: bool,
@@ -1050,7 +1069,8 @@ fn located_request(
     let routing = MachineRouting::load()
         .map_err(|error| RequestError::refused(error.code, error.message))?;
     let mut vault =
-        Vault::new(notes, &settings, agents_folder, &paths, routing);
+        Vault::new(notes, &settings, agents_folder, &paths, routing)
+            .holding(rule);
     let found = match reach {
         Reach::Live => vault.note_index.resolve_detailed(None, parsed.note()),
         Reach::Archive => vault.resolve_note(None, parsed.note())?,
@@ -1406,6 +1426,7 @@ fn normalize_note_arg(raw: &str) -> Result<String, RequestError> {
 pub(crate) fn request_for_note_line<'a>(
     notes: impl Into<Notes<'a>>,
     agents_folder: &str,
+    rule: &WaitRule,
     note_raw: &str,
     line: usize,
 ) -> Result<(Request, Vec<String>), RequestError> {
@@ -1417,7 +1438,8 @@ pub(crate) fn request_for_note_line<'a>(
     let routing = MachineRouting::load()
         .map_err(|error| RequestError::refused(error.code, error.message))?;
     let mut vault =
-        Vault::new(notes, &settings, agents_folder, &paths, routing);
+        Vault::new(notes, &settings, agents_folder, &paths, routing)
+            .holding(rule);
     let requested_path = root.join(&normalized);
     let root_canon = root.canonicalize().map_err(|error| {
         RequestError::io(format!(
@@ -2053,6 +2075,7 @@ impl Vault<'_> {
             flags,
             agent_links,
             question: self.question(relative, note, task),
+            waits_for: self.waits_for(relative, note, task),
             queued: false,
         };
         self.notes.locate_in_file(relative, &mut request);

@@ -34,6 +34,7 @@ pub(crate) mod requests;
 pub(crate) mod requests_cli;
 pub(crate) mod residence;
 pub(crate) mod store;
+pub(crate) mod waits;
 
 #[cfg(test)]
 mod accept_tests;

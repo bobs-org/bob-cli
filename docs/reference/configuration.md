@@ -5,8 +5,7 @@ description: Configuration file precedence, supported YAML settings, environment
 
 # Bob configuration and environment
 
-Configuration for `bob`. [Obsidian plugin settings](plugins/index.md) are
-validated separately.
+[Obsidian plugin settings](plugins/index.md) are validated separately.
 
 ## Configuration file
 
@@ -51,7 +50,7 @@ types:
 ```
 
 Missing files use optional-section defaults. `%p<N>` and `bob task reroll`
-report a setup error when the `priority` property is absent.
+fail without the `priority` property.
 
 ## Supported keys
 
@@ -61,7 +60,7 @@ report a setup error when the `priority` property is absent.
 | --- | --- | --- |
 | `timezone` | Valid IANA name such as `America/New_York` | Sets the clock, daily note, and stamps. Unset uses host time and skips automatic snooze sweeps. Invalid names fail. |
 
-A valid `BOB_NOW` takes precedence over `DATE`, which overrides the live clock.
+A valid `BOB_NOW` overrides `DATE`, which overrides the live clock.
 Offset-free values use Bob's timezone; RFC 3339 `BOB_NOW` values preserve the instant.
 Created/captured stamps share that zone. Custom `DATE` commands use its `TZ`.
 See [Plan](../plan.md).
@@ -223,7 +222,7 @@ See [plan configuration contract](../plan.md#config) and
 | Key | Type and range | Default | Effect |
 | --- | --- | --- | --- |
 | `archive.keep_days` | Integer, 1–3650 | `7` | Calendar-day window in which closures may be kept. |
-| `archive.keep_max` | Integer, 1–999 | `10` | Maximum recent roots per note, overridden by `archive_keep: N` or `archive_keep: off`. |
+| `archive.keep_max` | Integer, 1–999 | `10` | Recent roots per note, overridden by `archive_keep: N` or `archive_keep: off`. |
 
 Invalid archive settings fail `bob task archive` and its nightly step before
 planning. See [archive contract](../task-archive.md#command).
@@ -232,7 +231,7 @@ planning. See [archive contract](../task-archive.md#command).
 
 | Key | Type | Default | Effect |
 | --- | --- | --- | --- |
-| `types` | Mapping from task type name to palette slot, `auto`, or empty | Unset | Declares the task types and their colors. |
+| `types` | Mapping from task type name to palette slot, `auto`, or empty | Unset | Declares task types and colors. |
 
 Quote numeric and boolean names. Values are palette slots (`blue`, `orange`,
 `aqua`, `yellow`, `magenta`, `green`, `violet`, `red`), `auto`, or null (case-insensitive);
@@ -259,7 +258,7 @@ Omitted or null disables questions. `bob types list` and captures reading types 
 
 | Key | Type | Default | Effect |
 | --- | --- | --- | --- |
-| `dependencies.blocks_lines` | Boolean | `true` | Display of generated BLOCKS mirror lines for open dependents. |
+| `dependencies.blocks_lines` | Boolean | `true` | Show generated BLOCKS lines for open dependents. |
 
 See [task dependency links](../task-dependencies.md#14-blocks-lines).
 
@@ -268,23 +267,25 @@ See [task dependency links](../task-dependencies.md#14-blocks-lines).
 | Key | Type | Default | Effect |
 | --- | --- | --- | --- |
 | `relations.linked_from_lines` | Boolean | `true` | Write `🪢 LINKED FROM` mirrors; `false` removes writable mirrors, suppresses mints, and disables plain-link folding. |
-| `relations.linked_from_mentions` | Boolean | `true` | Write inert [(💬 mentions)](../task-relations.md#19-text-mentions); `false` removes writable mention entries and mints nothing. |
+| `relations.linked_from_mentions` | Boolean | `true` | Write inert [(💬 mentions)](../task-relations.md#19-text-mentions); `false` removes writable entries and mints none. |
 | `relations.cancel_labels` | Label list | `[]` | [Cancel the source](../task-relations.md#17-cancel-labels) on commit. |
 | `relations.complete_labels` | Label list | `[]` | [Complete the source](../task-relations.md#18-complete-labels) on commit. |
-| `relations.successor_labels` | Label list | `[]` | With `plan.link_unblocked`, [offer eligible sources](../task-relations.md#20-successor-labels) when Bob parks or completes the target. Later links make no offer. |
-| `relations.merge_labels` | Label list | `[]` | [Merge the open source](../task-relations.md#21-merge-labels) on commit. Explicit task and drawer merges use the first label or, for an empty list, `merged into`. |
+| `relations.successor_labels` | Label list | `[]` | With `plan.link_unblocked`, [offer sources](../task-relations.md#20-successor-labels) when Bob parks or completes the target. Later links make no offer. |
+| `relations.agent_wait_labels` | Label list | `[]` | [Hold the source's agent](../task-relations.md#24-agent-wait-labels) until the target lands. |
+| `relations.merge_labels` | Label list | `[]` | [Merge the open source](../task-relations.md#21-merge-labels) on commit. Explicit merges use the first label, default `merged into`. |
 
 Invalid `linked_from_*` values [warn](../task-relations.md#12-kill-switch-outputs-and-warnings)
-and default to `true`. Parking removes the last Today link and leaves `[/]` unchanged.
+and default to `true`. Parked means `[/]` without a Today link.
 
-Matching ignores case, spacing and a trailing colon. Missing or `null` lists
-are empty. Other non-lists warn and disable that list. Bob skips invalid
-entries, combines duplicates and drops shared keys with a warning.
+Matching ignores case, spacing and a trailing colon. Missing or `null` means
+empty; other non-lists do too, and warn. Bob skips invalid entries, combines
+duplicates and drops shared keys with a warning. Only successor and agent wait
+labels may overlap. Bad wait labels stop `bob agents requests`.
 `recurred from`/`recurred to` are reserved. `||` hides suggestions but keeps effects.
 
 Cancel and complete also accept `{label, dependents: free|move}`
 ([§23](../task-relations.md#23-moving-dependents)); invalid mappings skip whole.
-Merge moves dependents without `dependents`.
+Merge always moves dependents.
 
 ### `recur`
 

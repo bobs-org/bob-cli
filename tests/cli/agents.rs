@@ -1418,6 +1418,225 @@ fn requests_is_empty_without_tagged_tasks() {
     assert!(stdout(&output).starts_with("No agent requests"));
 }
 
+const WAITS_NOTE: &str = "\
+- [/] #task Fix the parser [[agents/2026/k1|🤖 k1]] ^fix
+- [x] #task Fix the lexer ^lex
+- [ ] #task Write the docs #agent ^docs
+\t- 🪢 **LINKS:** starts after [[#^fix]] • starts after [[#^lex]]
+- [ ] #task Write the post #agent ^post
+";
+const WAITS_CONFIG: &str = "\
+agents: {writer: bob-image-test}
+relations:
+  successor_labels: [starts after]
+  agent_wait_labels: [starts after]
+";
+
+fn waits_vault(tag: &str) -> TempDir {
+    let vault = TempDir::new(&format!("bob-cli-agents-waits-{tag}"));
+    write_note(vault.path(), "work.md", WAITS_NOTE);
+    write_note(
+        vault.path(),
+        "agents/2026/k1.md",
+        "---\nagent: k1\nrun: run-k1\nstate: failed\nevidence: 0\n---\n",
+    );
+    vault
+}
+
+/// The parser's agent failed, and the lexer is checked off.
+fn waits_for_docs() -> Value {
+    serde_json::json!([
+        {
+            "label": "starts after",
+            "state": "needs_you",
+            "reason": "agent_failed",
+            "locator": "work.md#^fix",
+            "title": "Fix the parser",
+            "through": [],
+        },
+        {
+            "label": "starts after",
+            "state": "finished",
+            "reason": "task_done",
+            "locator": "work.md#^lex",
+            "title": "Fix the lexer",
+            "through": [],
+        },
+    ])
+}
+
+/// A version 3 answer has the new list and nothing else.
+#[test]
+fn requests_without_a_wait_label_stay_at_version_3() {
+    let vault = waits_vault("off");
+    let list = ["requests", "-f", "json"];
+    let one = ["requests", "-t", "work:docs", "-f", "json"];
+    for config in ["agents: {}\n", "relations: {agent_wait_labels: []}\n"] {
+        for args in [&list[..], &one] {
+            let output = agents_with_config(vault.path(), args, config);
+            assert_success(&output);
+            let value = json(&output);
+            assert_eq!(value["schema_version"], 3);
+            assert_eq!(value["agent_wait_labels"], serde_json::json!([]));
+            assert!(!stdout(&output).contains("waits_for"));
+        }
+        let output = agents_with_config(vault.path(), &["requests"], config);
+        assert_success(&output);
+        assert!(!stdout(&output).contains('⧗'), "{}", stdout(&output));
+    }
+}
+
+#[test]
+fn requests_with_a_wait_label_say_what_each_task_waits_for() {
+    let vault = waits_vault("on");
+    let run = |args: &[&str]| {
+        let output = agents_with_config(vault.path(), args, WAITS_CONFIG);
+        assert_success(&output);
+        output
+    };
+    let value = json(&run(&["requests", "-f", "json"]));
+    assert_eq!(value["schema_version"], 4);
+    assert_eq!(
+        value["agent_wait_labels"],
+        serde_json::json!(["starts after"])
+    );
+    // Waiting changes neither what is eligible nor the digests.
+    assert_eq!(value["count"], 2);
+    assert_eq!(value["eligible"], 2);
+    let docs = &value["requests"][0];
+    assert_eq!(docs["waits_for"], waits_for_docs());
+    assert_eq!(value["requests"][1]["waits_for"], serde_json::json!([]));
+    let without = json(&agents_with_config(
+        vault.path(),
+        &["requests", "-f", "json"],
+        "agents: {writer: bob-image-test}\n",
+    ));
+    let mut same = docs.clone();
+    same.as_object_mut().unwrap().remove("waits_for");
+    assert_eq!(same, without["requests"][0]);
+
+    for args in [
+        &["requests", "-t", "work:docs", "-f", "json"][..],
+        &["requests", "-t", "work:docs", "-m", "-f", "json"],
+        &["requests", "-n", "work.md", "-l", "3", "-f", "json"],
+    ] {
+        let value = json(&run(args));
+        assert_eq!(value["schema_version"], 4, "{args:?}");
+        assert_eq!(value["request"]["waits_for"], waits_for_docs(), "{args:?}");
+    }
+    let missing = agents_with_config(
+        vault.path(),
+        &["requests", "-t", "work:nope", "-f", "json"],
+        WAITS_CONFIG,
+    );
+    assert_eq!(missing.status.code(), Some(2));
+    assert_eq!(json(&missing)["schema_version"], 4);
+}
+
+#[test]
+fn requests_text_shows_what_holds_a_task() {
+    let vault = waits_vault("text");
+    let run = |args: &[&str]| {
+        let output = agents_with_config(vault.path(), args, WAITS_CONFIG);
+        assert_success(&output);
+        stdout(&output)
+    };
+    let text = run(&["requests"]);
+    assert!(
+        text.contains(
+            "Write the docs  work.md#^docs  ⧗ after “Fix the parser” · \
+             needs you\n"
+        ),
+        "{text}"
+    );
+    assert!(text.contains("Write the post  work.md#^post\n"), "{text}");
+
+    let text = run(&["requests", "-t", "work:docs"]);
+    assert!(
+        text.contains(
+            "Will run on bob-image-test (default machine) after \
+             “Fix the parser” lands\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "Waits for\n  ⧗ starts after “Fix the parser” (work.md#^fix) · \
+             Its agent failed\n"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("Fix the lexer"), "{text}");
+}
+
+/// A read of a file has the same version as the record beside it.
+#[test]
+fn requests_file_reads_say_what_the_task_waits_for() {
+    let vault = waits_vault("files");
+    let note = WAITS_NOTE.replace("the docs", "the docs ![[a.png]]");
+    write_note(vault.path(), "work.md", &note);
+    write_note(vault.path(), "a.png", "synthetic image");
+    let run = |args: &[&str]| {
+        let output = agents_with_config(vault.path(), args, WAITS_CONFIG);
+        assert_success(&output);
+        json(&output)
+    };
+    let one = run(&["requests", "-t", "work:docs", "-f", "json"]);
+    let digest = one["request"]["digest"].as_str().unwrap();
+    for flag in ["-a", "-i"] {
+        let value = run(&[
+            "requests",
+            "-t",
+            "work:docs",
+            "-f",
+            "json",
+            flag,
+            "1",
+            "-e",
+            digest,
+        ]);
+        assert_eq!(value["schema_version"], 4);
+        assert_eq!(value["request"], one["request"]);
+    }
+}
+
+/// Losing an entry would start an agent early, so nothing is answered at all.
+#[test]
+fn requests_refuse_a_wait_list_that_lost_an_entry() {
+    let vault = waits_vault("invalid");
+    for (lists, named) in [
+        ("agent_wait_labels: starts after", "agent_wait_labels"),
+        ("agent_wait_labels: [starts after, 7]", "entry 2"),
+        (
+            "{agent_wait_labels: [starts after], cancel_labels: [starts after]}",
+            "starts after",
+        ),
+    ] {
+        let lists = lists.trim_matches(['{', '}']);
+        let config = format!("relations: {{{lists}}}\n");
+        let run = |args: &[&str]| {
+            agents_with_config(vault.path(), args, &config)
+        };
+        let output = run(&["requests", "-f", "json"]);
+        assert_eq!(output.status.code(), Some(2), "{lists}");
+        let value = json(&output);
+        assert_eq!(value["ok"], false);
+        assert_eq!(value["schema_version"], 3);
+        assert_eq!(value["error"]["code"], "agent_wait_labels_invalid");
+        let message = value["error"]["message"].as_str().unwrap();
+        assert!(message.contains(named), "{message}");
+
+        for args in [&["requests"][..], &["requests", "-t", "work:docs"]] {
+            let output = run(args);
+            assert_eq!(output.status.code(), Some(2), "{lists}");
+            assert!(stderr(&output).contains(named), "{}", stderr(&output));
+            assert_eq!(stdout(&output), "");
+        }
+        // Nothing else depends on the list.
+        assert_success(&run(&["list"]));
+    }
+}
+
 #[test]
 fn requests_help_lists_options_alphabetically_with_short_aliases() {
     let output = bob_command()
@@ -1453,6 +1672,7 @@ fn requests_help_lists_options_alphabetically_with_short_aliases() {
     assert!(help.contains("-a, --attachment-index"), "{help}");
     assert!(help.contains("-i, --image-index"), "{help}");
     assert!(help.contains("-e, --expect"), "{help}");
+    assert!(help.contains("relations.agent_wait_labels"), "{help}");
 }
 
 #[test]
