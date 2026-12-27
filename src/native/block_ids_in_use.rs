@@ -1,5 +1,5 @@
 //! The one "is this block ID taken?" check for writers that carry rows
-//! between places: move, archive, and split.
+//! between places: move, archive, split, and demote.
 //!
 //! An ID is in use when any live row of the note ends in it, ignoring case,
 //! because Obsidian opens `[[note#^QA]]` and `[[note#^qa]]` as one link.
@@ -91,6 +91,28 @@ impl BlockIdsInUse {
             })
             .min_by_key(|(row, _)| row.line)
     }
+}
+
+/// Why rows that share an ID stop a write: a link to it could mean either.
+pub(crate) fn duplicate_message(one: &BlockIdRow, two: &BlockIdRow) -> String {
+    let (first, second) = if one.line < two.line {
+        (one, two)
+    } else {
+        (two, one)
+    };
+    let ids = if first.id == second.id {
+        format!("both end in ^{}", first.id)
+    } else {
+        format!(
+            "end in ^{} and ^{}, the same ID to Obsidian",
+            first.id, second.id
+        )
+    };
+    format!(
+        "Lines {} and {} {ids} — rename one first",
+        first.line + 1,
+        second.line + 1
+    )
 }
 
 /// IDs that have no rows to point at, such as those of a note being built.

@@ -17,29 +17,25 @@ use super::carry::{
 };
 use crate::native::{
     agents,
-    block_ids_in_use::BlockIdsInUse,
+    block_ids_in_use::{duplicate_message, BlockIdsInUse},
     capture::list_item_body,
     capture_block_ids::mint_block_id,
     collect_done::{
-        repair_links_in_note_with, trailing_block_id_in_line,
-        vault_relative_link_target, MovedBlockTarget, MovedBlockTargets,
-    },
-    intentions::{
-        fields::canonical_subject, repair::rewrite_owned_moved_links,
+        trailing_block_id_in_line, vault_relative_link_target,
+        MovedBlockTarget, MovedBlockTargets,
     },
     markdown::MarkdownIndex,
     note_stamp::strip_note_stamp,
     note_tasks::{self, NoteTaskSettings},
-    periods::note::carry_rewrite_digests,
     req_instants::place_req_birth,
     task_children::{self, TaskChildKind},
     task_dependencies::dependency_id,
     task_instants::stamp_birth,
     task_move::{
         transplant::{
-            live_block_ids, rebase_fragment, rename_fragments,
-            repair_moved_fragment, repair_owned_postimages,
-            repair_vault_postimages, RenameRecord, RepairedFile,
+            carry_between_notes, live_block_ids, rebase_fragment,
+            rename_fragments, NoteToNote, OwnedRepairError, RenameRecord,
+            RepairedFile,
         },
         IdCollisionPolicy, VaultSnapshot,
     },
@@ -563,14 +559,40 @@ pub(crate) fn plan_task_split(
         }
     }
 
-    // Links inside the extracted payload keep working after relocation:
-    // explicit references to moved anchors follow them, while pathless
-    // references to stayed anchors are qualified back to the source.
-    // Fragments are body text, never standalone canonical notes.
-    let mut fragment_link_count = 0;
-    let mut fragment_dep_count = 0;
-    let mut repaired_generated = Vec::new();
-    if !destination_is_source {
+    let (postimages, repaired_files, dest_final) = if destination_is_source {
+        let generated: Vec<String> = generated_blocks
+            .iter()
+            .flat_map(|payload| payload.split_inclusive('\n'))
+            .map(str::to_owned)
+            .collect();
+        if owner.kind == OwnerKind::Task {
+            // The moved branches' rows were cleared out of the owner's
+            // block, so its last line moved up by that many rows.
+            let removed: usize = selected
+                .iter()
+                .map(|index| candidates[*index].end - candidates[*index].line)
+                .sum();
+            insert_after_block(
+                &mut source_after,
+                owner.end.saturating_sub(removed),
+                &generated,
+            );
+        } else {
+            insert_tasks_section(&mut source_after, &generated)?;
+        }
+        files.insert(request.owner_path.clone(), source_after.clone());
+        let postimages = files
+            .into_iter()
+            .filter(|(path, contents)| {
+                snapshot.notes.get(path) != Some(contents)
+            })
+            .collect();
+        (postimages, Vec::new(), source_after)
+    } else {
+        // Links inside the extracted payload keep working after relocation:
+        // explicit references to moved anchors follow them, while pathless
+        // references to stayed anchors are qualified back to the source.
+        // Fragments are body text, never standalone canonical notes.
         let source_target =
             vault_relative_link_target(&request.owner_path, "split source")
                 .map_err(|err| error("split_invalid_path", err.to_string()))?;
@@ -582,142 +604,36 @@ pub(crate) fn plan_task_split(
             .filter(|(id, final_id)| id != final_id)
             .map(|(id, final_id)| (id.clone(), final_id.clone()))
             .collect();
-        for payload in &generated_blocks {
-            let repaired = repair_moved_fragment(
-                payload,
-                &request.owner_path,
-                &source_target,
-                &note_index,
-                &moved_targets,
-                &stayed_ids,
-                &renamed,
-            );
-            fragment_link_count += repaired.link_count;
-            fragment_dep_count += repaired.dependency_count;
-            repaired_generated.extend(
-                repaired.contents.split_inclusive('\n').map(str::to_owned),
-            );
-        }
-    } else {
-        for payload in &generated_blocks {
-            repaired_generated
-                .extend(payload.split_inclusive('\n').map(str::to_owned));
-        }
-    }
-
-    let (postimages, repaired_files, dest_final) = if destination_is_source {
-        if owner.kind == OwnerKind::Task {
-            // The moved branches' rows were cleared out of the owner's
-            // block, so its last line moved up by that many rows.
-            let removed: usize = selected
-                .iter()
-                .map(|index| candidates[*index].end - candidates[*index].line)
-                .sum();
-            insert_after_block(
-                &mut source_after,
-                owner.end.saturating_sub(removed),
-                &repaired_generated,
-            );
-        } else {
-            insert_tasks_section(&mut source_after, &repaired_generated)?;
-        }
-        files.insert(request.owner_path.clone(), source_after.clone());
-        let postimages = files
-            .into_iter()
-            .filter(|(path, contents)| {
-                snapshot.notes.get(path) != Some(contents)
-            })
-            .collect();
-        (postimages, Vec::new(), source_after)
-    } else {
-        // The destination body and owned fields are repaired before
-        // insertion so landing and cursor lines are located on the final
-        // bytes. Eligibility derives from the captured pre-write note.
-        let dest_body_repair = repair_links_in_note_with(
-            &destination_before,
-            &destination_path,
-            &note_index,
-            &moved_targets,
-            true,
-        );
-        let dest_owned = rewrite_owned_moved_links(
-            &dest_body_repair.contents,
-            &destination_path,
-            &note_index,
-            &moved_targets,
-        )
-        .map_err(|err| {
-            error(
-                "split_owned_repair",
-                format!(
-                    "could not verify owned link repair in {}: {err}",
-                    destination_path.display()
-                ),
-            )
-        })?;
-        let dest_repaired = carry_rewrite_digests(
-            &destination_before,
-            &dest_owned.contents,
-            canonical_subject(&destination_path.to_string_lossy()),
-        )
-        .map_err(|err| {
-            error(
-                "split_owned_repair",
-                format!(
-                    "could not carry draft digests in {}: {err}",
-                    destination_path.display()
-                ),
-            )
-        })?;
-        let dest_after =
-            insert_tasks_section_string(&dest_repaired, &repaired_generated)?;
-        let mut repair_counts: BTreeMap<PathBuf, (usize, usize)> =
-            BTreeMap::new();
-        repair_counts.insert(
-            destination_path.clone(),
-            (
-                dest_body_repair.link_count
-                    + dest_owned.link_count
-                    + fragment_link_count,
-                dest_body_repair.dependency_metadata_count + fragment_dep_count,
-            ),
-        );
-        let source_postimages =
-            BTreeMap::from([(request.owner_path.clone(), source_after)]);
-        let vault_repaired = repair_vault_postimages(
-            &snapshot.notes,
-            &source_postimages,
-            &destination_path,
-            dest_after,
-            &note_index,
-            &moved_targets,
-            repair_counts,
-        );
-        let mut postimages = vault_repaired.postimages;
-        let mut repaired_files = vault_repaired.repaired_files;
-        repair_owned_postimages(
-            &snapshot.notes,
-            &mut postimages,
-            &mut repaired_files,
-            &note_index,
-            &moved_targets,
-            std::slice::from_ref(&destination_path),
-        )
-        .map_err(|err| {
-            error(
-                "split_owned_repair",
-                format!(
-                    "could not verify owned link repair in {}: {}",
-                    err.path.display(),
-                    err.detail
-                ),
-            )
-        })?;
-        let dest_final = postimages
+        let carried = carry_between_notes(
+            NoteToNote {
+                originals: &snapshot.notes,
+                note_index: &note_index,
+                source: &request.owner_path,
+                source_target: &source_target,
+                source_after,
+                destination: &destination_path,
+                destination_before: &destination_before,
+                fragments: &generated_blocks,
+                moved_targets: &moved_targets,
+                stayed_ids: &stayed_ids,
+                pathless_ids: &renamed,
+            },
+            |destination, payloads| {
+                let generated: Vec<String> = payloads
+                    .iter()
+                    .flat_map(|payload| payload.split_inclusive('\n'))
+                    .map(str::to_owned)
+                    .collect();
+                insert_tasks_section_string(destination, &generated)
+                    .map(|contents| (contents, ()))
+            },
+        )?;
+        let dest_final = carried
+            .postimages
             .get(&destination_path)
             .cloned()
             .unwrap_or(destination_before);
-        (postimages, repaired_files, dest_final)
+        (carried.postimages, carried.repaired_files, dest_final)
     };
 
     for (task, moves) in planned_tasks.iter_mut().zip(&planned_moves) {
@@ -1605,27 +1521,7 @@ fn refuse_duplicate_ids(
     else {
         return Ok(());
     };
-    let (first, second) = if row.line < other.line {
-        (row, other)
-    } else {
-        (other, row)
-    };
-    let ids = if first.id == second.id {
-        format!("both end in ^{}", first.id)
-    } else {
-        format!(
-            "end in ^{} and ^{}, the same ID to Obsidian",
-            first.id, second.id
-        )
-    };
-    Err(error(
-        "split_duplicate_id",
-        format!(
-            "Lines {} and {} {ids} — rename one first",
-            first.line + 1,
-            second.line + 1
-        ),
-    ))
+    Err(error("split_duplicate_id", duplicate_message(row, other)))
 }
 
 /// Give each row of `drafts` whose ID `destination` already uses the next
@@ -1955,6 +1851,19 @@ fn note_target(path: &Path) -> String {
 
 fn slash_path(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
+}
+
+impl From<OwnedRepairError> for SplitError {
+    fn from(failed: OwnedRepairError) -> Self {
+        error(
+            "split_owned_repair",
+            format!(
+                "could not verify owned link repair in {}: {}",
+                failed.path.display(),
+                failed.detail
+            ),
+        )
+    }
 }
 
 fn error(code: &'static str, message: impl Into<String>) -> SplitError {

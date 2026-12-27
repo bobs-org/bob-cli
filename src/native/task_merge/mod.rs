@@ -31,10 +31,11 @@ pub(crate) use note_place::{
 pub(crate) use note_sections::NoteSections;
 #[allow(unused_imports)]
 pub(crate) use payload::prepare_task_merge;
-// Source eligibility shared with capture's `<` picker and pending context.
+// Source eligibility shared with capture's `<` picker, pending context, and
+// demote.
 pub(crate) use payload::{
     open_subtask_count, open_subtasks_refusal, project_open_work_refusal,
-    source_identity_refusal,
+    source_can_merge, source_identity_refusal, source_indent_unit,
 };
 // The parent merge-label phase will call the planner through this module.
 #[allow(unused_imports)]

@@ -105,6 +105,7 @@ queued intake; full scans also synchronize annotations. The
 | [questions.md](questions.md) | Question tasks: the `questions:` switch, what counts as a question, its protected type, its one answer and the record it is filed as, `bob questions`, the filing form, refusals, and JSON |
 | [conflicts.md](conflicts.md) | `bob conflicts`: what counts as a conflict, how to answer one and undo that, reminders, and the JSON contract |
 | [task-templates.md](task-templates.md) | `bob templates`: named capture drafts in the config, date names, adding what is missing, what `check` refuses, and JSON |
+| [task-demote.md](task-demote.md) | Turning a task back into the requirement or note it came from: homes, what is kept, refusals, and conformance vectors |
 <!-- END GENERATED: contract table -->
 
 `bob <command> --help` is the concise usage source for that command, and

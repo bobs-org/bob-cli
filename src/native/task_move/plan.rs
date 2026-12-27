@@ -20,17 +20,13 @@ use super::super::{
     capture_task_toggle::set_task_line_status,
     collect_done::pair::{ArchiveLookup, ArchivePairIndex},
     collect_done::{
-        has_task_tag, leading_indent_len, repair_links_in_note_with,
-        split_line_ending, task_block_end, trailing_block_id_in_line,
-        vault_relative_link_target, MovedBlockTarget, MovedBlockTargets,
+        has_task_tag, leading_indent_len, split_line_ending, task_block_end,
+        trailing_block_id_in_line, vault_relative_link_target,
+        MovedBlockTarget, MovedBlockTargets,
     },
     config::{self, relations::merge_hold_keys, PlanConfig},
-    intentions::{
-        fields::canonical_subject, repair::rewrite_owned_moved_links,
-    },
     markdown,
     note_tasks::clean_description,
-    periods::note::carry_rewrite_digests,
     pomodoro_homes::{HomeResolver, IndexedHomeSource},
     projects::{
         frontmatter_is_album, frontmatter_is_area, frontmatter_is_notebook,
@@ -723,6 +719,15 @@ impl fmt::Display for PlanError {
     }
 }
 
+impl From<transplant::OwnedRepairError> for PlanError {
+    fn from(error: transplant::OwnedRepairError) -> Self {
+        Self::OwnedRepair {
+            path: error.path,
+            detail: error.detail,
+        }
+    }
+}
+
 impl PlanError {
     pub(crate) fn code(&self) -> &'static str {
         match self {
@@ -1088,104 +1093,32 @@ pub(crate) fn plan_task_move_with(
     .filter(|id| !moved_old_ids.contains(id))
     .collect();
 
-    let mut fragment_link_count = 0;
-    let mut fragment_dep_count = 0;
-    let mut repaired_fragments = Vec::new();
-    for fragment in &fragments {
-        let repaired = transplant::repair_moved_fragment(
-            fragment,
-            &source_path,
-            &source_target,
-            &note_index,
-            &moved_targets,
-            &stayed_source_ids,
-            &id_map,
-        );
-        fragment_link_count += repaired.link_count;
-        fragment_dep_count += repaired.dependency_count;
-        repaired_fragments.push(repaired.contents);
-    }
-
-    let dest_existing_repair = repair_links_in_note_with(
-        dest_contents,
-        &dest_path,
-        &note_index,
-        &moved_targets,
-        true,
-    );
-    // Owned fields are repaired before insertion so any YAML expansion
-    // settles before landing offsets are calculated; the cursor never
-    // points into the wrong row. Eligibility derives from the captured
-    // pre-write destination.
-    let dest_owned = rewrite_owned_moved_links(
-        &dest_existing_repair.contents,
-        &dest_path,
-        &note_index,
-        &moved_targets,
-    )
-    .map_err(|error| PlanError::OwnedRepair {
-        path: dest_path.clone(),
-        detail: error.to_string(),
-    })?;
-    let dest_repaired = carry_rewrite_digests(
-        dest_contents,
-        &dest_owned.contents,
-        canonical_subject(&dest_path.to_string_lossy()),
-    )
-    .map_err(|error| PlanError::OwnedRepair {
-        path: dest_path.clone(),
-        detail: error.to_string(),
-    })?;
-    let source_without =
-        transplant::remove_line_ranges(source_contents, &ranges);
-
-    let (dest_with_insert, landing_lines) = insert_into_dest(
-        &dest_repaired,
-        &repaired_fragments,
-        dest_kind,
-        capture_slots.as_deref(),
+    let transplanted = transplant::carry_between_notes(
+        transplant::NoteToNote {
+            originals: &snapshot.notes,
+            note_index: &note_index,
+            source: &source_path,
+            source_target: &source_target,
+            source_after: transplant::remove_line_ranges(
+                source_contents,
+                &ranges,
+            ),
+            destination: &dest_path,
+            destination_before: dest_contents,
+            fragments: &fragments,
+            moved_targets: &moved_targets,
+            stayed_ids: &stayed_source_ids,
+            pathless_ids: &id_map,
+        },
+        |destination, fragments| {
+            insert_into_dest(
+                destination,
+                fragments,
+                dest_kind,
+                capture_slots.as_deref(),
+            )
+        },
     )?;
-
-    let mut repair_counts: BTreeMap<PathBuf, (usize, usize)> = BTreeMap::new();
-    add_repair(
-        &mut repair_counts,
-        dest_path.clone(),
-        dest_existing_repair.link_count
-            + dest_owned.link_count
-            + fragment_link_count,
-        dest_existing_repair.dependency_metadata_count + fragment_dep_count,
-    );
-    let source_postimages =
-        BTreeMap::from([(source_path.clone(), source_without)]);
-    let repaired = transplant::repair_vault_postimages(
-        &snapshot.notes,
-        &source_postimages,
-        &dest_path,
-        dest_with_insert,
-        &note_index,
-        &moved_targets,
-        repair_counts,
-    );
-    let mut transplanted = transplant::finish_transplant(
-        repaired,
-        repaired_fragments,
-        renames,
-        landing_lines,
-    );
-    // Source and bystander owned fields are repaired after the vault-wide
-    // body pass. The destination keeps its pre-insert repair above.
-    transplant::repair_owned_postimages(
-        &snapshot.notes,
-        &mut transplanted.postimages,
-        &mut transplanted.repaired_files,
-        &note_index,
-        &moved_targets,
-        std::slice::from_ref(&dest_path),
-    )
-    .map_err(|error| PlanError::OwnedRepair {
-        path: error.path,
-        detail: error.detail,
-    })?;
     let mut postimages = transplanted.postimages;
     if request.restore
         && let Some(source_postimage) = postimages.get(&source_path)
@@ -1201,7 +1134,7 @@ pub(crate) fn plan_task_move_with(
     for ((task, _fragment), landing_line) in selected
         .iter()
         .zip(fragments.iter())
-        .zip(transplanted.landing_lines.iter())
+        .zip(transplanted.landed.iter())
     {
         if has_prj_is_blocked_tag(&task.line) {
             carried_block_tag = true;
@@ -1291,7 +1224,7 @@ pub(crate) fn plan_task_move_with(
     Ok(MovePlan {
         postimages,
         moves,
-        renamed_block_ids: transplanted.renames,
+        renamed_block_ids: renames,
         repaired_files: transplanted.repaired_files,
         needs_reconcile: dest_blocked || carried_block_tag,
         ref_parents: residence.updates,
@@ -2480,15 +2413,4 @@ fn last_line_is_task_lane_marker(prefix: &str) -> bool {
     };
     task_status_groups::is_badge_row(last)
         || task_status_groups::is_legacy_badge_marker(last)
-}
-
-fn add_repair(
-    counts: &mut BTreeMap<PathBuf, (usize, usize)>,
-    path: PathBuf,
-    links: usize,
-    deps: usize,
-) {
-    let entry = counts.entry(path).or_insert((0, 0));
-    entry.0 += links;
-    entry.1 += deps;
 }

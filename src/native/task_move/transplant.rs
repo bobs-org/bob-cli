@@ -293,7 +293,8 @@ fn rebase_lines(
     result
 }
 
-fn convert_indent(
+/// `indent` with each leading `source_unit` spelled as `destination_unit`.
+pub(crate) fn convert_indent(
     indent: &str,
     source_unit: &str,
     destination_unit: &str,
@@ -485,6 +486,146 @@ pub(crate) fn repair_owned_postimages<R: ResolveMovedNote>(
     }
     repaired_files.sort_by(|left, right| left.path.cmp(&right.path));
     Ok(())
+}
+
+/// Rows on their way from one note into another, already renamed and laid
+/// out for the destination.
+pub(crate) struct NoteToNote<'a> {
+    /// Every note as it was before the write.
+    pub(crate) originals: &'a BTreeMap<PathBuf, String>,
+    pub(crate) note_index: &'a NoteIndex,
+    pub(crate) source: &'a Path,
+    /// The source as links name it.
+    pub(crate) source_target: &'a str,
+    /// The source once the rows are gone.
+    pub(crate) source_after: String,
+    pub(crate) destination: &'a Path,
+    /// The destination before the rows land.
+    pub(crate) destination_before: &'a str,
+    pub(crate) fragments: &'a [String],
+    pub(crate) moved_targets: &'a MovedBlockTargets,
+    /// IDs a link inside the rows may name that stay in the source.
+    pub(crate) stayed_ids: &'a BTreeSet<String>,
+    /// The final ID a pathless link inside the rows follows.
+    pub(crate) pathless_ids: &'a BTreeMap<String, String>,
+}
+
+/// Every note of a finished [`NoteToNote`], with what the caller's own
+/// insertion reported.
+pub(crate) struct CarriedBetweenNotes<T> {
+    pub(crate) postimages: BTreeMap<PathBuf, String>,
+    pub(crate) repaired_files: Vec<RepairedFile>,
+    pub(crate) landed: T,
+}
+
+/// Carry rows between two notes so that every link keeps working: links
+/// inside the rows, in both notes, and in every other note. `insert` puts the
+/// repaired rows into the repaired destination.
+///
+/// The destination is repaired before `insert` sees it, so a longer
+/// frontmatter cannot shift the lines the caller reports.
+pub(crate) fn carry_between_notes<T, E>(
+    carry: NoteToNote<'_>,
+    insert: impl FnOnce(&str, &[String]) -> Result<(String, T), E>,
+) -> Result<CarriedBetweenNotes<T>, E>
+where
+    E: From<OwnedRepairError>,
+{
+    let NoteToNote {
+        originals,
+        note_index,
+        source,
+        source_target,
+        source_after,
+        destination,
+        destination_before,
+        fragments,
+        moved_targets,
+        stayed_ids,
+        pathless_ids,
+    } = carry;
+    let mut links = 0;
+    let mut dependencies = 0;
+    let fragments: Vec<String> = fragments
+        .iter()
+        .map(|fragment| {
+            let repaired = repair_moved_fragment(
+                fragment,
+                source,
+                source_target,
+                note_index,
+                moved_targets,
+                stayed_ids,
+                pathless_ids,
+            );
+            links += repaired.link_count;
+            dependencies += repaired.dependency_count;
+            repaired.contents
+        })
+        .collect();
+
+    let owned_error = |detail: String| OwnedRepairError {
+        path: destination.to_path_buf(),
+        detail,
+    };
+    let body = repair_links_in_note_with(
+        destination_before,
+        destination,
+        note_index,
+        moved_targets,
+        true,
+    );
+    let owned = rewrite_owned_moved_links(
+        &body.contents,
+        destination,
+        note_index,
+        moved_targets,
+    )
+    .map_err(|error| owned_error(error.to_string()))?;
+    // Whether the note is still a draft derives from its captured bytes.
+    let ready = carry_rewrite_digests(
+        originals
+            .get(destination)
+            .map_or(destination_before, String::as_str),
+        &owned.contents,
+        canonical_subject(&destination.to_string_lossy()),
+    )
+    .map_err(|error| owned_error(error.to_string()))?;
+    let (destination_after, landed) = insert(&ready, &fragments)?;
+
+    let RepairedPostimages {
+        mut postimages,
+        mut repaired_files,
+    } = repair_vault_postimages(
+        originals,
+        &BTreeMap::from([(source.to_path_buf(), source_after)]),
+        destination,
+        destination_after,
+        note_index,
+        moved_targets,
+        BTreeMap::from([(
+            destination.to_path_buf(),
+            (
+                body.link_count + owned.link_count + links,
+                body.dependency_metadata_count + dependencies,
+            ),
+        )]),
+    );
+    // The source's and every other note's owned fields follow the body pass.
+    // The destination keeps its repair from before the insertion.
+    repair_owned_postimages(
+        originals,
+        &mut postimages,
+        &mut repaired_files,
+        note_index,
+        moved_targets,
+        &[destination.to_path_buf()],
+    )?;
+    Ok(CarriedBetweenNotes {
+        postimages,
+        repaired_files,
+        landed,
+    })
 }
 
 pub(crate) fn live_block_ids(contents: &str) -> Vec<String> {

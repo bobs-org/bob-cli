@@ -79,6 +79,36 @@ pub(crate) fn source_identity_refusal(
     None
 }
 
+/// Whether a merge would take `source` as it stands, for a refusal elsewhere
+/// that offers one. The merge's own checks answer, except those that depend
+/// on where the source would go.
+pub(crate) fn source_can_merge(
+    snapshot: &VaultSnapshot,
+    source: &LocatedTask,
+    settings: &NoteTaskSettings,
+    note_index: &crate::native::vault_links::NoteIndex,
+) -> bool {
+    let Ok(contents) = note_contents(snapshot, &source.path) else {
+        return false;
+    };
+    let lines = capture::line_spans(contents);
+    let Some(line) = lines.get(source.task.line_index) else {
+        return false;
+    };
+    let tasks = note_tasks::scan(contents, settings);
+    source.task.status_type.is_open()
+        && open_subtask_count(tasks.tasks(), &lines, &source.task) == 0
+        && retirement_refusal(
+            snapshot,
+            source,
+            contents,
+            line.text,
+            source.task.block_id.as_deref().unwrap_or_default(),
+            (settings, note_index),
+        )
+        .is_none()
+}
+
 /// The refusal for a source that a merge could not cancel.
 fn retirement_refusal(
     snapshot: &VaultSnapshot,
@@ -86,7 +116,10 @@ fn retirement_refusal(
     contents: &str,
     line: &str,
     block_id: &str,
-    context: &MergeContext<'_>,
+    (settings, note_index): (
+        &NoteTaskSettings,
+        &crate::native::vault_links::NoteIndex,
+    ),
 ) -> Option<MergeError> {
     source_identity_refusal(line, &located.task, block_id).or_else(|| {
         project_open_work_refusal(
@@ -94,8 +127,8 @@ fn retirement_refusal(
             &located.path,
             contents,
             &located.task,
-            context.task_settings,
-            context.note_index,
+            settings,
+            note_index,
         )
         .or_else(|| notebook_source_refusal(snapshot, located, block_id))
     })
@@ -194,6 +227,29 @@ pub(crate) fn project_open_work_refusal(
             open_work.join(" and ")
         ),
     ))
+}
+
+/// One level of indentation under `task`: its first child's own indent, else
+/// what its note mostly uses.
+pub(crate) fn source_indent_unit(
+    lines: &[capture::LineSpan<'_>],
+    task: &note_tasks::NoteTask,
+) -> String {
+    capture::first_child_indentation(
+        lines,
+        task.line_index,
+        task.block_end,
+        &task.indentation,
+    )
+    .and_then(|indent| {
+        indent.strip_prefix(&task.indentation).map(str::to_string)
+    })
+    .filter(|indent| !indent.is_empty())
+    .unwrap_or_else(|| {
+        capture::dominant_indent_unit(lines)
+            .unwrap_or("\t")
+            .to_string()
+    })
 }
 
 /// Count the open tasks nested inside `source`'s block. `tasks` and `lines`
@@ -428,7 +484,7 @@ pub(crate) fn validate_merge_request(
                 source_contents,
                 source_line,
                 &locator.block_id,
-                context,
+                (context.task_settings, context.note_index),
             )
         {
             return Err(refusal);
@@ -557,7 +613,7 @@ pub(crate) fn prepare_task_merge(
                 source_contents,
                 source_line,
                 &locator.block_id,
-                context,
+                (context.task_settings, context.note_index),
             )
         {
             return Err(refusal);
@@ -1010,23 +1066,7 @@ fn source_payload(
         .iter()
         .position(|line| line.end > source.task.block_end)
         .unwrap_or(lines.len());
-    let source_unit = capture::first_child_indentation(
-        &lines,
-        source.task.line_index,
-        source.task.block_end,
-        &source.task.indentation,
-    )
-    .and_then(|indent| {
-        indent
-            .strip_prefix(&source.task.indentation)
-            .map(str::to_string)
-    })
-    .filter(|indent| !indent.is_empty())
-    .unwrap_or_else(|| {
-        capture::dominant_indent_unit(&lines)
-            .unwrap_or("\t")
-            .to_string()
-    });
+    let source_unit = source_indent_unit(&lines, &source.task);
     // Direct list roots define the boundaries of managed child blocks, but
     // authored bytes also include continuations before the first root and
     // paragraphs, tables, or fences with no wrapper bullet. Copy the whole

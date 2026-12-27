@@ -1,0 +1,1551 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "DM01",
+      "title": "A task goes back to the [>] row it left, with everything it holds",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [ ] Pick a font\n\t- [>] [[#^empty|Draw the empty box]] [created_at:: 2026-12-21T10:30]\n\t- [ ] Test it\n- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n\t- 🪢 **LINKED FROM:** [[#^ship]] (💬 mentions)\n\t- [ ] Dash the border [created_at:: 2026-12-22T08:00] ^border\n\t\t- [ ] Two pixels ^px\n\t- **Notes**\n\t\t- Keep it quiet ^quiet\n\t\t\t- No color\n- [ ] #task Next ^next\n",
+          "log.md": "See [[db#^empty]] and [[db#^quiet|the note]].\n"
+        },
+        "task": "db:empty",
+        "now": "2026-12-27T10:00"
+      },
+      "expect": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [ ] Pick a font\n\t- [ ] Draw the empty box [created_at:: 2026-12-21T10:30] ^empty\n\t\t- [ ] Dash the border [created_at:: 2026-12-22T08:00] ^border\n\t\t\t- [ ] Two pixels ^px\n\t\t- Keep it quiet ^quiet\n\t\t\t- No color\n\t- [ ] Test it\n- [ ] #task Next ^next\n"
+        },
+        "home": {
+          "block_id": "empty",
+          "depth": 1,
+          "kind": "row",
+          "line": 3,
+          "owner": {
+            "block_id": "ship",
+            "line": 1,
+            "title": "Ship the panel"
+          },
+          "path": "db.md",
+          "text": "- [ ] Draw the empty box [created_at:: 2026-12-21T10:30] ^empty"
+        },
+        "links_kept": 2,
+        "notes": 1,
+        "ok": true,
+        "requirements": 2
+      }
+    },
+    {
+      "id": "DM02",
+      "title": "Two open tasks hold a row for it",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [>] [[#^empty|Draw the empty box]]\n- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n",
+          "ui.md": "- [ ] #task Paint the UI ^paint\n  - [>] [[db#^empty|Draw it]]\n"
+        },
+        "task": "db:empty"
+      },
+      "expect": {
+        "code": "demote_home_ambiguous",
+        "merge_works": false,
+        "message": "2 rows link to ^empty: “Ship the panel” (db.md:2), “Paint the UI” (ui.md:2) — choose one with --into",
+        "ok": false
+      }
+    },
+    {
+      "id": "DM03",
+      "title": "No task holds a row for it",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [[#^empty|Draw the empty box]]\n- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n"
+        },
+        "task": "db:empty"
+      },
+      "expect": {
+        "code": "demote_no_home",
+        "merge_works": false,
+        "message": "No open task holds a [>] row for ^empty — choose its task with --into",
+        "ok": false
+      }
+    },
+    {
+      "id": "DM04",
+      "title": "--into makes it the last requirement of a task that had none, which files its own notes",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n\t- Keep it quiet\n- [ ] #task Paint the UI ^paint\n\t- Ask Sam first\n"
+        },
+        "task": "db:empty",
+        "into": "db:paint"
+      },
+      "expect": {
+        "files": {
+          "db.md": "- [ ] #task Paint the UI ^paint\n\t- [ ] Draw the empty box ^empty\n\t\t- Keep it quiet\n\t- **Notes**\n\t\t- Ask Sam first\n"
+        },
+        "home": {
+          "block_id": "empty",
+          "depth": 1,
+          "kind": "task",
+          "line": 2,
+          "owner": {
+            "block_id": "paint",
+            "line": 1,
+            "title": "Paint the UI"
+          },
+          "path": "db.md",
+          "text": "- [ ] Draw the empty box ^empty"
+        },
+        "notes": 1,
+        "ok": true,
+        "owner_notes_filed": 1
+      }
+    },
+    {
+      "id": "DM05",
+      "title": "--into chooses between the tasks that hold a row for it",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [>] [[#^empty|Draw the empty box]]\n- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n",
+          "ui.md": "- [ ] #task Paint the UI ^paint\n  - [>] [[db#^empty|Draw it]]\n"
+        },
+        "task": "db:empty",
+        "into": "db:ship"
+      },
+      "expect": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [ ] Draw the empty box ^empty\n"
+        },
+        "home": {
+          "block_id": "empty",
+          "depth": 1,
+          "kind": "row",
+          "line": 2,
+          "owner": {
+            "block_id": "ship",
+            "line": 1,
+            "title": "Ship the panel"
+          },
+          "path": "db.md",
+          "text": "- [ ] Draw the empty box ^empty"
+        },
+        "links_kept": 1,
+        "ok": true
+      }
+    },
+    {
+      "id": "DM06",
+      "title": "--into another task leaves the old row and its link alone",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [>] [[#^empty|Draw the empty box]]\n- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n- [ ] #task Paint the UI ^paint\n\t- [ ] Choose blue\n"
+        },
+        "task": "db:empty",
+        "into": "[[db#^paint]]"
+      },
+      "expect": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [>] [[#^empty|Draw the empty box]]\n- [ ] #task Paint the UI ^paint\n\t- [ ] Choose blue\n\t- [ ] Draw the empty box ^empty\n"
+        },
+        "home": {
+          "block_id": "empty",
+          "depth": 1,
+          "kind": "task",
+          "line": 5,
+          "owner": {
+            "block_id": "paint",
+            "line": 3,
+            "title": "Paint the UI"
+          },
+          "path": "db.md",
+          "text": "- [ ] Draw the empty box ^empty"
+        },
+        "links_kept": 1,
+        "ok": true
+      }
+    },
+    {
+      "id": "DM07",
+      "title": "--row chooses between two rows of one task",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [>] [[#^empty|Draw the empty box]]\n\t- [ ] Test it\n\t\t- [>] [[db#^empty]]\n- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n"
+        },
+        "task": "db:empty",
+        "row": "db:4"
+      },
+      "expect": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [>] [[#^empty|Draw the empty box]]\n\t- [ ] Test it\n\t\t- [ ] Draw the empty box ^empty\n"
+        },
+        "home": {
+          "block_id": "empty",
+          "depth": 2,
+          "kind": "row",
+          "line": 4,
+          "owner": {
+            "block_id": "ship",
+            "line": 1,
+            "title": "Ship the panel"
+          },
+          "path": "db.md",
+          "text": "- [ ] Draw the empty box ^empty"
+        },
+        "links_kept": 1,
+        "ok": true
+      }
+    },
+    {
+      "id": "DM08",
+      "title": "--row turns a plain link bullet back into a note",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- **Notes**\n\t\t- [[#^empty|Draw the empty box]]\n\t\t- Ask Sam\n- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n\t- 🪢 **LINKED FROM:** [[#^ship]] (💬 mentions)\n\t- Keep it quiet\n"
+        },
+        "task": "db:empty",
+        "row": "db:3"
+      },
+      "expect": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- **Notes**\n\t\t- Draw the empty box ^empty\n\t\t\t- Keep it quiet\n\t\t- Ask Sam\n"
+        },
+        "home": {
+          "block_id": "empty",
+          "depth": null,
+          "kind": "note",
+          "line": 3,
+          "owner": {
+            "block_id": "ship",
+            "line": 1,
+            "title": "Ship the panel"
+          },
+          "path": "db.md",
+          "text": "- Draw the empty box ^empty"
+        },
+        "notes": 1,
+        "ok": true
+      }
+    },
+    {
+      "id": "DM09",
+      "title": "--row takes a link bullet outside every task",
+      "input": {
+        "files": {
+          "db.md": "## Ideas\n\n- [[#^empty|Draw the empty box]]\n\n## Tasks\n\n- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n\t- Keep it quiet\n"
+        },
+        "task": "db:empty",
+        "row": "db.md:3"
+      },
+      "expect": {
+        "files": {
+          "db.md": "## Ideas\n\n- Draw the empty box ^empty\n\t- Keep it quiet\n\n## Tasks\n\n"
+        },
+        "home": {
+          "block_id": "empty",
+          "depth": null,
+          "kind": "note",
+          "line": 3,
+          "owner": null,
+          "path": "db.md",
+          "text": "- Draw the empty box ^empty"
+        },
+        "notes": 1,
+        "ok": true
+      }
+    },
+    {
+      "id": "DM10",
+      "title": "--row takes an open requirement that only links to it",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [ ] [[#^empty]] [created_at:: 2026-12-21T10:30]\n- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n"
+        },
+        "task": "db:empty",
+        "row": "db:2"
+      },
+      "expect": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [ ] Draw the empty box [created_at:: 2026-12-21T10:30] ^empty\n"
+        },
+        "home": {
+          "block_id": "empty",
+          "depth": 1,
+          "kind": "row",
+          "line": 2,
+          "owner": {
+            "block_id": "ship",
+            "line": 1,
+            "title": "Ship the panel"
+          },
+          "path": "db.md",
+          "text": "- [ ] Draw the empty box [created_at:: 2026-12-21T10:30] ^empty"
+        },
+        "ok": true
+      }
+    },
+    {
+      "id": "DM11",
+      "title": "A row of a closed task is no home while an open task has one",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [>] [[#^empty|Draw the empty box]]\n- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n",
+          "old.md": "- [x] #task Old plan ^old\n\t- [>] [[db#^empty|Draw it]]\n"
+        },
+        "task": "db:empty"
+      },
+      "expect": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [ ] Draw the empty box ^empty\n"
+        },
+        "home": {
+          "block_id": "empty",
+          "depth": 1,
+          "kind": "row",
+          "line": 2,
+          "owner": {
+            "block_id": "ship",
+            "line": 1,
+            "title": "Ship the panel"
+          },
+          "path": "db.md",
+          "text": "- [ ] Draw the empty box ^empty"
+        },
+        "links_kept": 1,
+        "ok": true
+      }
+    },
+    {
+      "id": "DM12",
+      "title": "Two rows of one task need --row",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [>] [[#^empty|Draw the empty box]]\n\t- [>] [[#^empty]]\n- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n"
+        },
+        "task": "db:empty"
+      },
+      "expect": {
+        "code": "demote_home_ambiguous",
+        "merge_works": false,
+        "message": "2 rows link to ^empty: “Ship the panel” (db.md:2), “Ship the panel” (db.md:3) — choose one with --row",
+        "ok": false
+      }
+    },
+    {
+      "id": "DM13",
+      "title": "A row with words of its own is not replaced",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [>] [[#^empty|Draw the empty box]] before Friday\n- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n"
+        },
+        "task": "db:empty"
+      },
+      "expect": {
+        "code": "demote_row_not_link",
+        "merge_works": false,
+        "message": "Line 2 of db.md holds more than the link to ^empty — move its other words first",
+        "ok": false
+      }
+    },
+    {
+      "id": "DM14",
+      "title": "--row refuses a bullet with words of its own",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- after [[#^empty]]\n- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n"
+        },
+        "task": "db:empty",
+        "row": "db:2"
+      },
+      "expect": {
+        "code": "demote_row_not_link",
+        "merge_works": false,
+        "message": "Line 2 of db.md holds more than the link to ^empty — move its other words first",
+        "ok": false
+      }
+    },
+    {
+      "id": "DM15",
+      "title": "--row refuses a line that links elsewhere",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [[#^ship]]\n- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n"
+        },
+        "task": "db:empty",
+        "row": "db:2"
+      },
+      "expect": {
+        "code": "demote_row_not_link",
+        "merge_works": false,
+        "message": "Line 2 of db.md does not link to ^empty",
+        "ok": false
+      }
+    },
+    {
+      "id": "DM16",
+      "title": "--row refuses a line the note does not have",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [>] [[#^empty|Draw the empty box]]\n- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n"
+        },
+        "task": "db:empty",
+        "row": "db:9"
+      },
+      "expect": {
+        "code": "demote_row_missing",
+        "merge_works": false,
+        "message": "db.md has no line 9",
+        "ok": false
+      }
+    },
+    {
+      "id": "DM17",
+      "title": "--row refuses a dropped requirement",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [-] [[#^empty]]\n- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n"
+        },
+        "task": "db:empty",
+        "row": "db:2"
+      },
+      "expect": {
+        "code": "demote_row_not_link",
+        "merge_works": false,
+        "message": "Line 2 of db.md is neither an open requirement nor a note",
+        "ok": false
+      }
+    },
+    {
+      "id": "DM18",
+      "title": "--row refuses an entry of a log",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- 🥀 **ROTTEN LOG**\n\t\t- [[#^empty]]\n- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n"
+        },
+        "task": "db:empty",
+        "row": "db:3"
+      },
+      "expect": {
+        "code": "demote_row_not_link",
+        "merge_works": false,
+        "message": "Line 3 of db.md is neither an open requirement nor a note",
+        "ok": false
+      }
+    },
+    {
+      "id": "DM19",
+      "title": "A row under a dropped requirement is out of scope",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [-] Redraw it all\n\t\t- [>] [[#^empty|Draw the empty box]]\n- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n"
+        },
+        "task": "db:empty"
+      },
+      "expect": {
+        "code": "demote_row_excluded",
+        "merge_works": false,
+        "message": "Line 3 of db.md is under a requirement that was dropped — choose another task with --into",
+        "ok": false
+      }
+    },
+    {
+      "id": "DM20",
+      "title": "A row with an ID of its own is not replaced",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [>] [[#^empty|Draw the empty box]] ^spot\n- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n"
+        },
+        "task": "db:empty"
+      },
+      "expect": {
+        "code": "demote_row_named",
+        "merge_works": false,
+        "message": "Line 2 of db.md has an ID of its own, ^spot — remove it first, or links to it would break",
+        "ok": false
+      }
+    },
+    {
+      "id": "DM21",
+      "title": "The Notes header goes and its notes stay; other drawers become notes; logs travel",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [>] [[#^empty|Draw the empty box]]\n- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n\t- [ ] Dash the border\n\t- **Notes**\n\t\t- Keep it quiet\n\t\t- **Colors**\n\t\t\t- Gray\n\t- **Sketches**\n\t\t- On paper\n\t- 🗓️ **SCHEDULE LOG**\n\t\t- 2026-12-28 → 2026-12-30\n\t- 🥀 **ROTTEN LOG**\n\t\t- 2026-12-29 kept\n"
+        },
+        "task": "db:empty"
+      },
+      "expect": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [ ] Draw the empty box ^empty\n\t\t- [ ] Dash the border\n\t\t- Keep it quiet\n\t\t- **Colors**\n\t\t\t- Gray\n\t\t- **Sketches**\n\t\t\t- On paper\n\t\t- 🗓️ **SCHEDULE LOG**\n\t\t\t- 2026-12-28 → 2026-12-30\n\t\t- 🥀 **ROTTEN LOG**\n\t\t\t- 2026-12-29 kept\n"
+        },
+        "home": {
+          "block_id": "empty",
+          "depth": 1,
+          "kind": "row",
+          "line": 2,
+          "owner": {
+            "block_id": "ship",
+            "line": 1,
+            "title": "Ship the panel"
+          },
+          "path": "db.md",
+          "text": "- [ ] Draw the empty box ^empty"
+        },
+        "notes": 5,
+        "ok": true,
+        "requirements": 1
+      }
+    },
+    {
+      "id": "DM22",
+      "title": "Priority, schedule, type, lane, freshness, and other fields go and are reported",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [>] [[#^empty|Draw the empty box]]\n- [/] #task Draw the empty box [fresh:: 2026-12-26] [priority:: high] [scheduled:: 2026-12-28] [type:: BUILD] [keeps:: 2] [by:: sam] [created:: 2026-12-26] ^empty\n"
+        },
+        "task": "db:empty"
+      },
+      "expect": {
+        "dropped": [
+          {
+            "kind": "priority",
+            "name": "priority",
+            "value": "high"
+          },
+          {
+            "kind": "schedule",
+            "name": "scheduled",
+            "value": "2026-12-28"
+          },
+          {
+            "kind": "type",
+            "name": "type",
+            "value": "BUILD"
+          },
+          {
+            "kind": "lane",
+            "name": "status",
+            "value": "In Progress"
+          },
+          {
+            "kind": "freshness",
+            "name": "fresh",
+            "value": "2026-12-26"
+          },
+          {
+            "kind": "freshness",
+            "name": "keeps",
+            "value": "2"
+          },
+          {
+            "kind": "field",
+            "name": "by",
+            "value": "sam"
+          }
+        ],
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [ ] Draw the empty box ^empty\n"
+        },
+        "home": {
+          "block_id": "empty",
+          "depth": 1,
+          "kind": "row",
+          "line": 2,
+          "owner": {
+            "block_id": "ship",
+            "line": 1,
+            "title": "Ship the panel"
+          },
+          "path": "db.md",
+          "text": "- [ ] Draw the empty box ^empty"
+        },
+        "ok": true
+      }
+    },
+    {
+      "id": "DM23",
+      "title": "A row without a birth minute stays plain",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [>] [[#^empty|Draw the empty box]]\n- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n"
+        },
+        "task": "db:empty",
+        "now": "2026-12-27T10:00"
+      },
+      "expect": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [ ] Draw the empty box ^empty\n"
+        },
+        "home": {
+          "block_id": "empty",
+          "depth": 1,
+          "kind": "row",
+          "line": 2,
+          "owner": {
+            "block_id": "ship",
+            "line": 1,
+            "title": "Ship the panel"
+          },
+          "path": "db.md",
+          "text": "- [ ] Draw the empty box ^empty"
+        },
+        "ok": true
+      }
+    },
+    {
+      "id": "DM24",
+      "title": "In a new home the requirement is born now",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n- [ ] #task Paint the UI [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^paint\n\t- [ ] Choose blue\n"
+        },
+        "task": "db:empty",
+        "into": "db:paint",
+        "now": "2026-12-27T10:00"
+      },
+      "expect": {
+        "files": {
+          "db.md": "- [ ] #task Paint the UI [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^paint\n\t- [ ] Choose blue\n\t- [ ] Draw the empty box [created_at:: 2026-12-27T10:00] ^empty\n"
+        },
+        "home": {
+          "block_id": "empty",
+          "depth": 1,
+          "kind": "task",
+          "line": 3,
+          "owner": {
+            "block_id": "paint",
+            "line": 1,
+            "title": "Paint the UI"
+          },
+          "path": "db.md",
+          "text": "- [ ] Draw the empty box [created_at:: 2026-12-27T10:00] ^empty"
+        },
+        "ok": true
+      }
+    },
+    {
+      "id": "DM25",
+      "title": "A requirement born with its new task stays plain",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n- [ ] #task Paint the UI [created_at:: 2026-12-27T10:00] [created:: 2026-12-27] ^paint\n"
+        },
+        "task": "db:empty",
+        "into": "db:paint",
+        "now": "2026-12-27T10:00"
+      },
+      "expect": {
+        "files": {
+          "db.md": "- [ ] #task Paint the UI [created_at:: 2026-12-27T10:00] [created:: 2026-12-27] ^paint\n\t- [ ] Draw the empty box ^empty\n"
+        },
+        "home": {
+          "block_id": "empty",
+          "depth": 1,
+          "kind": "task",
+          "line": 2,
+          "owner": {
+            "block_id": "paint",
+            "line": 1,
+            "title": "Paint the UI"
+          },
+          "path": "db.md",
+          "text": "- [ ] Draw the empty box ^empty"
+        },
+        "ok": true
+      }
+    },
+    {
+      "id": "DM26",
+      "title": "A closed nested task and a warning row travel",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [>] [[#^empty|Draw the empty box]]\n- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n\t- ⚠️ **KEEP ROUTE:** no such tag\n\t- [x] #task Buy paper ^paper\n"
+        },
+        "task": "db:empty"
+      },
+      "expect": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [ ] Draw the empty box ^empty\n\t\t- ⚠️ **KEEP ROUTE:** no such tag\n\t\t- [x] #task Buy paper ^paper\n"
+        },
+        "home": {
+          "block_id": "empty",
+          "depth": 1,
+          "kind": "row",
+          "line": 2,
+          "owner": {
+            "block_id": "ship",
+            "line": 1,
+            "title": "Ship the panel"
+          },
+          "path": "db.md",
+          "text": "- [ ] Draw the empty box ^empty"
+        },
+        "notes": 2,
+        "ok": true
+      }
+    },
+    {
+      "id": "DM27",
+      "title": "Code keeps its bytes, and so do words that look like fields",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n    - [>] [[#^empty|Write it]]\n- [ ] #task Write  `[priority:: high]` (ID:: gkeep) #hide [created:: 2026-12-26] ^empty\n    - **Notes**\n        - Run\n          ```sh\n          - [ ] not a row ^empty\n\n            deeper\n          ```\n        - After\n"
+        },
+        "task": "db:empty"
+      },
+      "expect": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n    - [ ] Write  `[priority:: high]` (ID:: gkeep) #hide ^empty\n        - Run\n          ```sh\n          - [ ] not a row ^empty\n\n            deeper\n          ```\n        - After\n"
+        },
+        "home": {
+          "block_id": "empty",
+          "depth": 1,
+          "kind": "row",
+          "line": 2,
+          "owner": {
+            "block_id": "ship",
+            "line": 1,
+            "title": "Ship the panel"
+          },
+          "path": "db.md",
+          "text": "- [ ] Write  `[priority:: high]` (ID:: gkeep) #hide ^empty"
+        },
+        "notes": 2,
+        "ok": true
+      }
+    },
+    {
+      "id": "DM28",
+      "title": "What the row already holds stays, below what comes back",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [>] [[#^empty|Draw the empty box]]\n\t\t- Waiting on Sam\n\t- [ ] Test it\n- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n\t- [ ] Dash the border\n"
+        },
+        "task": "db:empty"
+      },
+      "expect": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [ ] Draw the empty box ^empty\n\t\t- [ ] Dash the border\n\t\t- Waiting on Sam\n\t- [ ] Test it\n"
+        },
+        "home": {
+          "block_id": "empty",
+          "depth": 1,
+          "kind": "row",
+          "line": 2,
+          "owner": {
+            "block_id": "ship",
+            "line": 1,
+            "title": "Ship the panel"
+          },
+          "path": "db.md",
+          "text": "- [ ] Draw the empty box ^empty"
+        },
+        "ok": true,
+        "requirements": 1
+      }
+    },
+    {
+      "id": "DM29",
+      "title": "CRLF line endings stay",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\r\n\t- [>] [[#^empty|Draw the empty box]]\r\n- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\r\n\t- Keep it quiet\r\n- [ ] #task Next\r\n"
+        },
+        "task": "db:empty"
+      },
+      "expect": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\r\n\t- [ ] Draw the empty box ^empty\r\n\t\t- Keep it quiet\r\n- [ ] #task Next\r\n"
+        },
+        "home": {
+          "block_id": "empty",
+          "depth": 1,
+          "kind": "row",
+          "line": 2,
+          "owner": {
+            "block_id": "ship",
+            "line": 1,
+            "title": "Ship the panel"
+          },
+          "path": "db.md",
+          "text": "- [ ] Draw the empty box ^empty"
+        },
+        "notes": 1,
+        "ok": true
+      }
+    },
+    {
+      "id": "DM30",
+      "title": "A note without a final newline keeps none",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n\t- Keep it quiet\n- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [>] [[#^empty|Draw the empty box]]"
+        },
+        "task": "db:empty"
+      },
+      "expect": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [ ] Draw the empty box ^empty\n\t\t- Keep it quiet"
+        },
+        "home": {
+          "block_id": "empty",
+          "depth": 1,
+          "kind": "row",
+          "line": 2,
+          "owner": {
+            "block_id": "ship",
+            "line": 1,
+            "title": "Ship the panel"
+          },
+          "path": "db.md",
+          "text": "- [ ] Draw the empty box ^empty"
+        },
+        "notes": 1,
+        "ok": true
+      }
+    },
+    {
+      "id": "DM31",
+      "title": "A task that stands above its row, with a blank line on each side",
+      "input": {
+        "files": {
+          "db.md": "## Tasks\n\n- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n\t- Keep it quiet\n\n- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [>] [[#^empty|Draw the empty box]]\n\n## Done\n"
+        },
+        "task": "db:empty"
+      },
+      "expect": {
+        "files": {
+          "db.md": "## Tasks\n\n- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [ ] Draw the empty box ^empty\n\t\t- Keep it quiet\n\n## Done\n"
+        },
+        "home": {
+          "block_id": "empty",
+          "depth": 1,
+          "kind": "row",
+          "line": 4,
+          "owner": {
+            "block_id": "ship",
+            "line": 3,
+            "title": "Ship the panel"
+          },
+          "path": "db.md",
+          "text": "- [ ] Draw the empty box ^empty"
+        },
+        "notes": 1,
+        "ok": true
+      }
+    },
+    {
+      "id": "DM32",
+      "title": "Back to a row in another note, links follow and tabs become spaces",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n\t- 🪢 **LINKED FROM:** [[ui#^paint]] (💬 mentions)\n\t- [ ] Dash the border, see [[#^rest]] ^border\n\t\t- Like [[#^border]]\n- Other ^rest\n",
+          "ui.md": "---\nup: \"[[other]]\"\n---\n- [ ] #task Paint the UI ^paint\n  - [>] [[db#^empty|Draw it]]\n  - [ ] Test it with [[db#^border]]\n",
+          "log.md": "See [[db#^empty|the box]] and [border](db.md#^border).\n"
+        },
+        "task": "db:empty"
+      },
+      "expect": {
+        "files": {
+          "db.md": "- Other ^rest\n",
+          "log.md": "See [[ui#^empty|the box]] and [border](ui.md#^border).\n",
+          "ui.md": "---\nup: \"[[other]]\"\n---\n- [ ] #task Paint the UI ^paint\n  - [ ] Draw the empty box ^empty\n    - [ ] Dash the border, see [[db#^rest]] ^border\n      - Like [[#^border]]\n  - [ ] Test it with [[ui#^border]]\n"
+        },
+        "home": {
+          "block_id": "empty",
+          "depth": 1,
+          "kind": "row",
+          "line": 5,
+          "owner": {
+            "block_id": "paint",
+            "line": 4,
+            "title": "Paint the UI"
+          },
+          "path": "ui.md",
+          "text": "- [ ] Draw the empty box ^empty"
+        },
+        "links_kept": 4,
+        "ok": true,
+        "repaired_files": [
+          {
+            "path": "log.md",
+            "link_count": 2,
+            "dependency_token_count": 0
+          },
+          {
+            "path": "ui.md",
+            "link_count": 2,
+            "dependency_token_count": 0
+          }
+        ],
+        "requirements": 1
+      }
+    },
+    {
+      "id": "DM33",
+      "title": "An ID the other note uses gets a number, and every link follows",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n\t- [ ] Dash the border ^border\n\t\t- Like [[#^border]]\n",
+          "ui.md": "- [ ] #task Paint the UI ^paint\n\t- [>] [[db#^empty|Draw it]]\n\t- [ ] Old border ^Border\n- [ ] #task Clear the empty box ^empty\n",
+          "log.md": "See [[db#^empty]] and [[db#^border|the border]].\n"
+        },
+        "task": "db:empty"
+      },
+      "expect": {
+        "files": {
+          "db.md": "",
+          "log.md": "See [[ui#^empty-1]] and [[ui#^border-1|the border]].\n",
+          "ui.md": "- [ ] #task Paint the UI ^paint\n\t- [ ] Draw the empty box ^empty-1\n\t\t- [ ] Dash the border ^border-1\n\t\t\t- Like [[#^border-1]]\n\t- [ ] Old border ^Border\n- [ ] #task Clear the empty box ^empty\n"
+        },
+        "home": {
+          "block_id": "empty-1",
+          "depth": 1,
+          "kind": "row",
+          "line": 2,
+          "owner": {
+            "block_id": "paint",
+            "line": 1,
+            "title": "Paint the UI"
+          },
+          "path": "ui.md",
+          "text": "- [ ] Draw the empty box ^empty-1"
+        },
+        "links_kept": 3,
+        "ok": true,
+        "renamed_block_ids": [
+          {
+            "destination_path": "ui.md",
+            "old_block_id": "empty",
+            "new_block_id": "empty-1"
+          },
+          {
+            "destination_path": "ui.md",
+            "old_block_id": "border",
+            "new_block_id": "border-1"
+          }
+        ],
+        "repaired_files": [
+          {
+            "path": "log.md",
+            "link_count": 2,
+            "dependency_token_count": 0
+          },
+          {
+            "path": "ui.md",
+            "link_count": 1,
+            "dependency_token_count": 0
+          }
+        ],
+        "requirements": 1
+      }
+    },
+    {
+      "id": "DM34",
+      "title": "--into a task in another note",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n\t- Keep it quiet, see [[#^rest]]\n- Other ^rest\n",
+          "ui.md": "- [ ] #task Paint the UI ^paint\n    - Ask Sam ^empty\n",
+          "log.md": "See [[db#^empty]].\n"
+        },
+        "task": "db:empty",
+        "into": "ui:paint"
+      },
+      "expect": {
+        "files": {
+          "db.md": "- Other ^rest\n",
+          "log.md": "See [[ui#^empty-1]].\n",
+          "ui.md": "- [ ] #task Paint the UI ^paint\n    - [ ] Draw the empty box ^empty-1\n        - Keep it quiet, see [[db#^rest]]\n    - **Notes**\n      - Ask Sam ^empty\n"
+        },
+        "home": {
+          "block_id": "empty-1",
+          "depth": 1,
+          "kind": "task",
+          "line": 2,
+          "owner": {
+            "block_id": "paint",
+            "line": 1,
+            "title": "Paint the UI"
+          },
+          "path": "ui.md",
+          "text": "- [ ] Draw the empty box ^empty-1"
+        },
+        "links_kept": 1,
+        "notes": 1,
+        "ok": true,
+        "owner_notes_filed": 1,
+        "renamed_block_ids": [
+          {
+            "destination_path": "ui.md",
+            "old_block_id": "empty",
+            "new_block_id": "empty-1"
+          }
+        ],
+        "repaired_files": [
+          {
+            "path": "log.md",
+            "link_count": 1,
+            "dependency_token_count": 0
+          },
+          {
+            "path": "ui.md",
+            "link_count": 1,
+            "dependency_token_count": 0
+          }
+        ]
+      }
+    },
+    {
+      "id": "DM35",
+      "title": "A plain link bullet in another note",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n\t- Keep it quiet\n",
+          "ui.md": "# UI\n\n- [[db#^empty|Draw it]]"
+        },
+        "task": "db:empty",
+        "row": "ui:3"
+      },
+      "expect": {
+        "files": {
+          "db.md": "",
+          "ui.md": "# UI\n\n- Draw the empty box ^empty\n\t- Keep it quiet"
+        },
+        "home": {
+          "block_id": "empty",
+          "depth": null,
+          "kind": "note",
+          "line": 3,
+          "owner": null,
+          "path": "ui.md",
+          "text": "- Draw the empty box ^empty"
+        },
+        "notes": 1,
+        "ok": true
+      }
+    },
+    {
+      "id": "DM36",
+      "title": "A planned Pomodoro links to it",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [>] [[#^empty|Draw the empty box]]\n- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n",
+          "2026/20261227.md": "## Pomodoros\n\n- [ ] ()\n\t- [[db#^empty]]\n"
+        },
+        "task": "db:empty"
+      },
+      "expect": {
+        "code": "demote_pomodoro",
+        "merge_works": true,
+        "message": "A Pomodoro links to ^empty (2026/20261227.md:4) — merging it still works",
+        "ok": false
+      }
+    },
+    {
+      "id": "DM37",
+      "title": "A finished Pomodoro on any day links to it, struck or not",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [>] [[#^empty|Draw the empty box]]\n- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n",
+          "2026/20261224.md": "## Pomodoros\n\n- [x] (**0900-0930** [t:: 30m])\n\t- [[db#^empty|Draw it]]\n",
+          "2026/20261225.md": "## Pomodoros\n\n- [x] (**0900-0930** [t:: 30m]) — BOX\n\t- ~~[[db#^EMPTY]]~~ and more\n"
+        },
+        "task": "db:empty"
+      },
+      "expect": {
+        "code": "demote_pomodoro",
+        "merge_works": true,
+        "message": "A Pomodoro links to ^empty (2026/20261225.md:4, and 1 more) — merging it still works",
+        "ok": false
+      }
+    },
+    {
+      "id": "DM38",
+      "title": "A daily note may link to it outside the Pomodoros",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [>] [[#^empty|Draw the empty box]]\n- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n",
+          "2026/20261227.md": "[[db#^empty]] is on my mind.\n\n## Pomodoros\n\n- [ ] ()\n\t```\n\t[[db#^empty]]\n\t```\n\n## Notes\n\n- [[db#^empty]]\n"
+        },
+        "task": "db:empty"
+      },
+      "expect": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [ ] Draw the empty box ^empty\n"
+        },
+        "home": {
+          "block_id": "empty",
+          "depth": 1,
+          "kind": "row",
+          "line": 2,
+          "owner": {
+            "block_id": "ship",
+            "line": 1,
+            "title": "Ship the panel"
+          },
+          "path": "db.md",
+          "text": "- [ ] Draw the empty box ^empty"
+        },
+        "links_kept": 2,
+        "ok": true
+      }
+    },
+    {
+      "id": "DM39",
+      "title": "It depends on another task",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [>] [[#^empty|Draw the empty box]]\n- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n\t- ⛓️ **DEPENDS ON:** [[#^ship]]\n"
+        },
+        "task": "db:empty"
+      },
+      "expect": {
+        "code": "demote_dependency",
+        "merge_works": true,
+        "message": "^empty has a dependency — merging it still works",
+        "ok": false
+      }
+    },
+    {
+      "id": "DM40",
+      "title": "Another task depends on it",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [>] [[#^empty|Draw the empty box]]\n- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n",
+          "ui.md": "- [ ] #task Paint the UI ^paint\n\t- ⛓️ **DEPENDS ON:** [[db#^empty]]\n"
+        },
+        "task": "db:empty"
+      },
+      "expect": {
+        "code": "demote_dependency",
+        "merge_works": true,
+        "message": "“Paint the UI” (ui.md:1) depends on ^empty — merging it still works",
+        "ok": false
+      }
+    },
+    {
+      "id": "DM41",
+      "title": "It is related to another task",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [>] [[#^empty|Draw the empty box]]\n- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n\t- 🪢 **LINKS:** see also [[#^ship]]\n"
+        },
+        "task": "db:empty"
+      },
+      "expect": {
+        "code": "demote_relation",
+        "merge_works": true,
+        "message": "^empty is related to another task — merging it still works",
+        "ok": false
+      }
+    },
+    {
+      "id": "DM42",
+      "title": "Another task is related to it",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [>] [[#^empty|Draw the empty box]]\n- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n",
+          "ui.md": "- [x] #task Paint the UI ^paint\n\t- 🪢 **LINKS:** see also [[db#^empty]]\n"
+        },
+        "task": "db:empty"
+      },
+      "expect": {
+        "code": "demote_relation",
+        "merge_works": true,
+        "message": "“Paint the UI” (ui.md:1) is related to ^empty — merging it still works",
+        "ok": false
+      }
+    },
+    {
+      "id": "DM43",
+      "title": "It has an agent link",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [>] [[#^empty|Draw the empty box]]\n- [ ] #task Draw the empty box [[agents/x|🤖 x]] [created:: 2026-12-26] ^empty\n"
+        },
+        "task": "db:empty"
+      },
+      "expect": {
+        "code": "demote_agent",
+        "merge_works": true,
+        "message": "^empty has an agent link — merging it still works",
+        "ok": false
+      }
+    },
+    {
+      "id": "DM44",
+      "title": "It asks for an agent",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [>] [[#^empty|Draw the empty box]]\n- [ ] #task Draw the empty box #agent [created:: 2026-12-26] ^empty\n"
+        },
+        "task": "db:empty"
+      },
+      "expect": {
+        "code": "demote_agent",
+        "merge_works": true,
+        "message": "^empty asks for an agent with #agent — merging it still works",
+        "ok": false
+      }
+    },
+    {
+      "id": "DM45",
+      "title": "It has a SASE recipe",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [>] [[#^empty|Draw the empty box]]\n- [ ] #task Draw the empty box [created:: 2026-12-26] ^empty\n\t- ```sase\n\t  Draw it.\n\t  ```\n"
+        },
+        "task": "db:empty"
+      },
+      "expect": {
+        "code": "demote_agent",
+        "merge_works": true,
+        "message": "^empty has a SASE recipe — merging it still works",
+        "ok": false
+      }
+    },
+    {
+      "id": "DM46",
+      "title": "It has a Work Log",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [>] [[#^empty|Draw the empty box]]\n- [ ] #task Draw the empty box [created:: 2026-12-26] ^empty\n\t- 🛠️ **WORK LOG**\n\t\t- 2026-12-26 drew a sketch\n"
+        },
+        "task": "db:empty"
+      },
+      "expect": {
+        "code": "demote_work_log",
+        "merge_works": true,
+        "message": "^empty has a Work Log — merging it still works",
+        "ok": false
+      }
+    },
+    {
+      "id": "DM47",
+      "title": "It is recurring",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [>] [[#^empty|Draw the empty box]]\n- [ ] #task Draw the empty box [repeat:: every week] [created:: 2026-12-26] ^empty\n"
+        },
+        "task": "db:empty"
+      },
+      "expect": {
+        "code": "demote_recurring",
+        "merge_works": false,
+        "message": "^empty is recurring — a requirement cannot repeat",
+        "ok": false
+      }
+    },
+    {
+      "id": "DM48",
+      "title": "It is a project",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Draw the empty box ^prj\n",
+          "ui.md": "- [ ] #task Paint the UI ^paint\n\t- [>] [[db#^prj]]\n"
+        },
+        "task": "db:prj"
+      },
+      "expect": {
+        "code": "demote_project",
+        "merge_works": true,
+        "message": "^prj is a project — merging it still works",
+        "ok": false
+      }
+    },
+    {
+      "id": "DM49",
+      "title": "A project with open work cannot be merged either",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Draw the empty box ^prj\n- [ ] #task Buy paper ^paper\n",
+          "ui.md": "- [ ] #task Paint the UI ^paint\n\t- [>] [[db#^prj]]\n"
+        },
+        "task": "db:prj"
+      },
+      "expect": {
+        "code": "demote_project",
+        "merge_works": false,
+        "message": "^prj is a project",
+        "ok": false
+      }
+    },
+    {
+      "id": "DM50",
+      "title": "It is a reading",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [>] [[#^ref-box]]\n- [ ] #task #ref Read [[ref/box]] ^ref-box\n"
+        },
+        "task": "db:ref-box"
+      },
+      "expect": {
+        "code": "demote_reading",
+        "merge_works": true,
+        "message": "^ref-box is a reading — merging it still works",
+        "ok": false
+      }
+    },
+    {
+      "id": "DM51",
+      "title": "It is an event",
+      "input": {
+        "files": {
+          "2026/20261227.md": "## Events\n\n- [ ] #task **0900-0930** Draw together ^empty\n",
+          "ui.md": "- [ ] #task Paint the UI ^paint\n\t- [>] [[2026/20261227#^empty]]\n"
+        },
+        "task": "2026/20261227:empty"
+      },
+      "expect": {
+        "code": "demote_event",
+        "merge_works": true,
+        "message": "^empty is an event — merging it still works",
+        "ok": false
+      }
+    },
+    {
+      "id": "DM52",
+      "title": "It is wired to an email",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [>] [[#^empty|Draw the empty box]]\n- [ ] #task Draw the empty box with [[mail/box|✉️ Box]] [created:: 2026-12-26] ^empty\n",
+          "mail/box.md": "---\ntype: \"[[mail]]\"\n---\n"
+        },
+        "task": "db:empty"
+      },
+      "expect": {
+        "code": "demote_email",
+        "merge_works": true,
+        "message": "^empty is wired to an email — merging it still works",
+        "ok": false
+      }
+    },
+    {
+      "id": "DM53",
+      "title": "It is a question by its type",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [>] [[#^empty|Draw the empty box]]\n- [ ] #task Draw the empty box [type:: ASK] [created:: 2026-12-26] ^empty\n"
+        },
+        "task": "db:empty",
+        "question_type": "ASK"
+      },
+      "expect": {
+        "code": "demote_question",
+        "merge_works": true,
+        "message": "^empty is a question — merging it still works",
+        "ok": false
+      }
+    },
+    {
+      "id": "DM54",
+      "title": "It has an answer",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [>] [[#^empty|Draw the empty box]]\n- [ ] #task Draw the empty box [created:: 2026-12-26] ^empty\n\t- 🅰️ **ANSWER:** Dashed\n"
+        },
+        "task": "db:empty"
+      },
+      "expect": {
+        "code": "demote_question",
+        "merge_works": true,
+        "message": "^empty is a question — merging it still works",
+        "ok": false
+      }
+    },
+    {
+      "id": "DM55",
+      "title": "It is a #gtd row",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [>] [[#^empty|Draw the empty box]]\n- [ ] #task Draw the empty box #gtd [created:: 2026-12-26] ^empty\n"
+        },
+        "task": "db:empty"
+      },
+      "expect": {
+        "code": "demote_gtd",
+        "merge_works": true,
+        "message": "^empty is a #gtd row — merging it still works",
+        "ok": false
+      }
+    },
+    {
+      "id": "DM56",
+      "title": "It is closed",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [>] [[#^empty|Draw the empty box]]\n- [x] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n"
+        },
+        "task": "db:empty"
+      },
+      "expect": {
+        "code": "demote_closed",
+        "merge_works": false,
+        "message": "^empty is closed — only an open task can be demoted",
+        "ok": false
+      }
+    },
+    {
+      "id": "DM57",
+      "title": "It holds an open task",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [>] [[#^empty|Draw the empty box]]\n- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n\t- [ ] #task Buy paper ^paper\n"
+        },
+        "task": "db:empty"
+      },
+      "expect": {
+        "code": "demote_open_subtasks",
+        "merge_works": false,
+        "message": "^empty holds 1 open task — move or close what it holds first",
+        "ok": false
+      }
+    },
+    {
+      "id": "DM58",
+      "title": "The task that holds its row is closed",
+      "input": {
+        "files": {
+          "db.md": "- [x] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [>] [[#^empty|Draw the empty box]]\n- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n"
+        },
+        "task": "db:empty"
+      },
+      "expect": {
+        "code": "demote_owner_closed",
+        "merge_works": false,
+        "message": "“Ship the panel” is closed — choose another task with --into",
+        "ok": false
+      }
+    },
+    {
+      "id": "DM59",
+      "title": "The chosen task is recurring",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n- [ ] #task Paint the UI [repeat:: every week] ^paint\n"
+        },
+        "task": "db:empty",
+        "into": "db:paint"
+      },
+      "expect": {
+        "code": "demote_owner_recurring",
+        "merge_works": false,
+        "message": "“Paint the UI” is recurring — choose another task with --into",
+        "ok": false
+      }
+    },
+    {
+      "id": "DM60",
+      "title": "It cannot go under itself",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n"
+        },
+        "task": "db:empty",
+        "into": "db:empty"
+      },
+      "expect": {
+        "code": "demote_owner_inside",
+        "merge_works": false,
+        "message": "^empty cannot go under itself",
+        "ok": false
+      }
+    },
+    {
+      "id": "DM61",
+      "title": "It cannot go under a task it holds",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n\t- [x] #task Buy paper ^paper\n"
+        },
+        "task": "db:empty",
+        "into": "db:paper"
+      },
+      "expect": {
+        "code": "demote_owner_inside",
+        "merge_works": false,
+        "message": "Line 2 of db.md is inside ^empty",
+        "ok": false
+      }
+    },
+    {
+      "id": "DM62",
+      "title": "The branch would nest 17 deep",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [ ] Level 1\n\t\t- [ ] Level 2\n\t\t\t- [ ] Level 3\n\t\t\t\t- [ ] Level 4\n\t\t\t\t\t- [ ] Level 5\n\t\t\t\t\t\t- [ ] Level 6\n\t\t\t\t\t\t\t- [ ] Level 7\n\t\t\t\t\t\t\t\t- [ ] Level 8\n\t\t\t\t\t\t\t\t\t- [ ] Level 9\n\t\t\t\t\t\t\t\t\t\t- [ ] Level 10\n\t\t\t\t\t\t\t\t\t\t\t- [ ] Level 11\n\t\t\t\t\t\t\t\t\t\t\t\t- [ ] Level 12\n\t\t\t\t\t\t\t\t\t\t\t\t\t- [ ] Level 13\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t- [ ] Level 14\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t- [ ] Level 15\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t- [>] [[#^empty|Draw the empty box]]\n- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n\t- [ ] One too many\n"
+        },
+        "task": "db:empty"
+      },
+      "expect": {
+        "code": "demote_depth",
+        "merge_works": false,
+        "message": "Requirements nest at most 16 deep, and this branch would go deeper there — choose another task with --into",
+        "ok": false
+      }
+    },
+    {
+      "id": "DM63",
+      "title": "A note cannot hold its requirements",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [[#^empty|Draw the empty box]]\n- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n\t- [ ] Dash the border\n"
+        },
+        "task": "db:empty",
+        "row": "db:2"
+      },
+      "expect": {
+        "code": "demote_note_requirements",
+        "merge_works": false,
+        "message": "^empty has requirements, and a note cannot hold them — choose a task with --into",
+        "ok": false
+      }
+    },
+    {
+      "id": "DM64",
+      "title": "A row under it shares its ID with another row",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [>] [[#^empty|Draw the empty box]]\n- [ ] #task Draw the empty box [created_at:: 2026-12-26T14:12] [created:: 2026-12-26] ^empty\n\t- [ ] Dash the border ^QA\n- Other ^qa\n"
+        },
+        "task": "db:empty"
+      },
+      "expect": {
+        "code": "demote_duplicate_id",
+        "merge_works": true,
+        "message": "Lines 4 and 5 end in ^QA and ^qa, the same ID to Obsidian — rename one first — merging it still works",
+        "ok": false
+      }
+    },
+    {
+      "id": "DM65",
+      "title": "It has no words",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n\t- [>] [[#^empty]]\n- [ ] #task [priority:: high] ^empty\n"
+        },
+        "task": "db:empty"
+      },
+      "expect": {
+        "code": "demote_no_text",
+        "merge_works": false,
+        "message": "^empty has no words of its own — write some first",
+        "ok": false
+      }
+    },
+    {
+      "id": "DM66",
+      "title": "No task has that ID",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the panel [created_at:: 2026-12-20T09:00] [created:: 2026-12-20] ^ship\n"
+        },
+        "task": "db:empty"
+      },
+      "expect": {
+        "code": "task_not_found",
+        "merge_works": false,
+        "message": "no task `^empty` in `db.md`",
+        "ok": false
+      }
+    }
+  ]
+}
