@@ -159,7 +159,7 @@ groups:
         order: 37
         reader: concepts/tasks-and-lanes.md
       - stem: task-link-marks
-        summary: "Task link marks: status rings on links that point to tasks, in Live Preview and Reading view"
+        summary: "Task link marks: status rings on links to tasks and diamonds on links to requirements, in Live Preview and Reading view"
         order: 38
       - stem: task-tag-marks
         summary: "Task tag marks: the teal hash glyph that replaces the `#task` pill; explicit types render as colored `#TYPE`"

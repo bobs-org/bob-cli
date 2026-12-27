@@ -543,6 +543,10 @@ through the same per-hue and per-state rules (including `inherited`,
 Bob Mac Capture uses the identity teal everywhere. Ink never encodes
 state.
 
+**Links.** A link to a requirement wears the same diamond before the link
+text, always in the identity teal
+([Links to requirements](task-link-marks.md#requirements)).
+
 **Shape grammar.** Identity by shape, state by fill: a square for a task,
 a ring for a Task Link, a **diamond** for a requirement, a tray for a
 drawer, a dot for a note. The full role table, marker grammar, and the

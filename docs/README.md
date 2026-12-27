@@ -69,7 +69,7 @@ queued intake; full scans also synchronize annotations. The
 | [task-merge.md](task-merge.md) | `bob task merge` folding tasks into a task, drawer, record, notebook, or section, merge labels, and guarded writes |
 | [task-split.md](task-split.md) | `bob task split` promoting bullets into tasks, stubs, mentions, and conformance vectors |
 | [task-status-hooks.md](task-status-hooks.md) | `bob task reconcile` Pomodoro-driven task status |
-| [task-link-marks.md](task-link-marks.md) | Task link marks: status rings on links that point to tasks, in Live Preview and Reading view |
+| [task-link-marks.md](task-link-marks.md) | Task link marks: status rings on links to tasks and diamonds on links to requirements, in Live Preview and Reading view |
 | [task-tag-marks.md](task-tag-marks.md) | Task tag marks: the teal hash glyph that replaces the `#task` pill; explicit types render as colored `#TYPE` |
 | [today-marks.md](today-marks.md) | Today marks: a display-only tomato on task lines linked under today's open Pomodoros |
 | [frees-marks.md](frees-marks.md) | Frees marks: a quiet `🔑 N` after Task Links in today's ledger whose task is the last blocker of N open tasks |

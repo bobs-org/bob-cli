@@ -2,6 +2,7 @@
 
 This guide is the authoritative display contract for task link marks. The JavaScript
 mirror lives in bob-ledger-tools: `src/148-task-link-marks.js` (pure core),
+`src/148a-task-link-req-marks.js` (which IDs name a requirement),
 `src/149-task-link-mark-live-model.js` (live-document model, ring host, and widget),
 `src/284-plugin-task-link-marks.js` (Live Preview extension, refresh, and toggle),
 `src/284a-plugin-task-link-marks-resolve.js` (the target resolver), and
@@ -28,7 +29,11 @@ after:  Blocked on ⊖ bob > ^gcal-projects, see also dev_tools > ^z-241023-0r
                                                      (non-task block: unchanged)
 ```
 
-This contract owns only the ring. Link text, link color, underline, hover preview, and
+A link to a [requirement](task-requirements.md) wears that requirement's diamond in
+the same place ([Links to requirements](#requirements)). A link to a note bullet, or to
+any other block, stays plain.
+
+This contract owns only the ring and the diamond. Link text, link color, underline, hover preview, and
 click behavior stay Obsidian's own. An active agent on the target task adds a robot
 mark and its machine after the link, and a task waiting for dispatch adds the machine
 alone ([Task link agent marks](reference/plugins/agent-chips.md#task-link-agent-marks)),
@@ -42,8 +47,9 @@ today.
   "task link" reads at a glance even in grayscale. The fill tells the state, and the
   ink repeats it. Color is never the only signal.
 - **Truthful or neutral.** A ring appears only when the target provably resolves to
-  exactly one `#task` line. Unresolved notes, missing ids, duplicate ids, non-task
-  blocks, plain checklists, and unknown data render **no ring**. No warning glyph
+  exactly one `#task` line, and a diamond only when it provably resolves to exactly one
+  requirement. Unresolved notes, missing ids, duplicate ids, other blocks, plain
+  checklists, and unknown data render **no mark**. No warning glyph
   appears in prose, because a link to a non-task block is legitimate.
 - **Rings, not checkboxes.** A square glyph next to a link would invite clicking to
   complete the task. A ring reads as a status indicator, and it matches the existing
@@ -115,7 +121,8 @@ A link gets a ring only when **all** of these hold:
    (`getFirstLinkpathDest(linkpath, sourcePath)`; an empty linkpath means the source
    note). The block id names exactly one line in that file. That line is a list item
    with a checkbox **and** an exact `#task` tag token outside inline code. A plain
-   checklist row without `#task` is not a Bob task.
+   checklist row without `#task` is not a Bob task. When that row is a requirement of a
+   task, the link wears a [diamond](#requirements) instead of a ring.
 7. **The session toggle is on.**
 
 ## Marks after the link {#after-the-link}
@@ -150,7 +157,78 @@ text shows no pill; Bob never guesses from a line number.
 Each target note is read at most once per saved version, outside rendering. When a
 count changes, visible pills change in place, including when the last TODO is gone.
 
+## Links to requirements {#requirements}
+
+A link whose target is a [requirement](task-requirements.md) wears the diamond that the
+requirement's own row wears:
+
+```text
+See ◇ t > ^empty-input        (open)
+See ◆ t > ^empty-input        (met: its task is done, or it is ticked)
+See ⊘ t > ^empty-input        (dropped)
+See → t > ^empty-input        (moved out to its own task)
+```
+
+The diamond takes the ring's place and follows the ring's rules. Rules 1 to 5 and 7
+[above](#which-links-get-a-ring) apply unchanged, so embeds, code, comments, managed
+rows, and Pomodoro Task Link rows never get one. Placement, clicks, hover, the swap
+animation, print, and **Toggle task link marks** are the ring's too. The link text
+doesn't change.
+
+**The target.** In place of rule 6, the block ID names exactly one line in the note, and
+that line is a requirement by the
+[requirement rules](task-requirements.md#1-what-a-requirement-is): a checkbox without
+`#task`, below a task, with only requirements between them. Obsidian ignores case in
+block IDs, so an ID that two rows share in any case names neither. A checkbox under a
+note bullet, a drawer, or a log is not a requirement, and neither is one in a fence or a
+comment.
+
+**The state** is the one [derived](task-requirements.md#2-state-model-met-is-derived-never-written)
+for the row. Glyphs and opacities are the row's own:
+
+| State | `data-state` | Glyph | Opacity |
+| --- | --- | --- | --- |
+| Pending, flagged (`[?]`) included | `pending` | hollow diamond | 0.9 |
+| Met | `met` | filled diamond | 0.62 |
+| Moot: the owner is cancelled | `moot` | hollow diamond | 0.42 |
+| Excluded: a requirement above it is dropped or carried | `excluded` | hollow diamond | 0.42 |
+| Dropped | `dropped` | slashed diamond | 0.55 |
+| Carried | `carried` | arrow | 0.9 |
+
+- **Ink:** always the identity teal, whatever the owner's type:
+  `--bob-task-link-req-color`, then `var(--bob-task-tag-color, var(--bob-task-tag-hue))`.
+- **Size:** the diamond is `0.92em` in the ring's `1em` box, as on the row.
+- **After the link:** nothing. Agents work on tasks, and a requirement's TODOs
+  [count toward its task](task-todos.md), so no robot, machine, or TODO pill follows.
+
+**A moved requirement.** [Making a requirement its own task](task-requirements.md#6-carry-a-req-becomes-its-own-task)
+moves its ID to the new task, so links to it change from a diamond to that task's ring,
+with the swap. Bringing it back restores the diamond. Only a stub that has an ID of its
+own is a carried target.
+
+**Data.** The Tasks memo and the metadata cache don't know the block around a line, so
+the note's text decides:
+
+1. A same-note link in Live Preview reads the live editor document. A state change shows
+   on the same frame, before any save.
+2. Any other link reads the target note's index, the one behind the
+   [TODO pill](#after-the-link): its open editor, saved or not, and otherwise its saved
+   text. The metadata cache only rules targets out. A target it shows as a paragraph, a
+   plain bullet, or a task never causes a read.
+
+A note that hasn't been read yet gives no mark. The read happens outside rendering, and
+the diamond appears right after it, without an animation. A later change to a state or
+title that some link could show repaints open notes once.
+
+**Cost.** Each target note is read at most once per saved version, shared with the TODO
+pill, so requirements add no read. A note is scanned for requirements at most once per
+version, and only when a checkbox without `#task` carries an ID. That scan runs after
+the read, outside rendering, so the first paint of a note with many links costs the same
+as with rings alone.
+
 ## Target data: one resolver, three sources, in this order
+
+These are the sources for tasks. [Requirements](#requirements) have their own.
 
 1. **Live Preview, same-note target** (the resolved path is the editor's own file): read
    the **live editor document**. Build a block-id → line map once per document version.
@@ -259,10 +337,17 @@ tooltip), with `role="img"`. There is no `title` attribute. The tooltip never co
   Blocked, Done, or Cancelled. `<note>` is the target file's basename without `.md`, or
   `this note` for a same-note target.
 - When no title is known (metadata fallback), only line 2 shows.
+- For a requirement, line 2 is `Requirement · <State> · <note>`, where State is one of
+  Pending, Met, Moot, Excluded, Dropped, or Carried.
 
 ```text
 Move a task to a bullet
 Ready · bob
+```
+
+```text
+Accept an empty file
+Requirement · Pending · t
 ```
 
 ## Interaction
@@ -286,9 +371,10 @@ One coalesced `scheduleTaskLinkMarksRefresh()` (about 120 ms) runs on these trig
 On refresh it dispatches a `StateEffect` that rebuilds every Live Preview editor's
 rings, and it sweeps stamped Reading-view anchors in every known document (main window
 and popouts), adding, updating, or removing rings in place without re-rendering the
-note. A Live Preview rebuild also happens on `docChanged`, `viewportChanged`, a Live
-Preview ↔ source switch, and a file switch, the same as
-`progressMarkShouldRebuild`. It never rebuilds on selection alone.
+note. Marks stay when the window is split and in a note with a property card. A Live
+Preview rebuild also happens on `docChanged`, `viewportChanged`, a Live Preview ↔ source
+switch, and a file switch, the same as `progressMarkShouldRebuild`. It never rebuilds on
+selection alone.
 
 Obsidian post-processes every Reading section when a note opens but keeps the sections
 outside the viewport in memory, detached from the page. A status change must reach
@@ -327,6 +413,8 @@ and rerendering never play it.
 - Resolve each unique `(linkpath, sourcePath)` once per build.
 - No disk reads in render, and no line-height change.
 - The Reading sweep queries only stamped anchors.
+- Requirements add no read and no work to a note without a named requirement
+  ([Links to requirements](#requirements)).
 - A node performance test builds a synthetic 1,000-line note with 2,000 task links. The
   viewport-limited build must stay under a generous bound (about 25 ms).
 
@@ -407,7 +495,7 @@ result.
 | TR5 | `- [x] #task Fix ^fix` and `- [X] …` | done |
 | TR6 | `- [-] #task Fix ^fix` | cancelled |
 | TR7 | `- [>] #task Fix ^fix` | by Tasks status type (DONE gives done, CANCELLED gives cancelled, NON_TASK gives none, anything else gives ready) |
-| TR8 | `- [ ] Pack charger ^fix` (no `#task`) | none |
+| TR8 | `- [ ] Pack charger ^fix` (no `#task`, no task above it) | none; under a task, see TQ |
 | TR9 | `- Plain bullet ^fix` | none |
 | TR10 | paragraph `Some text ^fix` | none |
 | TR11 | the id is not in the target note | none |
@@ -417,6 +505,30 @@ result.
 | TR15 | Live Preview, same-note target edited from `[ ]` to `[x]`, unsaved | done on the same frame |
 | TR16 | Tasks absent or not ready; metadata shows `[/]` and `#task` | in-progress, tooltip without a title |
 | TR17 | a `^prj` task, a `#task #ref` reading task, or an Event Task | ring by status (no kind glyph in v1) |
+
+**TQ — requirement targets.** The target is the row that ends in `^r`. `Ship` is a
+column-0 `- [ ] #task Ship import ^ship`, and each other row is one level below the row
+named. A link from another note and a same-note link in Live Preview give the same
+result.
+
+| # | target | result |
+| --- | --- | --- |
+| TQ1 | `- [ ] Accept an empty file ^r` under Ship | pending |
+| TQ2 | `- [-] Accept an empty file ^r` under Ship | dropped |
+| TQ3 | `- [>] [[#^empty\|Accept an empty file]] ^r` under Ship | carried |
+| TQ4 | `- [ ] … ^r` under Ship when Ship is `[x]`; `- [x] … ^r` or `- [X] … ^r` under an open Ship | met |
+| TQ5 | `- [ ] … ^r` under Ship when Ship is `[-]` | moot |
+| TQ6 | `- [ ] … ^r` under a requirement that is `[-]` or `[>]` | excluded |
+| TQ7 | `- [ ] … ^r` under an open requirement | pending |
+| TQ8 | `- [?] … ^r` under Ship | pending |
+| TQ9 | a note bullet `- Example ^r` under Ship or a requirement; `- [ ] Call back ^r` under a note bullet, a `**Notes**` drawer, or a Work Log | none |
+| TQ10 | `- [ ] … ^r` with no task above it, in a fence, or in a `%% … %%` comment | none |
+| TQ11 | `^r` on two rows, `^R` on one and `^r` on another, or `^R` after a paragraph | none |
+| TQ12 | `- [ ] #task Accept an empty file ^r` under Ship | ready (its own ring) |
+| TQ13 | links to a pending requirement: wiki, alias, struck, Markdown, in a task title, and in prose under a Pomodoro Task Link; then embed, inline code, comment, fence, managed row, and Pomodoro Task Link row | pending; then none |
+| TQ14 | a pending requirement whose text links an agent and says `TODO:` | pending, with no agent mark and no TODO pill |
+| TQ15 | another note: not read yet, read, the row made its own task, the row brought back | none, pending without a swap, ready with a swap, pending |
+| TQ16 | the owner's checkbox changes to `[x]` in an unsaved editor | met: on the same frame in that note, after the typing pause in others |
 
 **TT — tooltip.**
 
@@ -429,6 +541,7 @@ result.
 | TT5 | 95-character title | first 79 characters plus `…` |
 | TT6 | title unknown (TR16) | `In Progress · bob` |
 | TT7 | a stray `::` left in the cleaned title | becomes `:` |
+| TT8 | `- [ ] Accept an empty file [created_at:: 2026-12-15T12:24] ^empty-input` in `t.md`, linked from another note | `Accept an empty file\nRequirement · Pending · t` |
 
 **TG — glyph.**
 
@@ -440,3 +553,7 @@ result.
 | TG4 | blocked | `blocked` | `--bob-task-link-glyph-blocked` | `--task-status-blocked` |
 | TG5 | done | `done` | `--bob-task-link-glyph-done` | `--task-status-done`, else `--text-muted` |
 | TG6 | cancelled | `cancelled` | `--bob-task-link-glyph-cancelled` | `--task-status-cancelled` |
+| TG7 | requirement pending, moot, or excluded | `pending`, `moot`, `excluded` | `--bob-req-glyph-pending` | teal identity |
+| TG8 | requirement met | `met` | `--bob-req-glyph-met` | teal identity |
+| TG9 | requirement dropped | `dropped` | `--bob-req-glyph-dropped` | teal identity |
+| TG10 | requirement carried | `carried` | `--bob-req-glyph-carried` | teal identity |
