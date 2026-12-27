@@ -105,6 +105,16 @@ impl RelationsConfig {
         self.successor_labels.iter().any(|label| label.key == key)
     }
 
+    /// Whether the label holds its source's agent.
+    pub(crate) fn is_agent_wait_label(&self, key: &str) -> bool {
+        self.agent_wait_labels.iter().any(|label| label.key == key)
+    }
+
+    /// Whether the config gives the label any meaning beyond its words.
+    pub(crate) fn has_effect(&self, key: &str) -> bool {
+        self.label_effect(key).is_some() || self.is_agent_wait_label(key)
+    }
+
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn label_effect(&self, key: &str) -> Option<LabelEffect> {
         if self.is_cancel_label(key) {
@@ -131,13 +141,15 @@ impl RelationsConfig {
     }
 
     /// Every configured effect label in list order: cancel, complete,
-    /// merge, then successor.
+    /// merge, successor, then agent wait. A label that both offers its
+    /// source and holds its agent comes twice.
     pub(crate) fn effect_labels(&self) -> impl Iterator<Item = &CancelLabel> {
         self.cancel_labels
             .iter()
             .chain(&self.complete_labels)
             .chain(&self.merge_labels)
             .chain(&self.successor_labels)
+            .chain(&self.agent_wait_labels)
     }
 
     pub(crate) fn dependents_policy(
@@ -774,6 +786,40 @@ mod tests {
                 .all(|w| w.contains(field)
                     && w.contains("reserved for recurring")));
         }
+    }
+
+    #[test]
+    fn an_agent_wait_label_has_an_effect_beside_or_without_an_offer() {
+        let parsed = parse_relations_config(
+            "relations:\n  cancel_labels: [duplicate of]\n  successor_labels: [starts after]\n  agent_wait_labels: [Starts After, gated by]\n",
+            Path::new("/config.yml"),
+        )
+        .expect("valid policy");
+        assert!(parsed.warnings.is_empty(), "{:?}", parsed.warnings);
+        let facts = |key| {
+            (
+                parsed.is_agent_wait_label(key),
+                parsed.has_effect(key),
+                parsed.label_effect(key),
+            )
+        };
+        assert_eq!(
+            facts("starts after"),
+            (true, true, Some(LabelEffect::Successor))
+        );
+        assert_eq!(facts("gated by"), (true, true, None));
+        assert_eq!(
+            facts("duplicate of"),
+            (false, true, Some(LabelEffect::Cancel))
+        );
+        assert_eq!(facts("see also"), (false, false, None));
+        assert_eq!(
+            parsed
+                .effect_labels()
+                .map(|label| &*label.key)
+                .collect::<Vec<_>>(),
+            ["duplicate of", "starts after", "starts after", "gated by"]
+        );
     }
 
     #[test]

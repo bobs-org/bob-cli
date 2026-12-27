@@ -5,10 +5,11 @@ use std::path::Path;
 use serde_json::{Map, Value};
 
 use super::super::relation_successors::copy::{
-    self, EventKind, FoldCopy, GroupCopy, HeldNoticeCopy, HeldReason,
-    PickedNoticeCopy, ReleaseState,
+    self, AgentWaitCopy, EventKind, FoldCopy, GroupCopy, HeldNoticeCopy,
+    HeldReason, PickedNoticeCopy, ReleaseState,
 };
 use crate::native::{
+    agents::waits::Reason,
     config::relations::{parse_relations_config, LabelEffect},
     relation_labels::relation_label_key,
 };
@@ -239,6 +240,7 @@ fn copy_outputs(vector: &Value) -> Map<String, Value> {
                 source: Some(source),
                 waits_for: &waits,
                 already_started: number(input, "already_started"),
+                with_agent: &strings(input.get("with_agent")),
                 blocked: number(input, "blocked"),
                 hidden: number(input, "hidden"),
             })
@@ -281,7 +283,62 @@ fn copy_outputs(vector: &Value) -> Map<String, Value> {
                 input.get("existing_title").and_then(Value::as_str),
             ),
         ),
-        "SU-P12" | "SU-P13" | "SU-P14" | "SU-P15" => {
+        "SU-P32" => {
+            let fold = copy::fold_line(FoldCopy {
+                source: None,
+                waits_for: &[],
+                already_started: number(input, "already_started"),
+                with_agent: &strings(input.get("with_agent")),
+                blocked: 0,
+                hidden: 0,
+            });
+            put(&mut output, "fold", fold.expect("nonempty fold vector"));
+        }
+        "SU-P35" => {
+            put(&mut output, "list_row", copy::HOLDS_AGENTS);
+            put(
+                &mut output,
+                "old_name",
+                copy::rename_wait_warning(
+                    label,
+                    input.get("new_name").and_then(Value::as_str),
+                ),
+            );
+            put(
+                &mut output,
+                "taken_name",
+                copy::rename_wait_warning(label, None),
+            );
+        }
+        "SU-P46" => put(
+            &mut output,
+            "suffixes",
+            [0, 1, 2].map(copy::starts_agents).to_vec(),
+        ),
+        "SU-P47" => {
+            put(&mut output, "hint", copy::agent_has_source_hint(source));
+        }
+        id if input.get("agent_wait").is_some() => {
+            let wait = &input["agent_wait"];
+            let reason: Reason = serde_json::from_value(wait["reason"].clone())
+                .unwrap_or_else(|error| panic!("{id}: {error}"));
+            put(
+                &mut output,
+                "message",
+                copy::agent_wait_message(AgentWaitCopy {
+                    source,
+                    target,
+                    reason,
+                    working: wait.get("working").and_then(Value::as_str),
+                    is_tagged: wait["tagged"] == true,
+                    is_blocked: input["blocked"] == true,
+                    offers: input["offers"] != false,
+                    others: &strings(input.get("others")),
+                }),
+            );
+        }
+        "SU-P12" | "SU-P13" | "SU-P14" | "SU-P15" | "SU-P33" | "SU-P34"
+        | "SU-P48" => {
             let reason = match input["reason"].as_str() {
                 Some("waits_for") => HeldReason::WaitsFor(vec![input
                     ["other_target"]
@@ -289,6 +346,12 @@ fn copy_outputs(vector: &Value) -> Map<String, Value> {
                     .expect("other target")
                     .to_string()]),
                 Some("already_started") => HeldReason::AlreadyStarted,
+                Some("has_agent") => HeldReason::HasAgent {
+                    starts_after: input
+                        .get("starts_after")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                },
                 Some("blocked") => HeldReason::Blocked {
                     waits_on: number(input, "waits_on"),
                 },
@@ -454,6 +517,7 @@ fn copy_vectors_exercise_all_shared_presentations() {
             source: Some("Source"),
             waits_for: &waits,
             already_started: 0,
+            with_agent: &[],
             blocked: 0,
             hidden: 0,
         })
@@ -475,6 +539,7 @@ fn copy_vectors_exercise_all_shared_presentations() {
             source: None,
             waits_for: &[],
             already_started: 0,
+            with_agent: &[],
             blocked: 0,
             hidden: 0,
         }),

@@ -1945,6 +1945,12 @@ fn plan_capture_batch_once(
         &mut items,
     );
     describe_relation_updates(&label_facts, &mut items);
+    super::agent_waits::judge_links(
+        &dependency_ctx,
+        &planner,
+        &request.bob_dir,
+        &mut items,
+    );
     warnings.extend(label_warnings);
     // Last, so every move, repair, and settle above has already landed.
     warnings.extend(super::unresolved_links::unresolved_block_link_warnings(

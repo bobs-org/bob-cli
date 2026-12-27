@@ -3538,8 +3538,7 @@ pub(super) fn relation_label_suggestions(
             count: Some(record.count as usize),
             // A described label keeps its configured mark until its first
             // link, even though it now has a catalog row.
-            configured: record.count == 0
-                && policy.label_effect(&record.key).is_some(),
+            configured: record.count == 0 && policy.has_effect(&record.key),
             ..label_row(&record.name, &record.key, one_off, &catalog, policy)
         })
         .collect::<Vec<_>>();
@@ -3642,6 +3641,7 @@ fn label_row(
         merges_source: policy.is_merge_label(key),
         configured: false,
         offers_source: policy.is_successor_label(key),
+        holds_agent: policy.is_agent_wait_label(key),
         description: catalog.description(key).map(str::to_string),
         undescribed: catalog.is_undescribed(key, policy),
         needs_description: false,

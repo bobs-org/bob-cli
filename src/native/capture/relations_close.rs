@@ -3,20 +3,25 @@
 //! ordered grouping by resolved source identity, and source-action
 //! conflict analysis. Cancel and complete still run their own writers.
 
-use std::collections::btree_map::Entry;
+use std::collections::{btree_map::Entry, BTreeSet};
 use std::path::Path;
 
 use super::block_diff::forward_line_marks;
 use super::relations_merge::plan_relation_merges;
 use super::*;
 use crate::native::{
+    agents::{links::configured_folder, requests::End},
     capture_active_tasks,
     capture_language::ParsedDependency,
     config::relations::CloseEffect,
     relation_labels::relation_label_key,
-    task_complete::relation_successors::copy::{self, ReleaseState},
+    task_complete::relation_successors::{
+        copy::{self, ReleaseState},
+        RelationAgents,
+    },
     task_dependencies,
     task_merge::MergeLineOrigin,
+    walks::agents::AgentNotes,
 };
 
 /// One closing-label edge that names a configured cancel or complete
@@ -464,6 +469,13 @@ pub(super) fn plan_item_relations(
         now,
         warnings,
     )?;
+    plan_relation_successor_indications(
+        ctx,
+        planner,
+        &request.bob_dir,
+        &mut writes.updates,
+        warnings,
+    );
     Ok(ItemRelationReports { writes, close })
 }
 
@@ -578,13 +590,6 @@ fn plan_relation_close_effects(
         merge_edges,
         warnings,
     )?;
-    plan_relation_successor_indications(
-        ctx,
-        planner,
-        &request.bob_dir,
-        updates,
-        warnings,
-    );
     let mut task_block_refs = complete.task_block_refs;
     task_block_refs.extend(dependent_refs);
     task_block_refs.extend(merges.task_block_refs);
@@ -619,7 +624,7 @@ fn plan_relation_successor_indications(
     if configured.is_empty() {
         return;
     }
-    for update in updates.iter_mut() {
+    for update in updates {
         if !matches!(
             update.action,
             RelationAction::Added | RelationAction::Relabeled
@@ -635,6 +640,11 @@ fn plan_relation_successor_indications(
         {
             continue;
         }
+        // An agent has the task, so nothing about offering it is true.
+        if source_has_agent(ctx, planner, bob_dir, update) {
+            update.offer_effect = Some(RelationOfferEffect::HasAgent);
+            continue;
+        }
         let Some(effect) =
             relation_target_offer_effect(ctx, planner, bob_dir, update)
         else {
@@ -642,7 +652,9 @@ fn plan_relation_successor_indications(
         };
         update.offer_effect = Some(effect);
         let message = match effect {
-            RelationOfferEffect::Offers => continue,
+            RelationOfferEffect::Offers | RelationOfferEffect::HasAgent => {
+                continue;
+            }
             RelationOfferEffect::AlreadyParked => {
                 copy::already_released_warning(
                     label,
@@ -664,6 +676,40 @@ fn plan_relation_successor_indications(
             message,
         }));
     }
+}
+
+/// Whether the source asks for an agent, or has one that is not over yet.
+fn source_has_agent(
+    ctx: &DependencyContext,
+    planner: &mut CaptureBatchPlanner,
+    bob_dir: &Path,
+    update: &RelationUpdateJson,
+) -> bool {
+    let line = match agent_waits::source_end(update) {
+        End::New(line) => line.to_owned(),
+        End::Task { path, block_id } => {
+            let Ok(contents) = current_note_text(planner, &bob_dir.join(path))
+            else {
+                return false;
+            };
+            let scan = note_tasks::scan(&contents, ctx.settings());
+            let Ok(task) =
+                lookup_staged_task(&scan, &update.source.path, block_id)
+            else {
+                return false;
+            };
+            let line = contents.lines().nth(task.line_index);
+            line.unwrap_or_default().to_owned()
+        }
+    };
+    let folder = configured_folder();
+    RelationAgents::read(
+        std::iter::once(&*line),
+        &mut AgentNotes::new(bob_dir, folder),
+        folder,
+        BTreeSet::new(),
+    )
+    .has_agent(&line)
 }
 
 fn relation_target_offer_effect(

@@ -52,6 +52,7 @@ const COMMAND_NAME: &str = "bob capture";
 pub(crate) const INBOX_FILE: &str = "mac_inbox.md";
 
 mod agent_todos;
+mod agent_waits;
 mod attachments;
 mod batch;
 mod batch_move;
@@ -585,6 +586,7 @@ fn capture_finish(
     // is refused here.
     let question_close = gate_question_closes(&request, &batch)?;
     let agent_todo = gate_agent_todos(&request, &mut batch)?;
+    let agent_starts = agent_waits::find_agent_starts(&request, &mut batch);
     let cancels_project = batch.items.iter().any(|item| {
         item.result.relation_cancels.iter().any(|cancel| {
             cancel.effect == RelationCancelEffect::Cancelled
@@ -709,6 +711,7 @@ fn capture_finish(
     );
     result.mail_close = batch.mail_close;
     result.question_close = question_close;
+    result.agent_starts = agent_starts;
     result.question_filed = batch.questions.filed;
     result.agent_todo = agent_todo;
     result.clip_sha256 = batch.clip_sha256;

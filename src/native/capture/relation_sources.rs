@@ -14,10 +14,11 @@ use super::{
     dependencies::{under_archive_dir, DependencyContext, DependentsSnapshot},
 };
 use crate::native::{
+    agents::links::configured_folder,
     config::relations::CancelLabel,
     relation_labels::relation_label_key,
     task_complete::relation_successors::{
-        RelationEvent, RelationSuccessorInput,
+        RelationAgents, RelationEvent, RelationSuccessorInput,
     },
     task_relations::{
         parse::links_children_of, resolve::resolve_relation_target_path,
@@ -25,6 +26,7 @@ use crate::native::{
     },
     task_status_hooks::{self, TasksSettings},
     vault_links::NoteIndex,
+    walks::agents::AgentNotes,
 };
 
 /// The source and dependency note sets needed by one relation-enabled
@@ -208,6 +210,12 @@ pub(super) fn collect_relation_sources(
                 .and_then(|path| path.strip_prefix(bob_dir).ok())
                 .map(Path::to_path_buf),
             unavailable_targets,
+            agents: RelationAgents::read(
+                source_notes.iter().map(|(_, contents)| contents.as_str()),
+                &mut AgentNotes::new(bob_dir, configured_folder()),
+                configured_folder(),
+                ctx.agent_waits().label_keys(),
+            ),
         },
         source_notes,
         dependency_notes,
@@ -215,7 +223,7 @@ pub(super) fn collect_relation_sources(
     }))
 }
 
-fn staged_markdown_overlay(
+pub(super) fn staged_markdown_overlay(
     bob_dir: &Path,
     planner: &CaptureBatchPlanner,
 ) -> BTreeMap<PathBuf, Option<String>> {

@@ -1,7 +1,9 @@
 //! Capture result/error types and human/JSON output.
-use super::*;
+use super::{agent_waits::AgentStartJson, *};
 use crate::native::{
+    agents::{requests::AgentWaitJson, waits::Reason},
     questions::close::UnfiledCloses,
+    task_complete::relation_successors::copy,
     task_todos::{
         confirm::{print_block as print_agent_todo_block, AgentTodoReport},
         display::{TodoMark, TodoPill},
@@ -191,6 +193,9 @@ pub(super) struct PomodoroCloseTaskJson {
     #[serde(skip)]
     pub(super) typed_work_log_detail_clips: Vec<Vec<Vec<String>>>,
     pub(super) warning: Option<String>,
+    /// How many of the batch's `agent_starts[]` this row names.
+    #[serde(skip)]
+    pub(super) starts_agents: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -624,6 +629,10 @@ pub(super) struct CaptureResult {
     /// Previews only: a real run refuses instead.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) question_close: Option<UnfiledCloses>,
+    /// Tagged tasks that this capture's completions leave with nothing to
+    /// wait for. Additive and omitted when empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) agent_starts: Vec<AgentStartJson>,
     /// The answer this capture files with the question it finishes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) question_filed:
@@ -781,6 +790,7 @@ impl CaptureResult {
             walk_files,
             mail_close: None,
             question_close: None,
+            agent_starts: Vec::new(),
             question_filed: None,
             agent_todo: None,
             gap_note: None,
@@ -1824,6 +1834,9 @@ pub(super) struct TaskCompleteSummaryJson {
     #[serde(skip)]
     pub(super) keep_moving_folds:
         Vec<crate::native::task_complete::KeepMovingFold>,
+    /// How many of the batch's `agent_starts[]` this task's own line names.
+    #[serde(skip)]
+    pub(super) starts_agents: usize,
 }
 
 /// One embedded subtask closed by a `task_complete` item.
@@ -1932,6 +1945,13 @@ pub(super) struct RelationHeldJson {
     pub(super) project: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) waits_for: Option<Vec<RelationTargetJson>>,
+    /// On a `has_agent` row, the task whose landing starts the agent. Absent
+    /// when nothing holds it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) starts_after: Option<RelationTargetJson>,
+    /// On a `has_agent` row, why it is not offered, in Bob's words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) message: Option<String>,
     pub(super) relation: RelationMetaJson,
 }
 
@@ -2238,6 +2258,8 @@ pub(super) struct PullInFoldedJson {
     #[serde(default, skip_serializing_if = "is_zero")]
     pub(super) already_started: usize,
     #[serde(default, skip_serializing_if = "is_zero")]
+    pub(super) has_agent: usize,
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub(super) waits_for: usize,
 }
 
@@ -2439,6 +2461,14 @@ pub(super) struct RelationUpdateJson {
     /// label is not configured or the target state could not be resolved.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) offer_effect: Option<RelationOfferEffect>,
+    /// How far the target has come for the source's agent, when the label
+    /// holds agents (`docs/task-relations.md` §24). Filled once the batch is
+    /// planned.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) agent_wait: Option<AgentWaitJson>,
+    /// Where to find a source that had no block ID when this row was made.
+    #[serde(skip)]
+    pub(super) new_source: Option<NewSource>,
     /// True when the related task is one this capture created.
     /// Omitted when false so older decoders stay valid.
     #[serde(skip_serializing_if = "is_false")]
@@ -2455,6 +2485,17 @@ pub(super) enum RelationOfferEffect {
     Offers,
     AlreadyParked,
     AlreadyClosed,
+    /// An agent has the source, so Bob never offers it.
+    HasAgent,
+}
+
+/// A link's source that this capture creates.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum NewSource {
+    /// The block ID it got for the link back to it.
+    Named(String),
+    /// Its line. Nothing links back to it, so it stays without an ID.
+    Unnamed(String),
 }
 
 /// What a cancel-label edge did to its source
@@ -3265,6 +3306,7 @@ pub(super) fn print_human_success(result: &CaptureResult) {
         if let Some(report) = result.mail_close.as_ref() {
             print_mail_close_block(report, false);
         }
+        print_agent_starts(result);
         print_question_close(result);
         if let Some(report) = result.agent_todo.as_ref() {
             print_agent_todo_block(report, false);
@@ -3318,11 +3360,27 @@ pub(super) fn print_human_success(result: &CaptureResult) {
     if let Some(report) = result.mail_close.as_ref() {
         print_mail_close_block(report, false);
     }
+    print_agent_starts(result);
     print_question_close(result);
     if let Some(report) = result.agent_todo.as_ref() {
         print_agent_todo_block(report, false);
     }
     print_project_cascades(&result.project_cascades);
+}
+
+/// The agents that no completion line has named, such as those behind a
+/// subtask that closed with its parent.
+fn print_agent_starts(result: &CaptureResult) {
+    let items = if result.captures.is_empty() {
+        std::slice::from_ref(&result.item)
+    } else {
+        &result.captures
+    };
+    let named: usize = items.iter().map(agent_waits::starts_on_lines).sum();
+    let count = result.agent_starts.len().saturating_sub(named);
+    if count > 0 {
+        println!("  ⧗{}", copy::starts_agents(count).replacen(" ·", "", 1));
+    }
 }
 
 fn print_question_close(result: &CaptureResult) {
@@ -4068,7 +4126,9 @@ pub(super) fn relation_held_row_json(
     bob_dir: &Path,
     global_filter: &str,
 ) -> RelationHeldJson {
-    use crate::native::task_complete::RelationHeldReason;
+    use crate::native::task_complete::{
+        relation_successors::copy, RelationHeldReason,
+    };
     let text = note_tasks::clean_description(
         &held.source.text,
         global_filter,
@@ -4082,7 +4142,19 @@ pub(super) fn relation_held_row_json(
     let mut scheduled = None;
     let mut project = None;
     let mut waits_for = None;
+    let mut starts_after = None;
+    let mut message = None;
     let reason = match &held.reason {
+        RelationHeldReason::HasAgent {
+            starts_after: target,
+        } => {
+            message = Some(copy::agent_held_text(
+                &text,
+                target.as_ref().map(|target| &*target.text),
+            ));
+            starts_after = target.as_ref().map(relation_target_json);
+            "has_agent"
+        }
         RelationHeldReason::AlreadyPlanned => "already_planned",
         RelationHeldReason::AlreadyStarted => "already_started",
         RelationHeldReason::Hidden => "hidden",
@@ -4122,6 +4194,8 @@ pub(super) fn relation_held_row_json(
         scheduled,
         project,
         waits_for,
+        starts_after,
+        message,
         relation: relation_meta_json(
             &held.label,
             &held.key,
@@ -6147,6 +6221,7 @@ fn print_close_body(
                 line.push_str(&styler.dim(&format!(" · {caption}")));
             }
         }
+        line.push_str(&copy::starts_agents(task.starts_agents));
         println!("{prefix}{line}");
         // Typed entries print first, all of them, not dimmed, each
         // followed by its details indented two more spaces and not
@@ -6936,6 +7011,9 @@ fn print_human_relation_updates(
             "  {}",
             human_relation_line(result.dry_run, update, owners.as_ref())
         );
+        if let Some(line) = human_agent_wait_line(update) {
+            println!("  {line}");
+        }
     }
     // One bob-authored ⊘ row per cancel-label source (§17 CL6); the
     // matching `relation_cancelled_source` warning stays JSON-only so
@@ -6963,7 +7041,11 @@ fn print_human_relation_updates(
     // the shared `!` detail rows. Moved/stayed rows render beneath the
     // owning ✓ row before those details.
     for complete in &result.relation_completes {
-        println!("  {}", complete.message);
+        println!(
+            "  {}{}",
+            complete.message,
+            copy::starts_agents(complete.task_complete.starts_agents)
+        );
         if let Some(dependents) = complete.dependents.as_ref() {
             print_dependents_unavailable_caveat(
                 &complete.target.text,
@@ -7067,6 +7149,17 @@ fn dependency_line_subject(
         .unwrap_or_default()
 }
 
+/// The row under a new link that holds an agent, or that would keep it from
+/// ever starting. An untagged source has nothing to say yet.
+pub(super) fn human_agent_wait_line(
+    update: &RelationUpdateJson,
+) -> Option<String> {
+    let link = update.agent_wait.as_ref()?;
+    let speaks = link.tagged || link.wait.reason == Reason::Loop;
+    let message = link.message.as_deref().filter(|_| speaks)?;
+    Some(format!("  {message}"))
+}
+
 /// One `🪢` row. It quotes the task at the other end of the edge and ends
 /// with that task's note and ID: the target of `~`, the source of `~~`.
 /// `owners` also names the capture's own task, for a project.
@@ -7121,7 +7214,10 @@ pub(super) fn human_relation_line(
         if let Some(label) = update.label.as_deref() {
             line.push_str(&format!(" · {label}"));
         }
-        if update.offer_effect.is_some() {
+        if update
+            .offer_effect
+            .is_some_and(|effect| effect != RelationOfferEffect::HasAgent)
+        {
             line.push_str(" · 🪢 offers source");
         }
     }
@@ -7978,7 +8074,8 @@ pub(super) fn print_human_task_complete_success(
         &summary.relation_successors,
     );
     println!(
-        "{prefix} {verb} {head}  {ordinal}{target_label} {block_label}{pulled}"
+        "{prefix} {verb} {head}  {ordinal}{target_label} {block_label}{pulled}{}",
+        copy::starts_agents(summary.starts_agents)
     );
     print_task_complete_details(summary, result.dry_run, styler, reqs);
 }
@@ -8381,6 +8478,12 @@ fn held_copy_reason(
     use crate::native::task_complete::relation_successors::copy::HeldReason;
     Some(match row.reason {
         "already_started" => HeldReason::AlreadyStarted,
+        "has_agent" => HeldReason::HasAgent {
+            starts_after: row
+                .starts_after
+                .as_ref()
+                .map(|target| target.text.clone()),
+        },
         "hidden" => HeldReason::Hidden,
         "project" => HeldReason::Project,
         "waits_for" => HeldReason::WaitsFor(
@@ -9839,6 +9942,7 @@ mod tests {
             typed_work_log_clips: Vec::new(),
             typed_work_log_detail_clips: Vec::new(),
             warning: None,
+            starts_agents: 0,
         }
     }
 
@@ -9966,6 +10070,7 @@ mod tests {
             unblocked_check: "checked",
             project_folds: Vec::new(),
             keep_moving_folds: Vec::new(),
+            starts_agents: 0,
         }
     }
 
@@ -10342,6 +10447,8 @@ mod tests {
             complete_effect: None,
             merge_effect: None,
             offer_effect: None,
+            agent_wait: None,
+            new_source: None,
             in_draft: false,
             draft_item: None,
         };

@@ -626,6 +626,22 @@ fn plan_rename(
             ),
         );
     }
+    if close_policy.is_agent_wait_label(&old_key) {
+        warnings.push(
+            crate::native::task_complete::relation_successors::copy::rename_wait_warning(
+                &old_display,
+                (!close_policy.is_agent_wait_label(&new_key))
+                    .then_some(new_name),
+            ),
+        );
+    }
+    if new_key != old_key && close_policy.is_agent_wait_label(&new_key) {
+        warnings.push(
+            crate::native::task_complete::relation_successors::copy::rename_wait_warning(
+                new_name, None,
+            ),
+        );
+    }
     let report = RenameReport {
         schema_version: SCHEMA_VERSION,
         ok: true,

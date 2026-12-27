@@ -362,6 +362,7 @@ pub(super) fn plan_note_pull_item(
                     blocked: folded_blocked,
                     scheduled: folded_scheduled,
                     already_started: 0,
+                    has_agent: 0,
                     waits_for: 0,
                 };
                 let kind_label = capture_kind_label(&parsed.kind);
@@ -643,6 +644,7 @@ pub(super) fn plan_note_pull_item(
             blocked: folded_blocked,
             scheduled: folded_scheduled,
             already_started: 0,
+            has_agent: 0,
             waits_for: 0,
         };
         let kind_label = capture_kind_label(&parsed.kind);
@@ -1142,6 +1144,7 @@ pub(super) fn plan_note_pull_item(
         blocked: folded_blocked,
         scheduled: folded_scheduled,
         already_started: 0,
+        has_agent: 0,
         waits_for: 0,
     };
 
@@ -1463,6 +1466,7 @@ fn nothing_to_pull_in_error(
                 blocked,
                 scheduled,
                 already_started: 0,
+                has_agent: 0,
                 waits_for: 0,
             },
         })

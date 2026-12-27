@@ -81,6 +81,7 @@ pub(super) fn assemble_groups(
                     blocked: 0,
                     scheduled: 0,
                     already_started: 0,
+                    has_agent: 0,
                     waits_for: 0,
                 },
             )
@@ -99,6 +100,7 @@ pub(super) fn assemble_groups(
                     blocked: fold.blocked,
                     scheduled: fold.scheduled,
                     already_started: 0,
+                    has_agent: 0,
                     waits_for: 0,
                 },
             )
@@ -427,6 +429,7 @@ fn folded_if_nonzero(folded: PullInFoldedJson) -> Option<PullInFoldedJson> {
         && folded.blocked == 0
         && folded.scheduled == 0
         && folded.already_started == 0
+        && folded.has_agent == 0
         && folded.waits_for == 0;
     (!empty).then_some(folded)
 }
@@ -439,6 +442,7 @@ fn empty_folded() -> PullInFoldedJson {
         blocked: 0,
         scheduled: 0,
         already_started: 0,
+        has_agent: 0,
         waits_for: 0,
     }
 }
@@ -450,6 +454,7 @@ fn add_folded(total: &mut PullInFoldedJson, folded: &PullInFoldedJson) {
     total.blocked += folded.blocked;
     total.scheduled += folded.scheduled;
     total.already_started += folded.already_started;
+    total.has_agent += folded.has_agent;
     total.waits_for += folded.waits_for;
 }
 
@@ -496,6 +501,7 @@ fn relation_folded(
         blocked: 0,
         scheduled: 0,
         already_started: 0,
+        has_agent: 0,
         waits_for: 0,
     };
     for row in held
@@ -505,6 +511,7 @@ fn relation_folded(
         match row.reason {
             "hidden" => folded.hidden += 1,
             "already_started" => folded.already_started += 1,
+            "has_agent" => folded.has_agent += 1,
             "blocked" => folded.blocked += 1,
             "waits_for" => {
                 let count = row
@@ -534,12 +541,14 @@ fn relation_fold_from_held(
         .collect();
     let mut waits_for = Vec::new();
     let mut already_started = 0;
+    let mut with_agent = Vec::new();
     let mut blocked = 0;
     let mut hidden = 0;
     let mut source = None;
     for row in &matching {
         match row.reason {
             "already_started" => already_started += 1,
+            "has_agent" => with_agent.push(row.text.clone()),
             "hidden" => hidden += 1,
             "blocked" => blocked += 1,
             "waits_for" if source.is_none() => {
@@ -557,6 +566,7 @@ fn relation_fold_from_held(
         source,
         waits_for: &waits_for,
         already_started,
+        with_agent: &with_agent,
         blocked,
         hidden,
     })

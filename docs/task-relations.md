@@ -86,7 +86,7 @@ vector, fix this doc first in the same change.
 - **Agent wait label**: a relation label listed in
   `relations.agent_wait_labels`. It holds the agent of its source until
   the target's work has landed ([§24](#24-agent-wait-labels)). The source
-  itself is never Blocked by it.
+  itself is never Blocked by it. Bob marks such a label `⧗ holds agents`.
 - **Label effect**: the one configured consequence of a relation
   label: cancel, complete, successor, or merge. A label in more than
   one list has no effect and is dropped from every list. The one
@@ -109,8 +109,9 @@ A relation write, a relation line, or a relation gesture never:
 
 - blocks, promotes, releases, or consumes a task; never flips a
   checkbox to `[?]`, and never recovers one. An
-  [agent wait label](#24-agent-wait-labels) only keeps the agent of a
-  tagged task from starting;
+  [agent wait label](#24-agent-wait-labels) holds an *agent*, not the
+  task: the task stays Ready, and only its `#agent` tag waits until the
+  target's work has landed;
 - counts as a Pomodoro Task Link, a plan-budget item, a completable
   sighting, or a successor anchor. A configured successor label can
   create an offer only at its target's parked or done event (§20);
@@ -2597,6 +2598,11 @@ appear as a selectable row in its own `relation` group. Offers never
 link automatically. Picking S follows the ordinary successor pick
 rules in [task-dependencies.md §12.18](task-dependencies.md#1218-relation-successors-starts-after).
 
+**Bob never offers a task that an agent has.** That is an S with the
+`#agent` tag, or with a linked agent that is not over yet. It starts by
+itself, or it already has. This holds for every successor label, whether
+or not the label also [holds agents](#24-agent-wait-labels).
+
 ### SU2 Config and label effects
 
 ```yaml
@@ -2604,7 +2610,7 @@ relations:
   cancel_labels: [duplicate of, superseded by]
   complete_labels: [implemented by, verified by]
   # Linking S with one of these labels to T offers S as a successor when T is
-  # parked (left Pending, off today's plan) or done. Never blocks; S is never
+  # parked (left Pending, off today's plan) or done. Never blocks S; S is never
   # auto-linked. Empty offers nothing.
   successor_labels:
     - starts after
@@ -2662,7 +2668,8 @@ Indications are additive and never block a write.
 | Surface | Indication |
 | --- | --- |
 | Label suggestions / relation list | `🪢 offers` / `🪢 offers source` |
-| Capture-complete verdict | `🪢 Offers “‹S›” when “‹T›” is parked or done · never blocks` |
+| Capture-complete verdict | `🪢 Offers “‹S›” when “‹T›” is parked or done · never blocks`. When the label holds agents, the [words for a new link](#246-words) replace it |
+| Source that an agent has | `“‹S›” already has an agent, so it is never offered`, as a hint, when the label holds no agents |
 | Already-parked target | `“‹T›” is already parked — “‹S›” will be offered when it is done` |
 | Already-closed target | `“‹T›” is already closed — nothing left to wait for` |
 | Inverse spelling | `“‹typed›” never offers anything · to offer “‹X›” after this task, use ~~ with “‹label›”` |
@@ -2691,11 +2698,14 @@ candidate also returns:
 
 `verdict` is `offers`, `already_parked`, or `already_closed`. The
 response resolves only the two tasks and today's day text; it never
-scans the vault. An inverse spelling sets `hint`. `capture-parse`
+scans the vault. An inverse spelling sets `hint`, and so does a source
+that an agent has; neither has a `verdict`. `capture-parse`
 relation-label spans gain `offers_source: true`. Committed
 `relation_updates[]` rows gain `offer_effect` with the same three
-verdicts; a target already released at commit adds a
-`relation_successor_already_released` warning. Nothing fires at commit.
+verdicts, or `has_agent`; a target already released at commit adds a
+`relation_successor_already_released` warning, except for `has_agent`.
+Nothing fires at commit. A label that holds agents also adds
+[`agent_wait`](#new-links).
 `bob relations list` JSON adds row field `offers_source` and top-level
 `successor_labels`; its human header adds `· N offer`.
 
@@ -3685,6 +3695,63 @@ is still in the queue counts. `warnings[]` names a malformed LINKS line, which
 holds nothing, and a target note that cannot be read, whose verdict is
 `target_missing`.
 
+#### New links {#new-links}
+
+A link that is being written gets its verdict at once. `relation_successor` of
+`bob capture-complete`, and each new or relabeled `relation_updates[]` row of
+`bob capture` and `bob task relate`, gain `agent_wait`: an entry of `waits_for[]`
+with `tagged`, which says whether B has the tag. `bob capture` judges the notes
+as the whole draft leaves them.
+
+```json
+"agent_wait": {
+  "tagged": true,
+  "label": "starts after",
+  "state": "waiting",
+  "reason": "agent_active",
+  "locator": "sase.md#^fix-parser",
+  "title": "Fix the parser",
+  "through": [],
+  "message": "⧗ Starts after “Fix the parser” lands · running 12m"
+}
+```
+
+- `message` is one of the [sentences](#246-words) below. `capture-complete` puts
+  it in `relation_successor.message` instead.
+- `bob capture` leaves it out for an untagged B when a warning already says that A
+  is parked or closed.
+- `locator` is null for a task that `capture-complete` finds only in the draft.
+- In `capture-complete`, `verdict` stays `offers`, or is `already_closed` when A
+  has landed or is closed. A label that offers nothing has no `verdict`.
+- Label rows of `capture-complete` and `bob relations list` have
+  `holds_agent: true`. `bob relations list` counts the configured labels in
+  `agent_wait_labels`, and its header adds `· N hold`.
+
+#### Agents that a completion starts {#agent-starts}
+
+`bob capture` lists in `agent_starts[]` every agent that its completions leave
+with nothing to wait for. The key is absent when there is none.
+
+```json
+"agent_starts": [{
+  "note_path": "work.md", "block_id": "docs", "line": 4, "text": "Write the docs",
+  "after": [{"note_path": "work.md", "block_id": "fix-parser", "text": "Fix the parser"}]
+}]
+```
+
+An agent is listed when:
+
+- the capture turns a task Done that B waits for, by any of its ways to complete a
+  task;
+- every other task that B waits for is `finished`; and
+- dispatch would start B now. So B is not Blocked or closed, and it has no open
+  [TODO](task-todos.md) and no `⚠️ AGENT:` row.
+
+`after[]` has the tasks that this capture completed. The line about the last of them
+ends with ` · starts 1 agent`, or ` · starts 2 agents`. When that task has no line of
+its own, such as a subtask that closed with its parent, a line `⧗ starts 1 agent`
+follows. A preview says the same as the real run.
+
 ### 24.6 Words
 
 Every surface names the most urgent unfinished task: `refused`, `needs_you`,
@@ -3703,6 +3770,28 @@ full title: `Will run on apollo after “Fix the parser” lands`, or
 `after “Fix the parser” and 1 more land`, or on a Blocked task
 `once unblocked and “Fix the parser” lands`. The `reasons` table of the vectors
 has each reason in plain words, such as `Its agent failed`.
+
+A new link from B to A gets one sentence:
+
+| Draft | Sentence |
+| --- | --- |
+| B is not tagged | `🪢 Offers “B” when “A” is parked or done · a tagged agent waits for “A”` |
+| B is not tagged, and the label offers nothing | `⧗ “B” has no agent yet · a tagged agent waits for “A”` |
+| B is tagged, A is unfinished | `⧗ Starts after “A” lands · running 12m` |
+| B is tagged, A has landed | `⧗ “A” has landed · starts right away` |
+| B is tagged and waits for more tasks | `⧗ Starts after “A” and 1 more land`, or `⧗ “A” has landed · still waits for “C”` |
+| B is tagged and Blocked | `⧗ Starts once unblocked and “A” lands`, or `⧗ “A” has landed · starts once unblocked` |
+| A can never land | `⚠ “A” was canceled · “B” would not start` |
+| The link would close a loop, tagged or not | `⚠ “A” already waits for “B” · neither would start` |
+
+After ` · ` comes what A does: `running 12m`, `queued`, `needs you`, or
+`not started`. A task that is only tagged has nothing there.
+
+An offer that leaves B out says `“B” has an agent · it starts when “A” lands`, or
+`“B” already has an agent` when no such label holds it. Renaming the label with
+`bob relations rename` warns that its links stop holding agents until `config.yml`
+has the new name. All of these sentences are in the `copy` section of
+`tests/fixtures/relation_successor/vectors.json`.
 
 ### 24.7 Known limits
 

@@ -10,6 +10,7 @@ use serde_json::json;
 use crate::native::{
     config as bob_config, env as bob_env,
     style::{pad_right, Styler},
+    task_complete::relation_successors::copy,
     task_relations::label::{collapse_label_text, inverse_phrase},
 };
 
@@ -68,8 +69,9 @@ labels, --hidden to show only hidden \
 labels, --query to rank exact/prefix matches before substring matches. \
 Each label's description prints on the line below it; the header counts \
 the visible labels that still need one. \
-Configured cancel, complete, successor, and merge labels are marked on their rows. \
-Moving cancel and complete labels also show that they move dependents; the header \
+Configured cancel, complete, successor, merge, and agent wait labels are marked on \
+their rows. ⧗ holds agents means that a task with an #agent tag waits until the \
+linked task lands. Moving cancel and complete labels also show that they move dependents; the header \
 counts each configured effect and moving label.",
         )
         .after_help(
@@ -231,6 +233,8 @@ struct ListLabel {
     #[serde(skip_serializing_if = "is_false")]
     offers_source: bool,
     #[serde(skip_serializing_if = "is_false")]
+    holds_agent: bool,
+    #[serde(skip_serializing_if = "is_false")]
     configured: bool,
 }
 
@@ -258,7 +262,8 @@ impl ListLabel {
             moves_dependents: policy.moves_dependents(key),
             merges_source: policy.is_merge_label(key),
             offers_source: policy.is_successor_label(key),
-            configured: record.count == 0 && policy.label_effect(key).is_some(),
+            holds_agent: policy.is_agent_wait_label(key),
+            configured: record.count == 0 && policy.has_effect(key),
         }
     }
 }
@@ -289,6 +294,8 @@ struct ListReport {
     complete_labels: usize,
     #[serde(skip_serializing_if = "is_zero")]
     successor_labels: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    agent_wait_labels: usize,
     #[serde(skip_serializing_if = "is_zero")]
     merge_labels: usize,
     #[serde(skip_serializing_if = "is_zero")]
@@ -376,6 +383,7 @@ fn build_report(
         cancel_labels: policy.cancel_labels.len(),
         complete_labels: policy.complete_labels.len(),
         successor_labels: policy.successor_labels.len(),
+        agent_wait_labels: policy.agent_wait_labels.len(),
         merge_labels: policy.merge_labels.len(),
         moving_labels: policy
             .cancel_labels
@@ -503,6 +511,13 @@ fn print_human(report: &ListReport) {
             report.successor_labels,
         ));
     }
+    if report.agent_wait_labels > 0 {
+        counts.push_str(&format!(
+            " {} {} hold",
+            styler.separator(),
+            report.agent_wait_labels,
+        ));
+    }
     if report.merge_labels > 0 {
         counts.push_str(&format!(
             " {} {} merge",
@@ -549,6 +564,9 @@ fn print_human(report: &ListReport) {
             }
             if label.offers_source {
                 meta.push_str("     🪢 offers source");
+            }
+            if label.holds_agent {
+                meta.push_str(&format!("     {}", copy::HOLDS_AGENTS));
             }
             if label.configured {
                 meta.push_str("     configured");

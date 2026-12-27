@@ -257,6 +257,25 @@ pub(super) fn plan_relation_writes(
             tie_graph.as_ref(),
         )?;
     }
+    let mut nameless = reports
+        .updates
+        .iter_mut()
+        .filter(|update| update.source.block_id.is_empty())
+        .peekable();
+    if nameless.peek().is_some() {
+        let source = match &owner_state.block_id {
+            Some(block_id) => NewSource::Named(block_id.clone()),
+            None => {
+                let note = absolute_note(bob_dir, &owner_state.relative);
+                let text = current_note_text(planner, &note)?;
+                let line = text.lines().nth(owner_state.line_index);
+                NewSource::Unnamed(line.unwrap_or_default().to_owned())
+            }
+        };
+        for update in nameless {
+            update.new_source = Some(source.clone());
+        }
+    }
     reports.owner_block_id = owner_state.block_id;
     Ok(reports)
 }
@@ -687,6 +706,8 @@ fn subsumed_relation_update(
         complete_effect: None,
         merge_effect: None,
         offer_effect: None,
+        agent_wait: None,
+        new_source: None,
         in_draft: false,
         draft_item: None,
     })
@@ -872,6 +893,8 @@ fn apply_linked_from(
         complete_effect: None,
         merge_effect: None,
         offer_effect: None,
+        agent_wait: None,
+        new_source: None,
         in_draft: false,
         draft_item: None,
     });
@@ -1183,6 +1206,8 @@ fn relation_update_json(
         complete_effect: None,
         merge_effect: None,
         offer_effect: None,
+        agent_wait: None,
+        new_source: None,
         in_draft: false,
         draft_item: None,
     }

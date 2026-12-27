@@ -4,9 +4,18 @@
 //! capture/authoring consumers. Keep formatting here so those consumers do
 //! not build relation copy independently.
 
-use crate::native::note_tasks::clean_description;
+use crate::native::{
+    agents::{
+        links::configured_folder,
+        waits::{title_of, Reason, State},
+    },
+    note_tasks::clean_description,
+};
 
 const MAX_TASK_TEXT_CHARS: usize = 48;
+
+/// The mark of a label in `relations.agent_wait_labels`.
+pub(crate) const HOLDS_AGENTS: &str = "⧗ holds agents";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[allow(dead_code)] // Constructed by the classifier and presentation consumers.
@@ -36,8 +45,14 @@ pub(crate) enum ReleaseState {
 pub(crate) enum HeldReason {
     AlreadyPlanned,
     AlreadyStarted,
+    /// The task whose landing starts the agent, when a label holds it.
+    HasAgent {
+        starts_after: Option<String>,
+    },
     WaitsFor(Vec<String>),
-    Blocked { waits_on: usize },
+    Blocked {
+        waits_on: usize,
+    },
     Scheduled(String),
     Project,
     Hidden,
@@ -62,6 +77,8 @@ pub(crate) struct FoldCopy<'a> {
     pub(crate) source: Option<&'a str>,
     pub(crate) waits_for: &'a [String],
     pub(crate) already_started: usize,
+    /// The sources that an agent has.
+    pub(crate) with_agent: &'a [String],
     pub(crate) blocked: usize,
     pub(crate) hidden: usize,
 }
@@ -99,6 +116,12 @@ pub(crate) fn task_text(text: &str) -> String {
 
 fn quoted(text: &str) -> String {
     format!("“{}”", task_text(text))
+}
+
+/// A task beside words about its agent, so its title leaves out the tag and
+/// the agent links that say the same thing.
+fn titled(text: &str) -> String {
+    quoted(&title_of(text, configured_folder()))
 }
 
 fn capitalized(text: &str) -> String {
@@ -148,6 +171,11 @@ pub(crate) fn fold_line(copy: FoldCopy<'_>) -> Option<String> {
     }
     if copy.already_started > 0 {
         parts.push(format!("{} already started", copy.already_started));
+    }
+    match copy.with_agent {
+        [] => {}
+        [source] => parts.push(format!("{} has an agent", titled(source))),
+        sources => parts.push(format!("{} have agents", sources.len())),
     }
     if copy.blocked > 0 {
         parts.push(format!("{} blocked", copy.blocked));
@@ -226,6 +254,12 @@ pub(crate) fn held_notice(copy: HeldNoticeCopy<'_>) -> Option<String> {
     let reason = match copy.reason {
         HeldReason::AlreadyPlanned => return None,
         HeldReason::AlreadyStarted => "already started".to_string(),
+        HeldReason::HasAgent { starts_after } => {
+            return Some(format!(
+                "🪢 {}",
+                agent_held_text(copy.source, starts_after.as_deref())
+            ));
+        }
         HeldReason::WaitsFor(targets) => {
             let first = targets.first()?;
             if targets.len() == 1 {
@@ -252,6 +286,22 @@ pub(crate) fn held_notice(copy: HeldNoticeCopy<'_>) -> Option<String> {
         quoted(copy.target),
         reason
     ))
+}
+
+/// Why a task that an agent has is not offered, without the group's label:
+/// the source starts by itself, or it already has.
+pub(crate) fn agent_held_text(
+    source: &str,
+    starts_after: Option<&str>,
+) -> String {
+    match starts_after {
+        Some(target) => format!(
+            "{} has an agent · it starts when {} lands",
+            titled(source),
+            titled(target)
+        ),
+        None => format!("{} already has an agent", titled(source)),
+    }
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -386,6 +436,22 @@ pub(crate) fn rename_warning(label: &str) -> String {
     )
 }
 
+/// A label that holds agents loses its hold with its old name, so say which
+/// name `config.yml` needs.
+pub(crate) fn rename_wait_warning(
+    label: &str,
+    new_name: Option<&str>,
+) -> String {
+    let fix = match new_name {
+        Some(new_name) => format!(
+            "add {} to relations.agent_wait_labels, or its links stop holding agents",
+            quoted(new_name)
+        ),
+        None => "check relations.agent_wait_labels".to_string(),
+    };
+    format!("{} holds agents in config.yml — {fix}", quoted(label))
+}
+
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn capture_complete_verdict(source: &str, target: &str) -> String {
     format!(
@@ -393,4 +459,112 @@ pub(crate) fn capture_complete_verdict(source: &str, target: &str) -> String {
         quoted(source),
         quoted(target)
     )
+}
+
+/// What a label that holds agents means for one link while it is written.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct AgentWaitCopy<'a> {
+    /// The task the link is written on.
+    pub(crate) source: &'a str,
+    /// The task whose work has to land.
+    pub(crate) target: &'a str,
+    pub(crate) reason: Reason,
+    /// What the target's agent is doing, such as `running 12m`.
+    pub(crate) working: Option<&'a str>,
+    pub(crate) is_tagged: bool,
+    pub(crate) is_blocked: bool,
+    /// The label is a successor label too.
+    pub(crate) offers: bool,
+    /// The other unfinished tasks that hold the source.
+    pub(crate) others: &'a [String],
+}
+
+pub(crate) fn agent_wait_message(copy: AgentWaitCopy<'_>) -> String {
+    let source = quoted(copy.source);
+    let target = quoted(copy.target);
+    let state = copy.reason.state();
+    // Worth saying before the tag is there: it would never start.
+    if copy.reason == Reason::Loop {
+        return format!(
+            "⚠ {target} already waits for {source} · neither would start"
+        );
+    }
+    if !copy.is_tagged {
+        let agent = if state == State::Finished {
+            "a tagged agent starts right away".to_string()
+        } else {
+            format!("a tagged agent waits for {target}")
+        };
+        return if copy.offers {
+            format!(
+                "🪢 Offers {source} when {target} is parked or done · {agent}"
+            )
+        } else {
+            format!("⧗ {source} has no agent yet · {agent}")
+        };
+    }
+    let others = match copy.others {
+        [] => None,
+        [only] => Some(quoted(only)),
+        [first, rest @ ..] => {
+            Some(format!("{} and {} more", quoted(first), rest.len()))
+        }
+    };
+    match state {
+        State::Refused => {
+            let why = match copy.reason {
+                Reason::TargetCanceled => "was canceled",
+                Reason::TargetAmbiguous => "is not the only task with its link",
+                Reason::NotATask => "is not a task",
+                _ => "can't be found",
+            };
+            format!("⚠ {target} {why} · {source} would not start")
+        }
+        State::Finished => {
+            let then = match (others, copy.is_blocked) {
+                (Some(others), _) => format!("still waits for {others}"),
+                (None, true) => "starts once unblocked".to_string(),
+                (None, false) => "starts right away".to_string(),
+            };
+            format!("⧗ {target} has landed · {then}")
+        }
+        State::NeedsYou | State::NotStarted | State::Waiting => {
+            let lands = match copy.others.len() {
+                0 => format!("{target} lands"),
+                more => format!("{target} and {more} more land"),
+            };
+            let start = if copy.is_blocked {
+                format!("⧗ Starts once unblocked and {lands}")
+            } else {
+                format!("⧗ Starts after {lands}")
+            };
+            let progress = match state {
+                State::NeedsYou => Some("needs you"),
+                State::NotStarted => Some("not started"),
+                _ => copy.working,
+            };
+            match progress {
+                Some(progress) => format!("{start} · {progress}"),
+                None => start,
+            }
+        }
+    }
+}
+
+/// The hint for a label that would offer its source, on a source that an
+/// agent already has.
+pub(crate) fn agent_has_source_hint(source: &str) -> String {
+    format!(
+        "{} already has an agent, so it is never offered",
+        titled(source)
+    )
+}
+
+/// What a completion line adds for the agents that nothing holds any more.
+pub(crate) fn starts_agents(count: usize) -> String {
+    match count {
+        0 => String::new(),
+        1 => " · starts 1 agent".to_string(),
+        count => format!(" · starts {count} agents"),
+    }
 }

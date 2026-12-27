@@ -4483,12 +4483,28 @@ refusal. A relation-only item cannot carry `%p<N>` or `%s<N>`
 glob; single-quote the draft.
 
 **Inertness.** Relations never block, consume, schedule, stamp, or
-route anything. `Fix it ~work:foo` leaves every status, lane, and
+route a task. `Fix it ~work:foo` leaves every status, lane, and
 Pomodoro link exactly as it was, apart from a minted `^id`. The
 exceptions are a [cancel-label](task-relations.md#17-cancel-labels)
 commit, which cancels the source as Task Card Cancel would, and a
 [complete-label](task-relations.md#18-complete-labels) commit, which
 marks the source Done as `!` would.
+
+**Agents that wait.** A label in
+[`relations.agent_wait_labels`](task-relations.md#24-agent-wait-labels) holds the
+source's *agent*, never the task. When the source has the `#agent` tag, a line
+under the new link says when its agent starts:
+
+```text
+  🪢 linked to "Fix the parser" · starts after   work.md ^fix-parser
+    ⧗ Starts after “Fix the parser” lands · running 12m
+```
+
+A link that would keep two tasks waiting for each other gets a `⚠` line there,
+tagged or not. When a capture completes the last task that an agent waited for,
+the Done line ends with ` · starts 1 agent`. The JSON is
+[`agent_wait`](task-relations.md#new-links) and
+[`agent_starts[]`](task-relations.md#agent-starts).
 
 **Dependency ties.** A dependency and an unlabelled relation cannot
 join the same task pair in either direction. Adding `&` or `*` absorbs
@@ -10686,7 +10702,8 @@ dry run). The batch-level `task_blocks` entry for the dependent includes role
 
 Relation captures keep kind `"task_dependency"` and add, per item,
 `relation_updates[]` (`{direction, source, target, label,
-previous_label, action: added|relabeled|unchanged}`),
+previous_label, action: added|relabeled|unchanged}`, with
+[`agent_wait`](task-relations.md#new-links) when the label holds agents),
 `linked_from_line_updates[]`, `minted_relation_block_ids[]`, and
 `mirror_skipped[]` (`{reason:
 archived_target|previous_daily_target|malformed_line|disabled}`), all
@@ -10884,7 +10901,7 @@ successor row shape with `trigger: "relation"`, `offer.group:
 "relation"`, the relation label/key/event and event targets; a row in
 another group may carry the same relation as a second reason.
 `relation_held[]` reports held sources with reason and waiting-target
-details, and `relation_check` is `checked` or `unavailable` when the
+details, and `message` for a source that an agent has, and `relation_check` is `checked` or `unavailable` when the
 source lookup ran. A Pending `@route+id!` unlink reports those fields
 on the capture item itself (toggles have no sub-object). See
 [task-dependencies.md §12.5 and §12.18](task-dependencies.md#125-reporting-model).

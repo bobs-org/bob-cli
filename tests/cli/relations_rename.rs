@@ -572,3 +572,49 @@ fn relations_rename_warns_when_leaving_or_entering_successor_labels() {
         );
     }
 }
+
+#[test]
+fn relations_rename_warns_that_a_label_holds_agents() {
+    let temp = TempDir::new("bob-cli-relations-rename-hold");
+    let (vault, cache) = seed_vault(temp.path());
+    let config = cache.join("config.yml");
+    write_file(
+        &config,
+        "relations:\n  agent_wait_labels:\n    - old\n    - gated by\n",
+    );
+    let warnings = |new_name: &str| {
+        let output = relation_command(&vault, &cache)
+            .env("BOB_CONFIG_FILE", &config)
+            .args(["relations", "rename", "old", new_name, "-d", "-f", "json"])
+            .output()
+            .expect("bob relations rename");
+        assert_success(&output);
+        let value: Value =
+            serde_json::from_str(stdout(&output).trim()).expect("preview");
+        let mut warnings = Vec::new();
+        for warning in value["warnings"].as_array().into_iter().flatten() {
+            let warning = warning.as_str().expect("warning text");
+            if warning.contains("agents") {
+                warnings.push(warning.to_owned());
+            }
+        }
+        warnings
+    };
+    let taken = "“gated by” holds agents in config.yml — check relations.agent_wait_labels";
+    assert_eq!(
+        warnings("follows"),
+        ["“old” holds agents in config.yml — add “follows” to relations.agent_wait_labels, or its links stop holding agents"]
+    );
+    assert_eq!(
+        warnings("gated by"),
+        [
+            "“old” holds agents in config.yml — check relations.agent_wait_labels",
+            taken,
+        ]
+    );
+    // Only its spelling changes, so the setting still finds it.
+    assert_eq!(
+        warnings("Old"),
+        ["“old” holds agents in config.yml — check relations.agent_wait_labels"]
+    );
+}

@@ -33,5 +33,6 @@ ever reads it as input.
 
 A relation whose label is a configured successor label (such as `starts after`) also
 offers its source as a [[successor-offer]] when its target is parked (left Pending with
-no live Task Link today) or done; it still never blocks, and its mirror reads
-`starts before`.
+no live Task Link today) or done. The relation never blocks the task, but a label in
+`relations.agent_wait_labels` holds the source's `#agent` launch until the target lands.
+Its mirror reads `starts before`.

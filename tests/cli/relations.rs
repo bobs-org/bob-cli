@@ -479,6 +479,66 @@ fn relations_list_marks_effect_labels_and_zero_use_configured_successors() {
 }
 
 #[test]
+fn relations_list_marks_labels_that_hold_agents() {
+    let temp = TempDir::new("bob-cli-relations-list-hold");
+    let vault = temp.path().join("vault");
+    let cache = temp.path().join("cache");
+    fs::create_dir_all(&cache).unwrap();
+    write_file(
+        &vault.join("work.md"),
+        "- [ ] Ship it #task ^a\n  - 🪢 **LINKS:** starts after [[other#^x]] · see also [[other#^x]]\n",
+    );
+    write_file(&vault.join("other.md"), "- [ ] Other #task ^x\n");
+    let config = cache.join("config.yml");
+    let list = |args: &[&str]| {
+        let output = relations_command(&vault, &cache)
+            .env("BOB_CONFIG_FILE", &config)
+            .arg("relations")
+            .args(args)
+            .output()
+            .expect("list relations");
+        assert_success(&output);
+        stdout(&output)
+    };
+
+    write_file(
+        &config,
+        "relations:\n  successor_labels: [starts after]\n  agent_wait_labels: [starts after, gated by]\n",
+    );
+    let value: Value =
+        serde_json::from_str(&list(&["-a", "-f", "json"])).expect("list JSON");
+    assert_eq!(value["agent_wait_labels"], 2);
+    let row = |key: &str| {
+        let labels = value["labels"].as_array().expect("labels");
+        let mut rows = labels.iter().filter(|row| row["key"] == key);
+        let row = rows.next().unwrap_or_else(|| panic!("{key}: {value}"));
+        assert!(rows.next().is_none(), "{key} is listed twice: {value}");
+        row
+    };
+    assert_eq!(row("starts after")["holds_agent"], true);
+    assert_eq!(row("starts after")["offers_source"], true);
+    assert!(row("starts after").get("configured").is_none());
+    // No link uses it, and it offers nothing. It still holds agents.
+    assert_eq!(row("gated by")["holds_agent"], true);
+    assert!(row("gated by").get("offers_source").is_none());
+    assert_eq!(row("gated by")["configured"], true);
+    assert_eq!(row("gated by")["count"], 0);
+    assert!(row("see also").get("holds_agent").is_none());
+
+    let text = list(&["-a"]);
+    assert!(text.contains("2 hold"), "header:\n{text}");
+    let marked = text.matches("⧗ holds agents").count();
+    assert_eq!(marked, 2, "{text}");
+
+    // Without the setting neither output knows about agents.
+    write_file(&config, "relations:\n  successor_labels: [starts after]\n");
+    let text = list(&["-a"]);
+    assert!(!text.contains("hold"), "{text}");
+    let json = list(&["-a", "-f", "json"]);
+    assert!(!json.contains("agent"), "{json}");
+}
+
+#[test]
 fn relations_list_warns_once_for_invalid_cancel_config() {
     let temp = TempDir::new("bob-cli-relations-list-cancel-warn");
     let vault = temp.path().join("vault");

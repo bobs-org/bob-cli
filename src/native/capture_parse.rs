@@ -616,7 +616,9 @@ spans with `cancels_source` and `completes_source`; labels configured with \
 `dependents: move` also mark `moves_dependents`; configured merge labels \
 mark them with `merges_source`, and configured successor labels mark them \
 with `offers_source`. Relations never block, \
-consume, promote, or schedule anything. The retired \
+consume, promote, or schedule a task; a label in \
+`relations.agent_wait_labels` only holds the task's #agent until the linked \
+task lands. The retired \
 '@route::...' spelling is a diagnostic directing users to '@route^...'; \
 it is not an incomplete Pomodoro marker. A `%n` directive reports mode \
 'pomodoro_note' with no route, section, or block ID and an empty 'needs' list; \
@@ -2711,7 +2713,7 @@ fn stamp_cancel_spans(
 }
 
 /// Mark relation labels that offer the source task on a later parked or
-/// done event. This is presentation-only; relation labels never block.
+/// done event. This is presentation-only; relation labels never block a task.
 fn stamp_successor_spans(
     spans: &mut [CaptureParseSpan],
     input: &str,

@@ -21,8 +21,10 @@ use std::{
 };
 
 use super::note_graph_facts::{NoteGraphCache, NoteGraphFacts};
+use super::relations_mirror::ClosePolicy;
 use super::*;
 use crate::native::{
+    agents::waits::WaitRule,
     capture_dependency_tasks::{self, DependencyTaskResult, LocatorError},
     capture_language::{
         ParsedCaptureText, ParsedDependency, ParsedDependencyTarget,
@@ -75,13 +77,7 @@ pub(super) struct DependencyContext {
     blocks_lines: OnceLock<(bool, Option<String>)>,
     linked_from_lines: OnceLock<(bool, Option<String>)>,
     linked_from_mentions: OnceLock<(bool, Option<String>)>,
-    close_policy: OnceLock<(
-        Vec<config::relations::CancelLabel>,
-        Vec<config::relations::CompleteLabel>,
-        Vec<config::relations::CancelLabel>,
-        Vec<config::relations::CancelLabel>,
-        Option<String>,
-    )>,
+    close_policy: OnceLock<ClosePolicy>,
     close_policy_consulted: AtomicBool,
     closing_intents: HashMap<(String, String), config::relations::CloseEffect>,
     block_reservations: BTreeMap<PathBuf, BTreeSet<String>>,
@@ -240,8 +236,8 @@ impl DependencyContext {
             // marker-positive text is batch-scoped and only needed when
             // relations are configured; ordinary dependency-only batches
             // keep the old prefiltered-memory fast path.
-            let relations_enabled =
-                !self.close_policy().2.is_empty() && self.link_unblocked();
+            let relations_enabled = !self.close_policy().successor.is_empty()
+                && self.link_unblocked();
             let tokens = self
                 .relation_event_tokens
                 .get()
@@ -336,15 +332,7 @@ impl DependencyContext {
             .and_then(|(_, warning)| warning.clone())
     }
 
-    fn close_policy(
-        &self,
-    ) -> &(
-        Vec<config::relations::CancelLabel>,
-        Vec<config::relations::CompleteLabel>,
-        Vec<config::relations::CancelLabel>,
-        Vec<config::relations::CancelLabel>,
-        Option<String>,
-    ) {
+    fn close_policy(&self) -> &ClosePolicy {
         self.close_policy.get_or_init(load_close_policy)
     }
 
@@ -355,7 +343,7 @@ impl DependencyContext {
     /// per batch through [`Self::cancel_labels_warning`].
     pub(super) fn cancel_labels(&self) -> &[config::relations::CancelLabel] {
         self.close_policy_consulted.store(true, Ordering::Relaxed);
-        self.close_policy().0.as_slice()
+        &self.close_policy().cancel
     }
 
     /// Complete-label policy (`docs/task-relations.md` §18 CP2), read once
@@ -364,7 +352,7 @@ impl DependencyContext {
         &self,
     ) -> &[config::relations::CompleteLabel] {
         self.close_policy_consulted.store(true, Ordering::Relaxed);
-        self.close_policy().1.as_slice()
+        &self.close_policy().complete
     }
 
     /// Effective successor labels (`docs/task-relations.md` §20 SU2) from
@@ -372,14 +360,14 @@ impl DependencyContext {
     /// invalid entries have already been removed by the relations parser.
     pub(super) fn successor_labels(&self) -> &[config::relations::CancelLabel] {
         self.close_policy_consulted.store(true, Ordering::Relaxed);
-        self.close_policy().2.as_slice()
+        &self.close_policy().successor
     }
 
     /// Effective merge labels (`docs/task-relations.md` §21) from the
     /// shared config parse. Overlapping or invalid entries are removed.
     pub(super) fn merge_labels(&self) -> &[config::relations::CancelLabel] {
         self.close_policy_consulted.store(true, Ordering::Relaxed);
-        self.close_policy().3.as_slice()
+        &self.close_policy().merge
     }
 
     /// Whether `relations` in the config gives this label key an effect.
@@ -390,6 +378,15 @@ impl DependencyContext {
             .chain(self.successor_labels())
             .chain(self.merge_labels())
             .any(|label| label.key == key)
+            || self.agent_waits().holds_label(key)
+    }
+
+    /// The labels that hold an agent (`docs/task-relations.md` §24). A list
+    /// with a mistake in it holds nothing here: the shared config warning
+    /// names the mistake, and no agent starts until it is fixed.
+    pub(super) fn agent_waits(&self) -> &WaitRule {
+        self.close_policy_consulted.store(true, Ordering::Relaxed);
+        &self.close_policy().agent_waits
     }
 
     /// The invalid-config warning for the close policy (cancel labels,
@@ -401,7 +398,7 @@ impl DependencyContext {
         }
         self.close_policy
             .get()
-            .and_then(|(_, _, _, _, warning)| warning.clone())
+            .and_then(|policy| policy.warning.clone())
     }
 
     /// The close-effect already recorded for this source in the current
@@ -471,28 +468,23 @@ impl DependencyContext {
         &self,
         labels: Vec<config::relations::CancelLabel>,
     ) {
-        let _ = self.close_policy.set((
-            Vec::new(),
-            Vec::new(),
-            labels,
-            Vec::new(),
-            None,
-        ));
+        let _ = self.close_policy.set(ClosePolicy {
+            successor: labels,
+            ..ClosePolicy::default()
+        });
     }
 
     #[cfg(test)]
     pub(super) fn set_close_policy_warning_for_test(&self) {
-        let _ = self.close_policy.set((
-            Vec::new(),
-            Vec::new(),
-            vec![config::relations::CancelLabel {
+        let _ = self.close_policy.set(ClosePolicy {
+            successor: vec![config::relations::CancelLabel {
                 key: "starts-after".to_string(),
                 name: "starts after".to_string(),
                 dependents: config::relations::DependentsPolicy::Free,
             }],
-            Vec::new(),
-            Some("invalid relations config".to_string()),
-        ));
+            warning: Some("invalid relations config".to_string()),
+            ..ClosePolicy::default()
+        });
     }
 
     #[cfg(test)]

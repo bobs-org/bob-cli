@@ -2,6 +2,7 @@
 
 mod agent_tags;
 mod agent_todos;
+mod agent_waits;
 mod authored;
 mod bank_hub;
 mod bare;

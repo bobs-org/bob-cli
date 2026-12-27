@@ -824,6 +824,9 @@ pub(crate) fn shell_completion_for(
                 if item.offers_source {
                     description.push_str(" · 🪢 offers");
                 }
+                if item.holds_agent {
+                    description.push_str(" · ⧗ holds agents");
+                }
                 if let Some(meaning) = &item.description {
                     description.push_str(" · ");
                     description.push_str(meaning);

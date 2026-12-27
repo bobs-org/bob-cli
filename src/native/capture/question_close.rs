@@ -6,13 +6,14 @@
 //! [`crate::native::questions::close`].
 
 use super::*;
+pub(super) use crate::native::questions::close::NoteChange;
 use crate::native::questions::close::{
-    finishes_only, unfiled_draft_answer, unfiled_draft_closes, NoteChange,
-    TaskOrigin, TaskOrigins, UnfiledCloses, ANSWER_REQUIRED,
+    finishes_only, unfiled_draft_answer, unfiled_draft_closes, TaskOrigin,
+    TaskOrigins, UnfiledCloses, ANSWER_REQUIRED,
 };
 
 /// Every note the batch writes, before and after.
-fn note_changes<'a>(
+pub(super) fn note_changes<'a>(
     bob_dir: &Path,
     batch: &'a PlannedCaptureBatch,
 ) -> Vec<NoteChange<'a>> {

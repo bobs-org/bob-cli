@@ -1072,6 +1072,205 @@ fn successor_labels_offer_and_explain_inverse_and_released_targets() {
     );
 }
 
+/// Tagged and untagged tasks around one agent that has run for 12 minutes.
+fn agent_wait_fixture(config: &str) -> (TempDir, std::path::PathBuf) {
+    let temp = TempDir::new("bob-cli-capture-complete-agent-wait");
+    write_settings(temp.path());
+    write_file(
+        &temp.path().join("work.md"),
+        concat!(
+            "- [/] #task Fix the parser [[agents/2026/k1|🤖 k1]] ^fix\n",
+            "- [x] #task Fix the lexer ^lex\n",
+            "- [ ] #task Write the docs #agent ^docs\n",
+            "- [ ] #task Write the post ^post\n",
+            "- [ ] #task Record the demo #agent ^demo\n",
+            "  - 🪢 **LINKS:** starts after [[#^post]]\n",
+            "- [?] #task Cut the release #agent ^cut\n",
+        ),
+    );
+    write_file(
+        &temp.path().join("agents/2026/k1.md"),
+        "---\nagent: k1\nrun: run-k1\nstate: running\nstate_since: 2026-11-02T09:18:00Z\nevidence: 0\n---\n",
+    );
+    write_file(
+        &temp.path().join("today.md"),
+        "## Pomodoros\n- [ ] Unrelated placeholder\n",
+    );
+    let path = temp.path().join("config.yml");
+    write_file(&path, &format!("timezone: UTC\nrelations:\n{config}"));
+    (temp, path)
+}
+
+fn agent_wait_json(
+    vault: &TempDir,
+    config: &Path,
+    cache: &Path,
+    raw: &str,
+) -> serde_json::Value {
+    let day = vault.path().join("today.md");
+    let _guard = TestEnvGuard::set(&[
+        ("BOB_DAY_FILE", Some(day.as_os_str())),
+        ("BOB_NOW", Some(OsStr::new("2026-11-02 09:30:00"))),
+    ]);
+    complete_json(&complete_result(vault.path(), config, cache, raw))
+}
+
+#[test]
+fn an_agent_wait_label_says_when_the_agent_starts() {
+    let cache = tempfile::tempdir().expect("cache home");
+    let (vault, config) = agent_wait_fixture(
+        "  successor_labels: [starts after]\n  agent_wait_labels: [starts after, gated by]\n",
+    );
+    let agent = "running 12m";
+    for (raw, tagged, reason, verdict, message) in [
+        (
+            "@work+post ~work:docs|\"starts after\"",
+            false,
+            "agent_requested",
+            Some("offers"),
+            "🪢 Offers “Write the post” when “Write the docs” is parked or done · a tagged agent waits for “Write the docs”".to_string(),
+        ),
+        (
+            "@work+docs ~work:fix|\"starts after\"",
+            true,
+            "agent_active",
+            Some("offers"),
+            format!("⧗ Starts after “Fix the parser” lands · {agent}"),
+        ),
+        (
+            "@work+docs ~work:lex|\"starts after\"",
+            true,
+            "task_done",
+            Some("already_closed"),
+            "⧗ “Fix the lexer” has landed · starts right away".to_string(),
+        ),
+        (
+            "@work+post ~work:demo|\"starts after\"",
+            false,
+            "loop",
+            Some("offers"),
+            "⚠ “Record the demo” already waits for “Write the post” · neither would start".to_string(),
+        ),
+        // An untagged source keeps the words about a released target.
+        (
+            "@work+post ~work:lex|\"starts after\"",
+            false,
+            "task_done",
+            Some("already_closed"),
+            "“Fix the lexer” is already closed — nothing left to wait for"
+                .to_string(),
+        ),
+        (
+            "@work+cut ~work:fix|\"starts after\"",
+            true,
+            "agent_active",
+            Some("offers"),
+            format!(
+                "⧗ Starts once unblocked and “Fix the parser” lands · {agent}"
+            ),
+        ),
+        (
+            "@work+demo ~work:lex|\"starts after\"",
+            true,
+            "task_done",
+            Some("already_closed"),
+            "⧗ “Fix the lexer” has landed · still waits for “Write the post”"
+                .to_string(),
+        ),
+        // Tasks that this draft creates.
+        (
+            "Ship it #agent @work ~work:fix|\"starts after\"",
+            true,
+            "agent_active",
+            Some("offers"),
+            format!("⧗ Starts after “Fix the parser” lands · {agent}"),
+        ),
+        (
+            "Ship it @work ~~work:docs|\"starts after\"",
+            true,
+            "no_agent",
+            Some("offers"),
+            "⧗ Starts after “Ship it” lands · not started".to_string(),
+        ),
+        // A label that offers nothing has no verdict about an offer.
+        (
+            "@work+docs ~work:fix|\"gated by\"",
+            true,
+            "agent_active",
+            None,
+            format!("⧗ Starts after “Fix the parser” lands · {agent}"),
+        ),
+        (
+            "@work+post ~work:fix|\"gated by\"",
+            false,
+            "agent_active",
+            None,
+            "⧗ “Write the post” has no agent yet · a tagged agent waits for “Fix the parser”".to_string(),
+        ),
+    ] {
+        let json = agent_wait_json(&vault, &config, cache.path(), raw);
+        let shown = &json["relation_successor"];
+        assert_eq!(shown["message"], message, "{raw}: {shown}");
+        assert_eq!(shown["verdict"].as_str(), verdict, "{raw}: {shown}");
+        assert!(shown.get("hint").is_none(), "{raw}: {shown}");
+        let wait = &shown["agent_wait"];
+        assert_eq!(wait["tagged"], tagged, "{raw}: {shown}");
+        assert_eq!(wait["reason"], reason, "{raw}: {shown}");
+        // One sentence is enough.
+        assert!(wait.get("message").is_none(), "{raw}: {shown}");
+    }
+
+    let raw = "Use this @work+docs ~work:fix|";
+    let value = complete_result(vault.path(), &config, cache.path(), raw);
+    let json = complete_json(&value);
+    for (key, offers) in [("starts after", true), ("gated by", false)] {
+        let rows = json["candidates"].as_array().expect("candidates");
+        let row = rows
+            .iter()
+            .find(|row| row["key"] == key)
+            .unwrap_or_else(|| panic!("no row for {key}: {json}"));
+        assert_eq!(row["holds_agent"], true, "{row}");
+        assert_eq!(row["offers_source"] == true, offers, "{row}");
+    }
+    let details = candidate_lines(&value.candidates, value.context)
+        .iter()
+        .filter(|(_, detail)| detail.contains("⧗ holds agents"))
+        .count();
+    assert_eq!(details, 2);
+}
+
+#[test]
+fn a_successor_label_never_offers_a_task_that_an_agent_has() {
+    let cache = tempfile::tempdir().expect("cache home");
+    let (vault, config) =
+        agent_wait_fixture("  successor_labels: [starts after]\n");
+    for (raw, title) in [
+        ("@work+docs ~work:post|\"starts after\"", "Write the docs"),
+        ("@work+fix ~work:post|\"starts after\"", "Fix the parser"),
+        ("Ship it #agent ~work:post|\"starts after\"", "Ship it"),
+    ] {
+        let json = agent_wait_json(&vault, &config, cache.path(), raw);
+        let shown = &json["relation_successor"];
+        assert_eq!(
+            shown["hint"],
+            format!("“{title}” already has an agent, so it is never offered"),
+            "{raw}: {json}"
+        );
+        for absent in ["verdict", "message", "agent_wait"] {
+            assert!(shown.get(absent).is_none(), "{raw}: {shown}");
+        }
+    }
+    let raw = "@work+post ~work:docs|\"starts after\"";
+    let json = agent_wait_json(&vault, &config, cache.path(), raw);
+    let shown = &json["relation_successor"];
+    assert_eq!(
+        shown["message"],
+        "🪢 Offers “Write the post” when “Write the docs #agent” is parked or done · never blocks"
+    );
+    assert!(!json.to_string().contains("agent_wait"), "{json}");
+    assert!(!json.to_string().contains("holds_agent"), "{json}");
+}
+
 #[test]
 fn complete_overlay_marks_rows_and_reports_source_consequence() {
     let cache_home = tempfile::tempdir().expect("cache home");

@@ -158,6 +158,31 @@ fn every_reason_has_its_state_its_words_and_a_vector() {
     assert_eq!(seen, all);
 }
 
+#[test]
+fn an_agent_at_work_says_for_how_long() {
+    let now = DateTime::parse_from_rfc3339("2026-11-02T14:30:00Z")
+        .unwrap()
+        .to_utc();
+    let words = |state, since: Option<&str>| {
+        let since = since.map(str::to_owned);
+        Working { state, since }.words(now)
+    };
+    for (since, expected) in [
+        ("2026-11-02T14:18:00Z", "running 12m"),
+        ("2026-11-02T09:29:30-05:00", "running 0m"),
+        ("2026-11-02T12:30:00Z", "running 2h"),
+        ("2026-11-02T13:25:00Z", "running 1h 5m"),
+        // Another machine's clock may be ahead.
+        ("2026-11-02T14:31:00Z", "running"),
+        ("yesterday", "running"),
+    ] {
+        assert_eq!(words(AgentState::Running, Some(since)), expected);
+    }
+    assert_eq!(words(AgentState::Running, None), "running");
+    let claimed = words(AgentState::Claimed, Some("2026-11-02T14:18:00Z"));
+    assert_eq!(claimed, "queued");
+}
+
 /// The vault's own settings can say that a checkbox is no task.
 #[test]
 fn a_checkbox_that_is_no_task_is_not_a_task() {

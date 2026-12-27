@@ -17,6 +17,7 @@
 //! "not completed" test, which would let a cancelled `[-]` task through.
 
 mod attachments;
+mod draft;
 mod export;
 mod instructions;
 mod mail;
@@ -34,6 +35,7 @@ use std::{
     sync::LazyLock,
 };
 
+pub(crate) use draft::{AgentWaitJson, DraftVault, End, LinkWait, Tagged};
 pub(crate) use export::ExportKind;
 use instructions::ChainInstructions;
 pub(crate) use mail::MailEntry;
@@ -857,45 +859,9 @@ impl<'a> Vault<'a> {
     /// Load the cached facts namespace over `paths`, reporting unreadable
     /// notes as warnings.
     fn load_facts(&mut self, paths: &[PathBuf]) -> BTreeMap<String, NoteFacts> {
-        let mut fingerprint = FACTS_INPUT.to_vec();
-        fingerprint
-            .extend_from_slice(format!("{:?}", self.settings).as_bytes());
-        let settings = self.settings;
-        let loaded = vault_cache::load_namespace_lenient(
-            self.root,
-            paths,
-            FACTS_NAMESPACE,
-            FACTS_SCHEMA,
-            &fingerprint,
-            |path, _relative, bytes| {
-                let contents = std::str::from_utf8(bytes).map_err(|error| {
-                    CacheError::new(
-                        path,
-                        io::Error::new(io::ErrorKind::InvalidData, error),
-                    )
-                })?;
-                Ok(vec![note_facts(contents, settings)])
-            },
-        );
-        let (facts, errors) = match loaded {
-            Ok(loaded) => loaded,
-            Err(error) => (BTreeMap::new(), vec![error]),
-        };
-        for error in errors {
-            let relative = slash_path(&relative_of(self.root, &error.path));
-            self.warnings.push(format!("{relative}: {}", error.error));
-        }
+        let (facts, errors) = read_facts(self.notes, self.settings, paths);
+        self.warnings.extend(errors);
         let mut ids = HashMap::<String, bool>::new();
-        let mut facts: BTreeMap<String, NoteFacts> = facts
-            .into_iter()
-            .filter_map(|(path, mut list)| list.pop().map(|fact| (path, fact)))
-            .collect();
-        // The cache knows the files. What is queued never gets into it.
-        for (path, contents) in self.notes.changed() {
-            if let Some(fact) = facts.get_mut(path) {
-                *fact = note_facts(contents, settings);
-            }
-        }
         for fact in facts.values() {
             for (id, open) in &fact.ids {
                 *ids.entry(id.clone()).or_default() |= *open;
@@ -904,6 +870,55 @@ impl<'a> Vault<'a> {
         self.ids = Some(ids);
         facts
     }
+}
+
+/// The facts of every note in `paths`, and a warning for each one that cannot
+/// be read.
+fn read_facts(
+    notes: Notes<'_>,
+    settings: &NoteTaskSettings,
+    paths: &[PathBuf],
+) -> (BTreeMap<String, NoteFacts>, Vec<String>) {
+    let mut fingerprint = FACTS_INPUT.to_vec();
+    fingerprint.extend_from_slice(format!("{settings:?}").as_bytes());
+    let loaded = vault_cache::load_namespace_lenient(
+        notes.root(),
+        paths,
+        FACTS_NAMESPACE,
+        FACTS_SCHEMA,
+        &fingerprint,
+        |path, _relative, bytes| {
+            let contents = std::str::from_utf8(bytes).map_err(|error| {
+                CacheError::new(
+                    path,
+                    io::Error::new(io::ErrorKind::InvalidData, error),
+                )
+            })?;
+            Ok(vec![note_facts(contents, settings)])
+        },
+    );
+    let (facts, errors) = match loaded {
+        Ok(loaded) => loaded,
+        Err(error) => (BTreeMap::new(), vec![error]),
+    };
+    let warnings = errors
+        .into_iter()
+        .map(|error| {
+            let relative = slash_path(&relative_of(notes.root(), &error.path));
+            format!("{relative}: {}", error.error)
+        })
+        .collect();
+    let mut facts: BTreeMap<String, NoteFacts> = facts
+        .into_iter()
+        .filter_map(|(path, mut list)| list.pop().map(|fact| (path, fact)))
+        .collect();
+    // The cache knows the files. What is queued never gets into it.
+    for (path, contents) in notes.changed() {
+        if let Some(fact) = facts.get_mut(path) {
+            *fact = note_facts(contents, settings);
+        }
+    }
+    (facts, warnings)
 }
 
 fn note_facts(contents: &str, settings: &NoteTaskSettings) -> NoteFacts {
@@ -1982,6 +1997,20 @@ impl<'c> NoteView<'c> {
 
     fn line(&self, index: usize) -> &'c str {
         self.lines.get(index).copied().unwrap_or("")
+    }
+
+    /// Nothing in a tagged task's own block keeps its agent from starting:
+    /// its lane, a retired tag, a refusal that still stands, or a TODO.
+    fn can_start(&self, task: &NoteTask) -> bool {
+        let tags = agent_tags::line_tags(self.line(task.line_index));
+        let is_refused = self.anatomy.iter().any(|row| {
+            row.owner_line == task.line_index
+                && row.kind == Some(WarningKind::Agent.name())
+        });
+        task_lane(task).is_eligible()
+            && tags.iter().all(|tag| tag.tag == agent_tags::AGENT_TAG)
+            && !is_refused
+            && self.todos(task).is_empty()
     }
 
     /// The rows a request on the task at `task_line` carries: everything it

@@ -724,7 +724,9 @@ owns the rule, the reason codes, and the words.
 A wait does not change `eligible`, `count`, or either digest: the dispatch bridge
 reads `waits_for` and leaves the tag alone. In text output such a request shows
 `⧗ after “Fix the parser” · needs you`, and `-t` lists everything that still
-holds it.
+holds it. `bob capture` says the same about a
+[new link](task-relations.md#new-links), and names the
+[agents that a completion starts](task-relations.md#agent-starts).
 
 A malformed list, or an entry that is invalid or shared with a list other than
 `successor_labels`, exits 2 with `agent_wait_labels_invalid`, because a lost entry

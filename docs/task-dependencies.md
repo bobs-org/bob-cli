@@ -1748,9 +1748,13 @@ the event target(s). It adds:
 The `event` is `parked` or `done`. A row in another group carries the
 same `relation` object when a relation is a second reason for offering
 it. `relation_held[]` carries task identity and display fields, a
-reason (`already_planned`, `already_started`, `blocked`, `hidden`, or
-`waits_for`), applicable `waits_on`, `scheduled`, `project`, and
-`waits_for` details, plus the relation object. `relation_check` is
+reason (`already_planned`, `already_started`, `blocked`, `hidden`,
+`has_agent`, or `waits_for`), applicable `waits_on`, `scheduled`,
+`project`, and `waits_for` details, plus the relation object. A
+`has_agent` row also has `message`, the sentence to show, and
+`starts_after` (`{note_path, block_id, text}`) when an
+[agent wait label](task-relations.md#24-agent-wait-labels) holds the
+agent. `relation_check` is
 `checked` or `unavailable` only when the relation lookup gate ran.
 Held already-planned rows are JSON-only.
 
@@ -1770,10 +1774,11 @@ project-finished groups have no `folded`. Requirement groups carry
 explicit historical states when nonzero (§12.25). A relation entry has `group`, an `after` object
 (`key`, `note_path`, `block_id`, `text`), `label`, `event`, and `copy`.
 Its optional `folded` object counts held rows: `hidden`, `already_planned`,
-`blocked`, and `already_started`; `waits_for` counts their unreleased targets.
+`blocked`, `already_started`, and `has_agent`; `waits_for` counts their
+unreleased targets.
 `sub_projects` is always 0 for relations. `folded` is omitted when all
-counts are zero; within it, zero `blocked`, `already_started`, and
-`waits_for` counts are omitted. `pull_in.copy` is `{title, capsule, glyph}`.
+counts are zero; within it, zero `blocked`, `already_started`,
+`has_agent`, and `waits_for` counts are omitted. `pull_in.copy` is `{title, capsule, glyph}`.
 The strings are specified in §12.18 and are the source for every
 client.
 
@@ -3457,6 +3462,7 @@ rule:
 | R3 | S is `[/]` | Held `already_started` |
 | R4 | S is `[?]`, has an own open prerequisite, is scheduled after today, or is project-blocked after this gesture's recoveries | Held `blocked` with `waits_on`, `scheduled`, or `project` |
 | R5 | S has whole-token `#hide` | Held `hidden` |
+| R5a | S has the `#agent` tag, or a linked agent that is not over: its run is still going, or a change request waits for its redo | Held `has_agent`. When S is tagged and an [agent wait label](task-relations.md#24-agent-wait-labels) is on one of its links, `starts_after` names the task that holds it: an event target that is still open, else another open one, else the event target |
 | R6 | Another successor-label target T′ of S resolves and is not RELEASED | Held `waits_for` with the waiting targets; unresolved targets are ignored, and every event target counts as released |
 | R7 | S is `[ ]` Ready or `[*]` Next | Offer S in `relation` |
 
@@ -3481,7 +3487,7 @@ stays in `hand_off` and carries relation as a second reason. Parking T
 instead leaves that dependent blocked. An S also offered as a project
 resident, project-finished pull-in, or keep-moving row moves to its
 relation group when R7 offers it, while retaining every recovery those
-rules perform. If the relation is held by R1–R6 but another group can
+rules perform. If the relation is held by R1–R6 (R5a included) but another group can
 offer S, that other offer remains selectable and the relation hold is
 reported separately. A project group with no selectable rows keeps
 its existing empty-group behavior.
@@ -3553,7 +3559,7 @@ dependents.
 | Why, parked | `“‹T›” is parked · Pending, off today's plan` |
 | Why, done | `“‹T›” is done` |
 | Contrast tag | `your links · not dependents` |
-| Fold line | `not offered · “‹S›” waits for “‹T′›” · 1 already started · 1 blocked · 1 hidden` (omit zero parts; several waits add `+N more waiting`) |
+| Fold line | `not offered · “‹S›” waits for “‹T′›” · 1 already started · “‹S′›” has an agent · 1 blocked · 1 hidden` (omit zero parts; several waits add `+N more waiting`; several agents read `2 have agents`) |
 | Row suffix, several triggers | `after “‹T1›” and “‹T2›”` / `after “‹T1›” and k more` |
 | Second reason | `· ‹label› “‹T›”` |
 | Picker/card title, relation-only | `‹Label› “‹T›”` / `‹Label› k tasks`; mixed pickers keep the existing title |
@@ -3562,6 +3568,7 @@ dependents.
 | Several picked notice | `🪢 n linked → ‹DEST› · ‹label› “‹T›”` |
 | Mixed with dependency rows | Existing 🔓 forms; relation picks count as linked |
 | Held notice | `🪢 “‹S›” ‹label› “‹T›” · not offered: waits for “‹T′›”` / `already started` / `blocked (waits on n)` / `scheduled ‹Mon D›` / `blocked by its project` / `hidden` |
+| Held notice, `has_agent` | `🪢 “‹S›” has an agent · it starts when “‹T›” lands` / `🪢 “‹S›” already has an agent`. The titles leave out tags and agent links |
 | Uncertainty | `🪢 Couldn't check ‹label› links · nothing offered` (several labels: `relation links`) |
 | CLI header | `‹Label› “‹T›” · it is parked (your 🪢 links, not dependents)` / `· it is done (…)` |
 | CLI held row | `not offered  “‹S›” waits for “‹T′›” · 1 already started` |
@@ -3664,6 +3671,11 @@ surface that owns them, not the pure rule engines.
 | SA34 | Nav `api.successors.version < 3` | Cycler plans no relation group; close succeeds (UI gate) |
 | SA35 | Same-day Obsidian reopen of T after picking S | Take back S's untouched link (UI undo) |
 | SA36 | Plain `x` parks/completes nothing, or JS closes T with no incoming successor-label edge | Zero added reads (performance/wiring) |
+| SA37 | S has `#agent` | Held `has_agent`: `“S” has an agent · it starts when “T” lands` when the label holds agents, else `“S” already has an agent` |
+| SA38 | S has `#agent`, T is done, and S also waits for T2 | `starts_after` is T2 while T2 is open, else T |
+| SA39 | S links an agent that is not over, with or without the tag | Held `has_agent`, without `starts_after` when S has no tag |
+| SA40 | The linked agent is over: in Review, accepted, failed, or replaced by a later run | Offer S |
+| SA41 | S is tagged and also `[/]`, Blocked, or `#hide` | Held for that reason, not `has_agent` |
 
 ### 12.20 Note pull offers
 

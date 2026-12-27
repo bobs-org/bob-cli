@@ -263,10 +263,17 @@ pub(crate) struct Run {
     pub(crate) redo_pending: bool,
     /// `None` when nothing in the name can be printed.
     name: Option<String>,
-    since: Option<String>,
+    /// The note's `state_since`, exactly as written.
+    pub(crate) since: Option<String>,
 }
 
 impl Run {
+    /// Nothing more comes from this run: it has ended, or a newer one took
+    /// over. A run sent back for a redo is still to come.
+    pub(crate) fn is_over(&self) -> bool {
+        self.superseded || (self.state.is_terminal() && !self.redo_pending)
+    }
+
     /// The group the run waits on Bryan in, if it does.
     fn group(&self) -> Option<Group> {
         if self.superseded || self.redo_pending {

@@ -14,7 +14,7 @@ use crate::native::{
 
 impl<'a> Notes<'a> {
     /// Agent notes as [`Notes::read`] has them.
-    fn agent_notes(self, folder: &str) -> AgentNotes<'a> {
+    pub(super) fn agent_notes(self, folder: &str) -> AgentNotes<'a> {
         let root = fs::canonicalize(self.root()).ok();
         AgentNotes::reading_with(folder, move |note| {
             self.read_at(note, &exact_file(root.as_ref()?, note)?).ok()

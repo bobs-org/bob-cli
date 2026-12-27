@@ -6,8 +6,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use crate::native::agent_tags;
+use crate::native::agents::links::agent_link_spans;
 use crate::native::config::relations::CancelLabel;
 use crate::native::vault_links::NoteIndex;
+use crate::native::walks::agents::{AgentNotes, Reading};
 
 pub(crate) mod classify;
 pub(crate) mod copy;
@@ -56,6 +59,12 @@ pub(crate) struct RelationEvent {
 pub(crate) enum RelationHeldReason {
     AlreadyPlanned,
     AlreadyStarted,
+    /// The source carries `#agent`, or an agent it links is not over yet.
+    HasAgent {
+        /// The task whose landing starts the agent, when one of the
+        /// source's own labels holds it.
+        starts_after: Option<RelationTarget>,
+    },
     WaitsFor(Vec<RelationTarget>),
     Blocked {
         waits_on: Vec<RelationTarget>,
@@ -81,6 +90,56 @@ pub(crate) struct RelationHeldRow {
     pub(crate) event: RelationEventKind,
 }
 
+/// What the classifier knows about the agents of relation sources.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct RelationAgents {
+    /// `agents.folder`, where every agent note is.
+    pub(crate) folder: String,
+    /// The linked agent notes whose run is not over, without `.md`.
+    pub(crate) working: BTreeSet<String>,
+    /// Keys of the labels that hold an agent.
+    pub(crate) wait_labels: BTreeSet<String>,
+}
+
+impl RelationAgents {
+    /// Read every agent that a line of `source_texts` links.
+    pub(crate) fn read<'a>(
+        source_texts: impl Iterator<Item = &'a str>,
+        notes: &mut AgentNotes<'_>,
+        folder: &str,
+        wait_labels: BTreeSet<String>,
+    ) -> Self {
+        let working = source_texts
+            .flat_map(str::lines)
+            .flat_map(|line| agent_link_spans(line, folder))
+            .filter(|link| {
+                matches!(
+                    notes.reading(link),
+                    Reading::Run(run) if !run.is_over()
+                )
+            })
+            .map(|link| link.note_path().to_owned())
+            .collect();
+        Self {
+            folder: folder.to_owned(),
+            working,
+            wait_labels,
+        }
+    }
+
+    /// The task asks for an agent, or has one that is not over yet.
+    pub(crate) fn has_agent(&self, task_line: &str) -> bool {
+        Self::is_tagged(task_line)
+            || agent_link_spans(task_line, &self.folder)
+                .iter()
+                .any(|link| self.working.contains(link.note_path()))
+    }
+
+    pub(crate) fn is_tagged(task_line: &str) -> bool {
+        !agent_tags::line_tags(task_line).is_empty()
+    }
+}
+
 /// Optional relation-successor engine input for [`plan_successors`].
 ///
 /// Capture `!`, complete-label, Pomodoro-close, and unlink callers pass
@@ -102,6 +161,7 @@ pub(crate) struct RelationSuccessorInput {
     pub(crate) dependency_snapshot_complete: bool,
     pub(crate) previous_daily: Option<PathBuf>,
     pub(crate) unavailable_targets: BTreeSet<PathBuf>,
+    pub(crate) agents: RelationAgents,
 }
 
 /// Combine Done events derived from `completed` with caller-supplied

@@ -504,6 +504,7 @@ fn empty_complete_summary() -> TaskCompleteSummaryJson {
         unblocked_check: "checked",
         project_folds: Vec::new(),
         keep_moving_folds: Vec::new(),
+        starts_agents: 0,
     }
 }
 

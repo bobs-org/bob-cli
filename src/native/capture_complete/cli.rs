@@ -288,12 +288,14 @@ or `|\"multi word\"` replacements. A `||label` probe keeps the `||` spelling \
 in `replacement`, gains `one_off: true`, and every row also carries \
 `hide_replacement` (always the `||` form). A typed invalid label stays first with a \
 `disabled_reason` and an empty replacement. \
-Configured cancel, complete, merge, and successor labels mark rows with \
-`cancels_source`, `completes_source`, `merges_source`, and `offers_source`; \
+Configured cancel, complete, merge, successor, and agent wait labels mark rows with \
+`cancels_source`, `completes_source`, `merges_source`, `offers_source`, and `holds_agent`; \
 zero-use configured labels are overlaid unless hidden. A configured merge \
 label disables its row when the source is new or recurring. A configured successor label or its \
 inverse spelling adds `relation_successor` with the offer verdict, an already- \
-released caveat, or a `starts before` hint. \
+released caveat, or a `starts before` hint. An agent wait label adds `agent_wait` \
+to it: whether the source has an #agent tag, and how far the target has come for \
+that agent. \
 When configured, the response includes `relation_cancel` and/or \
 `relation_complete` with the source task, verdict, and consequence message, \
 plus — for a moving label — `dependents_estimate` (S's BLOCKS line minus T, \

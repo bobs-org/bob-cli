@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
 use crate::native::{
+    agents::waits::WaitRule,
     collect_done::trailing_block_id_in_line,
     task_dependencies::blocks::BlocksLinePlan,
     task_dependencies::format as dependency_format,
@@ -44,6 +45,17 @@ impl MirrorSkipReason {
     }
 }
 
+/// What the labels in `relations` do, as one capture reads them.
+#[derive(Debug, Default)]
+pub(super) struct ClosePolicy {
+    pub(super) cancel: Vec<config::relations::CancelLabel>,
+    pub(super) complete: Vec<config::relations::CompleteLabel>,
+    pub(super) successor: Vec<config::relations::CancelLabel>,
+    pub(super) merge: Vec<config::relations::CancelLabel>,
+    pub(super) agent_waits: WaitRule,
+    pub(super) warning: Option<String>,
+}
+
 /// Load the shared relation-effect policy (`relations.cancel_labels`,
 /// `relations.complete_labels`, `relations.successor_labels`, and
 /// `relations.merge_labels`),
@@ -52,13 +64,7 @@ impl MirrorSkipReason {
 /// included. A missing key, `null`, or `[]` is a
 /// valid empty policy; overlap and anything else invalid yields the valid
 /// entries (possibly none) plus one warning.
-pub(super) fn load_close_policy() -> (
-    Vec<config::relations::CancelLabel>,
-    Vec<config::relations::CompleteLabel>,
-    Vec<config::relations::CancelLabel>,
-    Vec<config::relations::CancelLabel>,
-    Option<String>,
-) {
+pub(super) fn load_close_policy() -> ClosePolicy {
     match config::load_relations_config(&config::config_path()) {
         Ok(loaded) => {
             let warning = loaded
@@ -79,23 +85,21 @@ pub(super) fn load_close_policy() -> (
                         || warning.contains(config::relations::AGENT_WAIT_LIST)
                 })
                 .map(|warning| format!("invalid relations config: {warning}"));
-            (
-                loaded.cancel_labels,
-                loaded.complete_labels,
-                loaded.successor_labels,
-                loaded.merge_labels,
+            ClosePolicy {
+                agent_waits: WaitRule::from_config(&loaded).unwrap_or_default(),
+                cancel: loaded.cancel_labels,
+                complete: loaded.complete_labels,
+                successor: loaded.successor_labels,
+                merge: loaded.merge_labels,
                 warning,
-            )
+            }
         }
-        Err(error) => (
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            Some(format!(
+        Err(error) => ClosePolicy {
+            warning: Some(format!(
                 "invalid relations config: {error}; no relation effects apply"
             )),
-        ),
+            ..ClosePolicy::default()
+        },
     }
 }
 

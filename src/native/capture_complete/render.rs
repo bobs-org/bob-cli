@@ -482,13 +482,18 @@ pub(super) fn relation_label_line(
     } else {
         ""
     };
+    let holds_suffix = if item.holds_agent {
+        " · ⧗ holds agents"
+    } else {
+        ""
+    };
     let mut detail = if let Some(reason) = &item.disabled_reason {
-        format!("typed label · {reason}{cancels_suffix}{completes_suffix}{moves_dependents_suffix}{merges_suffix}{offers_suffix}")
+        format!("typed label · {reason}{cancels_suffix}{completes_suffix}{moves_dependents_suffix}{merges_suffix}{offers_suffix}{holds_suffix}")
     } else if item.typed {
-        format!("typed label · canonical spelling{cancels_suffix}{completes_suffix}{moves_dependents_suffix}{merges_suffix}{offers_suffix}")
+        format!("typed label · canonical spelling{cancels_suffix}{completes_suffix}{moves_dependents_suffix}{merges_suffix}{offers_suffix}{holds_suffix}")
     } else {
         format!(
-            "{} use{}{cancels_suffix}{completes_suffix}{moves_dependents_suffix}{merges_suffix}{offers_suffix}",
+            "{} use{}{cancels_suffix}{completes_suffix}{moves_dependents_suffix}{merges_suffix}{offers_suffix}{holds_suffix}",
             item.count.unwrap_or_default(),
             if item.count == Some(1) { "" } else { "s" }
         )

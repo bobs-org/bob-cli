@@ -671,6 +671,7 @@ fn req_groups_json(
                 blocked: 0,
                 scheduled: 0,
                 already_started: 0,
+                has_agent: 0,
                 waits_for: 0,
             };
             folded.hidden = group.folded.dropped

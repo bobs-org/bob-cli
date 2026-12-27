@@ -105,7 +105,7 @@ impl Catalog {
         key: &str,
         policy: &RelationsConfig,
     ) -> Standing {
-        let has_effect = policy.label_effect(key).is_some();
+        let has_effect = policy.has_effect(key);
         let is_linked = || Ok::<_, Infallible>(self.link_count(key) > 0);
         match standing(&self.prefs, key, has_effect, is_linked) {
             Ok(standing) => standing,

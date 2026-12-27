@@ -2,6 +2,7 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 
 use crate::native::{
+    agents::requests::AgentWaitJson,
     capture_block_ids,
     capture_completable_tasks::{CompletableGroup, TodayInfo},
     capture_language::{CompletionContext, RelationDirection},
@@ -742,6 +743,10 @@ pub(super) struct RelationLabelSuggestion {
     /// parked or done (`relations.successor_labels`).
     #[serde(skip_serializing_if = "is_false")]
     pub(super) offers_source: bool,
+    /// True when this label holds the source's agent until the target lands
+    /// (`relations.agent_wait_labels`).
+    #[serde(skip_serializing_if = "is_false")]
+    pub(super) holds_agent: bool,
     /// The label's sentence (`docs/task-relations.md` §16 RV11).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) description: Option<String>,
@@ -858,6 +863,10 @@ pub(super) struct RelationSuccessor {
     pub(super) message: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) hint: Option<String>,
+    /// How far the target has come for the source's agent, when the label
+    /// holds agents (`docs/task-relations.md` §24).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) agent_wait: Option<AgentWaitJson>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

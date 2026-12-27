@@ -11,8 +11,8 @@ use chrono::NaiveDate;
 
 use super::copy::{self, FoldCopy, GroupCopy};
 use super::{
-    RelationEvent, RelationEventKind, RelationHeldReason, RelationHeldRow,
-    RelationTarget,
+    RelationAgents, RelationEvent, RelationEventKind, RelationHeldReason,
+    RelationHeldRow, RelationTarget,
 };
 use crate::native::capture_dependency_tasks::{
     display_path, has_hide_tag, has_prj_is_blocked_tag,
@@ -136,6 +136,7 @@ pub(crate) struct RelationClassifyInput<'a> {
     pub dependency_snapshot_complete: bool,
     pub recovered: &'a BTreeMap<String, SourceRecovery>,
     pub tasks_settings: &'a TasksSettings,
+    pub agents: &'a RelationAgents,
 }
 
 struct NoteCache<'a> {
@@ -674,6 +675,14 @@ fn classify_source<R: TargetNoteReader>(
     if has_hide_tag(&source.raw) && !recovery.hide_removed {
         return SourceClass::Held(RelationHeldReason::Hidden);
     }
+    // An agent has this task, so Bryan is not the one to start it.
+    if input.agents.has_agent(&source.raw) {
+        return SourceClass::Held(RelationHeldReason::HasAgent {
+            starts_after: RelationAgents::is_tagged(&source.raw)
+                .then(|| held_until(input, source, triggering, cache, reader))
+                .flatten(),
+        });
+    }
     if let Some(waiting) =
         waits_for(input, source, event_keys, cache, reader, post)
     {
@@ -779,6 +788,46 @@ fn source_open_prerequisites(
     open
 }
 
+/// The task whose landing starts the source's agent: one of this gesture's
+/// targets that is still open, then any other open one, and then the target
+/// that this gesture closed.
+fn held_until<R: TargetNoteReader>(
+    input: &RelationClassifyInput<'_>,
+    source: &SourceHit,
+    triggering: &[TriggeringEvent],
+    cache: &mut NoteCache<'_>,
+    reader: &mut R,
+) -> Option<RelationTarget> {
+    let holds = |key: &str| input.agents.wait_labels.contains(key);
+    let released = triggering
+        .iter()
+        .filter(|item| holds(&item.label_key))
+        .map(|item| &item.event.target)
+        .collect::<Vec<_>>();
+    let linked = source
+        .edges
+        .iter()
+        .filter(|edge| holds(&edge.label_key))
+        .map(|edge| (&edge.target_path, &edge.target_id));
+    released
+        .iter()
+        .map(|target| (&target.note_path, &target.block_id))
+        .chain(linked)
+        .find_map(|(path, id)| {
+            let task = load_task(input, cache, reader, path, id)?;
+            is_open_task(&task).then(|| {
+                relation_target(
+                    path,
+                    Some(id),
+                    &task.description,
+                    task.line_index,
+                    input.tasks_settings,
+                )
+            })
+        })
+        .or_else(|| released.first().map(|target| (*target).clone()))
+}
+
 fn waits_for<R: TargetNoteReader>(
     input: &RelationClassifyInput<'_>,
     source: &SourceHit,
@@ -843,12 +892,8 @@ fn released<R: TargetNoteReader>(
         view.live
             .contains_key(&(path.to_path_buf(), block_id.to_string()))
     });
-    let done = matches!(
-        task.status_type,
-        TaskStatusType::Done | TaskStatusType::Cancelled
-    ) || matches!(task.status, 'x' | 'X' | '-');
     let parked = task.status == '/' && !live;
-    if done || parked {
+    if !is_open_task(&task) || parked {
         Release::Yes
     } else {
         Release::No {
@@ -861,6 +906,13 @@ fn released<R: TargetNoteReader>(
             ),
         }
     }
+}
+
+fn is_open_task(task: &TaskLine) -> bool {
+    !matches!(
+        task.status_type,
+        TaskStatusType::Done | TaskStatusType::Cancelled
+    ) && !matches!(task.status, 'x' | 'X' | '-')
 }
 
 fn load_task<R: TargetNoteReader>(
@@ -954,8 +1006,12 @@ fn build_group(
     let mut blocked = 0;
     let mut hidden = 0;
     let mut wait_source = None;
+    let mut with_agent = Vec::new();
     for item in &held {
         match &item.reason {
+            RelationHeldReason::HasAgent { .. } => {
+                with_agent.push(item.source_text.clone());
+            }
             RelationHeldReason::AlreadyStarted => already_started += 1,
             RelationHeldReason::Hidden => hidden += 1,
             RelationHeldReason::Blocked { .. }
@@ -987,6 +1043,7 @@ fn build_group(
             source: wait_source.as_deref(),
             waits_for: &waits_for,
             already_started,
+            with_agent: &with_agent,
             blocked,
             hidden,
         }),

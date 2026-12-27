@@ -331,6 +331,10 @@ Otherwise capture exits 2 with `code: "relation_label_undescribed"` and
 `label`. Explicit drafts add one-based `item` and UTF-8 byte `span`.
 Successful `relation_updates[]` can include `label_description`.
 
+Labels that hold agents add [`agent_wait`](../task-relations.md#new-links) and
+`holds_agent`. [`agent_starts[]`](../task-relations.md#agent-starts) lists the
+agents that completions start.
+
 ### Album reports {#album-reports}
 
 | Command | Flag | Shape | Version | Contract |

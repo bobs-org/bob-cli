@@ -9,7 +9,10 @@ byte-for-byte. Edit bob-cli first; never hand-edit the copy.
 parked Next target, today's before/after ledger text, event, and enabled
 config. A rule vector's `input` overlays those values; `cases` contains
 separate subcases where one SA row names several independent outcomes.
-The sections are:
+A source's `agent` (`state`, and `superseded` or `redo` where they matter)
+gives it an agent link and that agent's note, and `config.agent_wait_labels`
+names the labels that hold agents. In `copy`, `agent_wait` has the facts
+behind the sentence for a new link. The sections are:
 
 | Section | Pins |
 | --- | --- |

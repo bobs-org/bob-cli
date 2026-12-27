@@ -1485,7 +1485,8 @@ fn build_result_inner(
                 }
                 relation_merge = Some(plan.response);
             }
-            if !policy.successor_labels.is_empty()
+            if !(policy.successor_labels.is_empty()
+                && policy.agent_wait_labels.is_empty())
                 && let Some(plan) = super::successor::plan_relation_successor(
                     bob_dir,
                     raw_text,

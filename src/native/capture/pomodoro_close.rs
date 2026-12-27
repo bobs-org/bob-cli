@@ -512,6 +512,7 @@ pub(super) fn build_close_summary_json(
                 typed_work_log_clips: clips,
                 typed_work_log_detail_clips: detail_clips,
                 warning: task.warning.clone(),
+                starts_agents: 0,
             }
         })
         .collect();

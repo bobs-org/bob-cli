@@ -1520,6 +1520,7 @@ fn integrate_relation_offers(
         dependency_snapshot_complete: relation_dependency_complete,
         recovered: &recovered,
         tasks_settings,
+        agents: &relation_input.agents,
     };
     let result = classify_relation_successors(&classify_input, &mut reader);
     let check = result.check;

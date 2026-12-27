@@ -15,8 +15,8 @@ use super::super::relation_successors::classify::{
 use super::super::relation_successors::copy;
 use super::super::relation_successors::{
     edge_added_after_release_warning, relation_offer_survives_final_state,
-    RelationEvent, RelationEventKind, RelationHeldReason, RelationSlotAnchor,
-    RelationSuccessorInput, RelationTarget,
+    RelationAgents, RelationEvent, RelationEventKind, RelationHeldReason,
+    RelationSlotAnchor, RelationSuccessorInput, RelationTarget,
 };
 use super::super::successors::{
     plan_successors, CompletedTask, OfferGroup, SuccessorInput,
@@ -27,6 +27,7 @@ use crate::native::config::relations::CancelLabel;
 use crate::native::env::TestEnvGuard;
 use crate::native::task_status_hooks::parse_tasks;
 use crate::native::vault_links::NoteIndex;
+use crate::native::walks::agents::AgentNotes;
 
 fn vectors() -> Value {
     serde_json::from_str(include_str!(
@@ -97,6 +98,7 @@ const SOURCE_KEYS: &[&str] = &[
     "id_field",
     "project_resident",
     "project_recovered",
+    "agent",
 ];
 const TARGET_KEYS: &[&str] = &[
     "baseline_live",
@@ -118,6 +120,8 @@ const EXPECTED_KEYS: &[&str] = &[
     "waits_for",
     "scheduled",
     "project",
+    "starts_after",
+    "message",
 ];
 const GROUP_KEYS: &[&str] = &["group", "label", "event", "after", "rows"];
 const ROW_KEYS: &[&str] = &["key", "lane", "suffix", "reason", "recovered"];
@@ -129,6 +133,8 @@ const HELD_KEYS: &[&str] = &[
     "scheduled",
     "project",
     "display",
+    "starts_after",
+    "message",
 ];
 
 fn integration_case(id: &str) -> Option<(&'static str, IntegrationOwner)> {
@@ -283,6 +289,7 @@ struct World {
     today: NaiveDate,
     recovered: BTreeMap<String, SourceRecovery>,
     expect_scan: Option<bool>,
+    agents: RelationAgents,
 }
 
 impl World {
@@ -360,7 +367,13 @@ impl World {
             }
         }
 
+        let agents = agents_from(
+            &notes,
+            source_overlay.get("agent"),
+            config_overlay.get("agent_wait_labels"),
+        );
         Self {
+            agents,
             notes,
             day_before,
             day_after,
@@ -395,9 +408,44 @@ impl World {
             dependency_snapshot_complete: self.dependency_snapshot_complete,
             recovered: &self.recovered,
             tasks_settings: &test_settings(),
+            agents: &self.agents,
         };
         classify_relation_successors(&input, &mut reader)
     }
+}
+
+const AGENT_LINK: &str = "[[agents/2026/helper|🤖 helper]]";
+
+/// Read the source's agent from a note with the given frontmatter. `null` is a
+/// note that cannot be read.
+fn agents_from(
+    notes: &BTreeMap<PathBuf, String>,
+    agent: Option<&Value>,
+    wait_labels: Option<&Value>,
+) -> RelationAgents {
+    let note = agent.and_then(Value::as_object).map(|facts| {
+        let mut text = "---\nagent: helper\nrun: r1\nevidence: 0\n".to_owned();
+        for (key, value) in facts {
+            text.push_str(&format!("{key}: {value}\n"));
+        }
+        text + "---\n"
+    });
+    RelationAgents::read(
+        notes.values().map(String::as_str),
+        &mut AgentNotes::reading_with("agents", |path| {
+            assert_eq!(path, Path::new("agents/2026/helper.md"));
+            note.clone()
+        }),
+        "agents",
+        labels_from(
+            wait_labels
+                .and_then(Value::as_array)
+                .map_or(&[], Vec::as_slice),
+        )
+        .into_iter()
+        .map(|label| label.key)
+        .collect(),
+    )
 }
 
 fn labels_from(values: &[Value]) -> Vec<CancelLabel> {
@@ -452,6 +500,9 @@ fn apply_source(
         for tag in tags.iter().filter_map(Value::as_str) {
             insert_token(notes, &path, source_id, tag);
         }
+    }
+    if overlay.get("agent").is_some() {
+        insert_token(notes, &path, source_id, AGENT_LINK);
     }
     if overlay.get("id_field").is_some_and(Value::is_null) {
         strip_id_field(notes, &path, source_id);
@@ -796,6 +847,30 @@ fn assert_held_reason(
         ("already_planned", RelationHeldReason::AlreadyPlanned) => {}
         ("already_started", RelationHeldReason::AlreadyStarted) => {}
         ("hidden", RelationHeldReason::Hidden) => {}
+        ("has_agent", RelationHeldReason::HasAgent { starts_after }) => {
+            assert_eq!(
+                starts_after
+                    .as_ref()
+                    .map(|target| {
+                        format!(
+                            "{}#^{}",
+                            path_key(&target.note_path),
+                            target.block_id
+                        )
+                    })
+                    .as_deref(),
+                expected.get("starts_after").and_then(Value::as_str),
+                "{id} starts_after"
+            );
+            assert_eq!(
+                copy::agent_held_text(
+                    "Prepare evaluation prompt",
+                    starts_after.as_ref().map(|target| &*target.text),
+                ),
+                expected["message"].as_str().expect("agent message"),
+                "{id} message"
+            );
+        }
         (
             "blocked",
             RelationHeldReason::Blocked {
@@ -1175,6 +1250,7 @@ fn gates_do_not_read_targets() {
         dependency_snapshot_complete: true,
         recovered: &world.recovered,
         tasks_settings: &test_settings(),
+        agents: &RelationAgents::default(),
     };
     let result = classify_relation_successors(&input, &mut reader);
     assert_eq!(result.target_reads, 0, "empty labels");
@@ -1199,6 +1275,7 @@ fn gates_do_not_read_targets() {
         dependency_snapshot_complete: true,
         recovered: &world.recovered,
         tasks_settings: &test_settings(),
+        agents: &RelationAgents::default(),
     };
     let result = classify_relation_successors(&input, &mut reader);
     assert_eq!(result.target_reads, 0, "link_unblocked false");
@@ -1226,6 +1303,7 @@ fn incomplete_snapshot_is_unavailable_without_reads() {
         dependency_snapshot_complete: true,
         recovered: &world.recovered,
         tasks_settings: &test_settings(),
+        agents: &RelationAgents::default(),
     };
     let result = classify_relation_successors(&input, &mut reader);
     assert_eq!(result.check, Some(RelationCheck::Unavailable));
@@ -1363,6 +1441,7 @@ fn unread_resolved_target_does_not_count_as_released() {
         dependency_snapshot_complete: true,
         recovered: &world.recovered,
         tasks_settings: &test_settings(),
+        agents: &RelationAgents::default(),
     };
     let result = classify_relation_successors(&input, &mut reader);
     assert!(result.groups.is_empty(), "{result:?}");
@@ -1566,6 +1645,7 @@ fn run_planner_with_options<'a>(
         dependency_snapshot_complete: false,
         previous_daily,
         unavailable_targets: BTreeSet::new(),
+        agents: RelationAgents::default(),
     };
     let input = SuccessorInput {
         bob_dir: options.bob_dir,
@@ -1601,6 +1681,7 @@ fn planner_world_from_notes(
         day_path: PathBuf::from("2026/20261102.md"),
         events: Vec::new(),
         labels: labels_from(&[Value::String("starts after".to_string())]),
+        agents: RelationAgents::default(),
         link_unblocked: true,
         snapshot_complete: true,
         dependency_snapshot_complete: true,
@@ -2202,6 +2283,7 @@ fn integrate_sa15_relation_wins_but_project_recovery_remains() {
         dependency_snapshot_complete: false,
         previous_daily: None,
         unavailable_targets: BTreeSet::new(),
+        agents: RelationAgents::default(),
     };
     let input = SuccessorInput {
         bob_dir: None,
@@ -2801,6 +2883,7 @@ fn integrate_snapshots_keep_legacy_recovery_safe() {
         dependency_snapshot_complete: false,
         previous_daily: None,
         unavailable_targets: BTreeSet::new(),
+        agents: RelationAgents::default(),
     };
     let input = SuccessorInput {
         bob_dir: None,

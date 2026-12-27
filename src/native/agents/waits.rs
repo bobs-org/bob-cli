@@ -21,6 +21,7 @@ use std::{
     rc::Rc,
 };
 
+use chrono::{DateTime, Utc};
 use serde::Serialize;
 pub(crate) use words::{chip, launch_sentence, unfinished};
 
@@ -71,6 +72,7 @@ pub(crate) enum State {
 
 /// Why a linked task is in its [`State`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Reason {
     TaskDone,
@@ -142,6 +144,77 @@ pub(crate) struct Wait {
     pub(crate) title: String,
     /// The replaced tasks between the link and the judged task.
     pub(crate) through: Vec<String>,
+    /// The agent that is still working on the judged task.
+    #[serde(skip)]
+    pub(crate) run: Option<Working>,
+}
+
+/// An agent at work, for the words about it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Working {
+    pub(crate) state: AgentState,
+    /// The note's `state_since`, exactly as written.
+    pub(crate) since: Option<String>,
+}
+
+impl Working {
+    /// `running 12m`, or `queued` for an agent that has not started yet.
+    pub(crate) fn words(&self, now: DateTime<Utc>) -> String {
+        if self.state != AgentState::Running {
+            return "queued".to_owned();
+        }
+        let minutes = self
+            .since
+            .as_deref()
+            .and_then(|since| DateTime::parse_from_rfc3339(since).ok())
+            .map(|since| (now - since.with_timezone(&Utc)).num_minutes())
+            .filter(|minutes| *minutes >= 0);
+        match minutes.map(|minutes| (minutes / 60, minutes % 60)) {
+            None => "running".to_owned(),
+            Some((0, minutes)) => format!("running {minutes}m"),
+            Some((hours, 0)) => format!("running {hours}h"),
+            Some((hours, minutes)) => format!("running {hours}h {minutes}m"),
+        }
+    }
+}
+
+impl Wait {
+    fn new(label: &str, verdict: Verdict) -> Self {
+        Self {
+            label: label.to_owned(),
+            state: verdict.reason.state(),
+            reason: verdict.reason,
+            locator: verdict.locator,
+            title: verdict.title,
+            through: verdict.through,
+            run: verdict.run,
+        }
+    }
+
+    /// The verdict for a link to a task that is not in any note yet, from the
+    /// text it is about to get.
+    pub(crate) fn on_new_task(label: &str, text: &str, folder: &str) -> Self {
+        let reason = if agent_tags::line_tags(text).is_empty() {
+            Reason::NoAgent
+        } else {
+            Reason::AgentRequested
+        };
+        Self::new(
+            label,
+            Verdict {
+                reason,
+                locator: None,
+                title: title_of(text, folder),
+                through: Vec::new(),
+                run: None,
+            },
+        )
+    }
+}
+
+/// A task's title as plain text, without its tags and agent links.
+pub(crate) fn title_of(description: &str, folder: &str) -> String {
+    display_text(&snapshot_title(description, &format!("{folder}/")))
 }
 
 /// The setting, in the form the rule needs.
@@ -205,13 +278,26 @@ impl WaitRule {
         self.labels.iter().map(|(_, name)| &**name).collect()
     }
 
+    /// The keys of [`Self::labels`].
+    pub(crate) fn label_keys(&self) -> BTreeSet<String> {
+        self.labels.iter().map(|(key, _)| key.clone()).collect()
+    }
+
+    pub(crate) fn holds_label(&self, key: &str) -> bool {
+        self.name_of(key).is_some()
+    }
+
     /// The configured spelling of a label that holds an agent.
-    fn holds(&self, link: &Link) -> Option<&str> {
-        let key = link.label.as_deref()?;
+    pub(crate) fn name_of(&self, key: &str) -> Option<&str> {
         self.labels
             .iter()
             .find(|(held, _)| held == key)
             .map(|(_, name)| &**name)
+    }
+
+    /// The configured spelling of a link's label, if it holds an agent.
+    fn holds(&self, link: &Link) -> Option<&str> {
+        self.name_of(link.label.as_deref()?)
     }
 }
 
@@ -227,9 +313,24 @@ pub(crate) trait NoteSource {
 
 /// One task line in the vault.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-struct Place {
-    path: PathBuf,
-    line: usize,
+pub(crate) struct Place {
+    pub(crate) path: PathBuf,
+    /// Zero-based.
+    pub(crate) line: usize,
+}
+
+impl Place {
+    pub(crate) fn new(path: &Path, line: usize) -> Self {
+        Self {
+            path: path.to_path_buf(),
+            line,
+        }
+    }
+
+    /// A task that is not in any note yet, so nothing can wait for it.
+    pub(crate) fn unwritten() -> Self {
+        Self::new(Path::new(""), 0)
+    }
 }
 
 /// One entry of a LINKS or Depends On line.
@@ -282,6 +383,7 @@ struct Verdict {
     locator: Option<String>,
     title: String,
     through: Vec<String>,
+    run: Option<Working>,
 }
 
 /// The rule at work on one vault. Every note is read at most once.
@@ -323,10 +425,7 @@ impl<'a> Waits<'a> {
             return Vec::new();
         }
         self.keep(path, contents);
-        let source = Place {
-            path: path.to_path_buf(),
-            line,
-        };
+        let source = Place::new(path, line);
         let Some(task) = self.task(&source) else {
             return Vec::new();
         };
@@ -340,16 +439,41 @@ impl<'a> Waits<'a> {
             .map(|(label, link)| {
                 let verdict =
                     self.judge(vault, path, link, &source, &mut Vec::new());
-                Wait {
-                    label: label.to_owned(),
-                    state: verdict.reason.state(),
-                    reason: verdict.reason,
-                    locator: verdict.locator,
-                    title: verdict.title,
-                    through: verdict.through,
-                }
+                Wait::new(label, verdict)
             })
             .collect()
+    }
+
+    /// The verdict for a link that `source` does not have yet. `None` when
+    /// there is no task at `target`.
+    pub(crate) fn would_wait(
+        &mut self,
+        vault: &mut dyn NoteSource,
+        label: &str,
+        source: &Place,
+        target: Place,
+    ) -> Option<Wait> {
+        self.note(vault, &target.path)?;
+        self.task(&target)?;
+        let verdict = self.judge_task(vault, target, source, &mut Vec::new());
+        Some(Wait::new(label, verdict))
+    }
+
+    /// The task with a block ID: where it is, its lane, and its line.
+    pub(crate) fn task_with_id(
+        &mut self,
+        vault: &mut dyn NoteSource,
+        path: &Path,
+        block_id: &str,
+    ) -> Option<(Place, Lane, String)> {
+        let note = self.note(vault, path)?;
+        let BlockIdLookup::Found(found) = note.scan.by_block_id(block_id)
+        else {
+            return None;
+        };
+        let place = Place::new(path, found.line_index);
+        let task = self.task(&place)?;
+        Some((place, task.lane, task.line))
     }
 
     /// Use this text for the note at `path`. A line number of the caller's
@@ -415,10 +539,7 @@ impl<'a> Waits<'a> {
             lane: task_lane(task),
             line: line(place.line).to_owned(),
             locator: stable_key(&place.path, &note.scan, task, self.settings),
-            title: display_text(&snapshot_title(
-                &task.description,
-                &format!("{}/", self.agents_folder),
-            )),
+            title: title_of(&task.description, self.agents_folder),
             links: Vec::new(),
             depends_on: Vec::new(),
             is_refused: false,
@@ -456,28 +577,35 @@ impl<'a> Waits<'a> {
         source: &Place,
         trail: &mut Vec<Place>,
     ) -> Verdict {
-        let through = |waits: &Self, trail: &[Place]| {
-            trail
-                .iter()
-                .filter_map(|place| waits.task(place))
-                .map(|task| task.locator)
-                .collect()
-        };
-        let found = self
-            .find(vault, from, link)
-            .map(|place| (self.task(&place), place));
-        let (task, place) = match found {
-            Ok((Some(task), place)) => (task, place),
-            Ok((None, _)) => unreachable!("find returns a task's place"),
-            Err(reason) => {
-                return Verdict {
-                    reason,
-                    locator: None,
-                    title: format!("{}#^{}", link.note, link.block),
-                    through: through(self, trail),
-                };
-            }
-        };
+        match self.find(vault, from, link) {
+            Ok(place) => self.judge_task(vault, place, source, trail),
+            Err(reason) => Verdict {
+                reason,
+                locator: None,
+                title: format!("{}#^{}", link.note, link.block),
+                through: self.locators(trail),
+                run: None,
+            },
+        }
+    }
+
+    fn locators(&self, trail: &[Place]) -> Vec<String> {
+        trail
+            .iter()
+            .filter_map(|place| self.task(place))
+            .map(|task| task.locator)
+            .collect()
+    }
+
+    /// Judge the task at a place in a note that is already read.
+    fn judge_task(
+        &mut self,
+        vault: &mut dyn NoteSource,
+        place: Place,
+        source: &Place,
+        trail: &mut Vec<Place>,
+    ) -> Verdict {
+        let task = self.task(&place).expect("only a task's place is judged");
         let is_loop = place == *source || trail.contains(&place);
         let replacements = self.replacements(&task);
         if !is_loop && !replacements.is_empty() {
@@ -490,8 +618,8 @@ impl<'a> Waits<'a> {
             trail.pop();
             return verdict.expect("a replaced task has a replacement");
         }
-        let mut reason = if is_loop {
-            Reason::Loop
+        let (mut reason, mut run) = if is_loop {
+            (Reason::Loop, None)
         } else {
             self.standing(&task)
         };
@@ -500,12 +628,14 @@ impl<'a> Waits<'a> {
             && self.leads_back(vault, place, source)
         {
             reason = Reason::Loop;
+            run = None;
         }
         Verdict {
             reason,
             locator: Some(task.locator),
             title: task.title,
-            through: through(self, trail),
+            through: self.locators(trail),
+            run,
         }
     }
 
@@ -524,26 +654,27 @@ impl<'a> Waits<'a> {
         links
     }
 
-    /// How far one task has come, whatever it waits for itself.
-    fn standing(&mut self, task: &Task) -> Reason {
+    /// How far one task has come, whatever it waits for itself, and the agent
+    /// that still works on it.
+    fn standing(&mut self, task: &Task) -> (Reason, Option<Working>) {
         match task.lane {
-            Lane::Done => return Reason::TaskDone,
-            Lane::Cancelled => return Reason::TargetCanceled,
+            Lane::Done => return (Reason::TaskDone, None),
+            Lane::Cancelled => return (Reason::TargetCanceled, None),
             // A checkbox that the vault says is no task.
-            lane if lane.is_closed() => return Reason::NotATask,
+            lane if lane.is_closed() => return (Reason::NotATask, None),
             _ => {}
         }
         let is_tagged = !agent_tags::line_tags(&task.line).is_empty();
         if is_tagged && task.is_refused {
-            return Reason::RequestRefused;
+            return (Reason::RequestRefused, None);
         }
-        let mut speaks: Option<Reason> = None;
+        let mut speaks: Option<(Reason, Option<Working>)> = None;
         for link in agent_link_spans(&task.line, self.agents_folder) {
-            let reason = match self.agents.reading(&link) {
+            let (reason, run) = match self.agents.reading(&link) {
                 Reading::Run(run) if run.superseded => continue,
                 Reading::NotARun => continue,
-                Reading::Run(run) => run_reason(run),
-                Reading::Unreadable => Reason::AgentUnreadable,
+                Reading::Run(run) => (run_reason(run), Some(run)),
+                Reading::Unreadable => (Reason::AgentUnreadable, None),
             };
             // The tag asks for a new run, so only one that is still going
             // counts.
@@ -553,19 +684,30 @@ impl<'a> Waits<'a> {
                 continue;
             }
             // The later link wins a tie, as on the agent walk.
-            if speaks.is_none_or(|best| reason.rank() <= best.rank()) {
-                speaks = Some(reason);
+            if speaks
+                .as_ref()
+                .is_none_or(|(best, _)| reason.rank() <= best.rank())
+            {
+                let working = run
+                    .filter(|_| reason == Reason::AgentActive)
+                    .map(|run| Working {
+                        state: run.state,
+                        since: run.since.clone(),
+                    });
+                speaks = Some((reason, working));
             }
         }
-        speaks.unwrap_or(if is_tagged {
+        let without_agent = if is_tagged {
             Reason::AgentRequested
         } else {
             Reason::NoAgent
-        })
+        };
+        speaks.unwrap_or((without_agent, None))
     }
 
     fn is_unfinished(&mut self, task: &Task) -> bool {
-        !task.lane.is_closed() && self.standing(task).state() != State::Finished
+        !task.lane.is_closed()
+            && self.standing(task).0.state() != State::Finished
     }
 
     /// Whether what the task at `start` needs leads to `source`, so that

@@ -29,13 +29,16 @@ pub(crate) const NOTE_QUEUE_PENDING: &str = "note_queue_pending";
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Notes<'a> {
-    root: &'a Path,
-    queued: Option<&'a Projection>,
+    pub(super) root: &'a Path,
+    pub(super) queued: Option<&'a Projection>,
+    /// What a writer is about to put into its notes, by vault-relative path.
+    /// Such a text wins over the queue: it is the one that will be written.
+    pub(super) staged: Option<&'a BTreeMap<String, String>>,
 }
 
 impl<'a> From<&'a Path> for Notes<'a> {
     fn from(root: &'a Path) -> Self {
-        Self { root, queued: None }
+        Self::with(root, None)
     }
 }
 
@@ -60,7 +63,11 @@ impl<'a> Notes<'a> {
         root: &'a Path,
         queued: Option<&'a Projection>,
     ) -> Self {
-        Self { root, queued }
+        Self {
+            root,
+            queued,
+            staged: None,
+        }
     }
 
     pub(super) fn root(self) -> &'a Path {
@@ -77,18 +84,29 @@ impl<'a> Notes<'a> {
         relative: &Path,
         file: &Path,
     ) -> io::Result<String> {
-        match self
-            .queued
-            .and_then(|queued| queued.text(&slash_path(relative)))
+        let path = slash_path(relative);
+        let staged = self.staged.and_then(|staged| staged.get(&path));
+        match staged
+            .map(String::as_str)
+            .or_else(|| self.queued.and_then(|queued| queued.text(&path)))
         {
             Some(text) => Ok(text.to_owned()),
             None => fs::read_to_string(file),
         }
     }
 
-    /// The notes that something queued changes, as they will be.
+    /// The notes that something queued or staged changes, as they will be. A
+    /// staged text comes after a queued one for the same note.
     pub(super) fn changed(self) -> impl Iterator<Item = (&'a str, &'a str)> {
-        self.queued.into_iter().flat_map(Projection::notes)
+        let staged = self
+            .staged
+            .into_iter()
+            .flatten()
+            .map(|(path, text)| (&**path, &**text));
+        self.queued
+            .into_iter()
+            .flat_map(Projection::notes)
+            .chain(staged)
     }
 
     /// Where a line is in the file. Lines count from zero.

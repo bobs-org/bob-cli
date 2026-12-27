@@ -305,6 +305,7 @@ pub(super) fn complete_existing_task(
             unblocked_check: "checked",
             project_folds: Vec::new(),
             keep_moving_folds: Vec::new(),
+            starts_agents: 0,
         };
         return Ok(CompleteExistingTaskOutcome {
             summary,
@@ -938,6 +939,7 @@ pub(super) fn complete_existing_task(
         unblocked_check,
         project_folds: successor_plan.project_folds.clone(),
         keep_moving_folds: successor_plan.keep_moving_folds.clone(),
+        starts_agents: 0,
     };
     // Task blocks: completed (root + closed subtasks) + unblocked +
     // keep-moving.
