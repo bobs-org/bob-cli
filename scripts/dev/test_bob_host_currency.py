@@ -255,6 +255,7 @@ class HostCurrencyTest(unittest.TestCase):
         self.assertIn("root-albums", proc.stdout)
         self.assertIn("root-field", proc.stdout)
         self.assertIn("question-root", proc.stdout)
+        self.assertIn("task-templates", proc.stdout)
 
     def test_choice_field_rules_and_root_albums_probes(self) -> None:
         proc = self.currency(
@@ -322,12 +323,29 @@ class HostCurrencyTest(unittest.TestCase):
 
         unknown = self.currency("--probe", "question", version="bob 0.8.0")
         self.assertEqual(unknown.returncode, 2)
-        self.assertIn("question-root)", unknown.stderr)
+        self.assertIn("question-root ", unknown.stderr)
 
         failed = self.currency(
             "--probe", "question-root",
             version="bob 0.8.0",
             failing_probe="question-root",
+        )
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn("failed", failed.stdout)
+
+    def test_task_templates_probe(self) -> None:
+        passed = self.currency("--probe", "task-templates", version="bob 0.8.0")
+        self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
+        self.assertIn("adds a dated task once", passed.stdout)
+
+        unknown = self.currency("--probe", "templates", version="bob 0.8.0")
+        self.assertEqual(unknown.returncode, 2)
+        self.assertIn("task-templates)", unknown.stderr)
+
+        failed = self.currency(
+            "--probe", "task-templates",
+            version="bob 0.8.0",
+            failing_probe="task-templates",
         )
         self.assertEqual(failed.returncode, 1)
         self.assertIn("failed", failed.stdout)

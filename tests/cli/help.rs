@@ -552,6 +552,7 @@ fn all_top_level_subcommand_help_is_safe_and_plain() {
         (&["tags", "--help"], "bob tags"),
         (&["tags", "list", "--help"], "bob tags list"),
         (&["templates", "--help"], "Usage: bob templates"),
+        (&["templates", "add", "--help"], "bob templates add"),
         (&["templates", "check", "--help"], "bob templates check"),
         (&["templates", "list", "--help"], "bob templates list"),
         (&["templates", "show", "--help"], "bob templates show"),

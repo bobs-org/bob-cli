@@ -51,6 +51,9 @@ Probes:
                        root of the question's own note, and is ready without
                        any option in a throwaway vault under the host's temp
                        directory
+  task-templates       bob templates add adds a template's task once and then
+                       reports it as existing, in a throwaway vault with its
+                       own config and state under the host's temp directory
 
 Hosts are queried through the configured Tailscale SSH aliases athena, apollo,
 and mac. Each SSH attempt is limited to 10 seconds. An unreachable host is
@@ -440,6 +443,40 @@ esac
 exit 1
 PROBE
             ;;
+        task-templates)
+            cat <<'PROBE'
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/bob-host-currency.XXXXXX") || exit 1
+trap 'rm -rf "$tmp"' EXIT
+vault=$tmp/vault
+mkdir -p "$vault/.obsidian/plugins/obsidian-tasks-plugin" || exit 1
+printf '%s\n' '{"globalFilter":"#task","statusSettings":{"coreStatuses":[{"symbol":" ","name":"Todo","type":"TODO"},{"symbol":"x","name":"Done","type":"DONE"}],"customStatuses":[]}}' \
+    >"$vault/.obsidian/plugins/obsidian-tasks-plugin/data.json" || exit 1
+printf '%s\n' '---' 'type: "[[area]]"' '---' '## Tasks' \
+    >"$vault/probe.md" || exit 1
+printf '%s\n' 'task_templates:' '  - id: probe' \
+    '    draft: Probe {today} @probe^probe-{today}' >"$tmp/config.yml" || exit 1
+add_probe() {
+    BOB_CONFIG_FILE="$tmp/config.yml" BOB_DIR="$vault" \
+        BOB_NOW='2026-01-05 09:00:00' \
+        XDG_STATE_HOME="$tmp/state" XDG_CACHE_HOME="$tmp/cache" \
+        BOB_VAULT_SYNC_LOCK_FILE="$tmp/sync.lock" BOB_VAULT_SYNC_NOTIFY=0 \
+        BOB_REF_JOBS_KICK=off BOB_GMAIL_KICK=off \
+        bob templates add -b "$vault" probe -f json 2>/dev/null
+}
+first=$(add_probe) || exit 1
+second=$(add_probe) || exit 1
+case $first in
+    *'"existing": []'*'"block_id": "probe-2026-01-05"'*) ;;
+    *) exit 1 ;;
+esac
+case $second in
+    *'"added": []'*'"block_id": "probe-2026-01-05"'*) ;;
+    *) exit 1 ;;
+esac
+[ "$(grep -c ' ^probe-2026-01-05$' "$vault/probe.md")" = 1 ] || exit 1
+exit 0
+PROBE
+            ;;
         *)
             return 1
             ;;
@@ -456,12 +493,13 @@ probe_detail() {
         root-albums) printf 'bob albums list reports root_album, walk_by_effective area, and slices[]' ;;
         root-field) printf 'bob albums list walks values: root by root and lists roots[]' ;;
         question-root) printf "bob questions file -d returns form.root from the question's note" ;;
+        task-templates) printf 'bob templates add adds a dated task once' ;;
     esac
 }
 
 for probe in "${probes[@]}"; do
     if ! probe_body "$probe" >/dev/null; then
-        printf 'Unknown probe: %s (known: bold-drawer-read prose-type-read prose-extract-preview areas-vault-root choice-field-rules root-albums root-field question-root)\n' "$probe" >&2
+        printf 'Unknown probe: %s (known: bold-drawer-read prose-type-read prose-extract-preview areas-vault-root choice-field-rules root-albums root-field question-root task-templates)\n' "$probe" >&2
         exit 2
     fi
 done

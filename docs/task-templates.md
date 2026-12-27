@@ -4,18 +4,46 @@ A task template is a named [capture](capture.md) draft in the config. It
 stands for the tasks you create again and again: last night's summary, the
 week review and the summary it waits for, the rent. Its dates are filled in
 when it is used. A task that already exists is left out, so using a template
-twice adds nothing twice.
+twice adds nothing twice. This is `bob templates add week-review`:
+
+```text
+✓ Week review · added 2 · starts 2 agents
+     ＋ Summarize 2026-12-27       gtd_daily
+     ＋ Draft the 2026-W52 review  gtd_daily · starts after Summarize 2026-12-27
+     🍅 linked under GTD
+```
+
+The next `bob templates add week-review` changes nothing:
+
+```text
+✓ Week review · already added
+     ✓  Summarize 2026-12-27       gtd_daily
+     ✓  Draft the 2026-W52 review  gtd_daily · starts after Summarize 2026-12-27
+```
 
 This page is the contract. The config block is read by
 `src/native/config/task_templates.rs`. Everything else is in
 `src/native/task_templates/`. Drafts are read by capture's own parsers, never
-by a second one. The commands on this page only read.
+by a second one, and capture writes what they add.
 
 ```bash
 bob templates                    # the templates, and what each would add today
-bob templates show week-review   # one of them, as a draft for bob capture
+bob templates add week-review    # add what is missing
+bob templates show week-review   # the same, as a draft for bob capture
 bob templates check              # what is wrong with any of them
 ```
+
+Only `add` writes.
+
+## Set one up
+
+1. Write the tasks as a capture draft, and try it with
+   `bob capture --dry-run`.
+2. Give each task that should exist once a block ID with a date name in it,
+   such as `^rent-{today}`. Use the period the task is about: a summary of
+   yesterday is `^day-{yesterday}`.
+3. Put the draft in the config under an `id` and a `name`, as below.
+4. Run `bob templates check`, then `bob templates add ID --dry-run`.
 
 ## The config block
 
@@ -90,17 +118,52 @@ A task without a block ID is new every time.
 empty.
 
 Only whole tasks are cut. If the rest would then mean something else, `show`
-refuses with `draft_not_separable`. That can't happen when each task starts on
-its own line and a blank line separates it from the next.
+and `add` refuse with `draft_not_separable`. That can't happen when each task
+starts on its own line and a blank line separates it from the next.
 
 A task whose draft names no note goes to capture's inbox, `mac_inbox.md`.
 `--into NOTE` sends those tasks to another note at the top of the vault. Tasks
 that name a note keep it.
 
+## Adding
+
+`bob templates add ID` captures the draft that `show` prints. It is a normal
+capture: the tasks get their recipes and links, and a task that starts an
+agent is [linked in today's note](agents.md#today).
+
+- **All or nothing.** The draft is one write. If any part of it fails, every
+  note stays as it was.
+- **Nothing to add is a success.** It says `already added` and exits 0.
+- **Two presses at the same moment add one set.** The second waits for the
+  first, and then finds its tasks.
+- **A note that changes during the write** makes Bob plan once more, from the
+  note as it is now. If it changes again, `add` fails with `note_changed`.
+- **Agents can't start agents.** While an agent runs the command, a template
+  that would tag a task `#agent` is refused with `agent_request_refused`.
+- **A task that starts an agent can't have an unfinished
+  [TODO](task-todos.md).** Capture would ask about it first, and `add` has
+  nobody to ask.
+
+`--into NOTE` works as it does for `show`. `--dry-run` says what would be
+added, writes nothing, and fails where the write would be refused.
+
+## Templates and `%t`
+
+Both save typing, and neither knows about the other.
+
+| | Task template | [`%t`](capture.md#bulk-templates) |
+| --- | --- | --- |
+| Makes | The same tasks for each date | One shape for many rows |
+| Is filled from | The date | The rows you type under it |
+| Lives in | The config, on every computer | The draft. Each computer keeps its [recent ones](capture.md#saved-templates). |
+| Used twice | Adds nothing the second time | Adds the rows again |
+
+A task template can't use `%t`.
+
 ## What check refuses
 
-`list` and `check` read every template. `show` applies the same rules to the
-one it prints.
+`list` and `check` read every template. `show` and `add` apply the same rules
+to the one they use.
 
 | Code | The template |
 | --- | --- |
@@ -159,5 +222,26 @@ and also:
 | `spans` | The spans that `bob capture-parse` reports for the draft. |
 | `open` | `{path, block_id}` of the last task that exists, or `null`. |
 
-A failure prints `{ok, code, error}`. `template_refused` adds `problems`. The
-other codes are `template_unknown`, which exits 2, and `config_invalid`.
+`add` prints `ok`, `today`, `warnings` (mistakes in the config block, then
+what capture warned about) and:
+
+| Field | Value |
+| --- | --- |
+| `dry_run` | Whether this was a dry run, which only says what would happen. |
+| `template` | Its `id`, `name`, `key` and `agents`. |
+| `added` | The tasks it added, with the fields above. `path` is always set, and `state` is `open`. In a dry run `state` is still `missing` or `always`. |
+| `existing` | The tasks that were there already. |
+| `dropped_links` | Links left out because their task is finished: `{title, block_id, link, to}`. The first two name the added task, `link` is the marker as the template has it, and `to` is the finished task's `{title, block_id, state}`. |
+| `open` | `{path, block_id}` of the template's last task that exists now, or `null`. |
+
+A failure prints `{ok, code, error}` and has written nothing.
+
+| Code | Reason |
+| --- | --- |
+| `template_refused` | A rule above. `problems` has the rows. |
+| `template_unknown` | No template has this ID. Exits 2. |
+| `config_invalid` | The config can't be read. |
+| `note_changed` | A note changed during both tries of `add`. |
+| `lock_busy` | Another `add` was still writing after ten seconds. |
+| `agent_request_refused`, `agent_todo_confirmation_required` | See [Adding](#adding). |
+| `capture_failed`, or another code of `bob capture` | Capture refused the draft, or a file could not be written. |

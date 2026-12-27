@@ -76,6 +76,13 @@ pub(crate) fn test_fail_rename_at(target: Option<&Path>) {
         *slot.borrow_mut() = target.map(Path::to_path_buf);
     });
 }
+
+/// Run `edits` one by one, each between the planning and the write of one
+/// capture on this thread.
+#[cfg(test)]
+pub(crate) fn test_edit_before_commit(edits: Vec<Box<dyn FnOnce()>>) {
+    commit::EDITS_BEFORE_COMMIT.with(|slot| *slot.borrow_mut() = edits.into());
+}
 mod dependencies;
 mod dependency_drop;
 mod ensure_next;
@@ -102,6 +109,7 @@ pub(crate) mod notebook_place;
 mod offer_verdicts;
 mod open_notes;
 mod output;
+mod own_draft;
 mod plan;
 pub(crate) use plan::route_is_prose_note;
 pub(crate) use plan::scheduled_date_string;
@@ -227,6 +235,7 @@ pub(crate) use meet_event_run::{
     unnamed_start_target, unnamed_start_target_with,
 };
 pub(crate) use output::{CaptureError, CaptureFailureKind, Placement};
+pub(crate) use own_draft::{capture_draft, CapturedDraft};
 pub(crate) use plan::{format_task_line, inbox_route, route_label};
 pub(crate) use pomodoro_adjust::{
     adjustment_duration_for_range, clock_stamp, format_adjusted_range,

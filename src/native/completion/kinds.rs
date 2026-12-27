@@ -59,6 +59,8 @@ pub(crate) enum Kind {
     ProseSnapshotVersion,
     /// A snapshot version id or ordinal from `bob snapshots` history.
     SnapshotVersion,
+    /// A task template from the config, by its ID.
+    TaskTemplate,
     /// A phrase from the read-only Log Recall Gap catalog.
     GapPhrase,
     /// A configured Record Note schema id.
@@ -1749,6 +1751,16 @@ const TABLE: &[Entry] = &[
         kind: Kind::Files(None),
     },
     Entry {
+        path: &["templates", "add"],
+        arg: "into",
+        kind: Kind::Route,
+    },
+    Entry {
+        path: &["templates", "add"],
+        arg: "template",
+        kind: Kind::TaskTemplate,
+    },
+    Entry {
         path: &["templates", "show"],
         arg: "into",
         kind: Kind::Route,
@@ -1756,7 +1768,7 @@ const TABLE: &[Entry] = &[
     Entry {
         path: &["templates", "show"],
         arg: "template",
-        kind: Kind::FreeText,
+        kind: Kind::TaskTemplate,
     },
     Entry {
         path: &["task", "merge"],

@@ -1669,6 +1669,10 @@ output numbers batch items as `1/N`, `2/N`, and so on, and prints a compact
 
 ### Bulk templates
 
+For tasks that come back on a date, such as a weekly review, use a
+[task template](task-templates.md) instead: a named draft in the config that
+`bob templates add` captures once per date.
+
 A draft whose first item carries the [`%t` directive](#directives) expands one
 capture item per row. The planner receives the same text that `bob capture -E`
 prints, so a template capture has the same results, ordering, and all-or-nothing

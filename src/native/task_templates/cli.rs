@@ -1,4 +1,4 @@
-//! `bob templates list`, `show` and `check`. All three only read.
+//! The commands of `bob templates`. Only `add` writes.
 
 use std::{ffi::OsString, io::Write, iter, path::Path, path::PathBuf};
 
@@ -9,15 +9,19 @@ use clap::{
 use serde::Serialize;
 
 use super::{
-    report::{self, CheckJson, ErrorJson, ListJson, Shelf, ShowJson},
+    add::add,
+    report::{self, AddJson, CheckJson, ErrorJson, ListJson, Shelf, ShowJson},
     Planner, Problem, TemplatePlan,
 };
 use crate::native::{
-    config::{self, task_templates::TaskTemplatesConfig, ConfigError},
+    config::{
+        self, task_templates::TaskTemplatesConfig, ConfigError, TaskTemplate,
+    },
     env as bob_env,
     style::Styler,
 };
 
+const ADD: &str = "bob templates add";
 const LIST: &str = "bob templates list";
 const SHOW: &str = "bob templates show";
 const CHECK: &str = "bob templates check";
@@ -43,20 +47,44 @@ Environment:
   NO_COLOR         Disable colored output";
 
 /// A failure of one command, with its stable JSON code.
-struct Failure {
-    code: &'static str,
-    message: String,
-    problems: Vec<Problem>,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Failure {
+    pub(super) code: String,
+    pub(super) message: String,
+    pub(super) problems: Vec<Problem>,
     exit: i32,
 }
 
 impl Failure {
-    fn new(code: &'static str, message: impl Into<String>, exit: i32) -> Self {
+    pub(super) fn new(
+        code: impl Into<String>,
+        message: impl Into<String>,
+        exit: i32,
+    ) -> Self {
         Self {
-            code,
+            code: code.into(),
             message: message.into(),
             problems: Vec::new(),
             exit,
+        }
+    }
+
+    /// The template called `name` can't be used, for these reasons.
+    pub(super) fn refused(name: &str, problems: &[Problem]) -> Self {
+        let reasons: Vec<String> = problems
+            .iter()
+            .map(|problem| match problem.line {
+                Some(line) => format!("line {line}: {}", problem.message),
+                None => problem.message.clone(),
+            })
+            .collect();
+        Self {
+            problems: problems.to_vec(),
+            ..Self::new(
+                "template_refused",
+                format!("{name} can't be added: {}", reasons.join("; ")),
+                1,
+            )
         }
     }
 }
@@ -74,7 +102,7 @@ struct Output {
     exit: i32,
 }
 
-/// What the three commands share.
+/// What the commands share.
 struct Request {
     bob_dir: PathBuf,
     today: chrono::NaiveDate,
@@ -145,25 +173,9 @@ pub(crate) fn run_show(args: Vec<OsString>) -> i32 {
     run(SHOW, build_cli_show(), args, |request, matches| {
         let config = config::load_task_templates_config(&request.config)?;
         warn(SHOW, request, &config);
-        let id = matches
-            .get_one::<String>("template")
-            .map(String::as_str)
-            .unwrap_or_default();
-        let template = config
-            .templates
-            .iter()
-            .find(|template| template.id == id)
-            .ok_or_else(|| unknown_template(id, &config))?;
-        let into = matches.get_one::<String>("into").map(String::as_str);
+        let template = chosen_template(matches, &config)?;
         let mut planner = Planner::new(&request.bob_dir, request.today);
-        let plan = planner.plan(template, into);
-        if !plan.problems.is_empty() {
-            return Err(refused(&plan));
-        }
-        let draft = planner.draft(&plan).map_err(|problem| Failure {
-            problems: vec![problem.clone()],
-            ..Failure::new("template_refused", problem.message, 1)
-        })?;
+        let (plan, draft) = planner.ready_draft(template, into(matches))?;
         let spans = planner.spans(&draft);
         let name = &plan.template.name;
         let dot = request.styler.separator();
@@ -185,6 +197,53 @@ pub(crate) fn run_show(args: Vec<OsString>) -> i32 {
             }
         })
     })
+}
+
+pub(crate) fn run_add(args: Vec<OsString>) -> i32 {
+    run(ADD, build_cli_add(), args, |request, matches| {
+        let config = config::load_task_templates_config(&request.config)?;
+        warn(ADD, request, &config);
+        let addition = add(
+            &request.bob_dir,
+            request.today,
+            chosen_template(matches, &config)?,
+            into(matches),
+            matches.get_flag("dry-run"),
+        )?;
+        let text = if request.is_json {
+            to_json(&AddJson::new(request.shelf(&config), &addition))
+        } else {
+            for warning in &addition.warnings {
+                eprintln!("{ADD}: warning: {warning}");
+            }
+            report::add_text(&addition, &request.styler)
+        };
+        Ok(Output {
+            text,
+            note: None,
+            exit: 0,
+        })
+    })
+}
+
+/// The template that the ID on the command line names.
+fn chosen_template<'a>(
+    matches: &ArgMatches,
+    config: &'a TaskTemplatesConfig,
+) -> Result<&'a TaskTemplate, Failure> {
+    let id = matches
+        .get_one::<String>("template")
+        .map(String::as_str)
+        .unwrap_or_default();
+    config
+        .templates
+        .iter()
+        .find(|template| template.id == id)
+        .ok_or_else(|| unknown_template(id, config))
+}
+
+fn into(matches: &ArgMatches) -> Option<&str> {
+    matches.get_one::<String>("into").map(String::as_str)
 }
 
 fn plan_all(
@@ -225,29 +284,6 @@ fn unknown_template(id: &str, config: &TaskTemplatesConfig) -> Failure {
     )
 }
 
-fn refused(plan: &TemplatePlan) -> Failure {
-    let reasons: Vec<String> = plan
-        .problems
-        .iter()
-        .map(|problem| match problem.line {
-            Some(line) => format!("line {line}: {}", problem.message),
-            None => problem.message.clone(),
-        })
-        .collect();
-    Failure {
-        problems: plan.problems.clone(),
-        ..Failure::new(
-            "template_refused",
-            format!(
-                "{} can't be added: {}",
-                plan.template.name,
-                reasons.join("; ")
-            ),
-            1,
-        )
-    }
-}
-
 fn run(
     name: &'static str,
     mut command: ClapCommand,
@@ -273,7 +309,7 @@ fn run(
             if request.is_json {
                 print_text(&to_json(&ErrorJson {
                     ok: false,
-                    code: failure.code,
+                    code: &failure.code,
                     error: &failure.message,
                     problems: &failure.problems,
                 }));
@@ -305,6 +341,43 @@ fn print_clap_error(name: &str, error: clap::Error) -> i32 {
         eprintln!("{name}: failed to print command-line error: {print_error}");
     }
     exit_code
+}
+
+pub(crate) fn build_cli_add() -> ClapCommand {
+    command(ADD)
+        .about("Add the tasks of a template that are missing")
+        .long_about(
+            "Add the tasks of one template that do not exist yet.\n\n\
+             The command captures the draft that `bob templates show` prints, \
+             in one write: all of it lands or none does. A task whose block \
+             ID exists is left alone, so running the command again adds \
+             nothing and still succeeds. Tasks that start an agent are linked \
+             in today's note, as in any capture. An agent can't add them.",
+        )
+        .after_help(format!(
+            "Examples:\n  \
+             bob templates add week-review\n  \
+             bob templates add week-review --dry-run\n  \
+             bob templates add walk --into health\n  \
+             bob templates add week-review -f json\n\n\
+             {DATE_NAMES_HELP}\n\n\
+             {ENVIRONMENT_HELP}\n\n\
+             Exit codes:\n  \
+             0  added, also when nothing was missing\n  \
+             1  nothing was added: the template or a note does not allow it, \
+             or the config can't be read\n  \
+             2  usage error, or no such template\n\n\
+             See docs/task-templates.md for the rules and the JSON."
+        ))
+        .arg(into_arg())
+        .arg(
+            Arg::new("dry-run")
+                .long("dry-run")
+                .short('n')
+                .action(ArgAction::SetTrue)
+                .help("Say what would be added, and write nothing"),
+        )
+        .arg(template_arg())
 }
 
 pub(crate) fn build_cli_list() -> ClapCommand {
@@ -357,22 +430,26 @@ pub(crate) fn build_cli_show() -> ClapCommand {
              2  usage error, or no such template\n\n\
              See docs/task-templates.md for the rules and the JSON."
         ))
-        .arg(
-            Arg::new("into")
-                .long("into")
-                .short('i')
-                .value_name("NOTE")
-                .help(
-                    "Note at the top of the vault for tasks that name none; \
-                     defaults to capture's inbox",
-                ),
+        .arg(into_arg())
+        .arg(template_arg())
+}
+
+fn into_arg() -> Arg {
+    Arg::new("into")
+        .long("into")
+        .short('i')
+        .value_name("NOTE")
+        .help(
+            "Note at the top of the vault for tasks that name none; defaults \
+             to capture's inbox",
         )
-        .arg(
-            Arg::new("template")
-                .value_name("ID")
-                .required(true)
-                .help("The template's `id` in the config"),
-        )
+}
+
+fn template_arg() -> Arg {
+    Arg::new("template")
+        .value_name("ID")
+        .required(true)
+        .help("The template's `id` in the config")
 }
 
 pub(crate) fn build_cli_check() -> ClapCommand {

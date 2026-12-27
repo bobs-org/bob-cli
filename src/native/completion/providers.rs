@@ -62,6 +62,7 @@ pub(crate) fn vault_lines(
         Kind::ReparentParent => Some(reparent_parents(&context.bob_dir)),
         Kind::ReferenceNote => Some(reference_notes(context)),
         Kind::AlbumStem => Some(album_stems(&context.bob_dir)),
+        Kind::TaskTemplate => Some(task_templates()),
         Kind::GapPhrase => Some(gap_phrases(&context.bob_dir)),
         Kind::Choices | Kind::Dirs | Kind::Files(_) | Kind::FreeText => None,
     }
@@ -787,6 +788,26 @@ fn levels() -> Vec<String> {
                 OsStr::new(level.label()),
                 &format!("{}–{} days", level.min_days(), level.max_days()),
                 "label",
+                false,
+            )
+        })
+        .collect()
+}
+
+/// Task templates in config order, each with its name.
+fn task_templates() -> Vec<String> {
+    let path = config::config_path();
+    let Ok(config) = config::load_task_templates_config(&path) else {
+        return Vec::new();
+    };
+    config
+        .templates
+        .iter()
+        .filter_map(|template| {
+            protocol::candidate_line(
+                OsStr::new(&template.id),
+                &template.name,
+                "task templates",
                 false,
             )
         })

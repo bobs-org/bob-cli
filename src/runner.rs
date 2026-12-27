@@ -1231,6 +1231,14 @@ Run 'bob tags <command> --help' for more information on a command.";
 
 const TEMPLATES_MEMBERS: &[Member] = &[
     Member {
+        name: "add",
+        about: "Add the tasks of a template that are missing",
+        leaf: Leaf {
+            native_command: NativeCommand::TemplatesAdd,
+            script_command: None,
+        },
+    },
+    Member {
         name: "check",
         about: "Find mistakes in every task template",
         leaf: Leaf {
@@ -1265,6 +1273,7 @@ exist are left out.
 
 Examples:
   bob templates                      List templates and their tasks
+  bob templates add week-review      Add what is missing
   bob templates show week-review     Print the draft with what is missing
   bob templates check                Find mistakes in the config
   bob templates -f json              Print the list as JSON
@@ -3560,6 +3569,7 @@ mod tests {
             NativeCommand::StatsMetrics,
             NativeCommand::StatsShow,
             NativeCommand::TagsList,
+            NativeCommand::TemplatesAdd,
             NativeCommand::TemplatesCheck,
             NativeCommand::TemplatesList,
             NativeCommand::TemplatesShow,

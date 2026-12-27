@@ -7,6 +7,9 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
     pub(super) static PLANT_BEFORE_INSTALL: std::cell::RefCell<Option<(PathBuf, String)>> =
         const { std::cell::RefCell::new(None) };
+    pub(super) static EDITS_BEFORE_COMMIT: std::cell::RefCell<
+        std::collections::VecDeque<Box<dyn FnOnce()>>,
+    > = const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
     pub(super) static FORCE_HARD_LINK_UNSUPPORTED: std::cell::Cell<bool> =
         const { std::cell::Cell::new(false) };
 }
@@ -58,6 +61,12 @@ pub(super) fn commit_capture_batch(
     batch: &mut PlannedCaptureBatch,
     bob_dir: &Path,
 ) -> Result<(), CaptureError> {
+    #[cfg(test)]
+    if let Some(edit) =
+        EDITS_BEFORE_COMMIT.with(|edits| edits.borrow_mut().pop_front())
+    {
+        edit();
+    }
     batch.read_guards.validate(bob_dir)?;
     let created_clip_files = save_clip_plans(&batch.items)?;
     let created_jobs = match save_ref_job_plans(&batch.staged_jobs) {

@@ -91,6 +91,7 @@ Every `bob` command, generated from the same help text `bob --help` prints.
 | [`bob task split`](task.md#bob-task-split) | Split task notes into linked tasks |
 | [`bob task tidy`](task.md#bob-task-tidy) | Repair open task blocks into canonical child order |
 | [`bob templates`](templates.md) | Task templates: named tasks that are added once per date |
+| [`bob templates add`](templates.md#bob-templates-add) | Add the tasks of a template that are missing |
 | [`bob templates check`](templates.md#bob-templates-check) | Find mistakes in every task template |
 | [`bob templates list`](templates.md#bob-templates-list) | List task templates and what each would add today (default) |
 | [`bob templates show`](templates.md#bob-templates-show) | Print a template as the draft that adds what is missing |

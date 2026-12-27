@@ -523,6 +523,32 @@ fn levels_come_from_config_in_order() {
 }
 
 #[test]
+fn task_templates_complete_with_their_names() {
+    let fixture = fixture();
+    write_file(
+        &fixture.config,
+        concat!(
+            "task_templates:\n",
+            "  - {id: week-review, name: Week review, draft: Review}\n",
+            "  - {id: walk, draft: Take a walk}\n",
+            "  - {id: broken}\n",
+        ),
+    );
+    for member in ["add", "show"] {
+        let output = complete(&fixture, &["bob", "templates", member, ""]);
+        assert_success(&output);
+        assert!(stderr(&output).is_empty(), "{member}");
+        assert_eq!(
+            stdout(&output),
+            "week-review\tWeek review\ttask templates\tspace\n\
+             walk\twalk\ttask templates\tspace\n",
+        );
+    }
+    let routes = complete(&fixture, &["bob", "templates", "add", "-i", ""]);
+    assert!(values(&routes).contains(&"cash".to_string()));
+}
+
+#[test]
 fn vault_notes_answer_files_in() {
     let fixture = fixture();
     for words in [

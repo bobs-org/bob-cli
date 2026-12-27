@@ -1104,7 +1104,8 @@ pub(super) enum InboxRoutePick {
     },
 }
 
-#[derive(Debug, Clone)]
+/// Its default is `bob capture` without options.
+#[derive(Debug, Clone, Default)]
 pub(super) struct CaptureRequest {
     pub(super) bob_dir: PathBuf,
     pub(super) dry_run: bool,
@@ -1537,10 +1538,14 @@ pub(super) fn bob_dir_from_matches(matches: &ArgMatches) -> PathBuf {
         .map(PathBuf::from)
         .map(|path| bob_env::expand_tilde(&path))
         .unwrap_or_else(bob_env::bob_dir);
-    // Normalize once so the close vault and the batch planner key every
-    // file the same way. A relative `-b` would otherwise double-join the
-    // vault dir: `resolve_target` joins it onto the vault-relative path and
-    // `read_latest` would join it again.
+    absolute_bob_dir(bob_dir)
+}
+
+/// Normalize once so the close vault and the batch planner key every
+/// file the same way. A relative `-b` would otherwise double-join the
+/// vault dir: `resolve_target` joins it onto the vault-relative path and
+/// `read_latest` would join it again.
+pub(super) fn absolute_bob_dir(bob_dir: PathBuf) -> PathBuf {
     if bob_dir.is_absolute() {
         bob_dir
     } else {

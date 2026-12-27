@@ -5,6 +5,7 @@ Bare `bob templates` runs the read-only list.
 Usage: bob templates [COMMAND]
 
 Commands:
+  add    Add the tasks of a template that are missing
   check  Find mistakes in every task template
   list   List task templates and what each would add today (default)
   show   Print a template as the draft that adds what is missing
@@ -20,6 +21,7 @@ exist are left out.
 
 Examples:
   bob templates                      List templates and their tasks
+  bob templates add week-review      Add what is missing
   bob templates show week-review     Print the draft with what is missing
   bob templates check                Find mistakes in the config
   bob templates -f json              Print the list as JSON

@@ -146,6 +146,9 @@ See also the [command catalog protocol](command-catalog.md) (`bob __catalog`).
     git.
   - `task reroll --level`: configured priority labels in config order;
     the description is the roll window (for example `2–7 days`).
+  - `templates add ID` and `templates show ID`: [task
+    templates](task-templates.md) in config order, each with its name, grouped
+    `task templates`.
   - `types hide NAME…`, `types unhide NAME…`, `types color NAME`,
     `types rename OLD`, and `types split OLD` (`themes` is the legacy alias):
     remembered type names, including hidden ones, grouped `types`. The rename destination `NEW`

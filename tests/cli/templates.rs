@@ -2,13 +2,16 @@
 
 use crate::support::*;
 use serde_json::{json, Value};
-use std::{path::PathBuf, process::Output};
+use std::{
+    path::PathBuf,
+    process::{Command, Output},
+};
 
 /// A Monday, so last week is the week that ended yesterday.
-const NOW: &str = "2026-12-28 09:00:00";
+pub(crate) const NOW: &str = "2026-12-28 09:00:00";
 
 /// The four review templates from the config they are made for.
-const REVIEWS: &str = r#"
+pub(crate) const REVIEWS: &str = r#"
 task_templates:
   - id: day-summary
     name: Day summary
@@ -56,7 +59,7 @@ relations:
   agent_wait_labels: [starts after]
 ";
 
-const HOME: &str = "\
+pub(crate) const HOME: &str = "\
 ---
 type: \"[[area]]\"
 done_tasks: \"[[gtd_daily_done]]\"
@@ -64,12 +67,12 @@ done_tasks: \"[[gtd_daily_done]]\"
 ## Tasks
 ";
 
-struct Fixture {
+pub(crate) struct Fixture {
     temp: TempDir,
 }
 
 impl Fixture {
-    fn new(name: &str, templates: &str) -> Self {
+    pub(crate) fn new(name: &str, templates: &str) -> Self {
         let fixture = Self {
             temp: TempDir::new(&format!("bob-cli-templates-{name}")),
         };
@@ -85,18 +88,18 @@ impl Fixture {
         fixture
     }
 
-    fn vault(&self) -> PathBuf {
+    pub(crate) fn vault(&self) -> PathBuf {
         self.temp.path().join("vault")
     }
 
-    fn put(&self, note: &str, text: &str) {
+    pub(crate) fn put(&self, note: &str, text: &str) {
         write_file(&self.vault().join(note), text);
     }
 
-    /// Run `bob <args>` on `day`, which must not write to the vault.
-    fn bob_on(&self, day: &str, args: &[&str]) -> Output {
-        let before = tree_files(&self.vault());
-        let output = bob_command()
+    /// `bob <args>` on `day`, ready to run.
+    pub(crate) fn command(&self, day: &str, args: &[&str]) -> Command {
+        let mut command = bob_command();
+        command
             .args(args)
             .env("BOB_CONFIG_FILE", self.temp.path().join("bob.yml"))
             .env("BOB_DIR", self.vault())
@@ -104,9 +107,14 @@ impl Fixture {
             .env("HOSTNAME", "apollo")
             .env("NO_COLOR", "1")
             .env("XDG_STATE_HOME", self.temp.path().join("state"))
-            .env_remove("BOB_TEST_AGENT_NAME")
-            .output()
-            .expect("run bob");
+            .env_remove("BOB_TEST_AGENT_NAME");
+        command
+    }
+
+    /// Run `bob <args>` on `day`, which must not write to the vault.
+    pub(crate) fn bob_on(&self, day: &str, args: &[&str]) -> Output {
+        let before = tree_files(&self.vault());
+        let output = self.command(day, args).output().expect("run bob");
         assert_eq!(tree_files(&self.vault()), before, "{args:?} wrote");
         output
     }
@@ -127,7 +135,7 @@ impl Fixture {
     }
 }
 
-fn parse(output: &Output) -> Value {
+pub(crate) fn parse(output: &Output) -> Value {
     serde_json::from_str(stdout(output).trim()).expect("JSON")
 }
 
@@ -143,7 +151,7 @@ fn shown_and_captured(fixture: &Fixture, id: &str) -> (String, Value) {
     (draft.to_owned(), captured)
 }
 
-fn list_of<'a>(value: &'a Value, key: &str) -> Vec<&'a str> {
+pub(crate) fn list_of<'a>(value: &'a Value, key: &str) -> Vec<&'a str> {
     let rows = value.as_array().expect("a list");
     rows.iter()
         .map(|row| row[key].as_str().unwrap_or("-"))
@@ -224,17 +232,8 @@ fn a_captured_template_has_nothing_left_to_add() {
     let fixture = Fixture::new("twice", REVIEWS);
     let draft = stdout(&fixture.bob(&["templates", "show", "week-review"]));
     let capture = |draft: &str| {
-        let output = bob_command()
-            .args(["capture", "--", draft])
-            .env("BOB_CONFIG_FILE", fixture.temp.path().join("bob.yml"))
-            .env("BOB_DIR", fixture.vault())
-            .env("BOB_NOW", NOW)
-            .env("HOSTNAME", "apollo")
-            .env("XDG_STATE_HOME", fixture.temp.path().join("state"))
-            .env_remove("BOB_TEST_AGENT_NAME")
-            .output()
-            .expect("run bob capture");
-        assert_success(&output);
+        let mut command = fixture.command(NOW, &["capture", "--", draft]);
+        assert_success(&command.output().expect("run bob capture"));
     };
     capture(&draft);
 
@@ -523,6 +522,10 @@ fn help_is_in_tasks_and_projects() {
         (
             &["templates"][..],
             include_str!("../fixtures/help/templates.txt"),
+        ),
+        (
+            &["templates", "add"],
+            include_str!("../fixtures/help/templates-add.txt"),
         ),
         (
             &["templates", "check"],

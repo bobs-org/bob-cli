@@ -103,6 +103,7 @@ mod task_status_hooks;
 mod task_tidy;
 mod task_writes_agent_todos;
 mod templates;
+mod templates_add;
 #[path = "../test_isolation/mod.rs"]
 mod test_isolation;
 mod themes;

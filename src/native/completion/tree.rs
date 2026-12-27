@@ -347,6 +347,9 @@ impl NativeCommand {
                 crate::native::stats::cli::show_command()
             }
             NativeCommand::TagsList => crate::native::tags::build_cli(),
+            NativeCommand::TemplatesAdd => {
+                crate::native::task_templates::build_cli_add()
+            }
             NativeCommand::TemplatesCheck => {
                 crate::native::task_templates::build_cli_check()
             }

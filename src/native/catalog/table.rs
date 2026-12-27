@@ -746,6 +746,18 @@ pub(crate) const ENTRIES: &[Row] = &[
         Presentation::Report,
         60,
     ),
+    Row {
+        invalidates: &["tasks"],
+        ..writes(
+            "templates-add",
+            &["templates", "add"],
+            "Add a template's tasks",
+            &["templates", "add", "tasks", "missing", "create"],
+            Policy::Run,
+            Some(DRY_RUN),
+            60,
+        )
+    },
     reads(
         "templates-check",
         &["templates", "check"],

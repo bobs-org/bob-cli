@@ -6,8 +6,9 @@
 //! point at the task in the vault.
 //!
 //! [`Planner`] is the one path from a template to that draft. `list`, `show`
-//! and `check` report what it finds, and nothing here writes.
+//! and `check` report what it finds. Only `add` writes, through capture.
 
+mod add;
 mod cli;
 mod dates;
 mod draft;
@@ -22,9 +23,10 @@ use std::path::{Path, PathBuf};
 use chrono::{Days, NaiveDate};
 use serde::Serialize;
 
+use cli::Failure;
 pub(crate) use cli::{
-    build_cli_check, build_cli_list, build_cli_show, run_check, run_list,
-    run_show,
+    build_cli_add, build_cli_check, build_cli_list, build_cli_show, run_add,
+    run_check, run_list, run_show,
 };
 use grammar::{Draft, Grammar, Item, LinkKind, LinkTarget};
 use lookup::{Existing, Notes, Standing};
@@ -107,6 +109,16 @@ pub(crate) struct PlannedTask {
     existing: Option<Existing>,
 }
 
+impl PlannedTask {
+    /// Where the vault has this task, if it does.
+    fn existing_place(&self) -> Option<TaskPlace> {
+        self.existing.as_ref().map(|found| TaskPlace {
+            path: found.path.clone(),
+            block_id: found.block_id.clone(),
+        })
+    }
+}
+
 /// A task that has to finish first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct WaitsFor {
@@ -153,15 +165,10 @@ impl TemplatePlan {
 
     /// The last task of the template that exists.
     pub(crate) fn last_existing(&self) -> Option<TaskPlace> {
-        let found = self
-            .tasks
+        self.tasks
             .iter()
             .rev()
-            .find_map(|task| task.existing.as_ref())?;
-        Some(TaskPlace {
-            path: found.path.clone(),
-            block_id: found.block_id.clone(),
-        })
+            .find_map(PlannedTask::existing_place)
     }
 }
 
@@ -242,6 +249,23 @@ impl<'a> Planner<'a> {
         self.add_waits(&items, &mut plan.tasks);
         plan.warnings = self.undated_ids(template, &items);
         plan
+    }
+
+    /// [`plan`](Self::plan) with its [`draft`](Self::draft), or why this
+    /// template can't be used.
+    fn ready_draft(
+        &mut self,
+        template: &TaskTemplate,
+        into: Option<&str>,
+    ) -> Result<(TemplatePlan, String), Failure> {
+        let plan = self.plan(template, into);
+        if !plan.problems.is_empty() {
+            return Err(Failure::refused(&plan.template.name, &plan.problems));
+        }
+        let draft = self.draft(&plan).map_err(|problem| {
+            Failure::refused(&plan.template.name, &[problem])
+        })?;
+        Ok((plan, draft))
     }
 
     fn read(

@@ -5,7 +5,8 @@ use std::path::PathBuf;
 use serde::Serialize;
 
 use super::{
-    PlannedTask, Problem, TaskPlace, TaskState, TemplatePlan, WaitsFor,
+    add::Addition, PlannedTask, Problem, TaskPlace, TaskState, TemplatePlan,
+    WaitsFor,
 };
 use crate::native::{
     capture_parse::CaptureParseSpan,
@@ -42,6 +43,47 @@ pub(super) struct ShowJson<'a> {
     today: String,
     warnings: &'a [String],
     template: ShownTemplateJson<'a>,
+}
+
+/// `bob templates add -f json`.
+#[derive(Debug, Serialize)]
+pub(super) struct AddJson<'a> {
+    ok: bool,
+    schema_version: u32,
+    today: String,
+    /// Mistakes in the config block, then what capture warned about.
+    warnings: Vec<&'a str>,
+    dry_run: bool,
+    template: TemplateNameJson<'a>,
+    added: Vec<TaskJson<'a>>,
+    existing: Vec<TaskJson<'a>>,
+    dropped_links: Vec<DroppedLinkJson<'a>>,
+    /// The template's last task that exists by now.
+    open: Option<TaskPlace>,
+}
+
+#[derive(Debug, Serialize)]
+struct TemplateNameJson<'a> {
+    id: &'a str,
+    name: &'a str,
+    key: Option<char>,
+    agents: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct DroppedLinkJson<'a> {
+    /// The added task that would have had the link.
+    title: &'a str,
+    block_id: Option<&'a str>,
+    link: &'a str,
+    to: FinishedTaskJson<'a>,
+}
+
+#[derive(Debug, Serialize)]
+struct FinishedTaskJson<'a> {
+    title: &'a str,
+    block_id: Option<&'a str>,
+    state: TaskState,
 }
 
 #[derive(Debug, Serialize)]
@@ -136,6 +178,60 @@ impl<'a> ShowJson<'a> {
                 spans,
                 open: plan.last_existing(),
             },
+        }
+    }
+}
+
+impl<'a> AddJson<'a> {
+    pub(super) fn new(shelf: Shelf<'a>, addition: &'a Addition) -> Self {
+        let Addition { plan, .. } = addition;
+        let template = &plan.template;
+        let warnings = shelf.warnings.iter().chain(&addition.warnings);
+        let (added, existing): (Vec<_>, Vec<_>) =
+            plan.tasks.iter().partition(|task| task.state.is_added());
+        let added_task = |task: &'a PlannedTask| {
+            let row = TaskJson::new(task);
+            if addition.is_dry_run {
+                return row;
+            }
+            TaskJson {
+                state: TaskState::Open,
+                ..row
+            }
+        };
+        Self {
+            ok: true,
+            schema_version: SCHEMA_VERSION,
+            today: shelf.today.to_string(),
+            warnings: warnings.map(String::as_str).collect(),
+            dry_run: addition.is_dry_run,
+            template: TemplateNameJson {
+                id: &template.id,
+                name: &template.name,
+                key: template.key,
+                agents: plan.agents,
+            },
+            added: added.into_iter().map(added_task).collect(),
+            existing: existing.into_iter().map(TaskJson::new).collect(),
+            dropped_links: addition
+                .dropped_links
+                .iter()
+                .map(|link| {
+                    let task = &plan.tasks[link.task];
+                    let target = &plan.tasks[link.target];
+                    DroppedLinkJson {
+                        title: &task.title,
+                        block_id: task.block_id.as_deref(),
+                        link: &link.marker,
+                        to: FinishedTaskJson {
+                            title: &target.title,
+                            block_id: target.block_id.as_deref(),
+                            state: target.state,
+                        },
+                    }
+                })
+                .collect(),
+            open: addition.open(),
         }
     }
 }
@@ -272,6 +368,65 @@ pub(super) fn check_text(
     };
     let joint = format!(" {} ", styler.separator());
     lines.push(format!("{verdict} {}", counts.join(&joint)));
+    finish(lines)
+}
+
+/// What `add` did: `✓ Week review · added 1 of 2 · starts an agent`, and each
+/// task under it.
+pub(super) fn add_text(addition: &Addition, styler: &Styler) -> String {
+    let plan = &addition.plan;
+    let (missing, all) = (plan.missing(), plan.tasks.len());
+    let mut facts = Vec::new();
+    if missing == 0 {
+        facts.push("already added".to_owned());
+    } else {
+        let verb = if addition.is_dry_run {
+            "would add"
+        } else {
+            "added"
+        };
+        facts.push(if missing == all {
+            format!("{verb} {missing}")
+        } else {
+            format!("{verb} {missing} of {all}")
+        });
+    }
+    match addition.agents() {
+        0 => {}
+        1 => facts.push("starts an agent".to_owned()),
+        agents => facts.push(format!("starts {agents} agents")),
+    }
+    let mark = if addition.is_dry_run && missing > 0 {
+        styler.cyan("＋")
+    } else {
+        styler.green("✓")
+    };
+    let dot = styler.separator();
+    let mut lines = vec![format!(
+        "{mark} {} {}",
+        styler.bold(&plan.template.name),
+        styler.dim(&format!("{dot} {}", facts.join(&format!(" {dot} "))))
+    )];
+    lines.extend(task_lines(plan, styler));
+    for link in &addition.dropped_links {
+        let target = &plan.tasks[link.target];
+        let state = if target.state == TaskState::Archived {
+            "archived"
+        } else {
+            "closed"
+        };
+        lines.push(styler.dim(&format!(
+            "     {} has no link to {}, which is {state}",
+            plan.tasks[link.task].title, target.title
+        )));
+    }
+    let mut day_links: Vec<&String> = addition.day_links.iter().collect();
+    day_links.dedup();
+    lines.extend(
+        day_links
+            .into_iter()
+            .map(|link| styler.dim(&format!("     {link}"))),
+    );
     finish(lines)
 }
 

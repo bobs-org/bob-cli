@@ -24,6 +24,17 @@ enum Fate {
     Drop,
 }
 
+/// A link of an added task to one that is finished. The draft leaves it out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct DroppedLink {
+    /// The added task, by its place in the plan.
+    pub(super) task: usize,
+    /// The finished task, by its place in the plan.
+    pub(super) target: usize,
+    /// The marker as the template has it.
+    pub(super) marker: String,
+}
+
 /// One change inside a line that stays.
 struct Edit {
     range: Range<usize>,
@@ -56,6 +67,30 @@ pub(super) fn remaining(
         "the tasks that exist can't be cut out of this draft; start each \
          task on its own line, with a blank line between tasks",
     ))
+}
+
+/// The links that [`remaining`] leaves out because their task is finished.
+pub(super) fn dropped_links(plan: &TemplatePlan) -> Vec<DroppedLink> {
+    let items = &plan.draft.items;
+    let mut dropped = Vec::new();
+    for (task, item) in items.iter().enumerate() {
+        if !is_added(plan, task) {
+            continue;
+        }
+        for link in &item.links {
+            if let LinkTarget::InDraft(id) = &link.target
+                && let Some(target) = item_named(items, id)
+                && fate(plan, link) == Fate::Drop
+            {
+                dropped.push(DroppedLink {
+                    task,
+                    target,
+                    marker: plan.text[link.span.clone()].to_owned(),
+                });
+            }
+        }
+    }
+    dropped
 }
 
 fn is_added(plan: &TemplatePlan, item: usize) -> bool {

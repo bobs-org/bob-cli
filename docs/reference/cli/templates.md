@@ -16,6 +16,7 @@ Bare `bob templates` runs the read-only list.
 Usage: bob templates [COMMAND]
 
 Commands:
+  add    Add the tasks of a template that are missing
   check  Find mistakes in every task template
   list   List task templates and what each would add today (default)
   show   Print a template as the draft that adds what is missing
@@ -31,12 +32,79 @@ exist are left out.
 
 Examples:
   bob templates                      List templates and their tasks
+  bob templates add week-review      Add what is missing
   bob templates show week-review     Print the draft with what is missing
   bob templates check                Find mistakes in the config
   bob templates -f json              Print the list as JSON
 
 See docs/task-templates.md
 Run 'bob templates <command> --help' for more information on a command.
+```
+
+## bob templates add
+
+Add the tasks of a template that are missing
+
+```text title="bob templates add --help"
+Add the tasks of one template that do not exist yet.
+
+The command captures the draft that `bob templates show` prints, in one write: all of it lands or none does. A task whose block ID exists is left alone, so running the command again adds nothing and still succeeds. Tasks that start an agent are linked in today's note, as in any capture. An agent can't add them.
+
+Usage: bob templates add [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          The template's `id` in the config
+
+Options:
+  -b, --bob-dir <DIR>
+          Bob vault root; defaults to BOB_DIR or ~/bob
+
+  -f, --format <FORMAT>
+          Output format: human or json
+
+          [default: human]
+          [possible values: human, json]
+
+  -h, --help
+          Show help
+
+  -i, --into <NOTE>
+          Note at the top of the vault for tasks that name none; defaults to capture's inbox
+
+  -n, --dry-run
+          Say what would be added, and write nothing
+
+Examples:
+  bob templates add week-review
+  bob templates add week-review --dry-run
+  bob templates add walk --into health
+  bob templates add week-review -f json
+
+Date names, as they read on Monday 2026-12-28:
+  {today}                          2026-12-28
+  {yesterday}                      2026-12-27
+  {tomorrow}                       2026-12-29
+  {this-week}, {last-week}         2026-W53, 2026-W52
+  {last-week.sunday}               2026-12-27, or any other weekday
+  {this-quarter}, {last-quarter}   2026-Q4, 2026-Q3
+  {last-quarter.last-week}         2026-W39, the final week of that quarter
+  {last-quarter.last-week.sunday}  2026-09-27
+  {this-year}, {last-year}         2026, 2025
+Double braces, such as {{ bead_id }} in a recipe, are never touched.
+
+Environment:
+  BOB_CONFIG_FILE  Exact Bob config file; defaults to ~/.config/bob/config.yml
+  BOB_DIR          Bob vault root when --bob-dir is omitted
+  BOB_NOW          Local datetime override that pins today
+  NO_COLOR         Disable colored output
+
+Exit codes:
+  0  added, also when nothing was missing
+  1  nothing was added: the template or a note does not allow it, or the config can't be read
+  2  usage error, or no such template
+
+See docs/task-templates.md for the rules and the JSON.
 ```
 
 ## bob templates check
