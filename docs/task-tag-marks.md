@@ -656,6 +656,12 @@ On an open task the capsule also names the machine the agent will run on, as
 | Invalid: duplicate, unclosed, ambiguously indented, or a bad opener such as `sase @` | None | None |
 
 - On a Blocked `[?]` task the first two sentences end in ` once unblocked`.
+- While the agent [waits for another task](task-relations.md#24-agent-wait-labels),
+  they end in ` after “Fix the parser” lands`, with the full title of the most
+  urgent task. With several it is ` after “Fix the parser” and 1 more land`, and
+  on a Blocked task ` once unblocked and “Fix the parser” lands`. A
+  [waiting chip](reference/plugins/agent-chips.md)
+  after the capsule says the same at a glance.
 - There is no tag on a done or cancelled task, on mobile, or while
   `agents.machines` is missing, empty or malformed. Without a valid default, a
   task that names no machine has no tag either.
@@ -890,6 +896,7 @@ Agent dispatch marks use UTF-16 line offsets.
 | AG9 | The same task with two blocks, an unclosed block, or `sase @` | Capsule alone, with the two-line tooltip |
 | AG10 | `- [?]` with `sase @apollo`; `- [x]` with `sase @apollo` | `Will run on apollo once unblocked`; capsule alone |
 | AG11 | `sase @zeus`, which isn't configured | `@zeus` in the warning style |
+| AG12 | `- [ ]` with `sase @apollo` and an unfinished `starts after` task; the same on `- [?]` | `Will run on apollo after “Fix the parser” lands`; `Will run on apollo once unblocked and “Fix the parser” lands` |
 | AR1 | Task with `#agent` and `#task` links in either order | Original tag link and text retained, with the same tag and tooltip as Live Preview |
 | AR2 | Nested plain bullet, code, Tasks query result or mismatched href | No capsule |
 | AR3 | Second render, toggle off, toggle on | One annotation with one tag, native tag, the same annotation again |
