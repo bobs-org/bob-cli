@@ -2050,6 +2050,27 @@ Parking or completing a task also offers the tasks linked to it with a configure
 successor label (`starts after`) in their own relation group, which says which relation
 and event fired and that they are not dependents.
 
+### Task Chip {#task-chip}
+
+*Aliases: add chip.*
+
+An inline code span in an Obsidian note that starts with `add:` (or `add[LABEL]:`) and
+names one [Task Template](#task-template), such as `add: week-review`. It never holds task text
+([Task Chips Name A Template](../develop/decisions.md#task-chips-name-a-template)).
+
+The `bob-chips` plugin draws it as a pink ＋ capsule with the number of missing tasks.
+`⌘↵` or a click adds them. When every task exists the chip shows ✓, and the same press
+opens the last one. ✓ means the tasks exist, not that their work is done. Using a chip
+never completes the task it sits on.
+
+Tasks go to the note the template names, or else to the chip's own note. `⌘↵` counts
+task chips and [Command Chip](#command-chip)s together. Shift+Click previews the template, and
+`Mod+Shift+Y` makes or edits a chip. It adds nothing on mobile, on a closed task, or in
+`mail/`, `ref/`, `ref_history/`, `.bob/` and `_conflicts/` notes.
+
+Not a [Copy Chip](#copy-chip), and not a [Task Link](#task-link), which points at one task that exists. See
+[Bob Chips](https://bobs-org.github.io/reference/plugins/bob-chips/#task-chips).
+
 ### Task Decay {#task-decay}
 
 *Aliases: decay, decay ladder, decay card, step down.*
@@ -2317,6 +2338,27 @@ left today); parking or completing it offers every task linked to it with a succ
 label such as `starts after`, which need not depend on it.
 In Bob Mac Capture, project creation opens the Pull-In card with a New project context
 and no offers marked.
+
+### Task Template {#task-template}
+
+*Aliases: named template.*
+
+A named [Capture](#capture) draft under `task_templates` in Bob's config. It stands for tasks
+you create again and again, such as a week review and the day summary it starts after.
+Date names such as `{yesterday}` and `{last-week.sunday}` are filled in when the
+template is used.
+
+A block ID with a date in it means once per date: `^day-{yesterday}` exists once per
+day. Using the template again adds only what is missing, and a closed or archived task
+counts as existing. A task without a block ID is new every time. The tasks can carry
+`#agent`, a [SASE Block](#sase-block) and [Task Relation](#task-relation)s like any captured task.
+
+Use one with `bob templates add <id>`, Ctrl+T in Obsidian, the Control-T shelf of the
+[Capture Panel](#capture-panel), or a [Task Chip](#task-chip). `bob templates check` finds mistakes.
+
+Not a `%t` template, which fills one shape from rows you type and is listed under
+**Recent templates** on the shelf. Not a Copy card template (`copy.templates`), and not
+a [Recipe](#recipe). See `docs/task-templates.md`.
 
 ### Task TODO {#task-todo}
 
