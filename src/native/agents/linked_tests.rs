@@ -465,3 +465,156 @@ fn an_unreadable_archive_never_looks_like_a_missing_task() {
     let about = warnings.iter().filter(|text| text.contains("done/"));
     assert_eq!(about.count(), 1, "{warnings:?}");
 }
+
+const REPORT: &str = concat!(
+    "---\ntype: \"[[ref]]\"\ntitle: Cache age\n",
+    "captured: 2026-11-14T09:12-0500\nagent: atlas-42\n",
+    "source_markdown: .bob/ref-sources/chat/cache--aaaaaaaaaaaa/source.md\n",
+    "---\n# Cache age\n\n![[reading#^ref-cache]]\n\n",
+    "## Highlights\n\nAn annotation stays private.\n",
+);
+const CATALOG: &str = ".bob/ref-sources/chat/cache--aaaaaaaaaaaa/code.json";
+
+#[test]
+fn a_report_and_its_reading_task_share_only_the_saved_address() {
+    let vault = Fixture::new();
+    vault.write("ref/chat/cache.md", REPORT);
+    vault.write(
+        "reading.md",
+        concat!(
+            "- [ ] #task #ref [[ref/chat/cache|Read this]] ^ref-cache\n",
+            "- [ ] #task Compare [[ref/chat/cache]] ^compare\n",
+        ),
+    );
+    vault.write(
+        "work.md",
+        concat!(
+            "- [ ] #task Use [[cache]] #agent ^ship\n",
+            "  - 🪢 **LINKS:** [[reading#^ref-cache]] • [[reading#^compare]] • [[#^ref-cache]]\n",
+            "  - Also [[reading#^ref-cache]] and ![[cache]]\n",
+            "- [ ] #task #ref [[cache]] ^ref-cache\n",
+        ),
+    );
+    let before = vault.one("work:ship");
+    let mut report = json!({
+        "title": "Cache age", "agent": "atlas-42",
+        "captured": "2026-11-14T09:12-0500",
+    });
+    assert_eq!(targets(&before, "links")[0]["report"], report);
+    let repo = json!({
+        "remote": "git@github.com:example/atlas--research.git",
+        "path": "202611/cache_age/cache_age.md", "commit": "0123abc",
+    });
+    vault.write(
+        CATALOG,
+        &json!({
+            "source": {"repo": repo, "origin": "/private/local/cache.md", "sha256": "a".repeat(64)},
+            "blocks": [{"text": "private code"}],
+        })
+        .to_string(),
+    );
+    report["repo"] = repo;
+    let request = vault.one("work:ship");
+    assert_eq!(request.digest, before.digest);
+    assert_eq!(request.intent_digest, before.intent_digest);
+    let links = targets(&request, "links");
+    assert_eq!(links[0]["report"], report);
+    assert_eq!(links[0]["title"], "[[ref/chat/cache|Read this]]");
+    // One task only mentions the note. The other has the right block ID
+    // but lives in the wrong note.
+    assert_eq!(links[1].get("report"), None);
+    assert_eq!(links[2].get("report"), None);
+    let snapshot = serde_json::to_value(&request.snapshot).unwrap();
+    assert_eq!(snapshot["title_parts"][1]["target"]["report"], report);
+    let parts = &snapshot["rows"][0]["parts"];
+    assert_eq!(parts[1]["target"]["report"], report);
+    assert_eq!(parts[3]["t"], "embed");
+    assert_eq!(parts[3].get("target"), None);
+    for private in ["private/local", "private code", "annotation stays"] {
+        assert!(!snapshot.to_string().contains(private));
+    }
+    let scan = scan_requests(&root(&vault), "agents", &WaitRule::default())
+        .expect("scan");
+    assert!(scan.warnings.is_empty(), "{:?}", scan.warnings);
+    assert_eq!(scan.requests, [request]);
+}
+
+#[test]
+fn reports_include_archived_and_in_note_readings_but_no_other_refs() {
+    let vault = Fixture::new();
+    vault.write(
+        "work.md",
+        concat!(
+            "- [ ] #task Ship #agent ^ship\n",
+            "  - 🪢 **LINKED FROM:** [[reading_done#^old]] • [[legacy#^ref]] • [[legacy#^other]] • [[paper]] • [[article]]\n",
+        ),
+    );
+    vault.write(
+        "ref/other/past.md",
+        "---\nref_type: chat\ntitle: Past\n---\n# Past\n\n![[done/reading_done#^old]]\n",
+    );
+    vault.write("done/reading_done.md", "- [x] #task [[past|Past]] ^old\n");
+    vault.write(
+        "ref/chat/legacy.md",
+        concat!(
+            "---\ntitle: Early\n---\n# Early\n\n",
+            "- [x] #task Read the PDF ^ref\n",
+            "- [ ] #task Follow up ^other\n",
+        ),
+    );
+    for path in ["ref/papers/paper.md", "ref/articles/article.md"] {
+        vault.write(path, "---\ntitle: External\nagent: atlas-42\n---\n");
+    }
+    let links = targets(&vault.one("work:ship"), "linked-from");
+    assert_eq!(links.len(), 5);
+    assert_eq!(links[0]["archived"], true);
+    assert_eq!(links[0]["report"], json!({"title": "Past"}));
+    assert_eq!(links[1]["report"], json!({"title": "Early"}));
+    for other in &links[2..] {
+        assert_eq!(other.get("report"), None, "{other}");
+    }
+}
+
+#[test]
+fn an_unusable_catalog_silently_leaves_the_report_without_a_repo() {
+    let vault = Fixture::new();
+    vault.write("ref/chat/cache.md", REPORT);
+    vault.write("work.md", "- [ ] #task Use [[cache]] #agent ^ship\n");
+    let check = || {
+        let (request, warnings) = request_for_note_line(
+            &root(&vault),
+            "agents",
+            &WaitRule::default(),
+            "work.md",
+            1,
+        )
+        .expect("request");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let snapshot = serde_json::to_value(&request.snapshot).unwrap();
+        let report = &snapshot["title_parts"][1]["target"]["report"];
+        assert_eq!(report["title"], "Cache age");
+        assert_eq!(report.get("repo"), None);
+    };
+    check();
+    vault.write(CATALOG, "{broken");
+    check();
+    vault.write(CATALOG, r#"{"source":{"repo":{"path":false}}}"#);
+    check();
+    let valid = r#"{"source":{"repo":{"path":"a.md","commit":"abcdef0"}}}"#;
+    vault.write(CATALOG, &format!("{valid}{}", " ".repeat(1024 * 1024)));
+    check();
+    vault.write(
+        CATALOG,
+        &json!({"source": {"repo": {"path": "a.md", "commit": "abcdef0"}, "sha256": "b".repeat(64)}}).to_string(),
+    );
+    check();
+    vault.write("private/code.json", valid);
+    vault.write(
+        "ref/chat/cache.md",
+        &REPORT.replace(
+            ".bob/ref-sources/chat/cache--aaaaaaaaaaaa/source.md",
+            "private/source.md",
+        ),
+    );
+    check();
+}

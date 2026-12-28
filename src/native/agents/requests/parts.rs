@@ -237,7 +237,7 @@ impl Vault<'_> {
                 Part::Url { display, url: raw }
             } else {
                 let (display, target) =
-                    self.any_target(relative, note, &raw, display);
+                    self.any_target(relative, note, &raw, display, embed);
                 Part::Link {
                     display,
                     target: Box::new(target),
@@ -300,12 +300,11 @@ impl Vault<'_> {
                     {
                         Some(Part::Embed { attachment })
                     } else {
-                        self.local_target(relative, note, &raw, label).map(
-                            |(display, target)| Part::Link {
+                        self.local_target(relative, note, &raw, label, embed)
+                            .map(|(display, target)| Part::Link {
                                 display,
                                 target: Box::new(target),
-                            },
-                        )
+                            })
                     }
                 }
             };

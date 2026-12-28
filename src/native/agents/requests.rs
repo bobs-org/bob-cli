@@ -24,6 +24,7 @@ mod instructions;
 mod mail;
 mod notes;
 mod parts;
+mod reports;
 mod rows;
 mod targets;
 mod waits;
@@ -33,6 +34,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
+    rc::Rc,
     sync::LazyLock,
 };
 
@@ -703,6 +705,9 @@ struct NoteFacts {
 struct Vault<'a> {
     root: &'a Path,
     notes: Notes<'a>,
+    /// The same projected text for every use of a linked note in this scan.
+    texts: HashMap<PathBuf, Result<Rc<str>, String>>,
+    reports: reports::Reports,
     settings: &'a NoteTaskSettings,
     agents_folder: &'a str,
     machine_routing: MachineRouting,
@@ -792,6 +797,8 @@ impl<'a> Vault<'a> {
         Self {
             root,
             notes,
+            texts: HashMap::new(),
+            reports: reports::Reports::new(root),
             settings,
             agents_folder,
             machine_routing,
@@ -811,6 +818,25 @@ impl<'a> Vault<'a> {
             waits: None,
             warnings: Vec::new(),
         }
+    }
+
+    fn note_text(&mut self, path: &Path) -> Result<Rc<str>, String> {
+        self.texts
+            .entry(path.to_path_buf())
+            .or_insert_with(|| {
+                self.notes
+                    .read(path)
+                    .map(Rc::from)
+                    .map_err(|error| error.to_string())
+            })
+            .clone()
+    }
+
+    /// Targeted reads have already checked and read the task's residence.
+    fn remember_text(&mut self, path: &Path, contents: String) -> Rc<str> {
+        let text = Rc::<str>::from(contents);
+        self.texts.insert(path.to_path_buf(), Ok(text.clone()));
+        text
     }
 
     /// Resolve a note name to a live note or, only when none matches, to one
@@ -1077,7 +1103,7 @@ fn scan(
             continue;
         }
         let relative = PathBuf::from(relative);
-        let contents = match notes.read(&relative) {
+        let contents = match vault.note_text(&relative) {
             Ok(contents) => contents,
             Err(error) => {
                 vault
@@ -1182,6 +1208,7 @@ fn located_request(
         Reach::Archive => vault.resolve_note(None, parsed.note())?,
     };
     let (relative, contents) = read_located_note(notes, found, &parsed)?;
+    let contents = vault.remember_text(&relative, contents);
     let note = NoteView::new(&contents, &settings);
     let task = parsed
         .find(&relative, &note, &settings)
@@ -1602,6 +1629,7 @@ pub(crate) fn request_for_note_line<'a>(
             )));
         }
     };
+    let contents = vault.remember_text(&relative, contents);
     let note = NoteView::new(&contents, &settings);
     let task = match line
         .checked_sub(1)
@@ -2294,8 +2322,7 @@ impl Vault<'_> {
             contents
                 .map(|text| chain_note_of(relative, text))
                 .or_else(|| {
-                    self.notes
-                        .read(relative)
+                    self.note_text(relative)
                         .ok()
                         .map(|text| chain_note_of(relative, &text))
                 });

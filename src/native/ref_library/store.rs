@@ -1,8 +1,15 @@
-//! Shared saved-source reads for `bob ref code` and `bob ref links`.
+//! Shared saved-source reads for references and agent requests.
 
-use std::path::{Component, Path};
+use std::{
+    fs,
+    io::Read,
+    path::{Component, Path},
+};
+
+use serde::Deserialize;
 
 use super::{show::resolve_show, RefIndex, RefRow};
+use crate::native::highlights_ref::local_links::StoredSourceRepo;
 use crate::native::highlights_ref::source_store::{
     self, StoreRead, StoreStatus,
 };
@@ -19,6 +26,71 @@ pub(crate) fn valid_store_pointer(pointer: &str) -> bool {
             .iter()
             .all(|part| matches!(part, Component::Normal(_)))
         && matches!(parts[4], Component::Normal(part) if part == "source.md")
+}
+
+/// Read only the Git address. A request never needs the Markdown, local
+/// origin, code blocks, or links. Even a growing catalog has a hard limit.
+pub(crate) fn saved_source_repo(
+    root: &Path,
+    pointer: &str,
+) -> Option<StoredSourceRepo> {
+    const MAX_BYTES: u64 = 1024 * 1024;
+    #[derive(Deserialize)]
+    struct Catalog {
+        source: Source,
+    }
+    #[derive(Deserialize)]
+    struct Source {
+        sha256: Option<String>,
+        repo: StoredSourceRepo,
+    }
+
+    if !valid_store_pointer(pointer) {
+        return None;
+    }
+    let path = root
+        .canonicalize()
+        .ok()?
+        .join(pointer)
+        .with_file_name("code.json");
+    if path.canonicalize().ok()? != path {
+        return None;
+    }
+    let metadata = fs::metadata(&path).ok()?;
+    if !metadata.is_file() || metadata.len() > MAX_BYTES {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(&path)
+        .ok()?
+        .take(MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return None;
+    }
+    let source = serde_json::from_slice::<Catalog>(&bytes).ok()?.source;
+    if let Some(digest) = source.sha256 {
+        let (_, hash) =
+            path.parent()?.file_name()?.to_str()?.rsplit_once("--")?;
+        if digest.len() != 64
+            || hash.len() != 12
+            || !digest.starts_with(hash)
+            || !digest.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return None;
+        }
+    }
+    let repo = source.repo;
+    if repo.path.is_empty()
+        || repo.commit.is_empty()
+        || !Path::new(&repo.path)
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
+    {
+        return None;
+    }
+    Some(repo)
 }
 
 pub(crate) fn source_read(index: &RefIndex, row: &RefRow) -> StoreRead {

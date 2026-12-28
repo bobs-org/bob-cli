@@ -5,9 +5,9 @@ use std::{collections::HashMap, path::Path};
 use serde::Serialize;
 
 use super::{
-    line_links, note_tasks, percent_decode, slash_path, snapshot_title,
-    stable_key, task_lane, AnatomyRole, AnatomyRow, LinkResolution, NoteView,
-    Vault,
+    line_links, note_tasks, percent_decode, reports::Report, slash_path,
+    snapshot_title, stable_key, task_lane, AnatomyRole, AnatomyRow,
+    LinkResolution, NoteView, Vault,
 };
 use crate::native::{
     agents::links::agent_link_spans,
@@ -30,6 +30,8 @@ pub(super) struct Target {
     locator: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    report: Option<Report>,
     #[serde(skip_serializing_if = "Option::is_none")]
     lane: Option<&'static str>,
     chain_stems: Vec<String>,
@@ -95,6 +97,7 @@ impl Vault<'_> {
                             note,
                             raw,
                             link.alias.unwrap_or_default(),
+                            link.embed,
                         )?;
                         let entry = entries.remove(&link.start);
                         let mention = entry.as_ref().is_some_and(|entry| {
@@ -151,12 +154,13 @@ impl Vault<'_> {
         note: &NoteView<'_>,
         raw: &str,
         label: String,
+        embed: bool,
     ) -> Option<(String, Target)> {
         let agent_prefix = format!("{}/", self.agents_folder);
         (!percent_decode(raw)
             .trim_start_matches("./")
             .starts_with(&agent_prefix))
-        .then(|| self.any_target(relative, note, raw, label))
+        .then(|| self.any_target(relative, note, raw, label, embed))
     }
 
     /// [`Self::local_target`] for prose where an agent link is just a link.
@@ -166,10 +170,11 @@ impl Vault<'_> {
         note: &NoteView<'_>,
         raw: &str,
         label: String,
+        embed: bool,
     ) -> (String, Target) {
         let decoded = percent_decode(raw);
         let destination = decoded.trim_start_matches("./");
-        let target = self.target(relative, note, destination);
+        let target = self.target(relative, note, destination, embed);
         let display = if label.is_empty() {
             target.stem.clone().unwrap_or_else(|| {
                 let name = destination.split('#').next().unwrap_or_default();
@@ -192,6 +197,7 @@ impl Vault<'_> {
         relative: &Path,
         note: &NoteView<'_>,
         destination: &str,
+        embed: bool,
     ) -> Target {
         let (name, fragment) = destination
             .split_once('#')
@@ -213,6 +219,7 @@ impl Vault<'_> {
             }),
             locator: None,
             title: None,
+            report: None,
             lane: None,
             chain_stems: Vec::new(),
             agent_stems: Vec::new(),
@@ -244,7 +251,7 @@ impl Vault<'_> {
         // even if the underlying note changes while reporting it.
         let external = block
             .filter(|_| path != relative)
-            .and_then(|_| self.notes.read(&path).ok());
+            .and_then(|_| self.note_text(&path).ok());
         target.chain_stems = self
             .parent_chain(&path, external.as_deref())
             .into_iter()
@@ -276,6 +283,9 @@ impl Vault<'_> {
                         .lines()
                         .nth(task.line_index)
                         .unwrap_or_default();
+                    if !embed {
+                        target.report = self.task_report(&path, id, line);
+                    }
                     target.agent_stems =
                         agent_link_spans(line, self.agents_folder)
                             .iter()
@@ -286,6 +296,9 @@ impl Vault<'_> {
                 BlockIdLookup::Missing => target.kind = "missing",
                 BlockIdLookup::Duplicate(_) => target.kind = "ambiguous",
             }
+        }
+        if !embed && target.kind == "note" {
+            target.report = self.note_report(&path);
         }
         target
     }

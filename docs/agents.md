@@ -875,6 +875,14 @@ adds its [`label` and the label's sentence](task-relations.md), and a generated
 Linked From entry for a text mention says `mention: true` instead. Links reach
 tasks in the `done/` archive too, and such a target has `archived: true`.
 
+An inline link or relation to an agent report's reference note or its reading
+task carries [`report`](reference/json-outputs.md#agent-request-snapshots).
+Bob recognizes the task by the managed embed in the reference note or by
+the older `^ref` tracker inside that note. A task that only mentions the
+report has no such field. Bob reads the repository address from the saved
+source record. A missing address leaves the other report facts available.
+Changes to those facts leave both request digests unchanged.
+
 An embed points to a numbered entry in `snapshot.attachments`. For example,
 a note containing only `![[vid/demo.mp4|400]]` has an embed part pointing
 to a video entry even though `snapshot.images` is empty. Check the entry's

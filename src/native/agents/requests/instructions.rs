@@ -111,7 +111,7 @@ impl Vault<'_> {
         // Only a link needs the rest of the note, to resolve `[[#^id]]`.
         let contents = (own.is_none()
             && items.iter().any(|text| has_link(text)))
-        .then(|| self.notes.read(relative).unwrap_or_default());
+        .then(|| self.note_text(relative).unwrap_or_default());
         let read = contents
             .as_deref()
             .map(|contents| NoteView::new(contents, self.settings));

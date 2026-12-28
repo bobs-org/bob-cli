@@ -272,10 +272,9 @@ The original `title`, `reqs`, `notes`, and `images` keep their formats and order
   and optional `type`, `priority`, `created`, `scheduled`, `start`, and `due`
   field values. The task filter, agent request tags, and Bob-owned tags
   such as `#prj_is_blocked` and `#awaiting_reply` are excluded.
-- `relations` has one entry per managed link line in source order. Each
-  entry has a `kind`, an `origin`, and ordered `targets`. The kinds
-  `depends-on` and `links` have origin `authored`. The kinds `blocks` and
-  `linked-from` have origin `generated`. Moved and Sub-projects are omitted.
+- `relations` lists managed link lines in source order, excluding Moved and
+  Sub-projects. Each has ordered `targets`, a `kind`, and an `origin` of
+  `authored` (`depends-on`, `links`) or `generated` (`blocks`, `linked-from`).
 
 | Row role | Additional fields |
 | --- | --- |
@@ -287,13 +286,10 @@ The original `title`, `reqs`, `notes`, and `images` keep their formats and order
 | `continuation` | The non-list line's `parts`. |
 | `subtask` | `title`, `locator`, and `lane`. The stub omits the subtask's children. |
 
-Managed link lines, mail wires, logs, Bob's
-[warnings](../task-anatomy.md#warnings), and the direct SASE fence stay out of
-the rows along with their descendants. A refusal row that was
-[filed as a note](../agents.md#refuse) stays out as well. None of the warnings
-or filed copies is in `notes[]` either. Inline parts
-omit tags, fields, trailing block IDs, and agent links. Inline code stays
-literal.
+Rows exclude managed links, mail wires, logs, [warnings](../task-anatomy.md#warnings),
+the direct SASE fence, their descendants, and [filed refusals](../agents.md#refuse).
+`notes[]` also excludes warnings and filed refusals. Inline parts omit tags,
+fields, trailing block IDs, and agent links but preserve inline code literally.
 
 | Part `t` | Fields |
 | --- | --- |
@@ -302,21 +298,22 @@ literal.
 | `url` | `url` including the scheme and `display` (empty for bare URLs and autolinks). |
 | `embed` | One-based `attachment` matching `attachments[].n`. Plain links to capture clips in `file/` count as embeds. |
 
-A link target has `kind` (`task`, `note`, `missing`, or `ambiguous`),
-`chain_stems` starting with the linked note, `agent_stems`, and a `mail`
-boolean, true for a link into the mail folder or to a saved email anywhere
-else. A resolved note supplies vault-relative `path` and `stem`.
-A fragment adds `fragment_kind` (`heading` or `block`). A block that resolves
-to a task adds `locator`, `title`, and `lane`. Its `agent_stems` come from
-the agent links on that task line. Each `relations[].targets[]` item
-contains these same fields plus `display` (alias or note stem) directly
-on the item. Paths and routing facts are local data.
+Inline `target` and `relations[].targets[]` share these local facts.
+Relation targets also carry `display` (alias or note stem) directly.
 
-When no live note matches a link, Bob looks in the `done/` archive. A target
-found there has `archived: true`; on any other target the key is absent.
+- `kind` (`task`, `note`, `missing`, or `ambiguous`), `chain_stems` starting
+  with the linked note, `agent_stems`, and `mail` (true for the mail folder
+  or a saved email anywhere).
+- Resolved notes add vault-relative `path` and `stem`. Fragments add
+  `fragment_kind` (`heading` or `block`). Tasks add `locator`, `title`, and
+  `lane`, with `agent_stems` from that task line's agent links.
+- Only archive matches add `archived: true`. Bob tries `done/` after live notes.
+- An agent report's note or reading task adds `report` with the note's
+  `title`, `captured`, `agent`, and saved `repo` (Git `remote`, repository-relative
+  `path`, `commit`). Missing fields, local source paths, and highlights stay out.
+  Missing, damaged, or oversized records silently omit `repo`.
 
-Three more keys can appear on a `links` or `linked-from` target. Each is absent
-when it has nothing to say, and always on a line Bob cannot parse:
+Parsed `links` and `linked-from` targets also include these keys when applicable.
 
 | Key | Value |
 | --- | --- |

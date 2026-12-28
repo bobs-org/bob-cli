@@ -64,6 +64,7 @@ pub(crate) use row::{
     RefRow, RefSnapshot, RefTaskView,
 };
 pub(crate) use status::decide_status;
+pub(crate) use store::saved_source_repo;
 
 use frontmatter::FrontValue;
 
@@ -594,28 +595,13 @@ pub(super) fn build_row(
         .or_else(|| fact.h1.clone())
         .unwrap_or_else(|| humanize_stem(stem));
 
-    let ref_type = front
-        .get_str("ref_type")
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .or_else(|| first_dir_under_ref(under_ref));
+    let (ref_type, origin) = reference_type_and_origin(under_ref, front);
     if ref_type.is_none() {
         diagnostics.push(Diagnostic::new(
             "missing_type",
             "no ref_type and no parent directory under ref/".to_string(),
         ));
     }
-    let origin = if under_ref.starts_with("chat/")
-        || ref_type
-            .as_deref()
-            .is_some_and(|t| t.eq_ignore_ascii_case("chat"))
-    {
-        "agent-report"
-    } else {
-        "external"
-    };
-
     let front_parent = front
         .get_all("parent")
         .iter()
@@ -665,16 +651,7 @@ pub(super) fn build_row(
     diagnostics.extend(fact.region_diagnostics.iter().cloned());
 
     let (added, added_source, added_at) = added_date(front);
-    let producer = AgentProducer::from_stored(
-        match front.raw("agent") {
-            Some(FrontValue::Str(value)) => Some(value.as_str()),
-            _ => None,
-        },
-        match front.raw("agent_url") {
-            Some(FrontValue::Str(value)) => Some(value.as_str()),
-            _ => None,
-        },
-    );
+    let producer = reference_producer(front);
     let finished_state =
         matches!(outcome.reading_state, "finished" | "dropped");
     let (finished, finished_source) = if finished_state {
@@ -855,7 +832,39 @@ pub(super) fn build_row(
     }
 }
 
-fn front_string(front: &ParsedFrontmatter, key: &str) -> Option<String> {
+/// Shared by the library index and a single linked note in agent requests.
+pub(crate) fn reference_type_and_origin(
+    under_ref: &str,
+    front: &ParsedFrontmatter,
+) -> (Option<String>, &'static str) {
+    let ref_type = front_string(front, "ref_type")
+        .or_else(|| first_dir_under_ref(under_ref));
+    let origin = if under_ref.starts_with("chat/")
+        || ref_type
+            .as_deref()
+            .is_some_and(|t| t.eq_ignore_ascii_case("chat"))
+    {
+        "agent-report"
+    } else {
+        "external"
+    };
+    (ref_type, origin)
+}
+
+pub(crate) fn reference_producer(
+    front: &ParsedFrontmatter,
+) -> Option<AgentProducer> {
+    let scalar = |key| match front.raw(key) {
+        Some(FrontValue::Str(value)) => Some(value.as_str()),
+        _ => None,
+    };
+    AgentProducer::from_stored(scalar("agent"), scalar("agent_url"))
+}
+
+pub(crate) fn front_string(
+    front: &ParsedFrontmatter,
+    key: &str,
+) -> Option<String> {
     front
         .get_str(key)
         .map(str::trim)

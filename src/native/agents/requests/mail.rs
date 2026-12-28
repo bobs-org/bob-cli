@@ -170,7 +170,7 @@ impl Vault<'_> {
         if let Some(known) = self.mail_notes.get(path) {
             return *known;
         }
-        let is_mail = self.notes.read(path).map_or(true, |text| {
+        let is_mail = self.note_text(path).map_or(true, |text| {
             split_frontmatter(&text)
                 .is_some_and(|(facts, _)| is_mail_note_frontmatter(&facts))
         });
@@ -178,7 +178,7 @@ impl Vault<'_> {
         is_mail
     }
 
-    pub(super) fn mail_entry(&self, link: MailLink) -> MailEntry {
+    pub(super) fn mail_entry(&mut self, link: MailLink) -> MailEntry {
         let failed = |path: String, code, reason: &str| MailEntry {
             error: Some(MailError {
                 code,
@@ -201,7 +201,7 @@ impl Vault<'_> {
             }
         };
         let path = slash_path(&relative);
-        let contents = match self.notes.read(&relative) {
+        let contents = match self.note_text(&relative) {
             Ok(contents) => contents,
             Err(error) => {
                 return failed(

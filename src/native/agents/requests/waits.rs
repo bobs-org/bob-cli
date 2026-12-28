@@ -31,8 +31,8 @@ impl NoteSource for Vault<'_> {
     }
 
     fn read(&mut self, note: &Path) -> Option<String> {
-        self.notes
-            .read(note)
+        self.note_text(note)
+            .map(|text| text.to_string())
             .map_err(|error| {
                 self.warn_once(format!("{}: {error}", slash_path(note)));
             })
