@@ -48,6 +48,26 @@ impl Held {
     }
 }
 
+impl Plan {
+    /// Only promise the finishes the dry run actually planned. Held rows
+    /// still belong in the final notice, never in the Accept button's cue.
+    pub(crate) fn accept_message(&self) -> Option<String> {
+        let first = &self.closed.first()?.task.title;
+        let names = match self.closed.get(1) {
+            None => format!("“{first}”"),
+            Some(second) if self.closed.len() == 2 => {
+                format!("“{first}” and “{}”", second.task.title)
+            }
+            Some(second) => format!(
+                "“{first}”, “{}” and {} more",
+                second.task.title,
+                self.closed.len() - 2
+            ),
+        };
+        Some(format!("Accepting also closes {names}"))
+    }
+}
+
 pub(super) fn notice(target: Option<&str>, plan: &Plan) -> String {
     if plan.closed.is_empty() && plan.held.is_empty() {
         return String::new();

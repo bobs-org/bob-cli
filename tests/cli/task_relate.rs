@@ -1489,6 +1489,10 @@ fn close_after_is_guarded_scoped_and_idempotent() {
     assert_eq!(markdown_tree(&vault), before);
     assert_eq!(dry["schema_version"], 1);
     assert_eq!(dry["tasks"][0]["title"], "Build");
+    assert_eq!(
+        dry["accept_message"],
+        "Accepting also closes “Report” and “Read”"
+    );
     assert_eq!(dry["waiting"][0]["title"], "Later");
     assert_eq!(dry["closed"][1]["block_id"], serde_json::Value::Null);
     assert_eq!(dry["closed"][0]["before"], "- [ ] #task Report ^report");
@@ -1501,6 +1505,7 @@ fn close_after_is_guarded_scoped_and_idempotent() {
     assert_eq!(dry["write_images"].as_array().unwrap().len(), 2);
     let args = &["-o", "-f", "json", "source:src1"];
     let live = close_after(&temp, &vault, args);
+    assert!(live.get("accept_message").is_none());
     for key in [
         "tasks",
         "closed",
@@ -1541,6 +1546,7 @@ fn close_after_previews_open_targets_without_staging_them_and_reports_cancels()
     let before = markdown_tree(&vault);
     let dry = close_after(&temp, &vault, &["-d", "-f", "json", "source:src1"]);
     assert_eq!(dry["message"], "✓ Build · also closed “Report”");
+    assert_eq!(dry["accept_message"], "Accepting also closes “Report”");
     assert_eq!(dry["closed"][0]["line"], 2);
     let refusal = task_command(
         &temp,
@@ -1556,6 +1562,8 @@ fn close_after_previews_open_targets_without_staging_them_and_reports_cancels()
 
     let canceled = format!("- [-] #task Build ^src1\n{WAIT}");
     write_file(&vault.join("source.md"), &canceled);
+    let dry = close_after(&temp, &vault, &["-d", "-f", "json", "source:src1"]);
+    assert!(dry.get("accept_message").is_none());
     let live = close_after(&temp, &vault, &["-o", "-f", "json", "source:src1"]);
     assert_eq!(live["held"][0]["reason"], "canceled");
     assert_eq!(

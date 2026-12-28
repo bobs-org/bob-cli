@@ -292,6 +292,9 @@ fn prepare(
             prepare_close_after(&report.vault, &report.sources, preview)?;
         let mut fields = json!(change.plan);
         fields["tasks"] = json!(change.tasks);
+        if preview && let Some(message) = change.plan.accept_message() {
+            fields["accept_message"] = json!(message);
+        }
         let human = if change.plan.message.is_empty() {
             "No waiting tasks to finish.".to_string()
         } else if preview {

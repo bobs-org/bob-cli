@@ -3967,9 +3967,12 @@ With `-f json`, schema version 1 reports the following lists.
 | `held` | Tasks Bob leaves open, each with a [reason](#253-what-stays-open) and a readable `message`. |
 | `waiting` | Tasks with a link still unmet. They stay out of the notice. |
 
-Every row has a vault-relative `path`, one-based `line`, `block_id` (null
-for an unnamed task) and `title`. The top-level `message` is the notice,
-or an empty string. `planned_paths` and `write_images` describe the intended
-writes, including each path's before and after SHA-256 hashes. Check `ok`,
-`applied`, `deferred`, `recovery`, `warnings`, `commit` and `error` for
-the outcome. A preview has no applied paths or commit.
+Each row gives a vault-relative `path`, one-based `line`, `block_id` (null
+if unnamed) and `title`. The top-level `message` is the notice or an empty
+string. A dry run with any finishes also supplies `accept_message` for the
+Agent Card, such as `Accepting also closes “Some report”`. It names only
+tasks in `closed`.
+
+`planned_paths` and `write_images` describe writes with before and after
+SHA-256 hashes. Check `ok`, `applied`, `deferred`, `recovery`, `warnings`,
+`commit` and `error`. A preview has no applied paths or commit.

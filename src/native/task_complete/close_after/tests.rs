@@ -132,6 +132,23 @@ fn inverse_and_authoring_words() {
     assert_eq!(words["already_closed"], before(None, true));
 }
 
+#[test]
+fn accept_preview_names_two_then_counts_only_other_finishes() {
+    let fixture = fixture();
+    let case = fixture.vectors.iter().find(|c| c.id == "CA1").unwrap();
+    let mut plan = case.run(&fixture.defaults, &case.notes);
+    assert_eq!(fixture.words["accept"], plan.accept_message().unwrap());
+    for title in ["Second", "Third", "Fourth", "Fifth"] {
+        let mut row = plan.closed[0].clone();
+        row.task.title = title.to_string();
+        plan.closed.push(row);
+    }
+    assert_eq!(
+        plan.accept_message().unwrap(),
+        "Accepting also closes “Some report”, “Second” and 3 more"
+    );
+}
+
 fn location(row: &Row) -> String {
     format!("{}:{}", row.path.display(), row.line)
 }
