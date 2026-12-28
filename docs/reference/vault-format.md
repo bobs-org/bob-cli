@@ -159,7 +159,8 @@ Other managed children include `❌ **CANCEL LOG**`,
 `🅰️ **ANSWER:**` ([one answer per question](../questions.md)),
 `🧱 **BLOCKS:**`, frozen `🧱 **MOVED:**`, legacy `🧩 **Sub-projects:**` on `^prj` (retired),
 `🗓️ **SCHEDULE LOG**`,
-`🛠️ **WORK LOG**`, `🥀 **ROTTEN LOG**`, `📬 **REOPEN LOG**`.
+`🛠️ **WORK LOG**`, `🥀 **ROTTEN LOG**`, `📬 **REOPEN LOG**`,
+`🤖 **AGENT LOG**` ([finished agent runs](../task-anatomy.md#agent-log)).
 
 A task can own one [`sase` fence](../capture.md#sase-recipes).
 An opener such as `sase @apollo` selects a configured machine.

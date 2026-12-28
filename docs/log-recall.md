@@ -26,7 +26,8 @@ from `## Gaps` rows in canonical daily notes:
 | Gap | `## Gaps` in `YYYY/YYYYMMDD.md` | minute |
 
 A task entry is `*STAMP* — BODY`, with one space on each side of the em dash.
-Fenced code and detail sub-bullets are ignored. Work, Rotten, and Cancel accept
+An [Agent Log](task-anatomy.md#agent-log) offers no phrases, because you did
+not write them. Fenced code and detail sub-bullets are ignored. Work, Rotten, and Cancel accept
 `YYYY-MM-DD HH:MM` and the legacy `YYYY-MM-DD` stamp. Schedule accepts the
 stamped lead `STAMP · FROM → TO`, `STAMP · TO`, or `STAMP`, plus legacy
 `FROM → TO` and `TO` leads. A stamped entry's `last_used` is its minute stamp;

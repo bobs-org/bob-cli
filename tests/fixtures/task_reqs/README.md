@@ -2,7 +2,7 @@
 
 `vectors.json` is the single source of truth for the recursive requirement
 recognizer in bob-cli (`src/native/task_reqs.rs`, contract
-`docs/task-requirements.md` §1–§2). Its cases are `RQ1`–`RQ31`, covering:
+`docs/task-requirements.md` §1–§2). Its cases are `RQ1`–`RQ32`, covering:
 
 - every positive and negative position (notes, drawers, managed lines, logs,
   notebook-adjacent rows, fences inside list items, quotes, pasted checklists);
@@ -19,6 +19,7 @@ recognizer in bob-cli (`src/native/task_reqs.rs`, contract
 - bold drawer headers that keep their checkbox children out of reqs.
 - checkboxes below direct Gmail wires, which remain ordinary checklists.
 - a checkbox nested under a REOPEN LOG entry, which is not a req.
+- a checkbox in an Agent Log entry or its logged `sase` block (`RQ32`).
 - a link-only mail bullet under a req, which is a wire rather than a req note.
 - semantic row keys (`RQ26`–`RQ28`): a req converted from a stamped note, a
   plain and an anchored req, and duplicate titles (one behind a note stamp)
@@ -63,7 +64,7 @@ change edits the contract and this fixture together.
 
 # Layout and writer vectors
 
-`layout.json` (`RL1`–`RL109`) and `writes.json` (`RW1`–`RW124`) pin the task
+`layout.json` (`RL1`–`RL117`) and `writes.json` (`RW1`–`RW124`) pin the task
 block layout module (`src/native/task_block_layout.rs`, contract
 `docs/task-requirements.md` §3). bob-cli owns both files; each plugin copies
 them byte for byte after updating bob-cli first. A behavior change edits the
@@ -94,6 +95,9 @@ loose note home below it.
 `RL105`–`RL109` pin Bob's warning rows: no violation and no tidy with one
 direct row, tidy filing loose notes around them, a warning keeping its slot in
 a reorder, and the loose note home below one.
+`RL110`–`RL117` pin the Agent Log as the last child: the `log`, `agent-log`,
+`drawer`, and `sase-block` slots around one, a log below it out of zone, and
+tidy moving it last with its details and logged blocks.
 `RW35`, `RW58`–`RW68`, and `RW94`–`RW99` pin the Ctrl+] drawer lift: any
 recognized drawer entry becomes a req, a drawer the gesture empties loses its
 header, and the lifted entry stops at the drawer boundary and at any nonblank

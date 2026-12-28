@@ -15,11 +15,11 @@ use serde::Serialize;
 use super::{
     capture::{
         dominant_indent_unit, first_child_indentation,
-        leading_spaces_or_tabs_len, line_spans,
+        first_direct_managed_log_line, leading_spaces_or_tabs_len, line_spans,
         nearest_shallower_list_item_parent, parse_managed_task_log_marker,
         LineSpan, ManagedTaskLogKind,
     },
-    markdown,
+    markdown::{self, MarkdownIndex},
 };
 
 /// `SCHEDULE_LOG_EMOJI` + `SCHEDULE_LOG_LABEL` in the nav plugin's `src/030-schedule-log.js`. The calendar emoji
@@ -231,7 +231,16 @@ pub(crate) fn plan_named_log_entry_insertion(
     let marker_line = format!("{child_indent}- {marker_text}");
     let entry_line = format!("{child_indent}{indent_unit}- {entry}");
     let block = format!("{marker_line}\n{entry_line}");
-    let updated = insert_line_after(contents, &lines, task_end_line, &block);
+    // An Agent Log stays the task's last child.
+    let after_line = first_direct_managed_log_line(
+        &lines,
+        &MarkdownIndex::parse(contents),
+        task_line_index,
+        task_end_offset,
+        Some(ManagedTaskLogKind::Agent),
+    )
+    .map_or(task_end_line, |agent_log| agent_log - 1);
+    let updated = insert_line_after(contents, &lines, after_line, &block);
     (updated, LogInsertion::Created)
 }
 
@@ -354,6 +363,32 @@ mod tests {
     #[should_panic(expected = "task log stamp must be YYYY-MM-DD HH:MM")]
     fn entry_text_rejects_a_date_only_stamp() {
         let _ = entry_text("2026-11-28", None, Some("2026-12-01"), "R");
+    }
+
+    #[test]
+    fn a_new_log_goes_above_the_agent_log() {
+        let source = concat!(
+            "- [/] #task Deploy ^dep\r\n",
+            "  - 🤖 **AGENT LOG**\r\n",
+            "    - *2026-12-28 13:08* — ✓ Done · [[agents/2026/demo-1|demo-1]]\r\n",
+        );
+        let marker = "📬 **REOPEN LOG**";
+        let (updated, insertion) = plan_named_log_entry_insertion(
+            source,
+            0,
+            "*2026-12-28 14:00* — reopened",
+            marker,
+            |line| line.contains(marker),
+            true,
+        );
+        assert_eq!(insertion, LogInsertion::Created);
+        let (task, agent_log) = source.split_at(source.find('\n').unwrap() + 1);
+        assert_eq!(
+            updated,
+            format!(
+                "{task}  - {marker}\r\n    - *2026-12-28 14:00* — reopened\r\n{agent_log}"
+            )
+        );
     }
 
     #[test]

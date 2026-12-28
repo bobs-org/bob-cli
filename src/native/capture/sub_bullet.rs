@@ -629,11 +629,12 @@ pub(crate) fn first_child_indentation(
 // task, so newly captured notes land below it via the managed-log anchors,
 // and emoji-led bullets are never task drawers anyway. Mirrors
 // `plugins/bob-navigation-hotkeys` managed-log grammar, which now also knows
-// the Rotten kind. Reopen Log joins the managed anchor registry.
+// the Rotten kind. Reopen Log and Agent Log join the managed anchor registry.
 pub(super) const SCHEDULE_LOG_EMOJI: &str = "🗓️";
 pub(super) const WORK_LOG_EMOJI: &str = "🛠️";
 pub(super) const ROTTEN_LOG_EMOJI: &str = "🥀";
 pub(super) const REOPEN_LOG_EMOJI: &str = "📬";
+pub(super) const AGENT_LOG_EMOJI: &str = "🤖";
 pub(crate) const MANAGED_TASK_LOG_LABELS: &[(&str, ManagedTaskLogKind)] = &[
     ("SCHEDULE LOG", ManagedTaskLogKind::Schedule),
     ("Schedule log", ManagedTaskLogKind::Schedule),
@@ -643,6 +644,8 @@ pub(crate) const MANAGED_TASK_LOG_LABELS: &[(&str, ManagedTaskLogKind)] = &[
     ("Rotten log", ManagedTaskLogKind::Rotten),
     ("REOPEN LOG", ManagedTaskLogKind::Reopen),
     ("Reopen log", ManagedTaskLogKind::Reopen),
+    ("AGENT LOG", ManagedTaskLogKind::Agent),
+    ("Agent log", ManagedTaskLogKind::Agent),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -651,6 +654,9 @@ pub(crate) enum ManagedTaskLogKind {
     Work,
     Rotten,
     Reopen,
+    /// Bob's record of finished agent runs. It sits last in the log zone, so
+    /// a new log of another kind goes before it.
+    Agent,
 }
 
 pub(crate) fn first_direct_managed_log_start(
@@ -692,6 +698,24 @@ fn first_direct_managed_log_start_matching(
     block_end: usize,
     kind: Option<ManagedTaskLogKind>,
 ) -> Option<usize> {
+    first_direct_managed_log_line(
+        lines,
+        index,
+        parent_line_index,
+        block_end,
+        kind,
+    )
+    .map(|i| lines[i - 1].end)
+}
+
+/// 0-based line of the first direct-child managed log, of `kind` when given.
+pub(crate) fn first_direct_managed_log_line(
+    lines: &[LineSpan<'_>],
+    index: &MarkdownIndex,
+    parent_line_index: usize,
+    block_end: usize,
+    kind: Option<ManagedTaskLogKind>,
+) -> Option<usize> {
     (parent_line_index + 1..lines.len())
         .take_while(|&i| lines[i].end <= block_end)
         .find(|&i| {
@@ -699,7 +723,6 @@ fn first_direct_managed_log_start_matching(
                 && parse_managed_task_log_marker(lines[i].text)
                     .is_some_and(|found| kind.is_none_or(|want| found == want))
         })
-        .map(|i| lines[i - 1].end)
 }
 
 pub(crate) fn nearest_shallower_list_item_parent(
@@ -743,6 +766,10 @@ pub(crate) fn parse_managed_task_log_marker(
     if let Some(after_emoji) = strip_log_emoji(rest, REOPEN_LOG_EMOJI) {
         return parse_managed_task_log_label(after_emoji)
             .filter(|kind| *kind == ManagedTaskLogKind::Reopen);
+    }
+    if let Some(after_emoji) = strip_log_emoji(rest, AGENT_LOG_EMOJI) {
+        return parse_managed_task_log_label(after_emoji)
+            .filter(|kind| *kind == ManagedTaskLogKind::Agent);
     }
     parse_managed_task_log_label(rest)
 }

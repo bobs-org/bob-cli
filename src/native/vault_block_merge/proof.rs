@@ -399,6 +399,9 @@ fn check_lines(
     let result = Lines::of(merged, &skip[3]);
 
     let mut proposed = [Lines::default(), Lines::default()];
+    for &node in &weave.stood_for {
+        proposed[OTHER].add(weave.sides[OTHER].node(node));
+    }
     let mut kept = Lines::default();
     let mut revived = HashSet::new();
     for held in &weave.held {

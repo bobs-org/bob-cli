@@ -1,0 +1,45 @@
+Both sides change the task's status and the local side also logs a run and a work entry.
+@@ base
+## Tasks
+
+- [/] #task Ship the export [created::2026-12-02] ^ship
+	- A note
+- [/] #task Paint the gate [created::2026-12-04] ^paint-gate
+	- Two coats
+@@ local
+## Tasks
+
+- [x] #task Ship the export [created::2026-12-02] [completion::2026-12-21] ^ship
+	- A note
+	- 🛠️ **WORK LOG**
+		- *2026-12-21 10:05* — Finished it
+	- 🤖 **AGENT LOG**
+		- *2026-12-21 10:00* — ✕ Failed · [[agents/2026/demo-2|demo-2]] · Tests failed.
+			- **Run:** Plan · 41m · stopped at 2/4
+			```sase
+			#plan
+			```
+- [/] #task Paint the gate [created::2026-12-04] ^paint-gate
+	- Two coats
+@@ remote
+## Tasks
+
+- [-] #task Ship the export [created::2026-12-02] [cancelled::2026-12-21] ^ship
+	- A note
+- [/] #task Paint the gate [created::2026-12-04] ^paint-gate
+	- Two coats
+@@ merged
+## Tasks
+
+- [-] #task Ship the export [created::2026-12-02] [cancelled::2026-12-21] ^ship
+	- A note
+	- 🤖 **AGENT LOG**
+		- *2026-12-21 10:00* — ✕ Failed · [[agents/2026/demo-2|demo-2]] · Tests failed.
+			- **Run:** Plan · 41m · stopped at 2/4
+			```sase
+			#plan
+			```
+- [/] #task Paint the gate [created::2026-12-04] ^paint-gate
+	- Two coats
+@@ set aside
+local Edit Task "Ship the export" ^ship

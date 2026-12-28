@@ -2218,6 +2218,187 @@
           }
         ]
       }
+    },
+    {
+      "id": "TA45",
+      "title": "an Agent Log entry, its details, and its inert SASE block",
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- 🤖 **AGENT LOG**",
+        "\t\t- *2026-12-28 13:08* — ✓ Done · [[agents/2026/demo-1|demo-1]] · CSV keeps the dates.",
+        "\t\t\t- **Check:** Open the two samples.",
+        "\t\t\t```sase",
+        "\t\t\t- [ ] #task Trap TODO: this #agent ^trap",
+        "\t\t\t```",
+        "\t\t- typed by hand"
+      ],
+      "expect": {
+        "rows": [
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "log-header",
+            "kind": "agent",
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 3,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "log-entry",
+            "kind": "agent",
+            "origin": null,
+            "depth": 2
+          },
+          {
+            "line": 4,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "log-entry",
+            "kind": "agent",
+            "origin": null,
+            "depth": 3
+          },
+          {
+            "line": 8,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "log-entry",
+            "kind": "agent",
+            "origin": null,
+            "depth": 2
+          }
+        ]
+      }
+    },
+    {
+      "id": "TA46",
+      "title": "the task's own SASE block beside a logged one",
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t```sase",
+        "\t#plan",
+        "\t```",
+        "\t- 🛠️ **WORK LOG**",
+        "\t\t- *2026-12-28 13:00* — Started",
+        "\t- 🤖 **AGENT LOG**",
+        "\t\t- *2026-12-28 13:08* — ✓ Done · [[agents/2026/demo-1|demo-1]] · CSV keeps the dates.",
+        "\t\t\t- **Check:** Open the two samples.",
+        "\t\t\t```sase",
+        "\t\t\t- [ ] #task Trap TODO: this #agent ^trap",
+        "\t\t\t```"
+      ],
+      "expect": {
+        "rows": [
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "sase-block",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 5,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "log-header",
+            "kind": "work",
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 6,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "log-entry",
+            "kind": "work",
+            "origin": null,
+            "depth": 2
+          },
+          {
+            "line": 7,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "log-header",
+            "kind": "agent",
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 8,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "log-entry",
+            "kind": "agent",
+            "origin": null,
+            "depth": 2
+          },
+          {
+            "line": 9,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "log-entry",
+            "kind": "agent",
+            "origin": null,
+            "depth": 3
+          }
+        ]
+      }
+    },
+    {
+      "id": "TA47",
+      "title": "Agent Log spellings and near misses",
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- **Agent log:**",
+        "\t- 🤖 AGENT LOG",
+        "\t- 🛠️ **AGENT LOG**",
+        "\t- 🤖 **AGENT LOG** today"
+      ],
+      "expect": {
+        "rows": [
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "log-header",
+            "kind": "agent",
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 3,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 4,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 5,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          }
+        ]
+      }
     }
   ]
 }

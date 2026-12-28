@@ -9475,13 +9475,14 @@ subtree together. It stops at the first drawer even when a drifted note or
 pinned Gmail wire appears later. A loose note with a child therefore stays
 above a drawer.
 When the selected task already has a direct-child Schedule Log, Work Log,
-Rotten Log, or Reopen Log, the complete new child — including any authored
+Rotten Log, Reopen Log, or Agent Log, the complete new child — including any authored
 children, clipboard children, or a `%p<N>`-generated Schedule Log nested
 under that child — is inserted in the authored slot before the earliest of
 those trailing logs. A Schedule Log is the `🗓️ **SCHEDULE LOG**` child that
 records schedule changes; a Work Log is the `🛠️ **WORK LOG**` child that
 records work summaries; a Rotten Log is the `🥀 **ROTTEN LOG**` child that
-records keep history; a Reopen Log records a reopened task. Nested or
+records keep history; a Reopen Log records a reopened task; an
+[Agent Log](task-anatomy.md#agent-log) records finished agent runs. Nested or
 lookalike log markers do not move the insertion point. With no leading child,
 the authored slot is before the first child or at the end of an empty block.
 
@@ -9708,7 +9709,7 @@ writes
 ```
 
 Plain notes land in the authored zone in draft order, before the first drawer
-or trailing Schedule, Work, Rotten, or Reopen Log. Drawer bullets naming an
+or trailing Schedule, Work, Rotten, Reopen, or Agent Log. Drawer bullets naming an
 existing drawer append at that drawer's end; naming a missing drawer creates
 it at the drawer slot, before the first trailing log. `NOTES` comes first
 among all drawers. New task blocks are canonicalized at creation; capture on
@@ -14618,7 +14619,7 @@ counts the rest), the link line's `ledger_notes`, and a human
 lines use the clean description, bullets the body after the list marker, other
 lines the line without indentation), relative `depth`, `kind` (`bullet`,
 `task`, `text`, `code`, or `log_marker`), `status_symbol` on task lines, and a
-`work`/`schedule`/`rotten` `log` tag on managed log markers and their subtrees.
+`work`/`schedule`/`rotten`/`reopen`/`agent` `log` tag on managed log markers and their subtrees.
 Requirement rows add the same optional `req: {depth, state}` object as
 capture preview block lines (`depth` is the recognizer depth; `state` is
 `pending` / `met` / `moot` / `dropped` / `carried` / `excluded`), plus

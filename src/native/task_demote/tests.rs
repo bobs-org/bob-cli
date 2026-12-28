@@ -281,7 +281,7 @@ fn every_documented_refusal_has_a_vector() {
         .flat_map(|row| row.split(" | ").next().unwrap_or("").split('`'))
         .filter(|part| part.starts_with("demote_"))
         .collect();
-    assert_eq!(codes.len(), 27, "{codes:?}");
+    assert_eq!(codes.len(), 28, "{codes:?}");
     for code in codes {
         assert!(vectors.contains(&format!("\"code\": \"{code}\"")), "{code}");
     }

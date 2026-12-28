@@ -311,6 +311,6 @@ Three older names have nothing to do with this feature:
 The fixtures in `tests/fixtures/task_todos/` are authoritative, and a Rust test
 runs every case:
 
-- `vectors.json` (`TT1`–`TT40`) pins markers, scope, exclusions, spans, and counts.
+- `vectors.json` (`TT1`–`TT42`) pins markers, scope, exclusions, spans, and counts.
 - `card.json` (`TC1`–`TC25`) pins the [card wording](#wording).
 - `arming.json` (`TR1`–`TR28`) pins which writes newly arm a task.

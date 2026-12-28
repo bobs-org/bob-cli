@@ -2012,7 +2012,8 @@ fn count_log_blocks(blocks: &[Block], counts: &mut (u64, u64, u64)) {
                             ManagedTaskLogKind::Schedule => counts.0 += entries,
                             ManagedTaskLogKind::Work => counts.1 += entries,
                             ManagedTaskLogKind::Rotten => counts.2 += entries,
-                            ManagedTaskLogKind::Reopen => {}
+                            ManagedTaskLogKind::Reopen
+                            | ManagedTaskLogKind::Agent => {}
                         }
                     }
                     count_log_blocks(&item.children, counts);

@@ -339,6 +339,21 @@ fn parses_direct_children_and_all_four_log_kinds() {
 }
 
 #[test]
+fn an_agent_log_offers_no_phrases() {
+    let text = concat!(
+        "- [ ] First ^first\n",
+        "  - 🛠️ **WORK LOG**\n",
+        "    - *2026-12-28 09:00* — my own words\n",
+        "  - 🤖 **AGENT LOG**\n",
+        "    - *2026-12-28 13:08* — ✓ Done · [[agents/2026/demo-1|demo-1]] · its words\n",
+        "      - **Check:** Open the samples.\n",
+    );
+    let scan = parse::scan_note(text, None);
+    let keys: Vec<_> = scan.uses.iter().map(|entry| &entry.key).collect();
+    assert_eq!(keys, ["my own words"]);
+}
+
+#[test]
 fn a_log_ends_at_the_next_item_no_deeper_than_its_marker() {
     let text = concat!(
         "- [ ] First ^first\n",

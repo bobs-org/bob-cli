@@ -698,6 +698,81 @@
         "indent": "\t",
         "line": 5
       }
+    },
+    {
+      "id": "RL110",
+      "title": "a new log lands before the Agent Log",
+      "kind": "log",
+      "source_lines": [
+        "- [/] #task A ^a",
+        "\t- a note",
+        "\t- 🤖 **AGENT LOG**",
+        "\t\t- *2026-12-28 13:08* — ✓ Done · [[agents/2026/demo-1|demo-1]] · CSV keeps the dates.",
+        "\t\t\t- **Check:** Open the two samples.",
+        "\t\t\t```sase",
+        "\t\t\t- [ ] #task Trap TODO: this #agent ^trap",
+        "\t\t\t```"
+      ],
+      "task": 1,
+      "expect": {
+        "indent": "\t",
+        "line": 3
+      }
+    },
+    {
+      "id": "RL111",
+      "title": "a new Agent Log lands after every other log",
+      "kind": "agent-log",
+      "source_lines": [
+        "- [/] #task A ^a",
+        "\t- a note",
+        "\t- 🛠️ **WORK LOG**",
+        "\t\t- *2026-12-28 09:00* — Started"
+      ],
+      "task": 1,
+      "expect": {
+        "indent": "\t",
+        "line": 5
+      }
+    },
+    {
+      "id": "RL112",
+      "title": "a new drawer lands before the Agent Log",
+      "kind": "drawer",
+      "source_lines": [
+        "- [/] #task A ^a",
+        "\t- a note",
+        "\t- 🤖 **AGENT LOG**",
+        "\t\t- *2026-12-28 13:08* — ✓ Done · [[agents/2026/demo-1|demo-1]] · CSV keeps the dates.",
+        "\t\t\t- **Check:** Open the two samples.",
+        "\t\t\t```sase",
+        "\t\t\t- [ ] #task Trap TODO: this #agent ^trap",
+        "\t\t\t```"
+      ],
+      "task": 1,
+      "expect": {
+        "indent": "\t",
+        "line": 3
+      }
+    },
+    {
+      "id": "RL113",
+      "title": "a first SASE block lands above a logged one",
+      "kind": "sase-block",
+      "source_lines": [
+        "- [/] #task A ^a",
+        "\t- 🤖 **AGENT LOG**",
+        "\t\t- *2026-12-28 13:08* — ✓ Done · [[agents/2026/demo-1|demo-1]] · CSV keeps the dates.",
+        "\t\t\t- **Check:** Open the two samples.",
+        "\t\t\t```sase",
+        "\t\t\t- [ ] #task Trap TODO: this #agent ^trap",
+        "\t\t\t```"
+      ],
+      "task": 1,
+      "expect": {
+        "indent": "\t",
+        "line": 2
+      }
     }
   ],
   "violations": [
@@ -1006,6 +1081,46 @@
         "\t- [ ] A requirement",
         "\t- **Notes**",
         "\t\t- An authored note"
+      ],
+      "task": 1,
+      "expect": []
+    },
+    {
+      "id": "RL114",
+      "title": "a log below the Agent Log is out of zone",
+      "source_lines": [
+        "- [/] #task A ^a",
+        "\t- 🤖 **AGENT LOG**",
+        "\t\t- *2026-12-28 13:08* — ✓ Done · [[agents/2026/demo-1|demo-1]] · CSV keeps the dates.",
+        "\t\t\t- **Check:** Open the two samples.",
+        "\t\t\t```sase",
+        "\t\t\t- [ ] #task Trap TODO: this #agent ^trap",
+        "\t\t\t```",
+        "\t- 🛠️ **WORK LOG**",
+        "\t\t- *2026-12-28 09:00* — Started"
+      ],
+      "task": 1,
+      "expect": [
+        {
+          "line": 8,
+          "kind": "out-of-zone"
+        }
+      ]
+    },
+    {
+      "id": "RL115",
+      "title": "a logged SASE block is not out of zone",
+      "source_lines": [
+        "- [/] #task A ^a",
+        "\t- [ ] a requirement",
+        "\t- 🛠️ **WORK LOG**",
+        "\t\t- *2026-12-28 09:00* — Started",
+        "\t- 🤖 **AGENT LOG**",
+        "\t\t- *2026-12-28 13:08* — ✓ Done · [[agents/2026/demo-1|demo-1]] · CSV keeps the dates.",
+        "\t\t\t- **Check:** Open the two samples.",
+        "\t\t\t```sase",
+        "\t\t\t- [ ] #task Trap TODO: this #agent ^trap",
+        "\t\t\t```"
       ],
       "task": 1,
       "expect": []
@@ -1936,6 +2051,57 @@
         "notes_filed": 0,
         "notes_created": false
       }
+    },
+    {
+      "id": "RL116",
+      "title": "the Agent Log moves last with its details and blocks",
+      "source_lines": [
+        "- [/] #task A ^a",
+        "\t- 🤖 **AGENT LOG**",
+        "\t\t- *2026-12-28 13:08* — ✓ Done · [[agents/2026/demo-1|demo-1]] · CSV keeps the dates.",
+        "\t\t\t- **Check:** Open the two samples.",
+        "\t\t\t```sase",
+        "\t\t\t- [ ] #task Trap TODO: this #agent ^trap",
+        "\t\t\t```",
+        "\t- a note",
+        "\t- 🛠️ **WORK LOG**",
+        "\t\t- *2026-12-28 09:00* — Started"
+      ],
+      "task": 1,
+      "expect": {
+        "lines": [
+          "- [/] #task A ^a",
+          "\t- a note",
+          "\t- 🛠️ **WORK LOG**",
+          "\t\t- *2026-12-28 09:00* — Started",
+          "\t- 🤖 **AGENT LOG**",
+          "\t\t- *2026-12-28 13:08* — ✓ Done · [[agents/2026/demo-1|demo-1]] · CSV keeps the dates.",
+          "\t\t\t- **Check:** Open the two samples.",
+          "\t\t\t```sase",
+          "\t\t\t- [ ] #task Trap TODO: this #agent ^trap",
+          "\t\t\t```"
+        ],
+        "moves": 1,
+        "notes_filed": 0,
+        "notes_created": false
+      }
+    },
+    {
+      "id": "RL117",
+      "title": "an Agent Log below the other logs is already tidy",
+      "source_lines": [
+        "- [/] #task A ^a",
+        "\t- 🛠️ **WORK LOG**",
+        "\t\t- *2026-12-28 09:00* — Started",
+        "\t- 🤖 **AGENT LOG**",
+        "\t\t- *2026-12-28 13:08* — ✓ Done · [[agents/2026/demo-1|demo-1]] · CSV keeps the dates.",
+        "\t\t\t- **Check:** Open the two samples.",
+        "\t\t\t```sase",
+        "\t\t\t- [ ] #task Trap TODO: this #agent ^trap",
+        "\t\t\t```"
+      ],
+      "task": 1,
+      "expect": null
     }
   ],
   "note_homes": [

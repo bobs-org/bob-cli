@@ -1400,6 +1400,41 @@
           {"line": 5, "owner": null, "is_req": false}
         ]
       }
+    },
+    {
+      "id": "RQ32",
+      "title": "checkboxes in an Agent Log entry and in its SASE block are not reqs",
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- [ ] Real req",
+        "\t- 🤖 **AGENT LOG**",
+        "\t\t- *2026-12-28 13:08* — ✓ Done · [[agents/2026/demo-1|demo-1]] · CSV keeps the dates.",
+        "\t\t\t```sase",
+        "\t\t\t- [ ] fake req",
+        "\t\t\t```",
+        "\t\t\t- [ ] my remark"
+      ],
+      "expect": {
+        "nodes": [
+          {
+            "line": 2,
+            "depth": 1,
+            "parent": null,
+            "owner": 1,
+            "mark": "open",
+            "state": "pending",
+            "text": "Real req",
+            "anchor": null,
+            "path": "1",
+            "subtree_end": 2,
+            "notes": []
+          }
+        ],
+        "probes": [
+          {"line": 6, "owner": null, "is_req": false},
+          {"line": 8, "owner": null, "is_req": false}
+        ]
+      }
     }
   ]
 }

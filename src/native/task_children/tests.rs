@@ -125,6 +125,7 @@ fn only_link_only_mail_bullets_are_managed_wires() {
     assert!(TaskChildKind::Wire.is_managed());
     assert!(TaskChildKind::Warning(WarningKind::Agent).is_managed());
     assert!(TaskChildKind::ManagedLog(ManagedLogKind::Reopen).is_managed());
+    assert!(TaskChildKind::ManagedLog(ManagedLogKind::Agent).is_managed());
 }
 
 #[test]

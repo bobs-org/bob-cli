@@ -122,6 +122,9 @@ fn recognizes_plugin_compatible_managed_log_markers() {
         ("\t+ **Reopen log:**", ManagedTaskLogKind::Reopen),
         ("  1. **Reopen log**", ManagedTaskLogKind::Reopen),
         ("2) 📬 **Reopen log**", ManagedTaskLogKind::Reopen),
+        ("\t- 🤖 **AGENT LOG**", ManagedTaskLogKind::Agent),
+        ("  * **AGENT LOG**", ManagedTaskLogKind::Agent),
+        ("\t+ 🤖 **Agent log:**", ManagedTaskLogKind::Agent),
     ];
     for (line, kind) in accepted {
         assert_eq!(parse_managed_task_log_marker(line), Some(kind), "{line}");

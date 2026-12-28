@@ -1,0 +1,86 @@
+Each side logs its own run on one task, and on another one side opens a Work Log and the other an Agent Log.
+@@ base
+## Tasks
+
+- [/] #task Ship the export [created::2026-12-02] ^ship
+	- 🤖 **AGENT LOG**
+		- *2026-12-20 09:00* — ✓ Done · [[agents/2026/demo-1|demo-1]] · Compared both formats.
+			- **Run:** Research · 24m
+			```sase
+			#research_swarm Compare both formats.
+			```
+- [/] #task Paint the gate [created::2026-12-04] ^paint-gate
+	- Two coats
+@@ local
+## Tasks
+
+- [/] #task Ship the export [created::2026-12-02] ^ship
+	- 🤖 **AGENT LOG**
+		- *2026-12-21 10:00* — ✕ Failed · [[agents/2026/demo-2|demo-2]] · Tests failed.
+			- **Run:** Plan · 41m · stopped at 2/4
+			```sase
+			#plan
+			```
+		- *2026-12-20 09:00* — ✓ Done · [[agents/2026/demo-1|demo-1]] · Compared both formats.
+			- **Run:** Research · 24m
+			```sase
+			#research_swarm Compare both formats.
+			```
+- [/] #task Paint the gate [created::2026-12-04] ^paint-gate
+	- Two coats
+	- 🤖 **AGENT LOG**
+		- *2026-12-22 10:00* — ✓ Done · [[agents/2026/demo-4|demo-4]] · Tests pass.
+			- **Run:** Plan · 41m
+			```sase
+			#plan
+			```
+@@ remote
+## Tasks
+
+- [/] #task Ship the export [created::2026-12-02] ^ship
+	- 🤖 **AGENT LOG**
+		- *2026-12-22 10:00* — ✓ Done · [[agents/2026/demo-3|demo-3]] · Tests pass.
+			- **Run:** Plan · 41m
+			```sase
+			#plan
+			```
+		- *2026-12-20 09:00* — ✓ Done · [[agents/2026/demo-1|demo-1]] · Compared both formats.
+			- **Run:** Research · 24m
+			```sase
+			#research_swarm Compare both formats.
+			```
+- [/] #task Paint the gate [created::2026-12-04] ^paint-gate
+	- Two coats
+	- 🛠️ **WORK LOG**
+		- *2026-12-23 08:00* — Primed the wood
+@@ merged
+## Tasks
+
+- [/] #task Ship the export [created::2026-12-02] ^ship
+	- 🤖 **AGENT LOG**
+		- *2026-12-22 10:00* — ✓ Done · [[agents/2026/demo-3|demo-3]] · Tests pass.
+			- **Run:** Plan · 41m
+			```sase
+			#plan
+			```
+		- *2026-12-21 10:00* — ✕ Failed · [[agents/2026/demo-2|demo-2]] · Tests failed.
+			- **Run:** Plan · 41m · stopped at 2/4
+			```sase
+			#plan
+			```
+		- *2026-12-20 09:00* — ✓ Done · [[agents/2026/demo-1|demo-1]] · Compared both formats.
+			- **Run:** Research · 24m
+			```sase
+			#research_swarm Compare both formats.
+			```
+- [/] #task Paint the gate [created::2026-12-04] ^paint-gate
+	- Two coats
+	- 🛠️ **WORK LOG**
+		- *2026-12-23 08:00* — Primed the wood
+	- 🤖 **AGENT LOG**
+		- *2026-12-22 10:00* — ✓ Done · [[agents/2026/demo-4|demo-4]] · Tests pass.
+			- **Run:** Plan · 41m
+			```sase
+			#plan
+			```
+@@ set aside

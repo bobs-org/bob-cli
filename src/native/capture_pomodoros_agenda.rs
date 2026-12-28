@@ -75,7 +75,7 @@ pub(crate) enum AgendaResolution {
     Unreadable,
 }
 
-/// `work`, `schedule`, or `rotten` log tag on a display line.
+/// `work`, `schedule`, `rotten`, `reopen`, or `agent` log tag on a display line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum AgendaLog {
@@ -83,6 +83,7 @@ pub(crate) enum AgendaLog {
     Schedule,
     Rotten,
     Reopen,
+    Agent,
 }
 
 impl AgendaLog {
@@ -92,6 +93,7 @@ impl AgendaLog {
             ManagedTaskLogKind::Schedule => Self::Schedule,
             ManagedTaskLogKind::Rotten => Self::Rotten,
             ManagedTaskLogKind::Reopen => Self::Reopen,
+            ManagedTaskLogKind::Agent => Self::Agent,
         }
     }
 }

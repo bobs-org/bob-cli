@@ -50,6 +50,7 @@ A count of zero and an empty list are left out.
 | DM32–DM35 | Another note |
 | DM36–DM66 | Refusals, and links that are none |
 | DM67 | Generated mentions follow the new owner |
+| DM68 | The Agent Log refusal |
 
 A row's words are never made up: each expectation was read against the contract
 before it was pinned.

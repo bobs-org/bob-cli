@@ -27,7 +27,7 @@ pub(super) fn bare(line: &str) -> &str {
 }
 
 /// Undo a final newline the edit added to a note that had none.
-pub(super) fn restore_final_newline(original: &str, updated: String) -> String {
+pub(crate) fn restore_final_newline(original: &str, updated: String) -> String {
     if original.is_empty() || original.ends_with('\n') {
         return updated;
     }
@@ -58,7 +58,7 @@ pub(super) fn rebase_indent(
 /// Insert whole physical lines at byte `offset` (a line start, or the end of
 /// the note). A note that does not end in a newline gains one before the
 /// insertion, so the lines never join.
-pub(super) fn insert_lines(
+pub(crate) fn insert_lines(
     contents: &str,
     offset: usize,
     lines: &[String],

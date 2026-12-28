@@ -10,7 +10,8 @@
 //! 5. **Reqs** — each req moves with its whole subtree.
 //! 6. **Authored** — loose notes and nested `#task` subtasks, authored order.
 //! 7. **Drawers** — `NOTES` first, then the others in authored order.
-//! 8. **Logs** — SCHEDULE, WORK, ROTTEN, REOPEN, in their existing relative order.
+//! 8. **Logs** — SCHEDULE, WORK, ROTTEN, REOPEN, in their existing relative
+//!    order, then the Agent Log, which is always last.
 //!
 //! The answer is never a loose note: the first-req scoop leaves it in place.
 //!
@@ -69,6 +70,7 @@ mod writers;
 mod tests;
 
 pub(crate) use answer::{insert_answer, replace_answer};
+pub(crate) use edit::{insert_lines, restore_final_newline};
 // The public surface later epic phases import; nothing outside the module
 // names every type yet.
 #[allow(unused_imports)]
@@ -134,8 +136,10 @@ pub(crate) enum ChildKind {
     Drawer,
     /// A new `NOTES` header: first among the drawers.
     NotesDrawer,
-    /// A new managed log: the end of the block.
+    /// A new managed log: before an Agent Log, else the end of the block.
     Log,
+    /// A new Agent Log: the end of the block.
+    AgentLog,
 }
 
 impl ChildKind {
@@ -151,6 +155,7 @@ impl ChildKind {
             Self::Drawer => "drawer",
             Self::NotesDrawer => "notes-drawer",
             Self::Log => "log",
+            Self::AgentLog => "agent-log",
         }
     }
 
@@ -167,6 +172,7 @@ impl ChildKind {
             Self::Drawer,
             Self::NotesDrawer,
             Self::Log,
+            Self::AgentLog,
         ]
         .into_iter()
         .find(|kind| kind.name() == name)
@@ -213,6 +219,10 @@ impl BlockChild {
     /// or a warning row.
     fn keeps_its_slot(&self) -> bool {
         matches!(self.kind, TaskChildKind::Wire | TaskChildKind::Warning(_))
+    }
+
+    fn is_agent_log(&self) -> bool {
+        self.kind == TaskChildKind::ManagedLog(ManagedLogKind::Agent)
     }
 
     pub(crate) fn is_notes_drawer(&self) -> bool {
@@ -458,7 +468,12 @@ fn slot_line(
         ChildKind::NotesDrawer => block
             .first_in(Zone::Drawers)
             .map_or_else(tail, |drawer| drawer.line),
-        ChildKind::Log => block.last_line + 1,
+        ChildKind::Log => block
+            .children
+            .iter()
+            .find(|child| child.is_agent_log())
+            .map_or(block.last_line + 1, |log| log.line),
+        ChildKind::AgentLog => block.last_line + 1,
     }
 }
 
@@ -636,7 +651,7 @@ pub(crate) struct Violation {
 }
 
 /// Sort key of a child: its zone rank, plus a sub-rank that puts `NOTES`
-/// first among drawers on every task.
+/// first among drawers on every task and the Agent Log last among logs.
 fn sort_key(child: &BlockChild) -> (u8, u8) {
     let rank = match child.zone {
         Zone::CancelLog => 0,
@@ -648,7 +663,10 @@ fn sort_key(child: &BlockChild) -> (u8, u8) {
         Zone::Drawers => 6,
         Zone::Logs => 7,
     };
-    let sub = u8::from(child.zone == Zone::Drawers && !child.is_notes_drawer());
+    let sub = u8::from(match child.zone {
+        Zone::Drawers => !child.is_notes_drawer(),
+        _ => child.is_agent_log(),
+    });
     (rank, sub)
 }
 

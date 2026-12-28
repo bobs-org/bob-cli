@@ -374,6 +374,7 @@ fn log_kind_name(kind: ManagedLogKind) -> &'static str {
         ManagedLogKind::Work => "work",
         ManagedLogKind::Rotten => "rotten",
         ManagedLogKind::Reopen => "reopen",
+        ManagedLogKind::Agent => "agent",
     }
 }
 

@@ -338,7 +338,7 @@ link, ↻ repair, and ⚠ warning.
 Each case carries `{id, title, input, expect}` where `input` holds
 `{files, owner, selection, today, settings}` plus an optional
 `now: "YYYY-MM-DDTHH:MM"`, the gesture's birth minute (absent means no
-minute, so SP1–SP69 and SP76–SP90 are date-only), and `expect` holds either
+minute, so SP1–SP69 and SP76–SP93 are date-only), and `expect` holds either
 `{ok: true, files, tasks, cursor, notice}` or `{ok: false, code, message}`.
 A carried requirement's task adds `req_depth` and `moves`, and cases from
 SP32 on also pin `stubs` and `placement`. `renamed_block_ids` holds the
@@ -437,3 +437,6 @@ bob-plugins copies the file byte-for-byte; bob-cli is authoritative.
 | SP88 | A repeated ID on rows that stay does not stop a split |
 | SP89 | An `^anchor` before inline fields is checked like any other |
 | SP90 | An ID inside a fence of the root note is not in use there |
+| SP91 | Managed AGENT LOG refused as `split_managed_line` |
+| SP92 | A detail of an AGENT LOG entry refused as `split_not_splittable` |
+| SP93 | Count splits notes and leaves the AGENT LOG subtree on the owner |

@@ -373,6 +373,7 @@ fn zones_name_every_task_child_kind() {
         ("\t- 🗓️ **SCHEDULE LOG**", Zone::Logs),
         ("\t- 🥀 **ROTTEN LOG**", Zone::Logs),
         ("\t- 📬 **REOPEN LOG**", Zone::Logs),
+        ("\t- 🤖 **AGENT LOG**", Zone::Logs),
         (
             "\t- [[mail/2026/thread.md|✉️ Reply thread]]",
             Zone::Authored,

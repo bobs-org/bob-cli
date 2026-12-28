@@ -2,7 +2,7 @@
 
 `vectors.json` is the single source of truth for the task-anatomy role model
 in bob-cli (`src/native/task_anatomy.rs`, contract `docs/task-anatomy.md`).
-Its cases are `TA1`–`TA44`, covering:
+Its cases are `TA1`–`TA47`, covering:
 
 - every role in the anatomy table (`subtask`, `req`, `sase-block`,
   `drawer`, `answer`, `note`, `checklist`, `link` kinds, `wire`, `warning` kinds,
@@ -33,6 +33,9 @@ Its cases are `TA1`–`TA44`, covering:
 - Bob's three warning rows with a detail (`TA41`), the same text deeper in the
   block and in a fence (`TA42`), a nested task's own warning (`TA43`), and
   near misses (`TA44`);
+- an Agent Log entry with details and an inert logged `sase` block (`TA45`),
+  the same beside the task's own block (`TA46`), and its header's spellings
+  and near misses (`TA47`);
 - a `^prj` note with a `## Notes` section;
 - an Event Task with description bullets;
 - nested log rows;

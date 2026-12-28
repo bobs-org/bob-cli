@@ -28,6 +28,7 @@ pub(crate) enum ManagedLogKind {
     Rotten,
     Cancel,
     Reopen,
+    Agent,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -151,6 +152,7 @@ pub(crate) fn classify_task_child_with_filter_and_gmail_folder(
             ManagedTaskLogKind::Work => ManagedLogKind::Work,
             ManagedTaskLogKind::Rotten => ManagedLogKind::Rotten,
             ManagedTaskLogKind::Reopen => ManagedLogKind::Reopen,
+            ManagedTaskLogKind::Agent => ManagedLogKind::Agent,
         });
     }
 

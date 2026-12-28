@@ -240,6 +240,11 @@ fn agent_work(source: &Source<'_>) -> Option<Refusal> {
     }) {
         return refusal("demote_work_log", format!("^{id} has a Work Log"));
     }
+    if has_child(source, |kind| {
+        *kind == TaskChildKind::ManagedLog(ManagedLogKind::Agent)
+    }) {
+        return refusal("demote_agent_log", format!("^{id} has an Agent Log"));
+    }
     None
 }
 

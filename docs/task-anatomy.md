@@ -49,6 +49,7 @@ role. The vector strings are `role` / `kind`:
 | `log-header`/`work` | `🛠️ **WORK LOG**` | wrench | log-header |
 | `log-header`/`rotten` | `🥀 **ROTTEN LOG**` (also emoji-less, legacy case) | wilted stem | log-header |
 | `log-header`/`reopen` | `📬 **REOPEN LOG**` | reopen loop ↺ | log-header |
+| `log-header`/`agent` | `🤖 **AGENT LOG**` ([the Agent Log](#agent-log)) | line-drawn robot | log-header |
 | `log-entry`/`<log kind>` | every row anywhere in a log subtree | one vertical timeline tick | log-entry (faintest) |
 
 `link` rows also carry `origin`: `authored` (DEPENDS ON, LINKS), `generated`
@@ -165,6 +166,64 @@ its slot, split and Ctrl+] refuse it, merge and a repeating task's next
 occurrence leave it on its own task, and agent requests and TODO counts leave
 it out. Promotion to a project turns it into a `## Notes` bullet.
 
+### The Agent Log {#agent-log}
+
+A task's finished agent runs live in one log, newest first, with one entry per
+agent:
+
+````markdown
+- [/] #task Pick an export format ^export
+	- 🤖 **AGENT LOG**
+		- *2026-12-28 14:25* — ✕ Failed · [[agents/2026/demo-2|demo-2]] · Tests failed in phase 2
+			- **Run:** Plan · 41m · stopped at 2/4
+			```sase
+			#plan
+			```
+		- *2026-12-28 13:08* — ✓ Done · [[agents/2026/demo-1|demo-1]] · CSV keeps the dates.
+			- **Check:** Open the two samples in the report.
+			- **Evidence:** [Report ↗](https://example.org/report)
+			- **Run:** Research · 24m
+			```sase
+			#research_swarm Compare both export formats.
+			```
+````
+
+| Part | When it is there |
+| --- | --- |
+| Stamp, result, link to the [agent note](agents.md), one-line summary | Always. A run without a summary shows its reason, or nothing |
+| `**Check:**` | The run said what to check |
+| `**Evidence:**` | The run gave some. Items are joined by ` · `, each with its link if it has one |
+| `**Run:**` | What is known of the mode, the duration, and, for a run that failed or was stopped, its last progress |
+| `**Missed:**` | The run returned without some of your edits |
+| The `sase` block | The run had a recipe. It keeps its machine. `Recipe not saved` stands here if Bob knows that the block on the task is not the one that ran |
+
+The result is `✓ Done`, `◐ Partial`, `⊘ Declined`, `✕ Failed`, or `⊘ Stopped`.
+What an agent wrote is [inert](agents.md#inert-text) and stays on one line.
+
+A line under the header is an entry if it is
+`*YYYY-MM-DD HH:MM* — RESULT · [[agents/…|NAME]]`, then nothing or
+` · SUMMARY`. Bob skips every other line there, such as one you typed, and
+never changes it.
+
+**An entry is history.** Its `sase` block is never the task's recipe, does not
+count as a second one, and cannot make the recipe invalid. Nothing in the log
+is a task, a requirement, a [TODO](task-todos.md), or a tag, and its links do
+not make the task an agent's.
+
+| Operation | The Agent Log |
+| --- | --- |
+| [Tidy](task-requirements.md#32-violations-and-tidy) | Goes below every other log |
+| [Move](task-move.md), [archive, and restore](task-archive.md) | Travels byte for byte |
+| [Split](task-split.md) | Is never offered and stays on the original task |
+| [Merge](task-merge.md) | Stays on the source task |
+| [Demotion](task-demote.md) | Refuses with `demote_agent_log` |
+| [A repeating task's next occurrence](recurring-tasks.md) | Stays with the closed occurrence |
+| [Agent requests](agents.md#requests) | Is left out of the snapshot |
+| [Log phrases](log-recall.md) | Are never taken from it |
+| [Vault sync](vault-git-sync.md) | Keeps the entries of both sides, and one entry per agent |
+
+No command writes entries yet. Bob reads the format wherever it finds it.
+
 The registry is closed. A row the classifier does not recognize is a note,
 so its dot stays honest. A new managed row needs a registry entry, shared
 vectors, and a mark before any writer emits it.
@@ -189,7 +248,7 @@ is authoritative. Summarized:
 7. **Drawers.** Notes first on every task, then the other drawers in
    authored order.
 8. **Logs.** SCHEDULE, WORK, ROTTEN, REOPEN, in their existing relative
-   order.
+   order, then the [Agent Log](#agent-log), always last.
 
 Notes have one home per task shape ([task requirements §3](task-requirements.md#3-task-block-layout-and-the-notes-drawer)):
 

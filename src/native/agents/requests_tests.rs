@@ -2394,3 +2394,38 @@ fn attachment_export_rejects_symlinks_outside_the_vault_or_clip_folder() {
         assert_eq!(error.code, "attachment_not_found");
     }
 }
+
+/// What a run said stays out of the next request: an agent reads the snapshot
+/// as instructions.
+#[test]
+fn an_agent_log_never_reaches_the_request() {
+    let draft = "- [/] #task Ship the export #agent ^ship\n\
+                 \t```sase @apollo\n\t#plan the next step\n\t```\n\
+                 \t- A note of mine\n";
+    let bare = "- [/] #task Ship the export #agent ^ship\n\t- A note of mine\n";
+    let log = "\t- 🤖 **AGENT LOG**\n\
+               \t\t- *2026-12-28 13:08* — ✓ Done · [[agents/2026/demo-1|demo-1]] · secret summary ![[secret.png]]\n\
+               \t\t\t- **Check:** secret check\n\
+               \t\t\t- **Evidence:** [secret evidence ↗](https://example.org/secret)\n\
+               \t\t\t```sase @mac\n\t\t\tsecret recipe\n\t\t\t- [ ] secret step\n\t\t\t```\n";
+    for (contents, state) in [(draft, "present"), (bare, "absent")] {
+        let vault = Fixture::new();
+        vault.write("work.md", contents);
+        let before = vault.one("work:ship");
+        vault.write("work.md", &format!("{contents}{log}"));
+        let after = vault.one("work:ship");
+        assert_eq!(after.sase_block.state, state);
+        assert_eq!(after.eligible, before.eligible);
+        assert_eq!(after.blocked_reason, before.blocked_reason);
+        let [before, after] = [before, after].map(|request| {
+            let mut request = serde_json::to_value(&request).unwrap();
+            // These name the note's bytes, which did change.
+            for key in ["digest", "intent_digest", "note_revision"] {
+                request.as_object_mut().unwrap().remove(key);
+            }
+            request
+        });
+        assert!(!after.to_string().contains("secret"), "{after:#}");
+        assert_eq!(after, before);
+    }
+}

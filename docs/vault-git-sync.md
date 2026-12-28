@@ -123,6 +123,10 @@ with its children, a list item, a heading, a property, a code fence, or a paragr
   and notes follow the row. A new priority or status that the row cannot carry
   conflicts with the demotion. The winning version keeps its position and the
   conflict journal records the other version.
+- Log entries from both hosts are kept, newest first. In an
+  [Agent Log](task-anatomy.md#agent-log) each agent has one entry. If both hosts logged the
+  same run, one entry stays whole. The other is set aside if it says something else, but not
+  if only its stamp differs.
 - Generated rows, such as the `⚪ N open` counts line, never conflict. The merge rebuilds them.
 - Two changes to the same words, two different moves, and a deletion against an edit
   cannot both be kept. One stays in the note and the other is **set aside**. A deletion

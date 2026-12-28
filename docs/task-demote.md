@@ -151,6 +151,7 @@ These depend on the task:
 | `demote_open_subtasks` | holds an open nested task |
 | `demote_agent` | has an agent link, an `#agent` tag, or a SASE recipe |
 | `demote_work_log` | has a Work Log |
+| `demote_agent_log` | has an [Agent Log](task-anatomy.md#agent-log) |
 | `demote_dependency` | has a [dependency](task-dependencies.md), or another task depends on it, open or closed |
 | `demote_relation` | has a [relation](task-relations.md), in either direction. A text mention is none |
 | `demote_pomodoro` | is linked under `## Pomodoros` in any daily note. Finished sessions and struck links count, because recorded time belongs to a task |
@@ -342,3 +343,4 @@ describes the fields. bob-cli owns the file.
 | DM65 | It has no words |
 | DM66 | No task has that ID |
 | DM67 | A mention follows the new owner and leaves other sources alone |
+| DM68 | It has an Agent Log |

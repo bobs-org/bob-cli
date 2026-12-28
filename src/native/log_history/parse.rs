@@ -179,7 +179,8 @@ fn marker_kind(line: &str) -> Option<LogKind> {
         ManagedTaskLogKind::Schedule => Some(LogKind::Schedule),
         ManagedTaskLogKind::Work => Some(LogKind::Work),
         ManagedTaskLogKind::Rotten => Some(LogKind::Rotten),
-        ManagedTaskLogKind::Reopen => None,
+        // Bob writes both logs, so they hold no phrase of yours.
+        ManagedTaskLogKind::Reopen | ManagedTaskLogKind::Agent => None,
     }
 }
 

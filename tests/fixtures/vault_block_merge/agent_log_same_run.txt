@@ -1,0 +1,63 @@
+Both sides log one run on each task: the first pair differs only in the write minute, the second in what it says.
+@@ base
+## Tasks
+
+- [/] #task Ship the export [created::2026-12-02] ^ship
+	- A note
+- [/] #task Paint the gate [created::2026-12-04] ^paint-gate
+	- Two coats
+@@ local
+## Tasks
+
+- [/] #task Ship the export [created::2026-12-02] ^ship
+	- A note
+	- 🤖 **AGENT LOG**
+		- *2026-12-21 10:00* — ✕ Failed · [[agents/2026/demo-2|demo-2]] · Tests failed.
+			- **Run:** Plan · 41m · stopped at 2/4
+			```sase
+			#plan
+			```
+- [/] #task Paint the gate [created::2026-12-04] ^paint-gate
+	- Two coats
+	- 🤖 **AGENT LOG**
+		- *2026-12-21 10:00* — ✓ Done · [[agents/2026/demo-5|demo-5]] · Picked a color.
+			- **Check:** Look at the card.
+			```sase
+			Pick a color.
+			```
+@@ remote
+## Tasks
+
+- [/] #task Ship the export [created::2026-12-02] ^ship
+	- A note
+	- 🤖 **AGENT LOG**
+		- *2026-12-21 10:01* — ✕ Failed · [[agents/2026/demo-2|demo-2]] · Tests failed.
+			- **Run:** Plan · 41m · stopped at 2/4
+			```sase
+			#plan
+			```
+- [/] #task Paint the gate [created::2026-12-04] ^paint-gate
+	- Two coats
+	- 🤖 **AGENT LOG**
+		- *2026-12-21 10:02* — ✓ Done · [[agents/2026/demo-5|demo-5]]
+			- **Run:** Direct · 3m
+			- Recipe not saved
+@@ merged
+## Tasks
+
+- [/] #task Ship the export [created::2026-12-02] ^ship
+	- A note
+	- 🤖 **AGENT LOG**
+		- *2026-12-21 10:01* — ✕ Failed · [[agents/2026/demo-2|demo-2]] · Tests failed.
+			- **Run:** Plan · 41m · stopped at 2/4
+			```sase
+			#plan
+			```
+- [/] #task Paint the gate [created::2026-12-04] ^paint-gate
+	- Two coats
+	- 🤖 **AGENT LOG**
+		- *2026-12-21 10:02* — ✓ Done · [[agents/2026/demo-5|demo-5]]
+			- **Run:** Direct · 3m
+			- Recipe not saved
+@@ set aside
+local Addition Item "*2026-12-21 10:00* — ✓ Done · [[agents/2026/demo-5|demo-5]] · Picked a color."

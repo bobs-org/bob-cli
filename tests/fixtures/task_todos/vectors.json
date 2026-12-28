@@ -1823,6 +1823,30 @@
           }
         ]
       }
+    },
+    {
+      "id": "TT42",
+      "title": "an Agent Log entry, its details, and its SASE block never count",
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- 🤖 **AGENT LOG**",
+        "\t\t- *2026-12-28 13:08* — ✓ Done · [[agents/2026/demo-1|demo-1]] · CSV keeps the dates. TODO: a summary",
+        "\t\t\t- **Check:** TODO: a check",
+        "\t\t\t```sase",
+        "\t\t\t- [ ] #task Trap TODO: this #agent ^trap",
+        "\t\t\t```"
+      ],
+      "expect": {
+        "tasks": [
+          {
+            "line": 1,
+            "block_id": "a",
+            "count": 0,
+            "items": [],
+            "faded": []
+          }
+        ]
+      }
     }
   ]
 }

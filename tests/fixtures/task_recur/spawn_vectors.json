@@ -367,6 +367,17 @@
         "reset_requirements": 0,
         "kept_stubs": 0
       }
+    },
+    {
+      "name": "an Agent Log and its SASE block stay with the closed occurrence",
+      "contents": "- [ ] #task Keep the lab notebook [repeat:: every week] [due:: 2026-12-16] ^lab\n\t- 🤖 **AGENT LOG**\n\t\t- *2026-12-28 13:08* — ✓ Done · [[agents/2026/demo-1|demo-1]] · CSV keeps the dates.\n\t\t\t- **Run:** Plan · 24m\n\t\t\t```sase\n\t\t\t#plan\n\t\t\t```\n",
+      "auto_link": "all",
+      "used_ids": ["lab"],
+      "expect": {
+        "contains": ["^lab\n\t- 🪢 **LINKED FROM:** [[#^lab-20261223]] (recurred from)\n\t- 🤖 **AGENT LOG**\n", "\t\t\t```sase\n\t\t\t#plan\n\t\t\t```\n"],
+        "chain_target": "lab",
+        "kept_logs": 3
+      }
     }
   ]
 }

@@ -108,8 +108,11 @@ fn a_draft_typed_from_a_vector_keeps_the_detectors_marks() {
         let Some(title) = title.strip_prefix("- [ ] #task ") else {
             continue;
         };
-        // A draft allows one fence, so it refuses this example's second one.
-        if id == "TT28" || rows.iter().any(|row| !row.starts_with('\t')) {
+        // A draft allows one fence, so it refuses TT28's second one. That one
+        // is the new task's recipe, so a draft cannot hold TT42's logged one.
+        if matches!(id, "TT28" | "TT42")
+            || rows.iter().any(|row| !row.starts_with('\t'))
+        {
             continue;
         }
         let mut draft = match title.rsplit_once(" ^") {

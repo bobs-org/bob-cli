@@ -9,6 +9,8 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::native::{
+    agent_log::{parse_entry_head, EntryHead},
+    agents::links::configured_folder,
     collect_done,
     note_tasks::NoteTaskSettings,
     task_children::{ManagedLinkKind, ManagedLogKind},
@@ -67,6 +69,8 @@ pub(super) struct Weave<'a> {
     pub(super) held: Vec<Held>,
     /// IDs in this note that each side newly links to.
     linked: [HashSet<String>; 2],
+    /// Other-side nodes whose own line the kept text stands for.
+    pub(super) stood_for: Vec<usize>,
 }
 
 impl<'a> Weave<'a> {
@@ -87,11 +91,13 @@ impl<'a> Weave<'a> {
             block_of: [vec![ROOT; sides[0].len()], vec![ROOT; sides[1].len()]],
             held: Vec::new(),
             linked: sides.map(|side| proof::added_links(base, side)),
+            stood_for: Vec::new(),
         };
         weave.collect_blocks();
         weave.refuse_touched_twins()?;
         weave.settle_deletions();
         weave.settle_blocks();
+        weave.settle_logged_runs();
         weave.settle_id_claims()?;
         weave.revive_containers()?;
         weave.order_all();
@@ -176,8 +182,8 @@ impl<'a> Weave<'a> {
     }
 
     /// The preferred side's own addition of the same block, if it made one:
-    /// the same ID, the same single-use slot, or the same content under the
-    /// same parent.
+    /// the same ID, the same single-use slot, the same logged run, or the same
+    /// content under the same parent.
     fn same_addition(&self, index: usize) -> Option<usize> {
         let node = self.sides[OTHER].node(index);
         if node.is_blank() {
@@ -206,14 +212,77 @@ impl<'a> Weave<'a> {
             .node(self.blocks[parent].sides[PREFERRED]?)
             .children;
         let slot = node.slot();
+        let run = self.logged_run(OTHER, index);
         siblings
             .iter()
             .filter(|&&candidate| {
+                let same_run = run.as_ref().is_some_and(|run| {
+                    self.logged_run(PREFERRED, candidate)
+                        .is_some_and(|found| found.stem() == run.stem())
+                });
                 let candidate = preferred.node(candidate);
                 (slot.is_some() && candidate.slot() == slot)
+                    || same_run
                     || candidate.canon == node.canon
             })
             .find_map(|&candidate| added(candidate))
+    }
+
+    /// The agent run a node records, when it is an entry of an Agent Log.
+    fn logged_run(&self, side: usize, index: usize) -> Option<EntryHead> {
+        let outline = self.sides[side];
+        let node = outline.node(index);
+        (outline.node(node.parent).role == Role::Log(ManagedLogKind::Agent))
+            .then(|| parse_entry_head(&node.text, configured_folder()))
+            .flatten()
+    }
+
+    /// Both sides logged one run. An entry is one record, so the preferred one
+    /// stays whole and no detail of the other joins it. The other is set aside
+    /// if it says anything else; a different write minute alone says nothing.
+    fn settle_logged_runs(&mut self) {
+        for index in 1..self.blocks.len() {
+            let block = &self.blocks[index];
+            let (None, [Some(ours), Some(theirs)]) = (block.base, block.sides)
+            else {
+                continue;
+            };
+            let (Some(our_run), Some(their_run)) = (
+                self.logged_run(PREFERRED, ours),
+                self.logged_run(OTHER, theirs),
+            ) else {
+                continue;
+            };
+            let (ours, their_node) = (
+                self.sides[PREFERRED].node(ours),
+                self.sides[OTHER].node(theirs),
+            );
+            if ours.canon == their_node.canon
+                || our_run.stem() != their_run.stem()
+            {
+                continue;
+            }
+            self.adopt(index, PREFERRED);
+            for &child in &their_node.children {
+                let added = &self.blocks[self.block_of[OTHER][child]];
+                if added.sides[PREFERRED].is_none() {
+                    self.drop_subtree(OTHER, child);
+                }
+            }
+            self.held.retain(|held| held.block != index);
+            let unstamped = |node: &Node, run: &EntryHead| {
+                node.canon.replacen(&run.stamp, "", 1)
+            };
+            if unstamped(ours, &our_run) == unstamped(their_node, &their_run) {
+                self.stood_for.push(theirs);
+            } else {
+                self.held.push(Held {
+                    block: index,
+                    kind: SetAsideKind::Addition,
+                    side: OTHER,
+                });
+            }
+        }
     }
 
     /// Two identical tasks and one change: if the other side changed one of
@@ -526,13 +595,16 @@ impl<'a> Weave<'a> {
     }
 
     /// Hold back the log lines that record a change the note does not have.
+    /// An Agent Log stays: its runs happened whatever the task says now.
     fn withhold_log_entries(&mut self, task: usize) {
         let Some(node) = self.node(OTHER, task) else {
             return;
         };
         for &child in &node.children {
-            if !matches!(self.sides[OTHER].node(child).role, Role::Log(_)) {
-                continue;
+            match self.sides[OTHER].node(child).role {
+                Role::Log(ManagedLogKind::Agent) => continue,
+                Role::Log(_) => {}
+                _ => continue,
             }
             let entries = self.sides[OTHER].node(child).children.iter();
             for &added in entries.chain([&child]) {
@@ -880,6 +952,7 @@ fn zone(block: &Block) -> usize {
         (_, Role::Sase) => 4,
         (_, Role::Requirement) => 5,
         (_, Role::Drawer(_)) => 7,
+        (_, Role::Log(ManagedLogKind::Agent)) => 9,
         (_, Role::Log(_)) => 8,
         _ => 6,
     }

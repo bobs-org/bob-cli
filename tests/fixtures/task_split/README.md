@@ -1,7 +1,7 @@
 # Task-split vectors
 
 `vectors.json` is the single source of truth for split-bullet planners in
-bob-cli and bob-plugins (`docs/task-split.md` §6). Its cases are `SP1`–`SP90`,
+bob-cli and bob-plugins (`docs/task-split.md` §6). Its cases are `SP1`–`SP93`,
 covering cursor, count, clamped count, line-range, non-contiguous `nth`, and
 `match` selection; anchor reuse; silent owner mint; alias flattening (`|`,
 `]]`, `#`, links, emphasis); 80-character truncation; bold drawers;
@@ -61,6 +61,7 @@ minute, so every case without it is date-only.
 | `SP75`–`SP77` | a carried requirement's `[>]` stub keeps its valid `[created_at::]` birth minute (depth 1 with moved descendants that keep theirs, and a nested req whose `^anchor` becomes the ID); an invalid field stays off both the stub and the new task |
 | `SP78`–`SP79` | the answer refused as `split_managed_line`, and skipped by a count split that leaves it with its details on the original task |
 | `SP80`–`SP83`, `SP90` | cross-note IDs: `renamed_block_ids` lists each rename as `{destination_path, old_block_id, new_block_id}` (absent means none), the links that follow, minted IDs that keep clear of travelling rows and of the owner's own note, and a fenced ID that is not in use |
+| `SP91`–`SP93` | an AGENT LOG header and a detail of its entry refused, and count leaving the log on the owner |
 | `SP84`–`SP89` | `split_duplicate_id` for a selected row, a nested row in another case, a cross-note split, and an `^anchor` before inline fields; a fenced repeat and a repeat among rows that stay are fine |
 
 ## Selection kinds

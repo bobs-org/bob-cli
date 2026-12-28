@@ -3,8 +3,9 @@
 use chrono::NaiveDateTime;
 
 use super::capture::{
-    dominant_indent_unit, leading_spaces_or_tabs_len, line_spans,
-    list_marker_len, parse_managed_task_log_marker, ManagedTaskLogKind,
+    dominant_indent_unit, first_direct_managed_log_line,
+    leading_spaces_or_tabs_len, line_spans, list_marker_len,
+    parse_managed_task_log_marker, ManagedTaskLogKind,
 };
 use super::markdown::MarkdownIndex;
 
@@ -93,12 +94,22 @@ pub(crate) fn write_work_log_group(
                 });
             // Keep an unclosed trailing fence intact by inserting the new
             // log group immediately before its opening marker.
-            let insert_at = markdown
-                .lines
-                .get(task_end)
-                .and_then(|info| info.fence)
-                .filter(|&fi| markdown.fences[fi].close_line.is_none())
-                .map_or(task_end + 1, |fi| markdown.fences[fi].open_line);
+            // An Agent Log stays the task's last child.
+            let insert_at = first_direct_managed_log_line(
+                &spans,
+                &markdown,
+                task_line,
+                spans[task_end].end,
+                Some(ManagedTaskLogKind::Agent),
+            )
+            .unwrap_or_else(|| {
+                markdown
+                    .lines
+                    .get(task_end)
+                    .and_then(|info| info.fence)
+                    .filter(|&fi| markdown.fences[fi].close_line.is_none())
+                    .map_or(task_end + 1, |fi| markdown.fences[fi].open_line)
+            });
             (
                 insert_at,
                 format!("{parent_indent}{unit}"),
@@ -622,6 +633,33 @@ mod tests {
                 "  ```\n",
                 "  - 🛠️ **WORK LOG**\n",
                 "    - *2026-09-28 09:37* — Real update\n",
+            )
+        );
+    }
+
+    #[test]
+    fn a_new_work_log_goes_above_the_agent_log() {
+        let agent_log = concat!(
+            "\t- 🤖 **AGENT LOG**\n",
+            "\t\t- *2026-12-28 13:08* — ✓ Done · [[agents/2026/demo-1|demo-1]]\n",
+            "\t\t\t```sase\n",
+            "\t\t\t#plan\n",
+            "\t\t\t```\n",
+        );
+        let result = write_work_log_group(
+            &format!("- [/] #task Deploy ^dep\n\t- a note\n{agent_log}"),
+            0,
+            &[node("Real update")],
+            "2026-12-28 14:00",
+            None,
+        )
+        .expect("log write");
+        assert_eq!(
+            result.contents,
+            format!(
+                "- [/] #task Deploy ^dep\n\t- a note\n\
+                 \t- 🛠️ **WORK LOG**\n\t\t- *2026-12-28 14:00* — Real update\n\
+                 {agent_log}"
             )
         );
     }

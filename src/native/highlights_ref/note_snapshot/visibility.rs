@@ -1243,7 +1243,7 @@ fn log_kind_for_item(item: &ListItem) -> Option<LogKind> {
         Some(ManagedTaskLogKind::Schedule) => Some(LogKind::Schedule),
         Some(ManagedTaskLogKind::Work) => Some(LogKind::Work),
         Some(ManagedTaskLogKind::Rotten) => Some(LogKind::Rotten),
-        Some(ManagedTaskLogKind::Reopen) => None,
+        Some(ManagedTaskLogKind::Reopen | ManagedTaskLogKind::Agent) => None,
         None => None,
     }
 }

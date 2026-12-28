@@ -53,7 +53,7 @@ keeps it right.
 	- [>] [[#^export-docs|Docs cover every flag]]  ← carried req
 	- **Notes**                                 ← drawer (NOTES first)
 		- Morgan reported the original issue.
-	- 🛠️ **WORK LOG**                           ← logs
+	- 🛠️ **WORK LOG**                           ← logs (an Agent Log is last)
 ```
 
 These are **never** reqs:
@@ -246,9 +246,10 @@ trailing blank lines.
 | `sase-block`   | After the last SASE block; else the managed-link slot.                                                                             |
 | `req`          | After the last req's subtree; else the SASE-block slot (after the SASE block, else managed links).                                 |
 | `authored`     | After the last leading child through the authored zone; if there is no such child, before the first child, or at the block end when empty. Stops before the first drawer or trailing log. |
-| `drawer`       | Before the first Schedule, Work, Rotten, or Reopen Log; else the end of the block.                                                 |
+| `drawer`       | Before the first Schedule, Work, Rotten, Reopen, or Agent Log; else the end of the block.                                          |
 | `notes-drawer` | Before the first drawer; else the `drawer` slot.                                                                                   |
-| `log`          | The end of the block.                                                                                                              |
+| `log`          | Before an Agent Log; else the end of the block.                                                                                    |
+| `agent-log`    | The end of the block.                                                                                                              |
 
 `note_home(contents, task)` answers where a Bob-written loose note files:
 `loose` (a task with no reqs: the `authored` slot), `notes` (the task's
@@ -261,12 +262,12 @@ The link and log writers already agree with the zones, and a test pins that:
 `blocks_insert_slot` and `relation_insert_slot` place BLOCKS, LINKS, and
 LINKED FROM inside the managed zone, the Depends-On line is the first child
 except after a Cancel Log and an answer, and a new managed log appends as the
-last child.
+last child, or directly before an [Agent Log](task-anatomy.md#agent-log).
 
 ### 3.2 Violations and tidy
 
 `layout_violations` reports each child that sits after a child of a later
-zone (`out-of-zone`), a `NOTES` drawer that is not first among the drawers
+zone or below an Agent Log (`out-of-zone`), a `NOTES` drawer that is not first among the drawers
 (`notes-not-first`) on any task, each answer after a task's first
 (`duplicate_answer`), and, on a req-owning task, a loose note outside `NOTES`
 (`note-outside-notes`).
@@ -279,8 +280,8 @@ rewritten. It:
    only when a note moves), rebasing their indentation under the drawer.
    A direct `sase` fence is never a loose note, including on a `^prj` owner;
 2. moves whole child subtrees into their zones, with a stable sort so authored
-   order survives inside each zone and `NOTES` leads the drawers on every
-   task. Zero-req notes stay loose. Gmail wires and Bob's warnings keep their
+   order survives inside each zone, `NOTES` leads the drawers on every
+   task, and an Agent Log ends the logs. Zero-req notes stay loose. Gmail wires and Bob's warnings keep their
    existing direct-child slot and do not participate in zone order. An unclosed
    SASE fence is pinned the same way, so moving it cannot swallow a later
    sibling;
