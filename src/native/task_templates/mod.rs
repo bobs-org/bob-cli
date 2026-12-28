@@ -28,13 +28,15 @@ pub(crate) use cli::{
     build_cli_add, build_cli_check, build_cli_list, build_cli_show, run_add,
     run_check, run_list, run_show,
 };
-use grammar::{Draft, Grammar, Item, LinkKind, LinkTarget};
+use grammar::{Draft, Grammar, Item, LinkKind, LinkTarget, NamedRow};
 use lookup::{Existing, Notes, Standing};
 
 use crate::native::{
     agents::waits::WaitRule,
     capture::{route_label, INBOX_FILE},
-    capture_language::{is_route_token, RelationDirection},
+    capture_language::{
+        is_route_token, row_ids::BLOCK_ID_IN_USE, RelationDirection,
+    },
     capture_parse::CaptureParseSpan,
     config::TaskTemplate,
     relation_labels::relation_label_key,
@@ -248,6 +250,8 @@ impl<'a> Planner<'a> {
             }
         }
         plan.problems.extend(shared_ids(&items, &plan.tasks));
+        let taken_rows = self.taken_rows(template, &items, &plan.tasks);
+        plan.problems.extend(taken_rows);
         self.add_waits(&items, &mut plan.tasks);
         plan.warnings = self.undated_ids(template, &items);
         plan
@@ -334,6 +338,66 @@ impl<'a> Planner<'a> {
         }
     }
 
+    /// Rows of tasks to add whose ID a line of the note has already. A task
+    /// that exists keeps its rows, so theirs are not looked up.
+    fn taken_rows(
+        &mut self,
+        template: &TaskTemplate,
+        items: &[Item],
+        tasks: &[PlannedTask],
+    ) -> Vec<Problem> {
+        let mut problems = Vec::new();
+        for (item, task) in items.iter().zip(tasks) {
+            if !task.state.is_added() {
+                continue;
+            }
+            let path = task.path.as_deref().unwrap_or(Path::new(INBOX_FILE));
+            for row in &item.rows {
+                let id = &row.block_id;
+                let Some(line) = self.notes.line_with(path, id) else {
+                    continue;
+                };
+                // The name is for the config, so it never holds a date.
+                let free_name = match self.dated_name(&template.draft, row) {
+                    Some(name) => {
+                        let number = (2..).find(|number| {
+                            let other = format!("{id}-{number}");
+                            self.notes.line_with(path, &other).is_none()
+                        });
+                        format!("{name}-{}", number.unwrap_or(2))
+                    }
+                    None => format!("{id}-{{today}}"),
+                };
+                problems.push(Problem::new(
+                    BLOCK_ID_IN_USE,
+                    Some(row.line),
+                    format!(
+                        "`^{id}` is already used on line {line} of {}; try \
+                         `^{free_name}`",
+                        path.display(),
+                    ),
+                ));
+            }
+        }
+        problems
+    }
+
+    /// The ID of `row` as `draft` spells it, if it has a date name.
+    fn dated_name<'d>(
+        &self,
+        draft: &'d str,
+        row: &NamedRow,
+    ) -> Option<&'d str> {
+        let line = draft.lines().nth(row.line - 1)?;
+        let ids = line
+            .split_whitespace()
+            .filter_map(|word| word.strip_prefix('^'));
+        ids.filter(|id| *id != row.block_id).find(|id| {
+            dates::fill_dates(id, self.today)
+                .is_ok_and(|filled| filled == row.block_id)
+        })
+    }
+
     /// The route of a note given as `gtd`, `gtd.md`, or a path in the vault.
     /// Capture writes only to notes at the top of the vault.
     fn route_of_note(&self, note: &str) -> Result<String, Problem> {
@@ -405,13 +469,16 @@ impl<'a> Planner<'a> {
         }
     }
 
-    /// Tasks whose ID is the same on another day can be added only once.
+    /// Tasks can be added only once when their ID, or the ID of one of their
+    /// rows, is the same on another day.
     fn undated_ids(
         &self,
         template: &TaskTemplate,
         items: &[Item],
     ) -> Vec<Problem> {
-        if items.iter().all(|item| item.block_id.is_none()) {
+        let has_id =
+            |item: &Item| item.block_id.is_some() || !item.rows.is_empty();
+        if !items.iter().any(has_id) {
             return Vec::new();
         }
         let another = self.today.checked_add_days(ANOTHER_DAY);
@@ -419,23 +486,31 @@ impl<'a> Planner<'a> {
         let Some((_, draft)) = read else {
             return Vec::new();
         };
-        items
-            .iter()
-            .zip(&draft.items)
-            .filter_map(|(item, later)| {
-                let id = item.block_id.as_deref()?;
-                (later.block_id.as_deref() == Some(id)).then(|| {
-                    Problem::new(
-                        "id_without_date",
-                        Some(item.line),
-                        format!(
-                            "`^{id}` has no date in it, so this task can be \
-                             added only once, ever"
-                        ),
-                    )
-                })
-            })
-            .collect()
+        let undated = |id: &str, line, task| {
+            Problem::new(
+                "id_without_date",
+                Some(line),
+                format!(
+                    "`^{id}` has no date in it, so {task} can be added only \
+                     once, ever"
+                ),
+            )
+        };
+        let mut warnings = Vec::new();
+        for (item, later) in items.iter().zip(&draft.items) {
+            if let Some(id) = &item.block_id
+                && later.block_id.as_ref() == Some(id)
+            {
+                warnings.push(undated(id, item.line, "this task"));
+            }
+            for (row, later) in item.rows.iter().zip(&later.rows) {
+                if row.block_id == later.block_id {
+                    let task = "the task with this row";
+                    warnings.push(undated(&row.block_id, row.line, task));
+                }
+            }
+        }
+        warnings
     }
 
     /// The draft that adds what `plan` misses, empty when that is nothing.

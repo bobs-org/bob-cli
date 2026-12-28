@@ -23,6 +23,31 @@ task_templates:
     draft: "@gtd_daily:day-1 [x]"
 "#;
 
+/// Two templates that share a task with a requirement of its own ID.
+const ROWS: &str = r#"
+task_templates:
+  - id: walk
+    name: Take a walk
+    draft: |
+      Take a walk ^walk-{today}
+      - [ ] Stretch first ^stretch-{today}
+
+      @@gtd_daily
+  - id: outside
+    name: Go outside
+    draft: |
+      Take a walk ^walk-{today}
+      - [ ] Stretch first ^stretch-{today}
+
+      Water the garden ^garden-{today}
+      - [ ] Fill the can ^can-{today}
+
+      @@gtd_daily
+"#;
+
+const STROLL: &str = "walk-2026-12-28";
+const GARDEN: &str = "garden-2026-12-28";
+
 fn add_on(fixture: &Fixture, day: &str, args: &[&str]) -> Output {
     let args = [&["templates", "add"], args].concat();
     fixture.command(day, &args).output().expect("run bob")
@@ -278,6 +303,73 @@ fn a_task_without_a_note_goes_to_the_inbox_or_where_into_says() {
     }
     assert_once(&health, &["walk-2026-12-28"]);
     assert_eq!(read(&health, "mac_inbox.md"), "## Tasks\n");
+}
+
+#[test]
+fn a_task_with_a_named_row_is_added_once() {
+    let fixture = Fixture::new("add-rows", ROWS);
+    assert_eq!(ids(&add(&fixture, &["walk"]), "added"), [STROLL]);
+    let before = tree_files(&fixture.vault());
+    let second = add(&fixture, &["walk"]);
+    assert_eq!(second["added"], json!([]));
+    assert_eq!(second["open"]["block_id"], STROLL);
+    let list = parse(&fixture.bob_on(NOW, &["templates", "-f", "json"]));
+    for template in list["templates"].as_array().expect("templates") {
+        assert_eq!(template["problems"], json!([]));
+    }
+    assert_eq!(tree_files(&fixture.vault()), before, "a press wrote");
+
+    // Closed, and then moved to the archive with its row.
+    let home = read(&fixture, "gtd_daily.md");
+    let task = home.find("- [ ] #task Take a walk").expect("the task");
+    let closed = home[task..].replace("[ ]", "[x]");
+    fixture.put("gtd_daily.md", &format!("{HOME}{closed}"));
+    let report = add(&fixture, &["walk"]);
+    assert_eq!(list_of(&report["existing"], "state"), ["closed"]);
+    fixture.put("gtd_daily.md", HOME);
+    fixture.put("gtd_daily_done.md", &format!("## Tasks\n{closed}"));
+    let report = add(&fixture, &["walk"]);
+    assert_eq!(list_of(&report["existing"], "state"), ["archived"]);
+    assert_eq!(report["added"], json!([]));
+    assert_once(&fixture, &[STROLL]);
+}
+
+#[test]
+fn templates_share_a_task_with_a_named_row_in_either_order() {
+    for (first, second, added) in
+        [("walk", "outside", &[GARDEN][..]), ("outside", "walk", &[])]
+    {
+        let fixture = Fixture::new(&format!("add-rows-{first}"), ROWS);
+        add(&fixture, &[first]);
+        let report = add(&fixture, &[second]);
+        assert_eq!(ids(&report, "added"), added, "{first}");
+        assert_once(&fixture, &[STROLL, GARDEN]);
+        let home = read(&fixture, "gtd_daily.md");
+        for row in ["^stretch-2026-12-28", "^can-2026-12-28"] {
+            assert_eq!(home.matches(row).count(), 1, "{home}");
+        }
+    }
+}
+
+#[test]
+fn a_row_id_that_another_task_has_is_refused_with_both_lines() {
+    let fixture = Fixture::new("add-rows-taken", ROWS);
+    let yoga = "- [ ] #task Yoga ^yoga\n  - [ ] Warm up ^stretch-2026-12-28\n";
+    fixture.put("gtd_daily.md", &format!("{HOME}{yoga}"));
+    let args = ["templates", "add", "walk", "-f", "json"];
+    let output = fixture.bob_on(NOW, &args);
+    assert_eq!(output.status.code(), Some(1));
+    let report = parse(&output);
+    assert_eq!(report["code"], "template_refused");
+    assert_eq!(
+        report["problems"],
+        json!([{
+            "code": "block_id_in_use",
+            "line": 2,
+            "message": "`^stretch-2026-12-28` is already used on line 7 of \
+                        gtd_daily.md; try `^stretch-{today}-2`",
+        }])
+    );
 }
 
 #[test]

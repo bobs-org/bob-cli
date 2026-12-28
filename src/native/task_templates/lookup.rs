@@ -5,6 +5,7 @@
 //! compares them. Each file is read once however many templates ask.
 
 use std::{
+    cell::OnceCell,
     collections::{hash_map::Entry, BTreeMap, HashMap},
     io::ErrorKind,
     path::{Path, PathBuf},
@@ -13,6 +14,7 @@ use std::{
 
 use super::Problem;
 use crate::native::{
+    block_ids_in_use::BlockIdsInUse,
     capture::INBOX_FILE,
     collect_done::done_tasks_archive_path,
     note_tasks::{self, NoteTaskSettings},
@@ -56,6 +58,9 @@ struct Note {
     text: String,
     /// By lowercase ID.
     holders: HashMap<String, Holder>,
+    /// Every row that ends in an ID, as capture checks them. Found when a
+    /// template names a row.
+    ids_in_use: OnceCell<BlockIdsInUse>,
     /// Why the note could not be read. A missing note is just empty.
     error: Option<String>,
 }
@@ -92,7 +97,7 @@ impl<'a> Notes<'a> {
             Ok(text) => Note {
                 holders: find_holders(&text, &self.settings),
                 text,
-                error: None,
+                ..Note::default()
             },
             Err(error) if error.kind() == ErrorKind::NotFound => {
                 Note::default()
@@ -165,6 +170,19 @@ impl<'a> Notes<'a> {
                 ),
             )),
         }
+    }
+
+    /// The one-based line of the note at `path` that ends in `^block_id`.
+    pub(super) fn line_with(
+        &mut self,
+        path: &Path,
+        block_id: &str,
+    ) -> Option<usize> {
+        let note = self.note(path);
+        let in_use = note
+            .ids_in_use
+            .get_or_init(|| BlockIdsInUse::in_note(&note.text));
+        in_use.first_row(block_id).map(|row| row.line + 1)
     }
 
     /// Whether the note at `path` is an inbox, where no agent takes a task.

@@ -111,6 +111,17 @@ property names. Upper and lower case count as the same.
 
 A task without a block ID is new every time.
 
+A requirement or note under a task can end in [its own block
+ID](task-split.md#block-ids). These rows go with their task. While the task
+exists, they are left out with it and nobody looks for them. When the task is
+added, no other line of the note may have the same ID. So give each row's ID a
+date too:
+
+```text
+Take a walk ^walk-{today}
+- [ ] Stretch first ^stretch-{today}
+```
+
 ## The draft
 
 `bob templates show` prints the template as it would be added now, and
@@ -174,14 +185,15 @@ to the one they use.
 | `unknown_date_name` | Has a word in single braces that is no date. |
 | `duplicate_id` | Gives two of its tasks the same block ID in one note. |
 | `id_not_a_task` | Uses a block ID that the note has on something else. The message names the line. |
+| `block_id_in_use` | Has a requirement or note whose block ID is taken, by another row of the template or by a line of the note. The message names that line. |
 | `note_unreadable` | Names a note that can't be read. |
 | `into_not_a_home` | Is sent to a note that capture can't write. |
 
 Anything else that capture refuses is refused with capture's own code, or
 `draft_invalid`.
 
-One rule only warns. `id_without_date` means that a block ID is the same every
-day, so the task can be added only once, ever.
+One rule only warns. `id_without_date` means that the block ID of a task, or of
+a row under it, is the same every day, so the task can be added only once, ever.
 
 `bob templates check` exits 1 when a template is refused or an entry is
 skipped, and 0 when there are only warnings about templates.

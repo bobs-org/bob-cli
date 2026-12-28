@@ -10,9 +10,12 @@ use super::Problem;
 use crate::native::{
     capture::tags_agent,
     capture_language::{
-        self, draft_refs::DraftRef, CaptureKind, CaptureParseOptions,
-        EditorParseOptions, ParsedCaptureDraft, ParsedCaptureItem,
-        ParsedDependency, ParsedRelation, RelationDirection, Severity,
+        self,
+        draft_refs::DraftRef,
+        row_ids::{self, ClaimedLine},
+        CaptureKind, CaptureParseOptions, EditorParseOptions,
+        ParsedCaptureDraft, ParsedCaptureItem, ParsedDependency,
+        ParsedRelation, RelationDirection, Severity,
     },
     capture_notebooks::notebook_policy_for_draft,
     capture_parse::{self, CaptureParseSpan},
@@ -46,12 +49,22 @@ pub(super) struct Item {
     /// Whether the task starts an agent.
     pub(super) agent: bool,
     pub(super) links: Vec<Link>,
+    /// Its requirements and notes that end in an ID of their own.
+    pub(super) rows: Vec<NamedRow>,
     /// One-based line of the draft.
     pub(super) line: usize,
     /// The item's whole lines in the draft, line ending included.
     pub(super) lines: Range<usize>,
     /// The whole line of the `@route` header above a list item.
     pub(super) header: Option<Range<usize>>,
+}
+
+/// A requirement or note under a task that ends in `^id`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct NamedRow {
+    pub(super) block_id: String,
+    /// One-based line of the draft.
+    pub(super) line: usize,
 }
 
 /// One `&`, `*`, `~` or `~~` of an item.
@@ -151,12 +164,21 @@ impl<'a> Grammar<'a> {
         if !problems.is_empty() {
             return Err(problems);
         }
+        let mut items: Vec<Item> = parsed
+            .items
+            .iter()
+            .map(|item| read_item(text, item))
+            .collect();
+        for claim in row_ids::execution_claims(&parsed.items, None) {
+            if matches!(claim.names, ClaimedLine::Row { .. }) {
+                items[claim.item].rows.push(NamedRow {
+                    block_id: claim.id,
+                    line: claim.line,
+                });
+            }
+        }
         Ok(Draft {
-            items: parsed
-                .items
-                .iter()
-                .map(|item| read_item(text, item))
-                .collect(),
+            items,
             meaning: parsed.items.iter().map(Meaning::of).collect(),
             global: parsed.global.map(|global| Global {
                 route: global.route,
@@ -201,6 +223,8 @@ impl<'a> Grammar<'a> {
         })
     }
 
+    /// What the editor parse has against `text`. Which IDs the notes use is
+    /// not asked here: a task that exists has its rows in the note already.
     fn mistakes(&self, text: &str) -> Vec<Problem> {
         self.editor_parse(text)
             .diagnostics
@@ -208,7 +232,14 @@ impl<'a> Grammar<'a> {
             .filter(|found| found.severity == Severity::Error)
             .map(|found| {
                 let line = found.range.map(|(start, _)| line_at(text, start));
-                Problem::new(found.code, line, found.message)
+                let mut message = found.message.as_str();
+                // The free name it offers has today's date in it, and a
+                // template must not.
+                if found.code == row_ids::BLOCK_ID_IN_USE {
+                    message =
+                        message.split("; try ^").next().unwrap_or(message);
+                }
+                Problem::new(found.code, line, message)
             })
             .collect()
     }
@@ -344,6 +375,7 @@ fn read_item(text: &str, item: &ParsedCaptureItem) -> Item {
         route: parsed.route.clone(),
         agent: tags_agent(item),
         links,
+        rows: Vec::new(),
         line: item.line_start,
         lines: whole_lines(text, item.start..item.end),
         header: item

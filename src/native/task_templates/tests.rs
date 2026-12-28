@@ -200,7 +200,8 @@ fn each_note_is_read_once_for_every_template() {
         ("mac_inbox.md", ""),
     ]);
     let mut planner = Planner::new(dir.path(), day(TODAY));
-    for draft in [DAY, WEEK, WEEK, "Take a walk ^walk-{today}"] {
+    let rows = "Walk ^walk-{today}\n- slowly ^how-{today}\n\n@@gtd_daily";
+    for draft in [DAY, WEEK, WEEK, "Take a walk ^walk-{today}", rows, rows] {
         let plan = planner.plan(&template(draft), None);
         assert_eq!(plan.problems, []);
     }
@@ -270,6 +271,117 @@ fn child_lines_go_with_their_task() {
     assert_eq!(rest, "Pay ^pay-2026-12-28\n- by card\n\n@@health");
 }
 
+/// A task with a requirement and a note that have IDs of their own.
+const STRETCH: &str = "\
+Take a walk ^walk-{today}
+- [ ] Stretch first ^stretch-{today}
+  - for the back ^why-{today}
+
+@@health";
+
+const WALK_ROWS: &str = "\
+  - [ ] Stretch first ^stretch-2026-12-28
+    - for the back ^why-2026-12-28
+";
+
+#[test]
+fn a_task_that_exists_keeps_its_named_rows() {
+    let home = "---\ndone_tasks: \"[[health_done]]\"\n---\n";
+    for (state, mark, note) in [
+        (TaskState::Open, " ", "health.md"),
+        (TaskState::Closed, "x", "health.md"),
+        (TaskState::Archived, "x", "health_done.md"),
+    ] {
+        let task =
+            format!("- [{mark}] #task Walk ^walk-2026-12-28\n{WALK_ROWS}");
+        let texts = ["health.md", "health_done.md"].map(|path| {
+            let start = if path == "health.md" { home } else { "" };
+            let rest = if path == note { task.as_str() } else { "" };
+            (path, format!("{start}{rest}"))
+        });
+        let notes = texts.each_ref().map(|(path, text)| (*path, text.as_str()));
+        let (plan, rest) = plan_in(&notes, STRETCH, None);
+        assert_eq!(plan.problems, [], "{state:?}");
+        assert_eq!(plan.tasks[0].state, state);
+        assert_eq!(rest.unwrap(), "", "{state:?}");
+    }
+}
+
+#[test]
+fn named_rows_stay_with_a_task_that_is_added() {
+    let draft = format!("Pay ^pay-{{today}}\n\n{STRETCH}");
+    let notes = [("health.md", "- [ ] #task Pay ^pay-2026-12-28\n")];
+    let (plan, rest) = plan_in(&notes, &draft, None);
+    assert_eq!(plan.problems, []);
+    let rest = rest.unwrap();
+    assert!(rest.starts_with("Take a walk ^walk-2026-12-28\n"), "{rest}");
+    assert!(
+        rest.contains("Stretch first ^stretch-2026-12-28\n"),
+        "{rest}"
+    );
+}
+
+#[test]
+fn a_row_id_that_another_line_has_refuses_with_both_lines() {
+    let row = "- [ ] #task Yoga ^yoga\n  - [ ] Warm up ^Stretch-2026-12-28\n";
+    let more = format!("{row}  - again ^stretch-2026-12-28-2\n");
+    for (health, free) in [
+        (row, "`^stretch-{today}-2`"),
+        (&more, "`^stretch-{today}-3`"),
+    ] {
+        let (plan, _) = plan_in(&[("health.md", health)], STRETCH, None);
+        assert_eq!(codes(&plan.problems), ["block_id_in_use"]);
+        assert_eq!(plan.problems[0].line, Some(2));
+        let message = &plan.problems[0].message;
+        assert!(message.contains("line 2 of health.md"), "{message}");
+        assert!(message.contains(free), "{message}");
+        assert_eq!(plan.tasks.len(), 1, "the task is still reported");
+    }
+}
+
+#[test]
+fn a_taken_row_id_is_looked_up_where_the_task_goes() {
+    let draft = STRETCH.replace("\n\n@@health", "");
+    let row = "- a note ^stretch-2026-12-28\n";
+    let notes = [("health.md", row), ("mac_inbox.md", "")];
+    assert_eq!(plan_in(&notes, &draft, None).0.problems, []);
+    let (plan, _) = plan_in(&notes, &draft, Some("health"));
+    assert_eq!(codes(&plan.problems), ["block_id_in_use"]);
+}
+
+#[test]
+fn a_row_id_without_a_date_warns_and_is_told_to_get_one() {
+    let draft = "Walk ^walk-{today}\n- [ ] Stretch ^stretch\n\n@@health";
+    let (plan, _) = plan_in(&[("health.md", "")], draft, None);
+    assert_eq!(plan.problems, []);
+    assert_eq!(codes(&plan.warnings), ["id_without_date"]);
+    assert_eq!(plan.warnings[0].line, Some(2));
+
+    let yesterday =
+        "- [x] #task Walk ^walk-2026-12-27\n  - [x] Stretch ^stretch\n";
+    let (plan, _) = plan_in(&[("health.md", yesterday)], draft, None);
+    assert_eq!(codes(&plan.problems), ["block_id_in_use"]);
+    let message = &plan.problems[0].message;
+    assert!(message.contains("`^stretch-{today}`"), "{message}");
+}
+
+#[test]
+fn two_rows_of_one_draft_cannot_share_an_id() {
+    let draft = "\
+Walk ^walk-{today}
+- [ ] Stretch ^warm-{today}
+
+Swim ^swim-{today}
+- [ ] Shower ^warm-{today}
+
+@@health";
+    let (plan, _) = plan_in(&[("health.md", "")], draft, None);
+    assert_eq!(codes(&plan.problems), ["block_id_in_use"]);
+    assert_eq!(plan.problems[0].line, Some(5));
+    let message = &plan.problems[0].message;
+    assert!(message.ends_with("already used on line 2"), "{message}");
+}
+
 #[test]
 fn every_name_of_a_period_moves_with_the_day() {
     let dir = vault(&[("gtd_daily.md", "")]);
@@ -331,6 +443,13 @@ fn check_names_the_line_of_what_capture_would_refuse() {
     assert_eq!(plan.problems[0].line, Some(3));
     let message = &plan.problems[0].message;
     assert!(!message.contains("starting on line"), "{message}");
+}
+
+#[test]
+fn check_refuses_a_note_that_holds_no_tasks() {
+    let notes = [("essay.md", "---\ntype: \"[[prose]]\"\n---\n# Essay\n")];
+    let (plan, _) = plan_in(&notes, "Walk @essay", None);
+    assert_eq!(codes(&plan.problems), ["prose_holds_no_tasks"]);
 }
 
 #[test]

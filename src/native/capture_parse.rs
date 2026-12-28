@@ -130,15 +130,20 @@ pub(crate) struct DraftProtocolParse {
     pub(crate) diagnostics: Vec<Diagnostic>,
 }
 
+/// The notes of the vault are not asked which block IDs they use. A caller
+/// knows which rows it will write, and asks for those.
 pub(crate) fn parse_draft_protocol(
     text: &str,
     options: &EditorParseOptions<'_>,
     bob_dir: &Path,
 ) -> DraftProtocolParse {
-    let parsed = CaptureParseResult::with_bob_dir(
+    let parsed = CaptureParseResult::with_vault(
         text.to_owned(),
         options,
-        Some(bob_dir),
+        VaultFacts {
+            routes: Some(bob_dir),
+            row_ids: None,
+        },
     );
     DraftProtocolParse {
         spans: parsed.spans,
@@ -232,8 +237,11 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
         machines,
         sase_blocks: true,
     };
-    let mut result =
-        CaptureParseResult::with_bob_dir(raw_text, &options, Some(&bob_dir));
+    let mut result = CaptureParseResult::with_vault(
+        raw_text,
+        &options,
+        VaultFacts::all(&bob_dir),
+    );
     attach_gmail_spans(&mut result);
     attach_caret_goto(&mut result, &bob_dir);
     let theme_keys = theme_component_keys(&result);
@@ -1760,22 +1768,41 @@ struct SourceRange {
     end: usize,
 }
 
+/// The vault that each kind of lookup may read. A lookup without one finds
+/// nothing.
+#[derive(Debug, Clone, Copy, Default)]
+struct VaultFacts<'a> {
+    /// What kind of note a route names.
+    routes: Option<&'a Path>,
+    /// The block IDs that a note uses already.
+    row_ids: Option<&'a Path>,
+}
+
+impl<'a> VaultFacts<'a> {
+    fn all(bob_dir: &'a Path) -> Self {
+        Self {
+            routes: Some(bob_dir),
+            row_ids: Some(bob_dir),
+        }
+    }
+}
+
 impl CaptureParseResult {
     fn new(input: String, options: &EditorParseOptions<'_>) -> Self {
-        Self::with_bob_dir(input, options, None)
+        Self::with_vault(input, options, VaultFacts::default())
     }
 
-    fn with_bob_dir(
+    fn with_vault(
         input: String,
         options: &EditorParseOptions<'_>,
-        bob_dir: Option<&Path>,
+        vault: VaultFacts<'_>,
     ) -> Self {
         let analysis = capture_language::template::analyze_for_capture(
             &input,
             options.record_policy,
         );
         if analysis.directive.is_some() {
-            return Self::new_template(input, options, analysis, bob_dir);
+            return Self::new_template(input, options, analysis, vault);
         }
 
         let parse = capture_language::parse_for_editor_with(&input, options);
@@ -1858,11 +1885,11 @@ impl CaptureParseResult {
             &input,
             &parse.items,
             options.record_policy,
-            bob_dir,
+            vault.routes,
         ));
         diagnostics.extend(taken_row_id_diagnostics(
             &row_ids::editor_claims(&parse.items),
-            bob_dir,
+            vault.row_ids,
         ));
         diagnostics.extend(parse.diagnostics.into_iter().filter(
             |diagnostic| {
@@ -1965,7 +1992,7 @@ impl CaptureParseResult {
         input: String,
         options: &EditorParseOptions<'_>,
         analysis: capture_language::template::TemplateAnalysis,
-        bob_dir: Option<&Path>,
+        vault: VaultFacts<'_>,
     ) -> Self {
         let masked = capture_language::template::masked(&input);
         let parsed = capture_language::parse_for_editor_with(&masked, options);
@@ -2305,7 +2332,7 @@ impl CaptureParseResult {
         }
 
         instance_diagnostics
-            .extend(taken_row_id_diagnostics(&row_claims, bob_dir));
+            .extend(taken_row_id_diagnostics(&row_claims, vault.row_ids));
 
         // Wikilinks are intentionally scanned on the masked copy: row text
         // is data and must never be interpreted as editor syntax.
