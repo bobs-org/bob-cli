@@ -48,6 +48,11 @@ changed note, including repaired links, only while they all still match.
 Without desktop Obsidian, Bob Ledger Tools or a new enough `bob`, the
 shortcut keeps the usual link notice.
 
+To choose the owner yourself, open [Send task to…](reference/plugins/send-task.md#tasks)
+with `Ctrl+Shift+M` on a single task. Type `+` for this note or `db+` for the
+`db` note. On a task row, check the preview and press `Alt+Enter` to make the
+task a requirement with `--into`. Plain `Enter` still merges.
+
 ## 1. Where the task goes
 
 | Case | Result |
