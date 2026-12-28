@@ -151,7 +151,9 @@ pub(crate) fn update_command() -> ClapCommand {
              options and --task-block-changed record what became of the \
              changes made to the task during the run, and --for-bead and \
              --for-bead-state which other bead the run works on and what \
-             became of it; they add no timeline entry. See docs/agents.md.",
+             became of it; they add no timeline entry. --log-settled \
+             confirms that nothing is left of a run filed in its task's \
+             Agent Log. See docs/agents.md.",
         )
         .after_help(format!(
             "Examples:\n  \
@@ -165,7 +167,9 @@ pub(crate) fn update_command() -> ClapCommand {
              bob agents update -a sase-k3 -r 6f1c… -O dispatch -q 6f1c… -c sent -N 2 \\\n    \
              -u 2026-12-15T10:19:00-05:00\n  \
              bob agents update -a sase-k3 -r 6f1c… -O dispatch -q 6f1c… -F sase-7qd \\\n    \
-             -B working\n\n\
+             -B working\n  \
+             bob agents update -a sase-k3 -r 6f1c… -O dispatch -q 6f1c… -s dropped \\\n    \
+             --log-settled\n\n\
              Evidence JSON (-E @FILE, FILE, or - for stdin):\n  \
              [\"<sha>\", \"<url>\"]  or  {{\"evidence\": [...]}}  or  \
              {{\"no_evidence\": \"<reason>\"}}\n\n\
@@ -271,6 +275,15 @@ pub(crate) fn update_command() -> ClapCommand {
                 .short('l')
                 .value_name("RFC3339")
                 .help("When the host launched the run; corrects launched_at"),
+        )
+        .arg(
+            dispatch_arg("log-settled")
+                .short('L')
+                .action(ArgAction::SetTrue)
+                .help(
+                    "Confirm that nothing is left of a logged run; stamps \
+                     log_settled_at once",
+                ),
         )
         .arg(
             Arg::new("model")
@@ -841,7 +854,7 @@ pub(super) fn list_row_json(located: &Located, note: &AgentNote) -> Value {
         "for_bead": facts.for_bead,
         "for_bead_state": facts.for_bead_state,
     });
-    with_task_changes(view, facts)
+    with_log(with_task_changes(view, facts), facts)
 }
 
 fn list_text(
@@ -1020,7 +1033,23 @@ pub(super) fn note_json(located: &Located, note: &AgentNote) -> Value {
         "no_evidence": no_evidence,
         "timeline": timeline,
     });
-    with_task_changes(view, facts)
+    let mut view = with_log(with_task_changes(view, facts), facts);
+    view["saved_recipe"] = json!(note.saved_recipe().map(|recipe| json!({
+        "text": recipe.text,
+        "revision": recipe.revision(),
+        "machine": recipe.machine,
+    })));
+    view
+}
+
+/// Add the revision of the saved `sase` block and what the Agent Log needs to
+/// a view of a note.
+fn with_log(mut view: Value, facts: &AgentFacts) -> Value {
+    view["recipe"] = json!(facts.recipe);
+    view["logged_at"] = json!(facts.logged_at);
+    view["logged_state"] = json!(facts.logged_state);
+    view["log_settled_at"] = json!(facts.log_settled_at);
+    view
 }
 
 /// Add what became of changes to the task to a view of its agent's note.
@@ -1070,6 +1099,19 @@ fn for_bead_text(facts: &AgentFacts) -> Option<String> {
         Some(state) => format!("{bead} · {state}"),
         None => bead.clone(),
     })
+}
+
+/// `2026-12-15 10:19 · was review · settled 2026-12-15 10:21`.
+fn logged_text(facts: &AgentFacts) -> Option<String> {
+    let mut parts = vec![short_instant(facts.logged_at.as_deref()?)];
+    if let Some(state) = &facts.logged_state {
+        parts.push(format!("was {state}"));
+    }
+    parts.push(match &facts.log_settled_at {
+        Some(at) => format!("settled {}", short_instant(at)),
+        None => "not settled".to_owned(),
+    });
+    Some(parts.join(" · "))
 }
 
 fn show_text(located: &Located, note: &AgentNote, styler: &Styler) -> String {
@@ -1127,6 +1169,7 @@ fn show_text(located: &Located, note: &AgentNote, styler: &Styler) -> String {
         ("report_artifact", facts.report_artifact.clone()),
         ("gate_id", facts.gate_id.clone()),
         ("task_changes", task_changes_text(facts)),
+        ("logged", logged_text(facts)),
         (
             "changes",
             note.change_request
@@ -1141,6 +1184,21 @@ fn show_text(located: &Located, note: &AgentNote, styler: &Styler) -> String {
                 styler.dim(&pad_right(label, 9))
             ));
         }
+    }
+    if let Some(recipe) = note.saved_recipe() {
+        let machine = recipe
+            .machine
+            .as_ref()
+            .map_or_else(String::new, |name| format!(" @{name}"));
+        out.push_str(&format!("{}{machine}\n", styler.bold("SASE block")));
+        for line in recipe.text.lines() {
+            out.push_str(&format!("  {line}\n"));
+        }
+    } else if facts.recipe.is_some() {
+        out.push_str(&format!(
+            "{} no longer the one that was saved\n",
+            styler.bold("SASE block")
+        ));
     }
     match &note.evidence {
         Evidence::Unreported => {}
@@ -1591,6 +1649,7 @@ fn update_request_with_hosts(
         for_bead: id("for-bead", parse_for_bead)?,
         for_bead_state: text("for-bead-state")
             .map(|word| ForBeadState::parse(&word)),
+        log_settled: matches.get_flag("log-settled"),
         facts: RunFacts {
             host: text("host"),
             model: text("model"),

@@ -8,7 +8,8 @@
 //! <v1 frontmatter: FRONTMATTER_KEYS, Bob-owned; unknown keys kept>
 //! ---
 //! <!-- bob:agent:begin v1 -->
-//! <return callout, evidence list, stamped timeline: Bob-owned>
+//! <return callout, saved SASE block, evidence list, stamped timeline:
+//! Bob-owned>
 //! <!-- bob:agent:end -->
 //!
 //! ## Notes
@@ -23,13 +24,17 @@
 //! Agent-authored strings pass through the Gmail inert boundary exactly
 //! once, at this write boundary: a stray `#task`, `[k:: v]` field,
 //! `[[link]]`, `<% %>` Templater opener, `<!--` comment, or trailing `^id`
-//! can never become structure. Stored values are reused verbatim.
+//! can never become structure. Stored values are reused verbatim. The saved
+//! SASE block is not agent text: it is the task's own block, kept byte for
+//! byte inside a fence.
 
 use std::collections::BTreeMap;
 
 use crate::native::{
     gmail::body::{inert_line_body, inert_single_line},
-    markdown::{closes_fence, fence_marker},
+    markdown::{closes_fence, fence_marker, opener_info_start},
+    note_tasks::sase_blocks::{payload_revision, SaseBlock},
+    sase_opener::{canonical_opener_info, parse_sase_opener, SaseOpener},
     yaml_spans::{self, Line},
 };
 
@@ -38,13 +43,14 @@ use super::model::{
     AgentOutcome, AgentSize, AgentState, AgentVisibility, FactValue,
     ForBeadState, HostOutcome, TaskChangesReason, TaskChangesState,
     DISPATCH_KEYS, FOR_BEAD_STATE_BEAD, FRONTMATTER_KEYS, GATE_ID_NEEDS_YOU,
-    TASK_CHANGES_REASON_STATE,
+    LOG_SETTLED_LOGGED, TASK_CHANGES_REASON_STATE,
 };
 
 pub(crate) const REGION_BEGIN: &str = "<!-- bob:agent:begin v1 -->";
 pub(crate) const REGION_END: &str = "<!-- bob:agent:end -->";
 const REGION_OPENER: &str = "<!-- bob:agent:";
 const NOTES_HEADING: &str = "## Notes";
+const RECIPE_HEADER: &str = "**SASE block**";
 const EVIDENCE_HEADER: &str = "**Evidence";
 const NO_EVIDENCE_HEADER: &str = "**Evidence** — none";
 const CHANGE_HEADER: &str = "**Requested changes**";
@@ -167,13 +173,106 @@ pub(crate) struct ChangeRequest {
     pub(crate) feedback: String,
 }
 
+/// The `sase` block a task had when its run was claimed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SavedRecipe {
+    /// The payload, byte for byte and without the task's indentation.
+    pub(crate) text: String,
+    /// The machine the block named, without `@`.
+    pub(crate) machine: Option<String>,
+}
+
+impl SavedRecipe {
+    /// The block to save; `None` for a task without a usable one.
+    pub(crate) fn of(block: &SaseBlock) -> Option<Self> {
+        match block {
+            SaseBlock::Present { text, machine, .. } => Some(Self {
+                text: text.clone(),
+                machine: machine.clone(),
+            }),
+            SaseBlock::Absent | SaseBlock::Invalid { .. } => None,
+        }
+    }
+
+    pub(crate) fn revision(&self) -> String {
+        payload_revision(&self.text)
+    }
+
+    /// The fence, whose lines keep the endings they have in the payload.
+    /// Like every writer of a fence, `ending` ends the last of them.
+    fn lines(&self, ending: &str) -> Vec<Line> {
+        // No line of the payload may close the fence, also not for a reader
+        // that lets a closer be indented.
+        let run = self.text.split(|ch| ch != '`').map(str::len).max();
+        let ticks = "`".repeat(run.unwrap_or(0).max(2) + 1);
+        let line = |text: String| Line {
+            text,
+            ending: ending.to_owned(),
+        };
+        let info = canonical_opener_info(self.machine.as_deref());
+        let mut lines = vec![line(format!("{ticks}{info}"))];
+        if !self.text.is_empty() {
+            lines.extend(yaml_spans::split_lines(&self.text));
+            if self.text.ends_with('\n') {
+                lines.push(line(String::new()));
+            } else if let Some(last) = lines.last_mut() {
+                ending.clone_into(&mut last.ending);
+            }
+        }
+        lines.push(line(ticks));
+        lines
+    }
+
+    /// Read the fence that follows its heading, and say how many lines that
+    /// took.
+    fn read(lines: &[Line]) -> Option<(Self, usize)> {
+        let start = lines.iter().position(|line| !line.text.is_empty())?;
+        let opener = &lines[start].text;
+        let fence = fence_marker(opener)?;
+        let info = &opener[opener_info_start(opener, &fence)..];
+        let SaseOpener::Valid { machine } = parse_sase_opener(info) else {
+            return None;
+        };
+        let body = &lines[start + 1..];
+        let close = body
+            .iter()
+            .position(|line| closes_fence(&line.text, fence))?;
+        let mut text = yaml_spans::join_lines(&body[..close]);
+        if let Some(last) = body[..close].last() {
+            text.truncate(text.len() - last.ending.len());
+        }
+        Some((Self { text, machine }, start + close + 2))
+    }
+}
+
 /// One parsed (or freshly built) agent note.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AgentNote {
     pub(crate) facts: AgentFacts,
+    /// The block as the managed region has it. Read it through
+    /// [`AgentNote::saved_recipe`], which knows whether it is still the one
+    /// that was saved.
+    pub(crate) recipe: Option<SavedRecipe>,
     pub(crate) evidence: Evidence,
     pub(crate) change_request: Option<ChangeRequest>,
     pub(crate) timeline: Vec<TimelineEntry>,
+}
+
+impl AgentNote {
+    /// The `sase` block this run was claimed with. `None` when the claim
+    /// saved none, or when the region no longer has the bytes whose revision
+    /// the frontmatter names.
+    pub(crate) fn saved_recipe(&self) -> Option<&SavedRecipe> {
+        self.recipe
+            .as_ref()
+            .filter(|recipe| self.facts.recipe == Some(recipe.revision()))
+    }
+
+    /// Save the block the claimed task has.
+    pub(crate) fn save_recipe(&mut self, block: &SaseBlock) {
+        self.recipe = SavedRecipe::of(block);
+        self.facts.recipe = self.recipe.as_ref().map(SavedRecipe::revision);
+    }
 }
 
 /// Why a note cannot be read or edited safely.
@@ -273,7 +372,12 @@ pub(crate) fn new_note(input: &NewAgentNote<'_>, clock: &Clock) -> AgentNote {
             task_block_changed: None,
             for_bead: None,
             for_bead_state: None,
+            recipe: None,
+            logged_at: None,
+            logged_state: None,
+            log_settled_at: None,
         },
+        recipe: None,
         evidence: Evidence::Unreported,
         change_request: None,
         timeline: vec![TimelineEntry::new(clock, &first)],
@@ -292,10 +396,7 @@ pub(crate) fn render_note(note: &AgentNote) -> String {
         out.push('\n');
     }
     out.push_str("---\n");
-    for line in region_lines(note) {
-        out.push_str(&line);
-        out.push('\n');
-    }
+    out.push_str(&yaml_spans::join_lines(&region_lines(note, "\n")));
     out.push('\n');
     out.push_str(NOTES_HEADING);
     out.push('\n');
@@ -370,9 +471,14 @@ pub(crate) fn parse_note(text: &str) -> Result<ParsedNote, NoteDamage> {
     }
     let facts = facts_from(&stored)?;
     let region = find_region(&lines, frontmatter_close + 1)?;
-    let (evidence, change_request, timeline) = match region {
+    let Region {
+        recipe,
+        evidence,
+        change_request,
+        timeline,
+    } = match region {
         Some((begin, end)) => parse_region(&lines[begin + 1..end]),
-        None => (Evidence::Unreported, None, Vec::new()),
+        None => parse_region(&[]),
     };
     let mut facts = facts;
     if let Some(change) = &change_request {
@@ -381,6 +487,7 @@ pub(crate) fn parse_note(text: &str) -> Result<ParsedNote, NoteDamage> {
     Ok(ParsedNote {
         note: AgentNote {
             facts,
+            recipe,
             evidence,
             change_request,
             timeline,
@@ -504,6 +611,10 @@ fn facts_from(
         },
         for_bead: text("for_bead"),
         for_bead_state: text("for_bead_state"),
+        recipe: text("recipe"),
+        logged_at: text("logged_at"),
+        logged_state: text("logged_state"),
+        log_settled_at: text("log_settled_at"),
     })
 }
 
@@ -558,19 +669,34 @@ enum Section {
     Timeline,
 }
 
-fn parse_region(
-    lines: &[Line],
-) -> (Evidence, Option<ChangeRequest>, Vec<TimelineEntry>) {
+/// What the managed region holds besides the facts.
+struct Region {
+    recipe: Option<SavedRecipe>,
+    evidence: Evidence,
+    change_request: Option<ChangeRequest>,
+    timeline: Vec<TimelineEntry>,
+}
+
+fn parse_region(lines: &[Line]) -> Region {
     let mut section = Section::Callout;
+    let mut recipe = None;
     let mut evidence = Evidence::Unreported;
     let mut items = Vec::new();
     let mut timeline = Vec::new();
     let mut change_id = None;
     let mut change_at = None;
     let mut change_feedback = None;
-    for line in lines {
+    let mut index = 0;
+    while let Some(line) = lines.get(index) {
+        index += 1;
         let text = line.text.trim_end();
-        if let Some(rest) = text.strip_prefix(NO_EVIDENCE_HEADER) {
+        if text == RECIPE_HEADER && recipe.is_none() {
+            // Nothing in the block is a heading or an item of the region.
+            if let Some((saved, taken)) = SavedRecipe::read(&lines[index..]) {
+                recipe = Some(saved);
+                index += taken;
+            }
+        } else if let Some(rest) = text.strip_prefix(NO_EVIDENCE_HEADER) {
             let reason = rest.strip_prefix(": ").unwrap_or("").trim();
             evidence = Evidence::Waived(reason.to_owned());
             section = Section::Evidence;
@@ -627,7 +753,12 @@ fn parse_region(
         }
         _ => None,
     };
-    (evidence, change_request, timeline)
+    Region {
+        recipe,
+        evidence,
+        change_request,
+        timeline,
+    }
 }
 
 /// Strip one exact Bob-owned suffix. Agent text has already escaped its own
@@ -744,6 +875,8 @@ pub(crate) struct UpdateRequest {
     pub(crate) for_bead: Option<String>,
     /// `Some(None)` clears the sparse `for_bead_state` key.
     pub(crate) for_bead_state: Option<Option<ForBeadState>>,
+    /// The owner confirms that nothing of a logged run is left.
+    pub(crate) log_settled: bool,
     pub(crate) task_changes: TaskChanges,
 }
 
@@ -976,6 +1109,15 @@ pub(crate) fn apply_update(
         }
         apply_task_changes(&mut note.facts, &request.task_changes)?;
         apply_for_bead(&mut note.facts, request)?;
+        if request.log_settled {
+            if note.facts.logged_at.is_none() {
+                return Err(UpdateError::InvalidValue(LOG_SETTLED_LOGGED));
+            }
+            // The first time stands, so that a repeat changes nothing.
+            note.facts
+                .log_settled_at
+                .get_or_insert_with(|| clock.instant.clone());
+        }
         let reason_set =
             note.facts.reason.is_some() && note.facts.reason != reason_before;
         let head = (next.is_some() || reason_set).then(|| {
@@ -1247,7 +1389,7 @@ fn splice(parsed: &ParsedNote, note: &AgentNote) -> Result<String, NoteDamage> {
 
     // The region lies after the frontmatter, so splicing it first keeps
     // every frontmatter index valid.
-    let region = to_lines(region_lines(note));
+    let region = region_lines(note, &ending);
     match parsed.region {
         Some((begin, end)) => {
             let mut region = region;
@@ -1324,9 +1466,32 @@ fn frontmatter_line(key: &str, value: &FactValue) -> String {
     }
 }
 
-/// The managed region, markers included, one string per line.
-fn region_lines(note: &AgentNote) -> Vec<String> {
-    let facts = &note.facts;
+/// The managed region, markers included. Every line gets `ending`, except
+/// those of the saved SASE block that came with another.
+fn region_lines(note: &AgentNote, ending: &str) -> Vec<Line> {
+    let to_lines = |texts: Vec<String>| {
+        texts.into_iter().map(|text| Line {
+            text,
+            ending: ending.to_owned(),
+        })
+    };
+    let mut lines: Vec<Line> = to_lines(callout_lines(&note.facts)).collect();
+    if let Some(recipe) = &note.recipe {
+        // Up here, a Bob that does not know the block yet takes none of its
+        // lines for evidence or an event.
+        lines.extend(to_lines(vec![
+            String::new(),
+            RECIPE_HEADER.to_owned(),
+            String::new(),
+        ]));
+        lines.extend(recipe.lines(ending));
+    }
+    lines.extend(to_lines(report_lines(note)));
+    lines
+}
+
+/// The begin marker and the return callout.
+fn callout_lines(facts: &AgentFacts) -> Vec<String> {
     let mut lines = vec![REGION_BEGIN.to_owned()];
     let (callout, headline) = callout_head(facts.state);
     let since = facts
@@ -1348,6 +1513,12 @@ fn region_lines(note: &AgentNote) -> Vec<String> {
     if let Some(verify) = &facts.verify {
         lines.push(format!("> **Verify:** {verify}"));
     }
+    lines
+}
+
+/// Everything below the callout and the saved block, and the end marker.
+fn report_lines(note: &AgentNote) -> Vec<String> {
+    let mut lines = Vec::new();
     match &note.evidence {
         Evidence::Unreported => {}
         Evidence::Items(items) => {

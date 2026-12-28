@@ -97,6 +97,11 @@ pub(super) fn by_owner(
     owners
 }
 
+/// The `sha256:` revision of a payload. It does not cover the machine.
+pub(crate) fn payload_revision(text: &str) -> String {
+    format!("sha256:{}", hex::encode(Sha256::digest(text.as_bytes())))
+}
+
 fn resolve(
     contents: &str,
     index: &MarkdownIndex,
@@ -155,12 +160,10 @@ fn resolve(
     if text.is_empty() && machine.is_none() {
         return SaseBlock::Absent;
     }
-    let revision =
-        format!("sha256:{}", hex::encode(Sha256::digest(text.as_bytes())));
     SaseBlock::Present {
         line,
+        revision: payload_revision(&text),
         text,
-        revision,
         machine,
     }
 }

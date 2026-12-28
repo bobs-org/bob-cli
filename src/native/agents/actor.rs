@@ -10,7 +10,7 @@ use crate::native::agent_signature::{
 };
 
 use super::{
-    model::AgentState,
+    model::{AgentFacts, AgentState},
     note::SettleError,
     store::{AgentsError, Located},
 };
@@ -60,6 +60,26 @@ pub(crate) fn check_expect_state(
             "{path} is `{}`; expected `{}`",
             current.as_str(),
             expect.as_str()
+        ),
+    ))
+}
+
+/// Refuse to accept or redo a run that is filed in its task's Agent Log: its
+/// owner is ending it, or has.
+pub(crate) fn refuse_logged(
+    command: &str,
+    located: &Located,
+    facts: &AgentFacts,
+) -> Result<(), AgentsError> {
+    let Some(logged_at) = &facts.logged_at else {
+        return Ok(());
+    };
+    Err(AgentsError::refused(
+        "run_logged",
+        format!(
+            "{} was filed in its task's Agent Log at {logged_at}, so {command} \
+             no longer applies; start a new run on the task instead",
+            located.relative
         ),
     ))
 }

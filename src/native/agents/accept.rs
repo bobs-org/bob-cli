@@ -34,7 +34,7 @@ use crate::native::{
 };
 
 use super::{
-    actor::{check_expect_state, settle_error},
+    actor::{check_expect_state, refuse_logged, settle_error},
     bind::slash_path,
     model::AgentState,
     note::{apply_accept, parse_note, AgentNote, Clock},
@@ -91,6 +91,9 @@ pub(crate) fn accept(
     })?;
     let state_before = parsed.note.facts.state;
     let already = state_before == AgentState::Accepted;
+    if !already {
+        refuse_logged("accept", &located, &parsed.note.facts)?;
+    }
     check_expect_state(state_before, expect, already, &located.relative)?;
     if already {
         return Ok(AcceptReport {

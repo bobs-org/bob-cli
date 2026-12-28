@@ -986,6 +986,36 @@ fn a_claim_lands_on_a_task_that_was_edited_first() {
 }
 
 #[test]
+fn a_queued_claim_saves_the_block_it_was_made_for() {
+    let fleet = fleet("recipe");
+    let (mac, athena) = (&fleet.mac, &fleet.athena);
+    let beds = "garden.md#^water-beds";
+    let garden = |payload: &str| {
+        let fence = format!("{BEDS_LINE}\t```sase\n\t{payload}\n\t```\n");
+        GARDEN.replace(BEDS_LINE, &fence)
+    };
+    mac.write("garden.md", &garden("#plan Water them."));
+    mac.sync();
+    athena.sync();
+    let bound = claim(athena, beds, "bob-7", ONE);
+    assert_eq!(bound["queued"], true);
+    let recipe = bound["agent_note"]["saved_recipe"].clone();
+    assert_eq!(recipe["text"], "#plan Water them.");
+    // The Mac has another draft by the time it makes the claim.
+    mac.write("garden.md", &garden("#plan Dig them over."));
+    mac.sync();
+    athena.sync();
+    mac.sync();
+    let made = mac.read("garden.md");
+    assert!(made.contains("[[agents/2026/bob-7|"), "{made}");
+    assert!(made.contains("#plan Dig them over."), "{made}");
+    for host in [mac, athena] {
+        let shown = agents(host, &["show", "--agent", "bob-7"]);
+        assert_eq!(shown["agent_note"]["saved_recipe"], recipe);
+    }
+}
+
+#[test]
 fn an_edit_a_claim_and_a_log_line_all_stay() {
     let fleet = fleet("all-three");
     let (mac, athena, apollo) = (&fleet.mac, &fleet.athena, &fleet.apollo);

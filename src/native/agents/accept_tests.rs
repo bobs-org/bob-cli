@@ -196,6 +196,31 @@ fn accept_retry_is_a_no_op_even_with_expect_state_review() {
 }
 
 #[test]
+fn accept_refuses_a_logged_run_before_it_touches_the_task() {
+    let fixture = Fixture::new();
+    for state in ["review", "dropped"] {
+        let note = REVIEW
+            .replace("state: review", &format!("state: {state}"))
+            .replace(
+                "content: agent-authored\n",
+                "content: agent-authored\n\
+                 logged_at: \"2026-12-14T19:08:00+00:00\"\n",
+            );
+        fixture.write(NOTE, &note);
+        let error = accept(
+            &fixture.vault(),
+            "bob-cli-k3",
+            Some(AgentState::Review),
+            &fixture.clock(),
+        )
+        .expect_err("logged");
+        assert_eq!((error.code, error.exit_code), ("run_logged", 2));
+        assert_eq!(fixture.read(NOTE), note);
+        assert_eq!(fixture.read("work.md"), WORK);
+    }
+}
+
+#[test]
 fn accept_refuses_running() {
     let fixture = Fixture::new();
     fixture.write(NOTE, &REVIEW.replace("state: review", "state: running"));

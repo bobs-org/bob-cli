@@ -13,7 +13,9 @@ use clap::{
 use serde_json::json;
 
 use super::{
-    actor::{check_expect_state, refuse_agent_actor, settle_error},
+    actor::{
+        check_expect_state, refuse_agent_actor, refuse_logged, settle_error,
+    },
     cli::{
         agent_arg, agent_stem, bob_dir_arg, expect_state_arg, format_arg,
         help_arg, note_json, open_vault, output_format, parse, report_error,
@@ -137,6 +139,9 @@ fn execute(matches: &ArgMatches) -> i32 {
             ));
         }
     };
+    if let Err(error) = refuse_logged("redo", &located, &parsed.note.facts) {
+        return fail(&error);
+    }
     if let Err(error) = check_expect_state(
         parsed.note.facts.state,
         expect,

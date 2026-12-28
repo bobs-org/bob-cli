@@ -24,10 +24,12 @@
 //! is the dispatch bridge's bind: owner-checked by the CLI, it writes a
 //! `claimed` note with `origin: dispatch`, the request, and the bead, with
 //! `run` set to the request ID and no host (the worker's host is not known
-//! yet). The same agent and request replays it byte-identically; a later
-//! manual bind of that agent to the same task adopts the claimed note
-//! instead of writing a `-2` note and a second pickup; another request for
-//! the same task and agent refuses (`request_conflict`).
+//! yet). The note also keeps the task's `sase` block as the claim read it,
+//! because the task's own may change while the run works. The same agent and
+//! request replays it byte-identically; a later manual bind of that agent to
+//! the same task adopts the claimed note instead of writing a `-2` note and a
+//! second pickup; another request for the same task and agent refuses
+//! (`request_conflict`).
 
 use std::{
     collections::HashSet,
@@ -445,6 +447,9 @@ pub(crate) fn plan_bind(
             let hostname = hostname_slug();
             fresh.facts.dispatch_host =
                 Some(vault.machines.name_of(&hostname).to_owned());
+            fresh.save_recipe(
+                resolved.scan.sase_block(resolved.task.line_index),
+            );
         }
         if let Some(size) = input.size {
             fresh.facts.size = Some(size.as_str().to_owned());

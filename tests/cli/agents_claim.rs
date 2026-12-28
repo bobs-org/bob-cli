@@ -249,6 +249,177 @@ fn captured_recipe_survives_a_guarded_dispatch_claim_until_explicit_clear() {
     assert_eq!(read(vault, "work.md"), settled.replacen(recipe, "", 1));
 }
 
+/// [`WORK`] whose first task owns this `sase` fence.
+fn work_with(fence: &str) -> String {
+    WORK.replace(
+        "^gkeep-images\n",
+        &format!("^gkeep-images\n{}", fence.replace('|', "  ")),
+    )
+}
+
+fn shown(vault: &Path) -> Value {
+    let output = writer(vault, &["show", "-a", "sase-k3", "-f", "json"]);
+    assert_success(&output);
+    json(&output)["agent_note"].clone()
+}
+
+#[test]
+fn a_claim_saves_the_block_that_runs() {
+    let work = work_with("|```sase @athena\n|#plan\n|\n|  Build it. \n|```\n");
+    let vault = TempDir::new("bob-cli-agents-claim-recipe");
+    write_note(vault.path(), "work.md", &work);
+    let task = ["requests", "-t", "work:gkeep-images", "-f", "json"];
+    let block =
+        json(&writer(vault.path(), &task))["request"]["sase_block"].clone();
+    let claimed = writer(vault.path(), CLAIM_ARGS);
+    assert_success(&claimed);
+    let note = read(vault.path(), NOTE);
+    assert!(
+        note.contains(
+            "\n**SASE block**\n\n```sase @athena\n#plan\n\n  Build it. \n```\n"
+        ),
+        "{note}"
+    );
+    let view = shown(vault.path());
+    assert_eq!(json(&claimed)["agent_note"], view);
+    assert_eq!(view["recipe"], block["revision"]);
+    for key in ["text", "revision"] {
+        assert_eq!(view["saved_recipe"][key], block[key], "{key}");
+    }
+    assert_eq!(view["saved_recipe"]["machine"], "athena");
+    let listed = json(&writer(vault.path(), &["list", "-f", "json"]));
+    assert_eq!(listed["agents"][0]["recipe"], block["revision"]);
+    assert_eq!(listed["agents"][0].get("saved_recipe"), None);
+    let text = writer(vault.path(), &["show", "-a", "sase-k3"]);
+    assert!(
+        stdout(&text)
+            .contains("SASE block @athena\n  #plan\n  \n    Build it. \n"),
+        "{}",
+        stdout(&text)
+    );
+
+    // The next draft on the task is not what ran, also not for a retry.
+    let edited = read(vault.path(), "work.md").replace("Build it.", "Test it.");
+    write_note(vault.path(), "work.md", &edited);
+    assert_eq!(json(&writer(vault.path(), CLAIM_ARGS))["changed"], false);
+    assert_eq!(read(vault.path(), NOTE), note);
+    let running = update(&["-O", "dispatch", "-s", "running", "-k", "true"]);
+    assert_success(&writer(vault.path(), &strs(&running)));
+    assert_eq!(shown(vault.path())["saved_recipe"], view["saved_recipe"]);
+}
+
+#[test]
+fn a_claim_without_a_block_or_from_before_saves_none() {
+    for (tag, work) in [
+        ("none", WORK.to_owned()),
+        ("empty", work_with("|```sase\n|```\n")),
+    ] {
+        let vault = TempDir::new(&format!("bob-cli-agents-claim-{tag}"));
+        write_note(vault.path(), "work.md", &work);
+        assert_success(&writer(vault.path(), CLAIM_ARGS));
+        let note = read(vault.path(), NOTE);
+        assert!(!note.contains("recipe:"), "{note}");
+        assert!(!note.contains("SASE block"), "{note}");
+        let view = shown(vault.path());
+        for key in [
+            "recipe",
+            "saved_recipe",
+            "logged_at",
+            "logged_state",
+            "log_settled_at",
+        ] {
+            assert_eq!(view.get(key), Some(&Value::Null), "{key}");
+        }
+        // An older Bob claimed this one: the task has a block now, and the
+        // note must not pretend to know that it ran.
+        let bound = read(vault.path(), "work.md").replace(
+            "^gkeep-images\n",
+            "^gkeep-images\n  ```sase\n  #plan\n  ```\n",
+        );
+        write_note(vault.path(), "work.md", &bound);
+        assert_eq!(json(&writer(vault.path(), CLAIM_ARGS))["changed"], false);
+        assert_eq!(read(vault.path(), NOTE), note);
+    }
+}
+
+#[test]
+fn a_bind_by_hand_saves_no_block() {
+    let vault = TempDir::new("bob-cli-agents-bind-recipe");
+    write_note(
+        vault.path(),
+        "work.md",
+        &work_with("|```sase\n|#plan\n|```\n"),
+    );
+    let bind = ["bind", "-t", "work:gkeep-images", "-a", "sase-k3"];
+    assert_success(&writer(vault.path(), &bind));
+    assert_eq!(shown(vault.path())["recipe"], Value::Null);
+}
+
+#[test]
+fn only_the_owner_settles_a_logged_run_and_nobody_accepts_it() {
+    let vault = claimed_vault("log-settled");
+    let settle = update(&["-O", "dispatch", "-q", REQUEST, "--log-settled"]);
+    let settle = strs(&settle);
+    let returned = update(&["-O", "dispatch", "-s", "review"]);
+    assert_success(&writer(vault.path(), &strs(&returned)));
+    let early = writer(vault.path(), &settle);
+    assert_eq!(early.status.code(), Some(2));
+    assert_eq!(json(&early)["error"]["code"], "invalid_value");
+
+    let logged = read(vault.path(), NOTE).replacen(
+        "\n---\n<!--",
+        "\nlogged_at: \"2026-12-14T19:01:00+00:00\"\nlogged_state: review\n---\n<!--",
+        1,
+    );
+    write_note(vault.path(), NOTE, &logged);
+    let feedback = vault.path().join("feedback.txt");
+    fs::write(&feedback, "Add tests").unwrap();
+    let feedback = feedback.to_str().unwrap();
+    for args in [
+        vec!["accept", "-a", "sase-k3", "-f", "json"],
+        vec!["redo", "-a", "sase-k3", "-F", feedback, "-f", "json"],
+    ] {
+        let output = writer(vault.path(), &args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert_eq!(json(&output)["error"]["code"], "run_logged", "{args:?}");
+    }
+    let no_origin = writer(vault.path(), &strs(&update(&["-L"])));
+    assert_eq!(no_origin.status.code(), Some(2));
+    assert!(stderr(&no_origin).contains("--origin"));
+    let elsewhere = agents_on(vault.path(), "apollo", PINNED, &[], &settle);
+    assert_eq!(elsewhere.status.code(), Some(2));
+    assert_eq!(json(&elsewhere)["error"]["code"], "not_writer");
+    assert_eq!(read(vault.path(), NOTE), logged);
+
+    // A run that was dropped before is settled the same way.
+    let dropped = update(&["-O", "dispatch", "-s", "dropped"]);
+    assert_success(&writer(vault.path(), &strs(&dropped)));
+    let settled = writer(vault.path(), &settle);
+    assert_success(&settled);
+    assert_eq!(json(&settled)["changed"], true);
+    let note = read(vault.path(), NOTE);
+    let listed = json(&writer(vault.path(), &["list", "-f", "json"]));
+    for view in [&shown(vault.path()), &listed["agents"][0]] {
+        assert_eq!(view["state"], "dropped");
+        assert_eq!(view["logged_at"], "2026-12-14T19:01:00+00:00");
+        assert_eq!(view["logged_state"], "review");
+        assert_eq!(view["log_settled_at"], "2026-12-14T19:05:00+00:00");
+    }
+    let later = [("BOB_NOW", "2026-12-14 21:00")];
+    let again = agents_on(vault.path(), "athena", PINNED, &later, &settle);
+    assert_success(&again);
+    assert_eq!(json(&again)["changed"], false);
+    assert_eq!(read(vault.path(), NOTE), note);
+    let text = writer(vault.path(), &["show", "-a", "sase-k3"]);
+    assert!(
+        stdout(&text).contains(
+            "2026-12-14 19:01 · was review · settled 2026-12-14 19:05"
+        ),
+        "{}",
+        stdout(&text)
+    );
+}
+
 #[test]
 fn a_claim_is_pinned_to_agents_writer_and_fails_closed() {
     let vault = vault("pin");

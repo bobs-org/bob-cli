@@ -236,7 +236,7 @@ nothing else. Every successful answer of either version has a top-level
 | `bob agents requests -t LOCATOR -f json -a N -e DIGEST` | One `request`, one bounded `attachment`, and `warnings[]`. Errors use the same schema. |
 | `bob agents requests -t LOCATOR -f json -i N -e DIGEST` | One `request`, one bounded `image`, and `warnings[]`. Errors use the same schema. |
 | `bob agents relink` | `changed`, `path`, `skipped[]`, and `warnings[]`; rewrites evidence suffixes only. |
-| `bob agents list`, `show` | `agents[]` summaries or one `agent_note` with evidence and timeline. Dispatch fields include `progress`, `report_artifact`, `gate_id`, `task_block_changed`, `task_changes_*`, and `for_bead*`. |
+| `bob agents list`, `show` | `agents[]` or one `agent_note` with evidence and timeline, including `progress`, `report_artifact`, `gate_id`, `task_block_changed`, `task_changes_*`, `for_bead*`, `recipe`, `log*`; `show` has [`saved_recipe`](../agents.md#saved-block). |
 | `bob agents anchor`, `refuse` | `changed`, locator, path, line, digests, and note revision. `refuse` adds the warning action and row. |
 | `bob agents bind`, `update` | `changed` and `agent_note`. Binding reports the task link and lane. Updates report state, `stale_run`, `events_added`, and link-policy `warnings[]`. |
 | `bob agents today` | [Picked-up tasks](../agents.md#today-json) |

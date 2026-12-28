@@ -62,6 +62,10 @@ pub(crate) const FRONTMATTER_KEYS: &[&str] = &[
     "task_block_changed",
     "for_bead",
     "for_bead_state",
+    "recipe",
+    "logged_at",
+    "logged_state",
+    "log_settled_at",
 ];
 
 /// The sparse dispatch keys: written only once they hold a value, and
@@ -91,6 +95,10 @@ pub(crate) const DISPATCH_KEYS: &[&str] = &[
     "task_block_changed",
     "for_bead",
     "for_bead_state",
+    "recipe",
+    "logged_at",
+    "logged_state",
+    "log_settled_at",
 ];
 
 /// Longest sparse `gate_id` or `for_bead`, in characters.
@@ -111,6 +119,10 @@ pub(crate) const FOR_BEAD_INVALID: &str =
 /// Why a `for_bead_state` was refused on a note without a `for_bead`.
 pub(crate) const FOR_BEAD_STATE_BEAD: &str =
     "--for-bead-state is only valid when the note has a for_bead";
+
+/// Why `--log-settled` was refused on a note that nobody logged.
+pub(crate) const LOG_SETTLED_LOGGED: &str =
+    "--log-settled is only valid when the note has a logged_at";
 
 /// Parse a `--gate-id` value: empty after trim clears (`None`).
 pub(crate) fn parse_gate_id(raw: &str) -> Result<Option<String>, &'static str> {
@@ -650,6 +662,16 @@ pub(crate) struct AgentFacts {
     pub(crate) for_bead: Option<String>,
     /// What became of it (`working`, `closed`, `closed_elsewhere`, or `open`).
     pub(crate) for_bead_state: Option<String>,
+    /// `sha256:` revision of the `sase` block the claim saved in the managed
+    /// region.
+    pub(crate) recipe: Option<String>,
+    /// RFC 3339 instant the run was filed in its task's Agent Log. It asks
+    /// the run's owner to finish the run.
+    pub(crate) logged_at: Option<String>,
+    /// The state the run had then.
+    pub(crate) logged_state: Option<String>,
+    /// RFC 3339 instant the owner confirmed that nothing of it is left.
+    pub(crate) log_settled_at: Option<String>,
 }
 
 /// One frontmatter value as Bob writes it.
@@ -717,6 +739,10 @@ impl AgentFacts {
                 .map_or(FactValue::Null, FactValue::Flag),
             "for_bead" => text(&self.for_bead),
             "for_bead_state" => text(&self.for_bead_state),
+            "recipe" => text(&self.recipe),
+            "logged_at" => text(&self.logged_at),
+            "logged_state" => text(&self.logged_state),
+            "log_settled_at" => text(&self.log_settled_at),
             _ => return None,
         })
     }

@@ -703,7 +703,7 @@ See docs/agents.md.
 Record an agent run's state, return, and events
 
 ```text title="bob agents update --help"
-Record one agent run's progress in its agent note. Only the Bob-owned frontmatter and the managed region change; the user-owned ## Notes section and the task line are never touched. Agent-authored text (summary, verify, evidence, events) is rendered inert. The update is idempotent: replaying it changes nothing. A --run that differs from the note's run is an older generation: its event is appended to the timeline and the state is never regressed; a note with a request orders generations by --request instead of the run key. Within one run, a terminal state never returns to running. --host, --model, --project, --launched-at, and --ended-at correct the run facts toward what the host saw. --origin dispatch (checked against the claim note owner) also writes the dispatch states claimed, queued, held, needs_you, and dropped, a --reason, --observed-at, the host-attested --host-outcome, --host-commits, and --host-artifacts, and the sparse --size, --visibility, --next, --progress, --report-artifact, and --gate-id keys. The --task-changes-* options and --task-block-changed record what became of the changes made to the task during the run, and --for-bead and --for-bead-state which other bead the run works on and what became of it; they add no timeline entry. See docs/agents.md.
+Record one agent run's progress in its agent note. Only the Bob-owned frontmatter and the managed region change; the user-owned ## Notes section and the task line are never touched. Agent-authored text (summary, verify, evidence, events) is rendered inert. The update is idempotent: replaying it changes nothing. A --run that differs from the note's run is an older generation: its event is appended to the timeline and the state is never regressed; a note with a request orders generations by --request instead of the run key. Within one run, a terminal state never returns to running. --host, --model, --project, --launched-at, and --ended-at correct the run facts toward what the host saw. --origin dispatch (checked against the claim note owner) also writes the dispatch states claimed, queued, held, needs_you, and dropped, a --reason, --observed-at, the host-attested --host-outcome, --host-commits, and --host-artifacts, and the sparse --size, --visibility, --next, --progress, --report-artifact, and --gate-id keys. The --task-changes-* options and --task-block-changed record what became of the changes made to the task during the run, and --for-bead and --for-bead-state which other bead the run works on and what became of it; they add no timeline entry. --log-settled confirms that nothing is left of a run filed in its task's Agent Log. See docs/agents.md.
 
 Usage: bob agents update [OPTIONS] --agent <STEM> --run <KEY>
 
@@ -759,6 +759,9 @@ Options:
 
   -l, --launched-at <RFC3339>
           When the host launched the run; corrects launched_at
+
+  -L, --log-settled
+          Confirm that nothing is left of a logged run; stamps log_settled_at once
 
   -M, --model <MODEL>
           Model the run actually used; empty clears it
@@ -857,6 +860,8 @@ Examples:
     -u 2026-12-15T10:19:00-05:00
   bob agents update -a sase-k3 -r 6f1c… -O dispatch -q 6f1c… -F sase-7qd \
     -B working
+  bob agents update -a sase-k3 -r 6f1c… -O dispatch -q 6f1c… -s dropped \
+    --log-settled
 
 Evidence JSON (-E @FILE, FILE, or - for stdin):
   ["<sha>", "<url>"]  or  {"evidence": [...]}  or  {"no_evidence": "<reason>"}

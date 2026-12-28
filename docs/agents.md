@@ -136,6 +136,10 @@ missing or unreadable dispatch key is unknown, never damage.
 | `task_block_changed` | `true` when the task's [`sase` block](#agent-instructions) is not the one the run started with |
 | `for_bead` | Another bead this run works on, besides its own `bead` (1–128 of `A–Za-z0-9._:-`) |
 | `for_bead_state` | [What became of that bead](#for-bead) |
+| `recipe` | `sha256:` revision of the [`sase` block](#saved-block) that the claim saved in the body |
+| `logged_at` | RFC 3339 instant the run was [logged](#logged). It asks the owner to finish the run |
+| `logged_state` | The state the run had then, such as `review` or `failed` |
+| `log_settled_at` | RFC 3339 instant the owner confirmed that nothing of the run is left |
 
 The host-attested keys record what the host's own records say. `outcome`,
 `summary`, `verify`, and `evidence` stay the agent's claims.
@@ -194,6 +198,21 @@ or the task's `sase` block.
 | `closed_elsewhere` | The bead closed without this run |
 | `open` | The run ended, and the bead is still open |
 
+### Logged runs {#logged}
+
+A run that is over can be filed in an Agent Log on its task, so that the task is free
+for the next one. Three keys on the agent note say how far that got:
+
+- `logged_at` and `logged_state` say when the run was filed and which state it had.
+  They ask the run's owner, the machine in `dispatch_host`, to stop whatever is left
+  of it.
+- `log_settled_at` is the owner's answer that nothing is left. The owner writes it
+  with [`bob agents update --log-settled`](#commands). `dropped` alone does not prove
+  that, because the bead of a dropped run can still be open.
+
+A logged run is out of Bryan's hands: [accept](#accept) and [redo](#redo) refuse it with
+`run_logged`, whatever its state.
+
 ## States {#states}
 
 All twelve state words are reserved:
@@ -228,7 +247,9 @@ Bob owns exactly the region between `<!-- bob:agent:begin v1 -->` and
 1. The return callout: the state's callout head followed by
    ` · since YYYY-MM-DD HH:MM`, then `> **Reason:**`, `> **Outcome:**`,
    `> **Summary:**`, and `> **Verify:**` lines for the facts that are known.
-2. The evidence list: `**Evidence (N)**` and one `- item` per entry, or
+2. The [saved `sase` block](#saved-block), when the run was claimed with one:
+   `**SASE block**` and the fence.
+3. The evidence list: `**Evidence (N)**` and one `- item` per entry, or
    `**Evidence** — none: <reason>` for an explicit `no_evidence` return.
    An item can end with one Bob-rendered suffix: `· [open ↗](URL)`,
    `· [open in PROJECT ↗](URL)`, `· [current ↗](URL)`,
@@ -236,10 +257,10 @@ Bob owns exactly the region between `<!-- bob:agent:begin v1 -->` and
    inert and unchanged; only validated HTTPS URLs on the configured host
    allowlist become links.
    Nothing is shown before the agent reports evidence.
-3. The change-request block, when [redo](#redo) has written one:
+4. The change-request block, when [redo](#redo) has written one:
    `**Requested changes**` with `- **id:**`, `- **requested_at:**`, and
    `- **feedback:**`.
-4. The timeline: `**Timeline**` and one `- *YYYY-MM-DD HH:MM* — <text>`
+5. The timeline: `**Timeline**` and one `- *YYYY-MM-DD HH:MM* — <text>`
    entry per event, oldest first. Entries are only ever appended.
 
 The `## Notes` section and every byte outside the region and Bob's keys belong
@@ -250,6 +271,23 @@ A note whose markers are duplicated, out of order, or unknown
 (`agent_note_damaged`) and never overwrites it. Markers inside a code fence do
 not count. A note with no markers at all gets a fresh region after the
 frontmatter.
+
+### The saved SASE block {#saved-block}
+
+A task's `sase` block can change while its agent works, so a [claim](#claim) saves the
+one it was made for on the agent note. The fence names the block's machine
+(`sase @apollo`), and its payload is byte for byte the task's, without the
+indentation. It is longer than any run of backticks in the payload, so nothing in
+there can close it. `recipe` has the payload's revision, the same as
+[`sase_block.revision`](#requests) had.
+
+A block counts as saved only while its bytes match `recipe`. After an edit by hand,
+`saved_recipe` is null and Bob leaves the text alone. There is also none for a task
+without a block, a manual bind, or a run that was claimed before Bob saved blocks. No
+later write adds one, because the task's block may be a newer draft by then.
+
+This is Bryan's text and not the agent's, so it is not made [inert](#inert-text). As
+fenced text it still yields no task, link, tag, or marker.
 
 ## Inert agent text {#inert-text}
 
@@ -340,6 +378,7 @@ under the vault lock, with an atomic write, and never commits:
 | `-W CODE`, `--task-changes-reason` | `task_changes_reason`, one of the [codes](#task-changes); empty clears it. It needs the state `blocked` or `missed` after the update |
 | `-k BOOL`, `--task-block-changed` | `task_block_changed`; `false` clears it |
 | `-F ID`, `--for-bead` | `for_bead`, the ID of [another bead](#for-bead) the run works on (1–128 of `A–Za-z0-9._:-`); empty clears it. A changed or cleared ID also clears `for_bead_state`, unless the update sets that too |
+| `-L`, `--log-settled` | `log_settled_at`, the time of this update. Only on a [logged](#logged) note, else `invalid_value`. The first time stands, so a repeat changes nothing. It works in every state, also `dropped`, and adds no timeline entry |
 | `-B STATE`, `--for-bead-state` | Sets `for_bead_state` to `working`, `closed`, `closed_elsewhere`, or `open`. An empty value clears it. The note must have a `for_bead` after the update |
 
 The [task change](#task-changes) and [bead](#for-bead) options add no timeline
@@ -431,6 +470,8 @@ vault lock. The task-line write is the same as a bind's, though a server
   not known yet (`-H` is a usage error in claim mode). It stamps the
   claiming machine's [name](#machine-hosts) in sparse `dispatch_host`. The Work Log entry
   reads `🤖 <name> picked up`.
+- It keeps the task's [`sase` block](#saved-block), taken from the same bytes that the
+  claim checked. A [queued](#queued) claim does this too.
 
 ```markdown
 - [/] #task Fix images from Google Keep! [[agents/2026/sase-k3|🤖 sase-k3]] ^gkeep-images
@@ -477,7 +518,8 @@ cannot run it: an agent signature exits 2 (`agent_refused`) with "agents
 cannot settle, drop or redo agent work · ask Bryan".
 
 It is allowed from `review` or `review_thin`; any other state exits 2
-(`state_conflict`). Optional `-s STATE` (`--expect-state`) refuses unless
+(`state_conflict`), and a [logged](#logged) run exits 2 (`run_logged`).
+Optional `-s STATE` (`--expect-state`) refuses unless
 the note is still in that state, so a card will not act on a note that
 changed since it rendered. An already-accepted note is a no-op
 (`changed: false`), even when `-s` still names the pre-accept state.
@@ -541,7 +583,8 @@ expected-state guard as accept.
 `bob agents redo -a STEM --feedback-file PATH|-` records a change request
 on a returned run. Agents cannot run it (`agent_refused`, same copy as
 [accept](#accept)). It is allowed from `review`, `review_thin`, `failed`,
-or `declined`. `-F PATH` reads the feedback, or `-` for stdin. Feedback is
+or `declined`, but not on a [logged](#logged) run (`run_logged`).
+`-F PATH` reads the feedback, or `-` for stdin. Feedback is
 at most 2000 characters after trim; empty feedback exits 2
 (`invalid_value`). The text is rendered [inert](#inert-text).
 
@@ -1339,12 +1382,14 @@ A `list` row carries `stem`, `path`, `agent`, `run`, `state`, `state_since`,
 `visibility`, `next`, `change_request`, `progress`, `report_artifact`,
 `gate_id`, `task_changes_sent`, `task_changes_at`, `task_changes_read_at`,
 `task_changes_state`, `task_changes_missed`, `task_changes_reason`,
-`task_block_changed`, `for_bead`, `for_bead_state`), null when unset.
+`task_block_changed`, `for_bead`, `for_bead_state`, `recipe`, `logged_at`,
+`logged_state`, `log_settled_at`), null when unset.
 `change_request` is `{id, requested_at, feedback}` when a [redo](#redo)
 block is present. `agent_note` carries every [frontmatter](#frontmatter)
 fact plus `stem`, `path`, `terminal`, `evidence_reported`,
 `evidence_items[]`, `evidence_links[]` (`{index, status, url, label, project}`
-for items with a renderer suffix), `no_evidence` (the reason string, or null), and
+for items with a renderer suffix), `no_evidence` (the reason string, or null),
+`saved_recipe` (the [saved block](#saved-block) as `{text, revision, machine}`, or null), and
 `timeline[]` as `{at, text}` with `at` in `YYYY-MM-DD HH:MM`. Unknown facts
 are null. Agent-authored strings come back exactly as stored, already
 inert. `changed: false` means the file was left byte-identical;
@@ -1392,11 +1437,12 @@ Refusals from requests use `{"ok":false,"schema_version":3,"machines":{...},"err
 | `state_conflict` | 2 | `accept`, `drop`, or `redo` from a state it does not allow, or `--expect-state` no longer matches |
 | `state_regression` | 2 | A terminal state would return to an active one |
 | `agent_refused` | 2 | An agent ran `accept`, `drop`, or `redo` |
+| `run_logged` | 2 | `accept` or `redo` on a run that is filed in its task's [Agent Log](#logged) |
 | `redo_pending` | 2 | `redo` with different feedback while a change request is pending, without `--replace` |
 | `mail_close_confirmation_required` | 2 | `accept` would also close a [Gmail Task](#accept-email) embedded under the bound task |
 | `question_answer_required` | 2 | `accept` would finish a [question](questions.md#closing) whose answer is not filed |
 | `evidence_invalid` | 2 | `-E` is unreadable or not one of the accepted shapes |
-| `invalid_value` | 2 | `-r`, `-q`, or `-B` is empty, `-e` is not a 12-hex digest, `anchor -R` is not a 16-hex revision, a claim's `-r` differs from its `-q`, `update -R` is over 60 characters, `update -P` is over 40 characters, `update -T` is over 160 characters, an instant is not RFC 3339, `refuse -r`/`-F` is empty, `--feedback-file` is empty or over 2000 characters, or `--supersedes` is empty, not a claim, or not the currently linked stem |
+| `invalid_value` | 2 | `-r`, `-q`, or `-B` is empty, `--log-settled` is given for a note that is not [logged](#logged), `-e` is not a 12-hex digest, `anchor -R` is not a 16-hex revision, a claim's `-r` differs from its `-q`, `update -R` is over 60 characters, `update -P` is over 40 characters, `update -T` is over 160 characters, an instant is not RFC 3339, `refuse -r`/`-F` is empty, `--feedback-file` is empty or over 2000 characters, or `--supersedes` is empty, not a claim, or not the currently linked stem |
 | `digest_mismatch` | 3 | `bind -e` no longer matches the task block, `anchor -e`/`-n` no longer matches the task's intent digest or occurrence, or the digest for `requests -a` or `requests -i` no longer matches the task block |
 | `invalid_digest`, `attachment_*`, `image_*` | 2 | The [guarded file read](#guarded-task-image-reads) has an invalid index, format, or digest, or the file is unsupported, unsafe, missing, ambiguous, non-regular, too large, or changed |
 | `task_closed` | 2 | `bind`, `anchor`, or `refuse` names a Done or Cancelled task |

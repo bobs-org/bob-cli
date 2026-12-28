@@ -56,6 +56,8 @@ mod instructions_tests;
 #[cfg(test)]
 mod linked_tests;
 #[cfg(test)]
+mod recipe_tests;
+#[cfg(test)]
 mod redo_tests;
 #[cfg(test)]
 mod refuse_tests;
