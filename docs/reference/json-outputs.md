@@ -252,8 +252,8 @@ to the same eligible task. Version 1 may hold changed requests for review.
 The [sync marker](../vault-git-sync.md#agent-task-marker) signals incoming edits.
 In `agent_note`, [`task_changes_state`](../agents.md#task-changes) is `sent`, `read`,
 `blocked`, `missed` or null, and [`for_bead_state`](../agents.md#for-bead) is
-`working`, `closed`, `open` or null.
-`evidence_items[]` holds stored text. `evidence_links[]` gives
+`working`, `closed`, `closed_elsewhere`, `open` or null.
+`evidence_items[]` holds text. `evidence_links[]` gives
 `{index, status, url, label, project}` for Bob-rendered suffixes,
 indexed from zero.
 

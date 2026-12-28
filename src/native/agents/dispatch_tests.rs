@@ -1029,6 +1029,20 @@ fn for_bead_and_its_state_are_facts_and_no_timeline_entry() {
     );
     assert_eq!(before.split_once("\n---\n").expect("frontmatter").1, body);
 
+    let elsewhere = apply(
+        &working,
+        &for_bead(None, Some(Some(ForBeadState::ClosedElsewhere))),
+        "2026-12-15 10:30",
+    );
+    assert_eq!(
+        facts(&elsewhere).for_bead_state.as_deref(),
+        Some("closed_elsewhere")
+    );
+    assert_eq!(
+        elsewhere.split_once("\n---\n").expect("frontmatter").1,
+        body
+    );
+
     // The state can move alone, and an update that names neither keeps both.
     let closed = apply(
         &working,

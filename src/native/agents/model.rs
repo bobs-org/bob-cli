@@ -546,19 +546,27 @@ pub(crate) const TASK_CHANGES_REASON_STATE: &str =
 pub(crate) enum ForBeadState {
     /// The run is still open.
     Working,
-    /// The run ended, and the bead is closed.
+    /// This run delivered the bead.
     Closed,
+    /// The bead closed without this run.
+    ClosedElsewhere,
     /// The run ended, and the bead is still open.
     Open,
 }
 
 impl ForBeadState {
-    pub(crate) const ALL: [Self; 3] = [Self::Closed, Self::Open, Self::Working];
+    pub(crate) const ALL: [Self; 4] = [
+        Self::Closed,
+        Self::ClosedElsewhere,
+        Self::Open,
+        Self::Working,
+    ];
 
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Working => "working",
             Self::Closed => "closed",
+            Self::ClosedElsewhere => "closed_elsewhere",
             Self::Open => "open",
         }
     }
@@ -640,7 +648,7 @@ pub(crate) struct AgentFacts {
     pub(crate) task_block_changed: Option<bool>,
     /// The bead this run works on, besides the one it was drafted as.
     pub(crate) for_bead: Option<String>,
-    /// What became of it: `working`, `closed`, or `open`.
+    /// What became of it (`working`, `closed`, `closed_elsewhere`, or `open`).
     pub(crate) for_bead_state: Option<String>,
 }
 

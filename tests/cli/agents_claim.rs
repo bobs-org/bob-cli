@@ -975,28 +975,34 @@ fn dispatch_records_the_other_bead_a_run_works_on() {
     assert_success(&again);
     assert_eq!(json(&again)["changed"], false);
 
-    assert_success(&run(&["-B", "closed"]));
-    let note = read(vault.path(), NOTE);
-    assert!(
-        note.contains("for_bead: sase-7qd\nfor_bead_state: closed\n"),
-        "{note}"
-    );
-    let shown = writer(vault.path(), &["show", "-a", "sase-k3", "-f", "json"]);
-    assert_success(&shown);
-    let listed = writer(vault.path(), &["list", "-f", "json"]);
-    assert_success(&listed);
-    for view in [&json(&shown)["agent_note"], &json(&listed)["agents"][0]] {
-        assert_eq!(view["bead"], "sase-k3");
-        assert_eq!(view["for_bead"], "sase-7qd");
-        assert_eq!(view["for_bead_state"], "closed");
+    for state in ["closed", "closed_elsewhere"] {
+        assert_success(&run(&["-B", state]));
+        let note = read(vault.path(), NOTE);
+        assert!(
+            note.contains(&format!(
+                "for_bead: sase-7qd\nfor_bead_state: {state}\n"
+            )),
+            "{note}"
+        );
+        let shown =
+            writer(vault.path(), &["show", "-a", "sase-k3", "-f", "json"]);
+        assert_success(&shown);
+        let listed = writer(vault.path(), &["list", "-f", "json"]);
+        assert_success(&listed);
+        for view in [&json(&shown)["agent_note"], &json(&listed)["agents"][0]] {
+            assert_eq!(view["bead"], "sase-k3");
+            assert_eq!(view["for_bead"], "sase-7qd");
+            assert_eq!(view["for_bead_state"], state);
+        }
+        let text = writer(vault.path(), &["show", "-a", "sase-k3"]);
+        assert_success(&text);
+        assert!(
+            stdout(&text).contains(&format!("sase-7qd · {state}")),
+            "{}",
+            stdout(&text)
+        );
     }
-    let text = writer(vault.path(), &["show", "-a", "sase-k3"]);
-    assert_success(&text);
-    assert!(
-        stdout(&text).contains("sase-7qd · closed"),
-        "{}",
-        stdout(&text)
-    );
+    let note = read(vault.path(), NOTE);
 
     for args in [["-B", "done"], ["-F", "[[sase-7qd]]"]] {
         let output = run(&args);

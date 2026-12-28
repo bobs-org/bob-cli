@@ -729,7 +729,7 @@ Options:
   -B, --for-bead-state <STATE>
           What became of the --for-bead bead; empty clears it
 
-          [possible values: closed, open, working]
+          [possible values: closed, closed_elsewhere, open, working]
 
   -f, --format <FORMAT>
           Output format: text or json

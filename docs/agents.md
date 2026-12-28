@@ -135,7 +135,7 @@ missing or unreadable dispatch key is unknown, never damage.
 | `task_changes_reason` | [Why](#task-changes) a change could not go to the bead: a code, never text |
 | `task_block_changed` | `true` when the task's [`sase` block](#agent-instructions) is not the one the run started with |
 | `for_bead` | Another bead this run works on, besides its own `bead` (1–128 of `A–Za-z0-9._:-`) |
-| `for_bead_state` | What became of that bead: `working`, `closed`, or `open` |
+| `for_bead_state` | [What became of that bead](#for-bead) |
 
 The host-attested keys record what the host's own records say. `outcome`,
 `summary`, `verify`, and `evidence` stay the agent's claims.
@@ -190,7 +190,8 @@ or the task's `sase` block.
 | `for_bead_state` | Meaning |
 | --- | --- |
 | `working` | The run is still open |
-| `closed` | The run ended, and the bead is closed |
+| `closed` | This run delivered the bead |
+| `closed_elsewhere` | The bead closed without this run |
 | `open` | The run ended, and the bead is still open |
 
 ## States {#states}
@@ -339,7 +340,7 @@ under the vault lock, with an atomic write, and never commits:
 | `-W CODE`, `--task-changes-reason` | `task_changes_reason`, one of the [codes](#task-changes); empty clears it. It needs the state `blocked` or `missed` after the update |
 | `-k BOOL`, `--task-block-changed` | `task_block_changed`; `false` clears it |
 | `-F ID`, `--for-bead` | `for_bead`, the ID of [another bead](#for-bead) the run works on (1–128 of `A–Za-z0-9._:-`); empty clears it. A changed or cleared ID also clears `for_bead_state`, unless the update sets that too |
-| `-B STATE`, `--for-bead-state` | `for_bead_state`: `working`, `closed`, or `open`; empty clears it. It needs a `for_bead` on the note after the update |
+| `-B STATE`, `--for-bead-state` | Sets `for_bead_state` to `working`, `closed`, `closed_elsewhere`, or `open`. An empty value clears it. The note must have a `for_bead` after the update |
 
 The [task change](#task-changes) and [bead](#for-bead) options add no timeline
 entry. A fact that an update does not name stays as it is, and an update that sets

@@ -718,6 +718,7 @@ fn update_help_lists_options_alphabetically_with_short_aliases() {
     // Dispatch states are advertised; `accepted` parses but is not.
     assert!(help.contains("review_thin"), "{help}");
     assert!(help.contains("queued"), "{help}");
+    assert!(help.contains("closed_elsewhere"), "{help}");
     assert!(
         help.contains("needs --origin dispatch")
             || help.contains("need --origin dispatch"),
