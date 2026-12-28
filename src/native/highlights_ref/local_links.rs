@@ -1307,13 +1307,13 @@ fn git_head(dir: &Path) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-fn git_origin(dir: &Path) -> Option<String> {
+fn git_remote_url(dir: &Path, name: &str) -> Option<String> {
     let output = Command::new("git")
         .arg("-C")
         .arg(dir)
         .arg("config")
         .arg("--get")
-        .arg("remote.origin.url")
+        .arg(format!("remote.{name}.url"))
         .env("GIT_TERMINAL_PROMPT", "0")
         .output()
         .ok()?;
@@ -1331,10 +1331,76 @@ pub(crate) fn source_repo_for(source: &Path) -> Option<StoredSourceRepo> {
     let relative = source.strip_prefix(&toplevel).ok()?;
     let path = relative.to_string_lossy().replace('\\', "/");
     Some(StoredSourceRepo {
-        remote: git_origin(&toplevel),
+        remote: git_remote_url(&toplevel, "origin"),
         path,
         commit,
     })
+}
+
+/// An old catalog has no record of the commit at capture time. Only give
+/// it today's commit when both the local file and that blob match exactly.
+pub(crate) fn verified_source_repo_for(
+    origin: &Path,
+    saved: &[u8],
+) -> std::result::Result<StoredSourceRepo, &'static str> {
+    if !origin.is_absolute() {
+        return Err("origin is not an absolute path");
+    }
+    let metadata = origin.metadata().map_err(|_| "original file missing")?;
+    if !metadata.is_file() {
+        return Err("origin is not a file");
+    }
+    if metadata.len() != saved.len() as u64
+        || fs::read(origin).map_err(|_| "original file unreadable")? != saved
+    {
+        return Err("original file changed");
+    }
+
+    // Resolve directory aliases as git rev-parse does, keeping the file's
+    // own name for the lookup even if it is a symlink.
+    let dir = origin
+        .parent()
+        .and_then(|p| p.canonicalize().ok())
+        .ok_or("original directory missing")?;
+    let file = dir.join(origin.file_name().ok_or("origin is not a file")?);
+    let mut repo = source_repo_for(&file).ok_or("outside Git or no HEAD")?;
+    if repo.remote.is_none() {
+        // A checkout can name its only remote something other than origin.
+        // Never guess between several possible repositories.
+        let remotes = Command::new("git")
+            .arg("-C")
+            .arg(&dir)
+            .arg("remote")
+            .output()
+            .map_err(|_| "could not list Git remotes")?;
+        if !remotes.status.success() {
+            return Err("could not list Git remotes");
+        }
+        let names = String::from_utf8_lossy(&remotes.stdout);
+        let mut names = names.lines();
+        let name = names.next().ok_or("no Git remote")?;
+        if names.next().is_some() {
+            return Err("multiple Git remotes without origin");
+        }
+        repo.remote =
+            Some(git_remote_url(&dir, name).ok_or("no Git remote URL")?);
+    }
+    let blob = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["--no-replace-objects", "cat-file", "blob"])
+        .arg(format!("{}:{}", repo.commit, repo.path))
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .output()
+        .map_err(|_| "could not read Git blob")?;
+    if !blob.status.success() {
+        return Err("file missing at HEAD");
+    }
+    if blob.stdout != saved {
+        return Err("file differs at HEAD");
+    }
+    Ok(repo)
 }
 
 #[cfg(test)]

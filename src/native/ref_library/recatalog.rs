@@ -1,5 +1,4 @@
-//! Add link records to saved-source catalogs written before URI links were
-//! recorded.
+//! Fill in missing links and Git addresses in verified saved-source catalogs.
 
 use std::{
     collections::BTreeSet,
@@ -18,26 +17,29 @@ use super::{
     RefIndex, RefRow,
 };
 use crate::native::highlights_ref::{
+    local_links::{verified_source_repo_for, StoredSourceRepo},
     pdf_links, reference_mutation,
-    source_store::{self, StoreRead, StoreStatus, StoredLink},
+    source_store::{self, StoreRead, StoreStatus, StoredCatalog, StoredLink},
     COMMAND_NAME,
 };
 
 const RECATALOG_BATCH_SIZE: usize = 100;
 
+#[derive(Default)]
 struct Counts {
-    added: usize,
+    link_catalogs: usize,
+    addresses: usize,
     skipped: usize,
     links: usize,
     links_on_pages: usize,
 }
 
 fn eligible(read: &StoreRead) -> bool {
-    matches!(read.status, StoreStatus::Available | StoreStatus::NoCode)
-        && read
-            .catalog
-            .as_ref()
-            .is_some_and(|catalog| catalog.links.is_none())
+    read.catalog.as_ref().is_some_and(|catalog| {
+        (catalog.catalog_error.is_none() && catalog.links.is_none())
+            || (catalog.source.repo.is_none()
+                && Path::new(&catalog.source.origin).is_absolute())
+    })
 }
 
 fn resolve_selected(
@@ -112,7 +114,9 @@ pub(crate) fn run_recatalog(matches: &ArgMatches) -> i32 {
         None
     } else {
         match reference_mutation::acquire_session(&config.bob_dir, || {
-            eprintln!("waiting for vault maintenance lock to recatalog links…")
+            eprintln!(
+                "waiting for vault maintenance lock to recatalog references…"
+            )
         }) {
             Ok(session) => Some(session),
             Err(error) => {
@@ -125,12 +129,8 @@ pub(crate) fn run_recatalog(matches: &ArgMatches) -> i32 {
         }
     };
 
-    let mut counts = Counts {
-        added: 0,
-        skipped: 0,
-        links: 0,
-        links_on_pages: 0,
-    };
+    let mut counts = Counts::default();
+    let verb = if dry_run { "would add" } else { "added" };
     let mut failed = false;
     let mut batch_paths = BTreeSet::new();
     let mut batch_count = 0usize;
@@ -138,42 +138,31 @@ pub(crate) fn run_recatalog(matches: &ArgMatches) -> i32 {
 
     for row_index in selected {
         let row = &index.rows[row_index];
-        match recatalog_one(&index, row, dry_run) {
-            Ok(RecatalogResult::Added {
-                links,
-                on_pages,
-                path,
-            }) => {
-                println!(
-                    "{}: {} {} links ({} on pages)",
-                    row.path,
-                    if dry_run { "would add" } else { "added" },
-                    links,
-                    on_pages,
-                );
-                counts.added += 1;
-                counts.links += links;
-                counts.links_on_pages += on_pages;
-                if let Some(path) = path {
+        let additions = recatalog_one(&index, row);
+        let changed = additions.links.is_ok() || additions.address.is_ok();
+        if !changed {
+            counts.skipped += 1;
+        } else if !dry_run {
+            match write_catalog(&index, row, &additions) {
+                Ok(path) => {
                     batch_paths.insert(path);
                     batch_count += 1;
-                    if batch_count >= RECATALOG_BATCH_SIZE {
-                        if let Err(error) = commit_batch(
-                            &config.bob_dir,
-                            &batch_paths,
-                            batch_count,
-                        ) {
-                            eprintln!("{COMMAND_NAME}: error: {error}");
-                            return 1;
-                        }
-                        batch_paths.clear();
-                        batch_count = 0;
-                    }
+                }
+                Err(error) => {
+                    eprintln!("{COMMAND_NAME}: error: {error}");
+                    return 1;
                 }
             }
-            Ok(RecatalogResult::Skipped(reason)) => {
-                println!("{}: skipped ({reason})", row.path);
-                counts.skipped += 1;
+        }
+
+        let links = match additions.links {
+            Ok((links, on_pages)) => {
+                counts.link_catalogs += 1;
+                counts.links += links.len();
+                counts.links_on_pages += on_pages;
+                format!("{verb} {} links ({on_pages} on pages)", links.len())
+            }
+            Err(reason) => {
                 failed |= reason.starts_with("pandoc failed:");
                 if reason.contains("pandoc command not found")
                     && !pandoc_hint_printed
@@ -183,11 +172,27 @@ pub(crate) fn run_recatalog(matches: &ArgMatches) -> i32 {
                     );
                     pandoc_hint_printed = true;
                 }
+                format!("links skipped ({reason})")
             }
-            Err(error) => {
+        };
+        let address = match additions.address {
+            Ok(_) => {
+                counts.addresses += 1;
+                format!("{verb} Git address")
+            }
+            Err(reason) => format!("address skipped ({reason})"),
+        };
+        println!("{}: {links} · {address}", row.path);
+
+        if batch_count >= RECATALOG_BATCH_SIZE {
+            if let Err(error) =
+                commit_batch(&config.bob_dir, &batch_paths, batch_count)
+            {
                 eprintln!("{COMMAND_NAME}: error: {error}");
                 return 1;
             }
+            batch_paths.clear();
+            batch_count = 0;
         }
     }
 
@@ -201,12 +206,12 @@ pub(crate) fn run_recatalog(matches: &ArgMatches) -> i32 {
     }
 
     println!(
-        "summary: {} {}, {} skipped · {} links ({} on pages)",
-        counts.added,
-        if dry_run { "would add" } else { "added" },
-        counts.skipped,
+        "summary: {verb} {} links ({} on pages) · catalogs with new link data: {} · Git addresses: {} · skipped: {}",
         counts.links,
         counts.links_on_pages,
+        counts.link_catalogs,
+        counts.addresses,
+        counts.skipped,
     );
     if dry_run {
         println!("writes: none");
@@ -218,105 +223,83 @@ pub(crate) fn run_recatalog(matches: &ArgMatches) -> i32 {
     }
 }
 
-enum RecatalogResult {
-    Added {
-        links: usize,
-        on_pages: usize,
-        path: Option<PathBuf>,
-    },
-    Skipped(String),
+struct Additions {
+    links: Result<(Vec<StoredLink>, usize), String>,
+    address: Result<StoredSourceRepo, &'static str>,
 }
 
-fn recatalog_one(
+fn recatalog_one(index: &RefIndex, row: &RefRow) -> Additions {
+    let read = source_read(index, row);
+    let (Some(bytes), Some(catalog)) = (read.bytes, read.catalog) else {
+        let reason = match read.status {
+            StoreStatus::SourceMissing => "source missing",
+            StoreStatus::SourceInvalid => "source invalid",
+            _ => "no catalog",
+        };
+        return Additions {
+            links: Err(reason.to_string()),
+            address: Err(reason),
+        };
+    };
+
+    // The store reader verified these bytes against source.sha256. Even a
+    // failed render (catalog_error) can have a verifiable source address.
+    let address = if catalog.source.repo.is_some() {
+        Err("already recorded")
+    } else {
+        verified_source_repo_for(Path::new(&catalog.source.origin), &bytes)
+    };
+    Additions {
+        links: missing_links(index, row, &catalog, &bytes),
+        address,
+    }
+}
+
+fn missing_links(
     index: &RefIndex,
     row: &RefRow,
-    dry_run: bool,
-) -> Result<RecatalogResult, String> {
-    let StoreRead {
-        status,
-        bytes,
-        catalog,
-        ..
-    } = source_read(index, row);
-    let (Some(bytes), Some(catalog)) = (bytes, catalog) else {
-        return Ok(RecatalogResult::Skipped(match status {
-            StoreStatus::NoCatalog | StoreStatus::NoSource => {
-                "no catalog".to_string()
-            }
-            StoreStatus::SourceMissing => "source missing".to_string(),
-            StoreStatus::SourceInvalid => "source invalid".to_string(),
-            StoreStatus::Available | StoreStatus::NoCode => {
-                "no catalog".to_string()
-            }
-        }));
-    };
-    match status {
-        StoreStatus::SourceMissing => {
-            return Ok(RecatalogResult::Skipped("source missing".to_string()));
-        }
-        StoreStatus::SourceInvalid => {
-            return Ok(RecatalogResult::Skipped("source invalid".to_string()));
-        }
-        StoreStatus::NoCatalog | StoreStatus::NoSource => {
-            return Ok(RecatalogResult::Skipped("no catalog".to_string()));
-        }
-        StoreStatus::Available | StoreStatus::NoCode => {}
+    catalog: &StoredCatalog,
+    bytes: &[u8],
+) -> Result<(Vec<StoredLink>, usize), String> {
+    if catalog.catalog_error.is_some() {
+        return Err("no catalog".to_string());
     }
     if catalog.links.is_some() {
-        return Ok(RecatalogResult::Skipped("already recorded".to_string()));
+        return Err("already recorded".to_string());
     }
-    let pdf_rel = row
+    let pdf_path = row
         .source_pdf
         .as_deref()
         .map(str::trim)
-        .filter(|path| !path.is_empty());
-    let Some(pdf_rel) = pdf_rel else {
-        return Ok(RecatalogResult::Skipped("no PDF".to_string()));
-    };
-    let pdf_path = index.bob_dir.join(pdf_rel);
-    if !pdf_path.is_file() {
-        return Ok(RecatalogResult::Skipped("no PDF".to_string()));
-    }
-    let mut links =
-        match super::attach::record_source_catalog(&bytes, &catalog.route) {
-            Ok(recorded) => recorded.links.unwrap_or_default(),
-            Err(error)
-                if error.starts_with("unsupported saved-source route") =>
-            {
-                return Ok(RecatalogResult::Skipped(
-                    "source invalid".to_string(),
-                ));
+        .map(|path| index.bob_dir.join(path))
+        .filter(|path| path.is_file())
+        .ok_or_else(|| "no PDF".to_string())?;
+    let recorded = super::attach::record_source_catalog(bytes, &catalog.route)
+        .map_err(|error| {
+            if error.starts_with("unsupported saved-source route") {
+                "source invalid".to_string()
+            } else if error.starts_with("pandoc failed: ") {
+                error
+            } else {
+                format!("pandoc failed: {error}")
             }
-            Err(error) => {
-                let detail = if error.starts_with("pandoc command not found") {
-                    format!("pandoc failed: {error}")
-                } else if let Some(detail) =
-                    error.strip_prefix("pandoc failed: ")
-                {
-                    format!("pandoc failed: {detail}")
-                } else {
-                    format!("pandoc failed: {error}")
-                };
-                return Ok(RecatalogResult::Skipped(detail));
-            }
-        };
-    let (_, on_pages) = match pdf_links::annotate_catalog_links(
+        })?;
+    let mut links = recorded.links.unwrap_or_default();
+    let (_, on_pages) = pdf_links::annotate_catalog_links(
         &mut links,
         &pdf_path,
         row.agent_url.as_deref(),
-    ) {
-        Ok(counts) => counts,
-        Err(_) => return Ok(RecatalogResult::Skipped("no PDF".to_string())),
-    };
-    let links_count = links.len();
-    if dry_run {
-        return Ok(RecatalogResult::Added {
-            links: links_count,
-            on_pages,
-            path: None,
-        });
-    }
+    )
+    .map_err(|_| "no PDF".to_string())?;
+    Ok((links.iter().map(StoredLink::from).collect(), on_pages))
+}
 
+fn write_catalog(
+    index: &RefIndex,
+    row: &RefRow,
+    additions: &Additions,
+) -> Result<PathBuf, String> {
+    // Patch the original JSON so fields unknown to this version survive.
     let pointer = row.source_markdown.as_deref().unwrap_or_default();
     let code_path = index
         .bob_dir
@@ -330,24 +313,25 @@ fn recatalog_one(
         .map_err(|error| format!("read {}: {error}", code_path.display()))?;
     let mut value: serde_json::Value = serde_json::from_str(&raw)
         .map_err(|error| format!("parse {}: {error}", code_path.display()))?;
-    let stored_links = links.iter().map(StoredLink::from).collect::<Vec<_>>();
-    let encoded_links = serde_json::to_value(stored_links)
-        .map_err(|error| format!("encode recatalog links: {error}"))?;
-    value
-        .as_object_mut()
-        .ok_or_else(|| {
-            format!("catalog {} is not a JSON object", code_path.display())
-        })?
-        .insert("links".to_string(), encoded_links);
+    if !value["source"].is_object()
+        || (additions.links.is_ok() && !value["links"].is_null())
+        || (additions.address.is_ok() && !value["source"]["repo"].is_null())
+    {
+        return Err(format!("catalog changed: {}", code_path.display()));
+    }
+    if let Ok((links, _)) = &additions.links {
+        value["links"] = serde_json::to_value(links)
+            .map_err(|error| format!("encode recatalog links: {error}"))?;
+    }
+    if let Ok(repo) = &additions.address {
+        value["source"]["repo"] = serde_json::to_value(repo)
+            .map_err(|error| format!("encode Git address: {error}"))?;
+    }
     let rendered = serde_json::to_string_pretty(&value)
         .map_err(|error| format!("encode {}: {error}", code_path.display()))?;
     reference_mutation::atomic_write_bytes(&code_path, rendered.as_bytes())
         .map_err(|error| format!("write {}: {error}", code_path.display()))?;
-    Ok(RecatalogResult::Added {
-        links: links_count,
-        on_pages,
-        path: Some(code_path),
-    })
+    Ok(code_path)
 }
 
 fn commit_batch(

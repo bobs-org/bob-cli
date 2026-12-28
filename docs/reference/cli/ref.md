@@ -21,8 +21,7 @@ Library:
   list           List notes by reading state, status, type, origin, or date
   migrate-tasks  Move open ref tasks into parent notes; dry run unless --write
   migrate-zorg   Migrate zorg-era records to ref/zorg/; dry run unless --write
-  recatalog      Add link records to saved-source catalogs written before bob
-                 recorded links
+  recatalog      Add missing links and Git addresses to saved-source catalogs
   rename         Rename a reference's files and update every link to it
   reparent       Move a reading task or a book's project under another parent
   show           Show notes with metadata, annotations, and your own notes

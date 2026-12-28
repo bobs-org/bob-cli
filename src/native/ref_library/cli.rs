@@ -305,10 +305,10 @@ pub(crate) fn attach_source_command() -> ClapCommand {
         )
 }
 
-/// The `bob ref recatalog` additive link-backfill command.
+/// Add missing links and Git addresses to saved-source catalogs.
 pub(crate) fn recatalog_command() -> ClapCommand {
     ClapCommand::new("recatalog")
-        .about("Add link records to saved-source catalogs written before bob recorded links")
+        .about("Add missing links and Git addresses to saved-source catalogs")
         .arg(
             Arg::new("ref")
                 .value_name("REF")
@@ -321,11 +321,11 @@ pub(crate) fn recatalog_command() -> ClapCommand {
                 .long("dry-run")
                 .short('d')
                 .action(ArgAction::SetTrue)
-                .help("Report link records and page matches without writing catalogs or commits"),
+                .help("Preview links, page matches and Git addresses without writing catalogs or commits"),
         )
         .arg(ref_dir_arg())
         .after_help(
-            "Never changes saved Markdown or recorded code blocks. Eligible stores have a verified source and a catalog without link records. Pandoc records links using the source route's reader; pages come from the current library PDF's URI annotations. Already-recorded stores are skipped. Writes run under the reference-mutation locks in revertable batches of up to 100 references. A dry run ends with `writes: none`.\n\nExamples:\n  bob ref recatalog -d\n  bob ref recatalog\n  bob ref recatalog agent_image_generation_toolset -d",
+            "Bob checks each verified saved source for two independent additions. Pandoc records missing links and the library PDF supplies page numbers. Bob adds a missing Git address only when the original file on this machine and the copy at HEAD both match the saved Markdown and the repository has a remote.\n\nExisting fields, saved Markdown and code blocks stay unchanged. Bob holds the reference locks and commits batches of up to 100 references. A dry run ends with `writes: none`.\n\nExamples:\n  bob ref recatalog -d\n  bob ref recatalog\n  bob ref recatalog cache_age -d",
         )
 }
 

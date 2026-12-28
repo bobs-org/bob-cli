@@ -42,7 +42,7 @@ frontmatter.
 | Copy or inspect a saved code block | `bob ref code <REF> [N]` | Read exact block bytes, a block catalog, or the saved Markdown source |
 | Copy or inspect a recorded link | `bob ref links <REF> [N]` | Read exact URL bytes, a link catalog, or Markdown forms |
 | Backfill or adopt saved sources | `bob ref attach-source [-s <PATH>]... [-d] [REF]...` | Adopt verified orphan render-time stores, then search for Markdown candidates when requested |
-| Add links to older saved-source catalogs | `bob ref recatalog [REF]... [-d]` | Record links and map pages from existing PDF annotations |
+| Fill gaps in older saved-source catalogs | `bob ref recatalog [REF]... [-d]` | Add missing links, page matches and verified Git addresses |
 | Read a reference today | `bob ref today <REF> [-p NAME]` | Set its reading task (a book's current chapter) Next and link it under today's Pomodoro |
 | Move a reference to another reading parent | `bob ref reparent <REF> <PARENT>` | Move its selected live reading task, or transplant a closed archived one into the destination archive, and repair `parent:` plus the managed embed together; preview with `-d` |
 | Fix a reference's file name | `bob ref rename <REF> <NAME> -d`, then without `-d` | Move the note, PDF, and companions, update links, and make the reference id follow its stem while keeping the reading task |
@@ -833,28 +833,38 @@ A missing `links` array means the catalog predates link recording
 ```bash
 bob ref recatalog -d
 bob ref recatalog
-bob ref recatalog agent_image_generation_toolset -d
+bob ref recatalog cache_age -d
 ```
 
-Add link records to saved-source catalogs written before bob recorded links.
-Saved Markdown, recorded code blocks, PDF bytes, and existing catalog fields
-stay unchanged. Without `REF`, every eligible reference is considered;
-named references resolve like `bob ref show`. Options are `-b/--bob-dir`,
-`-d/--dry-run`, and `-r/--ref-dir`.
+Start with `-d` on the machine where you saved the original files. Without
+`REF`, Bob checks all eligible references. Named references resolve like
+`bob ref show`. Options are `-b/--bob-dir`, `-d/--dry-run`, and `-r/--ref-dir`.
 
-Eligible stores have a verified source and a readable catalog without a
-`links` array. Pandoc runs the shared record and report filters with the
-source route's reader and section numbering. Snapshot sources keep their
-unnumbered headings. Pages come from the current PDF's URI annotations,
-matched in document order, with `page_source: annotation`. Wrapped link
-pieces count as one occurrence. Unmatched links remain pageless, including
-bare URLs that were plain text in older PDFs.
+Bob verifies the saved Markdown against the catalog's `source.sha256` and
+checks for two independent additions to `code.json`.
 
-Each reference prints `added N links (M on pages)` or `skipped (<reason>)`.
-Skip reasons are `already recorded`, `no catalog`, `source missing`,
-`source invalid`, `no PDF`, and `pandoc failed: …`. Missing pandoc exits 1
-with an install hint. A summary ends the run; dry runs use `would add`
-and end with `writes: none`.
+- **Git address.** If `source.repo` is absent, Bob checks the absolute file
+  path in `source.origin` on this machine. Both that file and the Git blob
+  at the current `HEAD` must match the saved Markdown byte for byte. Bob
+  records the remote URL, repository-relative path and full commit ID.
+  Bob uses `origin` or, if absent, the repository's only remote.
+  A missing file, an uncommitted change or a repository without a remote
+  leaves the address blank. This check needs neither Pandoc nor a PDF.
+- **Links.** If the `links` array is absent, Pandoc runs the shared record
+  and report filters with the source route's reader and section numbering.
+  Snapshot sources keep their unnumbered headings. Pages come from the
+  current PDF's URI annotations, matched in document order, with
+  `page_source: annotation`. Wrapped link pieces count as one occurrence.
+  Unmatched links remain pageless, including bare URLs that were plain text
+  in older PDFs. Bob can add links even if the original file is gone.
+
+Each row reports both outcomes and gives a reason for each skip. The
+summary counts links, page matches, catalogs with new link data, Git
+addresses and references skipped entirely. Dry runs use `would add` and
+end with `writes: none`. If a link update needs Pandoc and it is missing,
+Bob prints an install hint and exits 1. Verified addresses can still be
+saved. Saved Markdown, recorded code blocks, PDF bytes and existing catalog
+fields stay unchanged.
 
 Writes hold `bob_sync.lock` then `scan.lock`, replace each `code.json`
 atomically, and commit batches of up to 100 references with the subject
