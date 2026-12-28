@@ -675,101 +675,104 @@ place.
 151. **Task Card Tags Toggle Catalog** (`task-card-tags-toggle-catalog`)
      - The Task Card toggles the capture `%o` catalog on existing tasks with `g`,
        batches, and a tristate mixed-row cycle.
-152. **Task Decay Is One Ladder** (`task-decay-is-one-ladder`)
+152. **Task Chips Name A Template** (`task-chips-name-a-template`)
+     - A task chip stores a template ID and an optional label. Task text and agent
+       instructions live in Bob's config.
+153. **Task Decay Is One Ladder** (`task-decay-is-one-ladder`)
      - Repeated freshness keeps on WIP, Next, Ready, and P-level tasks follow one
        consent-based decay ladder (WIP → Next → Ready → P1 → … → P4): each rung allows a
        configured number of due keeps, then the next due keep opens one rung-aware card
        whose Enter steps exactly one rung down and whose Alt+F stays and restarts the
        count.
-153. **Task Dependencies Are Links On One Depends-On Line**
+154. **Task Dependencies Are Links On One Depends-On Line**
      (`task-deps-are-depends-on-links`) - _[partly superseded by
      `decisions:capture-link-drops-blocking-deps`]_ A task's prerequisites live as plain
      task dependency links on one managed Depends-On first-child line; that line is the
      source of truth and the [dependsOn::] / [id::] fields are derived from it.
-154. **Task Lines Carry Their Birth And Close Minutes**
+155. **Task Lines Carry Their Birth And Close Minutes**
      (`task-lines-carry-birth-and-close-minutes`) - _[partly superseded by
      `decisions:requirements-carry-their-birth-minute`]_ A #task line records its birth
      and close minute in optional Bob-owned [created_at::] / [closed_at::] companions
      beside Tasks' date-only fields; Bob writes a minute only when it witnesses the
      moment, and a plain note filed in the recorded birth minute is unstamped.
-155. **Task Log Entries Are Stamped At Write** (`task-log-entries-are-stamped-at-write`)
+156. **Task Log Entries Are Stamped At Write** (`task-log-entries-are-stamped-at-write`)
      - Every new Work, Schedule, Rotten, Cancel, and Reopen Log entry leads with a
        YYYY-MM-DD HH:MM stamp of the minute it was written; one gesture shares one stamp
        across all of its logs, and legacy date-only entries stay valid.
-156. **Task Pickers Toggle Closed With Cmd X** (`task-pickers-toggle-closed-with-cmd-x`)
+157. **Task Pickers Toggle Closed With Cmd X** (`task-pickers-toggle-closed-with-cmd-x`)
      - Eligible task pickers start Open and toggle Closed with exact Mod+X; Depends On
        stays open-only.
-157. **Task Requirements Are Met With Their Task** (`task-reqs-are-met-with-their-task`)
+158. **Task Requirements Are Met With Their Task** (`task-reqs-are-met-with-their-task`)
      - _[partly superseded by `decisions:requirements-carry-their-birth-minute`]_ A req
        is a non-#task checkbox child of a task or of another req; it is met or moot with
        its owner and never written as completed; only drop and carry write to it.
-158. **Task Tags Expand Unique Matches** (`task-tags-expand-unique-matches`)
+159. **Task Tags Expand Unique Matches** (`task-tags-expand-unique-matches`)
      - _[partly superseded by `decisions:capture-tags-existing-tasks`]_ In the
        `task_tag` context a typed `%o:` name auto-applies once it proves one tag over
        the full catalog (claimed letter, else unique name prefix, else unique `_`
        /`-`/`/` segment) and Bob's reparse proves the edit; no trailing space, overtype
        absorbs.
-159. **Task Text Stays Live On Its Bead** (`task-text-stays-live-on-its-bead`)
+160. **Task Text Stays Live On Its Bead** (`task-text-stays-live-on-its-bead`)
      - While a run works, every change to what its Bob task asks for replaces the text
        on the bead and reminds the agent once; lanes, dates, logs, and links do not.
-160. **Task TODOs Ask But Never Block** (`task-todos-ask-but-never-block`)
+161. **Task TODOs Ask But Never Block** (`task-todos-ask-but-never-block`)
      - `TODO:` with a colon, or a row that is only `TODO`, is an unfinished point; Bob
        derives the count from the text and asks before newly arming #agent, but a TODO
        never blocks, holds or changes a task.
-161. **The Mac `w` Mark Counts Lane Excess** (`w-count-reads-lane-excess`)
+162. **The Mac `w` Mark Counts Lane Excess** (`w-count-reads-lane-excess`)
      - The Mac `w` mark shows Bob's summed WIP/NEXT/READY lane excess.
-162. **The PENDING Badge Says WIP** (`pending-badge-says-wip`)
+163. **The PENDING Badge Says WIP** (`pending-badge-says-wip`)
      - The PENDING lane's badge in daily `bob-plan` blocks and on `dash.md` is labelled
        WIP; the lane, its walk group, its `PENDING Tasks` section, and every machine
        name stay PENDING.
-163. **Theme Hue Is Config Then Pin Then Exempt Then Unconfigured Then Area Then Hash**
+164. **Theme Hue Is Config Then Pin Then Exempt Then Unconfigured Then Area Then Hash**
      (`theme-hue-is-config-pin-exempt-area-hash`) - _[partly superseded by
      `decisions:areas-hang-from-the-vault-root`]_ A theme's hue is configured themes
      color, then journal pin, then plan.exempt mute, then the unconfigured mute, then
      top-level area stem, then name hash; clients render the hue Bob reports.
-164. **Theme Hue Is Pin Then Exempt Then Area Then Hash**
+165. **Theme Hue Is Pin Then Exempt Then Area Then Hash**
      (`theme-hue-is-pin-exempt-area-hash`) - _[superseded by
      `decisions:theme-hue-is-config-pin-exempt-area-hash`]_ A theme's hue is journal
      pin, then plan.exempt mute, then top-level area stem, then name hash; clients
      render the hue Bob reports.
-165. **Theme Preferences Live In A Per-Host Journal**
+166. **Theme Preferences Live In A Per-Host Journal**
      (`theme-prefs-live-in-per-host-journal`) - Hide, unhide, color, and rename events
      live in vault-synced `.bob/themes/<host>.jsonl`; fold is last-writer-wins and bob
      is the only writer.
-166. **Today Is Read From The Ledger, Never Written To Tasks**
+167. **Today Is Read From The Ledger, Never Written To Tasks**
      (`today-is-read-from-the-ledger`) - _[partly superseded by
      `ready-is-freshness-gated`]_ Today is the open tasks with a dedicated Task Link
      under today's open Pomodoros, computed at read time by bob plan and
      bob-ledger-tools; never a tag, task-line field, or file-path filter; #now is
      retired.
-167. **Today Walk Follows The Badge** (`today-walk-follows-the-badge`)
+168. **Today Walk Follows The Badge** (`today-walk-follows-the-badge`)
      - The `t` mark is lit exactly while the TODAY badge is red; its count is the
        counted links over the cap, and Mac Capture reads it from the saved agenda.
-168. **Tree Notes Walk Sibling Rings And Tour Their Parents**
+169. **Tree Notes Walk Sibling Rings And Tour Their Parents**
      (`tree-notes-walk-sibling-rings`) - Area, project, notebook, and prose notes walk
      derived same-type sibling rings that wrap, with project lanes and occupied parents
      toured in outline order; nothing is written, authored nav lines win, and the rail
      is the card's floor.
-169. **Type Accelerators Claim One Letter** (`type-accelerators-claim-one-letter`)
+170. **Type Accelerators Claim One Letter** (`type-accelerators-claim-one-letter`)
      - A configured type accelerator claims its one-letter capture query for that type
        and reports the letter to clients for display.
-170. **Unblocked Tasks Are Offered, Never Auto-Linked** (`unblocked-tasks-are-offered`)
+171. **Unblocked Tasks Are Offered, Never Auto-Linked** (`unblocked-tasks-are-offered`)
      - Every would-be successor link from a managed Done gesture is offered for explicit
        selection; recovery remains automatic.
-171. **Unblocked Tasks Resurface As Ticklers** (`unblocked-tasks-resurface-as-ticklers`)
+172. **Unblocked Tasks Resurface As Ticklers** (`unblocked-tasks-resurface-as-ticklers`)
      - _[partly superseded by `decisions:unblocked-tasks-are-offered`,
        `decisions:gmail-reply-wait-is-a-tagged-hold`]_ Every automatic Blocked-to-Ready
        recovery records [unblocked:: today] unless a WRITE skip applies, so the task is
        TICKLER in the next morning review; a keep on that row leaves the streak
        unchanged.
-172. **Untracked Sessions Omit T Field** (`untracked-sessions-omit-t-field`)
+173. **Untracked Sessions Omit T Field** (`untracked-sessions-omit-t-field`)
      - _[superseded by `decisions:off-clock-pomodoros-count-apart`]_ A timed ledger row
        without [t::] is an untracked session; writers decide trackedness when they write
        a span and readers only look at the row.
-173. **Vault Root Is Path Canonical** (`vault-root-is-path-canonical`)
+174. **Vault Root Is Path Canonical** (`vault-root-is-path-canonical`)
      - The untyped, parentless, taskless root.md hub is identified by its exact path,
        with one Root Card owner, and @root refuses tasks.
-174. **Walk Landings Take Half A Second** (`walk-landings-take-half-a-second`)
+175. **Walk Landings Take Half A Second** (`walk-landings-take-half-a-second`)
      - After a review answer, the next note shows within 0.5 s (median) and 1 s (worst)
        of the answer's notice, with five tabs open; background refreshes wait for the
        landing, and a miss gets a follow-up bead.
