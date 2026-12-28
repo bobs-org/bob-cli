@@ -17,6 +17,7 @@ Usage: bob task <COMMAND>
 
 Commands:
   archive        Move done and canceled tasks from area and project notes
+  demote         Turn a task back into a requirement or a note
   merge          Fold tasks into a task, drawer, record, notebook, or section
   move           Move open tasks between notes and repair vault links
   reconcile      Reconcile statuses from the Pomodoro ledger and dependencies
@@ -32,14 +33,15 @@ Options:
 
 Examples:
   bob task archive                 Archive done and canceled tasks
+  bob task demote -d db:empty      Preview bringing a task back to its row
   bob task merge --dry-run         Preview folding tasks into another task
   bob task move --dry-run          Preview moving tasks and repairing links
-  bob task split --dry-run         Preview splitting task notes into tasks
   bob task reconcile --dry-run     Preview task status reconciliation
   bob task relate --dry-run        Preview linking tasks by relation
   bob task rename-drawer OLD NEW   Preview renaming a drawer everywhere
   bob task reroll --dry-run        Preview re-rolling due prioritized tasks
   bob task restore --dry-run       Preview restoring archived tasks home
+  bob task split --dry-run         Preview splitting task notes into tasks
   bob task tidy                    Preview repairing open task blocks
 
 See also: bob plan, bob ready, bob freshness, bob projects, bob query
@@ -73,6 +75,60 @@ options:
   -h, --help       show this help message and exit
   -t, --threshold N
                    optional minimum selected-root batch per source note
+```
+
+## bob task demote
+
+Turn a task back into a requirement or a note
+
+```text title="bob task demote --help"
+Return an open task to the one [>] row that links to it. Use --into to choose its owner or --row to replace an exact link, including a plain note bullet.
+
+The row keeps the task's words, notes and block ID. When a name is taken in another note, Bob numbers it and repairs links. Preview first to see which fields disappear, including priority, schedule and type. A task with a Pomodoro link on any day must stay a task.
+
+A live run locks the vault, syncs, checks the notes again before writing, commits the changed files and syncs again.
+
+Usage: bob task demote [OPTIONS] <TASK>
+
+Arguments:
+  <TASK>
+          Open task as note:block-id or [[note#^block-id]]
+
+Options:
+  -d, --dry-run
+          Preview the row, notes, links and dropped fields without locking, syncing or writing
+
+  -f, --format <FORMAT>
+          Output format
+
+          [default: human]
+          [possible values: human, json]
+
+  -h, --help
+          Show help
+
+  -i, --into <TASK>
+          Use this task's [>] row or append its last requirement
+
+  -o, --offline
+          Skip both syncs and commit locally
+
+  -r, --retry-timeout <SECONDS>
+          Wait for the lock and retry concurrent edits for this long (0 fails fast)
+
+          [default: 60]
+
+  -R, --row <NOTE:LINE>
+          Replace a requirement or bullet containing only a link to TASK (lines start at 1)
+
+Examples:
+  bob task demote -d db:empty-input             Preview the original row
+  bob task demote db:empty-input                Bring the requirement back
+  bob task demote db:empty-input -i db:ship     Choose its owner
+  bob task demote db:empty-input -R ideas:12    Replace the link on line 12
+  bob task demote -df json db:empty-input       Preview as JSON
+
+See docs/task-demote.md for refusals and the JSON report.
 ```
 
 ## bob task merge
@@ -607,6 +663,7 @@ See docs/task-requirements.md §3.4 for the tidy contract and docs/task-instants
 
 - [Archive done tasks from area and project notes](../../task-archive.md)
 - [Archive done tasks from area and project notes](../../task-archive.md#restore)
+- [Turn a task back into a requirement or a note](../../task-demote.md)
 - [Task dependency links](../../task-dependencies.md)
 - [Task drawers](../../task-drawers.md)
 - [Task birth and close minutes](../../task-instants.md)

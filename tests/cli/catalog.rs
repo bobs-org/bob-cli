@@ -48,7 +48,15 @@ fn protocol_1_parses_with_schema_version_one() {
         ])
     );
     let entries = json["entries"].as_array().expect("entries");
-    assert_eq!(entries.len(), 146);
+    assert_eq!(entries.len(), 147);
+    assert!(entries.iter().any(|entry| {
+        entry["id"] == "task-demote"
+            && entry["path"] == serde_json::json!(["task", "demote"])
+            && entry["effect"] == "writes"
+            && entry["policy"] == "preview-first"
+            && entry["preview"] == serde_json::json!(["--dry-run"])
+            && entry["args"][0]["slot"] == "task"
+    }));
     assert!(entries.iter().any(|entry| {
         entry["id"] == "prose-snapshots"
             && entry["path"] == serde_json::json!(["prose", "snapshots"])

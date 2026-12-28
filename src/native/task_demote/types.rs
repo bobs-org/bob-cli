@@ -44,6 +44,7 @@ pub(crate) struct DemoteContext<'a> {
     pub(crate) note_index: &'a NoteIndex,
     /// Which task type marks a question.
     pub(crate) config: &'a PlanConfig,
+    pub(crate) mentions_enabled: bool,
     /// When the gesture ran: the birth minute of a requirement that gets a
     /// new home. Without one the requirement is written plain.
     pub(crate) minute: Option<NaiveDateTime>,

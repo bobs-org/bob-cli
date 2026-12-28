@@ -43,7 +43,7 @@ Bob looks for the change itself, not for something that resembles it:
 | Conflict | Closes when |
 | --- | --- |
 | A lost task | A task with its title has everything the lost one had, in any note. Later edits are fine |
-| An edit | Applying the set-aside edit to the block would change nothing |
+| An edit | Applying the set-aside edit to the block would change nothing. After a [demotion](task-demote.md), Bob also checks the same ID in the form the other host saved, whether task or row |
 | A move | The block is where the move wanted it |
 | A deletion | The block is gone |
 | A file | The file has the other version's content |

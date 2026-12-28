@@ -544,6 +544,42 @@ fn task_move_between_grouped_notes_leaves_nothing_note_local() {
 }
 
 #[test]
+fn demote_reports_the_final_lines_and_reconcile_changes_nothing() {
+    for (temp, vault, daily) in
+        vaults("bob-cli-settle-acceptance-demote", "alpha.md")
+    {
+        let output = writer_command(
+            &temp,
+            &daily,
+            &[
+                "task",
+                "demote",
+                "-f",
+                "json",
+                "alpha:alpha-second",
+                "-i",
+                "alpha:alpha-intake",
+            ],
+        )
+        .output()
+        .expect("run bob task demote");
+        assert_success(&output);
+        let doc = json_of(&output);
+        let home = &doc["home"];
+        let note = fs::read_to_string(vault.join("alpha.md")).unwrap();
+        let row = |at: &Value| {
+            note.lines()
+                .nth(at.as_u64().unwrap() as usize - 1)
+                .unwrap()
+                .trim()
+        };
+        assert_eq!(row(&home["line"]), home["text"]);
+        assert!(row(&home["owner"]["line"]).ends_with("^alpha-intake"));
+        assert_settled(&temp, &vault, &daily, "task demote");
+    }
+}
+
+#[test]
 fn task_split_and_merge_leave_nothing_note_local() {
     for (temp, vault, daily) in
         vaults("bob-cli-settle-acceptance-split", "alpha.md")

@@ -1546,6 +1546,38 @@
         "message": "no task `^empty` in `db.md`",
         "ok": false
       }
+    },
+    {
+      "id": "DM67",
+      "title": "A mention follows the new owner and leaves other sources alone",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship ^ship\n\t- [>] [[#^empty]]\n- [ ] #task Draw ^empty\n\t- See [[other#^sample]]\n",
+          "other.md": "- [ ] #task Create sample ^sample\n\t- 🪢 **LINKED FROM:** [[db#^empty]] (💬 mentions) • [[older#^keep]] (💬 mentions)\n"
+        },
+        "task": "db:empty"
+      },
+      "expect": {
+        "files": {
+          "db.md": "- [ ] #task Ship ^ship\n\t- [ ] Draw ^empty\n\t\t- See [[other#^sample]]\n",
+          "other.md": "- [ ] #task Create sample ^sample\n\t- 🪢 **LINKED FROM:** [[db#^ship]] (💬 mentions) • [[older#^keep]] (💬 mentions)\n"
+        },
+        "home": {
+          "block_id": "empty",
+          "depth": 1,
+          "kind": "row",
+          "line": 2,
+          "owner": {
+            "block_id": "ship",
+            "line": 1,
+            "title": "Ship"
+          },
+          "path": "db.md",
+          "text": "- [ ] Draw ^empty"
+        },
+        "notes": 1,
+        "ok": true
+      }
     }
   ]
 }

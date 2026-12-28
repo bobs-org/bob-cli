@@ -1,0 +1,20 @@
+A task returns to its requirement while the other machine edits the task and its note.
+@@ base
+- [ ] #task Ship import ^ship
+	- [>] [[#^empty|Accept an empty file]]
+- [ ] #task Accept an empty file ^empty
+	- See sample ^sample
+@@ local
+- [ ] #task Ship import ^ship
+	- [ ] Accept an empty file ^empty
+		- See sample ^sample
+@@ remote
+- [ ] #task Ship import ^ship
+	- [>] [[#^empty|Accept an empty file]]
+- [ ] #task Accept an empty CSV file ^empty
+	- See sample from support ^sample
+@@ merged
+- [ ] #task Ship import ^ship
+	- [ ] Accept an empty CSV file ^empty
+		- See sample from support ^sample
+@@ set aside

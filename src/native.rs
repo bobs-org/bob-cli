@@ -186,8 +186,6 @@ mod task_children;
 mod task_close_fields;
 pub(crate) mod task_command_shell;
 mod task_complete;
-// The `bob task demote` command, a later phase, is the planner's first caller.
-#[cfg_attr(not(test), allow(dead_code))]
 mod task_demote;
 pub(crate) mod task_dependencies;
 mod task_drawer_rename;
@@ -323,6 +321,7 @@ pub(crate) enum NativeCommand {
     Query,
     Highlights,
     MoveDoneTasks,
+    TaskDemote,
     TaskMerge,
     TaskMove,
     TaskRelate,
@@ -495,6 +494,7 @@ pub(crate) fn run(command: NativeCommand, args: Vec<OsString>) -> i32 {
         NativeCommand::Query => dataview::run(args),
         NativeCommand::Highlights => highlights_ref::run(args),
         NativeCommand::MoveDoneTasks => collect_done::run(args),
+        NativeCommand::TaskDemote => task_demote::run(args),
         NativeCommand::TaskMerge => task_merge::run(args),
         NativeCommand::TaskMove => task_move::run(args),
         NativeCommand::TaskRelate => task_relate::run(args),

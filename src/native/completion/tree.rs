@@ -359,6 +359,9 @@ impl NativeCommand {
             NativeCommand::TemplatesShow => {
                 crate::native::task_templates::build_cli_show()
             }
+            NativeCommand::TaskDemote => {
+                crate::native::task_demote::build_cli()
+            }
             NativeCommand::TaskMerge => crate::native::task_merge::build_cli(),
             NativeCommand::TaskMove => crate::native::task_move::build_cli(),
             NativeCommand::TaskRelate => {

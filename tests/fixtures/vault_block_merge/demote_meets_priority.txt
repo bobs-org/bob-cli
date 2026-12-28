@@ -1,0 +1,17 @@
+Demotion drops priority while another machine changes it. The journal keeps the competing edit.
+@@ base
+- [ ] #task Ship import ^ship
+	- [>] [[#^empty]]
+- [ ] #task Accept empty input [priority:: low] ^empty
+@@ local
+- [ ] #task Ship import ^ship
+	- [>] [[#^empty]]
+- [ ] #task Accept empty input [priority:: high] ^empty
+@@ remote
+- [ ] #task Ship import ^ship
+	- [ ] Accept empty input ^empty
+@@ merged
+- [ ] #task Ship import ^ship
+	- [ ] Accept empty input ^empty
+@@ set aside
+local Edit Item "Accept empty input" ^empty

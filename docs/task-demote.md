@@ -9,6 +9,21 @@ It is the inverse of [splitting a bullet out](task-split.md). A
 [merge](task-merge.md) is different: it retires the task as a cancelled record under
 its old ID, so it also takes tasks that have a history of their own.
 
+Preview the change before giving up the task's priority, schedule and type.
+
+```sh
+bob task demote --dry-run db:empty-input
+bob task demote db:empty-input
+```
+
+If the preview finds no home, choose the task that should own the requirement.
+For a plain note, name the line that holds the link.
+
+```sh
+bob task demote db:empty-input --into db:ship
+bob task demote db:empty-input --row ideas:12
+```
+
 This file is the contract. The Rust side is the pure planner in
 `src/native/task_demote/`, which plans one demote from a snapshot of the vault and
 writes nothing. If an implementation disagrees with a vector, fix this page first in
@@ -70,11 +85,19 @@ Rows and links that are not chosen stay as they are, and still open the task's w
 - **Line endings.** A row keeps its note's line endings, and a note without a final
   newline keeps none.
 
+### Mentions
+
+When a note that comes along mentions another task, that task's generated
+[mention](task-relations.md) now points back to the new owner. Bob removes the
+old mention when the row has no owner or the mention would point to its own task.
+Other sources keep their entries. This follows the same settings and precedence
+rules as `bob task reconcile`.
+
 ### Block IDs {#block-ids}
 
 An ID is in use as [split defines it](task-split.md#block-ids).
 
-- Within a note, no ID changes and no link is touched.
+- Within a note, no ID changes and authored links stay as written.
 - In another note, a row whose ID is already used there takes the next free number
   (`^border` becomes `^border-1`). Links to every row that moved follow, in every note.
   Links from the task's rows to rows that stay behind gain the name of the old note.
@@ -165,10 +188,45 @@ The planner reports what a preview or an undo needs:
 | `rows` | The row and everything under it, as written |
 | `requirements`, `notes` | How many nested requirements came along, and how many notes directly under the row |
 | `dropped` | Each removed field, as `kind`, `name`, and `value`: `priority`, `schedule`, `type`, `lane`, `freshness`, then `field` |
-| `links_kept` | Links to the row and to rows under it. The replaced row's own link is not counted |
+| `links_kept` | Links to the row and to rows under it. Excludes the replaced link and any generated mentions that no longer lead to the row |
 | `owner_notes_filed` | The chosen task's own notes that moved into its `**Notes**` drawer |
 | `renamed_block_ids`, `repaired_files` | As in [split](task-split.md) |
 | `postimages`, `write_order` | Each changed note, and the order to write them in: the row's note first and the task's old note last, so an interrupted write never loses the task |
+
+### Command line {#command-line}
+
+[`bob task demote`](reference/cli/task.md#bob-task-demote) takes one task as
+`note:block-id` or `'[[note#^block-id]]'`. Choose at most one of `-i/--into TASK`
+and `-R/--row NOTE:LINE`. Count lines from one, including frontmatter.
+
+- `-d/--dry-run` shows the whole branch as it will read, counts the notes,
+  requirements and links, and lists dropped fields and renamed IDs. It takes
+  no lock and neither writes nor syncs.
+- A live run takes the maintenance lock, syncs, plans from a fresh scan and
+  checks the inputs again before writing. It refreshes the task groups and
+  counts in the same batch. The destination goes first, then any other notes
+  with repaired links, then the source. When source and destination share a note, Bob writes it once, first. Bob commits just the files it wrote
+  and syncs again. Use `-o/--offline` to skip both syncs and commit locally.
+- `-r/--retry-timeout SECONDS` sets the lock wait and the time to retry a
+  concurrent edit before any file is written. The default is 60. Use 0 to
+  fail immediately. A partial write is never retried.
+
+### JSON report {#json}
+
+`-f/--format json` returns one object with `schema_version: 1`, `ok` and
+`dry_run`. A successful plan includes the fields above from `task` through
+`repaired_files`. The source line is the old one. The home and owner lines
+are the final ones after regrouping. All line numbers start at one.
+
+The command reports files in the same form as [merge](task-merge.md#9-command-line).
+
+| Field | Meaning |
+| --- | --- |
+| `planned_paths` | Vault-relative paths in write order, including on a dry run |
+| `write_images` | One `path`, `before_sha256` and `after_sha256` per planned file. A client can save the originals before writing and verify the hashes before Undo |
+| `applied_paths`, `deferred_paths`, `recovery_directory` | Files already written, files still pending and the location of recovery copies, if any |
+| `git` | `mode` (`dry_run`, `offline`, `sync` or `not_a_worktree`), `pre_sync`, `commit` and `post_sync` |
+| `error` | `null` on success. On failure, `stage`, `code`, `message`, `hint` and `merge_works`. A commit or sync failure can follow a successful write |
 
 ## 6. Messages {#messages}
 
@@ -259,3 +317,4 @@ describes the fields. bob-cli owns the file.
 | DM64 | A row under it shares its ID with another row |
 | DM65 | It has no words |
 | DM66 | No task has that ID |
+| DM67 | A mention follows the new owner and leaves other sources alone |

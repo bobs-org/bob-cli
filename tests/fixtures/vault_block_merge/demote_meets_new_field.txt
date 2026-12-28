@@ -1,0 +1,15 @@
+One host files the row under a new owner. The preferred host gave the task a schedule.
+@@ base
+- [ ] #task Ship import ^ship
+- [ ] #task Accept empty input ^empty
+@@ local
+- [ ] #task Ship import ^ship
+	- [ ] Accept empty input [created_at:: 2026-12-27T09:31] ^empty
+@@ remote
+- [ ] #task Ship import ^ship
+- [ ] #task Accept empty input [scheduled:: 2026-12-28] ^empty
+@@ merged
+- [ ] #task Ship import ^ship
+- [ ] #task Accept empty input [scheduled:: 2026-12-28] ^empty
+@@ set aside
+local Edit Task "Accept empty input" ^empty

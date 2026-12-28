@@ -2,7 +2,7 @@
 //! without losing its block ID (`docs/task-demote.md`).
 //!
 //! [`plan_task_demote`] is pure. It reads a vault snapshot and returns every
-//! note it would change; the command that writes them comes later.
+//! note it would change. `command` previews or writes those notes.
 //!
 //! - `source` holds the task's block and says what a link names.
 //! - `refusals` lists the tasks that must stay tasks.
@@ -11,6 +11,7 @@
 //! - `branch` lays the block out one level deeper.
 
 mod branch;
+mod command;
 mod home;
 mod plan;
 mod refusals;
@@ -23,12 +24,8 @@ mod round_trip;
 #[cfg(test)]
 mod tests;
 
-// `bob task demote` is the caller; until it lands only tests plan demotes.
-#[allow(unused_imports)]
-pub(crate) use plan::plan_task_demote;
-#[allow(unused_imports)]
-pub(crate) use types::{
-    DemoteContext, DemoteError, DemoteHome, DemoteHomeKind, DemoteHomeOwner,
-    DemotePlan, DemoteRequest, DemoteTarget, DemotedTask, DroppedKind,
-    DroppedPart,
-};
+pub(crate) use command::{build_cli, run, subject_prefix};
+use plan::plan_task_demote;
+#[cfg(test)]
+use types::DemoteError;
+use types::{DemoteContext, DemotePlan, DemoteRequest, DemoteTarget};

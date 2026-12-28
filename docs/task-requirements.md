@@ -117,9 +117,10 @@ pending descendants stay Pending while the owner is open.
 
 **What follows from this:**
 
-- **No Bob writer ever writes req completion.** The only req writes are
-  drop (`[ ]` → `[-]` plus a Cancel Log), restore (`[-]` → `[ ]`), and
-  carry (the line becomes a `[>]` stub).
+- **No Bob writer ever writes req completion.** Bob can drop a req
+  (`[ ]` → `[-]` plus a Cancel Log), restore it (`[-]` → `[ ]`), carry it
+  into a task (leaving a `[>]` stub), or [demote that task](task-demote.md)
+  back into the req (`[>]` → `[ ]`).
 - **Reopening is free.** Reopening the owner makes its `[ ]` reqs pending
   again without any write.
 - **Every close path is correct by construction**: capture, Ctrl+Enter,

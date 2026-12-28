@@ -255,6 +255,7 @@ impl Vault {
                 target,
             },
             &DemoteContext {
+                mentions_enabled: true,
                 settings: &self.settings,
                 note_index: &NoteIndex::from_paths(
                     self.snapshot.notes.keys().cloned(),

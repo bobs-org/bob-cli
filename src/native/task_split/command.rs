@@ -22,15 +22,18 @@ use crate::native::{
     req_instants::req_birth_suffix,
     rerun_line::RerunLine,
     style::Styler,
-    task_command_shell::{self, TaskCommandShell},
+    task_command_shell::{
+        self,
+        filing::{scan_vault, Scan},
+        TaskCommandShell,
+    },
     task_fields::parse_strict_local_minute,
     task_move::VaultSnapshot,
     task_reqs,
     task_settle::{settle_plan_notes, SettledNotes},
     task_status_hooks_write::{
-        apply_plan, capture_required, planned_write, push_new_inputs,
-        refuse_agent_requests, ApplyOutcome, ApplySession, InputKind,
-        InputSnapshot, ReasonCode, WritePlan,
+        apply_plan, planned_write, push_new_inputs, refuse_agent_requests,
+        ApplyOutcome, ApplySession, ReasonCode, WritePlan,
     },
     task_todos::{
         card::ArmGesture,
@@ -51,12 +54,6 @@ const DEFAULT_RETRY_TIMEOUT_SECS: u64 = 60;
 enum Format {
     Human,
     Json,
-}
-
-struct Scan {
-    snapshot: VaultSnapshot,
-    inputs: Vec<InputSnapshot>,
-    scan_paths: Vec<PathBuf>,
 }
 
 struct Report {
@@ -751,38 +748,6 @@ fn build_write_plan(
         outputs,
     };
     Ok((write_plan, settled))
-}
-
-fn scan_vault(vault: &Path) -> Result<Scan, String> {
-    let files = link_repair_markdown_files(vault)
-        .map_err(|error| format!("scan vault {}: {error}", vault.display()))?;
-    let mut notes = Vec::new();
-    let mut inputs = Vec::new();
-    let mut scan_paths = Vec::new();
-    for path in files {
-        let input =
-            capture_required(&path, InputKind::Note).map_err(|error| {
-                format!("read {}: {}", path.display(), error.message())
-            })?;
-        let text = input
-            .utf8_contents()
-            .map_err(|error| error.message())?
-            .ok_or_else(|| format!("{} disappeared", path.display()))?;
-        let relative = path
-            .strip_prefix(vault)
-            .map_err(|error| {
-                format!("{} is outside vault: {error}", path.display())
-            })?
-            .to_path_buf();
-        notes.push((relative, text));
-        scan_paths.push(path);
-        inputs.push(input);
-    }
-    Ok(Scan {
-        snapshot: VaultSnapshot::from_notes(notes),
-        inputs,
-        scan_paths,
-    })
 }
 
 fn split_subject(plan: &SplitPlan) -> String {

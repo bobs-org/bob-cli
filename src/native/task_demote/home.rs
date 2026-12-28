@@ -309,7 +309,7 @@ fn exact_row(
 }
 
 /// The nearest task above a line, following its list parents.
-fn owner_above(
+pub(super) fn owner_above(
     scan: &note_tasks::NoteTaskScan,
     mut parent: Option<usize>,
 ) -> Option<&NoteTask> {

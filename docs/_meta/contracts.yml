@@ -130,7 +130,7 @@ groups:
         summary: "`bob task split` promoting bullets into tasks, stubs, mentions, and conformance vectors"
         order: 36
       - stem: task-demote
-        summary: "Turning a task back into the requirement or note it came from: homes, what is kept, refusals, and conformance vectors"
+        summary: "`bob task demote` returning a task to a requirement or note, preview, guarded writes, refusals, JSON, and conformance vectors"
         order: 74
       - stem: task-templates
         summary: "`bob templates`: named capture drafts in the config, date names, adding what is missing, what `check` refuses, and JSON"

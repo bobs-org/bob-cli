@@ -1,10 +1,10 @@
 # Split bullets out into tasks
 
 Splitting promotes bullets that grew into real work — a meeting note, a
-task's note, a Future Work entry — into tasks of their own. It is the inverse
-of [merging tasks](task-merge.md): merge folds tasks into a container, split
-turns notes back into tasks. Moving tasks between notes keeps their identity
-(see [Move open tasks between notes](task-move.md)).
+task's note, a Future Work entry — into tasks of their own.
+[Demote a task](task-demote.md) to put it back on its row with the same block ID.
+A [merge](task-merge.md) keeps a cancelled copy of the task. A
+[move](task-move.md) keeps it a task in another note.
 
 This file is the contract every implementation cites. The Rust side is
 `src/native/task_split/plan.rs` (pure planner), surfaced as

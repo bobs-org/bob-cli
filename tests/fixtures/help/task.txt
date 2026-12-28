@@ -6,6 +6,7 @@ Usage: bob task <COMMAND>
 
 Commands:
   archive        Move done and canceled tasks from area and project notes
+  demote         Turn a task back into a requirement or a note
   merge          Fold tasks into a task, drawer, record, notebook, or section
   move           Move open tasks between notes and repair vault links
   reconcile      Reconcile statuses from the Pomodoro ledger and dependencies
@@ -21,14 +22,15 @@ Options:
 
 Examples:
   bob task archive                 Archive done and canceled tasks
+  bob task demote -d db:empty      Preview bringing a task back to its row
   bob task merge --dry-run         Preview folding tasks into another task
   bob task move --dry-run          Preview moving tasks and repairing links
-  bob task split --dry-run         Preview splitting task notes into tasks
   bob task reconcile --dry-run     Preview task status reconciliation
   bob task relate --dry-run        Preview linking tasks by relation
   bob task rename-drawer OLD NEW   Preview renaming a drawer everywhere
   bob task reroll --dry-run        Preview re-rolling due prioritized tasks
   bob task restore --dry-run       Preview restoring archived tasks home
+  bob task split --dry-run         Preview splitting task notes into tasks
   bob task tidy                    Preview repairing open task blocks
 
 See also: bob plan, bob ready, bob freshness, bob projects, bob query

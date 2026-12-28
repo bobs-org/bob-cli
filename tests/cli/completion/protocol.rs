@@ -137,6 +137,37 @@ fn gcal_ack_completes_scope_and_format_choices() {
 }
 
 #[test]
+fn task_demote_offers_both_destinations_and_the_output_formats() {
+    assert!(
+        values(&complete(&["bob", "task", ""])).contains(&"demote".to_string())
+    );
+    let options = values(&complete(&["bob", "task", "demote", "-"]));
+    for option in [
+        "-d",
+        "--dry-run",
+        "-f",
+        "--format",
+        "-i",
+        "--into",
+        "-o",
+        "--offline",
+        "-r",
+        "--retry-timeout",
+        "-R",
+        "--row",
+    ] {
+        assert!(
+            options.iter().any(|opt| opt == option),
+            "missing {option}: {options:?}"
+        );
+    }
+    assert_eq!(
+        values(&complete(&["bob", "task", "demote", "-f", ""])),
+        ["human", "json"]
+    );
+}
+
+#[test]
 fn task_move_is_discoverable_with_its_options() {
     let group = complete(&["bob", "task", ""]);
     assert_success(&group);

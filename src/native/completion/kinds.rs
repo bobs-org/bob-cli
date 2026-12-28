@@ -1771,6 +1771,21 @@ const TABLE: &[Entry] = &[
         kind: Kind::TaskTemplate,
     },
     Entry {
+        path: &["task", "demote"],
+        arg: "into",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["task", "demote"],
+        arg: "row",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["task", "demote"],
+        arg: "task",
+        kind: Kind::FreeText,
+    },
+    Entry {
         path: &["task", "merge"],
         arg: "into",
         kind: Kind::FreeText,

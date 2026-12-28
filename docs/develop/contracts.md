@@ -70,7 +70,7 @@ These pages specify behavior that Bob components and their tests must agree on.
 - [Task TODOs](../task-todos.md) — Task TODOs: what counts as an unfinished TODO in a task, how it is shown, when Bob asks before arming one, and the shared TT, TC, and TR vectors
 - [Question tasks](../questions.md) — Question tasks: the `questions:` switch, what counts as a question, its protected type, its one answer and the record it is filed as, `bob questions`, the filing form, refusals, and JSON
 - [Task templates](../task-templates.md) — `bob templates`: named capture drafts in the config, date names, adding what is missing, what `check` refuses, and JSON
-- [Turn a task back into a requirement or a note](../task-demote.md) — Turning a task back into the requirement or note it came from: homes, what is kept, refusals, and conformance vectors
+- [Turn a task back into a requirement or a note](../task-demote.md) — `bob task demote` returning a task to a requirement or note, preview, guarded writes, refusals, JSON, and conformance vectors
 
 ## References
 

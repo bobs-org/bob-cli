@@ -399,7 +399,13 @@ impl<'a> Weave<'a> {
         // stand whole, none of it does, and neither do its log entries.
         let text_competes = merged == TextMerge::Conflict;
         let set_state_aside = text_competes && state_changed;
-        let follows_them = if apart {
+        // A demotion changes the kind and position together. Keeping the
+        // task in a conflict must not put it in the requirement's slot.
+        let demotion = base.is_some_and(Node::is_task)
+            && ours.is_task() != theirs.is_task();
+        let follows_them = if text_competes && demotion {
+            false
+        } else if apart {
             they_left && !we_left
         } else if set_state_aside {
             false

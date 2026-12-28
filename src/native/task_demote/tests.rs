@@ -89,6 +89,7 @@ fn plan_case(
             target,
         },
         &DemoteContext {
+            mentions_enabled: true,
             settings: &settings,
             note_index: &NoteIndex::from_paths(snapshot.notes.keys().cloned()),
             config: &parse_plan_config(&config, Path::new("/config.yml"))
@@ -109,7 +110,9 @@ fn check_plan(snapshot: &VaultSnapshot, plan: &DemotePlan) {
     let mut written: Vec<_> = plan.postimages.keys().collect();
     let mut ordered: Vec<_> = plan.write_order.iter().collect();
     assert_eq!(ordered.first(), Some(&&plan.home.path));
-    assert_eq!(ordered.last(), Some(&&plan.task.path));
+    if plan.home.path != plan.task.path {
+        assert_eq!(ordered.last(), Some(&&plan.task.path));
+    }
     written.sort();
     ordered.sort();
     assert_eq!(written, ordered);
@@ -150,46 +153,13 @@ fn outcome(result: Result<DemotePlan, DemoteError>) -> Value {
         }
         Ok(plan) => plan,
     };
-    let renamed: Vec<Value> = plan
-        .renamed_block_ids
-        .iter()
-        .map(|rename| {
-            json!({
-                "destination_path": rename.path,
-                "old_block_id": rename.old_block_id,
-                "new_block_id": rename.new_block_id,
-            })
-        })
-        .collect();
-    let repaired: Vec<Value> = plan
-        .repaired_files
-        .iter()
-        .map(|file| {
-            json!({
-                "path": file.path,
-                "link_count": file.link_count,
-                "dependency_token_count": file.dependency_token_count,
-            })
-        })
-        .collect();
-    let mut value = json!({
-        "ok": true,
-        "files": plan.postimages,
-        "home": plan.home,
+    let mut value = json!({"ok":true,"files":plan.postimages});
+    super::command::add_plan(&mut value, &plan);
+    value.as_object_mut().unwrap().retain(|key, part| {
+        !matches!(key.as_str(), "task" | "rows")
+            && *part != json!(0)
+            && *part != json!([])
     });
-    for (key, part) in [
-        ("requirements", json!(plan.requirements)),
-        ("notes", json!(plan.notes)),
-        ("dropped", json!(plan.dropped)),
-        ("links_kept", json!(plan.links_kept)),
-        ("owner_notes_filed", json!(plan.owner_notes_filed)),
-        ("renamed_block_ids", json!(renamed)),
-        ("repaired_files", json!(repaired)),
-    ] {
-        if part != json!(0) && part != json!([]) {
-            value[key] = part;
-        }
-    }
     value
 }
 

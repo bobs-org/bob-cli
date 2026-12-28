@@ -119,6 +119,10 @@ with its children, a list item, a heading, a property, a code fence, or a paragr
 - Different changes to one task are combined when they touch different fields, words, or
   children. A task closed on one host and given a child on the other is both.
 - A task that one side moved and the other edited is moved and edited.
+- When one host [demotes a task](task-demote.md), compatible edits to the words
+  and notes follow the row. A new priority or status that the row cannot carry
+  conflicts with the demotion. The winning version keeps its position and the
+  conflict journal records the other version.
 - Generated rows, such as the `⚪ N open` counts line, never conflict. The merge rebuilds them.
 - Two changes to the same words, two different moves, and a deletion against an edit
   cannot both be kept. One stays in the note and the other is **set aside**. A deletion
@@ -673,6 +677,9 @@ the cached `origin/master` tip and this host's working tree. Remote-only changes
 outside this scan. `_conflicts/`, `lib/`, `.bob/`, and the always-excluded note
 directories are skipped. An ID is not a loss when it still appears on a task line
 anywhere in the worktree, so moving a task or archiving it under `done/` is safe.
+A local [demotion](task-demote.md) also accounts for the old task when its
+commit names the source and the destination row still carries the recorded ID.
+A link left pointing at a vacated address is still reported.
 
 A removed ID is reported as **linked** while a current wikilink still resolves to that
 task's note: `[[note#^id]]`, `[[note.md#^id]]`, an aliased `[[note#^id|label]]`, or a

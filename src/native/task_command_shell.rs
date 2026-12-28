@@ -1,7 +1,9 @@
 //! Shared maintenance shell for task rewrite commands.
 //!
 //! The planner owns the transformation; this module owns the common lock,
-//! sync, scoped-commit, and guarded-write lifecycle used by task move and split.
+//! sync, scoped-commit, and guarded-write lifecycle used by task rewrites.
+
+pub(crate) mod filing;
 
 use std::{
     path::{Path, PathBuf},

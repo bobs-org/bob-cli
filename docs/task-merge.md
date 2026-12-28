@@ -1,5 +1,8 @@
 # Merge tasks into a task, drawer, or section
 
+To put a task back on its original row with its ID and notes,
+[demote it](task-demote.md).
+
 A merge copies a source task's title and notes to a destination, then cancels
 the source. Its original notes stay with it. The destination determines what
 [`bob task merge`](#9-command-line) and [capture `>`](reference/capture-syntax.md#transfer)

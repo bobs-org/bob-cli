@@ -302,6 +302,14 @@ const TASK_MEMBERS: &[Member] = &[
         },
     },
     Member {
+        name: "demote",
+        about: "Turn a task back into a requirement or a note",
+        leaf: Leaf {
+            native_command: NativeCommand::TaskDemote,
+            script_command: None,
+        },
+    },
+    Member {
         name: "merge",
         about: "Fold tasks into a task, drawer, record, notebook, or section",
         leaf: Leaf {
@@ -494,14 +502,15 @@ Run 'bob snooze <command> --help' for command options.";
 const TASK_AFTER_HELP: &str = "\
 Examples:
   bob task archive                 Archive done and canceled tasks
+  bob task demote -d db:empty      Preview bringing a task back to its row
   bob task merge --dry-run         Preview folding tasks into another task
   bob task move --dry-run          Preview moving tasks and repairing links
-  bob task split --dry-run         Preview splitting task notes into tasks
   bob task reconcile --dry-run     Preview task status reconciliation
   bob task relate --dry-run        Preview linking tasks by relation
   bob task rename-drawer OLD NEW   Preview renaming a drawer everywhere
   bob task reroll --dry-run        Preview re-rolling due prioritized tasks
   bob task restore --dry-run       Preview restoring archived tasks home
+  bob task split --dry-run         Preview splitting task notes into tasks
   bob task tidy                    Preview repairing open task blocks
 
 See also: bob plan, bob ready, bob freshness, bob projects, bob query
@@ -3513,6 +3522,7 @@ mod tests {
             NativeCommand::Query,
             NativeCommand::Highlights,
             NativeCommand::MoveDoneTasks,
+            NativeCommand::TaskDemote,
             NativeCommand::TaskMerge,
             NativeCommand::TaskMove,
             NativeCommand::TaskRelate,

@@ -285,6 +285,7 @@ mod pomodoro;
 mod reconcile;
 mod references;
 mod relations;
+pub(crate) use relations::reassign_mentions;
 mod retry;
 mod settings;
 mod settle;

@@ -503,25 +503,47 @@ impl<'a> Evidence<'a> {
         unit: BlockUnit,
         block: &Block,
     ) -> bool {
-        block.unit == unit
-            && match &record.block_id {
-                // The lost side of two additions can come back under a new
-                // ID, because the other one has taken this.
-                Some(_) if record.change == Change::Addition => {
-                    self.titles(record).contains(&block.title)
-                }
-                Some(id) => {
-                    // The set-aside side may be the one that gave it an ID.
-                    let has_none = block.id.is_none()
-                        && record.current.as_ref().is_some_and(|current| {
-                            !current.text.contains(&format!("^{id}"))
-                        });
-                    block.id.as_ref() == Some(id)
-                        || (has_none
-                            && self.titles(record).contains(&block.title))
-                }
-                None => self.titles(record).contains(&block.title),
+        // The journal describes the version kept by the merge. When the
+        // other host demoted the task (or kept it as a task), taking that
+        // version changes the unit too. Require its exact ID and kind.
+        if block.unit != unit {
+            return record.change == Change::Edit
+                && record.block_id.is_some()
+                && record.block_id == block.id
+                && matches!(
+                    (unit, block.unit),
+                    (BlockUnit::Task, BlockUnit::Item)
+                        | (BlockUnit::Item, BlockUnit::Task)
+                )
+                && record.proposed.as_ref().is_some_and(|at| {
+                    let first = at.text.lines().next().unwrap_or_default();
+                    vault_block_merge::blocks(
+                        first.trim_start(),
+                        self.settings(),
+                    )
+                    .first()
+                    .is_some_and(|proposed| {
+                        proposed.unit == block.unit && proposed.id == block.id
+                    })
+                });
+        }
+        match &record.block_id {
+            // The lost side of two additions can come back under a new
+            // ID, because the other one has taken this.
+            Some(_) if record.change == Change::Addition => {
+                self.titles(record).contains(&block.title)
             }
+            Some(id) => {
+                // The set-aside side may be the one that gave it an ID.
+                let has_none = block.id.is_none()
+                    && record.current.as_ref().is_some_and(|current| {
+                        !current.text.contains(&format!("^{id}"))
+                    });
+                block.id.as_ref() == Some(id)
+                    || (has_none && self.titles(record).contains(&block.title))
+            }
+            None => self.titles(record).contains(&block.title),
+        }
     }
 
     /// Everything the block has been called.

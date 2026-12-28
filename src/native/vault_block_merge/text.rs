@@ -100,7 +100,32 @@ pub(super) fn merge_text(
     };
     match preferred.kind {
         Kind::Item => {
-            merge_words(&base.text, &preferred.text, &other.text, settings)
+            let merged =
+                merge_words(&base.text, &preferred.text, &other.text, settings);
+            // A newly added field or changed status can merge as a disjoint
+            // edit, but cannot travel from a task onto the demoted row.
+            if base.is_task()
+                && preferred.is_task() != other.is_task()
+                && let TextMerge::Merged(text) = &merged
+            {
+                let row = if preferred.is_task() {
+                    other
+                } else {
+                    preferred
+                };
+                let state = |line: &str| {
+                    words(line)
+                        .into_iter()
+                        .filter(|token| {
+                            !matches!(token.class, Class::Prose | Class::Id)
+                        })
+                        .map(|token| token.value())
+                };
+                if !state(text).eq(state(&row.text)) {
+                    return TextMerge::Conflict;
+                }
+            }
+            merged
         }
         Kind::Paragraph if is_line_text(base) => {
             merge_lines(&base.text, &preferred.text, &other.text)

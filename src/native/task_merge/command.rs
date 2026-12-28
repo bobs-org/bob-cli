@@ -6,7 +6,6 @@ use std::{
     ffi::OsString,
     iter,
     path::{Path, PathBuf},
-    time::{Duration, Instant},
 };
 
 use clap::{Arg, ArgAction, Command as ClapCommand};
@@ -19,21 +18,15 @@ use crate::native::{
     albums::{parse_album_declaration, write::load_album_areas},
     capture_drawers,
     capture_language::DrawerSelector,
-    collect_done::link_repair_markdown_files,
     config::{self, PlanConfig},
     env as bob_env, note_tasks, pomodoro,
     records::{area::AreaLookup, FolderIndex, RecordCatalog},
     style::Styler,
-    task_command_shell::{self, TaskCommandShell},
+    task_command_shell::filing::{scan_vault, Failure, Filing, Scan},
     task_complete::SuccessorSelection,
     task_locator::TaskLocator,
     task_move::{transplant::RepairedFile, VaultSnapshot},
-    task_settle::{settle_plan_notes, SettledNotes},
-    task_status_hooks_write::{
-        apply_plan, capture_required, planned_write, push_new_inputs,
-        refuse_agent_requests, ApplyOutcome, ApplySession, InputKind,
-        InputSnapshot, ReasonCode, WritePlan,
-    },
+    task_settle::SettledNotes,
     vault_links::NoteIndex,
 };
 
@@ -53,13 +46,6 @@ use super::{
 
 const COMMAND_NAME: &str = "bob task merge";
 const TOOL_NAME: &str = "task-merge";
-const DEFAULT_RETRY_TIMEOUT_SECS: u64 = 60;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Format {
-    Human,
-    Json,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum PullIn {
@@ -71,63 +57,26 @@ enum PullIn {
     },
 }
 
-struct Scan {
-    snapshot: VaultSnapshot,
-    inputs: Vec<InputSnapshot>,
-    scan_paths: Vec<PathBuf>,
-}
-
 struct Report {
-    vault: PathBuf,
-    format: Format,
-    dry_run: bool,
-    offline: bool,
+    filing: Filing,
     plan: Option<MergePlan>,
-    /// The files that `plan` writes, in write order, and their
-    /// `write_images[]` rows.
-    planned: Vec<String>,
-    write_images: Vec<Value>,
     pull_choice: Option<String>,
-    applied: Vec<String>,
-    deferred: Vec<String>,
-    recovery: Option<String>,
-    commit: Option<task_command_shell::CommitResult>,
-    pre_sync: Option<Value>,
-    post_sync: Option<Value>,
-    mode: &'static str,
-    error: Option<(String, String, String)>,
     /// Why a record note carries no agent name.
     agent_warnings: Vec<AgentWarning>,
 }
 
 impl Report {
-    fn set_plan(&mut self, plan: MergePlan, write_plan: &WritePlan) {
-        self.plan = Some(plan);
-        let paths = write_plan
-            .outputs
-            .iter()
-            .map(|output| output.path.clone())
-            .collect::<Vec<_>>();
-        self.planned = display_paths(&self.vault, &paths);
-        self.write_images = self
-            .planned
-            .iter()
-            .zip(&write_plan.outputs)
-            .map(|(path, output)| output.image(path))
-            .collect();
-    }
-
     /// The report's `summary`. A live run whose write failed has none, and
     /// a failed commit or sync leaves the merge done.
     fn summary(&self) -> Option<String> {
-        let wrote = match &self.error {
+        let wrote = match &self.filing.error {
             None => true,
             Some((stage, _, _)) => stage == "commit" || stage == "post_sync",
         };
         if !wrote {
             return None;
         }
-        merge_summary(&self.plan.as_ref()?.records, self.dry_run)
+        merge_summary(&self.plan.as_ref()?.records, self.filing.dry_run)
     }
 }
 
@@ -139,9 +88,6 @@ struct MergeArgs<'a> {
     sources: &'a [String],
     pull_in: Option<&'a PullIn>,
 }
-
-/// Why a run stops: the stage, code, and message of the report's `error`.
-type Failure = (String, String, String);
 
 fn plan_failure(error: MergeError) -> Failure {
     ("plan".into(), error.code.into(), error.message)
@@ -206,42 +152,10 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
         Ok(matches) => matches,
         Err(error) => return print_clap_error(error),
     };
-    let format = if matches.get_one::<String>("format").map(String::as_str)
-        == Some("json")
-    {
-        Format::Json
-    } else {
-        Format::Human
-    };
-    let dry_run = matches.get_flag("dry-run");
-    let offline = matches.get_flag("offline");
-    let retry = matches
-        .get_one::<u64>("retry-timeout")
-        .copied()
-        .unwrap_or(DEFAULT_RETRY_TIMEOUT_SECS);
     let mut report = Report {
-        vault: bob_env::bob_dir(),
-        format,
-        dry_run,
-        offline,
+        filing: Filing::new(&matches),
         plan: None,
-        planned: Vec::new(),
-        write_images: Vec::new(),
         pull_choice: None,
-        applied: Vec::new(),
-        deferred: Vec::new(),
-        recovery: None,
-        commit: None,
-        pre_sync: None,
-        post_sync: None,
-        mode: if dry_run {
-            "dry_run"
-        } else if offline {
-            "offline"
-        } else {
-            "sync"
-        },
-        error: None,
         agent_warnings: Vec::new(),
     };
     let pull_in = match matches
@@ -254,7 +168,7 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
             Some(picks)
         }
         Some(Err(message)) => {
-            report.error =
+            report.filing.error =
                 Some(("usage".into(), "merge_pull_in_invalid".into(), message));
             print_report(&report);
             return 2;
@@ -277,14 +191,31 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
         sources: &source_texts,
         pull_in: pull_in.as_ref(),
     };
-    if dry_run {
-        if let Err(error) = preview(&mut report, &merge) {
-            report.error = Some(error);
-        }
-        print_report(&report);
-        return if report.error.is_some() { 1 } else { 0 };
+    let plan_config = OnceCell::new();
+    report.plan = report.filing.run(
+        TOOL_NAME,
+        |filing| {
+            let (scan, mut plan) = plan_merge(
+                &filing.vault,
+                &merge,
+                &plan_config,
+                &mut report.agent_warnings,
+            )?;
+            let (writes, settled) =
+                filing.stage(scan, &plan.postimages, &plan.write_order)?;
+            for record in &mut plan.records {
+                settle_lines(record, &settled);
+            }
+            plan.postimages = settled.notes;
+            Ok((plan, writes))
+        },
+        merge_subject,
+    );
+    if report.plan.is_some() {
+        report.pull_choice.get_or_insert_with(|| "none".into());
     }
-    execute_live(&mut report, &merge, retry)
+    print_report(&report);
+    i32::from(report.filing.error.is_some())
 }
 
 fn pull_choice_name(picks: &PullIn) -> String {
@@ -627,262 +558,6 @@ fn plan_merge(
     Ok((scan, planned))
 }
 
-/// Plan for `--dry-run`, with the refusal that a live run would meet at its
-/// first write.
-fn preview(report: &mut Report, args: &MergeArgs<'_>) -> Result<(), Failure> {
-    let (scan, mut plan) = plan_merge(
-        &report.vault,
-        args,
-        &OnceCell::new(),
-        &mut report.agent_warnings,
-    )?;
-    let write_plan = build_write_plan(&report.vault, &scan, &mut plan)
-        .map_err(|error| {
-            ("plan".to_string(), "write_plan_failed".to_string(), error)
-        })?;
-    refuse_agent_requests(&write_plan).map_err(|error| {
-        (
-            "plan".to_string(),
-            error.reason.as_str().to_string(),
-            error.message,
-        )
-    })?;
-    report.set_plan(plan, &write_plan);
-    report
-        .pull_choice
-        .get_or_insert_with(|| pull_choice_for_report(args.pull_in));
-    Ok(())
-}
-
-fn pull_choice_for_report(pull_in: Option<&PullIn>) -> String {
-    match pull_in {
-        None => "none".to_string(),
-        Some(picks) => pull_choice_name(picks),
-    }
-}
-
-fn execute_live(report: &mut Report, args: &MergeArgs<'_>, retry: u64) -> i32 {
-    let shell = match TaskCommandShell::start(
-        &report.vault,
-        Duration::from_secs(retry),
-        report.offline,
-        report.format == Format::Json,
-    ) {
-        Ok(shell) => shell,
-        Err(error) => {
-            report.error =
-                Some(("lock".into(), "maintenance_lock".into(), error));
-            print_report(report);
-            return 1;
-        }
-    };
-    if let Some(warning) = shell.warning.as_ref() {
-        eprintln!("warning: {warning}");
-        report.mode = "not_a_worktree";
-    }
-    if let Some(cycle) = &shell.pre_sync {
-        report.pre_sync = Some(
-            json!({"ok":cycle.ok,"files_committed":cycle.files_committed,"error":cycle.error}),
-        );
-        if !cycle.ok {
-            report.error = Some((
-                "pre_sync".into(),
-                "vault_sync_failed".into(),
-                cycle
-                    .error
-                    .clone()
-                    .unwrap_or_else(|| "pre-sync failed".into()),
-            ));
-            print_report(report);
-            return 1;
-        }
-    }
-    let timeout = Duration::from_secs(retry);
-    let started = Instant::now();
-    let mut applied = Vec::new();
-    let mut partial = false;
-    let plan_config = OnceCell::new();
-    loop {
-        let (scan, mut plan) = match plan_merge(
-            &report.vault,
-            args,
-            &plan_config,
-            &mut report.agent_warnings,
-        ) {
-            Ok(planned) => planned,
-            Err(error) => {
-                report.error = Some(error);
-                break;
-            }
-        };
-        report.pull_choice = Some(pull_choice_for_report(args.pull_in));
-        let write_plan = match build_write_plan(&report.vault, &scan, &mut plan)
-        {
-            Ok(plan) => plan,
-            Err(error) => {
-                report.error =
-                    Some(("apply".into(), "write_plan_failed".into(), error));
-                break;
-            }
-        };
-        report.set_plan(plan, &write_plan);
-        if write_plan.outputs.is_empty() {
-            break;
-        }
-        let rescan_root = report.vault.clone();
-        let mut session = ApplySession::production(Box::new(move || {
-            link_repair_markdown_files(&rescan_root)
-        }));
-        session.tool = TOOL_NAME;
-        match apply_plan(&write_plan, &session) {
-            Ok(ApplyOutcome::NoOp) => break,
-            Ok(ApplyOutcome::Applied {
-                applied_files,
-                recovery_directory,
-            }) => {
-                applied = applied_files;
-                report.recovery =
-                    Some(recovery_directory.display().to_string());
-                break;
-            }
-            Err(error) => {
-                let retryable = matches!(
-                    error.reason,
-                    ReasonCode::VaultChanged
-                        | ReasonCode::QuietPeriod
-                        | ReasonCode::UnstableRead
-                ) && error.applied_files.is_empty();
-                if retryable && started.elapsed() < timeout {
-                    continue;
-                }
-                applied = error.applied_files;
-                report.applied = display_paths(&report.vault, &applied);
-                report.deferred =
-                    display_paths(&report.vault, &error.deferred_files);
-                report.recovery = error
-                    .recovery_directory
-                    .map(|path| path.display().to_string());
-                if error.reason == ReasonCode::AgentRequestRefused {
-                    report.error = Some((
-                        "apply".into(),
-                        error.reason.as_str().into(),
-                        error.message,
-                    ));
-                } else if applied.is_empty() {
-                    report.error = Some((
-                        "apply".into(),
-                        "guarded_write_failed".into(),
-                        error.message,
-                    ));
-                } else {
-                    partial = true;
-                    report.error = Some((
-                        "apply".into(),
-                        "partial_write".into(),
-                        error.message,
-                    ));
-                }
-                break;
-            }
-        }
-    }
-    report.applied = display_paths(&report.vault, &applied);
-    if !applied.is_empty() && shell.worktree {
-        let subject = report
-            .plan
-            .as_ref()
-            .map(merge_subject)
-            .unwrap_or_else(|| "bob task merge".into());
-        match shell.commit(&report.vault, &applied, &subject) {
-            Ok(commit) => report.commit = commit,
-            Err(error) => {
-                report.error =
-                    Some(("commit".into(), "git_commit_failed".into(), error))
-            }
-        }
-    }
-    if shell.worktree && !report.offline && (report.error.is_none() || partial)
-    {
-        let cycle = shell.post_sync();
-        report.post_sync = Some(
-            json!({"ok":cycle.ok,"pushed":cycle.pushed,"conflicts":cycle.conflicts,"error":cycle.error}),
-        );
-        if !cycle.ok && report.error.is_none() {
-            report.error = Some((
-                "post_sync".into(),
-                "vault_sync_failed".into(),
-                cycle.error.unwrap_or_else(|| "post-sync failed".into()),
-            ));
-        }
-    }
-    print_report(report);
-    if report.error.is_some() {
-        1
-    } else {
-        0
-    }
-}
-
-/// Settle every staged note before staging, so a later reconcile plans
-/// nothing note-local, and move the plan's reported lines with it.
-fn build_write_plan(
-    vault: &Path,
-    scan: &Scan,
-    plan: &mut MergePlan,
-) -> Result<WritePlan, String> {
-    let (settled, reads) = settle_plan_notes(vault, &plan.postimages);
-    for record in &mut plan.records {
-        settle_lines(record, &settled);
-    }
-    plan.postimages.clone_from(&settled.notes);
-    let order: BTreeMap<&PathBuf, usize> = plan
-        .write_order
-        .iter()
-        .enumerate()
-        .map(|(index, path)| (path, index))
-        .collect();
-    let mut postimages = settled.notes.iter().collect::<Vec<_>>();
-    postimages.sort_by(|(left, _), (right, _)| {
-        order
-            .get(*left)
-            .copied()
-            .unwrap_or(usize::MAX)
-            .cmp(&order.get(*right).copied().unwrap_or(usize::MAX))
-            .then_with(|| left.cmp(right))
-    });
-    let mut outputs = Vec::new();
-    for (relative, contents) in postimages {
-        let path = vault.join(relative);
-        let input = scan
-            .inputs
-            .iter()
-            .find(|input| input.path == path)
-            .ok_or_else(|| {
-                format!(
-                    "{} was not in the planning read-set",
-                    relative.display()
-                )
-            })?;
-        let output =
-            planned_write(path, input, contents.as_bytes().to_vec(), true)
-                .map_err(|error| error.message())?;
-        if output.original_bytes() != contents.as_bytes() {
-            outputs.push(output);
-        }
-    }
-    let mut inputs = scan.inputs.clone();
-    push_new_inputs(&mut inputs, reads);
-    Ok(WritePlan {
-        vault_path: vault.to_path_buf(),
-        vault_canonical: vault
-            .canonicalize()
-            .unwrap_or_else(|_| vault.to_path_buf()),
-        inputs,
-        scan_paths: scan.scan_paths.clone(),
-        outputs,
-    })
-}
-
 /// Follow a record's lines into the settled notes.
 fn settle_lines(record: &mut MergeRecord, settled: &SettledNotes) {
     let target = &record.target.path;
@@ -897,38 +572,6 @@ fn settle_lines(record: &mut MergeRecord, settled: &SettledNotes) {
     record.retired_line = record
         .retired_line
         .and_then(|line| settled.line(&record.source.path, line));
-}
-
-fn scan_vault(vault: &Path) -> Result<Scan, String> {
-    let files = link_repair_markdown_files(vault)
-        .map_err(|error| format!("scan vault {}: {error}", vault.display()))?;
-    let mut notes = Vec::new();
-    let mut inputs = Vec::new();
-    let mut scan_paths = Vec::new();
-    for path in files {
-        let input =
-            capture_required(&path, InputKind::Note).map_err(|error| {
-                format!("read {}: {}", path.display(), error.message())
-            })?;
-        let text = input
-            .utf8_contents()
-            .map_err(|error| error.message())?
-            .ok_or_else(|| format!("{} disappeared", path.display()))?;
-        let relative = path
-            .strip_prefix(vault)
-            .map_err(|error| {
-                format!("{} is outside vault: {error}", path.display())
-            })?
-            .to_path_buf();
-        notes.push((relative, text));
-        scan_paths.push(path);
-        inputs.push(input);
-    }
-    Ok(Scan {
-        snapshot: VaultSnapshot::from_notes(notes),
-        inputs,
-        scan_paths,
-    })
 }
 
 fn merge_subject(plan: &MergePlan) -> String {
@@ -963,18 +606,6 @@ fn merge_subject(plan: &MergePlan) -> String {
     )
 }
 
-fn display_paths(vault: &Path, paths: &[PathBuf]) -> Vec<String> {
-    paths
-        .iter()
-        .map(|path| {
-            path.strip_prefix(vault)
-                .unwrap_or(path)
-                .to_string_lossy()
-                .replace('\\', "/")
-        })
-        .collect()
-}
-
 fn display_relative(path: &Path) -> String {
     path.components()
         .filter_map(|component| match component {
@@ -985,10 +616,6 @@ fn display_relative(path: &Path) -> String {
         })
         .collect::<Vec<_>>()
         .join("/")
-}
-
-fn short_sha(sha: &str) -> String {
-    sha.chars().take(7).collect()
 }
 
 fn status_name(status: char) -> &'static str {
@@ -1004,7 +631,7 @@ fn status_name(status: char) -> &'static str {
 }
 
 fn print_report(report: &Report) {
-    if report.format == Format::Json {
+    if report.filing.json {
         println!("{}", json_document(report));
         return;
     }
@@ -1016,11 +643,11 @@ fn print_report(report: &Report) {
             warning.message
         );
     }
-    if let Some((_, _, message)) = &report.error
+    if let Some((_, _, message)) = &report.filing.error
         && report.plan.is_none()
     {
         eprintln!("{} plan: {message}", styler.red("✗"));
-        print_git_footer(report, &styler);
+        report.filing.print_git_footer(&styler);
         return;
     }
     let Some(plan) = &report.plan else {
@@ -1064,7 +691,7 @@ fn print_report(report: &Report) {
             }
         })
         .unwrap_or_default();
-    let headline = headline(&plan.records, report.dry_run);
+    let headline = headline(&plan.records, report.filing.dry_run);
     let note_target = plan
         .records
         .first()
@@ -1154,7 +781,7 @@ fn print_report(report: &Report) {
         .flat_map(|record| &record.offers)
         .filter(|offer| !offer.selected)
         .collect();
-    if !report.dry_run
+    if !report.filing.dry_run
         && !unpicked.is_empty()
         && let Some(record) = plan.records.first()
     {
@@ -1168,8 +795,8 @@ fn print_report(report: &Report) {
             println!("  hint: link “{target_label}” later with bob capture '@{stem}'");
         }
     }
-    print_git_footer(report, &styler);
-    if let Some((stage, _, message)) = &report.error {
+    report.filing.print_git_footer(&styler);
+    if let Some((stage, _, message)) = &report.filing.error {
         eprintln!("{} {stage}: {message}", styler.red("✗"));
     }
 }
@@ -1191,32 +818,6 @@ fn reading_row(record: &MergeRecord) -> String {
         row.push_str(&format!("\n  ℹ {}", consequence.text));
     }
     row
-}
-
-fn print_git_footer(report: &Report, styler: &Styler) {
-    if report.dry_run {
-        return;
-    }
-    if let Some(commit) = &report.commit {
-        let sha = commit
-            .sha
-            .as_deref()
-            .map(short_sha)
-            .unwrap_or_else(|| "no changes".to_string());
-        println!(
-            "  {} Committed {}  {}",
-            styler.green("✓"),
-            sha,
-            commit.subject
-        );
-    }
-    if !report.applied.is_empty() {
-        println!(
-            "  Applied {} file(s): {}",
-            report.applied.len(),
-            report.applied.join(", ")
-        );
-    }
 }
 
 fn json_document(report: &Report) -> Value {
@@ -1294,31 +895,13 @@ fn json_document(report: &Report) -> Value {
             )
         })
         .unwrap_or((0, 0));
-    let mut document = json!({
-        "schema_version": 1,
-        "ok": report.error.is_none(),
-        "dry_run": report.dry_run,
-        "merges": merges,
-        "planned_paths": report.planned,
-        "write_images": report.write_images,
-        "pull_in": {"choice": report.pull_choice, "offer_count": offer_count, "picked_count": picked_count},
-        "warnings": report
-            .agent_warnings
-            .iter()
-            .map(|warning| json!({"field": null, "code": warning.code, "message": warning.message}))
-            .collect::<Vec<_>>(),
-        "repaired_files": repaired,
-        "git": {
-            "mode": report.mode,
-            "pre_sync": report.pre_sync,
-            "commit": report.commit.as_ref().map(|commit| json!({"sha": commit.sha, "subject": commit.subject, "paths": commit.paths})),
-            "post_sync": report.post_sync,
-        },
-        "applied_paths": report.applied,
-        "deferred_paths": report.deferred,
-        "recovery_directory": report.recovery,
-        "error": report.error.as_ref().map(|(stage, code, message)| json!({"stage": stage, "code": code, "message": message, "hint": null})),
-    });
+    let mut document = report.filing.document();
+    document["merges"] = json!(merges);
+    document["pull_in"] = json!({"choice": report.pull_choice, "offer_count": offer_count, "picked_count": picked_count});
+    document["warnings"] = json!(report.agent_warnings.iter()
+        .map(|warning| json!({"field": null, "code": warning.code, "message": warning.message}))
+        .collect::<Vec<_>>());
+    document["repaired_files"] = json!(repaired);
     if let Some(summary) = report.summary() {
         document["summary"] = json!(summary);
     }

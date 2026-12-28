@@ -39,6 +39,7 @@ use crate::native::{
         IdCollisionPolicy, VaultSnapshot,
     },
     task_reqs::{self, note_req_forest},
+    task_status_hooks::reassign_mentions,
 };
 
 /// Plan turning a task back into a requirement or a note, or say why it must
@@ -79,8 +80,7 @@ pub(crate) fn plan_task_demote(
             context,
         )?,
     };
-    let links_kept = count_links(snapshot, &source, &home, context)?;
-    finish(&source, &home, landing, branch, words, links_kept, context)
+    finish(snapshot, &source, &home, landing, branch, words, context)
 }
 
 /// Both notes once the branch has moved.
@@ -295,12 +295,12 @@ fn into_other_note(
 }
 
 fn finish(
+    snapshot: &VaultSnapshot,
     source: &Source<'_>,
     home: &Home,
-    landing: Landing,
+    mut landing: Landing,
     branch: Branch,
     words: TaskWords,
-    links_kept: usize,
     context: &DemoteContext<'_>,
 ) -> Result<DemotePlan, DemoteError> {
     let block_id = landing
@@ -309,17 +309,60 @@ fn finish(
         .find(|rename| rename.old_block_id == source.id)
         .map_or(&source.id, |rename| &rename.new_block_id)
         .clone();
-    let after = &landing.postimages[&landing.destination];
-    let line = live_block_id_rows(after)
-        .into_iter()
-        .find(|(_, id)| *id == block_id)
-        .map(|(line, _)| line)
-        .expect("the row ends in its ID");
-    let lines = line_spans(after);
-    let scan = note_tasks::scan(after, context.settings);
-    let block_end = scan.markdown.lines[line].block_end;
-    let end = lines.partition_point(|line| line.end < block_end);
-    let forest = note_req_forest(after, context.settings);
+    let mut links_kept = count_links(snapshot, source, home, context)?;
+    let locate = |landing: &Landing| {
+        let after = &landing.postimages[&landing.destination];
+        let line = live_block_id_rows(after)
+            .into_iter()
+            .find(|(_, id)| *id == block_id)
+            .map(|(line, _)| line)
+            .expect("the row ends in its ID");
+        let lines = line_spans(after);
+        let scan = note_tasks::scan(after, context.settings);
+        let block_end = scan.markdown.lines[line].block_end;
+        let end = lines.partition_point(|line| line.end < block_end);
+        let rows: Vec<_> = lines[line..=end]
+            .iter()
+            .map(|line| line.text.to_string())
+            .collect();
+        let original = match home {
+            Home::Row(row) => row.owner.as_ref(),
+            Home::Task { owner, .. } => Some(owner),
+        };
+        let owner = original.map(|original| {
+            let owner = super::home::owner_above(
+                &scan,
+                scan.markdown.lines[line].parent,
+            )
+            .unwrap_or(original);
+            DemoteHomeOwner {
+                line: owner.line_index + 1,
+                block_id: owner.block_id.clone(),
+                title: owner.description.clone(),
+            }
+        });
+        (line, owner, rows)
+    };
+    let (mut line, mut owner, mut rows) = locate(&landing);
+    if context.mentions_enabled && rows.iter().any(|row| row.contains("#^")) {
+        let removed = reassign_mentions(
+            &snapshot.notes,
+            &mut landing.postimages,
+            context.settings,
+            context.note_index,
+            (&landing.destination, &block_id),
+            owner.as_ref().map(|owner| owner.line - 1),
+            &rows,
+        )
+        .map_err(|error| DemoteError::new("demote_mention_failed", error))?;
+        links_kept = links_kept.saturating_sub(removed);
+        // The mirror can move the row, or give an unnamed owner its first ID.
+        (line, owner, rows) = locate(&landing);
+    }
+    let forest = note_req_forest(
+        &landing.postimages[&landing.destination],
+        context.settings,
+    );
     let node = forest.iter().find(|node| node.line_index == line);
     if let Some(node) = node
         && forest.iter().any(|below| {
@@ -329,38 +372,19 @@ fn finish(
     {
         return Err(too_deep());
     }
-    let owner = match home {
-        Home::Row(row) => row.owner.as_ref(),
-        Home::Task { owner, .. } => Some(owner),
-    };
-    // The row may have moved its owner's line, which still holds the row.
-    let owner = owner.map(|owner| {
-        let mut above = scan.markdown.lines[line].parent;
-        while let Some(parent) = above
-            && scan.task_at(parent).is_none()
-        {
-            above = scan.markdown.lines[parent].parent;
-        }
-        DemoteHomeOwner {
-            line: above.unwrap_or(owner.line_index) + 1,
-            block_id: owner.block_id.clone(),
-            title: owner.description.clone(),
-        }
-    });
-    let write_order = [&landing.destination]
-        .into_iter()
-        .chain(landing.postimages.keys())
-        .chain([&source.located.path])
-        .fold(Vec::<PathBuf>::new(), |mut order, path| {
-            let is_last =
-                path == source.path() && landing.destination != source.path();
-            // The task's own note waits for its turn at the end.
-            order.retain(|earlier| !(is_last && earlier == path));
-            if !order.contains(path) {
-                order.push(path.clone());
-            }
-            order
-        });
+    let mut write_order = vec![landing.destination.clone()];
+    write_order.extend(
+        landing
+            .postimages
+            .keys()
+            .filter(|path| {
+                **path != landing.destination && *path != source.path()
+            })
+            .cloned(),
+    );
+    if landing.destination != source.path() {
+        write_order.push(source.path().to_path_buf());
+    }
     Ok(DemotePlan {
         task: DemotedTask {
             path: source.path().to_path_buf(),
@@ -377,14 +401,11 @@ fn finish(
             path: landing.destination,
             line: line + 1,
             block_id,
-            text: lines[line].text.trim().to_string(),
+            text: rows[0].trim().to_string(),
             owner,
             depth: node.map(|node| node.depth),
         },
-        rows: lines[line..=end]
-            .iter()
-            .map(|line| line.text.to_string())
-            .collect(),
+        rows,
         requirements: branch.requirements,
         notes: branch.notes,
         dropped: words.dropped,

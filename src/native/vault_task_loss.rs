@@ -305,7 +305,8 @@ fn detect_candidates(
         raw.keys().map(|(_, path)| path.as_str()),
     )?;
     let mut current_task_ids = BTreeSet::new();
-    let mut current_signatures = current_signatures;
+    let demotions = local_demotions(vault, child_env, base_commit);
+    let mut homes = BTreeSet::new();
     let mut inbound = BTreeMap::<(String, String), BTreeSet<String>>::new();
     for (path, contents) in
         current_files_with_needles(vault, child_env, &search_terms)?
@@ -314,6 +315,18 @@ fn detect_candidates(
             continue;
         }
         let display = display_path(&path);
+        if !demotions.is_empty() {
+            // The search for ^id above also finds ^id-1 after a collision.
+            // A link to the ID or an example inside a fence is no evidence.
+            for (_, line) in visible_lines(&contents) {
+                if super::capture::list_item_body(line).is_some()
+                    && let Some(id) =
+                        collect_done::trailing_block_id_in_line(line)
+                {
+                    homes.insert(format!("{display}:^{id}"));
+                }
+            }
+        }
         for task in task_lines(&contents) {
             if ids.contains(&task.id) {
                 current_task_ids.insert(task.id.clone());
@@ -338,6 +351,22 @@ fn detect_candidates(
             .get(&(id.clone(), path.clone()))
             .map(|paths| paths.iter().cloned().collect::<Vec<_>>())
             .unwrap_or_default();
+        // A deliberate demotion leaves a named row, not a task. Require
+        // both the exact filing commit and the row it names. A stale link
+        // back to the old address still needs attention.
+        if !demotions.is_empty() {
+            let prefix = super::task_demote::subject_prefix(&path, &id);
+            let source = format!("{path}:^{id}");
+            if demotions
+                .iter()
+                .filter_map(|subject| subject.strip_prefix(&prefix))
+                .any(|home| {
+                    homes.contains(home) && (home == source || links.is_empty())
+                })
+            {
+                continue;
+            }
+        }
         // A same-prose task whose ID changed, with no stale inbound links,
         // is an intentional hand rename rather than a vanished open task.
         if links.is_empty()
@@ -366,6 +395,34 @@ fn detect_candidates(
         });
     }
     Ok(candidates)
+}
+
+/// Only a demotion since the same base as the loss scan can explain
+/// a disappearance. If history is unavailable, keep the normal warning.
+fn local_demotions(
+    vault: &Path,
+    child_env: &ChildEnv,
+    base: &str,
+) -> Vec<String> {
+    let Ok(output) = ob::git_command(vault, child_env)
+        .args([
+            "log",
+            "--format=%s",
+            "--grep=^bob task demote ",
+            &format!("{base}..HEAD"),
+            "--",
+        ])
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(str::to_owned)
+        .collect()
 }
 
 fn changed_markdown_paths(

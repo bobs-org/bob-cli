@@ -1,0 +1,18 @@
+The task goes back to its old owner as the owner changes on the other machine.
+@@ base
+- [ ] #task Ship import ^ship
+	- [>] [[#^empty]]
+- [ ] #task Accept empty input ^empty
+@@ local
+- [ ] #task Ship import ^ship
+	- [ ] Accept empty input ^empty
+@@ remote
+- [ ] #task Ship batch import ^ship
+	- [>] [[#^empty]]
+	- [ ] Test on Windows ^windows
+- [ ] #task Accept empty input ^empty
+@@ merged
+- [ ] #task Ship batch import ^ship
+	- [ ] Accept empty input ^empty
+	- [ ] Test on Windows ^windows
+@@ set aside

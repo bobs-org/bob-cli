@@ -825,6 +825,19 @@ pub(crate) const ENTRIES: &[Row] = &[
         )
     },
     Row {
+        slots: &[("TASK", "task")],
+        invalidates: &["relations", "tasks"],
+        ..writes(
+            "task-demote",
+            &["task", "demote"],
+            "Turn a task back into a requirement or a note",
+            &["demote", "requirement", "note", "undo split"],
+            Policy::PreviewFirst,
+            Some(DRY_RUN),
+            180,
+        )
+    },
+    Row {
         invalidates: &["tasks"],
         ..writes(
             "task-merge",

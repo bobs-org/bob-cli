@@ -43,8 +43,12 @@ use super::super::{
 };
 use super::*;
 
+mod reassign;
+pub(crate) use reassign::reassign_mentions;
+
 /// Outcome of one LINKED FROM projection pass: content edits already
 /// applied to `files`, plus the additive report rows.
+#[derive(Default)]
 pub(super) struct RelationsOutcome {
     pub(super) touched_files: BTreeSet<usize>,
     pub(super) original_contents: BTreeMap<usize, String>,
@@ -205,15 +209,7 @@ pub(super) fn reconcile_relation_lines(
         uncertain_dependents,
         enabled,
         mentions_enabled,
-        outcome: RelationsOutcome {
-            touched_files: BTreeSet::new(),
-            original_contents: BTreeMap::new(),
-            updates: Vec::new(),
-            mints: Vec::new(),
-            warnings: Vec::new(),
-            mention_edges: 0,
-            absorbed_plain_links: Vec::new(),
-        },
+        outcome: RelationsOutcome::default(),
         used: BTreeMap::new(),
     };
     pass.run()?;

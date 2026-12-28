@@ -1,0 +1,18 @@
+One side turns the task back into a note. The other links to its ID.
+@@ base
+- [ ] #task Ship import ^ship
+	- [[#^sample]]
+- [ ] #task Example from support ^sample
+@@ local
+- [ ] #task Ship import ^ship
+	- Example from support ^sample
+@@ remote
+- [ ] #task Ship import ^ship
+	- [[#^sample]]
+- [ ] #task Example from support ^sample
+- See [[#^sample|the original]]
+@@ merged
+- [ ] #task Ship import ^ship
+	- Example from support ^sample
+- See [[#^sample|the original]]
+@@ set aside
