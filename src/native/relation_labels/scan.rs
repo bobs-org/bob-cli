@@ -205,6 +205,20 @@ impl LinkProbe {
     }
 }
 
+/// A picker may need a unique basename for a link or its replacement.
+/// Use the label scan it just warmed, never another walk of the vault.
+pub(crate) fn cached_note_index(
+    vault: &Path,
+) -> Option<crate::native::vault_links::NoteIndex> {
+    let cache = read_cache(vault, &cache_path(vault))?;
+    if cache.missed_notes || !cache.stale_paths.is_empty() {
+        return None;
+    }
+    Some(crate::native::vault_links::NoteIndex::from_paths(
+        cache.files.into_keys().map(PathBuf::from),
+    ))
+}
+
 /// Scan the vault into label rows in sorted path order, plus bounded
 /// walk warnings.
 pub(crate) fn load_scan(vault: &Path) -> io::Result<LabelScan> {

@@ -2471,6 +2471,9 @@ pub(super) struct RelationUpdateJson {
     /// unchanged edges and labels that complete nothing.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) complete_effect: Option<RelationCompleteEffect>,
+    /// What a new or relabeled close-after link will do (§25).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) close_after_message: Option<String>,
     /// Merge-label outcome for an Added/Relabeled edge.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) merge_effect: Option<RelationMergeEffect>,
@@ -7052,7 +7055,7 @@ fn print_human_relation_updates(
             "  {}",
             human_relation_line(result.dry_run, update, owners.as_ref())
         );
-        if let Some(line) = human_agent_wait_line(update) {
+        if let Some(line) = human_relation_explanation(update) {
             println!("  {line}");
         }
     }
@@ -7190,11 +7193,13 @@ fn dependency_line_subject(
         .unwrap_or_default()
 }
 
-/// The row under a new link that holds an agent, or that would keep it from
-/// ever starting. An untagged source has nothing to say yet.
-pub(super) fn human_agent_wait_line(
+/// The explanation under a new link that closes later or holds an agent.
+pub(super) fn human_relation_explanation(
     update: &RelationUpdateJson,
 ) -> Option<String> {
+    if let Some(message) = &update.close_after_message {
+        return Some(format!("  {message}"));
+    }
     let link = update.agent_wait.as_ref()?;
     let speaks = link.tagged || link.wait.reason == Reason::Loop;
     let message = link.message.as_deref().filter(|_| speaks)?;
@@ -10486,6 +10491,7 @@ mod tests {
             subsumed_by: None,
             cancel_effect: None,
             complete_effect: None,
+            close_after_message: None,
             merge_effect: None,
             offer_effect: None,
             agent_wait: None,

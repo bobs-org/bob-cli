@@ -4,6 +4,7 @@ mod auto_apply;
 mod cancel;
 mod candidates;
 mod cli;
+mod close_after;
 mod complete;
 mod dependents_estimate;
 mod directives;

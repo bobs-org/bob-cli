@@ -219,6 +219,7 @@ TRANSFER_ATTEMPTS = 12
 LABEL_EFFECTS = (
     "cancels_source",
     "completes_source",
+    "closes_after",
     "merges_source",
     "offers_source",
 )

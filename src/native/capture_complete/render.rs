@@ -57,6 +57,9 @@ pub(super) fn print_human_success_with_styler(
     if let Some(query) = &result.query {
         println!("  {}  {:?}", styler.dim("query"), query);
     }
+    if let Some(preview) = &result.relation_close_after {
+        println!("  {}", styler.dim(&preview.message));
+    }
     if let Some(successor) = &result.relation_successor {
         if let Some(message) = successor.message.as_deref() {
             println!("  {}", styler.yellow(message));
@@ -498,6 +501,11 @@ pub(super) fn relation_label_line(
             if item.count == Some(1) { "" } else { "s" }
         )
     };
+    if item.closes_after {
+        detail.push_str(" · ");
+        detail
+            .push_str(crate::native::task_complete::close_after::words::BADGE);
+    }
     let missing = item.undescribed || item.needs_description;
     if let Some(meaning) = item
         .description

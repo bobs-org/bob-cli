@@ -436,7 +436,27 @@ fn close_after_is_known_before_its_first_link_and_rename_warns() {
     assert_eq!(row["configured"], true);
     assert_eq!(row["undescribed"], true);
     assert_eq!(row["inverse"], "closes");
+    assert_eq!(row["closes_after"], true);
     assert!(row.get("completes_source").is_none());
+    assert!(fixture.row("builds on").get("closes_after").is_none());
+    let (output, list) = fixture.json(&["list", "-a"]);
+    assert_success(&output);
+    assert_eq!(list["close_after_labels"], 1);
+    let human = fixture.run(&["list", "-a"]);
+    assert_success(&human);
+    let text = stdout(&human);
+    assert!(
+        text.lines().next().unwrap().contains("1 complete later"),
+        "{text}"
+    );
+    assert!(
+        text.lines().any(|line| {
+            line.contains("Closed After")
+                && line.contains("✓ completes later")
+                && line.contains("⇄ closes")
+        }),
+        "{text}"
+    );
     let (output, preview) = fixture.json(&["rename", "-d", "builds on", label]);
     assert_success(&output);
     assert!(

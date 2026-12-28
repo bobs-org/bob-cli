@@ -88,6 +88,7 @@ class BenchCaptureTests(unittest.TestCase):
             "                {'replacement': '~work:plan'}]\n"
             "    elif draft == 'buy milk ~work:plan|':\n"
             "        rows = [{'replacement': '|\"merged into\"', 'merges_source': True},\n"
+            "                {'replacement': '|\"closed after\"', 'closes_after': True},\n"
             "                {'replacement': '|\"inspired by\"'}]\n"
             "    else:\n"
             "        rows = [{'replacement': draft}]\n"

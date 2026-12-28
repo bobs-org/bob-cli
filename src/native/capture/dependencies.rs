@@ -332,7 +332,7 @@ impl DependencyContext {
             .and_then(|(_, warning)| warning.clone())
     }
 
-    fn close_policy(&self) -> &ClosePolicy {
+    pub(super) fn close_policy(&self) -> &ClosePolicy {
         self.close_policy.get_or_init(load_close_policy)
     }
 

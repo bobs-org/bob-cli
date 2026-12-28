@@ -818,6 +818,12 @@ pub(crate) fn shell_completion_for(
                 if item.completes_source {
                     description.push_str(" · completes source");
                 }
+                if item.closes_after {
+                    description.push_str(" · ");
+                    description.push_str(
+                        crate::native::task_complete::close_after::words::BADGE,
+                    );
+                }
                 if item.merges_source {
                     description.push_str(" · merges source");
                 }

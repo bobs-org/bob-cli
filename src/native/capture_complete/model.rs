@@ -729,6 +729,9 @@ pub(super) struct RelationLabelSuggestion {
     /// (`relations.complete_labels`). Omitted otherwise.
     #[serde(skip_serializing_if = "is_false")]
     pub(super) completes_source: bool,
+    /// The source waits for the target to finish (§25).
+    #[serde(skip_serializing_if = "is_false")]
+    pub(super) closes_after: bool,
     /// True when this configured cancel/complete label moves dependents.
     #[serde(skip_serializing_if = "is_false")]
     pub(super) moves_dependents: bool,
@@ -1738,6 +1741,10 @@ pub(super) struct CaptureCompleteResult {
     /// Present only when complete labels are configured.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) relation_complete: Option<RelationComplete>,
+    /// What a close-after label in this picker would do (§25).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) relation_close_after:
+        Option<crate::native::task_complete::close_after::preview::Preview>,
     /// The merge consequence of a configured merge-label token.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) relation_merge: Option<RelationMerge>,
@@ -1884,6 +1891,7 @@ impl CaptureCompleteResult {
             relation: None,
             relation_cancel: None,
             relation_complete: None,
+            relation_close_after: None,
             relation_merge: None,
             relation_successor: None,
             picker: None,

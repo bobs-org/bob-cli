@@ -17,7 +17,7 @@ use std::{
 use serde_json::Value;
 
 use super::{
-    human_agent_wait_line, human_relation_line, parse_pull_in_picks,
+    human_relation_explanation, human_relation_line, parse_pull_in_picks,
     plan_capture_batch_from_items, plan_with_pull_in_using,
     question_close::{gate_question_closes, question_close_lines},
     refuse_unconfirmed, BatchReadGuards, CaptureError, CaptureFailureKind,
@@ -689,7 +689,7 @@ fn render_item_human(item: &CaptureItemResult, lines: &mut Vec<String>) {
             "  {}",
             human_relation_line(item.dry_run, update, None)
         ));
-        if let Some(line) = human_agent_wait_line(update) {
+        if let Some(line) = human_relation_explanation(update) {
             lines.push(format!("  {line}"));
         }
     }

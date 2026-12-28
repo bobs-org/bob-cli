@@ -2395,3 +2395,45 @@ fn linked_task_rows_carry_their_labels_sentence() {
         "The idea came from the other task."
     );
 }
+
+#[test]
+fn close_after_reads_each_linked_note_once_and_skips_unrelated_queries() {
+    use super::super::cancel::take_cue_note_reads;
+
+    let cache = tempfile::tempdir().unwrap();
+    let vault = cancel_fixture();
+    let config = vault.path().join("config.yml");
+    write_file(
+        &config,
+        "relations: {close_after_labels: [closed after, finished with]}\n",
+    );
+    write_file(&vault.path().join("work.md"), concat!(
+        "- [ ] #task Read it ^read\n",
+        "- [-] #task First ^one\n  - 🪢 **LINKS:** merged into [[#^two]]\n",
+        "- [-] #task Second ^two\n  - 🪢 **LINKS:** merged into [[invest#^now]]\n",
+        "- [-] #task Loop ^loop\n  - 🪢 **LINKS:** merged into [[#^loop]]\n",
+    ));
+    let menu = |draft: &str| {
+        take_cue_note_reads();
+        let result =
+            complete_result(vault.path(), &config, cache.path(), draft);
+        (complete_json(&result), take_cue_note_reads())
+    };
+    let (json, reads) = menu("@work+read ~work:one|");
+    assert_eq!(reads, 2);
+    assert_eq!(json["relation_close_after"]["message"],
+        "✓ Completes “Read it” when “Sell stocks now!” is done · it replaced “First”");
+    let (json, reads) = menu("Read it ~work:loop|");
+    assert_eq!(reads, 1);
+    assert!(json.get("relation_close_after").is_none());
+    let (json, reads) = menu("Read it ~work:one|unrelated");
+    assert_eq!(reads, 0);
+    assert!(json.get("relation_close_after").is_none());
+    assert!(json["candidates"][0].get("closes_after").is_none());
+    let (json, reads) = menu("Build it ~~work:read|");
+    assert_eq!(reads, 1);
+    assert_eq!(
+        json["relation_close_after"]["message"],
+        "✓ Completes “Read it” when “Build it” is done"
+    );
+}

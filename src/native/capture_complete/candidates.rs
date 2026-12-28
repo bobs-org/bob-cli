@@ -3638,6 +3638,7 @@ fn label_row(
         hidden: None,
         cancels_source: policy.is_cancel_label(key),
         completes_source: policy.is_complete_label(key),
+        closes_after: policy.is_close_after_label(key),
         moves_dependents: policy.moves_dependents(key),
         merges_source: policy.is_merge_label(key),
         configured: false,

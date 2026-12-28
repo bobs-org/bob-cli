@@ -320,17 +320,20 @@ says when Bob proposes it.
 
 ### Relation labels
 
-`capture-complete` returns `relation_label` candidates with `label`, `key`,
+`capture-complete` lists `relation_label` rows with `label`, `key`,
 `replacement`, `hide_replacement` and optional `count`, `inverse`,
-`description` or `undescribed`. Typed text comes first (`typed`, `existing`,
-`hidden`). Hidden labels require matching keys. `hidden_count` counts them all.
+`description` or `undescribed`. Typed rows lead (`typed`, `existing`,
+`hidden`). Only exact keys reveal hidden labels. `hidden_count` counts all.
 
-New labels set `needs_description: true` and may include `did_you_mean`.
-Even then, `||` sets top-level `one_off: true` and skips the
+New labels set `needs_description` and may suggest `did_you_mean`.
+`||` sets top-level `one_off: true`, skipping the
 [description check](../task-relations.md#rv11-describing-a-label).
-Otherwise `capture` exits 2 with `code: "relation_label_undescribed"`,
-`label` and, when available, one-based `item` and UTF-8 byte `span`.
-`relation_updates[]` can include `label_description`.
+Otherwise missing descriptions exit 2 with `code: "relation_label_undescribed"`,
+`label`, optional one-based `item` and UTF-8 byte `span`.
+`relation_updates[]` may include `label_description`.
+
+[Close-after messages](../task-relations.md#25-close-after-labels)
+accompany `closes_after` rows.
 
 Labels that hold agents add [`agent_wait`](../task-relations.md#new-links) and
 `holds_agent`. [`agent_starts[]`](../task-relations.md#agent-starts) lists the

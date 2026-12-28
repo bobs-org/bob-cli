@@ -1543,3 +1543,110 @@ fn adding_close_after_to_a_done_target_leaves_the_new_source_open() {
     assert!(!inbox.contains("[completion::"), "{inbox}");
     assert_day_untouched(&day);
 }
+
+#[test]
+fn close_after_picker_and_capture_agree_on_the_waiting_task() {
+    let vectors: serde_json::Value = serde_json::from_str(include_str!(
+        "../../fixtures/close_after/vectors.json"
+    ))
+    .unwrap();
+    for (status, link, verdict, words) in [
+        (' ', "", "closes_after", "before"),
+        ('x', "", "already_closed", "already_closed"),
+        ('-', "", "already_closed", "already_closed"),
+        (
+            'x',
+            "  - 🪢 **LINKS:** implemented by [[next#^new]]\n",
+            "replaced",
+            "replaced",
+        ),
+        (
+            '-',
+            "  - 🪢 **LINKS:** merged into [[next#^new]]\n",
+            "replaced",
+            "replaced",
+        ),
+        (
+            'x',
+            "  - 🪢 **LINKS:** answered by [[next#^new]]\n",
+            "already_closed",
+            "already_closed",
+        ),
+    ] {
+        let (_temp, vault, day) = setup("bob-cli-close-after-words");
+        let config = vault.join("config.yml");
+        write_file(&config, vectors["defaults"]["config"].as_str().unwrap());
+        write_file(
+            &vault.join("work.md"),
+            &format!("- [{status}] #task Build it ^build\n{link}"),
+        );
+        write_file(&vault.join("next.md"), "- [ ] #task Build it v2 ^new\n");
+        write_file(
+            &vault.join("reports.md"),
+            "- [ ] #task Some report ^read\n",
+        );
+        describe_relation_labels(&vault, &["closed after"]);
+        let expected = &vectors["words"][words];
+        let run = |cmd: &str, draft: &str| {
+            let mut command = bob_command();
+            command
+                .env("BOB_CONFIG_FILE", &config)
+                .env("BOB_DIR", &vault)
+                .env("BOB_NOW", NOW)
+                .env("BOB_DAY_FILE", &day)
+                .arg(cmd)
+                .args(["-f", "json"]);
+            if cmd == "capture-complete" {
+                command.arg("-c").arg(draft.len().to_string());
+            }
+            let output = command.args(["--", draft]).output().unwrap();
+            assert_success(&output);
+            serde_json::from_str::<serde_json::Value>(&stdout(&output)).unwrap()
+        };
+
+        // The menu before a label is typed and the fully typed inverse gesture
+        // must put the same two tasks on the same sides of the sentence.
+        for draft in [
+            "Some report ~work:build|",
+            "@work+build ~~reports:read|\"Closed After\"",
+        ] {
+            let menu = run("capture-complete", draft);
+            let row = menu["candidates"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["key"] == "closed after")
+                .unwrap();
+            assert_eq!(row["closes_after"], true, "{menu}");
+            assert!(row.get("completes_source").is_none());
+            assert_eq!(
+                menu["relation_close_after"]["verdict"], verdict,
+                "{menu}"
+            );
+            assert_eq!(
+                &menu["relation_close_after"]["message"], expected,
+                "{menu}"
+            );
+        }
+        let draft = "Some report ~work:build|\"closed after\"";
+        let parsed = run("capture-parse", draft);
+        let spans = parsed["spans"].as_array().unwrap();
+        let flagged: Vec<_> = spans
+            .iter()
+            .filter(|span| span.get("closes_after").is_some())
+            .collect();
+        assert_eq!(flagged.len(), 1, "{parsed}");
+        assert_eq!(flagged[0]["kind"], "relation_label");
+        assert_eq!(flagged[0]["closes_after"], true);
+        assert!(flagged[0].get("completes_source").is_none());
+        let report = capture_json_env(
+            &vault,
+            &day,
+            draft,
+            &[("BOB_CONFIG_FILE", config.to_str().unwrap())],
+        );
+        let update = &report["relation_updates"][0];
+        assert_eq!(&update["close_after_message"], expected, "{report}");
+        assert!(update.get("complete_effect").is_none());
+    }
+}

@@ -3857,6 +3857,28 @@ already Done. A pair has one label. Changing it to a complete label
 such as `implemented by` can finish the waiting task immediately under
 [§18](#18-complete-labels). Renaming a label never runs the rule.
 
+#### Before adding a link
+
+`bob relations list` counts configured close-after labels in the header
+and shows `✓ completes later` beside each one.
+
+For a close-after label, the candidate and the `capture-parse` span carry `closes_after: true`.
+When the menu includes such a candidate, `capture-complete` can return a
+top-level `relation_close_after` object. Show its `message` for that row.
+The `verdict` describes the target, following replacements in either link
+direction.
+
+| `verdict` | Example `message` |
+| --- | --- |
+| `closes_after` | ✓ Completes “Some report” when “Build it” is done |
+| `replaced` | ✓ Completes “Some report” when “Build it v2” is done · it replaced “Build it” |
+| `already_closed` | “Build it” is already closed · “Some report” won't close by itself |
+
+A new or relabeled link carries the same sentence in
+`relation_updates[].close_after_message`, including in a dry run. Bob omits
+the sentence when it cannot identify a single effective target. Unchanged
+links get no new message. These additions keep schema version 1.
+
 ### 25.2 What counts as finished
 
 A managed finish must settle at least one of the waiting task's links

@@ -3,6 +3,7 @@
 //! the transitions first and owns all writes, including dependent recovery.
 
 mod guards;
+pub(crate) mod preview;
 #[cfg(test)]
 mod tests;
 pub(crate) mod words;

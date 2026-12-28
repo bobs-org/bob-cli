@@ -28,7 +28,7 @@ pub(crate) use journal::{load_prefs, Prefs};
 #[cfg(test)]
 pub(crate) use scan::test_note_scan_count;
 pub(crate) use scan::{
-    load_scan, load_scan_fresh, load_scan_of,
+    cached_note_index, load_scan, load_scan_fresh, load_scan_of,
     mark_stale as mark_scan_paths_stale, LabelScan, LinkProbe,
 };
 pub(crate) use standing::{

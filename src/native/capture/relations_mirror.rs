@@ -19,6 +19,7 @@ use crate::native::{
     task_relations::{
         parse as relation_parse,
         plan::{linked_from_desired_after_delta, plan_linked_from_line},
+        replacements::Replacements,
         LinkedFromLine, RelationEntry, RelationEntryKind, MENTION_LABEL,
     },
     task_status_hooks,
@@ -54,6 +55,7 @@ pub(super) struct ClosePolicy {
     pub(super) close_after: Vec<config::relations::CancelLabel>,
     pub(super) merge: Vec<config::relations::CancelLabel>,
     pub(super) agent_waits: WaitRule,
+    pub(super) close_after_replacements: Option<Replacements>,
     pub(super) warning: Option<String>,
 }
 
@@ -87,8 +89,12 @@ pub(super) fn load_close_policy() -> ClosePolicy {
                         || warning.contains(config::relations::AGENT_WAIT_LIST)
                 })
                 .map(|warning| format!("invalid relations config: {warning}"));
+            let close_after_replacements =
+                (!loaded.close_after_labels.is_empty())
+                    .then(|| Replacements::new(&loaded));
             ClosePolicy {
                 agent_waits: WaitRule::from_config(&loaded).unwrap_or_default(),
+                close_after_replacements,
                 cancel: loaded.cancel_labels,
                 complete: loaded.complete_labels,
                 successor: loaded.successor_labels,

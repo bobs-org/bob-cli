@@ -84,6 +84,7 @@ pub(crate) fn parse_template_protocol(text: &str) -> TemplateProtocolParse {
                 themes: span.themes,
                 cancels_source: span.cancels_source,
                 completes_source: span.completes_source,
+                closes_after: span.closes_after,
                 moves_dependents: span.moves_dependents,
                 merges_source: span.merges_source,
                 offers_source: span.offers_source,
@@ -1357,6 +1358,9 @@ pub(crate) struct CaptureParseSpan {
     /// its source task (`relations.complete_labels`). Omitted otherwise.
     #[serde(default, skip_serializing_if = "is_false")]
     pub(crate) completes_source: bool,
+    /// The source waits for the target to finish (§25).
+    #[serde(skip_serializing_if = "is_false")]
+    pub(crate) closes_after: bool,
     /// True when a relation label is configured to move dependents.
     #[serde(default, skip_serializing_if = "is_false")]
     pub(crate) moves_dependents: bool,
@@ -1799,12 +1803,7 @@ impl CaptureParseResult {
             &mut spans,
             capture_task_wikilinks::wikilink_task_spans(&masked_sase),
         );
-        let close_policy = load_close_policy();
-        stamp_cancel_spans(&mut spans, &masked_sase, &close_policy);
-        stamp_complete_spans(&mut spans, &masked_sase, &close_policy);
-        stamp_moves_dependents_spans(&mut spans, &masked_sase, &close_policy);
-        stamp_merge_spans(&mut spans, &masked_sase, &close_policy);
-        stamp_successor_spans(&mut spans, &masked_sase, &close_policy);
+        stamp_relation_effects(&mut spans, &masked_sase);
         stamp_sase_payload_sources(&mut spans, &input);
         let todo_marks =
             capture_language::todo_marks::draft_marks(&input, &parse.items);
@@ -2335,12 +2334,7 @@ impl CaptureParseResult {
             &mut spans,
             capture_task_wikilinks::wikilink_task_spans(&visible),
         );
-        let close_policy = load_close_policy();
-        stamp_cancel_spans(&mut spans, &visible, &close_policy);
-        stamp_complete_spans(&mut spans, &visible, &close_policy);
-        stamp_moves_dependents_spans(&mut spans, &visible, &close_policy);
-        stamp_merge_spans(&mut spans, &visible, &close_policy);
-        stamp_successor_spans(&mut spans, &visible, &close_policy);
+        stamp_relation_effects(&mut spans, &visible);
         stamp_sase_payload_sources(&mut spans, &input);
 
         // A header in the template body is refused in execution
@@ -2656,131 +2650,24 @@ fn load_close_policy() -> crate::native::config::RelationsConfig {
     }
 }
 
-/// Mark `relation_label` spans whose label is configured to complete the
-/// source. Omitted (false) everywhere else.
-fn stamp_complete_spans(
-    spans: &mut [CaptureParseSpan],
-    input: &str,
-    policy: &crate::native::config::RelationsConfig,
-) {
-    if policy.complete_labels.is_empty() {
-        return;
-    }
-    for span in spans.iter_mut() {
-        if span.kind != crate::native::capture_language::SpanKind::RelationLabel
-        {
+/// Resolve each label key once, including in template spans. Only the
+/// immediate cancel and complete effects can move dependents.
+fn stamp_relation_effects(spans: &mut [CaptureParseSpan], input: &str) {
+    let policy = load_close_policy();
+    for span in spans {
+        if span.kind != capture_language::SpanKind::RelationLabel {
             continue;
         }
         let Some(text) = input.get(span.start..span.end) else {
             continue;
         };
-        if policy.is_complete_label(
-            &crate::native::relation_labels::relation_label_key(text),
-        ) {
-            span.completes_source = true;
-        }
-    }
-}
-
-/// Mark cancel/complete relation-label spans configured to move their
-/// source's dependents. Omitted (false) for every other label.
-fn stamp_moves_dependents_spans(
-    spans: &mut [CaptureParseSpan],
-    input: &str,
-    policy: &crate::native::config::RelationsConfig,
-) {
-    for span in spans.iter_mut() {
-        if span.kind != crate::native::capture_language::SpanKind::RelationLabel
-        {
-            continue;
-        }
-        let Some(text) = input.get(span.start..span.end) else {
-            continue;
-        };
-        if policy.moves_dependents(
-            &crate::native::relation_labels::relation_label_key(text),
-        ) {
-            span.moves_dependents = true;
-        }
-    }
-}
-
-/// Mark `relation_label` spans whose label is configured to merge the
-/// source into its target task. Omitted (false) everywhere else.
-fn stamp_merge_spans(
-    spans: &mut [CaptureParseSpan],
-    input: &str,
-    policy: &crate::native::config::RelationsConfig,
-) {
-    if policy.merge_labels.is_empty() {
-        return;
-    }
-    for span in spans.iter_mut() {
-        if span.kind != crate::native::capture_language::SpanKind::RelationLabel
-        {
-            continue;
-        }
-        let Some(text) = input.get(span.start..span.end) else {
-            continue;
-        };
-        if policy.is_merge_label(
-            &crate::native::relation_labels::relation_label_key(text),
-        ) {
-            span.merges_source = true;
-        }
-    }
-}
-
-/// Mark `relation_label` spans whose label is a configured cancel
-/// label. Omitted (false) everywhere else, so output without cancel
-/// labels stays byte-identical.
-fn stamp_cancel_spans(
-    spans: &mut [CaptureParseSpan],
-    input: &str,
-    policy: &crate::native::config::RelationsConfig,
-) {
-    if policy.cancel_labels.is_empty() {
-        return;
-    }
-    for span in spans.iter_mut() {
-        if span.kind != crate::native::capture_language::SpanKind::RelationLabel
-        {
-            continue;
-        }
-        let Some(text) = input.get(span.start..span.end) else {
-            continue;
-        };
-        if policy.is_cancel_label(
-            &crate::native::relation_labels::relation_label_key(text),
-        ) {
-            span.cancels_source = true;
-        }
-    }
-}
-
-/// Mark relation labels that offer the source task on a later parked or
-/// done event. This is presentation-only; relation labels never block a task.
-fn stamp_successor_spans(
-    spans: &mut [CaptureParseSpan],
-    input: &str,
-    policy: &crate::native::config::RelationsConfig,
-) {
-    if policy.successor_labels.is_empty() {
-        return;
-    }
-    for span in spans.iter_mut() {
-        if span.kind != crate::native::capture_language::SpanKind::RelationLabel
-        {
-            continue;
-        }
-        let Some(text) = input.get(span.start..span.end) else {
-            continue;
-        };
-        if policy.is_successor_label(
-            &crate::native::relation_labels::relation_label_key(text),
-        ) {
-            span.offers_source = true;
-        }
+        let key = crate::native::relation_labels::relation_label_key(text);
+        span.cancels_source = policy.is_cancel_label(&key);
+        span.completes_source = policy.is_complete_label(&key);
+        span.closes_after = policy.is_close_after_label(&key);
+        span.moves_dependents = policy.moves_dependents(&key);
+        span.merges_source = policy.is_merge_label(&key);
+        span.offers_source = policy.is_successor_label(&key);
     }
 }
 
@@ -2921,6 +2808,7 @@ fn wire_span(span: Span) -> CaptureParseSpan {
         themes: Vec::new(),
         cancels_source: false,
         completes_source: false,
+        closes_after: false,
         moves_dependents: false,
         merges_source: false,
         offers_source: false,
@@ -2983,6 +2871,7 @@ fn fill_span_gaps(spans: &mut Vec<CaptureParseSpan>, candidates: Vec<Span>) {
                     themes: Vec::new(),
                     cancels_source: false,
                     completes_source: false,
+                    closes_after: false,
                     moves_dependents: false,
                     merges_source: false,
                     offers_source: false,
@@ -3018,6 +2907,7 @@ fn fill_span_gaps(spans: &mut Vec<CaptureParseSpan>, candidates: Vec<Span>) {
                 themes: Vec::new(),
                 cancels_source: false,
                 completes_source: false,
+                closes_after: false,
                 moves_dependents: false,
                 merges_source: false,
                 offers_source: false,
@@ -3137,6 +3027,7 @@ fn template_spans(
                     themes: Vec::new(),
                     cancels_source: false,
                     completes_source: false,
+                    closes_after: false,
                     moves_dependents: false,
                     merges_source: false,
                     offers_source: false,
@@ -3169,6 +3060,7 @@ fn template_spans(
                 themes: Vec::new(),
                 cancels_source: false,
                 completes_source: false,
+                closes_after: false,
                 moves_dependents: false,
                 merges_source: false,
                 offers_source: false,
@@ -3201,6 +3093,7 @@ fn template_spans(
             themes: Vec::new(),
             cancels_source: false,
             completes_source: false,
+            closes_after: false,
             moves_dependents: false,
             merges_source: false,
             offers_source: false,
@@ -3231,6 +3124,7 @@ fn template_spans(
             themes: Vec::new(),
             cancels_source: false,
             completes_source: false,
+            closes_after: false,
             moves_dependents: false,
             merges_source: false,
             offers_source: false,
@@ -3261,6 +3155,7 @@ fn template_spans(
             themes: Vec::new(),
             cancels_source: false,
             completes_source: false,
+            closes_after: false,
             moves_dependents: false,
             merges_source: false,
             offers_source: false,

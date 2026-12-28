@@ -469,6 +469,12 @@ pub(super) fn plan_item_relations(
         now,
         warnings,
     )?;
+    explain_close_after_links(
+        ctx,
+        planner,
+        &request.bob_dir,
+        &mut writes.updates,
+    );
     plan_relation_successor_indications(
         ctx,
         planner,
@@ -604,6 +610,58 @@ fn plan_relation_close_effects(
         day_file: complete.day_file,
         req_owners: complete.req_owners,
     })
+}
+
+/// Explain a newly written link using the same endpoints and replacement
+/// rule as the picker. A missing cue never prevents the link from being saved.
+fn explain_close_after_links(
+    ctx: &DependencyContext,
+    planner: &CaptureBatchPlanner,
+    bob_dir: &Path,
+    updates: &mut [RelationUpdateJson],
+) {
+    use crate::native::task_complete::close_after::preview::Previews;
+
+    let policy = ctx.close_policy();
+    let Some(replacements) = &policy.close_after_replacements else {
+        return;
+    };
+    let read = |path: &Path| {
+        let absolute = bob_dir.join(path);
+        planner
+            .peek_text(&absolute)
+            .or_else(|| fs::read_to_string(absolute).ok())
+    };
+    let index = std::cell::OnceCell::new();
+    let by_name = |name: &str| {
+        index
+            .get_or_init(|| {
+                super::dependencies::staged_note_index(ctx, planner, bob_dir)
+            })
+            .resolve(None, name)
+    };
+    let mut previews =
+        Previews::new(ctx.settings(), replacements, &read, &by_name);
+    for update in updates {
+        if update.action == RelationAction::Unchanged
+            || !update.label.as_deref().is_some_and(|label| {
+                let key = relation_label_key(label);
+                policy.close_after.iter().any(|label| label.key == key)
+            })
+        {
+            continue;
+        }
+        let source = match agent_waits::source_end(update) {
+            End::New(_) => End::New(&update.source.text),
+            named => named,
+        };
+        let target = End::Task {
+            path: Path::new(&update.target.path),
+            block_id: &update.target.block_id,
+        };
+        update.close_after_message =
+            previews.link(source, target).map(|preview| preview.message);
+    }
 }
 
 /// Attach the configured successor-label consequence to each newly written

@@ -333,7 +333,7 @@ pub(super) fn take_cue_note_reads() -> usize {
 }
 
 /// The single note read behind each resolved cue endpoint.
-fn read_cue_note(bob_dir: &Path, relative: &Path) -> Option<String> {
+pub(super) fn read_cue_note(bob_dir: &Path, relative: &Path) -> Option<String> {
     #[cfg(test)]
     CUE_NOTE_READS.set(CUE_NOTE_READS.get() + 1);
     std::fs::read_to_string(bob_dir.join(relative)).ok()
@@ -402,8 +402,7 @@ fn read_task_text(
     let relative = note_relative(route_or_note)?;
     let contents = read_cue_note(bob_dir, &relative)?;
     let settings = note_tasks::read_settings(bob_dir);
-    let scan = note_tasks::scan(&contents, &settings);
-    task_by_block_id(&scan, block_id).map(|task| task.description.clone())
+    note_tasks::unique_capture_task_description(&contents, &settings, block_id)
 }
 
 /// Accept a capture route (`cash`) or a vault-relative note identity

@@ -378,6 +378,22 @@ pub(crate) fn unique_capture_task_line<'a>(
     (occurrences == 1).then_some(task_line?)
 }
 
+/// Picker hints need only the named task's text. Leave the rest of the
+/// note's descriptions, digests and child blocks unbuilt.
+pub(crate) fn unique_capture_task_description(
+    contents: &str,
+    settings: &NoteTaskSettings,
+    block_id: &str,
+) -> Option<String> {
+    let line = unique_capture_task_line(contents, settings, block_id)?;
+    let task = parse_task_line(line, settings)?;
+    Some(clean_description(
+        task.body,
+        &settings.global_filter,
+        Some(block_id),
+    ))
+}
+
 #[derive(Debug, Clone, Copy)]
 struct ParsedTask<'a> {
     indentation: &'a str,

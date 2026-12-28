@@ -1405,3 +1405,41 @@ fn moving_relate_onto_bare_id_target_is_reconcile_noop() {
     );
     assert_reconcile_no_changes(&reconcile_dry(&vault, &day));
 }
+
+#[test]
+fn close_after_explains_a_relabel_once_and_only_in_the_new_direction() {
+    let temp = TempDir::new("bob-task-relate-close-after");
+    let (vault, _) = setup(&temp, "vault");
+    write_file(
+        &vault.join("config.yml"),
+        "relations: {close_after_labels: [finished with]}\n",
+    );
+    write_file(
+        &vault.join("source.md"),
+        "- [ ] #task Source one ^src1\n  - 🪢 **LINKS:** [[target#^tgt]]\n- [ ] #task Source two ^src2\n  - 🪢 **LINKS:** finished with [[target#^tgt]]\n",
+    );
+    let args = [
+        "-d",
+        "-l",
+        "finished with",
+        "-t",
+        "target:tgt",
+        "source:src1",
+        "source:src2",
+    ];
+    let before = markdown_tree(&vault);
+    let expected = "✓ Completes “Source one” when “Target” is done";
+    let output = run_relate(&temp, &vault, &args);
+    assert_success(&output);
+    assert_eq!(stdout(&output).matches(expected).count(), 1);
+    let output =
+        run_relate(&temp, &vault, &[&args[..], &["-f", "json"]].concat());
+    assert_success(&output);
+    let report = parse_json(&output);
+    let updates = &report["relation_updates"];
+    assert_eq!(updates[0]["action"], "relabeled", "{report}");
+    assert_eq!(updates[0]["close_after_message"], expected);
+    assert_eq!(updates[1]["action"], "unchanged");
+    assert!(updates[1].get("close_after_message").is_none());
+    assert_eq!(markdown_tree(&vault), before);
+}

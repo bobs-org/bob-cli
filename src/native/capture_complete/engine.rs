@@ -396,6 +396,7 @@ fn wikilink_task_response(
         relation: None,
         relation_cancel: None,
         relation_complete: None,
+        relation_close_after: None,
         relation_merge: None,
         relation_successor: None,
         picker: Some(PickerDescriptor {
@@ -512,6 +513,7 @@ fn wikilink_field_result(
         relation: None,
         relation_cancel: None,
         relation_complete: None,
+        relation_close_after: None,
         relation_merge: None,
         relation_successor: None,
         picker: None,
@@ -771,6 +773,7 @@ fn build_result_inner(
             relation: None,
             relation_cancel: None,
             relation_complete: None,
+            relation_close_after: None,
             relation_merge: None,
             relation_successor: None,
             one_off: None,
@@ -897,6 +900,7 @@ fn build_result_inner(
             relation: None,
             relation_cancel: None,
             relation_complete: None,
+            relation_close_after: None,
             relation_merge: None,
             relation_successor: None,
             picker: None,
@@ -947,6 +951,7 @@ fn build_result_inner(
     let mut omitted_closed_tasks = None;
     let mut relation_cancel = None;
     let mut relation_complete = None;
+    let mut relation_close_after = None;
     let mut relation_merge = None;
     let mut relation_successor = None;
     let mut subject = None;
@@ -1455,6 +1460,17 @@ fn build_result_inner(
                 &policy,
             );
             hidden_count = Some(count);
+            if let Candidates::RelationLabel(rows) = &candidates
+                && rows.iter().any(|row| row.closes_after)
+            {
+                relation_close_after = super::close_after::preview(
+                    bob_dir,
+                    raw_text,
+                    field.replacement.0,
+                    editor_item.as_ref(),
+                    &policy,
+                );
+            }
             if !policy.cancel_labels.is_empty()
                 && let Some(plan) = super::cancel::plan_relation_cancel(
                     bob_dir,
@@ -1891,6 +1907,7 @@ fn build_result_inner(
         relation,
         relation_cancel,
         relation_complete,
+        relation_close_after,
         relation_merge,
         relation_successor,
         picker,

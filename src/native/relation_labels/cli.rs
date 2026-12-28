@@ -226,6 +226,9 @@ struct ListLabel {
     cancels_source: bool,
     #[serde(skip_serializing_if = "is_false")]
     completes_source: bool,
+    /// The source waits for the target to finish (§25).
+    #[serde(skip_serializing_if = "is_false")]
+    closes_after: bool,
     #[serde(skip_serializing_if = "is_false")]
     moves_dependents: bool,
     #[serde(skip_serializing_if = "is_false")]
@@ -259,6 +262,7 @@ impl ListLabel {
             undescribed: catalog.is_undescribed(key, policy),
             cancels_source: policy.is_cancel_label(key),
             completes_source: policy.is_complete_label(key),
+            closes_after: policy.is_close_after_label(key),
             moves_dependents: policy.moves_dependents(key),
             merges_source: policy.is_merge_label(key),
             offers_source: policy.is_successor_label(key),
@@ -292,6 +296,8 @@ struct ListReport {
     cancel_labels: usize,
     #[serde(skip_serializing_if = "is_zero")]
     complete_labels: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    close_after_labels: usize,
     #[serde(skip_serializing_if = "is_zero")]
     successor_labels: usize,
     #[serde(skip_serializing_if = "is_zero")]
@@ -376,6 +382,7 @@ fn build_report(
         },
         cancel_labels: policy.cancel_labels.len(),
         complete_labels: policy.complete_labels.len(),
+        close_after_labels: policy.close_after_labels.len(),
         successor_labels: policy.successor_labels.len(),
         agent_wait_labels: policy.agent_wait_labels.len(),
         merge_labels: policy.merge_labels.len(),
@@ -498,6 +505,13 @@ fn print_human(report: &ListReport) {
             report.complete_labels,
         ));
     }
+    if report.close_after_labels > 0 {
+        counts.push_str(&format!(
+            " {} {} complete later",
+            styler.separator(),
+            report.close_after_labels,
+        ));
+    }
     if report.successor_labels > 0 {
         counts.push_str(&format!(
             " {} {} offer",
@@ -549,6 +563,12 @@ fn print_human(report: &ListReport) {
             }
             if label.completes_source {
                 meta.push_str("     ✓ completes source");
+            }
+            if label.closes_after {
+                meta.push_str("     ");
+                meta.push_str(
+                    crate::native::task_complete::close_after::words::BADGE,
+                );
             }
             if label.moves_dependents {
                 meta.push_str("     ⛓ moves dependents");
