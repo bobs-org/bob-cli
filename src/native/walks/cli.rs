@@ -235,7 +235,7 @@ fn calm_text(family: &str) -> &'static str {
 
 fn attention_bullet(styler: &Styler, tier: &str) -> String {
     let code = match tier {
-        "pre" | "post" => "36;1",
+        "pre" | "ref" | "post" => "36;1",
         "gmail" | "new" | "over" | "failed" => "31;1",
         // `needs_you` is the walk's accent hue, Obsidian's default purple.
         "projects" | "recurring" | "needs_you" => "35;1",
@@ -278,8 +278,10 @@ mod tests {
     }
 
     #[test]
-    fn the_review_group_is_blue_and_the_agent_tiers_keep_their_own_hues() {
+    fn each_review_group_and_agent_tier_has_its_hue() {
         for (tier, code) in [
+            ("pre", "36;1"),
+            ("ref", "36;1"),
             ("in_review", "34;1"),
             ("needs_you", "35;1"),
             ("failed", "31;1"),

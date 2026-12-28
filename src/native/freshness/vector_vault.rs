@@ -84,6 +84,7 @@ impl Case {
 
         let mut files: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
         let mut planned = String::new();
+        let mut snoozed = String::new();
         for row in vector["rows"].as_array().expect("rows") {
             let path = text(&row["path"]);
             let line = row["line"].as_u64().expect("line") as usize;
@@ -94,10 +95,15 @@ impl Case {
             for child in row["children"].as_array().into_iter().flatten() {
                 lines.push(text(child));
             }
-            if row["today"] == true {
+            let link = || {
                 let (_, id) = text(&row["text"]).rsplit_once('^').expect("id");
-                let stem = path.trim_end_matches(".md");
-                planned.push_str(&format!("    - [[{stem}#^{id}]]\n"));
+                format!("[[{}#^{id}]]", path.trim_end_matches(".md"))
+            };
+            if row["today"] == true {
+                planned.push_str(&format!("    - {}\n", link()));
+            }
+            if row["snoozed"] == true {
+                snoozed.push_str(&format!("- **1530** {}\n", link()));
             }
         }
         for (path, lines) in files {
@@ -105,10 +111,12 @@ impl Case {
         }
         let today = text(&defaults["today"]).replace('-', "");
         let day = vault.join(format!("{}/{today}.md", &today[..4]));
-        write(
-            day.clone(),
-            &format!("## Pomodoros\n\n- [ ] (0900-0930) — WORK\n{planned}"),
-        );
+        let mut ledger =
+            format!("## Pomodoros\n\n- [ ] (0900-0930) — WORK\n{planned}");
+        if !snoozed.is_empty() {
+            ledger.push_str(&format!("\n## Snoozed\n\n{snoozed}"));
+        }
+        write(day.clone(), &ledger);
 
         let config = dir.path().join("bob.yml");
         let yaml = vector["config"].as_str().unwrap_or("");

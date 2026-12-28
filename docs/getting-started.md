@@ -209,10 +209,11 @@ bob ready
 
 `bob plan` reports today's types and Task Links plus Review/Pending/Next pressure.
 `bob freshness` shows the due review queue in PRE → GMAIL → NEW → PROJECTS →
-REVIEW → PENDING → NEXT → RECURRING → TICKLER → ROTTEN → POST order. These are
+REVIEW → REF → PENDING → NEXT → RECURRING → TICKLER → ROTTEN → POST order. These are
 review groups. GMAIL gathers due email tasks from NEW, TICKLER and ROTTEN. Due Next and
 In Progress email tasks join GMAIL only with a newer reply. The other due In Progress
-tasks walk in REVIEW when an agent is waiting on you, and in PENDING when none is. A visible
+tasks walk in REVIEW when an agent is waiting on you, and in PENDING when none is. Due
+reading tasks that GMAIL and REVIEW leave walk in REF. A visible
 recurring occurrence joins RECURRING when the earliest of its
 `scheduled`, `due`, and `start` dates arrives; close it with `!` so Bob writes
 the next occurrence. Recurring tasks never receive a freshness confirmation

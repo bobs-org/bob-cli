@@ -53,8 +53,8 @@ That page also lists [album](json-capture.md#album-reports),
 | `bob plan` | `-f json` | Date, status, caps, Today tasks and root counts, `next`, `review`, `pending`, `snoozed` forecast and `warnings` | `schema_version: 3` | [Plan](../plan.md#snoozed-forecast) |
 | `bob ready` | `-f json` | `notes[]` with Ready counts and caps, `totals`, `warnings` | `schema_version: 1` | [Ready cap per note](../plan.md#ready-cap-per-note) |
 | `bob ready NOTE` | `-f json` | One `note`, counted Ready `tasks[]` in line order (excludes recurring tasks and `^prj`), and `also` with counts for `next`, `review`, `pending`, `blocked` and `recurring` | `schema_version: 1` | [Ready worklist](../plan.md#ready-cap-per-note) |
-| `bob freshness` and `bob freshness list` | `-f json` | Review queue (`config` stages/limits; per-row `base_tier`/`mail`/`agent`/`keeps`/`decide`/`stage`/`stage_rank`/`stage_total`) | `schema_version: 18` | [Freshness](../freshness.md) |
-| `bob freshness seed` | `-f json` | Seed dry-run: stamped counts, buckets, skipped | `schema_version: 18` | [Freshness](../freshness.md) |
+| `bob freshness` and `bob freshness list` | `-f json` | Review queue (`config` stages/limits; per-row `base_tier`/`mail`/`agent`/`keeps`/`decide`/`stage`/`stage_rank`/`stage_total`) | `schema_version: 19` | [Freshness](../freshness.md) |
+| `bob freshness seed` | `-f json` | Seed dry-run: stamped counts, buckets, skipped | `schema_version: 19` | [Freshness](../freshness.md) |
 | `bob gaps list` | `-f json` | `day_span`, `gaps[]`, `stale_empty` | `schema_version: 1` | [Gap Notes](../gap-notes.md#cli) |
 | `bob gaps check` | `-f json` | `days[]` findings, `empty` counts | `schema_version: 1` | [Gap Notes](../gap-notes.md#cli) |
 | `bob gaps note` | `-f json` | `date`, `note`; moves add `moved_from` | `schema_version: 1` | [Gap Notes](../gap-notes.md#cli) |
@@ -70,7 +70,7 @@ visible `[/]` tasks whose own line links an agent waiting for you.
 Pending counts the rest. To count both, add `review.count` and
 `pending.count` in `bob plan`, or `also.review` and `also.pending` in
 `bob ready NOTE`. If Bob cannot load the agent configuration, `review`
-and `also.review` are `null`. Use the Pending count alone in that case.
+and `also.review` are `null`. Then use Pending alone.
 The [agent walk](../walks.md#a-agents) can include other checkboxes too.
 
 **Due tasks.** In `bob freshness`, `queue[].tier` selects the review
@@ -80,14 +80,15 @@ the first match wins.
 | Condition | `tier` | Extra information |
 | --- | --- | --- |
 | [Newer email reply](../freshness.md#4-evaluation) | `gmail` | `mail.note` identifies the saved thread |
-| Agent waiting for you | `in_review` | `agent` gives `note`, `name`, `group` and `since` |
-| Otherwise | `pending` | Both fields are null |
+| Agent waiting for you | `in_review` | `agent`: `note`, `name`, `group`, `since` |
+| Reading task (`#ref`, `^ref`) | `ref` | None |
+| Otherwise | `pending` | None |
 
-`agent` is null outside REVIEW. `mail` is null outside GMAIL.
-`counts.in_review_due` and `counts.pending_due` exclude GMAIL.
+Other reading tasks outside GMAIL use `ref` too.
+`agent` is null outside REVIEW, `mail` outside GMAIL. Each `counts.*_due`
+covers one group.
 In [`bob walks`](../walks.md#a-agents), `in_review` belongs to the morning
-walk (`s`). `agent_walk.counts.review` counts tasks with returned work
-in the agent walk (`a`).
+walk (`s`), and `agent_walk.counts.review` to the agent walk (`a`).
 
 ## Period notes
 

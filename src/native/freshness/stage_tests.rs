@@ -145,6 +145,7 @@ fn fixture_row(
         checklist: checklist_from_tags(&tags),
         tags,
         mail: Vec::new(),
+        reading: false,
         agent: None,
     };
     (row, open)

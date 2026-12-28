@@ -82,7 +82,7 @@ pub(crate) enum ChecklistKind {
 }
 
 /// Walk tier, in walk order (`docs/freshness.md` §4):
-/// PRE → GMAIL → NEW → PROJECTS → REVIEW → PENDING → NEXT →
+/// PRE → GMAIL → NEW → PROJECTS → REVIEW → REF → PENDING → NEXT →
 /// RECURRING → TICKLER → ROTTEN → POST.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Tier {
@@ -92,6 +92,7 @@ pub(crate) enum Tier {
     Projects,
     /// Shown as REVIEW. `review` already names a group of the agent walk.
     InReview,
+    Ref,
     Pending,
     Next,
     Recurring,
@@ -108,6 +109,7 @@ impl Tier {
             Self::New => "new",
             Self::Projects => "projects",
             Self::InReview => "in_review",
+            Self::Ref => "ref",
             Self::Pending => "pending",
             Self::Next => "next",
             Self::Recurring => "recurring",
@@ -121,9 +123,9 @@ impl Tier {
         matches!(self, Self::Pre | Self::Post)
     }
 
-    /// Whether an email task in this group walks in GMAIL instead. The
-    /// other groups resolve in their own ways, so their rows stay put.
-    pub(crate) fn yields_to_gmail(self) -> bool {
+    /// Whether GMAIL and REF may take a row out of this group. The other
+    /// groups resolve in their own ways, so their rows stay put.
+    pub(crate) fn can_regroup(self) -> bool {
         matches!(
             self,
             Self::New
@@ -234,6 +236,9 @@ pub(crate) struct FreshnessRow {
     /// Mail notes the row is wired to, in order. Empty turns the GMAIL
     /// overlay off for the row.
     pub(crate) mail: Vec<MailWire>,
+    /// Whether this is a reading task (`super::reading::is_reading`).
+    /// `false` turns the REF overlay off for the row.
+    pub(crate) reading: bool,
     /// The agent that waits on the row. `None` turns the REVIEW overlay off
     /// for the row.
     pub(crate) agent: Option<WaitingAgent>,
@@ -284,7 +289,7 @@ pub(crate) struct Evaluated {
     /// Walk tier (`None` when in no tier). Lane `pending`/`next`
     /// rows carry a tier with a null state.
     pub(crate) tier: Option<Tier>,
-    /// The tier without the GMAIL and REVIEW overlays: equal to `tier`
+    /// The tier without the GMAIL, REVIEW, and REF overlays: equal to `tier`
     /// except on their rows, whose answers still follow this group.
     pub(crate) base_tier: Option<Tier>,
     /// Why the row walks in GMAIL; `None` on every other row.
@@ -536,7 +541,7 @@ fn overlay_gmail(
     today: NaiveDate,
 ) -> Evaluated {
     evaluated.base_tier = evaluated.tier;
-    if evaluated.tier.is_some_and(Tier::yields_to_gmail)
+    if evaluated.tier.is_some_and(Tier::can_regroup)
         && let Some(mail) = mail::classify(&evaluated, &row.mail, today)
     {
         evaluated.tier = Some(Tier::Gmail);
@@ -546,8 +551,8 @@ fn overlay_gmail(
 }
 
 /// REVIEW overlay (`docs/freshness.md` §4): a row still in PENDING after
-/// GMAIL moves to REVIEW when its agent waits on Bryan. It runs last and only
-/// regroups, so `base_tier` stays `pending`.
+/// GMAIL moves to REVIEW when its agent waits on Bryan. It only regroups, so
+/// `base_tier` stays `pending`.
 fn overlay_in_review(
     row: &FreshnessRow,
     mut evaluated: Evaluated,
@@ -561,8 +566,28 @@ fn overlay_in_review(
     evaluated
 }
 
+/// REF overlay (`docs/freshness.md` §4): a due reading task that GMAIL and
+/// REVIEW left alone moves to REF. It runs last and only regroups, so
+/// `base_tier` keeps the group that its answers follow.
+fn overlay_ref(row: &FreshnessRow, mut evaluated: Evaluated) -> Evaluated {
+    if row.reading && evaluated.tier.is_some_and(Tier::can_regroup) {
+        evaluated.tier = Some(Tier::Ref);
+    }
+    evaluated
+}
+
 /// Evaluate one row for `today` under `config`.
 pub(crate) fn evaluate(
+    row: &FreshnessRow,
+    today: NaiveDate,
+    config: &FreshnessConfig,
+) -> Evaluated {
+    overlay_ref(row, evaluate_before_ref(row, today, config))
+}
+
+/// [`evaluate`] without the REF overlay. The mail and agent lookups ask it,
+/// because GMAIL and REVIEW choose their rows before REF does.
+pub(super) fn evaluate_before_ref(
     row: &FreshnessRow,
     today: NaiveDate,
     config: &FreshnessConfig,
@@ -1045,7 +1070,8 @@ pub(crate) fn parse_note_refresh(
 pub(crate) struct QueueEntry {
     pub(crate) rank: u32,
     pub(crate) tier: Tier,
-    /// The group the row walks in without the GMAIL and REVIEW overlays.
+    /// The group the row walks in without the GMAIL, REVIEW, and REF
+    /// overlays.
     pub(crate) base_tier: Tier,
     /// Why the row walks in GMAIL; `None` on every other row.
     pub(crate) mail: Option<RowMail>,
@@ -1131,6 +1157,65 @@ pub(crate) fn compare_news(
         .then(compare_created(a.1, b.1, false))
 }
 
+/// Order of two rows of `tier`. REF groups its rows by base tier, then
+/// reuses that tier's order.
+fn compare_within(
+    tier: Tier,
+    a: &QueueEntry,
+    b: &QueueEntry,
+    config: &FreshnessConfig,
+) -> std::cmp::Ordering {
+    let by_place = || a.path.cmp(&b.path).then_with(|| a.line.cmp(&b.line));
+    match tier {
+        Tier::Pre | Tier::Post => {
+            // Stage order first (unstaged last), then file order.
+            let kind = match tier {
+                Tier::Pre => ChecklistKind::Pre,
+                _ => ChecklistKind::Post,
+            };
+            let stages = stages_for_kind(config, kind);
+            let position = |entry: &QueueEntry| {
+                entry
+                    .stage
+                    .as_ref()
+                    .and_then(|name| {
+                        stages.iter().position(|stage| stage == name)
+                    })
+                    .unwrap_or(usize::MAX)
+            };
+            position(a).cmp(&position(b)).then_with(by_place)
+        }
+        Tier::Gmail => compare_gmail(a, b),
+        Tier::New => by_place(),
+        Tier::InReview => {
+            in_review::compare(a.agent.as_ref(), b.agent.as_ref())
+                .then_with(by_place)
+        }
+        Tier::Ref => a
+            .base_tier
+            .cmp(&b.base_tier)
+            .then_with(|| compare_within(a.base_tier, a, b, config)),
+        // Never-stamped (`due_on` none) first, then due_on, created,
+        // path, line.
+        Tier::Projects | Tier::Pending | Tier::Next => a
+            .due_on
+            .cmp(&b.due_on)
+            .then(compare_created(a.created, b.created, false))
+            .then_with(by_place),
+        // TICKLER sorts by return date, then path and line; `created` is
+        // not a key (UB14).
+        Tier::Recurring | Tier::Tickler => {
+            a.due_on.cmp(&b.due_on).then_with(by_place)
+        }
+        Tier::Rotten => a
+            .interval_days
+            .cmp(&b.interval_days)
+            .then(a.due_on.cmp(&b.due_on))
+            .then(compare_created(a.created, b.created, true))
+            .then_with(by_place),
+    }
+}
+
 /// Keep each note's rows together inside its tier (NR1–NR5).
 ///
 /// `entries` arrive in comparator order. A note takes the place of its
@@ -1161,8 +1246,8 @@ fn group_by_note(entries: Vec<QueueEntry>) -> Vec<QueueEntry> {
 }
 
 /// The review queue in tier order PRE → GMAIL → NEW → PROJECTS →
-/// REVIEW → PENDING → NEXT → RECURRING → TICKLER → ROTTEN → POST, with
-/// each tier's comparator from `docs/freshness.md` §4. Inside a tier
+/// REVIEW → REF → PENDING → NEXT → RECURRING → TICKLER → ROTTEN → POST,
+/// with each tier's comparator from `docs/freshness.md` §4. Inside a tier
 /// other than PRE and POST, a note's rows walk together from the place
 /// of its most urgent row.
 ///
@@ -1217,67 +1302,9 @@ pub(crate) fn queue(
     }
 
     entries.sort_by(|a, b| {
-        let tier_order = a.tier.cmp(&b.tier);
-        if tier_order != std::cmp::Ordering::Equal {
-            return tier_order;
-        }
-        match a.tier {
-            Tier::Pre | Tier::Post => {
-                // Stage order first (unstaged last), then file order.
-                let kind = match a.tier {
-                    Tier::Pre => ChecklistKind::Pre,
-                    _ => ChecklistKind::Post,
-                };
-                let stages = stages_for_kind(config, kind);
-                let position = |entry: &QueueEntry| {
-                    entry
-                        .stage
-                        .as_ref()
-                        .and_then(|name| {
-                            stages.iter().position(|stage| stage == name)
-                        })
-                        .unwrap_or(usize::MAX)
-                };
-                position(a)
-                    .cmp(&position(b))
-                    .then(a.path.cmp(&b.path).then(a.line.cmp(&b.line)))
-            }
-            Tier::Gmail => compare_gmail(a, b),
-            Tier::New => a.path.cmp(&b.path).then(a.line.cmp(&b.line)),
-            Tier::InReview => {
-                in_review::compare(a.agent.as_ref(), b.agent.as_ref())
-                    .then(a.path.cmp(&b.path))
-                    .then(a.line.cmp(&b.line))
-            }
-            Tier::Recurring => a
-                .due_on
-                .cmp(&b.due_on)
-                .then(a.path.cmp(&b.path))
-                .then(a.line.cmp(&b.line)),
-            Tier::Projects | Tier::Pending | Tier::Next => {
-                // Never-stamped (`due_on` none) first, then due_on,
-                // created, path, line.
-                a.due_on
-                    .cmp(&b.due_on)
-                    .then(compare_created(a.created, b.created, false))
-                    .then(a.path.cmp(&b.path))
-                    .then(a.line.cmp(&b.line))
-            }
-            // TICKLER sorts by return date, then path and line;
-            // `created` is not a key (UB14).
-            Tier::Tickler => a
-                .due_on
-                .cmp(&b.due_on)
-                .then(a.path.cmp(&b.path))
-                .then(a.line.cmp(&b.line)),
-            Tier::Rotten => a
-                .interval_days
-                .cmp(&b.interval_days)
-                .then(a.due_on.cmp(&b.due_on))
-                .then(compare_created(a.created, b.created, true))
-                .then(a.path.cmp(&b.path))
-                .then(a.line.cmp(&b.line)),
-        }
+        a.tier
+            .cmp(&b.tier)
+            .then_with(|| compare_within(a.tier, a, b, config))
     });
     let mut entries = group_by_note(entries);
 
@@ -1317,6 +1344,8 @@ pub(crate) struct ByTier {
     pub(crate) new: u32,
     pub(crate) projects: u32,
     pub(crate) in_review: u32,
+    /// REF rows: `ref` in JSON, which Rust reserves.
+    pub(crate) reading: u32,
     pub(crate) pending: u32,
     pub(crate) next: u32,
     pub(crate) recurring: u32,
@@ -1332,6 +1361,7 @@ impl ByTier {
             + self.new
             + self.projects
             + self.in_review
+            + self.reading
             + self.pending
             + self.next
             + self.recurring
@@ -1355,7 +1385,10 @@ pub(crate) struct Counts {
     pub(crate) fresh: u32,
     /// Due `REVIEW` rows (equals its tier count).
     pub(crate) in_review_due: u32,
-    /// Due `[/]` lane tasks with no agent waiting (equals its tier count).
+    /// Due `REF` rows (equals its tier count).
+    pub(crate) ref_due: u32,
+    /// Due `[/]` lane tasks that no other group took (equals its tier
+    /// count).
     pub(crate) pending_due: u32,
     /// Due `[*]` lane tasks (equals its tier count).
     pub(crate) next_due: u32,
@@ -1445,6 +1478,7 @@ pub(crate) fn counts(
             Some(Tier::New) => by_tier.new += 1,
             Some(Tier::Projects) => by_tier.projects += 1,
             Some(Tier::InReview) => by_tier.in_review += 1,
+            Some(Tier::Ref) => by_tier.reading += 1,
             Some(Tier::Pending) => by_tier.pending += 1,
             Some(Tier::Next) => by_tier.next += 1,
             Some(Tier::Recurring) => by_tier.recurring += 1,
@@ -1466,6 +1500,7 @@ pub(crate) fn counts(
         rotten,
         fresh,
         in_review_due: by_tier.in_review,
+        ref_due: by_tier.reading,
         pending_due: by_tier.pending,
         next_due: by_tier.next,
         projects_due: by_tier.projects,

@@ -10,6 +10,7 @@ pub(crate) mod fresh_policy;
 pub(crate) mod in_review;
 pub(crate) mod mail;
 pub(crate) mod placement;
+mod reading;
 pub(crate) mod scan;
 pub(crate) mod seed;
 pub(crate) mod state;

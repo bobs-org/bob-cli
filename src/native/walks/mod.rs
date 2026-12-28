@@ -17,8 +17,8 @@
 //!
 //! The `s` mark is on exactly when `]s` has a row to land on: attention
 //! iff `walk > 0`, with `tier` set to the first non-empty group in walk
-//! order (PRE → GMAIL → NEW → PROJECTS → REVIEW → PENDING → NEXT →
-//! RECURRING → TICKLER → ROTTEN → POST).
+//! order (PRE → GMAIL → NEW → PROJECTS → REVIEW → REF → PENDING →
+//! NEXT → RECURRING → TICKLER → ROTTEN → POST).
 
 pub(crate) mod agents;
 pub(crate) mod cli;
@@ -511,6 +511,7 @@ fn commitment_total(by_tier: &ByTier) -> u32 {
         + by_tier.new
         + by_tier.projects
         + by_tier.in_review
+        + by_tier.reading
         + by_tier.pending
         + by_tier.next
         + by_tier.recurring
@@ -524,6 +525,7 @@ fn first_walk_tier(by_tier: &ByTier) -> Option<&'static str> {
         ("new", by_tier.new),
         ("projects", by_tier.projects),
         ("in_review", by_tier.in_review),
+        ("ref", by_tier.reading),
         ("pending", by_tier.pending),
         ("next", by_tier.next),
         ("recurring", by_tier.recurring),
@@ -539,6 +541,7 @@ fn first_walk_tier(by_tier: &ByTier) -> Option<&'static str> {
 pub(crate) fn footer_tier_label(tier: &str) -> &'static str {
     match tier {
         "in_review" => "REVIEW",
+        "ref" => "REF",
         "pending" => "WIP",
         "recurring" => "RECUR",
         "tickler" => "TICKS",
@@ -815,7 +818,7 @@ mod tests {
     }
 
     #[test]
-    fn first_walk_tier_covers_all_eleven_in_walk_order() {
+    fn first_walk_tier_covers_all_twelve_in_walk_order() {
         // S8 and S9: GMAIL leads NEW, is a commitment, and follows PRE.
         let gmail = ByTier {
             gmail: 2,
@@ -845,6 +848,24 @@ mod tests {
             Some("projects")
         );
         assert_eq!(footer_tier_label("in_review"), "REVIEW");
+        // S13 and S14: REF leads PENDING, is a commitment, and follows
+        // REVIEW.
+        let reading = ByTier {
+            reading: 2,
+            pending: 1,
+            post: 1,
+            ..ByTier::default()
+        };
+        assert_eq!(first_walk_tier(&reading), Some("ref"));
+        assert_eq!(commitment_total(&reading), 3);
+        assert_eq!(
+            first_walk_tier(&ByTier {
+                in_review: 1,
+                ..reading
+            }),
+            Some("in_review")
+        );
+        assert_eq!(footer_tier_label("ref"), "REF");
         let by_tier = ByTier {
             new: 1,
             rotten: 4,

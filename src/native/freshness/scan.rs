@@ -39,9 +39,11 @@ use super::super::{
 use super::{
     mail::MailWire,
     placement::read_freshness,
+    reading::is_reading,
     state::{
-        checklist_from_tags, conflict_winner, counts, evaluate, unused_stages,
-        ChecklistKind, Counts, FreshnessRow, StageMember, Tier,
+        checklist_from_tags, conflict_winner, counts, evaluate,
+        evaluate_before_ref, unused_stages, ChecklistKind, Counts,
+        FreshnessRow, StageMember, Tier,
     },
 };
 
@@ -97,6 +99,7 @@ impl RowCtx {
             checklist: checklist_from_tags(&self.task.tags),
             tags: self.task.tags.clone(),
             mail: Vec::new(),
+            reading: is_reading(&self.task),
             agent: None,
         }
     }
@@ -178,7 +181,8 @@ pub(crate) struct ReviewRows<'a> {
 }
 
 /// `agents` is `None` when the `agents:` config is invalid. Bob cannot tell
-/// who waits then, so REVIEW stays empty and its rows walk in PENDING.
+/// who waits then, so REVIEW stays empty and its rows walk in PENDING, or in
+/// REF when they are reading tasks.
 pub(crate) fn review_rows<'a>(
     snapshot: &'a Snapshot,
     agents: Option<&mut AgentNotes>,
@@ -202,13 +206,14 @@ pub(crate) fn review_rows_with<'a>(
         .collect();
     let mut rows: Vec<FreshnessRow> =
         contexts.iter().map(|row| row.freshness_row(true)).collect();
-    // Only a row that could move to GMAIL or REVIEW is looked up.
+    // Only a row that could move to GMAIL or REVIEW is looked up. REF moves
+    // what they leave, so it must not hide a row from either lookup.
     for (context, row) in contexts.iter().zip(&mut rows) {
         let tier = |row: &FreshnessRow| {
-            evaluate(row, snapshot.today, &snapshot.config).tier
+            evaluate_before_ref(row, snapshot.today, &snapshot.config).tier
         };
         let mut walks_in = tier(row);
-        if walks_in.is_some_and(Tier::yields_to_gmail) {
+        if walks_in.is_some_and(Tier::can_regroup) {
             row.mail = mail.review_wires(&row.path, row.line);
             if !row.mail.is_empty() {
                 walks_in = tier(row);

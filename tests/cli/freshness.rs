@@ -99,7 +99,7 @@ fn list_json_reports_queue_counts_and_contract() {
     let (_, value) = list_json(&temp, &[]);
 
     assert_eq!(value["ok"], true);
-    assert_eq!(value["schema_version"], 18);
+    assert_eq!(value["schema_version"], 19);
     assert_eq!(value["date"], NOW);
     assert_eq!(value["config"]["interval"], 7);
     assert_eq!(value["config"]["pending_interval"], 1);
@@ -376,7 +376,7 @@ fn list_gathers_due_email_tasks_in_gmail() {
 
     let value: Value =
         serde_json::from_str(run(&["-f", "json"]).trim()).expect("list JSON");
-    assert_eq!(value["schema_version"], 18);
+    assert_eq!(value["schema_version"], 19);
     let rows: Vec<Value> = value["queue"]
         .as_array()
         .expect("queue array")
@@ -551,7 +551,7 @@ fn list_gathers_due_waiting_tasks_in_review() {
     };
 
     let value = json("");
-    assert_eq!(value["schema_version"], 18);
+    assert_eq!(value["schema_version"], 19);
     assert_eq!(
         rows(&value),
         serde_json::json!([
@@ -887,7 +887,7 @@ fn seed_dry_run_writes_nothing_and_reports_buckets() {
     let (output, value) = seed_json(&temp, &["--dry-run"]);
     assert_success(&output);
     assert_eq!(value["ok"], true);
-    assert_eq!(value["schema_version"], 18);
+    assert_eq!(value["schema_version"], 19);
     assert_eq!(value["dry_run"], true);
     assert_eq!(value["stamped"]["ready"], 3);
     assert_eq!(value["stamped"]["other"], 1);
@@ -991,7 +991,7 @@ fn list_lane_rows_cover_pending_and_next() {
         - [*] #task Fresh next [fresh:: 2026-10-08]\n",
     );
     let (_, value) = list_json(&temp, &[]);
-    assert_eq!(value["schema_version"], 18);
+    assert_eq!(value["schema_version"], 19);
     let counts = &value["counts"];
     assert_eq!(counts["pending_due"], 1);
     assert_eq!(counts["next_due"], 1);
@@ -1198,7 +1198,7 @@ fn list_reports_keeps_and_decide_per_schema_9() {
     let temp = keeps_vault("bob-cli-freshness-keeps");
     let value = keeps_list_json(&temp, "2026-10-20", &[]);
     assert_eq!(value["ok"], true);
-    assert_eq!(value["schema_version"], 18);
+    assert_eq!(value["schema_version"], 19);
     assert_eq!(value["config"]["decay"]["enabled"], true);
     assert_eq!(value["config"]["decay"]["keeps"], 3);
     assert!(value["config"]["decay"]["enter"].is_null());
@@ -1255,7 +1255,7 @@ fn list_decides_on_early_dates() {
     let temp = keeps_vault("bob-cli-freshness-keeps-early");
     for now in ["2026-10-04", NOW, "2026-10-18", "2026-10-19", "2026-10-20"] {
         let value = keeps_list_json(&temp, now, &[]);
-        assert_eq!(value["schema_version"], 18, "{now}");
+        assert_eq!(value["schema_version"], 19, "{now}");
         assert_eq!(value["counts"]["decide"], 1, "{now}");
         let queue = value["queue"].as_array().expect("queue array");
         let at_limit = queue
@@ -1398,7 +1398,7 @@ fn list_reports_per_rung_limits_mixed_header_and_lane_decide() {
     assert_success(&output);
     let value: Value =
         serde_json::from_str(stdout(&output).trim()).expect("mixed JSON");
-    assert_eq!(value["schema_version"], 18);
+    assert_eq!(value["schema_version"], 19);
     assert_eq!(value["config"]["decay"]["keeps"], 3);
     assert_eq!(value["config"]["decay"]["limits"]["pending"], 2);
     assert_eq!(value["config"]["decay"]["limits"]["next"], 3);
@@ -1486,7 +1486,7 @@ fn seed_preserves_existing_keeps() {
     write_file(&vault.join("a.md"), "- [ ] #task Kept before [keeps:: 2]\n");
     let (output, value) = seed_json(&temp, &[]);
     assert_success(&output);
-    assert_eq!(value["schema_version"], 18);
+    assert_eq!(value["schema_version"], 19);
     assert_eq!(value["stamped"]["ready"], 1);
     let contents =
         fs::read_to_string(vault.join("a.md")).expect("read seeded line");
@@ -1563,7 +1563,7 @@ fn list_tracker_intervals_and_hide_gate() {
     assert_success(&output);
     let value: Value =
         serde_json::from_str(stdout(&output).trim()).expect("list JSON");
-    assert_eq!(value["schema_version"], 18);
+    assert_eq!(value["schema_version"], 19);
     assert_eq!(value["config"]["project_interval"], 1);
     assert!(value["config"].get("reference_interval").is_none());
     // Both visible projects walk, whatever their notes hold; the
@@ -1604,7 +1604,8 @@ fn list_tracker_intervals_and_hide_gate() {
     assert_eq!(reference["interval_source"], "config");
     assert_eq!(reference["interval"], 3);
     assert_eq!(reference["due_on"], "2026-10-08");
-    assert_eq!(reference["tier"], "rotten");
+    assert_eq!(reference["tier"], "ref");
+    assert_eq!(reference["base_tier"], "rotten");
     assert_eq!(reference["state"], "rotten");
     // The project uses the 1-day cadence with source `project`.
     let project = value["queue"]
@@ -1660,18 +1661,18 @@ fn list_walks_projects_after_new_with_decoupled_counts() {
         "---\nscheduled: someday\n---\n- [ ] #task Broken project ^prj\n",
     );
     let (_, value) = list_json(&temp, &[]);
-    assert_eq!(value["schema_version"], 18);
+    assert_eq!(value["schema_version"], 19);
     let tiers: Vec<&str> = value["queue"]
         .as_array()
         .expect("queue array")
         .iter()
         .map(|row| row["tier"].as_str().expect("tier string"))
         .collect();
-    // Both unstamped ordinary rows are NEW, followed by visible
-    // `^prj` rows in PROJECTS; the hidden project stays out.
+    // The unstamped ordinary row is NEW, followed by visible `^prj` rows in
+    // PROJECTS and the reading task in REF; the hidden project stays out.
     assert_eq!(
         tiers,
-        vec!["new", "new", "projects", "projects", "projects", "projects",]
+        vec!["new", "projects", "projects", "projects", "projects", "ref"]
     );
     let keys: Vec<String> = value["queue"]
         .as_array()
@@ -1689,11 +1690,11 @@ fn list_walks_projects_after_new_with_decoupled_counts() {
         keys,
         vec![
             "full.md:2",
-            "r.md:1",
             "bad.md:4",
             "full.md:1",
             "fut.md:4",
             "p.md:1",
+            "r.md:1",
         ]
     );
     assert!(
@@ -1701,19 +1702,21 @@ fn list_walks_projects_after_new_with_decoupled_counts() {
         "hidden ^prj must be absent:\n{value}"
     );
     let counts = &value["counts"];
-    // Ready states: two ordinary NEW tasks and four PROJECTS NEW.
+    // Ready states: an ordinary, a reading, and four PROJECTS NEW tasks.
     assert_eq!(counts["new"], 6);
     assert_eq!(counts["due"], 6);
     assert_eq!(counts["projects_due"], 4);
     assert!(counts.get("references_due").is_none());
-    assert_eq!(counts["by_tier"]["new"], 2);
+    assert_eq!(counts["by_tier"]["new"], 1);
     assert_eq!(counts["by_tier"]["projects"], 4);
+    assert_eq!(counts["by_tier"]["ref"], 1);
     assert!(counts["by_tier"].get("references").is_none());
     assert_eq!(counts["walk"], 6);
     // The header tier numbers sum to the walk.
     let header_sum = counts["by_tier"]["pre"].as_u64().unwrap_or(99)
         + counts["by_tier"]["new"].as_u64().unwrap_or(99)
         + counts["by_tier"]["projects"].as_u64().unwrap_or(99)
+        + counts["by_tier"]["ref"].as_u64().unwrap_or(99)
         + counts["by_tier"]["pending"].as_u64().unwrap_or(99)
         + counts["by_tier"]["next"].as_u64().unwrap_or(99)
         + counts["by_tier"]["tickler"].as_u64().unwrap_or(99)
@@ -1734,7 +1737,7 @@ fn list_walks_projects_after_new_with_decoupled_counts() {
 }
 
 #[test]
-fn list_human_shows_reference_in_new_before_rotten_divider() {
+fn list_human_shows_ref_before_rotten_divider() {
     let temp = TempDir::new("bob-cli-freshness-references-human");
     let vault = vault_dir(&temp);
     write_blocked_tasks_settings(&vault);
@@ -1754,15 +1757,109 @@ fn list_human_shows_reference_in_new_before_rotten_divider() {
     let human = stdout(&output);
     assert!(
         human.contains("REVIEW 2 due")
-            && human.contains("1 new")
+            && human.contains("0 new")
+            && human.contains("1 ref")
             && human.contains("1 rotten"),
         "header tier numbers must sum to walk:\n{human}"
     );
     assert!(
-        human.contains("NEW 1") && human.contains("ROTTEN 1"),
-        "expected ordinary NEW and ROTTEN groups:\n{human}"
+        human.contains("REF 1") && human.contains("ROTTEN 1"),
+        "expected REF and ROTTEN groups:\n{human}"
     );
-    assert_text_order(&human, &["REVIEW", "NEW", "commitments done", "ROTTEN"]);
+    assert_text_order(
+        &human,
+        &["REVIEW", "REF 1", "commitments done", "ROTTEN"],
+    );
+}
+
+/// REF rows say why they are due, and the counts cover the whole vault
+/// whatever `--limit` shows.
+#[test]
+fn list_gathers_due_reading_tasks_in_ref() {
+    let temp = TempDir::new("bob-cli-freshness-ref");
+    let vault = vault_dir(&temp);
+    write_blocked_tasks_settings(&vault);
+    write_file(
+        &vault.join("a.md"),
+        "- [ ] #task #ref Fresh report [created:: 2026-10-07]\n\
+         - [/] #task #ref Deep read [fresh:: 2026-10-07]\n\
+         - [/] #task #ref Unconfirmed\n\
+         - [*] #task #ref Soon [fresh:: 2026-10-05] [keeps:: 3]\n\
+         - [ ] #task #ref Back [fresh:: 2026-10-01] [scheduled:: 2026-10-06]\n\
+         - [ ] #task #ref Free again [fresh:: 2026-10-05] \
+         [unblocked:: 2026-10-08]\n\
+         - [ ] #task #ref Old [fresh:: 2026-09-29]\n\
+         - [ ] #task Bare idea\n\
+         - [/] #task Work [fresh:: 2026-10-07]\n",
+    );
+    let (_, value) = list_json(&temp, &[]);
+    assert_eq!(value["schema_version"], 19);
+    let counts = &value["counts"];
+    assert_eq!(counts["ref_due"], 7);
+    assert_eq!(
+        counts["by_tier"],
+        serde_json::json!({
+            "pre": 0, "gmail": 0, "new": 1, "projects": 0, "in_review": 0,
+            "ref": 7, "pending": 1, "next": 0, "recurring": 0, "tickler": 0,
+            "rotten": 0, "post": 0,
+        })
+    );
+    assert_eq!(counts["walk"], 9);
+    // Lane counts mirror the groups; state counts ignore them.
+    assert_eq!(counts["pending_due"], 1);
+    assert_eq!(counts["next_due"], 0);
+    assert_eq!(counts["new"], 2);
+    assert_eq!(counts["resurfaced"], 2);
+    assert_eq!(counts["rotten"], 1);
+    assert_eq!(counts["decide"], 1);
+    let (_, limited) = list_json(&temp, &["--limit", "2"]);
+    assert_eq!(limited["queue"].as_array().expect("queue").len(), 2);
+    assert_eq!(&limited["counts"], counts);
+
+    let output = bob_command()
+        .args(["freshness", "list"])
+        .env("BOB_DIR", &vault)
+        .env("BOB_NOW", NOW)
+        .output()
+        .expect("run bob freshness list");
+    assert_success(&output);
+    let human = stdout(&output);
+    assert!(
+        human.contains("0 in review - 7 ref - 1 pending"),
+        "header:\n{human}"
+    );
+    let section: Vec<String> = human
+        .lines()
+        .skip_while(|line| line.trim() != "REF 7")
+        .take_while(|line| !line.trim().is_empty())
+        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect();
+    assert_eq!(
+        section,
+        [
+            "REF 7",
+            "a.md:1 Fresh report New - created 2026-10-07",
+            "a.md:3 Unconfirmed in WIP - never confirmed",
+            "a.md:2 Deep read \
+             in WIP - due today - fresh 2026-10-07- every 1d (pending)",
+            "a.md:4 Soon in NEXT - 2d overdue - fresh 2026-10-05- \
+             every 1d (next) - kept 3× - decide",
+            "a.md:5 Back \
+             tickler - scheduled 2026-10-06 - fresh 2026-10-01",
+            "a.md:6 Free again \
+             tickler - unblocked 2026-10-08 - fresh 2026-10-05",
+            "a.md:7 Old \
+             rotten 2d - fresh 2026-09-29- every 7d (default)",
+        ],
+        "REF section:\n{human}"
+    );
+    assert_text_order(&human, &["NEW 1", "REF 7", "PENDING 1"]);
+
+    // With nothing to read the group is gone, and its counts are zero.
+    write_file(&vault.join("a.md"), "- [ ] #task Bare idea\n");
+    let (_, value) = list_json(&temp, &[]);
+    assert_eq!(value["counts"]["ref_due"], 0);
+    assert_eq!(value["counts"]["by_tier"]["ref"], 0);
 }
 
 fn checklist_vault(prefix: &str) -> TempDir {
@@ -1798,7 +1895,7 @@ fn list_json_and_human_cover_checklist_tiers() {
     let temp = checklist_vault("bob-cli-freshness-checklist");
     let (_, value) = list_json(&temp, &[]);
     assert_eq!(value["ok"], true);
-    assert_eq!(value["schema_version"], 18);
+    assert_eq!(value["schema_version"], 19);
 
     let queue = value["queue"].as_array().expect("queue array");
     let texts: Vec<&str> = queue
@@ -1949,7 +2046,7 @@ fn list_stages_order_rows_and_render() {
     assert_success(&output);
     let value: Value =
         serde_json::from_str(stdout(&output).trim()).expect("list JSON");
-    assert_eq!(value["schema_version"], 18);
+    assert_eq!(value["schema_version"], 19);
     assert_eq!(
         value["config"]["pre_stages"],
         serde_json::json!(["terminal", "browser"])
@@ -2056,7 +2153,7 @@ fn list_json_and_human_cover_recurring_tier() {
     let temp = recurring_vault("bob-cli-freshness-recurring");
     let (_, value) = list_json(&temp, &[]);
     assert_eq!(value["ok"], true);
-    assert_eq!(value["schema_version"], 18);
+    assert_eq!(value["schema_version"], 19);
 
     let queue = value["queue"].as_array().expect("queue array");
     let tier_of = |text: &str| {
@@ -2166,7 +2263,7 @@ fn list_json_and_human_cover_recurring_tier() {
 fn list_hidden_reference_stays_out_while_visible_walks() {
     // Closeout removed the transitional `^ref` hide bypass: a hidden
     // recurring `^ref` keeps ordinary visibility (excluded), a visible
-    // recurring `^ref` walks RECURRING (never REFERENCES), and an
+    // recurring `^ref` walks RECURRING (never REF), and an
     // ordinary hidden `^ref` stays out like any hidden task.
     let temp = TempDir::new("bob-cli-freshness-recurring-ref-parity");
     let vault = vault_dir(&temp);
@@ -2204,8 +2301,8 @@ fn list_hidden_reference_stays_out_while_visible_walks() {
     );
     assert_eq!(
         tier_of("Ordinary visible").as_deref(),
-        Some("new"),
-        "ordinary visible ^ref walks NEW:\n{value}"
+        Some("ref"),
+        "ordinary visible ^ref walks REF:\n{value}"
     );
 }
 
@@ -2224,7 +2321,7 @@ fn list_unblocked_tickler_reports_return_source() {
     );
     let (_, value) = list_json(&temp, &[]);
     assert_eq!(value["ok"], true);
-    assert_eq!(value["schema_version"], 18);
+    assert_eq!(value["schema_version"], 19);
     let queue = value["queue"].as_array().expect("queue array");
     let row_of = |text: &str| {
         queue

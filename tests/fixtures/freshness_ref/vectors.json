@@ -1,0 +1,1432 @@
+{
+ "defaults": {
+  "today": "2026-12-28",
+  "now": "2026-12-28T12:00:00-05:00",
+  "timezone": "America/New_York",
+  "notes": {
+   "agents/2026/ask.md": {
+    "agent": "ask",
+    "run": "run-ask",
+    "state": "needs_you",
+    "state_since": "2026-12-28T11:00:00-05:00",
+    "evidence": 0
+   },
+   "agents/2026/done.md": {
+    "agent": "done",
+    "run": "run-done",
+    "state": "review",
+    "state_since": "2026-12-28T09:00:00-05:00",
+    "evidence": 1
+   },
+   "agents/2026/busy.md": {
+    "agent": "busy",
+    "run": "run-busy",
+    "state": "running",
+    "state_since": "2026-12-28T09:00:00-05:00",
+    "evidence": 0
+   },
+   "mail/ada.md": {
+    "type": "[[mail]]",
+    "who": "Ada",
+    "turn": "yours",
+    "turn_since": "2026-12-27T09:00:00-05:00"
+   },
+   "mail/bo.md": {
+    "type": "[[mail]]",
+    "who": "Bo",
+    "turn": "yours",
+    "turn_since": "2026-12-10T09:00:00-05:00"
+   }
+  }
+ },
+ "cases": [
+  {
+   "id": "RF1",
+   "summary": "A due reading task moves to REF from NEW, PENDING, NEXT, TICKLER, or ROTTEN. An ordinary task beside it stays put.",
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [ ] #task #ref New"
+    },
+    {
+     "path": "a.md",
+     "line": 2,
+     "text": "- [ ] #task New"
+    },
+    {
+     "path": "b.md",
+     "line": 1,
+     "text": "- [/] #task #ref Pending [fresh:: 2026-12-27]"
+    },
+    {
+     "path": "b.md",
+     "line": 2,
+     "text": "- [/] #task Pending [fresh:: 2026-12-27]"
+    },
+    {
+     "path": "c.md",
+     "line": 1,
+     "text": "- [*] #task #ref Next [fresh:: 2026-12-27]"
+    },
+    {
+     "path": "c.md",
+     "line": 2,
+     "text": "- [*] #task Next [fresh:: 2026-12-27]"
+    },
+    {
+     "path": "d.md",
+     "line": 1,
+     "text": "- [ ] #task #ref Scheduled [fresh:: 2026-12-25] [scheduled:: 2026-12-27]"
+    },
+    {
+     "path": "d.md",
+     "line": 2,
+     "text": "- [ ] #task Scheduled [fresh:: 2026-12-25] [scheduled:: 2026-12-27]"
+    },
+    {
+     "path": "e.md",
+     "line": 1,
+     "text": "- [ ] #task #ref Unblocked [fresh:: 2026-12-25] [unblocked:: 2026-12-28]"
+    },
+    {
+     "path": "e.md",
+     "line": 2,
+     "text": "- [ ] #task Unblocked [fresh:: 2026-12-25] [unblocked:: 2026-12-28]"
+    },
+    {
+     "path": "f.md",
+     "line": 1,
+     "text": "- [ ] #task #ref Rotten [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "f.md",
+     "line": 2,
+     "text": "- [ ] #task Rotten [fresh:: 2026-12-20]"
+    }
+   ],
+   "order": [
+    "a.md:2",
+    "a.md:1",
+    "b.md:1",
+    "c.md:1",
+    "d.md:1",
+    "e.md:1",
+    "f.md:1",
+    "b.md:2",
+    "c.md:2",
+    "d.md:2",
+    "e.md:2",
+    "f.md:2"
+   ],
+   "expect": {
+    "a.md:2": {
+     "tier": "new",
+     "decide": false
+    },
+    "a.md:1": {
+     "tier": "ref",
+     "base_tier": "new",
+     "decide": false
+    },
+    "b.md:1": {
+     "tier": "ref",
+     "base_tier": "pending",
+     "decide": false
+    },
+    "c.md:1": {
+     "tier": "ref",
+     "base_tier": "next",
+     "decide": false
+    },
+    "d.md:1": {
+     "tier": "ref",
+     "base_tier": "tickler",
+     "decide": false
+    },
+    "e.md:1": {
+     "tier": "ref",
+     "base_tier": "tickler",
+     "decide": false
+    },
+    "f.md:1": {
+     "tier": "ref",
+     "base_tier": "rotten",
+     "decide": false
+    },
+    "b.md:2": {
+     "tier": "pending",
+     "decide": false
+    },
+    "c.md:2": {
+     "tier": "next",
+     "decide": false
+    },
+    "d.md:2": {
+     "tier": "tickler",
+     "decide": false
+    },
+    "e.md:2": {
+     "tier": "tickler",
+     "decide": false
+    },
+    "f.md:2": {
+     "tier": "rotten",
+     "decide": false
+    }
+   },
+   "counts": {
+    "ref_due": 6,
+    "due": 8,
+    "new": 2,
+    "resurfaced": 4,
+    "rotten": 2,
+    "walk": 12,
+    "decide": 0
+   }
+  },
+  {
+   "id": "RF2",
+   "summary": "The tag counts as a whole, in any case and anywhere on the line.",
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [ ] #task #ref First"
+    },
+    {
+     "path": "a.md",
+     "line": 2,
+     "text": "- [ ] #task #REF Upper"
+    },
+    {
+     "path": "a.md",
+     "line": 3,
+     "text": "- [ ] #task Last [created:: 2026-12-20] #Ref"
+    },
+    {
+     "path": "a.md",
+     "line": 4,
+     "text": "- [ ] #ref Leading #task"
+    },
+    {
+     "path": "a.md",
+     "line": 5,
+     "text": "- [ ] #task #references Longer"
+    },
+    {
+     "path": "a.md",
+     "line": 6,
+     "text": "- [ ] #task #ref/books Nested"
+    },
+    {
+     "path": "a.md",
+     "line": 7,
+     "text": "- [ ] #task Glued x#ref"
+    },
+    {
+     "path": "a.md",
+     "line": 8,
+     "text": "- [ ] #task Heading [[paper#ref]]"
+    },
+    {
+     "path": "a.md",
+     "line": 9,
+     "text": "- [ ] #task ref without a mark"
+    }
+   ],
+   "order": [
+    "a.md:5",
+    "a.md:6",
+    "a.md:7",
+    "a.md:8",
+    "a.md:9",
+    "a.md:1",
+    "a.md:2",
+    "a.md:3",
+    "a.md:4"
+   ],
+   "expect": {
+    "a.md:5": {
+     "tier": "new",
+     "decide": false
+    },
+    "a.md:6": {
+     "tier": "new",
+     "decide": false
+    },
+    "a.md:7": {
+     "tier": "new",
+     "decide": false
+    },
+    "a.md:8": {
+     "tier": "new",
+     "decide": false
+    },
+    "a.md:9": {
+     "tier": "new",
+     "decide": false
+    },
+    "a.md:1": {
+     "tier": "ref",
+     "base_tier": "new",
+     "decide": false
+    },
+    "a.md:2": {
+     "tier": "ref",
+     "base_tier": "new",
+     "decide": false
+    },
+    "a.md:3": {
+     "tier": "ref",
+     "base_tier": "new",
+     "decide": false
+    },
+    "a.md:4": {
+     "tier": "ref",
+     "base_tier": "new",
+     "decide": false
+    }
+   },
+   "counts": {
+    "ref_due": 4,
+    "due": 9,
+    "new": 9,
+    "resurfaced": 0,
+    "rotten": 0,
+    "walk": 9,
+    "decide": 0
+   }
+  },
+  {
+   "id": "RF3",
+   "summary": "A tag inside inline code is only text. A run of backticks closes at the next run of the same length, and one that never closes is literal.",
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [ ] #task Document `show #ref here` in the guide"
+    },
+    {
+     "path": "a.md",
+     "line": 2,
+     "text": "- [ ] #task #ref Document `show #ref here` in the guide"
+    },
+    {
+     "path": "a.md",
+     "line": 3,
+     "text": "- [ ] #task Quote ``a ` and #ref here`` whole"
+    },
+    {
+     "path": "a.md",
+     "line": 4,
+     "text": "- [ ] #task One stray ` mark #ref"
+    },
+    {
+     "path": "a.md",
+     "line": 5,
+     "text": "- [ ] #task Two stray `` marks, then `code #ref here` ends"
+    },
+    {
+     "path": "a.md",
+     "line": 6,
+     "text": "- [ ] #task Between `one` #ref `two`"
+    },
+    {
+     "path": "a.md",
+     "line": 7,
+     "text": "- [ ] #task Glued to `code`#ref"
+    },
+    {
+     "path": "a.md",
+     "line": 8,
+     "text": "- [ ] #task Explain the ID `^ref`"
+    }
+   ],
+   "order": [
+    "a.md:1",
+    "a.md:3",
+    "a.md:5",
+    "a.md:7",
+    "a.md:8",
+    "a.md:2",
+    "a.md:4",
+    "a.md:6"
+   ],
+   "expect": {
+    "a.md:1": {
+     "tier": "new",
+     "decide": false
+    },
+    "a.md:3": {
+     "tier": "new",
+     "decide": false
+    },
+    "a.md:5": {
+     "tier": "new",
+     "decide": false
+    },
+    "a.md:7": {
+     "tier": "new",
+     "decide": false
+    },
+    "a.md:8": {
+     "tier": "new",
+     "decide": false
+    },
+    "a.md:2": {
+     "tier": "ref",
+     "base_tier": "new",
+     "decide": false
+    },
+    "a.md:4": {
+     "tier": "ref",
+     "base_tier": "new",
+     "decide": false
+    },
+    "a.md:6": {
+     "tier": "ref",
+     "base_tier": "new",
+     "decide": false
+    }
+   }
+  },
+  {
+   "id": "RF4",
+   "summary": "Without the tag only the exact block ID ^ref counts. A longer ID names ordinary work, and the tag still counts beside one.",
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [ ] #task Older report ^ref"
+    },
+    {
+     "path": "b.md",
+     "line": 1,
+     "text": "- [ ] #task Group reading tasks ^ref-group-gtd"
+    },
+    {
+     "path": "b.md",
+     "line": 2,
+     "text": "- [ ] #task Another ID ^refs"
+    },
+    {
+     "path": "b.md",
+     "line": 3,
+     "text": "- [ ] #task Suffix ^my-ref"
+    },
+    {
+     "path": "b.md",
+     "line": 4,
+     "text": "- [ ] #task Upper ^REF"
+    },
+    {
+     "path": "b.md",
+     "line": 5,
+     "text": "- [ ] #task Points at one [[a#^ref]]"
+    },
+    {
+     "path": "b.md",
+     "line": 6,
+     "text": "- [ ] #task Mentions ^ref early"
+    },
+    {
+     "path": "b.md",
+     "line": 7,
+     "text": "- [ ] #task #ref Modern report ^ref-a1b2"
+    }
+   ],
+   "order": [
+    "b.md:1",
+    "b.md:2",
+    "b.md:3",
+    "b.md:4",
+    "b.md:5",
+    "b.md:6",
+    "a.md:1",
+    "b.md:7"
+   ],
+   "expect": {
+    "b.md:1": {
+     "tier": "new",
+     "decide": false
+    },
+    "b.md:2": {
+     "tier": "new",
+     "decide": false
+    },
+    "b.md:3": {
+     "tier": "new",
+     "decide": false
+    },
+    "b.md:4": {
+     "tier": "new",
+     "decide": false
+    },
+    "b.md:5": {
+     "tier": "new",
+     "decide": false
+    },
+    "b.md:6": {
+     "tier": "new",
+     "decide": false
+    },
+    "a.md:1": {
+     "tier": "ref",
+     "base_tier": "new",
+     "decide": false
+    },
+    "b.md:7": {
+     "tier": "ref",
+     "base_tier": "new",
+     "decide": false
+    }
+   }
+  },
+  {
+   "id": "RF5",
+   "summary": "PRE, POST, PROJECTS, and RECURRING rows never move. A book's ^prj carries the tag and stays; its chapters do not carry it.",
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [ ] #task #gtd #pre #ref Skim the feeds"
+    },
+    {
+     "path": "a.md",
+     "line": 2,
+     "text": "- [ ] #task #gtd #post Reread the log ^ref"
+    },
+    {
+     "path": "a.md",
+     "line": 3,
+     "text": "- [ ] #task #ref Magazine [repeat:: every month] [scheduled:: 2026-12-20]"
+    },
+    {
+     "path": "a.md",
+     "line": 4,
+     "text": "- [*] #task #ref Journal [repeat:: every month] [due:: 2026-12-28]"
+    },
+    {
+     "path": "book.md",
+     "line": 1,
+     "text": "- [ ] Read [[ref/books/ideas|Ideas]]! #task #prj #ref ^prj"
+    },
+    {
+     "path": "book.md",
+     "line": 2,
+     "text": "- [ ] Introduction #task #chapter [type:: READ] ^ch-intro"
+    },
+    {
+     "path": "book.md",
+     "line": 3,
+     "text": "- [*] The first idea #task #chapter [type:: READ] ^ch-01"
+    }
+   ],
+   "order": [
+    "a.md:1",
+    "book.md:2",
+    "book.md:1",
+    "book.md:3",
+    "a.md:3",
+    "a.md:4",
+    "a.md:2"
+   ],
+   "expect": {
+    "a.md:1": {
+     "tier": "pre",
+     "decide": false
+    },
+    "book.md:2": {
+     "tier": "new",
+     "decide": false
+    },
+    "book.md:1": {
+     "tier": "projects",
+     "decide": false
+    },
+    "book.md:3": {
+     "tier": "next",
+     "decide": false
+    },
+    "a.md:3": {
+     "tier": "recurring",
+     "decide": false
+    },
+    "a.md:4": {
+     "tier": "recurring",
+     "decide": false
+    },
+    "a.md:2": {
+     "tier": "post",
+     "decide": false
+    }
+   },
+   "counts": {
+    "ref_due": 0,
+    "due": 4,
+    "new": 4,
+    "resurfaced": 0,
+    "rotten": 0,
+    "walk": 7,
+    "decide": 0
+   }
+  },
+  {
+   "id": "RF6",
+   "summary": "GMAIL wins, then REVIEW, then REF. Dropping the reply and then the agent moves one task through all three, on the same base group.",
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [/] #task #ref Both [[mail/ada]] [[agents/2026/done|🤖 done]] [fresh:: 2026-12-25]"
+    },
+    {
+     "path": "a.md",
+     "line": 2,
+     "text": "- [/] #task #ref Agent [[agents/2026/done|🤖 done]] [fresh:: 2026-12-25]"
+    },
+    {
+     "path": "a.md",
+     "line": 3,
+     "text": "- [/] #task #ref Neither [fresh:: 2026-12-25]"
+    },
+    {
+     "path": "a.md",
+     "line": 4,
+     "text": "- [/] #task #ref Old reply [[mail/bo]] [[agents/2026/ask|🤖 ask]] [fresh:: 2026-12-25]"
+    },
+    {
+     "path": "a.md",
+     "line": 5,
+     "text": "- [/] #task #ref Old reply, still moving [[mail/bo]] [[agents/2026/busy|🤖 busy]] [fresh:: 2026-12-25]"
+    },
+    {
+     "path": "b.md",
+     "line": 1,
+     "text": "- [ ] #task #ref New email [[mail/bo]]"
+    },
+    {
+     "path": "b.md",
+     "line": 2,
+     "text": "- [ ] #task #ref Stale email [[mail/bo]] [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "b.md",
+     "line": 3,
+     "text": "- [*] #task #ref Old reply [[mail/bo]] [fresh:: 2026-12-25]"
+    },
+    {
+     "path": "b.md",
+     "line": 4,
+     "text": "- [*] #task #ref Reply [[mail/ada]] [fresh:: 2026-12-25]"
+    },
+    {
+     "path": "b.md",
+     "line": 5,
+     "text": "- [*] #task #ref Agent [[agents/2026/done|🤖 done]] [fresh:: 2026-12-25]"
+    },
+    {
+     "path": "b.md",
+     "line": 6,
+     "text": "- [ ] #task #ref Agent [[agents/2026/done|🤖 done]]"
+    }
+   ],
+   "order": [
+    "b.md:1",
+    "b.md:4",
+    "b.md:2",
+    "a.md:1",
+    "a.md:4",
+    "a.md:2",
+    "b.md:6",
+    "b.md:3",
+    "b.md:5",
+    "a.md:3",
+    "a.md:5"
+   ],
+   "expect": {
+    "b.md:1": {
+     "tier": "gmail",
+     "base_tier": "new",
+     "decide": false
+    },
+    "b.md:4": {
+     "tier": "gmail",
+     "base_tier": "next",
+     "decide": false
+    },
+    "b.md:2": {
+     "tier": "gmail",
+     "base_tier": "rotten",
+     "decide": false
+    },
+    "a.md:1": {
+     "tier": "gmail",
+     "base_tier": "pending",
+     "decide": false
+    },
+    "a.md:4": {
+     "tier": "in_review",
+     "base_tier": "pending",
+     "decide": false
+    },
+    "a.md:2": {
+     "tier": "in_review",
+     "base_tier": "pending",
+     "decide": false
+    },
+    "b.md:6": {
+     "tier": "ref",
+     "base_tier": "new",
+     "decide": false
+    },
+    "b.md:3": {
+     "tier": "ref",
+     "base_tier": "next",
+     "decide": false
+    },
+    "b.md:5": {
+     "tier": "ref",
+     "base_tier": "next",
+     "decide": false
+    },
+    "a.md:3": {
+     "tier": "ref",
+     "base_tier": "pending",
+     "decide": false
+    },
+    "a.md:5": {
+     "tier": "ref",
+     "base_tier": "pending",
+     "decide": false
+    }
+   },
+   "counts": {
+    "ref_due": 5,
+    "due": 3,
+    "new": 2,
+    "resurfaced": 0,
+    "rotten": 1,
+    "walk": 11,
+    "decide": 0
+   }
+  },
+  {
+   "id": "RF7",
+   "summary": "A missing or damaged agent note leaves the task in REF, unless a newer reply puts it in GMAIL.",
+   "notes": {
+    "agents/2026/torn.md": {
+     "agent": "torn",
+     "state": "review",
+     "evidence": 1
+    }
+   },
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [/] #task #ref Missing [[agents/2026/gone|🤖 gone]] [fresh:: 2026-12-25]"
+    },
+    {
+     "path": "a.md",
+     "line": 2,
+     "text": "- [/] #task #ref Damaged [[agents/2026/torn|🤖 torn]] [fresh:: 2026-12-25]"
+    },
+    {
+     "path": "a.md",
+     "line": 3,
+     "text": "- [/] #task #ref Missing, with a reply [[agents/2026/gone|🤖 gone]] [[mail/ada]] [fresh:: 2026-12-25]"
+    },
+    {
+     "path": "a.md",
+     "line": 4,
+     "text": "- [/] #task Missing [[agents/2026/gone|🤖 gone]] [fresh:: 2026-12-25]"
+    }
+   ],
+   "order": [
+    "a.md:3",
+    "a.md:1",
+    "a.md:2",
+    "a.md:4"
+   ],
+   "expect": {
+    "a.md:3": {
+     "tier": "gmail",
+     "base_tier": "pending",
+     "decide": false
+    },
+    "a.md:1": {
+     "tier": "ref",
+     "base_tier": "pending",
+     "decide": false
+    },
+    "a.md:2": {
+     "tier": "ref",
+     "base_tier": "pending",
+     "decide": false
+    },
+    "a.md:4": {
+     "tier": "pending",
+     "decide": false
+    }
+   }
+  },
+  {
+   "id": "RF8",
+   "summary": "With an invalid agents config Bob cannot tell who waits, so reading tasks walk in REF and the rest in PENDING.",
+   "config": "agents: everywhere\n",
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [/] #task #ref Reading [[agents/2026/done|🤖 done]] [fresh:: 2026-12-25]"
+    },
+    {
+     "path": "a.md",
+     "line": 2,
+     "text": "- [/] #task Work [[agents/2026/done|🤖 done]] [fresh:: 2026-12-25]"
+    }
+   ],
+   "order": [
+    "a.md:1",
+    "a.md:2"
+   ],
+   "expect": {
+    "a.md:1": {
+     "tier": "ref",
+     "base_tier": "pending",
+     "decide": false
+    },
+    "a.md:2": {
+     "tier": "pending",
+     "decide": false
+    }
+   }
+  },
+  {
+   "id": "RF9",
+   "summary": "A lane that is not walked gives REF nothing.",
+   "config": "freshness:\n  pending_interval: false\n  next_interval: false\n",
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [/] #task #ref Pending"
+    },
+    {
+     "path": "a.md",
+     "line": 2,
+     "text": "- [*] #task #ref Next [fresh:: 2026-12-01]"
+    },
+    {
+     "path": "a.md",
+     "line": 3,
+     "text": "- [ ] #task #ref New"
+    },
+    {
+     "path": "a.md",
+     "line": 4,
+     "text": "- [ ] #task #ref Rotten [fresh:: 2026-12-01]"
+    }
+   ],
+   "order": [
+    "a.md:3",
+    "a.md:4"
+   ],
+   "expect": {
+    "a.md:3": {
+     "tier": "ref",
+     "base_tier": "new",
+     "decide": false
+    },
+    "a.md:4": {
+     "tier": "ref",
+     "base_tier": "rotten",
+     "decide": false
+    }
+   },
+   "counts": {
+    "ref_due": 2,
+    "due": 2,
+    "new": 1,
+    "resurfaced": 0,
+    "rotten": 1,
+    "walk": 2,
+    "decide": 0
+   }
+  },
+  {
+   "id": "RF10",
+   "summary": "REF adds no rows: a reading task that is confirmed, planned for today, snoozed, blocked, hidden, scheduled later, closed, or in a daily note stays out.",
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [/] #task #ref Confirmed today [fresh:: 2026-12-28]"
+    },
+    {
+     "path": "a.md",
+     "line": 2,
+     "text": "- [ ] #task #ref Not due yet [fresh:: 2026-12-22]"
+    },
+    {
+     "path": "a.md",
+     "line": 3,
+     "text": "- [ ] #task #ref Slower [fresh:: 2026-12-10] [refresh:: 30]"
+    },
+    {
+     "path": "a.md",
+     "line": 4,
+     "text": "- [ ] #task #ref Planned ^plan",
+     "today": true
+    },
+    {
+     "path": "a.md",
+     "line": 5,
+     "text": "- [*] #task #ref Snoozed ^later",
+     "snoozed": true
+    },
+    {
+     "path": "a.md",
+     "line": 6,
+     "text": "- [?] #task #ref Blocked"
+    },
+    {
+     "path": "a.md",
+     "line": 7,
+     "text": "- [ ] #task #ref Waits [dependsOn:: open]"
+    },
+    {
+     "path": "a.md",
+     "line": 8,
+     "text": "- [ ] #task #ref #hide Hidden"
+    },
+    {
+     "path": "a.md",
+     "line": 9,
+     "text": "- [ ] #task #ref Later [scheduled:: 2026-12-30]"
+    },
+    {
+     "path": "a.md",
+     "line": 10,
+     "text": "- [x] #task #ref Read [completion:: 2026-12-20]"
+    },
+    {
+     "path": "a.md",
+     "line": 11,
+     "text": "- [ ] #task #ref Prerequisite [id:: open]"
+    },
+    {
+     "path": "2026/20261227.md",
+     "line": 1,
+     "text": "- [ ] #task #ref In a daily note"
+    }
+   ],
+   "order": [
+    "a.md:11"
+   ],
+   "expect": {
+    "a.md:11": {
+     "tier": "ref",
+     "base_tier": "new",
+     "decide": false
+    }
+   },
+   "counts": {
+    "ref_due": 1,
+    "due": 1,
+    "new": 1,
+    "resurfaced": 0,
+    "rotten": 0,
+    "walk": 1,
+    "decide": 0
+   }
+  },
+  {
+   "id": "RF11",
+   "summary": "REF walks its base groups in walk order, and each keeps its own order inside.",
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [ ] #task #ref Rotten, weekly, older [fresh:: 2026-12-01] [created:: 2026-11-01]"
+    },
+    {
+     "path": "b.md",
+     "line": 1,
+     "text": "- [ ] #task #ref Rotten, weekly, newer [fresh:: 2026-12-01] [created:: 2026-11-20]"
+    },
+    {
+     "path": "c.md",
+     "line": 1,
+     "text": "- [ ] #task #ref Rotten, daily [fresh:: 2026-12-26] [refresh:: 1]"
+    },
+    {
+     "path": "d.md",
+     "line": 1,
+     "text": "- [ ] #task #ref Back today [fresh:: 2026-12-20] [scheduled:: 2026-12-28]"
+    },
+    {
+     "path": "e.md",
+     "line": 1,
+     "text": "- [ ] #task #ref Back earlier [fresh:: 2026-12-20] [scheduled:: 2026-12-24]"
+    },
+    {
+     "path": "f.md",
+     "line": 1,
+     "text": "- [*] #task #ref Next, confirmed [fresh:: 2026-12-24]"
+    },
+    {
+     "path": "g.md",
+     "line": 1,
+     "text": "- [*] #task #ref Next, never confirmed"
+    },
+    {
+     "path": "h.md",
+     "line": 1,
+     "text": "- [/] #task #ref Pending, later [fresh:: 2026-12-27]"
+    },
+    {
+     "path": "i.md",
+     "line": 1,
+     "text": "- [/] #task #ref Pending, earlier [fresh:: 2026-12-24] [created:: 2026-12-02]"
+    },
+    {
+     "path": "j.md",
+     "line": 1,
+     "text": "- [/] #task #ref Pending, earlier and older [fresh:: 2026-12-24] [created:: 2026-12-01]"
+    },
+    {
+     "path": "k.md",
+     "line": 1,
+     "text": "- [ ] #task #ref New, by path [created:: 2026-12-27]"
+    },
+    {
+     "path": "l.md",
+     "line": 1,
+     "text": "- [ ] #task #ref New, by path [created:: 2026-12-01]"
+    }
+   ],
+   "order": [
+    "k.md:1",
+    "l.md:1",
+    "j.md:1",
+    "i.md:1",
+    "h.md:1",
+    "g.md:1",
+    "f.md:1",
+    "e.md:1",
+    "d.md:1",
+    "c.md:1",
+    "b.md:1",
+    "a.md:1"
+   ],
+   "expect": {
+    "k.md:1": {
+     "tier": "ref",
+     "base_tier": "new",
+     "decide": false
+    },
+    "l.md:1": {
+     "tier": "ref",
+     "base_tier": "new",
+     "decide": false
+    },
+    "j.md:1": {
+     "tier": "ref",
+     "base_tier": "pending",
+     "decide": false
+    },
+    "i.md:1": {
+     "tier": "ref",
+     "base_tier": "pending",
+     "decide": false
+    },
+    "h.md:1": {
+     "tier": "ref",
+     "base_tier": "pending",
+     "decide": false
+    },
+    "g.md:1": {
+     "tier": "ref",
+     "base_tier": "next",
+     "decide": false
+    },
+    "f.md:1": {
+     "tier": "ref",
+     "base_tier": "next",
+     "decide": false
+    },
+    "e.md:1": {
+     "tier": "ref",
+     "base_tier": "tickler",
+     "decide": false
+    },
+    "d.md:1": {
+     "tier": "ref",
+     "base_tier": "tickler",
+     "decide": false
+    },
+    "c.md:1": {
+     "tier": "ref",
+     "base_tier": "rotten",
+     "decide": false
+    },
+    "b.md:1": {
+     "tier": "ref",
+     "base_tier": "rotten",
+     "decide": false
+    },
+    "a.md:1": {
+     "tier": "ref",
+     "base_tier": "rotten",
+     "decide": false
+    }
+   },
+   "counts": {
+    "ref_due": 12,
+    "due": 7,
+    "new": 2,
+    "resurfaced": 2,
+    "rotten": 3,
+    "walk": 12,
+    "decide": 0
+   }
+  },
+  {
+   "id": "RF12",
+   "summary": "A note's REF rows walk together from its first one, even across base groups. Its other rows wait for their own groups.",
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [/] #task #ref Pending [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "a.md",
+     "line": 2,
+     "text": "- [ ] #task #ref Rotten [fresh:: 2026-12-01]"
+    },
+    {
+     "path": "b.md",
+     "line": 1,
+     "text": "- [ ] #task #ref Rotten [fresh:: 2026-12-10]"
+    },
+    {
+     "path": "b.md",
+     "line": 2,
+     "text": "- [*] #task Ordinary [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "b.md",
+     "line": 3,
+     "text": "- [ ] #task #ref New"
+    },
+    {
+     "path": "b.md",
+     "line": 4,
+     "text": "- [*] #task #ref Next [fresh:: 2026-12-20]"
+    },
+    {
+     "path": "c.md",
+     "line": 1,
+     "text": "- [*] #task #ref Next [fresh:: 2026-12-10]"
+    },
+    {
+     "path": "c.md",
+     "line": 2,
+     "text": "- [/] #task Ordinary [fresh:: 2026-12-10]"
+    }
+   ],
+   "order": [
+    "b.md:3",
+    "b.md:4",
+    "b.md:1",
+    "a.md:1",
+    "a.md:2",
+    "c.md:1",
+    "c.md:2",
+    "b.md:2"
+   ],
+   "expect": {
+    "b.md:3": {
+     "tier": "ref",
+     "base_tier": "new",
+     "decide": false
+    },
+    "b.md:4": {
+     "tier": "ref",
+     "base_tier": "next",
+     "decide": false
+    },
+    "b.md:1": {
+     "tier": "ref",
+     "base_tier": "rotten",
+     "decide": false
+    },
+    "a.md:1": {
+     "tier": "ref",
+     "base_tier": "pending",
+     "decide": false
+    },
+    "a.md:2": {
+     "tier": "ref",
+     "base_tier": "rotten",
+     "decide": false
+    },
+    "c.md:1": {
+     "tier": "ref",
+     "base_tier": "next",
+     "decide": false
+    },
+    "c.md:2": {
+     "tier": "pending",
+     "decide": false
+    },
+    "b.md:2": {
+     "tier": "next",
+     "decide": false
+    }
+   }
+  },
+  {
+   "id": "RF13",
+   "summary": "The decay question follows the base group.",
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [ ] #task #ref New [keeps:: 3]"
+    },
+    {
+     "path": "a.md",
+     "line": 2,
+     "text": "- [/] #task #ref Kept often [fresh:: 2026-12-27] [keeps:: 3]"
+    },
+    {
+     "path": "a.md",
+     "line": 3,
+     "text": "- [/] #task #ref Kept once [fresh:: 2026-12-27] [keeps:: 1]"
+    },
+    {
+     "path": "a.md",
+     "line": 4,
+     "text": "- [*] #task #ref Kept often [fresh:: 2026-12-27] [keeps:: 3]"
+    },
+    {
+     "path": "a.md",
+     "line": 5,
+     "text": "- [ ] #task #ref Returned [fresh:: 2026-12-20] [keeps:: 3] [scheduled:: 2026-12-27]"
+    },
+    {
+     "path": "a.md",
+     "line": 6,
+     "text": "- [ ] #task #ref Unblocked [fresh:: 2026-12-26] [keeps:: 3] [unblocked:: 2026-12-28]"
+    },
+    {
+     "path": "a.md",
+     "line": 7,
+     "text": "- [ ] #task #ref Rotten [fresh:: 2026-12-20] [keeps:: 3]"
+    }
+   ],
+   "order": [
+    "a.md:1",
+    "a.md:2",
+    "a.md:3",
+    "a.md:4",
+    "a.md:5",
+    "a.md:6",
+    "a.md:7"
+   ],
+   "expect": {
+    "a.md:1": {
+     "tier": "ref",
+     "base_tier": "new",
+     "decide": false
+    },
+    "a.md:2": {
+     "tier": "ref",
+     "base_tier": "pending",
+     "decide": true
+    },
+    "a.md:3": {
+     "tier": "ref",
+     "base_tier": "pending",
+     "decide": false
+    },
+    "a.md:4": {
+     "tier": "ref",
+     "base_tier": "next",
+     "decide": true
+    },
+    "a.md:5": {
+     "tier": "ref",
+     "base_tier": "tickler",
+     "decide": true
+    },
+    "a.md:6": {
+     "tier": "ref",
+     "base_tier": "tickler",
+     "decide": false
+    },
+    "a.md:7": {
+     "tier": "ref",
+     "base_tier": "rotten",
+     "decide": true
+    }
+   },
+   "counts": {
+    "ref_due": 7,
+    "due": 4,
+    "new": 1,
+    "resurfaced": 2,
+    "rotten": 1,
+    "walk": 7,
+    "decide": 4
+   }
+  },
+  {
+   "id": "RF14",
+   "summary": "All twelve groups in order, and the counts beside them.",
+   "rows": [
+    {
+     "path": "a.md",
+     "line": 1,
+     "text": "- [ ] #task #gtd #post Close"
+    },
+    {
+     "path": "a.md",
+     "line": 2,
+     "text": "- [ ] #task Rotten [fresh:: 2026-12-01]"
+    },
+    {
+     "path": "a.md",
+     "line": 3,
+     "text": "- [ ] #task Tickler [fresh:: 2026-12-20] [scheduled:: 2026-12-26]"
+    },
+    {
+     "path": "a.md",
+     "line": 4,
+     "text": "- [ ] #task Pay [repeat:: every month] [scheduled:: 2026-12-20]"
+    },
+    {
+     "path": "a.md",
+     "line": 5,
+     "text": "- [*] #task Next"
+    },
+    {
+     "path": "a.md",
+     "line": 6,
+     "text": "- [/] #task Pending [[agents/2026/busy|🤖 busy]]"
+    },
+    {
+     "path": "a.md",
+     "line": 7,
+     "text": "- [ ] #task #ref Report"
+    },
+    {
+     "path": "a.md",
+     "line": 8,
+     "text": "- [/] #task Returned [[agents/2026/done|🤖 done]]"
+    },
+    {
+     "path": "a.md",
+     "line": 9,
+     "text": "- [ ] #task Project ^prj"
+    },
+    {
+     "path": "a.md",
+     "line": 10,
+     "text": "- [ ] #task New"
+    },
+    {
+     "path": "a.md",
+     "line": 11,
+     "text": "- [ ] #task Lease [[mail/ada]]"
+    },
+    {
+     "path": "a.md",
+     "line": 12,
+     "text": "- [ ] #task #gtd #pre Import"
+    }
+   ],
+   "order": [
+    "a.md:12",
+    "a.md:11",
+    "a.md:10",
+    "a.md:9",
+    "a.md:8",
+    "a.md:7",
+    "a.md:6",
+    "a.md:5",
+    "a.md:4",
+    "a.md:3",
+    "a.md:2",
+    "a.md:1"
+   ],
+   "expect": {
+    "a.md:12": {
+     "tier": "pre",
+     "decide": false
+    },
+    "a.md:11": {
+     "tier": "gmail",
+     "base_tier": "new",
+     "decide": false
+    },
+    "a.md:10": {
+     "tier": "new",
+     "decide": false
+    },
+    "a.md:9": {
+     "tier": "projects",
+     "decide": false
+    },
+    "a.md:8": {
+     "tier": "in_review",
+     "base_tier": "pending",
+     "decide": false
+    },
+    "a.md:7": {
+     "tier": "ref",
+     "base_tier": "new",
+     "decide": false
+    },
+    "a.md:6": {
+     "tier": "pending",
+     "decide": false
+    },
+    "a.md:5": {
+     "tier": "next",
+     "decide": false
+    },
+    "a.md:4": {
+     "tier": "recurring",
+     "decide": false
+    },
+    "a.md:3": {
+     "tier": "tickler",
+     "decide": false
+    },
+    "a.md:2": {
+     "tier": "rotten",
+     "decide": false
+    },
+    "a.md:1": {
+     "tier": "post",
+     "decide": false
+    }
+   },
+   "counts": {
+    "ref_due": 1,
+    "due": 8,
+    "new": 6,
+    "resurfaced": 1,
+    "rotten": 1,
+    "walk": 12,
+    "decide": 0
+   }
+  }
+ ]
+}

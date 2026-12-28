@@ -6,8 +6,8 @@ use chrono::NaiveDate;
 
 use super::{
     bucket_for_state, checklist_from_tags, counts, evaluate, queue,
-    ChecklistKind, Counts, FreshState, FreshnessRow, IntervalSource, Lane,
-    ReturnedBy, Tier, TrackerKind,
+    ChecklistKind, Counts, Evaluated, FreshState, FreshnessRow, IntervalSource,
+    Lane, ReturnedBy, Tier, TrackerKind,
 };
 use crate::native::config::freshness::{
     parse_freshness_config, DecayConfig, DecayLimit, FreshnessConfig,
@@ -101,8 +101,26 @@ fn row(line: &str) -> FreshnessRow {
         checklist: None,
         tags: Vec::new(),
         mail: Vec::new(),
+        reading: false,
         agent: None,
     }
+}
+
+/// `line` as a reading task.
+fn reading_row(line: &str) -> FreshnessRow {
+    FreshnessRow {
+        reading: true,
+        ..row(line)
+    }
+}
+
+/// `reading` walks in REF, and is otherwise exactly the ordinary `plain` row.
+fn assert_only_tier_moves(reading: &Evaluated, plain: &Evaluated) {
+    assert_eq!(reading.tier, Some(Tier::Ref));
+    assert_eq!(reading.base_tier, plain.tier);
+    let mut regrouped = reading.clone();
+    regrouped.tier = plain.tier;
+    assert_eq!(&regrouped, plain);
 }
 
 fn fresh_line(day: &str) -> String {
@@ -382,6 +400,7 @@ fn stamped_row(
         checklist: None,
         tags: Vec::new(),
         mail: Vec::new(),
+        reading: false,
         agent: None,
     }
 }
@@ -509,6 +528,7 @@ fn lane_row(
         checklist: None,
         tags: Vec::new(),
         mail: Vec::new(),
+        reading: false,
         agent: None,
     }
 }
@@ -987,15 +1007,16 @@ fn tracking_projects_tier_and_counts() {
     assert_eq!(evaluated.tier, None);
     assert!(evaluated.lints.is_empty());
 
-    // A visible reference follows ordinary NEW freshness.
-    let visible_ref = row("- [ ] #task #ref Read ^ref");
+    // A visible reference follows ordinary NEW freshness and walks in REF.
+    let visible_ref = reading_row("- [ ] #task #ref Read ^ref");
     let evaluated = evaluate(&visible_ref, today(), &config);
     assert_eq!(evaluated.state, Some(FreshState::New));
-    assert_eq!(evaluated.tier, Some(Tier::New));
+    assert_eq!(evaluated.tier, Some(Tier::Ref));
+    assert_eq!(evaluated.base_tier, Some(Tier::New));
     assert_eq!(bucket_for_state(evaluated.state), Some("new"));
 
     // A hidden reference stays out like any hidden task.
-    let mut hidden_ref = row("- [ ] #task #ref Read #hide ^ref");
+    let mut hidden_ref = reading_row("- [ ] #task #ref Read #hide ^ref");
     hidden_ref.lane_visible = false;
     let evaluated = evaluate(&hidden_ref, today(), &config);
     assert_eq!(evaluated.state, None);
@@ -1020,13 +1041,15 @@ fn tracking_projects_tier_and_counts() {
     assert_eq!(evaluated.interval_source, IntervalSource::Default);
     assert!(!evaluated.decide);
 
-    // Counts preserve ordinary reference state and tier totals.
+    // A reference counts in its ordinary state and in the REF group.
     let report = counts(&[empty_prj, visible_ref, lane_prj], today(), &config);
     assert_eq!(report.new, 2);
     assert_eq!(report.due, 2);
     assert_eq!(report.projects_due, 2);
     assert_eq!(report.by_tier.projects, 2);
-    assert_eq!(report.by_tier.new, 1);
+    assert_eq!(report.by_tier.new, 0);
+    assert_eq!(report.by_tier.reading, 1);
+    assert_eq!(report.ref_due, 1);
     assert_eq!(
         report.walk,
         report.by_tier.sum(),
@@ -1152,8 +1175,9 @@ fn project_interval_is_special_and_reference_freshness_is_ordinary() {
     assert_eq!(evaluated.due_on, Some(date(2026, 10, 8)));
     assert_eq!(evaluated.tier, Some(Tier::Projects));
 
-    let reference =
-        row("- [ ] #task #ref Read [fresh:: 2026-10-01] [refresh:: 3] ^ref");
+    let reference = reading_row(
+        "- [ ] #task #ref Read [fresh:: 2026-10-01] [refresh:: 3] ^ref",
+    );
     let ordinary =
         row("- [ ] #task Read [fresh:: 2026-10-01] [refresh:: 3] ^plain");
     let reference_eval = evaluate(&reference, today(), &config);
@@ -1161,9 +1185,9 @@ fn project_interval_is_special_and_reference_freshness_is_ordinary() {
     assert_eq!(reference_eval.interval_days, 3);
     assert_eq!(reference_eval.interval_source, IntervalSource::Task);
     assert_eq!(reference_eval.state, Some(FreshState::Rotten));
-    assert_eq!(reference_eval.tier, Some(Tier::Rotten));
+    assert_eq!(reference_eval.base_tier, Some(Tier::Rotten));
     assert_eq!(reference_eval.due_on, Some(date(2026, 10, 4)));
-    assert_eq!(reference_eval, ordinary_eval);
+    assert_only_tier_moves(&reference_eval, &ordinary_eval);
 
     // Ordinary tasks ignore both tracker keys.
     let ordinary = row("- [ ] #task Plain [fresh:: 2026-10-01]");
@@ -1178,29 +1202,34 @@ fn project_interval_is_special_and_reference_freshness_is_ordinary() {
     assert_eq!(evaluated.interval_source, IntervalSource::Task);
 }
 
-/// Lane ref rows are ordinary lane rows: the lane interval wins
-/// over the reference cadence, they walk PENDING/NEXT, and a
-/// disabled lane walks neither them nor ordinary tasks — while lane
-/// `^prj` keeps PROJECTS with the project cadence.
+/// Lane ref rows are due like ordinary lane rows: they take the lane
+/// interval, their base tier is PENDING/NEXT, and a disabled lane walks
+/// neither them nor ordinary tasks — while lane `^prj` keeps PROJECTS with
+/// the project cadence.
 #[test]
 fn tracker_lane_precedence_and_disabled_lanes() {
     let config = config_with_project(Some(1));
-    // A `#ref` row in Pending matches an ordinary task and uses the
+    // A `#ref` row in Pending is due like an ordinary task and uses the
     // one-day lane interval.
     let mut pending_ref = lane_row("r.md", 1, '/', Some("2026-10-05"), None);
+    pending_ref.reading = true;
     pending_ref.raw_line =
         "- [/] #task #ref Read [fresh:: 2026-10-05] ^ref-r".to_string();
     let evaluated = evaluate(&pending_ref, today(), &config);
     assert_eq!(evaluated.lane, Some(Lane::Pending));
     assert_eq!(evaluated.state, None);
-    assert_eq!(evaluated.tier, Some(Tier::Pending));
+    assert_eq!(evaluated.base_tier, Some(Tier::Pending));
     assert_eq!(evaluated.interval_days, 1);
     assert_eq!(evaluated.interval_source, IntervalSource::Pending);
     assert_eq!(evaluated.due_on, Some(date(2026, 10, 6)));
     let mut pending_plain = pending_ref.clone();
+    pending_plain.reading = false;
     pending_plain.raw_line =
         "- [/] #task Read [fresh:: 2026-10-05] ^plain".to_string();
-    assert_eq!(evaluated, evaluate(&pending_plain, today(), &config));
+    assert_only_tier_moves(
+        &evaluated,
+        &evaluate(&pending_plain, today(), &config),
+    );
 
     // Same lane disabled: lane refs stay unwalked, like ordinary
     // tasks. Only `^prj` keeps its review with the lane off.
@@ -1231,35 +1260,39 @@ fn tracker_lane_precedence_and_disabled_lanes() {
     assert_eq!(evaluated.interval_source, IntervalSource::Project);
 }
 
-/// References in Next follow the same interval and tier as ordinary
+/// Lane references follow the same interval and base tier as ordinary
 /// tasks, including when their lane is disabled.
 #[test]
 fn reference_lane_interval_matches_ordinary_task() {
-    // Pending lane interval is 1: a `#ref` stamped yesterday matches
-    // the ordinary control row exactly.
+    // Pending lane interval is 1: a `#ref` stamped yesterday differs from
+    // the ordinary control row only in its group.
     let mut pending_ref = lane_row("r.md", 1, '/', Some("2026-10-07"), None);
+    pending_ref.reading = true;
     pending_ref.raw_line =
         "- [/] #task #ref Read [fresh:: 2026-10-07] ^ref-r".to_string();
     let evaluated = evaluate(&pending_ref, today(), &default_config());
     assert_eq!(evaluated.interval_days, 1);
     assert_eq!(evaluated.interval_source, IntervalSource::Pending);
-    assert_eq!(evaluated.tier, Some(Tier::Pending));
+    assert_eq!(evaluated.base_tier, Some(Tier::Pending));
     assert_eq!(evaluated.due_on, Some(date(2026, 10, 8)));
     let mut pending_plain = pending_ref.clone();
+    pending_plain.reading = false;
     pending_plain.raw_line =
         "- [/] #task Read [fresh:: 2026-10-07] ^plain".to_string();
-    assert_eq!(
-        evaluated,
-        evaluate(&pending_plain, today(), &default_config())
+    assert_only_tier_moves(
+        &evaluated,
+        &evaluate(&pending_plain, today(), &default_config()),
     );
 
-    // A `[*]` ref walks NEXT on the next interval.
+    // A `[*]` ref is due on the next interval.
     let mut next_ref = lane_row("r.md", 2, '*', Some("2026-10-07"), None);
+    next_ref.reading = true;
     next_ref.raw_line =
         "- [*] #task #ref Read [fresh:: 2026-10-07] ^ref-r".to_string();
     let evaluated = evaluate(&next_ref, today(), &default_config());
     assert_eq!(evaluated.lane, Some(Lane::Next));
-    assert_eq!(evaluated.tier, Some(Tier::Next));
+    assert_eq!(evaluated.tier, Some(Tier::Ref));
+    assert_eq!(evaluated.base_tier, Some(Tier::Next));
     assert_eq!(evaluated.interval_days, 1);
     assert_eq!(evaluated.interval_source, IntervalSource::Next);
 
@@ -1272,25 +1305,28 @@ fn reference_lane_interval_matches_ordinary_task() {
     assert_eq!(evaluated.due_on, None);
 }
 
-/// References use the normal keep/decay path and share their tier's
-/// comparator with ordinary rows.
+/// References use the normal keep/decay path of their base tier, and walk
+/// together before PENDING.
 #[test]
-fn reference_rows_share_ordinary_keep_and_tier_behavior() {
+fn reference_rows_keep_their_base_tier_answers() {
     let config = decay_config(3, true);
-    let mut resurfaced = row(
+    let mut resurfaced = reading_row(
         "- [ ] #task #REF Read [fresh:: 2026-10-05] [scheduled:: 2026-10-07] [keeps:: 3] ^ref",
     );
     resurfaced.scheduled = Some(date(2026, 10, 7));
     let evaluated = evaluate(&resurfaced, active_day(), &config);
     assert_eq!(evaluated.state, Some(FreshState::Resurfaced));
-    assert_eq!(evaluated.tier, Some(Tier::Tickler));
+    assert_eq!(evaluated.base_tier, Some(Tier::Tickler));
     assert!(evaluated.decide);
     let mut ordinary = resurfaced.clone();
+    ordinary.reading = false;
     ordinary.raw_line = "- [ ] #task Read [fresh:: 2026-10-05] [scheduled:: 2026-10-07] [keeps:: 3] ^plain".to_string();
-    assert_eq!(evaluated, evaluate(&ordinary, active_day(), &config));
+    assert_only_tier_moves(
+        &evaluated,
+        &evaluate(&ordinary, active_day(), &config),
+    );
 
-    // A ref with an arrived schedule takes TICKLER even when its age
-    // would otherwise put it in ROTTEN.
+    // A stale ref walks before the lanes, not in ROTTEN.
     let config = default_config();
     let new = ready_row("g.md", 1, None, None);
     let mut prj = ready_row("f.md", 1, None, None);
@@ -1301,6 +1337,7 @@ fn reference_rows_share_ordinary_keep_and_tier_behavior() {
     let mut tickler = ready_row("c.md", 1, Some("2026-10-05"), None);
     tickler.scheduled = Some(date(2026, 10, 7));
     let mut reference = ready_row("b.md", 1, Some("2026-10-01"), None);
+    reference.reading = true;
     reference.raw_line =
         "- [ ] #task #ref Read [fresh:: 2026-10-01] ^ref".to_string();
     let rotten = ready_row("a.md", 1, Some("2026-09-20"), None);
@@ -1312,18 +1349,16 @@ fn reference_rows_share_ordinary_keep_and_tier_behavior() {
         vec![
             ("g.md".to_string(), 1),
             ("f.md".to_string(), 1),
+            ("b.md".to_string(), 1),
             ("e.md".to_string(), 1),
             ("d.md".to_string(), 1),
             ("c.md".to_string(), 1),
             ("a.md".to_string(), 1),
-            ("b.md".to_string(), 1),
         ]
     );
     assert_eq!(
         queue_tiers(&ordered),
-        vec![
-            "new", "projects", "pending", "next", "tickler", "rotten", "rotten"
-        ]
+        vec!["new", "projects", "ref", "pending", "next", "tickler", "rotten"]
     );
     let report = counts(&rows, today(), &config);
     assert_eq!(report.walk, report.by_tier.sum());
@@ -1529,6 +1564,7 @@ fn cl8_nine_tier_order() {
     let mut tickler = ready_row("d.md", 1, Some("2026-10-05"), None);
     tickler.scheduled = Some(date(2026, 10, 7));
     let mut reference = ready_row("c.md", 1, Some("2026-10-01"), None);
+    reference.reading = true;
     reference.raw_line =
         "- [ ] #task #ref Read [fresh:: 2026-10-01] ^ref".to_string();
     let rotten = ready_row("b.md", 1, Some("2026-09-20"), None);
@@ -1546,11 +1582,11 @@ fn cl8_nine_tier_order() {
             "pre",
             "new",
             "projects",
+            "ref",
             "pending",
             "next",
             "recurring",
             "tickler",
-            "rotten",
             "rotten",
             "post"
         ]
@@ -1615,7 +1651,7 @@ fn cl11_checklist_beats_lane_and_tracker() {
     assert_eq!(evaluated.tier, Some(Tier::Pre));
     assert_eq!(evaluated.lane, Some(Lane::Next));
 
-    let mut reference = row("- [ ] #task #gtd #post Read it ^ref");
+    let mut reference = reading_row("- [ ] #task #gtd #post Read it ^ref");
     reference.checklist = Some(ChecklistKind::Post);
     let evaluated = evaluate(&reference, today(), &default_config());
     assert_eq!(evaluated.tier, Some(Tier::Post));
@@ -1662,6 +1698,7 @@ fn recurring_row(
         checklist: None,
         tags: Vec::new(),
         mail: Vec::new(),
+        reading: false,
         agent: None,
     }
 }

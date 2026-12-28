@@ -357,7 +357,7 @@ plugin phase, not here). No vault dashboard edit belongs here. See
 
 ## Lanes (NEXT and PENDING)
 
-The daily lane review in docs/freshness.md §4 walks Pending and Next tasks once a day on their lane interval, with PRE before NEW for #gtd #pre checklist chores, POST after ROTTEN for #gtd #post closeout, and the PROJECTS tier between NEW and PENDING for visible ^prj reminders on project_interval / the Ready chain. Reference tasks use ordinary freshness and enter their lane group, NEW, TICKLER, or ROTTEN as appropriate. A disabled lane walk never disables PROJECTS review.
+The daily lane review in docs/freshness.md §4 walks Pending and Next tasks once a day on their lane interval, with PRE before NEW for #gtd #pre checklist chores, POST after ROTTEN for #gtd #post closeout, and the PROJECTS tier between NEW and PENDING for visible ^prj reminders on project_interval / the Ready chain. Reference tasks come due by ordinary freshness, in their lane or as NEW, TICKLER, or ROTTEN, and then walk in REF unless GMAIL or REVIEW takes them. A disabled lane walk never disables PROJECTS review.
 
 **NEXT** is every `[*]` task that the dash's defaults show. The `[/]`
 tasks they show are split in two: [REVIEW](#the-review-lane) holds the ones
@@ -408,8 +408,8 @@ to the task when its agent returns, and the line stays `[/]`:
   by a newer one does not count.
 - `]a` walks these tasks. It also visits waiting tasks that are Ready, Next, or
   Blocked; those stay in their own lane and never count here.
-- The `]s` walk has its own [REVIEW group](freshness.md#4-evaluation), right before
-  PENDING. It holds only the waiting tasks that are due for their daily lane check, so
+- The `]s` walk has its own [REVIEW group](freshness.md#4-evaluation), after PROJECTS
+  and before REF and PENDING. It holds only the waiting tasks that are due for their daily lane check, so
   this lane can be larger.
 - Due dates, decay, and every review answer still treat a waiting task as PENDING.
 - If Bob cannot tell, the task stays in PENDING. That covers a missing or damaged

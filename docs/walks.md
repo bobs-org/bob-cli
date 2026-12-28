@@ -24,7 +24,7 @@ Each family is computed on its own. A failure in one makes only that family
 scan failure makes `s`, `w`, and `a` unavailable, and the
 [Gmail tasks](#gmail-tasks) with them, because they share one snapshot. An invalid plan config makes only `t` and `w` unavailable. An invalid
 `agents:` config block makes only `a` unavailable. `s` then keeps every waiting row in
-PENDING, and `w` counts every `[/]` row. A
+PENDING, or in REF when it is a reading task, and `w` counts every `[/]` row. A
 missing or unusable daily ledger makes `t` unavailable, and a freshness scan
 failure alone leaves a valid `t` standing. An invalid
 bank config makes only `b` unavailable. A teaching-empty bank (no
@@ -39,11 +39,11 @@ The `s` mark is on exactly when `]s` has a row to land on: attention
 iff `walk > 0`, with the panel reading `Review clear` when there is
 nothing to land on.
 
-- **commitments** = pre + gmail + new + projects + in_review + pending +
+- **commitments** = pre + gmail + new + projects + in_review + ref + pending +
   next + recurring + tickler.
 - **attention** iff `walk > 0`.
-- **tier** = the first non-zero of all eleven groups in walk order: PRE →
-  GMAIL → NEW → PROJECTS → REVIEW → PENDING → NEXT → RECURRING →
+- **tier** = the first non-zero of all twelve groups in walk order: PRE →
+  GMAIL → NEW → PROJECTS → REVIEW → REF → PENDING → NEXT → RECURRING →
   TICKLER → ROTTEN → POST. That is where a fresh `]s` enters the walk.
   REVIEW's value is `in_review`, because `review` is a tier of `a`.
 - **label** (attention only), in three forms:
@@ -54,15 +54,17 @@ nothing to land on.
   | 1 | `Review: {walk} due · 1 commitment — {TIER} first` |
   | 0 | `Review: {walk} due · commitments done — {TIER} first` (echoes the walk's own "Commitments done" notice) |
 
-  Footer labels: PRE, GMAIL, NEW, PROJECTS, REVIEW (in_review), WIP
+  Footer labels: PRE, GMAIL, NEW, PROJECTS, REVIEW (in_review), REF, WIP
   (pending), NEXT, RECUR (recurring), TICKS (tickler), ROTTEN, POST.
 
-PRE and POST share cyan, GMAIL and NEW share red, REVIEW and TICKLER share blue,
+PRE, REF, and POST share cyan, GMAIL and NEW share red, REVIEW and TICKLER share blue,
 and ROTTEN is orange.
 [GMAIL](freshness.md#4-evaluation) gathers due email tasks from the other
 groups, so it can raise `commitments` but never `walk`: a stale email task
 counts as a commitment there, and as upkeep in ROTTEN. REVIEW gathers the due
-PENDING tasks whose agent waits, so it changes neither number. `counts.walk` is the
+PENDING tasks whose agent waits, so it changes neither number. REF gathers the due
+reading tasks that those two groups leave. It can raise `commitments` but never `walk`,
+because a stale reading task counts as a commitment there. `counts.walk` is the
 Mac `s` count.
 
 ### t — Today
@@ -363,6 +365,9 @@ without `agent_walk`, `walks-agents.json` has all five families lit but no
 | S10 | `[/]` tasks with a returned and a running agent, NEXT 1, ROTTEN 1   | on, tier `in_review`, walk 4, commitments 3, `Review: 4 due · 3 commitments — REVIEW first` |
 | S11 | a `[/]` task whose agent failed, POST 1                             | on, tier `in_review`, walk 2, commitments 1, `Review: 2 due · 1 commitment — REVIEW first`  |
 | S12 | S10 with an invalid `agents:` config                                | on, tier `pending`, the same walk and commitments, `… — WIP first`; only `a` unavailable    |
+| S13 | REF 1 (a stale reading task), POST 1                                | on, tier `ref`, walk 2, commitments 1, `Review: 2 due · 1 commitment — REF first`           |
+| S14 | REF 2 (a new and a Next reading task), PENDING 1, ROTTEN 1          | on, tier `ref`, walk 4, commitments 3, `Review: 4 due · 3 commitments — REF first`          |
+| S15 | S14 and a `[/]` reading task whose agent returned                   | on, tier `in_review`, walk 5, commitments 4, `Review: 5 due · 4 commitments — REVIEW first` |
 | T1  | no daily note, no Pomodoros section, or a `BOB_DAY_FILE` dated for another day | unavailable with a reason and no counts; no note is created |
 | T2  | valid empty section, 9/10, 10/10                                    | off, excess 0                               |
 | T3  | 11/10 → 12/10 → 10/10                                               | excess 1, then 2 with a new label, then off |

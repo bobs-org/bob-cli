@@ -209,8 +209,8 @@ DST minutes.
 | Freshness | Whether a human has confirmed the task as written, and whether that confirmation is still due | `[fresh::]`, `[refresh::]`, `[keeps::]`, `[unblocked::]`. Never a lane change. |
 | Today | Open tasks with a dedicated Task Link under today's **open** Pomodoros | Computed at read time. The 🍅 mark is display-only. |
 
-The morning walk visits PRE → GMAIL → NEW → PROJECTS → REVIEW → PENDING → NEXT →
-RECURRING → TICKLER → ROTTEN → POST. Tiers are a review queue, not extra checkboxes.
+The morning walk visits PRE → GMAIL → NEW → PROJECTS → REVIEW → REF → PENDING →
+NEXT → RECURRING → TICKLER → ROTTEN → POST. Tiers are a review queue, not extra checkboxes.
 
 Today counts direct child bullets under open Pomodoros. After removing 🍅
 markers, the bullet must contain only `[[target#^id]]` or `![[target#^id]]`.

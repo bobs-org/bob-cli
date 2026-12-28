@@ -383,6 +383,67 @@ fn s11_a_failed_run_is_one_commitment_before_post() {
 }
 
 #[test]
+fn s13_a_stale_reading_task_is_a_commitment_before_post() {
+    let temp = empty_vault("bob-cli-walks-s13");
+    let vault = vault_dir(&temp);
+    write_tasks(
+        &vault,
+        "- [ ] #task #ref Old report [fresh:: 2026-10-01]\n\
+         - [?] #task #gtd #post Closeout [scheduled:: 2026-11-17]\n",
+    );
+    let (_, value) = walks_json(&temp);
+    let s = family(&value, "s");
+    assert_eq!(s["attention"], true);
+    assert_eq!(s["tier"], "ref");
+    assert_eq!(s["counts"]["walk"], 2);
+    assert_eq!(s["counts"]["commitments"], 1);
+    assert_eq!(s["label"], "Review: 2 due · 1 commitment — REF first");
+    assert_eq!(value["schema_version"], 1);
+
+    let output = walks_command(&temp, &[])
+        .env_remove("NO_COLOR")
+        .env("CLICOLOR_FORCE", "1")
+        .output()
+        .expect("run bob walks");
+    assert_success(&output);
+    let text = stdout(&output);
+    assert!(
+        text.starts_with("s \u{1b}[36;1m●\u{1b}[0m Review: 2 due"),
+        "{text}"
+    );
+}
+
+#[test]
+fn s14_and_s15_ref_walks_between_review_and_pending() {
+    let temp = empty_vault("bob-cli-walks-s14");
+    let vault = vault_dir(&temp);
+    write_agent(&vault, "done", "review");
+    let tasks = "- [ ] #task #ref New report\n\
+         - [*] #task Read an old report ^ref\n\
+         - [/] #task Moving\n\
+         - [ ] #task Rotten one [fresh:: 2026-10-01]\n";
+    write_tasks(&vault, tasks);
+    let (_, value) = walks_json(&temp);
+    let s = family(&value, "s");
+    assert_eq!(s["tier"], "ref");
+    assert_eq!(s["counts"]["walk"], 4);
+    assert_eq!(s["counts"]["commitments"], 3);
+    assert_eq!(s["label"], "Review: 4 due · 3 commitments — REF first");
+
+    // S15: REVIEW comes first, even for a reading task.
+    write_tasks(
+        &vault,
+        &format!("{tasks}- [/] #task #ref Returned [[agents/2026/done]]\n"),
+    );
+    let (_, value) = walks_json(&temp);
+    let s = family(&value, "s");
+    assert_eq!(s["tier"], "in_review");
+    assert_eq!(s["counts"]["walk"], 5);
+    assert_eq!(s["counts"]["commitments"], 4);
+    assert_eq!(s["label"], "Review: 5 due · 4 commitments — REVIEW first");
+}
+
+#[test]
 fn human_post_only_shows_post_bullet() {
     let temp = empty_vault("bob-cli-walks-human-post");
     write_tasks(
@@ -714,6 +775,7 @@ fn walk_counts_match_freshness_list() {
         + by_tier["new"].as_u64().unwrap()
         + by_tier["projects"].as_u64().unwrap()
         + by_tier["in_review"].as_u64().unwrap()
+        + by_tier["ref"].as_u64().unwrap()
         + by_tier["pending"].as_u64().unwrap()
         + by_tier["next"].as_u64().unwrap()
         + by_tier["recurring"].as_u64().unwrap()
@@ -1406,7 +1468,7 @@ fn snoozed_planned_today_vectors_agree_across_freshness_walks_and_plan() {
         let s = family(&walks, "s");
         let w = family(&walks, "w");
         let count = if vector["tier"].is_null() { 0 } else { 1 };
-        assert_eq!(review["schema_version"], 18, "{id}");
+        assert_eq!(review["schema_version"], 19, "{id}");
         assert_eq!(walks["schema_version"], 1, "{id}");
         assert_eq!(review["counts"]["walk"], count, "{id}: {review}");
         assert_eq!(s["counts"]["walk"], count, "{id}: {walks}");

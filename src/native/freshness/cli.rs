@@ -39,6 +39,9 @@ const COMMAND_NAME: &str = "bob freshness";
 /// Bump only for a breaking change to the JSON objects below; new
 /// optional fields keep the current version.
 ///
+/// Schema 19 adds the REF review group: `by_tier.ref` and `ref_due`. A due
+/// reading task that GMAIL and REVIEW left alone now has `tier` `ref`, and
+/// its old group is its `base_tier`.
 /// Schema 18 adds the REVIEW review group: `by_tier.in_review`,
 /// `in_review_due`, and per-row `agent`. A due PENDING task whose agent
 /// waits now has `tier` `in_review`, and `pending` counts only the rest.
@@ -63,7 +66,7 @@ const COMMAND_NAME: &str = "bob freshness";
 /// calendar gate. Earlier versions introduced project tracking and decoupled
 /// state totals from tier totals. The seed envelope shares this constant;
 /// seed contents are otherwise unchanged.
-const SCHEMA_VERSION: u32 = 18;
+const SCHEMA_VERSION: u32 = 19;
 
 pub(crate) fn run(args: Vec<OsString>) -> i32 {
     let argv: Vec<OsString> = iter::once(OsString::from(COMMAND_NAME))
@@ -137,8 +140,8 @@ pub(crate) fn build_cli() -> ClapCommand {
         .long_about(
             "Walk the tiered freshness review queue: list the tasks due \
             for review in tier order PRE → GMAIL → NEW → PROJECTS → \
-            REVIEW → PENDING → NEXT → RECURRING → TICKLER → ROTTEN → \
-            POST.\n\n\
+            REVIEW → REF → PENDING → NEXT → RECURRING → TICKLER → \
+            ROTTEN → POST.\n\n\
             The list subcommand is read-only: it evaluates every visible, \
             non-recurring Ready, Pending, and Next task at read time — \
             never stored — and shows the tiered walk queue with counts. \
@@ -170,11 +173,13 @@ fn list_command_inner() -> ClapCommand {
         .long_about(
             "List the tiered freshness review queue: every task with a \
             walk tier, ordered PRE → GMAIL → NEW → PROJECTS → REVIEW → \
-            PENDING → NEXT → RECURRING → TICKLER → ROTTEN → POST with \
-            each tier's comparator, with whole-vault counts. GMAIL gathers \
+            REF → PENDING → NEXT → RECURRING → TICKLER → ROTTEN → POST \
+            with each tier's comparator, with whole-vault counts. GMAIL gathers \
             the due tasks wired to a mail note; a Pending or Next one joins \
             only when a newer reply is waiting. REVIEW gathers the due \
-            Pending tasks whose agent is waiting on you. TICKLER covers scheduled returns and \
+            Pending tasks whose agent is waiting on you. REF gathers the \
+            due reading tasks (#ref or ^ref) that those two groups leave. \
+            TICKLER covers scheduled returns and \
             automatic Blocked → Ready recoveries (unblocked date). The \
             command is read-only. Counts always \
             cover the whole vault; --limit truncates the queue rows \
@@ -313,8 +318,8 @@ fn bob_dir_from_matches(matches: &ArgMatches) -> PathBuf {
 struct ListedRow {
     rank: u32,
     tier: String,
-    /// The group whose answers apply; differs from `tier` only in GMAIL and
-    /// REVIEW.
+    /// The group whose answers apply; differs from `tier` only in GMAIL,
+    /// REVIEW, and REF.
     base_tier: String,
     /// Why the row walks in GMAIL (`None` elsewhere).
     mail: Option<RowMail>,
@@ -652,7 +657,7 @@ fn human_list(report: &ListReport, styler: &Styler) -> String {
     output.push('\n');
     let _ = writeln!(
         output,
-        "  REVIEW {walk} due {sep} {pre} pre {sep} {gmail} gmail {sep} {new} new {sep} {projects} projects {sep} {in_review} in review {sep} {pending} pending {sep} {next} next {sep} {recurring} recurring {sep} {tickler} tickler {sep} {rotten} rotten {sep} {post} post {sep} {today}",
+        "  REVIEW {walk} due {sep} {pre} pre {sep} {gmail} gmail {sep} {new} new {sep} {projects} projects {sep} {in_review} in review {sep} {reading} ref {sep} {pending} pending {sep} {next} next {sep} {recurring} recurring {sep} {tickler} tickler {sep} {rotten} rotten {sep} {post} post {sep} {today}",
         walk = report.counts.walk,
         sep = styler.separator(),
         pre = report.counts.by_tier.pre,
@@ -660,6 +665,7 @@ fn human_list(report: &ListReport, styler: &Styler) -> String {
         new = report.counts.by_tier.new,
         projects = report.counts.by_tier.projects,
         in_review = report.counts.by_tier.in_review,
+        reading = report.counts.by_tier.reading,
         pending = report.counts.by_tier.pending,
         next = report.counts.by_tier.next,
         recurring = report.counts.by_tier.recurring,
@@ -669,12 +675,13 @@ fn human_list(report: &ListReport, styler: &Styler) -> String {
         today = today_meter(report),
     );
 
-    let tiers: [(&str, &str); 11] = [
+    let tiers: [(&str, &str); 12] = [
         ("pre", "PRE"),
         ("gmail", "GMAIL"),
         ("new", "NEW"),
         ("projects", "PROJECTS"),
         ("in_review", "REVIEW"),
+        ("ref", "REF"),
         ("pending", "PENDING"),
         ("next", "NEXT"),
         ("recurring", "RECURRING"),
@@ -754,26 +761,71 @@ fn human_row(row: &ListedRow, styler: &Styler) -> String {
         None => row.text.clone(),
     };
     let sep = styler.separator();
-    let every = format!(
-        "{sep} every {interval}d ({source})",
-        interval = row.interval,
-        source = row.interval_source,
-    );
     // A staged row names its stage instead of the generic first
     // word (`TERMINAL 1/2`, or `PERIODS` for a one-row stage);
     // staged POST rows use the PRE action, unstaged rows keep the
     // generic detail.
     let lead = stage_lead(row);
-    let detail = match row.tier.as_str() {
+    let mut detail = match row.tier.as_str() {
+        "ref" => ref_detail(row, sep),
+        tier => tier_detail(tier, row, sep),
+    };
+    // CLI human rows show `kept N×` and `· decide` where true; the
+    // header carries the threshold or the off state.
+    if row.keeps > 0 {
+        detail.push_str(&format!(" {sep} kept {}×", row.keeps));
+    }
+    if row.decide {
+        detail.push_str(&format!(" {sep} decide"));
+    }
+    // The stage word stays bold against the dim remainder, so it is
+    // distinct with and without color (NO_COLOR-safe via uppercase).
+    let rendered = match lead {
+        Some(lead) => format!(
+            "{} {}",
+            styler.bold(&lead),
+            styler.dim(&format!("{sep} {detail}")),
+        ),
+        None => styler.dim(&detail),
+    };
+    format!(
+        "    {}  {}  {}\n",
+        styler.cyan(&pad_right(&reference, 30)),
+        pad_right(&text, 40),
+        rendered,
+    )
+}
+
+/// Why a REF row is due: its base group's lead word, then that group's own
+/// text. TICKLER and ROTTEN text already leads with the reason.
+fn ref_detail(row: &ListedRow, sep: &str) -> String {
+    let base = tier_detail(&row.base_tier, row, sep);
+    let lead = match row.base_tier.as_str() {
+        "new" => "New",
+        "pending" => "in WIP",
+        "next" => "in NEXT",
+        _ => return base,
+    };
+    format!("{lead} {sep} {base}")
+}
+
+/// The words of `row` as a member of `tier`.
+fn tier_detail(tier: &str, row: &ListedRow, sep: &str) -> String {
+    let every = format!(
+        "{sep} every {interval}d ({source})",
+        interval = row.interval,
+        source = row.interval_source,
+    );
+    match tier {
         "pre" => {
-            if lead.is_some() {
+            if row.stage.is_some() {
                 "complete to resolve".to_string()
             } else {
                 "Checklist · complete to resolve".to_string()
             }
         }
         "post" => {
-            if lead.is_some() {
+            if row.stage.is_some() {
                 "complete to resolve".to_string()
             } else {
                 "Closeout · complete last".to_string()
@@ -891,32 +943,7 @@ fn human_row(row: &ListedRow, styler: &Styler) -> String {
                 None => lead,
             }
         }
-    };
-    // CLI human rows show `kept N×` and `· decide` where true; the
-    // header carries the threshold or the off state.
-    let mut detail = detail;
-    if row.keeps > 0 {
-        detail.push_str(&format!(" {sep} kept {}×", row.keeps));
     }
-    if row.decide {
-        detail.push_str(&format!(" {sep} decide"));
-    }
-    // The stage word stays bold against the dim remainder, so it is
-    // distinct with and without color (NO_COLOR-safe via uppercase).
-    let rendered = match lead {
-        Some(lead) => format!(
-            "{} {}",
-            styler.bold(&lead),
-            styler.dim(&format!("{sep} {detail}")),
-        ),
-        None => styler.dim(&detail),
-    };
-    format!(
-        "    {}  {}  {}\n",
-        styler.cyan(&pad_right(&reference, 30)),
-        pad_right(&text, 40),
-        rendered,
-    )
 }
 
 fn lane_json(interval: Option<u16>) -> serde_json::Value {
@@ -971,6 +998,7 @@ fn json_list(report: &ListReport) -> serde_json::Value {
             "rotten": report.counts.rotten,
             "fresh": report.counts.fresh,
             "in_review_due": report.counts.in_review_due,
+            "ref_due": report.counts.ref_due,
             "pending_due": report.counts.pending_due,
             "next_due": report.counts.next_due,
             "projects_due": report.counts.projects_due,
@@ -984,6 +1012,7 @@ fn json_list(report: &ListReport) -> serde_json::Value {
                 "new": report.counts.by_tier.new,
                 "projects": report.counts.by_tier.projects,
                 "in_review": report.counts.by_tier.in_review,
+                "ref": report.counts.by_tier.reading,
                 "pending": report.counts.by_tier.pending,
                 "next": report.counts.by_tier.next,
                 "recurring": report.counts.by_tier.recurring,

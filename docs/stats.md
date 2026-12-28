@@ -94,7 +94,8 @@ answer for each row key per day among PENDING and NEXT. A replied lane row that
 is answered in GMAIL counts in `reviewed` but not in `keep_rate`, which
 measures the daily lane check: there the question is the reply, not the lane.
 An answer in REVIEW, recorded as `in_review`, is left out the same way: there
-the question is what the agent returned.
+the question is what the agent returned. So is an answer in REF, recorded as `ref`,
+because a reading task there can come from any group.
 These definitions make duplicate lines from a double press or two hosts
 harmless.
 
