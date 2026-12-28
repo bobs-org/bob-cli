@@ -322,6 +322,51 @@
         "reset_requirements": 2,
         "kept_stubs": 1
       }
+    },
+    {
+      "name": "a dropped step above a named requirement keeps every row on its own line without a final newline",
+      "contents": "- [ ] #task Review [repeat:: every week] [due:: 2026-12-16] ^review\n\t- [-] Skim newsletters ^skim\n\t- [ ] Plan the week ^plan",
+      "auto_link": "off",
+      "used_ids": ["review", "skim", "plan"],
+      "expect": {
+        "contains": [
+          "\t- [ ] Skim newsletters\n\t- [ ] Plan the week ^plan\n- [x] #task Review",
+          "^review\n\t- [-] Skim newsletters ^skim\n"
+        ],
+        "moved_requirements": 2,
+        "reset_requirements": 1,
+        "kept_stubs": 1
+      }
+    },
+    {
+      "name": "a named requirement above a dropped step keeps every row on its own line without a final newline",
+      "contents": "- [ ] #task Review [repeat:: every week] [due:: 2026-12-16] ^review\r\n\t- [ ] Plan the week ^plan\r\n\t- [-] Skim newsletters ^skim",
+      "auto_link": "off",
+      "used_ids": ["review", "plan", "skim"],
+      "expect": {
+        "contains": [
+          "\t- [ ] Plan the week ^plan\r\n\t- [ ] Skim newsletters\r\n- [x] #task Review",
+          "^review\r\n\t- [-] Skim newsletters ^skim"
+        ],
+        "moved_requirements": 2,
+        "reset_requirements": 1,
+        "kept_stubs": 1
+      }
+    },
+    {
+      "name": "a task alone on the last line of a note closes without a final newline",
+      "contents": "- [ ] #task Review [repeat:: every week] [due:: 2026-12-16] ^review",
+      "auto_link": "all",
+      "used_ids": ["review"],
+      "expect": {
+        "contains": [
+          "^review-20261223\n\t- 🪢 **LINKS:** recurred from [[#^review]]\n- [x] #task Review",
+          "^review\n\t- 🪢 **LINKED FROM:** [[#^review-20261223]] (recurred from)\n"
+        ],
+        "moved_requirements": 0,
+        "reset_requirements": 0,
+        "kept_stubs": 0
+      }
     }
   ]
 }

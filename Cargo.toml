@@ -35,6 +35,7 @@ include = [
     "!/src/native/props/editor_coverage.rs",
     "!/src/native/props/golden.rs",
     "!/src/native/task_complete/recovery.rs",
+    "!/src/native/task_demote/round_trip.rs",
     "!/src/native/test_dir.rs",
     "!/src/native/test_stub.rs",
     "/scripts/bob_notify",

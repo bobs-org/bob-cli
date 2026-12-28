@@ -499,6 +499,12 @@ pub(crate) fn plan_recurring_close(
     );
     summary.spawn_line = spawn_line.clone();
 
+    let task_row = &raw_lines[input.task_line];
+    let eol = if task_row.ends_with('\n') {
+        eol_of(task_row)
+    } else {
+        predominant_eol(input.contents)
+    };
     let mut spawn_rows = Vec::<String>::new();
     if spawn_id.is_some() {
         let indent = child_indent(&original_line, &block, &lines);
@@ -518,17 +524,13 @@ pub(crate) fn plan_recurring_close(
         moved_children
             .entry(Zone::ManagedLinks)
             .or_default()
-            .push(vec![with_eol(
-                relation,
-                eol_of(&raw_lines[input.task_line]),
-            )]);
+            .push(vec![with_eol(relation, eol)]);
     }
-    for (_, chunks) in moved_children {
-        for chunk in chunks {
-            spawn_rows.extend(chunk);
-        }
+    // A row that was last in a note with no final newline is not last any more.
+    for row in moved_children.into_values().flatten().flatten() {
+        let is_open = !row.is_empty() && !row.ends_with('\n');
+        spawn_rows.push(if is_open { with_eol(row, eol) } else { row });
     }
-    let eol = eol_of(&raw_lines[input.task_line]);
     let mut insertion = vec![with_eol(spawn_line, eol)];
     insertion.extend(spawn_rows);
 
@@ -538,8 +540,7 @@ pub(crate) fn plan_recurring_close(
             output_lines[line].clear();
         }
     }
-    output_lines[input.task_line] =
-        replace_logical(&output_lines[input.task_line], &closed_line);
+    output_lines[input.task_line] = with_eol(closed_line, eol);
     if let Some(mirror) = mirror {
         for (line_index, replacement) in mirror.replacements {
             if let Some(raw) = output_lines.get_mut(line_index) {

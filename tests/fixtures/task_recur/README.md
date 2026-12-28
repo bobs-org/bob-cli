@@ -17,7 +17,8 @@ Golden vectors pinning Bob's recurrence engine to Tasks 8.7.0's date math.
 - `spawn_vectors.json` (`schema_version: 1`) pins the close planner's spawn line,
   routing summary, chain scope, refusal kinds, and key postimage fragments. It covers
   Done, Skip, and Stop, checklist and record rows, moved recipe roles, retained notes
-  and logs, a warning row that is no kept note, a reset copy without row IDs (LF and CRLF), date advancement, occurrence IDs, all `recur.auto_link` values, and
+  and logs, a warning row that is no kept note, a reset copy without row IDs (LF and CRLF),
+  a note with no final newline, date advancement, occurrence IDs, all `recur.auto_link` values, and
   planner refusals. The Rust planner test reads the same file that bob-plugins copies.
 - `lifecycle_vectors.json` (`schema_version: 1`) pins `plan_reopen_reversal`: a
   pristine spawn is removed and its recipe returned in one write, an edited spawn
